@@ -86,11 +86,20 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   e0_results.json with the registered verdicts; refuses a finished folder.
 - `site_study.py` (E1-E4 of the plan): pretend clinics on ANOTHER clinic's graded photos (halves by patient; set-up
   batches at sick share p and size N, grades only build the batch). Methods: M1 AdaBN, M2 blended AdaBN
-  (`--prior-n`), M3 score reset, M4 referral-rate reset from a stated rate (`--stated-offset`), M5 AdaBN + EM
-  estimate of the batch's disease rate, REF graded reset (yardstick, not label-free); every row also has the
-  "unsure, refer" readouts. Reference (cutoff, scale, Platt fit) from EyePACS validation only. Refuses `--sealed`
-  photos; resumable; writes draws.csv + results.json (no verdicts: those are registered before each run).
-- `screening.py`: hand-written blocks shared by site_study.py and screen.py: blended BatchNorm, Platt fit + EM
+  (`--prior-n`, measured layer by layer since 2026-12-01), M3 score reset, M4 referral-rate reset from a stated rate
+  (`--stated-offset`), M5 AdaBN + EM estimate of the batch's disease rate (from the UNADAPTED scores since
+  2026-12-01), M6 TENT (BatchNorm scale/shift trained on entropy, `--tent-epochs/lr/batch`, then frozen), M7 cutoff
+  from the estimated rate (network untouched), M8 AdaBN + that cutoff, REF graded reset (yardstick, not label-free);
+  every row also has the "unsure, refer" readouts. Reference (cutoff, scale, Platt fit) from EyePACS validation only.
+  Refuses `--sealed` photos; resumable; writes draws.csv + results.json (no verdicts: those are registered before
+  each run). The M2/M5 fixes and M6-M8 are PREREG amendment 2 (the 2026-11-26 pilot had both bugs).
+- `clinic_suite.py`: the whole clinic study in one command: unpacks the open clinics' tars (DeepDRiD train+eval,
+  SUSTech-SYSU, Paraguay; never a SEALED tar), checks their preprocess.json against the run, runs site_study.py
+  per clinic at 5/10/20% sick (20 draws; N 200, Paraguay 50) with ONE shared validation pass, and writes
+  summary.csv + summary.md (per clinic, plus the worst clinic per method). `--quick` = 2 draws at 5% and 20% into
+  `<out>_quick`; `--add NAME LABELS IMAGES N` adds a used set as report only; `--summarize-only` rebuilds the
+  tables. CPU end to end (2026-12-01) with a stand-in model trained on DeepDRiD, not exp15.
+- `screening.py`: hand-written blocks shared by site_study.py and screen.py: blended BatchNorm (layer by layer), Platt fit + EM
   disease-rate estimate (Saerens 2002), rate cutoff, unsure band (share of validation eyes near the cutoff) and
   8-view disagreement. `python screening.py` runs its CPU checks (also in selftest).
 - `screen.py`: the screener as one tool. `setup` (ungraded clinic photos): AdaBN + quality reference re-measured on

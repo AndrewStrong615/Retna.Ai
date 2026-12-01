@@ -83,3 +83,24 @@ Everything else (design, hypotheses, rules, fake camera) is unchanged. It runs o
 CPU, so the self-check compares with kexp8's own val_predictions.csv. Consequence for the reading: kexp8 is not
 the model scored on IDRiD, so E0 then speaks about AdaBN on this project's recipe, not about S15 itself; if the
 laptop comes back, E0 on exp15 can be run as registered and both are reported.
+
+**2 (2026-12-01, before any real clinic photo was scored by exp15 or kexp8).** Two bugs found in the
+2026-11-26 cloud PILOT (a practice model, pilot_dd; its numbers are not results), fixed in `site_study.py` /
+`screening.py` before any registered run:
+- **M2 (blended AdaBN)** re-measured all BatchNorm layers at once (plain AdaBN) and only then mixed each layer
+  with EyePACS's statistics, so each layer's clinic statistics had been measured behind FULLY adapted earlier
+  layers. In the pilot it referred more photos than both M0 and M1. Now measured layer by layer, each layer
+  behind the already-blended earlier ones (`screening.blended_adabn`); the mixing rule and `--prior-n` 64 are
+  unchanged.
+- **M5 (disease-rate estimate)** ran the EM estimate on post-AdaBN scores. AdaBN re-centres every batch on
+  itself, so the estimate sat near ~60% at every true rate. It now runs on the UNADAPTED model's set-up scores,
+  the model its Platt fit was made on. M5's sensitivity/specificity rows are M1's, as before.
+Three methods added (none reads a grade; knobs are published defaults, not tuned on any clinic):
+- **M6 TENT** (Wang et al. 2021), as a one-off set-up: from M1, train only the BatchNorm scale/shift for one
+  pass over the set-up photos (Adam, lr 1e-3, 16 photos per step) to lower the entropy of the predicted grade
+  distribution, re-measure the statistics, freeze, judge at the EyePACS cutoff.
+- **M7** estimated-rate cutoff: M4 with the M5 estimate in place of a stated rate, network untouched.
+- **M8** M1's scores with the M7-style cutoff placed on the adapted set-up scores.
+M6-M8 are secondary (no verdicts) until a hypothesis about them is registered here before the run.
+Run plan: `clinic_suite.py` runs every method on the three open clinics (DeepDRiD train+eval, SUSTech-SYSU,
+Paraguay) at p = 5, 10, 20% with 20 draws (N = 200; Paraguay N = 50, its pool has only ~95 non-referable photos).
