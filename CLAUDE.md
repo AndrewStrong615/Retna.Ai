@@ -90,21 +90,30 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   (`--stated-offset`), M5 AdaBN + EM estimate of the batch's disease rate (from the UNADAPTED scores since
   2026-12-01), M6 TENT (BatchNorm scale/shift trained on entropy, `--tent-epochs/lr/batch`, then frozen), M7 cutoff
   from the estimated rate (network untouched), M8 AdaBN + that cutoff, REF graded reset (yardstick, not label-free);
-  every row also has the "unsure, refer" readouts. Reference (cutoff, scale, Platt fit) from EyePACS validation only.
+  every row also has the "unsure, refer" readouts (band, and since 2026-12-02 the conformal three answers as `tier_*`
+  columns: sick told clear, cleared, unsure; PREREG amendment 3). Reference (cutoff, scale, Platt fit, tier cutoffs)
+  from EyePACS validation only.
   Refuses `--sealed` photos; resumable; writes draws.csv + results.json (no verdicts: those are registered before
   each run). The M2/M5 fixes and M6-M8 are PREREG amendment 2 (the 2026-11-26 pilot had both bugs).
 - `clinic_suite.py`: the whole clinic study in one command: unpacks the open clinics' tars (DeepDRiD train+eval,
   SUSTech-SYSU, Paraguay; never a SEALED tar), checks their preprocess.json against the run, runs site_study.py
   per clinic at 5/10/20% sick (20 draws; N 200, Paraguay 50) with ONE shared validation pass, and writes
-  summary.csv + summary.md (per clinic, plus the worst clinic per method). `--quick` = 2 draws at 5% and 20% into
+  summary.csv + summary.md (per clinic, plus the worst clinic per method; since 2026-12-02 also a
+  three-answer table per clinic: sick told clear / cleared / unsure). `--quick` = 2 draws at 5% and 20% into
   `<out>_quick`; `--add NAME LABELS IMAGES N` adds a used set as report only; `--summarize-only` rebuilds the
   tables. CPU end to end (2026-12-01) with a stand-in model trained on DeepDRiD, not exp15.
 - `screening.py`: hand-written blocks shared by site_study.py and screen.py: blended BatchNorm (layer by layer), Platt fit + EM
   disease-rate estimate (Saerens 2002), rate cutoff, unsure band (share of validation eyes near the cutoff) and
-  8-view disagreement. `python screening.py` runs its CPU checks (also in selftest).
-- `screen.py`: the screener as one tool. `setup` (ungraded clinic photos): AdaBN + quality reference re-measured on
-  the clinic's photos with the adapted model (cloud from one half, limit from the other); cutoff, scale and unsure
-  band copied from EyePACS validation. `screen`: one answer per photo: cannot_read / clear / refer / unsure_refer.
+  8-view disagreement; conformal three answers (`conformal_cutoffs`, `tiers`, `tier_readouts`: per-class split
+  conformal, "clear" only if "sick" is implausible, a promise per class that does not depend on the disease rate);
+  ridge logistic regression (`fit_logistic`) and nearest-centre Mahalanobis clouds (`fit_class_clouds`) for the gate.
+  `python screening.py` runs its CPU checks (also in selftest).
+- `screen.py`: the screener as one tool. `setup` (ungraded clinic photos): AdaBN; with a version-2 `quality_ref.pt`
+  in the run, the gate reads the unadapted features (`--gate-features plain`, default) and its quality-score and
+  unfamiliar limits are re-placed on the set-up photos at the EyePACS flag shares (`--gate-limits site`, default;
+  `eyepacs` keeps them fixed); else the old quality reset (cloud re-measured on the clinic's photos). "Unsure" rule `--unsure-rule conformal` (default since 2026-12-02;
+  `--alpha-sick` / `--alpha-healthy` 0.05) or `band` (old), both from EyePACS validation; 8-view disagreement also
+  makes a photo unsure. `screen`: one answer per photo: cannot_read (+ `reason`) / clear / refer / unsure_refer.
   Measures nothing (no grades).
 - `convert_deepdrid.py`: DeepDRiD (CC BY-SA 4.0, Shanghai, 2,000 photos of 500 patients, 2 photos per eye, DR grade +
   quality labels) -> flat folders per part + labels CSV (`dd<patient>_<view>` names). Parts: train 1,200 + eval 400
@@ -144,13 +153,23 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   bootstrap range. Nothing chosen (cutpoints come from training); validation by default. Not for ensembles/both-eyes
   (standardized scores). train.py now also writes `predicted_grade` into ordinal runs' predictions CSVs
   (`CumulativeLogitLoss.predicted_grade` / `grade_probs`); every other column is unchanged.
-- `quality_check.py` (Stage 3 step: "is this a photo I know how to read?"): `fit --run R --images <its photos>`
-  measures the training photos' 512 pooled features (mean + covariance shrunk 10% toward a sphere) and sets limits
-  on VALIDATION pictures (grades never read; `--quantile` 1% beyond each limit), saved as `R\quality_ref.pt`.
-  `check --run R --images <folder> --out q.csv` flags per photo: unusual features (Mahalanobis distance, Lee et al.
-  2018), unusual eye area (share of non-background pixels) and low detail (mean distance from the background colour
-  inside the eye). Synthetic check: noise, blank and blurred pictures 0% ok, another synthetic clinic 86% ok. Not yet
-  run on real photos; first real check: DDR grade-5 (ungradable) vs gradable photos.
+- `quality_check.py` (the quality gate, version 2 since 2026-12-02: "is this a photo I know how to read?"): `fit --run R
+  --images <its photos>` writes `R\quality_ref.pt` with three checks, all limits set on R's own photos, no checked
+  photo's grade read: (1) picture checks for BROKEN photos only (eye area two-sided, detail low; 0.5% tails of
+  validation photos; on SUSTech these two track disease, AUC 0.25-0.30, which is why the pilot's gate sent sick photos
+  to cannot_read); (2) a learned quality score: ridge logistic regression on the 512 pooled features, fitted on EyeQ
+  (`--eyeq-labels Label_EyeQ_train.csv Label_EyeQ_test.csv --eyeq-images <EyePACS folders>`: "Reject" vs the rest on
+  TRAINING-patient photos, limit = 95th percentile of VALIDATION-patient "Good" photos, test-patient photos refused and
+  never opened) or label-free (`--degrade`: clean vs made-up camera faults: blur, haze + noise, glare, bright/dark rim
+  crescent, JPEG); (3) "unfamiliar photo": Mahalanobis distance to the NEAREST of two training-photo centres (not
+  referable / referable, shared covariance shrunk 10%; Lee et al. 2018), 1% tail. The v1 single-cloud distance and v1
+  limits are still stored for comparison. `check --run R --images <folder> --out q.csv`: every measure, every flag,
+  `ok` and the first `reason`.
+- `gate_study.py`: judges the gate on a clinic with human quality labels (DeepDRiD open part, `quality` 0 = low;
+  sealed part refused): per measure AUC for low quality (want high) and for sick (want 0.5), the gate's flag rates by
+  quality and by disease (v2 and v1), DR AUC / sens / spec on passed vs flagged and good vs low quality photos, and
+  the screener's four answers; each "plain" (run as trained) and "adabn" (two patient halves, each adapted on the
+  other), plus clinic-refit clouds for adabn. Patient-bootstrap ranges. Nothing fitted on the clinic.
 - `rescore.py --run R --labels L --images I`: validation-only re-scorer: rebuilds the run's validation eyes as
   train.py does (`--split-after-drop` for the pre-revamp order of exp1/exp2), scores them once (plain view) and writes
   `<run>_rescored/val_predictions.csv` + rescore.json, so a run without predictions files (exp2) pairs with later
@@ -172,7 +191,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   `--adapt-bn` (AdaBN, off by default): the photos are split by patient into 2 halves (seed 0); each half is scored
   by a model copy whose 20 BatchNorm layers re-measured their mean/variance on the OTHER half's images (plain view,
   no grades, no weights trained). Recorded as `adapt_bn` in external_results.json.
-- `selftest.py`: one command, ~3-4 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
+- `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `bench.py`: speed test that times GPU-only training steps, image loading only (4 and 8 helpers) and both
   together, to find what limits training speed on a machine (~3-4 min; stop training first). `--aug strong` times
@@ -766,6 +785,50 @@ Not scored on IDRiD: S17 + AdaBN (a 4th look); if both work, their combination w
   The stated prediction (higher spec at lower but >= 90% sens) came true.
 - Meaning: most of the camera shift sits in the BatchNorm statistics. A new clinic needs a few hundred UNGRADED photos
   before going live. IDRiD is now used up for choosing anything.
+
+## Quality gate v2 and three answers (CPU stand-in, 2026-12-02: mechanics and design, NOT results)
+
+Why: the 2026-11-26 pilot's gate sent 30 sick and 13 healthy SUSTech photos to "cannot read". Cause found: on SUSTech
+the picture measures track disease (sick photos smaller and softer: AUC 0.30 for eye area, 0.25 for detail), and the
+gate's limits came from the same clinic. Stand-in for exp15 (laptop unavailable): ResNet-18 + GeM, 256 px, 30 epochs
+on SUSTech + Paraguay (1,384 training photos; own val AUC 0.980), quality reference `--degrade` (label-free). Judge:
+DeepDRiD's open part (1,600 photos, 400 patients; "Overall quality" 0 = low for 52.8%, about equally for healthy and
+sick). The stand-in only reaches DR AUC 0.75 on DeepDRiD, so DR numbers below mean nothing; gate numbers show what
+the design does. `gate_study.py`, patient-bootstrap 95% ranges:
+
+| Measure (higher = worse) | AUC low quality, plain | AUC low quality, AdaBN | AUC sick (want 0.5) |
+|---|---|---|---|
+| detail (picture, low end) | 0.672 [0.636-0.705] | (same) | 0.491 |
+| learned quality score (features + pictures) | 0.638 [0.607-0.670] | 0.688 [0.658-0.719] | 0.42 / 0.38 |
+| unfamiliar (nearest of two centres) | 0.470 [0.433-0.506] | 0.546 | 0.34 / 0.36 |
+
+| Gate on DeepDRiD | Flags | Low quality / good | Healthy / sick |
+|---|---|---|---|
+| v1 (pilot design, fixed limits) | 11.1% | 10.4% / 11.9% (no quality signal) | 14.8% / 6.1% |
+| v2, limits fixed on the training cameras | 41.2% (AdaBN features: 99.0%) | 49.3% / 32.1% | 49.0% / 30.7% |
+| **v2, limits placed on the clinic's set-up half (default)** | **6.2%** (AdaBN: 6.3%) | **8.1% / 4.1%** | **7.8% / 4.1%** |
+
+Reading: (1) a new camera shifts the quality score and the feature distance just as it shifts the DR score, so limits
+must be re-placed at the clinic (same share flagged as on validation; assumes the clinic's share of poor photos is
+about EyePACS's, the kind of assumption AdaBN makes); AdaBN-adapted features moved the quality score so far that fixed
+limits flagged 99%, hence plain features by default. (2) With site limits, sick photos are no longer sent to "cannot
+read" more often than healthy ones (the pilot's problem). (3) The feature distance does not measure quality (AUC
+0.47); it stays only as a "not a photo I know" check (noise / blank pictures fail it in selftest). (4) Plain `detail`
+ranked quality as well as the learned score; adding it to the score's inputs barely moved it (0.633 -> 0.638): the
+label-free fake faults may not resemble DeepDRiD's real problems. The EyeQ-fitted score on exp15 is the real test.
+(5) DeepDRiD's "low quality" is soft: the stand-in's DR AUC was not lower on those photos (0.79 vs 0.75).
+Three answers (alpha 0.05 each, tier cutoffs from the stand-in's validation): on DeepDRiD, sick photos told "clear"
+9.8% plain, 17.0% with AdaBN (promise 5%): a camera shift breaks the promise as it breaks the 90% cutoff. In the clinic
+study (`site_study.py`, N 200, 10 draws at 5/10/20%), only M7/M8 kept it (estimated-rate cutoffs), and only because the
+stand-in's EM estimate ran ~70 points high and they referred ~75% of photos. Outputs:
+`/mnt/project-files/gate_cputest_2026-12-02/`. PREREG amendment 3 fixes the knobs and registers G1/G2 for S5.
+
+Laptop steps (exp15): (1) `python quality_check.py fit --run runs\exp15 --images ...\processed_512_enhanced_tight
+--eyeq-labels ...\Label_EyeQ_train.csv ...\Label_EyeQ_test.csv --eyeq-images ...\processed_512_enhanced_tight
+...\processed_512_enhanced_tight_unlabeled` (prints the flag rates by EyeQ grade on validation patients);
+(2) `python gate_study.py --run runs\exp15 --clinic-labels ...\deepdrid\deepdrid_labels.csv --clinic-images
+...\deepdrid\processed_512_enhanced_tight --out runs\gate_deepdrid_exp15` (development set, report only);
+(3) `clinic_suite.py` as before: the three-answer table now comes with it.
 
 ## Working with me
 

@@ -35,7 +35,11 @@ Methods (none reads a grade from the clinic, except the yardstick REF):
   REF  graded reset (NOT label-free, the yardstick): the 90%-sensitivity cutoff chosen on
        the N set-up photos WITH their grades, network untouched.
 Every row also carries the "unsure, refer" readouts: a band around the cutoff holding 10%
-of EyePACS validation eyes (plain view here, so no view disagreement).
+of EyePACS validation eyes (plain view here, so no view disagreement), and (tier_* columns,
+added 2026-12-02, PREREG amendment 3) the three-answer conformal rule of
+screening.conformal_cutoffs: "clear" below t_sick, "refer" above t_healthy, "unsure" between,
+both cutoffs from EyePACS validation (--alpha-sick, --alpha-healthy). Methods that move the
+cutoff (M4, M7, M8, REF) move both tier cutoffs by the same amount.
 
 Reference numbers (cutoff, score mean/spread, Platt fit, the EyePACS operating point) come
 from EyePACS VALIDATION only: from this machine's own scores when --val-images is given
@@ -64,7 +68,8 @@ from model import build_model
 from train import CumulativeLogitLoss
 import site_sim
 from site_sim import PhotoCache, adabn_copy, draw_setup, judge, plain_scores
-from screening import blended_adabn, em_prevalence, platt_fit, rate_cutoff, unsure_band, unsure_flags, unsure_readouts
+from screening import (blended_adabn, conformal_cutoffs, em_prevalence, platt_fit, rate_cutoff, tier_readouts, tiers,
+                       unsure_band, unsure_flags, unsure_readouts)
 
 
 ALL_METHODS = ["M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "REF"]
@@ -170,6 +175,8 @@ def main():
                    help="CSV to keep this machine's plain-view validation scores in, so several clinics "
                         "share one validation pass (clinic_suite.py uses it)")
     p.add_argument("--unsure-share", type=float, default=0.10)
+    p.add_argument("--alpha-sick", type=float, default=0.05, help="tiers: share of sick eyes allowed 'clear'")
+    p.add_argument("--alpha-healthy", type=float, default=0.05, help="tiers: share of healthy eyes allowed 'refer'")
     p.add_argument("--target-sensitivity", type=float, default=0.90)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--batch", type=int, default=32)
@@ -225,8 +232,17 @@ def main():
     platt = platt_fit(ref, vsick)
     train_prior = float(vsick.mean())
     band = unsure_band(ref, cut, args.unsure_share)
+    t_sick, t_healthy = conformal_cutoffs(ref, vsick, args.alpha_sick, args.alpha_healthy)
     reference = {"source": ref_source, "cutoff": cut, "mean": ref_mean, "sd": ref_sd, "sens": ref_sens,
-                 "spec": ref_spec, "platt": platt, "val_sick_share": train_prior, "unsure_band": band}
+                 "spec": ref_spec, "platt": platt, "val_sick_share": train_prior, "unsure_band": band,
+                 "tier_t_sick": t_sick, "tier_t_healthy": t_healthy, "tier_alpha_sick": args.alpha_sick,
+                 "tier_alpha_healthy": args.alpha_healthy}
+
+    def tier_cols(sick_, score_, shift):
+        """The conformal three-answer readouts, both tier cutoffs moved by `shift` (a method's own
+        cutoff minus the EyePACS one)."""
+        return {f"tier_{k}": v for k, v in tier_readouts(sick_, tiers(score_, t_sick + shift, t_healthy + shift)).items()}
+
     probs_fn = probs_head(ckpt)
     print(f"EyePACS validation reference ({ref_source}): cutoff {cut:+.4f}, sens {ref_sens:.1%}, spec {ref_spec:.1%}")
 
@@ -249,7 +265,8 @@ def main():
     cache = PhotoCache(clinic_all["image"].tolist(), args.clinic_images, size, mean, std)
     names, sick = scored["image"].tolist(), scored["sick"].to_numpy()
     s0 = plain_scores(model, cache, names, args.batch)
-    m0 = dict(judge(sick, s0, cut), **unsure_readouts(sick, s0, cut, unsure_flags(s0, cut, band)))
+    m0 = dict(judge(sick, s0, cut), **unsure_readouts(sick, s0, cut, unsure_flags(s0, cut, band)),
+              **tier_cols(sick, s0, 0.0))
     print(f"M0: sens {m0['sens']:.1%}, spec {m0['spec']:.1%}, AUC {m0['auc']:.4f}, referred {m0['referred']:.1%}")
     pool_scores = dict(zip(pool["image"], plain_scores(model, cache, pool["image"].tolist(), args.batch)))
     pool_sick = dict(zip(pool["image"], pool["sick"]))
@@ -261,7 +278,7 @@ def main():
     def row(method, score, rate, n, d, cutoff=cut, **extra):
         flag = unsure_flags(score, cutoff, band)
         return dict(rate=rate, n_setup=n, draw=d, method=method, **judge(sick, score, cutoff),
-                    **unsure_readouts(sick, score, cutoff, flag), **extra)
+                    **unsure_readouts(sick, score, cutoff, flag), **tier_cols(sick, score, cutoff - cut), **extra)
 
     for n in args.n_setup:
         for r in args.rates:
@@ -324,10 +341,16 @@ def main():
     cells = []
     for (method, n, r), g in draws.groupby(["method", "n_setup", "rate"]):
         c = {"method": method, "n_setup": int(n), "rate": float(r), "draws": len(g)}
-        for k in ("sens", "spec", "auc", "referred", "unsure_share", "sens_unsure_refer", "spec_unsure_refer"):
+        for k in ("sens", "spec", "auc", "referred", "unsure_share", "sens_unsure_refer", "spec_unsure_refer",
+                  "tier_missed", "tier_healthy_referred", "tier_cleared", "tier_unsure"):
+            if k not in g:                       # draws.csv written before the tier columns existed
+                continue
             c[k + "_median"] = float(g[k].median())
             c[k + "_p05"], c[k + "_p95"] = (float(v) for v in np.percentile(g[k], [5, 95]))
         c["safe_draw_rate"] = float((g["sens"] >= args.target_sensitivity).mean())
+        if "tier_missed" in g:
+            # tiers keep their promise in a draw when at most alpha_sick of the sick photos are "clear"
+            c["tier_safe_draw_rate"] = float((g["tier_missed"] <= args.alpha_sick).mean())
         # What a clinic whose patients are sick at rate r would refer (sens and spec do not
         # depend on the scored half's own sick share): r * sens + (1 - r) * (1 - spec).
         at_rate = r * g["sens"] + (1 - r) * (1 - g["spec"])

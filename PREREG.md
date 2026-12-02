@@ -104,3 +104,39 @@ Three methods added (none reads a grade; knobs are published defaults, not tuned
 M6-M8 are secondary (no verdicts) until a hypothesis about them is registered here before the run.
 Run plan: `clinic_suite.py` runs every method on the three open clinics (DeepDRiD train+eval, SUSTech-SYSU,
 Paraguay) at p = 5, 10, 20% with 20 draws (N = 200; Paraguay N = 50, its pool has only ~95 non-referable photos).
+
+**3 (2026-12-02, before any real clinic photo was scored by exp15 or kexp8; proposed in a pull request, registered
+when merged).** Additions only: no earlier hypothesis, rule or knob changes. Developed on a CPU stand-in model
+(trained on SUSTech-SYSU + Paraguay, 256 px; its numbers are not results) judged against the quality labels of
+DeepDRiD's OPEN part, so DeepDRiD's open part cannot confirm anything below.
+- **Three answers ("conformal tiers"), secondary readout of E1-E4** (`site_study.py` `tier_*` columns,
+  `screen.py --unsure-rule conformal`): "clear" if the score is below t_sick, "refer" if above t_healthy, "unsure"
+  otherwise; t_sick = the k-th lowest sick EyePACS validation score with k = floor(0.05 (n_sick + 1)), t_healthy the
+  same from the top of the healthy scores (alpha_sick = alpha_healthy = 0.05, fixed now). Methods that move the
+  cutoff (M4, M7, M8, REF) move both tier cutoffs by the same amount. Reported per cell, no verdict: share of sick
+  photos told "clear" (the promise: <= 5% on EyePACS-like photos, at any disease rate), share of all photos cleared
+  and unsure, and the share of draws keeping the promise. Expectation stated now: a camera that pushes scores up
+  (the Messidor-2 / APTOS / IDRiD pattern) keeps the promise but clears few photos; whatever pulls scores down
+  (AdaBN at low disease rates in the pilot) can break it. The tiers do not fix a camera shift; they inherit it.
+- **Quality gate version 2** (`quality_check.py`, `screen.py`), knobs fixed now and set on EyePACS only:
+  picture checks at the 0.5% tails of validation photos (broken photos only); a quality score = ridge logistic
+  regression (l2 10, standardized inputs) on the 512 pooled features + eye area + detail, fitted on EyeQ photos of
+  exp15's TRAINING patients ("Reject" vs the rest), limit = 95th percentile of VALIDATION-patient "Good" photos,
+  EyeQ photos of TEST patients never opened; "unfamiliar" = Mahalanobis distance to the nearer of two training
+  centres (not referable / referable), 1% tail. At a clinic (`screen.py setup` defaults): the gate reads the
+  UNADAPTED network's features, and the quality-score and unfamiliar limits are placed on the set-up photos so each
+  flags the same share as on EyePACS validation (`--gate-limits site`). Why these defaults (stand-in, development):
+  limits fixed on the training cameras flagged 16-41% of DeepDRiD's photos, good ones included, and 99% when fed
+  AdaBN-adapted features; with site limits 6%, low-quality photos twice as often as good ones (8.1% vs 4.1%), sick
+  photos less often than healthy ones (4.1% vs 7.8%).
+- **Gate hypotheses for the final screener run on DeepDRiD's SEALED part (S5)**, registered now (photos with
+  DeepDRiD "Overall quality" 0 = low, 1 = good; patient-bootstrap 95% ranges; exp15 with the gate as above):
+  - **G1** the gate flags low-quality photos more often than good ones: flag rate(low) - flag rate(good) has a
+    95% range above 0.
+  - **G2** the gate is not a disease detector: flag rate(sick) - flag rate(healthy) has a 95% upper bound below
+    +0.05.
+  - Secondary, no verdict: AUC of the quality score for low quality and for sick; the same with "clarity <= 4" as
+    the low-quality label; DR AUC on passed vs flagged photos. Caveat stated now: DeepDRiD calls 53% of its photos
+    low quality and the stand-in's DR AUC was NOT lower on them, so its label means "not ideal" more than
+    "unreadable"; EyeQ's "Reject" on validation patients is the closer test of "cannot read" (reported when the
+    gate is fitted, before S5).

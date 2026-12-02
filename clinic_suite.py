@@ -149,6 +149,11 @@ def clinic_rows(name, folder, report_only):
         row["share_draws_sens_ge_85"] = float((g["sens"] >= 0.85).mean())
         if "est_error" in g and g["est_error"].notna().any():
             row["est_error_median"] = float(g["est_error"].median())
+        if "tier_missed" in g:                                           # conformal tiers (amendment 3)
+            for k in ("tier_missed", "tier_cleared", "tier_unsure", "tier_healthy_referred"):
+                row[k + "_median"] = float(g[k].median())
+            alpha = res.get("reference", {}).get("tier_alpha_sick", 0.05)
+            row["tier_safe_draw_rate"] = float((g["tier_missed"] <= alpha).mean())
         rows.append(row)
         if method == "M1":                                               # M0: one number, no draws
             m0 = res["m0"]
@@ -156,7 +161,12 @@ def clinic_rows(name, folder, report_only):
                          "rate": float(rate), "draws": 0, "sens_median": m0["sens"], "spec_median": m0["spec"],
                          "auc_median": m0["auc"],
                          "referred_at_rate_median": rate * m0["sens"] + (1 - rate) * (1 - m0["spec"]),
-                         "safe_draw_rate": float(m0["sens"] >= 0.90)})
+                         "safe_draw_rate": float(m0["sens"] >= 0.90),
+                         **({"tier_missed_median": m0["tier_missed"], "tier_cleared_median": m0["tier_cleared"],
+                             "tier_unsure_median": m0["tier_unsure"],
+                             "tier_healthy_referred_median": m0["tier_healthy_referred"],
+                             "tier_safe_draw_rate": float(m0["tier_missed"] <= res.get("reference", {}).get(
+                                 "tier_alpha_sick", 0.05))} if "tier_missed" in m0 else {})})
     return rows
 
 
@@ -189,6 +199,23 @@ def markdown(summary, settings):
                              f"{pct(c['referred_at_rate_median'])}%")
             lines.append(f"| {method} {METHOD_NAMES.get(method, '')} | " + " | ".join(cells) + " |")
         lines.append("")
+        if "tier_missed_median" in g and g["tier_missed_median"].notna().any():
+            lines += ["Three answers (conformal tiers, amendment 3): sick photos told clear / all photos cleared / "
+                      "all photos unsure (%), then [share of draws keeping 'sick told clear' <= alpha].", "",
+                      "| Method | " + " | ".join(f"{r:.0%} sick: missed / cleared / unsure [kept]" for r in rates) + " |",
+                      "|---|" + "---|" * len(rates)]
+            for method in sorted(g["method"].unique(), key=lambda m: order.get(m, 99)):
+                cells = []
+                for r in rates:
+                    c = g[(g["method"] == method) & (g["rate"] == r)]
+                    if not len(c) or pd.isna(c.iloc[0].get("tier_missed_median")):
+                        cells.append("")
+                        continue
+                    c = c.iloc[0]
+                    cells.append(f"{pct(c['tier_missed_median'])} / {pct(c['tier_cleared_median'])} / "
+                                 f"{pct(c['tier_unsure_median'])} [{pct(c['tier_safe_draw_rate'])}%]")
+                lines.append(f"| {method} {METHOD_NAMES.get(method, '')} | " + " | ".join(cells) + " |")
+            lines.append("")
     fresh = summary[~summary["report_only"]]
     n_fresh = fresh["clinic"].nunique()
     common = [r for r in rates if fresh[fresh["rate"] == r]["clinic"].nunique() == n_fresh]

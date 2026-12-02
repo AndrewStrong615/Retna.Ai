@@ -13,6 +13,13 @@ shared by site_study.py (the measurements, E1-E4 of PREREG.md) and screen.py (th
     disease rate.
   - unsure_band / unsure_flags: the "unsure, refer" output: a band around the cutoff, sized on
     EyePACS validation, plus disagreement between the 8 TTA views.
+  - conformal_cutoffs / tiers / tier_readouts: the "unsure, refer" output done with
+    per-class (Mondrian) split conformal prediction: two cutoffs from EyePACS validation with a
+    stated miss rate per class that does not depend on the clinic's disease rate.
+  - fit_logistic / logistic_logit: a small ridge logistic regression (Newton's method), used
+    by the quality gate's learned "can this photo be read?" score.
+  - fit_class_clouds / class_distance: the "unfamiliar photo" distance measured to the nearest
+    of several clouds (healthy, sick), so disease itself does not look unusual.
 None of these reads a grade from the clinic.
 """
 
@@ -198,6 +205,142 @@ def unsure_readouts(sick, score, cut, flag):
             "spec_unsure_refer": float((~refer2[~sick]).mean()) if (~sick).any() else float("nan")}
 
 
+# ---------------------------------------------------------------- "unsure, refer", conformal version
+
+def conformal_cutoffs(ref_scores, ref_sick, alpha_sick=0.05, alpha_healthy=0.05):
+    """
+    Two cutoffs from graded REFERENCE eyes (EyePACS validation), one per class (Mondrian split
+    conformal prediction; Vovk et al. 2005, Angelopoulos & Bates 2021 for a gentle introduction).
+
+    For each new eye the screener keeps a SET of plausible answers:
+      "sick"    is plausible if score >= t_sick,    t_sick    = a low score among the sick eyes;
+      "healthy" is plausible if score <= t_healthy, t_healthy = a high score among the healthy eyes.
+    t_sick is the k-th lowest sick reference score with k = floor(alpha_sick * (n_sick + 1)). If
+    the reference eyes and a new sick eye are exchangeable (same camera, same disease mix WITHIN
+    the sick class), the new eye's score falls below the k-th lowest of n reference scores with
+    probability k / (n + 1) <= alpha_sick. So at most alpha_sick of sick eyes are ever told
+    "clear" (only "healthy" plausible). The same holds for healthy eyes and "refer".
+
+    Why per class: the promise is about sick eyes alone and healthy eyes alone, so it does NOT
+    depend on how many of a clinic's patients are sick (5% or 60%). A single cutoff for 90%
+    sensitivity keeps its sensitivity at any rate too, but says nothing about which eyes are
+    borderline; this rule gives the borderline zone a size that follows from two stated error
+    rates instead of a hand-picked band width. A new CAMERA breaks the exchangeability (scores
+    move); that is what AdaBN is for, and what the clinic studies measure.
+
+    Returns (t_sick, t_healthy). k = 0 means the class is always plausible (cutoff -inf / +inf).
+    """
+    s = np.asarray(ref_scores, dtype=np.float64)
+    y = np.asarray(ref_sick, dtype=bool)
+    sick_sorted = np.sort(s[y])                               # ascending
+    healthy_sorted = np.sort(s[~y])[::-1]                     # descending
+    k_s = int(np.floor(alpha_sick * (len(sick_sorted) + 1)))
+    k_h = int(np.floor(alpha_healthy * (len(healthy_sorted) + 1)))
+    t_sick = float(sick_sorted[k_s - 1]) if k_s >= 1 else -np.inf
+    t_healthy = float(healthy_sorted[k_h - 1]) if k_h >= 1 else np.inf
+    return t_sick, t_healthy
+
+
+def tiers(score, t_sick, t_healthy):
+    """
+    Each eye's answer from its set of plausible classes:
+      only "healthy" plausible  (score < t_sick and score <= t_healthy)  -> "clear"
+      only "sick" plausible     (score >= t_sick and score > t_healthy)  -> "refer"
+      both plausible, or neither (an eye between the two classes' usual scores) -> "unsure"
+    "unsure" goes to a person (a grader), so in the screener it is "unsure, refer".
+    """
+    s = np.asarray(score, dtype=np.float64)
+    sick_ok, healthy_ok = s >= t_sick, s <= t_healthy
+    return np.where(healthy_ok & ~sick_ok, "clear", np.where(sick_ok & ~healthy_ok, "refer", "unsure"))
+
+
+def tier_readouts(sick, tier):
+    """
+    How the three answers behave on graded photos:
+      missed      share of sick photos told "clear" (the promise: <= alpha_sick);
+      sens_any    1 - missed: sick photos that reach a person (unsure or refer);
+      healthy_referred  share of healthy photos told "refer" outright (promise: <= alpha_healthy);
+      cleared     share of ALL photos told "clear" (the workload the screener removes);
+      unsure      share of all photos sent to a grader as unsure;
+      spec_clear  share of healthy photos told "clear";
+      sick_in_unsure  share of the unsure photos that are sick.
+    """
+    sick = np.asarray(sick, dtype=bool)
+    tier = np.asarray(tier)
+    clear, unsure, refer = tier == "clear", tier == "unsure", tier == "refer"
+    nan = float("nan")
+    return {"missed": float(clear[sick].mean()) if sick.any() else nan,
+            "sens_any": float((~clear[sick]).mean()) if sick.any() else nan,
+            "healthy_referred": float(refer[~sick].mean()) if (~sick).any() else nan,
+            "spec_clear": float(clear[~sick].mean()) if (~sick).any() else nan,
+            "cleared": float(clear.mean()), "unsure": float(unsure.mean()), "refer_share": float(refer.mean()),
+            "sick_in_unsure": float(sick[unsure].mean()) if unsure.any() else nan}
+
+
+# ---------------------------------------------------------------- quality gate building blocks
+
+def fit_logistic(X, y, l2=1.0, iters=100, sample_weight=None):
+    """
+    Ridge logistic regression, written out: P(y = 1 | x) = sigmoid(w . z + b) with
+    z = (x - mu) / sd (each input column standardized on the fitting photos). Fitted by Newton's
+    method on   sum_i weight_i * logloss_i + l2/2 * |w|^2   (b is not penalized).
+    With 512 features and a few thousand photos, l2 keeps the weights from chasing noise.
+    Returns a dict {w, b, mu, sd} (numpy), read by logistic_logit.
+    """
+    X = np.asarray(X, dtype=np.float64)
+    y = np.asarray(y, dtype=np.float64)
+    sw = np.ones(len(y)) if sample_weight is None else np.asarray(sample_weight, dtype=np.float64)
+    mu, sd = X.mean(axis=0), X.std(axis=0) + 1e-8
+    Z = np.hstack([(X - mu) / sd, np.ones((len(X), 1))])        # last column: the intercept
+    w = np.zeros(Z.shape[1])
+    pen = np.full(Z.shape[1], float(l2))
+    pen[-1] = 0.0
+    for _ in range(iters):
+        p = 1 / (1 + np.exp(-np.clip(Z @ w, -30, 30)))
+        grad = Z.T @ (sw * (p - y)) + pen * w
+        hess = (Z * (sw * p * (1 - p))[:, None]).T @ Z + np.diag(pen) + 1e-9 * np.eye(len(w))
+        step = np.linalg.solve(hess, grad)
+        w -= step
+        if np.abs(step).max() < 1e-8:
+            break
+    return {"w": w[:-1], "b": float(w[-1]), "mu": mu, "sd": sd}
+
+
+def logistic_logit(X, fit):
+    """The fitted model's logit w . z + b for each row of X (higher = more likely y = 1)."""
+    Z = (np.asarray(X, dtype=np.float64) - fit["mu"]) / fit["sd"]
+    return Z @ fit["w"] + fit["b"]
+
+
+def fit_class_clouds(f, group, shrink=0.1):
+    """
+    "Unfamiliar photo" reference that does not treat disease as unusual (Lee et al. 2018 use
+    exactly this form: one centre per class, one shared covariance).
+    The single cloud of quality_check.fit_cloud is centred on the AVERAGE training photo; most
+    training photos are healthy, so a photo full of lesions lands far out and gets flagged as
+    "not a photo I know" (the pilot's gate sent many sick photos to cannot_read). Here every
+    group (e.g. not referable / referable) gets its own centre, the spread around the centres is
+    pooled into one covariance (shrunk toward a sphere like fit_cloud), and a photo's distance is
+    to its NEAREST centre (class_distance).
+    Returns (means: (k, d), precision: (d, d)).
+    """
+    f = np.asarray(f, dtype=np.float64)
+    group = np.asarray(group)
+    labels = sorted(set(group.tolist()))
+    means = np.stack([f[group == g].mean(axis=0) for g in labels])
+    centred = np.concatenate([f[group == g] - means[i] for i, g in enumerate(labels)])
+    cov = centred.T @ centred / max(len(f) - len(labels), 1)
+    target = np.eye(f.shape[1]) * np.trace(cov) / f.shape[1]
+    return means, np.linalg.inv((1 - shrink) * cov + shrink * target)
+
+
+def class_distance(f, means, precision):
+    """Mahalanobis distance from each photo to the nearest of the group centres."""
+    f = np.asarray(f, dtype=np.float64)
+    d2 = np.stack([np.einsum("ij,jk,ik->i", f - m, precision, f - m) for m in np.asarray(means)], axis=1)
+    return np.sqrt(d2.min(axis=1).clip(min=0))
+
+
 def _checks():
     """CPU checks (run by selftest.py)."""
     rng = np.random.default_rng(0)
@@ -239,6 +382,39 @@ def _checks():
     half = blended_adabn(net, xs, torch.device("cpu"), n_setup=64, prior_n=64)
     out["blended AdaBN: the first layer's blend sits halfway (nothing before it changed)"] = torch.allclose(
         half[1].running_mean, (net[1].running_mean + full[1].running_mean) / 2, atol=1e-5)
+    # Conformal tiers: on fresh draws from the same two score distributions, at most alpha of
+    # each class is told the wrong sure answer, at ANY disease rate.
+    t_s, t_h = conformal_cutoffs(score, sick, 0.05, 0.05)
+    for rate in (0.05, 0.5):
+        n_s = int(20000 * rate)
+        new = np.concatenate([rng.normal(-1.5, 1, 20000 - n_s), rng.normal(2, 1, n_s)])
+        new_sick = np.r_[np.zeros(20000 - n_s, bool), np.ones(n_s, bool)]
+        r = tier_readouts(new_sick, tiers(new, t_s, t_h))
+        out[f"conformal tiers miss <= 5% (+1 point) of sick eyes at {rate:.0%} sick"] = r["missed"] <= 0.06
+        out[f"conformal tiers refer <= 5% (+1 point) of healthy eyes at {rate:.0%} sick"] = r["healthy_referred"] <= 0.06
+    k = int(np.floor(0.05 * (5000 + 1)))
+    out["conformal sick cutoff is the k-th lowest sick score"] = t_s == np.sort(s_s)[k - 1]
+    out["tiers: clear < t_sick, refer > t_healthy"] = list(tiers(np.array([-9.0, 9.0]), t_s, t_h)) == ["clear", "refer"]
+    # Ridge logistic regression finds a planted direction.
+    X = rng.normal(0, 1, (3000, 5))
+    y = (X[:, 1] - X[:, 3] + rng.normal(0, 0.5, 3000)) > 0
+    fit = fit_logistic(X, y, l2=1.0)
+    out["logistic regression: planted features get the big weights"] = (
+        set(np.argsort(-np.abs(fit["w"]))[:2].tolist()) == {1, 3} and fit["w"][1] > 0 > fit["w"][3])
+    # Class clouds: a far-out "sick" group is not unusual once it has its own centre.
+    h = rng.normal(0, 1, (2000, 8))
+    s_far = rng.normal(0, 1, (500, 8)) + 6.0
+    g = np.r_[np.zeros(2000), np.ones(500)]
+    means, prec = fit_class_clouds(np.vstack([h, s_far]), g)
+    new_sick = rng.normal(0, 1, (200, 8)) + 6.0
+    allf = np.vstack([h, s_far])
+    one_mean = allf.mean(axis=0, keepdims=True)
+    one_prec = np.linalg.inv(np.cov(allf.T) * 0.9 + 0.1 * np.eye(8) * np.trace(np.cov(allf.T)) / 8)
+    out["class clouds: sick photos near their own centre (closer than to one shared cloud)"] = (
+        class_distance(new_sick, means, prec).mean() < 4.0
+        and class_distance(new_sick, means, prec).mean() < class_distance(new_sick, one_mean, one_prec).mean())
+    out["class clouds: a photo far from both centres is still far"] = class_distance(
+        np.full((1, 8), -10.0), means, prec)[0] > 10.0
     return out
 
 
