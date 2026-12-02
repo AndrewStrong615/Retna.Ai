@@ -687,8 +687,22 @@ def test_end_to_end(tmp):
     pd.DataFrame({"image": [pd.read_csv(clinic_csv)["image"].iloc[3]]}).to_csv(sealed_csv, index=False)
     code_t2, log_t2 = run(study_args[:-2] + ["--out", os.path.join(tmp, "study2")])
     check("site_study.py: every method recorded per draw, sealed photos refused",
-          code_t == 0 and {"M1", "M2", "M3", "M5", "REF", "M4+0.00"} <= methods
+          code_t == 0 and {"M1", "M2", "M3", "M5", "M6", "M7", "M8", "REF", "M4+0.00"} <= methods
           and code_t2 != 0 and "sealed" in log_t2)
+    # clinic_suite.py: one command over several clinics, shared validation pass, summary tables, resume.
+    suite = os.path.join(tmp, "suite")
+    suite_args = ["clinic_suite.py", "--run", sim_run, "--val-images", sim_img, "--out", suite,
+                  "--add", "synthA", clinic_csv, sim_img, "12", "--add", "synthB", clinic_csv, sim_img, "10",
+                  "--rates", "0.1", "0.4", "--draws", "1", "--batch", "8", "--tent-batch", "8"]
+    code_c, log_c = run(suite_args)
+    if code_c != 0:
+        print(log_c[-3000:])
+    summ = pd.read_csv(os.path.join(suite, "summary.csv")) if code_c == 0 else None
+    code_c2, log_c2 = run(suite_args)                       # both clinics finished: skipped, summary rebuilt
+    check("clinic_suite.py: every clinic x method x rate summarized, validation scored once, finished clinics skipped",
+          code_c == 0 and set(summ["clinic"]) == {"synthA", "synthB"} and {"M0", "M6", "M7", "REF"} <= set(summ["method"])
+          and log_c.count("Validation scores from") == 1 and os.path.exists(os.path.join(suite, "summary.md"))
+          and code_c2 == 0 and log_c2.count("finished earlier") == 2)
     code_u, log_u = run(["tta.py", "--run", sim_run, "--images", sim_img, "--workers", "0"])
     site = os.path.join(tmp, "site_screen")
     answers = os.path.join(tmp, "answers.csv")

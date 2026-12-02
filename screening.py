@@ -16,6 +16,8 @@ shared by site_study.py (the measurements, E1-E4 of PREREG.md) and screen.py (th
 None of these reads a grade from the clinic.
 """
 
+import copy
+
 import numpy as np
 import torch
 
@@ -32,12 +34,67 @@ def blend_batchnorm(adapted, source, n_setup, prior_n):
     (external_test.adapt_batchnorm); it is changed in place and returned.
     """
     w = prior_n / (prior_n + n_setup)
+    # NOTE: mixing every layer at once like this, after all layers were re-measured together,
+    # is NOT what M2 uses any more (see blended_adabn below): each layer's clinic statistics
+    # were measured with the layers before it FULLY adapted, so the blend is inconsistent.
     src = [m for m in source.modules() if isinstance(m, torch.nn.BatchNorm2d)]
     dst = [m for m in adapted.modules() if isinstance(m, torch.nn.BatchNorm2d)]
     with torch.no_grad():
         for s, d in zip(src, dst):
             d.running_mean.mul_(1 - w).add_(w * s.running_mean.to(d.running_mean.device))
             d.running_var.mul_(1 - w).add_(w * s.running_var.to(d.running_var.device))
+    return adapted
+
+
+def blended_adabn(model, batches, device, n_setup, prior_n):
+    """
+    M2, done layer by layer (fixes a pilot bug, 2026-12-01). The pilot re-measured all 20
+    BatchNorm layers at once (plain AdaBN) and only then mixed each layer with EyePACS's
+    statistics. But layer k's clinic statistics had been measured on the output of layers
+    1..k-1 FULLY adapted, while at scoring time those layers are only partly adapted (blended).
+    The mismatch piles up layer after layer, and the pilot's M2 referred more photos than both
+    M0 and M1, which a true blend of the two should not do.
+
+    Here every layer is measured on what it will really see:
+      for each BatchNorm layer, in the network's order:
+        1. measure its mean/variance on the set-up photos (cumulative average), with every
+           EARLIER layer already holding its final blended statistics and every LATER layer
+           still holding EyePACS's;
+        2. blend: w * EyePACS + (1 - w) * clinic, w = prior_n / (prior_n + n_setup).
+    Cost: one pass over the set-up photos per BatchNorm layer (20 for ResNet-18). Nothing is
+    trained and no grade is read. With prior_n = 0 this is AdaBN measured layer by layer (close
+    to, but not bit-equal to, external_test.adapt_batchnorm, which measures every layer in one
+    pass while normalizing each batch with that batch's own statistics); with a huge prior_n
+    the model is unchanged.
+    `batches` is a list of input tensors (the set-up photos, already normalized).
+    """
+    w = prior_n / (prior_n + n_setup)
+    adapted = copy.deepcopy(model).eval()
+    bns = [m for m in adapted.modules() if isinstance(m, torch.nn.BatchNorm2d)]
+
+    class _Measured(Exception):
+        """Raised right after the measuring layer ran: the rest of the network is not needed,
+        which roughly halves the cost of the 20 passes."""
+
+    def stop(module, inputs, output):
+        raise _Measured
+
+    with torch.no_grad():
+        for bn in bns:
+            src_mean, src_var = bn.running_mean.clone(), bn.running_var.clone()
+            bn.reset_running_stats()
+            bn.momentum = None                  # cumulative average over the set-up photos
+            bn.train()                          # only THIS layer measures; all others are in eval mode
+            hook = bn.register_forward_hook(stop)
+            for x in batches:
+                try:
+                    adapted(x.to(device))
+                except _Measured:
+                    pass
+            hook.remove()
+            bn.eval()
+            bn.running_mean.mul_(1 - w).add_(w * src_mean)
+            bn.running_var.mul_(1 - w).add_(w * src_var)
     return adapted
 
 
@@ -70,6 +127,13 @@ def em_prevalence(score, platt, train_prior, iters=200, tol=1e-8):
         p_i' = q p_i / pi0 / (q p_i / pi0 + (1 - q)(1 - p_i) / (1 - pi0)),
     and q itself must equal the mean of the p_i'. Start at pi0 and repeat until it settles.
     Returns the estimated share of sick photos in the batch.
+
+    The scores MUST come from the same network the Platt fit was made on (the UNADAPTED
+    model, EyePACS statistics). The pilot fed it scores after AdaBN; AdaBN re-centres every
+    batch on itself, so the batch always looks "average" and the estimate sat near one value
+    (~60%) whatever the true rate. Scores of the unadapted model still carry the camera
+    shift (a new camera pushes them up, so the estimate runs high): that is the honest
+    weakness of this method, and what the study measures.
     """
     a, b = platt
     p = 1 / (1 + np.exp(-(a * np.asarray(score, dtype=np.float64) + b)))
@@ -159,6 +223,22 @@ def _checks():
     m_src, m_ad = torch.nn.Sequential(a), torch.nn.Sequential(b)
     blend_batchnorm(m_ad, m_src, n_setup=100, prior_n=100)
     out["blended BatchNorm with prior = N sits halfway"] = torch.allclose(b.running_mean, torch.full((3,), 2.0))
+    # Sequential blended AdaBN: huge prior = unchanged model; prior 0 = AdaBN (layer by layer).
+    torch.manual_seed(0)
+    net = torch.nn.Sequential(torch.nn.Conv2d(3, 4, 3), torch.nn.BatchNorm2d(4), torch.nn.ReLU(),
+                              torch.nn.Conv2d(4, 4, 3), torch.nn.BatchNorm2d(4)).eval()
+    xs = [torch.randn(16, 3, 12, 12) * 2 + 1 for _ in range(4)]
+    same = blended_adabn(net, xs, torch.device("cpu"), n_setup=64, prior_n=1e12)
+    out["blended AdaBN with a huge prior leaves the model unchanged"] = all(
+        torch.allclose(v, same.state_dict()[k]) for k, v in net.state_dict().items()
+        if not k.endswith("num_batches_tracked"))
+    full = blended_adabn(net, xs, torch.device("cpu"), n_setup=64, prior_n=0)
+    h = torch.cat([full(x) for x in xs])
+    out["blended AdaBN with prior 0 centres the last layer on the set-up photos"] = (
+        h.mean(dim=(0, 2, 3)) - full[4].bias).abs().max() < 1e-4
+    half = blended_adabn(net, xs, torch.device("cpu"), n_setup=64, prior_n=64)
+    out["blended AdaBN: the first layer's blend sits halfway (nothing before it changed)"] = torch.allclose(
+        half[1].running_mean, (net[1].running_mean + full[1].running_mean) / 2, atol=1e-5)
     return out
 
 
