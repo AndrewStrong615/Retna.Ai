@@ -82,6 +82,55 @@ class GeM(nn.Module):
         return F.adaptive_avg_pool2d(x, 1).pow(1.0 / p)
 
 
+class MixStyle(nn.Module):
+    """
+    Cross-mix the "look" of the photos in a batch, keep what they show (Zhou et al. 2021,
+    "Domain Generalization with MixStyle"; written by hand here).
+
+    Inside the network every photo becomes stacks of feature maps. For one photo, the
+    average and the spread of each feature map (its mean and standard deviation over all
+    positions) mostly say HOW the photo was taken: brighter or dimmer, sharper or softer,
+    another camera's colours. WHERE the strong spots are says WHAT is in it (vessels,
+    haemorrhages). The IDRiD AdaBN result points the same way: re-measuring only these
+    statistics took specificity at the EyePACS cutoff from 40% to 75%, so the camera shift
+    sits largely in them.
+
+    During training, with probability p for a batch, every photo's feature maps are first
+    stripped of their own mean and spread (standardized), then given a blend of its own and
+    those of ANOTHER photo in the batch, often from another camera or (with --quality-mix)
+    a photo with a made-up camera fault:
+
+        new = (x - mean_x) / std_x * std_mix + mean_mix,
+        mean_mix = lam * mean_x + (1 - lam) * mean_partner  (std_mix alike)
+
+    lam is drawn per photo from Beta(alpha, alpha); with alpha = 0.1 most draws sit near 0 or
+    1, so a photo usually keeps mostly its own look or mostly takes the partner's. The grade
+    stays the photo's own: the network learns that a borrowed look does not change the answer.
+
+    No weights and no stored numbers, so best.pt is unchanged and every other tool loads it as
+    before. At evaluation (model.eval()) it does nothing. The statistics are treated as fixed
+    numbers for the gradients (detach), as in the paper, and computed in float32 (mixed
+    precision would lose digits in the spread).
+    """
+
+    def __init__(self, p=0.5, alpha=0.1, eps=1e-6):
+        super().__init__()
+        self.p, self.alpha, self.eps = p, alpha, eps
+
+    def forward(self, x):
+        if not self.training or self.p <= 0 or x.size(0) < 2 or torch.rand(1).item() > self.p:
+            return x
+        dtype = x.dtype
+        x = x.float()
+        mean = x.mean(dim=(2, 3), keepdim=True).detach()
+        std = (x.var(dim=(2, 3), keepdim=True) + self.eps).sqrt().detach()
+        lam = torch.distributions.Beta(self.alpha, self.alpha).sample((x.size(0), 1, 1, 1)).to(x.device)
+        partner = torch.randperm(x.size(0), device=x.device)   # each photo borrows from a random other one
+        mean_mix = lam * mean + (1 - lam) * mean[partner]
+        std_mix = lam * std + (1 - lam) * std[partner]
+        return ((x - mean) / std * std_mix + mean_mix).to(dtype)
+
+
 class RetinaResNet(nn.Module):
     """
     stem   -> quickly shrinks the image 4x and detects simple features
@@ -116,6 +165,9 @@ class RetinaResNet(nn.Module):
         self.pool = nn.AdaptiveAvgPool2d(1) if pool == "avg" else GeM()
         self.dropout = nn.Dropout(dropout)       # randomly zeroes features during training to fight overfitting
         self.head = nn.Linear(in_ch, num_outputs)
+        # train.py --mixstyle sets this to a MixStyle module. None (the default, and what every
+        # other tool builds) runs the network exactly as before.
+        self.mix = None
         self._init_weights()
 
     def _init_weights(self):
@@ -142,7 +194,17 @@ class RetinaResNet(nn.Module):
 
     def forward(self, x):
         x = self.stem(x)
-        x = self.stages(x)
+        if self.mix is None or not self.training:     # evaluation: exactly the old path
+            x = self.stages(x)
+        else:
+            # MixStyle after the stem and the first two stages only: early feature maps carry
+            # the photo's look (colour, contrast, sharpness); the last stages carry what the
+            # network has recognized, which should not be blended (as in Zhou et al.).
+            x = self.mix(x)
+            for i, stage in enumerate(self.stages):
+                x = stage(x)
+                if i < 2:
+                    x = self.mix(x)
         x = self.pool(x).flatten(1)
         x = self.dropout(x)
         return self.head(x).squeeze(1)           # one raw score per image

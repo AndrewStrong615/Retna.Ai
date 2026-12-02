@@ -65,6 +65,22 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   (`CUDA_VISIBLE_DEVICES=-1`, `--workers 0`, 3 synthetic epochs; on the GPU even the old code differs run to run).
   bench.py at 512 px, 8 helpers: loading 229 img/s standard vs 151 strong (GPU alone ~175-180), so strong makes
   loading the limit, close to exp16's real 147 img/s. If exp17 shows data waits, try `--workers 12` (16 threads).
+  `--mixstyle P` (off = 0, the old network; checked: byte-identical predictions on CPU with both switches off): with
+  chance P per batch, each photo's feature-map means and spreads (its "look": camera, brightness, sharpness) are
+  blended with another photo's of the batch, after the stem and stages 1-2 (hand-written `MixStyle` in model.py,
+  Zhou et al. 2021, Beta(0.1, 0.1) weights). No weights, so best.pt and every tool are unchanged; off in eval mode.
+  `--quality-mix S` (off = 0): in every batch, round(S x batch) photos get ONE made-up camera fault on the GPU
+  (quality_mix.py), the rest stay clean. Both recorded in config.json.
+- `quality_mix.py`: made-up camera faults on preprocessed photos, hand-written in torch (GPU): blur, low resolution,
+  haze + noise, glare, bright rim crescent, dark shadow, JPEG (8x8 cosine transform + the standard tables, checked
+  against Pillow). `QualityMix` (training, random milder strengths than quality_check.degrade) and `FIXED` (middle
+  strengths for robustness.py). Background outside the eye restored. `python quality_mix.py` = CPU checks (selftest).
+- `robustness.py` (validation only): `score --run R --images <its photos> [--eyeq-labels ...] --out R_robust` scores
+  the run's validation eyes clean and under each FIXED fault + the E0 camera (AUC, AUC lost, sens/spec/referred at
+  the clean 90%-sensitivity cutoff) and, with EyeQ labels, splits the clean scores by real EyeQ quality (good /
+  usable / reject / lower = usable + reject). Self-check: clean AUC = val_predictions.csv within 0.002. `compare A B`:
+  patient bootstrap of B - A for every readout. Faults are in-distribution for a --quality-mix run, so EyeQ is the
+  fair quality test.
 - `compare_external.py A B`: paired comparison of two `external_test.py` folders scored on the SAME photos (patient
   bootstrap of the differences in AUC, sensitivity and specificity, each system at its own cutoffs). Self-check:
   recomputes each folder's own numbers with the same resamples and refuses if they differ from its
@@ -829,6 +845,22 @@ Laptop steps (exp15): (1) `python quality_check.py fit --run runs\exp15 --images
 (2) `python gate_study.py --run runs\exp15 --clinic-labels ...\deepdrid\deepdrid_labels.csv --clinic-images
 ...\deepdrid\processed_512_enhanced_tight --out runs\gate_deepdrid_exp15` (development set, report only);
 (3) `clinic_suite.py` as before: the three-answer table now comes with it.
+
+## exp18 plan: quality and camera mixing (PREREG amendment 4; fixed BEFORE the run)
+
+Why: AdaBN fixed most of IDRiD's shift at set-up time, which says the camera shift sits in the feature statistics.
+exp18 tries the training-time answer: show the network, inside every batch, photos whose look has been cross-mixed
+(`--mixstyle 0.5`: each photo borrows another photo's feature means/spreads) and photos with a made-up camera fault
+next to clean ones (`--quality-mix 0.3`). Unlike exp17's `--aug strong` (every photo changed, on the CPU: -0.006 on
+validation, loading-bound), 70% of each batch stays clean and both run on the GPU. One bundle, one run.
+Laptop steps: (0) `python bench.py --images ...\processed_512_enhanced_tight --size 512 --mixstyle 0.5 --quality-mix
+0.3` (GPU cost; expect a few % slower than exp15). (1) Baseline fragility, no training: `python robustness.py score
+--run runs\exp15 --images ...\processed_512_enhanced_tight --eyeq-labels ...\Label_EyeQ_train.csv
+...\Label_EyeQ_test.csv --out runs\exp15_robust`. (2) exp18 = exp15's exact command (see runs\exp15\config.json)
++ `--mixstyle 0.5 --quality-mix 0.3 --out runs\exp18` (~10.5-11 h). (3) Readout A: `analyze.py runs\exp15 runs\exp18
+--noise-floor 0.007` (not worse, else stop). (4) Readout B: `robustness.py score` for exp18 as in (1), then
+`robustness.py compare runs\exp15_robust runs\exp18_robust` (EyeQ "lower" AUC: range above 0 and gain > 0.007).
+(5) Report only, after exp15's registered clinic run: `clinic_suite.py` with exp18.
 
 ## Working with me
 

@@ -140,3 +140,25 @@ DeepDRiD's OPEN part, so DeepDRiD's open part cannot confirm anything below.
     low quality and the stand-in's DR AUC was NOT lower on them, so its label means "not ideal" more than
     "unreadable"; EyeQ's "Reject" on validation patients is the closer test of "cannot read" (reported when the
     gate is fitted, before S5).
+
+**4 (2026-12-02, before exp18 exists and before any stand-in result was read; proposed in a pull request,
+registered when merged).** A separate TRAINING arm, "quality and camera mixing". Additions only: E0-E4, S5, G1/G2 and
+every registered knob stay on exp15, unchanged; exp18 does not replace exp15 in any registered run.
+- **The change**: exp18 = the exp15 recipe + `--mixstyle 0.5 --quality-mix 0.3`, one bundle (its parts are not run
+  one by one on the laptop). MixStyle (model.py): the published defaults (chance 0.5 per batch, Beta(0.1, 0.1), after
+  the stem and stages 1-2). Quality mix (quality_mix.py): 30% of every batch, one fault each, ranges as in the code.
+  All fixed now, from the literature and the code, not tuned on any photo; CPU stand-ins ran only after this.
+- **Readout A (gate)**: EyePACS validation, `analyze.py runs\exp15 runs\exp18 --noise-floor 0.007`: must be NOT
+  WORSE (95% range lower bound > -0.007). If it fails, exp18 is scored on nothing else.
+- **Readout B (the question)**: `robustness.py score` on exp15 and exp18 with the EyeQ labels, then `robustness.py
+  compare`: AUC on validation photos EyeQ rates "usable" or "reject" (real poorer photos), exp18 - exp15. Called
+  "more robust to real poor photos" if the 95% range is above 0 AND the gain exceeds 0.007 (seed noise, as check 2).
+- **Secondary, no verdict**: AUC lost and specificity at the clean cutoff under each fixed fault and the E0 camera.
+  Caveat stated now: exp18 was trained on the same fault TYPES, so those numbers are partly in-distribution; the E0
+  camera (gamma is not in the fault list) and EyeQ are the fairer ones.
+- **Clinic arm, report only**: after exp15's registered `clinic_suite.py` run, the same suite with exp18 (same
+  clinics, draws and seeds). Prediction stated now: exp18's M0 (no set-up) specificity at the EyePACS cutoff is higher
+  than exp15's M0 on DeepDRiD and SUSTech-SYSU (a smaller camera shift), the M0-to-M1 (AdaBN) gap is smaller, and its
+  AUC is about the same. A training change that shrinks the shift and a set-up step that removes it are
+  complementary answers to the paper's question; neither result changes E1-E4's verdicts.
+- The label-free `quality_check.py --degrade` probe uses the same fault family, so a gate for exp18 uses the EyeQ probe.

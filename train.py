@@ -40,7 +40,8 @@ from torch.utils.data import DataLoader
 
 from data import (FundusDataset, SourceMixSampler, compute_mean_std, estimate_background, load_labels,
                   make_transforms, split_by_patient)
-from model import build_model
+from model import MixStyle, build_model
+from quality_mix import QualityMix
 
 REFERABLE_FROM = 2          # grade 2 (moderate) or worse = refer to a specialist
 NUM_GRADES = 5              # EyePACS grades 0..4
@@ -415,6 +416,14 @@ def main():
                    help="GPU only: alternative memory layout (slower on the RTX 5060; see bench.py)")
     p.add_argument("--cudnn-benchmark", type=int, choices=[0, 1], default=1,
                    help="GPU only: let cuDNN time its algorithms once and keep the fastest")
+    p.add_argument("--mixstyle", type=float, default=0.0,
+                   help="chance per batch of cross-mixing the photos' feature statistics (their 'look': camera, "
+                        "brightness, sharpness) between photos, after the stem and stages 1-2 (MixStyle, "
+                        "model.py). 0 = off (the old network); 0.5 is the published default")
+    p.add_argument("--quality-mix", type=float, default=0.0,
+                   help="share of every training batch given one made-up camera fault (blur, low resolution, "
+                        "haze + noise, glare, rim crescent, shadow, JPEG; quality_mix.py), on the GPU; the rest "
+                        "stay clean. 0 = off (the old loop)")
     p.add_argument("--extra-labels", nargs="+", default=None,
                    help="one or more CSVs (image,level) of more labeled photos, added to the TRAINING split "
                         "only, e.g. testLabels15.csv (EyePACS test folder grades) and ddr_labels.csv (DDR)")
@@ -435,6 +444,8 @@ def main():
     if args.source_mix is not None and len(args.source_mix) != 1 + len(args.extra_labels or []):
         raise SystemExit(f"--source-mix needs {1 + len(args.extra_labels or [])} shares: one for --images, then "
                          "one per --extra-labels dataset, in the same order.")
+    if not 0 <= args.mixstyle <= 1 or not 0 <= args.quality_mix <= 1:
+        raise SystemExit("--mixstyle and --quality-mix are shares from 0 (off) to 1.")
     if not 0 <= args.ema < 1:
         raise SystemExit(f"--ema {args.ema} must be 0 (off) or a decay below 1, e.g. 0.9998.")
 
@@ -587,6 +598,13 @@ def main():
     # ---------------- Model, loss, optimizer ----------------
     arch = {"depth": args.depth, "pool": args.pool, "dropout": args.dropout}
     model = build_model(**arch)
+    if args.mixstyle:
+        # Training only: MixStyle has no weights, so best.pt and every tool that loads it are
+        # unchanged, and model.eval() switches it off for validation and testing.
+        model.mix = MixStyle(p=args.mixstyle)
+    # --quality-mix: made-up camera faults on part of each batch, on the GPU after loading
+    # (quality_mix.py). Off: nothing is drawn, the loop is the old one.
+    quality_mix = QualityMix(args.quality_mix, mean, std) if args.quality_mix else None
     init_info = None
     if args.init:
         # Stage 2: start from weights this project pretrained itself (pretrain.py), not
@@ -673,6 +691,8 @@ def main():
             waited += time.time() - t_ready             # time spent waiting for the next batch
             x = x.to(device, non_blocking=True, memory_format=memory_format)
             g = g.to(device, non_blocking=True)
+            if quality_mix:
+                x = quality_mix(x)                         # some photos get a camera fault
             with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
                 s = model(x)                               # 1. forward: make predictions
             loss = loss_fn(s.float(), g)                   # 2. measure how wrong they are
