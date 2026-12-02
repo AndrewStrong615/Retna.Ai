@@ -862,6 +862,26 @@ Laptop steps: (0) `python bench.py --images ...\processed_512_enhanced_tight --s
 `robustness.py compare runs\exp15_robust runs\exp18_robust` (EyeQ "lower" AUC: range above 0 and gain > 0.007).
 (5) Report only, after exp15's registered clinic run: `clinic_suite.py` with exp18.
 
+CPU stand-ins (2026-12-02, development only, NOT results; seen AFTER amendment 4's knobs were written): ResNet-18 +
+GeM, 256 px, 30 epochs on SUSTech + Paraguay (1,384 photos), one arm per switch, plus a seed repeat of the baseline.
+Paired vs the baseline (seed 42); ranges by patient bootstrap. Outputs: `/mnt/project-files/quality_mix_cputest_2026-12-02/`.
+
+| Arm | Own val AUC (clean) | Fake blur AUC | Fake E0 camera AUC | DeepDRiD open AUC (plain) | DeepDRiD spec at val cutoff |
+|---|---|---|---|---|---|
+| baseline | 0.980 | 0.939 | 0.956 | 0.750 | 40.4% |
+| seed repeat (noise) | +0.000 [-0.005, +0.005] | -0.005 | -0.008 | -0.026 [-0.037, -0.015] | 41.8% |
+| faults only (`--quality-mix 0.3`) | +0.000 [-0.008, +0.009] | **+0.033** [+0.013, +0.060] | +0.003 | -0.068 [-0.086, -0.051] | 22.1% |
+| MixStyle only (`--mixstyle 0.5`) | **-0.009** [-0.016, -0.002] | -0.003 | **-0.054** [-0.079, -0.033] | -0.087 [-0.105, -0.071] | 14.2% |
+| both (exp18 bundle) | -0.009 [-0.022, +0.001] | +0.020 | -0.009 | -0.078 [-0.095, -0.061] | 11.5% |
+
+Reading: (1) the made-up faults teach what they show: blur and low resolution cost 4x less AUC, clean accuracy
+unchanged. (2) MixStyle hurt here: clean validation, JPEG, shadow and the E0 camera all worse, and it learned more
+slowly (train AUC 0.958 vs 0.980). (3) On a real other clinic (DeepDRiD) every arm ranked WORSE than the baseline,
+about 3x the seed-to-seed gap, and its scores ran higher (more referred). So "sturdy against made-up faults" did not
+mean "better at a new clinic". Caveats: a tiny, weak model (DeepDRiD AUC 0.75), 1,384 photos, one seed per arm;
+MixStyle is usually reported on bigger data. DeepDRiD open is the clinic study's development clinic, so any exp18
+change chosen from these numbers makes exp18's DeepDRiD report non-independent (it is report-only anyway).
+
 ## Working with me
 
 I'm learning ML through this project. Explain what you change and why, keep code well commented,
