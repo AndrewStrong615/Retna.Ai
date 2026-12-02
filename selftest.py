@@ -714,6 +714,77 @@ def test_end_to_end(tmp):
           code_u == 0 and code_u2 == 0 and code_u3 == 0
           and set(ans["answer"]) <= {"clear", "refer", "unsure_refer", "cannot_read"}
           and ((ans["answer"] == "clear") <= ans["views_agree"]).all())
+
+    # Quality gate version 2 (2026-12-02): the label-free probe (--degrade), the EyeQ-style probe (test-split
+    # patients refused, never opened), gate_study.py on a clinic with quality labels, and screen.py with the
+    # version-2 gate and the conformal three-answer rule.
+    q_args = ["quality_check.py", "fit", "--run", sim_run, "--images", sim_img, "--degrade", "--n", "200"]
+    code_v, log_v = run(q_args)
+    if code_v != 0:
+        print(log_v[-3000:])
+    ref_v = torch.load(os.path.join(sim_run, "quality_ref.pt"), map_location="cpu") if code_v == 0 else {}
+    code_v2, log_v2 = run(q_args)                                   # refused: the reference exists
+    eq_run = os.path.join(tmp, "run_sim_eyeq")
+    os.makedirs(eq_run)
+    for f in ("best.pt", "config.json", "train_split.csv", "val_split.csv", "test_split.csv"):
+        shutil.copy(os.path.join(sim_run, f), eq_run)
+    eq = pd.concat([pd.read_csv(os.path.join(sim_run, f"{s}_split.csv")).assign(split=s) for s in ("train", "val", "test")])
+    eq_csv = os.path.join(tmp, "eyeq_labels.csv")
+    pd.DataFrame({"image": eq["image"] + ".jpeg", "quality": np.random.default_rng(0).choice([0, 1, 2], len(eq), p=[.5, .3, .2]),
+                  "DR_grade": eq["level"]}).to_csv(eq_csv)          # EyeQ's layout: an unnamed index column first
+    code_v3, log_v3 = run(["quality_check.py", "fit", "--run", eq_run, "--images", sim_img, "--eyeq-labels", eq_csv,
+                           "--eyeq-images", sim_img, "--n", "200"])
+    ref_e = torch.load(os.path.join(eq_run, "quality_ref.pt"), map_location="cpu") if code_v3 == 0 else {}
+    n_test = int((eq["split"] == "test").sum())
+    check("quality_check.py v2: label-free probe and EyeQ probe fitted, test-split photos refused, refit refused",
+          code_v == 0 and ref_v.get("version") == 2 and ref_v["probe_info"]["source"] == "degrade"
+          and "probe_max" in ref_v["limits"] and "class_distance_max" in ref_v["limits"]
+          and code_v2 != 0 and "--overwrite" in log_v2
+          and code_v3 == 0 and ref_e["probe_info"]["source"] == "eyeq"
+          and f"Test-patient photos refused (never opened): {n_test}" in log_v3,
+          (log_v or "").strip().splitlines()[-1] if log_v else "")
+    gclinic = os.path.join(tmp, "gate_clinic.csv")
+    gl = pd.read_csv(clinic_csv)
+    gl.assign(quality=np.random.default_rng(1).integers(0, 2, len(gl))).to_csv(gclinic, index=False)
+    gate_out = os.path.join(tmp, "gate_study")
+    code_w, log_w = run(["gate_study.py", "--run", sim_run, "--clinic-labels", gclinic, "--clinic-images", sim_img,
+                         "--out", gate_out, "--n-boot", "20", "--batch", "16"])
+    if code_w != 0:
+        print(log_w[-3000:])
+    gres = json.load(open(os.path.join(gate_out, "results.json"))) if code_w == 0 else {}
+    gph = pd.read_csv(os.path.join(gate_out, "photos.csv")) if code_w == 0 else None
+    code_w2, log_w2 = run(["gate_study.py", "--run", sim_run, "--clinic-labels", gclinic, "--clinic-images", sim_img,
+                           "--out", gate_out, "--n-boot", "20"])
+    check("gate_study.py: plain and AdaBN gates judged against quality labels, every photo answered, rerun refused",
+          code_w == 0 and set(gres["variants"]) == {"plain", "adabn"}
+          and len(gph) == gres["clinic"]["photos"] == sum(os.path.exists(os.path.join(sim_img, f"{n}.jpg")) for n in gl["image"])
+          and {"quality_logit", "class_distance"} <= set(gres["variants"]["plain"]["measures"])
+          and "clinic_distance" in gres["variants"]["adabn"]["measures"]
+          and set(gph["adabn_answer_v2_site"]) <= {"clear", "refer", "unsure_refer", "cannot_read"}
+          and code_w2 != 0 and "already holds" in log_w2)
+    site2, answers2 = os.path.join(tmp, "site_screen_v2"), os.path.join(tmp, "answers_v2.csv")
+    code_x, log_x = run(["screen.py", "setup", "--tta-run", sim_run + "_tta", "--images", sim_img, "--out", site2,
+                         "--min-photos", "20"])
+    code_x2, log_x2 = run(["screen.py", "screen", "--site", site2, "--images", sim_img, "--out", answers2])
+    if code_x != 0 or code_x2 != 0:
+        print((log_x + log_x2)[-3000:])
+    ans2 = pd.read_csv(answers2, keep_default_na=False) if code_x2 == 0 else None
+    site2_json = json.load(open(os.path.join(site2, "site.json"))) if code_x == 0 else {}
+    tiers_ok = False
+    if ans2 is not None:
+        t = site2_json["tiers"]
+        readable = ans2["answer"] != "cannot_read"
+        clear, refer = ans2["answer"] == "clear", ans2["answer"] == "refer"
+        tiers_ok = (((ans2.loc[clear, "score"] < t["t_sick"]) & ans2.loc[clear, "views_agree"]).all()
+                    and (ans2.loc[refer, "score"] > t["t_healthy"]).all()
+                    and (ans2.loc[~readable, "reason"] != "").all() and (ans2.loc[readable, "reason"] == "").all())
+    check("screen.py: version-2 gate (plain features, site quality limit) and conformal tiers; reasons for cannot_read",
+          code_x == 0 and code_x2 == 0 and site2_json["gate"]["version"] == 2 and site2_json["unsure_rule"] == "conformal"
+          and tiers_ok)
+    study_t = pd.read_csv(os.path.join(study, "draws.csv")) if code_t == 0 else pd.DataFrame()
+    check("site_study.py: conformal tier readouts recorded for every method",
+          code_t == 0 and {"tier_missed", "tier_cleared", "tier_unsure"} <= set(study_t.columns)
+          and study_t["tier_missed"].notna().all() and "Three answers" in open(os.path.join(suite, "summary.md")).read())
     only_csv = os.path.join(tmp, "csv_only")
     os.makedirs(only_csv)
     shutil.copy(os.path.join(sim_run, "val_predictions.csv"), only_csv)
