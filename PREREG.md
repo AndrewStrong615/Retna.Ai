@@ -162,3 +162,22 @@ every registered knob stay on exp15, unchanged; exp18 does not replace exp15 in 
   AUC is about the same. A training change that shrinks the shift and a set-up step that removes it are
   complementary answers to the paper's question; neither result changes E1-E4's verdicts.
 - The label-free `quality_check.py --degrade` probe uses the same fault family, so a gate for exp18 uses the EyeQ probe.
+
+**4b (2026-12-03, AFTER the CPU stand-in results of 2026-12-02 were read, before exp18 exists and before any exp15
+robustness number; same pull request as 4).** Stated openly: this revision was made BECAUSE of the stand-ins
+(SUSTech + Paraguay, 256 px; recorded in CLAUDE.md "exp18 plan"): there MixStyle cost 0.009 clean validation AUC
+(range below 0) and hurt the fake E0 camera, and no arm ranked DeepDRiD's open part better than the baseline.
+The stand-ins read DeepDRiD's open part, the clinic study's development clinic, so every exp18 number on DeepDRiD
+is marked "not independent". The user chose this order on 2026-12-03.
+- **Step 1, no training (decides whether exp18 is trained)**: `robustness.py score` on exp15 with the EyeQ labels
+  reports exp15's own quality gap: AUC on validation photos EyeQ rates "good" minus AUC on "usable" + "reject",
+  95% range by patient bootstrap (2,000 resamples, seed 0). exp18 is trained ONLY if the range is above 0 AND the gap
+  is at least 0.015. Why 0.015: readout B can only call a gain above 0.007, so a smaller gap leaves too little to close.
+  If the gap does not reach that, the training arm stops: exp15 is reported as already about as good on real poorer
+  photos as on good ones (itself a finding), and exp18 is not trained.
+- **Report only, alongside step 1**: `gate_study.py` on exp15 (the quality-gate laptop step) gives exp15's DR AUC on
+  DeepDRiD's good vs low-quality photos. No rule (DeepDRiD's quality label is soft, see amendment 3).
+- **If trained, the change is now**: exp18 = the exp15 recipe + `--quality-mix 0.3` only. MixStyle is dropped (stays
+  in the code, off by default). Readouts A and B and the secondary readouts are unchanged from 4.
+- **Clinic arm**: unchanged and report only. The prediction in 4 stays as written; stated now that the stand-ins
+  pointed the other way (scores ran HIGHER on DeepDRiD, more photos referred), so it is an open test, not an expectation.

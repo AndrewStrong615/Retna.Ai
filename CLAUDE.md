@@ -78,7 +78,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
 - `robustness.py` (validation only): `score --run R --images <its photos> [--eyeq-labels ...] --out R_robust` scores
   the run's validation eyes clean and under each FIXED fault + the E0 camera (AUC, AUC lost, sens/spec/referred at
   the clean 90%-sensitivity cutoff) and, with EyeQ labels, splits the clean scores by real EyeQ quality (good /
-  usable / reject / lower = usable + reject). Self-check: clean AUC = val_predictions.csv within 0.002. `compare A B`:
+  usable / reject / lower = usable + reject), plus the run's own quality gap (AUC good - lower, patient-bootstrap
+  95% range; decides whether exp18 is trained, PREREG 4b). Self-check: clean AUC = val_predictions.csv within 0.002. `compare A B`:
   patient bootstrap of B - A for every readout. Faults are in-distribution for a --quality-mix run, so EyeQ is the
   fair quality test.
 - `compare_external.py A B`: paired comparison of two `external_test.py` folders scored on the SAME photos (patient
@@ -861,6 +862,14 @@ Laptop steps: (0) `python bench.py --images ...\processed_512_enhanced_tight --s
 --noise-floor 0.007` (not worse, else stop). (4) Readout B: `robustness.py score` for exp18 as in (1), then
 `robustness.py compare runs\exp15_robust runs\exp18_robust` (EyeQ "lower" AUC: range above 0 and gain > 0.007).
 (5) Report only, after exp15's registered clinic run: `clinic_suite.py` with exp18.
+
+REVISED 2026-12-03 (PREREG amendment 4b, chosen by the user after the stand-ins below): exp18 is ON HOLD.
+(1) First, no training: `robustness.py score` on exp15 as in step (1) above. It now also prints exp15's own
+"quality gap" (AUC on EyeQ Good photos minus AUC on Usable + Reject photos, with a 95% range). Alongside it, the
+quality-gate step `gate_study.py --run runs\exp15 ...` gives exp15's DR AUC on DeepDRiD's good vs low-quality
+photos (report only). (2) Train exp18 ONLY if the gap's range is above 0 AND the gap is >= 0.015, and then with
+`--quality-mix 0.3` ONLY (no MixStyle): exp15's exact command + `--quality-mix 0.3 --out runs\exp18`. Readouts A and
+B as above. If the gap is smaller, exp18 is not trained: exp15 already copes with real poorer photos.
 
 CPU stand-ins (2026-12-02, development only, NOT results; seen AFTER amendment 4's knobs were written): ResNet-18 +
 GeM, 256 px, 30 epochs on SUSTech + Paraguay (1,384 photos), one arm per switch, plus a seed repeat of the baseline.

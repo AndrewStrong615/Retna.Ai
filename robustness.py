@@ -18,6 +18,9 @@ test patients are checked to be absent.
 
 Readouts per camera and per EyeQ group: AUC, and sensitivity / specificity / share referred at
 ONE cutoff, the 90%-sensitivity cutoff of the clean scores (as a clinic would have fixed it).
+With EyeQ labels it also prints the run's own "quality gap": AUC on Good photos minus AUC on
+Usable + Reject photos, with a 95% range by patient bootstrap. PREREG amendment 4b uses exp15's
+gap to decide whether exp18 is trained at all (range above 0 and gap >= 0.015).
 Plain view (no TTA), float32. Self-check first: the clean AUC must match the run's own
 val_predictions.csv within 0.002 (GPU mixed precision vs float32), else it stops.
 
@@ -164,6 +167,23 @@ def score_cmd(args):
             result["eyeq"][gname] = r
             print(f"  {gname:7s} n {r['n']:5d} ({r['n_sick']:4d} sick)  AUC {r['auc']:.4f}  "
                   f"sens {r['sensitivity']:.1%}  spec {r['specificity']:.1%}")
+        # The quality gap of THIS run: AUC on Good photos minus AUC on lower-quality (Usable + Reject)
+        # photos, with a patient-bootstrap 95% range. It answers "is this model fragile on real poor
+        # photos at all?" (PREREG amendment 4b: exp18 is only trained if the gap is real).
+        good, lower = (table["eyeq"] == 0).to_numpy(), table["eyeq"].isin([1, 2]).to_numpy()
+        if 0 < sick[good].sum() < good.sum() and 0 < sick[lower].sum() < lower.sum():
+            gap = result["eyeq"]["good"]["auc"] - result["eyeq"]["lower"]["auc"]
+            draws = []
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                for w in bootstrap_weights(table["patient"].to_numpy(), 2000, args.seed):
+                    g, l = good & (w > 0), lower & (w > 0)
+                    if 0 < sick[g].sum() < g.sum() and 0 < sick[l].sum() < l.sum():
+                        draws.append(auc(sick[g], clean[g], w[g]) - auc(sick[l], clean[l], w[l]))
+            lo, hi = np.percentile(draws, [2.5, 97.5])
+            result["eyeq_gap"] = {"good_minus_lower_auc": gap, "range95": [float(lo), float(hi)],
+                                  "n_resamples": len(draws)}
+            print(f"  quality gap (AUC good - lower): {gap:+.4f}   95% range [{lo:+.4f}, {hi:+.4f}]")
     os.makedirs(args.out, exist_ok=True)
     table.to_csv(os.path.join(args.out, "robustness_scores.csv"), index=False)
     with open(out_json, "w") as f:

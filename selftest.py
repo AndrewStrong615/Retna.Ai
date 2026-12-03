@@ -314,17 +314,22 @@ def test_end_to_end(tmp):
           log.strip().splitlines()[-1] if log else "")
     if code == 0:
         rob = [os.path.join(tmp, "rob_a"), os.path.join(tmp, "rob_b")]
+        vp = pd.read_csv(os.path.join(run_o_dir, "val_predictions.csv"))   # made-up EyeQ grades for its val eyes
+        rob_eyeq = os.path.join(tmp, "rob_eyeq.csv")
+        pd.DataFrame({"image": vp["image"].astype(str) + ".jpeg",
+                      "quality": np.random.default_rng(1).choice([0, 1, 2], len(vp), p=[.5, .3, .2])}).to_csv(rob_eyeq)
         code_r1, log_r1 = run(["robustness.py", "score", "--run", run_o_dir, "--images", processed,
-                               "--workers", "0", "--out", rob[0]])
+                               "--workers", "0", "--eyeq-labels", rob_eyeq, "--out", rob[0]])
         code_r2, log_r2 = run(["robustness.py", "score", "--run", out, "--images", processed,
                                "--workers", "0", "--out", rob[1]])
         code_r3, _ = run(["robustness.py", "score", "--run", out, "--images", processed, "--workers", "0",
                           "--out", rob[1]])
         code_c, log_c = run(["robustness.py", "compare", rob[0], rob[1], "--n-boot", "50"])
         res = json.load(open(os.path.join(rob[0], "robustness.json"))) if code_r1 == 0 else {}
-        check("robustness.py: self-check passes, scores 9 cameras, refuses a second scoring, compares two runs",
+        check("robustness.py: self-check passes, scores 9 cameras, EyeQ groups + quality gap, refuses a second scoring, compares two runs",
               code_r1 == 0 and code_r2 == 0 and code_r3 != 0 and code_c == 0
-              and len(res.get("cameras", {})) == 9 and "AUC lost jpeg" in log_c,
+              and len(res.get("cameras", {})) == 9 and "AUC lost jpeg" in log_c
+              and "lower" in res.get("eyeq", {}) and len(res.get("eyeq_gap", {}).get("range95", [])) == 2,
               (log_r1 + log_r2 + log_c).strip().splitlines()[-1])
 
     # Stage 2: pretraining leaves out validation/test patients, and train.py --init uses its encoder.
