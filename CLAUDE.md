@@ -191,6 +191,21 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   `--adapt-bn` (AdaBN, off by default): the photos are split by patient into 2 halves (seed 0); each half is scored
   by a model copy whose 20 BatchNorm layers re-measured their mean/variance on the OTHER half's images (plain view,
   no grades, no weights trained). Recorded as `adapt_bn` in external_results.json.
+- `rig/crop.py` (bench rig, hardware plan): turns Raspberry Pi rig frames (camera through a 20 D lens at a model eye)
+  into photos preprocess.py reads like any fundus photo. A raw rig frame has the lens rim and LED glints around the
+  floating aerial image, and crop_black_border counts every pixel > 10 as eye, so the crop would be too wide and differ
+  per photo. `calibrate --image <one frame> --out rig_calib.json` finds the bright disc once (hand-written Otsu cut,
+  erosion to drop thin rims/glints, largest connected group, radius from its area; or `--center X Y --radius R`) and
+  writes a `_preview.png` to look at; `crop --calib ... --src frames --dst cropped` cuts that same circle from every
+  frame (3% edge margin, black outside, near-black inside lifted to 13 so preprocess.py finds the full circle, turned
+  180 degrees since the indirect image is inverted), PNG, refuses a frame of another size; then `preprocess.py --size
+  512 --enhance --tight-mask` as for training photos. `check` = CPU checks on made-up rig frames (also in selftest).
+- `rig/capture.py` (on the Pi; picamera2 + gpiozero, IR LED GPIO17, white LED GPIO27): `focus` sweeps LensPosition
+  (dioptres, coarse 0.5 then fine 0.1, sharpness = hand-written variance of the Laplacian on the centre), `settings`
+  lets auto exposure/white balance settle once under the white LED and saves the numbers in rig_settings.json, `shoot
+  --name printNN [--repeat N]` takes full-resolution lossless PNGs with everything automatic OFF and those numbers,
+  white LED on only for the shot, logs asked vs reported settings to capture_log.csv (warns past 5%), never
+  overwrites a photo. `check` tests the logic with a pretend camera (also in selftest). Model eye only.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `bench.py`: speed test that times GPU-only training steps, image loading only (4 and 8 helpers) and both

@@ -801,9 +801,20 @@ def test_vit():
         check(f"vit.py (Stage 2b): {name}", ok)
 
 
+def test_rig():
+    """The bench-rig scripts (rig/): crop on made-up rig frames, capture logic with a pretend camera."""
+    sys.path.insert(0, os.path.join(HERE, "rig"))
+    import capture as rig_capture
+    import crop as rig_crop
+    for module, label in ((rig_crop, "rig/crop.py"), (rig_capture, "rig/capture.py")):
+        for name, ok in module._checks().items():
+            check(f"{label}: {name}", ok)
+
+
 def main():
     test_threshold()
     test_vit()
+    test_rig()
     test_ordinal_loss()
     with tempfile.TemporaryDirectory() as tmp:
         test_saving(tmp)
