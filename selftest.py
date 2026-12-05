@@ -285,6 +285,53 @@ def test_end_to_end(tmp):
           code == 0 and json.load(open(os.path.join(out, "config.json"))).get("aug") == "strong",
           log.strip().splitlines()[-1] if log else "")
 
+    # --mixstyle / --quality-mix: cross-mixing photos' look, and camera faults on part of each batch.
+    from model import MixStyle, build_model as _build
+    from quality_mix import _checks as qm_checks
+    for name, ok, detail in qm_checks():
+        check(f"quality_mix.py: {name}", ok, detail)
+    torch.manual_seed(0)
+    net = _build(18, "gem").eval()
+    keys = list(net.state_dict())
+    x = torch.randn(4, 3, 64, 64)
+    with torch.no_grad():
+        before = net(x)
+        net.mix = MixStyle(p=1.0)
+        after_eval = net(x)
+        net.train()
+        mixed = net(x)
+        net.mix = None
+        plain_train = net(x)
+    check("MixStyle: no weights (best.pt keys unchanged), does nothing in eval mode, mixes in training",
+          list(net.state_dict()) == keys and torch.equal(before, after_eval)
+          and not torch.allclose(mixed, plain_train))
+    out = os.path.join(tmp, "run_mixstyle")
+    code, log = run(["train.py", "--labels", labels, "--images", processed, "--size", "96", "--epochs", "2",
+                     "--batch", "8", "--workers", "0", "--mixstyle", "0.5", "--quality-mix", "0.3", "--out", out])
+    cfg = json.load(open(os.path.join(out, "config.json"))) if code == 0 else {}
+    check("train.py --mixstyle --quality-mix runs and records both in config.json",
+          code == 0 and cfg.get("mixstyle") == 0.5 and cfg.get("quality_mix") == 0.3,
+          log.strip().splitlines()[-1] if log else "")
+    if code == 0:
+        rob = [os.path.join(tmp, "rob_a"), os.path.join(tmp, "rob_b")]
+        vp = pd.read_csv(os.path.join(run_o_dir, "val_predictions.csv"))   # made-up EyeQ grades for its val eyes
+        rob_eyeq = os.path.join(tmp, "rob_eyeq.csv")
+        pd.DataFrame({"image": vp["image"].astype(str) + ".jpeg",
+                      "quality": np.random.default_rng(1).choice([0, 1, 2], len(vp), p=[.5, .3, .2])}).to_csv(rob_eyeq)
+        code_r1, log_r1 = run(["robustness.py", "score", "--run", run_o_dir, "--images", processed,
+                               "--workers", "0", "--eyeq-labels", rob_eyeq, "--out", rob[0]])
+        code_r2, log_r2 = run(["robustness.py", "score", "--run", out, "--images", processed,
+                               "--workers", "0", "--out", rob[1]])
+        code_r3, _ = run(["robustness.py", "score", "--run", out, "--images", processed, "--workers", "0",
+                          "--out", rob[1]])
+        code_c, log_c = run(["robustness.py", "compare", rob[0], rob[1], "--n-boot", "50"])
+        res = json.load(open(os.path.join(rob[0], "robustness.json"))) if code_r1 == 0 else {}
+        check("robustness.py: self-check passes, scores 9 cameras, EyeQ groups + quality gap, refuses a second scoring, compares two runs",
+              code_r1 == 0 and code_r2 == 0 and code_r3 != 0 and code_c == 0
+              and len(res.get("cameras", {})) == 9 and "AUC lost jpeg" in log_c
+              and "lower" in res.get("eyeq", {}) and len(res.get("eyeq_gap", {}).get("range95", [])) == 2,
+              (log_r1 + log_r2 + log_c).strip().splitlines()[-1])
+
     # Stage 2: pretraining leaves out validation/test patients, and train.py --init uses its encoder.
     pre = os.path.join(tmp, "pre")
     code, log = run(["pretrain.py", "--images", processed, "--exclude-labels", labels, "--size", "96",

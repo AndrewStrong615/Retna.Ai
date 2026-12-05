@@ -27,7 +27,8 @@ import torch.nn as nn
 from torch.utils.data import DataLoader
 
 from data import FundusDataset, make_transforms
-from model import build_model
+from model import MixStyle, build_model
+from quality_mix import QualityMix
 from train import CumulativeLogitLoss
 
 
@@ -45,10 +46,14 @@ def timed_steps(n_steps, step_fn, warmup=5, sync=None):
     return time.time() - t0
 
 
-def make_train_step(device, use_amp, channels_last, batch, size):
-    """One training step exactly like train.py's: AMP, GradScaler, clipping, AdamW."""
+def make_train_step(device, use_amp, channels_last, batch, size, mixstyle=0.0, quality_mix=0.0):
+    """One training step exactly like train.py's: AMP, GradScaler, clipping, AdamW
+    (and, when asked, train.py's --mixstyle / --quality-mix work on the GPU)."""
     fmt = torch.channels_last if channels_last else torch.contiguous_format
     model = build_model().to(device, memory_format=fmt).train()
+    if mixstyle:
+        model.mix = MixStyle(p=mixstyle)
+    qmix = QualityMix(quality_mix, [0.5] * 3, [0.25] * 3) if quality_mix else None
     loss_fn = CumulativeLogitLoss([0] * 70 + [1] * 8 + [2] * 15 + [3] * 4 + [4] * 3).to(device)
     params = list(model.parameters()) + list(loss_fn.parameters())
     opt = torch.optim.AdamW(params, lr=1e-4)
@@ -57,6 +62,8 @@ def make_train_step(device, use_amp, channels_last, batch, size):
     def step(x, g):
         x = x.to(device, non_blocking=True, memory_format=fmt)
         g = g.to(device, non_blocking=True)
+        if qmix:
+            x = qmix(x)
         with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
             s = model(x)
         loss = loss_fn(s.float(), g)
@@ -80,6 +87,8 @@ def main():
                    help="training augmentation to time (strong adds blur/JPEG work on the CPU)")
     p.add_argument("--workers", type=int, nargs="+", default=[4, 8],
                    help="helper counts to try for loading")
+    p.add_argument("--mixstyle", type=float, default=0.0, help="time train.py --mixstyle's GPU work too")
+    p.add_argument("--quality-mix", type=float, default=0.0, help="time train.py --quality-mix's GPU work too")
     args = p.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -100,7 +109,7 @@ def main():
     # 1. GPU only: the same random batch over and over, already in place.
     results = {}
     for cl in ([1, 0] if use_amp else [0]):
-        step = make_train_step(device, use_amp, cl, args.batch, args.size)
+        step = make_train_step(device, use_amp, cl, args.batch, args.size, args.mixstyle, args.quality_mix)
         x = torch.randn(args.batch, 3, args.size, args.size).pin_memory() if use_amp else \
             torch.randn(args.batch, 3, args.size, args.size)
         g = torch.randint(0, 5, (args.batch,))

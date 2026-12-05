@@ -140,3 +140,44 @@ DeepDRiD's OPEN part, so DeepDRiD's open part cannot confirm anything below.
     low quality and the stand-in's DR AUC was NOT lower on them, so its label means "not ideal" more than
     "unreadable"; EyeQ's "Reject" on validation patients is the closer test of "cannot read" (reported when the
     gate is fitted, before S5).
+
+**4 (2026-12-02, before exp18 exists and before any stand-in result was read; proposed in a pull request,
+registered when merged).** A separate TRAINING arm, "quality and camera mixing". Additions only: E0-E4, S5, G1/G2 and
+every registered knob stay on exp15, unchanged; exp18 does not replace exp15 in any registered run.
+- **The change**: exp18 = the exp15 recipe + `--mixstyle 0.5 --quality-mix 0.3`, one bundle (its parts are not run
+  one by one on the laptop). MixStyle (model.py): the published defaults (chance 0.5 per batch, Beta(0.1, 0.1), after
+  the stem and stages 1-2). Quality mix (quality_mix.py): 30% of every batch, one fault each, ranges as in the code.
+  All fixed now, from the literature and the code, not tuned on any photo; CPU stand-ins ran only after this.
+- **Readout A (gate)**: EyePACS validation, `analyze.py runs\exp15 runs\exp18 --noise-floor 0.007`: must be NOT
+  WORSE (95% range lower bound > -0.007). If it fails, exp18 is scored on nothing else.
+- **Readout B (the question)**: `robustness.py score` on exp15 and exp18 with the EyeQ labels, then `robustness.py
+  compare`: AUC on validation photos EyeQ rates "usable" or "reject" (real poorer photos), exp18 - exp15. Called
+  "more robust to real poor photos" if the 95% range is above 0 AND the gain exceeds 0.007 (seed noise, as check 2).
+- **Secondary, no verdict**: AUC lost and specificity at the clean cutoff under each fixed fault and the E0 camera.
+  Caveat stated now: exp18 was trained on the same fault TYPES, so those numbers are partly in-distribution; the E0
+  camera (gamma is not in the fault list) and EyeQ are the fairer ones.
+- **Clinic arm, report only**: after exp15's registered `clinic_suite.py` run, the same suite with exp18 (same
+  clinics, draws and seeds). Prediction stated now: exp18's M0 (no set-up) specificity at the EyePACS cutoff is higher
+  than exp15's M0 on DeepDRiD and SUSTech-SYSU (a smaller camera shift), the M0-to-M1 (AdaBN) gap is smaller, and its
+  AUC is about the same. A training change that shrinks the shift and a set-up step that removes it are
+  complementary answers to the paper's question; neither result changes E1-E4's verdicts.
+- The label-free `quality_check.py --degrade` probe uses the same fault family, so a gate for exp18 uses the EyeQ probe.
+
+**4b (2026-12-03, AFTER the CPU stand-in results of 2026-12-02 were read, before exp18 exists and before any exp15
+robustness number; same pull request as 4).** Stated openly: this revision was made BECAUSE of the stand-ins
+(SUSTech + Paraguay, 256 px; recorded in CLAUDE.md "exp18 plan"): there MixStyle cost 0.009 clean validation AUC
+(range below 0) and hurt the fake E0 camera, and no arm ranked DeepDRiD's open part better than the baseline.
+The stand-ins read DeepDRiD's open part, the clinic study's development clinic, so every exp18 number on DeepDRiD
+is marked "not independent". The user chose this order on 2026-12-03.
+- **Step 1, no training (decides whether exp18 is trained)**: `robustness.py score` on exp15 with the EyeQ labels
+  reports exp15's own quality gap: AUC on validation photos EyeQ rates "good" minus AUC on "usable" + "reject",
+  95% range by patient bootstrap (2,000 resamples, seed 0). exp18 is trained ONLY if the range is above 0 AND the gap
+  is at least 0.015. Why 0.015: readout B can only call a gain above 0.007, so a smaller gap leaves too little to close.
+  If the gap does not reach that, the training arm stops: exp15 is reported as already about as good on real poorer
+  photos as on good ones (itself a finding), and exp18 is not trained.
+- **Report only, alongside step 1**: `gate_study.py` on exp15 (the quality-gate laptop step) gives exp15's DR AUC on
+  DeepDRiD's good vs low-quality photos. No rule (DeepDRiD's quality label is soft, see amendment 3).
+- **If trained, the change is now**: exp18 = the exp15 recipe + `--quality-mix 0.3` only. MixStyle is dropped (stays
+  in the code, off by default). Readouts A and B and the secondary readouts are unchanged from 4.
+- **Clinic arm**: unchanged and report only. The prediction in 4 stays as written; stated now that the stand-ins
+  pointed the other way (scores ran HIGHER on DeepDRiD, more photos referred), so it is an open test, not an expectation.
