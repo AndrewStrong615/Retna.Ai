@@ -252,7 +252,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   message ("bench demo on a print, not a diagnosis"); answers.csv per session and a running `<site>\rig_log.csv`.
   `--adabn off` by default (rig1 loses AUC with AdaBN); the set-up frames still place the gate's limits.
   `screen.py setup --adabn on|off` (default on = the old behaviour) is the switch it uses.
-- `rig/print_sheets.py` (rig arm): true-size print sheets (default letter, 19 mm fundus disc, 300 dpi; also a4, 8x10,
+- `rig/print_sheets.py` (rig arm): true-size print sheets (default letter, 21 mm fundus disc for the 30 D lens (`--diameter 18`-19 with a 20 D), 300 dpi; also a4, 8x10,
   5x7, 4x6) of RAW photos for the model eye, with a 50 mm ruler to check "actual size", print ids under each disc,
   manifest.csv (print id, role, photo, sheet, row, col, centre in mm) and the scored prints' grades ONLY in
   scored_grades.csv (blind photographing). One eye per patient; set-up (U001...) and scored (S001..., fixed

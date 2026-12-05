@@ -1,5 +1,5 @@
 """
-Print sheets for the bench rig: 200+ DISTINCT fundus photos laid out at true size (18-20 mm fundus diameter) for a
+Print sheets for the bench rig: 200+ DISTINCT fundus photos laid out at true size (default 21 mm fundus diameter) for a
 photo lab or a home printer, with a manifest saying which photo is where. Model-eye use only.
 
 Two kinds of prints, never the same patient in both:
@@ -23,8 +23,8 @@ experiment is research use, but the photos must not be handed on: printing at ho
 sending them to a third party. --credit puts the source on every sheet.
 
 Print settings: print at ACTUAL SIZE / 100% (never "fit to page"); every sheet has a 50 mm ruler to check this with a
-real ruler. Matte paper (glossy paper reflects the LED straight into the camera). Resolution: at 300 dpi a 19 mm
-disc is only ~224 dots across, so tiny lesions (microaneurysms) may not survive printing; 600 dpi (--dpi 600)
+real ruler. Matte paper (glossy paper reflects the LED straight into the camera). Resolution: at 300 dpi a 21 mm
+disc is only ~248 dots across, so tiny lesions (microaneurysms) may not survive printing; 600 dpi (--dpi 600)
 if the printer can.
 
   python rig/print_sheets.py --images %USERPROFILE%\\retina-data\\data\\train --labels runs\\exp15\\val_split.csv
@@ -33,6 +33,11 @@ if the printer can.
 
 Writes: sheet_01.png ... (and prints.pdf, all sheets at true size), manifest.csv (print_id, role, image, sheet,
 row, col, centre in mm from the sheet's top-left), scored_grades.csv (print_id, image, level), print_sheets.json.
+
+Disc size (--diameter) follows the rig's hand lens, because the lens sets how much of the model eye's back wall the
+camera sees (model-eye lens f = 20 mm): a 30 D lens (the v1 rig, 2026-12-05) sees ~58 degrees, about 22 mm across, so
+the default is 21 mm (prints of 20-22 mm fill the view with a thin black edge left for the crop); a 20 D lens sees
+~46 degrees, about 17 mm, so use --diameter 18 or 19 with a 20 D. A letter sheet holds 42 discs at 21 mm (56 at 19).
 Hand-written layout with Pillow only.
 """
 
@@ -301,7 +306,7 @@ def main():
     ap.add_argument("--scored-referable", type=float, default=0.30, help="share of referable eyes among scored prints")
     ap.add_argument("--out", required=True)
     ap.add_argument("--page", choices=list(PAGES_MM), default="letter")
-    ap.add_argument("--diameter", type=float, default=19.0, help="fundus disc diameter in mm (18-20 for the model eye)")
+    ap.add_argument("--diameter", type=float, default=21.0, help="fundus disc diameter in mm: 20-22 with a 30 D lens (default), 18-19 with a 20 D")
     ap.add_argument("--dpi", type=int, default=300)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--credit", default="", help="source/licence line printed on every sheet")
