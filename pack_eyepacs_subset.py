@@ -12,7 +12,7 @@ The four jobs read these photos and no others:
                   the 2,000 training photos it samples for the two centres (train_split.csv,
                   pandas sample, random_state 0), and the 8,000 EyeQ photos of TRAINING patients
                   its quality score learns from (random_state 0). This list is made by calling
-                  quality_check.eyeq_photos itself on the laptop's folders, so it is the same
+                  a copy of quality_check.eyeq_photos on the laptop's folders, so it is the same
                   8,000 the laptop would have used, even if some photo were missing there.
 EyeQ photos of TEST patients are never opened (eyeq_photos refuses them), as in quality_check.py.
 
@@ -31,10 +31,54 @@ import os
 import sys
 import tarfile
 
+import numpy as np
 import pandas as pd
 
-sys.path.insert(0, os.getcwd())             # run from the repo folder: quality_check.py is here
-from quality_check import eyeq_photos       # noqa: E402  (the fit's own EyeQ filter)
+
+# A copy of quality_check.eyeq_photos (repo version of 2026-12-05), so this script needs no other
+# repo file: the laptop's checkout may be older than quality_check.py. Keep the two identical.
+def eyeq_photos(paths, folders, run):
+    """
+    EyeQ quality labels -> photos this run may use, by the run's own patient split:
+      training patients (train_split.csv and extra_split.csv) -> "fit" (the probe learns here);
+      validation patients (val_split.csv)                     -> "limit" (the limit is set here);
+      test patients (test_split.csv) -> refused: counted, never opened (the test set is touched
+                                        once, at the end of a run, and never for a knob).
+    EyeQ names look like "10009_left.jpeg"; the photo is <folder>/10009_left.jpg in one of
+    `folders` (the original training folder or the 2015 test folder).
+    """
+    q = pd.concat([pd.read_csv(p) for p in paths], ignore_index=True)
+    if not {"image", "quality"} <= set(q.columns):
+        raise SystemExit("EyeQ label files need columns image,quality (Label_EyeQ_train.csv / _test.csv).")
+    q["name"] = q["image"].astype(str).str.replace(r"\.(jpeg|jpg|png)$", "", regex=True)
+    q = q.drop_duplicates("name")
+    q["patient"] = q["name"].str.split("_").str[0]
+
+    def patients(split):
+        path = os.path.join(run, f"{split}_split.csv")
+        if not os.path.exists(path):
+            return set()
+        return set(pd.read_csv(path, dtype={"image": str})["image"].str.split("_").str[0])
+
+    train_p, val_p, test_p = patients("train") | patients("extra"), patients("val"), patients("test")
+    if train_p & test_p or val_p & test_p:
+        raise SystemExit("The run's split files share patients; refusing to continue.")
+    q["role"] = np.where(q["patient"].isin(test_p), "refused",
+                         np.where(q["patient"].isin(val_p), "limit",
+                                  np.where(q["patient"].isin(train_p), "fit", "not in this run")))
+    where = {}
+    for folder in folders:
+        for f in os.listdir(folder):
+            if f.lower().endswith(".jpg"):
+                where.setdefault(os.path.splitext(f)[0], folder)
+    q["folder"] = q["name"].map(where)
+    usable = q["role"].isin(["fit", "limit"]) & q["folder"].notna()
+    counts = q.groupby("role").size().to_dict()
+    print(f"EyeQ labels: {len(q)} photos; by this run's split: {counts}; "
+          f"{int((q['role'].isin(['fit', 'limit']) & q['folder'].isna()).sum())} without a photo. "
+          f"Test-patient photos refused (never opened): {counts.get('refused', 0)}.")
+    return q[usable].reset_index(drop=True)
+
 
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, "retina-data")
