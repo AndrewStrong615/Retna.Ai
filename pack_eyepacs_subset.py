@@ -80,6 +80,9 @@ def eyeq_photos(paths, folders, run):
     return q[usable].reset_index(drop=True)
 
 
+# MD5 of the EyeQ label files the cloud has (identical to github.com/HzFu/EyeQ data/).
+EYEQ_MD5 = {"Label_EyeQ_train.csv": "b682c36cbce65666fdc6f6970e180dc7",
+            "Label_EyeQ_test.csv": "aaffe5731ff61868b85ce2ec1978807f"}
 HOME = os.path.expanduser("~")
 DATA = os.path.join(HOME, "retina-data")
 
@@ -105,6 +108,24 @@ def main():
             if f in ("Label_EyeQ_train.csv", "Label_EyeQ_test.csv"):
                 found.setdefault(f, os.path.join(root, f))
     args.eyeq_labels = [e if os.path.exists(e) else found.get(os.path.basename(e), e) for e in args.eyeq_labels]
+    # Still missing: download EyeQ's public label files (github.com/HzFu/EyeQ, data/), checked
+    # byte for byte against the copies the cloud uses (same MD5).
+    for i, e in enumerate(args.eyeq_labels):
+        name = os.path.basename(e)
+        if os.path.exists(e) or name not in EYEQ_MD5:
+            continue
+        import hashlib
+        import urllib.request
+        url = "https://raw.githubusercontent.com/HzFu/EyeQ/master/data/" + name
+        print(f"{name} not on this computer: downloading {url}")
+        data = urllib.request.urlopen(url, timeout=60).read()
+        if hashlib.md5(data).hexdigest() != EYEQ_MD5[name]:
+            raise SystemExit(f"{name} from GitHub differs from the cloud's copy; stopping.")
+        e = os.path.join(DATA, "data", name)
+        os.makedirs(os.path.dirname(e), exist_ok=True)
+        with open(e, "wb") as fh:
+            fh.write(data)
+        args.eyeq_labels[i] = e
     for path in [args.run, args.images, args.unlabeled, *args.eyeq_labels]:
         if not os.path.exists(path):
             raise SystemExit(f"Not found: {path}  (pass the right path with the matching --option)")
