@@ -858,10 +858,19 @@ def test_rig():
             check(f"{label}: {name}", ok)
 
 
+def test_rig_model():
+    """Rig simulator (print, LED, lens, glare, sensor, crop -> real preprocessing) and the rig fine-tune tool."""
+    import rig_finetune
+    import rig_sim
+    check("rig_sim.py: simulator checks", rig_sim.checks())
+    check("rig_finetune.py: teacher/student fine-tune, eval with AdaBN, teacher untouched", rig_finetune.checks())
+
+
 def main():
     test_threshold()
     test_vit()
     test_rig()
+    test_rig_model()
     test_ordinal_loss()
     with tempfile.TemporaryDirectory() as tmp:
         test_saving(tmp)

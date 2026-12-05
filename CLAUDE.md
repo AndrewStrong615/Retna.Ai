@@ -223,6 +223,27 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   --name printNN [--repeat N]` takes full-resolution lossless PNGs with everything automatic OFF and those numbers,
   white LED on only for the shot, logs asked vs reported settings to capture_log.csv (warns past 5%), never
   overwrites a photo. `check` tests the logic with a pretend camera (also in selftest). Model eye only.
+- `rig_sim.py` (bench rig, separate arm, NOT part of PREREG.md): simulates what the low-cost rig sees when it
+  photographs a matte PRINT of a fundus photo in a model eye, on the RAW photo, in the order light travels: print
+  (tones squeezed between ink black and paper white, colour lost, paper fibre texture, ink grain), one warm-white
+  LED (uneven, warm cast with locked white balance), cheap 20D lens (sharp centre, softer edge, vignetting, colour
+  fringes), residual reflections the polarizer missed (1-3 glare spots, often an axial reflex, plus veiling haze),
+  sensor shot noise, then rig/crop.py's field-of-view circle (slightly off-centre, near-black lifted to 13); then
+  preprocess.py's OWN functions (512, enhance, tight mask). `make --src <raw folders> --dst D --variants K
+  --strength random|mild|typical|harsh --seed S [--names CSV]` writes `<name>__r<k>.jpg` + rig_sim.json +
+  rig_params.csv; `preview --image P --out sheet.png`; `check` (also in selftest). Ranges are educated guesses
+  until real rig photos exist; numpy + Pillow only (hand-written separable Gaussian blur).
+- `rig_finetune.py` (separate arm): a COPY of a finished run learns to give, on rig photos, the score the frozen
+  original (teacher) gives on the clean photo (self-distillation): loss = (student(clean) - teacher(clean))^2 +
+  (student(rig) - teacher(clean))^2 [+ `--labels`: the ordinal grade loss on the rig view, cutpoints frozen]. Label-free,
+  so photos outside the clinic study can be used. BatchNorm statistics frozen (AdaBN re-measures them at the rig),
+  lr 1e-4 with warm-up + cosine, fixed epochs, LAST epoch saved (nothing chosen on evaluation photos); 10% dev slice
+  only for watching. best.pt in train.py's layout + `rig_finetune`, cutoff = the teacher's, marked "not re-chosen".
+  `eval --models BASE OTHER --labels CSV --clean D --rig D1 D2 [--adabn] [--views 8]`: AUC clean and per rig set,
+  score shift/spread/correlation rig vs clean, sens/spec at each model's clean 90%-sens cutoff, AdaBN by halves,
+  paired patient bootstrap (OTHER - BASE; rig cost per model); refuses a finished folder. `validate --run R --labels
+  runs\exp15\val_predictions.csv --images <EyePACS processed>`: EyePACS validation only, picks the cutoff there and
+  writes val_predictions.csv so analyze.py / tta.py / screen.py work. `check` (also in selftest).
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `bench.py`: speed test that times GPU-only training steps, image loading only (4 and 8 helpers) and both
