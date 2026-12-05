@@ -927,6 +927,51 @@ mean "better at a new clinic". Caveats: a tiny, weak model (DeepDRiD AUC 0.75), 
 MixStyle is usually reported on bigger data. DeepDRiD open is the clinic study's development clinic, so any exp18
 change chosen from these numbers makes exp18's DeepDRiD report non-independent (it is report-only anyway).
 
+## Rig arm: rig1, a rig-ready copy of exp15 (2026-12-05; SEPARATE from PREREG.md and the paper's clinic study)
+
+Why: the bench rig (Pi camera, cheap 20D lens, warm LED + polarizer, matte prints in a model eye) changes photos in ways
+no training camera did. Andrew asked for a rig-ready training run; exp15 stays the untouched baseline and the paper's
+model. rig1 never replaces exp15 in the clinic study, PREREG.md or the paper, and none of the clinic study's photos
+(DeepDRiD incl. SEALED, SUSTech, Paraguay, IDRiD, APTOS, Messidor-2) were used to train or check it.
+Cloud run (CPU, 4 cores): photos from two open sets outside the study: JSIEC (Zenodo 3477553, 1,000 photos, 39
+categories, Cen et al. 2021) and FIVES (figshare 19688169, CC BY 4.0, 800 photos, normal/AMD/DR/glaucoma, Jin et al.
+2022). Held out for checking, never trained on: JSIEC Normal + DR1 (56) vs DR2 + DR3 (88) and FIVES normal (200) vs
+DR (200; DR present, grade unknown). Training: the other 1,256 photos (1,130 + 126 dev), NO grades used.
+`rig_sim.py make` x3 random variants per training photo; checking photos at fixed `typical` (seed 1000) and `harsh`
+(seed 2000). `rig_finetune.py train --teacher exp15 --epochs 4 --batch 16 --lr 1e-4` (fixed before training, last
+epoch kept): 34 min. Dev error vs the teacher's clean score (MSE, score units, sd ~5.2): rig 23.8 -> 12.1, clean
+0 -> 3.3. Checks, plain view, 544 photos, paired 95% ranges by photo (2,000 resamples):
+
+| AUC (544 held-out photos) | clean | rig typical | rig harsh | typical + AdaBN | harsh + AdaBN |
+|---|---|---|---|---|---|
+| exp15 | 0.933 | 0.799 | 0.658 | 0.839 | 0.774 |
+| rig1 | 0.932 | **0.916** | **0.841** | 0.873 | 0.817 |
+| rig1 - exp15 | -0.002 [-0.011, +0.008] | +0.117 [+0.090, +0.147] | +0.183 [+0.138, +0.227] | +0.034 [+0.024, +0.044] | +0.043 [+0.030, +0.058] |
+
+Per set (clean / typical): FIVES exp15 0.911 / 0.727, rig1 0.908 / 0.871; JSIEC exp15 1.000 / 0.972, rig1 1.000 / 0.998.
+Score spread caused by the rig (SD of rig - clean score per photo): typical 3.97 -> 1.89, harsh 4.73 -> 3.15.
+Reading: (1) clean photos: a tie, so the fine-tune did not cost clean accuracy HERE (EyePACS validation is the real
+check, laptop step 1). (2) on simulated rig photos rig1 keeps most of its accuracy where exp15 loses a lot; exp15 also
+scores rig photos higher (+1.6), so at its clean cutoff it refers ~98% of typical rig photos. (3) AdaBN helps exp15 on
+rig photos but HURTS rig1 (0.916 -> 0.873 typical): rig1 learned the rig with EyePACS BatchNorm statistics frozen,
+so re-measuring them undoes part of it. At the rig, set up rig1 WITHOUT AdaBN first (cutoff from set-up photos), and
+compare both on real rig prints. Caveats: the faults in training and checking come from the same simulator
+(different photos and draws), so this shows robustness to the SIMULATED rig; real rig photos decide. Plain view only.
+Files: `/mnt/project-files/rig1_2026-12-05/` (best.pt, config, history, eval report/results/scores, preview sheet).
+
+Laptop steps (PowerShell, from `C:\Users\a1str\Retna.Ai`, with rig1 copied to `runs\rig1`):
+1. Clean EyePACS check (validation only): `python rig_finetune.py validate --run runs\rig1 --labels runs\exp15\val_predictions.csv
+   --images $env:USERPROFILE\retina-data\processed_512_enhanced_tight`, then `python analyze.py runs\exp15 runs\rig1 --noise-floor 0.007`
+   (want: not worse, lower bound > -0.007).
+2. Optional bigger run on the GPU with EyePACS training photos AND grades (`rig2`): `python rig_sim.py make --src
+   $env:USERPROFILE\retina-data\data\train --names runs\exp15\train_split.csv --dst $env:USERPROFILE\retina-data\rig_eyepacs_train
+   --variants 1 --seed 0` (~1 h with 16 workers), then `python rig_finetune.py train --teacher runs\exp15 --clean
+   $env:USERPROFILE\retina-data\processed_512_enhanced_tight --rig $env:USERPROFILE\retina-data\rig_eyepacs_train --names
+   runs\exp15\train_split.csv --labels $env:USERPROFILE\retina-data\data\trainLabels.csv --out runs\rig2 --epochs 3 --batch 32
+   --workers 8`; checking photos from validation patients only (`--names runs\exp15\val_split.csv`, `--strength typical`,
+   `--seed 1000`), then `validate` and `eval --models runs\exp15 runs\rig2 --labels runs\exp15\val_predictions.csv ...`.
+3. Real rig: once >= 200 distinct prints are photographed, compare exp15 / rig1 (with and without AdaBN) on them.
+
 ## Working with me
 
 I'm learning ML through this project. Explain what you change and why, keep code well commented,
