@@ -244,6 +244,24 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   paired patient bootstrap (OTHER - BASE; rig cost per model); refuses a finished folder. `validate --run R --labels
   runs\exp15\val_predictions.csv --images <EyePACS processed>`: EyePACS validation only, picks the cutoff there and
   writes val_predictions.csv so analyze.py / tta.py / screen.py work. `check` (also in selftest).
+- `rig/rig_screen.py` (rig arm, laptop): raw rig frames in, one answer per photo out. `setup --calib rig_calib.json
+  --frames <>= 200 frames of DISTINCT set-up prints> --tta-run runs\rig1_tta --out runs\rig_site1` and `screen --site
+  runs\rig_site1 --frames <session> --out <new folder>` chain the project's own tools as separate printed commands:
+  rig/crop.py crop -> preprocess.py (512, enhance, tight mask) -> screen.py. Answers: retake (the gate's cannot_read,
+  with `reason`) / clear / refer / unsure_refer, plus `print_id` (frame name before the last `_<n>`) and a plain
+  message ("bench demo on a print, not a diagnosis"); answers.csv per session and a running `<site>\rig_log.csv`.
+  `--adabn off` by default (rig1 loses AUC with AdaBN); the set-up frames still place the gate's limits.
+  `screen.py setup --adabn on|off` (default on = the old behaviour) is the switch it uses.
+- `rig/print_sheets.py` (rig arm): true-size print sheets (default letter, 19 mm fundus disc, 300 dpi; also a4, 8x10,
+  5x7, 4x6) of RAW photos for the model eye, with a 50 mm ruler to check "actual size", print ids under each disc,
+  manifest.csv (print id, role, photo, sheet, row, col, centre in mm) and the scored prints' grades ONLY in
+  scored_grades.csv (blind photographing). One eye per patient; set-up (U001...) and scored (S001..., fixed
+  referable share) patients never overlap; `--exclude` CSVs (column image) are refused. `check` (also in selftest).
+- `rig/export_model.py` (rig arm, handheld): a checkpoint -> `model.ts` (TorchScript) + `model.onnx` (ONNX Runtime),
+  input RGB 0..1 (N, 3, S, S) after preprocessing, normalization inside, output the raw score; `--views 8` puts the
+  8-view average inside. Checks PyTorch vs both files on `--n-check` real photos (max difference, same refer/clear
+  answer, CPU time per photo) and exits 1 above `--tol` 0.001; export.json holds the input spec, cutoff, cutpoints
+  and checkpoint hash. `check` (also in selftest).
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `bench.py`: speed test that times GPU-only training steps, image loading only (4 and 8 helpers) and both
@@ -971,6 +989,33 @@ Laptop steps (PowerShell, from `C:\Users\a1str\Retna.Ai`, with rig1 copied to `r
    --workers 8`; checking photos from validation patients only (`--names runs\exp15\val_split.csv`, `--strength typical`,
    `--seed 1000`), then `validate` and `eval --models runs\exp15 runs\rig2 --labels runs\exp15\val_predictions.csv ...`.
 3. Real rig: once >= 200 distinct prints are photographed, compare exp15 / rig1 (with and without AdaBN) on them.
+
+Rig tools (2026-12-05, PR after rig1; mechanics checks in the cloud, NOT results):
+- `rig/rig_screen.py` end to end on 544 made-up full rig frames (1640x1232, simulated print + rig at `typical`, lens
+  rim and glints around the disc, turned 180): `crop.py calibrate` found the circle (830, 609, r 378 vs true 830, 610,
+  r 380); set-up on 400 FIVES frames, screen on 144 JSIEC frames with a dev copy of rig1 whose cutoff came from FIVES
+  clean photos (not EyePACS). Answers: healthy 56 -> clear 7, unsure_refer 46, refer 3, retake 0; sick 88 -> refer 66,
+  unsure_refer 2, retake 20, clear 0. AUC of the score 0.997 (JSIEC is easy). Finding: all 20 "retake" were SICK
+  prints, flagged "unfamiliar"/"unusual eye area" by the OLD gate (no version-2 quality_ref.pt: one feature cloud
+  re-measured on set-up photos from another source), the 2026-11-26 pilot problem again. So rig_screen.py setup now
+  refuses a run without a version-2 quality_ref.pt (`--allow-old-gate` for quick tests); set-up and scored prints
+  should come from the same source (print_sheets.py does that).
+- Found and fixed: rig1's best.pt held torch's version as a TorchVersion object, which tta.py/screen.py
+  (`torch.load` with weights_only) refuse; rig_finetune.py now stores it as text, and the copy in
+  `/mnt/project-files/rig1_2026-12-05/best.pt` was re-saved (same weights).
+- `rig/export_model.py` on rig1 (64 simulated rig photos): TorchScript identical, ONNX within 0.000005 score units,
+  same refer/clear answer on 64/64; 8-view file 32/32. CPU (cloud, 4 cores) per photo: PyTorch 0.25 s, ONNX Runtime
+  0.09 s (8 views: 2.0 s / 0.66 s). Files: `/mnt/project-files/rig1_2026-12-05/export_1view/`, `export_8view/`.
+
+Laptop steps for the rig tools (after steps 1 above):
+- `python tta.py --run runs\rig1 --images $env:USERPROFILE\retina-data\processed_512_enhanced_tight` (validation only)
+- version-2 gate for rig1: `python quality_check.py fit --run runs\rig1 ...` with the same EyeQ arguments as for exp15.
+- prints: `python rig/print_sheets.py --images $env:USERPROFILE\retina-data\data\train --labels runs\exp15\val_split.csv
+  --exclude runs\exp15\test_split.csv --n-setup 240 --n-scored 200 --out prints\batch1 --credit "EyePACS (Kaggle 2015), research use"`
+  (scored prints are EyePACS VALIDATION eyes, so each print pairs with its clean score; print at home, actual size, matte).
+- at the rig: `python rig/crop.py calibrate`, then `python rig/rig_screen.py setup --calib rig_calib.json --frames <setup
+  frames> --tta-run runs\rig1_tta --out runs\rig_site1`, then `python rig/rig_screen.py screen --site runs\rig_site1
+  --frames <session> --out rig_results\session1`; compare answers with `prints\batch1\scored_grades.csv` afterwards.
 
 ## Working with me
 
