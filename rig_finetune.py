@@ -271,7 +271,7 @@ def train_cmd(args):
             "epochs": args.epochs, "batch": args.batch, "lr": args.lr, "wd": args.wd, "warmup_steps": warm,
             "rig_weight": args.rig_weight, "label_weight": args.label_weight if args.labels else 0.0,
             "batchnorm_stats": f"frozen ({n_bn} layers)", "seed": args.seed, "device": str(device),
-            "torch": torch.__version__}
+            "torch": str(torch.__version__)}   # plain text: a TorchVersion object would stop weights_only loading (tta.py, screen.py)
     rig_json = os.path.join(args.rig, "rig_sim.json")
     if os.path.exists(rig_json):
         with open(rig_json) as f:
@@ -510,7 +510,7 @@ def checks():
         check("epoch 0 is the teacher itself (dev error on clean photos = 0)", hist[0]["dev_mse_clean"] < 1e-8)
         check(f"training lowers the rig error ({hist[1]['train_mse_rig']:.4f} -> {hist[-1]['train_mse_rig']:.4f})",
               hist[-1]["train_mse_rig"] < hist[1]["train_mse_rig"])
-        ck = torch.load(os.path.join(out, "best.pt"), weights_only=False)
+        ck = torch.load(os.path.join(out, "best.pt"))     # weights_only (the default), as tta.py and screen.py load it
         check("best.pt has train.py's layout, marked as a rig fine-tune with the teacher's cutoff not re-chosen",
               {"model", "loss", "arch", "mean", "std", "size", "threshold"} <= set(ck)
               and ck["threshold_from"].startswith("teacher") and "rig_finetune" in ck)
