@@ -223,6 +223,45 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   --name printNN [--repeat N]` takes full-resolution lossless PNGs with everything automatic OFF and those numbers,
   white LED on only for the shot, logs asked vs reported settings to capture_log.csv (warns past 5%), never
   overwrites a photo. `check` tests the logic with a pretend camera (also in selftest). Model eye only.
+- `rig_sim.py` (bench rig, separate arm, NOT part of PREREG.md): simulates what the low-cost rig sees when it
+  photographs a matte PRINT of a fundus photo in a model eye, on the RAW photo, in the order light travels: print
+  (tones squeezed between ink black and paper white, colour lost, paper fibre texture, ink grain), one warm-white
+  LED (uneven, warm cast with locked white balance), cheap 20D lens (sharp centre, softer edge, vignetting, colour
+  fringes), residual reflections the polarizer missed (1-3 glare spots, often an axial reflex, plus veiling haze),
+  sensor shot noise, then rig/crop.py's field-of-view circle (slightly off-centre, near-black lifted to 13); then
+  preprocess.py's OWN functions (512, enhance, tight mask). `make --src <raw folders> --dst D --variants K
+  --strength random|mild|typical|harsh --seed S [--names CSV]` writes `<name>__r<k>.jpg` + rig_sim.json +
+  rig_params.csv; `preview --image P --out sheet.png`; `check` (also in selftest). Ranges are educated guesses
+  until real rig photos exist; numpy + Pillow only (hand-written separable Gaussian blur).
+- `rig_finetune.py` (separate arm): a COPY of a finished run learns to give, on rig photos, the score the frozen
+  original (teacher) gives on the clean photo (self-distillation): loss = (student(clean) - teacher(clean))^2 +
+  (student(rig) - teacher(clean))^2 [+ `--labels`: the ordinal grade loss on the rig view, cutpoints frozen]. Label-free,
+  so photos outside the clinic study can be used. BatchNorm statistics frozen (AdaBN re-measures them at the rig),
+  lr 1e-4 with warm-up + cosine, fixed epochs, LAST epoch saved (nothing chosen on evaluation photos); 10% dev slice
+  only for watching. best.pt in train.py's layout + `rig_finetune`, cutoff = the teacher's, marked "not re-chosen".
+  `eval --models BASE OTHER --labels CSV --clean D --rig D1 D2 [--adabn] [--views 8]`: AUC clean and per rig set,
+  score shift/spread/correlation rig vs clean, sens/spec at each model's clean 90%-sens cutoff, AdaBN by halves,
+  paired patient bootstrap (OTHER - BASE; rig cost per model); refuses a finished folder. `validate --run R --labels
+  runs\exp15\val_predictions.csv --images <EyePACS processed>`: EyePACS validation only, picks the cutoff there and
+  writes val_predictions.csv so analyze.py / tta.py / screen.py work. `check` (also in selftest).
+- `rig/rig_screen.py` (rig arm, laptop): raw rig frames in, one answer per photo out. `setup --calib rig_calib.json
+  --frames <>= 200 frames of DISTINCT set-up prints> --tta-run runs\rig1_tta --out runs\rig_site1` and `screen --site
+  runs\rig_site1 --frames <session> --out <new folder>` chain the project's own tools as separate printed commands:
+  rig/crop.py crop -> preprocess.py (512, enhance, tight mask) -> screen.py. Answers: retake (the gate's cannot_read,
+  with `reason`) / clear / refer / unsure_refer, plus `print_id` (frame name before the last `_<n>`) and a plain
+  message ("bench demo on a print, not a diagnosis"); answers.csv per session and a running `<site>\rig_log.csv`.
+  `--adabn off` by default (rig1 loses AUC with AdaBN); the set-up frames still place the gate's limits.
+  `screen.py setup --adabn on|off` (default on = the old behaviour) is the switch it uses.
+- `rig/print_sheets.py` (rig arm): true-size print sheets (default letter, 19 mm fundus disc, 300 dpi; also a4, 8x10,
+  5x7, 4x6) of RAW photos for the model eye, with a 50 mm ruler to check "actual size", print ids under each disc,
+  manifest.csv (print id, role, photo, sheet, row, col, centre in mm) and the scored prints' grades ONLY in
+  scored_grades.csv (blind photographing). One eye per patient; set-up (U001...) and scored (S001..., fixed
+  referable share) patients never overlap; `--exclude` CSVs (column image) are refused. `check` (also in selftest).
+- `rig/export_model.py` (rig arm, handheld): a checkpoint -> `model.ts` (TorchScript) + `model.onnx` (ONNX Runtime),
+  input RGB 0..1 (N, 3, S, S) after preprocessing, normalization inside, output the raw score; `--views 8` puts the
+  8-view average inside. Checks PyTorch vs both files on `--n-check` real photos (max difference, same refer/clear
+  answer, CPU time per photo) and exits 1 above `--tol` 0.001; export.json holds the input spec, cutoff, cutpoints
+  and checkpoint hash. `check` (also in selftest).
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `bench.py`: speed test that times GPU-only training steps, image loading only (4 and 8 helpers) and both
@@ -905,6 +944,78 @@ about 3x the seed-to-seed gap, and its scores ran higher (more referred). So "st
 mean "better at a new clinic". Caveats: a tiny, weak model (DeepDRiD AUC 0.75), 1,384 photos, one seed per arm;
 MixStyle is usually reported on bigger data. DeepDRiD open is the clinic study's development clinic, so any exp18
 change chosen from these numbers makes exp18's DeepDRiD report non-independent (it is report-only anyway).
+
+## Rig arm: rig1, a rig-ready copy of exp15 (2026-12-05; SEPARATE from PREREG.md and the paper's clinic study)
+
+Why: the bench rig (Pi camera, cheap 20D lens, warm LED + polarizer, matte prints in a model eye) changes photos in ways
+no training camera did. Andrew asked for a rig-ready training run; exp15 stays the untouched baseline and the paper's
+model. rig1 never replaces exp15 in the clinic study, PREREG.md or the paper, and none of the clinic study's photos
+(DeepDRiD incl. SEALED, SUSTech, Paraguay, IDRiD, APTOS, Messidor-2) were used to train or check it.
+Cloud run (CPU, 4 cores): photos from two open sets outside the study: JSIEC (Zenodo 3477553, 1,000 photos, 39
+categories, Cen et al. 2021) and FIVES (figshare 19688169, CC BY 4.0, 800 photos, normal/AMD/DR/glaucoma, Jin et al.
+2022). Held out for checking, never trained on: JSIEC Normal + DR1 (56) vs DR2 + DR3 (88) and FIVES normal (200) vs
+DR (200; DR present, grade unknown). Training: the other 1,256 photos (1,130 + 126 dev), NO grades used.
+`rig_sim.py make` x3 random variants per training photo; checking photos at fixed `typical` (seed 1000) and `harsh`
+(seed 2000). `rig_finetune.py train --teacher exp15 --epochs 4 --batch 16 --lr 1e-4` (fixed before training, last
+epoch kept): 34 min. Dev error vs the teacher's clean score (MSE, score units, sd ~5.2): rig 23.8 -> 12.1, clean
+0 -> 3.3. Checks, plain view, 544 photos, paired 95% ranges by photo (2,000 resamples):
+
+| AUC (544 held-out photos) | clean | rig typical | rig harsh | typical + AdaBN | harsh + AdaBN |
+|---|---|---|---|---|---|
+| exp15 | 0.933 | 0.799 | 0.658 | 0.839 | 0.774 |
+| rig1 | 0.932 | **0.916** | **0.841** | 0.873 | 0.817 |
+| rig1 - exp15 | -0.002 [-0.011, +0.008] | +0.117 [+0.090, +0.147] | +0.183 [+0.138, +0.227] | +0.034 [+0.024, +0.044] | +0.043 [+0.030, +0.058] |
+
+Per set (clean / typical): FIVES exp15 0.911 / 0.727, rig1 0.908 / 0.871; JSIEC exp15 1.000 / 0.972, rig1 1.000 / 0.998.
+Score spread caused by the rig (SD of rig - clean score per photo): typical 3.97 -> 1.89, harsh 4.73 -> 3.15.
+Reading: (1) clean photos: a tie, so the fine-tune did not cost clean accuracy HERE (EyePACS validation is the real
+check, laptop step 1). (2) on simulated rig photos rig1 keeps most of its accuracy where exp15 loses a lot; exp15 also
+scores rig photos higher (+1.6), so at its clean cutoff it refers ~98% of typical rig photos. (3) AdaBN helps exp15 on
+rig photos but HURTS rig1 (0.916 -> 0.873 typical): rig1 learned the rig with EyePACS BatchNorm statistics frozen,
+so re-measuring them undoes part of it. At the rig, set up rig1 WITHOUT AdaBN first (cutoff from set-up photos), and
+compare both on real rig prints. Caveats: the faults in training and checking come from the same simulator
+(different photos and draws), so this shows robustness to the SIMULATED rig; real rig photos decide. Plain view only.
+Files: `/mnt/project-files/rig1_2026-12-05/` (best.pt, config, history, eval report/results/scores, preview sheet).
+
+Laptop steps (PowerShell, from `C:\Users\a1str\Retna.Ai`, with rig1 copied to `runs\rig1`):
+1. Clean EyePACS check (validation only): `python rig_finetune.py validate --run runs\rig1 --labels runs\exp15\val_predictions.csv
+   --images $env:USERPROFILE\retina-data\processed_512_enhanced_tight`, then `python analyze.py runs\exp15 runs\rig1 --noise-floor 0.007`
+   (want: not worse, lower bound > -0.007).
+2. Optional bigger run on the GPU with EyePACS training photos AND grades (`rig2`): `python rig_sim.py make --src
+   $env:USERPROFILE\retina-data\data\train --names runs\exp15\train_split.csv --dst $env:USERPROFILE\retina-data\rig_eyepacs_train
+   --variants 1 --seed 0` (~1 h with 16 workers), then `python rig_finetune.py train --teacher runs\exp15 --clean
+   $env:USERPROFILE\retina-data\processed_512_enhanced_tight --rig $env:USERPROFILE\retina-data\rig_eyepacs_train --names
+   runs\exp15\train_split.csv --labels $env:USERPROFILE\retina-data\data\trainLabels.csv --out runs\rig2 --epochs 3 --batch 32
+   --workers 8`; checking photos from validation patients only (`--names runs\exp15\val_split.csv`, `--strength typical`,
+   `--seed 1000`), then `validate` and `eval --models runs\exp15 runs\rig2 --labels runs\exp15\val_predictions.csv ...`.
+3. Real rig: once >= 200 distinct prints are photographed, compare exp15 / rig1 (with and without AdaBN) on them.
+
+Rig tools (2026-12-05, PR after rig1; mechanics checks in the cloud, NOT results):
+- `rig/rig_screen.py` end to end on 544 made-up full rig frames (1640x1232, simulated print + rig at `typical`, lens
+  rim and glints around the disc, turned 180): `crop.py calibrate` found the circle (830, 609, r 378 vs true 830, 610,
+  r 380); set-up on 400 FIVES frames, screen on 144 JSIEC frames with a dev copy of rig1 whose cutoff came from FIVES
+  clean photos (not EyePACS). Answers: healthy 56 -> clear 7, unsure_refer 46, refer 3, retake 0; sick 88 -> refer 66,
+  unsure_refer 2, retake 20, clear 0. AUC of the score 0.997 (JSIEC is easy). Finding: all 20 "retake" were SICK
+  prints, flagged "unfamiliar"/"unusual eye area" by the OLD gate (no version-2 quality_ref.pt: one feature cloud
+  re-measured on set-up photos from another source), the 2026-11-26 pilot problem again. So rig_screen.py setup now
+  refuses a run without a version-2 quality_ref.pt (`--allow-old-gate` for quick tests); set-up and scored prints
+  should come from the same source (print_sheets.py does that).
+- Found and fixed: rig1's best.pt held torch's version as a TorchVersion object, which tta.py/screen.py
+  (`torch.load` with weights_only) refuse; rig_finetune.py now stores it as text, and the copy in
+  `/mnt/project-files/rig1_2026-12-05/best.pt` was re-saved (same weights).
+- `rig/export_model.py` on rig1 (64 simulated rig photos): TorchScript identical, ONNX within 0.000005 score units,
+  same refer/clear answer on 64/64; 8-view file 32/32. CPU (cloud, 4 cores) per photo: PyTorch 0.25 s, ONNX Runtime
+  0.09 s (8 views: 2.0 s / 0.66 s). Files: `/mnt/project-files/rig1_2026-12-05/export_1view/`, `export_8view/`.
+
+Laptop steps for the rig tools (after steps 1 above):
+- `python tta.py --run runs\rig1 --images $env:USERPROFILE\retina-data\processed_512_enhanced_tight` (validation only)
+- version-2 gate for rig1: `python quality_check.py fit --run runs\rig1 ...` with the same EyeQ arguments as for exp15.
+- prints: `python rig/print_sheets.py --images $env:USERPROFILE\retina-data\data\train --labels runs\exp15\val_split.csv
+  --exclude runs\exp15\test_split.csv --n-setup 240 --n-scored 200 --out prints\batch1 --credit "EyePACS (Kaggle 2015), research use"`
+  (scored prints are EyePACS VALIDATION eyes, so each print pairs with its clean score; print at home, actual size, matte).
+- at the rig: `python rig/crop.py calibrate`, then `python rig/rig_screen.py setup --calib rig_calib.json --frames <setup
+  frames> --tta-run runs\rig1_tta --out runs\rig_site1`, then `python rig/rig_screen.py screen --site runs\rig_site1
+  --frames <session> --out rig_results\session1`; compare answers with `prints\batch1\scored_grades.csv` afterwards.
 
 ## exp15 results run in the cloud (2026-12-05; CPU, 4 cores; each job run once, as registered)
 

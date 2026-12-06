@@ -105,10 +105,17 @@ def setup(args):
     size = eval_size_of(args.tta_run, ckpt)
     _, tf = make_transforms(size, ckpt["mean"], ckpt["std"])
     adapted = copy.deepcopy(model)
-    adapt_batchnorm(adapted, loader_for(photos, args.images, tf, args, use_amp), device, use_amp)
+    if args.adabn == "on":
+        adapt_batchnorm(adapted, loader_for(photos, args.images, tf, args, use_amp), device, use_amp)
+    else:
+        # --adabn off: keep the run's own BatchNorm statistics. For a rig fine-tune (rig_finetune.py, e.g. rig1),
+        # which learned the rig with those statistics frozen, re-measuring them cost AUC on simulated rig photos
+        # (0.916 -> 0.873, CLAUDE.md "Rig arm"). The set-up photos are then only used by the quality gate.
+        print("AdaBN off: the model keeps its own BatchNorm statistics.")
     os.makedirs(args.out, exist_ok=True)
     torch.save(dict(ckpt, model={k: v.cpu() for k, v in adapted.state_dict().items()},
-                    adapted={"from": os.path.abspath(run), "n_photos": len(photos)}),
+                    adapted={"from": os.path.abspath(run), "n_photos": len(photos) if args.adabn == "on" else 0,
+                             "adabn": args.adabn == "on"}),
                os.path.join(args.out, "model.pt"))
 
     eyepacs_ref = os.path.join(run, "quality_ref.pt")
@@ -154,11 +161,11 @@ def setup(args):
                            "tiers": {"t_sick": t_sick, "t_healthy": t_healthy, "alpha_sick": args.alpha_sick,
                                      "alpha_healthy": args.alpha_healthy},
                            "unsure_band": band, "unsure_share": args.unsure_share,
-                           "gate": gate, "quality_limits": gate["limits"],
+                           "gate": gate, "quality_limits": gate["limits"], "adabn": args.adabn == "on",
                            "target_sensitivity": args.target_sensitivity})
     rule = (f"tiers: clear < {t_sick:+.4f}, refer > {t_healthy:+.4f}" if args.unsure_rule == "conformal"
             else f"unsure band +-{band:.4f}")
-    print(f"Set up on {len(photos)} ungraded photos: AdaBN done, quality gate version {gate['version']} "
+    print(f"Set up on {len(photos)} ungraded photos: AdaBN {'done' if args.adabn == 'on' else 'off'}, quality gate version {gate['version']} "
           f"({gate['features']} features). Cutoff {cut:+.4f} and {rule} (standardized score), all from EyePACS validation.")
 
 
@@ -222,6 +229,8 @@ def main():
     a.add_argument("--images", required=True, help="ungraded set-up photos from the clinic, preprocessed")
     a.add_argument("--out", required=True)
     a.add_argument("--min-photos", type=int, default=200)
+    a.add_argument("--adabn", choices=["on", "off"], default="on",
+                   help="re-measure BatchNorm on the set-up photos (on, default). Off for a rig fine-tune like rig1.")
     a.add_argument("--unsure-rule", choices=["conformal", "band"], default="conformal")
     a.add_argument("--alpha-sick", type=float, default=0.05, help="conformal: sick validation eyes allowed 'clear'")
     a.add_argument("--alpha-healthy", type=float, default=0.05, help="conformal: healthy validation eyes allowed 'refer'")

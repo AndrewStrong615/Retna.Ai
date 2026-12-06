@@ -858,10 +858,27 @@ def test_rig():
             check(f"{label}: {name}", ok)
 
 
+def test_rig_model():
+    """Rig simulator (print, LED, lens, glare, sensor, crop -> real preprocessing) and the rig fine-tune tool."""
+    import rig_finetune
+    import rig_sim
+    check("rig_sim.py: simulator checks", rig_sim.checks())
+    check("rig_finetune.py: teacher/student fine-tune, eval with AdaBN, teacher untouched", rig_finetune.checks())
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "rig"))
+    import export_model
+    import print_sheets
+    import rig_screen
+    check("rig/print_sheets.py: true-size sheets, set-up vs scored prints, exclusions", print_sheets.checks())
+    check("rig/export_model.py: TorchScript and ONNX give PyTorch's scores", export_model.checks())
+    check("rig/rig_screen.py: print ids from frame names", rig_screen.print_id("S017_2") == "S017"
+          and rig_screen.print_id("U3_a") == "U3_a" and rig_screen.print_id("x") == "x")
+
+
 def main():
     test_threshold()
     test_vit()
     test_rig()
+    test_rig_model()
     test_ordinal_loss()
     with tempfile.TemporaryDirectory() as tmp:
         test_saving(tmp)
