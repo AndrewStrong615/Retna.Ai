@@ -236,6 +236,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   --strength random|mild|typical|harsh --seed S [--names CSV]` writes `<name>__r<k>.jpg` + rig_sim.json +
   rig_params.csv; `preview --image P --out sheet.png`; `check` (also in selftest). Ranges are educated guesses
   until real rig photos exist; numpy + Pillow only (hand-written separable Gaussian blur).
+  `frames --src <raw> --names key.csv --dst D [--strength typical --seed 1000]`: full-size pretend CAMERA frames
+  (4608x2592 JPEG, the disc at a fixed place turned 180 degrees, lens-rim arc and LED glints around it) named from the
+  key's `frame` column (e.g. S001_1), so the Pi's own chain (rig/crop.py calibrate, pi_screen.py setup/screen,
+  capture.py `--fake <folder>`) runs on real retina pictures before the camera exists.
 - `rig_finetune.py` (separate arm): a COPY of a finished run learns to give, on rig photos, the score the frozen
   original (teacher) gives on the clean photo (self-distillation): loss = (student(clean) - teacher(clean))^2 +
   (student(rig) - teacher(clean))^2 [+ `--labels`: the ordinal grade loss on the rig view, cutpoints frozen]. Label-free,
@@ -264,6 +268,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   `screen --site --frames --out`, `live --site --settings rig_settings.json --out` (shoot with capture.py and answer at
   once; `--fake` on the laptop). Answers retake / clear / refer / unsure_refer, answers.csv + processed photos per
   session, running `<site>/rig_log.csv`. `check` (no torch, pretend model; also in selftest).
+- `rig/compare_answers.py --answers <answers.csv> --grades <scored_grades.csv>` (rig arm, Pi or laptop, csv module only):
+  answers per true class (referable = level >= 2), referable prints sent on / told clear, not-referable prints
+  cleared, retake by class, seconds per photo. `check` (also in selftest).
 - `rig/pi_bundle.py` (rig arm, laptop/cloud, needs PyTorch): `build --run R [--tta-run R_tta] --images <EyePACS val
   processed> --out B` packs model.onnx (outputs score + features), gate.npz (R's OWN version-2 quality_ref.pt, refused
   otherwise) and bundle.json (prep flags from config.json, validation scale, 90%-sens cutoff, conformal tiers; views 1
