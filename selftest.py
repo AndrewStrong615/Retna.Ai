@@ -853,7 +853,8 @@ def test_rig():
     sys.path.insert(0, os.path.join(HERE, "rig"))
     import capture as rig_capture
     import crop as rig_crop
-    for module, label in ((rig_crop, "rig/crop.py"), (rig_capture, "rig/capture.py")):
+    import pi_screen
+    for module, label in ((rig_crop, "rig/crop.py"), (rig_capture, "rig/capture.py"), (pi_screen, "rig/pi_screen.py")):
         for name, ok in module._checks().items():
             check(f"{label}: {name}", ok)
 
@@ -870,6 +871,9 @@ def test_rig_model():
     import rig_screen
     check("rig/print_sheets.py: true-size sheets, set-up vs scored prints, exclusions", print_sheets.checks())
     check("rig/export_model.py: TorchScript and ONNX give PyTorch's scores", export_model.checks())
+    import pi_bundle
+    check("rig/pi_bundle.py: the Pi path (numpy + ONNX) gives the PyTorch tools' scores, gate and answers",
+          pi_bundle.checks())
     check("rig/rig_screen.py: print ids from frame names", rig_screen.print_id("S017_2") == "S017"
           and rig_screen.print_id("U3_a") == "U3_a" and rig_screen.print_id("x") == "x")
 

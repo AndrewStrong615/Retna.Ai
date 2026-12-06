@@ -118,20 +118,27 @@ def enhance(img, mask=None):
     return Image.fromarray(out.astype(np.uint8))
 
 
+def preprocess_image(img, size, do_enhance, tight_mask, mask_margin=0.02):
+    """All the steps for one photo already opened (PIL), before saving. process_one() below
+    uses it for files; rig/pi_screen.py uses it for camera frames held in memory, so the
+    rig photos go through exactly the same code as the training photos."""
+    img = pad_to_square(crop_black_border(img.convert("RGB")))
+    img = img.resize((size, size), Image.Resampling.LANCZOS)
+    mask = eye_mask(img, margin=round(size * mask_margin)) if tight_mask else None
+    if do_enhance:
+        img = enhance(img, mask)
+    elif mask is not None:                       # plain images: just blacken outside the eye
+        a = np.asarray(img).copy()
+        a[~mask] = 0
+        img = Image.fromarray(a)
+    return img
+
+
 def process_one(job):
     src_path, dst_path, size, do_enhance, tight_mask, mask_margin = job
     try:
-        img = Image.open(src_path).convert("RGB")
-        img = pad_to_square(crop_black_border(img))
-        img = img.resize((size, size), Image.Resampling.LANCZOS)
-        mask = eye_mask(img, margin=round(size * mask_margin)) if tight_mask else None
-        if do_enhance:
-            img = enhance(img, mask)
-        elif mask is not None:                   # plain images: just blacken outside the eye
-            a = np.asarray(img).copy()
-            a[~mask] = 0
-            img = Image.fromarray(a)
-        img.save(dst_path, quality=95)
+        img = preprocess_image(Image.open(src_path), size, do_enhance, tight_mask, mask_margin)
+        img.save(dst_path, quality=95)           # JPEG, quality 95 (the training photos are these files)
         return None
     except Exception as e:                       # some dataset images are corrupt
         return f"{src_path}: {e}"

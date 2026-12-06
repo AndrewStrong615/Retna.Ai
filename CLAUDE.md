@@ -217,7 +217,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   frame (3% edge margin, black outside, near-black inside lifted to 13 so preprocess.py finds the full circle, turned
   180 degrees since the indirect image is inverted), PNG, refuses a frame of another size; then `preprocess.py --size
   512 --enhance --tight-mask` as for training photos. `check` = CPU checks on made-up rig frames (also in selftest).
-- `rig/capture.py` (on the Pi; picamera2 + gpiozero, IR LED GPIO17, white LED GPIO27): `focus` sweeps LensPosition
+- `rig/capture.py` (on the Pi; picamera2 + gpiozero; v1 wiring: ONE white LED via a PN2222 on GPIO27, `--white-pin`;
+  no IR LED unless `--ir-pin` is given; every command takes `--fake <folder>|synthetic` = a pretend camera from saved
+  pictures + pretend lights, for the laptop): `focus` sweeps LensPosition (clipped to the camera's own reported range)
   (dioptres, coarse 0.5 then fine 0.1, sharpness = hand-written variance of the Laplacian on the centre), `settings`
   lets auto exposure/white balance settle once under the white LED and saves the numbers in rig_settings.json, `shoot
   --name printNN [--repeat N]` takes full-resolution lossless PNGs with everything automatic OFF and those numbers,
@@ -252,6 +254,20 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   message ("bench demo on a print, not a diagnosis"); answers.csv per session and a running `<site>\rig_log.csv`.
   `--adabn off` by default (rig1 loses AUC with AdaBN); the set-up frames still place the gate's limits.
   `screen.py setup --adabn on|off` (default on = the old behaviour) is the switch it uses.
+- `rig/pi_screen.py` (rig arm, ON the Pi, no PyTorch: numpy + Pillow + ONNX Runtime): raw frames in, one answer each.
+  In memory, exactly the laptop chain: rig/crop.py's `crop_circle` -> preprocess.py's `preprocess_image` (factored out of
+  process_one, same steps) -> the same JPEG q95 step -> model.onnx (score + 512 features; 8 views by numpy flips/turns
+  if the bundle says so) -> the version-2 gate and screen.py's conformal rule, re-written in numpy. `setup --bundle B
+  --calib C --frames <>= 200 DISTINCT set-up prints> --out SITE` (gate limits placed on these frames, no AdaBN),
+  `screen --site --frames --out`, `live --site --settings rig_settings.json --out` (shoot with capture.py and answer at
+  once; `--fake` on the laptop). Answers retake / clear / refer / unsure_refer, answers.csv + processed photos per
+  session, running `<site>/rig_log.csv`. `check` (no torch, pretend model; also in selftest).
+- `rig/pi_bundle.py` (rig arm, laptop/cloud, needs PyTorch): `build --run R [--tta-run R_tta] --images <EyePACS val
+  processed> --out B` packs model.onnx (outputs score + features), gate.npz (R's OWN version-2 quality_ref.pt, refused
+  otherwise) and bundle.json (prep flags from config.json, validation scale, 90%-sens cutoff, conformal tiers; views 1
+  from val_predictions.csv or 8 from the tta folder, never mixed), then checks the Pi path against the PyTorch tools
+  (tta.eight_views, quality_check measures/gate, screen.py rule) on real photos and exits 1 on any difference past
+  `--tol`. `check` (random net + toy gate; also in selftest). Setup steps for the Pi: `rig/PI_SETUP.md`.
 - `rig/print_sheets.py` (rig arm): true-size print sheets (default letter, 19 mm fundus disc, 300 dpi; also a4, 8x10,
   5x7, 4x6) of RAW photos for the model eye, with a 50 mm ruler to check "actual size", print ids under each disc,
   manifest.csv (print id, role, photo, sheet, row, col, centre in mm) and the scored prints' grades ONLY in
@@ -1006,6 +1022,16 @@ Rig tools (2026-12-05, PR after rig1; mechanics checks in the cloud, NOT results
 - `rig/export_model.py` on rig1 (64 simulated rig photos): TorchScript identical, ONNX within 0.000005 score units,
   same refer/clear answer on 64/64; 8-view file 32/32. CPU (cloud, 4 cores) per photo: PyTorch 0.25 s, ONNX Runtime
   0.09 s (8 views: 2.0 s / 0.66 s). Files: `/mnt/project-files/rig1_2026-12-05/export_1view/`, `export_8view/`.
+
+On-device software (2026-12-06; cloud, mechanics checks, NOT results): rig1's own version-2 gate fitted in the cloud
+(quality_check.py fit with the EyeQ arguments, same EyePACS subset as exp15's fit): flags 5.0% of validation-patient
+Good, 52% of Usable and 94% of Reject photos; probe_flag_share 0.295. `rig/pi_bundle.py build --run rig1` (1 view;
+rig1_tta does not exist yet): cutoff -0.2239, tiers clear < -0.4113 / refer > +0.5540 (standardized). Check on 200
+EyePACS validation photos: Pi path vs PyTorch tools, score difference 2.4e-06 raw units, same gate decision and same
+answer 200/200. Cloud CPU (4 cores) per full 4608x2592 frame: ~0.65 s with 1 view (PNG load 0.2 s, crop + preprocess
+0.25 s), ~0.9 s with 8 views; the Pi 4 is not measured yet. Files: `/mnt/project-files/rig1_pi_bundle_2026-12-06/`.
+Note: with the EyePACS quality share (~0.30), site limits send ~30% of set-up-like prints to "retake" by design;
+`pi_screen.py setup --quality-share` changes that for the rig (decide before scoring reported prints).
 
 Laptop steps for the rig tools (after steps 1 above):
 - `python tta.py --run runs\rig1 --images $env:USERPROFILE\retina-data\processed_512_enhanced_tight` (validation only)
