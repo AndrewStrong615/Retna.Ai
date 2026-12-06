@@ -107,6 +107,13 @@ def build(args):
     ref = torch.load(ref_path, map_location="cpu", weights_only=False)
     if ref.get("version", 1) < 2:
         raise SystemExit(f"{ref_path} is a version-1 gate (it sent sick prints to 'retake' in tests); fit version 2.")
+    probe = ref.get("probe_info") or {}
+    if probe.get("source") == "eyeq" and probe.get("limit_on", "good") != "all":
+        # Fitted before PREREG amendment 5: its EyePACS quality limit flags ~30% of photos. pi_screen.py setup
+        # overrides the share with --quality-share (default 0.05), but `--gate-limits eyepacs` would use this limit.
+        print(f"NOTE: {ref_path} places the quality limit on EyeQ Good photos only (old rule, flags "
+              f"{ref['limits'].get('probe_flag_share', float('nan')):.0%} of EyePACS photos). Refit with "
+              f"quality_check.py fit (default --probe-limit-on all) for a 5% limit.")
 
     # Everything chosen on EyePACS validation, exactly as screen.py setup does.
     choices_from = args.tta_run or args.run

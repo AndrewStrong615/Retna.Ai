@@ -259,7 +259,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   In memory, exactly the laptop chain: rig/crop.py's `crop_circle` -> preprocess.py's `preprocess_image` (factored out of
   process_one, same steps) -> the same JPEG q95 step -> model.onnx (score + 512 features; 8 views by numpy flips/turns
   if the bundle says so) -> the version-2 gate and screen.py's conformal rule, re-written in numpy. `setup --bundle B
-  --calib C --frames <>= 200 DISTINCT set-up prints> --out SITE` (gate limits placed on these frames, no AdaBN),
+  --calib C --frames <>= 200 DISTINCT set-up prints> --out SITE` (gate limits placed on these frames, no AdaBN; the
+  quality score flags the worst `--quality-share` of them, default 0.05 since 2026-12-06, was the EyePACS ~0.30),
   `screen --site --frames --out`, `live --site --settings rig_settings.json --out` (shoot with capture.py and answer at
   once; `--fake` on the laptop). Answers retake / clear / refer / unsure_refer, answers.csv + processed photos per
   session, running `<site>/rig_log.csv`. `check` (no torch, pretend model; also in selftest).
@@ -1031,12 +1032,20 @@ rig1_tta does not exist yet): cutoff -0.2239, tiers clear < -0.4113 / refer > +0
 EyePACS validation photos: Pi path vs PyTorch tools, score difference 2.4e-06 raw units, same gate decision and same
 answer 200/200. Cloud CPU (4 cores) per full 4608x2592 frame: ~0.65 s with 1 view (PNG load 0.2 s, crop + preprocess
 0.25 s), ~0.9 s with 8 views; the Pi 4 is not measured yet. Files: `/mnt/project-files/rig1_pi_bundle_2026-12-06/`.
-Note: with the EyePACS quality share (~0.30), site limits send ~30% of set-up-like prints to "retake" by design;
-`pi_screen.py setup --quality-share` changes that for the rig (decide before scoring reported prints).
+Note: with the EyePACS quality share (~0.30), site limits sent ~30% of set-up-like prints to "retake" by design.
+Changed 2026-12-06 (andrew's choice, before any real rig print was photographed; the rig arm is outside PREREG.md):
+`pi_screen.py setup --quality-share` now defaults to 0.05, mirroring the clinic gate's amendment 5, and rig1's gate was
+refitted with `quality_check.py fit` (default `--probe-limit-on all`; same photos, clouds and probe weights as the first
+fit, only the limit moves): probe_max -2.412 -> 4.839, probe_flag_share 0.295 -> 0.050; flags 0% of validation-patient
+Good, 0% of Usable and 25% of Reject photos; 3.4% of the 2,000-photo validation sample flagged by the whole gate (was
+33.1%). Bundle rebuilt: model.onnx and gate.npz byte-identical, only bundle.json's limits change; Pi path vs PyTorch on
+200 validation photos: same gate decision and answer 200/200; at the EyePACS limits 8 of them "retake" (old gate: 66). pi_bundle.py now
+warns about a gate fitted under the old rule. Files: `/mnt/project-files/rig1_pi_bundle_q05_2026-12-06/`.
 
 Laptop steps for the rig tools (after steps 1 above):
 - `python tta.py --run runs\rig1 --images $env:USERPROFILE\retina-data\processed_512_enhanced_tight` (validation only)
-- version-2 gate for rig1: `python quality_check.py fit --run runs\rig1 ...` with the same EyeQ arguments as for exp15.
+- version-2 gate for rig1: `python quality_check.py fit --run runs\rig1 ...` with the same EyeQ arguments as for exp15
+  (or copy `/mnt/project-files/rig1_pi_bundle_q05_2026-12-06/rig1_quality_ref.pt` to `runs\rig1\quality_ref.pt`).
 - prints: `python rig/print_sheets.py --images $env:USERPROFILE\retina-data\data\train --labels runs\exp15\val_split.csv
   --exclude runs\exp15\test_split.csv --n-setup 240 --n-scored 200 --out prints\batch1 --credit "EyePACS (Kaggle 2015), research use"`
   (scored prints are EyePACS VALIDATION eyes, so each print pairs with its clean score; print at home, actual size, matte).
