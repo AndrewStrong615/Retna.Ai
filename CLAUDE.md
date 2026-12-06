@@ -280,11 +280,14 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   8-view average inside. Checks PyTorch vs both files on `--n-check` real photos (max difference, same refer/clear
   answer, CPU time per photo) and exits 1 above `--tol` 0.001; export.json holds the input spec, cutoff, cutpoints
   and checkpoint hash. `check` (also in selftest).
-- `hardware/handheld_case.py` (rig arm, handheld v0, model eye only): parametric pistol-style case written in build123d
-  (`pip install build123d`, not in requirements.txt): hood + felt-lined 30 D lens cradle (never glue the lens) + light
-  tube + polarizer filter-card slot + Camera Module 3 wall, Pi 4 bay under the tube, 2-inch LCD and focus button on the
-  back plate, power bank + trigger in the grip. Every size is a named variable at the top (MEASURE ones first).
+- `hardware/handheld_case.py` (rig arm, handheld v1, model eye only): parametric pistol-style case written in build123d
+  (`pip install build123d`, not in requirements.txt). One smooth outer shape (revolved barrel that swells around the
+  lens and flares into a rounded head, lofted grip), hollowed and cut at y = 0 into left/right halves (M3 screws, heads
+  sunk in the left half), plus a curved lens hatch (felt-lined slot, never glue the lens), an eyecup that sets the eye
+  distance and a polarizer filter card. Head: Camera Module 3 on the camera wall, Pi 4 upright behind it, 2-inch LCD and
+  focus button on the back; grip: power bank + trigger. Every size is a named variable (MEASURE ones first).
   `python hardware/handheld_case.py` writes print-ready STL + STEP per part and an assembly STEP to `hardware/out/`.
+  The halves need a ~256 mm print bed. v0 (boxy, separate panels) is in git history.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `bench.py`: speed test that times GPU-only training steps, image loading only (4 and 8 helpers) and both
