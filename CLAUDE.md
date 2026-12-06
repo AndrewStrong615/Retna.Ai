@@ -1017,6 +1017,36 @@ Laptop steps for the rig tools (after steps 1 above):
   frames> --tta-run runs\rig1_tta --out runs\rig_site1`, then `python rig/rig_screen.py screen --site runs\rig_site1
   --frames <session> --out rig_results\session1`; compare answers with `prints\batch1\scored_grades.csv` afterwards.
 
+## exp15 results run in the cloud (2026-12-05; CPU, 4 cores; each job run once, as registered)
+
+The laptop jobs above, run in a cloud session on exp15's own run files. The EyePACS photos they read came from the
+laptop through `pack_eyepacs_subset.py` (5,268 validation photos, the quality fit's 2,000 training photos and its 8,000
+EyeQ training-patient photos; no test photo). Outputs: `/mnt/project-files/clinics_exp15_2026-12-05/` and
+`/mnt/project-files/exp15_cloud_jobs_2026-12-05/`.
+
+- **Reference check**: the 5,268 validation eyes rescored on the cloud CPU: AUC 0.92996 vs the run's 0.92995, score
+  correlation 0.99999991, 90%-sensitivity cutoff -1.0717 vs -1.0723, same sens/spec (90.0% / 76.8%). clinic_suite.py ran
+  without `--val-images` (reference = val_predictions.csv), so this check stands in for its self-check.
+- **Clinic study (E1-E4 grid, clinic_suite.py)**: summary.md in the folder above. Every label-free method kept median
+  sensitivity >= 97% at every clinic and rate; tiers told <= 2% of sick photos "clear" (promise kept in 100% of draws).
+  Mean of the clinics' median specificity at 5% / 20% sick: M0 63 / 63, M1 AdaBN 68 / 78 (rate-dependent; on Paraguay
+  below M0: 78-85 vs 87), M6 TENT 82 / 87, M4 stated rate 77 / 78, M7/M8 62-66 (EM rate estimate +22 to +33 points too
+  high on DeepDRiD and SUSTech, about right on Paraguay). REF (graded, N 200): spec 94-100 but sens 82-93, >= 90% in only
+  15-60% of draws.
+- **Robustness (amendment 4b step 1)**: quality gap (AUC EyeQ good - usable+reject) **+0.0046 [-0.033, +0.044]**: below the
+  0.015 bar and the range includes 0, so **exp18 is NOT trained**. Good 0.927, usable 0.902, reject 0.941; but reject photos
+  are referred far more (spec 56% vs 83% on good). Fixed faults: blur costs 0.026 AUC (sens 80%), others < 0.01; the E0
+  camera pushes scores up (spec 62%).
+- **Quality gate fit (EyeQ)**: the quality score flags 5% of validation-patient Good, 54% of Usable and 96% of Reject
+  photos. Because ~30% of EyePACS validation photos are Usable/Reject, `probe_flag_share` is 0.30: site limits therefore
+  flag ~30% of a clinic's photos.
+- **Gate study, DeepDRiD open part (development clinic, report only)**: quality score AUC for low quality 0.73
+  [0.70-0.76] (sick 0.48); site limits flag 29.7%: low quality 43.5% vs good 14.3%, healthy 28.7% vs sick 31.0%. Fixed
+  EyePACS limits flag 60% (70% with AdaBN). The feature distance tracks DISEASE here (AUC sick 0.90). DR AUC good vs low
+  quality 0.982 vs 0.957. Screener (AdaBN + site gate): sick told clear 0.3%, cannot read 30.5%, to a person 74.5%.
+- **rig1 validate** (separate arm): EyePACS val AUC 0.9155 vs exp15 0.9300, paired -0.0144 [-0.020, -0.009], both checks
+  passed: rig1 is worse on normal photos (spec at 90% sens 70.8% vs 76.8%); use it only for rig photos.
+
 ## Working with me
 
 I'm learning ML through this project. Explain what you change and why, keep code well commented,
