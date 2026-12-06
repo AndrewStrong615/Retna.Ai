@@ -1,0 +1,721 @@
+"""
+On-device screening for the bench rig: the Raspberry Pi (v1: Pi 4 2GB) takes the photo, prepares it, runs the model
+and gives one plain answer, with NO PyTorch: only numpy, Pillow and ONNX Runtime (pip install onnxruntime).
+
+    camera frame (rig/capture.py: locked focus, exposure and white balance, white LED only for the shot)
+      -> rig/crop.py's crop_circle      the calibrated aerial-image circle, black outside, turned 180 degrees
+      -> preprocess.py's preprocess_image   512 px, --enhance, --tight-mask: the SAME code as the training photos,
+                                        then the same JPEG step (quality 95) the training files went through
+      -> model.onnx (rig/pi_bundle.py)  the raw score and the 512 pooled features, 1 or 8 views
+      -> quality gate                   picture checks + learned quality score + "unfamiliar photo" (quality_check.py
+                                        version 2), limits re-placed on this rig's set-up frames
+      -> decision                       the conformal "three answers" with cutoffs from EyePACS validation (screening.py)
+
+The four answers (bench demo on PRINTS in a model eye: not a diagnosis, never for a real person's eye):
+
+    retake        the quality gate could not read the photo (glare, blur, crop off-centre, not a fundus picture):
+                  photograph the print again. `reason` says which check.
+    clear         only "no referable DR" is plausible for this score
+    refer         only "referable DR" is plausible
+    unsure_refer  both (or neither) are plausible, or the 8 views disagree: treat as refer
+
+Commands (the same on the Pi and on the laptop; on the laptop `--fake <folder>` stands in for the camera):
+
+  setup   once per rig build (camera, lens, LED, focus fixed): >= 200 frames of DISTINCT set-up prints (no grades;
+          never the scored prints). Places the gate's quality-score and unfamiliar-photo limits on this rig's photos
+          (same share flagged as on EyePACS validation; screen.py --gate-limits site). The model is NOT re-fitted
+          (no AdaBN: rig1 learned the rig with its BatchNorm statistics frozen, CLAUDE.md "Rig arm").
+      python rig/pi_screen.py setup --bundle bundles/rig1 --calib rig_calib.json --frames frames/setup --out sites/rig_site1
+  screen  every frame in a folder (e.g. a session of scored prints) -> answers.csv
+      python rig/pi_screen.py screen --site sites/rig_site1 --frames frames/session1 --out results/session1
+  live    take a photo and answer at once, print after print (type a print id, Enter = shoot, empty line = stop)
+      python rig/pi_screen.py live --site sites/rig_site1 --settings rig_settings.json --out results/live1
+      python rig/pi_screen.py live ... --fake frames_saved         (laptop, no camera)
+  check   CPU checks without PyTorch and without a model file (a pretend model; also run by selftest.py)
+
+Frame names: <print>_<n>.png (e.g. S017_1.png); the print id is the part before the last "_<number>", so repeated
+shots of one print are grouped (and `setup` counts distinct prints, not frames).
+
+Every rule and limit here is a copy of the project's own (quality_check.py, screening.py, screen.py), written again
+in numpy so the Pi needs no PyTorch; rig/pi_bundle.py check proves on real photos that both give the same numbers.
+"""
+
+import argparse
+import csv
+import datetime
+import hashlib
+import io
+import json
+import os
+import sys
+import time
+
+import numpy as np
+from PIL import Image
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)
+from crop import CALIB_VERSION, crop_circle, list_images  # noqa: E402  (numpy + Pillow only)
+from preprocess import preprocess_image  # noqa: E402  (numpy + Pillow only)
+
+BUNDLE_VERSION = 1
+MESSAGES = {
+    "retake": "Photo could not be read: photograph this print again",
+    "clear": "No referable DR seen (bench demo on a print, not a diagnosis)",
+    "refer": "Referable DR likely (bench demo on a print, not a diagnosis)",
+    "unsure_refer": "Unsure: treat as refer (bench demo on a print, not a diagnosis)",
+}
+ANSWER_COLUMNS = ["frame", "print_id", "answer", "message", "reason", "score", "views_agree", "low_quality",
+                  "unfamiliar", "unusual_eye_area", "low_detail", "quality_logit", "class_distance", "eye_area",
+                  "detail", "seconds"]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# 1. Photo prep: frame -> the photo the model was trained on
+# ---------------------------------------------------------------------------------------------------------
+
+def prepare(frame, calib, prep):
+    """
+    One raw rig frame (PIL) -> (the processed photo as the model reads it, its JPEG bytes).
+
+    Exactly the laptop chain `rig/crop.py crop` -> `preprocess.py` -> reading the .jpg back, in memory:
+    crop.py saves its crop as PNG (lossless, so keeping it in memory changes nothing), preprocess.py saves a JPEG at
+    quality 95 and the model then reads that JPEG. The JPEG step is kept on purpose: the training photos all went
+    through it, so skipping it would give the model slightly different pixels from what it learned on.
+    """
+    if list(frame.size) != list(calib["frame_size"]):
+        # Another frame size = another camera mode: the calibrated circle would be in the wrong place.
+        raise ValueError(f"frame is {frame.size[0]}x{frame.size[1]}, the calibration was made on "
+                         f"{calib['frame_size'][0]}x{calib['frame_size'][1]}")
+    cropped = crop_circle(frame, calib["center"], calib["radius"], calib["margin"], calib["rotate180"])
+    img = preprocess_image(cropped, prep["size"], prep["enhance"], prep["tight_mask"], prep["mask_margin"] or 0.02)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=95)          # = preprocess.py's img.save(dst_path, quality=95)
+    data = buf.getvalue()
+    return Image.open(io.BytesIO(data)).convert("RGB"), data
+
+
+def to_input(img, size):
+    """The model's input for one photo: (3, S, S) float32 RGB in 0..1, as data.py's eval transform without Normalize
+    (Resize is a no-op at the training size; the normalization by mean/std is inside model.onnx)."""
+    if img.size != (size, size):
+        img = img.resize((size, size), Image.Resampling.BILINEAR)
+    return (np.asarray(img, dtype=np.float32) / np.float32(255.0)).transpose(2, 0, 1)
+
+
+def eight_views(x):
+    """tta.py's 8 symmetries of a square for a batch (N, 3, S, S), in the same order; the first is the photo."""
+    d = x.transpose(0, 1, 3, 2)
+    views = [x, x[..., ::-1], x[..., ::-1, :], x[..., ::-1, ::-1], d, d[..., ::-1], d[..., ::-1, :], d[..., ::-1, ::-1]]
+    return [np.ascontiguousarray(v) for v in views]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# 2. The model (ONNX Runtime) and the bundle it comes in
+# ---------------------------------------------------------------------------------------------------------
+
+class OnnxModel:
+    """model.onnx from rig/pi_bundle.py: input `image` (N, 3, S, S) RGB 0..1 -> `score` (N,), `features` (N, 512)."""
+
+    def __init__(self, path, threads=None):
+        import onnxruntime as ort
+        so = ort.SessionOptions()
+        if threads:
+            so.intra_op_num_threads = threads
+        self.sess = ort.InferenceSession(path, so, providers=["CPUExecutionProvider"])
+
+    def __call__(self, x):
+        score, feats = self.sess.run(["score", "features"], {"image": np.ascontiguousarray(x, dtype=np.float32)})
+        return score.astype(np.float64), feats.astype(np.float64)
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def load_bundle(folder):
+    """bundle.json (sizes, scale, cutoffs, gate limits) + gate.npz (the gate's numbers), checked against model.onnx."""
+    with open(os.path.join(folder, "bundle.json")) as f:
+        b = json.load(f)
+    if b.get("version") != BUNDLE_VERSION:
+        raise SystemExit(f"{folder}: bundle version {b.get('version')}, this script reads {BUNDLE_VERSION}")
+    g = np.load(os.path.join(folder, "gate.npz"))
+    b["gate_ref"] = {k: g[k] for k in g.files}
+    b["folder"] = os.path.abspath(folder)
+    return b
+
+
+def open_model(bundle, threads=None):
+    """The bundle's model, after checking it is the file the bundle was made with."""
+    path = os.path.join(bundle["folder"], bundle["model_file"])
+    if sha256(path) != bundle["model_sha256"]:
+        raise SystemExit(f"{path} is not the file this bundle was built with (sha256 differs).")
+    return OnnxModel(path, threads)
+
+
+def score_photo(model, x, views):
+    """
+    One photo's input (3, S, S) -> (view scores (views,), features (512,) of the plain view).
+    The 8 views go through the model as one batch of 8 (one call, ~8x the work of a plain view).
+    """
+    x = x[None]
+    if views == 1:
+        s, f = model(x)
+        return s, f[0]
+    batch = np.concatenate(eight_views(x))
+    s, f = model(batch)
+    return s, f[0]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# 3. The quality gate (quality_check.py version 2, in numpy)
+# ---------------------------------------------------------------------------------------------------------
+
+def picture_measures_array(a, tol=6):
+    """quality_check.picture_measures_array: eye_area and detail of a processed photo (H, W, 3 float array)."""
+    gray = np.median(np.stack([a[0, 0], a[0, -1], a[-1, 0], a[-1, -1]]), axis=0)
+    off_gray = np.abs(a - gray).max(axis=2)
+    eye = off_gray > tol
+    return float(eye.mean()), float(off_gray[eye].mean()) if eye.any() else 0.0
+
+
+def mahalanobis(f, mean, precision):
+    """quality_check.distance: sqrt((f - mean)^T precision (f - mean)), one number per row of f."""
+    d = np.asarray(f, dtype=np.float64) - mean
+    return np.sqrt(np.einsum("ij,jk,ik->i", d, precision, d).clip(min=0))
+
+
+def class_distance(f, means, precision):
+    """screening.class_distance: distance to the NEAREST class centre (not referable / referable)."""
+    f = np.asarray(f, dtype=np.float64)
+    d2 = np.stack([np.einsum("ij,jk,ik->i", f - m, precision, f - m) for m in np.asarray(means)], axis=1)
+    return np.sqrt(d2.min(axis=1).clip(min=0))
+
+
+def gate_measures(ref, feats, eye_area, detail):
+    """quality_check.gate_measures for numpy arrays: every measure of the gate, one entry per photo."""
+    feats = np.atleast_2d(np.asarray(feats, dtype=np.float64))
+    eye_area, detail = np.atleast_1d(np.asarray(eye_area, float)), np.atleast_1d(np.asarray(detail, float))
+    m = {"eye_area": eye_area, "detail": detail,
+         "feature_distance": mahalanobis(feats, ref["mean"], ref["precision"]),
+         "class_distance": class_distance(feats, ref["class_means"], ref["class_precision"])}
+    if "probe_w" in ref:
+        X = feats
+        if bool(ref["probe_pictures"]):                     # probe_inputs(..., pictures=True): two more columns
+            X = np.hstack([feats, eye_area[:, None], detail[:, None]])
+        m["quality_logit"] = ((X - ref["probe_mu"]) / ref["probe_sd"]) @ ref["probe_w"] + float(ref["probe_b"])
+    return m
+
+
+def site_limits(setup, lim):
+    """quality_check.site_limits: the quality-score and unfamiliar limits re-placed on this rig's set-up photos so
+    each flags the same share as on EyePACS validation; picture checks keep their EyePACS limits."""
+    out = dict(lim)
+    if "quality_logit" in setup and "probe_flag_share" in lim:
+        out["probe_max_eyepacs"] = lim["probe_max"]
+        out["probe_max"] = float(np.quantile(setup["quality_logit"], 1 - lim["probe_flag_share"]))
+    if "class_distance_flag_share" in lim:
+        out["class_distance_max_eyepacs"] = lim["class_distance_max"]
+        out["class_distance_max"] = float(np.quantile(setup["class_distance"], 1 - lim["class_distance_flag_share"]))
+    return out
+
+
+GATE_ORDER = ["unusual_eye_area", "low_detail", "low_quality", "unfamiliar"]
+
+
+def gate_flags(m, lim):
+    """quality_check.gate_flags: the yes/no checks, `ok` and the first `reason` (same order)."""
+    n = len(m["eye_area"])
+    fl = {"unusual_eye_area": (m["eye_area"] < lim["eye_area_min"]) | (m["eye_area"] > lim["eye_area_max"]),
+          "low_detail": m["detail"] < lim["detail_min"],
+          "low_quality": (m["quality_logit"] > lim["probe_max"]) if "probe_max" in lim else np.zeros(n, bool),
+          "unfamiliar": (m["class_distance"] > lim["class_distance_max"]) if "class_distance_max" in lim
+          else (m["feature_distance"] > lim["distance_max"])}
+    fl["ok"] = ~np.any([fl[c] for c in GATE_ORDER], axis=0)
+    reason = np.full(n, "", dtype=object)
+    for c in reversed(GATE_ORDER):
+        reason = np.where(fl[c], c, reason)
+    fl["reason"] = reason
+    return fl
+
+
+# ---------------------------------------------------------------------------------------------------------
+# 4. The decision (screening.tiers + screen.py's rule)
+# ---------------------------------------------------------------------------------------------------------
+
+def tiers(score, t_sick, t_healthy):
+    """screening.tiers: clear (only healthy plausible) / refer (only sick plausible) / unsure (both or neither)."""
+    s = np.asarray(score, dtype=np.float64)
+    sick_ok, healthy_ok = s >= t_sick, s <= t_healthy
+    return np.where(healthy_ok & ~sick_ok, "clear", np.where(sick_ok & ~healthy_ok, "refer", "unsure"))
+
+
+def decide(view_std, readable, site):
+    """
+    screen.py's answer for photos whose view scores are already standardized (views, n): the gate first (retake),
+    then the conformal tiers; 8 views disagreeing about the side of the 90%-sensitivity cutoff also make a photo
+    unsure. Returns (answer, score, views_agree).
+    """
+    view_std = np.atleast_2d(view_std)
+    score = view_std.mean(axis=0)
+    sides = view_std >= site["cutoff"]
+    agree = sides.all(axis=0) | ~sides.any(axis=0)
+    tier = tiers(score, site["tiers"]["t_sick"], site["tiers"]["t_healthy"])
+    tier = np.where(~agree & (tier != "unsure"), "unsure", tier)
+    answer = np.where(~np.asarray(readable, bool), "retake", np.where(tier == "unsure", "unsure_refer", tier))
+    return answer, score, agree
+
+
+# ---------------------------------------------------------------------------------------------------------
+# One frame, start to finish
+# ---------------------------------------------------------------------------------------------------------
+
+def print_id(frame):
+    """S017_1 -> S017 (repeated shots); a name without '_<number>' is its own id (as rig/rig_screen.py)."""
+    head, _, tail = frame.rpartition("_")
+    return head if head and tail.isdigit() else frame
+
+
+def measure_frame(path, model, bundle, calib, keep_dir=None):
+    """A frame file -> dict with the view scores (standardized), features and picture measures. Saves the
+    processed JPEG into keep_dir (the same bytes the model read), so every answer can be looked at later."""
+    t0 = time.perf_counter()
+    name = os.path.splitext(os.path.basename(path))[0]
+    img, jpeg = prepare(Image.open(path), calib, bundle["prep"])
+    if keep_dir:
+        with open(os.path.join(keep_dir, name + ".jpg"), "wb") as f:
+            f.write(jpeg)
+    views, feats = score_photo(model, to_input(img, bundle["size"]), bundle["views"])
+    mean, sd = bundle["scale"]
+    area, detail = picture_measures_array(np.asarray(img, dtype=np.float32))
+    return {"frame": name, "views": (views - mean) / sd, "features": feats, "eye_area": area, "detail": detail,
+            "seconds": time.perf_counter() - t0}
+
+
+def answer_rows(measured, bundle, site):
+    """Measured frames -> one answer row per frame (ANSWER_COLUMNS)."""
+    if not measured:
+        return []
+    m = gate_measures(bundle["gate_ref"], np.stack([r["features"] for r in measured]),
+                      [r["eye_area"] for r in measured], [r["detail"] for r in measured])
+    fl = gate_flags(m, site["gate_limits"])
+    answer, score, agree = decide(np.stack([r["views"] for r in measured], axis=1), fl["ok"], site)
+    rows = []
+    for i, r in enumerate(measured):
+        a = str(answer[i])
+        rows.append({"frame": r["frame"], "print_id": print_id(r["frame"]), "answer": a, "message": MESSAGES[a],
+                     "reason": "" if fl["ok"][i] else str(fl["reason"][i]), "score": round(float(score[i]), 5),
+                     "views_agree": bool(agree[i]), "low_quality": bool(fl["low_quality"][i]),
+                     "unfamiliar": bool(fl["unfamiliar"][i]), "unusual_eye_area": bool(fl["unusual_eye_area"][i]),
+                     "low_detail": bool(fl["low_detail"][i]),
+                     "quality_logit": round(float(m["quality_logit"][i]), 4) if "quality_logit" in m else "",
+                     "class_distance": round(float(m["class_distance"][i]), 3),
+                     "eye_area": round(r["eye_area"], 4), "detail": round(r["detail"], 3),
+                     "seconds": round(r["seconds"], 2)})
+    return rows
+
+
+def write_rows(path, rows, extra=None):
+    """Append rows to a CSV (header only for a new file)."""
+    new = not os.path.exists(path)
+    cols = list(extra or {}) + ANSWER_COLUMNS
+    with open(path, "a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        if new:
+            w.writeheader()
+        for r in rows:
+            w.writerow(dict(extra or {}, **r))
+
+
+def load_calib(path):
+    with open(path) as f:
+        calib = json.load(f)
+    if calib.get("version") != CALIB_VERSION:
+        raise SystemExit(f"{path}: calibration version {calib.get('version')}, rig/crop.py reads {CALIB_VERSION}")
+    return calib
+
+
+def load_site(folder):
+    with open(os.path.join(folder, "site.json")) as f:
+        site = json.load(f)
+    bundle = load_bundle(site["bundle"])
+    if sha256(os.path.join(bundle["folder"], bundle["model_file"])) != site["model_sha256"]:
+        raise SystemExit(f"The bundle's model.onnx changed since this rig was set up ({folder}); set it up again.")
+    return site, bundle
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Commands
+# ---------------------------------------------------------------------------------------------------------
+
+def cmd_setup(args):
+    site_path = os.path.join(args.out, "site.json")
+    if os.path.exists(site_path):
+        raise SystemExit(f"{args.out} is already set up; use a new --out for a new rig build.")
+    bundle, calib = load_bundle(args.bundle), load_calib(args.calib)
+    frames = list_images(args.frames)
+    prints = {print_id(os.path.splitext(f)[0]) for f in frames}
+    if len(frames) < args.min_photos:
+        raise SystemExit(f"Only {len(frames)} frames in {args.frames}; need at least {args.min_photos} (--min-photos).")
+    if len(prints) < args.min_photos and not args.allow_repeats:
+        raise SystemExit(f"{len(frames)} frames but only {len(prints)} DISTINCT prints; the limits need >= "
+                         f"{args.min_photos} different prints (repeats of one print look alike). --allow-repeats to "
+                         f"go on anyway.")
+    model = open_model(bundle, args.threads)
+    os.makedirs(args.out, exist_ok=True)
+    keep = os.path.join(args.out, "setup_processed")
+    os.makedirs(keep, exist_ok=True)
+    measured, failed = [], []
+    for k, f in enumerate(frames, 1):
+        try:
+            measured.append(measure_frame(os.path.join(args.frames, f), model, bundle, calib, keep))
+        except Exception as e:                                 # one bad frame should not stop the set-up
+            failed.append(f"{f}: {e}")
+        if k % 25 == 0 or k == len(frames):
+            print(f"  {k}/{len(frames)} frames", flush=True)
+    if len(measured) < args.min_photos:
+        raise SystemExit(f"Only {len(measured)} frames could be read ({len(failed)} failed, e.g. {failed[:2]}).")
+    ref = bundle["gate_ref"]
+    m = gate_measures(ref, np.stack([r["features"] for r in measured]), [r["eye_area"] for r in measured],
+                      [r["detail"] for r in measured])
+    eyepacs = dict(bundle["gate"]["limits"])
+    if args.quality_share is not None:
+        # The quality score's EyePACS share is ~0.30 because ~30% of EyePACS validation photos are EyeQ "Usable" or
+        # "Reject". A rig photographing clean prints may have far fewer poor photos; this sets how many set-up
+        # frames the quality score may flag instead (a bench-rig knob, recorded in site.json).
+        eyepacs["probe_flag_share"] = float(args.quality_share)
+    limits = site_limits(m, eyepacs) if args.gate_limits == "site" else dict(bundle["gate"]["limits"])
+    fl_eyepacs, fl_site = gate_flags(m, bundle["gate"]["limits"]), gate_flags(m, limits)
+    site = {k: bundle[k] for k in ("scale", "cutoff", "tiers", "views", "size", "prep")}
+    site.update({"version": BUNDLE_VERSION, "bundle": bundle["folder"], "model_sha256": bundle["model_sha256"],
+                 "calib": calib, "calib_file": os.path.abspath(args.calib), "setup_frames": os.path.abspath(args.frames),
+                 "n_setup": len(measured), "n_prints": len({print_id(r["frame"]) for r in measured}),
+                 "failed": failed, "gate_limits_from": args.gate_limits, "gate_limits": limits,
+                 "quality_share": eyepacs.get("probe_flag_share"),
+                 "setup_flagged": {"eyepacs_limits": float(1 - fl_eyepacs["ok"].mean()),
+                                   "these_limits": float(1 - fl_site["ok"].mean()),
+                                   "picture_checks": float((fl_site["unusual_eye_area"] | fl_site["low_detail"]).mean())},
+                 "adabn": False, "made": datetime.datetime.now().isoformat(timespec="seconds")})
+    with open(site_path, "w") as f:
+        json.dump(site, f, indent=2)
+    write_rows(os.path.join(args.out, "setup_answers.csv"), answer_rows(measured, bundle, site))
+    secs = np.mean([r["seconds"] for r in measured])
+    print(f"Rig set up on {len(measured)} frames of {site['n_prints']} prints ({len(failed)} unreadable files). "
+          f"{secs:.2f} s per frame.")
+    print(f"Gate on the set-up frames: EyePACS limits would flag {site['setup_flagged']['eyepacs_limits']:.0%}, "
+          f"the limits now in use flag {site['setup_flagged']['these_limits']:.0%}; picture checks alone "
+          f"{site['setup_flagged']['picture_checks']:.0%}.")
+    if site["setup_flagged"]["picture_checks"] > 0.05:
+        print("WARNING: the picture checks (eye area, detail) flag many set-up frames: look at "
+              f"{keep} and the calibration preview; the circle may be wrong or the focus soft.")
+    print(f"Next: python rig/pi_screen.py screen --site {args.out} --frames <session> --out <results folder>")
+
+
+def finish(rows, out_dir, site_dir):
+    """answers.csv in the session folder + the running rig_log.csv in the site folder, and a short summary."""
+    write_rows(os.path.join(out_dir, "answers.csv"), rows)
+    stamp = datetime.datetime.now().isoformat(timespec="seconds")
+    write_rows(os.path.join(site_dir, "rig_log.csv"), rows,
+               {"time": stamp, "session": os.path.basename(os.path.normpath(out_dir))})
+
+
+def summary(rows):
+    counts = {k: sum(r["answer"] == k for r in rows) for k in MESSAGES}
+    return f"{len(rows)} photos: " + ", ".join(f"{k} {v}" for k, v in counts.items())
+
+
+def cmd_screen(args):
+    if os.path.exists(os.path.join(args.out, "answers.csv")):
+        raise SystemExit(f"{args.out} already holds answers; use a new --out for each session.")
+    site, bundle = load_site(args.site)
+    calib = load_calib(args.calib) if args.calib else site["calib"]
+    model = open_model(bundle, args.threads)
+    keep = os.path.join(args.out, "processed")
+    os.makedirs(keep, exist_ok=True)
+    measured, failed = [], []
+    for f in list_images(args.frames):
+        try:
+            measured.append(measure_frame(os.path.join(args.frames, f), model, bundle, calib, keep))
+        except Exception as e:
+            failed.append(f"{f}: {e}")
+            print(f"  FAILED {f}: {e}")
+    rows = answer_rows(measured, bundle, site)
+    finish(rows, args.out, args.site)
+    print(summary(rows) + (f"; {len(failed)} files could not be read" if failed else ""))
+    retake = [f"{r['frame']} ({r['reason']})" for r in rows if r["answer"] == "retake"]
+    if retake:
+        print("Photograph again: " + ", ".join(retake))
+    print(f"Wrote {os.path.join(args.out, 'answers.csv')}.")
+
+
+def next_free(frames_dir, pid):
+    """The next unused <print>_<n> name in frames_dir (capture.py never overwrites a photo)."""
+    n = 1
+    while os.path.exists(os.path.join(frames_dir, f"{pid}_{n}.png")):
+        n += 1
+    return f"{pid}_{n}"
+
+
+def cmd_live(args):
+    import capture
+    site, bundle = load_site(args.site)
+    model = open_model(bundle, args.threads)
+    frames_dir, keep = os.path.join(args.out, "frames"), os.path.join(args.out, "processed")
+    os.makedirs(keep, exist_ok=True)
+    names = iter(args.names) if args.names else None
+
+    def ask():
+        if names is not None:
+            return next(names, "")
+        try:
+            return input("Print id (Enter = stop): ").strip()
+        except EOFError:
+            return ""
+
+    def session(cam, lights):
+        done = []
+        while True:
+            pid = ask()
+            if not pid:
+                break
+            name = next_free(frames_dir, pid)
+            path, = capture.do_shoot(cam, lights, args.settings, frames_dir, name)
+            try:
+                rows = answer_rows([measure_frame(path, model, bundle, site["calib"], keep)], bundle, site)
+            except Exception as e:                           # e.g. a frame of another size: say so, keep going
+                print(f"  could not read {name}: {e}")
+                continue
+            r = rows[0]
+            print(f"  {name}: {r['answer'].upper()}  {r['message']}" + (f" [{r['reason']}]" if r["reason"] else "")
+                  + f"  (score {r['score']:+.2f}, {r['seconds']:.1f} s)", flush=True)
+            finish(rows, args.out, args.site)
+            done += rows
+        print(summary(done))
+        return done
+
+    return capture.with_hardware(capture.FULL_SIZE, session, fake=args.fake, white_pin=args.white_pin,
+                                 ir_pin=args.ir_pin)
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Checks without PyTorch (the comparison with the PyTorch tools is rig/pi_bundle.py check)
+# ---------------------------------------------------------------------------------------------------------
+
+class PretendModel:
+    """A stand-in for model.onnx: score = how much darker-than-average the centre is (a 'lesion' score), features
+    = a fixed random projection of an 8x8 thumbnail. Same call signature as OnnxModel."""
+
+    def __init__(self, dim=16, seed=0):
+        self.proj = np.random.default_rng(seed).normal(0, 1, (3 * 8 * 8, dim))
+
+    def __call__(self, x):
+        n, _, s, _ = x.shape
+        thumb = x.reshape(n, 3, 8, s // 8, 8, s // 8).mean(axis=(3, 5)).reshape(n, -1)
+        c = x[:, :, s // 4: 3 * s // 4, s // 4: 3 * s // 4]
+        score = 20 * (x.mean(axis=(1, 2, 3)) - c.mean(axis=(1, 2, 3))) + 0.1 * c[:, 0].std(axis=(1, 2))
+        return score.astype(np.float64), (thumb @ self.proj).astype(np.float64)
+
+
+def pretend_bundle(folder, views=8, size=128, seed=0):
+    """A bundle for PretendModel: gate fitted on random features, cutoffs at round numbers."""
+    rng = np.random.default_rng(seed)
+    dim = 16
+    os.makedirs(folder, exist_ok=True)
+    f = rng.normal(0, 1, (300, dim))
+    cov = np.cov(f.T) * 0.9 + 0.1 * np.eye(dim)
+    np.savez(os.path.join(folder, "gate.npz"), mean=f.mean(0), precision=np.linalg.inv(cov),
+             class_means=np.stack([f.mean(0), f.mean(0) + 0.5]), class_precision=np.linalg.inv(cov),
+             probe_w=rng.normal(0, 0.3, dim), probe_b=np.float64(-2.0), probe_mu=np.zeros(dim), probe_sd=np.ones(dim),
+             probe_pictures=np.bool_(False))
+    with open(os.path.join(folder, "model.onnx"), "wb") as fh:
+        fh.write(b"pretend")
+    b = {"version": BUNDLE_VERSION, "model_file": "model.onnx", "model_sha256": sha256(os.path.join(folder, "model.onnx")),
+         "size": size, "views": views, "prep": {"size": size, "enhance": True, "tight_mask": True, "mask_margin": 0.02},
+         "scale": [0.0, 1.0], "cutoff": 0.0, "tiers": {"t_sick": -0.5, "t_healthy": 0.5},
+         "gate": {"limits": {"eye_area_min": 0.05, "eye_area_max": 0.95, "detail_min": 1.0, "probe_max": 0.0,
+                             "probe_flag_share": 0.3, "class_distance_max": 1e9, "class_distance_flag_share": 0.01,
+                             "distance_max": 1e9}}}
+    with open(os.path.join(folder, "bundle.json"), "w") as fh:
+        json.dump(b, fh, indent=2)
+
+
+def _checks():
+    """Returns {check name: passed}. `python rig/pi_screen.py check`, also selftest.py. No PyTorch, no model file."""
+    import tempfile
+    from contextlib import redirect_stdout
+    import crop as rig_crop
+    import preprocess
+
+    results = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        # (a) Photo prep in memory = the laptop chain (crop.py file -> preprocess.py file), to the byte.
+        frame = rig_crop.synthetic_frame(seed=3)
+        calib = {"version": CALIB_VERSION, "frame_size": list(frame.size), "center": [870.0, 430.0], "radius": 300.0,
+                 "margin": 0.03, "rotate180": True}
+        prep = {"size": 128, "enhance": True, "tight_mask": True, "mask_margin": 0.02}
+        img, jpeg = prepare(frame, calib, prep)
+        crop_file, proc_file = os.path.join(tmp, "c.png"), os.path.join(tmp, "c.jpg")
+        crop_circle(frame, calib["center"], calib["radius"], calib["margin"], calib["rotate180"]).save(crop_file)
+        preprocess.process_one((crop_file, proc_file, 128, True, True, 0.02))
+        with open(proc_file, "rb") as f:
+            same_bytes = f.read() == jpeg
+        results["photo prep in memory = rig/crop.py + preprocess.py files, byte for byte"] = (
+            same_bytes and np.array_equal(np.asarray(img), np.asarray(Image.open(proc_file).convert("RGB"))))
+        x = to_input(img, 128)
+        results["model input: (3, S, S) float32 in 0..1"] = x.shape == (3, 128, 128) and x.dtype == np.float32 \
+            and 0 <= x.min() and x.max() <= 1
+        try:
+            prepare(frame.resize((800, 450)), calib, prep)
+            results["refuses a frame of another size than the calibration"] = False
+        except ValueError:
+            results["refuses a frame of another size than the calibration"] = True
+
+        # (b) The 8 views: all different, the first is the photo, a 90-degree turn is among them.
+        v = eight_views(x[None])
+        results["8 views: first = photo, 90-degree turn included, all 8 different"] = (
+            np.array_equal(v[0][0], x) and any(np.array_equal(w[0], np.rot90(x, 1, axes=(1, 2))) for w in v)
+            and len({w.tobytes() for w in v}) == 8)
+
+        # (c) Gate rules on hand-made numbers.
+        lim = {"eye_area_min": 0.2, "eye_area_max": 0.8, "detail_min": 10.0, "probe_max": 0.0, "probe_flag_share": 0.25,
+               "class_distance_max": 5.0, "class_distance_flag_share": 0.25}
+        m = {"eye_area": np.array([0.5, 0.1, 0.5, 0.5, 0.5]), "detail": np.array([20, 20, 5, 20, 20.0]),
+             "quality_logit": np.array([-1, 1, 1, 1, -1.0]), "class_distance": np.array([1, 9, 1, 1, 9.0])}
+        fl = gate_flags(m, lim)
+        results["gate: reasons in quality_check.py's order (eye area, detail, quality, unfamiliar)"] = (
+            list(fl["ok"]) == [True, False, False, False, False]
+            and list(fl["reason"]) == ["", "unusual_eye_area", "low_detail", "low_quality", "unfamiliar"])
+        setup = {"quality_logit": np.linspace(-3, 3, 101), "class_distance": np.linspace(0, 10, 101)}
+        sl = site_limits(setup, lim)
+        flagged = (setup["quality_logit"] > sl["probe_max"]).mean()
+        results["site limits flag the EyePACS share of the set-up photos; picture limits kept"] = (
+            abs(flagged - 0.25) < 0.02 and sl["eye_area_min"] == 0.2 and sl["probe_max_eyepacs"] == 0.0)
+        f = np.random.default_rng(1).normal(0, 1, (4, 3))
+        results["Mahalanobis with an identity precision = straight-line distance"] = np.allclose(
+            mahalanobis(f, np.zeros(3), np.eye(3)), np.linalg.norm(f, axis=1))
+
+        # (d) Decision: retake first, then tiers, views disagreeing -> unsure.
+        site = {"cutoff": 0.0, "tiers": {"t_sick": -1.0, "t_healthy": 1.0}}
+        views = np.array([[-2, 2, 0.5, 0.5, 2], [-2, 2, 0.5, -0.5, 2]])
+        ans, score, agree = decide(views, np.array([True, True, True, True, False]), site)
+        results["decision: clear / refer / unsure / views disagree -> unsure_refer / gate -> retake"] = (
+            list(ans) == ["clear", "refer", "unsure_refer", "unsure_refer", "retake"] and list(agree)[3] is np.False_)
+
+        # (e) End to end with a pretend model: setup, screen, live with the fake camera.
+        import capture
+        bdir, frames = os.path.join(tmp, "bundle"), os.path.join(tmp, "setup_frames")
+        pretend_bundle(bdir)
+        os.makedirs(frames)
+        small = dict(w=640, h=360, center=(330, 170), radius=120)
+        for k in range(12):
+            rig_crop.synthetic_frame(seed=k, **small).save(os.path.join(frames, f"U{k:03d}_1.png"))
+        rig_crop.synthetic_frame(seed=0, **small).save(os.path.join(frames, "U000_2.png"))   # a repeat
+        calib_path = os.path.join(tmp, "calib.json")
+        with open(calib_path, "w") as fh:
+            json.dump(dict(calib, frame_size=[640, 360], center=[330.0, 170.0], radius=120.0), fh)
+        global open_model
+        real_open = open_model
+        open_model = lambda bundle, threads=None: PretendModel()      # noqa: E731  (no ONNX file in this check)
+        try:
+            ns = argparse.Namespace(bundle=bdir, calib=calib_path, frames=frames, out=os.path.join(tmp, "site"),
+                                    min_photos=13, allow_repeats=False, gate_limits="site", threads=None,
+                                    quality_share=None)
+            try:
+                with redirect_stdout(io.StringIO()):
+                    cmd_setup(ns)
+                results["setup refuses too few DISTINCT prints"] = False
+            except SystemExit:
+                results["setup refuses too few DISTINCT prints"] = True
+            ns.min_photos = 12
+            with redirect_stdout(io.StringIO()):
+                cmd_setup(ns)
+            with open(os.path.join(tmp, "site", "site.json")) as fh:
+                s = json.load(fh)
+            results["setup: site limits placed, setup flags written"] = (
+                s["n_setup"] == 13 and s["n_prints"] == 12 and s["gate_limits"]["probe_max"] != 0.0
+                and 0 < s["setup_flagged"]["these_limits"] < 1)
+            out = os.path.join(tmp, "session")
+            with redirect_stdout(io.StringIO()):
+                cmd_screen(argparse.Namespace(site=ns.out, frames=frames, out=out, calib=None, threads=None))
+            with open(os.path.join(out, "answers.csv")) as fh:
+                rows = list(csv.DictReader(fh))
+            with open(os.path.join(ns.out, "setup_answers.csv")) as fh:
+                setup_rows = list(csv.DictReader(fh))
+            results["screen: one answer per frame, same numbers as at set-up, processed photos kept"] = (
+                len(rows) == 13 and all(r["answer"] in MESSAGES for r in rows)
+                and [r["score"] for r in rows] == [r["score"] for r in setup_rows]
+                and len(os.listdir(os.path.join(out, "processed"))) == 13 and rows[0]["print_id"] == "U000")
+            try:
+                cmd_screen(argparse.Namespace(site=ns.out, frames=frames, out=out, calib=None, threads=None))
+                results["screen refuses a session folder that already holds answers"] = False
+            except SystemExit:
+                results["screen refuses a session folder that already holds answers"] = True
+            # live: the fake camera hands out the set-up frames; settings from capture.py's own fake chain.
+            settings = os.path.join(tmp, "rig_settings.json")
+            with redirect_stdout(io.StringIO()):
+                fcam, fl_ = capture.FileCamera(frames), capture.PrintLights()
+                capture.do_focus(fcam, fl_, "white", 4.0, 12.0, settings)
+                capture.do_settings(fcam, fl_, settings, wait_s=0)
+                live_out = os.path.join(tmp, "live")
+                done = cmd_live(argparse.Namespace(site=ns.out, settings=settings, out=live_out, fake=frames,
+                                                   names=["S001", "S001", "S002"], threads=None, white_pin=27,
+                                                   ir_pin=None))
+            results["live: shoot -> answer per print, repeats numbered S001_1, S001_2"] = (
+                [r["frame"] for r in done] == ["S001_1", "S001_2", "S002_1"]
+                and os.path.exists(os.path.join(live_out, "frames", "capture_log.csv"))
+                and os.path.exists(os.path.join(ns.out, "rig_log.csv")))
+        finally:
+            open_model = real_open
+    return results
+
+
+def cmd_check(args):
+    results = _checks()
+    for name, ok in results.items():
+        print(f"{'PASS' if ok else 'FAIL'}  {name}")
+    if not all(results.values()):
+        sys.exit(1)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("setup", help="once per rig build: >= 200 frames of distinct set-up prints (no grades)")
+    s.add_argument("--bundle", required=True, help="folder made by rig/pi_bundle.py (model.onnx, bundle.json, gate.npz)")
+    s.add_argument("--calib", required=True, help="rig_calib.json from rig/crop.py calibrate")
+    s.add_argument("--frames", required=True, help="folder of set-up frames (capture.py PNGs)")
+    s.add_argument("--out", required=True, help="new folder for this rig build (site.json)")
+    s.add_argument("--min-photos", type=int, default=200)
+    s.add_argument("--allow-repeats", action="store_true", help="accept fewer distinct prints than --min-photos")
+    s.add_argument("--gate-limits", choices=["site", "eyepacs"], default="site",
+                   help="site (default): quality and unfamiliar limits placed on these frames; eyepacs: kept fixed")
+    s.add_argument("--quality-share", type=float, default=None,
+                   help="share of set-up frames the quality score may flag (default: the EyePACS share, ~0.30)")
+    c = sub.add_parser("screen", help="answer every frame in a folder")
+    c.add_argument("--site", required=True)
+    c.add_argument("--frames", required=True)
+    c.add_argument("--out", required=True, help="new folder for this session (answers.csv, processed/)")
+    c.add_argument("--calib", default=None, help="default: the calibration used at set-up")
+    lv = sub.add_parser("live", help="shoot and answer, print after print")
+    lv.add_argument("--site", required=True)
+    lv.add_argument("--settings", required=True, help="rig_settings.json from capture.py focus + settings")
+    lv.add_argument("--out", required=True, help="session folder (frames/, processed/, answers.csv)")
+    lv.add_argument("--names", nargs="*", default=None, help="print ids to shoot in order (else asked one by one)")
+    lv.add_argument("--fake", default=None, metavar="FOLDER", help="no camera: pretend camera from saved pictures")
+    lv.add_argument("--white-pin", type=int, default=27)
+    lv.add_argument("--ir-pin", type=int, default=None)
+    for p in (s, c, lv):
+        p.add_argument("--threads", type=int, default=None, help="ONNX Runtime threads (default: all cores)")
+    sub.add_parser("check", help="CPU checks without PyTorch or a model file")
+    args = ap.parse_args()
+    {"setup": cmd_setup, "screen": cmd_screen, "live": cmd_live, "check": cmd_check}[args.cmd](args)
+
+
+if __name__ == "__main__":
+    main()

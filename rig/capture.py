@@ -1,5 +1,6 @@
 """
-Rig capture: take bench-rig photos on the Raspberry Pi 5 with the camera settings LOCKED.
+Rig capture: take bench-rig photos on the Raspberry Pi (v1: Pi 4 2GB + Camera Module 3 standard) with the camera
+settings LOCKED.
 
 Why locked settings matter
 --------------------------
@@ -17,10 +18,21 @@ new "clinic"), every photo must be taken with the same numbers. So:
                (lossless: no JPEG step of our own on top of the camera's processing)
   Then: rig/crop.py calibrate (once) and crop, then preprocess.py with the training photos' flags.
 
-Lights (see the build guide): IR 850 nm LED on GPIO17 (pin 11), warm white LED on GPIO27 (pin 13), each
-switched through a transistor. The IR LED is for aiming and focusing without bright light; the white LED is
-for the photo. MODEL EYE ONLY: no human eye goes in front of this rig before a light-safety check
-(ISO 15004-2), an adult mentor and an approved study protocol.
+Lights, v1 rig (rig/PI_SETUP.md has the wiring): ONE white LED, switched by a PN2222 transistor from GPIO27
+(physical pin 13): GPIO27 -> 1 kOhm -> transistor base; LED + 220 Ohm from the Pi's 5 V pin to the collector;
+emitter to ground. `--white-pin` changes the pin. v1 has no IR LED; if one is added later (an earlier build plan
+had IR 850 nm on GPIO17 for aiming in the dark), pass `--ir-pin 17` and `focus --light ir` works again.
+MODEL EYE ONLY: no human eye goes in front of this rig before a light-safety check (ISO 15004-2), an adult
+mentor and an approved study protocol.
+
+No Pi yet? Every command takes `--fake <folder>`: a pretend camera that hands out the photos in that folder
+(any PNG/JPG, e.g. rig frames saved earlier or rig_sim.py output; in name order, round and round), blurred
+more the further the lens is from a pretend best focus (9 dioptres), and pretend lights that only print. So
+on the laptop (PowerShell, no picamera2 or gpiozero needed):
+  python rig/capture.py focus --out rig_settings.json --fake frames_saved
+  python rig/capture.py settings --out rig_settings.json --fake frames_saved
+  python rig/capture.py shoot --settings rig_settings.json --out frames --name U001 --fake frames_saved
+`--fake synthetic` makes cartoon rig frames instead (rig/crop.py's test frames).
 
 Usage (on the Pi, in the venv that has picamera2 and gpiozero; they come with Raspberry Pi OS):
   python rig/capture.py focus --out rig_settings.json
@@ -35,6 +47,10 @@ the locked settings.
 
 Picamera2 notes: `LensPosition` is in dioptres (1 / distance in metres; 0 = far away, the Camera Module 3
 reaches about 10 = 10 cm); `ExposureTime` is in microseconds; `ColourGains` is (red gain, blue gain).
+The focus sweep is clipped to the range the camera itself reports (camera_controls["LensPosition"]).
+v1 geometry (30 D lens ~4.5 cm from the model eye, camera 13-14 cm behind the lens): the aerial image floats
+~3.3 cm (1/30 m) in front of the 30 D lens, so ~10 cm from the camera, ~10 dioptres: right at the Camera
+Module 3's closest focus. If the sweep's best is at the top of the range, move the camera 1-2 cm further back.
 """
 
 import argparse
@@ -47,7 +63,8 @@ import time
 import numpy as np
 
 SETTINGS_VERSION = 1
-IR_PIN, WHITE_PIN = 17, 27          # BCM numbers (physical pins 11 and 13)
+WHITE_PIN = 27                      # BCM number of the white LED's transistor (physical pin 13)
+IR_PIN = None                       # v1 has no IR LED (an earlier plan: GPIO17, physical pin 11)
 FULL_SIZE = (4608, 2592)            # Camera Module 3 full sensor
 FOCUS_SIZE = (1152, 648)            # a quarter in each direction: fast frames for the focus sweep
 SETTLE_FRAMES = 6                   # frames to wait after changing controls (they take a few frames to apply)
@@ -104,17 +121,24 @@ def focus_search(measure, lo=4.0, hi=12.0, coarse=0.5, fine=0.1):
 # ---------------------------------------------------------------------------------------------------------
 
 class Lights:
-    """The IR and white LEDs. Both start OFF; close() switches both off again."""
+    """
+    The white LED (and an IR LED, if the rig has one). All start OFF; close() switches all off again.
+    gpiozero's LED(pin) drives the GPIO pin high for on: 3.3 V through the 1 kOhm resistor into the PN2222's
+    base (~2.6 mA), which switches the LED's 5 V circuit on (~8 mA through 220 Ohm).
+    """
 
-    def __init__(self):
+    def __init__(self, white_pin=WHITE_PIN, ir_pin=IR_PIN):
         from gpiozero import LED
-        self.ir, self.white = LED(IR_PIN), LED(WHITE_PIN)
-        self.ir.off()
-        self.white.off()
+        self.white = LED(white_pin)
+        self.ir = LED(ir_pin) if ir_pin is not None else None
+        self.only(None)
 
     def only(self, which):
         """Switch on one light ("ir", "white") or none (None), the other off."""
-        self.ir.on() if which == "ir" else self.ir.off()
+        if which == "ir" and self.ir is None:
+            print("NOTE: this rig has no IR LED (--ir-pin not given); no light on.")
+        if self.ir is not None:
+            self.ir.on() if which == "ir" else self.ir.off()
         self.white.on() if which == "white" else self.white.off()
 
     def close(self):
@@ -143,6 +167,11 @@ class Camera:
 
     def metadata(self):
         return self.cam.capture_metadata()
+
+    def lens_range(self):
+        """(min, max) LensPosition the camera accepts, as it reports it (None if it has no focus motor)."""
+        info = self.cam.camera_controls.get("LensPosition")
+        return (float(info[0]), float(info[1])) if info else None
 
     def gray(self):
         return to_gray(np.asarray(self.cam.capture_image("main")))
@@ -211,6 +240,10 @@ def differences(asked, reported):
 # ---------------------------------------------------------------------------------------------------------
 
 def do_focus(cam, lights, light, lo, hi, out_path):
+    rng = cam.lens_range() if hasattr(cam, "lens_range") else None
+    if rng is not None and (lo < rng[0] or hi > rng[1]):
+        lo, hi = max(lo, rng[0]), min(hi, rng[1])
+        print(f"Sweep clipped to the camera's own LensPosition range: {lo:g} to {hi:g} dioptres.")
     lights.only(light)
     cam.set({"AeEnable": True, "AwbEnable": True})     # let brightness settle so sharpness is comparable
 
@@ -226,6 +259,9 @@ def do_focus(cam, lights, light, lo, hi, out_path):
     save_settings(out_path, s)
     peak = max(v for _, v in scores)
     print(f"Sharpest at LensPosition {best:.2f} dioptres (about {100 / max(best, 0.01):.0f} cm). Saved {out_path}.")
+    if best >= hi - 0.15:
+        print("NOTE: the sharpest position is at the near end of the range: the aerial image may be closer than the "
+              "camera can focus. Move the camera 1-2 cm further from the lens and sweep again.")
     print("  coarse sweep: " + "  ".join(f"{p:.1f}:{'#' * int(round(10 * v / peak))}" for p, v in scores[:17]))
     return best
 
@@ -336,6 +372,82 @@ class PretendLights:
         self.only(None)
 
 
+class FileCamera:
+    """
+    `--fake <folder>`: a pretend camera for the laptop, built from saved pictures. Each photo taken is the next
+    picture in the folder (name order, round and round), blurred more the further the lens position is from a
+    pretend best focus `sharp_at`; auto exposure / white balance report fixed made-up numbers, and with them
+    off the metadata echoes the locked settings. `--fake synthetic` uses rig/crop.py's cartoon rig frames.
+    Lets focus -> settings -> shoot -> rig/pi_screen.py run end to end before the parts arrive.
+    """
+
+    AUTO = {"ExposureTime": 16000, "AnalogueGain": 1.5, "ColourGains": (1.85, 1.45)}
+
+    def __init__(self, source, sharp_at=9.0):
+        self.source, self.sharp_at, self.c, self.i = source, sharp_at, {}, 0
+        if source == "synthetic":
+            self.names = [f"synthetic_{k}" for k in range(8)]
+        else:
+            exts = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp")
+            self.names = sorted(f for f in os.listdir(source) if f.lower().endswith(exts))
+            if not self.names:
+                sys.exit(f"--fake {source}: no pictures in that folder")
+
+    def _picture(self, k):
+        from PIL import Image
+        name = self.names[k % len(self.names)]
+        if self.source == "synthetic":
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            from crop import synthetic_frame
+            return synthetic_frame(seed=k % len(self.names))
+        return Image.open(os.path.join(self.source, name)).convert("RGB")
+
+    def _blurred(self, img):
+        from PIL import ImageFilter
+        radius = 3.0 * abs(self.c.get("LensPosition", 0.0) - self.sharp_at) * max(img.size) / 1000
+        return img if radius < 0.2 else img.filter(ImageFilter.GaussianBlur(radius))
+
+    def lens_range(self):
+        return (0.0, 15.0)
+
+    def set(self, controls):
+        self.c.update(controls)
+
+    def metadata(self):
+        md = dict(self.AUTO) if self.c.get("AeEnable", True) else {
+            "ExposureTime": self.c["ExposureTime"], "AnalogueGain": self.c["AnalogueGain"],
+            "ColourGains": self.c["ColourGains"]}
+        md["LensPosition"] = self.c.get("LensPosition", 0.0)
+        return md
+
+    def gray(self):
+        img = self._blurred(self._picture(self.i))                                    # blur at full size,
+        return to_gray(np.asarray(img.resize((max(1, img.size[0] // 4), max(1, img.size[1] // 4)))))  # then shrink
+
+    def image(self):
+        img = self._blurred(self._picture(self.i))
+        self.i += 1
+        return img, self.metadata()
+
+    def close(self):
+        pass
+
+
+class PrintLights:
+    """`--fake`: pretend lights that say what a real rig would switch."""
+
+    def __init__(self):
+        self.state = None
+
+    def only(self, which):
+        if which != self.state:
+            print(f"  [pretend lights] {which or 'all'} {'on' if which else 'off'}")
+        self.state = which
+
+    def close(self):
+        self.only(None)
+
+
 def _checks():
     """Returns {check name: passed}. Run by `python rig/capture.py check` and by selftest.py."""
     import tempfile
@@ -374,6 +486,25 @@ def _checks():
         except SystemExit:
             refused = True
         results["refuses to overwrite an earlier photo"] = refused
+        # --fake <folder>: the whole focus -> settings -> shoot chain on saved pictures, as on the laptop.
+        saved = os.path.join(tmp, "saved")
+        os.makedirs(saved)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from crop import synthetic_frame
+        for k in range(2):
+            synthetic_frame(w=640, h=360, center=(330, 170), radius=120, seed=k).save(os.path.join(saved, f"f{k}.png"))
+        fcam, flights = FileCamera(saved), PrintLights()
+        settings2 = os.path.join(tmp, "fake_settings.json")
+        best2 = do_focus(fcam, flights, "white", 4.0, 12.0, settings2)
+        do_settings(fcam, flights, settings2, wait_s=0)
+        shots = do_shoot(fcam, flights, settings2, os.path.join(tmp, "fake_frames"), "U001", repeat=3, settle_s=0)
+        first = np.asarray(Image.open(shots[0]), dtype=np.int16)
+        orig = np.asarray(Image.open(os.path.join(saved, "f0.png")), dtype=np.int16)
+        with open(os.path.join(tmp, "fake_frames", "capture_log.csv")) as f:
+            fake_rows = list(csv.DictReader(f))
+        results["--fake folder: focus finds the pretend best focus, shots cycle the saved pictures, log clean"] = (
+            abs(best2 - 9.0) <= 0.1 and len(shots) == 3 and np.abs(first - orig).mean() < 1.0
+            and all(r["warnings"] == "" for r in fake_rows) and flights.state is None)
     return results
 
 
@@ -385,17 +516,27 @@ def cmd_check(args):
         sys.exit(1)
 
 
-def with_hardware(size, fn):
-    """Open camera and lights, run fn(cam, lights), and always switch the lights off and close the camera."""
-    lights = Lights()
+def with_hardware(size, fn, fake=None, white_pin=WHITE_PIN, ir_pin=IR_PIN):
+    """Open camera and lights (or, with `fake`, the pretend ones), run fn(cam, lights), and always switch the
+    lights off and close the camera."""
+    lights = PrintLights() if fake else Lights(white_pin, ir_pin)
     cam = None
     try:
-        cam = Camera(size)
+        cam = FileCamera(fake) if fake else Camera(size)
         return fn(cam, lights)
     finally:
         lights.close()
         if cam is not None:
             cam.close()
+
+
+def add_hardware_args(*parsers):
+    """The options every hardware command shares: which pins, or a pretend camera."""
+    for q in parsers:
+        q.add_argument("--fake", default=None, metavar="FOLDER",
+                       help="no Pi: pretend camera from the pictures in FOLDER ('synthetic' = cartoon frames)")
+        q.add_argument("--white-pin", type=int, default=WHITE_PIN, help="BCM pin of the white LED's transistor (27)")
+        q.add_argument("--ir-pin", type=int, default=IR_PIN, help="BCM pin of an IR LED, if the rig has one")
 
 
 def main():
@@ -415,18 +556,21 @@ def main():
     t.add_argument("--name", required=True, help="file name without extension, e.g. print07")
     t.add_argument("--repeat", type=int, default=1, help="photos in a row (name_1, name_2, ...)")
     c = sub.add_parser("check", help="test the logic with a pretend camera (no Pi needed)")
+    add_hardware_args(f, s, t)
     args = p.parse_args()
+    hw = {"fake": args.fake, "white_pin": args.white_pin, "ir_pin": args.ir_pin} if args.cmd != "check" else {}
 
     if args.cmd == "check":
         cmd_check(args)
     elif args.cmd == "focus":
-        with_hardware(FOCUS_SIZE, lambda cam, lights: do_focus(cam, lights, args.light, args.lo, args.hi, args.out))
+        with_hardware(FOCUS_SIZE, lambda cam, lights: do_focus(cam, lights, args.light, args.lo, args.hi, args.out),
+                      **hw)
     elif args.cmd == "settings":
         # Measured at full size: exposure chosen on the photo's own sensor mode.
-        with_hardware(FULL_SIZE, lambda cam, lights: do_settings(cam, lights, args.out))
+        with_hardware(FULL_SIZE, lambda cam, lights: do_settings(cam, lights, args.out), **hw)
     else:
         with_hardware(FULL_SIZE, lambda cam, lights: do_shoot(cam, lights, args.settings, args.out, args.name,
-                                                               args.repeat))
+                                                               args.repeat), **hw)
 
 
 if __name__ == "__main__":
