@@ -1,5 +1,5 @@
 r"""
-Handheld retina camera case, version 1: one smooth shell (model eye only, not for people).
+Handheld retina camera case, version 2: sculpted body (model eye only, not for people).
 
 Parametric CAD code written with build123d (pip install build123d). Every size is
 a named variable in the PARAMETERS section: change a number, run the script
@@ -8,11 +8,24 @@ again, and every part follows.
     python hardware/handheld_case.py                 # parts + assembly -> hardware/out/
     python hardware/handheld_case.py --out somewhere
 
-Version 0 (in git history) was built from boxes. Version 1 is shaped like a
-product: a round barrel that swells around the lens and flares into a rounded
-head, and a lofted grip that widens where it meets the head. The whole outside
-is ONE solid, hollowed out, then cut down the middle (the plane y = 0) into a
-left and a right half, the way most plastic gadgets are made. Each half prints
+Version 0 was built from boxes, version 1 from a revolved barrel + a rounded box
+(both in git history). Version 2 is ONE flowing body: a loft through a row of
+cross-sections ("slices") that start as small circles at the eyecup, swell
+around the lens, slim down, then grow smoothly into the tall head. Each slice
+is a superellipse: shape 2 = a circle, higher = a rounder-cornered square
+(the "squircle" of phone icons), so the barrel can be round and the head
+roomy for the Pi without a single flat panel or hard edge. On top of that:
+
+  * an angled back face ("visor", tilted up towards your eye) with a separate
+    black glass-look plate that frames the screen;
+  * a loop handle: an arm sweeps from the foot of the grip to the underside of
+    the barrel, so the hand sits inside a closed loop (like a D-handle) and the
+    camera stands up on its own on a table;
+  * a "halo" ring set into the barrel (print it in translucent plastic);
+  * hexagon cooling vents in a fading pattern on both sides of the head.
+
+The body is hollowed, then cut down the middle (the plane y = 0) into a left
+and a right half, the way most plastic gadgets are made. Each half prints
 lying on its flat cut face, so the curved outside needs no supports.
 
 It reuses the bench rig parts: Raspberry Pi 4, Camera Module 3 (standard), one
@@ -22,22 +35,24 @@ the back, shoot = trigger on the grip).
 
 Side view (model eye on the left, user on the right):
 
-    model eye  eyecup  lens   round barrel        head: camera | Pi 4 | screen
-       ( )    (====(  (|)  )=================(=====[cam]  [Pi]   [LCD]=====)
-                                                   \                  /
-                                                    \   grip with    /  <- trigger on the front
-                                                     \  power bank  /
+    model eye  eyecup  lens  halo                 head: camera | Pi 4 | screen
+       ( )    (====(  (|)  )=|=============(========[cam]  [Pi]   [LCD]\  <- angled visor
+                                  \                   \                /
+                                   \  loop arm         \  grip with   /  <- trigger on the front
+                                    \__________________ \ power bank /
 
 Axes: X = along the optical axis, from the model eye (-X) towards the user
 (+X). Y = left/right. Z = up. The centre of the 30 D lens is the origin, so the
 optical axis is the line y = 0, z = 0.
 
 Printed parts (each exported lying flat for a slicer):
-    shell_left   left half of the barrel + head + grip (screw heads go in here)
+    shell_left   left half of the body + grip + loop (screw heads go in here)
     shell_right  right half (the screws bite into this half)
-    lens_hatch   curved lid over the lens slot; part of the barrel's outside
+    lens_hatch   curved lid over the lens slot; part of the body's outside
     eyecup       soft cup on the nose (TPU if you can, PLA works); sets the eye distance
     filter_card  card with two windows for the crossed polarizer squares
+    visor        thin black plate glued into the recess on the angled back (frames the screen)
+    halo         accent ring, trapped in a groove when the halves close (translucent PETG looks best)
 
 The borrowed lens is NEVER glued or taped: it sits in a slot lined with felt
 (glue the felt to the plastic, not to the lens) and the hatch presses on its
@@ -47,6 +62,7 @@ Sizes that come from guesses or generic parts are marked "MEASURE".
 """
 
 import argparse
+import math
 from pathlib import Path
 
 from build123d import (
@@ -55,22 +71,29 @@ from build123d import (
     Color,
     Compound,
     Cylinder,
+    Edge,
+    Ellipse,
     GeomType,
     Location,
     Plane,
     Polyline,
     Pos,
-    RectangleRounded,
+    RegularPolygon,
     Rot,
+    Solid,
+    Vector,
+    Wire,
     export_step,
     export_stl,
-    loft,
+    extrude,
     make_face,
+    offset,
     revolve,
+    sweep,
 )
 
 # =============================================================================
-# PARAMETERS (all sizes in millimetres)
+# PARAMETERS (all sizes in millimetres, angles in degrees)
 # =============================================================================
 
 # ---- 3D printing ------------------------------------------------------------
@@ -111,24 +134,54 @@ FILTER_T = 1.2
 FILTER_GAP = 4.0        # gap between the card and the camera lens front
 FILTER_TAB = 8.0        # how far the card sticks out of the top of the head
 
-# ---- Barrel (round) ---------------------------------------------------------
+# ---- Light path inside ------------------------------------------------------
 TUBE_IN = 44.0          # inside diameter of the light tube (print black or paint matte black)
 HOOD_IN = 46.0          # inside diameter of the nose in front of the lens
-BARREL_R = 30.0         # outside radius of the barrel
-LENS_BULGE_R = 34.0     # the barrel swells to this radius around the lens
+TUBE_IN_HEAD_R = 25.0   # outside radius of the light tube where it runs inside the hollow head
 NOSE_R = 27.0           # outside radius of the nose the eyecup slides over
 NOSE_FRONT = -35.0      # front end of the nose (x)
-NOSE_LEN = 10.0         # length of the nose that the eyecup covers
-FLARE_R = 32.0          # the barrel flares to this radius where it meets the head
-SMOOTH_R = 6.0          # how round the barrel's curves are
+NOSE_LEN = 9.0          # length of the round nose that the eyecup covers
 
-# ---- Head (rounded box: camera, Pi 4, screen) -------------------------------
-HEAD_X0 = 118.0         # front face of the head (x); it wraps the end of the barrel
-HEAD_DEPTH = 86.0       # deep enough for the grip to sit under it
-HEAD_W = 72.0
-HEAD_TOP = 42.0         # top of the head (z)
-HEAD_ROUND = 8.0        # corner/edge radius of the head
-TUBE_IN_HEAD_R = 25.0   # outside radius of the light tube inside the head
+# ---- The body: slices of the loft -------------------------------------------
+# One row per slice: (x, centre height z, half width, half height, shape).
+# shape 2 = circle/ellipse; 3-5 = rounder-cornered squares ("squircles").
+# The loft runs a smooth surface through all of them, so moving one row
+# reshapes the body without making a crease.
+BODY_SLICES = [
+    (-28.0, 0.0, 26.4, 26.4, 2.0),    # just behind the nose (hidden by the eyecup)
+    (-12.0, 0.0, 33.6, 33.6, 2.0),    # swelling around the lens...
+    (0.0, 0.0, 34.6, 34.6, 2.0),      # ...widest at the lens centre (the slot needs r >= 31)
+    (14.0, 0.0, 33.8, 33.8, 2.0),
+    (45.0, 0.0, 30.4, 30.4, 2.2),     # slim waist of the barrel
+    (80.0, -3.0, 31.5, 33.5, 2.6),    # starts to grow downwards into the head
+    (110.0, -7.0, 35.0, 45.0, 3.4),
+    (135.0, -6.0, 38.0, 51.0, 4.3),   # head: camera wall around x = 140
+    (170.0, -6.0, 38.5, 52.5, 4.5),   # head: Pi 4 standing upright, around x = 155-171
+    (200.0, -6.0, 36.5, 50.0, 4.2),
+    (214.0, -6.0, 31.0, 44.0, 3.5),   # tail (the angled visor cuts through here)
+]
+HEAD_ZC = -6.0          # centre height of the head (the Pi stands centred on it)
+
+# ---- Visor: the angled back face with the screen ----------------------------
+VISOR_X = 202.0         # where the visor plane crosses the head's centre line
+VISOR_TILT = 14.0       # the back face leans back by this much (screen tilts up towards your eye)
+VISOR_ROUND = 3.0       # rounding of the visor's edge
+VISOR_PLATE_T = 1.2     # black plate glued into a recess this deep
+VISOR_INSET = 4.5       # white rim left around the plate
+SCR_ALONG = 18.0        # screen centre, measured up the visor face from its centre
+FOCUS_ALONG = -22.0     # focus button, measured the same way (below the screen)
+
+# ---- Halo accent ring -------------------------------------------------------
+HALO_X = 30.0           # centre of the ring along the barrel
+HALO_W = 6.0            # width of the ring
+HALO_DEPTH = 2.0        # depth of its groove
+
+# ---- Hexagon vents (both sides of the head) ---------------------------------
+VENT_X0, VENT_X1 = 157.0, 190.0     # the patch the vents fill (x)
+VENT_Z0, VENT_Z1 = -38.0, 8.0       # (z)
+VENT_PITCH = 7.0                    # centre-to-centre spacing
+VENT_R_MAX = 3.0                    # biggest hexagon (front of the patch), corner radius
+VENT_R_MIN = 1.4                    # smallest (back of the patch): the "fade"
 
 # ---- Raspberry Pi 4 (stands upright behind the camera) ----------------------
 PI_L = 85.0             # board length (goes up/down)
@@ -139,7 +192,6 @@ PI_HOLE_DY = 49.0       # hole spacing across the board (M2.5)
 PI_HOLE_PILOT = 2.2
 PI_STANDOFF = 10.0      # camera wall -> Pi board (the camera sits in between)
 PI_PCB_T = 1.5
-PI_TOP_GAP = 2.0        # gap between the board's top edge and the head's roof
 
 # ---- 2-inch SPI LCD (Waveshare-style 240 x 320, ST7789) ---------------------
 SCR_W = 58.0
@@ -149,23 +201,51 @@ SCR_ACTIVE_H = 30.6
 SCR_ACTIVE_DY = 0.0     # MEASURE: sideways offset of the picture from the board centre
 SCR_THICK = 7.0
 SCR_POCKET = 1.2        # how deep the board sits into the back wall
-SCR_CZ = 14.0           # height of the screen centre (z)
+
+# ---- Lens hatch magnets (no screws on the outside) ---------------------------
+MAGNET_DIA = 5.0        # 5 x 2 mm neodymium disc magnets: 4 in the hatch, 4 in the body
+MAGNET_T = 2.0
+MAGNET_X = 6.0          # two per side, at x = -6 and +6
 
 # ---- Buttons ----------------------------------------------------------------
 BUTTON_HOLE = 12.0      # 12 mm panel-mount momentary push buttons
-FOCUS_Z = -20.0         # focus button on the back, under the screen (thumb)
 
 # ---- USB-C power bank (MEASURE yours) ---------------------------------------
-PB_L = 92.0             # e.g. a 10,000 mAh "PowerCore"-size bank: 92 x 60 x 22
-PB_W = 60.0
-PB_T = 22.0
+# A slim "stick" bank keeps the grip round and thin, e.g. a 5,000 mAh bank of
+# about 107 x 33 x 33 mm (Anker PowerCore 5000 size): ~4 h for a Pi 4 here.
+# A 10,000 mAh brick (~92 x 60 x 22) also fits if you widen GRIP_SLICES.
+PB_L = 107.0
+PB_W = 33.0             # front-to-back in the grip
+PB_T = 33.0             # side-to-side in the grip
+PB_ROUND = 6.0          # corner radius of the bank's pocket
 
 # ---- Grip -------------------------------------------------------------------
-GRIP_ANGLE = 10.0       # backwards lean, like a pistol grip (degrees)
-GRIP_TOP_ZONE = 30.0    # room above the power bank for the trigger and the cable plug
+GRIP_X = 160.0          # where the grip's centre line meets the head (x)
+GRIP_TOP_Z = -50.0      # top of the grip's own frame (buried in the head)
+GRIP_ANGLE = 8.0        # backwards lean, like a pistol grip
+GRIP_TOP_ZONE = 24.0    # room above the power bank for the trigger and the cable plug
 GRIP_BOTTOM_T = 8.0     # thick bottom (holds the lowest screw)
-GRIP_FLARE = 6.0        # the grip widens by this much where it meets the head
-TRIGGER_DOWN = 20.0     # trigger centre below the top of the grip (along the grip)
+TRIGGER_DOWN = 18.0     # trigger centre below the top of the grip (along the grip)
+# Grip slices, in the grip's own frame (z runs down the grip, x = front/back):
+# (z, half depth front-back, half width, shape, shift backwards). The last
+# slice is the foot, which flares out so the camera stands steadily.
+GRIP_SLICES = [
+    (14.0, 32.0, 28.0, 3.2, 0.0),     # buried in the head: a wide flare
+    (-8.0, 25.5, 23.0, 3.3, 0.0),
+    (-40.0, 23.0, 21.8, 3.4, -0.5),   # a slight waist for the fingers
+    (-85.0, 22.8, 21.6, 3.4, -0.5),
+    (-122.0, 23.8, 22.2, 3.3, 0.5),
+    (-139.0, 26.5, 23.5, 3.0, 1.5),   # the foot
+]
+GRIP_FOOT_ROUND = 6.0
+
+# ---- Loop arm (from the grip's foot to the barrel) --------------------------
+# The arm's centre line passes through these points (x, z); it starts inside
+# the grip's foot and ends inside the barrel, so it melts into both.
+ARM_PATH = [(166.0, -176.0), (146.0, -183.0), (108.0, -178.0), (84.0, -146.0), (79.0, -95.0), (84.0, -50.0), (92.0, -22.0)]
+ARM_HALF_W = 10.0       # half width of the arm (sideways, y)
+ARM_HALF_T = 7.5        # half thickness of the arm (in the side view)
+JOIN_ROUND = 5.0        # radius that rounds the grip and the arm into the body
 
 # =============================================================================
 # DERIVED SIZES (no need to edit)
@@ -176,7 +256,7 @@ SLOT_W = LENS_RING_THICK + 2 * FELT + FIT
 LENS_AP = LENS_RING_DIA - 2 * LENS_RIM_LIP
 SLOT_END_WALL = 4.0
 HATCH_HALF_X = SLOT_W / 2 + SLOT_END_WALL       # the hatch covers this much of the barrel's length
-HATCH_SCREW_Y = (SLOT_DIA / 2 + LENS_BULGE_R) / 2
+HATCH_MAGNET_Y = (SLOT_DIA / 2 + 34.2) / 2      # magnets sit in the wall beside the slot
 
 CAM_WALL_T = 3.0
 CW_R = CAM_DIST + CAM_LENS_LEN - CAM_BOSS_H     # back face of the camera wall
@@ -187,31 +267,24 @@ CAM_HOLE_Z_TOP = CAM_LENS_FROM_TOP - CAM_HOLE_FROM_TOP
 CAM_HOLE_Z_BOT = CAM_HOLE_Z_TOP - CAM_HOLE_DZ
 FILTER_X = CAM_DIST - FILTER_GAP - FILTER_T / 2
 
-HEAD_X1 = HEAD_X0 + HEAD_DEPTH
-HEAD_IN_TOP = HEAD_TOP - WALL
-PI_TOP = HEAD_IN_TOP - PI_TOP_GAP
-PI_BOTTOM = PI_TOP - PI_L
-HEAD_IN_BOTTOM = PI_BOTTOM - 2.0
-HEAD_BOTTOM = HEAD_IN_BOTTOM - WALL
-HEAD_CX = (HEAD_X0 + HEAD_X1) / 2
+HEAD_CAV_X0 = 112.0                             # the hollow head starts here (the barrel is solid in front)
+PI_TOP = HEAD_ZC + PI_L / 2
+PI_BOTTOM = HEAD_ZC - PI_L / 2
 PI_X = CW_R + PI_STANDOFF                       # front face of the Pi board
 
 GRIP_CAV_X = PB_W + 2 * FIT
 GRIP_CAV_Y = PB_T + 2 * FIT
-GRIP_OUT_X = GRIP_CAV_X + 2 * 2.5
-GRIP_OUT_Y = GRIP_CAV_Y + 2 * 2.5
 GRIP_LEN = GRIP_TOP_ZONE + PB_L + FIT           # top of grip -> top of its thick bottom
-GRIP_X = HEAD_CX
 
 # Clamshell screws, all running along Y across the cut at y = 0: (x, z).
-# Head ones sit in gaps between the camera wall, the Pi and the screen; barrel
-# ones in the barrel's thick wall above and below the light tube.
-BARREL_SCREWS = [(50.0, 26.0), (50.0, -26.0), (105.0, 26.0), (105.0, -26.0)]
-HEAD_SCREWS = [(HEAD_X0 + WALL + 3.0, 32.0), (HEAD_X0 + WALL + 3.0, -32.0),
-               (CW_R + 5.0, 24.0), (CW_R + 5.0, HEAD_IN_BOTTOM + 8.0),
-               (HEAD_X1 - 18.0, 30.0), (HEAD_X1 - 18.0, HEAD_IN_BOTTOM + 8.0)]
+# Head ones sit in gaps between the tube, the camera wall, the Pi and the screen;
+# barrel ones in the barrel's thick wall above and below the light tube.
+# All screw heads are on the LEFT side; the right side stays clean. (The halo
+# ring and the eyecup also clamp the front of the halves together.)
+BARREL_SCREWS = [(100.0, 25.0), (96.0, -29.0)]
+HEAD_SCREWS = [(124.0, 33.0), (124.0, -40.0), (178.0, 36.0), (177.0, -48.0)]
 HEAD_BOSS_R = 4.5
-GRIP_SCREWS_LOCAL = [(20.0, -12.0), (0.0, -GRIP_LEN - GRIP_BOTTOM_T / 2)]   # (x, z) in the grip's frame
+GRIP_SCREWS_LOCAL = [(13.0, -6.0), (0.0, -GRIP_LEN - GRIP_BOTTOM_T / 2)]   # (x, z) in the grip's frame
 
 
 # =============================================================================
@@ -246,12 +319,6 @@ def rounded_box_z(sx, sy, z0, z1, r):
     return body
 
 
-def rounded_box(x0, x1, y0, y1, z0, z1, r):
-    """Box with EVERY edge rounded (like a phone or a remote control)."""
-    b = box(x0, x1, y0, y1, z0, z1).solids()[0]
-    return b.fillet(r, b.edges())
-
-
 def union(shapes):
     result = shapes[0]
     for s in shapes[1:]:
@@ -259,22 +326,105 @@ def union(shapes):
     return result
 
 
-def try_fillet(shape, edges, radius, what):
+def first_solid(shape):
+    """The biggest solid of a shape (booleans return a list-like Part)."""
+    solids = shape.solids() if hasattr(shape, "solids") else [shape]
+    return max(solids, key=lambda s: s.volume)
+
+
+def splits_cleanly(solid):
+    """True if the solid can still be cut into valid left and right halves."""
+    for y0, y1 in ((-200, 0), (0, 200)):
+        half = solid & box(-400, 400, y0, y1, -400, 400)
+        if not half.solids() or not all(h.is_valid for h in half.solids()):
+            return False
+    return True
+
+
+def try_fillet(shape, edges, radius, what, must_split=False):
     """Round the edges where two shapes meet. If the CAD kernel cannot (odd
-    geometry), keep the sharp joint and say so: the part is still fine."""
+    geometry), keep the sharp joint and say so: the part is still fine.
+    must_split: also reject a rounding that breaks the cut into halves."""
     if not edges:
         return shape
-    try:
-        return shape.solids()[0].fillet(radius, edges)
-    except Exception:
-        print(f"  note: could not round the {what} joint; left it sharp")
-        return shape
+    for r in (radius, radius * 0.6, radius * 0.35):     # try smaller if the big one fails
+        try:
+            result = first_solid(shape).fillet(r, edges)
+            if result.is_valid and (not must_split or splits_cleanly(result)):
+                if r != radius:
+                    print(f"  note: rounded the {what} joint with {r:.1f} mm instead of {radius:.1f} mm")
+                return result
+        except Exception:
+            pass
+    print(f"  note: could not round the {what} joint; left it sharp")
+    return shape
+
+
+def checked(shape, what):
+    """Say so if a boolean step left an invalid solid (helps when editing sizes)."""
+    solid = first_solid(shape)
+    if not solid.is_valid:
+        print(f"  warning: {what}: the CAD kernel says the result is not valid")
+    return solid
+
+
+def superellipse(a, b, shape, n=72, start=0.0):
+    """Points (u, v) on a superellipse |u/a|^shape + |v/b|^shape = 1.
+    shape 2 is an ellipse; bigger numbers square it off with round corners.
+    `start` (radians) is where the closed curve begins: its seam must not lie
+    on the cut plane y = 0, or cutting the halves apart fails."""
+    pts = []
+    for i in range(n):
+        t = start + 2 * math.pi * i / n
+        c, s = math.cos(t), math.sin(t)
+        pts.append((a * math.copysign(abs(c) ** (2 / shape), c), b * math.copysign(abs(s) ** (2 / shape), s)))
+    return pts
+
+
+def closed_curve(points3d):
+    """A smooth closed curve (periodic spline) through 3D points."""
+    return Wire([Edge.make_spline([Vector(*p) for p in points3d], periodic=True)])
+
+
+def body_loft(inset=0.0):
+    """The body: a loft through BODY_SLICES. inset > 0 shrinks every slice
+    (used for the hollow inside, so the wall is about `inset` thick)."""
+    wires = []
+    for x, zc, a, b, shape in BODY_SLICES:
+        pts = superellipse(a - inset, b - inset, shape)
+        wires.append(closed_curve([(x, u, zc + v) for u, v in pts]))
+    return Solid.loft(wires)
+
+
+def visor_frame():
+    """A frame on the visor face: its local +X points OUT of the face (back and
+    up), local Z runs UP the face, Y stays sideways. A turn of -VISOR_TILT
+    about Y does that."""
+    return Location((VISOR_X, 0, HEAD_ZC)) * Rot(0, -VISOR_TILT, 0)
+
+
+def beyond_visor(shift=0.0):
+    """Everything behind the visor plane (moved `shift` mm towards the inside)."""
+    return visor_frame() * Pos(150 - shift, 0, 0) * Box(300, 400, 400)
+
+
+def visor_face(shape):
+    """The flat face left by the visor cut (its normal points back and up)."""
+    t = math.radians(VISOR_TILT)
+    normal = Vector(math.cos(t), 0, math.sin(t))
+    best = None
+    for f in shape.faces():
+        if f.geom_type != GeomType.PLANE:
+            continue
+        if f.normal_at().dot(normal) > 0.999 and (best is None or f.area > best.area):
+            best = f
+    return best
 
 
 def grip_location():
-    """The grip's own frame: its top centre sits at the head's underside, and it
-    leans back by GRIP_ANGLE (a negative turn about Y moves its bottom to +X)."""
-    return Location((GRIP_X, 0, HEAD_BOTTOM)) * Rot(0, -GRIP_ANGLE, 0)
+    """The grip's own frame: its top centre sits inside the head, and it leans
+    back by GRIP_ANGLE (a negative turn about Y moves its bottom to +X)."""
+    return Location((GRIP_X, 0, GRIP_TOP_Z)) * Rot(0, -GRIP_ANGLE, 0)
 
 
 def pi_holes():
@@ -287,102 +437,140 @@ def pi_holes():
     return pts
 
 
+def surface_z(shape, x, top=True):
+    """Height of the top (or bottom) of a shape on the centre line at x."""
+    bb = (shape & box(x - 0.25, x + 0.25, -0.25, 0.25, -400, 400)).bounding_box()
+    return bb.max.Z if top else bb.min.Z
+
+
 # =============================================================================
 # THE OUTSIDE SHAPE
 # =============================================================================
 
-def make_barrel_outer():
-    """The barrel is a revolved profile: draw the outline (radius vs x) once and
-    spin it around the optical axis. The corners are then rounded."""
-    x_bulge0, x_bulge1 = -HATCH_HALF_X - 4.0, HATCH_HALF_X + 4.0
-    pts = [
-        (NOSE_FRONT, NOSE_R),
-        (NOSE_FRONT + NOSE_LEN, NOSE_R),               # end of the eyecup's sleeve
-        (x_bulge0 - 3.0, LENS_BULGE_R),                # swell around the lens
-        (x_bulge1 + 3.0, LENS_BULGE_R),
-        (x_bulge1 + 12.0, BARREL_R),                   # back down to the barrel
-        (HEAD_X0 - 14.0, BARREL_R),
-        (HEAD_X0, FLARE_R),                            # flare into the head
-        (HEAD_X0 + 10.0, FLARE_R),                     # (ends inside the head)
-    ]
-    outline = [(NOSE_FRONT, 0, 0)] + [(x, 0, r) for x, r in pts] + [(pts[-1][0], 0, 0)]
-    solid = revolve(make_face(Polyline(*outline, close=True)), axis=Axis.X).solids()[0]
-    round_at = [p[0] for p in pts[1:6]]
-    edges = [e for e in solid.edges() if e.geom_type == GeomType.CIRCLE
-             and any(abs(e.center().X - x) < 0.01 for x in round_at)]
-    solid = solid.fillet(SMOOTH_R, edges)
-    # soften the front rim of the nose a little
-    front = [e for e in solid.edges() if e.geom_type == GeomType.CIRCLE and abs(e.center().X - NOSE_FRONT) < 0.01]
-    return solid.fillet(1.5, front)
+def make_grip_outer():
+    """A loft through GRIP_SLICES (in the grip's own frame), foot rounded."""
+    wires = []
+    for z, a, b, shape, shift in GRIP_SLICES:
+        wires.append(closed_curve([(shift + u, v, z) for u, v in superellipse(a, b, shape, start=math.pi / 2)]))
+    grip = Solid.loft(wires)
+    foot = grip.faces().sort_by(Axis.Z)[0]
+    grip = try_fillet(grip, foot.edges(), GRIP_FOOT_ROUND, "grip foot")
+    return grip_location() * grip
 
 
-def make_head_outer():
-    return rounded_box(HEAD_X0, HEAD_X1, -HEAD_W / 2, HEAD_W / 2, HEAD_BOTTOM, HEAD_TOP, HEAD_ROUND)
+def make_arm():
+    """The loop arm: an ellipse swept along a smooth curve through ARM_PATH."""
+    path = Edge.make_spline([Vector(x, 0, z) for x, z in ARM_PATH])
+    plane = Plane(origin=path.position_at(0), x_dir=(0, 1, 0), z_dir=path.tangent_at(0))
+    return first_solid(sweep(plane * Ellipse(ARM_HALF_W, ARM_HALF_T), path)), path
 
 
-def make_grip_outer_local():
-    """A loft: rounded-rectangle slices at a few heights, joined smoothly. It
-    flares out at the top (blends into the head) and the bottom is rounded."""
-    slices = [
-        (14.0, GRIP_OUT_X + GRIP_FLARE, GRIP_OUT_Y + GRIP_FLARE),       # inside the head
-        (0.0, GRIP_OUT_X + GRIP_FLARE * 0.6, GRIP_OUT_Y + GRIP_FLARE * 0.6),
-        (-30.0, GRIP_OUT_X + 1.0, GRIP_OUT_Y + 0.8),
-        (-GRIP_LEN - GRIP_BOTTOM_T, GRIP_OUT_X, GRIP_OUT_Y),
-    ]
-    sections = [Plane.XY.offset(z) * RectangleRounded(w, d, d / 2 - 1.5) for z, w, d in slices]
-    grip = loft(sections).solids()[0]
-    bottom = grip.faces().sort_by(Axis.Z)[0]
-    return grip.fillet(7.0, bottom.edges())
+def make_body():
+    """The body alone: loft + nose, cut by the visor plane, edges rounded."""
+    body = body_loft() + cyl_x(NOSE_R, NOSE_FRONT, NOSE_FRONT + NOSE_LEN)
+    front = [e for e in body.edges() if e.geom_type == GeomType.CIRCLE and abs(e.center().X - NOSE_FRONT) < 0.01]
+    body = try_fillet(body, front, 1.5, "nose rim")
+    body = first_solid(body - beyond_visor())
+    return try_fillet(body, visor_face(body).edges(), VISOR_ROUND, "visor edge")
 
 
 def make_outer():
-    barrel = make_barrel_outer()
-    head = make_head_outer()
-    grip = grip_location() * make_grip_outer_local()
-    outer = barrel + head
-    # round the ring where the barrel meets the head's front face
-    ring = [e for e in outer.edges() if abs(e.center().X - HEAD_X0) < 0.05
-            and e.geom_type == GeomType.CIRCLE]
-    outer = try_fillet(outer, ring, 3.0, "barrel-head")
-    before = set(outer.edges()) | set(grip.edges())
-    outer = outer + grip
-    seam = [e for e in outer.edges() if e not in before and abs(e.center().Z - HEAD_BOTTOM) < 3.0]
-    outer = try_fillet(outer, seam, 4.0, "grip-head")
-    return outer
+    """The whole outside as one solid. Returns (body, outer): `body` is the
+    clean body (the visor plate and halo ring are shaped from it); `outer` has
+    the visor recess and the halo groove cut in, plus the grip and the loop
+    arm with their joints rounded. (The recess and groove are cut BEFORE the
+    grip is added: cut after, the CAD kernel got the recess wrong.)"""
+    body = make_body()
+    halo_groove = box(HALO_X - HALO_W / 2, HALO_X + HALO_W / 2, -60, 60, -60, 60) \
+        - cyl_x(halo_inner_r(body), -500, 500)
+    outer = checked(body - visor_plate_solid(body, grow=FIT / 2) - halo_groove, "visor recess + halo groove")
+    for part, what in ((make_grip_outer(), "grip"), (make_arm()[0], "loop arm")):
+        before = set(outer.edges()) | set(part.edges())
+        outer = first_solid(outer + part)
+        seam = [e for e in outer.edges() if e not in before]
+        # round each joint on its own (barrel end and grip end of the arm)
+        for name, edges in ((what + " (front)", [e for e in seam if e.center().X < 120]),
+                            (what + " (back)", [e for e in seam if e.center().X >= 120])):
+            outer = try_fillet(outer, edges, JOIN_ROUND, name, must_split=True)
+    return body, checked(outer, "outside shape")
 
 
 # =============================================================================
 # THE WHOLE SHELL (before it is cut into halves)
 # =============================================================================
 
-def make_shell():
-    shell = make_outer()
+def make_hex_vents():
+    """A patch of hexagons on both sides of the head, big at the front of the
+    patch and fading to small at the back. Skips spots near screw posts."""
+    prisms = []
+    row = 0
+    z = VENT_Z0
+    while z <= VENT_Z1 + 0.01:
+        x = VENT_X0 + (VENT_PITCH / 2 if row % 2 else 0.0)
+        while x <= VENT_X1 + 0.01:
+            fade = (x - VENT_X0) / (VENT_X1 - VENT_X0)
+            r = VENT_R_MAX + (VENT_R_MIN - VENT_R_MAX) * fade
+            # round off the patch: hexagons shrink near its top and bottom too
+            edge = abs((z - (VENT_Z0 + VENT_Z1) / 2) / ((VENT_Z1 - VENT_Z0) / 2))
+            r *= 1.0 - 0.35 * edge ** 2
+            clear = all(math.hypot(x - sx, z - sz) > HEAD_BOSS_R + r + 2.0 for sx, sz in HEAD_SCREWS)
+            if clear and r > 1.0:
+                prism = extrude(RegularPolygon(r, 6), amount=40)     # along +Z, 40 long
+                for side in (-1, 1):
+                    # turn it to run along Y, starting at |y| = 26 (outside the Pi board)
+                    prisms.append(Pos(x, side * 26.0, z) * Rot(-side * 90, 0, 0) * prism)
+            x += VENT_PITCH
+        z += VENT_PITCH * math.sqrt(3) / 2
+        row += 1
+    return prisms
+
+
+def halo_inner_r(outer):
+    """Bottom of the halo groove: the body's radius at HALO_X minus the depth."""
+    return surface_z(outer, HALO_X) - HALO_DEPTH
+
+
+def visor_plate_solid(body, grow=0.0):
+    """The black plate: the visor face shrunk by VISOR_INSET, VISOR_PLATE_T
+    thick into the body. With grow > 0 it is a bit bigger (the recess)."""
+    face = visor_face(body)
+    inset = offset(face, amount=-VISOR_INSET + grow)
+    t = math.radians(VISOR_TILT)
+    normal = Vector(math.cos(t), 0, math.sin(t))
+    depth = VISOR_PLATE_T + (0.2 if grow else 0.0)
+    plate = extrude(inset, amount=depth + (1.0 if grow else 0.0))   # outwards (a recess pokes out a bit)
+    return first_solid(Pos(*(normal * -depth)) * plate)
+
+
+def make_shell(outer):
+    shell = outer
 
     # ---- hollow it out ----
-    grip_cav = grip_location() * rounded_box_z(GRIP_CAV_X, GRIP_CAV_Y, -GRIP_LEN, 40.0, 5.0)
-    grip_cav = grip_cav & box(HEAD_X0 - 100, HEAD_X1 + 100, -100, 100, -400, HEAD_IN_BOTTOM + 0.5)
+    head_cav = body_loft(inset=WALL) & box(HEAD_CAV_X0, 400, -100, 100, -200, 200)
+    head_cav = head_cav - beyond_visor(shift=WALL)
+    grip_cav = grip_location() * rounded_box_z(GRIP_CAV_X, GRIP_CAV_Y, -GRIP_LEN, 40.0, PB_ROUND)
+    grip_cav = grip_cav & box(-400, 400, -100, 100, -400, PI_BOTTOM - 2)    # stops below the Pi
     cuts = [
         cyl_x(HOOD_IN / 2, NOSE_FRONT - 1, -HATCH_HALF_X),                     # nose inside
         cyl_x(LENS_AP / 2, -HATCH_HALF_X - 1, HATCH_HALF_X + 1),                # clear view through the lens
         cyl_x(SLOT_DIA / 2, -SLOT_W / 2, SLOT_W / 2),                           # the lens slot...
-        box(-SLOT_W / 2, SLOT_W / 2, -SLOT_DIA / 2, SLOT_DIA / 2, 0, LENS_BULGE_R + 1),  # ...open at the top
+        box(-SLOT_W / 2, SLOT_W / 2, -SLOT_DIA / 2, SLOT_DIA / 2, 0, 60),       # ...open at the top
         cyl_x(TUBE_IN / 2, HATCH_HALF_X - 1, CW_F),                             # light tube
-        # head inside: a rounded box one wall thinner than the outside
-        rounded_box(HEAD_X0 + WALL, HEAD_X1 - WALL, -HEAD_W / 2 + WALL, HEAD_W / 2 - WALL,
-                    HEAD_IN_BOTTOM, HEAD_IN_TOP, HEAD_ROUND - WALL),
+        head_cav,
         grip_cav,
     ]
-    for c in cuts:
-        shell = shell - c
+    for i, c in enumerate(cuts):
+        shell = checked(shell - c, f"hollowing step {i}")
 
     # ---- put back what lives inside the hollow head ----
+    # Inside parts reach 1 mm into the wall but stop short of the outside
+    # surface (two shapes sharing one curved surface upset the CAD kernel).
+    within = body_loft(inset=1.0) - beyond_visor(shift=1.0)
     adds = [
         # the light tube continues inside the head up to the camera wall
-        cyl_x(TUBE_IN_HEAD_R, HEAD_X0 + 1, CW_F) - cyl_x(TUBE_IN / 2, HEAD_X0, CW_F + 1),
+        cyl_x(TUBE_IN_HEAD_R, HEAD_CAV_X0 - 1, CW_F) - cyl_x(TUBE_IN / 2, HEAD_CAV_X0 - 2, CW_F + 1),
         # the camera wall: a bulkhead across the head
-        box(CW_F, CW_R, -HEAD_W / 2 + 1, HEAD_W / 2 - 1, HEAD_IN_BOTTOM - 1, HEAD_IN_TOP + 1)
-        & rounded_box(HEAD_X0 + 1, HEAD_X1 - 1, -HEAD_W / 2 + 1, HEAD_W / 2 - 1,
-                      HEAD_BOTTOM + 1, HEAD_TOP - 1, HEAD_ROUND - 1),
+        box(CW_F, CW_R, -100, 100, PI_BOTTOM - 10, 200) & within,
     ]
     # camera posts and a U-shaped lip that puts the board in the right place
     for hy in (-CAM_HOLE_DX / 2, CAM_HOLE_DX / 2):
@@ -395,9 +583,10 @@ def make_shell():
     # Pi standoffs, sticking back from the camera wall
     for (py, pz) in pi_holes():
         adds.append(cyl_x(3.0, CW_R - 0.5, PI_X, py, pz))
-    # clamshell screw posts in the head (they span the full width; the cut splits each in two)
+    # clamshell screw posts in the head: they span the full width, are trimmed
+    # to the outside shape, and the cut at y = 0 splits each in two
     for (sx, sz) in HEAD_SCREWS:
-        adds.append(cyl_y(HEAD_BOSS_R, -HEAD_W / 2 + 1, HEAD_W / 2 - 1, sx, sz))
+        adds.append(cyl_y(HEAD_BOSS_R, -60, 60, sx, sz) & within)
     # power-bank stop ribs and a screw post in the top of the grip
     for sy in (-1, 1):
         y_wall = sy * GRIP_CAV_Y / 2
@@ -405,41 +594,38 @@ def make_shell():
                                           max(y_wall, y_wall - sy * 2.0), -GRIP_TOP_ZONE, -GRIP_TOP_ZONE + 3))
     gx, gz = GRIP_SCREWS_LOCAL[0]
     adds.append(grip_location() * cyl_y(HEAD_BOSS_R, -GRIP_CAV_Y / 2 - 1, GRIP_CAV_Y / 2 + 1, gx, gz))
-    shell = union([shell] + adds)
+    for i, a in enumerate(adds):
+        shell = checked(shell + a, f"inside part {i}")
 
     # ---- holes ----
+    vf = visor_frame()
     holes = [
         # filter card slot: down through the head roof and into the tube
         box(FILTER_X - FILTER_T / 2 - 0.2, FILTER_X + FILTER_T / 2 + 0.2,
-            -TUBE_IN / 2 - 1, TUBE_IN / 2 + 1, -TUBE_IN / 2 - 1, HEAD_TOP + 1),
+            -TUBE_IN / 2 - 1, TUBE_IN / 2 + 1, -TUBE_IN / 2 - 1, 100),
         # camera window and LED hole
         box(CW_F - 1, CW_R + 1, -CAM_WINDOW / 2, CAM_WINDOW / 2, -CAM_WINDOW / 2, CAM_WINDOW / 2),
         cyl_x(LED_DIA / 2 + 0.15, CW_F - 1, CW_R + 1, 0, LED_ABOVE_AXIS),
         # cable gap in the camera wall (camera ribbon, LED wires) under the tube
-        box(CW_F - 1, CW_R + 1, -20, 20, HEAD_IN_BOTTOM + 3, -TUBE_IN_HEAD_R - 3),
-        # screen: window + a shallow pocket on the inside of the back wall
-        box(HEAD_X1 - WALL - 1, HEAD_X1 + 1,
-            SCR_ACTIVE_DY - SCR_ACTIVE_W / 2 - 0.3, SCR_ACTIVE_DY + SCR_ACTIVE_W / 2 + 0.3,
-            SCR_CZ - SCR_ACTIVE_H / 2 - 0.3, SCR_CZ + SCR_ACTIVE_H / 2 + 0.3),
-        box(HEAD_X1 - WALL - 5, HEAD_X1 - WALL + SCR_POCKET,
-            -SCR_W / 2 - FIT, SCR_W / 2 + FIT, SCR_CZ - SCR_H / 2 - FIT, SCR_CZ + SCR_H / 2 + FIT),
-        # focus button on the back
-        cyl_x(BUTTON_HOLE / 2 + 0.15, HEAD_X1 - WALL - 1, HEAD_X1 + 1, 0, FOCUS_Z),
+        box(CW_F - 1, CW_R + 1, -20, 20, PI_BOTTOM - 2, -TUBE_IN_HEAD_R - 3),
+        # screen: window through the visor wall + a shallow pocket on its inside
+        vf * box(-WALL - 1, 5, SCR_ACTIVE_DY - SCR_ACTIVE_W / 2 - 0.3, SCR_ACTIVE_DY + SCR_ACTIVE_W / 2 + 0.3,
+                 SCR_ALONG - SCR_ACTIVE_H / 2 - 0.3, SCR_ALONG + SCR_ACTIVE_H / 2 + 0.3),
+        vf * box(-WALL - 6, -WALL + SCR_POCKET, -SCR_W / 2 - FIT, SCR_W / 2 + FIT,
+                 SCR_ALONG - SCR_H / 2 - FIT, SCR_ALONG + SCR_H / 2 + FIT),
+        # focus button through the visor
+        vf * cyl_x(BUTTON_HOLE / 2 + 0.15, -WALL - 1, 5, 0, FOCUS_ALONG),
         # trigger on the front of the grip
-        grip_location() * cyl_x(BUTTON_HOLE / 2 + 0.15, -GRIP_OUT_X / 2 - 10, -GRIP_CAV_X / 2 + 1, 0, -TRIGGER_DOWN),
+        grip_location() * cyl_x(BUTTON_HOLE / 2 + 0.15, -60, -GRIP_CAV_X / 2 + 1, 0, -TRIGGER_DOWN),
     ]
-    # cooling slots on both sides of the head (the Pi 4 gets warm)
-    for i in range(5):
-        vz = -38.0 + i * 6.0
-        for side in (-1, 1):
-            holes.append(box(HEAD_CX - 12, HEAD_CX + 18, side * HEAD_W / 2 - 4, side * HEAD_W / 2 + 4, vz - 1.5, vz + 1.5))
+    holes += make_hex_vents()
     for hy in (-CAM_HOLE_DX / 2, CAM_HOLE_DX / 2):
         for hz in (CAM_HOLE_Z_TOP, CAM_HOLE_Z_BOT):
             holes.append(cyl_x(CAM_SCREW_PILOT / 2, CW_R - 2.5, CW_R + CAM_BOSS_H + 1, hy, hz))
     for (py, pz) in pi_holes():
         holes.append(cyl_x(PI_HOLE_PILOT / 2, PI_X - 8, PI_X + 1, py, pz))
-    for h in holes:
-        shell = shell - h
+    for i, h in enumerate(holes):
+        shell = checked(shell - h, f"hole {i}")
     return shell
 
 
@@ -459,22 +645,26 @@ def clamshell_screw_holes(x, z, loc=None, y_out=60.0, head_depth=8.0, pilot_dept
 
 
 def make_parts():
-    shell = make_shell()
+    body, outer = make_outer()
+    shell = make_shell(outer)
 
-    # ---- lens hatch: the top half of the barrel over the lens ----
+    # ---- lens hatch: the top of the body over the lens ----
     # Cut from the solid OUTSIDE shape, then hollowed by the lens slot's circle,
     # so it is solid all round and holds the ring (through felt) from above.
     hatch_zone = box(-HATCH_HALF_X, HATCH_HALF_X, -60, 60, 0, 60)
-    hatch = make_barrel_outer() & hatch_zone
+    hatch = outer & hatch_zone
     hatch = hatch - cyl_x(SLOT_DIA / 2, -SLOT_W / 2, SLOT_W / 2) - cyl_x(LENS_AP / 2, -HATCH_HALF_X - 1, HATCH_HALF_X + 1)
-    body = shell - hatch_zone
-    for sy in (-HATCH_SCREW_Y, HATCH_SCREW_Y):
-        hatch = hatch - cyl_z(SCREW_CLEAR / 2, -1, 60, 0, sy) - cyl_z(SCREW_HEAD / 2, 7.0, 60, 0, sy)
-        body = body - cyl_z(SCREW_PILOT / 2, -12, 1, 0, sy)
+    shell = shell - hatch_zone
+    # magnet pockets facing each other across the joint (glue the magnets in,
+    # check the poles attract before the glue sets)
+    for sy in (-HATCH_MAGNET_Y, HATCH_MAGNET_Y):
+        for sx in (-MAGNET_X, MAGNET_X):
+            hatch = hatch - cyl_z(MAGNET_DIA / 2 + 0.1, -1, MAGNET_T + 0.2, sx, sy)
+            shell = shell - cyl_z(MAGNET_DIA / 2 + 0.1, -MAGNET_T - 0.2, 1, sx, sy)
 
     # ---- left / right halves ----
-    left = body & box(-200, 400, -100, 0, -400, 200)
-    right = body & box(-200, 400, 0, 100, -400, 200)
+    left = shell & box(-200, 400, -100, 0, -400, 200)
+    right = shell & box(-200, 400, 0, 100, -400, 200)
     screws = []
     for (sx, sz) in BARREL_SCREWS:
         screws.append(clamshell_screw_holes(sx, sz, head_depth=6.0, pilot_depth=12.0))
@@ -484,16 +674,32 @@ def make_parts():
     screws.append(clamshell_screw_holes(gx, gz, grip_location(), head_depth=5.0, pilot_depth=9.0))
     gx, gz = GRIP_SCREWS_LOCAL[1]
     screws.append(clamshell_screw_holes(gx, gz, grip_location(), head_depth=6.0, pilot_depth=10.0))
+    # one short screw through the middle of the loop arm (the arm is thin)
+    mid = make_arm()[1].position_at(0.55)
+    screws.append(clamshell_screw_holes(mid.X, mid.Z, head_depth=4.0, pilot_depth=7.0))
     for cut_l, cut_r in screws:
         left = left - cut_l
         right = right - cut_r
 
+    # ---- visor plate, with the screen window and the focus button hole ----
+    vf = visor_frame()
+    visor = visor_plate_solid(body)
+    visor = visor - vf * box(-5, 5, SCR_ACTIVE_DY - SCR_ACTIVE_W / 2 - 0.3, SCR_ACTIVE_DY + SCR_ACTIVE_W / 2 + 0.3,
+                             SCR_ALONG - SCR_ACTIVE_H / 2 - 0.3, SCR_ALONG + SCR_ACTIVE_H / 2 + 0.3)
+    visor = visor - vf * cyl_x(BUTTON_HOLE / 2 + 0.15, -5, 5, 0, FOCUS_ALONG)
+
+    # ---- halo ring: the body's own surface between the groove's walls ----
+    halo = (body & box(HALO_X - HALO_W / 2 + 0.15, HALO_X + HALO_W / 2 - 0.15, -60, 60, -60, 60)) \
+        - cyl_x(halo_inner_r(body) + FIT / 2, -500, 500)
+
     return {
-        "shell_left": left,
-        "shell_right": right,
-        "lens_hatch": hatch,
+        "shell_left": first_solid(left),
+        "shell_right": first_solid(right),
+        "lens_hatch": first_solid(hatch),
         "eyecup": make_eyecup(),
-        "filter_card": make_filter_card(),
+        "filter_card": make_filter_card(outer),
+        "visor": first_solid(visor),
+        "halo": first_solid(halo),
     }
 
 
@@ -502,14 +708,14 @@ def make_eyecup():
     rounded rim. Resting its rim against the model eye's face sets the lens
     distance (the rim sits 5 mm short of the model-eye pupil)."""
     x_front = -LENS_TO_EYE + 5.0
-    x_back = NOSE_FRONT + NOSE_LEN - 3.5          # stops before the rounded bend into the bulge
+    x_back = NOSE_FRONT + NOSE_LEN - 2.5          # stops before the body starts to swell
     r_in = NOSE_R + FIT
     t = 2.4
     outline = [
         (x_back, r_in), (x_back, r_in + t),            # back end of the sleeve
         (NOSE_FRONT - 1, r_in + t + 1.0),
-        (x_front + 1.5, LENS_BULGE_R),                 # flare out to the rim
-        (x_front, LENS_BULGE_R - 1.0),
+        (x_front + 1.5, 34.0),                         # flare out to the rim
+        (x_front, 33.0),
         (x_front, HOOD_IN / 2 + 1.0),                  # front lip (clear of the light path)
         (NOSE_FRONT - 0.2, HOOD_IN / 2 + 1.0),
         (NOSE_FRONT - 0.2, r_in),                      # stop that rests on the nose's front
@@ -524,18 +730,19 @@ def make_eyecup():
     return cup
 
 
-def make_filter_card():
+def make_filter_card(outer):
     """Drops in through the slot in the top of the head. Tape one polarizer
     square over each window, the LED one turned 90 degrees to the camera one."""
     y_half = TUBE_IN / 2 + 1 - FIT
     z_bot = -TUBE_IN / 2 - 1 + FIT
-    z_top = HEAD_TOP + FILTER_TAB
+    roof = surface_z(outer, FILTER_X)
+    z_top = roof + FILTER_TAB
     card = box(FILTER_X - FILTER_T / 2, FILTER_X + FILTER_T / 2, -y_half, y_half, z_bot, z_top)
     card = card - box(FILTER_X - 1, FILTER_X + 1, -7, 7, -7, 7)                                   # camera window
     card = card - box(FILTER_X - 1, FILTER_X + 1, -5, 5, LED_ABOVE_AXIS - 5, LED_ABOVE_AXIS + 5)  # LED window
     card = card + box(FILTER_X - FILTER_T / 2, FILTER_X + FILTER_T / 2, -y_half - 4, y_half + 4,
-                      HEAD_TOP + 1, z_top)                                                      # finger tab
-    return card
+                      roof + 1, z_top)                                                          # finger tab
+    return first_solid(card)
 
 
 # =============================================================================
@@ -561,12 +768,16 @@ def make_reference_parts():
     pi += box(back, back + 13.5, -PI_W / 2 + 39, -PI_W / 2 + 54, PI_BOTTOM, PI_BOTTOM + 19)
     pi += box(back, back + 10, PI_W / 2 - 6, PI_W / 2 - 1, PI_BOTTOM + 27, PI_TOP - 7)
     ref["raspberry_pi_4"] = pi
-    ref["lcd_2inch"] = box(HEAD_X1 - WALL + SCR_POCKET - SCR_THICK, HEAD_X1 - WALL + SCR_POCKET,
-                           -SCR_W / 2, SCR_W / 2, SCR_CZ - SCR_H / 2, SCR_CZ + SCR_H / 2)
-    ref["focus_button"] = cyl_x(BUTTON_HOLE / 2, HEAD_X1 - 20, HEAD_X1 + 4, 0, FOCUS_Z)
-    pb = rounded_box_z(PB_W, PB_T, -GRIP_LEN, -GRIP_LEN + PB_L, 4.0)
+    vf = visor_frame()
+    ref["lcd_2inch"] = vf * box(-WALL + SCR_POCKET - SCR_THICK, -WALL + SCR_POCKET - 0.4,
+                                -SCR_W / 2, SCR_W / 2, SCR_ALONG - SCR_H / 2, SCR_ALONG + SCR_H / 2)
+    ref["lcd_picture"] = vf * box(-WALL + SCR_POCKET - 0.4, -WALL + SCR_POCKET,
+                                  SCR_ACTIVE_DY - SCR_ACTIVE_W / 2, SCR_ACTIVE_DY + SCR_ACTIVE_W / 2,
+                                  SCR_ALONG - SCR_ACTIVE_H / 2, SCR_ALONG + SCR_ACTIVE_H / 2)
+    ref["focus_button"] = vf * cyl_x(BUTTON_HOLE / 2, -20, 1.5, 0, FOCUS_ALONG)
+    pb = rounded_box_z(PB_W, PB_T, -GRIP_LEN, -GRIP_LEN + PB_L, PB_ROUND - 0.3)
     ref["power_bank"] = grip_location() * pb
-    trig = cyl_x(BUTTON_HOLE / 2, -GRIP_OUT_X / 2 - 7, -GRIP_OUT_X / 2 + 16, 0, -TRIGGER_DOWN)
+    trig = cyl_x(BUTTON_HOLE / 2, -GRIP_SLICES[2][1] - 5, -GRIP_CAV_X / 2 + 14, 0, -TRIGGER_DOWN)
     ref["trigger_button"] = grip_location() * trig
     return ref
 
@@ -575,26 +786,28 @@ def make_reference_parts():
 # EXPORT
 # =============================================================================
 
+WHITE, BLACK, CYAN = (0.94, 0.95, 0.96), (0.08, 0.09, 0.11), (0.25, 0.85, 1.0)
 PART_COLORS = {
-    "shell_left": (0.93, 0.94, 0.95), "shell_right": (0.88, 0.89, 0.91),
-    "lens_hatch": (0.36, 0.42, 0.85), "eyecup": (0.25, 0.26, 0.28), "filter_card": (0.95, 0.60, 0.15),
+    "shell_left": WHITE, "shell_right": WHITE, "lens_hatch": WHITE,
+    "eyecup": BLACK, "filter_card": BLACK, "visor": BLACK, "halo": CYAN,
 }
 REF_COLORS = {
     "model_eye": (0.85, 0.45, 0.40), "lens_30D_ring": (0.15, 0.15, 0.15),
     "lens_30D_glass": (0.55, 0.80, 0.95), "camera_board": (0.10, 0.50, 0.25),
     "camera_lens": (0.12, 0.12, 0.12), "led": (1.0, 0.95, 0.6),
-    "raspberry_pi_4": (0.10, 0.55, 0.25), "lcd_2inch": (0.25, 0.30, 0.85),
-    "focus_button": (0.36, 0.42, 0.85), "power_bank": (0.20, 0.20, 0.22),
-    "trigger_button": (0.36, 0.42, 0.85),
+    "raspberry_pi_4": (0.10, 0.55, 0.25), "lcd_2inch": (0.15, 0.15, 0.18), "lcd_picture": (0.20, 0.55, 0.95),
+    "focus_button": CYAN, "power_bank": (0.20, 0.20, 0.22), "trigger_button": CYAN,
 }
 
 # How each printed part lies on the bed: rotation (x, y, z) in degrees.
 PRINT_POSE = {
-    "shell_left": (-90, 0, 0),    # cut face (facing +Y) down
-    "shell_right": (90, 0, 0),    # cut face (facing -Y) down
-    "lens_hatch": (0, 0, 0),      # its flat cut face (z = 0) is already the bottom
-    "eyecup": (0, -90, 0),        # rim down
-    "filter_card": (0, 90, 0),    # flat
+    "shell_left": (-90, 0, 0),          # cut face (facing +Y) down
+    "shell_right": (90, 0, 0),          # cut face (facing -Y) down
+    "lens_hatch": (0, 0, 0),            # its flat cut face (z = 0) is already the bottom
+    "eyecup": (0, -90, 0),              # rim down
+    "filter_card": (0, 90, 0),          # flat
+    "visor": (0, 90 + VISOR_TILT, 0),   # outside face down
+    "halo": (0, 90, 0),                 # flat ring
 }
 
 
@@ -614,8 +827,7 @@ def build_all():
 
 
 def summary(printed):
-    allp = union(list(printed.values()))
-    bb = allp.bounding_box()
+    bb = Compound(children=list(printed.values())).bounding_box()
     lines = [
         f"Whole case: {bb.size.X:.0f} long x {bb.size.Y:.0f} wide x {bb.size.Z:.0f} tall (mm)",
         f"Lens centre -> camera lens front: {CAM_DIST:.0f} mm; lens -> model eye pupil: {LENS_TO_EYE:.0f} mm",
@@ -628,7 +840,7 @@ def summary(printed):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Handheld retina camera case v1 (build123d)")
+    ap = argparse.ArgumentParser(description="Handheld retina camera case v2 (build123d)")
     ap.add_argument("--out", default=str(Path(__file__).parent / "out"))
     args = ap.parse_args()
     out = Path(args.out)
@@ -656,10 +868,10 @@ def main():
         s.label = "ref_" + name
         s.color = Color(*REF_COLORS[name])
         children.append(s)
-    export_step(Compound(label="handheld_case_v1", children=children), str(out / "handheld_case_assembly.step"))
+    export_step(Compound(label="handheld_case_v2", children=children), str(out / "handheld_case_assembly.step"))
     (out / "assembly_stl").mkdir(exist_ok=True)
     for name, shape in list(printed.items()) + [("ref_" + k, v) for k, v in ref.items()]:
-        export_stl(shape, str(out / "assembly_stl" / f"{name}.stl"), tolerance=0.02, angular_tolerance=0.15)
+        export_stl(shape, str(out / "assembly_stl" / f"{name}.stl"), tolerance=0.01, angular_tolerance=0.08)
 
     text = summary(printed)
     (out / "summary.txt").write_text(text + "\n")

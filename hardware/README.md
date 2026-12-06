@@ -5,12 +5,22 @@
 
 ```
 pip install build123d
-python hardware/handheld_case.py          # writes hardware/out/
+python hardware/handheld_case.py          # writes hardware/out/ (about 4 minutes)
 ```
 
-Version 1 is one smooth shape: a round barrel that swells around the lens and flares into a rounded head,
-and a lofted grip that widens where it meets the head. It is hollowed out and cut down the middle into a
-left and a right half, like most plastic gadgets. (Version 0, built from boxes, is in git history.)
+Version 2 is one sculpted body. A loft runs a smooth surface through a row of cross-sections (`BODY_SLICES`):
+small circles at the eyecup, a swell around the lens, a slim waist, then rounded squares ("squircles") that grow
+into the head. Edit a row and the whole body reshapes without a crease. On top of that:
+- an angled back face (the "visor", tilted up towards your eye) with a black plate that frames the screen;
+- a loop handle: an arm sweeps from the grip's foot to the barrel, so the hand sits inside a closed loop and the
+  camera stands up on its own;
+- a halo ring set into the barrel (translucent plastic);
+- hexagon vents that fade from big to small on both sides of the head;
+- a lens hatch held by 4 small magnets, so there are no screws on the outside of the lens area;
+- every clamshell screw on the left side, so the right side is clean.
+
+It is hollowed out and cut down the middle into a left and a right half, like most plastic gadgets.
+(Version 0, built from boxes, and version 1, a revolved barrel + rounded box, are in git history.)
 
 Output (`hardware/out/`, not committed):
 - `stl/<part>.stl`: each printed part already lying flat for the slicer
@@ -22,7 +32,8 @@ Output (`hardware/out/`, not committed):
 
 They are marked `MEASURE` in the script. Change the number and run it again.
 1. `LENS_RING_DIA`, `LENS_RING_THICK`: the 30 D lens ring (most important).
-2. `PB_L`, `PB_W`, `PB_T`: your power bank. A smaller bank makes the grip shorter.
+2. `PB_L`, `PB_W`, `PB_T`: your power bank. The default is a slim 5,000 mAh "stick" (about 107 x 33 x 33 mm,
+   Anker PowerCore 5000 size), which keeps the grip round and thin. A 10,000 mAh brick needs wider `GRIP_SLICES`.
 3. `SCR_ACTIVE_DY`: whether the LCD's picture sits off-centre on its board.
 4. `CAM_LENS_FROM_TOP`: Camera Module 3 lens centre below the board's top edge.
 
@@ -30,19 +41,22 @@ They are marked `MEASURE` in the script. Change the number and run it again.
 
 | Part | Print | Notes |
 |---|---|---|
-| shell_left | cut face down, no supports outside | screw heads sink into this half |
-| shell_right | cut face down | screws bite into this half |
-| lens_hatch | arch standing on its flat face | 2 x M3 x 12 from the top |
+| shell_left | cut face down, no supports outside | all screw heads sink into this half |
+| shell_right | cut face down | screws bite into this half; outside stays clean |
+| lens_hatch | arch standing on its flat face | held by 4 magnets (5 x 2 mm discs) |
 | eyecup | rim down; TPU if you can | pushes onto the nose; its rim sets the 45 mm eye distance |
 | filter_card | flat, 1.2 mm | tape crossed polarizer squares over its two windows |
+| visor | flat, 1.2 mm, black | glued into the recess on the angled back |
+| halo | flat ring, translucent PETG | trapped in its groove when the halves close |
 
-The halves are about 250 x 228 mm, so they need a ~256 mm bed (Bambu A1/P1/X1, Prusa MK4 diagonally).
-Clamshell screws: 12 x M3 (M3 x 16-20). Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.5 x 6 into
-the standoffs on the right half (the left half's two posts only support the board).
+The halves are about 248 x 239 mm, so they need a ~256 mm bed (Bambu A1/P1/X1). Clamshell screws: 9 x M3
+(M3 x 12-20). Magnets: 8 x 5 x 2 mm neodymium (4 in the hatch, 4 in the body; check they attract before the glue
+sets). Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.5 x 6 into the standoffs.
 
-Assembly order: camera + LED on the camera wall (right half), Pi 4 on its standoffs, screen into the back
-pocket (a dab of hot glue), buttons, power bank into the grip, close the left half and screw it shut.
-Then felt into the lens slot, lens in, hatch on, eyecup on, filter card in.
+Assembly order: camera + LED on the camera wall, Pi 4 on its standoffs, screen into the back pocket (a dab of hot
+glue), buttons, power bank into the grip, halo ring into its groove, close the left half and screw it shut. Then the
+visor plate, felt into the lens slot, lens in, hatch on, eyecup on, filter card in.
 
 The borrowed 30 D lens is never glued or taped: the felt goes on the plastic, and the hatch only presses on the ring.
-Print the halves in a dark colour, or paint the inside of the tube matte black, so stray light does not bounce around.
+Print the outside white if you like, but paint the inside of the light tube matte black (or line it with black
+flocking paper), so stray light does not bounce around.
