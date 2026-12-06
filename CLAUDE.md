@@ -280,6 +280,11 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   8-view average inside. Checks PyTorch vs both files on `--n-check` real photos (max difference, same refer/clear
   answer, CPU time per photo) and exits 1 above `--tol` 0.001; export.json holds the input spec, cutoff, cutpoints
   and checkpoint hash. `check` (also in selftest).
+- `hardware/handheld_case.py` (rig arm, handheld v0, model eye only): parametric pistol-style case written in build123d
+  (`pip install build123d`, not in requirements.txt): hood + felt-lined 30 D lens cradle (never glue the lens) + light
+  tube + polarizer filter-card slot + Camera Module 3 wall, Pi 4 bay under the tube, 2-inch LCD and focus button on the
+  back plate, power bank + trigger in the grip. Every size is a named variable at the top (MEASURE ones first).
+  `python hardware/handheld_case.py` writes print-ready STL + STEP per part and an assembly STEP to `hardware/out/`.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `bench.py`: speed test that times GPU-only training steps, image loading only (4 and 8 helpers) and both
