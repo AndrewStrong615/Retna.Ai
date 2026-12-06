@@ -10,3 +10,5 @@ scikit-learn
 pandas
 Pillow>=9.1         # preprocess.py uses Image.Resampling.LANCZOS
 numpy
+onnx                # rig/export_model.py and its selftest check (tested with onnx 1.23.2)
+onnxruntime         # same (tested with onnxruntime 1.29.0)
