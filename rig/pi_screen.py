@@ -23,7 +23,9 @@ Commands (the same on the Pi and on the laptop; on the laptop `--fake <folder>` 
 
   setup   once per rig build (camera, lens, LED, focus fixed): >= 200 frames of DISTINCT set-up prints (no grades;
           never the scored prints). Places the gate's quality-score and unfamiliar-photo limits on this rig's photos
-          (same share flagged as on EyePACS validation; screen.py --gate-limits site). The model is NOT re-fitted
+          (screen.py --gate-limits site): the unfamiliar check flags the EyePACS share (1%), the learned quality
+          score the worst `--quality-share` of the set-up frames (default 0.05, as the clinic gate's PREREG
+          amendment 5; it was ~0.30 before 2026-12-06, so ~3 in 10 prints got "retake"). The model is NOT re-fitted
           (no AdaBN: rig1 learned the rig with its BatchNorm statistics frozen, CLAUDE.md "Rig arm").
       python rig/pi_screen.py setup --bundle bundles/rig1 --calib rig_calib.json --frames frames/setup --out sites/rig_site1
   screen  every frame in a folder (e.g. a session of scored prints) -> answers.csv
@@ -61,6 +63,20 @@ from crop import CALIB_VERSION, crop_circle, list_images  # noqa: E402  (numpy +
 from preprocess import preprocess_image  # noqa: E402  (numpy + Pillow only)
 
 BUNDLE_VERSION = 1
+# Share of set-up frames the learned quality score may flag ("retake"): the worst 5%, the same rule as the clinic
+# gate since PREREG amendment 5 (2026-12-06). Before that the rig inherited EyePACS's ~0.30.
+RIG_QUALITY_SHARE = 0.05
+
+
+def quality_share_arg(text):
+    """--quality-share: a share between 0 and 1, or 'bundle' (None: keep the share stored in the bundle)."""
+    if text == "bundle":
+        return None
+    v = float(text)
+    if not 0 < v < 1:
+        raise argparse.ArgumentTypeError("--quality-share must be between 0 and 1 (e.g. 0.05), or 'bundle'")
+    return v
+
 MESSAGES = {
     "retake": "Photo could not be read: photograph this print again",
     "clear": "No referable DR seen (bench demo on a print, not a diagnosis)",
@@ -386,9 +402,11 @@ def cmd_setup(args):
                       [r["detail"] for r in measured])
     eyepacs = dict(bundle["gate"]["limits"])
     if args.quality_share is not None:
-        # The quality score's EyePACS share is ~0.30 because ~30% of EyePACS validation photos are EyeQ "Usable" or
-        # "Reject". A rig photographing clean prints may have far fewer poor photos; this sets how many set-up
-        # frames the quality score may flag instead (a bench-rig knob, recorded in site.json).
+        # How many set-up frames the learned quality score may flag, i.e. roughly how many prints get "retake".
+        # Default 0.05 (RIG_QUALITY_SHARE): the worst 5%, as the clinic gate's limit since PREREG amendment 5.
+        # Bundles built before that carry the old EyePACS share (~0.30: the limit sat at the 95th percentile of
+        # EyeQ "Good" photos only, so ~30% of all EyePACS photos were beyond it); this default overrides it.
+        # `--quality-share bundle` keeps whatever the bundle says. Recorded in site.json.
         eyepacs["probe_flag_share"] = float(args.quality_share)
     limits = site_limits(m, eyepacs) if args.gate_limits == "site" else dict(bundle["gate"]["limits"])
     fl_eyepacs, fl_site = gate_flags(m, bundle["gate"]["limits"]), gate_flags(m, limits)
@@ -625,7 +643,7 @@ def _checks():
         try:
             ns = argparse.Namespace(bundle=bdir, calib=calib_path, frames=frames, out=os.path.join(tmp, "site"),
                                     min_photos=13, allow_repeats=False, gate_limits="site", threads=None,
-                                    quality_share=None)
+                                    quality_share=RIG_QUALITY_SHARE)
             try:
                 with redirect_stdout(io.StringIO()):
                     cmd_setup(ns)
@@ -647,6 +665,11 @@ def _checks():
                 rows = list(csv.DictReader(fh))
             with open(os.path.join(ns.out, "setup_answers.csv")) as fh:
                 setup_rows = list(csv.DictReader(fh))
+            q_setup = np.array([float(r["quality_logit"]) for r in setup_rows])
+            results["setup: quality limit = worst 5% of the set-up frames by default (not the bundle's 0.30)"] = (
+                s["quality_share"] == RIG_QUALITY_SHARE == 0.05
+                and np.isclose(s["gate_limits"]["probe_max"], np.quantile(q_setup, 0.95), atol=1e-3)
+                and quality_share_arg("bundle") is None and quality_share_arg("0.1") == 0.1)
             results["screen: one answer per frame, same numbers as at set-up, processed photos kept"] = (
                 len(rows) == 13 and all(r["answer"] in MESSAGES for r in rows)
                 and [r["score"] for r in rows] == [r["score"] for r in setup_rows]
@@ -695,8 +718,9 @@ def main():
     s.add_argument("--allow-repeats", action="store_true", help="accept fewer distinct prints than --min-photos")
     s.add_argument("--gate-limits", choices=["site", "eyepacs"], default="site",
                    help="site (default): quality and unfamiliar limits placed on these frames; eyepacs: kept fixed")
-    s.add_argument("--quality-share", type=float, default=None,
-                   help="share of set-up frames the quality score may flag (default: the EyePACS share, ~0.30)")
+    s.add_argument("--quality-share", type=quality_share_arg, default=RIG_QUALITY_SHARE,
+                   help=f"share of set-up frames the learned quality score may flag, i.e. about how many prints get "
+                        f"'retake' (default {RIG_QUALITY_SHARE}); 'bundle' = the share stored in the bundle")
     c = sub.add_parser("screen", help="answer every frame in a folder")
     c.add_argument("--site", required=True)
     c.add_argument("--frames", required=True)

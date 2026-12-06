@@ -96,10 +96,12 @@ python rig/pi_screen.py setup --bundle ~/bundles/rig1 --calib rig_calib.json --f
 Set-up places the quality gate's limits on this rig's own photos and prints how many frames the picture checks
 flag; many flags there mean the circle or the focus is off (look at `sites/rig_site1/setup_processed/`).
 
-About "retake": by default the learned quality score is allowed to flag the same share of set-up frames as it flags
-of EyePACS validation photos, ~30% (because ~30% of EyePACS photos are EyeQ "Usable" or "Reject"). So roughly 3 in
-10 prints get "retake" by design. Clean prints on a steady rig are probably better than that; `--quality-share 0.05`
-at set-up lets the score flag only the worst 5% instead. Decide this before scoring the prints you will report.
+About "retake": the learned quality score may flag the worst 5% of the set-up frames (`--quality-share 0.05`, the
+default since 2026-12-06, the same rule as the clinic gate's PREREG amendment 5), so about 1 print in 20 gets "retake"
+from it; the picture checks and the "unfamiliar photo" check add a little on top. Before, the rig copied the EyePACS
+share (~30%, because the old limit sat at the 95th percentile of EyeQ "Good" photos only), so ~3 in 10 prints got
+"retake". `--quality-share 0.1` (or `bundle` for the share stored in the bundle) changes it; decide before scoring
+the prints you will report, and set up again (new `--out`) after changing it.
 
 ## 4. Screening prints
 
