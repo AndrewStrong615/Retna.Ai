@@ -176,7 +176,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   validation photos; on SUSTech these two track disease, AUC 0.25-0.30, which is why the pilot's gate sent sick photos
   to cannot_read); (2) a learned quality score: ridge logistic regression on the 512 pooled features, fitted on EyeQ
   (`--eyeq-labels Label_EyeQ_train.csv Label_EyeQ_test.csv --eyeq-images <EyePACS folders>`: "Reject" vs the rest on
-  TRAINING-patient photos, limit = 95th percentile of VALIDATION-patient "Good" photos, test-patient photos refused and
+  TRAINING-patient photos, limit = 95th percentile of ALL VALIDATION-patient EyeQ photos (PREREG amendment 5; `--probe-limit-on good` = the
+  old rule, 95th percentile of "Good" photos only, which flagged 30%), test-patient photos refused and
   never opened) or label-free (`--degrade`: clean vs made-up camera faults: blur, haze + noise, glare, bright/dark rim
   crescent, JPEG); (3) "unfamiliar photo": Mahalanobis distance to the NEAREST of two training-photo centres (not
   referable / referable, shared covariance shrunk 10%; Lee et al. 2018), 1% tail. The v1 single-cloud distance and v1
@@ -1072,6 +1073,42 @@ EyeQ training-patient photos; no test photo). Outputs: `/mnt/project-files/clini
   quality 0.982 vs 0.957. Screener (AdaBN + site gate): sick told clear 0.3%, cannot read 30.5%, to a person 74.5%.
 - **rig1 validate** (separate arm): EyePACS val AUC 0.9155 vs exp15 0.9300, paired -0.0144 [-0.020, -0.009], both checks
   passed: rig1 is worse on normal photos (spec at 90% sens 70.8% vs 76.8%); use it only for rig photos.
+
+## Quality gate: amendment 5 (2026-12-06, before any sealed DeepDRiD photo; chosen on EyePACS validation)
+
+Problem: the exp15 EyeQ fit placed the quality-score limit at the 95th percentile of validation-patient "Good"
+photos only. That limit also caught 54% of "Usable" and 96% of "Reject" photos, 30% of all validation photos, and
+site limits copy that share, so every clinic got "cannot read" for ~30% of its photos. New default
+(`quality_check.py fit --probe-limit-on all`): the limit is the 95th percentile of ALL validation-patient EyeQ photos,
+the 5% the design always stated. Validation evidence (exp15, 1,876 EyeQ photos of validation patients: 1,233 Good,
+273 Usable, 370 Reject; exp15's 90%-sensitivity cutoff on all validation eyes; `/mnt/project-files/gate_a5_2026-12-06/`):
+
+| Flag share | Flagged Good / Usable / Reject | Flagged healthy / sick | DR AUC passed / flagged | Sens passed / flagged |
+|---|---|---|---|---|
+| 5% (new) | 0% / 0% / 25% | 4.1% / 8.7% | 0.928 / 0.903 | 89.6% / 100% |
+| 10% | 0% / 3% / 49% | 8.4% / 17.1% | 0.928 / 0.914 | 89.2% / 96.7% |
+| 20% | 1% / 25% / 81% | 17.1% / 32.5% | 0.923 / 0.929 | 87.1% / 97.4% |
+| 30% (old) | 5% / 54% / 96% | 26.7% / 44.0% | 0.926 / 0.926 | 86.5% / 95.5% |
+
+Reading: exp15 reads the photos near the old limit as well as the rest (AUC ~0.93), so a 30% gate sent readable
+photos away. On EyePACS the quality score flags sick photos about twice as often as healthy ones at every limit
+(EyeQ "Reject" photos are sicker, or the score partly sees lesions); at 5% the gap is +4.6 points, close to G2's
++5-point bound on the sealed run (stated in the amendment, G1/G2 unchanged).
+Refit (`--probe-limit-on all`): probe_max 4.832 (old -2.581), probe_flag_share 0.050; 3.6% of the 2,000-photo
+validation sample flagged by the whole gate (old 34.1%). The old reference is kept as `runs\exp15\quality_ref_rule_good.pt`.
+DeepDRiD OPEN part (development clinic, report only, run AFTER the amendment was pushed; `gate_study.py`, patient
+bootstrap 95% ranges; old rule in brackets):
+
+| Site gate on DeepDRiD open | Cannot read | Low quality - good | Sick - healthy | Sick told clear | To a person |
+|---|---|---|---|---|---|
+| plain features | 5.8% (29.7%) | +6.5 [+4.1, +9.1] (+29.2) | +4.9 [+2.0, +7.9] (+2.3 [-3.7, +8.1]) | 0.1% | 78.7% |
+| screener as set up (AdaBN, gate on plain features) | 6.1% (30.5%) | +7.7 [+5.4, +10.3] (+35.3) | +6.8 [+3.9, +9.9] (+9.3 [+3.3, +15.3]) | 0.3% | 67.8% (74.5%) |
+
+Reading: "cannot read" falls five-fold, as predicted. Low-quality photos are still flagged ~4-5x as often as good
+ones (9.7% vs 2.0%), so G1's direction holds. G2 (upper bound below +5 points) would FAIL on this development clinic
+under both rules: the few photos flagged now are mostly sick ones (9.9% vs 3.2%). Not tuned away (standing choice 1):
+the sealed run judges G2 as registered. A flagged sick photo still goes to a person, so it is a cost, not a missed case.
+Files: `/mnt/project-files/gate_a5_2026-12-06/`.
 
 ## Working with me
 

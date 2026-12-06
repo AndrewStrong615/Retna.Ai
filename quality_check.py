@@ -31,8 +31,16 @@ photo when ANY of three independent checks fails. No grade of the checked photos
          made-up camera fault (degrade(): blur, haze with noise, glare blobs, a bright or dark
          rim crescent, heavy JPEG), and the probe learns to tell them apart. Its limit is set
          on the clean validation photos.
-     Limit: the photo is flagged when its score is above all but --probe-quantile (5%) of the
-     validation photos that count as good (EyeQ "Good"; or every clean photo with --degrade).
+     Limit (--probe-limit-on all, the default since PREREG amendment 5, 2026-12-06): the photo is
+     flagged when its score is above all but --probe-quantile (5%) of ALL the validation-patient
+     EyeQ photos (Good, Usable and Reject together; every clean photo with --degrade), so the
+     worst 5% of normal EyePACS photos are flagged. The old rule (--probe-limit-on good) took 5%
+     of the GOOD photos only; on exp15 that limit sat so low that it also flagged 54% of Usable and
+     96% of Reject photos, 30% of all validation photos, so a clinic's set-up placed it at 30% too
+     ("cannot read" for 3 photos in 10). Yet exp15 reads those photos well: on EyePACS validation
+     its DR AUC is 0.93 on Usable + Reject photos and 0.90 on the worst 5% by this score, so a 30%
+     gate sends readable photos away. The worst 5% are a quarter of the Reject photos and no Good
+     or Usable one (validation numbers in CLAUDE.md, "Quality gate: amendment 5").
      Also stored: probe_flag_share, the share of ALL those validation photos beyond the limit.
      A clinic can use it instead of the fixed limit (screen.py --gate-limits site): its limit
      is then placed on its own set-up photos so that the same share of them is flagged. Why:
@@ -446,13 +454,16 @@ def fit(args, device):
         f_lim, _, a_lim, d_lim = m(lim_rows["name"], lim_rows["folder"])
         z = logistic_logit(probe_inputs(f_lim, a_lim, d_lim, pics), probe)
         good = lim_rows["quality"].to_numpy() == EYEQ_GOOD
-        limits["probe_max"] = float(np.quantile(z[good], 1 - args.probe_quantile))
+        # "all": the worst --probe-quantile of every validation-patient EyeQ photo (default);
+        # "good": the old rule, the worst --probe-quantile of the Good photos only (flagged 30% on exp15).
+        on = z if args.probe_limit_on == "all" else z[good]
+        limits["probe_max"] = float(np.quantile(on, 1 - args.probe_quantile))
         # Share of ALL validation-patient EyeQ photos (good, usable, reject) beyond the limit: the
         # rate a clinic is flagged at when its limit is set on its own photos (screen.py --probe-limit site).
         limits["probe_flag_share"] = float((z > limits["probe_max"]).mean())
         caught = {name: float((z[lim_rows["quality"].to_numpy() == k] > limits["probe_max"]).mean())
                   for k, name in enumerate(["good", "usable", "reject"]) if (lim_rows["quality"] == k).any()}
-        probe_info = {"source": "eyeq", "n_fit": len(fit_rows), "n_fit_reject": int((fit_rows["quality"] == 2).sum()),
+        probe_info = {"source": "eyeq", "limit_on": args.probe_limit_on, "n_fit": len(fit_rows), "n_fit_reject": int((fit_rows["quality"] == 2).sum()),
                       "n_limit": len(lim_rows), "flagged_on_validation_by_eyeq_grade": caught}
     elif args.degrade:
         f_bad, _, a_bad, d_bad = m(train["image"], args.images, seed=args.seed)
@@ -508,7 +519,10 @@ def main():
     a.add_argument("--picture-quantile", type=float, default=0.005,
                    help="picture checks: share of validation photos beyond the limits (gross failures only)")
     a.add_argument("--probe-quantile", type=float, default=0.05,
-                   help="quality probe: share of GOOD validation photos flagged")
+                   help="quality probe: share of validation photos flagged (of the photos --probe-limit-on names)")
+    a.add_argument("--probe-limit-on", choices=["all", "good"], default="all",
+                   help="EyeQ probe: place the limit on ALL validation-patient EyeQ photos (default, PREREG "
+                        "amendment 5) or on the Good ones only (old rule: flagged ~30%% of EyePACS photos)")
     a.add_argument("--eyeq-labels", nargs="+", default=None, help="EyeQ label CSVs (image,quality)")
     a.add_argument("--eyeq-images", nargs="+", default=None, help="folders holding those EyePACS photos, preprocessed")
     a.add_argument("--n-probe", type=int, default=8000, help="EyeQ photos (training patients) the probe learns from")
