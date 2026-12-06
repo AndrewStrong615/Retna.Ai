@@ -181,3 +181,28 @@ is marked "not independent". The user chose this order on 2026-12-03.
   in the code, off by default). Readouts A and B and the secondary readouts are unchanged from 4.
 - **Clinic arm**: unchanged and report only. The prediction in 4 stays as written; stated now that the stand-ins
   pointed the other way (scores ran HIGHER on DeepDRiD, more photos referred), so it is an open test, not an expectation.
+
+**5 (2026-12-06, before any photo of DeepDRiD's SEALED part is opened; proposed in a pull request, registered when
+merged).** One knob of the quality gate (amendment 3) changes: where the quality-score limit sits. Everything else
+(E0-E4, S5, G1/G2, the picture checks, the unfamiliar check, site limits, the tiers) is unchanged.
+- **What was seen first, stated openly**: the exp15 gate fit (2026-12-05, cloud) flagged 34.1% of EyePACS validation
+  photos while its own design said "up to ~6.5%", because a limit at the 95th percentile of EyeQ "Good" photos also
+  caught 54% of "Usable" and 96% of "Reject" ones (probe_flag_share 0.30). Site limits copy that share, so every
+  clinic would get "cannot read" for ~30% of its photos. The development report on DeepDRiD's OPEN part showed the
+  same (29.7% flagged). The DeepDRiD number only confirmed what EyePACS validation already showed; the new rule
+  below is chosen on EyePACS validation alone (standing choice 1).
+- **The change**: the limit is the 95th percentile of ALL validation-patient EyeQ photos (Good, Usable and Reject
+  together; `quality_check.py fit --probe-limit-on all`, the new default; `--probe-quantile` stays 0.05). So the
+  worst 5% of normal EyePACS photos are flagged, the share the gate was designed for, and site limits place the
+  clinic's limit at 5%. Why 5% and not another share: it is the design's own stated rate (amendment 3 and the code),
+  not a value tuned on a table. Evidence it is safe (exp15, 1,876 validation-patient EyeQ photos, grades of
+  VALIDATION eyes read, cutoff = exp15's 90%-sensitivity validation cutoff): exp15 reads photos near the old limit
+  well (DR AUC 0.93 on all flagged photos at 30%; 0.90 on the worst 5%; sensitivity 96-100% on flagged photos), so
+  the old limit sent readable photos away. At 5% the flagged photos are 25% of Reject and 0% of Good or Usable.
+- **Stated now, a risk for G2**: on EyePACS validation the quality score flags referable photos about twice as often
+  as non-referable ones at every limit (old rule 44% vs 27%, +17 points; new rule 8.7% vs 4.1%, +4.6 points), close
+  to G2's +0.05 bound. G1 and G2 are unchanged and judged on the sealed part as registered; no new hypothesis.
+- **Prediction stated now** (for the sealed S5 run): "cannot read" falls from ~30% to ~6-8% of photos (5% quality
+  score + up to 1.5% picture and unfamiliar checks, with overlap).
+- The new DeepDRiD OPEN-part gate report (`gate_study.py`, development clinic) is run after this text is written
+  and is report only: it cannot change this rule.
