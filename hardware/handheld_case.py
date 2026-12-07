@@ -18,9 +18,6 @@ roomy for the Pi without a single flat panel or hard edge. On top of that:
 
   * an angled back face ("visor", tilted up towards your eye) with a separate
     black glass-look plate that frames the screen;
-  * a loop handle: an arm sweeps from the foot of the grip to the underside of
-    the barrel, so the hand sits inside a closed loop (like a D-handle) and the
-    camera stands up on its own on a table;
   * a "halo" ring set into the barrel (print it in translucent plastic);
   * hexagon cooling vents in a fading pattern on both sides of the head.
 
@@ -31,30 +28,31 @@ lying on its flat cut face, so the curved outside needs no supports.
 It reuses the bench rig parts: Raspberry Pi 4, Camera Module 3 (standard), one
 white 5 mm LED, the borrowed 30 D lens, a USB-C power bank, a 2-inch SPI LCD
 (Waveshare-style 58 x 35 mm board), one 12 mm push button (focus, thumb on the
-back) and a real trigger to shoot: a curved blade that pivots on a pin and
-clicks a small lever microswitch inside the grip.
+back) and a flush trigger to shoot: a panel cut from the grip's own front
+surface, so it looks like part of the grip; press it in with the index finger
+and it tips on a hidden pin and clicks a small lever microswitch inside.
 
 Side view (model eye on the left, user on the right):
 
     model eye  eyecup  lens  halo                 head: camera | Pi 4 | screen
        ( )    (====(  (|)  )=|=============(========[cam]  [Pi]   [LCD]\  <- angled visor
-                                  \                   \                /
-                                   \  loop arm         \  grip with   /  <- trigger on the front
-                                    \__________________ \ power bank /
+                                                      \                /
+                                                       \  grip with   /  <- flush trigger on the front
+                                                        \ power bank /
 
 Axes: X = along the optical axis, from the model eye (-X) towards the user
 (+X). Y = left/right. Z = up. The centre of the 30 D lens is the origin, so the
 optical axis is the line y = 0, z = 0.
 
 Printed parts (each exported lying flat for a slicer):
-    shell_left   left half of the body + grip + loop (screw heads go in here)
+    shell_left   left half of the body + grip (screw heads go in here)
     shell_right  right half (the screws bite into this half)
     lens_hatch   curved lid over the lens slot; part of the body's outside
     eyecup       soft cup on the nose (TPU if you can, PLA works); sets the eye distance
     filter_card  card with two windows for the crossed polarizer squares
     visor        thin black plate glued into the recess on the angled back (frames the screen)
     halo         accent ring, trapped in a groove when the halves close (translucent PETG looks best)
-    trigger      curved trigger blade; turns on an M3 screw across the grip, clicks a microswitch
+    trigger      flush trigger panel (part of the grip's surface); tips on a 3 mm pin, clicks a microswitch
 
 The borrowed lens is NEVER glued or taped: it sits in a slot lined with felt
 (glue the felt to the plastic, not to the lens) and the hatch presses on its
@@ -74,7 +72,6 @@ from build123d import (
     Compound,
     Cylinder,
     Edge,
-    Ellipse,
     Face,
     GeomType,
     Location,
@@ -82,6 +79,7 @@ from build123d import (
     Polyline,
     Pos,
     RegularPolygon,
+    RectangleRounded,
     Rot,
     Solid,
     Vector,
@@ -92,7 +90,6 @@ from build123d import (
     make_face,
     offset,
     revolve,
-    sweep,
 )
 
 # =============================================================================
@@ -242,28 +239,26 @@ GRIP_SLICES = [
 GRIP_FOOT_ROUND = 6.0
 
 # ---- Trigger ----------------------------------------------------------------
-# A real trigger instead of a push button: a curved blade (printed, black)
-# swings on a pin across the grip. Pulling it with the index finger turns it
-# about the pin; a short tail on the inside then presses the lever of a small
-# microswitch, which clicks (and tells the Pi "shoot"). The switch's own lever
-# spring pushes the blade back; a ledge under the tail stops it at rest.
+# A flush trigger: a panel cut out of the grip's own front surface, with a thin
+# even gap all round (like the buttons on a power drill or a hair dryer), so it
+# reads as part of the grip, not a separate piece sticking out. You press it IN
+# with the index finger. It tips on a pin hidden near its lower end (a 3 mm
+# steel pin trapped between the two halves, no hole on the outside); a tab on
+# its back then pushes the lever of a small microswitch, which clicks (and tells
+# the Pi "shoot"). The switch's own lever spring pushes the panel back out, and
+# a ledge above the tab stops it flush with the grip.
 # All (x, z) here are in the grip's own frame (see grip_location): x < 0 is the
 # FRONT of the grip (where the finger is), z runs down the grip from its top.
-TRIGGER_T = 8.0                    # blade thickness (sideways); the slot is 0.4 wider each side
-TRIGGER_PIVOT = (-21.0, -8.0)      # the pin: an M3 screw across the grip, head in the left half
-TRIGGER_PIN_HOLE = 3.4             # the blade turns freely on the M3 screw's shank
-# Outline of the blade, going round it: hub around the pin, the curved finger
-# face (concave, so the finger sits in it and the tip hooks forward), the tip,
-# the back edge, then the tail inside the grip that presses the switch.
-TRIGGER_OUTLINE = [
-    (-12.0, -10.0), (-15.0, -5.0), (-21.0, -3.0), (-26.0, -6.0),          # hub
-    (-28.5, -12.0), (-31.0, -20.0), (-34.0, -28.0), (-38.0, -35.0),        # finger face
-    (-43.0, -40.0), (-45.5, -44.0), (-42.5, -46.5),                       # tip
-    (-37.5, -44.0), (-33.0, -38.0), (-29.5, -30.0), (-26.5, -22.5),        # back edge
-    (-21.0, -24.0), (-16.0, -27.0), (-11.5, -27.0),                       # tail: hangs down behind the pin,
-    (-9.5, -23.0), (-10.5, -17.0), (-12.0, -11.0),                        # so a pull swings it backwards
-]
-TRIGGER_SLOT = (-52.0, -14.0, -48.0, -2.5)   # x0, x1, z0, z1 of the slot through the grip's front
+TRIGGER_W = 20.0                   # width of the panel (sideways)
+TRIGGER_TOP = -10.0                # top end of the panel, just under the head
+TRIGGER_BOTTOM = -46.0             # bottom end (about two fingers long)
+TRIGGER_ROUND = 8.0                # corner radius of the panel's outline (seen from the front)
+TRIGGER_GAP = 0.5                  # gap all round between the panel and the grip
+TRIGGER_BACK = -19.5               # flat back face of the panel (panel is ~4-6 mm thick)
+TRIGGER_PIVOT = (-20.0, -41.0)     # the pin, near the bottom: the TOP moves in most, under the index finger
+TRIGGER_PIN = 3.0                  # pin diameter (a 3 mm dowel, or a cut-down M3 screw/rod)
+TRIGGER_PIN_DEPTH = 3.5            # how far the pin goes into each wall beside the panel (blind holes)
+TRIGGER_TAB = (-8.5, -19.0, -13.0)  # the tab on the panel's back: reaches x, from z to z
 # Microswitch: a KW11-size lever switch (about 20 x 10 x 6.4 mm, two M2 holes
 # 9.5 mm apart). MEASURE yours. It stands upright just behind the tail, lever
 # facing forward, and is screwed sideways to a pad on the right half's wall.
@@ -272,13 +267,7 @@ SWITCH_Z = (-27.0, -7.0)           # top and bottom (it sits above the power ban
 SWITCH_T = 6.4
 SWITCH_HOLES = [(2.5, -12.25), (2.5, -21.75)]   # (x, z) of its two M2 holes (MEASURE)
 
-# ---- Loop arm (from the grip's foot to the barrel) --------------------------
-# The arm's centre line passes through these points (x, z); it starts inside
-# the grip's foot and ends inside the barrel, so it melts into both.
-ARM_PATH = [(167.0, -182.0), (147.0, -189.0), (108.0, -182.0), (84.0, -146.0), (79.0, -95.0), (84.0, -50.0), (92.0, -22.0)]
-ARM_HALF_W = 10.0       # half width of the arm (sideways, y)
-ARM_HALF_T = 7.5        # half thickness of the arm (in the side view)
-JOIN_ROUND = 5.0        # radius that rounds the grip and the arm into the body
+JOIN_ROUND = 5.0        # radius that rounds the grip into the body
 
 # =============================================================================
 # DERIVED SIZES (no need to edit)
@@ -491,11 +480,15 @@ def make_grip_outer():
     return grip_location() * grip
 
 
-def make_arm():
-    """The loop arm: an ellipse swept along a smooth curve through ARM_PATH."""
-    path = Edge.make_spline([Vector(x, 0, z) for x, z in ARM_PATH])
-    plane = Plane(origin=path.position_at(0), x_dir=(0, 1, 0), z_dir=path.tangent_at(0))
-    return first_solid(sweep(plane * Ellipse(ARM_HALF_W, ARM_HALF_T), path)), path
+def trigger_prism(x0, x1, grow=0.0):
+    """The trigger's outline seen from the front of the grip (a rounded
+    rectangle in the grip's y-z plane), pushed along x from x0 to x1, in the
+    grip's own frame. grow > 0 makes it bigger all round (for the opening)."""
+    w = TRIGGER_W + 2 * grow
+    h = TRIGGER_TOP - TRIGGER_BOTTOM + 2 * grow
+    zc = (TRIGGER_TOP + TRIGGER_BOTTOM) / 2
+    outline = Plane.YZ.offset(x0) * Pos(0, zc) * RectangleRounded(w, h, TRIGGER_ROUND + grow)
+    return first_solid(extrude(outline, amount=x1 - x0))
 
 
 def make_body():
@@ -510,18 +503,18 @@ def make_body():
 def make_outer():
     """The whole outside as one solid. Returns (body, outer): `body` is the
     clean body (the visor plate and halo ring are shaped from it); `outer` has
-    the visor recess and the halo groove cut in, plus the grip and the loop
-    arm with their joints rounded. (The recess and groove are cut BEFORE the
+    the visor recess and the halo groove cut in, plus the grip with its joint
+    rounded. (The recess and groove are cut BEFORE the
     grip is added: cut after, the CAD kernel got the recess wrong.)"""
     body = make_body()
     halo_groove = box(HALO_X - HALO_W / 2, HALO_X + HALO_W / 2, -60, 60, -60, 60) \
         - cyl_x(halo_inner_r(body), -500, 500)
     outer = checked(body - visor_plate_solid(body, grow=FIT / 2) - halo_groove, "visor recess + halo groove")
-    for part, what in ((make_grip_outer(), "grip"), (make_arm()[0], "loop arm")):
+    for part, what in ((make_grip_outer(), "grip"),):
         before = set(outer.edges()) | set(part.edges())
         outer = first_solid(outer + part)
         seam = [e for e in outer.edges() if e not in before]
-        # round each joint on its own (barrel end and grip end of the arm)
+        # round the joint (in two groups: the CAD kernel copes better)
         for name, edges in ((what + " (front)", [e for e in seam if e.center().X < 120]),
                             (what + " (back)", [e for e in seam if e.center().X >= 120])):
             outer = try_fillet(outer, edges, JOIN_ROUND, name, must_split=True)
@@ -591,9 +584,8 @@ def make_shell(outer):
         cyl_x(TUBE_IN / 2, HATCH_HALF_X - 1, CW_F),                             # light tube
         head_cav,
         grip_cav,
-        # slot through the front of the grip for the trigger blade
-        grip_location() * box(TRIGGER_SLOT[0], TRIGGER_SLOT[1], -TRIGGER_T / 2 - 0.4, TRIGGER_T / 2 + 0.4,
-                              TRIGGER_SLOT[2], TRIGGER_SLOT[3]),
+        # opening through the front of the grip for the flush trigger panel
+        grip_location() * trigger_prism(-60.0, -14.0, grow=TRIGGER_GAP),
     ]
     for i, c in enumerate(cuts):
         shell = checked(shell - c, f"hollowing step {i}")
@@ -631,12 +623,13 @@ def make_shell(outer):
     gx, gz = GRIP_SCREWS_LOCAL[0]
     adds.append(grip_location() * cyl_y(HEAD_BOSS_R, -GRIP_CAV_Y / 2 - 1, GRIP_CAV_Y / 2 + 1, gx, gz))
     # trigger: a pad on the RIGHT wall that the microswitch screws onto, and a
-    # ledge just under the blade's tail (the rest stop: the switch's lever
-    # spring pushes the tail forwards and down onto it)
+    # ledge just above the panel's tab (the rest stop: the switch's lever
+    # spring pushes the panel out until the tab touches it, flush with the grip)
     y_wall = GRIP_CAV_Y / 2 + 1.0
     adds.append(grip_location() * box(SWITCH_X[0], SWITCH_X[1] + 1.0, SWITCH_T / 2 + 0.2, y_wall,
                                       SWITCH_Z[0], SWITCH_Z[1] - 1.0))
-    adds.append(grip_location() * box(-GRIP_CAV_X / 2 + 0.2, -10.0, 0.2, y_wall, -30.0, -27.6))
+    tab_x, tab_z0, tab_z1 = TRIGGER_TAB
+    adds.append(grip_location() * box(-12.0, tab_x + 0.4, 0.2, y_wall, tab_z1 + 0.15, tab_z1 + 2.5))
     for i, a in enumerate(adds):
         shell = checked(shell + a, f"inside part {i}")
 
@@ -659,10 +652,13 @@ def make_shell(outer):
         # focus button through the visor
         vf * cyl_x(BUTTON_HOLE / 2 + 0.15, -WALL - 1, 5, 0, FOCUS_ALONG),
     ]
-    # the slot again, through what was added inside (the camera wall comes down
-    # close to the trigger's pin); it stops in front of the stop ledge
-    holes.append(grip_location() * box(TRIGGER_SLOT[0], -GRIP_CAV_X / 2 - 0.5, -TRIGGER_T / 2 - 0.4,
-                                       TRIGGER_T / 2 + 0.4, TRIGGER_SLOT[2], TRIGGER_SLOT[3]))
+    # blind holes for the trigger's pin in the walls beside the panel (no hole
+    # on the outside: the pin is trapped when the halves close)
+    px, pz = TRIGGER_PIVOT
+    y_in = TRIGGER_W / 2 + TRIGGER_GAP - 0.5
+    for sy in (-1, 1):
+        y0, y1 = sorted((sy * y_in, sy * (y_in + 0.5 + TRIGGER_PIN_DEPTH)))
+        holes.append(grip_location() * cyl_y(TRIGGER_PIN / 2 + 0.05, y0, y1, px, pz))
     # M2 pilot holes for the trigger microswitch, into its pad
     for (hx, hz) in SWITCH_HOLES:
         holes.append(grip_location() * cyl_y(0.9, SWITCH_T / 2 - 0.5, SWITCH_T / 2 + 9.0, hx, hz))
@@ -722,13 +718,6 @@ def make_parts():
     screws.append(clamshell_screw_holes(gx, gz, grip_location(), head_depth=5.0, pilot_depth=9.0))
     gx, gz = GRIP_SCREWS_LOCAL[1]
     screws.append(clamshell_screw_holes(gx, gz, grip_location(), head_depth=6.0, pilot_depth=10.0))
-    # the trigger's pin: an M3 screw across the slot (it also holds the halves)
-    px, pz = TRIGGER_PIVOT
-    screws.append(clamshell_screw_holes(px, pz, grip_location(), head_depth=TRIGGER_T / 2 + 3.0,
-                                        pilot_depth=TRIGGER_T / 2 + 9.0))
-    # one short screw through the middle of the loop arm (the arm is thin)
-    mid = make_arm()[1].position_at(0.55)
-    screws.append(clamshell_screw_holes(mid.X, mid.Z, head_depth=4.0, pilot_depth=7.0))
     for cut_l, cut_r in screws:
         left = left - cut_l
         right = right - cut_r
@@ -750,22 +739,28 @@ def make_parts():
         "lens_hatch": first_solid(hatch),
         "eyecup": make_eyecup(),
         "filter_card": make_filter_card(outer),
-        "trigger": make_trigger(),
+        "trigger": make_trigger(outer),
         "visor": first_solid(visor),
         "halo": first_solid(halo),
     }
 
 
-def make_trigger():
-    """The trigger blade: the outline (a smooth closed curve through
-    TRIGGER_OUTLINE) drawn in the grip's side view and made TRIGGER_T thick,
-    edges rounded so it feels like a moulded trigger, with the pin hole."""
-    outline = closed_curve([(x, 0, z) for x, z in TRIGGER_OUTLINE])
-    blade = extrude(Face(outline), amount=TRIGGER_T / 2, both=True)     # the XZ plane, both ways along y
-    blade = first_solid(blade)
-    blade = try_fillet(blade, blade.edges(), 1.5, "trigger edge")
-    blade = blade - cyl_y(TRIGGER_PIN_HOLE / 2, -TRIGGER_T, TRIGGER_T, *TRIGGER_PIVOT)
-    return grip_location() * first_solid(blade)
+def make_trigger(outer):
+    """The flush trigger panel: the grip's own outside surface inside the
+    trigger outline, cut off flat at TRIGGER_BACK, so its front is exactly the
+    grip's curve. Behind it: a hub around the pin and the tab that presses the
+    microswitch. Its outside edges are rounded a little, like a moulded button."""
+    g = grip_location()
+    grip_here = g.inverse() * outer                      # work in the grip's frame
+    panel = first_solid(grip_here & trigger_prism(-60.0, TRIGGER_BACK))
+    panel = try_fillet(panel, panel.edges(), 0.8, "trigger edge")
+    px, pz = TRIGGER_PIVOT
+    hub = cyl_y(3.0, -TRIGGER_W / 2, TRIGGER_W / 2, px, pz) & trigger_prism(-60.0, 0.0) & grip_here
+    tab_x, tab_z0, tab_z1 = TRIGGER_TAB
+    tab = box(TRIGGER_BACK - 1.0, tab_x, -3.0, 3.0, tab_z0, tab_z1)
+    panel = first_solid(panel + hub + tab)
+    panel = panel - cyl_y(TRIGGER_PIN / 2 + 0.15, -TRIGGER_W, TRIGGER_W, px, pz)    # turns freely on the pin
+    return g * first_solid(panel)
 
 
 def make_eyecup():
