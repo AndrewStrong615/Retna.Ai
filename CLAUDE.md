@@ -279,6 +279,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   pretend SPI bus, button flow, the whole chain with a pretend model and camera). Displays: window (Tk), lcd, png.
   Pins: LCD DC 25 / RST 27 / BL 18 / CE0; LED GPIO12. Wiring: rig/PI_SETUP.md section 7; autostart unit
   rig/aetheris/aetheris-ui.service. `pi_screen.measure_frame(on_prepared=)` shows the processed photo early.
+  Halo (`rig/aetheris/halo.py`, `--halo spi|preview|off`, default off): the lit ring shows the state: cyan breathing
+  (ready), OFF while the photo is taken, cyan spinning (analysing), green steady CLEAR, red heartbeat REFER, amber
+  rocking UNSURE, blue blinks RETAKE (motion differs per answer, for colour blindness). WS2812B-2020 strip (~24 LEDs)
+  on SPI1 (data GPIO20, pin 38; `dtoverlay=spi1-1cs,cs0_pin=16`, `core_freq_min=500`), hand-written encoder (6.4 MHz,
+  one SPI byte per LED bit), 30% brightness, 400 mA cap. `aetheris_ui.py halo --gif/--sheet` previews; `halo --halo
+  spi` tests the strip. Wiring: rig/PI_SETUP.md section 8.
 - `rig/rig_screen.py` (rig arm, laptop): raw rig frames in, one answer per photo out. `setup --calib rig_calib.json
   --frames <>= 200 frames of DISTINCT set-up prints> --tta-run runs\rig1_tta --out runs\rig_site1` and `screen --site
   runs\rig_site1 --frames <session> --out <new folder>` chain the project's own tools as separate printed commands:
