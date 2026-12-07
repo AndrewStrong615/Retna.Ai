@@ -17,6 +17,12 @@ On the Pi with the LCD: add `--display lcd` (buttons on GPIO) or `--display lcd 
 The real screener: `run --site <pi_screen.py setup folder> --settings rig_settings.json` (+ `--fake <frames>` with no
 camera). The answers are `rig/pi_screen.py`'s own; the UI only shows them and writes the same answers.csv.
 
+## The results page on a phone (`--web`)
+
+Add `--web` to `demo` or `run` and open `http://<the Pi's address>:8080/` (e.g. `http://192.168.50.139:8080/`) on a
+phone or laptop on the same Wi-Fi: Alejandro's page (`src/screenings.html`) shows each answer with its photo, and its
+Ready screen picks the eye (left / right) that is saved with the next answer. Details: `rig/results_web.py`.
+
 ## The two buttons
 
 | Screen | TRIGGER | FOCUS | FOCUS held 1 s |

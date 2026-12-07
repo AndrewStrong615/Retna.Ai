@@ -16,11 +16,15 @@
   How to feed it (pick one):
     1. JavaScript:  showResult({answer: "retake", reason: "blur", print_id: "S017", image: "frames/S017_1.png"})
                     showState("aiming")   showState("scanning", {image: "..."})
-    2. Polling:     result_screen.html?poll=latest.json   (re-read every second; same fields as above)
-    3. Demo:        result_screen.html?demo                (keys 1-9, or it cycles on its own)
+    2. Polling:     screenings.html?poll=latest.json      (re-read every second; same fields as above)
+    3. Demo:        screenings.html?demo                   (keys 1-9, or it cycles on its own)
+    4. On the Pi:   rig/pi_screen.py live --web  or  rig/aetheris_ui.py run --web  (rig/results_web.py) write
+                    latest.json after every photo and serve this page: open http://<Pi>:8080/ on a phone or
+                    laptop on the same Wi-Fi (it opens screenings.html?poll=latest.json&report=eye).
 
   Eye choice: the Ready screen asks Left (OS) or Right (OD); tap a button or press L / R.
-  The choice shows in the header and on the result, and can be sent to the Pi with ?report=<url>.
+  The choice shows in the header and on the result, and can be sent to the Pi with ?report=<url>
+  (rig/results_web.py takes it at /eye and saves it with the next answer, column `eye` in answers.csv).
   A result or state JSON may also carry "eye": "left" | "right" to set it from the Pi's side.
 
   Bench demo on PRINTS in a model eye: never a diagnosis, never for a real person's eye.
@@ -102,7 +106,7 @@
   /* overlays drawn on top of the retina */
   .overlay { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; }
 
-  /* Aiming: infrared look + reticle */
+  /* Aiming: dimmed look + reticle */
   .state-aiming .disc img, .state-aiming .disc svg { filter: grayscale(1) brightness(0.55) contrast(1.2); }
   .reticle { display: none; }
   .state-aiming .reticle { display: block; animation: breathe 2s ease-in-out infinite; }
@@ -369,6 +373,8 @@ const ANSWERS = {
 // =============================================================================================
 // 3. Why a retake: plain words, a fix, and what the photo shows on screen
 //    The quality gate's `reason` is matched by keyword; first match wins; unmatched reasons show as-is.
+//    The Pi sends reasons with underscores (unusual_eye_area, low_detail, low_quality, unfamiliar), so
+//    underscores are read as spaces: "unusual_eye_area" -> "unusual eye area" -> Not centred.
 //    `look` changes the retina image so the problem is visible at a glance.
 // =============================================================================================
 const RETAKE_REASONS = [
@@ -378,7 +384,7 @@ const RETAKE_REASONS = [
     look: { filter: "blur(1.2vmin)" } },
   { keys: ["glare", "reflect", "glint", "bright spot"], title: "Glare on the photo",
     detail: "A reflection is covering part of the retina.",
-    next: "Tilt the 20D lens a little more, or rotate the camera's polarizer.",
+    next: "Tilt the lens a little more, or rotate the camera's polarizer.",
     look: { glare: true } },
   { keys: ["dark", "underexpos", "dim"], title: "Too dark",
     detail: "There is not enough light to see the retina.",
@@ -390,7 +396,7 @@ const RETAKE_REASONS = [
     look: { filter: "brightness(1.9) saturate(0.5)" } },
   { keys: ["eye area", "crop", "centre", "center", "circle", "off"], title: "Not centred",
     detail: "Part of the retina is outside the frame.",
-    next: "Line up the model eye with the camera and the 20D lens.",
+    next: "Line up the model eye with the camera and the lens.",
     look: { transform: "translate(18%, -12%)" } },
   { keys: ["unfamiliar", "unusual"], title: "Unusual photo",
     detail: "This does not look like the retina photos the model knows.",
@@ -403,7 +409,7 @@ const RETAKE_REASONS = [
 ];
 
 function explainRetake(reason) {
-  const text = String(reason || "").toLowerCase();
+  const text = String(reason || "").toLowerCase().replace(/_/g, " ");
   for (const r of RETAKE_REASONS) {
     if (text && r.keys.some(k => text.includes(k))) return r;
   }
@@ -514,7 +520,7 @@ function paint({ cls, pill, title, detail, next = "", badge = "", stats = [], fr
   $("frame").textContent = frame;
 }
 
-// Before a result: idle, aiming (IR on), scanning (photo taken, model running)
+// Before a result: idle, aiming (lining up the print), scanning (photo taken, model running)
 function showState(state, opts = {}) {
   if (opts.image) currentImage = opts.image;
   if (opts.eye) setEye(opts.eye, { report: false });
@@ -526,7 +532,7 @@ function showState(state, opts = {}) {
           detail: "Place the print in the model eye. Tap the other eye to switch." }
       : { cls: "state-idle", pill: "Ready", title: "Which eye are you scanning?",
           detail: "Choose the left or right eye before the scan." },
-    aiming:   { cls: "state-aiming", pill: "Aiming · IR on", title: "Line up the retina",
+    aiming:   { cls: "state-aiming", pill: "Aiming", title: "Line up the retina",
                 detail: "Centre the retina in the rings, then take the photo." },
     scanning: { cls: "state-scanning", pill: "Scanning", title: "Reading the print…",
                 detail: "Checking photo quality, then looking for signs of diabetic retinopathy." },
@@ -572,8 +578,13 @@ function showResult(result) {
   if (name !== "retake" && result.score !== undefined && result.score !== null && result.score !== "") {
     stats.push(["Score", Number(result.score).toFixed(2)]);
   }
-  if (result.views_agree !== undefined && result.views_agree !== "" && name !== "retake") {
-    stats.push(["Views agree", String(result.views_agree)]);
+  if (result.views_agree !== undefined && result.views_agree !== null && result.views_agree !== ""
+      && name !== "retake") {
+    // The Pi sends "8/8" (views on the same side of the cutoff); a plain true / false (answers.csv) reads Yes / No.
+    let agree = String(result.views_agree);
+    if (agree.toLowerCase() === "true") agree = "Yes";
+    if (agree.toLowerCase() === "false") agree = "No";
+    stats.push(["Views agree", agree]);
   }
 
   setRetina(currentImage, photoLook);
