@@ -23,8 +23,8 @@ roomy for the Pi without a single flat panel or hard edge. On top of that:
     a short LED strip hidden in a channel under it;
   * hexagon cooling vents in a fading pattern on both sides of the head;
   * premium details: every screw head hidden under a flush plug, a designed
-    groove along the seam, a metal-look accent ring behind the eyecup, "RETNA"
-    engraved on the right side of the head and "30 D" on the lens hatch.
+    groove along the seam, a metal-look accent ring behind the eyecup, "AETHERIS"
+    inlaid in black on the right side of the head and "30 D" on the lens hatch.
 
 The body is hollowed, then cut down the middle (the plane y = 0) into a left
 and a right half, the way most plastic gadgets are made. Each half prints
@@ -253,12 +253,12 @@ SCREW_HEAD_H = 3.0      # height of an M3 socket head (DIN 912)
 SEAM_CHAMFER = 0.5      # chamfer on each half: the groove is 1 mm wide, 0.5 mm deep
 
 # ---- Engravings -------------------------------------------------------------
-LOGO_TEXT = "RETNA"
-LOGO_SIZE = 8.0         # letter height (mm)
-LOGO_AT = (178.0, 22.0)  # (x, z) of the logo's centre on the RIGHT side of the head (above the vents)
+LOGO_TEXT = "AETHERIS"
+LOGO_SIZE = 9.0         # font size (mm); capitals come out ~6.5 mm tall, the word ~47 mm long
+LOGO_AT = (168.0, 22.0)  # (x, z) of the logo's centre on the RIGHT side of the head (above the vents)
 LENS_TEXT = "30 D"
 LENS_TEXT_SIZE = 5.5
-ENGRAVE_DEPTH = 0.6     # logo depth (the lens marking on the hatch is 0.5)
+ENGRAVE_DEPTH = 1.0     # logo depth (the lens marking on the hatch is 0.5); the black logo_inlay fills it
 FONT = "Arial"          # any installed font; bold
 
 # ---- Hexagon vents (both sides of the head) ---------------------------------
@@ -722,6 +722,23 @@ def visor_plate_solid(body, grow=0.0):
     return first_solid(Pos(*(normal * -depth)) * plate)
 
 
+def logo_plane():
+    """Where the logo is drawn: outside the right side of the head, reading
+    left to right for someone looking at that side (so its x runs towards -X)."""
+    return Plane(origin=(LOGO_AT[0], 80, LOGO_AT[1]), x_dir=(-1, 0, 0), z_dir=(0, 1, 0))
+
+
+def make_logo_inlay(outer):
+    """The logo's letters as solid pieces that fill the engraving flush with the
+    surface: print them in black and press/glue them in, so the logo reads
+    clearly on the white body (or skip this part and rub black paint into the
+    engraving instead)."""
+    letters = logo_plane() * Text(LOGO_TEXT, font_size=LOGO_SIZE, font=FONT, font_style=FontStyle.BOLD)
+    prism = extrude(letters, amount=80, dir=(0, -1, 0))
+    inlay = (prism & outer) - body_loft(inset=ENGRAVE_DEPTH)
+    return Compound(children=inlay.solids())
+
+
 def engraving(text, size, plane, depth):
     """Letters to cut `depth` deep into the outside of `target` (a part of the
     body loft): the text drawn on `plane` (placed OUTSIDE the body; its x_dir =
@@ -887,9 +904,7 @@ def make_shell(outer):
     # the accent ring's recess: the body's skin, a little wider and deeper than the ring
     holes.append(box(ACCENT_X[0] - 0.15, ACCENT_X[1] + 0.15, -60, 60, -60, 60) - body_loft(inset=ACCENT_T + 0.1))
     # the logo, engraved into the right side of the head
-    holes.append(engraving(LOGO_TEXT, LOGO_SIZE,
-                           Plane(origin=(LOGO_AT[0], 80, LOGO_AT[1]), x_dir=(-1, 0, 0), z_dir=(0, 1, 0)),
-                           ENGRAVE_DEPTH))
+    holes.append(engraving(LOGO_TEXT, LOGO_SIZE, logo_plane(), ENGRAVE_DEPTH))
     holes += make_hex_vents()
     for hy in (-CAM_HOLE_DX / 2, CAM_HOLE_DX / 2):
         for hz in (CAM_HOLE_Z_TOP, CAM_HOLE_Z_BOT):
@@ -974,6 +989,7 @@ def make_parts():
         "halo": first_solid(halo),
         "accent_ring": make_accent_ring(body),
         "screw_plugs": make_screw_plugs(outer),
+        "logo_inlay": make_logo_inlay(outer),
     }
 
 
@@ -1158,7 +1174,7 @@ PART_COLORS = {
     "shell_left": WHITE, "shell_right": WHITE, "lens_hatch": BLACK,
     "grip_pad_left": BLACK, "grip_pad_right": BLACK,
     "eyecup": BLACK, "polarizer_ring": BLACK, "led_polarizer_cap": BLACK, "visor": BLACK, "halo": CYAN, "trigger": BLACK,
-    "accent_ring": GUNMETAL, "screw_plugs": WHITE,
+    "accent_ring": GUNMETAL, "screw_plugs": WHITE, "logo_inlay": BLACK,
 }
 REF_COLORS = {
     "model_eye": (0.85, 0.45, 0.40), "lens_30D_ring": (0.15, 0.15, 0.15),
@@ -1183,6 +1199,7 @@ PRINT_POSE = {
     "grip_pad_right": (90, 0, 0),
     "accent_ring": (0, 90, 0),          # wide end down
     "screw_plugs": (90, 0, 0),          # caps down, stems up (laid out in a row, see print_pose)
+    "logo_inlay": (-90, 0, 0),          # face down, the letters stay in place as one plate
 }
 
 
@@ -1194,7 +1211,7 @@ def on_bed(shape):
 
 def print_pose(name, shape):
     rx, ry, rz = PRINT_POSE[name]
-    if isinstance(shape, Compound) and len(shape.solids()) > 1:
+    if name == "screw_plugs":
         # several small pieces (the screw plugs): turn each, then set them in a row
         row, x = [], 0.0
         for piece in shape.solids():

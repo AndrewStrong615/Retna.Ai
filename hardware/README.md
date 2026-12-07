@@ -19,7 +19,7 @@ into the head. Edit a row and the whole body reshapes without a crease. On top o
 - a lens hatch held by 4 small magnets, so there are no screws on the outside of the lens area;
 - every clamshell screw on the left side, each head covered by a flush plug, so no screw shows anywhere;
 - a small designed groove along the seam where the halves meet;
-- "RETNA" engraved on the right side of the head and "30 D" on the lens hatch;
+- "AETHERIS" inlaid in black on the right side of the head, and "30 D" engraved on the lens hatch;
 - a trigger panel set into the grip's front, following its curve, 3.5 mm proud; you press it in (see below).
 
 It is hollowed out and cut down the middle into a left and a right half, like most plastic gadgets.
@@ -101,9 +101,11 @@ sets). Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.5 x 6 into the stand
 - **Accent ring.** A 4 mm band where the black eyecup meets the white body, like the chrome ring on a camera lens.
   Print it in silver or gunmetal "silk" PLA, or paint it with a metallic spray, or wrap a printed ring in aluminium
   tape. It is trapped in its recess when the halves close (no glue).
-- **Engravings.** "RETNA" (0.6 mm deep) on the right side of the head, above the vents, and "30 D" (0.5 mm) on the
-  lens hatch, reading the right way for the person holding it. Engraving on white looks best left plain (the
-  shadow shows it); on the black hatch, rub white or silver paint into the letters and wipe the top clean. Change
+- **Logo and markings.** "AETHERIS" (bold, ~47 mm long, 1 mm deep) on the right side of the head, above the vents,
+  filled by the black `logo_inlay` letters (print them face down in black, press each into its slot with a dot of
+  glue; sand flush if one stands proud), and "30 D" (0.5 mm) on the
+  lens hatch, reading the right way for the person holding it. No inlay printed? Rub black paint into the logo instead; on the
+  black hatch, rub white or silver paint into the letters and wipe the top clean. Change
   `LOGO_TEXT`, `FONT` (any installed font, bold) and `LOGO_AT` in the script.
 - **Soft touch.** Print the eyecup and both grip pads in black TPU (95A; slow, ~20-30 mm/s, direct-drive extruder
   best). The eyecup then feels like a real camera's rubber eyecup, and the grip pads like a power tool's rubber
