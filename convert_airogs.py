@@ -23,6 +23,9 @@ Usage (labels only; prints the counts and writes the CSV):
   python convert_airogs.py --labels JustRAIGS_Train_labels.csv --out <retina-data>/airogs
 Labels and photos (each zip is read in turn; the zips can be deleted afterwards):
   python convert_airogs.py --labels JustRAIGS_Train_labels.csv --zips JustRAIGS_Train_0.zip ... --out <retina-data>/airogs
+More zips later into the same --out (same label table required, so every eye keeps its split):
+  python convert_airogs.py --labels JustRAIGS_Train_labels.csv --zips JustRAIGS_Train_2.zip ... --out <retina-data>/airogs
+  Eyes whose photo is not there yet are simply skipped by train.py / glaucoma_probe.py.
 Then: preprocess.py --src <out>/photos --dst ... --size 512 --enhance --tight-mask
 CPU checks on made-up rows: python convert_airogs.py check (also in selftest.py)
 """
@@ -181,11 +184,23 @@ def main():
     p.add_argument("--out", required=True)
     args = p.parse_args()
     labels_path = os.path.join(args.out, "airogs_labels.csv")
-    if os.path.exists(labels_path):
-        raise SystemExit(f"{labels_path} exists; use a new --out.")
     labels = pd.read_csv(args.labels, sep=";")
     df = build_table(labels)
     print(summary(df))
+    if os.path.exists(labels_path):
+        # A later batch of zips into the same folder (e.g. 2 zips first, the rest later): allowed
+        # only if the label table is exactly the one already written, so every eye keeps its name
+        # and therefore its split.
+        old = pd.read_csv(labels_path, dtype={"image": str})
+        same = (len(old) == len(df) and (old["image"].values == df["image"].values).all()
+                and (old["level"].values == df["level"].values).all())
+        if not same:
+            raise SystemExit(f"{labels_path} exists with a different table; use a new --out.")
+        if not args.zips:
+            raise SystemExit(f"{labels_path} exists; give --zips to add photos, or use a new --out.")
+        extract_photos(df, args.zips, os.path.join(args.out, "photos"))
+        print("Labels unchanged. Preprocess the new photos into the same processed folder.")
+        return
     os.makedirs(args.out, exist_ok=True)
     if args.zips:
         extract_photos(df, args.zips, os.path.join(args.out, "photos"))
