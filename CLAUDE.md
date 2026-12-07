@@ -143,6 +143,17 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
 - `kaggle_e0.ipynb`: E0 without the laptop: on a Kaggle GPU from any browser, preprocess (512, enhance, tight
   mask), train the exp8 recipe as `kexp8` (~4.5 h), then `site_sim.py` (PREREG.md amendment 1). Save & Run All.
 - `PREREG.md`: the registered hypotheses and rules of the clinic set-up study, committed before each run.
+- `convert_airogs.py` (glaucoma arm, `GLAUCOMA_PLAN.md`; separate from the DR paper): the JustRAIGS/AIROGS
+  training set (Zenodo 10035093, 101,423 EyePACS eyes, 3,270 referable glaucoma; CC BY-NC-ND 4.0) -> labels CSV +
+  flat photo folder, each eye joined with its "Fellow Eye ID" into one patient and renamed `ag<patient>_<eye>`, so
+  train.py's patient split works unchanged (55,262 people). RG = level 2, NRG = 0: train with `--target binary`.
+  `check` = CPU checks (also in selftest).
+- `glaucoma_probe.py` (glaucoma arm, step 1): a frozen DR run's 512 pooled features + a hand-written ridge
+  logistic regression (screening.fit_logistic, strength chosen on held-out TRAINING patients) learn glaucoma on the
+  training patients of train.py's split; validation only (no test option): AUC and sensitivity at 95%
+  specificity with patient-bootstrap ranges, and the run's own DR score as a glaucoma ranking. Writes
+  val_predictions.csv that analyze.py reads, so a glaucoma network compares with it paired. `check` (also in selftest).
+  `train.py --init` now also takes a finished run's best.pt (stem + stages; pooling and head start fresh).
 - `convert_ddr.py`: DDR's grading labels (`DR_grading/{train,valid,test}.txt`, lines `<file> <grade>`) -> one CSV
   `image,level` for `--extra-labels`; drops grade 5 (ungradable) and label lines without a photo; refuses duplicate
   names and grades outside 0-5. All of DDR is training data (our validation/test stay pure EyePACS).
