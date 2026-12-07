@@ -49,7 +49,8 @@ Printed parts (each exported lying flat for a slicer):
     shell_right  right half (the screws bite into this half)
     lens_hatch   curved lid over the lens slot; part of the body's outside
     eyecup       soft cup on the nose (TPU if you can, PLA works); sets the eye distance
-    filter_card  card with two windows for the crossed polarizer squares
+    polarizer_ring     camera polarizer: turns on the camera wall, clamped by one M2 screw
+    led_polarizer_cap  LED polarizer: pushes onto the LED, keyed by a pin
     visor        thin black plate glued into the recess on the angled back (frames the screen)
     halo         accent ring, trapped in a groove when the halves close (translucent PETG looks best)
     trigger      trigger panel (grip's surface, 3.5 mm proud); tips on a 3 mm pin, clicks a microswitch
@@ -57,7 +58,7 @@ Printed parts (each exported lying flat for a slicer):
                  thin black panels set flush into both sides of the grip (two-tone look)
 
 Two-tone: the shell halves are printed in white; the lens hatch, grip pads,
-trigger, visor, eyecup and filter card in black. Every colour is its own part,
+trigger, visor, eyecup and both polarizer holders in black. Every colour is its own part,
 so a normal single-colour printer does it with two spools, one after the other.
 
 The borrowed lens is NEVER glued or taped: it sits in a slot lined with felt
@@ -135,10 +136,37 @@ CAM_SCREW_PILOT = 1.8       # M2 self-tapping screws
 LED_DIA = 5.0
 LED_ABOVE_AXIS = 14.0   # just above the camera board
 
-# ---- Polarizer filter card --------------------------------------------------
-FILTER_T = 1.2
-FILTER_GAP = 4.0        # gap between the card and the camera lens front
-FILTER_TAB = 8.0        # how far the card sticks out of the top of the head
+# ---- Crossed polarizers (hidden inside, set once) -----------------------------
+# The LED's light goes through one polarizer and the camera looks through a
+# second one turned 90 degrees to it. Glare (the shine off the lens and the
+# model eye's front) keeps the LED's polarization, so the camera's polarizer
+# blocks it; light scattered back from the retina print is scrambled, so half
+# of it gets through. Both sit on the front face of the camera wall, inside the
+# case, like the fixed optics of a real retinal camera (no card, no slot).
+#  * LED cap: pushes onto the LED, film disc glued into its front. A small pin
+#    on its back drops into a hole in the wall, so it always goes on the same way.
+#  * Camera ring: a short tube around the camera lens with a film disc in its
+#    front. Its ear has a curved slot: loosen the M2 screw, turn the ring until
+#    the glare in the live picture is darkest, tighten. That fine angle is what
+#    makes "crossed" work; a few degrees off lets glare through.
+POL_RING_OD = 17.6        # camera ring: outside diameter of the tube
+POL_RING_BORE = 13.0      # clears the 8.5 mm square lens (12 mm across its corners)
+POL_RING_FRONT = 133.5    # x of the ring's front face (the camera lens front is at CAM_DIST)
+POL_FILM = 15.0           # camera film disc diameter (cut from the polarizer sheet)
+POL_FILM_DEPTH = 0.6      # depth of the seat the film is glued into
+POL_RECESS = 1.0          # how deep the ring's back sits into the wall (keeps it centred)
+POL_EAR_R = 16.0          # outer radius of the clamp ear (it points down, away from the LED)
+POL_EAR_HALF = 40.0       # the ear spans +-40 degrees around straight down
+POL_EAR_T = 3.0           # ear thickness along the axis
+POL_SLOT_R = 12.5         # radius of the clamp slot (and of the screw hole in the wall)
+POL_SLOT_HALF = 25.0      # the ring turns +-25 degrees
+POL_SLOT_W = 2.4          # slot width (M2 screw)
+LED_CAP_OD = 9.0          # LED cap: outside diameter
+LED_CAP_BORE = 5.3        # slides over the 5 mm LED
+LED_CAP_LEN = 4.5         # wall face -> front of the cap
+LED_CAP_FILM = 7.0        # LED film disc diameter
+LED_CAP_AP = 4.4          # light hole in the cap's front, behind the film
+LED_CAP_PIN = (1.5, 3.6)  # key pin: diameter, distance above the LED's centre
 
 # ---- Light path inside ------------------------------------------------------
 TUBE_IN = 44.0          # inside diameter of the light tube (print black or paint matte black)
@@ -311,7 +339,6 @@ CAM_TOP = CAM_LENS_FROM_TOP
 CAM_BOTTOM = CAM_LENS_FROM_TOP - CAM_H
 CAM_HOLE_Z_TOP = CAM_LENS_FROM_TOP - CAM_HOLE_FROM_TOP
 CAM_HOLE_Z_BOT = CAM_HOLE_Z_TOP - CAM_HOLE_DZ
-FILTER_X = CAM_DIST - FILTER_GAP - FILTER_T / 2
 
 HEAD_CAV_X0 = 112.0                             # the hollow head starts here (the barrel is solid in front)
 PI_TOP = HEAD_ZC + PI_L / 2
@@ -545,6 +572,17 @@ def grip_pad_pegs(side, radius, length):
     return (union(pegs) & floor) - grip_loft(inset=GRIP_PAD_T + length)
 
 
+def annular_sector(r0, r1, a0, a1, x0, x1, n=48):
+    """A ring segment between radii r0 and r1, from angle a0 to a1 (degrees,
+    measured in the y-z plane: 0 = +y, 90 = up, 270 = straight down), running
+    along the optical axis from x0 to x1."""
+    angs = [math.radians(a0 + (a1 - a0) * i / n) for i in range(n + 1)]
+    pts = [(x0, r1 * math.cos(a), r1 * math.sin(a)) for a in angs]
+    pts += [(x0, r0 * math.cos(a), r0 * math.sin(a)) for a in reversed(angs)]
+    face = make_face(Polyline(*pts, close=True))
+    return first_solid(extrude(face, amount=x1 - x0, dir=(1, 0, 0)))
+
+
 def make_body():
     """The body alone: loft + nose, cut by the visor plane, edges rounded."""
     body = body_loft() + cyl_x(NOSE_R, NOSE_FRONT, NOSE_FRONT + NOSE_LEN)
@@ -692,9 +730,15 @@ def make_shell(outer):
     # ---- holes ----
     vf = visor_frame()
     holes = [
-        # filter card slot: down through the head roof and into the tube
-        box(FILTER_X - FILTER_T / 2 - 0.2, FILTER_X + FILTER_T / 2 + 0.2,
-            -TUBE_IN / 2 - 1, TUBE_IN / 2 + 1, -TUBE_IN / 2 - 1, 100),
+        # polarizer ring: a round seat for its tube and a sector-shaped seat
+        # for its ear (wide enough for the ear to turn), POL_RECESS deep
+        cyl_x(POL_RING_OD / 2 + 0.2, CW_F - 1, CW_F + POL_RECESS),
+        annular_sector(POL_RING_OD / 2 - 0.5, POL_EAR_R + 0.4, 270 - POL_EAR_HALF - POL_SLOT_HALF - 2,
+                       270 + POL_EAR_HALF + POL_SLOT_HALF + 2, CW_F - 1, CW_F + POL_RECESS),
+        # its clamp screw (M2 x 4, self-tapping) bites into the wall here
+        cyl_x(0.9, CW_F, CW_R + 0.01, 0, -POL_SLOT_R),
+        # the LED cap's key pin
+        cyl_x(LED_CAP_PIN[0] / 2 + 0.15, CW_F - 1, CW_F + 1.6, 0, LED_ABOVE_AXIS + LED_CAP_PIN[1]),
         # camera window and LED hole
         box(CW_F - 1, CW_R + 1, -CAM_WINDOW / 2, CAM_WINDOW / 2, -CAM_WINDOW / 2, CAM_WINDOW / 2),
         cyl_x(LED_DIA / 2 + 0.15, CW_F - 1, CW_R + 1, 0, LED_ABOVE_AXIS),
@@ -800,7 +844,8 @@ def make_parts():
         "shell_right": first_solid(right),
         "lens_hatch": first_solid(hatch),
         "eyecup": make_eyecup(),
-        "filter_card": make_filter_card(outer),
+        "polarizer_ring": make_polarizer_ring(),
+        "led_polarizer_cap": make_led_cap(),
         "trigger": make_trigger(outer),
         "grip_pad_left": make_grip_pad(-1),
         "grip_pad_right": make_grip_pad(+1),
@@ -868,19 +913,51 @@ def make_eyecup():
     return cup
 
 
-def make_filter_card(outer):
-    """Drops in through the slot in the top of the head. Tape one polarizer
-    square over each window, the LED one turned 90 degrees to the camera one."""
-    y_half = TUBE_IN / 2 + 1 - FIT
-    z_bot = -TUBE_IN / 2 - 1 + FIT
-    roof = surface_z(outer, FILTER_X)
-    z_top = roof + FILTER_TAB
-    card = box(FILTER_X - FILTER_T / 2, FILTER_X + FILTER_T / 2, -y_half, y_half, z_bot, z_top)
-    card = card - box(FILTER_X - 1, FILTER_X + 1, -7, 7, -7, 7)                                   # camera window
-    card = card - box(FILTER_X - 1, FILTER_X + 1, -5, 5, LED_ABOVE_AXIS - 5, LED_ABOVE_AXIS + 5)  # LED window
-    card = card + box(FILTER_X - FILTER_T / 2, FILTER_X + FILTER_T / 2, -y_half - 4, y_half + 4,
-                      roof + 1, z_top)                                                          # finger tab
-    return first_solid(card)
+def make_polarizer_ring():
+    """The camera's polarizer ring: a tube around the camera lens (its back
+    end sits in a round seat in the wall, so it stays centred while it turns),
+    a seat for the film disc at its front, and an ear pointing down with a
+    curved slot for the clamp screw."""
+    back = CW_F + POL_RECESS
+    ring = cyl_x(POL_RING_OD / 2, POL_RING_FRONT, back)
+    ear = annular_sector(POL_RING_OD / 2 - 0.5, POL_EAR_R, 270 - POL_EAR_HALF, 270 + POL_EAR_HALF,
+                         back - POL_EAR_T, back)
+    ring = first_solid(ring + ear)
+    ring = ring - cyl_x(POL_RING_BORE / 2, POL_RING_FRONT - 1, back + 1)                         # the lens looks through
+    ring = ring - cyl_x(POL_FILM / 2 + 0.15, POL_RING_FRONT - 1, POL_RING_FRONT + POL_FILM_DEPTH)  # film seat
+    # the clamp slot: an arc with round ends
+    w = POL_SLOT_W / 2
+    slot = annular_sector(POL_SLOT_R - w, POL_SLOT_R + w, 270 - POL_SLOT_HALF, 270 + POL_SLOT_HALF,
+                          back - POL_EAR_T - 1, back + 1)
+    for a in (270 - POL_SLOT_HALF, 270 + POL_SLOT_HALF):
+        slot = slot + cyl_x(w, back - POL_EAR_T - 1, back + 1,
+                            POL_SLOT_R * math.cos(math.radians(a)), POL_SLOT_R * math.sin(math.radians(a)))
+    ring = ring - slot
+    # angle marks on the ear's front every 5 degrees, so a setting can be noted and found again
+    for k in range(-4, 5):
+        a = math.radians(270 + k * 5)
+        tick = 1.6 if k % 2 == 0 else 1.0
+        ring = ring - (Pos(back - POL_EAR_T, (POL_EAR_R - tick / 2) * math.cos(a), (POL_EAR_R - tick / 2) * math.sin(a))
+                       * Rot(270 + k * 5 - 90, 0, 0) * Box(0.8, 0.5, tick))
+    return first_solid(ring)
+
+
+def make_led_cap():
+    """The LED's polarizer cap: a short sleeve over the LED, a film disc glued
+    into a seat in its front (light hole behind it), and a key pin on its back."""
+    x_back = CW_F
+    x_front = CW_F - LED_CAP_LEN
+    z = LED_ABOVE_AXIS
+    cap = cyl_x(LED_CAP_OD / 2, x_front, x_back, 0, z)
+    cap = cap - cyl_x(LED_CAP_BORE / 2, x_front + 1.0, x_back + 1, 0, z)                  # the LED slides in
+    cap = cap - cyl_x(LED_CAP_AP / 2, x_front - 1, x_front + 1.5, 0, z)                   # light hole
+    cap = cap - cyl_x(LED_CAP_FILM / 2 + 0.15, x_front - 1, x_front + 0.4, 0, z)          # film seat
+    d, up = LED_CAP_PIN
+    cap = cap + cyl_x(d / 2, x_back - 0.5, x_back + 1.3, 0, z + up)                       # key pin
+    # a notch on the front rim, in line with the pin: glue the film with its
+    # polarizing direction along this line (mark it on the sheet before cutting)
+    cap = cap - box(x_front - 1, x_front + 0.5, -0.4, 0.4, z + LED_CAP_OD / 2 - 0.6, z + LED_CAP_OD / 2 + 1)
+    return first_solid(cap)
 
 
 # =============================================================================
@@ -930,7 +1007,7 @@ WHITE, BLACK, CYAN = (0.94, 0.95, 0.96), (0.08, 0.09, 0.11), (0.25, 0.85, 1.0)
 PART_COLORS = {
     "shell_left": WHITE, "shell_right": WHITE, "lens_hatch": BLACK,
     "grip_pad_left": BLACK, "grip_pad_right": BLACK,
-    "eyecup": BLACK, "filter_card": BLACK, "visor": BLACK, "halo": CYAN, "trigger": BLACK,
+    "eyecup": BLACK, "polarizer_ring": BLACK, "led_polarizer_cap": BLACK, "visor": BLACK, "halo": CYAN, "trigger": BLACK,
 }
 REF_COLORS = {
     "model_eye": (0.85, 0.45, 0.40), "lens_30D_ring": (0.15, 0.15, 0.15),
@@ -946,7 +1023,8 @@ PRINT_POSE = {
     "shell_right": (90, 0, 0),          # cut face (facing -Y) down
     "lens_hatch": (0, 0, 0),            # its flat cut face (z = 0) is already the bottom
     "eyecup": (0, -90, 0),              # rim down
-    "filter_card": (0, 90, 0),          # flat
+    "polarizer_ring": (0, 90, 0),       # back face down (tube and ear end flat there)
+    "led_polarizer_cap": (0, -90, 0),   # front face down, key pin up
     "visor": (0, 90 + VISOR_TILT, 0),   # outside face down
     "halo": (0, 90, 0),                 # flat ring
     "trigger": (90, 0, 0),              # on its flat side

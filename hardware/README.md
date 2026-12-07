@@ -46,14 +46,15 @@ They are marked `MEASURE` in the script. Change the number and run it again.
 | shell_right | cut face down | screws bite into this half; outside stays clean |
 | lens_hatch | arch standing on its flat face, black | held by 4 magnets (5 x 2 mm discs) |
 | eyecup | rim down; TPU if you can | pushes onto the nose; its rim sets the 45 mm eye distance |
-| filter_card | flat, 1.2 mm | tape crossed polarizer squares over its two windows |
+| polarizer_ring | back face down, black | camera polarizer: 15 mm film disc glued in its front seat; turns +-25 degrees, clamped by one M2 x 4 screw |
+| led_polarizer_cap | front face down, black | LED polarizer: 7 mm film disc glued in its front seat; pushes onto the LED, a pin keys it |
 | visor | flat, 1.2 mm, black | glued into the recess on the angled back |
 | halo | flat ring, translucent PETG | trapped in its groove when the halves close |
 | trigger | on its flat side, black | tips on a 3 mm pin trapped between the halves |
 | grip_pad_left, grip_pad_right | outside face up, black; light supports under the curved edges | 1.6 mm panels set flush into each side of the grip; two pegs locate them, a few drops of glue hold them |
 
 Colours: white for the two halves (and the eyecup/halo as listed), black for the hatch, grip pads, trigger, visor
-and filter card. Each colour is a separate part, so any single-colour printer does it with two spools.
+and both polarizer holders. Each colour is a separate part, so any single-colour printer does it with two spools.
 
 The halves are about 248 x 243 mm, so they need a ~256 mm bed (Bambu A1/P1/X1). Clamshell screws: 8 x M3
 (M3 x 12-20). Trigger pin: a 3 mm steel dowel (or rod) about 27 mm long. Magnets: 8 x 5 x 2 mm neodymium (4 in the hatch, 4 in the body; check they attract before the glue
@@ -63,7 +64,19 @@ Assembly order: camera + LED on the camera wall, Pi 4 on its standoffs, screen i
 glue), focus button, microswitch onto its pad in the right half (2 x M2), trigger with its pin into the right half's pin hole, power bank into
 the grip, halo ring into its groove, close the left half and screw it shut. Then the grip pads (pegs into their holes, a
 few drops of glue), the
-visor plate, felt into the lens slot, lens in, hatch on, eyecup on, filter card in.
+visor plate, felt into the lens slot, lens in, hatch on, eyecup on.
+
+## The polarizers (set once, inside)
+
+There is no filter card any more: both polarizers live on the front of the camera wall, like the fixed optics of a
+real retinal camera. Before cutting the film, draw a line on the sheet along its polarizing direction (look at a
+phone screen through it and turn it: the screen goes dark when the line is across the screen's own direction).
+Cut a 7 mm disc for the LED cap and a 15 mm disc for the camera ring. Glue the 7 mm disc into the cap with its line
+on the notch, push the cap onto the LED (pin into its hole). Glue the 15 mm disc into the ring, set the ring on the
+wall and put the M2 x 4 screw through its slot, loosely. With the right half open and the camera showing a live
+picture of the model eye, turn the ring until the bright glare spots are darkest, then tighten the screw. The ticks
+on the ear are 5 degrees apart: note the one at the screw, so the setting can be found again.
+
 
 ## The trigger
 

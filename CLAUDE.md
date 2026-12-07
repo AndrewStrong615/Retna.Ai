@@ -285,7 +285,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   cross-sections: round barrel swelling at the lens, slim waist, squircle head), cut by an angled back "visor" with a
   black screen plate; a halo ring in a groove; fading hexagon vents; two-tone (white halves; black lens hatch, trigger and
   grip pads set flush into the grip's sides, added 2026-12-07); a
-  magnetic lens hatch (felt-lined slot, never glue the lens); eyecup; polarizer filter card. Hollowed and cut at y = 0
+  magnetic lens hatch (felt-lined slot, never glue the lens); eyecup; crossed polarizers hidden on the camera wall
+  (keyed LED cap + camera ring turned until glare is darkest, clamped by one M2 screw; replaced the filter card 2026-12-07). Hollowed and cut at y = 0
   into left/right halves (all M3 screw heads on the left). Head: Camera Module 3 on the camera wall, Pi 4 upright behind
   it, 2-inch LCD + focus button on the visor; grip: slim power bank + a trigger panel (the grip's own front surface raised
   3.5 mm, pressed in, tips on a hidden 3 mm pin; its tab clicks a KW11-size lever microswitch at ~3 degrees; ledge = rest
