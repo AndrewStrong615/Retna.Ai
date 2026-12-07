@@ -56,6 +56,13 @@ They are marked `MEASURE` in the script. Change the number and run it again.
 Colours: white for the two halves (and the eyecup/halo as listed), black for the hatch, grip pads, trigger, visor
 and both polarizer holders. Each colour is a separate part, so any single-colour printer does it with two spools.
 
+Finish (Andrew's pick, 2026-12-07): the look of a Tesla charging connector handle, a white satin plastic with a soft
+sheen, not gloss and not chalky matte. Tesla does not publish the resin; injection-moulded charge handles are
+usually an engineering plastic such as PC/ABS, which a home printer cannot mould. To get close on a printer:
+print the white parts in PETG or ASA (ASA takes sanding and sun best; PLA works for a first fit check) with 0.12-0.16 mm
+layers on the curved outside, then sand 220 -> 400 -> 600 grit, one coat of filler primer, sand 600 again, and spray a
+satin white (two light coats). The black parts look best left as printed in a matte black filament.
+
 The halves are about 248 x 243 mm, so they need a ~256 mm bed (Bambu A1/P1/X1). Clamshell screws: 8 x M3
 (M3 x 12-20). Trigger pin: a 3 mm steel dowel (or rod) about 27 mm long. Magnets: 8 x 5 x 2 mm neodymium (4 in the hatch, 4 in the body; check they attract before the glue
 sets). Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.5 x 6 into the standoffs.
