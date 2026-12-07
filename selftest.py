@@ -857,6 +857,9 @@ def test_rig():
     for module, label in ((rig_crop, "rig/crop.py"), (rig_capture, "rig/capture.py"), (pi_screen, "rig/pi_screen.py")):
         for name, ok in module._checks().items():
             check(f"{label}: {name}", ok)
+    import aetheris_ui
+    for name, ok in aetheris_ui.checks().items():
+        check(f"rig/aetheris_ui.py: {name}", ok)
 
 
 def test_rig_model():
