@@ -34,6 +34,8 @@ of one print are saved as S017_1, S017_2 as with `pi_screen.py live`.
 
 ![Halo patterns](previews/halo_patterns.jpg)
 
+![Demo session with the halo](previews/halo_demo.gif)
+
 | State | Ring |
 |---|---|
 | Starting | cyan, filling round |
