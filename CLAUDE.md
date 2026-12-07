@@ -295,8 +295,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   3.5 mm, pressed in, tips on a hidden 3 mm pin; its tab clicks a KW11-size lever microswitch at ~3 degrees; ledge = rest
   stop; the loop handle was removed 2026-12-07 at Andrew's request). Every size is a named variable (MEASURE
   ones first). `python hardware/handheld_case.py` writes print-ready STL + STEP per part and an assembly STEP to
-  `hardware/out/` (~7 min). Seams of the lofts must not lie on y = 0 (the halves' cut fails). Halves ~248 x 243 mm
-  (~256 mm bed). v0 (boxes) and v1 (revolved barrel + rounded box) are in git history.
+  `hardware/out/` (~7 min). Seams of the lofts must not lie on y = 0 (the halves' cut fails). Halves ~240 x 241 mm
+  (~256 mm bed); whole case ~245 x 72 x 241 mm since the 2026-12-07 slim-down (head hugs the upright Pi 4). v0 (boxes) and v1 (revolved barrel + rounded box) are in git history.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `bench.py`: speed test that times GPU-only training steps, image loading only (4 and 8 helpers) and both

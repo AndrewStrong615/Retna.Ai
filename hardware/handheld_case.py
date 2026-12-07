@@ -197,17 +197,20 @@ BODY_SLICES = [
     (0.0, 0.0, 34.6, 34.6, 2.0),      # ...widest at the lens centre (the slot needs r >= 31)
     (14.0, 0.0, 33.8, 33.8, 2.0),
     (45.0, 0.0, 30.4, 30.4, 2.2),     # slim waist of the barrel
-    (80.0, -3.0, 31.5, 33.5, 2.6),    # starts to grow downwards into the head
-    (110.0, -7.0, 35.0, 45.0, 3.4),
-    (135.0, -6.0, 38.0, 51.0, 4.3),   # head: camera wall around x = 140
-    (170.0, -6.0, 38.5, 52.5, 4.5),   # head: Pi 4 standing upright, around x = 155-171
-    (200.0, -6.0, 36.5, 50.0, 4.2),
-    (214.0, -6.0, 31.0, 44.0, 3.5),   # tail (the angled visor cuts through here)
+    (80.0, -3.0, 31.0, 33.0, 2.6),    # starts to grow downwards into the head
+    (110.0, -6.5, 33.5, 43.0, 3.6),
+    # The head is as small as the upright Pi 4 allows (85 x 56 mm board, its
+    # corners at y = +-28, z = -48.5 / +36.5): a squarer cross-section (higher
+    # exponent) wraps the board's corners with ~1 mm to spare inside the 3 mm wall.
+    (135.0, -6.0, 35.5, 49.0, 5.8),   # head: camera wall around x = 140
+    (165.0, -6.0, 35.5, 50.0, 6.0),   # head: Pi 4 standing upright, around x = 153-171
+    (188.0, -6.0, 34.0, 48.0, 5.4),   # the screen's board sits around x = 175-190
+    (207.0, -6.0, 28.0, 40.0, 3.6),   # tail (the angled visor cuts through here)
 ]
 HEAD_ZC = -6.0          # centre height of the head (the Pi stands centred on it)
 
 # ---- Visor: the angled back face with the screen ----------------------------
-VISOR_X = 202.0         # where the visor plane crosses the head's centre line
+VISOR_X = 192.0         # where the visor plane crosses the head's centre line
 VISOR_TILT = 14.0       # the back face leans back by this much (screen tilts up towards your eye)
 VISOR_ROUND = 3.0       # rounding of the visor's edge
 VISOR_PLATE_T = 2.0     # smoked black acrylic ("black glass"), laser-cut, glued into a recess this deep
@@ -255,15 +258,15 @@ SEAM_CHAMFER = 0.5      # chamfer on each half: the groove is 1 mm wide, 0.5 mm 
 # ---- Engravings -------------------------------------------------------------
 LOGO_TEXT = "AETHERIS"
 LOGO_SIZE = 9.0         # font size (mm); capitals come out ~6.5 mm tall, the word ~47 mm long
-LOGO_AT = (168.0, 22.0)  # (x, z) of the logo's centre on the RIGHT side of the head (above the vents)
+LOGO_AT = (157.0, 21.0)  # (x, z) of the logo's centre on the RIGHT side of the head (above the vents)
 LENS_TEXT = "30 D"
 LENS_TEXT_SIZE = 5.5
 ENGRAVE_DEPTH = 1.0     # logo depth (the lens marking on the hatch is 0.5); the black logo_inlay fills it
 FONT = "Arial"          # any installed font; bold
 
 # ---- Hexagon vents (both sides of the head) ---------------------------------
-VENT_X0, VENT_X1 = 157.0, 190.0     # the patch the vents fill (x)
-VENT_Z0, VENT_Z1 = -38.0, 8.0       # (z)
+VENT_X0, VENT_X1 = 152.0, 182.0     # the patch the vents fill (x)
+VENT_Z0, VENT_Z1 = -36.0, 6.0       # (z)
 VENT_PITCH = 7.0                    # centre-to-centre spacing
 VENT_R_MAX = 3.0                    # biggest hexagon (front of the patch), corner radius
 VENT_R_MIN = 1.4                    # smallest (back of the patch): the "fade"
@@ -407,7 +410,7 @@ GRIP_LEN = GRIP_TOP_ZONE + PB_L + FIT           # top of grip -> top of its thic
 # All screw heads are on the LEFT side; the right side stays clean. (The halo
 # ring and the eyecup also clamp the front of the halves together.)
 BARREL_SCREWS = [(100.0, 25.0), (96.0, -29.0)]
-HEAD_SCREWS = [(124.0, 33.0), (124.0, -40.0), (178.0, 36.0), (177.0, -48.0)]
+HEAD_SCREWS = [(124.0, 32.0), (124.0, -39.0), (175.0, 32.0), (176.0, -46.0)]
 HEAD_BOSS_R = 4.5
 GRIP_SCREWS_LOCAL = [(13.0, -6.0), (0.0, -GRIP_LEN - GRIP_BOTTOM_T / 2)]   # (x, z) in the grip's frame
 

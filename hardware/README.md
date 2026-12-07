@@ -70,7 +70,11 @@ print the white parts in PETG or ASA (ASA takes sanding and sun best; PLA works 
 layers on the curved outside, then sand 220 -> 400 -> 600 grit, one coat of filler primer, sand 600 again, and spray a
 satin white (two light coats). The black parts look best left as printed in a matte black filament.
 
-The halves are about 248 x 243 mm, so they need a ~256 mm bed (Bambu A1/P1/X1). Clamshell screws: 8 x M3
+The halves are about 240 x 241 mm, so they need a ~256 mm bed (Bambu A1/P1/X1). The whole case is about
+245 x 72 x 241 mm (was 253 x 78 x 243 before the 2026-12-07 slim-down). The head is now as small as the upright
+Pi 4 allows (about 1 mm of air at the board's corners inside the 3 mm wall) and the barrel as small as the 30 D lens
+slot and the hatch magnets allow; the grip is set by the power bank. A much smaller case needs a smaller computer:
+a Pi Zero 2 W (65 x 30 mm) instead of the Pi 4 would let the head shrink by roughly a third. Clamshell screws: 8 x M3
 (M3 x 12-20). Trigger pin: a 3 mm steel dowel (or rod) about 27 mm long. Magnets: 8 x 5 x 2 mm neodymium (4 in the hatch, 4 in the body; check they attract before the glue
 sets). Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.5 x 6 into the standoffs.
 
