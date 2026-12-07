@@ -71,6 +71,18 @@ FOCUS_SIZE = (1152, 648)            # a quarter in each direction: fast frames f
 SETTLE_FRAMES = 6                   # frames to wait after changing controls (they take a few frames to apply)
 TOLERANCE = 0.05                    # asked vs reported settings may differ this much before we warn
 
+# Live aiming preview (rig/aetheris, the handheld's screen). While aiming, the camera keeps running in the SAME
+# full-resolution mode as the photo and also hands out a small second stream ("lores", YUV420 on the Pi 4) for the
+# screen, so a shot needs no camera restart and is taken exactly as before. The full-resolution mode runs at
+# ~14 frames/s on the Camera Module 3, which is enough to aim.
+AIM_LORES = (640, 360)              # 16:9 like the sensor; the screen shows a zoomed square around the aerial image
+AIM_LIGHT = 0.25                    # white LED brightness while aiming (0..1): dimmed by PWM, full only for the shot
+AIM_PWM_HZ = 2000                   # PWM frequency for the dimmed LED (high, so the rolling shutter shows no bands)
+# While aiming, auto exposure is ON (the light is dimmer than for the photo) but no exposure may be longer than
+# 1/10 s, so the preview stays at 10-14 frames/s. The shot then locks everything again (locked_controls).
+AIM_FRAME_LIMITS_US = (70_000, 100_000)
+STILL_FRAME_LIMITS_US = (100, 1_000_000_000)   # Picamera2's own default for still configurations, restored after
+
 
 # ---------------------------------------------------------------------------------------------------------
 # Sharpness: how much fine detail is in focus
@@ -126,11 +138,18 @@ class Lights:
     The white LED (and an IR LED, if the rig has one). All start OFF; close() switches all off again.
     gpiozero's LED(pin) drives the GPIO pin high for on: 3.3 V through the 1 kOhm resistor into the PN2222's
     base (~2.6 mA), which switches the LED's 5 V circuit on (~8 mA through 220 Ohm).
+
+    dimmable=True (the handheld's aiming preview): the white LED is a PWMLED instead. The transistor then switches
+    the LED on and off `pwm_hz` times a second; the share of time it is on (the duty cycle) sets how bright it
+    looks. dim(0.25) = a quarter of the light for aiming; only("white") = fully on (duty 1.0) for the shot.
+    GPIO12 is one of the Pi's hardware-PWM pins, but gpiozero's default (lgpio) times the pulses in software,
+    which is plenty for an LED.
     """
 
-    def __init__(self, white_pin=WHITE_PIN, ir_pin=IR_PIN):
-        from gpiozero import LED
-        self.white = LED(white_pin)
+    def __init__(self, white_pin=WHITE_PIN, ir_pin=IR_PIN, dimmable=False, pwm_hz=AIM_PWM_HZ):
+        from gpiozero import LED, PWMLED
+        self.white = PWMLED(white_pin, frequency=pwm_hz) if dimmable else LED(white_pin)
+        self.dimmable = dimmable
         self.ir = LED(ir_pin) if ir_pin is not None else None
         self.only(None)
 
@@ -142,6 +161,16 @@ class Lights:
             self.ir.on() if which == "ir" else self.ir.off()
         self.white.on() if which == "white" else self.white.off()
 
+    def dim(self, level):
+        """White LED at `level` (0..1) for aiming, IR off. Only with dimmable=True; else full on or off."""
+        if self.ir is not None:
+            self.ir.off()
+        level = max(0.0, min(1.0, float(level)))
+        if self.dimmable:
+            self.white.value = level
+        else:
+            self.white.on() if level > 0 else self.white.off()
+
     def close(self):
         self.only(None)
 
@@ -149,22 +178,34 @@ class Lights:
 class Camera:
     """Thin wrapper around Picamera2, so the logic below can also run with PretendCamera in `check`."""
 
-    def __init__(self, size):
+    def __init__(self, size, lores=None):
         from picamera2 import Picamera2
         self.cam = Picamera2()
+        self.lores = tuple(lores) if lores else None
         # RGB888 + capture_image gives a correct PIL picture (capture_array of RGB888 is in BGR order).
-        self.cam.configure(self.cam.create_still_configuration(main={"size": size, "format": "RGB888"}))
+        extra = {}
+        if self.lores:
+            # A second, small stream for the aiming preview. On the Pi 4 it can only be YUV420. Two buffers, so the
+            # camera can fill one while we read the other (one full-size RGB buffer is ~36 MB).
+            extra = {"lores": {"size": self.lores, "format": "YUV420"}, "buffer_count": 2}
+        self.cam.configure(self.cam.create_still_configuration(main={"size": size, "format": "RGB888"}, **extra))
         self.cam.start()
 
-    def set(self, controls):
-        """Apply controls, then let a few frames pass so they are really in effect."""
+    def set(self, controls, settle=True):
+        """Apply controls, then (settle=True) let a few frames pass so they are really in effect."""
         from libcamera import controls as lc
         c = dict(controls)
         if "AfMode" in c:                        # our json stores "manual"; libcamera wants its enum
             c["AfMode"] = lc.AfModeEnum.Manual
         self.cam.set_controls(c)
-        for _ in range(SETTLE_FRAMES):
+        for _ in range(SETTLE_FRAMES if settle else 0):
             self.cam.capture_metadata()
+
+    def preview_rgb(self):
+        """The newest small aiming frame (the lores stream) as an RGB array (h, w, 3). Waits for the next frame."""
+        if not self.lores:
+            raise RuntimeError("camera opened without a lores stream (Camera(size, lores=AIM_LORES))")
+        return yuv420_to_rgb(self.cam.capture_array("lores"), *self.lores)
 
     def metadata(self):
         return self.cam.capture_metadata()
@@ -234,6 +275,67 @@ def differences(asked, reported):
             if abs(got - want) > TOLERANCE * want:
                 out.append(f"{name} asked {want:.3f}, got {got:.3f}")
     return out
+
+
+# ---------------------------------------------------------------------------------------------------------
+# The aiming preview: controls while aiming, and the small YUV frames -> RGB
+# ---------------------------------------------------------------------------------------------------------
+
+def aim_controls(s):
+    """
+    Camera controls while AIMING: focus locked where `focus` put it (so the preview is as sharp as the photo will
+    be), white balance locked to the photo's gains (same colours), but auto exposure ON, because the aiming light
+    is dimmer than the photo's, and no frame longer than 1/10 s (a smooth preview).
+    """
+    if "lens_position" not in s:
+        sys.exit("settings have no focus yet: run `focus` first")
+    c = {"AfMode": "manual", "LensPosition": float(s["lens_position"]), "AeEnable": True,
+         "FrameDurationLimits": AIM_FRAME_LIMITS_US}
+    if "colour_gains" in s:
+        c.update({"AwbEnable": False, "ColourGains": tuple(float(g) for g in s["colour_gains"])})
+    else:                                        # `settings` not run yet: let white balance float while aiming
+        c["AwbEnable"] = True
+    return c
+
+
+def yuv420_to_rgb(a, w, h):
+    """
+    One YUV420 frame, as Picamera2's capture_array("lores") returns it (a 2-D uint8 array: h rows of Y, then the
+    U plane and the V plane, each a quarter of the size, packed into rows of the same stride), -> RGB (h, w, 3).
+
+    Y is brightness per pixel; U and V are colour differences (blue - Y, red - Y), stored once per 2 x 2 block.
+    The Pi's still configuration uses full-range BT.601 (sYCC, like JPEG), so:
+        R = Y + 1.402 (V - 128)
+        G = Y - 0.344136 (U - 128) - 0.714136 (V - 128)
+        B = Y + 1.772 (U - 128)
+    A row may be padded beyond w ("stride"); the padding is cut off here.
+    """
+    a = np.asarray(a)
+    stride = a.shape[1]
+    y = a[:h, :w].astype(np.float32)
+    # U: h/2 rows of w/2 values, with a stride of stride/2 -> packed into h/4 full rows of `stride` bytes
+    chroma = a[h:h + h // 2].reshape(-1)
+    half = (h // 2) * (stride // 2)
+    u = chroma[:half].reshape(h // 2, stride // 2)[:, :w // 2].astype(np.float32) - 128
+    v = chroma[half:2 * half].reshape(h // 2, stride // 2)[:, :w // 2].astype(np.float32) - 128
+    u = u.repeat(2, 0).repeat(2, 1)[:h, :w]      # one colour value per 2 x 2 block -> per pixel
+    v = v.repeat(2, 0).repeat(2, 1)[:h, :w]
+    rgb = np.stack([y + 1.402 * v, y - 0.344136 * u - 0.714136 * v, y + 1.772 * u], -1)
+    return np.clip(rgb + 0.5, 0, 255).astype(np.uint8)
+
+
+def rgb_to_yuv420(rgb):
+    """The reverse (for the check only): RGB (h, w, 3) -> the packed YUV420 array the camera would hand out."""
+    rgb = np.asarray(rgb, dtype=np.float32)
+    h, w = rgb.shape[:2]
+    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+    y = 0.299 * r + 0.587 * g + 0.114 * b
+    u = (b - y) / 1.772 + 128
+    v = (r - y) / 1.402 + 128
+    def pool(c):                                 # average each 2 x 2 block
+        return c.reshape(h // 2, 2, w // 2, 2).mean(axis=(1, 3))
+    planes = [np.clip(p + 0.5, 0, 255).astype(np.uint8) for p in (y, pool(u), pool(v))]
+    return np.concatenate([planes[0], planes[1].reshape(h // 4, w), planes[2].reshape(h // 4, w)], axis=0)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -338,7 +440,7 @@ class PretendCamera:
         rng = np.random.default_rng(0)
         self.base = rng.random((120, 200)).astype(np.float32) * 255
 
-    def set(self, controls):
+    def set(self, controls, settle=True):
         self.c.update(controls)
 
     def metadata(self):
@@ -369,6 +471,10 @@ class PretendLights:
         self.state = which
         self.history.append(which)
 
+    def dim(self, level):
+        self.state = f"white {round(100 * level)}%" if level > 0 else None
+        self.history.append(self.state)
+
     def close(self):
         self.only(None)
 
@@ -386,6 +492,7 @@ class FileCamera:
 
     def __init__(self, source, sharp_at=9.0):
         self.source, self.sharp_at, self.c, self.i = source, sharp_at, {}, 0
+        self.lores, self._small, self.t0 = None, {}, time.monotonic()
         if source == "synthetic":
             self.names = [f"synthetic_{k}" for k in range(8)]
         else:
@@ -411,7 +518,7 @@ class FileCamera:
     def lens_range(self):
         return (0.0, 15.0)
 
-    def set(self, controls):
+    def set(self, controls, settle=True):
         self.c.update(controls)
 
     def metadata(self):
@@ -430,20 +537,47 @@ class FileCamera:
         self.i += 1
         return img, self.metadata()
 
+    def preview_rgb(self):
+        """
+        The aiming preview: the picture the NEXT shot will hand out, shrunk to `lores` (set by the caller, e.g.
+        640 wide with the frames' own shape), blurred like a shot at this lens position, and shifted by a slow
+        made-up hand tremor of ~1.5% of the width, so the screen moves as a live camera would. ~14 frames/s.
+        """
+        from PIL import Image
+        k = self.i % len(self.names)
+        if k not in self._small:                 # decode each (big) saved frame once
+            self._small = {k: self._picture(k).resize(self.lores, Image.Resampling.BILINEAR)}
+        img = self._blurred(self._small[k])
+        t = time.monotonic() - self.t0
+        amp = 0.015 * self.lores[0]
+        dx, dy = amp * np.sin(1.3 * t), amp * np.sin(0.9 * t + 1.0)
+        img = img.transform(img.size, Image.Transform.AFFINE, (1, 0, -dx, 0, 1, -dy), Image.Resampling.BILINEAR)
+        time.sleep(max(0.0, 1 / 14 - (time.monotonic() - self.t0 - t)))   # about the real camera's frame rate
+        return np.asarray(img)
+
     def close(self):
         pass
 
 
 class PrintLights:
-    """`--fake`: pretend lights that say what a real rig would switch."""
+    """`--fake`: pretend lights that say what a real rig would switch (and remember it in `history`)."""
 
     def __init__(self):
-        self.state = None
+        self.state, self.history = None, []
 
     def only(self, which):
         if which != self.state:
             print(f"  [pretend lights] {which or 'all'} {'on' if which else 'off'}")
         self.state = which
+        self.history.append(which)
+
+    def dim(self, level):
+        """Aiming light: the white LED at `level` (0..1)."""
+        state = f"white {round(100 * level)}%" if level > 0 else None
+        if state != self.state:
+            print(f"  [pretend lights] {state + ' (aiming)' if state else 'all off'}")
+        self.state = state
+        self.history.append(state)
 
     def close(self):
         self.only(None)
@@ -506,6 +640,38 @@ def _checks():
         results["--fake folder: focus finds the pretend best focus, shots cycle the saved pictures, log clean"] = (
             abs(best2 - 9.0) <= 0.1 and len(shots) == 3 and np.abs(first - orig).mean() < 1.0
             and all(r["warnings"] == "" for r in fake_rows) and flights.state is None)
+        # Aiming: the controls keep focus and white balance locked but let exposure follow the dim light; the
+        # pretend camera's preview is the next shot's picture, small; dimming is remembered, and the shot is full.
+        aim = aim_controls(load_settings(settings2))
+        fcam.lores = (320, 180)
+        prev = fcam.preview_rgb()
+        nxt = np.asarray(Image.open(os.path.join(saved, f"f{fcam.i % 2}.png")).resize((320, 180)), dtype=np.int16)
+        flights.dim(AIM_LIGHT)
+        dimmed = flights.state
+        do_shoot(fcam, flights, settings2, os.path.join(tmp, "fake_frames"), "U002", settle_s=0)
+        results["aiming: focus + white balance locked, exposure free (<= 1/10 s); preview = next shot, small"] = (
+            aim["AeEnable"] is True and aim["AwbEnable"] is False and aim["LensPosition"] == best2
+            and aim["FrameDurationLimits"][1] <= 100_000 and prev.shape == (180, 320, 3)
+            and np.abs(prev.astype(np.int16) - nxt).mean() < 12 and dimmed == "white 25%"
+            and flights.history[-2:] == ["white", None])
+    # The camera's small aiming stream is YUV420: our conversion back to RGB must match the colours (smooth picture;
+    # colour is stored once per 2 x 2 block, so sharp colour edges would blur a little: that is the format).
+    yy, xx = np.mgrid[0:36, 0:64].astype(np.float32)
+    rgb = np.stack([60 + 2.5 * xx, 40 + 4 * yy, 200 - 1.5 * xx - yy], -1).clip(0, 255).astype(np.uint8)
+    packed = rgb_to_yuv420(rgb)
+    back = yuv420_to_rgb(packed, 64, 36)
+    padded = np.zeros((packed.shape[0], 80), np.uint8)               # a row stride wider than the picture
+    y_rows = 36
+    padded[:y_rows, :64] = packed[:y_rows]
+    u_pl, v_pl = packed[36:45].reshape(18, 32), packed[45:54].reshape(18, 32)
+    up, vp = np.zeros((18, 40), np.uint8), np.zeros((18, 40), np.uint8)
+    up[:, :32], vp[:, :32] = u_pl, v_pl
+    padded[36:] = np.concatenate([up.reshape(-1), vp.reshape(-1)]).reshape(-1, 80)
+    back_padded = yuv420_to_rgb(padded, 64, 36)
+    results["aiming: YUV420 -> RGB (full-range BT.601) gives the colours back, also with a padded row stride"] = (
+        back.shape == (36, 64, 3) and np.abs(back.astype(int) - rgb.astype(int)).max() <= 5
+        and np.abs(back.astype(int) - rgb.astype(int)).mean() < 1.5
+        and np.array_equal(back, back_padded))
     return results
 
 

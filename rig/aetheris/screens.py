@@ -370,6 +370,9 @@ SCREENS = {"boot": draw_boot, "ready": draw_ready, "analysing": draw_analysing, 
 
 def render(name, data, t=0.0):
     """Draw screen `name` with `data` at time t -> a 320 x 240 RGB picture."""
+    if name == "aim":                    # the live aiming preview draws itself (cached parts, a live picture)
+        from . import aim
+        return aim.render(data, t)
     c = Canvas()
     SCREENS[name](c, data, t)
     return c.finish()

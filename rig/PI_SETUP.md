@@ -200,6 +200,21 @@ python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.jso
   M = menu, Q = quit). Windows PowerShell: `python rig\aetheris_ui.py demo`.
 - Each `run` writes into `<site>/sessions/ui-<date-time>/` (frames, processed photos, answers.csv); `--out` to choose.
 
+**Aiming (live preview).** Between shots the screen shows what the camera sees, zoomed on the calibrated circle
+(`rig/crop.py calibrate`), under the white LED dimmed to 25% (`--aim-light`): move the print / model eye until the
+glow sits in the ring and the screen says READY, then pull the trigger. FOCUS switches the aiming light off and on;
+it also goes off by itself after 30 s without a press (`--aim-timeout`). Full brightness only for the photo, with the
+locked settings, as before. `--no-aim` = the old still screen. Model eye only. Two Pi settings help it run smoothly:
+
+```bash
+sudo sed -i 's/$/ spidev.bufsiz=65536/' /boot/firmware/cmdline.txt     # once: whole SPI frames per call; then reboot
+python rig/aetheris_ui.py bench          # how long each step of a preview frame takes on this Pi
+```
+
+Bench check once the LED is wired: in the aiming preview there should be no dark bands across the picture (if there
+are, the LED's PWM beats with the rolling shutter: try `--aim-light 1` to confirm, and tell Claude), and a photo
+taken after aiming should look exactly like one taken with `capture.py shoot` (capture_log.csv shows no warnings).
+
 Start at power-on (optional): copy `rig/aetheris/aetheris-ui.service` to `/etc/systemd/system/`, change its paths
 if yours differ, then `sudo systemctl enable --now aetheris-ui`. With `--allow-shutdown` in it, the menu's
 "Shut down" powers the Pi off cleanly (pulling the power can damage the SD card).

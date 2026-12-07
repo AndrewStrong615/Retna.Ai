@@ -5,6 +5,7 @@ Buttons (the handheld has two: the TRIGGER under the index finger and the FOCUS 
 
     screen      TRIGGER                       FOCUS (short)            FOCUS held ~1 s
     boot        -                             -                        -
+    aim         take the photo                aiming light off / on    menu
     ready       take the photo                session summary          menu
     analysing   - (busy)                      -                        -
     result      next print (RETAKE: shoot     retake this print        menu
@@ -16,6 +17,11 @@ Buttons (the handheld has two: the TRIGGER under the index finger and the FOCUS 
 Threads: the engine's slow work (loading the model, taking and scoring a photo, ~1.8 s on the Pi 4) runs on a
 worker thread, so the screen keeps animating. The worker never touches the app's state: it puts messages on a
 queue, and update() (main thread) applies them. All screen changes therefore happen on one thread.
+
+Aiming (aim.py): with an engine that can aim, "aim" replaces "ready": the live camera picture with a ring to line the
+print up in, under a dimmed light. Leaving the screen (shot, menu) switches the light off; coming back switches it on.
+After `aim_timeout` seconds without a button press the light goes off by itself and the screen shows PAUSED (FOCUS =
+aim again). The session summary is in the menu (hold FOCUS).
 """
 
 import queue
@@ -25,6 +31,7 @@ import threading
 import time
 
 from . import screens
+from .aim import AIM_TIMEOUT
 from .engines import EngineError
 
 BUTTONS = ("trigger", "focus", "focus_long", "quit")
@@ -40,8 +47,13 @@ def next_print_id(pid):
 
 
 class App:
-    def __init__(self, engine, first_id="P001", names=None, allow_shutdown=False, mode=""):
+    def __init__(self, engine, first_id="P001", names=None, allow_shutdown=False, mode="", aim=True,
+                 aim_timeout=AIM_TIMEOUT):
         self.engine = engine
+        self.can_aim = aim and getattr(engine, "can_aim", False)
+        self.aim_timeout = aim_timeout
+        self.aiming = False                 # the aiming light and preview are on
+        self.last_press = time.monotonic()
         self.names = list(names or [])
         self.pid = self.names.pop(0) if self.names else first_id
         self.allow_shutdown, self.mode = allow_shutdown, mode
@@ -65,12 +77,35 @@ class App:
         if back is not None:
             self.back = back
         self.version += 1
+        self._sync_aim()
+
+    def _sync_aim(self):
+        """Aiming light + preview on exactly while the aim screen is up and not paused (engine.aim never blocks)."""
+        want = self.screen == "aim" and self.data.get("live", False)
+        if want != self.aiming:
+            self.aiming = want
+            self.engine.aim(want)
+            if want:
+                self.last_press = time.monotonic()      # a fresh timeout every time aiming starts
 
     def view(self, now):
         """(screen name, data, animating) for the runner. Animated screens are redrawn every frame."""
         if self.screen == "analysing":
             self.data["elapsed"] = now - self.shot_started
-        return self.screen, self.data, self.screen in ("boot", "ready", "analysing")
+        if self.screen == "aim" and self.aiming:
+            if now - self.last_press > self.aim_timeout:     # nobody pressed anything: light off by itself
+                self.data["live"] = False
+                self.version += 1
+                self._sync_aim()
+            else:
+                self.data.update(self.engine.aim_view())
+                self.data["left_s"] = self.aim_timeout - (now - self.last_press)
+                if self.data.get("error"):                    # the camera failed while aiming: stop, say so
+                    self.data["live"] = False
+                    self.version += 1
+                    self._sync_aim()
+        animating = self.screen in ("boot", "ready", "analysing") or (self.screen == "aim" and self.aiming)
+        return self.screen, self.data, animating
 
     def render(self, now):
         name, data, _ = self.view(now)
@@ -81,9 +116,14 @@ class App:
         return sum(secs) / len(secs) if secs else 1.8
 
     def _ready(self):
+        """Waiting for the next shot: the live aiming screen if the engine can aim, else the plain ready screen."""
         last = self.results[-1] if self.results else None
-        self._set("ready", {"print_id": self.pid, "retake": self.retake,
-                            "last": {"print_id": last.print_id, "answer": last.answer} if last else None})
+        data = {"print_id": self.pid, "retake": self.retake,
+                "last": {"print_id": last.print_id, "answer": last.answer} if last else None}
+        if self.can_aim:
+            self._set("aim", dict(data, live=True))
+        else:
+            self._set("ready", data)
 
     # ---- the worker thread -----------------------------------------------------------------------------
     def _work(self, fn, *args):
@@ -139,6 +179,7 @@ class App:
 
     # ---- buttons -----------------------------------------------------------------------------------------
     def handle(self, button):
+        self.last_press = time.monotonic()                 # any press keeps the aiming light on
         if button == "quit":
             self.done = True
             return
@@ -168,6 +209,17 @@ class App:
             self._shoot_now()
         elif button == "focus":
             self._show_summary()
+
+    def _on_aim(self, button):
+        if button == "trigger":
+            self._shoot_now()                              # _set("analysing") switches the aiming light off
+        elif button == "focus":                            # aiming light off / on (after a camera error: try again)
+            self.data["live"] = not self.data.get("live", False)
+            if self.data["live"]:
+                for k in ("error", "m", "fps"):
+                    self.data.pop(k, None)
+            self.version += 1
+            self._sync_aim()
 
     def _on_result(self, button):
         ans = self.results[-1].answer
@@ -249,13 +301,19 @@ class App:
             self._work(self._start_engine)
 
 
-def run(app, display, inputs, fps=20, idle_fps=5, max_frames=None):
+def run(app, display, inputs, fps=20, idle_fps=5, max_frames=None, aim_fps=15):
     """
     The main loop, the same for every display: read buttons, apply the worker's news, redraw when something
     changed (static screens) or every frame (animated ones), push the picture to the display.
     Returns why it stopped ("quit" / "shutdown" / "frames").
+
+    While aiming the screen redraws at `aim_fps`, and a display that can update part of itself (the LCD: `partial`)
+    gets only the camera square, unless the text and bars beside it changed (aim.chrome_version()): less than half the
+    bytes over SPI per frame.
     """
+    from . import aim
     last_version, frames = None, 0
+    last_shown, last_chrome = None, None             # what the display holds now (screen name, aim text version)
     try:
         while not app.done:
             t_frame = time.monotonic()
@@ -265,14 +323,20 @@ def run(app, display, inputs, fps=20, idle_fps=5, max_frames=None):
             name, data, animating = app.view(t_frame)
             if animating or app.version != last_version:
                 last_version = app.version
-                display.show(screens.render(name, data, t_frame - app.t0))
+                img = screens.render(name, data, t_frame - app.t0)
+                if (name == "aim" and getattr(display, "partial", False) and last_shown == "aim"
+                        and last_chrome == aim.chrome_version()):
+                    display.show(img, box=aim.VIEW_BOX)    # only the camera square changed
+                else:
+                    display.show(img)
+                last_shown, last_chrome = name, aim.chrome_version()
                 frames += 1
             if display.pump() == "quit":
                 app.done = True
             if max_frames and frames >= max_frames:
                 return "frames"
             # Slower redraws while the worker scores: the Pi's 4 cores are busy with the model then.
-            rate = (fps if not app.busy else max(4, fps // 2)) if animating else idle_fps
+            rate = (aim_fps if name == "aim" else fps if not app.busy else max(4, fps // 2)) if animating else idle_fps
             time.sleep(max(0.0, 1.0 / rate - (time.monotonic() - t_frame)))
         # draw the last screen ("Shutting down" / "Goodbye") once
         name, data, _ = app.view(time.monotonic())
