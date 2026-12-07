@@ -30,6 +30,19 @@ measure by more than a small tolerance, or any answer differs.
   python rig/pi_bundle.py build --run runs\\rig1 --tta-run runs\\rig1_tta --images ... --out bundles\\rig1_8view
   python rig/pi_bundle.py check        (CPU self-check on a random network and made-up photos; also in selftest.py)
 
+Heat maps ("where the model looked", heatmap.py's Grad-CAM) for an EXISTING bundle, without touching it:
+  python rig/pi_bundle.py heatmap --bundle bundles\rig1 --run runs\rig1 --images <EyePACS val processed>
+adds two files and changes nothing else (model.onnx, bundle.json, gate.npz and every rig set-up stay valid):
+  model_cam.onnx  the same network as model.onnx with a THIRD output `cam` (N, h, w): the Grad-CAM map, worked out
+                  inside the same pass (heatmap.analytic_cam: no gradients needed), so it costs no extra model run.
+  heatmap.json    its sha256, the model.onnx it belongs to, the colour floor and scale (heatmap.FLOOR_RULE and
+                  SCALE_RULE on --scale-photos random validation eyes of the run: display only, they decide
+                  nothing) and the check: on --n-check
+                  photos, model_cam.onnx's score and features = model.onnx's (so answers cannot change), and its maps
+                  (1 and 8 views, as pi_screen makes them) = PyTorch's own backpropagation Grad-CAM (heatmap.GradCAM).
+  It refuses a bundle that already has heatmap.json, and stops (exit 1, nothing written) if a check fails.
+Copy both files into the bundle folder on the Pi (every copy of that bundle: 1-view and 8-view folders alike).
+
 Then copy the bundle folder to the Pi (USB stick or scp) and run rig/pi_screen.py setup there.
 """
 
@@ -55,6 +68,8 @@ from adapt_site import eval_size_of, load_model  # noqa: E402
 from analyze import validation_choices  # noqa: E402
 from data import make_transforms  # noqa: E402
 from screening import conformal_cutoffs  # noqa: E402
+import heat_overlay  # noqa: E402
+import heatmap as hm_tools  # noqa: E402
 
 EXTENSIONS = (".jpg", ".jpeg", ".png")
 
@@ -73,6 +88,17 @@ class ScoreAndFeatures(nn.Module):
         h = self.model.pool(self.model.stages(self.model.stem(x))).flatten(1)   # quality_check.features()
         score = self.model.head(self.model.dropout(h)).squeeze(1)              # = model(x) in eval mode
         return score, h
+
+
+class ScoreFeaturesCam(ScoreAndFeatures):
+    """ScoreAndFeatures plus the Grad-CAM map of each image (heatmap.analytic_cam), from the same pass."""
+
+    def forward(self, image):
+        x = (image - self.mean) / self.std
+        acts = self.model.stages(self.model.stem(x))
+        h = self.model.pool(acts).flatten(1)
+        score = self.model.head(self.model.dropout(h)).squeeze(1)
+        return score, h, hm_tools.analytic_cam(self.model, acts)
 
 
 def gate_arrays(ref):
@@ -238,6 +264,111 @@ def check_bundle(folder, run, ref, images, n_check, seed, tol, batch):
             "seconds_per_photo_this_cpu": {"pytorch": sec_torch, "pi_path": sec_pi}}
 
 
+def add_heatmap(args):
+    """`heatmap`: model_cam.onnx + heatmap.json for an existing bundle (see the docstring). Returns heatmap.json."""
+    bundle = pi_screen.load_bundle(args.bundle)
+    hm_path = os.path.join(args.bundle, "heatmap.json")
+    if os.path.exists(hm_path):
+        raise SystemExit(f"{args.bundle} already has a heat-map file (heatmap.json).")
+    ckpt_path = os.path.join(args.run, "best.pt")
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    model = load_model(ckpt, torch.device("cpu")).eval()
+    same_ckpt = pi_screen.sha256(ckpt_path) == bundle.get("checkpoint_sha256")
+    if not same_ckpt:
+        print(f"NOTE: {ckpt_path} is not byte-identical to the checkpoint the bundle was built from; the check below "
+              f"decides whether the weights are the same.")
+    size = int(bundle["size"])
+    val = pd.read_csv(os.path.join(args.run, "val_predictions.csv"), converters={"score": float})
+    have = {os.path.splitext(f)[0] for f in os.listdir(args.images) if f.lower().endswith(EXTENSIONS)}
+    val = val[val["image"].astype(str).isin(have)]
+    if len(val) < args.n_check:
+        raise SystemExit(f"Only {len(val)} of the run's validation photos are in {args.images}.")
+
+    # The colour scale, on the run's own validation eyes (plain view, the run's own size).
+    scale, scale_info = hm_tools.measure_scale(model, ckpt, val, args.images, args.scale_photos, args.seed)
+
+    tmp_path = os.path.join(args.bundle, "model_cam.onnx.part")
+    wrapped = ScoreFeaturesCam(model, ckpt["mean"], ckpt["std"]).eval()
+    with torch.no_grad():
+        torch.onnx.export(wrapped, (torch.rand(2, 3, size, size),), tmp_path, input_names=["image"],
+                          output_names=["score", "features", "cam"], opset_version=args.opset, dynamo=False,
+                          dynamic_axes={"image": {0: "batch"}, "score": {0: "batch"}, "features": {0: "batch"},
+                                        "cam": {0: "batch"}})
+    try:
+        check = check_heatmap(bundle, tmp_path, model, ckpt, val, args, scale)
+    except BaseException:
+        os.remove(tmp_path)
+        raise
+    if not check["passed"]:
+        os.remove(tmp_path)
+        print("FAILED: the heat-map model does not reproduce model.onnx / PyTorch's Grad-CAM; nothing written.")
+        sys.exit(1)
+    final = os.path.join(args.bundle, "model_cam.onnx")
+    os.replace(tmp_path, final)
+    info = {"version": 1, "model_file": "model_cam.onnx", "sha256": pi_screen.sha256(final),
+            "base_model_sha256": bundle["model_sha256"], "outputs": ["score", "features", "cam"],
+            "method": "Grad-CAM (Selvaraju et al. 2017) on the last stage, gradient worked out by hand for the "
+                      "pooling + linear head (heatmap.analytic_cam); 8 views: maps turned back and averaged",
+            "grid": list(check["grid"]), "size": size, "scale": scale, "floor": scale_info["floor"],
+            "colour_rule": "each map to its own peak, but at least `floor` (" + hm_tools.FLOOR_RULE + "); `scale` ("
+                           + hm_tools.SCALE_RULE + ") is kept for a fixed-scale display",
+            "scale_info": scale_info,
+            "run": os.path.abspath(args.run), "checkpoint_sha256": pi_screen.sha256(ckpt_path),
+            "checkpoint_same_as_bundle": same_ckpt, "check": check,
+            "made": datetime.datetime.now().isoformat(timespec="seconds"), "torch": str(torch.__version__),
+            "note": "display only: where the evidence the model used sits; not a lesion detector, not a diagnosis"}
+    with open(hm_path, "w") as f:
+        json.dump(info, f, indent=2)
+    print(f"Heat-map file added to {args.bundle}: model_cam.onnx + heatmap.json (colour floor "
+          f"{scale_info['floor']:.4g}, fixed scale {scale:.4g}).")
+    return info
+
+
+@torch.no_grad()
+def check_heatmap(bundle, cam_path, model, ckpt, val, args, scale):
+    """On args.n_check validation photos: model_cam.onnx vs model.onnx (score, features) and vs PyTorch's
+    backpropagation Grad-CAM (1 view and 8 views, as pi_screen makes them)."""
+    rng = np.random.default_rng(args.seed + 1)
+    names = sorted(rng.choice(val["image"].astype(str).to_numpy(), size=args.n_check, replace=False).tolist())
+    base = pi_screen.open_model(bundle)
+    cam_model = pi_screen.OnnxModel(cam_path, cam=True)
+    gc_model = load_model(ckpt, torch.device("cpu")).eval()
+    gc = hm_tools.GradCAM(gc_model)
+    _, tf = make_transforms(bundle["size"], ckpt["mean"], ckpt["std"])
+    d_score = d_feat = d_cam1 = d_cam8 = 0.0
+    sec_base = sec_cam = 0.0
+    grid = None
+    for k, n in enumerate(names):
+        path = next(os.path.join(args.images, n + e) for e in EXTENSIONS if os.path.exists(os.path.join(args.images, n + e)))
+        img = Image.open(path).convert("RGB")
+        x = pi_screen.to_input(img, bundle["size"])
+        t0 = time.perf_counter()
+        s0, f0 = pi_screen.score_photo(base, x, 1)
+        t1 = time.perf_counter()
+        s1, f1, c1 = pi_screen.score_photo_cam(cam_model, x, 1)
+        sec_base += t1 - t0
+        sec_cam += time.perf_counter() - t1
+        d_score, d_feat = max(d_score, float(np.abs(s1 - s0).max())), max(d_feat, float(np.abs(f1 - f0).max()))
+        xt = tf(img).unsqueeze(0)
+        ref1, _ = gc.raw(xt)
+        grid = ref1.shape
+        d_cam1 = max(d_cam1, float(np.abs(c1 - ref1).max()) / scale)
+        if k < args.n_check_8:                    # 8 views: the slow part (8 backward passes per photo in PyTorch)
+            _, _, c8 = pi_screen.score_photo_cam(cam_model, x, 8)
+            ref8 = heat_overlay.combine_views(np.stack([gc.raw(v.contiguous())[0] for v in hm_tools.eight_views(xt)]))
+            d_cam8 = max(d_cam8, float(np.abs(c8 - ref8).max()) / scale)
+    passed = d_score <= args.tol and d_feat <= 1e-3 and d_cam1 <= 1e-3 and d_cam8 <= 1e-3
+    print(f"Heat-map check on {len(names)} validation photos ({min(args.n_check_8, len(names))} with 8 views): "
+          f"model_cam.onnx vs model.onnx score {d_score:.1e}, features {d_feat:.1e}; map vs PyTorch Grad-CAM "
+          f"{d_cam1:.1e} (1 view), {d_cam8:.1e} (8 views) of full heat. CPU s/photo (1 view): model.onnx "
+          f"{sec_base / len(names):.2f}, model_cam.onnx {sec_cam / len(names):.2f}. {'PASSED' if passed else 'FAILED'}")
+    return {"photos": len(names), "photos_8_views": min(args.n_check_8, len(names)), "images": os.path.abspath(args.images),
+            "max_abs_diff": {"score_vs_model_onnx": d_score, "features_vs_model_onnx": d_feat,
+                             "cam_vs_pytorch_1view_of_scale": d_cam1, "cam_vs_pytorch_8views_of_scale": d_cam8},
+            "seconds_per_photo_this_cpu": {"model_onnx": sec_base / len(names), "model_cam_onnx": sec_cam / len(names)},
+            "grid": list(grid), "tolerance_score": args.tol, "passed": bool(passed)}
+
+
 def checks():
     """CPU self-check: a random network + a fitted toy gate, bundled and compared with the PyTorch tools."""
     import tempfile
@@ -333,6 +464,28 @@ def checks():
             check("refuses a folder that already holds a bundle", False)
         except SystemExit:
             check("refuses a folder that already holds a bundle", True)
+        # Heat maps for the 8-view bundle: model_cam.onnx = model.onnx + a Grad-CAM output equal to PyTorch's.
+        hns = argparse.Namespace(bundle=os.path.join(tmp, "b8"), run=run, images=img_dir, scale_photos=40, seed=0,
+                                 n_check=12, n_check_8=3, tol=1e-3, opset=17)
+        with redirect_stdout(StringIO()):
+            info = add_heatmap(hns)
+        c = info["check"]
+        check(f"heatmap: model_cam.onnx gives model.onnx's scores ({c['max_abs_diff']['score_vs_model_onnx']:.1e}) and "
+              f"PyTorch's Grad-CAM ({c['max_abs_diff']['cam_vs_pytorch_1view_of_scale']:.1e} / "
+              f"{c['max_abs_diff']['cam_vs_pytorch_8views_of_scale']:.1e} of full heat, 1 / 8 views)",
+              c["passed"] and info["scale"] > 0)
+        b8 = pi_screen.load_bundle(hns.bundle)
+        hmodel = pi_screen.open_heat_model(b8)
+        check("heatmap: pi_screen opens the heat-map model; the bundle itself is unchanged",
+              hmodel is not None and hmodel.cam and b8["model_sha256"] == pi_screen.sha256(
+                  os.path.join(hns.bundle, "model.onnx")) and pi_screen.open_heat_model(
+                  pi_screen.load_bundle(os.path.join(tmp, "b1"))) is None)
+        try:
+            with redirect_stdout(StringIO()):
+                add_heatmap(hns)
+            check("heatmap: refuses a bundle that already has one", False)
+        except SystemExit:
+            check("heatmap: refuses a bundle that already has one", True)
         os.remove(os.path.join(run, "quality_ref.pt"))
         try:
             with redirect_stdout(StringIO()):
@@ -363,7 +516,18 @@ def main():
     b.add_argument("--alpha-sick", type=float, default=0.05)
     b.add_argument("--alpha-healthy", type=float, default=0.05)
     b.add_argument("--target-sensitivity", type=float, default=0.90)
-    build(ap.parse_args())
+    h = sub.add_parser("heatmap", help="add a heat-map file (model_cam.onnx + heatmap.json) to an existing bundle")
+    h.add_argument("--bundle", required=True, help="bundle folder made by `build`")
+    h.add_argument("--run", required=True, help="the run it was built from (best.pt, val_predictions.csv)")
+    h.add_argument("--images", required=True, help="the run's preprocessed photos (its validation eyes are used)")
+    h.add_argument("--scale-photos", type=int, default=400, help="validation eyes for the colour scale")
+    h.add_argument("--n-check", type=int, default=32)
+    h.add_argument("--n-check-8", type=int, default=6, help="of those, checked with 8 views too (slow in PyTorch)")
+    h.add_argument("--seed", type=int, default=0)
+    h.add_argument("--tol", type=float, default=1e-3, help="largest allowed score difference vs model.onnx")
+    h.add_argument("--opset", type=int, default=17)
+    args = ap.parse_args()
+    (add_heatmap if args.cmd == "heatmap" else build)(args)
 
 
 if __name__ == "__main__":

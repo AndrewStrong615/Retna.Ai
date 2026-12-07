@@ -880,6 +880,9 @@ def test_rig_model():
     import pi_bundle
     check("rig/pi_bundle.py: the Pi path (numpy + ONNX) gives the PyTorch tools' scores, gate and answers",
           pi_bundle.checks())
+    import heatmap
+    check("heatmap.py: hand-written Grad-CAM = PyTorch's backpropagation, 8 views turned back, colours",
+          heatmap.checks())
     import compare_answers
     check("rig/compare_answers.py: answers vs known grades, counted per class", compare_answers.checks())
     check("rig/rig_screen.py: print ids from frame names", rig_screen.print_id("S017_2") == "S017"

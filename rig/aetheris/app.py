@@ -8,7 +8,7 @@ Buttons (the handheld has two: the TRIGGER under the index finger and the FOCUS 
     aim         take the photo                aiming light off / on    menu
     ready       take the photo                session summary          menu
     analysing   - (busy)                      -                        -
-    result      next print (RETAKE: shoot     retake this print        menu
+    result      next print (RETAKE: shoot     retake this print        menu (also: Heat map on/off)
                 the same print again)
     menu        choose                        next item                close
     summary     back                          back                     menu
@@ -64,6 +64,7 @@ class App:
         self.allow_shutdown, self.mode = allow_shutdown, mode
         self.inbox = queue.Queue()          # worker thread -> main thread
         self.results = []                   # this session's Results
+        self.show_heat = True               # result screen: the photo with the heat map (menu: Heat map on/off)
         self.done = False
         self.retake = False                 # the next shot is the same print again
         self.busy = False                   # the worker is loading or shooting
@@ -186,7 +187,7 @@ class App:
                 res = msg[1]
                 self.results.append(res)
                 self.retake = res.answer == "retake"   # a retake keeps the same print id
-                self._set("result", {"result": res.as_view()})
+                self._set("result", {"result": res.as_view(), "show_heat": self.show_heat})
                 if self.web is not None:
                     self._tell_web("result", res.answer, res.print_id, res.frame, res.reason, res.score,
                                    self.web.views_text(res.views_agree, res.views_same_side), res.eye, res.photo,
@@ -271,6 +272,8 @@ class App:
         items = []
         if self.started:
             items += ["Session summary", "Skip to next print"]
+        if getattr(self.engine, "heat_available", False):
+            items.append(f"Heat map: {'on' if self.show_heat else 'off'}")   # where the model looked
         items.append("Shut down" if self.allow_shutdown else "Quit")
         return items + ["Close menu"]
 
@@ -294,6 +297,13 @@ class App:
         elif choice == "Skip to next print":
             self._advance()
             self._ready()
+        elif choice.startswith("Heat map"):
+            self.show_heat = not self.show_heat
+            screen, data = self.menu_from
+            if screen == "result":
+                data = dict(data, show_heat=self.show_heat)
+            self.menu_from = (screen, data)
+            self._close_menu()
         elif choice in ("Shut down", "Quit"):
             verb = "Shut down" if choice == "Shut down" else "Quit"
             self._set("message", {"tone": "warn", "title": f"{verb}?",

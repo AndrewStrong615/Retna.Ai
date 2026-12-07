@@ -146,7 +146,8 @@ def cmd_run(args):
     import capture
     engine = engines.RigEngine(args.site, args.settings, out=args.out, fake=args.fake,
                                white_pin=args.white_pin or capture.WHITE_PIN, threads=args.threads,
-                               aim=not args.no_aim, aim_light=args.aim_light, aim_fps=args.aim_fps)
+                               aim=not args.no_aim, aim_light=args.aim_light, aim_fps=args.aim_fps,
+                               heatmap=not args.no_heatmap)
     go(engine, args, "pretend camera" if args.fake else "", os.path.join(engine.out, "web"))
 
 
@@ -212,7 +213,7 @@ def cmd_render(args):
     os.makedirs(args.out, exist_ok=True)
     shots = []
     from aetheris import aim
-    todo = list(screens.samples(lambda a: engines.demo_photo(a)))
+    todo = list(screens.samples(lambda a: engines.demo_photo(a), engines.demo_heat))
     todo += [(name, "aim", data, 0.0) for name, data in aim.samples(lambda a: engines.demo_photo(a))]
     for name, screen, data, t in todo:
         img = screens.render(screen, data, t)
@@ -416,7 +417,7 @@ def checks():
     photo = lambda a: engines.demo_photo(a, size=160)          # noqa: E731
     # (a) every screen draws, at the panel's size
     ok = True
-    for name, screen, data, t in screens.samples(photo):
+    for name, screen, data, t in screens.samples(photo, engines.demo_heat):
         img = screens.render(screen, data, t)
         ok &= img.size == (theme.W, theme.H) and img.mode == "RGB" and np.asarray(img).std() > 5
     results["screens: every sample screen draws at 320 x 240"] = bool(ok)
@@ -483,16 +484,47 @@ def checks():
     app.handle("focus"); app.handle("trigger")          # "Skip to next print"
     results["flow: hold FOCUS = menu; FOCUS moves, TRIGGER chooses (skip a print)"] = (
         m1 == "menu" and app.screen == "ready" and app.pid == next_print_id(retake_pid))
+    def choose(label):                                   # FOCUS until the item is selected, then TRIGGER
+        for _ in range(len(app.data["items"])):
+            if app.data["items"][app.data["selected"]] == label:
+                break
+            app.handle("focus")
+        app.handle("trigger")
+
     app.handle("focus"); summ = (app.screen, app.data.get("counts"))
     app.handle("trigger")
-    app.handle("focus_long"); app.handle("focus"); app.handle("focus"); app.handle("trigger")
+    app.handle("focus_long"); choose("Quit")
     confirm = app.screen == "message" and app.data.get("confirm") == "Quit"
     app.handle("focus")                                  # no
     back = app.screen
-    app.handle("focus_long"); app.handle("focus"); app.handle("focus"); app.handle("trigger"); app.handle("trigger")
+    app.handle("focus_long"); choose("Quit"); app.handle("trigger")
     results["flow: summary counts; Quit asks first, FOCUS = no, TRIGGER = yes"] = (
         summ[0] == "summary" and sum(summ[1].values()) == 5 and confirm and back == "ready" and app.done
         and not app.shutdown)
+
+    # (d2) heat map: the demo result carries one, the result screen shows it, the menu turns it off and on
+    app = App(engines.DemoEngine(seconds=0.01), first_id="S001")
+    _wait(app)
+    app.handle("trigger"); _wait(app)                    # 1st demo answer: refer, with lesions -> heat
+    res = app.results[-1]
+    with_heat = screens.render("result", app.data)
+    app.handle("focus_long")
+    has_item = "Heat map: on" in app.data["items"]
+    for _ in range(len(app.data["items"])):
+        if app.data["items"][app.data["selected"]].startswith("Heat map"):
+            break
+        app.handle("focus")
+    app.handle("trigger")
+    without = screens.render("result", app.data)
+    off_state = (app.screen, app.show_heat, app.data.get("show_heat"))
+    plain = screens.render("result", {"result": dict(res.as_view(), heat=None)})
+    results["heat map: shown on the result screen; menu 'Heat map' turns it off (plain photo) and back"] = (
+        res.heat is not None and has_item and off_state == ("result", False, False)
+        and np.asarray(with_heat).tobytes() != np.asarray(without).tobytes()
+        and np.asarray(without).tobytes() == np.asarray(plain).tobytes())
+    cold = engines.demo_cam(engines.demo_photo("clear", seed=0))
+    hot = engines.demo_cam(engines.demo_photo("refer", seed=0))
+    results["heat map (demo): lesions give heat, a clear cartoon almost none"] = cold.max() < 0.1 < hot.max()
 
     # (e) start-up errors are shown, not crashed on
     class Broken(engines.DemoEngine):
@@ -804,6 +836,8 @@ def main():
     rn.add_argument("--fake", default=None, metavar="FOLDER", help="pretend camera from the frames in FOLDER")
     rn.add_argument("--white-pin", type=int, default=None, help="BCM pin of the white LED (default capture.py's, 12)")
     rn.add_argument("--threads", type=int, default=None, help="ONNX Runtime threads (default: all cores)")
+    rn.add_argument("--no-heatmap", action="store_true",
+                    help="do not use the bundle's heat-map file (default: use it when there is one)")
     for q in (demo, rn):
         q.add_argument("--display", choices=["window", "lcd", "png"], default="window")
         q.add_argument("--buttons", choices=["gpio", "terminal", "window", "none"], default=None,

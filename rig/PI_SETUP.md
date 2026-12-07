@@ -156,6 +156,21 @@ The gate must be fitted on the SAME run as the model (it reads that model's feat
 on the Pi, with cutoffs chosen on 8-view scores. The build ends with a check: the Pi's numpy + ONNX path must give
 the PyTorch tools' scores, gate decisions and answers on real EyePACS validation photos, or it stops.
 
+### Heat maps ("where the model looked"), optional
+
+```powershell
+python rig/pi_bundle.py heatmap --bundle bundles\rig1 --run runs\rig1 --images $env:USERPROFILE\retina-data\processed_512_enhanced_tight
+```
+
+adds `model_cam.onnx` (the same network with a third output, the Grad-CAM map) and `heatmap.json` to the bundle and
+changes nothing else: model.onnx, bundle.json and every rig set-up stay valid, so no new `setup` is needed. Its check
+shows model_cam.onnx gives model.onnx's scores and features (so the answers do not change) and PyTorch's own
+Grad-CAM maps. The map comes out of the same model pass (about 5% more model time). Copy both files into EVERY folder
+of that bundle on the Pi (e.g. `~/bundles/rig1` and `~/bundles/rig1_8view`: same network, so the same two files).
+Then the Aetheris UI shows the map on the result screen (menu: "Heat map: on/off"; `run --no-heatmap` to skip it),
+and `pi_screen.py screen --heatmaps` writes `<out>/heatmaps/<frame>.png`. A heat map is a visual aid (where the
+evidence the model used sits), not a lesion detector and not a diagnosis.
+
 ## 7. The screen and the buttons (Aetheris UI, `rig/aetheris_ui.py`)
 
 The handheld shows each answer on a 2-inch 240 x 320 SPI LCD (ST7789, Waveshare-style) behind the back "visor",
