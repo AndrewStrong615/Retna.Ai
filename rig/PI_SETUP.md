@@ -21,9 +21,12 @@ Pi 4 2GB, Camera Module 3 (standard), one white LED, 220 Ohm resistor, PN2222 tr
 
 ```
 Pi pin 2 (5 V) ── 220 Ω ── LED long leg (+)   LED short leg (−) ── PN2222 collector
-Pi pin 13 (GPIO27) ── 1 kΩ ── PN2222 base
+Pi pin 32 (GPIO12) ── 1 kΩ ── PN2222 base
 Pi pin 14 (GND) ── PN2222 emitter
 ```
+
+- **The LED is on GPIO12 (pin 32), not GPIO27 (pin 13) as before 2026-12-07**: the handheld's 2-inch LCD uses
+  GPIO27 for its reset line (section 7). If you already wired pin 13, move that one wire to pin 32.
 
 - LED current: (5 V − ~3.1 V LED − ~0.2 V transistor) / 220 Ω ≈ 8 mA, safely under a 5 mm LED's 20 mA.
 - Base current: (3.3 V − 0.7 V) / 1 kΩ ≈ 2.6 mA, plenty to switch the transistor fully on.
@@ -67,7 +70,7 @@ scp -r <bundle folder, e.g. rig1_pi_bundle> <user>@retina-pi.local:~/bundles/rig
 5. On the Pi: `cd ~/Retna.Ai && source ~/rig-venv/bin/activate`, then `python rig/pi_screen.py check` and
    `python rig/capture.py check` (no camera needed; every line should say PASS).
 
-Light test: `python -c "from gpiozero import LED; import time; l = LED(27); l.on(); time.sleep(2); l.off()"`.
+Light test: `python -c "from gpiozero import LED; import time; l = LED(12); l.on(); time.sleep(2); l.off()"`.
 
 ## 3. At the rig (every new build: camera, lens, LED or focus moved)
 
@@ -152,3 +155,51 @@ The gate must be fitted on the SAME run as the model (it reads that model's feat
 `--tta-run runs\rig1_tta` (after `python tta.py --run runs\rig1 ...`) for an 8-view bundle: about 8x slower per photo
 on the Pi, with cutoffs chosen on 8-view scores. The build ends with a check: the Pi's numpy + ONNX path must give
 the PyTorch tools' scores, gate decisions and answers on real EyePACS validation photos, or it stops.
+
+## 7. The screen and the buttons (Aetheris UI, `rig/aetheris_ui.py`)
+
+The handheld shows each answer on a 2-inch 240 x 320 SPI LCD (ST7789, Waveshare-style) behind the back "visor",
+and has two buttons: the **trigger** (the lever microswitch under the index finger) and the **focus** button (thumb).
+The UI runs on top of `rig/pi_screen.py`: same answers, same answers.csv and rig_log.csv as `live`.
+
+Wiring (BCM GPIO, physical pin in brackets). Nothing here clashes with the camera ribbon or the LED (GPIO12):
+
+| Part | Wire | Pi pin |
+|---|---|---|
+| LCD | VCC / GND | 3.3 V (1) / GND (6) |
+| LCD | DIN / CLK / CS | GPIO10 MOSI (19) / GPIO11 SCLK (23) / GPIO8 CE0 (24) |
+| LCD | DC / RST / BL | GPIO25 (22) / GPIO27 (13) / GPIO18 (12) |
+| Trigger microswitch | COM / NO | GND (34) / GPIO5 (29) |
+| Focus button | either leg / other leg | GND (39) / GPIO6 (31) |
+| White LED transistor base (1 kΩ) | | GPIO12 (32) |
+
+The buttons need no resistors (the Pi's own pull-ups). The halo LED strip, if fitted later, can use GPIO13 (33).
+
+Once, on the Pi:
+
+```bash
+sudo raspi-config nonint do_spi 0         # turn SPI on, then: sudo reboot
+sudo apt install -y python3-spidev fonts-inter
+cd ~/Retna.Ai && git pull && source ~/rig-venv/bin/activate
+python rig/aetheris_ui.py check           # every line PASS (no screen or camera needed)
+python rig/aetheris_ui.py fonts           # should list Inter
+```
+
+Try it (Ctrl-C or `q` + Enter to stop):
+
+```bash
+python rig/aetheris_ui.py demo --display lcd --buttons terminal       # made-up answers; Enter = trigger, f = focus, m = menu
+python rig/aetheris_ui.py demo --display lcd                          # same, with the real buttons
+python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.json --display lcd --first S001
+python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.json --display lcd --fake frames/session1   # no camera yet
+```
+
+- Picture upside down: add `--lcd-rotate 270`. Colours negative: `--lcd-no-invert`. Red and blue swapped: `--lcd-bgr`.
+  Noise or stripes: `--lcd-mhz 20`.
+- On a desktop (Pi desktop, Windows, Mac): leave out `--display lcd` to get a window (Space = trigger, F = focus,
+  M = menu, Q = quit). Windows PowerShell: `python rig\aetheris_ui.py demo`.
+- Each `run` writes into `<site>/sessions/ui-<date-time>/` (frames, processed photos, answers.csv); `--out` to choose.
+
+Start at power-on (optional): copy `rig/aetheris/aetheris-ui.service` to `/etc/systemd/system/`, change its paths
+if yours differ, then `sudo systemctl enable --now aetheris-ui`. With `--allow-shutdown` in it, the menu's
+"Shut down" powers the Pi off cleanly (pulling the power can damage the SD card).

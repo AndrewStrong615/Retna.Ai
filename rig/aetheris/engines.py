@@ -1,0 +1,240 @@
+"""
+Where the answers come from. The app (app.py) only talks to an Engine:
+
+    engine.start(status)            load what is needed; status("Loading the model") shows on the boot screen.
+                                    Raise EngineError(title, message) to show a message screen instead.
+    engine.shoot(print_id, stage)   take ONE photo of the print and answer it. Call stage("capture"),
+                                    stage("prepare"), stage("analyse", photo) as it goes (the analysing screen
+                                    follows along); return a Result.
+    engine.stop()                   lights off, camera closed.
+
+Two engines:
+  DemoEngine  no model, no camera, no files: made-up retina pictures and a fixed list of answers, with the real
+              timing (~1.8 s per photo). For trying the UI on any computer.
+  RigEngine   the real thing, rig/pi_screen.py's own steps: capture.py shoots with the locked settings (or `--fake`
+              hands out saved frames), pi_screen.measure_frame crops, preprocesses and scores it, answer_rows applies
+              the quality gate and the three answers, finish() writes answers.csv and the site's rig_log.csv.
+              Every number and rule is pi_screen.py's: the UI only shows them.
+"""
+
+import datetime
+import math
+import os
+import sys
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RIG = os.path.dirname(HERE)
+
+
+class EngineError(Exception):
+    """A problem to show on the screen (title, message), e.g. "Rig not set up"."""
+
+    def __init__(self, title, message):
+        super().__init__(f"{title}: {message}")
+        self.title, self.message = title, message
+
+
+@dataclass
+class Result:
+    print_id: str
+    frame: str
+    answer: str                    # clear / refer / unsure_refer / retake
+    reason: str = ""               # the gate's reason when answer == "retake"
+    score: float = None            # standardized score (8-view mean if the bundle has 8 views)
+    tiers: tuple = None            # (t_sick, t_healthy): below t_sick = clear, above t_healthy = refer
+    views_agree: bool = True
+    seconds: float = 0.0
+    photo: object = field(default=None, repr=False)   # the processed photo (PIL), as the model saw it
+
+    def as_view(self):
+        return {"answer": self.answer, "reason": self.reason, "score": self.score, "tiers": self.tiers,
+                "views_agree": self.views_agree, "seconds": self.seconds, "print_id": self.print_id,
+                "photo": self.photo}
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Made-up retina pictures (no dataset photo is needed or shipped)
+# ---------------------------------------------------------------------------------------------------------
+
+def demo_photo(kind="clear", size=320, seed=0):
+    """
+    A cartoon of a processed fundus photo (black outside the eye, as preprocess.py's output): an orange-red disc,
+    darker towards the edge, a bright optic disc, branching vessels; "refer" adds red blots and yellow exudates,
+    "unsure_refer" a few, "retake" blurs it. For demos and previews only: it means nothing medically.
+    """
+    rng = np.random.default_rng(seed + {"clear": 0, "refer": 1, "unsure_refer": 2, "retake": 3}.get(kind, 0))
+    s = size
+    yy, xx = np.mgrid[0:s, 0:s].astype(np.float32)
+    cx = cy = (s - 1) / 2
+    R = s * 0.47
+    rr = np.hypot(xx - cx, yy - cy) / R
+    base = np.array([196, 92, 48], np.float32)                 # warm orange-red background
+    shade = np.clip(1.08 - 0.55 * rr ** 2.2, 0, 1)[..., None]  # darker at the rim
+    img = base * shade
+    # the optic disc: bright yellowish, off to one side, with the macula (darker) on the other
+    ox, oy = cx + s * 0.22, cy - s * 0.03
+    od = np.exp(-(((xx - ox) / (s * 0.065)) ** 2 + ((yy - oy) / (s * 0.075)) ** 2))[..., None]
+    img = img * (1 - od) + np.array([250, 214, 150], np.float32) * od
+    mac = np.exp(-(((xx - (cx - s * 0.12)) / (s * 0.09)) ** 2 + ((yy - cy) / (s * 0.09)) ** 2))[..., None]
+    img = img * (1 - 0.35 * mac)
+    pic = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(pic)
+    # vessels: wandering lines leaving the optic disc up and down, thinning as they go
+    for k in range(7):
+        # mostly towards the macula (left), curving up or down; a couple to the right
+        side = math.pi if k < 5 else 0.0
+        ang = side + (1 if k % 2 else -1) * rng.uniform(0.35, 1.25)
+        x, y, w = ox, oy, s * 0.016
+        for _ in range(28):
+            ang += rng.normal(0, 0.18)
+            nx, ny = x + math.cos(ang) * s * 0.022, y + math.sin(ang) * s * 0.022
+            d.line((x, y, nx, ny), fill=(128, 34, 26), width=max(1, int(w)))
+            x, y, w = nx, ny, w * 0.95
+            if math.hypot(x - cx, y - cy) > R:
+                break
+    n_lesions = {"refer": 26, "unsure_refer": 6}.get(kind, 0)
+    for _ in range(n_lesions):                               # red dots / blots
+        a, rad = rng.uniform(0, 2 * math.pi), R * math.sqrt(rng.uniform(0.02, 0.6))
+        x, y, r = cx + rad * math.cos(a), cy + rad * math.sin(a), rng.uniform(1.2, 3.6) * s / 320
+        d.ellipse((x - r, y - r, x + r, y + r), fill=(110, 20, 18))
+    for _ in range(n_lesions // 2):                          # hard exudates: small yellow flecks
+        a, rad = rng.uniform(0, 2 * math.pi), R * math.sqrt(rng.uniform(0.02, 0.4))
+        x, y, r = cx - s * 0.08 + rad * math.cos(a), cy + rad * math.sin(a), rng.uniform(1.0, 2.6) * s / 320
+        d.ellipse((x - r, y - r, x + r, y + r), fill=(246, 214, 112))
+    if kind == "retake":
+        pic = pic.filter(ImageFilter.GaussianBlur(s / 70))
+    mask = Image.new("L", (s, s), 0)
+    ImageDraw.Draw(mask).ellipse((cx - R, cy - R, cx + R, cy + R), fill=255)
+    out = Image.new("RGB", (s, s), (0, 0, 0))
+    out.paste(pic, (0, 0), mask.filter(ImageFilter.GaussianBlur(1)))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------
+# DemoEngine: no model, no camera
+# ---------------------------------------------------------------------------------------------------------
+
+DEMO_SCRIPT = [("refer", 2.31, ""), ("clear", -1.62, ""), ("unsure_refer", 0.21, ""), ("retake", 0.0, "low_detail"),
+               ("clear", -0.94, ""), ("refer", 1.12, ""), ("clear", -2.05, ""), ("retake", 0.0, "unusual_eye_area")]
+
+
+class DemoEngine:
+    name = "demo"
+    session_name = "demo"
+
+    def __init__(self, photos=None, seconds=1.8, script=DEMO_SCRIPT):
+        self.photos_dir, self.seconds, self.script, self.k = photos, seconds, script, 0
+        self.files = []
+        self.views = 1
+
+    def start(self, status):
+        status("Starting the demo")
+        if self.photos_dir:
+            exts = (".png", ".jpg", ".jpeg")
+            self.files = sorted(f for f in os.listdir(self.photos_dir) if f.lower().endswith(exts))
+        time.sleep(min(0.6, self.seconds / 3))      # a moment on the boot screen
+
+    def shoot(self, print_id, stage):
+        t0 = time.perf_counter()
+        answer, score, reason = self.script[self.k % len(self.script)]
+        stage("capture")
+        time.sleep(0.25 * self.seconds)
+        stage("prepare")
+        time.sleep(0.15 * self.seconds)
+        if self.files:
+            photo = Image.open(os.path.join(self.photos_dir, self.files[self.k % len(self.files)])).convert("RGB")
+        else:
+            photo = demo_photo(answer, seed=self.k)
+        stage("analyse", photo)
+        time.sleep(0.6 * self.seconds)
+        self.k += 1
+        return Result(print_id, f"{print_id}_demo", answer, reason, score, (-0.40, 0.55), answer != "unsure_refer",
+                      time.perf_counter() - t0, photo)
+
+    def stop(self):
+        pass
+
+
+# ---------------------------------------------------------------------------------------------------------
+# RigEngine: the real screener (rig/pi_screen.py + rig/capture.py)
+# ---------------------------------------------------------------------------------------------------------
+
+class RigEngine:
+    name = "rig"
+
+    def __init__(self, site, settings, out=None, fake=None, white_pin=None, threads=None):
+        self.site_dir, self.settings, self.fake, self.threads = site, settings, fake, threads
+        self.white_pin = white_pin
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        self.out = out or os.path.join(site, "sessions", f"ui-{stamp}")
+        self.session_name = os.path.basename(os.path.normpath(self.out))
+        self.cam = self.lights = None
+        self.views = 1
+
+    def start(self, status):
+        sys.path.insert(0, RIG)
+        import capture
+        import pi_screen
+        self.capture, self.ps = capture, pi_screen
+        if not os.path.exists(os.path.join(self.site_dir, "site.json")):
+            raise EngineError("Rig not set up", f"No site.json in {self.site_dir}. Run rig/pi_screen.py setup with "
+                                                "200 set-up prints first (rig/PI_SETUP.md).")
+        if not os.path.exists(self.settings):
+            raise EngineError("No camera settings", f"{self.settings} is missing. Run rig/capture.py focus and "
+                                                    "settings first (rig/PI_SETUP.md).")
+        status("Checking the model")
+        try:
+            self.site, self.bundle = pi_screen.load_site(self.site_dir)
+        except SystemExit as e:                     # pi_screen speaks in SystemExit; show it on the screen
+            raise EngineError("Model check failed", str(e))
+        self.views = self.bundle["views"]
+        status("Loading the model")
+        try:
+            self.model = pi_screen.open_model(self.bundle, self.threads)
+        except SystemExit as e:
+            raise EngineError("Model check failed", str(e))
+        except ImportError:
+            raise EngineError("ONNX Runtime missing", "pip install onnxruntime in the venv (rig/PI_SETUP.md).")
+        status("Opening the camera" if not self.fake else "Opening the pretend camera")
+        try:
+            self.lights = capture.PrintLights() if self.fake else capture.Lights(self.white_pin or capture.WHITE_PIN)
+            self.cam = capture.FileCamera(self.fake) if self.fake else capture.Camera(capture.FULL_SIZE)
+        except SystemExit as e:
+            raise EngineError("Camera problem", str(e))
+        except Exception as e:                       # no camera cable, picamera2 missing, pin busy, ...
+            raise EngineError("Camera problem", f"{type(e).__name__}: {e}")
+        self.frames_dir = os.path.join(self.out, "frames")
+        self.keep = os.path.join(self.out, "processed")
+        os.makedirs(self.keep, exist_ok=True)
+
+    def shoot(self, print_id, stage):
+        ps, t0 = self.ps, time.perf_counter()
+        name = ps.next_free(self.frames_dir, print_id)
+        stage("capture")
+        try:
+            path, = self.capture.do_shoot(self.cam, self.lights, self.settings, self.frames_dir, name)
+        except SystemExit as e:
+            raise EngineError("Capture failed", str(e))
+        stage("prepare")
+        try:
+            measured = ps.measure_frame(path, self.model, self.bundle, self.site["calib"], self.keep,
+                                        on_prepared=lambda img: stage("analyse", img))
+        except Exception as e:                       # e.g. a frame of another size than the calibration
+            raise EngineError("Could not read the photo", f"{name}: {e}")
+        row, = ps.answer_rows([measured], self.bundle, self.site)
+        ps.finish([row], self.out, self.site_dir)       # answers.csv + the site's rig_log.csv, as `live`
+        photo = Image.open(os.path.join(self.keep, name + ".jpg")).convert("RGB")
+        t = self.site["tiers"]
+        return Result(print_id, name, row["answer"], row["reason"], float(row["score"]),
+                      (t["t_sick"], t["t_healthy"]), bool(row["views_agree"]), time.perf_counter() - t0, photo)
+
+    def stop(self):
+        if self.lights is not None:
+            self.lights.close()
+        if self.cam is not None:
+            self.cam.close()

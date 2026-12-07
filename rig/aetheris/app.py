@@ -1,0 +1,293 @@
+"""
+The Aetheris UI's state machine: which screen is up and what the two buttons do there.
+
+Buttons (the handheld has two: the TRIGGER under the index finger and the FOCUS button under the thumb):
+
+    screen      TRIGGER                       FOCUS (short)            FOCUS held ~1 s
+    boot        -                             -                        -
+    ready       take the photo                session summary          menu
+    analysing   - (busy)                      -                        -
+    result      next print (RETAKE: shoot     retake this print        menu
+                the same print again)
+    menu        choose                        next item                close
+    summary     back                          back                     menu
+    message     the hint on the screen        back                     menu
+
+Threads: the engine's slow work (loading the model, taking and scoring a photo, ~1.8 s on the Pi 4) runs on a
+worker thread, so the screen keeps animating. The worker never touches the app's state: it puts messages on a
+queue, and update() (main thread) applies them. All screen changes therefore happen on one thread.
+"""
+
+import queue
+import re
+import subprocess
+import threading
+import time
+
+from . import screens
+from .engines import EngineError
+
+BUTTONS = ("trigger", "focus", "focus_long", "quit")
+
+
+def next_print_id(pid):
+    """S017 -> S018, P009 -> P010, U1 -> U2; an id without a number at the end gets _2 (A -> A_2)."""
+    m = re.match(r"^(.*?)(\d+)$", pid)
+    if not m:
+        return pid + "_2"
+    head, num = m.groups()
+    return f"{head}{int(num) + 1:0{len(num)}d}"
+
+
+class App:
+    def __init__(self, engine, first_id="P001", names=None, allow_shutdown=False, mode=""):
+        self.engine = engine
+        self.names = list(names or [])
+        self.pid = self.names.pop(0) if self.names else first_id
+        self.allow_shutdown, self.mode = allow_shutdown, mode
+        self.inbox = queue.Queue()          # worker thread -> main thread
+        self.results = []                   # this session's Results
+        self.done = False
+        self.retake = False                 # the next shot is the same print again
+        self.busy = False                   # the worker is loading or shooting
+        self.started = False
+        self.shutdown = False               # set when the user chose "Shut down" in the menu
+        self.version = 0                    # bumped on every change: the runner redraws static screens only then
+        self.t0 = time.monotonic()
+        self._set("boot", {"status": "Starting"})
+        self._work(self._start_engine)
+
+    # ---- what the screen shows -------------------------------------------------------------------------
+    def _set(self, screen, data, back=None):
+        self.screen, self.data = screen, dict(data)
+        self.data.setdefault("count", len(self.results))
+        self.data.setdefault("mode", self.mode)
+        if back is not None:
+            self.back = back
+        self.version += 1
+
+    def view(self, now):
+        """(screen name, data, animating) for the runner. Animated screens are redrawn every frame."""
+        if self.screen == "analysing":
+            self.data["elapsed"] = now - self.shot_started
+        return self.screen, self.data, self.screen in ("boot", "ready", "analysing")
+
+    def render(self, now):
+        name, data, _ = self.view(now)
+        return screens.render(name, data, now - self.t0)
+
+    def expected_seconds(self):
+        secs = [r.seconds for r in self.results[-10:]]
+        return sum(secs) / len(secs) if secs else 1.8
+
+    def _ready(self):
+        last = self.results[-1] if self.results else None
+        self._set("ready", {"print_id": self.pid, "retake": self.retake,
+                            "last": {"print_id": last.print_id, "answer": last.answer} if last else None})
+
+    # ---- the worker thread -----------------------------------------------------------------------------
+    def _work(self, fn, *args):
+        self.busy = True
+
+        def run():
+            try:
+                fn(*args)
+            except EngineError as e:
+                self.inbox.put(("error", e.title, e.message))
+            except Exception as e:                      # anything else: show it rather than freeze
+                self.inbox.put(("error", type(e).__name__, str(e)))
+            finally:
+                self.inbox.put(("idle",))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _start_engine(self):
+        self.engine.start(lambda text: self.inbox.put(("status", text)))
+        self.inbox.put(("started",))
+
+    def _shoot(self, pid):
+        res = self.engine.shoot(pid, lambda stage, photo=None: self.inbox.put(("stage", stage, photo)))
+        self.inbox.put(("result", res))
+
+    def update(self):
+        """Apply what the worker reported since the last call (main thread)."""
+        while True:
+            try:
+                msg = self.inbox.get_nowait()
+            except queue.Empty:
+                return
+            kind = msg[0]
+            if kind == "status" and self.screen == "boot":
+                self._set("boot", {"status": msg[1]})
+            elif kind == "started":
+                self.started = True
+                self._ready()
+            elif kind == "stage" and self.screen == "analysing":
+                self.data["stage"] = msg[1]
+                if msg[2] is not None:
+                    self.data["photo"] = msg[2]
+                self.version += 1
+            elif kind == "result":
+                res = msg[1]
+                self.results.append(res)
+                self.retake = res.answer == "retake"   # a retake keeps the same print id
+                self._set("result", {"result": res.as_view()})
+            elif kind == "error":
+                hint = ("TRIGGER", "back") if self.started else ("TRIGGER", "try again")
+                self._set("message", {"tone": "error", "title": msg[1], "lines": [msg[2]], "hint": hint})
+            elif kind == "idle":
+                self.busy = False
+
+    # ---- buttons -----------------------------------------------------------------------------------------
+    def handle(self, button):
+        if button == "quit":
+            self.done = True
+            return
+        if self.busy or self.screen in ("boot", "analysing"):
+            return                                         # busy: presses are ignored, not queued
+        if button == "focus_long":
+            if self.screen == "menu":
+                self._close_menu()
+            else:
+                self._open_menu()
+            return
+        getattr(self, f"_on_{self.screen}")(button)
+
+    def _shoot_now(self):
+        self.shot_started = time.monotonic()
+        self._set("analysing", {"print_id": self.pid, "stage": "capture", "photo": None, "elapsed": 0.0,
+                                "expected": self.expected_seconds()})
+        self._work(self._shoot, self.pid)
+
+    def _advance(self):
+        """The next print: the next name from --names, else the id counted up."""
+        self.pid = self.names.pop(0) if self.names else next_print_id(self.pid)
+        self.retake = False
+
+    def _on_ready(self, button):
+        if button == "trigger":
+            self._shoot_now()
+        elif button == "focus":
+            self._show_summary()
+
+    def _on_result(self, button):
+        ans = self.results[-1].answer
+        if button == "trigger":
+            if ans == "retake":
+                self._shoot_now()                          # same print, straight away (it is still in place)
+            else:
+                self._advance()
+                self._ready()
+        elif button == "focus" and ans != "retake":       # retake this print on purpose
+            self.retake = True
+            self._ready()
+
+    def _show_summary(self):
+        counts = {}
+        for r in self.results:
+            counts[r.answer] = counts.get(r.answer, 0) + 1
+        secs = [r.seconds for r in self.results]
+        self._set("summary", {"counts": counts, "avg_seconds": sum(secs) / len(secs) if secs else None,
+                              "session": getattr(self.engine, "session_name", "")})
+
+    def _on_summary(self, button):
+        self._ready()
+
+    # ---- menu ---------------------------------------------------------------------------------------------
+    def _menu_items(self):
+        items = []
+        if self.started:
+            items += ["Session summary", "Skip to next print"]
+        items.append("Shut down" if self.allow_shutdown else "Quit")
+        return items + ["Close menu"]
+
+    def _open_menu(self):
+        self.menu_from = (self.screen, self.data)
+        self._set("menu", {"items": self._menu_items(), "selected": 0})
+
+    def _close_menu(self):
+        screen, data = self.menu_from
+        self._set(screen, data)
+
+    def _on_menu(self, button):
+        items, sel = self.data["items"], self.data["selected"]
+        if button == "focus":
+            self.data["selected"] = (sel + 1) % len(items)
+            self.version += 1
+            return
+        choice = items[sel]
+        if choice == "Session summary":
+            self._show_summary()
+        elif choice == "Skip to next print":
+            self._advance()
+            self._ready()
+        elif choice in ("Shut down", "Quit"):
+            verb = "Shut down" if choice == "Shut down" else "Quit"
+            self._set("message", {"tone": "warn", "title": f"{verb}?",
+                                  "lines": ["Answers are already saved. Wait for the screen to go dark "
+                                            "before unplugging." if self.allow_shutdown else
+                                            "Answers are already saved."],
+                                  "hint": ("TRIGGER", verb.lower()), "confirm": choice})
+        else:
+            self._close_menu()
+
+    def _on_message(self, button):
+        confirm = self.data.get("confirm")
+        if confirm and button == "trigger":
+            self._set("message", {"title": "Shutting down" if confirm == "Shut down" else "Goodbye",
+                                  "lines": ["Wait for the green light on the Pi to stop blinking before "
+                                            "unplugging."] if confirm == "Shut down" else []})
+            self.shutdown = confirm == "Shut down"
+            self.done = True
+            return
+        if confirm:                                         # FOCUS = no: back to where the menu was opened
+            self._close_menu()
+            return
+        if self.started:
+            self._ready()
+        elif button == "trigger":                           # start-up failed: try again
+            self._set("boot", {"status": "Trying again"})
+            self._work(self._start_engine)
+
+
+def run(app, display, inputs, fps=20, idle_fps=5, max_frames=None):
+    """
+    The main loop, the same for every display: read buttons, apply the worker's news, redraw when something
+    changed (static screens) or every frame (animated ones), push the picture to the display.
+    Returns why it stopped ("quit" / "shutdown" / "frames").
+    """
+    last_version, frames = None, 0
+    try:
+        while not app.done:
+            t_frame = time.monotonic()
+            for b in inputs.poll():
+                app.handle(b)
+            app.update()
+            name, data, animating = app.view(t_frame)
+            if animating or app.version != last_version:
+                last_version = app.version
+                display.show(screens.render(name, data, t_frame - app.t0))
+                frames += 1
+            if display.pump() == "quit":
+                app.done = True
+            if max_frames and frames >= max_frames:
+                return "frames"
+            # Slower redraws while the worker scores: the Pi's 4 cores are busy with the model then.
+            rate = (fps if not app.busy else max(4, fps // 2)) if animating else idle_fps
+            time.sleep(max(0.0, 1.0 / rate - (time.monotonic() - t_frame)))
+        # draw the last screen ("Shutting down" / "Goodbye") once
+        name, data, _ = app.view(time.monotonic())
+        display.show(screens.render(name, data, time.monotonic() - app.t0))
+        display.pump()
+        return "shutdown" if getattr(app, "shutdown", False) else "quit"
+    finally:
+        try:
+            app.engine.stop()
+        finally:
+            inputs.close()
+            display.close()
+
+
+def power_off():
+    """Shut the Pi down cleanly (only with --allow-shutdown; the user `andrew` may run sudo without a password on
+    Raspberry Pi OS). Pulling the power without this can corrupt the SD card."""
+    subprocess.run(["sudo", "shutdown", "-h", "now"], check=False)

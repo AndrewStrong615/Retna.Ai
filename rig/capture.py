@@ -18,8 +18,9 @@ new "clinic"), every photo must be taken with the same numbers. So:
                (lossless: no JPEG step of our own on top of the camera's processing)
   Then: rig/crop.py calibrate (once) and crop, then preprocess.py with the training photos' flags.
 
-Lights, v1 rig (rig/PI_SETUP.md has the wiring): ONE white LED, switched by a PN2222 transistor from GPIO27
-(physical pin 13): GPIO27 -> 1 kOhm -> transistor base; LED + 220 Ohm from the Pi's 5 V pin to the collector;
+Lights, v1 rig (rig/PI_SETUP.md has the wiring): ONE white LED, switched by a PN2222 transistor from GPIO12
+(physical pin 32; was GPIO27 until 2026-12-07, which the handheld's 2-inch LCD needs for its reset line):
+GPIO12 -> 1 kOhm -> transistor base; LED + 220 Ohm from the Pi's 5 V pin to the collector;
 emitter to ground. `--white-pin` changes the pin. v1 has no IR LED; if one is added later (an earlier build plan
 had IR 850 nm on GPIO17 for aiming in the dark), pass `--ir-pin 17` and `focus --light ir` works again.
 MODEL EYE ONLY: no human eye goes in front of this rig before a light-safety check (ISO 15004-2), an adult
@@ -63,7 +64,7 @@ import time
 import numpy as np
 
 SETTINGS_VERSION = 1
-WHITE_PIN = 27                      # BCM number of the white LED's transistor (physical pin 13)
+WHITE_PIN = 12                      # BCM number of the white LED's transistor (physical pin 32; the LCD uses 27)
 IR_PIN = None                       # v1 has no IR LED (an earlier plan: GPIO17, physical pin 11)
 FULL_SIZE = (4608, 2592)            # Camera Module 3 full sensor
 FOCUS_SIZE = (1152, 648)            # a quarter in each direction: fast frames for the focus sweep
@@ -535,7 +536,7 @@ def add_hardware_args(*parsers):
     for q in parsers:
         q.add_argument("--fake", default=None, metavar="FOLDER",
                        help="no Pi: pretend camera from the pictures in FOLDER ('synthetic' = cartoon frames)")
-        q.add_argument("--white-pin", type=int, default=WHITE_PIN, help="BCM pin of the white LED's transistor (27)")
+        q.add_argument("--white-pin", type=int, default=WHITE_PIN, help=f"BCM pin of the white LED's transistor ({WHITE_PIN})")
         q.add_argument("--ir-pin", type=int, default=IR_PIN, help="BCM pin of an IR LED, if the rig has one")
 
 

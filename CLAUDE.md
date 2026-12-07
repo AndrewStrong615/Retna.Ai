@@ -234,7 +234,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   frame (3% edge margin, black outside, near-black inside lifted to 13 so preprocess.py finds the full circle, turned
   180 degrees since the indirect image is inverted), PNG, refuses a frame of another size; then `preprocess.py --size
   512 --enhance --tight-mask` as for training photos. `check` = CPU checks on made-up rig frames (also in selftest).
-- `rig/capture.py` (on the Pi; picamera2 + gpiozero; v1 wiring: ONE white LED via a PN2222 on GPIO27, `--white-pin`;
+- `rig/capture.py` (on the Pi; picamera2 + gpiozero; v1 wiring: ONE white LED via a PN2222 on GPIO12 (GPIO27 until
+  2026-12-07: the handheld's LCD needs it for its reset line), `--white-pin`;
   no IR LED unless `--ir-pin` is given; every command takes `--fake <folder>|synthetic` = a pretend camera from saved
   pictures + pretend lights, for the laptop): `focus` sweeps LensPosition (clipped to the camera's own reported range)
   (dioptres, coarse 0.5 then fine 0.1, sharpness = hand-written variance of the Laplacian on the centre), `settings`
@@ -267,6 +268,17 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   paired patient bootstrap (OTHER - BASE; rig cost per model); refuses a finished folder. `validate --run R --labels
   runs\exp15\val_predictions.csv --images <EyePACS processed>`: EyePACS validation only, picks the cutoff there and
   writes val_predictions.csv so analyze.py / tta.py / screen.py work. `check` (also in selftest).
+- `rig/aetheris_ui.py` + `rig/aetheris/` (rig arm, handheld "Aetheris"): the device screen UI on top of rig/pi_screen.py.
+  A 2-inch 240x320 ST7789 SPI LCD mounted landscape (UI drawn 320x240, 2x supersampled with Pillow, turned for the
+  panel; hand-written SPI driver: spidev + gpiozero) and two buttons (TRIGGER GPIO5 = shoot / next print, FOCUS GPIO6
+  = retake / summary, held = menu with skip, summary, shut down). Screens: boot, ready, analysing (photo + steps,
+  worker thread), result CLEAR / REFER / UNSURE / RETAKE (plain reason, score on the conformal tier gauge, "bench demo
+  on a print, not a diagnosis"), menu, summary, messages. `demo` (no model or camera, drawn cartoon retinas, real
+  timing), `run --site --settings [--fake frames]` (pi_screen's measure_frame / answer_rows / finish: same answers,
+  answers.csv and rig_log.csv as `live`), `render [--gif]` (previews), `check` (also in selftest: screens, LCD bytes on a
+  pretend SPI bus, button flow, the whole chain with a pretend model and camera). Displays: window (Tk), lcd, png.
+  Pins: LCD DC 25 / RST 27 / BL 18 / CE0; LED GPIO12. Wiring: rig/PI_SETUP.md section 7; autostart unit
+  rig/aetheris/aetheris-ui.service. `pi_screen.measure_frame(on_prepared=)` shows the processed photo early.
 - `rig/rig_screen.py` (rig arm, laptop): raw rig frames in, one answer per photo out. `setup --calib rig_calib.json
   --frames <>= 200 frames of DISTINCT set-up prints> --tta-run runs\rig1_tta --out runs\rig_site1` and `screen --site
   runs\rig_site1 --frames <session> --out <new folder>` chain the project's own tools as separate printed commands:

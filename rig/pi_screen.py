@@ -298,15 +298,19 @@ def print_id(frame):
     return head if head and tail.isdigit() else frame
 
 
-def measure_frame(path, model, bundle, calib, keep_dir=None):
+def measure_frame(path, model, bundle, calib, keep_dir=None, on_prepared=None):
     """A frame file -> dict with the view scores (standardized), features and picture measures. Saves the
-    processed JPEG into keep_dir (the same bytes the model read), so every answer can be looked at later."""
+    processed JPEG into keep_dir (the same bytes the model read), so every answer can be looked at later.
+    on_prepared(img), if given, is called with the processed photo before the model runs (the device screen
+    shows it while the model works: rig/aetheris)."""
     t0 = time.perf_counter()
     name = os.path.splitext(os.path.basename(path))[0]
     img, jpeg = prepare(Image.open(path), calib, bundle["prep"])
     if keep_dir:
         with open(os.path.join(keep_dir, name + ".jpg"), "wb") as f:
             f.write(jpeg)
+    if on_prepared is not None:
+        on_prepared(img)
     views, feats = score_photo(model, to_input(img, bundle["size"]), bundle["views"])
     mean, sd = bundle["scale"]
     area, detail = picture_measures_array(np.asarray(img, dtype=np.float32))
@@ -687,7 +691,7 @@ def _checks():
                 capture.do_settings(fcam, fl_, settings, wait_s=0)
                 live_out = os.path.join(tmp, "live")
                 done = cmd_live(argparse.Namespace(site=ns.out, settings=settings, out=live_out, fake=frames,
-                                                   names=["S001", "S001", "S002"], threads=None, white_pin=27,
+                                                   names=["S001", "S001", "S002"], threads=None, white_pin=12,
                                                    ir_pin=None))
             results["live: shoot -> answer per print, repeats numbered S001_1, S001_2"] = (
                 [r["frame"] for r in done] == ["S001_1", "S001_2", "S002_1"]
@@ -732,7 +736,7 @@ def main():
     lv.add_argument("--out", required=True, help="session folder (frames/, processed/, answers.csv)")
     lv.add_argument("--names", nargs="*", default=None, help="print ids to shoot in order (else asked one by one)")
     lv.add_argument("--fake", default=None, metavar="FOLDER", help="no camera: pretend camera from saved pictures")
-    lv.add_argument("--white-pin", type=int, default=27)
+    lv.add_argument("--white-pin", type=int, default=12, help="BCM pin of the white LED (capture.py's WHITE_PIN)")
     lv.add_argument("--ir-pin", type=int, default=None)
     for p in (s, c, lv):
         p.add_argument("--threads", type=int, default=None, help="ONNX Runtime threads (default: all cores)")
