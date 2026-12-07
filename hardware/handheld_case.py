@@ -28,8 +28,8 @@ lying on its flat cut face, so the curved outside needs no supports.
 It reuses the bench rig parts: Raspberry Pi 4, Camera Module 3 (standard), one
 white 5 mm LED, the borrowed 30 D lens, a USB-C power bank, a 2-inch SPI LCD
 (Waveshare-style 58 x 35 mm board), one 12 mm push button (focus, thumb on the
-back) and a flush trigger to shoot: a panel cut from the grip's own front
-surface, so it looks like part of the grip; press it in with the index finger
+back) and a trigger panel to shoot: set into the grip's front, following its
+curve but standing 3.5 mm proud so it shows from the side; press it in with the index finger
 and it tips on a hidden pin and clicks a small lever microswitch inside.
 
 Side view (model eye on the left, user on the right):
@@ -37,7 +37,7 @@ Side view (model eye on the left, user on the right):
     model eye  eyecup  lens  halo                 head: camera | Pi 4 | screen
        ( )    (====(  (|)  )=|=============(========[cam]  [Pi]   [LCD]\  <- angled visor
                                                       \                /
-                                                       \  grip with   /  <- flush trigger on the front
+                                                       \  grip with   /  <- trigger panel on the front
                                                         \ power bank /
 
 Axes: X = along the optical axis, from the model eye (-X) towards the user
@@ -52,7 +52,7 @@ Printed parts (each exported lying flat for a slicer):
     filter_card  card with two windows for the crossed polarizer squares
     visor        thin black plate glued into the recess on the angled back (frames the screen)
     halo         accent ring, trapped in a groove when the halves close (translucent PETG looks best)
-    trigger      flush trigger panel (part of the grip's surface); tips on a 3 mm pin, clicks a microswitch
+    trigger      trigger panel (grip's surface, 3.5 mm proud); tips on a 3 mm pin, clicks a microswitch
 
 The borrowed lens is NEVER glued or taped: it sits in a slot lined with felt
 (glue the felt to the plastic, not to the lens) and the hatch presses on its
@@ -239,14 +239,15 @@ GRIP_SLICES = [
 GRIP_FOOT_ROUND = 6.0
 
 # ---- Trigger ----------------------------------------------------------------
-# A flush trigger: a panel cut out of the grip's own front surface, with a thin
-# even gap all round (like the buttons on a power drill or a hair dryer), so it
-# reads as part of the grip, not a separate piece sticking out. You press it IN
+# The trigger: a panel set into the grip's front, with a thin even gap all round
+# (like the buttons on a power drill or a hair dryer). Its front is the grip's
+# own curved surface moved TRIGGER_PROUD forwards, so it follows the grip's shape
+# but stands out enough to see from the side and find without looking. You press it IN
 # with the index finger. It tips on a pin hidden near its lower end (a 3 mm
 # steel pin trapped between the two halves, no hole on the outside); a tab on
 # its back then pushes the lever of a small microswitch, which clicks (and tells
 # the Pi "shoot"). The switch's own lever spring pushes the panel back out, and
-# a ledge above the tab stops it flush with the grip.
+# a ledge above the tab stops it at rest.
 # All (x, z) here are in the grip's own frame (see grip_location): x < 0 is the
 # FRONT of the grip (where the finger is), z runs down the grip from its top.
 TRIGGER_W = 20.0                   # width of the panel (sideways)
@@ -627,7 +628,7 @@ def make_shell(outer):
     adds.append(grip_location() * cyl_y(HEAD_BOSS_R, -GRIP_CAV_Y / 2 - 1, GRIP_CAV_Y / 2 + 1, gx, gz))
     # trigger: a pad on the RIGHT wall that the microswitch screws onto, and a
     # ledge just above the panel's tab (the rest stop: the switch's lever
-    # spring pushes the panel out until the tab touches it, flush with the grip)
+    # spring pushes the panel out until the tab touches it: the rest position)
     y_wall = GRIP_CAV_Y / 2 + 1.0
     adds.append(grip_location() * box(SWITCH_X[0], SWITCH_X[1] + 1.0, SWITCH_T / 2 + 0.2, y_wall,
                                       SWITCH_Z[0], SWITCH_Z[1] - 1.0))
