@@ -110,7 +110,7 @@ def state_of(screen, data):
         return ("capture",) if data.get("stage") == "capture" else ("analysing",)
     if screen == "result":
         return ("result", (data.get("result") or {}).get("answer", ""))
-    if screen == "ready":
+    if screen in ("ready", "aim"):                 # the live aiming preview (aim.py) is the ready screen with a camera
         return ("ready", bool(data.get("retake")))
     if screen == "message":
         if data.get("title") in ("Shutting down", "Goodbye"):

@@ -5,6 +5,8 @@ diagnosis. Wiring and Pi set-up: `rig/PI_SETUP.md` section 7.
 
 ![All screens](previews/contact_sheet.jpg)
 
+![Aiming](previews/aim_sheet.jpg)
+
 ## Try it
 
 ```
@@ -13,6 +15,8 @@ python rig/aetheris_ui.py render --out ui_previews [--gif]    # every screen as 
 python rig/aetheris_ui.py check                # CPU checks, also in selftest.py
 python rig/aetheris_ui.py demo --halo preview  # the lit ring drawn beside the screen
 python rig/aetheris_ui.py halo --gif halo.gif --sheet halo.png   # the ring's patterns, no hardware
+
+python rig/aetheris_ui.py bench                # how long each step of an aiming frame takes (run it on the Pi)
 ```
 
 On the Pi with the LCD: add `--display lcd` (buttons on GPIO) or `--display lcd --buttons terminal`.
@@ -29,7 +33,8 @@ Ready screen picks the eye (left / right) that is saved with the next answer. De
 
 | Screen | TRIGGER | FOCUS | FOCUS held 1 s |
 |---|---|---|---|
-| Ready | take the photo | session summary | menu |
+| Aim (live preview) | take the photo | aiming light off / on | menu (has the session summary) |
+| Ready (`--no-aim`) | take the photo | session summary | menu |
 | Result | next print (RETAKE: shoot the same print again) | retake this print | menu |
 | Menu | choose | next item | close |
 
@@ -57,15 +62,60 @@ of one print are saved as S017_1, S017_2 as with `pi_screen.py live`.
 
 Answers calm down after 10 s and stay until the next TRIGGER. Wiring and the part: `rig/PI_SETUP.md` section 9.
 
+## Aiming: the live preview
+
+Between shots the screen is a viewfinder (`aim.py`): a zoomed square of the camera's picture around the calibrated
+circle (rig/crop.py: where the crop will cut), with that circle drawn as a ring. Line the print up until the glow sits
+in the ring; the ring turns green and the screen says READY. If the image is off, an arrow points from its centre to
+the ring's centre. Beside it, four live measures (limits in `aim.AIM_LIMITS`, educated guesses until real rig frames
+exist):
+
+| Measure | What it is | READY when |
+|---|---|---|
+| CENTRE | distance of the image's centre from the ring's centre, in ring radii | <= 8% |
+| SIZE | image radius / ring radius (the model eye's distance from the lens changes it) | 90-110% |
+| FOCUS | sharpness (variance of the Laplacian, as `capture.py focus`) / the best seen on this print | (shown only) |
+| GLARE | share of the ring that is nearly white (reflections the polarizer missed) | <= 0.5% |
+
+Also required: 85% of the ring lit. FOCUS is relative because sharpness depends on the print itself (more vessels =
+more detail); focus is locked, so the bar drops when the print moves away from the distance focus was set for.
+
+Light and heat:
+- While aiming the white LED is dimmed by PWM to 25% (`--aim-light`, 0..1; `--aim-light 1` = full). Full brightness only
+  for the shot, with the locked settings, exactly as `capture.py shoot`.
+- The light switches itself off after 30 s without a button press (`--aim-timeout`); the screen says PAUSED and FOCUS
+  turns it back on. It is also off on every other screen (analysing, answer, menu).
+- MODEL EYE ONLY. A visible light shining steadily into a real eye is a different matter: that needs an infrared aiming
+  light (invisible; the pupil stays open), a camera without an IR-cut filter (Camera Module 3 **NoIR**, not the standard
+  module in the v1 parts) and a light-safety assessment (ISO 15004-2) before anyone's eye goes in front of it.
+- Heat: the v1 LED takes ~9 mA (~45 mW with its resistor): nothing to worry about even at full. The Pi's CPU works
+  harder while previewing; above 75 °C the preview slows to 5 frames/s and the footer says so (the Pi 4 throttles
+  itself at 80 °C).
+
+How it keeps up on the Pi 4 (estimates from `bench` in the cloud, NOT yet measured on the Pi):
+- The camera stays in the photo's own full-resolution mode and also hands out a small 640 x 360 stream (`lores`,
+  YUV420) at ~14 frames/s, so the shot needs no camera restart. A second thread turns it into RGB, cuts the square
+  and measures it.
+- The text and bars on the right are redrawn at most 5 times a second (cached); each frame only the 184 x 184 camera
+  square is drawn, and the LCD is sent only that window: 67.7 kB instead of 153.6 kB over SPI (~14 ms instead of
+  ~31 ms of wire time at 40 MHz).
+- Expected: the camera's ~14 frames/s is the limit, not the screen. The top bar shows the real rate while aiming.
+  `bench` on the Pi gives the real numbers; `spidev.bufsiz=65536` in `/boot/firmware/cmdline.txt` lets spidev send a
+  frame in one call (default: 4,096 bytes per call).
+
+With `--fake <frames>` the pretend camera shows the next frame it will hand out, with a slow made-up hand tremor; in
+`demo` a cartoon aerial image drifts into the ring over ~4 s (`previews/aim_sheet.jpg`, `render --gif` -> aim.gif).
+
 ## How it is built (to extend it)
 
 | File | What it does | Change it to... |
 |---|---|---|
 | `theme.py` | colours, fonts, words on screen | restyle, rename, translate |
 | `screens.py` | one `draw_<name>(c, data, t)` per screen, on a 320 x 240 Canvas | add or redesign a screen |
+| `aim.py` | the live aiming preview: measures, the Viewfinder thread, the aim screen (drawn its own faster way) | change the READY limits, the look of the viewfinder |
 | `app.py` | the state machine: which screen, what each button does; a worker thread for slow work | add a flow (e.g. a settings page) |
 | `engines.py` | `DemoEngine` (made-up) and `RigEngine` (pi_screen.py + capture.py) | another source of answers |
-| `displays.py` | desktop window (Tk), the ST7789 LCD (hand-written SPI driver), PNG | another screen |
+| `displays.py` | desktop window (Tk), the ST7789 LCD (hand-written SPI driver, whole or part of the screen), PNG | another screen |
 | `buttons.py` | GPIO buttons, terminal keys, scripted presses | another input |
 | `halo.py` | the lit ring: one light pattern per state, the WS2812 strip on SPI1 (hand-written), previews | change a pattern or colour (`pattern()`) |
 

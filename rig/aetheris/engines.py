@@ -9,6 +9,11 @@ Where the answers come from. The app (app.py) only talks to an Engine:
                                     follows along); return a Result.
     engine.stop()                   lights off, camera closed.
 
+  and, if engine.can_aim (the live aiming preview, aim.py):
+    engine.aim(on)                  aiming light (dimmed) + live preview on / off. Must not block: it only asks the
+                                    Viewfinder thread. shoot() stops aiming itself (light off) before the photo.
+    engine.aim_view()               the newest preview: {"view", "m" (measures), "fps", "hot", "error", "light"}
+
 Two engines:
   DemoEngine  no model, no camera, no files: made-up retina pictures and a fixed list of answers, with the real
               timing (~1.8 s per photo). For trying the UI on any computer.
@@ -27,6 +32,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
+
+from . import aim as aim_mod
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RIG = os.path.dirname(HERE)
@@ -130,19 +137,37 @@ class DemoEngine:
     name = "demo"
     session_name = "demo"
 
-    def __init__(self, photos=None, seconds=1.8, script=DEMO_SCRIPT):
+    def __init__(self, photos=None, seconds=1.8, script=DEMO_SCRIPT, aim=True, aim_light=0.25):
         self.photos_dir, self.seconds, self.script, self.k = photos, seconds, script, 0
         self.files = []
         self.views = 1
+        self.can_aim, self.aim_light = aim, aim_light
+        self.viewfinder = None
 
     def start(self, status):
         status("Starting the demo")
         if self.photos_dir:
             exts = (".png", ".jpg", ".jpeg")
             self.files = sorted(f for f in os.listdir(self.photos_dir) if f.lower().endswith(exts))
+        if self.can_aim:                            # a cartoon aerial image that settles into the ring
+            self.aim_cam = aim_mod.DemoAimCamera(lambda kind: demo_photo(kind, seed=self.k), self._next_kind())
+            self.viewfinder = aim_mod.Viewfinder(self.aim_cam.grab, aim_mod.DEMO_CIRCLE, temp=lambda: None,
+                                                 on_start=lambda: self.aim_cam.restart(self._next_kind()))
         time.sleep(min(0.6, self.seconds / 3))      # a moment on the boot screen
 
+    def _next_kind(self):
+        return self.script[self.k % len(self.script)][0]
+
+    def aim(self, on):
+        if self.viewfinder is not None:
+            self.viewfinder.start() if on else self.viewfinder.stop()
+
+    def aim_view(self):
+        return dict(self.viewfinder.latest(), light=self.aim_light) if self.viewfinder else {}
+
     def shoot(self, print_id, stage, eye=""):
+        if self.viewfinder is not None:
+            self.viewfinder.stop(wait=True)
         t0 = time.perf_counter()
         answer, score, reason = self.script[self.k % len(self.script)]
         stage("capture")
@@ -161,7 +186,8 @@ class DemoEngine:
                       "5/8" if answer == "unsure_refer" else "8/8", eye)
 
     def stop(self):
-        pass
+        if self.viewfinder is not None:
+            self.viewfinder.close()
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -171,9 +197,12 @@ class DemoEngine:
 class RigEngine:
     name = "rig"
 
-    def __init__(self, site, settings, out=None, fake=None, white_pin=None, threads=None):
+    def __init__(self, site, settings, out=None, fake=None, white_pin=None, threads=None, aim=True, aim_light=None,
+                 aim_fps=15.0):
         self.site_dir, self.settings, self.fake, self.threads = site, settings, fake, threads
         self.white_pin = white_pin
+        self.can_aim, self.aim_light, self.aim_fps = aim, aim_light, aim_fps
+        self.viewfinder = None
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         self.out = out or os.path.join(site, "sessions", f"ui-{stamp}")
         self.session_name = os.path.basename(os.path.normpath(self.out))
@@ -205,18 +234,66 @@ class RigEngine:
         except ImportError:
             raise EngineError("ONNX Runtime missing", "pip install onnxruntime in the venv (rig/PI_SETUP.md).")
         status("Opening the camera" if not self.fake else "Opening the pretend camera")
+        if self.aim_light is None:
+            self.aim_light = capture.AIM_LIGHT
         try:
-            self.lights = capture.PrintLights() if self.fake else capture.Lights(self.white_pin or capture.WHITE_PIN)
-            self.cam = capture.FileCamera(self.fake) if self.fake else capture.Camera(capture.FULL_SIZE)
+            self.lights = capture.PrintLights() if self.fake else capture.Lights(
+                self.white_pin or capture.WHITE_PIN, dimmable=self.can_aim)
+            self.cam = capture.FileCamera(self.fake) if self.fake else capture.Camera(
+                capture.FULL_SIZE, lores=capture.AIM_LORES if self.can_aim else None)
         except SystemExit as e:
             raise EngineError("Camera problem", str(e))
         except Exception as e:                       # no camera cable, picamera2 missing, pin busy, ...
             raise EngineError("Camera problem", f"{type(e).__name__}: {e}")
+        if self.can_aim:
+            self._start_viewfinder()
         self.frames_dir = os.path.join(self.out, "frames")
         self.keep = os.path.join(self.out, "processed")
         os.makedirs(self.keep, exist_ok=True)
 
+    def _start_viewfinder(self):
+        """
+        The aiming preview. The small stream is AIM_LORES (640 x 360) on the real camera; the pretend camera's frames
+        are shrunk to 640 wide with their own shape. The calibrated circle (site.json's copy of rig_calib.json, in
+        full-frame pixels) is scaled to that size: it is where rig/crop.py will cut, so it is the ring to aim at.
+        """
+        capture = self.capture
+        try:
+            s = capture.load_settings(self.settings)
+            controls = capture.aim_controls(s)
+        except SystemExit as e:
+            raise EngineError("Camera settings", str(e))
+        calib = self.site["calib"]
+        fw, fh = calib["frame_size"]
+        if self.fake:
+            self.cam.lores = (capture.AIM_LORES[0], max(2, round(fh * capture.AIM_LORES[0] / fw / 2) * 2))
+        lw, lh = self.cam.lores
+        if abs(lw / lh - fw / fh) > 0.02:
+            raise EngineError("Preview size", f"the preview is {lw}x{lh} but the calibration frames are {fw}x{fh}: "
+                                              "another shape, so the ring would be in the wrong place.")
+        k = lw / fw
+        circle = (calib["center"][0] * k, calib["center"][1] * k, calib["radius"] * k)
+
+        def on_start():                              # (on the Viewfinder's thread)
+            self.cam.set(controls, settle=False)     # focus + white balance locked, exposure follows the dim light
+            self.lights.dim(self.aim_light)
+
+        def on_stop():
+            self.lights.only(None)                   # light OFF first
+            self.cam.set({"FrameDurationLimits": capture.STILL_FRAME_LIMITS_US}, settle=False)
+
+        self.viewfinder = aim_mod.Viewfinder(self.cam.preview_rgb, circle, on_start, on_stop, max_fps=self.aim_fps)
+
+    def aim(self, on):
+        if self.viewfinder is not None:
+            self.viewfinder.start() if on else self.viewfinder.stop()
+
+    def aim_view(self):
+        return dict(self.viewfinder.latest(), light=self.aim_light) if self.viewfinder else {}
+
     def shoot(self, print_id, stage, eye=""):
+        if self.viewfinder is not None:
+            self.viewfinder.stop(wait=True)          # aiming light off, camera free, before the locked shot
         ps, t0 = self.ps, time.perf_counter()
         name = ps.next_free(self.frames_dir, print_id)
         stage("capture")
@@ -239,6 +316,8 @@ class RigEngine:
                       row["views_same_side"], eye)
 
     def stop(self):
+        if self.viewfinder is not None:
+            self.viewfinder.close()
         if self.lights is not None:
             self.lights.close()
         if self.cam is not None:

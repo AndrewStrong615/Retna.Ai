@@ -237,7 +237,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
 - `rig/capture.py` (on the Pi; picamera2 + gpiozero; v1 wiring: ONE white LED via a PN2222 on GPIO12 (GPIO27 until
   2026-12-07: the handheld's LCD needs it for its reset line), `--white-pin`;
   no IR LED unless `--ir-pin` is given; every command takes `--fake <folder>|synthetic` = a pretend camera from saved
-  pictures + pretend lights, for the laptop): `focus` sweeps LensPosition (clipped to the camera's own reported range)
+  pictures + pretend lights, for the laptop; `Camera(size, lores=AIM_LORES)`, `preview_rgb()`, `aim_controls()` and
+  `Lights(dimmable=True).dim()` serve the handheld's aiming preview): `focus` sweeps LensPosition (clipped to the camera's own reported range)
   (dioptres, coarse 0.5 then fine 0.1, sharpness = hand-written variance of the Laplacian on the centre), `settings`
   lets auto exposure/white balance settle once under the white LED and saves the numbers in rig_settings.json, `shoot
   --name printNN [--repeat N]` takes full-resolution lossless PNGs with everything automatic OFF and those numbers,
@@ -292,6 +293,14 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   on SPI1 (data GPIO20, pin 38; `dtoverlay=spi1-1cs,cs0_pin=16`, `core_freq_min=500`), hand-written encoder (6.4 MHz,
   one SPI byte per LED bit), 30% brightness, 400 mA cap. `aetheris_ui.py halo --gif/--sheet` previews; `halo --halo
   spi` tests the strip. Wiring: rig/PI_SETUP.md section 9.
+  Live aiming preview (`rig/aetheris/aim.py`, 2026-12-07): with a camera the "aim" screen replaces "ready": a zoomed
+  square of capture.py's small `lores` stream (640x360 YUV420 next to the full-res photo mode, so the shot is unchanged)
+  around the calibrated circle, READY when the image is centred (<= 8% of the radius), 90-110% of its size, 85% of the
+  ring lit and glare <= 0.5% (guessed limits, `aim.AIM_LIMITS`); FOCUS bar = sharpness / best on this print. White LED
+  dimmed by PWM to 25% while aiming (`--aim-light`; `capture.Lights(dimmable=True)`), off after 30 s without a press
+  (`--aim-timeout`) and on every other screen; full only for the shot. FOCUS on the aim screen = light off/on (summary
+  moved to the menu); `--no-aim` = the old screen. The LCD gets only the 184x184 camera window per frame (partial
+  CASET/RASET update); `bench` times each step. Model eye only. Not yet run on the Pi's camera, LED or panel.
 - `rig/rig_screen.py` (rig arm, laptop): raw rig frames in, one answer per photo out. `setup --calib rig_calib.json
   --frames <>= 200 frames of DISTINCT set-up prints> --tta-run runs\rig1_tta --out runs\rig_site1` and `screen --site
   runs\rig_site1 --frames <session> --out <new folder>` chain the project's own tools as separate printed commands:

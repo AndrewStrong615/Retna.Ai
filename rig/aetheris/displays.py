@@ -145,6 +145,7 @@ class ST7789Display:
     """
 
     WIDTH, HEIGHT = 240, 320
+    partial = True          # show(img, box=...) sends only a part of the screen (the aiming preview uses it)
 
     def __init__(self, dc=25, rst=27, bl=18, bus=0, device=0, speed_hz=40_000_000, rotate=90, invert=True,
                  bgr=False, brightness=1.0):
@@ -185,16 +186,37 @@ class ST7789Display:
         if self.bl is not None:
             self.bl.value = max(0.0, min(1.0, value))
 
-    def show(self, img):
+    def _window(self, x0, y0, x1, y1):
+        """Tell the chip which rectangle of the panel the next pixels fill (columns x0..x1, rows y0..y1, inclusive)."""
+        self.command(0x2A, x0 >> 8, x0 & 0xFF, x1 >> 8, x1 & 0xFF)    # CASET: columns
+        self.command(0x2B, y0 >> 8, y0 & 0xFF, y1 >> 8, y1 & 0xFF)    # RASET: rows
+        self.command(0x2C)                                            # RAMWR: pixels follow
+        self.dc.on()
+
+    def show(self, img, box=None):
+        """
+        The whole screen, or with box = (x0, y0, x1, y1) in the landscape UI's pixels only that part (the rest of the
+        panel keeps what it showed). Every byte costs time on the SPI bus (153,600 for a full screen: ~31 ms at
+        40 MHz), so the aiming preview sends just its camera square.
+        """
+        if box is not None and self.rotate in (90, 270) and img.size == (self.HEIGHT, self.WIDTH):
+            x0, y0, x1, y1 = box
+            part = img.crop(box).rotate(self.rotate, expand=True)
+            W, H = img.size                                   # 320 x 240
+            # Where the UI rectangle lands on the portrait panel. PIL turns counter-clockwise:
+            #   90:  UI (x, y) -> panel (y, W - 1 - x)        270: UI (x, y) -> panel (H - 1 - y, x)
+            if self.rotate == 90:
+                px0, py0 = y0, W - x1
+            else:
+                px0, py0 = H - y1, x0
+            self._window(px0, py0, px0 + part.width - 1, py0 + part.height - 1)
+            self.spi.writebytes2(rgb565(part))
+            return
         if self.rotate:
             img = img.rotate(self.rotate, expand=True)      # PIL turns counter-clockwise
         if img.size != (self.WIDTH, self.HEIGHT):
             img = img.resize((self.WIDTH, self.HEIGHT))
-        x1, y1 = self.WIDTH - 1, self.HEIGHT - 1
-        self.command(0x2A, 0, 0, x1 >> 8, x1 & 0xFF)      # CASET: columns 0..239
-        self.command(0x2B, 0, 0, y1 >> 8, y1 & 0xFF)      # RASET: rows 0..319
-        self.command(0x2C)                                # RAMWR: pixels follow
-        self.dc.on()
+        self._window(0, 0, self.WIDTH - 1, self.HEIGHT - 1)  # the whole 240 x 320 panel
         self.spi.writebytes2(rgb565(img))
 
     def pump(self):
