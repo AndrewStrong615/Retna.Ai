@@ -880,8 +880,21 @@ def test_rig_model():
           and rig_screen.print_id("U3_a") == "U3_a" and rig_screen.print_id("x") == "x")
 
 
+def test_glaucoma():
+    import convert_airogs
+    import glaucoma_probe
+    check("convert_airogs.py: eyes joined into patients by fellow eye, names split by patient, RG = level 2",
+          convert_airogs.checks())
+    check("glaucoma_probe.py: AUC and 95%-specificity cutoff match brute force, probe finds a planted signal",
+          glaucoma_probe.checks())
+    import duplicate_check
+    check("duplicate_check.py: nearest match = brute force, fellow-eye yardstick, flipped copies found",
+          duplicate_check.checks())
+
+
 def main():
     test_threshold()
+    test_glaucoma()
     test_vit()
     test_rig()
     test_rig_model()

@@ -406,7 +406,8 @@ def main():
     p.add_argument("--pool", choices=["avg", "gem"], default="avg",
                    help="how feature maps become numbers: avg (default) or gem (lets small strong spots count more)")
     p.add_argument("--init", default=None,
-                   help="start from a self-pretrained encoder (pretrain.py's encoder.pt) instead of random weights")
+                   help="start from a self-pretrained encoder (pretrain.py's encoder.pt), or from a finished run's "
+                        "best.pt (its stem and stages; pooling and head start fresh), instead of random weights")
     p.add_argument("--dropout", type=float, default=0.2,
                    help="share of features randomly dropped before the head during training")
     p.add_argument("--ema", type=float, default=0.0,
@@ -610,7 +611,13 @@ def main():
         # Stage 2: start from weights this project pretrained itself (pretrain.py), not
         # from random ones. Only the stem and stages are loaded; the pooling and the
         # head, which pretraining never used, start fresh as usual.
+        # Also accepted: a finished run's best.pt (e.g. exp15's, for the glaucoma arm,
+        # GLAUCOMA_PLAN.md): the same stem and stages are taken from its "model", and its
+        # pooling and head are left behind, exactly as for a pretrained encoder.
         pre = torch.load(args.init, map_location="cpu")
+        if "encoder" not in pre and "model" in pre:
+            pre = {"arch": {"depth": 18, "pool": "avg", **pre.get("arch", {})}, "epoch": pre.get("epoch"),
+                   "encoder": {k: v for k, v in pre["model"].items() if not k.startswith(("head.", "pool."))}}
         if pre["arch"]["depth"] != args.depth or pre["arch"]["pool"] != args.pool:
             raise SystemExit(f"{args.init} was pretrained with {pre['arch']}; use the same --depth/--pool.")
         missing, unexpected = model.load_state_dict(pre["encoder"], strict=False)
