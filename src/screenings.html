@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retna.Ai rig screen</title>
+<!--
+  Result screen for the Retna.Ai bench rig (v2: retina-centred design).
+
+  The scanned fundus photo is the centre of every screen, shown as a round retina image with a coloured
+  ring for the outcome. If no photo is given, a drawn retina (SVG, made in code below) stands in.
+
+  Answers match rig/rig_screen.py (answers.csv): clear / refer / unsure_refer / retake
+  (screen.py's "cannot_read" is accepted as retake).
+
+  How to feed it (pick one):
+    1. JavaScript:  showResult({answer: "retake", reason: "blur", print_id: "S017", image: "frames/S017_1.png"})
+                    showState("aiming")   showState("scanning", {image: "..."})
+    2. Polling:     result_screen.html?poll=latest.json   (re-read every second; same fields as above)
+    3. Demo:        result_screen.html?demo                (keys 1-9, or it cycles on its own)
+
+  Eye choice: the Ready screen asks Left (OS) or Right (OD); tap a button or press L / R.
+  The choice shows in the header and on the result, and can be sent to the Pi with ?report=<url>.
+  A result or state JSON may also carry "eye": "left" | "right" to set it from the Pi's side.
+
+  Bench demo on PRINTS in a model eye: never a diagnosis, never for a real person's eye.
+-->
+<style>
+  :root {
+    --bg: #07090d;
+    --panel: #10141b;
+    --line: #1d232d;
+    --text: #f2ede8;
+    --muted: #8f97a3;
+    --warm: #f0a35e;            /* the retina's own orange, used as the brand colour */
+    --accent: var(--warm);      /* changed per state */
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body {
+    background:
+      radial-gradient(ellipse at 28% 50%, rgba(240, 163, 94, 0.08), transparent 60%),
+      var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+    cursor: none;
+  }
+
+  /* ---------- Layout: retina on the left, words on the right (stacks on a tall screen) ---------- */
+  #app {
+    height: 100vh;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    padding: 3vh 4vw;
+    gap: 2vh;
+  }
+  header, footer {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 2.4vmin; color: var(--muted); letter-spacing: 0.04em;
+  }
+  .brand { font-weight: 800; color: var(--text); letter-spacing: 0.18em; }
+  .brand span { color: var(--warm); }
+  main {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    gap: 5vw;
+    min-height: 0;
+  }
+  @media (max-aspect-ratio: 1/1) {
+    main { grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 3vh; }
+    .info { align-items: center; }
+  }
+
+  /* ---------- The retina ---------- */
+  .eye {
+    position: relative;
+    width: min(62vh, 44vw);
+    aspect-ratio: 1;
+  }
+  @media (max-aspect-ratio: 1/1) { .eye { width: min(42vh, 78vw); } }
+
+  /* coloured ring + glow = the outcome */
+  .eye::before {
+    content: ""; position: absolute; inset: -2.2%;
+    border-radius: 50%;
+    border: 0.9vmin solid var(--accent);
+    box-shadow: 0 0 6vmin -1vmin var(--accent), inset 0 0 3vmin -1vmin var(--accent);
+    transition: border-color 0.4s, box-shadow 0.4s;
+  }
+  .disc {
+    position: absolute; inset: 0;
+    border-radius: 50%;
+    overflow: hidden;
+    background: #000;
+  }
+  .disc img, .disc svg {
+    width: 100%; height: 100%; object-fit: cover; display: block;
+    transition: filter 0.5s, transform 0.5s;
+  }
+  /* overlays drawn on top of the retina */
+  .overlay { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; }
+
+  /* Aiming: infrared look + reticle */
+  .state-aiming .disc img, .state-aiming .disc svg { filter: grayscale(1) brightness(0.55) contrast(1.2); }
+  .reticle { display: none; }
+  .state-aiming .reticle { display: block; animation: breathe 2s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: 0.45; } }
+
+  /* Scanning: a sweep going round the retina */
+  .sweep { display: none; }
+  .state-scanning .sweep {
+    display: block;
+    background: conic-gradient(from 0deg, transparent 0 75%, rgba(240,163,94,0.05) 80%, rgba(255,214,170,0.55) 100%);
+    animation: spin 1.8s linear infinite;
+  }
+  .state-scanning .disc img, .state-scanning .disc svg { filter: brightness(0.8); }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Retake: the photo shows the problem (set from JavaScript per reason) */
+  .glare {
+    display: none;
+    background: radial-gradient(circle at 42% 40%, rgba(255,255,255,0.95) 0 6%, rgba(255,255,255,0.35) 14%, transparent 30%);
+  }
+  .badge {
+    position: absolute; right: 2%; bottom: 2%;
+    width: 22%; aspect-ratio: 1; border-radius: 50%;
+    background: var(--accent); color: var(--bg);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 7vmin; font-weight: 800;
+    box-shadow: 0 0 0 0.8vmin var(--bg);
+    transition: background 0.4s;
+  }
+  .badge:empty { display: none; }
+
+  /* ---------- Words ---------- */
+  .info { display: flex; flex-direction: column; gap: 2.2vh; align-items: flex-start; max-width: 46vw; }
+  @media (max-aspect-ratio: 1/1) { .info { max-width: 90vw; } }
+  .pill {
+    font-size: 2.3vmin; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+    padding: 0.8vmin 2vmin; border-radius: 99px;
+    color: var(--accent); border: 0.3vmin solid var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+  #title  { font-size: 7.4vmin; font-weight: 800; line-height: 1.05; }
+  #detail { font-size: 3.6vmin; line-height: 1.35; color: var(--text); opacity: 0.92; }
+  .next {
+    width: 100%;
+    background: var(--panel); border: 0.25vmin solid var(--line);
+    border-left: 0.8vmin solid var(--accent);
+    border-radius: 1.4vmin; padding: 2vmin 2.4vmin;
+  }
+  .next:empty { display: none; }
+  .next b { display: block; font-size: 2.1vmin; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.8vmin; }
+  .next p { font-size: 3vmin; line-height: 1.35; }
+  /* ---------- Eye picker (left / right), shown on the Ready screen ---------- */
+  .eye-pick { display: none; gap: 2vmin; width: 100%; }
+  .state-idle .eye-pick { display: flex; }
+  .eye-btn {
+    flex: 1;
+    cursor: pointer;                       /* body hides the cursor; buttons still work by touch or click */
+    font: inherit; color: var(--text);
+    background: var(--panel);
+    border: 0.35vmin solid var(--line); border-radius: 1.6vmin;
+    padding: 2.2vmin 2vmin;
+    display: flex; flex-direction: column; align-items: center; gap: 0.6vmin;
+    transition: border-color 0.2s, background 0.2s, transform 0.1s;
+  }
+  .eye-btn:active { transform: scale(0.97); }
+  .eye-btn .big  { font-size: 4.2vmin; font-weight: 800; }
+  .eye-btn .code { font-size: 2.2vmin; letter-spacing: 0.16em; color: var(--muted); }
+  .eye-btn .key  { font-size: 1.9vmin; color: var(--muted); }
+  .eye-btn.selected {
+    border-color: var(--warm);
+    background: color-mix(in srgb, var(--warm) 14%, var(--panel));
+    box-shadow: 0 0 3vmin -1vmin var(--warm);
+  }
+  .eye-btn.selected .code { color: var(--warm); }
+
+  /* eye chip in the header, on every screen once an eye is chosen */
+  .head-right { display: flex; align-items: center; gap: 2vmin; }
+  #eyeChip {
+    font-weight: 700; letter-spacing: 0.12em; color: var(--text);
+    border: 0.25vmin solid var(--line); border-radius: 99px; padding: 0.4vmin 1.6vmin;
+  }
+  #eyeChip:empty { display: none; }
+
+  .stats { display: flex; gap: 1.4vmin; flex-wrap: wrap; }
+  .stat {
+    background: var(--panel); border: 0.25vmin solid var(--line); border-radius: 1.2vmin;
+    padding: 1.2vmin 2vmin; font-size: 2.3vmin; color: var(--muted);
+  }
+  .stat strong { color: var(--text); font-family: ui-monospace, Consolas, monospace; margin-left: 0.8vmin; }
+
+  /* ---------- State colours ---------- */
+  .state-idle     { --accent: #f0a35e; }
+  .state-aiming   { --accent: #b48cff; }
+  .state-scanning { --accent: #ffcf99; }
+  .state-clear    { --accent: #46c46e; }
+  .state-refer    { --accent: #ff5d52; }
+  .state-unsure   { --accent: #f2b33d; }
+  .state-retake   { --accent: #5aa9ff; }
+  .state-error    { --accent: #8b949e; }
+
+  #demo-help { position: fixed; top: 1.2vh; left: 50%; transform: translateX(-50%); font-size: 2vmin; color: var(--muted); display: none; }
+</style>
+</head>
+<body>
+<div id="app" class="state-idle">
+  <header>
+    <div class="brand">AETHERIS</div>
+    <div class="head-right">
+      <div id="eyeChip"></div>
+      <div id="clock"></div>
+    </div>
+  </header>
+
+  <main>
+    <div class="eye">
+      <div class="disc" id="disc"></div>
+      <div class="overlay glare" id="glare"></div>
+      <div class="overlay sweep"></div>
+      <svg class="overlay reticle" viewBox="0 0 100 100" aria-hidden="true">
+        <g fill="none" stroke="#d9c7ff" stroke-width="0.5">
+          <circle cx="50" cy="50" r="14"/><circle cx="50" cy="50" r="30" stroke-dasharray="2 3"/>
+          <line x1="50" y1="2" x2="50" y2="30"/><line x1="50" y1="70" x2="50" y2="98"/>
+          <line x1="2" y1="50" x2="30" y2="50"/><line x1="70" y1="50" x2="98" y2="50"/>
+        </g>
+      </svg>
+      <div class="badge" id="badge"></div>
+    </div>
+
+    <div class="info">
+      <div class="pill" id="pill">Ready</div>
+      <div id="title">Ready to scan</div>
+      <div id="detail">Place a print in the model eye.</div>
+      <div class="eye-pick" id="eyePick">
+        <button class="eye-btn" data-eye="left" type="button">
+          <span class="big">Left eye</span><span class="code">OS</span><span class="key">press L</span>
+        </button>
+        <button class="eye-btn" data-eye="right" type="button">
+          <span class="big">Right eye</span><span class="code">OD</span><span class="key">press R</span>
+        </button>
+      </div>
+      <div class="next" id="next"></div>
+      <div class="stats" id="stats"></div>
+    </div>
+  </main>
+
+  <footer>
+    <div>Bench demo on a print in a model eye. Not a diagnosis.</div>
+    <div id="frame"></div>
+  </footer>
+</div>
+<div id="demo-help">Demo: keys 1-9 · L / R picks the eye</div>
+
+<script>
+// =============================================================================================
+// 1. A drawn retina, used whenever there is no real photo (idle screen, demo, missing file).
+//    Orange disc, darker rim, a dark macula in the middle, a bright optic disc to one side,
+//    and branching vessels that leave the optic disc in arcs. Same seed = same retina.
+// =============================================================================================
+function seededRandom(seed) {
+  // small, fast pseudo-random generator (mulberry32), so a drawing can be repeated exactly
+  return function () {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function drawRetinaSVG(seed = 7) {
+  const rnd = seededRandom(seed);
+  const disc = { x: 74, y: 47 };          // optic disc position (viewBox is 0..100)
+  const paths = [];
+
+  // One vessel: a wobbly curve that bends by `turn` each step, thins out, and sometimes branches
+  function vessel(x, y, angle, width, length, turn, depth) {
+    let d = `M${x.toFixed(2)} ${y.toFixed(2)}`;
+    const steps = 6;
+    for (let i = 0; i < steps; i++) {
+      angle += turn + (rnd() - 0.5) * 0.35;
+      const step = length / steps;
+      const nx = x + Math.cos(angle) * step, ny = y + Math.sin(angle) * step;
+      const cx = (x + nx) / 2 + (rnd() - 0.5) * 1.6, cy = (y + ny) / 2 + (rnd() - 0.5) * 1.6;
+      d += ` Q${cx.toFixed(2)} ${cy.toFixed(2)} ${nx.toFixed(2)} ${ny.toFixed(2)}`;
+      if (depth > 0 && rnd() < 0.42) {
+        const side = rnd() < 0.5 ? -1 : 1;
+        vessel(nx, ny, angle + side * (0.5 + rnd() * 0.5), width * 0.62, length * 0.55, turn * 0.6 + side * 0.04, depth - 1);
+      }
+      x = nx; y = ny;
+    }
+    paths.push(`<path d="${d}" stroke-width="${width.toFixed(2)}"/>`);
+  }
+
+  // The four big arcades that curve around the macula, plus smaller nasal vessels
+  vessel(disc.x, disc.y - 2, Math.PI * 1.18, 1.5, 55, -0.11, 3);   // upper, towards the left
+  vessel(disc.x, disc.y + 2, Math.PI * 0.82, 1.5, 55,  0.11, 3);   // lower, towards the left
+  vessel(disc.x - 1, disc.y - 1, Math.PI * 1.32, 1.0, 40, -0.06, 2);
+  vessel(disc.x - 1, disc.y + 1, Math.PI * 0.68, 1.0, 40,  0.06, 2);
+  vessel(disc.x + 1, disc.y - 2, -Math.PI * 0.25, 0.9, 22, -0.05, 1);  // nasal side
+  vessel(disc.x + 1, disc.y + 2,  Math.PI * 0.25, 0.9, 22,  0.05, 1);
+  vessel(disc.x + 2, disc.y, 0.0, 0.7, 18, 0.0, 1);
+
+  return `
+  <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="retina">
+    <defs>
+      <radialGradient id="fundus" cx="48%" cy="50%" r="55%">
+        <stop offset="0%"  stop-color="#f6a85c"/>
+        <stop offset="55%" stop-color="#e0742f"/>
+        <stop offset="85%" stop-color="#b34a1c"/>
+        <stop offset="100%" stop-color="#5a1a08"/>
+      </radialGradient>
+      <radialGradient id="macula">
+        <stop offset="0%"  stop-color="#7a2a10" stop-opacity="0.85"/>
+        <stop offset="45%" stop-color="#a84618" stop-opacity="0.45"/>
+        <stop offset="100%" stop-color="#e0742f" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="opticDisc">
+        <stop offset="0%"  stop-color="#fff6c8"/>
+        <stop offset="45%" stop-color="#ffd36b"/>
+        <stop offset="100%" stop-color="#f2994a" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="vignette" cx="50%" cy="50%" r="50%">
+        <stop offset="70%" stop-color="#000" stop-opacity="0"/>
+        <stop offset="100%" stop-color="#000" stop-opacity="0.55"/>
+      </radialGradient>
+    </defs>
+    <rect width="100" height="100" fill="url(#fundus)"/>
+    <circle cx="44" cy="50" r="11" fill="url(#macula)"/>
+    <g fill="none" stroke="#9e2410" stroke-linecap="round" opacity="0.85">${paths.join("")}</g>
+    <circle cx="${disc.x}" cy="${disc.y}" r="7.5" fill="url(#opticDisc)"/>
+    <rect width="100" height="100" fill="url(#vignette)"/>
+  </svg>`;
+}
+
+// =============================================================================================
+// 2. What each answer looks like
+// =============================================================================================
+const ANSWERS = {
+  clear: {
+    cls: "state-clear", pill: "Result", badge: "✓",
+    title: "No referable DR seen",
+    detail: "No signs that need a referral were found on this print.",
+    next: "Scan the next print.",
+  },
+  refer: {
+    cls: "state-refer", pill: "Result", badge: "!",
+    title: "Refer",
+    detail: "Signs of referable diabetic retinopathy are likely on this print.",
+    next: "Record the print ID. In a real clinic this would go to an eye specialist.",
+  },
+  unsure_refer: {
+    cls: "state-unsure", pill: "Result", badge: "?",
+    title: "Unsure — treat as refer",
+    detail: "The model could not decide, or its views of the photo disagreed.",
+    next: "Count this print as a referral. A retake can help if the photo looks uneven.",
+  },
+  retake: {
+    cls: "state-retake", pill: "Retake", badge: "↻",
+    title: "Retake photo",
+    detail: "This photo could not be read.",
+    next: "Photograph this print again.",
+  },
+};
+
+// =============================================================================================
+// 3. Why a retake: plain words, a fix, and what the photo shows on screen
+//    The quality gate's `reason` is matched by keyword; first match wins; unmatched reasons show as-is.
+//    `look` changes the retina image so the problem is visible at a glance.
+// =============================================================================================
+const RETAKE_REASONS = [
+  { keys: ["blur", "detail", "sharp", "focus"], title: "Too blurry",
+    detail: "The vessels are not sharp enough to read.",
+    next: "Hold the rig still and re-run focus. Check the print sits flat in the model eye.",
+    look: { filter: "blur(1.2vmin)" } },
+  { keys: ["glare", "reflect", "glint", "bright spot"], title: "Glare on the photo",
+    detail: "A reflection is covering part of the retina.",
+    next: "Tilt the 20D lens a little more, or rotate the camera's polarizer.",
+    look: { glare: true } },
+  { keys: ["dark", "underexpos", "dim"], title: "Too dark",
+    detail: "There is not enough light to see the retina.",
+    next: "Check the white LED is on and aimed at the lens.",
+    look: { filter: "brightness(0.3)" } },
+  { keys: ["bright", "overexpos", "washed"], title: "Too bright",
+    detail: "The photo is washed out.",
+    next: "Move the white LED back a little, or re-run settings.",
+    look: { filter: "brightness(1.9) saturate(0.5)" } },
+  { keys: ["eye area", "crop", "centre", "center", "circle", "off"], title: "Not centred",
+    detail: "Part of the retina is outside the frame.",
+    next: "Line up the model eye with the camera and the 20D lens.",
+    look: { transform: "translate(18%, -12%)" } },
+  { keys: ["unfamiliar", "unusual"], title: "Unusual photo",
+    detail: "This does not look like the retina photos the model knows.",
+    next: "Check the print is a retina photo, facing the lens, and fully lit.",
+    look: { filter: "hue-rotate(160deg) saturate(0.6)" } },
+  { keys: ["quality", "noise", "haze"], title: "Low quality",
+    detail: "The photo is too hazy or noisy to read.",
+    next: "Clean the lens, darken the room, and photograph the print again.",
+    look: { filter: "contrast(0.55) blur(0.4vmin)" } },
+];
+
+function explainRetake(reason) {
+  const text = String(reason || "").toLowerCase();
+  for (const r of RETAKE_REASONS) {
+    if (text && r.keys.some(k => text.includes(k))) return r;
+  }
+  return { title: "Retake photo",
+           detail: reason ? `The photo could not be read (${reason}).` : "The photo could not be read.",
+           next: "Photograph this print again.", look: {} };
+}
+
+// =============================================================================================
+// 4. Drawing
+// =============================================================================================
+const $ = id => document.getElementById(id);
+let currentImage = null;        // the last real photo shown, kept while scanning -> result
+let currentState = "idle";      // which screen is up, so choosing an eye can redraw the Ready screen
+let lastLook = {};              // the retake look on screen, re-applied if the eye changes
+
+// ---------------------------------------------------------------------------------------------
+// Which eye is being scanned. The user picks it on the Ready screen (touch/click, or keys L / R).
+// OD = right eye, OS = left eye (the usual eye-clinic abbreviations).
+// ---------------------------------------------------------------------------------------------
+const EYES = {
+  left:  { label: "Left eye",  short: "Left",  code: "OS" },
+  right: { label: "Right eye", short: "Right", code: "OD" },
+};
+let selectedEye = null;
+
+function setEye(eye, { report = true } = {}) {
+  eye = String(eye || "").toLowerCase();
+  if (eye === "os" || eye === "l") eye = "left";
+  if (eye === "od" || eye === "r") eye = "right";
+  if (!EYES[eye]) return;
+  selectedEye = eye;
+  $("eyeChip").textContent = `${EYES[eye].short.toUpperCase()} · ${EYES[eye].code}`;
+  document.querySelectorAll(".eye-btn").forEach(b => b.classList.toggle("selected", b.dataset.eye === eye));
+  if (currentState === "idle") showState("idle");
+  else if ($("disc").dataset.drawn === "1") applyLook(lastLook);   // mirror the drawn retina
+  if (report) reportEye(eye);
+}
+
+// Tell the rest of the rig which eye was chosen:
+//  - a browser event other scripts on this page can listen for:  addEventListener("eyeselected", ...)
+//  - and, if the page was opened with ?report=<url>, a POST of {"eye": "left"} to that url
+//    (for a small server on the Pi that saves it with the photo; python -m http.server can't take POSTs)
+function reportEye(eye) {
+  window.dispatchEvent(new CustomEvent("eyeselected", { detail: { eye, code: EYES[eye].code } }));
+  const url = new URLSearchParams(location.search).get("report");
+  if (url) {
+    fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+                 body: JSON.stringify({ eye, code: EYES[eye].code }) }).catch(() => {});
+  }
+}
+
+document.querySelectorAll(".eye-btn").forEach(b => b.addEventListener("click", () => setEye(b.dataset.eye)));
+document.addEventListener("keydown", e => {
+  if (currentState === "scanning") return;          // don't change eyes mid-scan
+  if (e.key === "l" || e.key === "L") setEye("left");
+  if (e.key === "r" || e.key === "R") setEye("right");
+});
+
+function setRetina(imageUrl, look = {}) {
+  const disc = $("disc");
+  if (imageUrl) {
+    disc.innerHTML = "";
+    disc.dataset.drawn = "0";
+    const img = new Image();
+    img.alt = "scanned retina";
+    img.onerror = () => { disc.innerHTML = drawRetinaSVG(); disc.dataset.drawn = "1"; applyLook(look); };
+    img.src = imageUrl;
+    disc.appendChild(img);
+  } else {
+    disc.innerHTML = drawRetinaSVG();
+    disc.dataset.drawn = "1";
+  }
+  applyLook(look);
+}
+
+function applyLook(look) {
+  lastLook = look;
+  const pic = $("disc").firstElementChild;
+  if (pic) {
+    // The drawn retina has its optic disc on the right, like a right eye (OD) in a fundus photo.
+    // For the left eye (OS) it is mirrored so the disc sits on the left. Real photos are never flipped.
+    const mirror = $("disc").dataset.drawn === "1" && selectedEye === "left" ? "scaleX(-1) " : "";
+    pic.style.filter = look.filter || "";
+    pic.style.transform = (mirror + (look.transform || "")).trim();
+  }
+  $("glare").style.display = look.glare ? "block" : "none";
+}
+
+function paint({ cls, pill, title, detail, next = "", badge = "", stats = [], frame = "" }) {
+  $("app").className = cls;
+  $("pill").textContent = pill;
+  $("title").textContent = title;
+  $("detail").textContent = detail;
+  $("badge").textContent = badge;
+  $("next").innerHTML = next ? `<b>Next step</b><p></p>` : "";
+  if (next) $("next").querySelector("p").textContent = next;
+  $("stats").innerHTML = "";
+  for (const [label, value] of stats) {
+    const s = document.createElement("div");
+    s.className = "stat";
+    s.textContent = label;
+    const v = document.createElement("strong");
+    v.textContent = value;
+    s.appendChild(v);
+    $("stats").appendChild(s);
+  }
+  $("frame").textContent = frame;
+}
+
+// Before a result: idle, aiming (IR on), scanning (photo taken, model running)
+function showState(state, opts = {}) {
+  if (opts.image) currentImage = opts.image;
+  if (opts.eye) setEye(opts.eye, { report: false });
+  currentState = state in { idle: 1, aiming: 1, scanning: 1 } ? state : "idle";
+  const eye = selectedEye ? EYES[selectedEye] : null;
+  const states = {
+    idle: eye
+      ? { cls: "state-idle", pill: "Ready", title: `${eye.label} selected`,
+          detail: "Place the print in the model eye. Tap the other eye to switch." }
+      : { cls: "state-idle", pill: "Ready", title: "Which eye are you scanning?",
+          detail: "Choose the left or right eye before the scan." },
+    aiming:   { cls: "state-aiming", pill: "Aiming · IR on", title: "Line up the retina",
+                detail: "Centre the retina in the rings, then take the photo." },
+    scanning: { cls: "state-scanning", pill: "Scanning", title: "Reading the print…",
+                detail: "Checking photo quality, then looking for signs of diabetic retinopathy." },
+  };
+  const s = states[state] || states.idle;
+  if (state === "idle") currentImage = null;
+  setRetina(state === "idle" ? null : currentImage);
+  paint({ ...s, frame: opts.print_id ? `Print ${opts.print_id}` : "" });
+}
+
+// A finished scan. Fields as in answers.csv (answer, reason, print_id, score, views_agree) + image
+function showResult(result) {
+  currentState = "result";
+  if (!result || !result.answer) {
+    setRetina(currentImage);
+    paint({ cls: "state-error", pill: "Error", title: "No result",
+            detail: "The scan did not return an answer.", next: "Try the scan again.", badge: "–" });
+    return;
+  }
+  const name = result.answer === "cannot_read" ? "retake" : result.answer;
+  const look = ANSWERS[name];
+  if (result.image) currentImage = result.image;
+  if (result.eye) setEye(result.eye, { report: false });
+
+  if (!look) {
+    setRetina(currentImage);
+    paint({ cls: "state-error", pill: "Error", title: "Unknown answer",
+            detail: `The scan returned "${result.answer}".`, next: "Check rig_screen.py's output.", badge: "–" });
+    return;
+  }
+
+  let view = { ...look };
+  let photoLook = {};
+  if (name === "retake") {
+    const why = explainRetake(result.reason);
+    view = { ...view, title: why.title, detail: why.detail, next: why.next };
+    photoLook = why.look;
+  }
+
+  const stats = [];
+  if (selectedEye) stats.push(["Eye", `${EYES[selectedEye].short} (${EYES[selectedEye].code})`]);
+  if (result.print_id) stats.push(["Print", result.print_id]);
+  if (name !== "retake" && result.score !== undefined && result.score !== null && result.score !== "") {
+    stats.push(["Score", Number(result.score).toFixed(2)]);
+  }
+  if (result.views_agree !== undefined && result.views_agree !== "" && name !== "retake") {
+    stats.push(["Views agree", String(result.views_agree)]);
+  }
+
+  setRetina(currentImage, photoLook);
+  paint({ ...view, stats, frame: result.frame || "" });
+}
+
+// =============================================================================================
+// 5. Polling: the Pi writes one JSON after each step ({"state": "aiming"} or a result)
+// =============================================================================================
+function startPolling(url, everyMs = 1000) {
+  let last = "";
+  async function tick() {
+    try {
+      const res = await fetch(url + (url.includes("?") ? "&" : "?") + "t=" + Date.now(), { cache: "no-store" });
+      if (res.ok) {
+        const text = await res.text();
+        if (text !== last) {
+          last = text;
+          const data = JSON.parse(text);
+          if (data.state) showState(data.state, data);
+          else showResult(data);
+        }
+      }
+    } catch (e) { /* missing or half-written file: keep the screen, try again */ }
+    setTimeout(tick, everyMs);
+  }
+  tick();
+}
+
+// =============================================================================================
+// 6. Demo mode: every screen, no rig needed
+// =============================================================================================
+function clearEye() {
+  selectedEye = null;
+  $("eyeChip").textContent = "";
+  document.querySelectorAll(".eye-btn").forEach(b => b.classList.remove("selected"));
+}
+
+const DEMO = [
+  () => { clearEye(); showState("idle"); },
+  () => setEye("left", { report: false }),
+  () => showState("aiming", { print_id: "S017" }),
+  () => showState("scanning", { print_id: "S017" }),
+  () => showResult({ answer: "clear", print_id: "S017", score: -2.31, views_agree: "8/8" }),
+  () => showResult({ answer: "refer", eye: "right", print_id: "S018", score: 1.87, views_agree: "8/8" }),
+  () => showResult({ answer: "unsure_refer", print_id: "S019", score: -0.95, views_agree: "5/8" }),
+  () => showResult({ answer: "retake", reason: "detail low (blur)", print_id: "S020" }),
+  () => showResult({ answer: "retake", reason: "glare", eye: "left", print_id: "S021" }),
+];
+
+function startDemo() {
+  $("demo-help").style.display = "block";
+  document.body.style.cursor = "default";
+  let i = 0, timer = null;
+  const step = () => { DEMO[i % DEMO.length](); i++; };
+  const auto = () => { clearInterval(timer); timer = setInterval(step, 3500); };
+  document.addEventListener("keydown", e => {
+    const n = parseInt(e.key, 10);
+    if (n >= 1 && n <= DEMO.length) { i = n - 1; step(); auto(); }
+  });
+  step(); auto();
+}
+
+// =============================================================================================
+// 7. Start-up
+// =============================================================================================
+function tickClock() {
+  $("clock").textContent = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+tickClock(); setInterval(tickClock, 15000);
+
+const params = new URLSearchParams(location.search);
+if (params.has("demo")) startDemo();
+else if (params.get("poll")) startPolling(params.get("poll"));
+else showState("idle");
+</script>
+</body>
+</html>
