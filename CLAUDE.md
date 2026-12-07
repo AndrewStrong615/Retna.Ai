@@ -154,6 +154,11 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   specificity with patient-bootstrap ranges, and the run's own DR score as a glaucoma ranking. Writes
   val_predictions.csv that analyze.py reads, so a glaucoma network compares with it paired. `check` (also in selftest).
   `train.py --init` now also takes a finished run's best.pt (stem + stages; pooling and head start fresh).
+- `duplicate_check.py` (glaucoma arm, step 4): finds AIROGS validation/test photos that are the same photo as a
+  Kaggle 2015 EyePACS one (both from EyePACS): nearest EyePACS photo by cosine of a run's features, cutoff = 99.9th
+  percentile of fellow-eye similarities (floor `--min-cos` 0.97), confirmed by 64x64 pixel correlation over the 8
+  turns/flips (>= 0.97). Writes candidates.csv / duplicates.csv / check.json; `--move-to` moves the duplicates'
+  preprocessed files away, so they drop out while every other eye keeps its split. `check` (also in selftest).
 - `convert_ddr.py`: DDR's grading labels (`DR_grading/{train,valid,test}.txt`, lines `<file> <grade>`) -> one CSV
   `image,level` for `--extra-labels`; drops grade 5 (ungradable) and label lines without a photo; refuses duplicate
   names and grades outside 0-5. All of DDR is training data (our validation/test stay pure EyePACS).

@@ -885,6 +885,9 @@ def test_glaucoma():
           convert_airogs.checks())
     check("glaucoma_probe.py: AUC and 95%-specificity cutoff match brute force, probe finds a planted signal",
           glaucoma_probe.checks())
+    import duplicate_check
+    check("duplicate_check.py: nearest match = brute force, fellow-eye yardstick, flipped copies found",
+          duplicate_check.checks())
 
 
 def main():

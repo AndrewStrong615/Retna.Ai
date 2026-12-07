@@ -35,14 +35,17 @@ Glaucoma is rare in screening, so the operating point is high specificity, as in
 
 ## Steps
 
-1. Code (cloud): `convert_airogs.py`, `glaucoma_probe.py`, `train.py --init <run>\best.pt`. Done in the
+1. Code (cloud): `convert_airogs.py`, `glaucoma_probe.py`, `duplicate_check.py`, `train.py --init <run>\best.pt`. Done in the
    PR that adds this file.
 2. Laptop: download the JustRAIGS label CSV and 6 zips (~55 GB); `convert_airogs.py --labels ... --zips ...
    --out <retina-data>\airogs`; `preprocess.py --src <retina-data>\airogs\photos --dst
    <retina-data>\airogs\processed_512_enhanced_tight --size 512 --enhance --tight-mask`.
 3. Look at ~10 preprocessed photos (pictures only, no scores) for mask problems.
-4. Duplicate check (code to write): near-identical photos between AIROGS validation/test and the Kaggle 2015
-   EyePACS photos, by exp15 features; any found are listed and left out of glaucoma validation and test.
+4. Duplicate check: `duplicate_check.py --run runs\exp15 --labels ...\airogs_labels.csv --images
+   ...\processed_512_enhanced_tight --eyepacs <retina-data>\processed_512_enhanced_tight
+   <retina-data>\processed_512_enhanced_tight_unlabeled --out runs\glc_dupes --move-to ...\airogs\duplicates_removed`.
+   Photos found are moved out of the AIROGS folder, so they drop out of glaucoma validation and test while every
+   other eye keeps its split; the count is recorded here.
 5. Step-1 probe: `glaucoma_probe.py --run runs\exp15 --labels ...\airogs_labels.csv --images
    ...\processed_512_enhanced_tight --out runs\glc_probe` (validation only).
 6. glc1 = `train.py --labels ...\airogs_labels.csv --images ...\processed_512_enhanced_tight --size 512
