@@ -282,17 +282,20 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   and checkpoint hash. `check` (also in selftest).
 - `hardware/handheld_case.py` (rig arm, handheld v2, model eye only): parametric pistol-style case written in build123d
   (`pip install build123d`, not in requirements.txt). One sculpted body: a loft through `BODY_SLICES` (superellipse
-  cross-sections: round barrel swelling at the lens, slim waist, squircle head), cut by an angled back "visor" with a
-  black screen plate; a halo ring in a groove; fading hexagon vents; two-tone (white halves; black lens hatch, trigger and
+  cross-sections: round barrel swelling at the lens, slim waist, squircle head), cut by an angled back "visor" covered by
+  2 mm smoked black acrylic (laser-cut, `visor_glass_2mm.dxf`; LCD right behind it, no window); a halo ring in a groove,
+  lit by a 5 mm addressable LED strip in a channel under it (wires in a 3 mm channel on the seam to the head); fading hexagon vents; two-tone (white halves; black lens hatch, trigger and
   grip pads set flush into the grip's sides, added 2026-12-07); a
   magnetic lens hatch (felt-lined slot, never glue the lens); eyecup; crossed polarizers hidden on the camera wall
   (keyed LED cap + camera ring turned until glare is darkest, clamped by one M2 screw; replaced the filter card 2026-12-07). Hollowed and cut at y = 0
-  into left/right halves (all M3 screw heads on the left). Head: Camera Module 3 on the camera wall, Pi 4 upright behind
+  into left/right halves (all M3 screw heads on the left, each under a flush white plug; 1 mm V-groove along the seam: each half's outside edge chamfered 0.5 mm).
+  Also (2026-12-07, "premium" pass): metal-look accent ring behind the eyecup, "RETNA" engraved on the head's right side,
+  "30 D" on the hatch; eyecup and grip pads meant for black TPU. Head: Camera Module 3 on the camera wall, Pi 4 upright behind
   it, 2-inch LCD + focus button on the visor; grip: slim power bank + a trigger panel (the grip's own front surface raised
   3.5 mm, pressed in, tips on a hidden 3 mm pin; its tab clicks a KW11-size lever microswitch at ~3 degrees; ledge = rest
   stop; the loop handle was removed 2026-12-07 at Andrew's request). Every size is a named variable (MEASURE
   ones first). `python hardware/handheld_case.py` writes print-ready STL + STEP per part and an assembly STEP to
-  `hardware/out/` (~4 min). Seams of the lofts must not lie on y = 0 (the halves' cut fails). Halves ~248 x 243 mm
+  `hardware/out/` (~7 min). Seams of the lofts must not lie on y = 0 (the halves' cut fails). Halves ~248 x 243 mm
   (~256 mm bed). v0 (boxes) and v1 (revolved barrel + rounded box) are in git history.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.

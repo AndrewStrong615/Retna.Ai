@@ -16,10 +16,15 @@ is a superellipse: shape 2 = a circle, higher = a rounder-cornered square
 (the "squircle" of phone icons), so the barrel can be round and the head
 roomy for the Pi without a single flat panel or hard edge. On top of that:
 
-  * an angled back face ("visor", tilted up towards your eye) with a separate
-    black glass-look plate that frames the screen;
-  * a "halo" ring set into the barrel (print it in translucent plastic);
-  * hexagon cooling vents in a fading pattern on both sides of the head.
+  * an angled back face ("visor", tilted up towards your eye) covered by one
+    sheet of smoked black acrylic (laser-cut from visor_glass_2mm.dxf): the
+    screen shows through it, and when it is off the back is one black glass face;
+  * a "halo" ring set into the barrel (translucent plastic), lit from below by
+    a short LED strip hidden in a channel under it;
+  * hexagon cooling vents in a fading pattern on both sides of the head;
+  * premium details: every screw head hidden under a flush plug, a designed
+    groove along the seam, a metal-look accent ring behind the eyecup, "RETNA"
+    engraved on the right side of the head and "30 D" on the lens hatch.
 
 The body is hollowed, then cut down the middle (the plane y = 0) into a left
 and a right half, the way most plastic gadgets are made. Each half prints
@@ -48,17 +53,19 @@ Printed parts (each exported lying flat for a slicer):
     shell_left   left half of the body + grip (screw heads go in here)
     shell_right  right half (the screws bite into this half)
     lens_hatch   curved lid over the lens slot; part of the body's outside
-    eyecup       soft cup on the nose (TPU if you can, PLA works); sets the eye distance
+    eyecup       soft cup on the nose (black TPU if you can, PLA works); sets the eye distance
     polarizer_ring     camera polarizer: turns on the camera wall, clamped by one M2 screw
     led_polarizer_cap  LED polarizer: pushes onto the LED, keyed by a pin
-    visor        thin black plate glued into the recess on the angled back (frames the screen)
-    halo         accent ring, trapped in a groove when the halves close (translucent PETG looks best)
+    visor        the black glass back: 2 mm smoked acrylic, laser-cut (a black print is the stand-in)
+    halo         lit ring, trapped in a groove when the halves close (translucent PETG)
+    accent_ring  metal-look band behind the eyecup (silver/gunmetal silk PLA), trapped like the halo
+    screw_plugs  8 small white plugs that cover the screw heads flush with the surface
     trigger      trigger panel (grip's surface, 3.5 mm proud); tips on a 3 mm pin, clicks a microswitch
     grip_pad_left, grip_pad_right
-                 thin black panels set flush into both sides of the grip (two-tone look)
+                 thin black panels set flush into both sides of the grip (black TPU for a soft grip)
 
-Two-tone: the shell halves are printed in white; the lens hatch, grip pads,
-trigger, visor, eyecup and both polarizer holders in black. Every colour is its own part,
+Two-tone: the shell halves and screw plugs are printed in white; the lens hatch, grip pads,
+trigger, eyecup and both polarizer holders in black (the accent ring in metallic). Every colour is its own part,
 so a normal single-colour printer does it with two spools, one after the other.
 
 The borrowed lens is NEVER glued or taped: it sits in a slot lined with felt
@@ -77,6 +84,8 @@ from build123d import (
     Box,
     Color,
     Compound,
+    ExportDXF,
+    FontStyle,
     Cylinder,
     Edge,
     Face,
@@ -89,6 +98,7 @@ from build123d import (
     RectangleRounded,
     Rot,
     Solid,
+    Text,
     Vector,
     Wire,
     export_step,
@@ -200,8 +210,8 @@ HEAD_ZC = -6.0          # centre height of the head (the Pi stands centred on it
 VISOR_X = 202.0         # where the visor plane crosses the head's centre line
 VISOR_TILT = 14.0       # the back face leans back by this much (screen tilts up towards your eye)
 VISOR_ROUND = 3.0       # rounding of the visor's edge
-VISOR_PLATE_T = 1.2     # black plate glued into a recess this deep
-VISOR_INSET = 4.5       # white rim left around the plate
+VISOR_PLATE_T = 2.0     # smoked black acrylic ("black glass"), laser-cut, glued into a recess this deep
+VISOR_INSET = 3.5       # white rim left around the glass
 SCR_ALONG = 18.0        # screen centre, measured up the visor face from its centre
 FOCUS_ALONG = -22.0     # focus button, measured the same way (below the screen)
 
@@ -209,6 +219,47 @@ FOCUS_ALONG = -22.0     # focus button, measured the same way (below the screen)
 HALO_X = 30.0           # centre of the ring along the barrel
 HALO_W = 6.0            # width of the ring
 HALO_DEPTH = 2.0        # depth of its groove
+# The halo lights up: a short addressable LED strip (5 mm wide, WS2812B-2020 /
+# SK6812-mini type, ~25 LEDs) lies in a channel under the groove's floor and
+# shines out through the translucent ring. Its 3 wires run back to the head in
+# a channel ON the cut plane (half in each shell half), under the light tube.
+HALO_LED_R = 26.0       # radius the strip lies on (LEDs face outwards; 1.6 mm strip stays under the groove floor at ~28)
+HALO_LED_W = 5.4        # channel width along the barrel (5 mm strip + room)
+HALO_WIRE_D = 3.0       # wire channel diameter (3 thin wires)
+HALO_WIRE_Z = -25.0     # wire channel height (below the tube, clear of the lower barrel screw)
+HALO_WIRE_END = 116.0   # the channel opens into the hollow head here (x)
+
+# ---- Accent ring behind the eyecup ------------------------------------------
+# A thin "metal" band where the black eyecup meets the white body (like the
+# chrome ring around a camera lens). It is the body's own skin, ACCENT_T thick,
+# set flush into a matching recess and trapped when the halves close. Print it
+# in silver/gunmetal "silk" filament, or paint it, or wrap it in aluminium tape.
+ACCENT_X = (-25.0, -21.0)   # front and back edge (x)
+ACCENT_T = 1.2              # thickness
+
+# ---- Hidden screws ----------------------------------------------------------
+# Every screw head on the left side is covered by a flush white plug: its
+# outside face is the body's own surface, and a thin stem below it rests on the
+# screw head (so it always stops flush). Push it in; a drop of removable glue
+# (or none) holds it; lever it out with a pin at its edge to open the case.
+PLUG_T = 2.5            # thickness of the plug's cap
+PLUG_STEM = 3.2         # stem diameter (rests on the M3 head, 5.5 mm across)
+SCREW_HEAD_H = 3.0      # height of an M3 socket head (DIN 912)
+
+# ---- Seam groove ------------------------------------------------------------
+# Instead of a plain crack where the halves meet, a deliberate small V-groove
+# all round (each half's outside edge at the cut gets a 45-degree chamfer), so
+# any tiny mismatch in the print hides in a line that looks designed.
+SEAM_CHAMFER = 0.5      # chamfer on each half: the groove is 1 mm wide, 0.5 mm deep
+
+# ---- Engravings -------------------------------------------------------------
+LOGO_TEXT = "RETNA"
+LOGO_SIZE = 8.0         # letter height (mm)
+LOGO_AT = (178.0, 22.0)  # (x, z) of the logo's centre on the RIGHT side of the head (above the vents)
+LENS_TEXT = "30 D"
+LENS_TEXT_SIZE = 5.5
+ENGRAVE_DEPTH = 0.6     # logo depth (the lens marking on the hatch is 0.5)
+FONT = "Arial"          # any installed font; bold
 
 # ---- Hexagon vents (both sides of the head) ---------------------------------
 VENT_X0, VENT_X1 = 157.0, 190.0     # the patch the vents fill (x)
@@ -234,7 +285,8 @@ SCR_ACTIVE_W = 40.8
 SCR_ACTIVE_H = 30.6
 SCR_ACTIVE_DY = 0.0     # MEASURE: sideways offset of the picture from the board centre
 SCR_THICK = 7.0
-SCR_POCKET = 1.2        # how deep the board sits into the back wall
+SCR_POCKET = WALL - VISOR_PLATE_T - 0.1   # the board's pocket opens into the glass's recess:
+                                          # the LCD sits right behind the glass, no window frame
 
 # ---- Lens hatch magnets (no screws on the outside) ---------------------------
 MAGNET_DIA = 5.0        # 5 x 2 mm neodymium disc magnets: 4 in the hatch, 4 in the body
@@ -358,6 +410,16 @@ BARREL_SCREWS = [(100.0, 25.0), (96.0, -29.0)]
 HEAD_SCREWS = [(124.0, 33.0), (124.0, -40.0), (178.0, 36.0), (177.0, -48.0)]
 HEAD_BOSS_R = 4.5
 GRIP_SCREWS_LOCAL = [(13.0, -6.0), (0.0, -GRIP_LEN - GRIP_BOTTOM_T / 2)]   # (x, z) in the grip's frame
+
+
+def all_screws():
+    """Every clamshell screw as (x, z, frame, head depth, pilot depth). frame is
+    None for the body, or the grip's frame for the two grip screws."""
+    screws = [(sx, sz, None, 6.0, 12.0) for (sx, sz) in BARREL_SCREWS]
+    screws += [(sx, sz, None, 8.0, 14.0) for (sx, sz) in HEAD_SCREWS]
+    (g1x, g1z), (g2x, g2z) = GRIP_SCREWS_LOCAL
+    screws += [(g1x, g1z, grip_location(), 5.0, 9.0), (g2x, g2z, grip_location(), 6.0, 10.0)]
+    return screws
 
 
 # =============================================================================
@@ -660,6 +722,51 @@ def visor_plate_solid(body, grow=0.0):
     return first_solid(Pos(*(normal * -depth)) * plate)
 
 
+def engraving(text, size, plane, depth):
+    """Letters to cut `depth` deep into the outside of `target` (a part of the
+    body loft): the text drawn on `plane` (placed OUTSIDE the body; its x_dir =
+    reading direction, its normal pointing at the reader), pushed 80 mm in
+    towards the body, keeping only what lies outside the loft shrunk by `depth`
+    (the air above the surface included: a cutting tool that shares no surface
+    with the part cuts fast and cleanly)."""
+    letters = plane * Text(text, font_size=size, font=FONT, font_style=FontStyle.BOLD)
+    prism = extrude(letters, amount=80, dir=-plane.z_dir)
+    return prism - body_loft(inset=depth)
+
+
+def seam_chamfer(half, skin):
+    """The designed seam groove: chamfer the edges where a half's cut face
+    (y = 0) meets the outside skin, by SEAM_CHAMFER, so the two halves meet in
+    a small V-groove. `skin` is the outside surface (the faces of the outside
+    shape): an edge counts if its middle lies on it. Edges the CAD kernel
+    cannot chamfer (a few sharp corners) are left square and reported.
+    (Cutting the groove with a tool shaped like the outline upset the kernel;
+    a chamfer of the half's own edges is clean.)"""
+    edges = []
+    for f in half.faces():
+        if f.geom_type != GeomType.PLANE or abs(abs(f.normal_at().Y) - 1) > 1e-6 or abs(f.center().Y) > 1e-3:
+            continue                                   # not part of the cut face
+        for e in f.edges():
+            if skin.distance_to(e.position_at(0.5)) < 0.01 and e not in edges:
+                edges.append(e)
+    def chamfered(group):
+        try:
+            result = half.chamfer(SEAM_CHAMFER, None, group)
+            return result if result.is_valid else None
+        except Exception:
+            return None
+    result = chamfered(edges)
+    if result is None:
+        # find the edges that fail on their own and leave those out
+        ok = [e for e in edges if chamfered([e]) is not None]
+        print(f"  note: seam groove: {len(edges) - len(ok)} of {len(edges)} edges left square")
+        result = chamfered(ok)
+    if result is None:
+        print("  warning: seam groove failed, left out")
+        return half
+    return result
+
+
 def make_shell(outer):
     shell = outer
 
@@ -768,6 +875,21 @@ def make_shell(outer):
         holes.append(grip_location() * (grip_pad_prism(sy, grow=GRIP_PAD_GAP)
                                         - grip_loft(inset=GRIP_PAD_T + GRIP_PAD_GAP)))
         holes.append(grip_location() * grip_pad_pegs(sy, GRIP_PAD_PEG / 2 + 0.15, 1.5 + GRIP_PAD_GAP))
+    # the lit halo: a channel for the LED strip under the groove's floor, and a
+    # wire channel on the cut plane (half in each half) back to the head,
+    # joined to the strip's channel by a short slot
+    r_floor = halo_inner_r(outer)
+    holes.append(cyl_x(r_floor + 0.5, HALO_X - HALO_LED_W / 2, HALO_X + HALO_LED_W / 2)
+                 - cyl_x(HALO_LED_R, HALO_X - 5, HALO_X + 5))
+    holes.append(cyl_x(HALO_WIRE_D / 2, HALO_X, HALO_WIRE_END, 0, HALO_WIRE_Z))
+    holes.append(box(HALO_X - HALO_WIRE_D / 2, HALO_X + HALO_WIRE_D / 2, -HALO_WIRE_D / 2, HALO_WIRE_D / 2,
+                     -HALO_LED_R - 0.5, HALO_WIRE_Z))
+    # the accent ring's recess: the body's skin, a little wider and deeper than the ring
+    holes.append(box(ACCENT_X[0] - 0.15, ACCENT_X[1] + 0.15, -60, 60, -60, 60) - body_loft(inset=ACCENT_T + 0.1))
+    # the logo, engraved into the right side of the head
+    holes.append(engraving(LOGO_TEXT, LOGO_SIZE,
+                           Plane(origin=(LOGO_AT[0], 80, LOGO_AT[1]), x_dir=(-1, 0, 0), z_dir=(0, 1, 0)),
+                           ENGRAVE_DEPTH))
     holes += make_hex_vents()
     for hy in (-CAM_HOLE_DX / 2, CAM_HOLE_DX / 2):
         for hz in (CAM_HOLE_Z_TOP, CAM_HOLE_Z_BOT):
@@ -813,27 +935,26 @@ def make_parts():
             shell = shell - cyl_z(MAGNET_DIA / 2 + 0.1, -MAGNET_T - 0.2, 1, sx, sy)
 
     # ---- left / right halves ----
-    left = shell & box(-200, 400, -100, 0, -400, 200)
-    right = shell & box(-200, 400, 0, 100, -400, 200)
-    screws = []
-    for (sx, sz) in BARREL_SCREWS:
-        screws.append(clamshell_screw_holes(sx, sz, head_depth=6.0, pilot_depth=12.0))
-    for (sx, sz) in HEAD_SCREWS:
-        screws.append(clamshell_screw_holes(sx, sz))
-    gx, gz = GRIP_SCREWS_LOCAL[0]
-    screws.append(clamshell_screw_holes(gx, gz, grip_location(), head_depth=5.0, pilot_depth=9.0))
-    gx, gz = GRIP_SCREWS_LOCAL[1]
-    screws.append(clamshell_screw_holes(gx, gz, grip_location(), head_depth=6.0, pilot_depth=10.0))
-    for cut_l, cut_r in screws:
+    skin = Compound(children=outer.faces())
+    left = seam_chamfer(first_solid(shell & box(-200, 400, -100, 0, -400, 200)), skin)
+    right = seam_chamfer(first_solid(shell & box(-200, 400, 0, 100, -400, 200)), skin)
+    for (sx, sz, loc, head_depth, pilot_depth) in all_screws():
+        cut_l, cut_r = clamshell_screw_holes(sx, sz, loc, head_depth=head_depth, pilot_depth=pilot_depth)
         left = left - cut_l
         right = right - cut_r
 
-    # ---- visor plate, with the screen window and the focus button hole ----
+    # ---- the black glass back: one flat plate, only the focus button's hole ----
+    # (no screen window: the lit screen shows THROUGH the smoked acrylic, and
+    # when it is off the whole back is one black glass face: a "dead front")
     vf = visor_frame()
     visor = visor_plate_solid(body)
-    visor = visor - vf * box(-5, 5, SCR_ACTIVE_DY - SCR_ACTIVE_W / 2 - 0.3, SCR_ACTIVE_DY + SCR_ACTIVE_W / 2 + 0.3,
-                             SCR_ALONG - SCR_ACTIVE_H / 2 - 0.3, SCR_ALONG + SCR_ACTIVE_H / 2 + 0.3)
     visor = visor - vf * cyl_x(BUTTON_HOLE / 2 + 0.15, -5, 5, 0, FOCUS_ALONG)
+
+    # ---- "30 D" engraved into the top of the lens hatch ----
+    # Reads the right way round for the person holding the camera (text "up"
+    # points at the model eye). Fill it with white paint, wipe the top: done.
+    hatch = hatch - engraving(LENS_TEXT, LENS_TEXT_SIZE, Plane(origin=(0, 0, 60), x_dir=(0, 1, 0), z_dir=(0, 0, 1)),
+                              0.5)
 
     # ---- halo ring: the body's own surface between the groove's walls ----
     halo = (body & box(HALO_X - HALO_W / 2 + 0.15, HALO_X + HALO_W / 2 - 0.15, -60, 60, -60, 60)) \
@@ -851,6 +972,8 @@ def make_parts():
         "grip_pad_right": make_grip_pad(+1),
         "visor": first_solid(visor),
         "halo": first_solid(halo),
+        "accent_ring": make_accent_ring(body),
+        "screw_plugs": make_screw_plugs(outer),
     }
 
 
@@ -884,6 +1007,31 @@ def make_grip_pad(side):
     pad = try_fillet(pad, outside.edges(), 0.6, "grip pad edge")
     pad = first_solid(pad + grip_pad_pegs(side, GRIP_PAD_PEG / 2, 1.2))
     return grip_location() * pad
+
+
+def make_accent_ring(body):
+    """The metal-look band behind the eyecup: the body's own skin, ACCENT_T thick."""
+    band = (body & box(ACCENT_X[0], ACCENT_X[1], -60, 60, -60, 60)) - body_loft(inset=ACCENT_T)
+    return first_solid(band)
+
+
+def make_screw_plugs(outer):
+    """One flush plug per screw head (all on the left side). Each is the
+    body's own surface (a PLUG_T thick cap) with a stem that rests on the
+    screw head. Returned as one part holding all of them."""
+    plugs = []
+    for (sx, sz, loc, head_depth, _) in all_screws():
+        here = outer if loc is None else loc.inverse() * outer     # work in the screw's frame
+        r = SCREW_HEAD / 2 - 0.1
+        cap = cyl_y(r, -60, 0, sx, sz) & here
+        # keep the outer PLUG_T of it: remove a copy moved PLUG_T inwards (made a
+        # bit wider, so the two never share a side wall)
+        cap = first_solid(cap - Pos(0, PLUG_T, 0) * (cyl_y(r + 1, -60, 0, sx, sz) & here))
+        y_cap = cap.bounding_box().max.Y
+        stem = cyl_y(PLUG_STEM / 2, y_cap - 0.5, -(head_depth + SCREW_HEAD_H + 0.1), sx, sz)
+        plug = first_solid(cap + stem)
+        plugs.append(plug if loc is None else loc * plug)
+    return Compound(children=plugs)
 
 
 def make_eyecup():
@@ -990,6 +1138,7 @@ def make_reference_parts():
                                   SCR_ACTIVE_DY - SCR_ACTIVE_W / 2, SCR_ACTIVE_DY + SCR_ACTIVE_W / 2,
                                   SCR_ALONG - SCR_ACTIVE_H / 2, SCR_ALONG + SCR_ACTIVE_H / 2)
     ref["focus_button"] = vf * cyl_x(BUTTON_HOLE / 2, -20, 1.5, 0, FOCUS_ALONG)
+    ref["halo_led_strip"] = cyl_x(HALO_LED_R + 1.6, HALO_X - 2.5, HALO_X + 2.5) - cyl_x(HALO_LED_R, HALO_X - 3, HALO_X + 3)
     pb = rounded_box_z(PB_W, PB_T, -GRIP_LEN, -GRIP_LEN + PB_L, PB_ROUND - 0.3)
     ref["power_bank"] = grip_location() * pb
     # trigger microswitch (body + the room its lever swings in, in front of it)
@@ -1004,17 +1153,19 @@ def make_reference_parts():
 # =============================================================================
 
 WHITE, BLACK, CYAN = (0.94, 0.95, 0.96), (0.08, 0.09, 0.11), (0.25, 0.85, 1.0)
+GUNMETAL = (0.42, 0.44, 0.47)
 PART_COLORS = {
     "shell_left": WHITE, "shell_right": WHITE, "lens_hatch": BLACK,
     "grip_pad_left": BLACK, "grip_pad_right": BLACK,
     "eyecup": BLACK, "polarizer_ring": BLACK, "led_polarizer_cap": BLACK, "visor": BLACK, "halo": CYAN, "trigger": BLACK,
+    "accent_ring": GUNMETAL, "screw_plugs": WHITE,
 }
 REF_COLORS = {
     "model_eye": (0.85, 0.45, 0.40), "lens_30D_ring": (0.15, 0.15, 0.15),
     "lens_30D_glass": (0.55, 0.80, 0.95), "camera_board": (0.10, 0.50, 0.25),
     "camera_lens": (0.12, 0.12, 0.12), "led": (1.0, 0.95, 0.6),
     "raspberry_pi_4": (0.10, 0.55, 0.25), "lcd_2inch": (0.15, 0.15, 0.18), "lcd_picture": (0.20, 0.55, 0.95),
-    "focus_button": CYAN, "power_bank": (0.20, 0.20, 0.22), "trigger_switch": (0.15, 0.25, 0.70),
+    "focus_button": CYAN, "halo_led_strip": (0.95, 0.95, 0.9), "power_bank": (0.20, 0.20, 0.22), "trigger_switch": (0.15, 0.25, 0.70),
 }
 
 # How each printed part lies on the bed: rotation (x, y, z) in degrees.
@@ -1030,6 +1181,8 @@ PRINT_POSE = {
     "trigger": (90, 0, 0),              # on its flat side
     "grip_pad_left": (-90, 0, 0),       # outside face up, pegs down (light supports under the curved edges)
     "grip_pad_right": (90, 0, 0),
+    "accent_ring": (0, 90, 0),          # wide end down
+    "screw_plugs": (90, 0, 0),          # caps down, stems up (laid out in a row, see print_pose)
 }
 
 
@@ -1041,6 +1194,15 @@ def on_bed(shape):
 
 def print_pose(name, shape):
     rx, ry, rz = PRINT_POSE[name]
+    if isinstance(shape, Compound) and len(shape.solids()) > 1:
+        # several small pieces (the screw plugs): turn each, then set them in a row
+        row, x = [], 0.0
+        for piece in shape.solids():
+            p = on_bed(Rot(rx, ry, rz) * piece)
+            bb = p.bounding_box()
+            row.append(Pos(x - bb.min.X, 0, 0) * p)
+            x += bb.size.X + 4.0
+        return on_bed(Compound(children=row))
     return on_bed(Rot(rx, ry, rz) * shape)
 
 
@@ -1094,6 +1256,16 @@ def main():
     (out / "assembly_stl").mkdir(exist_ok=True)
     for name, shape in list(printed.items()) + [("ref_" + k, v) for k, v in ref.items()]:
         export_stl(shape, str(out / "assembly_stl" / f"{name}.stl"), tolerance=0.01, angular_tolerance=0.08)
+
+    # the black glass back as a flat outline for a laser cutter (DXF, mm)
+    vf = visor_frame()
+    glass = vf.inverse() * printed["visor"]                       # now flat, facing +X
+    face = max(glass.faces(), key=lambda f: f.area if f.normal_at().X > 0.99 else 0)
+    flat = Rot(0, -90, 0) * face                                  # lay it in the XY plane
+    dxf = ExportDXF()
+    dxf.add_layer("cut")
+    dxf.add_shape(flat, layer="cut")
+    dxf.write(str(out / "visor_glass_2mm.dxf"))
 
     text = summary(printed)
     (out / "summary.txt").write_text(text + "\n")

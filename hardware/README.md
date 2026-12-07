@@ -5,17 +5,21 @@
 
 ```
 pip install build123d
-python hardware/handheld_case.py          # writes hardware/out/ (about 4 minutes)
+python hardware/handheld_case.py          # writes hardware/out/ (about 7 minutes)
 ```
 
 Version 2 is one sculpted body. A loft runs a smooth surface through a row of cross-sections (`BODY_SLICES`):
 small circles at the eyecup, a swell around the lens, a slim waist, then rounded squares ("squircles") that grow
 into the head. Edit a row and the whole body reshapes without a crease. On top of that:
-- an angled back face (the "visor", tilted up towards your eye) with a black plate that frames the screen;
-- a halo ring set into the barrel (translucent plastic);
+- an angled back face (the "visor", tilted up towards your eye) covered by one sheet of smoked black acrylic: the
+  screen shows through it, and when it is off the back is a single black glass face;
+- a halo ring set into the barrel (translucent plastic), lit from below by a hidden LED strip;
+- a thin metal-look accent ring where the eyecup meets the body;
 - hexagon vents that fade from big to small on both sides of the head;
 - a lens hatch held by 4 small magnets, so there are no screws on the outside of the lens area;
-- every clamshell screw on the left side, so the right side is clean;
+- every clamshell screw on the left side, each head covered by a flush plug, so no screw shows anywhere;
+- a small designed groove along the seam where the halves meet;
+- "RETNA" engraved on the right side of the head and "30 D" on the lens hatch;
 - a trigger panel set into the grip's front, following its curve, 3.5 mm proud; you press it in (see below).
 
 It is hollowed out and cut down the middle into a left and a right half, like most plastic gadgets.
@@ -25,6 +29,7 @@ Output (`hardware/out/`, not committed):
 - `stl/<part>.stl`: each printed part already lying flat for the slicer
 - `step/<part>.step`: the same parts as STEP (exact shapes, best for Onshape)
 - `handheld_case_assembly.step`: everything in place, plus simple stand-ins for the bought parts, named `ref_...`
+- `visor_glass_2mm.dxf`: the black glass back's outline (with the focus button's hole) for a laser cutter
 - `summary.txt`: overall size and print size of each part
 
 ## Before printing: measure these
@@ -45,13 +50,15 @@ They are marked `MEASURE` in the script. Change the number and run it again.
 | shell_left | cut face down, no supports outside | all screw heads sink into this half |
 | shell_right | cut face down | screws bite into this half; outside stays clean |
 | lens_hatch | arch standing on its flat face, black | held by 4 magnets (5 x 2 mm discs) |
-| eyecup | rim down; TPU if you can | pushes onto the nose; its rim sets the 45 mm eye distance |
+| eyecup | rim down; black TPU 95A | pushes onto the nose; its rim sets the 45 mm eye distance |
 | polarizer_ring | back face down, black | camera polarizer: 15 mm film disc glued in its front seat; turns +-25 degrees, clamped by one M2 x 4 screw |
 | led_polarizer_cap | front face down, black | LED polarizer: 7 mm film disc glued in its front seat; pushes onto the LED, a pin keys it |
-| visor | flat, 1.2 mm, black | glued into the recess on the angled back |
-| halo | flat ring, translucent PETG | trapped in its groove when the halves close |
+| visor | NOT printed: laser-cut from 2 mm smoked black acrylic (`visor_glass_2mm.dxf`) | glued into the recess on the angled back; a 1.2-2 mm black print is the stand-in until it is cut |
+| halo | flat ring, translucent (natural/clear) PETG | trapped in its groove when the halves close; the LED strip shines through it |
+| accent_ring | wide end down, silver or gunmetal "silk" PLA | 1.2 mm band behind the eyecup, trapped in its recess when the halves close |
+| screw_plugs | caps down, stems up (8 small pieces in a row), white | one per screw head; the cap is the body's own surface, the stem rests on the screw head so it stops flush |
 | trigger | on its flat side, black | tips on a 3 mm pin trapped between the halves |
-| grip_pad_left, grip_pad_right | outside face up, black; light supports under the curved edges | 1.6 mm panels set flush into each side of the grip; two pegs locate them, a few drops of glue hold them |
+| grip_pad_left, grip_pad_right | outside face up, black TPU (or PLA/PETG); light supports under the curved edges | 1.6 mm panels set flush into each side of the grip; two pegs locate them, a few drops of glue hold them |
 
 Colours: white for the two halves (and the eyecup/halo as listed), black for the hatch, grip pads, trigger, visor
 and both polarizer holders. Each colour is a separate part, so any single-colour printer does it with two spools.
@@ -67,11 +74,46 @@ The halves are about 248 x 243 mm, so they need a ~256 mm bed (Bambu A1/P1/X1). 
 (M3 x 12-20). Trigger pin: a 3 mm steel dowel (or rod) about 27 mm long. Magnets: 8 x 5 x 2 mm neodymium (4 in the hatch, 4 in the body; check they attract before the glue
 sets). Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.5 x 6 into the standoffs.
 
+## Premium details
+
+- **Hidden screws.** Every screw head sits deep in its counterbore under a white plug whose outside face is the body's
+  own surface, so only a hairline circle shows (paint it with the halves and it almost disappears). The plug's stem
+  rests on the screw head, so it always stops flush. A snug push fit holds it; add a dot of removable glue (glue
+  dots, UHU Tac) if one is loose. To open the case, lever the plug out with a pin at its edge.
+- **Seam groove.** Each half's outside edge along the cut has a 0.5 mm 45-degree chamfer, so the halves meet in a
+  1 mm V-groove all round. A plain cut always shows a slightly uneven crack; a deliberate groove looks designed and
+  hides small mismatches. Sand and paint up to it, not into it.
+- **Black glass back.** The visor is one piece of 2 mm smoked black acrylic (often sold as "grey/black transparent",
+  ~10-20% light transmission). Send `visor_glass_2mm.dxf` to a laser cutting service (Ponoko, SendCutSend) or a
+  school laser cutter. The LCD sits right behind it with no window frame: lit pixels show through, the rest stays
+  black. For the cleanest look, mask the screen window on the BACK of the acrylic with tape and spray the rest of
+  the back matte black, so the screen board's edges never show. Glue it in with a few dots of clear silicone or
+  double-sided acrylic tape, not superglue (fumes fog acrylic).
+- **Lit halo.** A 5 mm wide addressable LED strip (WS2812B-2020 or SK6812-mini, 144-160 LEDs/m, about 25 LEDs,
+  ~165 mm) lies in a channel under the halo's groove, LEDs facing out. Three thin wires (5 V, ground, data; 28-30
+  AWG) run back to the head in a 3 mm channel on the seam under the light tube. Wiring: 5 V and ground from the Pi's
+  5 V pin and a ground pin; data from GPIO12 (physical pin 32) through a 330 ohm resistor (the `rpi_ws281x`
+  library drives GPIO12/18/21; 18 is often the LCD's backlight). Keep the brightness low in software (25 LEDs at
+  full white draw about 1 A, more than the Pi's 5 V pin should give). A strip of white paper behind the halo, or sanding the halo's inside, spreads the dots
+  into an even glow. Pin check before wiring: Waveshare's 2-inch LCD demo uses GPIO27 for the screen's reset, the
+  same pin `rig/capture.py` uses for the white LED, so one of them has to move (`--white-pin`). The light patterns
+  (idle glow, "focusing", "shot taken", "refer") are not written yet.
+- **Accent ring.** A 4 mm band where the black eyecup meets the white body, like the chrome ring on a camera lens.
+  Print it in silver or gunmetal "silk" PLA, or paint it with a metallic spray, or wrap a printed ring in aluminium
+  tape. It is trapped in its recess when the halves close (no glue).
+- **Engravings.** "RETNA" (0.6 mm deep) on the right side of the head, above the vents, and "30 D" (0.5 mm) on the
+  lens hatch, reading the right way for the person holding it. Engraving on white looks best left plain (the
+  shadow shows it); on the black hatch, rub white or silver paint into the letters and wipe the top clean. Change
+  `LOGO_TEXT`, `FONT` (any installed font, bold) and `LOGO_AT` in the script.
+- **Soft touch.** Print the eyecup and both grip pads in black TPU (95A; slow, ~20-30 mm/s, direct-drive extruder
+  best). The eyecup then feels like a real camera's rubber eyecup, and the grip pads like a power tool's rubber
+  grip. Matte black PLA or PETG works if TPU will not print; the shape is the same.
+
 Assembly order: camera + LED on the camera wall, Pi 4 on its standoffs, screen into the back pocket (a dab of hot
 glue), focus button, microswitch onto its pad in the right half (2 x M2), trigger with its pin into the right half's pin hole, power bank into
-the grip, halo ring into its groove, close the left half and screw it shut. Then the grip pads (pegs into their holes, a
-few drops of glue), the
-visor plate, felt into the lens slot, lens in, hatch on, eyecup on.
+the grip, LED strip into its channel (wires along the seam channel to the Pi), halo ring into its groove, accent ring
+into its recess, close the left half and screw it shut. Then the screw plugs, the grip pads (pegs into their holes, a
+few drops of glue), the black glass back, felt into the lens slot, lens in, hatch on, eyecup on.
 
 ## The polarizers (set once, inside)
 
