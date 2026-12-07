@@ -16,7 +16,7 @@ into the head. Edit a row and the whole body reshapes without a crease. On top o
 - hexagon vents that fade from big to small on both sides of the head;
 - a lens hatch held by 4 small magnets, so there are no screws on the outside of the lens area;
 - every clamshell screw on the left side, so the right side is clean;
-- a flush trigger: a panel cut out of the grip's own front surface that you press in (see below).
+- a trigger panel set into the grip's front, following its curve, 3.5 mm proud; you press it in (see below).
 
 It is hollowed out and cut down the middle into a left and a right half, like most plastic gadgets.
 (Version 0, built from boxes, and version 1, a revolved barrel + rounded box, are in git history.)
@@ -62,9 +62,9 @@ visor plate, felt into the lens slot, lens in, hatch on, eyecup on, filter card 
 
 ## The trigger
 
-The trigger is flush with the grip: a rounded panel (20 x 36 mm) cut out of the front of the grip just under the
-head, with a thin 0.5 mm gap all round, like the buttons on a power drill or a hair dryer. Its front is the grip's own
-curved surface, so it reads as part of the handle, not a piece sticking out. You press it in with the index finger.
+The trigger is a rounded panel (20 x 35 mm) set into the front of the grip just under the head, with a thin 0.5 mm
+gap all round, like the buttons on a power drill or a hair dryer. Its front follows the grip's own curve but stands
+3.5 mm proud of it (`TRIGGER_PROUD`), so you see it from the side and find it without looking. You press it in with the index finger.
 It tips on a 3 mm pin near its lower end, so the top (under your index finger) moves in most. The pin sits in blind
 holes in the walls beside the panel and is trapped when the halves close, so there is no hole on the outside. A tab
 on the panel's back pushes the lever of a small microswitch, which clicks after about 1 mm of tab travel (about 1.5 mm

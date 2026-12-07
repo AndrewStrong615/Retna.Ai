@@ -286,8 +286,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   black screen plate; a halo ring in a groove; fading hexagon vents; a
   magnetic lens hatch (felt-lined slot, never glue the lens); eyecup; polarizer filter card. Hollowed and cut at y = 0
   into left/right halves (all M3 screw heads on the left). Head: Camera Module 3 on the camera wall, Pi 4 upright behind
-  it, 2-inch LCD + focus button on the visor; grip: slim power bank + a flush trigger (a panel cut from the grip's own front
-  surface, pressed in, tips on a hidden 3 mm pin; its tab clicks a KW11-size lever microswitch at ~3 degrees; ledge = rest
+  it, 2-inch LCD + focus button on the visor; grip: slim power bank + a trigger panel (the grip's own front surface raised
+  3.5 mm, pressed in, tips on a hidden 3 mm pin; its tab clicks a KW11-size lever microswitch at ~3 degrees; ledge = rest
   stop; the loop handle was removed 2026-12-07 at Andrew's request). Every size is a named variable (MEASURE
   ones first). `python hardware/handheld_case.py` writes print-ready STL + STEP per part and an assembly STEP to
   `hardware/out/` (~4 min). Seams of the lofts must not lie on y = 0 (the halves' cut fails). Halves ~248 x 243 mm

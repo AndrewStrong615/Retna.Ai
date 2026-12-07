@@ -250,10 +250,11 @@ GRIP_FOOT_ROUND = 6.0
 # All (x, z) here are in the grip's own frame (see grip_location): x < 0 is the
 # FRONT of the grip (where the finger is), z runs down the grip from its top.
 TRIGGER_W = 20.0                   # width of the panel (sideways)
-TRIGGER_TOP = -10.0                # top end of the panel, just under the head
+TRIGGER_TOP = -11.5                # top end of the panel, just under the head (room to tip in)
 TRIGGER_BOTTOM = -46.0             # bottom end (about two fingers long)
 TRIGGER_ROUND = 8.0                # corner radius of the panel's outline (seen from the front)
 TRIGGER_GAP = 0.5                  # gap all round between the panel and the grip
+TRIGGER_PROUD = 3.5                # how far the panel stands out of the grip (so it shows from the side)
 TRIGGER_BACK = -19.5               # flat back face of the panel (panel is ~4-6 mm thick)
 TRIGGER_PIVOT = (-20.0, -41.0)     # the pin, near the bottom: the TOP moves in most, under the index finger
 TRIGGER_PIN = 3.0                  # pin diameter (a 3 mm dowel, or a cut-down M3 screw/rod)
@@ -584,8 +585,10 @@ def make_shell(outer):
         cyl_x(TUBE_IN / 2, HATCH_HALF_X - 1, CW_F),                             # light tube
         head_cav,
         grip_cav,
-        # opening through the front of the grip for the flush trigger panel
-        grip_location() * trigger_prism(-60.0, -14.0, grow=TRIGGER_GAP),
+        # opening through the front of the grip for the trigger panel; 1.5 mm
+        # taller at the top, because the panel's top end rises a little as it tips in
+        grip_location() * (trigger_prism(-60.0, -14.0, grow=TRIGGER_GAP)
+                           + Pos(0, 0, 1.5) * trigger_prism(-60.0, -14.0, grow=TRIGGER_GAP)),
     ]
     for i, c in enumerate(cuts):
         shell = checked(shell - c, f"hollowing step {i}")
@@ -746,14 +749,17 @@ def make_parts():
 
 
 def make_trigger(outer):
-    """The flush trigger panel: the grip's own outside surface inside the
-    trigger outline, cut off flat at TRIGGER_BACK, so its front is exactly the
-    grip's curve. Behind it: a hub around the pin and the tab that presses the
-    microswitch. Its outside edges are rounded a little, like a moulded button."""
+    """The trigger panel: the grip's own outside surface, moved TRIGGER_PROUD
+    forwards, inside the trigger outline and cut off flat at TRIGGER_BACK. So
+    its front follows the grip's curve but stands a little proud of it (you see
+    it from the side and feel it without looking). Behind it: a hub around the
+    pin and the tab that presses the microswitch. Its edges are rounded like a
+    moulded button."""
     g = grip_location()
     grip_here = g.inverse() * outer                      # work in the grip's frame
-    panel = first_solid(grip_here & trigger_prism(-60.0, TRIGGER_BACK))
-    panel = try_fillet(panel, panel.edges(), 0.8, "trigger edge")
+    raised = Pos(-TRIGGER_PROUD, 0, 0) * grip_here       # the grip surface, moved forwards (x < 0 = front)
+    panel = first_solid(raised & trigger_prism(-60.0, TRIGGER_BACK))
+    panel = try_fillet(panel, panel.edges(), 1.5, "trigger edge")
     px, pz = TRIGGER_PIVOT
     hub = cyl_y(3.0, -TRIGGER_W / 2, TRIGGER_W / 2, px, pz) & trigger_prism(-60.0, 0.0) & grip_here
     tab_x, tab_z0, tab_z1 = TRIGGER_TAB
