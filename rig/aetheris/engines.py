@@ -15,6 +15,10 @@ Two engines:
               hands out saved frames), pi_screen.measure_frame crops, preprocesses and scores it, answer_rows applies
               the quality gate and the three answers, finish() writes answers.csv and the site's rig_log.csv.
               Every number and rule is pi_screen.py's: the UI only shows them.
+
+Heat maps ("where the model looked"): RigEngine uses the bundle's heat-map file when it has one
+(rig/pi_bundle.py heatmap; same answers, the map comes out of the same model pass) and puts the photo with its map in
+Result.heat; DemoEngine draws a pretend map over its cartoon lesions. The result screen shows it (menu: Heat map on/off).
 """
 
 import datetime
@@ -50,11 +54,12 @@ class Result:
     views_agree: bool = True
     seconds: float = 0.0
     photo: object = field(default=None, repr=False)   # the processed photo (PIL), as the model saw it
+    heat: object = field(default=None, repr=False)    # the same photo with the heat map over it (PIL), or None
 
     def as_view(self):
         return {"answer": self.answer, "reason": self.reason, "score": self.score, "tiers": self.tiers,
                 "views_agree": self.views_agree, "seconds": self.seconds, "print_id": self.print_id,
-                "photo": self.photo}
+                "photo": self.photo, "heat": self.heat}
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -115,6 +120,32 @@ def demo_photo(kind="clear", size=320, seed=0):
     return out
 
 
+LESION_COLOURS = ((110, 20, 18), (246, 214, 112))     # demo_photo's blots and exudates
+
+
+def demo_cam(photo, grid=16):
+    """A PRETEND heat map for a demo_photo cartoon: how many of its drawn lesion pixels fall in each cell of a
+    grid x grid map, softened. Only for demos and previews (the real map comes from the model: heatmap.py)."""
+    a = np.asarray(photo.convert("RGB"), dtype=np.int16)
+    lesion = np.zeros(a.shape[:2], bool)
+    for c in LESION_COLOURS:
+        lesion |= np.abs(a - np.array(c)).max(axis=2) <= 6
+    s = a.shape[0] // grid
+    cells = lesion[:s * grid, :s * grid].reshape(grid, s, grid, s).mean(axis=(1, 3))
+    if cells.max() <= 0:
+        return np.zeros((grid, grid))
+    soft = np.asarray(Image.fromarray((cells * 255 / cells.max()).astype(np.uint8)).filter(
+        ImageFilter.GaussianBlur(1.2)), dtype=np.float64)
+    strength = min(1.0, lesion.mean() * 300)           # more drawn lesions = stronger evidence
+    return soft / max(soft.max(), 1e-6) * strength
+
+
+def demo_heat(photo):
+    """The cartoon with its pretend heat map over it."""
+    import heat_overlay
+    return heat_overlay.overlay(photo, demo_cam(photo), 0.6)
+
+
 # ---------------------------------------------------------------------------------------------------------
 # DemoEngine: no model, no camera
 # ---------------------------------------------------------------------------------------------------------
@@ -131,6 +162,7 @@ class DemoEngine:
         self.photos_dir, self.seconds, self.script, self.k = photos, seconds, script, 0
         self.files = []
         self.views = 1
+        self.heat_available = True
 
     def start(self, status):
         status("Starting the demo")
@@ -153,8 +185,9 @@ class DemoEngine:
         stage("analyse", photo)
         time.sleep(0.6 * self.seconds)
         self.k += 1
+        heat = demo_heat(photo) if not self.files else None    # pretend maps only for the cartoons
         return Result(print_id, f"{print_id}_demo", answer, reason, score, (-0.40, 0.55), answer != "unsure_refer",
-                      time.perf_counter() - t0, photo)
+                      time.perf_counter() - t0, photo, heat)
 
     def stop(self):
         pass
@@ -167,8 +200,9 @@ class DemoEngine:
 class RigEngine:
     name = "rig"
 
-    def __init__(self, site, settings, out=None, fake=None, white_pin=None, threads=None):
+    def __init__(self, site, settings, out=None, fake=None, white_pin=None, threads=None, heatmap=True):
         self.site_dir, self.settings, self.fake, self.threads = site, settings, fake, threads
+        self.want_heat, self.heat_available = heatmap, False
         self.white_pin = white_pin
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         self.out = out or os.path.join(site, "sessions", f"ui-{stamp}")
@@ -195,7 +229,10 @@ class RigEngine:
         self.views = self.bundle["views"]
         status("Loading the model")
         try:
-            self.model = pi_screen.open_model(self.bundle, self.threads)
+            # The heat-map model when the bundle has one (same scores and features, plus the map), else model.onnx.
+            self.model = pi_screen.open_heat_model(self.bundle, self.threads) if self.want_heat else None
+            self.heat_available = self.model is not None
+            self.model = self.model or pi_screen.open_model(self.bundle, self.threads)
         except SystemExit as e:
             raise EngineError("Model check failed", str(e))
         except ImportError:
@@ -229,9 +266,10 @@ class RigEngine:
         row, = ps.answer_rows([measured], self.bundle, self.site)
         ps.finish([row], self.out, self.site_dir)       # answers.csv + the site's rig_log.csv, as `live`
         photo = Image.open(os.path.join(self.keep, name + ".jpg")).convert("RGB")
+        heat = ps.heat_picture(photo, measured["cam"], self.model) if "cam" in measured else None
         t = self.site["tiers"]
         return Result(print_id, name, row["answer"], row["reason"], float(row["score"]),
-                      (t["t_sick"], t["t_healthy"]), bool(row["views_agree"]), time.perf_counter() - t0, photo)
+                      (t["t_sick"], t["t_healthy"]), bool(row["views_agree"]), time.perf_counter() - t0, photo, heat)
 
     def stop(self):
         if self.lights is not None:

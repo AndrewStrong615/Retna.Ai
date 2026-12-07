@@ -17,12 +17,23 @@ On the Pi with the LCD: add `--display lcd` (buttons on GPIO) or `--display lcd 
 The real screener: `run --site <pi_screen.py setup folder> --settings rig_settings.json` (+ `--fake <frames>` with no
 camera). The answers are `rig/pi_screen.py`'s own; the UI only shows them and writes the same answers.csv.
 
+## Heat map: where the model looked
+
+![Result screen with a heat map (cartoon retina, pretend map)](previews/result_heatmap.png)
+
+With a bundle that has a heat-map file (`rig/pi_bundle.py heatmap`, see `rig/PI_SETUP.md` section 6), the result
+screen shows the photo with heatmap.py's Grad-CAM map over it: dark purple to yellow = little to strong evidence for
+referable DR in that patch. Each map uses its own peak but is never stretched past a floor measured on EyePACS
+validation, so a CLEAR photo usually shows almost no colour. Never shown on RETAKE. Turn it off and on in the menu
+(hold FOCUS, "Heat map: on/off"); `run --no-heatmap` skips the heat-map file. The answers are the same either way.
+The demo draws a PRETEND map over its cartoon lesions. A heat map is a visual aid, not a lesion detector.
+
 ## The two buttons
 
 | Screen | TRIGGER | FOCUS | FOCUS held 1 s |
 |---|---|---|---|
 | Ready | take the photo | session summary | menu |
-| Result | next print (RETAKE: shoot the same print again) | retake this print | menu |
+| Result | next print (RETAKE: shoot the same print again) | retake this print | menu (Heat map on/off) |
 | Menu | choose | next item | close |
 
 Print ids count up from `--first` (S001, S002, ...) or follow `--names`; a RETAKE keeps the id, and repeated shots

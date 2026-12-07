@@ -276,7 +276,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   on a print, not a diagnosis"), menu, summary, messages. `demo` (no model or camera, drawn cartoon retinas, real
   timing), `run --site --settings [--fake frames]` (pi_screen's measure_frame / answer_rows / finish: same answers,
   answers.csv and rig_log.csv as `live`), `render [--gif]` (previews), `check` (also in selftest: screens, LCD bytes on a
-  pretend SPI bus, button flow, the whole chain with a pretend model and camera). Displays: window (Tk), lcd, png.
+  pretend SPI bus, button flow, the whole chain with a pretend model and camera). With a bundle heat-map file the
+  result screen shows the photo with its Grad-CAM map ("where it looked"; menu "Heat map: on/off", `run --no-heatmap`). Displays: window (Tk), lcd, png.
   Pins: LCD DC 25 / RST 27 / BL 18 / CE0; LED GPIO12. Wiring: rig/PI_SETUP.md section 7; autostart unit
   rig/aetheris/aetheris-ui.service. `pi_screen.measure_frame(on_prepared=)` shows the processed photo early.
 - `rig/rig_screen.py` (rig arm, laptop): raw rig frames in, one answer per photo out. `setup --calib rig_calib.json
@@ -299,7 +300,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
 - `rig/compare_answers.py --answers <answers.csv> --grades <scored_grades.csv>` (rig arm, Pi or laptop, csv module only):
   answers per true class (referable = level >= 2), referable prints sent on / told clear, not-referable prints
   cleared, retake by class, seconds per photo. `check` (also in selftest).
-- `rig/pi_bundle.py` (rig arm, laptop/cloud, needs PyTorch): `build --run R [--tta-run R_tta] --images <EyePACS val
+- `rig/pi_bundle.py` (rig arm, laptop/cloud, needs PyTorch): `heatmap --bundle B --run R --images <EyePACS val
+  processed>` adds model_cam.onnx (model.onnx + a third output `cam`, heatmap.analytic_cam, same pass) + heatmap.json
+  (colour floor/scale from R's validation eyes) to an EXISTING bundle without changing it (no new rig setup); checks
+  on 32 photos: score/features = model.onnx's, maps = PyTorch Grad-CAM (1 and 8 views). rig1 (2026-12-07, cloud):
+  score diff 0, map diff 8e-7 of full heat, ~5% more model time. pi_screen.py uses it via `open_heat_model`
+  (`screen --heatmaps` -> <out>/heatmaps/*.png). `build --run R [--tta-run R_tta] --images <EyePACS val
   processed> --out B` packs model.onnx (outputs score + features), gate.npz (R's OWN version-2 quality_ref.pt, refused
   otherwise) and bundle.json (prep flags from config.json, validation scale, 90%-sens cutoff, conformal tiers; views 1
   from val_predictions.csv or 8 from the tta folder, never mixed), then checks the Pi path against the PyTorch tools
@@ -322,7 +328,14 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   the exp17 augmentation.
 - `heatmap.py`: Grad-CAM written from scratch: for a finished run, colors where the model found evidence of
   disease on validation eyes (missed, false alarms, caught, cleared; refuses test images). Writes
-  `<run>/heatmaps/*.png`. Each map is scaled to its own peak; the label's `peak` compares strength across eyes.
+  `<run>/heatmaps/*.png` (or `--out`). Two ways to the same map: `GradCAM` (PyTorch backpropagation) and
+  `analytic_cam` (the gradient of GeM/avg pooling + the one linear output written out by hand: no backprop, so it
+  exports to ONNX for the Pi; `check` shows they agree to ~1e-7). `--views 8` = tta.py's 8 views, maps turned back
+  and averaged. `--scale own` (default: each map to its own peak), `fixed` (95th percentile of the per-photo peaks on
+  `--scale-photos` 400 random validation eyes), `floor` (own peak but at least the 75th percentile: the device's
+  choice; healthy eyes stay nearly uncoloured). `--figure`: one paper figure (figure_gradcam.png + figure.json).
+  A visual aid, never a localisation claim. `heat_overlay.py` (numpy + Pillow only, shared with the Pi): turning the
+  8 views back, upsampling, the colour ramp (dark purple -> red -> yellow), the overlay; `python heat_overlay.py`.
 - `analyze.py`: offline analysis from the predictions CSVs (no GPU). One run: AUC, sensitivity, specificity with
   95% ranges (bootstrap by patient), share referred per grade, per-patient numbers. Two runs: paired comparison
   on the same validation eyes with a verdict; `--noise-floor` adds measured seed-to-seed noise. Comparisons are
