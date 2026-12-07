@@ -3,7 +3,8 @@ Where the answers come from. The app (app.py) only talks to an Engine:
 
     engine.start(status)            load what is needed; status("Loading the model") shows on the boot screen.
                                     Raise EngineError(title, message) to show a message screen instead.
-    engine.shoot(print_id, stage)   take ONE photo of the print and answer it. Call stage("capture"),
+    engine.shoot(print_id, stage, eye="")   take ONE photo of the print and answer it (eye: left / right / "", as
+                                    picked on the web results page; recorded with the answer). Call stage("capture"),
                                     stage("prepare"), stage("analyse", photo) as it goes (the analysing screen
                                     follows along); return a Result.
     engine.stop()                   lights off, camera closed.
@@ -50,6 +51,8 @@ class Result:
     views_agree: bool = True
     seconds: float = 0.0
     photo: object = field(default=None, repr=False)   # the processed photo (PIL), as the model saw it
+    views_same_side: str = ""      # "8/8" = every view on the same side of the cutoff (pi_screen.views_same_side)
+    eye: str = ""                  # left / right when picked on the web results page (rig/results_web.py)
 
     def as_view(self):
         return {"answer": self.answer, "reason": self.reason, "score": self.score, "tiers": self.tiers,
@@ -139,7 +142,7 @@ class DemoEngine:
             self.files = sorted(f for f in os.listdir(self.photos_dir) if f.lower().endswith(exts))
         time.sleep(min(0.6, self.seconds / 3))      # a moment on the boot screen
 
-    def shoot(self, print_id, stage):
+    def shoot(self, print_id, stage, eye=""):
         t0 = time.perf_counter()
         answer, score, reason = self.script[self.k % len(self.script)]
         stage("capture")
@@ -153,8 +156,9 @@ class DemoEngine:
         stage("analyse", photo)
         time.sleep(0.6 * self.seconds)
         self.k += 1
-        return Result(print_id, f"{print_id}_demo", answer, reason, score, (-0.40, 0.55), answer != "unsure_refer",
-                      time.perf_counter() - t0, photo)
+        return Result(print_id, f"{print_id}_demo{self.k}", answer, reason, score, (-0.40, 0.55),
+                      answer != "unsure_refer", time.perf_counter() - t0, photo,
+                      "5/8" if answer == "unsure_refer" else "8/8", eye)
 
     def stop(self):
         pass
@@ -212,7 +216,7 @@ class RigEngine:
         self.keep = os.path.join(self.out, "processed")
         os.makedirs(self.keep, exist_ok=True)
 
-    def shoot(self, print_id, stage):
+    def shoot(self, print_id, stage, eye=""):
         ps, t0 = self.ps, time.perf_counter()
         name = ps.next_free(self.frames_dir, print_id)
         stage("capture")
@@ -226,12 +230,13 @@ class RigEngine:
                                         on_prepared=lambda img: stage("analyse", img))
         except Exception as e:                       # e.g. a frame of another size than the calibration
             raise EngineError("Could not read the photo", f"{name}: {e}")
-        row, = ps.answer_rows([measured], self.bundle, self.site)
+        row, = ps.answer_rows([measured], self.bundle, self.site, eye)
         ps.finish([row], self.out, self.site_dir)       # answers.csv + the site's rig_log.csv, as `live`
         photo = Image.open(os.path.join(self.keep, name + ".jpg")).convert("RGB")
         t = self.site["tiers"]
         return Result(print_id, name, row["answer"], row["reason"], float(row["score"]),
-                      (t["t_sick"], t["t_healthy"]), bool(row["views_agree"]), time.perf_counter() - t0, photo)
+                      (t["t_sick"], t["t_healthy"]), bool(row["views_agree"]), time.perf_counter() - t0, photo,
+                      row["views_same_side"], eye)
 
     def stop(self):
         if self.lights is not None:

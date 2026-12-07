@@ -279,6 +279,13 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   pretend SPI bus, button flow, the whole chain with a pretend model and camera). Displays: window (Tk), lcd, png.
   Pins: LCD DC 25 / RST 27 / BL 18 / CE0; LED GPIO12. Wiring: rig/PI_SETUP.md section 7; autostart unit
   rig/aetheris/aetheris-ui.service. `pi_screen.measure_frame(on_prepared=)` shows the processed photo early.
+- `rig/results_web.py` + `src/screenings.html` (rig arm; the page is Alejandro's): the answers live in a browser on the
+  home network. `pi_screen.py live --web [PORT]` and `aetheris_ui.py run|demo --web [PORT]` (default 8080) write
+  `<session>/web/latest.json` after each step (idle / scanning / the answer with its processed photo) and serve the page
+  from the Pi with Python's own http.server (only the page, latest.json, /eye and photos/<frame>.jpg; no password: home
+  network only). Open http://<Pi>:8080/ (= screenings.html?poll=latest.json&report=eye). The eye picked on the page
+  (POST /eye, kept in eye.json) goes into the next answer: answers.csv/rig_log.csv now end with `views_same_side`
+  ("8/8") and `eye`; write_rows adds new columns to an older rig_log.csv once, keeping its rows. `check` (also in selftest).
 - `rig/rig_screen.py` (rig arm, laptop): raw rig frames in, one answer per photo out. `setup --calib rig_calib.json
   --frames <>= 200 frames of DISTINCT set-up prints> --tta-run runs\rig1_tta --out runs\rig_site1` and `screen --site
   runs\rig_site1 --frames <session> --out <new folder>` chain the project's own tools as separate printed commands:

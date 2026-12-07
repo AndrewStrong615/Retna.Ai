@@ -13,6 +13,10 @@ Buttons (the handheld has two: the TRIGGER under the index finger and the FOCUS 
     summary     back                          back                     menu
     message     the hint on the screen        back                     menu
 
+Web results page (optional, `web` = a rig/results_web.ResultsWeb): the app tells it each step (ready -> idle,
+shooting -> scanning, the photo once prepared, the answer), and takes the eye picked on the page for each shot. A
+problem with the page never stops the device: it is printed and ignored.
+
 Threads: the engine's slow work (loading the model, taking and scoring a photo, ~1.8 s on the Pi 4) runs on a
 worker thread, so the screen keeps animating. The worker never touches the app's state: it puts messages on a
 queue, and update() (main thread) applies them. All screen changes therefore happen on one thread.
@@ -40,8 +44,9 @@ def next_print_id(pid):
 
 
 class App:
-    def __init__(self, engine, first_id="P001", names=None, allow_shutdown=False, mode=""):
+    def __init__(self, engine, first_id="P001", names=None, allow_shutdown=False, mode="", web=None):
         self.engine = engine
+        self.web = web                      # rig/results_web.ResultsWeb or None
         self.names = list(names or [])
         self.pid = self.names.pop(0) if self.names else first_id
         self.allow_shutdown, self.mode = allow_shutdown, mode
@@ -80,7 +85,17 @@ class App:
         secs = [r.seconds for r in self.results[-10:]]
         return sum(secs) / len(secs) if secs else 1.8
 
+    def _tell_web(self, method, *args, **kw):
+        """Pass one step to the web results page; never let the page stop the device."""
+        if self.web is None:
+            return
+        try:
+            getattr(self.web, method)(*args, **kw)
+        except Exception as e:
+            print(f"[web] {method} failed: {type(e).__name__}: {e}", flush=True)
+
     def _ready(self):
+        self._tell_web("idle", self.pid)
         last = self.results[-1] if self.results else None
         self._set("ready", {"print_id": self.pid, "retake": self.retake,
                             "last": {"print_id": last.print_id, "answer": last.answer} if last else None})
@@ -104,8 +119,8 @@ class App:
         self.engine.start(lambda text: self.inbox.put(("status", text)))
         self.inbox.put(("started",))
 
-    def _shoot(self, pid):
-        res = self.engine.shoot(pid, lambda stage, photo=None: self.inbox.put(("stage", stage, photo)))
+    def _shoot(self, pid, eye=""):
+        res = self.engine.shoot(pid, lambda stage, photo=None: self.inbox.put(("stage", stage, photo)), eye=eye)
         self.inbox.put(("result", res))
 
     def update(self):
@@ -125,12 +140,17 @@ class App:
                 self.data["stage"] = msg[1]
                 if msg[2] is not None:
                     self.data["photo"] = msg[2]
+                    self._tell_web("scanning", self.data["print_id"], msg[2], f"{self.data['print_id']}_preview")
                 self.version += 1
             elif kind == "result":
                 res = msg[1]
                 self.results.append(res)
                 self.retake = res.answer == "retake"   # a retake keeps the same print id
                 self._set("result", {"result": res.as_view()})
+                if self.web is not None:
+                    self._tell_web("result", res.answer, res.print_id, res.frame, res.reason, res.score,
+                                   self.web.views_text(res.views_agree, res.views_same_side), res.eye, res.photo,
+                                   res.seconds)
             elif kind == "error":
                 hint = ("TRIGGER", "back") if self.started else ("TRIGGER", "try again")
                 self._set("message", {"tone": "error", "title": msg[1], "lines": [msg[2]], "hint": hint})
@@ -156,7 +176,9 @@ class App:
         self.shot_started = time.monotonic()
         self._set("analysing", {"print_id": self.pid, "stage": "capture", "photo": None, "elapsed": 0.0,
                                 "expected": self.expected_seconds()})
-        self._work(self._shoot, self.pid)
+        eye = self.web.eye if self.web is not None else ""     # the eye picked on the page, for this shot
+        self._tell_web("scanning", self.pid)
+        self._work(self._shoot, self.pid, eye)
 
     def _advance(self):
         """The next print: the next name from --names, else the id counted up."""

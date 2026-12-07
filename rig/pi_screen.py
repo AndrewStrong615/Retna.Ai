@@ -85,7 +85,10 @@ MESSAGES = {
 }
 ANSWER_COLUMNS = ["frame", "print_id", "answer", "message", "reason", "score", "views_agree", "low_quality",
                   "unfamiliar", "unusual_eye_area", "low_detail", "quality_logit", "class_distance", "eye_area",
-                  "detail", "seconds"]
+                  "detail", "seconds", "views_same_side", "eye"]
+# views_same_side: how many of the views fall on the majority side of the 90%-sensitivity cutoff ("8/8" = all
+# agree, "5/8" = they disagree, "1/1" with a 1-view bundle). eye: left / right when picked on the web results page
+# (rig/results_web.py), else empty. Both added 2026-12-07 at the END, so older answers.csv readers are unaffected.
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -318,8 +321,8 @@ def measure_frame(path, model, bundle, calib, keep_dir=None, on_prepared=None):
             "seconds": time.perf_counter() - t0}
 
 
-def answer_rows(measured, bundle, site):
-    """Measured frames -> one answer row per frame (ANSWER_COLUMNS)."""
+def answer_rows(measured, bundle, site, eye=""):
+    """Measured frames -> one answer row per frame (ANSWER_COLUMNS). `eye` (left / right / "") goes into every row."""
     if not measured:
         return []
     m = gate_measures(bundle["gate_ref"], np.stack([r["features"] for r in measured]),
@@ -337,16 +340,35 @@ def answer_rows(measured, bundle, site):
                      "quality_logit": round(float(m["quality_logit"][i]), 4) if "quality_logit" in m else "",
                      "class_distance": round(float(m["class_distance"][i]), 3),
                      "eye_area": round(r["eye_area"], 4), "detail": round(r["detail"], 3),
-                     "seconds": round(r["seconds"], 2)})
+                     "seconds": round(r["seconds"], 2), "views_same_side": views_same_side(r["views"], site),
+                     "eye": eye or ""})
     return rows
 
 
+def views_same_side(view_std, site):
+    """'8/8' when every view is on the same side of the cutoff, '5/8' when 3 disagree (k = the larger group)."""
+    sides = np.atleast_1d(view_std) >= site["cutoff"]
+    return f"{max(int(sides.sum()), int((~sides).sum()))}/{sides.size}"
+
+
 def write_rows(path, rows, extra=None):
-    """Append rows to a CSV (header only for a new file)."""
-    new = not os.path.exists(path)
+    """Append rows to a CSV (header only for a new file). A file written before a column was added (e.g. an older
+    rig_log.csv without `eye`) is rewritten once with the new columns at the end, the old rows left empty there."""
+    new = not os.path.exists(path) or os.path.getsize(path) == 0
     cols = list(extra or {}) + ANSWER_COLUMNS
+    if not new:
+        with open(path, newline="") as f:
+            reader = csv.DictReader(f)
+            header, old_rows = list(reader.fieldnames or []), list(reader)
+        if header and header != cols:
+            if not set(header) <= set(cols):                   # columns we do not know: keep them, add ours after
+                cols = header + [c for c in cols if c not in header]
+            with open(path, "w", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=cols, restval="")
+                w.writeheader()
+                w.writerows(old_rows)
     with open(path, "a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=cols)
+        w = csv.DictWriter(f, fieldnames=cols, restval="")
         if new:
             w.writeheader()
         for r in rows:
@@ -491,6 +513,13 @@ def cmd_live(args):
     frames_dir, keep = os.path.join(args.out, "frames"), os.path.join(args.out, "processed")
     os.makedirs(keep, exist_ok=True)
     names = iter(args.names) if args.names else None
+    web = None
+    if getattr(args, "web", None) is not None:
+        # The results page on the home network (rig/results_web.py): latest.json after every step, eye from the page.
+        import results_web
+        web = results_web.ResultsWeb(os.path.join(args.out, "web"), port=args.web,
+                                     host=getattr(args, "web_host", "0.0.0.0")).start()
+        web.idle()
 
     def ask():
         if names is not None:
@@ -507,13 +536,22 @@ def cmd_live(args):
             if not pid:
                 break
             name = next_free(frames_dir, pid)
+            eye = web.eye if web else ""                     # the eye picked on the page for this shot
+            if web:
+                web.scanning(pid)
             path, = capture.do_shoot(cam, lights, args.settings, frames_dir, name)
+            show = (lambda img: web.scanning(pid, img, name)) if web else None
             try:
-                rows = answer_rows([measure_frame(path, model, bundle, site["calib"], keep)], bundle, site)
+                rows = answer_rows([measure_frame(path, model, bundle, site["calib"], keep, on_prepared=show)],
+                                   bundle, site, eye)
             except Exception as e:                           # e.g. a frame of another size: say so, keep going
                 print(f"  could not read {name}: {e}")
+                if web:
+                    web.result("retake", pid, name, reason=f"could not read the frame: {e}")
                 continue
             r = rows[0]
+            if web:
+                web.result_row(r, os.path.join(keep, name + ".jpg"))
             print(f"  {name}: {r['answer'].upper()}  {r['message']}" + (f" [{r['reason']}]" if r["reason"] else "")
                   + f"  (score {r['score']:+.2f}, {r['seconds']:.1f} s)", flush=True)
             finish(rows, args.out, args.site)
@@ -521,8 +559,12 @@ def cmd_live(args):
         print(summary(done))
         return done
 
-    return capture.with_hardware(capture.FULL_SIZE, session, fake=args.fake, white_pin=args.white_pin,
-                                 ir_pin=args.ir_pin)
+    try:
+        return capture.with_hardware(capture.FULL_SIZE, session, fake=args.fake, white_pin=args.white_pin,
+                                     ir_pin=args.ir_pin)
+    finally:
+        if web:
+            web.close()
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -697,6 +739,35 @@ def _checks():
                 [r["frame"] for r in done] == ["S001_1", "S001_2", "S002_1"]
                 and os.path.exists(os.path.join(live_out, "frames", "capture_log.csv"))
                 and os.path.exists(os.path.join(ns.out, "rig_log.csv")))
+            # live --web: the results page's latest.json follows each answer; the eye picked there is recorded.
+            web_out = os.path.join(tmp, "live_web")
+            os.makedirs(os.path.join(web_out, "web"))
+            with open(os.path.join(web_out, "web", "eye.json"), "w") as fh:
+                json.dump({"eye": "right"}, fh)                # as if picked on the page before the session
+            with redirect_stdout(io.StringIO()):
+                done = cmd_live(argparse.Namespace(site=ns.out, settings=settings, out=web_out, fake=frames,
+                                                   names=["S003", "S004"], threads=None, white_pin=12, ir_pin=None,
+                                                   web=0, web_host="127.0.0.1"))
+            with open(os.path.join(web_out, "web", "latest.json")) as fh:
+                latest = json.load(fh)
+            with open(os.path.join(web_out, "answers.csv")) as fh:
+                web_rows = list(csv.DictReader(fh))
+            results["live --web: latest.json = the last answer (eye, views k/n, photo); eye in answers.csv"] = (
+                latest["frame"] == "S004_1" and latest["answer"] == done[-1]["answer"] and latest["eye"] == "right"
+                and os.path.exists(os.path.join(web_out, "web", latest["image"]))
+                and [r["eye"] for r in web_rows] == ["right", "right"]
+                and all(r["views_same_side"].endswith("/8") for r in web_rows))
+            # An older log without the new columns: rewritten once with them, old rows kept.
+            old_log = os.path.join(tmp, "old_log.csv")
+            with open(old_log, "w", newline="") as fh:
+                w = csv.DictWriter(fh, fieldnames=["time"] + ANSWER_COLUMNS[:-2])
+                w.writeheader()
+                w.writerow({"time": "old", "frame": "A_1", "answer": "clear"})
+            write_rows(old_log, web_rows[:1], {"time": "new"})
+            with open(old_log) as fh:
+                merged = list(csv.DictReader(fh))
+            results["an older rig_log.csv gets the new columns (eye) without losing rows"] = (
+                [r["time"] for r in merged] == ["old", "new"] and merged[0]["eye"] == "" and merged[1]["eye"] == "right")
         finally:
             open_model = real_open
     return results
@@ -738,6 +809,9 @@ def main():
     lv.add_argument("--fake", default=None, metavar="FOLDER", help="no camera: pretend camera from saved pictures")
     lv.add_argument("--white-pin", type=int, default=12, help="BCM pin of the white LED (capture.py's WHITE_PIN)")
     lv.add_argument("--ir-pin", type=int, default=None)
+    lv.add_argument("--web", type=int, nargs="?", const=8080, default=None, metavar="PORT",
+                    help="show each answer on the results page (src/screenings.html) at http://<Pi>:PORT/ "
+                         "(default port 8080; rig/results_web.py)")
     for p in (s, c, lv):
         p.add_argument("--threads", type=int, default=None, help="ONNX Runtime threads (default: all cores)")
     sub.add_parser("check", help="CPU checks without PyTorch or a model file")

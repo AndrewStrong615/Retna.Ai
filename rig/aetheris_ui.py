@@ -15,6 +15,10 @@ Commands:
               python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.json --display lcd
           before the camera arrives, a pretend camera from saved frames (`--fake`, as capture.py):
               python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.json --fake frames/session1
+  --web   (demo and run) also the results page on the home network: http://<Pi>:8080/ on a phone or laptop shows
+          each answer with its photo and lets you pick the eye (left / right) for the next shot (rig/results_web.py,
+          page: src/screenings.html):
+              python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.json --display lcd --web
   render  every screen as a PNG (2x) + one contact sheet: previews, and for working on the design without a Pi
               python rig/aetheris_ui.py render --out ui_previews
   fonts   which font files the UI found (Inter looks best: `sudo apt install fonts-inter` on the Pi)
@@ -73,10 +77,23 @@ def make_inputs(args, display):
     return btn.Inputs(*sources)
 
 
-def go(engine, args, mode):
+def start_web(args, folder):
+    """--web: the results page (src/screenings.html) on the home network, fed by the app (rig/results_web.py)."""
+    if args.web is None:
+        return None
+    import results_web
+    try:
+        return results_web.ResultsWeb(folder, port=args.web).start()
+    except OSError as e:                         # port taken (another screener still running?): the device goes on
+        print(f"Results page not started ({e}); is another screener using port {args.web}?")
+        return None
+
+
+def go(engine, args, mode, web_folder):
     import signal
     display = make_display(args)
-    app = App(engine, first_id=args.first, names=args.names, allow_shutdown=args.allow_shutdown, mode=mode)
+    web = start_web(args, web_folder)
+    app = App(engine, first_id=args.first, names=args.names, allow_shutdown=args.allow_shutdown, mode=mode, web=web)
     # `systemctl stop` sends SIGTERM: treat it like Ctrl-C, so the LED, camera and backlight are switched off.
     signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
@@ -84,19 +101,24 @@ def go(engine, args, mode):
     except KeyboardInterrupt:
         print("Stopped.")
         return
+    finally:
+        if web is not None:
+            web.close()
     if why == "shutdown":
         power_off()
 
 
 def cmd_demo(args):
-    go(engines.DemoEngine(photos=args.photos, seconds=args.seconds), args, "demo")
+    import tempfile
+    go(engines.DemoEngine(photos=args.photos, seconds=args.seconds), args, "demo",
+       os.path.join(tempfile.gettempdir(), "aetheris_demo_web"))
 
 
 def cmd_run(args):
     import capture
     engine = engines.RigEngine(args.site, args.settings, out=args.out, fake=args.fake,
                                white_pin=args.white_pin or capture.WHITE_PIN, threads=args.threads)
-    go(engine, args, "pretend camera" if args.fake else "")
+    go(engine, args, "pretend camera" if args.fake else "", os.path.join(engine.out, "web"))
 
 
 def record_demo(path, scale=2, fps=12):
@@ -308,6 +330,36 @@ def checks():
     results["flow: a start-up problem shows a message screen (TRIGGER = try again)"] = (
         app.screen == "message" and app.data["title"] == "Rig not set up" and app.data["hint"][1] == "try again")
 
+    # (e2) the web results page follows the app: idle -> scanning -> the answer, with the eye picked on the page
+    import urllib.request
+    import results_web
+    with tempfile.TemporaryDirectory() as tmp:
+        web = results_web.ResultsWeb(os.path.join(tmp, "web"), port=0, host="127.0.0.1").start(quiet=True)
+        try:
+            app = App(engines.DemoEngine(seconds=0.01), first_id="S010", web=web)
+            _wait(app)
+            idle = json.load(open(os.path.join(tmp, "web", "latest.json")))
+            req = urllib.request.Request(f"http://127.0.0.1:{web.port}/eye", data=b'{"eye": "left"}', method="POST")
+            urllib.request.urlopen(req, timeout=5).read()
+            app.handle("trigger"); _wait(app)
+            with urllib.request.urlopen(f"http://127.0.0.1:{web.port}/latest.json", timeout=5) as r:
+                latest = json.loads(r.read())
+            results["web: ready -> idle, then the answer with its photo and the eye picked on the page"] = (
+                idle["state"] == "idle" and idle["print_id"] == "S010" and latest["answer"] == "refer"
+                and latest["print_id"] == "S010" and latest["eye"] == "left" and app.results[-1].eye == "left"
+                and latest["views_agree"] == "8/8" and os.path.exists(os.path.join(tmp, "web", latest["image"])))
+            app.handle("trigger")                               # next print: the page goes back to Ready
+            nxt = json.load(open(os.path.join(tmp, "web", "latest.json")))
+            def broken(data):
+                raise OSError("disk full")
+            web._write = broken                                 # a broken page must not stop the device
+            with redirect_stdout(io.StringIO()):
+                app.handle("trigger"); _wait(app)
+            results["web: next print -> Ready on the page; a broken page never stops the device"] = (
+                nxt["state"] == "idle" and nxt["print_id"] == "S011" and app.screen == "result")
+        finally:
+            web.close()
+
     # (f) the runner, headless, with scripted presses
     app = App(engines.DemoEngine(seconds=0.01))
     mem = displays.MemoryDisplay()
@@ -404,6 +456,9 @@ def main():
         q.add_argument("--scale", type=int, default=2, help="window / png size: 2 = 640 x 480")
         q.add_argument("--png-out", default="aetheris_screen.png")
         q.add_argument("--fps", type=int, default=12, help="animation frames per second (lower = less CPU)")
+        q.add_argument("--web", type=int, nargs="?", const=8080, default=None, metavar="PORT",
+                       help="also show each answer on the results page at http://<Pi>:PORT/ (default 8080) for a "
+                            "phone or laptop on the same Wi-Fi; the eye (left / right) is picked there")
         q.add_argument("--allow-shutdown", action="store_true",
                        help="the menu's 'Shut down' powers the Pi off (sudo shutdown -h now)")
         q.add_argument("--trigger-pin", type=int, default=btn.TRIGGER_PIN)

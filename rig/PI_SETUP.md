@@ -203,3 +203,23 @@ python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.jso
 Start at power-on (optional): copy `rig/aetheris/aetheris-ui.service` to `/etc/systemd/system/`, change its paths
 if yours differ, then `sudo systemctl enable --now aetheris-ui`. With `--allow-shutdown` in it, the menu's
 "Shut down" powers the Pi off cleanly (pulling the power can damage the SD card).
+
+## 8. The results page on a phone or laptop (`--web`)
+
+Alejandro's results page (`src/screenings.html`) can show every answer live, with the photo, on any phone or laptop on
+the same Wi-Fi as the Pi. The Pi serves it itself (Python's own web server, nothing to install). Add `--web`:
+
+```bash
+python rig/aetheris_ui.py demo --display lcd --buttons terminal --web     # made-up answers: try it now, no camera
+python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.json --display lcd --first S001 --web
+python rig/pi_screen.py live --site sites/rig_site1 --settings rig_settings.json --out results/live1 --web
+```
+
+It prints the address; open it in the phone's browser: `http://192.168.50.139:8080/` (or `http://aetherisv1.local:8080/`).
+
+- Before each print, tap **Left eye** or **Right eye** on the page's Ready screen (or press L / R on a keyboard).
+  The choice stays until you change it and is saved with each answer (`eye` column in answers.csv and rig_log.csv).
+- After a result, pressing TRIGGER for the next print puts the page back on Ready.
+- Another port: `--web 8000`. Port taken: another screener is still running (`sudo systemctl stop aetheris-ui`).
+- Home network only: no password. It serves only the page, the latest answer and the session's processed photos.
+- `python rig/results_web.py serve --folder <session>/web` shows a finished session's last answer again.
