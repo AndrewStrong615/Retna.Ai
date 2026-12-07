@@ -53,6 +53,12 @@ Printed parts (each exported lying flat for a slicer):
     visor        thin black plate glued into the recess on the angled back (frames the screen)
     halo         accent ring, trapped in a groove when the halves close (translucent PETG looks best)
     trigger      trigger panel (grip's surface, 3.5 mm proud); tips on a 3 mm pin, clicks a microswitch
+    grip_pad_left, grip_pad_right
+                 thin black panels set flush into both sides of the grip (two-tone look)
+
+Two-tone: the shell halves are printed in white; the lens hatch, grip pads,
+trigger, visor, eyecup and filter card in black. Every colour is its own part,
+so a normal single-colour printer does it with two spools, one after the other.
 
 The borrowed lens is NEVER glued or taped: it sits in a slot lined with felt
 (glue the felt to the plastic, not to the lens) and the hatch presses on its
@@ -269,6 +275,22 @@ SWITCH_Z = (-27.0, -7.0)           # top and bottom (it sits above the power ban
 SWITCH_T = 6.4
 SWITCH_HOLES = [(2.5, -12.25), (2.5, -21.75)]   # (x, z) of its two M2 holes (MEASURE)
 
+# ---- Grip pads (black, two-tone) --------------------------------------------
+# A thin black panel set into each side of the grip, flush with the white
+# surface around it, like the rubber grip on a power tool. Each pad is the
+# grip's own outside skin (GRIP_PAD_T thick) inside a rounded outline seen from
+# the side, so it follows every curve of the grip. The white half has a matching
+# shallow recess; two small pegs on the pad's back drop into blind holes to
+# place it, and a few drops of glue hold it (it carries no load).
+# (x, z) in the grip's own frame, as for the trigger.
+GRIP_PAD_X = (-14.0, 16.0)         # front and back edge of the pad (front stays clear of the trigger)
+GRIP_PAD_Z = (-22.0, -126.0)       # top (just under the head) and bottom (above the foot screw)
+GRIP_PAD_ROUND = 11.0              # corner radius of the outline
+GRIP_PAD_T = 1.6                   # thickness (the white wall behind it keeps ~3 mm)
+GRIP_PAD_GAP = 0.2                 # gap all round in the recess (a thin dark line, like a moulded part)
+GRIP_PAD_PEGS = [(1.0, -45.0), (1.0, -105.0)]   # (x, z) of the 3 mm locating pegs
+GRIP_PAD_PEG = 3.0                 # peg diameter; pegs are 1.2 mm long, their holes 1.5 mm deep
+
 JOIN_ROUND = 5.0        # radius that rounds the grip into the body
 
 # =============================================================================
@@ -471,12 +493,20 @@ def surface_z(shape, x, top=True):
 # THE OUTSIDE SHAPE
 # =============================================================================
 
-def make_grip_outer():
-    """A loft through GRIP_SLICES (in the grip's own frame), foot rounded."""
+def grip_loft(inset=0.0):
+    """The grip's loft through GRIP_SLICES, in the grip's OWN frame, shrunk by
+    `inset` all round (inset > 0 gives a surface that far inside the skin:
+    used for the black grip pads)."""
     wires = []
     for z, a, b, shape, shift in GRIP_SLICES:
-        wires.append(closed_curve([(shift + u, v, z) for u, v in superellipse(a, b, shape, start=math.pi / 2)]))
-    grip = Solid.loft(wires)
+        pts = superellipse(a - inset, b - inset, shape, start=math.pi / 2)
+        wires.append(closed_curve([(shift + u, v, z) for u, v in pts]))
+    return Solid.loft(wires)
+
+
+def make_grip_outer():
+    """A loft through GRIP_SLICES (in the grip's own frame), foot rounded."""
+    grip = grip_loft()
     foot = grip.faces().sort_by(Axis.Z)[0]
     grip = try_fillet(grip, foot.edges(), GRIP_FOOT_ROUND, "grip foot")
     return grip_location() * grip
@@ -491,6 +521,28 @@ def trigger_prism(x0, x1, grow=0.0):
     zc = (TRIGGER_TOP + TRIGGER_BOTTOM) / 2
     outline = Plane.YZ.offset(x0) * Pos(0, zc) * RectangleRounded(w, h, TRIGGER_ROUND + grow)
     return first_solid(extrude(outline, amount=x1 - x0))
+
+
+def grip_pad_prism(side, grow=0.0):
+    """The grip pad's outline seen from the side (a rounded rectangle in the
+    grip's x-z plane), pushed sideways out of the grip on one side only
+    (side = -1 left, +1 right), in the grip's own frame. grow > 0 makes it
+    bigger all round (for the recess)."""
+    x0, x1 = GRIP_PAD_X
+    z0, z1 = GRIP_PAD_Z
+    w, h = x1 - x0 + 2 * grow, z0 - z1 + 2 * grow
+    outline = Plane.XZ * Pos((x0 + x1) / 2, (z0 + z1) / 2) * RectangleRounded(w, h, GRIP_PAD_ROUND + grow)
+    slab = first_solid(extrude(outline, amount=60.0, both=True))
+    return slab & box(-60, 60, min(0, side * 60), max(0, side * 60), -300, 100)
+
+
+def grip_pad_pegs(side, radius, length):
+    """Short pegs (or their holes) on the pad's back, `length` deep below the
+    recess floor: each is a cylinder clipped between two inset copies of the
+    grip skin, so it follows the curve."""
+    floor = grip_loft(inset=GRIP_PAD_T)
+    pegs = [cyl_y(radius, min(0, side * 40), max(0, side * 40), px, pz) for (px, pz) in GRIP_PAD_PEGS]
+    return (union(pegs) & floor) - grip_loft(inset=GRIP_PAD_T + length)
 
 
 def make_body():
@@ -666,6 +718,12 @@ def make_shell(outer):
     # M2 pilot holes for the trigger microswitch, into its pad
     for (hx, hz) in SWITCH_HOLES:
         holes.append(grip_location() * cyl_y(0.9, SWITCH_T / 2 - 0.5, SWITCH_T / 2 + 9.0, hx, hz))
+    # recesses for the black grip pads (same skin, a little bigger and deeper)
+    # and the blind holes for their pegs
+    for sy in (-1, 1):
+        holes.append(grip_location() * (grip_pad_prism(sy, grow=GRIP_PAD_GAP)
+                                        - grip_loft(inset=GRIP_PAD_T + GRIP_PAD_GAP)))
+        holes.append(grip_location() * grip_pad_pegs(sy, GRIP_PAD_PEG / 2 + 0.15, 1.5 + GRIP_PAD_GAP))
     holes += make_hex_vents()
     for hy in (-CAM_HOLE_DX / 2, CAM_HOLE_DX / 2):
         for hz in (CAM_HOLE_Z_TOP, CAM_HOLE_Z_BOT):
@@ -744,6 +802,8 @@ def make_parts():
         "eyecup": make_eyecup(),
         "filter_card": make_filter_card(outer),
         "trigger": make_trigger(outer),
+        "grip_pad_left": make_grip_pad(-1),
+        "grip_pad_right": make_grip_pad(+1),
         "visor": first_solid(visor),
         "halo": first_solid(halo),
     }
@@ -768,6 +828,17 @@ def make_trigger(outer):
     panel = first_solid(panel + hub + tab)
     panel = panel - cyl_y(TRIGGER_PIN / 2 + 0.15, -TRIGGER_W, TRIGGER_W, px, pz)    # turns freely on the pin
     return g * first_solid(panel)
+
+
+def make_grip_pad(side):
+    """One black grip pad: the grip's own skin (GRIP_PAD_T thick) inside the
+    pad outline, its outside edge softly rounded, two locating pegs on its back."""
+    skin = grip_loft() - grip_loft(inset=GRIP_PAD_T)
+    pad = first_solid(skin & grip_pad_prism(side))
+    outside = max(pad.faces(), key=lambda f: f.area * abs(f.center().Y))   # the big outer face
+    pad = try_fillet(pad, outside.edges(), 0.6, "grip pad edge")
+    pad = first_solid(pad + grip_pad_pegs(side, GRIP_PAD_PEG / 2, 1.2))
+    return grip_location() * pad
 
 
 def make_eyecup():
@@ -857,7 +928,8 @@ def make_reference_parts():
 
 WHITE, BLACK, CYAN = (0.94, 0.95, 0.96), (0.08, 0.09, 0.11), (0.25, 0.85, 1.0)
 PART_COLORS = {
-    "shell_left": WHITE, "shell_right": WHITE, "lens_hatch": WHITE,
+    "shell_left": WHITE, "shell_right": WHITE, "lens_hatch": BLACK,
+    "grip_pad_left": BLACK, "grip_pad_right": BLACK,
     "eyecup": BLACK, "filter_card": BLACK, "visor": BLACK, "halo": CYAN, "trigger": BLACK,
 }
 REF_COLORS = {
@@ -878,6 +950,8 @@ PRINT_POSE = {
     "visor": (0, 90 + VISOR_TILT, 0),   # outside face down
     "halo": (0, 90, 0),                 # flat ring
     "trigger": (90, 0, 0),              # on its flat side
+    "grip_pad_left": (-90, 0, 0),       # outside face up, pegs down (light supports under the curved edges)
+    "grip_pad_right": (90, 0, 0),
 }
 
 

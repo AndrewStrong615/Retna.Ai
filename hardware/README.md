@@ -44,12 +44,16 @@ They are marked `MEASURE` in the script. Change the number and run it again.
 |---|---|---|
 | shell_left | cut face down, no supports outside | all screw heads sink into this half |
 | shell_right | cut face down | screws bite into this half; outside stays clean |
-| lens_hatch | arch standing on its flat face | held by 4 magnets (5 x 2 mm discs) |
+| lens_hatch | arch standing on its flat face, black | held by 4 magnets (5 x 2 mm discs) |
 | eyecup | rim down; TPU if you can | pushes onto the nose; its rim sets the 45 mm eye distance |
 | filter_card | flat, 1.2 mm | tape crossed polarizer squares over its two windows |
 | visor | flat, 1.2 mm, black | glued into the recess on the angled back |
 | halo | flat ring, translucent PETG | trapped in its groove when the halves close |
-| trigger | on its flat side, black (or white to blend in) | tips on a 3 mm pin trapped between the halves |
+| trigger | on its flat side, black | tips on a 3 mm pin trapped between the halves |
+| grip_pad_left, grip_pad_right | outside face up, black; light supports under the curved edges | 1.6 mm panels set flush into each side of the grip; two pegs locate them, a few drops of glue hold them |
+
+Colours: white for the two halves (and the eyecup/halo as listed), black for the hatch, grip pads, trigger, visor
+and filter card. Each colour is a separate part, so any single-colour printer does it with two spools.
 
 The halves are about 248 x 243 mm, so they need a ~256 mm bed (Bambu A1/P1/X1). Clamshell screws: 8 x M3
 (M3 x 12-20). Trigger pin: a 3 mm steel dowel (or rod) about 27 mm long. Magnets: 8 x 5 x 2 mm neodymium (4 in the hatch, 4 in the body; check they attract before the glue
@@ -57,7 +61,8 @@ sets). Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.5 x 6 into the stand
 
 Assembly order: camera + LED on the camera wall, Pi 4 on its standoffs, screen into the back pocket (a dab of hot
 glue), focus button, microswitch onto its pad in the right half (2 x M2), trigger with its pin into the right half's pin hole, power bank into
-the grip, halo ring into its groove, close the left half and screw it shut. Then the
+the grip, halo ring into its groove, close the left half and screw it shut. Then the grip pads (pegs into their holes, a
+few drops of glue), the
 visor plate, felt into the lens slot, lens in, hatch on, eyecup on, filter card in.
 
 ## The trigger

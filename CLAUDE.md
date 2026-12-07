@@ -283,7 +283,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
 - `hardware/handheld_case.py` (rig arm, handheld v2, model eye only): parametric pistol-style case written in build123d
   (`pip install build123d`, not in requirements.txt). One sculpted body: a loft through `BODY_SLICES` (superellipse
   cross-sections: round barrel swelling at the lens, slim waist, squircle head), cut by an angled back "visor" with a
-  black screen plate; a halo ring in a groove; fading hexagon vents; a
+  black screen plate; a halo ring in a groove; fading hexagon vents; two-tone (white halves; black lens hatch, trigger and
+  grip pads set flush into the grip's sides, added 2026-12-07); a
   magnetic lens hatch (felt-lined slot, never glue the lens); eyecup; polarizer filter card. Hollowed and cut at y = 0
   into left/right halves (all M3 screw heads on the left). Head: Camera Module 3 on the camera wall, Pi 4 upright behind
   it, 2-inch LCD + focus button on the visor; grip: slim power bank + a trigger panel (the grip's own front surface raised
