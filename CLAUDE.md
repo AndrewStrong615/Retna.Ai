@@ -286,6 +286,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   network only). Open http://<Pi>:8080/ (= screenings.html?poll=latest.json&report=eye). The eye picked on the page
   (POST /eye, kept in eye.json) goes into the next answer: answers.csv/rig_log.csv now end with `views_same_side`
   ("8/8") and `eye`; write_rows adds new columns to an older rig_log.csv once, keeping its rows. `check` (also in selftest).
+  Halo (`rig/aetheris/halo.py`, `--halo spi|preview|off`, default off): the lit ring shows the state: cyan breathing
+  (ready), OFF while the photo is taken, cyan spinning (analysing), green steady CLEAR, red heartbeat REFER, amber
+  rocking UNSURE, blue blinks RETAKE (motion differs per answer, for colour blindness). WS2812B-2020 strip (~24 LEDs)
+  on SPI1 (data GPIO20, pin 38; `dtoverlay=spi1-1cs,cs0_pin=16`, `core_freq_min=500`), hand-written encoder (6.4 MHz,
+  one SPI byte per LED bit), 30% brightness, 400 mA cap. `aetheris_ui.py halo --gif/--sheet` previews; `halo --halo
+  spi` tests the strip. Wiring: rig/PI_SETUP.md section 9.
 - `rig/rig_screen.py` (rig arm, laptop): raw rig frames in, one answer per photo out. `setup --calib rig_calib.json
   --frames <>= 200 frames of DISTINCT set-up prints> --tta-run runs\rig1_tta --out runs\rig_site1` and `screen --site
   runs\rig_site1 --frames <session> --out <new folder>` chain the project's own tools as separate printed commands:

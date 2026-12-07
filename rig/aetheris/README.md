@@ -11,6 +11,8 @@ diagnosis. Wiring and Pi set-up: `rig/PI_SETUP.md` section 7.
 python rig/aetheris_ui.py demo                 # any computer: a window, made-up answers (Space, F, M, Q)
 python rig/aetheris_ui.py render --out ui_previews [--gif]    # every screen as a PNG (+ an animated demo)
 python rig/aetheris_ui.py check                # CPU checks, also in selftest.py
+python rig/aetheris_ui.py demo --halo preview  # the lit ring drawn beside the screen
+python rig/aetheris_ui.py halo --gif halo.gif --sheet halo.png   # the ring's patterns, no hardware
 ```
 
 On the Pi with the LCD: add `--display lcd` (buttons on GPIO) or `--display lcd --buttons terminal`.
@@ -34,6 +36,27 @@ Ready screen picks the eye (left / right) that is saved with the next answer. De
 Print ids count up from `--first` (S001, S002, ...) or follow `--names`; a RETAKE keeps the id, and repeated shots
 of one print are saved as S017_1, S017_2 as with `pi_screen.py live`.
 
+## The halo (lit ring)
+
+![Halo patterns](previews/halo_patterns.jpg)
+
+![Demo session with the halo](previews/halo_demo.gif)
+
+| State | Ring |
+|---|---|
+| Starting | cyan, filling round |
+| Ready | cyan, slow breathing (blue if the next shot is a retake) |
+| Photo being taken | off (no stray light in the shot) |
+| Analysing | cyan comet spinning |
+| CLEAR | green: quick wipe round, then steady |
+| REFER | red: quick wipe, then a slow double "heartbeat" |
+| UNSURE | amber: quick wipe, then the two halves rocking |
+| RETAKE | blue: three blinks, then dim breathing |
+| Menu, summary | dim cyan |
+| Warning / error | amber / red slow blink |
+
+Answers calm down after 10 s and stay until the next TRIGGER. Wiring and the part: `rig/PI_SETUP.md` section 9.
+
 ## How it is built (to extend it)
 
 | File | What it does | Change it to... |
@@ -44,6 +67,7 @@ of one print are saved as S017_1, S017_2 as with `pi_screen.py live`.
 | `engines.py` | `DemoEngine` (made-up) and `RigEngine` (pi_screen.py + capture.py) | another source of answers |
 | `displays.py` | desktop window (Tk), the ST7789 LCD (hand-written SPI driver), PNG | another screen |
 | `buttons.py` | GPIO buttons, terminal keys, scripted presses | another input |
+| `halo.py` | the lit ring: one light pattern per state, the WS2812 strip on SPI1 (hand-written), previews | change a pattern or colour (`pattern()`) |
 
 A new screen: write `draw_myscreen` in `screens.py`, add it to `SCREENS` and an example to `samples()`, run
 `render` to see it, then switch to it from `app.py` with `self._set("myscreen", {...})`. Keep the slow work in the

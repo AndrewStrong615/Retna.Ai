@@ -21,6 +21,8 @@ Commands:
               python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.json --display lcd --web
   render  every screen as a PNG (2x) + one contact sheet: previews, and for working on the design without a Pi
               python rig/aetheris_ui.py render --out ui_previews
+  halo    the lit ring alone (halo.py): `--gif halo.gif` / `--sheet halo.png` previews, or every pattern in turn on
+          the real strip as a wiring test (`--halo spi`, rig/PI_SETUP.md section 9)
   fonts   which font files the UI found (Inter looks best: `sudo apt install fonts-inter` on the Pi)
   check   CPU checks: screens, buttons, the LCD driver's bytes (pretend SPI), and the whole flow with a pretend model
           and the pretend camera (also run by selftest.py)
@@ -30,7 +32,8 @@ On the Pi with the LCD, the buttons are on GPIO (--buttons gpio, the default wit
 reads Enter / f / m / q from the shell instead (Raspberry Pi Connect, before the buttons are wired).
 
 Pins (BCM; rig/PI_SETUP.md has the wiring table): LCD DC 25, RST 27, BL 18, SPI0 CE0; TRIGGER 5, FOCUS 6;
-white LED 12 (capture.py's WHITE_PIN, moved from 27, which the LCD's reset uses).
+white LED 12 (capture.py's WHITE_PIN, moved from 27, which the LCD's reset uses); halo strip data GPIO20 (SPI1 MOSI).
+Halo (--halo): off by default; `spi` = the LED strip, `preview` = the ring drawn beside the screen (no hardware).
 """
 
 import argparse
@@ -42,7 +45,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 
 from aetheris import buttons as btn  # noqa: E402
-from aetheris import displays, engines, screens, theme  # noqa: E402
+from aetheris import displays, engines, halo as halo_mod, screens, theme  # noqa: E402
 from aetheris.app import App, next_print_id, power_off, run  # noqa: E402
 
 
@@ -89,15 +92,33 @@ def start_web(args, folder):
         return None
 
 
+def make_halo(args, preview=None):
+    """The lit ring (halo.py): 'spi' = the real LED strip, 'preview' = drawn beside the screen, 'off' = none."""
+    choice = preview or args.halo
+    if choice == "off":
+        return None
+    strip = None
+    if choice == "spi":
+        bus, dev = (int(v) for v in args.halo_spi.split("."))
+        strip = halo_mod.SpiStrip(bus, dev, order=args.halo_order)
+    return halo_mod.Halo(strip=strip, n=args.halo_leds, brightness=args.halo_brightness, fps=args.halo_fps,
+                         first_deg=args.halo_first_deg, reverse=args.halo_reverse, max_ma=args.halo_max_ma)
+
+
 def go(engine, args, mode, web_folder):
     import signal
     display = make_display(args)
+    halo = make_halo(args)
+    inputs = make_inputs(args, display)
+    if halo is not None and halo.strip is None:              # preview: the ring drawn beside the screen
+        display = halo_mod.HaloPreviewDisplay(display, halo)
     web = start_web(args, web_folder)
     app = App(engine, first_id=args.first, names=args.names, allow_shutdown=args.allow_shutdown, mode=mode, web=web)
     # `systemctl stop` sends SIGTERM: treat it like Ctrl-C, so the LED, camera and backlight are switched off.
     signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
-        why = run(app, display, make_inputs(args, display), fps=args.fps)
+        why = run(app, display, inputs, fps=args.fps, halo=halo.start() if halo is not None else None,
+                  redraw_always=halo is not None and halo.strip is None)
     except KeyboardInterrupt:
         print("Stopped.")
         return
@@ -121,9 +142,10 @@ def cmd_run(args):
     go(engine, args, "pretend camera" if args.fake else "", os.path.join(engine.out, "web"))
 
 
-def record_demo(path, scale=2, fps=12):
+def record_demo(path, scale=2, fps=12, halo=None):
     """An animated GIF of a demo session (real timing): boot, ready, a REFER, a CLEAR, an UNSURE, a RETAKE + retake,
-    then the summary. Takes ~25 s: the demo engine waits as long as the Pi would."""
+    then the summary. Takes ~25 s: the demo engine waits as long as the Pi would.
+    halo (a strip-less halo.Halo): the ring is drawn beside the screen."""
     import time
     from PIL import Image
     app = App(engines.DemoEngine(seconds=1.8), first_id="S017")
@@ -140,6 +162,10 @@ def record_demo(path, scale=2, fps=12):
             app.handle(script.pop(0)[1])
         app.update()
         img = app.render(now)
+        if halo is not None:
+            halo.set_view(app.screen, app.data, now)
+            img = halo_mod.side_by_side(img, halo_mod.draw_ring(halo.frame(now), halo.ang, halo.brightness,
+                                                                label=halo.describe()))
         frames.append(img.resize((img.width * scale, img.height * scale), Image.Resampling.LANCZOS))
         time.sleep(max(0.0, 1.0 / fps - (time.monotonic() - now)))
     pal = [f.quantize(colors=128, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE) for f in frames]
@@ -167,6 +193,62 @@ def cmd_render(args):
     if args.gif:
         n = record_demo(os.path.join(args.out, "demo.gif"), scale=args.scale)
         print(f"Wrote demo.gif ({n} frames).")
+
+
+def cmd_halo(args):
+    """The halo on its own: a preview GIF / a sheet of every pattern, or every pattern on the real strip in turn."""
+    import time
+    from PIL import Image
+    if args.gif or args.sheet:
+        h = make_halo(args, preview="preview")
+        if args.sheet:
+            ring = []
+            for st in halo_mod.ALL_STATES:
+                # a moment that shows each pattern well (retake: during a blink; messages: blink on)
+                t = {"boot": 0.8, "analysing": 0.3, "ready": 2.0, "message": 0.3}.get(st[0], 1.0)
+                t = 0.05 if st == ("result", "retake") else t
+                hh = make_halo(args, preview="preview")
+                hh.set_state(st, now=0.0)
+                hh.prev = None
+                ring.append(halo_mod.draw_ring(hh.frame(t), hh.ang, hh.brightness, label=halo_mod.describe(st)))
+            cols, pad = 5, 8
+            w, ht = ring[0].size
+            rows = (len(ring) + cols - 1) // cols
+            sheet = Image.new("RGB", (cols * (w + pad) + pad, rows * (ht + pad) + pad), (40, 42, 46))
+            for i, im in enumerate(ring):
+                sheet.paste(im, (pad + (i % cols) * (w + pad), pad + (i // cols) * (ht + pad)))
+            sheet = sheet.resize((sheet.width * args.scale, sheet.height * args.scale), Image.Resampling.LANCZOS)
+            sheet.save(args.sheet)
+            print(f"Wrote {args.sheet} ({len(ring)} patterns).")
+        if args.gif:
+            n = record_demo(args.gif, scale=args.scale, halo=h)
+            print(f"Wrote {args.gif} ({n} frames): the demo session with the halo beside the screen.")
+        return
+    # every pattern in turn on the real strip (wiring test), or in a window
+    h = make_halo(args)
+    if h is None:
+        raise SystemExit("Choose --halo spi (the strip) or --halo preview (a window), or --gif / --sheet.")
+    win = None
+    if h.strip is None:
+        win = displays.WindowDisplay(scale=args.scale, title="Aetheris halo preview")
+    h.start()
+    try:
+        for st in halo_mod.ALL_STATES:
+            print(f"  {halo_mod.describe(st)}")
+            h.set_state(st)
+            t_end = time.monotonic() + args.seconds
+            while time.monotonic() < t_end:
+                if win is not None:
+                    win.show(halo_mod.draw_ring(h.frame(), h.ang, h.brightness, label=h.describe()))
+                    if win.pump() == "quit":
+                        return
+                time.sleep(1 / 30)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        h.close()
+        if win is not None:
+            win.close()
 
 
 def cmd_fonts(args):
@@ -421,6 +503,22 @@ def checks():
                 and len(os.listdir(os.path.join(tmp, "session", "processed"))) == 3)
         finally:
             pi_screen.open_model = real_open
+    # (h) the halo (halo.py): patterns, the SPI encoding, the strip driver, and the ring following the runner
+    results.update(halo_mod.checks())
+    app = App(engines.DemoEngine(seconds=0.01))
+    strip = halo_mod.MemoryStrip()
+    h = halo_mod.Halo(strip=strip, n=24, fps=200)
+    seen = []
+
+    class Watch(displays.MemoryDisplay):
+        def show(self, img):
+            seen.append(h.state)
+            super().show(img)
+    presses = [None] * 30 + ["trigger"] + [None] * 30 + ["quit"]
+    why = run(app, Watch(), btn.ScriptedButtons(presses), fps=200, idle_fps=200, halo=h.start())
+    results["halo: follows the runner (ready -> dark for the shot -> the answer's colour), off and closed at the end"] = (
+        why == "quit" and ("ready", False) in seen and ("result", app.results[-1].answer) in seen
+        and any(not f.any() for f in strip.frames) and strip.closed and not strip.frames[-1].any())
     return results
 
 
@@ -472,6 +570,26 @@ def main():
         q.add_argument("--lcd-no-invert", action="store_true", help="for clones whose colours look negative")
         q.add_argument("--lcd-bgr", action="store_true", help="for clones with red and blue swapped")
         q.add_argument("--brightness", type=float, default=1.0, help="backlight 0..1")
+    hl = sub.add_parser("halo", help="the lit ring alone: preview GIF / pattern sheet, or test the real strip")
+    hl.add_argument("--gif", default=None, help="write the demo session with the halo beside the screen (~30 s)")
+    hl.add_argument("--sheet", default=None, help="write one PNG with every pattern")
+    hl.add_argument("--seconds", type=float, default=4.0, help="test: seconds per pattern")
+    hl.add_argument("--scale", type=int, default=2)
+    for q in (demo, rn, hl):
+        q.add_argument("--halo", choices=["off", "spi", "preview"], default="off",
+                       help="the lit ring: spi = the LED strip (rig/PI_SETUP.md section 9), preview = drawn "
+                            "beside the screen (no hardware), off (default)")
+        q.add_argument("--halo-leds", type=int, default=halo_mod.DEFAULT_LEDS, help="LEDs round the ring")
+        q.add_argument("--halo-brightness", type=float, default=halo_mod.DEFAULT_BRIGHTNESS, help="0..1 of full")
+        q.add_argument("--halo-spi", default="1.0", help="SPI bus.device of the strip (1.0 = /dev/spidev1.0, GPIO20)")
+        q.add_argument("--halo-order", default="GRB", choices=["GRB", "RGB", "GRBW"],
+                       help="colour order on the wire: GRB (WS2812B, SK6812), GRBW (SK6812 RGBW)")
+        q.add_argument("--halo-first-deg", type=float, default=180.0,
+                       help="where LED 0 sits, degrees clockwise from the top (180 = bottom, where the wires come in)")
+        q.add_argument("--halo-reverse", action="store_true", help="the strip runs anticlockwise")
+        q.add_argument("--halo-fps", type=int, default=30)
+        q.add_argument("--halo-max-ma", type=float, default=halo_mod.DEFAULT_MAX_MA,
+                       help="current limit for the strip in mA (it runs off the Pi's 5 V pin)")
     rd = sub.add_parser("render", help="every screen as a PNG + a contact sheet")
     rd.add_argument("--out", default="ui_previews")
     rd.add_argument("--scale", type=int, default=2)
@@ -479,7 +597,8 @@ def main():
     sub.add_parser("fonts", help="which fonts the UI uses")
     sub.add_parser("check", help="CPU checks (no Pi, no model, no window)")
     args = p.parse_args()
-    {"demo": cmd_demo, "run": cmd_run, "render": cmd_render, "fonts": cmd_fonts, "check": cmd_check}[args.cmd](args)
+    {"demo": cmd_demo, "run": cmd_run, "render": cmd_render, "halo": cmd_halo, "fonts": cmd_fonts,
+     "check": cmd_check}[args.cmd](args)
 
 
 if __name__ == "__main__":

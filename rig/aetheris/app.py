@@ -271,10 +271,12 @@ class App:
             self._work(self._start_engine)
 
 
-def run(app, display, inputs, fps=20, idle_fps=5, max_frames=None):
+def run(app, display, inputs, fps=20, idle_fps=5, max_frames=None, halo=None, redraw_always=False):
     """
     The main loop, the same for every display: read buttons, apply the worker's news, redraw when something
     changed (static screens) or every frame (animated ones), push the picture to the display.
+    halo (halo.Halo, optional): told the current screen every loop; it lights the ring on its own thread.
+    redraw_always: redraw every frame even on static screens (the halo preview beside the screen animates).
     Returns why it stopped ("quit" / "shutdown" / "frames").
     """
     last_version, frames = None, 0
@@ -283,8 +285,13 @@ def run(app, display, inputs, fps=20, idle_fps=5, max_frames=None):
             t_frame = time.monotonic()
             for b in inputs.poll():
                 app.handle(b)
+                if halo is not None:                       # TRIGGER: dark before the worker starts the shot
+                    halo.set_view(app.screen, app.data)
             app.update()
             name, data, animating = app.view(t_frame)
+            if halo is not None:
+                halo.set_view(name, data)
+            animating = animating or redraw_always
             if animating or app.version != last_version:
                 last_version = app.version
                 display.show(screens.render(name, data, t_frame - app.t0))
@@ -298,6 +305,8 @@ def run(app, display, inputs, fps=20, idle_fps=5, max_frames=None):
             time.sleep(max(0.0, 1.0 / rate - (time.monotonic() - t_frame)))
         # draw the last screen ("Shutting down" / "Goodbye") once
         name, data, _ = app.view(time.monotonic())
+        if halo is not None:
+            halo.set_view(name, data)                      # "Shutting down" / "Goodbye": the ring fades out
         display.show(screens.render(name, data, time.monotonic() - app.t0))
         display.pump()
         return "shutdown" if getattr(app, "shutdown", False) else "quit"
@@ -305,6 +314,8 @@ def run(app, display, inputs, fps=20, idle_fps=5, max_frames=None):
         try:
             app.engine.stop()
         finally:
+            if halo is not None:
+                halo.close()
             inputs.close()
             display.close()
 
