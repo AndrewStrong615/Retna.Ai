@@ -38,6 +38,9 @@ Usage
         writes <name>__r<k>.jpg for k = 0..variants-1 (512 px, enhance, tight mask), plus rig_sim.json
   python rig_sim.py make --src ... --dst ... --variants 1 --strength typical --seed 1000
         fixed-strength versions for checking a model (strength: mild / typical / harsh / random)
+  python rig_sim.py frames --src <raw folders...> --names key.csv --dst <out folder> --strength typical --seed 1000
+        full-size pretend CAMERA FRAMES (4608x2592, the disc turned 180 degrees, lens rim and LED glints around it)
+        for the Pi's own chain: rig/crop.py calibrate, rig/pi_screen.py setup/screen and capture.py --fake
   python rig_sim.py preview --image photo.jpg --out preview.png      raw -> rig, side by side
   python rig_sim.py check                                             CPU self-check (also in selftest.py)
 
@@ -293,6 +296,117 @@ def make_cmd(args):
     print(f"Done: {len(rows)} rig photos in {args.dst} ({len(failed)} photos failed).")
 
 
+# ---------------------------------------------------------------------------------------------- frames
+
+FRAME_SIZE = (4608, 2592)   # Camera Module 3 full sensor, as rig/capture.py shoots (capture.FULL_SIZE)
+
+
+def to_frame(rig, rng, size=FRAME_SIZE, radius=620, center=None):
+    """
+    simulate()'s rig photo (square, black outside its field-of-view circle) -> a full camera frame as the Pi saves
+    it, for testing the Pi's OWN chain (rig/crop.py -> preprocess.py -> model) instead of rig_sim's shortcut:
+
+      - the aerial-image disc always at the same place and size (the rig does not move between prints), so ONE
+        `rig/crop.py calibrate` fits every frame, as at the real rig;
+      - turned 180 degrees: the indirect image is upside down, and crop.py turns it back;
+      - a dark, slightly noisy room around it, a thin partial arc of lens rim and two LED glints: the things
+        crop.py's calibration must ignore (preprocess.py's plain crop would count them as eye).
+
+    The disc is found from the photo itself (pixels above 0: simulate() lifts everything inside the field of view
+    to >= 13), so its centre and radius in the frame do not depend on the photo's shape or the crop offset.
+    """
+    w, h = size
+    cx, cy = center if center is not None else (w // 2 + 37, h // 2 + 21)     # a little off the sensor centre
+    a = np.asarray(rig)
+    inside = a.max(axis=2) > 0
+    ys, xs = np.nonzero(inside)
+    my, mx = ys.mean(), xs.mean()
+    r = math.sqrt(inside.sum() / math.pi)
+    disc = rig.crop((round(mx - r), round(my - r), round(mx + r), round(my + r)))   # PIL pads with black
+    disc = disc.resize((2 * radius, 2 * radius), Image.Resampling.LANCZOS).rotate(180)
+    d = np.asarray(disc, dtype=np.float32)
+    yy, xx = np.mgrid[:2 * radius, :2 * radius].astype(np.float32)
+    d[np.hypot(yy - radius + 0.5, xx - radius + 0.5) > radius] = 0                 # crisp edge after resizing
+
+    # The room: sensor noise on black (low, so the JPEG stays small), then the disc pasted in.
+    frame = np.clip(rng.normal(3.0, 0.6, (h, w, 3)), 0, 255).astype(np.float32)
+    y0, x0 = cy - radius, cx - radius
+    sub = frame[y0:y0 + 2 * radius, x0:x0 + 2 * radius]
+    frame[y0:y0 + 2 * radius, x0:x0 + 2 * radius] = np.where(d > 0, d, sub)
+
+    # Lens rim: a thin arc ~1.35 radii out, over part of the circle, plus two small LED glints outside the disc.
+    # Worked out on a box around the disc only (the full frame is 12 million pixels).
+    pad = int(1.7 * radius)
+    by0, bx0 = max(cy - pad, 0), max(cx - pad, 0)
+    by1, bx1 = min(cy + pad, h), min(cx + pad, w)
+    gy, gx = np.mgrid[by0:by1, bx0:bx1].astype(np.float32)
+    dist = np.hypot(gy - cy, gx - cx)
+    ang = np.arctan2(gy - cy, gx - cx)
+    start = rng.uniform(-math.pi, math.pi)
+    rim = (np.abs(dist - 1.35 * radius) < 3) & (np.mod(ang - start, 2 * math.pi) < rng.uniform(2.0, 4.0))
+    box = frame[by0:by1, bx0:bx1]
+    box[rim] = rng.uniform(110, 170)
+    for _ in range(2):
+        t, rr = rng.uniform(-math.pi, math.pi), rng.uniform(1.15, 1.6) * radius
+        gyc, gxc = cy + rr * math.sin(t), cx + rr * math.cos(t)
+        box[np.hypot(gy - gyc, gx - gxc) < rng.uniform(6, 12)] = 255
+    return Image.fromarray(np.clip(frame, 0, 255).astype(np.uint8))
+
+
+def _frame_job(job):
+    src, dst, seed, strength, size, radius, quality = job
+    try:
+        rng = np.random.default_rng(seed)
+        rig, p = simulate(Image.open(src).convert("RGB"), rng, strength)
+        frame = to_frame(rig, rng, size, radius)
+        if dst.lower().endswith(".png"):
+            frame.save(dst)
+        else:
+            frame.save(dst, quality=quality)
+        return {"file": os.path.basename(dst), "seed": seed, **p}, None
+    except Exception as e:
+        return None, f"{src}: {e}"
+
+
+def frames_cmd(args):
+    """Pretend camera frames from RAW photos, named <frame>.<ext> from the key CSV (columns image [, frame])."""
+    import pandas as pd
+    os.makedirs(args.dst, exist_ok=True)
+    info_path = os.path.join(args.dst, "frames.json")
+    if os.path.exists(info_path) and not args.overwrite:
+        raise SystemExit(f"{args.dst} already holds frames (frames.json); use another --dst or --overwrite.")
+    photos = list_photos(args.src)
+    key = pd.read_csv(args.names, dtype=str)
+    if "frame" not in key:
+        key["frame"] = key["image"] + "_1"          # pi_screen.py reads the print id as the part before "_<n>"
+    missing = sorted(set(key["image"]) - set(photos))
+    if missing:
+        raise SystemExit(f"{len(missing)} names in {args.names} have no photo (e.g. {missing[:3]}).")
+    if key["frame"].duplicated().any():
+        raise SystemExit("The key's frame names must be unique.")
+    jobs = [(photos[im], os.path.join(args.dst, f"{fr}.{args.format}"), args.seed * 1_000_003 + i * 101,
+             args.strength, tuple(args.frame_size), args.radius, args.quality)
+            for i, (im, fr) in enumerate(zip(key["image"], key["frame"]))]
+    print(f"Making {len(jobs)} camera frames ({args.frame_size[0]}x{args.frame_size[1]}, disc radius {args.radius} px, "
+          f"rig strength {args.strength}) ...")
+    rows, failed = [], []
+    with Pool(args.workers) as pool:
+        for k, (row, err) in enumerate(pool.imap(_frame_job, jobs, chunksize=2), 1):
+            if err:
+                failed.append(err)
+            else:
+                rows.append(row)
+            if k % 50 == 0 or k == len(jobs):
+                print(f"  {k}/{len(jobs)}", flush=True)
+    pd.DataFrame(rows).to_csv(os.path.join(args.dst, "rig_params.csv"), index=False)
+    with open(info_path, "w") as f:
+        json.dump({"sim_version": SIM_VERSION, "strength": args.strength, "seed": args.seed, "n_frames": len(rows),
+                   "n_failed": len(failed), "failed": failed[:50], "frame_size": list(args.frame_size),
+                   "radius": args.radius, "format": args.format, "src": [os.path.abspath(s) for s in args.src],
+                   "names": os.path.abspath(args.names), "ranges": RANGES}, f, indent=2)
+    print(f"Done: {len(rows)} frames in {args.dst} ({len(failed)} failed).")
+
+
 def preview_cmd(args):
     raw = Image.open(args.image).convert("RGB")
     rng = np.random.default_rng(args.seed)
@@ -379,6 +493,15 @@ def checks():
     rs = draw_params(np.random.default_rng(1), "random")
     check("random parameters stay inside their ranges",
           all(min(lo, hi) - 1e-9 <= rs[k] <= max(lo, hi) + 1e-9 for k, (lo, hi) in RANGES.items()))
+    # frames: the disc lands where asked, turned 180 degrees, and rig/crop.py's calibration finds it.
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "rig"))
+    from crop import find_circle
+    fr = to_frame(rig, np.random.default_rng(0), size=(1600, 900), radius=250, center=(820, 440))
+    found = find_circle(fr)
+    fa = np.asarray(fr, dtype=np.float32)
+    check(f"frames: crop.py finds the disc (centre {found['center'][0]:.0f},{found['center'][1]:.0f}, radius "
+          f"{found['radius']:.0f}; asked 820,440 r 250)", math.dist(found["center"], (820, 440)) < 8
+          and abs(found["radius"] - 250) < 12 and fr.size == (1600, 900) and fa[5, 5].max() < 20)
     print("rig_sim checks:", "all passed" if ok else "SOME FAILED")
     return ok
 
@@ -396,6 +519,19 @@ def main():
     m.add_argument("--size", type=int, default=512)
     m.add_argument("--workers", type=int, default=os.cpu_count())
     m.add_argument("--overwrite", action="store_true")
+    fr = sub.add_parser("frames", help="full-size pretend camera frames for the Pi's own chain (crop.py, pi_screen.py)")
+    fr.add_argument("--src", nargs="+", required=True, help="folder(s) of RAW fundus photos (not preprocessed)")
+    fr.add_argument("--names", required=True, help="CSV with column 'image' (photo name without extension) and "
+                    "optionally 'frame' (output name, e.g. S001_1; default <image>_1)")
+    fr.add_argument("--dst", required=True)
+    fr.add_argument("--strength", choices=STRENGTHS, default="typical")
+    fr.add_argument("--seed", type=int, default=1000)
+    fr.add_argument("--frame-size", type=int, nargs=2, default=list(FRAME_SIZE), metavar=("W", "H"))
+    fr.add_argument("--radius", type=int, default=620, help="disc radius in the frame, px")
+    fr.add_argument("--format", choices=["jpg", "png"], default="jpg", help="jpg keeps downloads small")
+    fr.add_argument("--quality", type=int, default=92, help="JPEG quality")
+    fr.add_argument("--workers", type=int, default=os.cpu_count())
+    fr.add_argument("--overwrite", action="store_true")
     v = sub.add_parser("preview", help="one photo: raw, rig camera and preprocessed, at 3 strengths")
     v.add_argument("--image", required=True)
     v.add_argument("--out", required=True)
@@ -404,6 +540,8 @@ def main():
     args = ap.parse_args()
     if args.cmd == "make":
         make_cmd(args)
+    elif args.cmd == "frames":
+        frames_cmd(args)
     elif args.cmd == "preview":
         preview_cmd(args)
     else:
