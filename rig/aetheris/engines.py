@@ -69,7 +69,7 @@ class Result:
     def as_view(self):
         return {"answer": self.answer, "reason": self.reason, "score": self.score, "tiers": self.tiers,
                 "views_agree": self.views_agree, "seconds": self.seconds, "print_id": self.print_id,
-                "photo": self.photo, "heat": self.heat}
+                "photo": self.photo, "heat": self.heat, "views_same_side": self.views_same_side}
 
 
 # ---------------------------------------------------------------------------------------------------------

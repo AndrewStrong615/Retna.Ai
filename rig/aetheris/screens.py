@@ -117,59 +117,157 @@ def mix(a, b, k):
 
 # ---------------------------------------------------------------------------------------------------------
 # Pieces shared by several screens
+#
+# Layout (2026-12-08 restyle, "clinical instrument"): every screen has the same three bands, as medical monitors do:
+#   status bar   y 0-22    brand + DEMO tag on the left, the print / session on the right
+#   content      y 22-218
+#   soft keys    y 218-240 what the two physical buttons do on THIS screen: FOCUS on the left, TRIGGER on the right
+# The soft-key bar replaces the old key-cap hints scattered over each screen: the button labels are always in the
+# same place, so the user never has to search for them.
 # ---------------------------------------------------------------------------------------------------------
 
-def logo_mark(c, cx, cy, r, colour=th.ACCENT, t=None):
-    """The Aetheris mark: an outer ring (the halo), a thin inner ring (the iris) and a pupil dot."""
-    c.circle(cx, cy, r, outline=colour, width=max(1.2, r * 0.09))
-    c.circle(cx, cy, r * 0.58, outline=mix(colour, th.BG, 0.45), width=max(1, r * 0.05))
-    c.circle(cx, cy, r * 0.2, fill=colour)
-    if t is not None:                                # a slow orbiting spark on the outer ring
-        a = math.radians((t * 90) % 360)
-        c.circle(cx + r * math.cos(a), cy + r * math.sin(a), max(1.6, r * 0.1), fill=th.TEXT)
+STATUS_H = 22                # status bar height
+KEYS_Y = 218                 # top of the soft-key bar
+PAD = 10                     # outer margin
+
+
+def logo_mark(c, cx, cy, r, colour=th.ACCENT):
+    """The Aetheris mark: a ring (the halo) and a pupil dot. Flat: no glow, no orbiting spark."""
+    c.circle(cx, cy, r, outline=colour, width=max(1.1, r * 0.16))
+    c.circle(cx, cy, r * 0.34, fill=colour)
 
 
 def top_bar(c, d, right=None):
-    """Brand on the left; on the right the print id and how many photos this session (or `right`)."""
-    logo_mark(c, 17, 15, 6)
-    c.text(29, 15, th.BRAND, 9.5, "semibold", th.MUTED, anchor="lm", tracking=2.2)
+    """Status bar: mark + AETHERIS + a DEMO tag on the left; on the right the print id / photo count (or `right`)."""
+    c.rect(0, 0, th.W, STATUS_H, fill=th.SURFACE)
+    logo_mark(c, 15, 11, 5)
+    c.text(25, 11.3, th.BRAND, 8.5, "semibold", th.TEXT, anchor="lm", tracking=1.3)
+    x = 25 + c.text_width(th.BRAND, 8.5, "semibold") + 1.3 * (len(th.BRAND) - 1) + 7
+    w = c.text_width("DEMO", 6.5, "semibold") + 7
+    c.rect(x, 5.5, x + w, 16.5, outline=th.FAINT, width=0.8, radius=2.5)
+    c.text(x + w / 2, 11.3, "DEMO", 6.5, "semibold", th.MUTED, anchor="mm")
     if right is None:
         n = d.get("count", 0)
         right = f"{n} photo{'s' if n != 1 else ''}" if n else d.get("mode", "")
     if right:
-        c.text(308, 15, right, 9.5, "medium", th.FAINT, anchor="rm")
+        c.text(th.W - PAD, 11.3, right, 8.5, "medium", th.MUTED, anchor="rm")
+
+
+def _key(c, x, y, key, primary, anchor="l"):
+    """A small key name ('FOCUS', 'TRIGGER') as a chip; the TRIGGER (main action) is filled. Returns its width."""
+    w = c.text_width(key, 6.5, "bold") + 9
+    x0 = x if anchor == "l" else x - w
+    if primary:
+        c.rect(x0, y - 6, x0 + w, y + 6, fill=th.TEXT, radius=3)
+        c.text(x0 + w / 2, y + 0.3, key, 6.5, "bold", th.BG, anchor="mm")
+    else:
+        c.rect(x0, y - 6, x0 + w, y + 6, outline=th.MUTED, width=0.9, radius=3)
+        c.text(x0 + w / 2, y + 0.3, key, 6.5, "bold", th.MUTED, anchor="mm")
+    return w
+
+
+def softkeys(c, left=None, right=None, note=None):
+    """The soft-key bar. left / right = (key, label) or None: left is FOCUS (thumb), right is TRIGGER (finger).
+    `note` = a short centred line when no button does anything (e.g. 'Hold still')."""
+    y0 = KEYS_Y
+    c.rect(0, y0, th.W, th.H, fill=th.SURFACE)
+    cy = y0 + (th.H - y0) / 2
+    if left:
+        key, label = left
+        w = _key(c, PAD, cy, key, primary=key == "TRIGGER")
+        c.text(PAD + w + 6, cy, label, 9.5, "medium", th.TEXT, anchor="lm")
+    if right:
+        key, label = right
+        w = _key(c, th.W - PAD, cy, key, primary=key == "TRIGGER", anchor="r")
+        c.text(th.W - PAD - w - 6, cy, label, 9.5, "medium", th.TEXT, anchor="rm")
+    if note and not (left and right):
+        c.text(th.W / 2 if not (left or right) else (th.W / 2 + (-40 if right else 40)), cy, note, 8.5, "regular",
+               th.FAINT, anchor="mm")
 
 
 def footer(c, text=th.DISCLAIMER):
-    c.line(12, 220, 308, 220, th.LINE)
-    c.text(160, 230.5, text, 8.5, "regular", th.FAINT, anchor="mm")
+    """Old name kept for older callers: the soft-key bar with only a centred note."""
+    softkeys(c, note=text)
 
 
 def hint(c, x, y, key, label, anchor="l"):
-    """A small key cap ('TRIGGER' / 'FOCUS') and what it does."""
-    w = c.text_width(key, 7, "semibold") + 8
-    x0 = x if anchor == "l" else x - w - 4 - c.text_width(label, 9, "medium")
-    c.rect(x0, y - 6.5, x0 + w, y + 6.5, outline=th.FAINT, width=0.8, radius=3)
-    c.text(x0 + w / 2, y + 0.3, key, 7, "semibold", th.MUTED, anchor="mm")
-    c.text(x0 + w + 5, y, label, 9, "medium", th.MUTED, anchor="lm")
+    """A key chip and what it does, inside the content (used for in-screen hints, e.g. 'hold FOCUS: menu')."""
+    w = _key(c, x, y, key, primary=False)
+    c.text(x + w + 5, y, label, 8.5, "regular", th.MUTED, anchor="lm")
 
 
-def gauge(c, x0, x1, y, score, t_sick, t_healthy, colour):
-    """Where the score sits: clear zone | unsure zone | refer zone (the conformal tier cutoffs), and a marker."""
+def section_label(c, x, y, s, fill=th.FAINT, anchor="ls"):
+    """A small spaced capital label (Oura / Garmin style), e.g. SCORE, NEXT PRINT."""
+    c.text(x, y, s.upper(), 6.5, "semibold", fill, anchor=anchor, tracking=0.9)
+
+
+def icon(c, kind, cx, cy, r, colour, fg=th.BG):
+    """A status icon: a filled disc with a glyph drawn in lines (so it is crisp at any size).
+    kind: clear (check), refer (!), unsure_refer (?), retake (circular arrow), info (i), warn (triangle !)."""
+    if kind == "warn":                                  # a rounded warning triangle
+        pts = [(cx, cy - r * 1.02), (cx + r * 1.08, cy + r * 0.86), (cx - r * 1.08, cy + r * 0.86)]
+        c.d.polygon([(x * S, y * S) for x, y in pts], fill=colour)
+        c.line(cx, cy - r * 0.38, cx, cy + r * 0.22, fg, r * 0.2)
+        c.circle(cx, cy + r * 0.52, r * 0.11, fill=fg)
+        return
+    c.circle(cx, cy, r, fill=colour)
+    w = max(1.2, r * 0.19)
+    if kind == "clear":
+        c.line(cx - r * 0.45, cy + r * 0.02, cx - r * 0.12, cy + r * 0.36, fg, w)
+        c.line(cx - r * 0.12, cy + r * 0.36, cx + r * 0.48, cy - r * 0.32, fg, w)
+        for px, py in ((cx - r * 0.45, cy + r * 0.02), (cx - r * 0.12, cy + r * 0.36), (cx + r * 0.48, cy - r * 0.32)):
+            c.circle(px, py, w / 2, fill=fg)               # round joins
+    elif kind in ("refer", "error"):
+        c.line(cx, cy - r * 0.5, cx, cy + r * 0.12, fg, w)
+        c.circle(cx, cy - r * 0.5, w / 2, fill=fg)
+        c.circle(cx, cy + r * 0.12, w / 2, fill=fg)
+        c.circle(cx, cy + r * 0.46, w * 0.62, fill=fg)
+    elif kind == "unsure_refer":
+        c.text(cx, cy + r * 0.04, "?", r * 1.35, "bold", fg, anchor="mm")
+    elif kind == "retake":
+        rr = r * 0.48
+        c.d.arc(((cx - rr) * S, (cy - rr) * S, (cx + rr) * S, (cy + rr) * S), -60, 220, fill=fg,
+                width=int(round(w * S)))
+        a = math.radians(-60)                            # arrow head at the arc's open end
+        ex, ey = cx + rr * math.cos(a), cy + rr * math.sin(a)
+        h = r * 0.34
+        c.d.polygon([((ex - h) * S, (ey - h * 0.15) * S), ((ex + h * 0.55) * S, (ey - h * 0.9) * S),
+                     ((ex + h * 0.35) * S, (ey + h * 0.75) * S)], fill=fg)
+    elif kind == "info":
+        c.line(cx, cy - r * 0.05, cx, cy + r * 0.5, fg, w)
+        c.circle(cx, cy + r * 0.5, w / 2, fill=fg)
+        c.circle(cx, cy - r * 0.42, w * 0.62, fill=fg)
+
+
+def photo_tile(c, photo, x0, y0, size, radius=6):
+    """The processed photo (square, black outside the eye) as a square tile with rounded corners and a hairline."""
+    c.rect(x0, y0, x0 + size, y0 + size, fill=(0, 0, 0), radius=radius)
+    if photo is not None:
+        n = int(size * S)
+        pic = photo.convert("RGB").resize((n, n), Image.Resampling.LANCZOS)
+        mask = Image.new("L", (n, n), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, n - 1, n - 1), radius=radius * S, fill=255)
+        c.img.paste(pic, (int(x0 * S), int(y0 * S)), mask)
+    c.rect(x0, y0, x0 + size, y0 + size, outline=th.LINE, width=1, radius=radius)
+
+
+def scale(c, x0, x1, y, score, t_sick, t_healthy, colour, active):
+    """Where the score sits (Apple Health / Noom-style segmented scale): CLEAR | UNSURE | REFER, split at the
+    conformal tier cutoffs; the answer's segment is filled with its colour, the others stay grey; a white pointer
+    marks the score; the segment names sit under the bar."""
     lo, hi = t_sick - 2.0, t_healthy + 2.0
     def px(v):
         return x0 + (min(max(v, lo), hi) - lo) / (hi - lo) * (x1 - x0)
     a, b = px(t_sick), px(t_healthy)
-    zc, zu, zr = (mix(th.ANSWER_COLOURS[k], th.BG, 0.62) for k in ("clear", "unsure_refer", "refer"))
-    c.rect(x0, y - 2, a - 1, y + 2, fill=zc, radius=2)
-    c.rect(a + 1, y - 2, b - 1, y + 2, fill=zu, radius=1)
-    c.rect(b + 1, y - 2, x1, y + 2, fill=zr, radius=2)
-    m = px(score)
-    c.circle(m, y, 5.5, fill=th.BG)
-    c.circle(m, y, 4.2, fill=colour)
-    c.circle(m, y, 1.6, fill=th.BG)
-    c.text(x0, y + 11, "clear", 7.5, "medium", th.FAINT, anchor="lm")
-    c.text(x1, y + 11, "refer", 7.5, "medium", th.FAINT, anchor="rm")
+    segs = [("clear", x0, a - 1.2), ("unsure_refer", a + 1.2, b - 1.2), ("refer", b + 1.2, x1)]
+    for k, s0, s1 in segs:
+        on = k == active
+        c.rect(s0, y - 2.5, s1, y + 2.5, fill=th.ANSWER_COLOURS[k] if on else th.SURFACE_2, radius=1.5)
+        name = {"clear": "Clear", "unsure_refer": "Unsure", "refer": "Refer"}[k]
+        c.text((s0 + s1) / 2, y + 11, name, 7, "semibold" if on else "medium",
+               th.ANSWER_COLOURS[k] if on else th.FAINT, anchor="mm")
+    m = px(score)                                       # pointer: a small downward triangle above the bar
+    c.d.polygon([((m - 3.6) * S, (y - 9) * S), ((m + 3.6) * S, (y - 9) * S), (m * S, (y - 3.8) * S)], fill=th.TEXT)
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -177,206 +275,254 @@ def gauge(c, x0, x1, y, score, t_sick, t_healthy, colour):
 # ---------------------------------------------------------------------------------------------------------
 
 def draw_boot(c, d, t):
-    """Start-up: the mark, the wordmark, and what is loading."""
-    logo_mark(c, 160, 82, 30, t=t)
-    c.text(160, 140, th.BRAND, 22, "semibold", th.TEXT, anchor="mm", tracking=7)
-    c.text(160, 163, "Retinal screening · bench demo", 9.5, "regular", th.MUTED, anchor="mm")
-    # an indeterminate progress line: a short bright segment sliding along a track
-    c.rect(110, 192, 210, 194, fill=th.LINE, radius=1)
+    """Start-up: the mark, the wordmark, and what is loading. No status bar yet (nothing to report)."""
+    logo_mark(c, 160, 84, 19)
+    c.text(160, 126, th.BRAND, 19, "semibold", th.TEXT, anchor="mm", tracking=3.5)
+    c.text(160, 146, "Retinal screening · bench demo", 9, "regular", th.MUTED, anchor="mm")
+    # a thin progress line: indeterminate (a short segment sliding along) or determinate
+    x0, x1, y = 120, 200, 178
+    c.rect(x0, y - 1, x1, y + 1, fill=th.SURFACE_2, radius=1)
     p = d.get("progress")
     if p is None:
         k = (t * 0.8) % 1.0
-        a, b = 110 + max(0, k * 130 - 30), 110 + min(100, k * 130)
+        a, b = x0 + max(0, k * 110 - 30), x0 + min(x1 - x0, k * 110)
     else:
-        a, b = 110, 110 + 100 * max(0.0, min(1.0, p))
+        a, b = x0, x0 + (x1 - x0) * max(0.0, min(1.0, p))
     if b > a:
-        c.rect(a, 192, b, 194, fill=th.ACCENT, radius=1)
-    c.text(160, 207, d.get("status", "Starting"), 8.5, "regular", th.FAINT, anchor="mm")
+        c.rect(a, y - 1, b, y + 1, fill=th.ACCENT, radius=1)
+    c.text(160, 192, d.get("status", "Starting"), 8.5, "regular", th.FAINT, anchor="mm")
+    c.text(160, 228, th.DISCLAIMER, 7.5, "regular", th.FAINT, anchor="mm")
 
 
 def draw_ready(c, d, t):
-    """Waiting for the trigger: which print to put in, a breathing ring, the last answer."""
+    """Waiting for the trigger (no aiming preview): which print to put in, two numbered steps, the last answer."""
     top_bar(c, d)
-    cx, cy, r = 98, 118, 62
-    breathe = 0.5 + 0.5 * math.sin(t * 2.2)
-    c.circle(cx, cy, r + 7, outline=mix(th.BG, th.ACCENT, 0.10 + 0.12 * breathe), width=1)
-    c.circle(cx, cy, r, outline=th.LINE, width=2)
-    a = (t * 70) % 360
-    c.arc(cx, cy, r, a, a + 70, th.ACCENT, width=2)
-    c.circle(cx, cy, r - 10, fill=th.SURFACE)
     retake = d.get("retake")
-    c.text(cx, cy - 17, "RETAKE" if retake else "NEXT PRINT", 7.5, "semibold",
-           th.ANSWER_COLOURS["retake"] if retake else th.MUTED, anchor="mm", tracking=1.2)
+    # left: the print card
+    x0, y0, x1, y1 = PAD, 32, 146, 168
+    c.rect(x0, y0, x1, y1, fill=th.SURFACE, radius=8)
+    section_label(c, x0 + 12, y0 + 18, "Retake print" if retake else "Next print",
+                  fill=th.ANSWER_COLOURS["retake"] if retake else th.FAINT)
     pid = d.get("print_id", "")
-    size = 24 if len(pid) <= 5 else max(13, 24 - 2.2 * (len(pid) - 5))
-    c.text(cx, cy + 4, pid, size, "semibold", th.TEXT, anchor="mm")
-    # right column: what to do
-    x = 186
-    c.text(x, 76, "Ready", 22, "semibold", th.TEXT, anchor="ls")
-    c.text(x, 96, "Put the print in the model", 9.5, "regular", th.MUTED, anchor="ls")
-    c.text(x, 109, "eye, then press the trigger.", 9.5, "regular", th.MUTED, anchor="ls")
-    hint(c, x, 136, "TRIGGER", "capture")
-    hint(c, x, 156, "HOLD FOCUS", "menu")
+    size = 30
+    while size > 13 and c.text_width(pid, size, "semibold") > x1 - x0 - 24:
+        size -= 1
+    c.text(x0 + 12, y0 + 56, pid, size, "semibold", th.TEXT, anchor="ls")
+    c.line(x0 + 12, y0 + 76, x1 - 12, y0 + 76, th.LINE)
     last = d.get("last")
+    section_label(c, x0 + 12, y0 + 96, "Last answer")
     if last:
         col = th.ANSWER_COLOURS[last["answer"]]
-        c.rect(x - 2, 178, 308, 204, fill=th.SURFACE, radius=7)
-        c.circle(x + 9, 191, 3.5, fill=col)
-        c.text(x + 18, 191, f"{last['print_id']}", 9.5, "medium", th.MUTED, anchor="lm")
-        c.text(302, 191, th.ANSWER_WORDS[last["answer"]], 9.5, "semibold", col, anchor="rm")
-    footer(c)
+        icon(c, last["answer"], x0 + 18, y0 + 113, 6, col)
+        c.text(x0 + 29, y0 + 113.5, th.ANSWER_WORDS[last["answer"]], 9.5, "semibold", col, anchor="lm")
+        c.text(x1 - 12, y0 + 113.5, last["print_id"], 9.5, "medium", th.MUTED, anchor="rm")
+    else:
+        c.text(x0 + 12, y0 + 113.5, "None yet", 9.5, "regular", th.FAINT, anchor="lm")
+    # right: what to do, as numbered steps
+    x = 160
+    c.text(x, 52, "Ready", 18, "semibold", th.TEXT, anchor="ls")
+    steps = (("Place print in model eye", 76),
+             ("Press TRIGGER to capture" if not retake else "Check focus, capture again", 108))
+    for i, (s, y) in enumerate(steps):
+        c.circle(x + 7, y + 1, 7, outline=th.LINE, width=1)
+        c.text(x + 7, y + 1.3, str(i + 1), 8, "semibold", th.MUTED, anchor="mm")
+        for j, ln in enumerate(c.wrap(s, 310 - x - 20, 9.5, "regular")[:2]):
+            c.text(x + 20, y + 1 + 13 * j, ln, 9.5, "regular", th.TEXT, anchor="lm")
+    hint(c, x, 156, "HOLD FOCUS", "menu")
+    c.text(x, 204, th.DISCLAIMER, 7.5, "regular", th.FAINT, anchor="ls")
+    softkeys(c, left=("FOCUS", "Summary"), right=("TRIGGER", "Capture"))
 
 
-STAGES = [("capture", "Photo taken"), ("prepare", "Prepared"), ("analyse", "Reading the retina")]
+STAGES = [("capture", "Photo taken"), ("prepare", "Photo prepared"), ("analyse", "Reading the retina")]
 
 
 def draw_analysing(c, d, t):
-    """While the worker thread shoots and scores: the photo (once prepared) inside a spinning arc, and the steps."""
+    """While the worker thread shoots and scores: the photo (once prepared), the three steps, a time bar."""
     top_bar(c, d, right=d.get("print_id", ""))
-    cx, cy, r = 98, 118, 66
+    x0, y0, size = PAD, 32, 136
     photo = d.get("photo")
-    if photo is not None:
-        c.photo_disc(photo, cx, cy, r - 6)
-    else:                                            # no picture yet: a dark disc with the mark, dimmed
-        c.circle(cx, cy, r - 6, fill=th.SURFACE)
-        logo_mark(c, cx, cy, 18, colour=th.FAINT)
-    c.circle(cx, cy, r, outline=th.LINE, width=2.5)
-    a = (t * 300) % 360
-    sweep = 60 + 50 * (0.5 + 0.5 * math.sin(t * 3))
-    c.arc(cx, cy, r, a, a + sweep, th.ACCENT, width=2.5)
-    x = 186
-    c.text(x, 70, "Analysing", 20, "semibold", th.TEXT, anchor="ls")
+    photo_tile(c, photo, x0, y0, size)
+    if photo is None:                                    # nothing yet: a dim mark in the empty tile
+        logo_mark(c, x0 + size / 2, y0 + size / 2, 13, colour=th.LINE)
+    expected, elapsed = d.get("expected"), max(0.0, d.get("elapsed", 0.0) or 0.0)
+    c.rect(x0, y0 + size + 10, x0 + size, y0 + size + 12, fill=th.SURFACE_2, radius=1)
+    if expected:
+        k = min(1.0, elapsed / expected)
+        c.rect(x0, y0 + size + 10, x0 + size * k, y0 + size + 12, fill=th.ACCENT, radius=1)
+        c.text(x0, y0 + size + 24, f"{elapsed:.1f} s", 8, "medium", th.MUTED, anchor="lm")
+        c.text(x0 + size, y0 + size + 24, f"usually {expected:.1f} s", 8, "regular", th.FAINT, anchor="rm")
+    x = 160
+    c.text(x, 52, "Analysing", 18, "semibold", th.TEXT, anchor="ls")
     stage = d.get("stage", "capture")
-    idx = [k for k, _ in STAGES].index(stage) if stage in [k for k, _ in STAGES] else 0
+    keys = [k for k, _ in STAGES]
+    idx = keys.index(stage) if stage in keys else 0
     for i, (_, label) in enumerate(STAGES):
-        y = 96 + i * 22
-        if i < idx:                                   # done: a check mark
-            c.circle(x + 5, y, 5, fill=mix(th.ACCENT, th.BG, 0.75))
-            c.line(x + 2.6, y + 0.2, x + 4.4, y + 2.1, th.ACCENT, 1.3)
-            c.line(x + 4.4, y + 2.1, x + 7.6, y - 2.0, th.ACCENT, 1.3)
+        y = 80 + i * 26
+        if i < idx:                                      # done: a filled check
+            icon(c, "clear", x + 7, y, 7, th.MUTED)
             col = th.MUTED
-        elif i == idx:                                # now: a pulsing dot
-            k = 0.5 + 0.5 * math.sin(t * 6)
-            c.circle(x + 5, y, 5, outline=th.ACCENT, width=1)
-            c.circle(x + 5, y, 1.5 + 1.5 * k, fill=th.ACCENT)
+        elif i == idx:                                   # now: a small spinner (a quarter arc going round)
+            c.circle(x + 7, y, 6.5, outline=th.SURFACE_2, width=1.6)
+            a = (t * 360) % 360
+            c.d.arc(((x + 0.5) * S, (y - 6.5) * S, (x + 13.5) * S, (y + 6.5) * S), a, a + 90, fill=th.ACCENT,
+                    width=int(1.6 * S))
             col = th.TEXT
         else:
-            c.circle(x + 5, y, 5, outline=th.FAINT, width=1)
+            c.circle(x + 7, y, 6.5, outline=th.LINE, width=1)
             col = th.FAINT
-        c.text(x + 16, y, label, 10, "medium", col, anchor="lm")
-    expected, elapsed = d.get("expected"), d.get("elapsed", 0.0)
-    if expected:                                       # a thin time bar: elapsed vs the usual seconds per photo
-        elapsed = max(0.0, elapsed)
-        k = min(1.0, elapsed / expected)
-        c.rect(x, 172, 308, 174, fill=th.LINE, radius=1)
-        c.rect(x, 172, x + (308 - x) * k, 174, fill=mix(th.ACCENT, th.BG, 0.35), radius=1)
-        c.text(x, 186, f"{elapsed:.1f} s", 8.5, "medium", th.FAINT, anchor="lm")
-        c.text(308, 186, f"usually {expected:.1f} s", 8.5, "regular", th.FAINT, anchor="rm")
-    c.text(x, 204, "Hold still", 9, "regular", th.FAINT, anchor="lm")
-    footer(c)
+        c.text(x + 20, y, label, 10, "medium", col, anchor="lm")
+        if i < len(STAGES) - 1:                          # the thin line joining the steps
+            c.line(x + 7, y + 9, x + 7, y + 17, th.LINE, 1)
+    softkeys(c, note="Hold still · keep the print in place")
 
 
 def draw_result(c, d, t):
-    """One answer: the photo in a ring of the answer's colour, the word, a plain sentence, where the score sits."""
+    """One answer: the photo (with its heat map) on the left; the answer as icon + word, a plain sentence, and where
+    the score sits on the CLEAR | UNSURE | REFER scale on the right."""
     r_ = d["result"]
     ans = r_["answer"]
     col = th.ANSWER_COLOURS[ans]
     top_bar(c, d, right=f"{r_['print_id']} · {r_.get('seconds', 0):.1f} s")
-    cx, cy, r = 98, 118, 66
-    c.glow(cx, cy, r, col, 0.30)
+    x0, y0, size = PAD, 30, 140
     # The heat map ("where the model looked") over the photo when there is one; never on RETAKE (unreadable photo).
     heat = r_.get("heat") if d.get("show_heat", True) and ans != "retake" else None
-    if heat is not None:
-        c.photo_disc(heat, cx, cy, r - 5)
+    photo_tile(c, heat if heat is not None else r_.get("photo"), x0, y0, size)
+    if heat is not None:                                 # the key under the photo: low -> high evidence
+        c.text(x0, y0 + size + 15, "Heat map", 7.5, "medium", th.MUTED, anchor="lm")
+        c.heat_key(x0 + 48, x0 + size - 22, y0 + size + 15, h=4)
+        c.text(x0 + size, y0 + size + 15, "high", 7, "regular", th.FAINT, anchor="rm")
     elif r_.get("photo") is not None:
-        c.photo_disc(r_["photo"], cx, cy, r - 5)
-    else:
-        c.circle(cx, cy, r - 5, fill=th.SURFACE)
-    c.circle(cx, cy, r, outline=col, width=3)
-    if heat is not None:                                 # a tiny key under the photo: low -> full evidence
-        c.heat_key(cx - 34, cx + 34, cy + r + 13)
-        c.text(cx, cy + r + 24, "where it looked", 7, "medium", th.FAINT, anchor="mm")
-    x = 186
+        c.text(x0, y0 + size + 15, "Processed photo", 7.5, "medium", th.MUTED, anchor="lm")
+    # right column: a coloured rule, the icon + word, the sentence
+    x, xr = 162, th.W - PAD
+    icon(c, ans, x + 9, 44, 9, col)
     word = th.ANSWER_WORDS[ans]
-    size = 30
-    while size > 18 and c.text_width(word, size, "bold") > 304 - x:   # UNSURE / RETAKE: shrink to fit
-        size -= 1
-    c.text(x, 76, word, size, "bold", col, anchor="ls")
+    size_w = 21
+    while size_w > 14 and c.text_width(word, size_w, "bold") > xr - (x + 24):
+        size_w -= 1
+    c.text(x + 24, 44.5, word, size_w, "bold", col, anchor="lm")
     line = th.RETAKE_REASONS.get(r_.get("reason", ""), th.ANSWER_LINES["retake"]) if ans == "retake" \
         else th.ANSWER_LINES[ans]
-    for i, ln in enumerate(c.wrap(line, 308 - x, 11, "medium")[:2]):
-        c.text(x, 96 + 15 * i, ln, 11, "medium", th.TEXT, anchor="ls")
+    for i, ln in enumerate(c.wrap(line, xr - x, 10, "medium")[:2]):
+        c.text(x, 73 + 13 * i, ln, 10, "medium", th.TEXT, anchor="ls")
     if ans == "retake":
-        c.text(x, 136, "Photograph this print again.", 9, "regular", th.MUTED, anchor="ls")
+        c.line(x, 102, xr, 102, th.LINE)
+        section_label(c, x, 120, "What to do")
+        for i, ln in enumerate(c.wrap("Check the print sits in the model eye and the focus bar is full, then "
+                                      "photograph it again.", xr - x, 9, "regular")[:4]):
+            c.text(x, 135 + 12.5 * i, ln, 9, "regular", th.MUTED, anchor="ls")
     elif r_.get("tiers") and r_.get("score") is not None:
-        c.text(x, 128, "SCORE", 6.5, "semibold", th.FAINT, anchor="ls", tracking=0.8)
-        if r_.get("views_agree") is False:          # the 8 views fell on both sides of the cutoff
-            c.text(247, 151, "views disagreed", 7.5, "medium", col, anchor="mm")
-        c.text(308, 128, f"{r_['score']:+.2f}", 8.5, "medium", th.MUTED, anchor="rs")
-        gauge(c, x, 308, 139, r_["score"], r_["tiers"][0], r_["tiers"][1], col)
+        c.line(x, 102, xr, 102, th.LINE)
+        section_label(c, x, 120, "Score")
+        c.text(xr, 120, f"{r_['score']:+.2f}", 9, "medium", th.TEXT, anchor="rs")
+        scale(c, x, xr, 140, r_["score"], r_["tiers"][0], r_["tiers"][1], col, ans)
+        same = r_.get("views_same_side") or ""          # "8/8", "5/8"; "1/1" (one view) says nothing
+        n_views = same.partition("/")[2]
+        if r_.get("views_agree") is False:              # the 8 views fell on both sides of the cutoff
+            icon(c, "warn", x + 5, 177, 5, th.ANSWER_COLOURS["unsure_refer"])
+            c.text(x + 15, 177.5, "Views disagreed" + (f" ({same})" if same else ""), 8.5, "medium",
+                   th.ANSWER_COLOURS["unsure_refer"], anchor="lm")
+        elif r_.get("views_agree") is True and n_views.isdigit() and int(n_views) > 1:
+            c.text(x, 177.5, f"Views agree ({same})", 8.5, "regular", th.MUTED, anchor="lm")
+    c.text(x, 204, th.DISCLAIMER, 7.5, "regular", th.FAINT, anchor="ls")
     if ans == "retake":
-        hint(c, x, 176, "TRIGGER", "retake")
+        softkeys(c, right=("TRIGGER", "Retake"), note="")
     else:
-        hint(c, x, 176, "TRIGGER", "next print")
-        hint(c, x, 197, "FOCUS", "retake this one")
-    footer(c)
+        softkeys(c, left=("FOCUS", "Retake"), right=("TRIGGER", "Next print"))
 
 
 def draw_menu(c, d, t):
-    """A short list: FOCUS moves, TRIGGER picks."""
+    """A grouped list (FOCUS moves, TRIGGER picks): rows with hairlines, the selected row lit with a check-free
+    highlight and a chevron, as in iOS / Garmin settings lists."""
     top_bar(c, d, right="")
-    c.text(24, 52, d.get("title", "Menu"), 18, "semibold", th.TEXT, anchor="ls")
+    c.text(PAD + 2, 44, d.get("title", "Menu"), 15, "semibold", th.TEXT, anchor="ls")
     items, sel = d.get("items", []), d.get("selected", 0)
+    row = 27 if len(items) <= 5 else max(18, int(160 / max(1, len(items))))
+    x0, x1, y0 = PAD, th.W - PAD, 54
+    c.rect(x0, y0, x1, y0 + row * len(items), fill=th.SURFACE, radius=8)
     for i, item in enumerate(items):
-        y = 76 + i * 30
+        y = y0 + i * row
         if i == sel:
-            c.rect(16, y, 304, y + 24, fill=th.SURFACE, outline=mix(th.ACCENT, th.BG, 0.4), width=1, radius=8)
-            c.circle(30, y + 12, 3, fill=th.ACCENT)
-        c.text(42, y + 12, item, 11.5, "medium", th.TEXT if i == sel else th.MUTED, anchor="lm")
-    footer(c, "FOCUS  next item     ·     TRIGGER  choose")
+            top = 8 if i == 0 else 0
+            bot = 8 if i == len(items) - 1 else 0
+            c.d.rounded_rectangle((x0 * S, y * S, x1 * S, (y + row) * S), radius=max(top, bot) * S,
+                                  fill=th.SURFACE_2,
+                                  corners=(bool(top), bool(top), bool(bot), bool(bot)) if (top or bot) else None)
+            c.rect(x0, y + 5, x0 + 3, y + row - 5, fill=th.ACCENT, radius=1.5)
+            # chevron
+            cx, cy = x1 - 14, y + row / 2
+            c.line(cx - 2.5, cy - 4, cx + 1.5, cy, th.MUTED, 1.3)
+            c.line(cx + 1.5, cy, cx - 2.5, cy + 4, th.MUTED, 1.3)
+        elif i > 0 and i != sel + 1:
+            c.line(x0 + 14, y, x1, y, th.LINE)
+        c.text(x0 + 14, y + row / 2, item, 10.5, "medium", th.TEXT if i == sel else th.MUTED, anchor="lm")
+    softkeys(c, left=("FOCUS", "Next"), right=("TRIGGER", "Select"))
 
 
 def draw_summary(c, d, t):
-    """This session: how many of each answer, and the average time per photo."""
+    """This session: how many of each answer (one column each, Oura-style big numbers under small labels), a bar of
+    the shares, and the average time per photo."""
     top_bar(c, d, right=d.get("session", ""))
     n = d.get("count", 0)
-    c.text(24, 54, "Session", 18, "semibold", th.TEXT, anchor="ls")
+    c.text(PAD + 2, 44, "Session", 15, "semibold", th.TEXT, anchor="ls")
     avg = d.get("avg_seconds")
-    c.text(296, 54, f"{n} photo{'s' if n != 1 else ''}" + (f" · {avg:.1f} s each" if avg else ""), 9.5,
+    c.text(th.W - PAD, 44, f"{n} photo{'s' if n != 1 else ''}" + (f" · {avg:.1f} s each" if avg else ""), 9,
            "regular", th.MUTED, anchor="rs")
     counts = d.get("counts", {})
-    for i, k in enumerate(("clear", "refer", "unsure_refer", "retake")):
-        x0 = 16 + i * 74
+    keys = ("clear", "refer", "unsure_refer", "retake")
+    x0, x1, y0, y1 = PAD, th.W - PAD, 54, 140
+    c.rect(x0, y0, x1, y1, fill=th.SURFACE, radius=8)
+    w = (x1 - x0) / 4
+    for i, k in enumerate(keys):
+        cx0 = x0 + i * w
         col = th.ANSWER_COLOURS[k]
-        c.rect(x0, 72, x0 + 68, 160, fill=th.SURFACE, radius=10)
-        c.rect(x0 + 12, 82, x0 + 30, 85, fill=col, radius=1.5)
-        c.text(x0 + 12, 124, str(counts.get(k, 0)), 30, "semibold", th.TEXT, anchor="ls")
-        c.text(x0 + 12, 146, th.ANSWER_WORDS[k], 8, "semibold", col, anchor="ls", tracking=1)
-    hint(c, 24, 190, "TRIGGER", "back")
-    footer(c)
+        if i:
+            c.line(cx0, y0 + 12, cx0, y1 - 12, th.LINE)
+        icon(c, k, cx0 + 17, y0 + 18, 5.5, col)
+        section_label(c, cx0 + 27, y0 + 21, th.ANSWER_WORDS[k], fill=col)
+        c.text(cx0 + 12, y1 - 18, str(counts.get(k, 0)), 28, "medium", th.TEXT, anchor="ls")
+    # one bar with each answer's share of the session
+    total = sum(counts.get(k, 0) for k in keys)
+    by, bx = 160, x0
+    section_label(c, x0, by - 6, "Share of photos")
+    c.rect(x0, by, x1, by + 6, fill=th.SURFACE_2, radius=3)
+    if total:
+        for k in keys:
+            ww = (x1 - x0) * counts.get(k, 0) / total
+            if ww >= 1:
+                c.rect(bx + 0.6, by, bx + ww - 0.6, by + 6, fill=th.ANSWER_COLOURS[k], radius=1.5)
+            bx += ww
+    c.text(PAD, 204, th.DISCLAIMER, 7.5, "regular", th.FAINT, anchor="ls")
+    softkeys(c, right=("TRIGGER", "Back"))
 
 
 def draw_message(c, d, t):
-    """Something to tell the user: not set up, camera missing, shutting down."""
+    """Something to tell the user: not set up, camera missing, quit?, shutting down."""
     tone = d.get("tone", "info")
     col = {"error": th.ANSWER_COLOURS["refer"], "warn": th.ANSWER_COLOURS["unsure_refer"]}.get(tone, th.ACCENT)
     top_bar(c, d, right="")
-    c.circle(44, 66, 17, outline=col, width=2)
-    c.text(44, 66.5, "!" if tone in ("error", "warn") else "i", 17, "bold", col, anchor="mm")
-    c.text(72, 66, d.get("title", ""), 15, "semibold", th.TEXT, anchor="lm")
-    y = 102
+    x = PAD + 4
+    icon(c, {"error": "error", "warn": "warn"}.get(tone, "info"), x + 11, 50, 11, col)
+    c.text(x + 30, 50.5, d.get("title", ""), 15, "semibold", th.TEXT, anchor="lm")
+    y = 86
     for para in d.get("lines", []):
-        for ln in c.wrap(para, 280, 10, "regular"):
+        for ln in c.wrap(para, th.W - 2 * x, 10, "regular"):
             if y > 196:
                 break
-            c.text(24, y, ln, 10, "regular", th.MUTED, anchor="ls")
+            c.text(x, y, ln, 10, "regular", th.MUTED, anchor="ls")
             y += 15
-        y += 4
-    if d.get("hint"):
-        key, label = d["hint"]
-        hint(c, 24, 206, key, label)
+        y += 5
+    hint_ = d.get("hint")
+    if hint_ and d.get("confirm"):                      # a yes / no question: FOCUS = no, TRIGGER = yes
+        softkeys(c, left=("FOCUS", "Cancel"), right=(hint_[0], hint_[1].capitalize()))
+    elif hint_:
+        key, label = hint_
+        if key == "TRIGGER":
+            softkeys(c, right=(key, label.capitalize()), note=None)
+        else:
+            softkeys(c, left=(key, label.capitalize()))
     else:
-        footer(c, d.get("footer", th.DISCLAIMER))
+        softkeys(c, note=d.get("footer", th.DISCLAIMER))
 
 
 SCREENS = {"boot": draw_boot, "ready": draw_ready, "analysing": draw_analysing, "result": draw_result,
@@ -405,7 +551,8 @@ def samples(photo_for, heat_for=None):
         photo = photo_for(ans)
         return {"result": {"answer": ans, "score": score, "reason": reason, "print_id": pid, "seconds": secs,
                            "tiers": tiers, "photo": photo, "views_agree": agree,
-                           "heat": heat_for(photo) if heat_for else None}, "count": 17}
+                           "heat": heat_for(photo) if heat_for else None,
+                           "views_same_side": "8/8" if agree else "5/8"}, "count": 17}
     return [
         ("01_boot", "boot", {"status": "Loading the model"}, 0.9),
         ("02_ready", "ready", {"print_id": "S018", "count": 17,

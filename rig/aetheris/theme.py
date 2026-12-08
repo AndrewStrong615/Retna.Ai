@@ -13,27 +13,32 @@ W, H = 320, 240          # landscape, in screen pixels
 SUPERSAMPLE = 2          # draw at 2x, shrink with a Lanczos filter: smooth rings and arcs
 
 # ---- Colours (R, G, B) ------------------------------------------------------------------------------------
-# Near-black background (the visor is smoked black acrylic: a black UI makes the glass look like one piece),
-# off-white text, one brand accent, and one colour per answer.
-BG = (8, 10, 13)
-SURFACE = (20, 23, 28)        # cards, tiles
-LINE = (38, 43, 50)           # thin dividers, empty gauge track
-TEXT = (238, 241, 244)
-MUTED = (130, 139, 150)
-FAINT = (78, 86, 96)
-ACCENT = (118, 214, 228)      # "aether" cyan: the brand, the ready state
+# A clinical-instrument palette (2026-12-08 restyle): neutral greys with no blue tint, no glows, and colour used
+# ONLY for meaning (the answer, a warning, "ready"). Medical monitors and the health apps studied on Mobbin (Garmin
+# Connect, Oura, Apple Health results) work this way: the screen is calm, so the one coloured thing is the answer.
+# Near-black background: the visor is smoked black acrylic, so a black UI makes the glass look like one piece.
+BG = (10, 11, 13)
+SURFACE = (22, 24, 27)        # panels: the status bar, cards, list groups
+SURFACE_2 = (33, 36, 40)      # a selected row, empty bar tracks
+LINE = (46, 50, 56)           # hairline dividers
+TEXT = (236, 238, 240)
+MUTED = (154, 160, 168)
+FAINT = (102, 108, 116)
+ACCENT = (86, 182, 200)       # the brand teal (calmer than the old neon cyan): brand mark, progress, focus
 
+# Answer colours: a little less saturated than before, still far apart for colour-blind users (every answer also has
+# its own icon and word, so colour is never the only cue).
 ANSWER_COLOURS = {
-    "clear": (60, 208, 150),        # emerald
-    "refer": (255, 98, 98),         # coral red
-    "unsure_refer": (255, 178, 64),  # amber
-    "retake": (132, 166, 255),      # soft blue: not a result, a "try again"
+    "clear": (52, 190, 122),        # green
+    "refer": (236, 84, 84),         # red
+    "unsure_refer": (238, 166, 52),  # amber
+    "retake": (128, 156, 204),      # slate blue: not a result, a "try again"
 }
 ANSWER_WORDS = {"clear": "CLEAR", "refer": "REFER", "unsure_refer": "UNSURE", "retake": "RETAKE"}
 ANSWER_LINES = {
     "clear": "No referable DR seen",
     "refer": "Referable DR likely",
-    "unsure_refer": "Treat as refer",
+    "unsure_refer": "Borderline: treat as refer",
     "retake": "Photo could not be read",
 }
 # The quality gate's reasons (rig/pi_screen.py) in plain words, for the RETAKE screen.

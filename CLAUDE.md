@@ -279,6 +279,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   answers.csv and rig_log.csv as `live`), `render [--gif]` (previews), `check` (also in selftest: screens, LCD bytes on a
   pretend SPI bus, button flow, the whole chain with a pretend model and camera). With a bundle heat-map file the
   result screen shows the photo with its Grad-CAM map ("where it looked"; menu "Heat map: on/off", `run --no-heatmap`). Displays: window (Tk), lcd, png.
+  Look (restyled 2026-12-08, "clinical instrument"; theme.py): status bar (mark, AETHERIS, DEMO tag) / content / soft-key
+  bar naming what FOCUS (left) and TRIGGER (right) do on each screen; neutral greys, no glows, colour only for meaning;
+  an icon per answer; square photo tile; segmented Clear | Unsure | Refer score scale. Behaviour and CSVs unchanged.
   Pins: LCD DC 25 / RST 27 / BL 18 / CE0; LED GPIO12. Wiring: rig/PI_SETUP.md section 7; autostart unit
   rig/aetheris/aetheris-ui.service. `pi_screen.measure_frame(on_prepared=)` shows the processed photo early.
 - `rig/results_web.py` + `src/screenings.html` (rig arm; the page is Alejandro's): the answers live in a browser on the
