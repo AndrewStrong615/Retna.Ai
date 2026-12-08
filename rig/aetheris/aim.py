@@ -15,9 +15,10 @@ What it shows (screen "aim", 320 x 240):
              GLARE   share of the ring that is nearly white: reflections the polarizer missed
     footer the aiming light's brightness and when it switches itself off
 
-Light: while aiming the white LED is DIMMED (PWM, `--aim-light`, default 25%) and switches off by itself after
-`--aim-timeout` seconds (default 30) without a button press; full brightness only for the shot, as before. MODEL EYE
-ONLY. A real eye would need an invisible infrared aiming light (and a camera without an IR-cut filter: the Camera
+Light: while aiming the white LED is DIMMED (PWM, `--aim-light`, default 5%; the light-safety board: its own fixed
+dim path) and switches off by itself after `--aim-timeout` seconds (default 30) without a button press; full
+brightness only for the shot, as before. rig/light_safety.py also counts it against each print's light budget and
+cuts it when its share is used. MODEL EYE ONLY. A real eye would need an invisible infrared aiming light (and a camera without an IR-cut filter: the Camera
 Module 3 NoIR, not the standard one in the v1 parts list) and a light-safety assessment (ISO 15004-2) first.
 
 How it runs: a Viewfinder thread grabs the camera's small second stream (~14 frames/s, capture.AIM_LORES), cuts the

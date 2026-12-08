@@ -26,6 +26,14 @@ had IR 850 nm on GPIO17 for aiming in the dark), pass `--ir-pin 17` and `focus -
 MODEL EYE ONLY: no human eye goes in front of this rig before a light-safety check (ISO 15004-2), an adult
 mentor and an approved study protocol.
 
+Light safety (rig/light_safety.py, rig/PI_SETUP.md section 10): every command's lights are wrapped in SafeLights:
+each period of light is timed, logged to light_log.csv (in the output folder) and to ~/.aetheris/light_ledger.csv,
+and counted against a per-eye budget (`shoot --name` = the eye/print); a flash is switched off after 0.7 s even if
+this program hangs between on and off. With the light-safety board (`--aim-pin 13`), a hardware timer also cuts the
+flash after ~1 s, locks it out for ~2 s, and the aiming light has its own fixed, dim path (no PWM on the flash pin).
+`focus` now sweeps under the dim aiming light, and `settings` lets auto exposure settle over a few short flashes
+(<= 0.6 s each) instead of one 2 s light: the hardware timer would cut anything longer.
+
 No Pi yet? Every command takes `--fake <folder>`: a pretend camera that hands out the photos in that folder
 (any PNG/JPG, e.g. rig frames saved earlier or rig_sim.py output; in name order, round and round), blurred
 more the further the lens is from a pretend best focus (9 dioptres), and pretend lights that only print. So
@@ -63,6 +71,10 @@ import time
 
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import light_safety                 # noqa: E402  (rig/light_safety.py: dose budget, watchdogs, light log)
+from light_safety import LightRefused  # noqa: E402,F401  (callers catch capture.LightRefused)
+
 SETTINGS_VERSION = 1
 WHITE_PIN = 12                      # BCM number of the white LED's transistor (physical pin 32; the LCD uses 27)
 IR_PIN = None                       # v1 has no IR LED (an earlier plan: GPIO17, physical pin 11)
@@ -76,7 +88,9 @@ TOLERANCE = 0.05                    # asked vs reported settings may differ this
 # screen, so a shot needs no camera restart and is taken exactly as before. The full-resolution mode runs at
 # ~14 frames/s on the Camera Module 3, which is enough to aim.
 AIM_LORES = (640, 360)              # 16:9 like the sensor; the screen shows a zoomed square around the aerial image
-AIM_LIGHT = 0.25                    # white LED brightness while aiming (0..1): dimmed by PWM, full only for the shot
+AIM_LIGHT = 0.05                    # white LED brightness while aiming (0..1): dimmed by PWM, full only for the shot.
+                                    # 5 % (was 25 % until 2026-12-08): white aiming light is most of an eye's light dose
+                                    # (light_safety.py estimate); auto exposure (<= 1/10 s, gain) makes up the rest
 AIM_PWM_HZ = 2000                   # PWM frequency for the dimmed LED (high, so the rolling shutter shows no bands)
 # While aiming, auto exposure is ON (the light is dimmer than for the photo) but no exposure may be longer than
 # 1/10 s, so the preview stays at 10-14 frames/s. The shot then locks everything again (locked_controls).
@@ -141,15 +155,21 @@ class Lights:
 
     dimmable=True (the handheld's aiming preview): the white LED is a PWMLED instead. The transistor then switches
     the LED on and off `pwm_hz` times a second; the share of time it is on (the duty cycle) sets how bright it
-    looks. dim(0.25) = a quarter of the light for aiming; only("white") = fully on (duty 1.0) for the shot.
+    looks. dim(0.05) = 5 % of the light for aiming; only("white") = fully on (duty 1.0) for the shot.
     GPIO12 is one of the Pi's hardware-PWM pins, but gpiozero's default (lgpio) times the pulses in software,
     which is plenty for an LED.
+
+    aim_pin (the light-safety board, rig/PI_SETUP.md section 10): the aiming light is a SEPARATE pin that switches the
+    LED through its own 10 kOhm path (a fixed ~0.25 mA, so `level` is ignored), and the flash pin is plain on/off:
+    never PWM it, because every pulse would restart the board's hardware flash timer.
     """
 
-    def __init__(self, white_pin=WHITE_PIN, ir_pin=IR_PIN, dimmable=False, pwm_hz=AIM_PWM_HZ):
+    def __init__(self, white_pin=WHITE_PIN, ir_pin=IR_PIN, dimmable=False, pwm_hz=AIM_PWM_HZ, aim_pin=None):
         from gpiozero import LED, PWMLED
-        self.white = PWMLED(white_pin, frequency=pwm_hz) if dimmable else LED(white_pin)
-        self.dimmable = dimmable
+        self.aim = LED(aim_pin) if aim_pin is not None else None
+        pwm = dimmable and self.aim is None
+        self.white = PWMLED(white_pin, frequency=pwm_hz) if pwm else LED(white_pin)
+        self.dimmable = dimmable or self.aim is not None
         self.ir = LED(ir_pin) if ir_pin is not None else None
         self.only(None)
 
@@ -159,6 +179,8 @@ class Lights:
             print("NOTE: this rig has no IR LED (--ir-pin not given); no light on.")
         if self.ir is not None:
             self.ir.on() if which == "ir" else self.ir.off()
+        if self.aim is not None:
+            self.aim.off()
         self.white.on() if which == "white" else self.white.off()
 
     def dim(self, level):
@@ -166,7 +188,10 @@ class Lights:
         if self.ir is not None:
             self.ir.off()
         level = max(0.0, min(1.0, float(level)))
-        if self.dimmable:
+        if self.aim is not None:                 # safety board: the fixed dim path, the flash off
+            self.white.off()
+            self.aim.on() if level > 0 else self.aim.off()
+        elif self.dimmable:
             self.white.value = level
         else:
             self.white.on() if level > 0 else self.white.off()
@@ -347,7 +372,14 @@ def do_focus(cam, lights, light, lo, hi, out_path):
     if rng is not None and (lo < rng[0] or hi > rng[1]):
         lo, hi = max(lo, rng[0]), min(hi, rng[1])
         print(f"Sweep clipped to the camera's own LensPosition range: {lo:g} to {hi:g} dioptres.")
-    lights.only(light)
+    if hasattr(lights, "set_subject"):
+        lights.set_subject("model eye (calibration)", budgeted=False)
+    if light == "white":
+        # The dim aiming light, not the flash: a sweep takes ~10 s, longer than a flash may last (light_safety.py).
+        # Auto exposure is on, so the dimmer light only means longer exposures; sharpness compares the same.
+        lights.dim(AIM_LIGHT)
+    else:
+        lights.only(light)
     cam.set({"AeEnable": True, "AwbEnable": True})     # let brightness settle so sharpness is comparable
 
     def measure(pos):
@@ -369,27 +401,58 @@ def do_focus(cam, lights, light, lo, hi, out_path):
     return best
 
 
-def do_settings(cam, lights, out_path, wait_s=2.0):
+def do_settings(cam, lights, out_path, wait_s=0.6, max_flashes=5, tol=0.03):
+    """
+    Let auto exposure and white balance find their numbers under the photo's own (full) white light, then save them.
+    The light comes as short flashes of `wait_s` seconds (the safety board's hardware timer cuts anything over ~1 s,
+    and software allows 0.7 s). Between flashes auto exposure is HELD at the numbers it reached, so it does not run
+    away in the dark; the next flash carries on from there. Done when exposure x gain changes by less than `tol`
+    from one flash to the next (usually 2-3 flashes).
+    """
     s = load_settings(out_path) if os.path.exists(out_path) else {}
     if "lens_position" not in s:
         sys.exit(f"{out_path} has no focus yet: run `focus` first")
-    lights.only("white")
-    cam.set({"AfMode": "manual", "LensPosition": s["lens_position"], "AeEnable": True, "AwbEnable": True})
-    time.sleep(wait_s)                                   # let auto exposure / white balance converge
-    md = cam.metadata()
-    lights.only(None)
-    s.update({"exposure_us": int(md["ExposureTime"]), "analogue_gain": float(md["AnalogueGain"]),
-              "colour_gains": [float(g) for g in md["ColourGains"]],
-              "measured_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+    if hasattr(lights, "set_subject"):
+        lights.set_subject("model eye (calibration)", budgeted=False)
+    cam.set({"AfMode": "manual", "LensPosition": s["lens_position"]})
+    prev, md, converged = None, None, False
+    for k in range(max_flashes):
+        try:
+            lights.only("white")
+            cam.set({"AeEnable": True, "AwbEnable": True}, settle=False)
+            time.sleep(wait_s)                           # auto exposure / white balance work on these frames
+            md = cam.metadata()
+        finally:
+            lights.only(None)
+        exp, gain, cg = int(md["ExposureTime"]), float(md["AnalogueGain"]), tuple(float(g) for g in md["ColourGains"])
+        cam.set({"AeEnable": False, "AwbEnable": False, "ExposureTime": exp, "AnalogueGain": gain,
+                 "ColourGains": cg}, settle=False)       # hold them while the light is off
+        level = exp * gain
+        if prev is not None and abs(level / prev[0] - 1) < tol and max(abs(a / b - 1) for a, b in zip(cg, prev[1])) < tol:
+            converged = True
+            break
+        prev = (level, cg)
+    s.update({"exposure_us": exp, "analogue_gain": gain, "colour_gains": list(cg),
+              "measured_at": time.strftime("%Y-%m-%d %H:%M:%S"), "settings_flashes": k + 1,
+              "settings_converged": converged})
     save_settings(out_path, s)
     print(f"Locked: exposure {s['exposure_us']} us, gain {s['analogue_gain']:.2f}, colour gains "
-          f"{s['colour_gains'][0]:.3f} / {s['colour_gains'][1]:.3f}, lens {s['lens_position']:.2f}. Saved {out_path}.")
+          f"{s['colour_gains'][0]:.3f} / {s['colour_gains'][1]:.3f}, lens {s['lens_position']:.2f} "
+          f"({k + 1} flashes). Saved {out_path}.")
+    if not converged:
+        print(f"NOTE: auto exposure was still moving after {max_flashes} flashes: run `settings` again.")
     if s["analogue_gain"] > 4:
         print("NOTE: high gain means a noisy photo; a brighter white LED (smaller resistor, within its rating) helps.")
 
 
-def do_shoot(cam, lights, settings_path, out_dir, name, repeat=1, settle_s=0.3):
+def do_shoot(cam, lights, settings_path, out_dir, name, repeat=1, settle_s=0.3, subject=None):
+    """
+    subject: the eye (on the bench: the print id) the light goes to, for the light budget (default: `name`).
+    Raises LightRefused (light off, nothing saved) when that eye's light budget is used.
+    """
     s = load_settings(settings_path)
+    if hasattr(lights, "set_subject"):
+        lights.set_subject(subject or name)
     asked = locked_controls(s)
     os.makedirs(out_dir, exist_ok=True)
     log_path = os.path.join(out_dir, "capture_log.csv")
@@ -433,6 +496,11 @@ BURST = 3                           # frames per burst; the sharpest is kept
 BURST_SETTLE_FRAMES = 2             # frames thrown away after the light comes on (the rolling shutter: a frame that
                                     # was already being read out when the LED switched on is lit only in part)
 BURST_MAX_WAIT_FRAMES = 12          # at most this many frames waiting for the camera to report the locked settings
+BURST_FLASH_SHARE = 0.6             # the whole burst (wait + frames) ends within this share of the flash watchdog
+                                    # (light_safety.MAX_FLASH_S, 0.7 s): ~0.42 s, ~6 frames at the CM3's ~14 frames/s.
+                                    # The wait is cut short first, then frames, so the watchdog never cuts the light
+                                    # in the middle of a burst (that would leave dark frames).
+BURST_FRAME_S = 1 / 14              # assumed frame time until the camera's own frames have been timed
 
 
 def region_gray(img, region=None, step=2):
@@ -460,7 +528,7 @@ def burst_sharpness(img, region=None):
 
 
 def do_burst(cam, lights, settings_path, out_dir, name, n=BURST, region=None, mode="manual", t_lock=None,
-             settle_frames=BURST_SETTLE_FRAMES):
+             settle_frames=BURST_SETTLE_FRAMES, subject=None):
     """
     The handheld's shot: the white LED at full ("the flash"), the locked settings, `n` full-resolution frames, and
     only the SHARPEST kept (a hand on a bench still moves a little; one of the frames is usually crisper).
@@ -471,6 +539,10 @@ def do_burst(cam, lights, settings_path, out_dir, name, n=BURST, region=None, mo
       - instead of fixed waits, frames are thrown away until (a) `settle_frames` frames have passed since the light
         came on and (b) the camera reports the locked settings (within 5%; at most BURST_MAX_WAIT_FRAMES frames,
         then it goes ahead and the log says so). On the Camera Module 3 (~14 frames/s) that is ~0.15-0.3 s.
+    Light safety: the flash goes through the same lights as do_shoot (light_safety.SafeLights): `subject` (default:
+    `name`; on the bench the print id) is the eye it counts against, and a used-up budget raises LightRefused before
+    any light (nothing saved). The flash is kept within BURST_FLASH_SHARE of the flash watchdog: the wait for the
+    settings is cut short, then fewer frames are taken (at least one), so the light is never cut mid-burst.
     Saves <out_dir>/<name>.png (the sharpest frame; never overwrites) and appends to capture_log.csv (as do_shoot)
     and burst_log.csv (mode, every frame's sharpness, which was kept, time from the lock / the light to each step).
     Returns (path, info).
@@ -482,6 +554,9 @@ def do_burst(cam, lights, settings_path, out_dir, name, n=BURST, region=None, mo
     path = os.path.join(out_dir, f"{name}.png")
     if os.path.exists(path):
         sys.exit(f"{path} exists: pick another --name (photos are never overwritten)")
+    if hasattr(lights, "set_subject"):
+        lights.set_subject(subject or name)      # the eye (print) this flash counts against
+    flash_s = BURST_FLASH_SHARE * getattr(lights, "max_flash_s", light_safety.MAX_FLASH_S)
     t0 = time.monotonic()
     t_lock = t0 if t_lock is None else t_lock
     begin, end = getattr(cam, "begin_burst", None), getattr(cam, "end_burst", None)
@@ -490,16 +565,25 @@ def do_burst(cam, lights, settings_path, out_dir, name, n=BURST, region=None, mo
     sharp, best, dropped, ok_settings = [], None, 0, False
     try:
         cam.set(asked, settle=False)
-        lights.only("white")
+        lights.only("white")                     # SafeLights: raises LightRefused (light off) if the budget is used
         t_on = time.monotonic()
+        frame_s, t_prev = BURST_FRAME_S, t_on
         for i in range(BURST_MAX_WAIT_FRAMES):
             md = cam.metadata()                  # waits for the next frame
+            now = time.monotonic()
+            if dropped:                          # time the camera's own frames (the first wait includes the switch)
+                frame_s = now - t_prev
+            t_prev = now
             dropped += 1
             ok_settings = not differences(asked, md)
             if dropped >= settle_frames and ok_settings:
                 break
+            if now - t_on + (n + 1) * frame_s > flash_s:
+                break                            # no more waiting: the burst itself must fit in the flash
         t_first = time.monotonic()
         for k in range(n):
+            if k and time.monotonic() - t_on + frame_s > flash_s:
+                break                            # one more frame would run past the flash limit: keep what we have
             img, md = cam.image()
             v = burst_sharpness(img, region)
             sharp.append(v)
@@ -524,7 +608,7 @@ def do_burst(cam, lights, settings_path, out_dir, name, n=BURST, region=None, mo
         log.writerow([os.path.basename(path), time.strftime("%Y-%m-%d %H:%M:%S"), os.path.basename(settings_path),
                       asked["ExposureTime"], asked["AnalogueGain"], *asked["ColourGains"], asked["LensPosition"],
                       md.get("ExposureTime"), md.get("AnalogueGain"), md.get("LensPosition"), "; ".join(warn)])
-    info = {"mode": mode, "n": n, "kept": kept, "sharpness": sharp, "dropped": dropped,
+    info = {"mode": mode, "n": len(sharp), "n_asked": n, "kept": kept, "ms_flash": 1000 * (t_done - t_on), "sharpness": sharp, "dropped": dropped,
             "settings_reported": ok_settings, "ms_lock_to_light": 1000 * (t_on - t_lock),
             "ms_light_to_first": 1000 * (t_first - t_on), "ms_burst": 1000 * (t_done - t_first),
             "ms_lock_to_first": 1000 * (t_first - t_lock)}
@@ -534,11 +618,12 @@ def do_burst(cam, lights, settings_path, out_dir, name, n=BURST, region=None, mo
         w = csv.writer(f)
         if new_b:
             w.writerow(["file", "time", "mode", "frames", "kept", "sharpness", "frames_waited", "settings_reported",
-                        "ms_lock_to_first_frame", "ms_light_to_first_frame", "ms_burst"])
-        w.writerow([os.path.basename(path), time.strftime("%Y-%m-%d %H:%M:%S"), mode, n, kept + 1,
+                        "ms_lock_to_first_frame", "ms_light_to_first_frame", "ms_burst", "ms_flash"])
+        w.writerow([os.path.basename(path), time.strftime("%Y-%m-%d %H:%M:%S"), mode, len(sharp), kept + 1,
                     " ".join(f"{v:.1f}" for v in sharp), dropped, ok_settings, f"{info['ms_lock_to_first']:.0f}",
-                    f"{info['ms_light_to_first']:.0f}", f"{info['ms_burst']:.0f}"])
-    print(f"Saved {path} (sharpest of {n}: frame {kept + 1})" + (f"  WARNING: {'; '.join(warn)}" if warn else ""))
+                    f"{info['ms_light_to_first']:.0f}", f"{info['ms_burst']:.0f}", f"{info['ms_flash']:.0f}"])
+    short = f", {len(sharp)} of {n} fitted in the flash" if len(sharp) < n else ""
+    print(f"Saved {path} (sharpest of {len(sharp)}: frame {kept + 1}{short})" + (f"  WARNING: {'; '.join(warn)}" if warn else ""))
     return path, info
 
 
@@ -787,7 +872,7 @@ def _checks():
         results["aiming: focus + white balance locked, exposure free (<= 1/10 s); preview = next shot, small"] = (
             aim["AeEnable"] is True and aim["AwbEnable"] is False and aim["LensPosition"] == best2
             and aim["FrameDurationLimits"][1] <= 100_000 and prev.shape == (180, 320, 3)
-            and np.abs(prev.astype(np.int16) - nxt).mean() < 12 and dimmed == "white 25%"
+            and np.abs(prev.astype(np.int16) - nxt).mean() < 12 and dimmed == f"white {round(100 * AIM_LIGHT)}%"
             and flights.history[-2:] == ["white", None])
         # Burst (the handheld's shot): full light only for the burst, frames waited for until the camera reports the
         # locked settings, the sharpest of 3 kept (the pretend camera blurs frames 2 and 3 a little), both logs written,
@@ -818,6 +903,96 @@ def _checks():
         _, info2 = do_burst(stubborn, lights, settings, frames, "print03", n=2)
         results["burst: a camera that never reports the locked settings is shot after a bounded wait, noted"] = (
             info2["dropped"] == BURST_MAX_WAIT_FRAMES and info2["settings_reported"] is False and lights.state is None)
+        # a slow camera (0.05 s a frame) asked for 10 frames: the burst stops early so the flash stays inside
+        # BURST_FLASH_SHARE of the watchdog (0.42 s), never cut mid-burst
+        class Slow(PretendCamera):
+            def metadata(self):
+                time.sleep(0.05)
+                return super().metadata()
+
+            def image(self):
+                time.sleep(0.05)
+                return super().image()
+        _, info3 = do_burst(Slow(), lights, settings, frames, "print04", n=10)
+        limit_ms = 1000 * BURST_FLASH_SHARE * light_safety.MAX_FLASH_S
+        results["burst: a slow camera's burst is shortened to fit inside the flash limit (light never cut mid-burst)"] = (
+            1 <= info3["n"] < 10 and info3["ms_flash"] <= limit_ms + 30 and lights.state is None)
+        # Light safety (light_safety.py): the same chain through SafeLights. Focus under the dim light, settings in
+        # short flashes, every period of light logged under its subject, a shot refused once its eye's budget is used.
+        llog = os.path.join(tmp, "safe", "light_log.csv")
+        safe = open_lights(fake=saved, light_log=llog)
+        scam = FileCamera(saved)
+        settings3 = os.path.join(tmp, "safe_settings.json")
+        do_focus(scam, safe, "white", 4.0, 12.0, settings3)
+        do_settings(scam, safe, settings3, wait_s=0)
+        do_shoot(scam, safe, settings3, os.path.join(tmp, "safe"), "S001", settle_s=0)
+        safe.totals["S002"] = safe.budget                # this eye has had its light already
+        try:
+            do_shoot(scam, safe, settings3, os.path.join(tmp, "safe"), "S002", settle_s=0)
+            refused = False
+        except LightRefused:
+            refused = not os.path.exists(os.path.join(tmp, "safe", "S002.png")) and safe.state is None
+        safe.close()
+        with open(llog) as f:
+            lrows = list(csv.DictReader(f))
+        cal = [r for r in lrows if r["subject"] == "model eye (calibration)"]
+        results["light safety: focus under the dim light, settings in short flashes, each light period logged "
+                "per eye; a shot is refused (light off, no photo) once that eye's budget is used"] = (
+            isinstance(safe, light_safety.SafeLights) and cal[0]["channel"] == "aim" and cal[0]["level"] == f"{AIM_LIGHT:.2f}"
+            and [r["channel"] for r in cal[1:]] == ["flash", "flash"] and load_settings(settings3)["settings_converged"]
+            and any(r["subject"] == "S001" and r["channel"] == "flash" for r in lrows)
+            and refused and lrows[-1]["note"] == "refused: budget")
+        # the burst (auto-capture's shot) goes through the same budget: logged as one flash under its print id,
+        # and refused (light off, nothing saved) once that print's budget is used
+        do_burst(scam, safe, settings3, os.path.join(tmp, "safe"), "S003_auto", n=3, subject="S003")
+        safe.totals["S004"] = safe.budget
+        try:
+            do_burst(scam, safe, settings3, os.path.join(tmp, "safe"), "S004_auto", n=3, subject="S004")
+            b_refused = False
+        except LightRefused:
+            b_refused = not os.path.exists(os.path.join(tmp, "safe", "S004_auto.png")) and safe.state is None
+        safe.close()
+        with open(llog) as f:
+            lrows2 = list(csv.DictReader(f))
+        results["light safety: a burst is one budgeted flash under its print id, refused once the budget is used"] = (
+            [r["channel"] for r in lrows2 if r["subject"] == "S003"] == ["flash"] and b_refused
+            and lrows2[-1]["subject"] == "S004" and lrows2[-1]["note"] == "refused: budget")
+    # The real Lights class with a stand-in gpiozero: on the safety board the flash pin is never PWM'd, and the aiming
+    # light is its own pin; on the v1 wiring the flash pin is PWM-dimmed.
+    import types
+    pins = {}
+
+    class _Pin:
+        def __init__(self, pin, frequency=None):
+            self.pin, self.pwm, self.value = pin, frequency is not None, 0
+            pins[pin] = self
+
+        def on(self):
+            self.value = 1
+
+        def off(self):
+            self.value = 0
+
+    real = sys.modules.get("gpiozero")
+    sys.modules["gpiozero"] = types.SimpleNamespace(LED=_Pin, PWMLED=_Pin)
+    try:
+        board = Lights(12, None, dimmable=True, aim_pin=13)
+        board.dim(0.25)
+        aiming = (pins[12].value, pins[13].value)
+        board.only("white")
+        flash = (pins[12].value, pins[13].value)
+        board.close()
+        no_pwm = not pins[12].pwm and not pins[13].pwm and (pins[12].value, pins[13].value) == (0, 0)
+        v1 = Lights(12, None, dimmable=True)
+        v1.dim(0.25)
+        v1_ok = pins[12].pwm and pins[12].value == 0.25
+    finally:
+        if real is None:
+            sys.modules.pop("gpiozero")
+        else:
+            sys.modules["gpiozero"] = real
+    results["lights: safety board = flash pin plain on/off (never PWM), aiming on its own pin; v1 = PWM-dimmed"] = (
+        aiming == (0, 1) and flash == (1, 0) and no_pwm and v1_ok)
     # The camera's small aiming stream is YUV420: our conversion back to RGB must match the colours (smooth picture;
     # colour is stored once per 2 x 2 block, so sharp colour edges would blur a little: that is the format).
     yy, xx = np.mgrid[0:36, 0:64].astype(np.float32)
@@ -847,10 +1022,24 @@ def cmd_check(args):
         sys.exit(1)
 
 
-def with_hardware(size, fn, fake=None, white_pin=WHITE_PIN, ir_pin=IR_PIN):
+def open_lights(fake=None, white_pin=WHITE_PIN, ir_pin=IR_PIN, aim_pin=None, light_log=None, dimmable=True):
+    """
+    The lights wrapped in light_safety.SafeLights (budget, watchdogs, light log). aim_pin = the light-safety board.
+    With real hardware on the board, refuses (LightRefused) until `light_safety.py hwtest` has passed in the last 24 h.
+    """
+    raw = PrintLights() if fake else Lights(white_pin, ir_pin, dimmable=dimmable, aim_pin=aim_pin)
+    try:
+        return light_safety.protect(raw, board="safe" if aim_pin is not None else "v1", log_path=light_log,
+                                    hardware=not fake)
+    except Exception:
+        raw.close()
+        raise
+
+
+def with_hardware(size, fn, fake=None, white_pin=WHITE_PIN, ir_pin=IR_PIN, aim_pin=None, light_log=None):
     """Open camera and lights (or, with `fake`, the pretend ones), run fn(cam, lights), and always switch the
-    lights off and close the camera."""
-    lights = PrintLights() if fake else Lights(white_pin, ir_pin)
+    lights off and close the camera. light_log: CSV of every period of light (light_safety.py)."""
+    lights = open_lights(fake, white_pin, ir_pin, aim_pin, light_log)
     cam = None
     try:
         cam = FileCamera(fake) if fake else Camera(size)
@@ -868,6 +1057,8 @@ def add_hardware_args(*parsers):
                        help="no Pi: pretend camera from the pictures in FOLDER ('synthetic' = cartoon frames)")
         q.add_argument("--white-pin", type=int, default=WHITE_PIN, help=f"BCM pin of the white LED's transistor ({WHITE_PIN})")
         q.add_argument("--ir-pin", type=int, default=IR_PIN, help="BCM pin of an IR LED, if the rig has one")
+        q.add_argument("--aim-pin", type=int, default=None,
+                       help="the light-safety board's aiming pin (13); without it: the v1 wiring (PWM-dimmed flash pin)")
 
 
 def main():
@@ -889,19 +1080,27 @@ def main():
     c = sub.add_parser("check", help="test the logic with a pretend camera (no Pi needed)")
     add_hardware_args(f, s, t)
     args = p.parse_args()
-    hw = {"fake": args.fake, "white_pin": args.white_pin, "ir_pin": args.ir_pin} if args.cmd != "check" else {}
+    hw = {"fake": args.fake, "white_pin": args.white_pin, "ir_pin": args.ir_pin,
+          "aim_pin": args.aim_pin} if args.cmd != "check" else {}
+    if args.cmd in ("focus", "settings"):
+        hw["light_log"] = os.path.join(os.path.dirname(os.path.abspath(args.out)), "light_log.csv")
+    elif args.cmd == "shoot":
+        hw["light_log"] = os.path.join(args.out, "light_log.csv")
 
-    if args.cmd == "check":
-        cmd_check(args)
-    elif args.cmd == "focus":
-        with_hardware(FOCUS_SIZE, lambda cam, lights: do_focus(cam, lights, args.light, args.lo, args.hi, args.out),
-                      **hw)
-    elif args.cmd == "settings":
-        # Measured at full size: exposure chosen on the photo's own sensor mode.
-        with_hardware(FULL_SIZE, lambda cam, lights: do_settings(cam, lights, args.out), **hw)
-    else:
-        with_hardware(FULL_SIZE, lambda cam, lights: do_shoot(cam, lights, args.settings, args.out, args.name,
-                                                               args.repeat), **hw)
+    try:
+        if args.cmd == "check":
+            cmd_check(args)
+        elif args.cmd == "focus":
+            with_hardware(FOCUS_SIZE, lambda cam, lights: do_focus(cam, lights, args.light, args.lo, args.hi,
+                                                                   args.out), **hw)
+        elif args.cmd == "settings":
+            # Measured at full size: exposure chosen on the photo's own sensor mode.
+            with_hardware(FULL_SIZE, lambda cam, lights: do_settings(cam, lights, args.out), **hw)
+        else:
+            with_hardware(FULL_SIZE, lambda cam, lights: do_shoot(cam, lights, args.settings, args.out, args.name,
+                                                                   args.repeat), **hw)
+    except LightRefused as e:
+        sys.exit(f"LIGHT SAFETY: {e}")
 
 
 if __name__ == "__main__":

@@ -244,6 +244,20 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   --name printNN [--repeat N]` takes full-resolution lossless PNGs with everything automatic OFF and those numbers,
   white LED on only for the shot, logs asked vs reported settings to capture_log.csv (warns past 5%), never
   overwrites a photo. `check` tests the logic with a pretend camera (also in selftest). Model eye only.
+  Since 2026-12-08 every command's lights go through `light_safety.SafeLights` (`open_lights`); `focus` sweeps under the
+  dim aiming light, `settings` settles auto exposure over <= 5 flashes of 0.6 s; `--aim-pin 13` = the light-safety board.
+- `rig/light_safety.py` (rig arm, 2026-12-08; MODEL EYE ONLY, clears nothing for human use): `estimate` = retinal exposure of
+  the flash, the aiming light and the all-transistors-shorted fault against ISO 15004-2 / ANSI Z80.36 limits (quoted from
+  secondary sources, lower value where they differ: Group 1 photochemical 220 uW/cm2, thermal 0.7 W/cm2, dose ceiling
+  2.2 J/cm2): an upper bound for any optics (radiance conserved: tau L pi (d/2f)^2, 7 mm pupil) from the Adafruit 754
+  LED's catalogue values at worst case, a modelled cool-white spectrum, A(lambda)/R(lambda) weights; `--measured-*`
+  replace guesses. Worst case on the board: flash 131 mW/cm2 A-weighted (ceiling after ~17 s of flash), aiming 5.8.
+  `SafeLights`: per-eye (print id) budget 20% of the ceiling per 24 h (never > 50%), 3 photos reserved from aiming,
+  flash watchdog 0.7 s, aiming 60 s, light_log.csv + ~/.aetheris/light_ledger.csv (budgets survive restarts), IR refused,
+  focus/settings logged but not budgeted (model eye). `hwtest` (Pi): the board's dual-555 timer (A: max on 1.1 s even with
+  GPIO12 held high; B: 2.0 s lock-out) read back on GPIO26; with the board the flash is refused without a pass in 24 h.
+  Board (rig/PI_SETUP.md section 10): 2-transistor constant-current sink ~9 mA (68 Ohm) + 47 Ohm backstop (<= 20 mA with
+  every transistor shorted), TLC556, separate aiming path GPIO13 via 10 kOhm (~0.25 mA). `check` (also in selftest).
 - `rig_sim.py` (bench rig, separate arm, NOT part of PREREG.md): simulates what the low-cost rig sees when it
   photographs a matte PRINT of a fundus photo in a model eye, on the RAW photo, in the order light travels: print
   (tones squeezed between ink black and paper white, colour lost, paper fibre texture, ink grain), one warm-white
@@ -301,7 +315,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   square of capture.py's small `lores` stream (640x360 YUV420 next to the full-res photo mode, so the shot is unchanged)
   around the calibrated circle, READY when the image is centred (<= 8% of the radius), 90-110% of its size, 85% of the
   ring lit and glare <= 0.5% (guessed limits, `aim.AIM_LIMITS`); FOCUS bar = sharpness / best on this print. White LED
-  dimmed by PWM to 25% while aiming (`--aim-light`; `capture.Lights(dimmable=True)`), off after 30 s without a press
+  dimmed by PWM to 5% while aiming (25% until 2026-12-08; `--aim-light`; `capture.Lights(dimmable=True)`), off after 30 s without a press
   (`--aim-timeout`) and on every other screen; full only for the shot. FOCUS on the aim screen = light off/on (summary
   moved to the menu); `--no-aim` = the old screen. The LCD gets only the 184x184 camera window per frame (partial
   CASET/RASET update); `bench` times each step. Model eye only. Not yet run on the Pi's camera, LED or panel.
@@ -312,8 +326,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   reports them, `--burst` 3 full-res frames, sharpest kept by `rig/fast_sharpness.py` = Alejandro's src/sharpness.cpp
   via ctypes when built, else numpy; `burst_log.csv`). TRIGGER always shoots by hand; menu "Auto-capture: on/off";
   the next print is armed only after the old one is taken out (picture dark 0.4 s), a RETAKE answer re-aims the same
-  print armed. Optional beeps (`beeper.py`, `--beep buzzer` = passive piezo on GPIO13 pin 33, or `audio`). Limits and
-  direction words are guesses (`autocapture.LOCK`, `GUIDE_WORDS`, `SIZE_CLOSER`). Checked on simulated frames only.
+  print armed. Optional beeps (`beeper.py`, `--beep buzzer` = passive piezo on GPIO23 pin 16, or `audio`). Limits and
+  direction words are guesses (`autocapture.LOCK`, `GUIDE_WORDS`, `SIZE_CLOSER`). The burst's flash goes through
+  light_safety.SafeLights like every shot (counted against the print's budget, refused once it is used) and is kept
+  within `BURST_FLASH_SHARE` (60%) of the 0.7 s flash watchdog. Checked on simulated frames only. PI_SETUP section 11.
 - `rig/rig_screen.py` (rig arm, laptop): raw rig frames in, one answer per photo out. `setup --calib rig_calib.json
   --frames <>= 200 frames of DISTINCT set-up prints> --tta-run runs\rig1_tta --out runs\rig_site1` and `screen --site
   runs\rig_site1 --frames <session> --out <new folder>` chain the project's own tools as separate printed commands:
@@ -1249,11 +1265,17 @@ and don't swap my hand-written components for library versions without asking.
 4. Stage 4: external validation (e.g. Messidor-2) and comparison with published benchmarks.
 5. Stage 5 (idea): a public demo page where people upload a photo and get the scores plus heat maps. Clearly an
    educational demo, not a diagnosis; store nothing; refuse images that are not usable retina photos.
-6. Rig arm, Aetheris handheld (separate from the paper; model eye and prints only, never human eyes). Done in code,
-   checked on simulated frames only: capture + crop + on-device screening (pi_screen.py), screen UI and buttons,
-   results web page, halo lights, live aiming preview, Grad-CAM heat maps, and point-and-shoot
-   auto-capture (cues, beeps, burst, sharpest frame; 2026-12-08). Not yet run on the real camera, LCD, LED strip or
-   buzzer. Next, once the parts arrive: the auto-capture checks in rig/PI_SETUP.md section 10 (direction words, lock
-   limits, Pi frame rate, lock-to-shot time, burst choice, print swap, light timeout), then >= 200 distinct set-up
-   prints, then compare exp15 / rig1 (with and without AdaBN) on real rig prints. Not started (andrew's 2026-12-08 idea
-   list): self-screening kiosk mode, federated fleet learning.
+6. Hardware arm (Aetheris handheld / bench rig; separate from the DR paper; MODEL EYE ONLY). Done in code, checked on
+   simulated frames only: capture, crop, on-device screening (pi_screen.py), screen UI, halo, results page, aiming
+   preview, heat maps, case design, and point-and-shoot auto-capture (cues, beeps, burst, sharpest frame; PR 47,
+   2026-12-08). Light safety by design DONE in software and on paper (PR 48, 2026-12-08): exposure estimate against
+   ISO 15004-2 / ANSI Z80.36, per-eye light budget + watchdogs + logging (`rig/light_safety.py`), aiming light 5%, and
+   the light-safety board design (PI_SETUP.md section 10). Nothing has run on the real camera, LCD, LED strip or buzzer.
+   Remaining, in order: (1) build the light-safety board (~$12) and pass `light_safety.py hwtest`; (2) measure the real
+   LED (radiance or retinal-plane power + spectrum, borrowed meter) and rerun `estimate` with `--measured-*`; (3) check
+   the limit values against purchased ISO 15004-2 / ANSI Z80.36 copies; (4) on the first real prints, the auto-capture
+   checks in PI_SETUP.md section 11 (direction words, lock limits, Pi frame rate, lock-to-shot time, burst choice,
+   print swap, light timeout); (5) >= 200 distinct set-up prints through the rig, then compare exp15 / rig1 (with and
+   without AdaBN) on real rig prints. Not started (andrew's 2026-12-08 idea list): self-screening kiosk mode, federated
+   fleet learning. Any human eye only after a qualified lab measurement, an adult mentor's sign-off and an approved
+   study protocol (IRB).

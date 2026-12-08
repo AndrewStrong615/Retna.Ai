@@ -10,8 +10,8 @@ the closer to a lock, the faster the ticks).
 
 Where the sound goes (`--beep`):
     off      nothing (the default: a quiet bench)
-    buzzer   a passive piezo buzzer on a GPIO pin (default GPIO13, physical pin 33, to GND; rig/PI_SETUP.md
-             section 10), driven by gpiozero's PWM at the tone's frequency. A passive buzzer, not an active one: an
+    buzzer   a passive piezo buzzer on a GPIO pin (default GPIO23, physical pin 16, to GND; rig/PI_SETUP.md
+             section 11), driven by gpiozero's PWM at the tone's frequency. A passive buzzer, not an active one: an
              active buzzer has its own fixed tone and ignores the frequency.
     audio    the Pi's sound output (3.5 mm jack / USB speaker) via `aplay`, with the tone made here as raw samples.
     record   nothing audible: the tones are only listed (time, Hz, ms); the demo video and the checks use it.
@@ -28,7 +28,7 @@ import time
 
 TICK_HZ, HOLD_HZ, FIRE_HZ = 1000, 1400, (1500, 2000)
 TICK_MS, HOLD_MS, FIRE_MS = 25, 20, (60, 90)
-BUZZER_PIN = 13              # BCM; physical pin 33 (free: LCD 25/27/18/SPI0, buttons 5/6, LED 12, halo SPI1)
+BUZZER_PIN = 23              # BCM; physical pin 16 (free: LCD 25/27/18/SPI0, buttons 5/6, LED 12, aim 13, read-back 26, halo SPI1)
 RATE = 22050                 # samples per second for `audio` / `record` (plenty for 1-2 kHz tones)
 
 

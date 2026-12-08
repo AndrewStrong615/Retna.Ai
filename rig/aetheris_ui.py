@@ -47,7 +47,7 @@ reads Enter / f / m / q from the shell instead (Raspberry Pi Connect, before the
 Pins (BCM; rig/PI_SETUP.md has the wiring table): LCD DC 25, RST 27, BL 18, SPI0 CE0; TRIGGER 5, FOCUS 6;
 white LED 12 (capture.py's WHITE_PIN, moved from 27, which the LCD's reset uses); halo strip data GPIO20 (SPI1 MOSI).
 Halo (--halo): off by default; `spi` = the LED strip, `preview` = the ring drawn beside the screen (no hardware).
-Beeps (--beep buzzer): a passive piezo buzzer on GPIO13 (physical pin 33) to GND (rig/PI_SETUP.md section 10).
+Beeps (--beep buzzer): a passive piezo buzzer on GPIO23 (physical pin 16) to GND (rig/PI_SETUP.md section 11).
 """
 
 import argparse
@@ -158,7 +158,7 @@ def cmd_run(args):
     engine = engines.RigEngine(args.site, args.settings, out=args.out, fake=args.fake,
                                white_pin=args.white_pin or capture.WHITE_PIN, threads=args.threads,
                                aim=not args.no_aim, aim_light=args.aim_light, aim_fps=args.aim_fps,
-                               heatmap=not args.no_heatmap, burst=args.burst)
+                               heatmap=not args.no_heatmap, burst=args.burst, aim_pin=args.aim_pin)
     go(engine, args, "pretend camera" if args.fake else "", os.path.join(engine.out, "web"))
 
 
@@ -619,6 +619,7 @@ def checks():
                 _wait(app)
                 aim_seen = _wait_aim(app)                       # the live preview of the pretend camera
                 lit_while_aiming = eng.lights.state
+                aim_state = f"white {round(100 * capture.AIM_LIGHT)}%"     # the pretend lights' dimmed state
                 for _ in range(3):
                     app.handle("trigger"); _wait(app)
                     if app.results[-1].answer != "retake":
@@ -645,8 +646,8 @@ def checks():
             results["rig: live preview with the pretend camera finds the image in the calibrated ring; the light "
                     "is dimmed while aiming, off before each shot, full only for the shot"] = (
                 bool(m.get("found")) and m["offset"] < 0.15 and 0.9 <= m["size"] <= 1.1
-                and lit_while_aiming == "white 25%" and len(shots) == 3
-                and all(history[i - 1] is None and history[i + 1] is None and "white 25%" in history[:i]
+                and lit_while_aiming == aim_state and len(shots) == 3
+                and all(history[i - 1] is None and history[i + 1] is None and aim_state in history[:i]
                         for i in shots) and eng.lights.state is None)
             # (g2) point-and-shoot on the real engine with the pretend camera: nobody presses anything; the device
             # shoots itself, as a burst of 3, keeps the sharpest frame (the pretend camera's first, the one a single
@@ -1043,6 +1044,8 @@ def main():
     rn.add_argument("--out", default=None, help="session folder (default: <site>/sessions/ui-<date-time>)")
     rn.add_argument("--fake", default=None, metavar="FOLDER", help="pretend camera from the frames in FOLDER")
     rn.add_argument("--white-pin", type=int, default=None, help="BCM pin of the white LED (default capture.py's, 12)")
+    rn.add_argument("--aim-pin", type=int, default=None,
+                    help="the light-safety board's aiming pin (13; rig/PI_SETUP.md section 10); default: v1 wiring")
     rn.add_argument("--threads", type=int, default=None, help="ONNX Runtime threads (default: all cores)")
     rn.add_argument("--no-heatmap", action="store_true",
                     help="do not use the bundle's heat-map file (default: use it when there is one)")
@@ -1072,8 +1075,9 @@ def main():
         q.add_argument("--lcd-bgr", action="store_true", help="for clones with red and blue swapped")
         q.add_argument("--brightness", type=float, default=1.0, help="backlight 0..1")
         q.add_argument("--no-aim", action="store_true", help="no live aiming preview: the old still ready screen")
-        q.add_argument("--aim-light", type=float, default=0.25,
-                       help="white LED brightness while aiming, 0..1 (PWM); full brightness only for the shot")
+        q.add_argument("--aim-light", type=float, default=0.05,
+                       help="white LED brightness while aiming, 0..1 (PWM, v1 wiring; the light-safety board's aiming "
+                            "path is fixed); full brightness only for the shot")
         q.add_argument("--aim-timeout", type=float, default=30.0,
                        help="seconds without a button press before the aiming light switches itself off")
         q.add_argument("--aim-fps", type=float, default=15.0, help="preview frames per second (the camera gives ~14)")
@@ -1083,7 +1087,7 @@ def main():
         q.add_argument("--burst", type=int, default=3, help="frames per shot; the sharpest is kept (1 = one frame)")
         q.add_argument("--beep", choices=["off", "buzzer", "audio"], default="off",
                        help="sound cues while lining up: a passive piezo buzzer on --beep-pin, or the Pi's audio")
-        q.add_argument("--beep-pin", type=int, default=beeper_mod.BUZZER_PIN, help="BCM pin of the buzzer (33 = GPIO13)")
+        q.add_argument("--beep-pin", type=int, default=beeper_mod.BUZZER_PIN, help="BCM pin of the buzzer (23 = physical pin 16)")
     hl = sub.add_parser("halo", help="the lit ring alone: preview GIF / pattern sheet, or test the real strip")
     hl.add_argument("--gif", default=None, help="write the demo session with the halo beside the screen (~30 s)")
     hl.add_argument("--sheet", default=None, help="write one PNG with every pattern")

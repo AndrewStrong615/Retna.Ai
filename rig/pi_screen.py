@@ -626,7 +626,13 @@ def cmd_live(args):
             eye = web.eye if web else ""                     # the eye picked on the page for this shot
             if web:
                 web.scanning(pid)
-            path, = capture.do_shoot(cam, lights, args.settings, frames_dir, name)
+            try:
+                path, = capture.do_shoot(cam, lights, args.settings, frames_dir, name, subject=pid)
+            except capture.LightRefused as e:                # this eye's light budget is used: no photo
+                print(f"  {pid}: NO PHOTO, light safety: {e}", flush=True)
+                if web:
+                    web.result("retake", pid, name, reason=f"light limit: {e}")
+                continue
             show = (lambda img: web.scanning(pid, img, name)) if web else None
             try:
                 rows = answer_rows([measure_frame(path, model, bundle, site["calib"], keep, on_prepared=show)],
@@ -648,7 +654,10 @@ def cmd_live(args):
 
     try:
         return capture.with_hardware(capture.FULL_SIZE, session, fake=args.fake, white_pin=args.white_pin,
-                                     ir_pin=args.ir_pin)
+                                     ir_pin=args.ir_pin, aim_pin=getattr(args, "aim_pin", None),
+                                     light_log=os.path.join(args.out, "light_log.csv"))
+    except capture.LightRefused as e:                        # e.g. the safety board's self-test has not passed
+        sys.exit(f"LIGHT SAFETY: {e}")
     finally:
         if web:
             web.close()
@@ -932,6 +941,8 @@ def main():
     lv.add_argument("--fake", default=None, metavar="FOLDER", help="no camera: pretend camera from saved pictures")
     lv.add_argument("--white-pin", type=int, default=12, help="BCM pin of the white LED (capture.py's WHITE_PIN)")
     lv.add_argument("--ir-pin", type=int, default=None)
+    lv.add_argument("--aim-pin", type=int, default=None,
+                    help="the light-safety board's aiming pin (13; rig/PI_SETUP.md section 10)")
     lv.add_argument("--web", type=int, nargs="?", const=8080, default=None, metavar="PORT",
                     help="show each answer on the results page (src/screenings.html) at http://<Pi>:PORT/ "
                          "(default port 8080; rig/results_web.py)")

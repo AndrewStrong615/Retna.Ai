@@ -114,8 +114,12 @@ Also required: 85% of the ring lit. FOCUS is relative because sharpness depends 
 more detail); focus is locked, so the bar drops when the print moves away from the distance focus was set for.
 
 Light and heat:
-- While aiming the white LED is dimmed by PWM to 25% (`--aim-light`, 0..1; `--aim-light 1` = full). Full brightness only
-  for the shot, with the locked settings, exactly as `capture.py shoot`.
+- While aiming the white LED is dimmed by PWM to 5% (`--aim-light`, 0..1; 25% until 2026-12-08). Full brightness only
+  for the shot, with the locked settings, exactly as `capture.py shoot`. With the light-safety board (`run --aim-pin
+  13`) aiming uses its own fixed, dim path instead.
+- Light safety (`rig/light_safety.py`, PI_SETUP.md section 10): each print's aiming and flash light is counted against
+  a per-eye budget and logged to `<session>/light_log.csv`; aiming is cut when its share is used (the preview goes dark),
+  and a shot over the budget shows "Light limit reached" instead of taking the photo.
 - The light switches itself off after 30 s without a button press (`--aim-timeout`); the screen says PAUSED and FOCUS
   turns it back on. It is also off on every other screen (analysing, answer, menu).
 - MODEL EYE ONLY. A visible light shining steadily into a real eye is a different matter: that needs an infrared aiming
@@ -170,7 +174,7 @@ aiming light, a NoIR camera and a light-safety assessment before any automatic f
 | `screens.py` | one `draw_<name>(c, data, t)` per screen, on a 320 x 240 Canvas | add or redesign a screen |
 | `aim.py` | the live aiming preview: measures, the Viewfinder thread, the aim screen (drawn its own faster way) | change the READY limits, the look of the viewfinder |
 | `autocapture.py` | point-and-shoot: one cue at a time, steadiness, the countdown, "fire", the print-swap rule | change when it shoots (`LOCK`) or the words |
-| `beeper.py` | sound cues: buzzer (GPIO13), the Pi's audio, or a recording (demo video, checks) | change the tones or the rhythm |
+| `beeper.py` | sound cues: buzzer (GPIO23), the Pi's audio, or a recording (demo video, checks) | change the tones or the rhythm |
 | `app.py` | the state machine: which screen, what each button does; a worker thread for slow work | add a flow (e.g. a settings page) |
 | `engines.py` | `DemoEngine` (made-up) and `RigEngine` (pi_screen.py + capture.py) | another source of answers |
 | `displays.py` | desktop window (Tk), the ST7789 LCD (hand-written SPI driver, whole or part of the screen), PNG | another screen |

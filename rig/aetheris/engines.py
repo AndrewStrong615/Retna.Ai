@@ -251,10 +251,10 @@ class RigEngine:
     name = "rig"
 
     def __init__(self, site, settings, out=None, fake=None, white_pin=None, threads=None, aim=True, aim_light=None,
-                 aim_fps=15.0, heatmap=True, burst=1):
+                 aim_fps=15.0, heatmap=True, burst=1, aim_pin=None):
         self.site_dir, self.settings, self.fake, self.threads = site, settings, fake, threads
         self.want_heat, self.heat_available = heatmap, False
-        self.white_pin = white_pin
+        self.white_pin, self.aim_pin = white_pin, aim_pin     # aim_pin: the light-safety board (PI_SETUP.md s. 10)
         self.burst = burst                  # frames per shot (1 = capture.do_shoot, exactly as `live`)
         self.can_aim, self.aim_light, self.aim_fps = aim, aim_light, aim_fps
         self.viewfinder = None
@@ -295,8 +295,14 @@ class RigEngine:
         if self.aim_light is None:
             self.aim_light = capture.AIM_LIGHT
         try:
-            self.lights = capture.PrintLights() if self.fake else capture.Lights(
-                self.white_pin or capture.WHITE_PIN, dimmable=self.can_aim)
+            # SafeLights (rig/light_safety.py): per-eye light budget, flash and aiming watchdogs, light_log.csv.
+            self.lights = capture.open_lights(self.fake, self.white_pin or capture.WHITE_PIN, None, self.aim_pin,
+                                              os.path.join(self.out, "light_log.csv"), dimmable=self.can_aim)
+        except capture.LightRefused as e:
+            raise EngineError("Light self-test needed", str(e))
+        except Exception as e:                       # pin busy, gpiozero missing, ...
+            raise EngineError("Light problem", f"{type(e).__name__}: {e}")
+        try:
             self.cam = capture.FileCamera(self.fake) if self.fake else capture.Camera(
                 capture.FULL_SIZE, lores=capture.AIM_LORES if self.can_aim else None)
         except SystemExit as e:
@@ -342,6 +348,11 @@ class RigEngine:
 
         self.viewfinder = aim_mod.Viewfinder(self.cam.preview_rgb, circle, on_start, on_stop, max_fps=self.aim_fps)
 
+    def set_subject(self, print_id):
+        """The print (eye) the aiming light and the next flash go to, for the light budget."""
+        if self.lights is not None and hasattr(self.lights, "set_subject"):
+            self.lights.set_subject(print_id)
+
     def aim(self, on, arm=None):
         if self.viewfinder is not None:
             self.viewfinder.start(arm) if on else self.viewfinder.stop()
@@ -367,10 +378,14 @@ class RigEngine:
                 region = (calib["center"][0], calib["center"][1], calib["radius"])
                 path, cap = self.capture.do_burst(self.cam, self.lights, self.settings, self.frames_dir, name,
                                                   n=max(1, self.burst), region=region,
-                                                  mode="auto" if auto else "manual", t_lock=t_lock)
+                                                  mode="auto" if auto else "manual", t_lock=t_lock,
+                                                  subject=print_id)
             else:
-                path, = self.capture.do_shoot(self.cam, self.lights, self.settings, self.frames_dir, name)
+                path, = self.capture.do_shoot(self.cam, self.lights, self.settings, self.frames_dir, name,
+                                              subject=print_id)
                 cap = {"mode": "manual", "n": 1, "kept": 0}
+        except self.capture.LightRefused as e:          # this eye's light budget is used: no photo, light off
+            raise EngineError("Light limit reached", str(e))
         except SystemExit as e:
             raise EngineError("Capture failed", str(e))
         stage("prepare")

@@ -102,6 +102,8 @@ class App:
         want = self.screen == "aim" and self.data.get("live", False)
         if want != self.aiming:
             self.aiming = want
+            if want and hasattr(self.engine, "set_subject"):
+                self.engine.set_subject(self.pid)       # the aiming light counts against this print's light budget
             if want and self.auto is not None:
                 self.engine.aim(True, arm=self._arm)     # None = keep (the light was only off for a moment)
                 self._arm = None
