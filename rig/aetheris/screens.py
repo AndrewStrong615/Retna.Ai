@@ -356,7 +356,9 @@ def draw_analysing(c, d, t):
     stage = d.get("stage", "capture")
     keys = [k for k, _ in STAGES]
     idx = keys.index(stage) if stage in keys else 0
-    for i, (_, label) in enumerate(STAGES):
+    for i, (key, label) in enumerate(STAGES):
+        if key == "capture" and d.get("auto_shot"):
+            label = "Auto-captured"                      # the device took it itself (autocapture.py)
         y = 80 + i * 26
         if i < idx:                                      # done: a filled check
             icon(c, "clear", x + 7, y, 7, th.MUTED)
@@ -382,7 +384,9 @@ def draw_result(c, d, t):
     r_ = d["result"]
     ans = r_["answer"]
     col = th.ANSWER_COLOURS[ans]
-    top_bar(c, d, right=f"{r_['print_id']} · {r_.get('seconds', 0):.1f} s")
+    cap = r_.get("capture") or {}
+    top_bar(c, d, right=f"{r_['print_id']}{' · auto' if cap.get('mode') == 'auto' else ''} · "
+                        f"{r_.get('seconds', 0):.1f} s")
     x0, y0, size = PAD, 30, 140
     # The heat map ("where the model looked") over the photo when there is one; never on RETAKE (unreadable photo).
     heat = r_.get("heat") if d.get("show_heat", True) and ans != "retake" else None
@@ -424,6 +428,8 @@ def draw_result(c, d, t):
                    th.ANSWER_COLOURS["unsure_refer"], anchor="lm")
         elif r_.get("views_agree") is True and n_views.isdigit() and int(n_views) > 1:
             c.text(x, 177.5, f"Views agree ({same})", 8.5, "regular", th.MUTED, anchor="lm")
+    if (cap.get("n") or 1) > 1 and ans != "retake":       # a burst: which frame was kept
+        c.text(x, 191, f"Sharpest of {cap['n']} frames", 7.5, "regular", th.FAINT, anchor="ls")
     c.text(x, 204, th.DISCLAIMER, 7.5, "regular", th.FAINT, anchor="ls")
     if ans == "retake":
         softkeys(c, right=("TRIGGER", "Retake"), note="")

@@ -7,6 +7,13 @@ Aetheris device UI: the handheld's 2-inch screen and its two buttons (TRIGGER, F
 aerial image sits in it, under a DIMMED white LED that switches itself off after --aim-timeout seconds without a
 press (FOCUS = light off / on). `--no-aim` gives the old still "ready" screen.
 
+Point-and-shoot (aetheris/autocapture.py, `--auto on`, the default): on the aim screen the device says the ONE thing to
+fix ("Move left", "Move closer", "Tilt: glare", "Find focus", "Hold still"), with an arrow on the picture and, with
+`--beep buzzer|audio`, ticks that speed up as the image comes in. Once it is centred, the right size, glare-free,
+at its sharpest and STILL for ~0.5 s, the device shoots ITSELF: the white LED at full, a burst of `--burst` (3)
+full-resolution frames, the sharpest kept (capture.do_burst; burst_log.csv says which). TRIGGER still shoots by hand
+at any time (the fallback). After an answer it waits until the old print is taken out before shooting the next one.
+
 Every answer is rig/pi_screen.py's own (same crop, preprocessing, model, quality gate and three answers); the UI
 only shows it and writes the same answers.csv / rig_log.csv as `pi_screen.py live`. Bench demo on PRINTS in a model
 eye: not a diagnosis, never for a real person's eye.
@@ -40,6 +47,7 @@ reads Enter / f / m / q from the shell instead (Raspberry Pi Connect, before the
 Pins (BCM; rig/PI_SETUP.md has the wiring table): LCD DC 25, RST 27, BL 18, SPI0 CE0; TRIGGER 5, FOCUS 6;
 white LED 12 (capture.py's WHITE_PIN, moved from 27, which the LCD's reset uses); halo strip data GPIO20 (SPI1 MOSI).
 Halo (--halo): off by default; `spi` = the LED strip, `preview` = the ring drawn beside the screen (no hardware).
+Beeps (--beep buzzer): a passive piezo buzzer on GPIO23 (physical pin 16) to GND (rig/PI_SETUP.md section 11).
 """
 
 import argparse
@@ -52,6 +60,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 from aetheris import buttons as btn  # noqa: E402
 from aetheris import displays, engines, halo as halo_mod, screens, theme  # noqa: E402
+from aetheris import aim, autocapture, beeper as beeper_mod  # noqa: E402
 from aetheris.app import App, next_print_id, power_off, run  # noqa: E402
 
 
@@ -119,8 +128,9 @@ def go(engine, args, mode, web_folder):
     if halo is not None and halo.strip is None:              # preview: the ring drawn beside the screen
         display = halo_mod.HaloPreviewDisplay(display, halo)
     web = start_web(args, web_folder)
+    beep = beeper_mod.make(args.beep, pin=args.beep_pin)
     app = App(engine, first_id=args.first, names=args.names, allow_shutdown=args.allow_shutdown, mode=mode, web=web,
-              aim=not args.no_aim, aim_timeout=args.aim_timeout)
+              aim=not args.no_aim, aim_timeout=args.aim_timeout, auto=args.auto == "on", beeper=beep)
     # `systemctl stop` sends SIGTERM: treat it like Ctrl-C, so the LED, camera and backlight are switched off.
     signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
@@ -138,7 +148,8 @@ def go(engine, args, mode, web_folder):
 
 def cmd_demo(args):
     import tempfile
-    go(engines.DemoEngine(photos=args.photos, seconds=args.seconds, aim=not args.no_aim, aim_light=args.aim_light),
+    go(engines.DemoEngine(photos=args.photos, seconds=args.seconds, aim=not args.no_aim, aim_light=args.aim_light,
+                          burst=args.burst),
        args, "demo", os.path.join(tempfile.gettempdir(), "aetheris_demo_web"))
 
 
@@ -147,7 +158,7 @@ def cmd_run(args):
     engine = engines.RigEngine(args.site, args.settings, out=args.out, fake=args.fake,
                                white_pin=args.white_pin or capture.WHITE_PIN, threads=args.threads,
                                aim=not args.no_aim, aim_light=args.aim_light, aim_fps=args.aim_fps,
-                               heatmap=not args.no_heatmap, aim_pin=args.aim_pin)
+                               heatmap=not args.no_heatmap, burst=args.burst, aim_pin=args.aim_pin)
     go(engine, args, "pretend camera" if args.fake else "", os.path.join(engine.out, "web"))
 
 
@@ -215,6 +226,7 @@ def cmd_render(args):
     from aetheris import aim
     todo = list(screens.samples(lambda a: engines.demo_photo(a), engines.demo_heat))
     todo += [(name, "aim", data, 0.0) for name, data in aim.samples(lambda a: engines.demo_photo(a))]
+    todo += [(name, "aim", data, 0.0) for name, data in auto_samples(lambda a: engines.demo_photo(a))]
     for name, screen, data, t in todo:
         img = screens.render(screen, data, t)
         big = img.resize((img.width * args.scale, img.height * args.scale), Image.Resampling.LANCZOS)
@@ -637,6 +649,27 @@ def checks():
                 and lit_while_aiming == aim_state and len(shots) == 3
                 and all(history[i - 1] is None and history[i + 1] is None and aim_state in history[:i]
                         for i in shots) and eng.lights.state is None)
+            # (g2) point-and-shoot on the real engine with the pretend camera: nobody presses anything; the device
+            # shoots itself, as a burst of 3, keeps the sharpest frame (the pretend camera's first, the one a single
+            # shot gives), and answers exactly as pi_screen.py did for that picture at set-up.
+            with redirect_stdout(io.StringIO()):
+                eng2 = engines.RigEngine(site, settings, out=os.path.join(tmp, "session_auto"), fake=frames, burst=3)
+                app2 = App(eng2, first_id="A001", auto=True)
+                _wait(app2)
+                got = _wait_result(app2, timeout=40.0)
+                app2.engine.stop()
+            with open(os.path.join(tmp, "session_auto", "answers.csv")) as fh:
+                arow = list(csv.DictReader(fh))
+            with open(os.path.join(tmp, "session_auto", "frames", "burst_log.csv")) as fh:
+                brow = list(csv.DictReader(fh))
+            r0 = app2.results[0] if app2.results else None
+            results["rig + auto-capture: no press needed; burst of 3, sharpest kept, same answer as pi_screen.py at "
+                    "set-up; light full only for the burst"] = (
+                got and r0 is not None and r0.capture["mode"] == "auto" and r0.capture["n"] == 3
+                and r0.capture["kept"] == 0 and len(arow) == 1 and len(brow) == 1 and brow[0]["mode"] == "auto"
+                and abs(float(arow[0]["score"]) - float(setup_rows["U000_1"]["score"])) < 1e-4
+                and arow[0]["answer"] == setup_rows["U000_1"]["answer"]
+                and "white" in eng2.lights.history and eng2.lights.state is None)
         finally:
             pi_screen.open_model = real_open
     # (h) the halo (halo.py): patterns, the SPI encoding, the strip driver, and the ring following the runner
@@ -656,7 +689,182 @@ def checks():
         why == "quit" and ("ready", False) in seen and ("result", app.results[-1].answer) in seen
         and any(not f.any() for f in strip.frames) and strip.closed and not strip.frames[-1].any())
     results.update(aim_checks())
+    results.update(auto_checks())
     return results
+
+
+def _wait_result(app, timeout=20.0, n=1):
+    """Run the main loop's side (update + view) until the app has `n` results and is on the result screen."""
+    import time
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        app.update()
+        app.view(time.monotonic())
+        if len(app.results) >= n and app.screen == "result" and not app.busy:
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def auto_checks():
+    """Point-and-shoot (autocapture.py, beeper.py, capture.do_burst, fast_sharpness): logic, simulated frames, flow."""
+    import time
+
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    import fast_sharpness
+    from aetheris import aim
+
+    results = {}
+    results.update(autocapture.checks())
+    results.update(beeper_mod.checks())
+    results.update(fast_sharpness.checks())
+
+    # (a) simulated rig frames (the demo's aerial image settling into the ring, then a small fading tremor) through
+    # the real preview measures: it locks only once the frame really is READY and at its sharpest, a few seconds in
+    def run_frames(frame_at, seconds=12.0, fps=14.0):
+        vf = aim.Viewfinder(None, aim.DEMO_CIRCLE, thread=False)
+        vf.auto = autocapture.AutoCapture()
+        vf.start(True)
+        for i in range(int(seconds * fps)):
+            t = i / fps
+            shown = vf.process(frame_at(t), now=t)
+            if shown["auto"]["fire"]:
+                return t, shown
+        return None, None
+    cam = aim.DemoAimCamera(lambda kind: engines.demo_photo(kind), "clear", gap=0.7, shake=0.05)
+    t_fire, shown = run_frames(cam.frame_at)
+    results["auto (simulated frames): locks 3-6 s after the print goes in, on a READY frame at its sharpest"] = (
+        t_fire is not None and 3.0 <= t_fire - 0.7 <= 6.0 and shown["m"]["ready"] and shown["m"]["focus"] >= 0.9)
+    rng = np.random.default_rng(1)
+
+    def shaky(t):                                         # a hand that never settles: +-6 px (5% of the ring)
+        return np.roll(cam.frame_at(t), (int(rng.integers(-6, 7)), int(rng.integers(-6, 7))), axis=(0, 1))
+
+    def glary(t):                                         # a reflection the user never gets rid of
+        img = Image.fromarray(cam.frame_at(t))
+        cx, cy, _ = aim.DEMO_CIRCLE
+        ImageDraw.Draw(img).ellipse((cx - 9, cy - 9, cx + 9, cy + 9), fill=(255, 255, 255))
+        return np.asarray(img)
+    results["auto (simulated frames): never shoots a shaking image or one with glare (12 s each)"] = (
+        run_frames(shaky)[0] is None and run_frames(glary)[0] is None)
+
+    # (b) the whole flow with the demo engine, no presses: RETAKE -> TRIGGER -> aims the SAME print, auto retakes it
+    # -> TRIGGER = next print: the old print still in place is NOT shot again -> TRIGGER shoots by hand (fallback).
+    # The aiming timeout is short (1.5 s): lining up must keep the light on, or auto could never fire.
+    rec = beeper_mod.RecordSink()
+    script = [("retake", 0.0, "low_detail"), ("clear", -1.2, ""), ("refer", 1.9, "")]
+    eng = engines.DemoEngine(seconds=0.05, script=script, swap_gap=0.0)
+    app = App(eng, first_id="S001", auto=True, beeper=beeper_mod.Beeper(rec), aim_timeout=1.5)
+    _wait(app)
+    phases, ok1 = set(), _wait_result(app, timeout=15.0)
+    first_pid = app.results[-1].print_id if app.results else None
+    app.handle("trigger"); after_retake = (app.screen, app.pid)
+    ok2 = _wait_result(app, timeout=15.0, n=2)
+    app.handle("trigger"); next_pid = app.pid           # next print; the demo print appears at once (no swap gap)
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 6.0:                  # it lines up within ~4 s; it must still not fire
+        app.update(); app.view(time.monotonic())
+        phases.add((app.screen, (app.data.get("auto") or {}).get("phase") if app.screen == "aim" else None))
+        time.sleep(0.02)
+    no_double = len(app.results) == 2 and app.screen == "aim"
+    app.handle("trigger")                               # by hand
+    ok3 = _wait_result(app, timeout=10.0, n=3)
+    eng.stop()
+    caps = [r.capture["mode"] for r in app.results]
+    hz = [h for _, h, _ in rec.tones]
+    results["auto flow: shoots itself; RETAKE -> aims the same print and retakes it itself; the next print is not "
+            "shot while the old one is in place; TRIGGER shoots by hand; the light stays on while lining up"] = (
+        ok1 and ok2 and ok3 and first_pid == "S001" and after_retake == ("aim", "S001")
+        and [r.print_id for r in app.results] == ["S001", "S001", "S002"] and next_pid == "S002"
+        and caps == ["auto", "auto", "manual"] and no_double and ("aim", "swap") in phases
+        and all(r.capture["n"] == 3 for r in app.results))
+    results["auto flow: beeps while lining up, and a rising chirp each time it fires"] = (
+        hz.count(beeper_mod.TICK_HZ) >= 3 and hz.count(beeper_mod.FIRE_HZ[1]) == 2)
+
+    # (c) the menu switches auto-capture off (guidance stays, no auto-shot) and on again
+    eng = engines.DemoEngine(seconds=0.05, swap_gap=0.0)
+    app = App(eng, first_id="S001", auto=True)
+    _wait(app)
+    app.handle("focus_long")
+    items = app.data["items"]
+    for _ in range(items.index("Auto-capture: on")):
+        app.handle("focus")
+    app.handle("trigger")
+    off = (app.screen, app.auto.enabled)
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < 6.0:
+        app.update(); app.view(time.monotonic())
+        time.sleep(0.02)
+    cue = (app.data.get("auto") or {}).get("cue")
+    no_shot = not app.results
+    img_ok = app.render(time.monotonic()).size == (320, 240)
+    eng.stop()
+    results["auto: the menu turns it off (still guides, 'Press TRIGGER', never shoots) and on"] = (
+        off == ("aim", False) and no_shot and cue == "manual" and img_ok)
+
+    # (d) every auto screen draws (guide arrow, size chevrons, countdown ring, swap) and the analysing / result
+    # screens say "auto" and "sharpest of 3"
+    ok = True
+    for d in auto_samples(lambda a: engines.demo_photo(a)):
+        ok &= aim.render(d[1]).size == (320, 240)
+    res = engines.Result("S001", "f", "clear", "", -1.0, (-0.4, 0.55), True, 1.8, engines.demo_photo("clear"),
+                         "8/8", "", capture={"mode": "auto", "n": 3, "kept": 1})
+    ok &= screens.render("result", {"result": res.as_view()}).size == (320, 240)
+    ok &= screens.render("analysing", {"print_id": "S1", "stage": "capture", "auto_shot": True}).size == (320, 240)
+    results["auto: every point-and-shoot screen draws at 320 x 240"] = bool(ok)
+    return results
+
+
+def auto_samples(photo_for):
+    """[(file name, aim-screen data)]: point-and-shoot moments on the demo camera, for previews and checks."""
+    import numpy as np
+    cam = aim.DemoAimCamera(photo_for, "clear", gap=0.0)
+    out = []
+    base = {"print_id": "S018", "count": 17, "light": 0.25, "fps": 14.0, "live": True}
+    for name, tau, fake in (("16_auto_move", 0.35, None), ("17_auto_closer", None, "closer"),
+                            ("18_auto_hold", 6.0, "hold"), ("19_auto_capturing", 6.0, "fire"),
+                            ("20_auto_swap", 6.0, "swap"), ("21_auto_focus", None, "focus")):
+        vf = aim.Viewfinder(None, aim.DEMO_CIRCLE, thread=False)
+        vf.auto = autocapture.AutoCapture()
+        vf.start(True)
+        if fake == "swap":
+            vf.auto.restart(armed=False)
+        frames = [cam.frame_at(k) for k in np.linspace(0, tau or 6.0, 20)]
+        if fake == "closer":                              # the image centred but small (the print too far)
+            frames = [_small_frame(cam, 6.0, 0.75)] * 20
+        for i, f in enumerate(frames):
+            shown = vf.process(f, now=i / 14)
+        if fake in ("hold", "fire", "focus"):            # a moment of the countdown / the shot / soft focus
+            a = dict(shown["auto"])
+            a.update({"hold": {"hold": 0.6, "fire": 1.0}.get(fake, 0.0)})
+            if fake == "hold":
+                a.update(phase="hold", cue="hold", word=autocapture.GUIDE_WORDS["hold"],
+                         sub=autocapture.GUIDE_SUBS["hold"])
+            elif fake == "fire":
+                a.update(phase="fire", cue="fire", word=autocapture.GUIDE_WORDS["fire"],
+                         sub=autocapture.GUIDE_SUBS["fire"])
+            else:
+                a.update(phase="guide", cue="focus", word=autocapture.GUIDE_WORDS["focus"],
+                         sub=autocapture.GUIDE_SUBS["focus"])
+                shown["m"]["focus"] = 0.62
+            shown["auto"] = a
+        out.append((name, dict(base, **shown, _fresh=True)))
+    return out
+
+
+def _small_frame(cam, tau, scale):
+    """A demo camera frame with the aerial image shrunk around the ring's centre (for the 'Move closer' preview)."""
+    import numpy as np
+    from PIL import Image
+    f = Image.fromarray(cam.frame_at(tau))
+    cx, cy, _ = aim.DEMO_CIRCLE
+    w, h = f.size
+    small = f.resize((int(w * scale), int(h * scale)), Image.Resampling.BILINEAR)
+    out = Image.new("RGB", (w, h), (5, 4, 4))
+    out.paste(small, (int(cx - cx * scale), int(cy - cy * scale)))
+    return np.asarray(out)
 
 
 def _wait_aim(app, timeout=10.0):
@@ -873,6 +1081,13 @@ def main():
         q.add_argument("--aim-timeout", type=float, default=30.0,
                        help="seconds without a button press before the aiming light switches itself off")
         q.add_argument("--aim-fps", type=float, default=15.0, help="preview frames per second (the camera gives ~14)")
+        q.add_argument("--auto", choices=["on", "off"], default="on",
+                       help="point-and-shoot: the device shoots itself once lined up, sharp and still (TRIGGER still "
+                            "works; also in the menu)")
+        q.add_argument("--burst", type=int, default=3, help="frames per shot; the sharpest is kept (1 = one frame)")
+        q.add_argument("--beep", choices=["off", "buzzer", "audio"], default="off",
+                       help="sound cues while lining up: a passive piezo buzzer on --beep-pin, or the Pi's audio")
+        q.add_argument("--beep-pin", type=int, default=beeper_mod.BUZZER_PIN, help="BCM pin of the buzzer (23 = physical pin 16)")
     hl = sub.add_parser("halo", help="the lit ring alone: preview GIF / pattern sheet, or test the real strip")
     hl.add_argument("--gif", default=None, help="write the demo session with the halo beside the screen (~30 s)")
     hl.add_argument("--sheet", default=None, help="write one PNG with every pattern")

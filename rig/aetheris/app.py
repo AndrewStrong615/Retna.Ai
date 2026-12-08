@@ -26,6 +26,14 @@ Aiming (aim.py): with an engine that can aim, "aim" replaces "ready": the live c
 print up in, under a dimmed light. Leaving the screen (shot, menu) switches the light off; coming back switches it on.
 After `aim_timeout` seconds without a button press the light goes off by itself and the screen shows PAUSED (FOCUS =
 aim again). The session summary is in the menu (hold FOCUS).
+
+Auto-capture (autocapture.py, `auto=True`): on the aim screen the device guides (one cue at a time, arrow, optional
+beeps) and takes the photo ITSELF once the image is lined up, sharp and still for a moment: the same shot as TRIGGER
+(analysing -> result), marked "auto". TRIGGER still shoots by hand at any time. Someone lining up (an image in view)
+counts as activity, so the aiming light does not time out under their hands. After an answer, the next print's
+auto-capture waits until the old print is taken out (the picture goes dark), so it is never photographed twice; a
+RETAKE answer instead goes back to aiming the SAME print, armed (TRIGGER), and auto-capture retakes it once lined up.
+The menu switches auto-capture off and on (then the guidance stays, and TRIGGER shoots).
 """
 
 import queue
@@ -36,6 +44,7 @@ import time
 
 from . import screens
 from .aim import AIM_TIMEOUT
+from .autocapture import AutoCapture
 from .engines import EngineError
 
 BUTTONS = ("trigger", "focus", "focus_long", "quit")
@@ -52,9 +61,12 @@ def next_print_id(pid):
 
 class App:
     def __init__(self, engine, first_id="P001", names=None, allow_shutdown=False, mode="", web=None, aim=True,
-                 aim_timeout=AIM_TIMEOUT):
+                 aim_timeout=AIM_TIMEOUT, auto=False, beeper=None):
         self.engine = engine
         self.can_aim = aim and getattr(engine, "can_aim", False)
+        # point-and-shoot (autocapture.py): only with the live preview; beeper = beeper.Beeper or None
+        self.auto = AutoCapture(beeper=beeper) if auto and self.can_aim else None
+        self._arm = True                    # auto-capture of the next aiming: True at once / False after a swap
         self.aim_timeout = aim_timeout
         self.aiming = False                 # the aiming light and preview are on
         self.last_press = time.monotonic()
@@ -92,7 +104,11 @@ class App:
             self.aiming = want
             if want and hasattr(self.engine, "set_subject"):
                 self.engine.set_subject(self.pid)       # the aiming light counts against this print's light budget
-            self.engine.aim(want)
+            if want and self.auto is not None:
+                self.engine.aim(True, arm=self._arm)     # None = keep (the light was only off for a moment)
+                self._arm = None
+            else:
+                self.engine.aim(want)
             if want:
                 self.last_press = time.monotonic()      # a fresh timeout every time aiming starts
 
@@ -107,11 +123,16 @@ class App:
                 self._sync_aim()
             else:
                 self.data.update(self.engine.aim_view())
+                a = self.data.get("auto")
+                if a and a["phase"] in ("guide", "hold"):    # someone is lining up: keep the light on
+                    self.last_press = now
                 self.data["left_s"] = self.aim_timeout - (now - self.last_press)
                 if self.data.get("error"):                    # the camera failed while aiming: stop, say so
                     self.data["live"] = False
                     self.version += 1
                     self._sync_aim()
+                elif a and a["phase"] == "fire" and not self.busy:
+                    self._shoot_now(auto=True, t_lock=a.get("t"))   # lined up, sharp, still: the device shoots
         animating = self.screen in ("boot", "ready", "analysing") or (self.screen == "aim" and self.aiming)
         return self.screen, self.data, animating
 
@@ -162,8 +183,12 @@ class App:
         self.engine.start(lambda text: self.inbox.put(("status", text)))
         self.inbox.put(("started",))
 
-    def _shoot(self, pid, eye=""):
-        res = self.engine.shoot(pid, lambda stage, photo=None: self.inbox.put(("stage", stage, photo)), eye=eye)
+    def _shoot(self, pid, eye="", auto=False, t_lock=None):
+        stage = lambda stage, photo=None: self.inbox.put(("stage", stage, photo))   # noqa: E731
+        if auto or self.auto is not None:             # engines that know auto-capture (both built-in ones)
+            res = self.engine.shoot(pid, stage, eye=eye, auto=auto, t_lock=t_lock)
+        else:
+            res = self.engine.shoot(pid, stage, eye=eye)
         self.inbox.put(("result", res))
 
     def update(self):
@@ -178,6 +203,8 @@ class App:
                 self._set("boot", {"status": msg[1]})
             elif kind == "started":
                 self.started = True
+                if self.auto is not None and hasattr(self.engine, "use_auto"):
+                    self.engine.use_auto(self.auto)
                 self._ready()
             elif kind == "stage" and self.screen == "analysing":
                 self.data["stage"] = msg[1]
@@ -216,18 +243,19 @@ class App:
             return
         getattr(self, f"_on_{self.screen}")(button)
 
-    def _shoot_now(self):
+    def _shoot_now(self, auto=False, t_lock=None):
         self.shot_started = time.monotonic()
         self._set("analysing", {"print_id": self.pid, "stage": "capture", "photo": None, "elapsed": 0.0,
-                                "expected": self.expected_seconds()})
+                                "expected": self.expected_seconds(), "auto_shot": auto})
         eye = self.web.eye if self.web is not None else ""     # the eye picked on the page, for this shot
         self._tell_web("scanning", self.pid)
-        self._work(self._shoot, self.pid, eye)
+        self._work(self._shoot, self.pid, eye, auto, t_lock)
 
     def _advance(self):
         """The next print: the next name from --names, else the id counted up."""
         self.pid = self.names.pop(0) if self.names else next_print_id(self.pid)
         self.retake = False
+        self._arm = False                                  # auto-capture: wait until the old print is taken out
 
     def _on_ready(self, button):
         if button == "trigger":
@@ -249,13 +277,17 @@ class App:
     def _on_result(self, button):
         ans = self.results[-1].answer
         if button == "trigger":
-            if ans == "retake":
+            if ans == "retake" and self.auto is not None and self.auto.enabled and self.can_aim:
+                self._arm = True                           # back to aiming the same print; auto retakes it
+                self._ready()
+            elif ans == "retake":
                 self._shoot_now()                          # same print, straight away (it is still in place)
             else:
                 self._advance()
                 self._ready()
         elif button == "focus" and ans != "retake":       # retake this print on purpose
             self.retake = True
+            self._arm = True
             self._ready()
 
     def _show_summary(self):
@@ -276,6 +308,8 @@ class App:
             items += ["Session summary", "Skip to next print"]
         if getattr(self.engine, "heat_available", False):
             items.append(f"Heat map: {'on' if self.show_heat else 'off'}")   # where the model looked
+        if self.auto is not None:
+            items.append(f"Auto-capture: {'on' if self.auto.enabled else 'off'}")
         items.append("Shut down" if self.allow_shutdown else "Quit")
         return items + ["Close menu"]
 
@@ -299,6 +333,9 @@ class App:
         elif choice == "Skip to next print":
             self._advance()
             self._ready()
+        elif choice.startswith("Auto-capture"):
+            self.auto.enabled = not self.auto.enabled
+            self._close_menu()
         elif choice.startswith("Heat map"):
             self.show_heat = not self.show_heat
             screen, data = self.menu_from

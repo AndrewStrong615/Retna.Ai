@@ -530,3 +530,58 @@ What must be measured before these numbers mean anything (none of this is done y
    Group 1 UV limits are tiny, so it must be measured, not assumed.
 6. Then the real thing: a lab measurement and classification to ISO 15004-2 / ANSI Z80.36, a mentor and an IRB-approved
    protocol, and the maximum exposure time written into the instructions, before anyone's eye is in front of it.
+
+## 11. Point-and-shoot: auto-capture, the burst and the beeper (`rig/aetheris/autocapture.py`)
+
+On by default (`--auto on`): on the aim screen the device says the one thing to fix ("Move left", "Move closer",
+"Tilt: glare", "Find focus", "Hold still"), and once the aerial image is centred, the right size, glare-free, at its
+sharpest and still for ~0.5 s, it takes the photo itself: white LED full, a burst of 3 full-resolution frames
+(`--burst`), the sharpest kept. TRIGGER still shoots by hand at any time. After an answer it waits until the old print
+is taken out (the picture goes dark for ~0.4 s) before it will shoot the next one. Menu: "Auto-capture: on/off".
+`<session>/frames/burst_log.csv` lists every burst: auto or manual, each frame's sharpness, which was kept, and the
+time from the lock to the first frame. Model eye and prints only.
+
+The auto shot uses the same lights as every other shot (section 10): the flash goes through `SafeLights`, counts
+against that print's light budget, and is refused ("Light limit reached", no photo) once the budget is used. The burst
+keeps the flash short on purpose: its wait for the camera is cut so that the whole burst ends well inside the
+0.7 s flash watchdog (`capture.BURST_FLASH_SHARE`).
+
+Faster sharpness for the burst (Alejandro's `src/sharpness.cpp`), once per Pi; without it numpy is used (same number):
+
+```bash
+cd ~/Retna.Ai && g++ -O2 -shared -fPIC -o src/libsharpness.so src/sharpness.cpp   # or: python rig/fast_sharpness.py build
+python rig/fast_sharpness.py check
+```
+
+Beeps (optional, `--beep buzzer`): ticks that speed up as the image comes in, quick ticks during the countdown, a
+rising chirp when it shoots. Part: a **passive** piezo buzzer (~$1; an active one ignores the tone and only buzzes).
+
+```
+Pi pin 16 (GPIO23) ── 100 Ω ── buzzer + ;  buzzer − ── Pi pin 14 (GND)
+```
+
+```bash
+python rig/aetheris_ui.py demo --display lcd --beep buzzer      # hear it with the cartoon demo
+python rig/aetheris_ui.py run --site ~/sites/rig_site1 --settings ~/rig_settings.json --display lcd --beep buzzer
+```
+
+`--beep audio` plays the same tones through the Pi's sound output (3.5 mm jack or a USB speaker) with `aplay`.
+`--auto off` gives the old behaviour (READY, then TRIGGER); `--burst 1` takes one frame per shot.
+The limits (`autocapture.LOCK`, `aim.AIM_LIMITS`) and the direction words (`autocapture.GUIDE_WORDS`, `SIZE_CLOSER`)
+are guesses until the real camera is tried: whether "Move left" means moving the device left or right depends on
+the optics, so check it on the first prints and swap the words if needed.
+
+**First real-print checks for auto-capture** (nothing below has run on the real camera yet; write down what you see):
+
+1. Direction words: move the device by hand and check that "Move left/right/up/down" and "Move closer/back" point the
+   right way. If they are mirrored, swap them in `autocapture.GUIDE_WORDS` or flip `SIZE_CLOSER`.
+2. Lock limits: on ~20 prints, note how often it locks and how long it takes. If it never locks, loosen
+   `autocapture.LOCK` (focus 0.90, steady 0.04) or `aim.AIM_LIMITS` (centre 8%, size 90-110%, ring 85%, glare 0.5%) one
+   at a time; if it fires on blurry or off-centre shots, tighten them.
+3. Speed: `python rig/aetheris_ui.py bench` with auto on (preview frames per second on the Pi 4), and the lock-to-first-
+   frame time in `burst_log.csv` (want well under a second, or the hand has moved).
+4. Burst choice: open a few bursts' frames and check that the kept one really is the sharpest.
+5. Print swap: take a print out and put the next one in; it should not shoot until the new print is in and steady.
+6. Light: the aiming light stays at its dim level (`AIM_LIGHT`, 5%) while aiming and goes off after 30 s without a
+   press; each burst appears in `light_log.csv` as one flash under its print id, well inside the 0.7 s watchdog.
+7. Build `src/libsharpness.so` on the Pi (`fast_sharpness.py check` must pass) and, if fitted, try the buzzer.
