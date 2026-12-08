@@ -303,3 +303,38 @@ python rig/aetheris_ui.py demo --display lcd --halo spi
 - Nothing lights: check the strip's arrow (data goes in at DIN), the shared ground, and `ls /dev/spidev1.0`.
 - Add `--halo spi` to the `ExecStart` line of `aetheris-ui.service` to have it at power-on.
 
+
+## 10. Point-and-shoot: auto-capture, the burst and the beeper (`rig/aetheris/autocapture.py`)
+
+On by default (`--auto on`): on the aim screen the device says the one thing to fix ("Move left", "Move closer",
+"Tilt: glare", "Find focus", "Hold still"), and once the aerial image is centred, the right size, glare-free, at its
+sharpest and still for ~0.5 s, it takes the photo itself: white LED full, a burst of 3 full-resolution frames
+(`--burst`), the sharpest kept. TRIGGER still shoots by hand at any time. After an answer it waits until the old print
+is taken out (the picture goes dark for ~0.4 s) before it will shoot the next one. Menu: "Auto-capture: on/off".
+`<session>/frames/burst_log.csv` lists every burst: auto or manual, each frame's sharpness, which was kept, and the
+time from the lock to the first frame. Model eye and prints only.
+
+Faster sharpness for the burst (Alejandro's `src/sharpness.cpp`), once per Pi; without it numpy is used (same number):
+
+```bash
+cd ~/Retna.Ai && g++ -O2 -shared -fPIC -o src/libsharpness.so src/sharpness.cpp   # or: python rig/fast_sharpness.py build
+python rig/fast_sharpness.py check
+```
+
+Beeps (optional, `--beep buzzer`): ticks that speed up as the image comes in, quick ticks during the countdown, a
+rising chirp when it shoots. Part: a **passive** piezo buzzer (~$1; an active one ignores the tone and only buzzes).
+
+```
+Pi pin 33 (GPIO13) ── 100 Ω ── buzzer + ;  buzzer − ── Pi pin 34 (GND)
+```
+
+```bash
+python rig/aetheris_ui.py demo --display lcd --beep buzzer      # hear it with the cartoon demo
+python rig/aetheris_ui.py run --site ~/sites/rig_site1 --settings ~/rig_settings.json --display lcd --beep buzzer
+```
+
+`--beep audio` plays the same tones through the Pi's sound output (3.5 mm jack or a USB speaker) with `aplay`.
+`--auto off` gives the old behaviour (READY, then TRIGGER); `--burst 1` takes one frame per shot.
+The limits (`autocapture.LOCK`, `aim.AIM_LIMITS`) and the direction words (`autocapture.GUIDE_WORDS`, `SIZE_CLOSER`)
+are guesses until the real camera is tried: whether "Move left" means moving the device left or right depends on
+the optics, so check it on the first prints and swap the words if needed.

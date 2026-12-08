@@ -426,6 +426,123 @@ def do_shoot(cam, lights, settings_path, out_dir, name, repeat=1, settle_s=0.3):
 
 
 # ---------------------------------------------------------------------------------------------------------
+# Burst: auto-capture's shot (rig/aetheris/autocapture.py) and the handheld's TRIGGER
+# ---------------------------------------------------------------------------------------------------------
+
+BURST = 3                           # frames per burst; the sharpest is kept
+BURST_SETTLE_FRAMES = 2             # frames thrown away after the light comes on (the rolling shutter: a frame that
+                                    # was already being read out when the LED switched on is lit only in part)
+BURST_MAX_WAIT_FRAMES = 12          # at most this many frames waiting for the camera to report the locked settings
+
+
+def region_gray(img, region=None, step=2):
+    """
+    The grey picture of `region` = (cx, cy, r) of a full frame (the calibrated circle: where rig/crop.py cuts), its
+    middle +-0.6 r square (the aerial image, not the dark rim), every `step`-th pixel (a 4608 x 2592 frame is big;
+    the Laplacian's ranking of frames does not change). region=None: the frame's centre 40%, as sharpness().
+    """
+    a = np.asarray(img)
+    if region is not None:
+        cx, cy, r = region
+        h = int(0.6 * r)
+        y0, x0 = max(0, int(cy) - h), max(0, int(cx) - h)
+        a = a[y0:int(cy) + h, x0:int(cx) + h]
+    else:
+        H, W = a.shape[:2]
+        a = a[int(H * 0.3):int(H * 0.7), int(W * 0.3):int(W * 0.7)]
+    return to_gray(a[::step, ::step])
+
+
+def burst_sharpness(img, region=None):
+    """Sharpness of one burst frame (src/sharpness.cpp if built, else numpy: rig/fast_sharpness.py)."""
+    import fast_sharpness
+    return fast_sharpness.sharpness(region_gray(img, region))
+
+
+def do_burst(cam, lights, settings_path, out_dir, name, n=BURST, region=None, mode="manual", t_lock=None,
+             settle_frames=BURST_SETTLE_FRAMES):
+    """
+    The handheld's shot: the white LED at full ("the flash"), the locked settings, `n` full-resolution frames, and
+    only the SHARPEST kept (a hand on a bench still moves a little; one of the frames is usually crisper).
+
+    Faster than do_shoot, so the frames are taken while the image is still where auto-capture saw it lined up:
+      - the locked settings and the full light are switched on TOGETHER (do_shoot waits for the settings first,
+        then 0.3 s for the light: ~0.75 s in all);
+      - instead of fixed waits, frames are thrown away until (a) `settle_frames` frames have passed since the light
+        came on and (b) the camera reports the locked settings (within 5%; at most BURST_MAX_WAIT_FRAMES frames,
+        then it goes ahead and the log says so). On the Camera Module 3 (~14 frames/s) that is ~0.15-0.3 s.
+    Saves <out_dir>/<name>.png (the sharpest frame; never overwrites) and appends to capture_log.csv (as do_shoot)
+    and burst_log.csv (mode, every frame's sharpness, which was kept, time from the lock / the light to each step).
+    Returns (path, info).
+    """
+    import fast_sharpness  # noqa: F401  (fail early if the module is missing)
+    s = load_settings(settings_path)
+    asked = locked_controls(s)
+    os.makedirs(out_dir, exist_ok=True)
+    path = os.path.join(out_dir, f"{name}.png")
+    if os.path.exists(path):
+        sys.exit(f"{path} exists: pick another --name (photos are never overwritten)")
+    t0 = time.monotonic()
+    t_lock = t0 if t_lock is None else t_lock
+    begin, end = getattr(cam, "begin_burst", None), getattr(cam, "end_burst", None)
+    if begin:
+        begin()                                  # pretend cameras: the same print for the whole burst
+    sharp, best, dropped, ok_settings = [], None, 0, False
+    try:
+        cam.set(asked, settle=False)
+        lights.only("white")
+        t_on = time.monotonic()
+        for i in range(BURST_MAX_WAIT_FRAMES):
+            md = cam.metadata()                  # waits for the next frame
+            dropped += 1
+            ok_settings = not differences(asked, md)
+            if dropped >= settle_frames and ok_settings:
+                break
+        t_first = time.monotonic()
+        for k in range(n):
+            img, md = cam.image()
+            v = burst_sharpness(img, region)
+            sharp.append(v)
+            if best is None or v > best[0]:
+                best = (v, k, img, md)
+        t_done = time.monotonic()
+    finally:
+        lights.only(None)                        # light off even if the capture failed
+        if end:
+            end()
+    _, kept, img, md = best
+    img.save(path, compress_level=1)
+    warn = differences(asked, md)
+    log_path = os.path.join(out_dir, "capture_log.csv")
+    new_log = not os.path.exists(log_path)
+    with open(log_path, "a", newline="") as f:
+        log = csv.writer(f)
+        if new_log:
+            log.writerow(["file", "time", "settings_file", "exposure_us", "analogue_gain", "red_gain",
+                          "blue_gain", "lens_position", "reported_exposure_us", "reported_gain",
+                          "reported_lens_position", "warnings"])
+        log.writerow([os.path.basename(path), time.strftime("%Y-%m-%d %H:%M:%S"), os.path.basename(settings_path),
+                      asked["ExposureTime"], asked["AnalogueGain"], *asked["ColourGains"], asked["LensPosition"],
+                      md.get("ExposureTime"), md.get("AnalogueGain"), md.get("LensPosition"), "; ".join(warn)])
+    info = {"mode": mode, "n": n, "kept": kept, "sharpness": sharp, "dropped": dropped,
+            "settings_reported": ok_settings, "ms_lock_to_light": 1000 * (t_on - t_lock),
+            "ms_light_to_first": 1000 * (t_first - t_on), "ms_burst": 1000 * (t_done - t_first),
+            "ms_lock_to_first": 1000 * (t_first - t_lock)}
+    blog = os.path.join(out_dir, "burst_log.csv")
+    new_b = not os.path.exists(blog)
+    with open(blog, "a", newline="") as f:
+        w = csv.writer(f)
+        if new_b:
+            w.writerow(["file", "time", "mode", "frames", "kept", "sharpness", "frames_waited", "settings_reported",
+                        "ms_lock_to_first_frame", "ms_light_to_first_frame", "ms_burst"])
+        w.writerow([os.path.basename(path), time.strftime("%Y-%m-%d %H:%M:%S"), mode, n, kept + 1,
+                    " ".join(f"{v:.1f}" for v in sharp), dropped, ok_settings, f"{info['ms_lock_to_first']:.0f}",
+                    f"{info['ms_light_to_first']:.0f}", f"{info['ms_burst']:.0f}"])
+    print(f"Saved {path} (sharpest of {n}: frame {kept + 1})" + (f"  WARNING: {'; '.join(warn)}" if warn else ""))
+    return path, info
+
+
+# ---------------------------------------------------------------------------------------------------------
 # Check with a pretend camera (no Pi needed)
 # ---------------------------------------------------------------------------------------------------------
 
@@ -532,9 +649,25 @@ class FileCamera:
         img = self._blurred(self._picture(self.i))                                    # blur at full size,
         return to_gray(np.asarray(img.resize((max(1, img.size[0] // 4), max(1, img.size[1] // 4)))))  # then shrink
 
+    def begin_burst(self):
+        """do_burst: the next image() calls are frames of the SAME print (k = 0, 1, 2, ...), the first one exactly
+        what a single shot gives, later ones with a little made-up hand-shake blur, so the sharpest is frame 1."""
+        self.burst_k = 0
+
+    def end_burst(self):
+        self.burst_k = None
+        self.i += 1
+
     def image(self):
         img = self._blurred(self._picture(self.i))
-        self.i += 1
+        k = getattr(self, "burst_k", None)
+        if k is None:
+            self.i += 1
+        else:
+            from PIL import ImageFilter
+            self.burst_k += 1
+            if k > 0:                            # frames 2, 3, ...: a slight blur (the hand moved a little)
+                img = img.filter(ImageFilter.GaussianBlur(0.6 * k * max(img.size) / 1000))
         return img, self.metadata()
 
     def preview_rgb(self):
@@ -550,8 +683,10 @@ class FileCamera:
         img = self._blurred(self._small[k])
         t = time.monotonic() - self.t0
         amp = 0.015 * self.lores[0]
-        dx, dy = amp * np.sin(1.3 * t), amp * np.sin(0.9 * t + 1.0)
-        img = img.transform(img.size, Image.Transform.AFFINE, (1, 0, -dx, 0, 1, -dy), Image.Resampling.BILINEAR)
+        # whole pixels: a sub-pixel shift would be resampled, which softens the picture by a different amount each
+        # frame and makes the focus measure jump (a real sensor has no such step)
+        dx, dy = round(amp * np.sin(1.3 * t)), round(amp * np.sin(0.9 * t + 1.0))
+        img = img.transform(img.size, Image.Transform.AFFINE, (1, 0, -dx, 0, 1, -dy), Image.Resampling.NEAREST)
         time.sleep(max(0.0, 1 / 14 - (time.monotonic() - self.t0 - t)))   # about the real camera's frame rate
         return np.asarray(img)
 
@@ -654,6 +789,35 @@ def _checks():
             and aim["FrameDurationLimits"][1] <= 100_000 and prev.shape == (180, 320, 3)
             and np.abs(prev.astype(np.int16) - nxt).mean() < 12 and dimmed == "white 25%"
             and flights.history[-2:] == ["white", None])
+        # Burst (the handheld's shot): full light only for the burst, frames waited for until the camera reports the
+        # locked settings, the sharpest of 3 kept (the pretend camera blurs frames 2 and 3 a little), both logs written,
+        # the pretend camera moves on by ONE print, and an existing name is refused.
+        i_before, flights.history = fcam.i, []
+        bpath, info = do_burst(fcam, flights, settings2, os.path.join(tmp, "fake_frames"), "U003", n=3,
+                               region=(330, 170, 120), mode="auto")
+        kept = np.asarray(Image.open(bpath), dtype=np.int16)
+        single = np.asarray(fcam._blurred(fcam._picture(i_before)), dtype=np.int16)
+        with open(os.path.join(tmp, "fake_frames", "burst_log.csv")) as f:
+            brow = list(csv.DictReader(f))
+        try:
+            do_burst(fcam, flights, settings2, os.path.join(tmp, "fake_frames"), "U003")
+            b_refused = False
+        except SystemExit:
+            b_refused = True
+        results["burst: light full only for the burst, waits for the locked settings, keeps the sharpest of 3, logs it"] = (
+            flights.history[:1] == ["white"] and flights.history[1] is None and flights.state is None
+            and info["kept"] == 0 and info["sharpness"][0] > info["sharpness"][1] > info["sharpness"][2]
+            and info["settings_reported"] and info["dropped"] >= BURST_SETTLE_FRAMES
+            and np.abs(kept - single).max() == 0 and fcam.i == i_before + 1
+            and len(brow) == 1 and brow[0]["mode"] == "auto" and brow[0]["kept"] == "1" and b_refused)
+        # a camera that never reports the locked settings: the burst still happens (after a bounded wait), and says so
+        class Stubborn(PretendCamera):
+            def metadata(self):
+                return dict(super().metadata(), ExposureTime=20000)
+        stubborn = Stubborn()
+        _, info2 = do_burst(stubborn, lights, settings, frames, "print03", n=2)
+        results["burst: a camera that never reports the locked settings is shot after a bounded wait, noted"] = (
+            info2["dropped"] == BURST_MAX_WAIT_FRAMES and info2["settings_reported"] is False and lights.state is None)
     # The camera's small aiming stream is YUV420: our conversion back to RGB must match the colours (smooth picture;
     # colour is stored once per 2 x 2 block, so sharp colour edges would blur a little: that is the format).
     yy, xx = np.mgrid[0:36, 0:64].astype(np.float32)

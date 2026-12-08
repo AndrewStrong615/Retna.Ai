@@ -10,9 +10,16 @@ Where the answers come from. The app (app.py) only talks to an Engine:
     engine.stop()                   lights off, camera closed.
 
   and, if engine.can_aim (the live aiming preview, aim.py):
-    engine.aim(on)                  aiming light (dimmed) + live preview on / off. Must not block: it only asks the
+    engine.aim(on, arm=None)        aiming light (dimmed) + live preview on / off. Must not block: it only asks the
                                     Viewfinder thread. shoot() stops aiming itself (light off) before the photo.
-    engine.aim_view()               the newest preview: {"view", "m" (measures), "fps", "hot", "error", "light"}
+                                    arm: for auto-capture (autocapture.py): True = may fire at once, False = wait
+                                    until the old print is taken out, None = as it was.
+    engine.aim_view()               the newest preview: {"view", "m" (measures), "fps", "hot", "error", "light",
+                                    "auto" (auto-capture's state, when on)}
+    engine.use_auto(ac)             hand the Viewfinder an autocapture.AutoCapture (or None: off)
+    engine.shoot(..., auto=False, t_lock=None)   auto=True: auto-capture fired at t_lock (time.monotonic()); the
+                                    shot is a burst (capture.do_burst), the sharpest frame kept. TRIGGER also bursts
+                                    when the engine's `burst` > 1. Result.capture says how it was taken.
 
 Two engines:
   DemoEngine  no model, no camera, no files: made-up retina pictures and a fixed list of answers, with the real
@@ -65,11 +72,13 @@ class Result:
     views_same_side: str = ""      # "8/8" = every view on the same side of the cutoff (pi_screen.views_same_side)
     eye: str = ""                  # left / right when picked on the web results page (rig/results_web.py)
     heat: object = field(default=None, repr=False)    # the same photo with the heat map over it (PIL), or None
+    capture: dict = None           # how the photo was taken: {"mode": auto / manual, "n", "kept", "sharpness", ...}
 
     def as_view(self):
         return {"answer": self.answer, "reason": self.reason, "score": self.score, "tiers": self.tiers,
                 "views_agree": self.views_agree, "seconds": self.seconds, "print_id": self.print_id,
-                "photo": self.photo, "heat": self.heat, "views_same_side": self.views_same_side}
+                "photo": self.photo, "heat": self.heat, "views_same_side": self.views_same_side,
+                "capture": self.capture}
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -168,8 +177,10 @@ class DemoEngine:
     name = "demo"
     session_name = "demo"
 
-    def __init__(self, photos=None, seconds=1.8, script=DEMO_SCRIPT, aim=True, aim_light=0.25):
+    def __init__(self, photos=None, seconds=1.8, script=DEMO_SCRIPT, aim=True, aim_light=0.25, burst=3,
+                 swap_gap=0.7, shake=0.05):
         self.photos_dir, self.seconds, self.script, self.k = photos, seconds, script, 0
+        self.burst, self.swap_gap, self.shake = burst, swap_gap, shake
         self.files = []
         self.views = 1
         self.can_aim, self.aim_light = aim, aim_light
@@ -182,7 +193,8 @@ class DemoEngine:
             exts = (".png", ".jpg", ".jpeg")
             self.files = sorted(f for f in os.listdir(self.photos_dir) if f.lower().endswith(exts))
         if self.can_aim:                            # a cartoon aerial image that settles into the ring
-            self.aim_cam = aim_mod.DemoAimCamera(lambda kind: demo_photo(kind, seed=self.k), self._next_kind())
+            self.aim_cam = aim_mod.DemoAimCamera(lambda kind: demo_photo(kind, seed=self.k), self._next_kind(),
+                                                 gap=self.swap_gap, shake=self.shake)
             self.viewfinder = aim_mod.Viewfinder(self.aim_cam.grab, aim_mod.DEMO_CIRCLE, temp=lambda: None,
                                                  on_start=lambda: self.aim_cam.restart(self._next_kind()))
         time.sleep(min(0.6, self.seconds / 3))      # a moment on the boot screen
@@ -190,20 +202,28 @@ class DemoEngine:
     def _next_kind(self):
         return self.script[self.k % len(self.script)][0]
 
-    def aim(self, on):
+    def aim(self, on, arm=None):
         if self.viewfinder is not None:
-            self.viewfinder.start() if on else self.viewfinder.stop()
+            self.viewfinder.start(arm) if on else self.viewfinder.stop()
 
     def aim_view(self):
         return dict(self.viewfinder.latest(), light=self.aim_light) if self.viewfinder else {}
 
-    def shoot(self, print_id, stage, eye=""):
+    def use_auto(self, ac):
+        if self.viewfinder is not None:
+            self.viewfinder.auto = ac
+
+    def shoot(self, print_id, stage, eye="", auto=False, t_lock=None):
         if self.viewfinder is not None:
             self.viewfinder.stop(wait=True)
         t0 = time.perf_counter()
         answer, score, reason = self.script[self.k % len(self.script)]
         stage("capture")
         time.sleep(0.25 * self.seconds)
+        # a pretend burst: the sharpest of `burst` frames (made-up numbers; the real ones come from capture.do_burst)
+        n = self.burst if (auto or self.burst > 1) else 1
+        sharp = [round(100 - 9 * ((j + self.k) % 3), 1) for j in range(n)]
+        cap = {"mode": "auto" if auto else "manual", "n": n, "kept": sharp.index(max(sharp)), "sharpness": sharp}
         stage("prepare")
         time.sleep(0.15 * self.seconds)
         if self.files:
@@ -216,7 +236,7 @@ class DemoEngine:
         heat = demo_heat(photo) if not self.files else None    # pretend maps only for the cartoons
         return Result(print_id, f"{print_id}_demo{self.k}", answer, reason, score, (-0.40, 0.55),
                       answer != "unsure_refer", time.perf_counter() - t0, photo,
-                      "5/8" if answer == "unsure_refer" else "8/8", eye, heat=heat)
+                      "5/8" if answer == "unsure_refer" else "8/8", eye, heat=heat, capture=cap)
 
     def stop(self):
         if self.viewfinder is not None:
@@ -231,10 +251,11 @@ class RigEngine:
     name = "rig"
 
     def __init__(self, site, settings, out=None, fake=None, white_pin=None, threads=None, aim=True, aim_light=None,
-                 aim_fps=15.0, heatmap=True):
+                 aim_fps=15.0, heatmap=True, burst=1):
         self.site_dir, self.settings, self.fake, self.threads = site, settings, fake, threads
         self.want_heat, self.heat_available = heatmap, False
         self.white_pin = white_pin
+        self.burst = burst                  # frames per shot (1 = capture.do_shoot, exactly as `live`)
         self.can_aim, self.aim_light, self.aim_fps = aim, aim_light, aim_fps
         self.viewfinder = None
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -321,21 +342,35 @@ class RigEngine:
 
         self.viewfinder = aim_mod.Viewfinder(self.cam.preview_rgb, circle, on_start, on_stop, max_fps=self.aim_fps)
 
-    def aim(self, on):
+    def aim(self, on, arm=None):
         if self.viewfinder is not None:
-            self.viewfinder.start() if on else self.viewfinder.stop()
+            self.viewfinder.start(arm) if on else self.viewfinder.stop()
 
     def aim_view(self):
         return dict(self.viewfinder.latest(), light=self.aim_light) if self.viewfinder else {}
 
-    def shoot(self, print_id, stage, eye=""):
+    def use_auto(self, ac):
+        if self.viewfinder is not None:
+            self.viewfinder.auto = ac
+
+    def shoot(self, print_id, stage, eye="", auto=False, t_lock=None):
         if self.viewfinder is not None:
             self.viewfinder.stop(wait=True)          # aiming light off, camera free, before the locked shot
         ps, t0 = self.ps, time.perf_counter()
         name = ps.next_free(self.frames_dir, print_id)
         stage("capture")
+        cap = None
         try:
-            path, = self.capture.do_shoot(self.cam, self.lights, self.settings, self.frames_dir, name)
+            if auto or self.burst > 1:
+                # the flash + a burst; the sharpness is measured inside the calibrated circle (where crop.py cuts)
+                calib = self.site["calib"]
+                region = (calib["center"][0], calib["center"][1], calib["radius"])
+                path, cap = self.capture.do_burst(self.cam, self.lights, self.settings, self.frames_dir, name,
+                                                  n=max(1, self.burst), region=region,
+                                                  mode="auto" if auto else "manual", t_lock=t_lock)
+            else:
+                path, = self.capture.do_shoot(self.cam, self.lights, self.settings, self.frames_dir, name)
+                cap = {"mode": "manual", "n": 1, "kept": 0}
         except SystemExit as e:
             raise EngineError("Capture failed", str(e))
         stage("prepare")
@@ -351,7 +386,7 @@ class RigEngine:
         t = self.site["tiers"]
         return Result(print_id, name, row["answer"], row["reason"], float(row["score"]),
                       (t["t_sick"], t["t_healthy"]), bool(row["views_agree"]), time.perf_counter() - t0, photo,
-                      row["views_same_side"], eye, heat=heat)
+                      row["views_same_side"], eye, heat=heat, capture=cap)
 
     def stop(self):
         if self.viewfinder is not None:

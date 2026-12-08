@@ -66,9 +66,9 @@ The demo draws a PRETEND map over its cartoon lesions. A heat map is a visual ai
 
 | Screen | TRIGGER | FOCUS | FOCUS held 1 s |
 |---|---|---|---|
-| Aim (live preview) | take the photo | aiming light off / on | menu (has the session summary) |
+| Aim (live preview) | take the photo now (auto-capture shoots by itself once lined up) | aiming light off / on | menu (has the session summary, Auto-capture on/off) |
 | Ready (`--no-aim`) | take the photo | session summary | menu |
-| Result | next print (RETAKE: shoot the same print again) | retake this print | menu (Heat map on/off) |
+| Result | next print (RETAKE: shoot the same print again; with auto-capture: aim it again, it retakes by itself) | retake this print | menu (Heat map on/off) |
 | Menu | choose | next item | close |
 
 Print ids count up from `--first` (S001, S002, ...) or follow `--names`; a RETAKE keeps the id, and repeated shots
@@ -139,6 +139,29 @@ How it keeps up on the Pi 4 (estimates from `bench` in the cloud, NOT yet measur
 With `--fake <frames>` the pretend camera shows the next frame it will hand out, with a slow made-up hand tremor; in
 `demo` a cartoon aerial image drifts into the ring over ~4 s (`previews/aim_sheet.jpg`, `render --gif` -> aim.gif).
 
+## Point-and-shoot: auto-capture (`autocapture.py`, on by default)
+
+The device lines the shot up with you and takes it itself, so nobody has to judge "now" with a shaking hand:
+
+1. **Guide.** One cue at a time on the right, in the order to fix things: centre ("Move left / right / up / down",
+   with the arrow on the picture), size ("Move closer / back", four chevrons on the ring), glare ("Tilt: glare"),
+   focus ("Find focus": the picture must reach the sharpest seen on this print), steadiness ("Hold still").
+   With `--beep buzzer|audio` ticks speed up as the image comes in (a parking sensor; `beeper.py`).
+2. **Lock.** Everything right and the image still (centre and size moving < 4% of the ring over 0.4 s): a green arc
+   fills the ring for 0.5 s. Any slip cancels it.
+3. **Shoot.** The white LED goes to full, the locked camera settings are applied at the same moment, and once the
+   camera reports them, a burst of 3 full-resolution frames is taken; the sharpest is kept (`capture.do_burst`,
+   sharpness by Alejandro's `src/sharpness.cpp` when built, else numpy). `burst_log.csv` records it.
+4. **Next print.** After an answer it will not shoot again until the old print is taken out (the picture goes dark),
+   so a print is never photographed twice under two ids. A RETAKE answer sends you back to aim the same print.
+
+TRIGGER always shoots by hand (the fallback); the menu turns auto-capture off (the cues stay). Someone lining up
+counts as activity, so the aiming light does not time out under their hands. The limits are guesses until the real
+camera is tried (`autocapture.LOCK`, `aim.AIM_LIMITS`). Model eye and prints only: a real eye would need an infrared
+aiming light, a NoIR camera and a light-safety assessment before any automatic flash.
+
+![Point-and-shoot](previews/auto_sheet.jpg)
+
 ## How it is built (to extend it)
 
 | File | What it does | Change it to... |
@@ -146,6 +169,8 @@ With `--fake <frames>` the pretend camera shows the next frame it will hand out,
 | `theme.py` | colours, fonts, words on screen | restyle, rename, translate |
 | `screens.py` | one `draw_<name>(c, data, t)` per screen, on a 320 x 240 Canvas | add or redesign a screen |
 | `aim.py` | the live aiming preview: measures, the Viewfinder thread, the aim screen (drawn its own faster way) | change the READY limits, the look of the viewfinder |
+| `autocapture.py` | point-and-shoot: one cue at a time, steadiness, the countdown, "fire", the print-swap rule | change when it shoots (`LOCK`) or the words |
+| `beeper.py` | sound cues: buzzer (GPIO13), the Pi's audio, or a recording (demo video, checks) | change the tones or the rhythm |
 | `app.py` | the state machine: which screen, what each button does; a worker thread for slow work | add a flow (e.g. a settings page) |
 | `engines.py` | `DemoEngine` (made-up) and `RigEngine` (pi_screen.py + capture.py) | another source of answers |
 | `displays.py` | desktop window (Tk), the ST7789 LCD (hand-written SPI driver, whole or part of the screen), PNG | another screen |

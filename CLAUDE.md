@@ -305,6 +305,15 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   (`--aim-timeout`) and on every other screen; full only for the shot. FOCUS on the aim screen = light off/on (summary
   moved to the menu); `--no-aim` = the old screen. The LCD gets only the 184x184 camera window per frame (partial
   CASET/RASET update); `bench` times each step. Model eye only. Not yet run on the Pi's camera, LED or panel.
+  Point-and-shoot (`rig/aetheris/autocapture.py`, 2026-12-08, `--auto on` default): on the aim screen ONE cue at a time
+  (centre with arrow, size with chevrons, glare, focus = within 90% of the sharpest seen on this print (glare-free
+  frames only), steadiness = centre/size moving < 4% of the ring over 0.4 s), then a 0.5 s countdown arc and the
+  device shoots itself: `capture.do_burst` (LED full + locked settings together, frames dropped until the camera
+  reports them, `--burst` 3 full-res frames, sharpest kept by `rig/fast_sharpness.py` = Alejandro's src/sharpness.cpp
+  via ctypes when built, else numpy; `burst_log.csv`). TRIGGER always shoots by hand; menu "Auto-capture: on/off";
+  the next print is armed only after the old one is taken out (picture dark 0.4 s), a RETAKE answer re-aims the same
+  print armed. Optional beeps (`beeper.py`, `--beep buzzer` = passive piezo on GPIO13 pin 33, or `audio`). Limits and
+  direction words are guesses (`autocapture.LOCK`, `GUIDE_WORDS`, `SIZE_CLOSER`). Checked on simulated frames only.
 - `rig/rig_screen.py` (rig arm, laptop): raw rig frames in, one answer per photo out. `setup --calib rig_calib.json
   --frames <>= 200 frames of DISTINCT set-up prints> --tta-run runs\rig1_tta --out runs\rig_site1` and `screen --site
   runs\rig_site1 --frames <session> --out <new folder>` chain the project's own tools as separate printed commands:
