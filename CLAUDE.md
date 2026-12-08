@@ -385,7 +385,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   it, 2-inch LCD + focus button on the visor; grip: slim power bank + a trigger panel (the grip's own front surface raised
   3.5 mm, pressed in, tips on a hidden 3 mm pin; its tab clicks a KW11-size lever microswitch at ~3 degrees; ledge = rest
   stop; the loop handle was removed 2026-12-07 at Andrew's request). Every size is a named variable (MEASURE
-  ones first). `python hardware/handheld_case.py` writes print-ready STL + STEP per part and an assembly STEP to
+  ones first); `--params my_case.json` replaces any of them and `derive()` recomputes the derived sizes (2026-12-08). `hardware/case_sizer.html`:
+  a three.js page with sliders over the same numbers, the bought parts inside, 17 fit checks (about 1 mm) and Copy JSON/Python for `--params`. `python hardware/handheld_case.py` writes print-ready STL + STEP per part and an assembly STEP to
   `hardware/out/` (~7 min). Seams of the lofts must not lie on y = 0 (the halves' cut fails). Halves ~240 x 241 mm
   (~256 mm bed); whole case ~245 x 72 x 241 mm since the 2026-12-07 slim-down (head hugs the upright Pi 4). v0 (boxes) and v1 (revolved barrel + rounded box) are in git history.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run

@@ -7,6 +7,7 @@ again, and every part follows.
 
     python hardware/handheld_case.py                 # parts + assembly -> hardware/out/
     python hardware/handheld_case.py --out somewhere
+    python hardware/handheld_case.py --params my_case.json   # sizes from the case sizer page
 
 Version 0 was built from boxes, version 1 from a revolved barrel + a rounded box
 (both in git history). Version 2 is ONE flowing body: a loft through a row of
@@ -287,8 +288,6 @@ SCR_ACTIVE_W = 40.8
 SCR_ACTIVE_H = 30.6
 SCR_ACTIVE_DY = 0.0     # MEASURE: sideways offset of the picture from the board centre
 SCR_THICK = 7.0
-SCR_POCKET = WALL - VISOR_PLATE_T - 0.1   # the board's pocket opens into the glass's recess:
-                                          # the LCD sits right behind the glass, no window frame
 
 # ---- Lens hatch magnets (no screws on the outside) ---------------------------
 MAGNET_DIA = 5.0        # 5 x 2 mm neodymium disc magnets: 4 in the hatch, 4 in the body
@@ -375,35 +374,7 @@ GRIP_PAD_PEG = 3.0                 # peg diameter; pegs are 1.2 mm long, their h
 
 JOIN_ROUND = 5.0        # radius that rounds the grip into the body
 
-# =============================================================================
-# DERIVED SIZES (no need to edit)
-# =============================================================================
-
-SLOT_DIA = LENS_RING_DIA + 2 * FELT + FIT
-SLOT_W = LENS_RING_THICK + 2 * FELT + FIT
-LENS_AP = LENS_RING_DIA - 2 * LENS_RIM_LIP
-SLOT_END_WALL = 4.0
-HATCH_HALF_X = SLOT_W / 2 + SLOT_END_WALL       # the hatch covers this much of the barrel's length
-HATCH_MAGNET_Y = (SLOT_DIA / 2 + 34.2) / 2      # magnets sit in the wall beside the slot
-
-CAM_WALL_T = 3.0
-CW_R = CAM_DIST + CAM_LENS_LEN - CAM_BOSS_H     # back face of the camera wall
-CW_F = CW_R - CAM_WALL_T                        # front face
-CAM_TOP = CAM_LENS_FROM_TOP
-CAM_BOTTOM = CAM_LENS_FROM_TOP - CAM_H
-CAM_HOLE_Z_TOP = CAM_LENS_FROM_TOP - CAM_HOLE_FROM_TOP
-CAM_HOLE_Z_BOT = CAM_HOLE_Z_TOP - CAM_HOLE_DZ
-
-HEAD_CAV_X0 = 112.0                             # the hollow head starts here (the barrel is solid in front)
-PI_TOP = HEAD_ZC + PI_L / 2
-PI_BOTTOM = HEAD_ZC - PI_L / 2
-PI_X = CW_R + PI_STANDOFF                       # front face of the Pi board
-
-GRIP_CAV_X = PB_W + 2 * FIT
-GRIP_CAV_Y = PB_T + 2 * FIT
-GRIP_LEN = GRIP_TOP_ZONE + PB_L + FIT           # top of grip -> top of its thick bottom
-
-# Clamshell screws, all running along Y across the cut at y = 0: (x, z).
+# ---- Clamshell screws, all running along Y across the cut at y = 0: (x, z) ----
 # Head ones sit in gaps between the tube, the camera wall, the Pi and the screen;
 # barrel ones in the barrel's thick wall above and below the light tube.
 # All screw heads are on the LEFT side; the right side stays clean. (The halo
@@ -411,7 +382,88 @@ GRIP_LEN = GRIP_TOP_ZONE + PB_L + FIT           # top of grip -> top of its thic
 BARREL_SCREWS = [(100.0, 25.0), (96.0, -29.0)]
 HEAD_SCREWS = [(124.0, 32.0), (124.0, -39.0), (175.0, 32.0), (176.0, -46.0)]
 HEAD_BOSS_R = 4.5
-GRIP_SCREWS_LOCAL = [(13.0, -6.0), (0.0, -GRIP_LEN - GRIP_BOTTOM_T / 2)]   # (x, z) in the grip's frame
+HEAD_CAV_X0 = 112.0     # the hollow head starts here (the barrel is solid in front)
+
+# Every name above is a size you may change, by hand or with --params (see load_params).
+PARAMETER_NAMES = sorted(k for k in list(globals()) if k.isupper())
+
+# =============================================================================
+# DERIVED SIZES (no need to edit: computed from the parameters by derive())
+# =============================================================================
+
+
+def derive():
+    """Compute every size that follows from the parameters. It runs once when the
+    file loads, and again after --params changes parameters, so nothing derived
+    keeps an old value."""
+    global SCR_POCKET, SLOT_DIA, SLOT_W, LENS_AP, SLOT_END_WALL, HATCH_HALF_X, HATCH_MAGNET_Y
+    global CAM_WALL_T, CW_R, CW_F, CAM_TOP, CAM_BOTTOM, CAM_HOLE_Z_TOP, CAM_HOLE_Z_BOT
+    global PI_TOP, PI_BOTTOM, PI_X, GRIP_CAV_X, GRIP_CAV_Y, GRIP_LEN, GRIP_SCREWS_LOCAL
+
+    # the LCD board's pocket opens into the glass's recess: the LCD sits right
+    # behind the glass, no window frame
+    SCR_POCKET = WALL - VISOR_PLATE_T - 0.1
+
+    SLOT_DIA = LENS_RING_DIA + 2 * FELT + FIT
+    SLOT_W = LENS_RING_THICK + 2 * FELT + FIT
+    LENS_AP = LENS_RING_DIA - 2 * LENS_RIM_LIP
+    SLOT_END_WALL = 4.0
+    HATCH_HALF_X = SLOT_W / 2 + SLOT_END_WALL       # the hatch covers this much of the barrel's length
+    # magnets sit in the wall beside the slot, halfway between the slot and a point
+    # 0.4 mm inside the barrel's outside at the lens (34.2 mm for the slim v2 barrel)
+    lens_r = min(BODY_SLICES, key=lambda row: abs(row[0]))[2]
+    HATCH_MAGNET_Y = (SLOT_DIA / 2 + lens_r - 0.4) / 2
+
+    CAM_WALL_T = 3.0
+    CW_R = CAM_DIST + CAM_LENS_LEN - CAM_BOSS_H     # back face of the camera wall
+    CW_F = CW_R - CAM_WALL_T                        # front face
+    CAM_TOP = CAM_LENS_FROM_TOP
+    CAM_BOTTOM = CAM_LENS_FROM_TOP - CAM_H
+    CAM_HOLE_Z_TOP = CAM_LENS_FROM_TOP - CAM_HOLE_FROM_TOP
+    CAM_HOLE_Z_BOT = CAM_HOLE_Z_TOP - CAM_HOLE_DZ
+
+    PI_TOP = HEAD_ZC + PI_L / 2
+    PI_BOTTOM = HEAD_ZC - PI_L / 2
+    PI_X = CW_R + PI_STANDOFF                       # front face of the Pi board
+
+    GRIP_CAV_X = PB_W + 2 * FIT
+    GRIP_CAV_Y = PB_T + 2 * FIT
+    GRIP_LEN = GRIP_TOP_ZONE + PB_L + FIT           # top of grip -> top of its thick bottom
+    GRIP_SCREWS_LOCAL = [(13.0, -6.0), (0.0, -GRIP_LEN - GRIP_BOTTOM_T / 2)]   # (x, z) in the grip's frame
+
+
+derive()
+
+
+def load_params(path):
+    """Read sizes from a JSON file (for example one copied from the case sizer
+    page) and use them instead of the values written above. Keys are the
+    parameter names (WALL, BODY_SLICES, ...); keys starting with "_" are notes
+    and are skipped. Lists become tuples where the file above uses tuples.
+    Returns the names that changed."""
+    import json
+    data = json.loads(Path(path).read_text())
+    changed = []
+    for name, value in data.items():
+        if name.startswith("_"):
+            continue
+        if name not in PARAMETER_NAMES:
+            raise SystemExit(f"--params: {name} is not a size in handheld_case.py "
+                             f"(derived sizes such as SLOT_DIA follow from the others)")
+        old = globals()[name]
+        if isinstance(old, (int, float)) and not isinstance(old, bool):
+            value = float(value)
+        elif isinstance(old, tuple):
+            value = tuple(value)
+        elif isinstance(old, list) and old and isinstance(old[0], tuple):
+            value = [tuple(row) for row in value]
+        elif type(old) is not type(value):
+            raise SystemExit(f"--params: {name} should be like {old!r}, got {value!r}")
+        if value != old:
+            changed.append(name)
+        globals()[name] = value
+    derive()
+    return changed
 
 
 def all_screws():
@@ -1245,7 +1297,13 @@ def summary(printed):
 def main():
     ap = argparse.ArgumentParser(description="Handheld retina camera case v2 (build123d)")
     ap.add_argument("--out", default=str(Path(__file__).parent / "out"))
+    ap.add_argument("--params", metavar="JSON",
+                    help="sizes to use instead of the ones in this file, e.g. a file copied from the "
+                         "case sizer page (keys = parameter names, like WALL or BODY_SLICES)")
     args = ap.parse_args()
+    if args.params:
+        changed = load_params(args.params)
+        print(f"Sizes from {args.params}: {', '.join(changed) if changed else 'all the same as this file'}")
     out = Path(args.out)
     (out / "stl").mkdir(parents=True, exist_ok=True)
     (out / "step").mkdir(parents=True, exist_ok=True)

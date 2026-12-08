@@ -32,6 +32,26 @@ Output (`hardware/out/`, not committed):
 - `visor_glass_2mm.dxf`: the black glass back's outline (with the focus button's hole) for a laser cutter
 - `summary.txt`: overall size and print size of each part
 
+## Changing sizes with the case sizer
+
+`case_sizer.html` (open it in a browser; it loads three.js from a CDN) is a live 3D model of this case built from
+the same numbers: sliders for the head (width, height, squareness, length, glass tilt), barrel, camera distance,
+lens ring, grip (length, thickness, lean, position), wall thickness, power bank and computer board (Pi 4 or a
+Pi Zero 2 W what-if). It shows the bought parts inside (X-ray and cut-in-half views) and runs 17 fit checks
+(Pi, camera, screen, glass, focus button, screw posts, lens slot and magnets, light tube, halo strip, power bank,
+grip floor, trigger switch, grip joint, camera focus distance, wall, print bed). The checks are measured on the
+page's own drawing of the loft, so trust them to about 1 mm; the CAD run is the final word.
+
+Its "Copy JSON" gives a file for this script:
+
+```
+python hardware/handheld_case.py --params my_case.json
+```
+
+`--params` replaces only the sizes named in the file (keys starting with `_` are notes), then recomputes every
+derived size (`derive()`), so the slot, camera wall, Pi position and grip pocket follow. Unknown or derived names are
+refused. "Copy Python" gives the same sizes as lines to paste over the PARAMETERS section instead.
+
 ## Before printing: measure these
 
 They are marked `MEASURE` in the script. Change the number and run it again.

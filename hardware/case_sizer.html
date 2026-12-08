@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aetheris case sizer</title>
+<meta name="claude:search" content="An interactive 3D model of a white pistol-style handheld retinal camera case with sliders for head, barrel, grip, wall and part sizes. Moving a slider reshapes the case live, shows the computer board, camera, lens, screen and power bank inside, and flags parts that no longer fit in amber or red. The chosen sizes can be copied as Python or JSON parameters for a parametric CAD script. Similar to a product configurator or a CAD parameter sheet.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: an engineering tool, calm like the Aetheris screen (clinical instrument)
+   IDEA a CAD parameter sheet clipped beside a turntable model in a design studio
+   PICTURE the case itself in 3D, large; inside parts and fit warnings drawn on it
+   COLOUR white or near-black ground, Aetheris teal for controls, green/amber/red only for fit
+   TYPE Inter 700 for titles and figures, Inter for text, tabular numbers
+   LAYOUT laptop: model fills the left, sheet 400px scrolling on the right; phone: title, model, sheet */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0b0d);--panel:light-dark(#f4f5f6,#141619);--ink:light-dark(#14171a,#eceef0);--muted:light-dark(#59616a,#9aa0a8);--line:light-dark(#dfe2e6,#2a2e34);--acc:light-dark(#1f7d91,#56b6c8);--ok:light-dark(#14804b,#34be7a);--warn:light-dark(#a3600a,#eea634);--bad:light-dark(#c42d2d,#ec5454);--stage:light-dark(#e9ebee,#111316);--chip:light-dark(rgba(255,255,255,.9),rgba(20,22,25,.88))}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;overflow-x:clip}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 400px;grid-template-rows:auto minmax(0,1fr);height:100%}
+.top{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;padding:14px max(2vw,16px) 12px;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:24px;line-height:1.1;letter-spacing:-.02em;font-weight:700}
+.top p{margin:0;color:var(--muted);font-size:14px;max-width:80ch}
+code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.view{position:relative;background:radial-gradient(120% 90% at 50% 35%,var(--bg),var(--stage));overflow:hidden;min-height:360px}
+#c{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;outline:none}
+.over{position:absolute;display:flex;flex-wrap:wrap;gap:6px;z-index:2}
+.tl{top:12px;left:12px;right:12px}
+.bl{left:12px;bottom:12px;right:12px;align-items:flex-end;pointer-events:none}
+.bl>*{pointer-events:auto}
+.seg{display:inline-flex;background:var(--chip);border:1px solid var(--line);border-radius:10px;padding:3px;backdrop-filter:blur(6px)}
+.seg button,.btn{font:500 14px Inter,system-ui,sans-serif;color:var(--ink);background:none;border:0;border-radius:7px;padding:0 11px;min-height:36px;cursor:pointer;white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--acc);color:light-dark(#fff,#0a0b0d)}
+.seg button:hover:not([aria-pressed=true]),.btn:hover{background:color-mix(in srgb,var(--acc) 14%,transparent)}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.sp{flex:1}
+.dims{background:var(--chip);border:1px solid var(--line);border-radius:12px;padding:8px 14px;backdrop-filter:blur(6px)}
+.dims b{font-size:26px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dims span{display:block;color:var(--muted);font-size:13px}
+.chip{display:inline-flex;align-items:center;gap:8px;background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:6px 14px;font-weight:600;font-size:14px;cursor:pointer;color:var(--ink);font-family:inherit;min-height:36px}
+.dot{width:10px;height:10px;border-radius:50%;flex:none;background:var(--ok)}
+.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+.tog{display:inline-flex;align-items:center;gap:6px;font-size:14px;background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:0 12px;min-height:36px;cursor:pointer;user-select:none}
+.tog input{accent-color:var(--acc);width:16px;height:16px;margin:0}
+.lab{position:absolute;left:0;top:0;z-index:1;pointer-events:none;font-size:13px;font-weight:600;white-space:nowrap;padding:2px 8px;border-radius:6px;background:var(--chip);border:1px solid var(--line);transform:translate(-50%,-130%)}
+.lab.dim{background:var(--ink);color:var(--bg);border-color:transparent;transform:translate(-50%,-50%);font-variant-numeric:tabular-nums}
+.loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:15px;z-index:3}
+.sheet{overflow-y:auto;border-left:1px solid var(--line);background:var(--panel)}
+.sec{padding:16px 18px;border-bottom:1px solid var(--line)}
+.sec h2{margin:0 0 2px;font-size:17px;font-weight:700;letter-spacing:-.01em}
+.sec>p{margin:0 0 10px;color:var(--muted);font-size:13.5px}
+.row{display:flex;flex-wrap:wrap;gap:6px}
+.btn{border:1px solid var(--line);background:var(--bg)}
+.btn.pri{background:var(--acc);color:light-dark(#fff,#0a0b0d);border-color:transparent}
+.ctl{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 10px;padding:7px 0}
+.ctl label{font-weight:500;font-size:14.5px}
+.ctl .num{display:flex;align-items:center;gap:4px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.ctl .num input{width:4.6em;font:16px Inter,system-ui,sans-serif;text-align:right;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+.ctl .num small{color:var(--muted);font-size:13px;width:1.6em}
+.ctl .d{grid-column:1/-1;display:flex;justify-content:space-between;color:var(--muted);font-size:13px;gap:8px}
+.ctl .d .dv{font-variant-numeric:tabular-nums;white-space:nowrap}
+.ctl .d .dv.ch{color:var(--acc);font-weight:600}
+input[type=range]{grid-column:1/-1;width:100%;height:28px;margin:2px 0 0;background:none;-webkit-appearance:none;appearance:none;cursor:pointer}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--acc) var(--p,50%),var(--line) var(--p,50%))}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(--line)}
+input[type=range]::-moz-range-progress{height:4px;border-radius:2px;background:var(--acc)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;background:var(--bg);border:2px solid var(--acc);margin-top:-8px}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--bg);border:2px solid var(--acc)}
+select{font:16px Inter,system-ui,sans-serif;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink);max-width:100%}
+.ck{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:2px 10px;align-items:baseline;padding:8px 6px;border-radius:8px;cursor:pointer;border:0;background:none;width:100%;text-align:left;font:inherit;color:inherit}
+.ck:hover{background:color-mix(in srgb,var(--acc) 10%,transparent)}
+.ck .dot{align-self:center}
+.ck b{font-weight:600;font-size:14.5px}
+.ck .v{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+.ck .v.warn{color:var(--warn)}.ck .v.bad{color:var(--bad)}
+.ck .n{grid-column:2/-1;color:var(--muted);font-size:13px}
+details summary{cursor:pointer;color:var(--acc);font-weight:600;padding:6px 0;min-height:32px}
+textarea{width:100%;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);padding:10px;resize:vertical}
+.msg{color:var(--muted);font-size:13px;min-height:1.4em;margin:6px 0 0}
+.kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5em,1fr));gap:8px 14px;margin-top:8px}
+.kv div{font-size:13px;color:var(--muted)}
+.kv b{display:block;color:var(--ink);font-size:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:900px){.app{grid-template-columns:minmax(0,1fr);grid-template-rows:auto 58svh auto;height:auto}.sheet{border-left:0;overflow:visible}html,body{height:auto}}
+@media(max-width:600px){h1{font-size:21px}.top p{font-size:13.5px}.app{grid-template-rows:auto 72svh auto}.dims{padding:5px 10px}.dims b{font-size:18px}.dims span{display:none}.seg button{padding:0 8px;font-size:13px;min-height:34px}.tog{font-size:13px;padding:0 9px;min-height:34px}.chip{font-size:13px;padding:4px 10px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <h1>Aetheris slim case sizer</h1>
+    <p>The slim handheld (v2, 7 Dec), built live from the numbers in <code>hardware/handheld_case.py</code>. Drag a slider: parts turn amber when tight and red when they no longer fit. Model eye only.</p>
+  </header>
+  <main class="view" id="view">
+    <canvas id="c" tabindex="0" aria-label="3D model of the case; drag to turn, scroll or pinch to zoom"></canvas>
+    <div id="labels"></div>
+    <div class="over tl">
+      <div class="seg" role="group" aria-label="View">
+        <button data-view="three" aria-pressed="true">3/4</button><button data-view="side" aria-pressed="false">Side</button><button data-view="back" aria-pressed="false">Back</button><button data-view="top" aria-pressed="false">Top</button><button data-view="left" aria-pressed="false">Left</button>
+      </div>
+      <div class="seg" role="group" aria-label="Look">
+        <button data-mode="solid" aria-pressed="true">Solid</button><button data-mode="xray" aria-pressed="false">X-ray</button><button data-mode="cut" aria-pressed="false">Cut in half</button>
+      </div>
+      <label class="tog"><input type="checkbox" id="tDims" checked> Sizes</label>
+      <label class="tog"><input type="checkbox" id="tGhost"> Slim v2 outline</label>
+      <label class="tog"><input type="checkbox" id="tEye" checked> Model eye</label>
+    </div>
+    <div class="over bl">
+      <div class="dims"><b id="dimTxt">245 × 72 × 241 mm</b><span>long × wide × tall, eyecup to visor</span></div>
+      <button class="chip" id="statChip"><span class="dot" id="statDot"></span><span id="statTxt">Checking…</span></button>
+    </div>
+    <div class="loading" id="loading">Loading the 3D engine…</div>
+  </main>
+  <aside class="sheet" id="sheet">
+    <section class="sec">
+      <h2>Start from</h2>
+      <p>Presets set every slider. Undo steps back one change.</p>
+      <div class="row" id="presets"></div>
+      <div class="kv" id="kv"></div>
+    </section>
+    <section class="sec" id="checksSec">
+      <h2>Fit checks</h2>
+      <p>Measured on the model as drawn (about ±1 mm of the CAD's loft). Click one to see the part.</p>
+      <div id="checks"></div>
+    </section>
+    <div id="groups"></div>
+    <section class="sec">
+      <h2>Export for the CAD</h2>
+      <p>Paste the Python over the same lines in <code>handheld_case.py</code>, or save the JSON as <code>my_case.json</code> and run <code>python hardware/handheld_case.py --params my_case.json</code>. Lines marked <code># changed</code> differ from slim v2.</p>
+      <div class="row"><button class="btn pri" id="cpPy">Copy Python</button><button class="btn" id="cpJs">Copy JSON</button></div>
+      <p class="msg" id="cpMsg" aria-live="polite"></p>
+      <textarea id="out" rows="12" readonly aria-label="Parameters as Python"></textarea>
+      <details><summary>Show the JSON</summary><textarea id="outJs" rows="8" readonly aria-label="Parameters as JSON"></textarea></details>
+      <details><summary>Load sizes from JSON</summary>
+        <textarea id="inJs" rows="5" aria-label="Paste JSON exported from this page"></textarea>
+        <div class="row" style="margin-top:6px"><button class="btn" id="ldJs">Load</button></div>
+        <p class="msg" id="ldMsg" aria-live="polite"></p>
+      </details>
+    </section>
+  </aside>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+{
+// ===================== the case's numbers (hardware/handheld_case.py, slim v2, 2026-12-07) =====================
+const C={FIT:0.3,FELT:1,LENS_TO_EYE:45,CAM_W:25,CAM_H:23.86,CAM_LENS_FROM_TOP:9.46,CAM_LENS_LEN:10.5,CAM_BOSS_H:2,LED_ABOVE_AXIS:14,
+  TUBE_IN:44,HOOD_IN:46,TUBE_IN_HEAD_R:25,NOSE_R:27,NOSE_FRONT:-35,NOSE_LEN:9,VISOR_INSET:3.5,HALO_W:6,HALO_DEPTH:2,HALO_LED_R:26,
+  PI_STANDOFF:10,PI_PCB_T:1.5,SCR_W:58,SCR_H:35,SCR_AW:40.8,SCR_AH:30.6,SCR_THICK:7,MAGNET_DIA:5,BUTTON_HOLE:12,PB_ROUND:6,
+  GRIP_TOP_ZONE:30,TRIGGER_W:20,TRIGGER_TOP:-11.5,TRIGGER_BOTTOM:-46,TRIGGER_ROUND:8,TRIGGER_PROUD:3.5,HEAD_BOSS_R:4.5,
+  LENS_F:33.3,CAM_MIN_FOCUS:100};
+const GRIP0=[[14,32,28,3.2,0],[-8,25.5,23,3.3,0],[-40,23,21.8,3.4,-0.5],[-91,22.8,21.6,3.4,-0.5],[-128,23.8,22.2,3.3,0.5],[-145,26.5,23.5,3,1.5]];
+const BOARDS={pi4:{name:'Pi 4',L:85,W:56,hdx:58,hdy:49},zero:{name:'Pi Zero 2 W',L:65,W:30,hdx:58,hdy:23}};
+const DEF={headW:71,headH:100,headSq:6,headZ:-6,visorGap:48.5,visorTilt:14,scrAlong:18,focusAlong:-22,barrelD:69.2,waistD:60.8,haloX:30,
+  camDist:135,lensDia:52,lensThick:16,gripAngle:8,gripLen:145,gripDepth:46,gripWidth:43.6,gripOff:25,wall:3,pbL:107,pbW:33,pbT:33,board:'pi4',bed:256};
+const PRESETS=[
+  {n:'Slim v2 (as in the CAD)',p:{}},
+  {n:'Pi Zero 2 W what-if',p:{board:'zero',headH:86,headZ:-4,visorGap:40,scrAlong:12,focusAlong:-26}},
+  {n:'Bigger hands',p:{gripLen:152,gripDepth:50,gripWidth:47,gripAngle:10}},
+  {n:'Stubby grip',p:{gripLen:118,pbL:80}}];
+const BANKS=[['Stick 5,000 mAh',107,33,33],['Slim 10,000 mAh brick',92,22,60],['Small 3,350 mAh',94,24,24]];
+const GROUPS=[
+ {t:'Head',p:'Holds the camera, the Pi standing upright and the screen behind the black glass.',c:[
+  {k:'headW',l:'Head width',min:56,max:100,st:0.5,u:'mm'},
+  {k:'headH',l:'Head height',min:66,max:130,st:0.5,u:'mm'},
+  {k:'headSq',l:'Head squareness',min:2.4,max:9,st:0.1,u:'',h:'2 round, 6 phone-icon squircle, 9 nearly a box'},
+  {k:'headZ',l:'Head centre height',min:-26,max:16,st:0.5,u:'mm',h:'Below (−) or above the optical axis'},
+  {k:'visorGap',l:'Head length',min:28,max:85,st:0.5,u:'mm',h:'Camera wall to the back glass'},
+  {k:'visorTilt',l:'Back glass tilt',min:0,max:35,st:0.5,u:'°'},
+  {k:'scrAlong',l:'Screen height on the glass',min:-12,max:36,st:0.5,u:'mm'},
+  {k:'focusAlong',l:'Focus button height',min:-44,max:4,st:0.5,u:'mm'}]},
+ {t:'Barrel and optics',p:'Lens, halo and the distance the camera needs to focus.',c:[
+  {k:'barrelD',l:'Barrel diameter at the lens',min:58,max:88,st:0.2,u:'mm'},
+  {k:'waistD',l:'Waist diameter',min:50,max:80,st:0.2,u:'mm'},
+  {k:'haloX',l:'Halo ring position',min:16,max:76,st:0.5,u:'mm',h:'From the lens centre'},
+  {k:'camDist',l:'Lens to camera',min:110,max:170,st:0.5,u:'mm',h:'Moves the whole head; rig used 13–14 cm'},
+  {k:'lensDia',l:'30 D lens ring diameter',min:40,max:70,st:0.5,u:'mm',h:'MEASURE dad’s lens'},
+  {k:'lensThick',l:'30 D lens ring thickness',min:8,max:26,st:0.5,u:'mm',h:'MEASURE'}]},
+ {t:'Grip',p:'The power bank sits inside; the trigger panel is on its front.',c:[
+  {k:'gripAngle',l:'Grip lean',min:-5,max:25,st:0.5,u:'°'},
+  {k:'gripLen',l:'Grip length',min:100,max:200,st:0.5,u:'mm',h:'Top of grip frame to the foot'},
+  {k:'gripDepth',l:'Grip front-to-back',min:30,max:76,st:0.2,u:'mm'},
+  {k:'gripWidth',l:'Grip side-to-side',min:28,max:72,st:0.2,u:'mm'},
+  {k:'gripX',l:'Grip position',min:130,max:215,st:0.5,u:'mm',h:'From the lens centre',get:P=>P.camDist+P.gripOff,set:(P,v)=>{P.gripOff=v-P.camDist}}]},
+ {t:'Shell and bought parts',p:'Wall thickness, the power bank and the computer board.',c:[
+  {k:'wall',l:'Wall thickness',min:1.2,max:5,st:0.1,u:'mm'},
+  {k:'pbL',l:'Power bank length',min:60,max:150,st:0.5,u:'mm'},
+  {k:'pbW',l:'Power bank front-to-back',min:15,max:70,st:0.5,u:'mm'},
+  {k:'pbT',l:'Power bank side-to-side',min:15,max:70,st:0.5,u:'mm'},
+  {k:'board',l:'Computer board',sel:[['pi4','Raspberry Pi 4 (current)'],['zero','Pi Zero 2 W (what-if)']]},
+  {k:'bed',l:'Printer bed',sel:[[220,'220 mm (Ender 3, Prusa MK4)'],[256,'256 mm (Bambu X1, P1)'],[300,'300 mm (large)']]},
+  {k:'bank',l:'Power bank preset',sel:[['','Choose…']].concat(BANKS.map((b,i)=>[String(i),b[0]+' ('+b[1]+' × '+b[2]+' × '+b[3]+')'])),act:true}]}];
+const KEY='aetheris-case-sizer-v1';
+let P=Object.assign({},DEF);
+try{const s=JSON.parse(localStorage.getItem(KEY)||'null');if(s)for(const k in DEF)if(k in s)P[k]=s[k]}catch(e){}
+const hist=[];
+
+// ===================== math =====================
+const D2R=Math.PI/180,sg=Math.sign,ab=Math.abs;
+function mono(xs,ys){const n=xs.length,d=[],m=new Array(n);
+  for(let i=0;i<n-1;i++)d.push((ys[i+1]-ys[i])/(xs[i+1]-xs[i]));
+  m[0]=d[0];m[n-1]=d[n-2];
+  for(let i=1;i<n-1;i++)m[i]=d[i-1]*d[i]<=0?0:(d[i-1]+d[i])/2;
+  for(let i=0;i<n-1;i++){if(d[i]===0){m[i]=0;m[i+1]=0;continue}const a=m[i]/d[i],b=m[i+1]/d[i],s=a*a+b*b;if(s>9){const t=3/Math.sqrt(s);m[i]=t*a*d[i];m[i+1]=t*b*d[i]}}
+  return x=>{if(x<=xs[0])return ys[0];if(x>=xs[n-1])return ys[n-1];let i=0;while(x>xs[i+1])i++;
+    const h=xs[i+1]-xs[i],t=(x-xs[i])/h,t2=t*t,t3=t2*t;
+    return (2*t3-3*t2+1)*ys[i]+(t3-2*t2+t)*h*m[i]+(-2*t3+3*t2)*ys[i+1]+(t3-t2)*h*m[i+1]}}
+const se=(a,b,n,th)=>{const c=Math.cos(th),s=Math.sin(th);return [a*sg(c)*ab(c)**(2/n),b*sg(s)*ab(s)**(2/n)]};
+const bcache=new Map();
+function seBound(a,b,n){const k=a.toFixed(2)+'|'+b.toFixed(2)+'|'+n.toFixed(2);let r=bcache.get(k);
+  if(!r){r=[];for(let i=0;i<240;i++)r.push(se(a,b,n,2*Math.PI*i/240));if(bcache.size>4000)bcache.clear();bcache.set(k,r)}return r}
+// signed distance from (u,v) to a superellipse's edge: + inside, - outside
+function seClear(a,b,n,u,v){if(a<=0||b<=0)return -99;const F=ab(u/a)**n+ab(v/b)**n;let m=1e9;
+  for(const [x,y] of seBound(a,b,n)){const d=(x-u)**2+(y-v)**2;if(d<m)m=d}m=Math.sqrt(m);return F<=1?m:-m}
+const lerp=(a,b,t)=>a+(b-a)*t;
+
+// ===================== the sliders -> the CAD's variables =====================
+function derive(P){
+  const d=P.camDist-135,hW=P.headW/2,hH=P.headH/2,sq=P.headSq,zc=P.headZ,rB=P.barrelD/2,rW=P.waistD/2,hs=hH/50;
+  const t=P.visorTilt*D2R,CW_R=P.camDist+C.CAM_LENS_LEN-C.CAM_BOSS_H,CW_F=CW_R-3,VX=CW_R+P.visorGap;
+  const x8=165+d,x9=Math.max(VX-4,x8+6);
+  const S=[[-28,0,26.4,26.4,2],[-12,0,rB*33.6/34.6,rB*33.6/34.6,2],[0,0,rB,rB,2],[14,0,rB*33.8/34.6,rB*33.8/34.6,2],[45,0,rW,rW,2.2],
+    [80+d/2,zc*0.5,lerp(rW,hW,0.6/5.1),lerp(rW,hH,2.6/19.6),lerp(2.2,sq,0.4/3.8)],
+    [110+d,zc-0.5,lerp(rW,hW,3.1/5.1),lerp(rW,hH,12.6/19.6),lerp(2.2,sq,1.4/3.8)],
+    [135+d,zc,hW,hH*0.98,sq*5.8/6],[x8,zc,hW,hH,sq],[x9,zc,hW*34/35.5,hH*0.96,sq*5.4/6],[Math.max(VX+15,x9+8),zc,hW*28/35.5,hH*0.8,sq*0.6]];
+  const xs=S.map(s=>s[0]),f=[1,2,3,4].map(j=>mono(xs,S.map(s=>s[j])));
+  const sec=x=>({zc:f[0](x),a:f[1](x),b:f[2](x),n:f[3](x)});
+  const fd=P.gripDepth/46,fw=P.gripWidth/43.6,fl=P.gripLen/145;
+  const GS=GRIP0.map(([z,a,b,n,s])=>[z<0?z*fl:z,a*fd,b*fw,n,s*fd]);GS[0][1]=Math.max(32,GS[1][1]+6.5);GS[0][2]=Math.max(28,GS[1][2]+5);
+  const gz=GS.map(s=>s[0]).reverse(),gf=[1,2,3,4].map(j=>mono(gz,GS.map(s=>s[j]).reverse()));
+  const gsec=z=>({a:gf[0](z),b:gf[1](z),n:gf[2](z),sh:gf[3](z)});
+  const B=BOARDS[P.board],PI_X=CW_R+C.PI_STANDOFF,PI_TOP=zc+B.L/2,PI_BOT=zc-B.L/2;
+  const SLOT_DIA=P.lensDia+2*C.FELT+C.FIT,SLOT_W=P.lensThick+2*C.FELT+C.FIT,HATCH=SLOT_W/2+4;
+  const GRIP_X=P.camDist+P.gripOff,GRIP_TOP_Z=zc-hH+6,GRIP_LEN=C.GRIP_TOP_ZONE+P.pbL+C.FIT;
+  const vX1=Math.min(182+d,VX-10),logoZ=zc+27*hs;
+  const vm=new THREE.Matrix4().makeRotationY(-t).setPosition(VX,0,zc);
+  const gm=new THREE.Matrix4().makeRotationY(-P.gripAngle*D2R).setPosition(GRIP_X,0,GRIP_TOP_Z);
+  return {d,hs,zc,t,ct:Math.cos(t),st:Math.sin(t),CW_R,CW_F,VX,S,sec,GS,gsec,B,PI_X,PI_TOP,PI_BOT,SLOT_DIA,SLOT_W,HATCH,GRIP_X,GRIP_TOP_Z,GRIP_LEN,fd,fl,vm,gm,
+    HEAD_CAV:112+d,xEnd:S[S.length-1][0],
+    HEAD_SCREWS:[[124+d,32],[124+d,-39],[VX-17,32],[VX-16,-46]].map(([x,z])=>[x,zc+(z+6)*hs]),BARREL_SCREWS:[[100,25],[96,-29]].map(([x,z])=>[x+d,z]),
+    VENT:[Math.min(152+d,vX1-30),vX1,zc-30*hs,zc+12*hs],LOGO:[Math.min(157+d,VX-Math.tan(t)*(logoZ-zc)-25.5),logoZ]};
+}
+// clip a point onto the back plane (the visor cut), optionally `inset` mm inside it
+function visorClampX(G,x,z,inset){return Math.min(x,G.VX-(inset||0)/G.ct-Math.tan(G.t)*(z-G.zc))}
+
+// ===================== export (Python + JSON) =====================
+const fmt=v=>{const r=Math.round(v*100)/100;return Number.isInteger(r)?r.toFixed(1):String(r)};
+const tup=a=>'('+a.map(fmt).join(', ')+')';
+function cadVars(P,G){const fd=G.fd,fl=G.fl,B=G.B;return [
+  ['WALL',P.wall],['LENS_RING_DIA',P.lensDia],['LENS_RING_THICK',P.lensThick],['CAM_DIST',P.camDist],
+  ['BODY_SLICES',G.S],['HEAD_ZC',P.headZ],['HEAD_CAV_X0',G.HEAD_CAV],['VISOR_X',G.VX],['VISOR_TILT',P.visorTilt],
+  ['SCR_ALONG',P.scrAlong],['FOCUS_ALONG',P.focusAlong],['HALO_X',P.haloX],['HALO_WIRE_END',116+G.d],
+  ['LOGO_AT',G.LOGO],['VENT_X0',G.VENT[0]],['VENT_X1',G.VENT[1]],['VENT_Z0',G.VENT[2]],['VENT_Z1',G.VENT[3]],
+  ['PI_L',B.L],['PI_W',B.W],['PI_HOLE_DX',B.hdx],['PI_HOLE_DY',B.hdy],['PB_L',P.pbL],['PB_W',P.pbW],['PB_T',P.pbT],
+  ['GRIP_X',G.GRIP_X],['GRIP_TOP_Z',G.GRIP_TOP_Z],['GRIP_ANGLE',P.gripAngle],['GRIP_SLICES',G.GS],
+  ['GRIP_PAD_X',[-14*fd,16*fd]],['GRIP_PAD_Z',[-22,-126*fl]],['GRIP_PAD_PEGS',[[fd,-45],[fd,-105*fl]]],
+  ['BARREL_SCREWS',G.BARREL_SCREWS],['HEAD_SCREWS',G.HEAD_SCREWS]]}
+function pyVal(v){if(typeof v==='number')return fmt(v);if(typeof v[0]==='number')return tup(v);
+  return v.length>2?'[\n'+v.map(r=>'    '+tup(r)+',').join('\n')+'\n]':'['+v.map(tup).join(', ')+']'}
+const r2=v=>typeof v==='number'?Math.round(v*100)/100:v.map(r2);
+
+// ===================== page =====================
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function buildControls(){
+  $('#presets').innerHTML=PRESETS.map((p,i)=>`<button class="btn" data-pre="${i}">${esc(p.n)}</button>`).join('')+'<button class="btn" id="undo">Undo</button>';
+  $('#groups').innerHTML=GROUPS.map(g=>`<section class="sec"><h2>${esc(g.t)}</h2><p>${esc(g.p)}</p>${g.c.map(c=>c.sel?
+    `<div class="ctl"><label for="s_${c.k}">${esc(c.l)}</label><select id="s_${c.k}">${c.sel.map(o=>`<option value="${o[0]}">${esc(o[1])}</option>`).join('')}</select></div>`:
+    `<div class="ctl"><label for="s_${c.k}">${esc(c.l)}</label><span class="num"><input type="number" id="n_${c.k}" min="${c.min}" max="${c.max}" step="${c.st}" aria-label="${esc(c.l)} value"><small>${c.u}</small></span>
+     <input type="range" id="s_${c.k}" min="${c.min}" max="${c.max}" step="${c.st}"><div class="d"><span>${esc(c.h||'')}</span><span class="dv" id="d_${c.k}"></span></div></div>`).join('')}</section>`).join('');
+}
+const ALL=GROUPS.flatMap(g=>g.c);
+const getV=c=>c.get?c.get(P):P[c.k];
+function syncControls(){for(const c of ALL){const s=$('#s_'+c.k);if(c.sel){if(!c.act)s.value=String(P[c.k]);continue}
+  const v=getV(c),dv=c.get?c.get(DEF):DEF[c.k];s.value=v;s.style.setProperty('--p',((v-c.min)/(c.max-c.min)*100)+'%');
+  const n=$('#n_'+c.k);if(document.activeElement!==n)n.value=+(+v).toFixed(2);
+  const dd=$('#d_'+c.k),diff=v-dv;dd.textContent=Math.abs(diff)<1e-6?'as built':(diff>0?'+':'−')+fmt(Math.abs(diff))+' '+c.u;dd.classList.toggle('ch',Math.abs(diff)>1e-6)}}
+function pushHist(){hist.push(JSON.stringify(P));if(hist.length>80)hist.shift()}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(P))}catch(e){}}
+
+// ===================== 3D =====================
+let renderer,scene,cam,controls,dyn,ghost,parts={},mode='solid',G,checks=[],labelEls=[],need=true,rebuildQ=true,clipPlane,flash=null,camAnim=null;
+const MAT={};
+function mats(){
+  const ph=o=>new THREE.MeshPhysicalMaterial(Object.assign({roughness:0.42,metalness:0,clearcoat:0.35,clearcoatRoughness:0.45},o));
+  MAT.shell=ph({vertexColors:true,side:THREE.DoubleSide});
+  MAT.inner=new THREE.MeshStandardMaterial({color:0xc4c8cd,roughness:0.85,side:THREE.DoubleSide});
+  MAT.dark=new THREE.MeshStandardMaterial({color:0x202327,roughness:0.9,side:THREE.DoubleSide});
+  MAT.glass=ph({color:0x0b0c0e,roughness:0.08,clearcoat:1,clearcoatRoughness:0.05,metalness:0.1,side:THREE.DoubleSide});
+  MAT.halo=new THREE.MeshStandardMaterial({color:0x1d9fba,emissive:0x1aa6c4,emissiveIntensity:0.75,roughness:0.4,side:THREE.DoubleSide});
+  MAT.black=ph({color:0x15171a,roughness:0.55});
+  MAT.vent=new THREE.MeshBasicMaterial({color:0x26292e,side:THREE.DoubleSide});
+}
+const partMat=(key,color,o)=>{const m=new THREE.MeshStandardMaterial(Object.assign({color,roughness:0.6,metalness:0.05},o||{}));m.userData.base=color;(parts[key]=parts[key]||[]).push(m);return m};
+
+function loft(rings,M,capStart,capEnd,colorFn){
+  const pos=[],col=[],idx=[],R=rings.length;
+  for(const r of rings)for(const p of r){pos.push(p[0],p[1],p[2]);const c=colorFn?colorFn(p):[1,1,1];col.push(c[0],c[1],c[2])}
+  for(let i=0;i<R-1;i++)for(let j=0;j<M;j++){const a=i*M+j,b=i*M+(j+1)%M,c=a+M,d=b+M;idx.push(a,c,b,b,c,d)}
+  const cap=(ri,flip)=>{const r=rings[ri];let cx=0,cy=0,cz=0;for(const p of r){cx+=p[0];cy+=p[1];cz+=p[2]}const ci=pos.length/3;
+    pos.push(cx/M,cy/M,cz/M);const c=colorFn?colorFn([cx/M,cy/M,cz/M]):[1,1,1];col.push(c[0],c[1],c[2]);
+    for(let j=0;j<M;j++){const a=ri*M+j,b=ri*M+(j+1)%M;flip?idx.push(ci,b,a):idx.push(ci,a,b)}};
+  if(capStart)cap(0,false);if(capEnd)cap(R-1,true);
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));g.setIndex(idx);g.computeVertexNormals();return g}
+function xSamples(x0,x1,step,keys){const s=[];for(let x=x0;x<x1;x+=step)s.push(x);s.push(x1);
+  for(const k of keys)if(k>x0&&k<x1)s.push(k-0.02,k+0.02);return s.sort((a,b)=>a-b)}
+const WHITE=[0.93,0.935,0.94],BLACK=[0.03,0.032,0.036],GUN=[0.42,0.44,0.47];
+
+function bodyRings(G,inset,x0,clampInset){const M=144,rings=[];
+  const keys=inset?[]:[-25,-21,-G.HATCH,G.HATCH];
+  for(const x of xSamples(x0,G.xEnd,1.25,keys)){const s=G.sec(x),r=[];
+    for(let j=0;j<M;j++){const [u,v]=se(s.a-inset,s.b-inset,s.n,2*Math.PI*(j+0.5)/M);const z=s.zc+v;r.push([visorClampX(G,x,z,clampInset),u,z])}
+    rings.push(r)}return {rings,M}}
+function gripGeo(G,P,inset,colored){const M=160,rings=[],L=P.gripLen,keys=[C.TRIGGER_TOP,C.TRIGGER_BOTTOM,-22,-126*G.fl];
+  const zs=xSamples(-L,14,1.25,keys).reverse();
+  const rr=C.TRIGGER_ROUND,tw=C.TRIGGER_W/2,tz0=C.TRIGGER_BOTTOM,tz1=C.TRIGGER_TOP;
+  const inRR=(u,v,u0,u1,v0,v1,r)=>{const cu=Math.max(u0+r,Math.min(u,u1-r)),cv=Math.max(v0+r,Math.min(v,v1-r));return u>=u0&&u<=u1&&v>=v0&&v<=v1&&(u-cu)**2+(v-cv)**2<=r*r};
+  const px0=-14*G.fd,px1=16*G.fd,pz0=-126*G.fl,pz1=-22;
+  const col=[];
+  for(const z of zs){const s=G.gsec(z);let sh=0;const zb=-L;if(!inset&&z<zb+6){const q=zb+6-z;sh=6-Math.sqrt(Math.max(0,36-q*q))}
+    const r=[];for(let j=0;j<M;j++){const [u,v]=se(s.a-inset-sh,s.b-inset-sh,s.n,Math.PI/2+2*Math.PI*(j+0.5)/M);let x=s.sh+u,c=WHITE;
+      if(colored){if(u<0&&inRR(v,z,-tw,tw,tz0,tz1,rr)){x-=C.TRIGGER_PROUD;c=BLACK}
+        else if(ab(v)>s.b*0.35&&inRR(x,z,px0,px1,pz0,pz1,11))c=BLACK}
+      r.push([x,v,z]);col.push(c)}rings.push(r)}
+  let k=0;const g=loft(rings,M,true,true,()=>col[k++]||WHITE);g.applyMatrix4(G.gm);g.computeVertexNormals();return g}
+function cylX(r,x0,x1,mat,y,z,open){const g=new THREE.CylinderGeometry(r,r,x1-x0,64,1,!!open);g.rotateZ(-Math.PI/2);const m=new THREE.Mesh(g,mat);m.position.set((x0+x1)/2,y||0,z||0);return m}
+function boxM(x0,x1,y0,y1,z0,z1,mat){const m=new THREE.Mesh(new THREE.BoxGeometry(x1-x0,y1-y0,z1-z0),mat);m.position.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);return m}
+const BASIS=new THREE.Matrix4().makeBasis(new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,1),new THREE.Vector3(1,0,0));
+// outline of the visor face (in the visor frame: y sideways, w up the face), from the loft
+function visorOutline(G){const pts=[],N=128;
+  for(let j=0;j<N;j++){const th=2*Math.PI*(j+0.5)/N;let lo=G.S[6][0],hi=G.xEnd;
+    const f=x=>{const s=G.sec(x),[u,v]=se(s.a,s.b,s.n,th);return [G.ct*(x-G.VX)+G.st*(s.zc+v-G.zc),u,s.zc+v,x]};
+    if(f(hi)[0]<0){const q=f(hi);pts.push([q[1],(q[3]-G.VX)*-G.st+(q[2]-G.zc)*G.ct]);continue}
+    for(let i=0;i<40;i++){const m=(lo+hi)/2;if(f(m)[0]<0)lo=m;else hi=m}
+    const q=f(lo),x=q[3],z=q[2];pts.push([q[1],-(x-G.VX)*G.st+(z-G.zc)*G.ct])}
+  return pts}
+function insetPoly(p,d){let A=0;for(let i=0;i<p.length;i++){const a=p[i],b=p[(i+1)%p.length];A+=a[0]*b[1]-b[0]*a[1]}const s=A>0?1:-1;
+  return p.map((q,i)=>{const a=p[(i-1+p.length)%p.length],b=p[(i+1)%p.length];let nx=-(b[1]-a[1])*s,ny=(b[0]-a[0])*s;const l=Math.hypot(nx,ny)||1;return [q[0]-nx/l*d*-1,q[1]-ny/l*d*-1]})}
+function polyDist(p,x,y){let inside=false,m=1e9;for(let i=0,j=p.length-1;i<p.length;j=i++){const [x1,y1]=p[j],[x2,y2]=p[i];
+  if((y2>y)!==(y1>y)&&x<(x1-x2)*(y-y2)/(y1-y2)+x2)inside=!inside;
+  const dx=x2-x1,dy=y2-y1,t=Math.max(0,Math.min(1,((x-x1)*dx+(y-y1)*dy)/(dx*dx+dy*dy||1)));m=Math.min(m,Math.hypot(x1+t*dx-x,y1+t*dy-y))}return inside?m:-m}
+function screenTex(){const cv=document.createElement('canvas');cv.width=320;cv.height=240;const g=cv.getContext('2d'),F='Inter, Arial, sans-serif';
+  g.fillStyle='#0a0b0d';g.fillRect(0,0,320,240);g.fillStyle='#16181b';g.fillRect(0,0,320,26);g.fillRect(0,214,320,26);
+  g.fillStyle='#56b6c8';g.beginPath();g.arc(15,13,5,0,7);g.fill();g.fillStyle='#eceef0';g.font='600 12px '+F;g.fillText('AETHERIS',27,17);
+  g.fillStyle='#9aa0a8';g.fillText('DEMO',280,17);g.fillText('RETAKE',12,231);g.fillText('NEXT',278,231);
+  g.strokeStyle='#34be7a';g.lineWidth=8;g.lineCap='round';g.beginPath();g.arc(78,122,40,0,7);g.stroke();g.beginPath();g.moveTo(59,123);g.lineTo(73,137);g.lineTo(98,109);g.stroke();
+  g.fillStyle='#34be7a';g.font='700 36px '+F;g.fillText('CLEAR',138,120);g.fillStyle='#9aa0a8';g.font='12px '+F;g.fillText('No referable signs',140,142);g.fillText('Bench demo, not a diagnosis',140,160);
+  const t=new THREE.CanvasTexture(cv);t.encoding=THREE.sRGBEncoding;return t}
+function logoTex(){const cv=document.createElement('canvas');cv.width=1024;cv.height=160;const g=cv.getContext('2d');g.fillStyle='#16181b';
+  g.font='700 132px Inter, Arial, sans-serif';g.textAlign='center';g.textBaseline='middle';g.fillText('AETHERIS',512,84);const t=new THREE.CanvasTexture(cv);t.anisotropy=8;return t}
+let SCREEN_TEX,LOGO_TEX;
+
+function surfY(G,x,z){const s=G.sec(x);const q=ab((z-s.zc)/s.b);return q>=1?0:s.a*(1-q**s.n)**(1/s.n)}
+
+function build(){
+  if(dyn){dyn.traverse(o=>{if(o.geometry)o.geometry.dispose()});scene.remove(dyn)}
+  for(const k in parts)parts[k].forEach(m=>{if(m!==MAT.halo)m.dispose()});parts={};
+  dyn=new THREE.Group();scene.add(dyn);G=derive(P);
+  const shell=[],inner=[],inside=[];
+  // ---- outside of the body (loft, cut by the back glass), colours: black hatch, metal ring
+  const br=bodyRings(G,0,G.S[0][0],0);
+  const colorBody=p=>{const x=p[0];if(x>=-25&&x<=-21)return GUN;if(ab(x)<=G.HATCH&&p[2]>0.3)return BLACK;return WHITE};
+  const body=new THREE.Mesh(loft(br.rings,br.M,true,true,colorBody),MAT.shell);shell.push(body);
+  const grip=new THREE.Mesh(gripGeo(G,P,0,true),MAT.shell);shell.push(grip);
+  shell.push(cylX(C.NOSE_R,C.NOSE_FRONT,-26,MAT.shell));
+  // eyecup (revolved outline from make_eyecup)
+  const xf=-C.LENS_TO_EYE+5,xb=C.NOSE_FRONT+C.NOSE_LEN-2.5,ri=C.NOSE_R+C.FIT;
+  const cup=[[xb,ri],[xb,ri+2.4],[C.NOSE_FRONT-1,ri+3.4],[xf+1.5,34],[xf,33],[xf,C.HOOD_IN/2+1],[C.NOSE_FRONT-0.2,C.HOOD_IN/2+1],[C.NOSE_FRONT-0.2,ri],[xb,ri]];
+  const lg=new THREE.LatheGeometry(cup.map(([x,r])=>new THREE.Vector2(r,x)),72);lg.rotateZ(-Math.PI/2);lg.computeVertexNormals();
+  shell.push(new THREE.Mesh(lg,MAT.black));
+  // halo ring
+  const hs=G.sec(P.haloX),hr=hs.b+0.35;const halo=cylX(hr,P.haloX-C.HALO_W/2,P.haloX+C.HALO_W/2,MAT.halo,0,hs.zc,true);shell.push(halo);(parts.halo=parts.halo||[]).push(MAT.halo);
+  // the black glass back, the screen behind it, focus button
+  const vg=new THREE.Group();vg.applyMatrix4(G.vm);
+  const out=visorOutline(G),gl=insetPoly(out,C.VISOR_INSET);G.glass=gl;G.face=out;
+  const sh=new THREE.Shape(gl.map(([y,w])=>new THREE.Vector2(y,w)));const gg=new THREE.ShapeGeometry(sh);gg.applyMatrix4(BASIS);
+  const glass=new THREE.Mesh(gg,MAT.glass);glass.position.x=0.05;vg.add(glass);
+  const sp=new THREE.PlaneGeometry(C.SCR_AW,C.SCR_AH);sp.applyMatrix4(BASIS);const scr=new THREE.Mesh(sp,new THREE.MeshBasicMaterial({map:SCREEN_TEX,transparent:true,opacity:0.92}));
+  scr.position.set(0.12,0,P.scrAlong);vg.add(scr);
+  const rg=new THREE.RingGeometry(C.BUTTON_HOLE/2-0.9,C.BUTTON_HOLE/2,48);rg.applyMatrix4(BASIS);const btn=new THREE.Mesh(rg,partMat('button',0x3a3f46,{side:THREE.DoubleSide}));btn.position.set(0.15,0,P.focusAlong);vg.add(btn);
+  shell.push(vg);
+  // logo on the right side, bent onto the surface
+  const lp=new THREE.PlaneGeometry(47,7.4,24,3),pa=lp.attributes.position;
+  for(let i=0;i<pa.count;i++){const x=G.LOGO[0]-pa.getX(i),z=G.LOGO[1]+pa.getY(i);pa.setXYZ(i,x,surfY(G,x,z)+0.35,z)}lp.computeVertexNormals();
+  shell.push(new THREE.Mesh(lp,new THREE.MeshBasicMaterial({map:LOGO_TEX,transparent:true,side:THREE.DoubleSide,depthWrite:false})));
+  // fading hexagon vents (same pattern as make_hex_vents)
+  const [vx0,vx1,vz0,vz1]=G.VENT,pitch=7;let row=0;
+  for(let z=vz0;z<=vz1+0.01;z+=pitch*Math.sqrt(3)/2,row++)for(let x=vx0+(row%2?pitch/2:0);x<=vx1+0.01;x+=pitch){
+    let r=3+(1.4-3)*(x-vx0)/Math.max(1,vx1-vx0);r*=1-0.35*ab((z-(vz0+vz1)/2)/((vz1-vz0)/2))**2;
+    if(r<=1||!G.HEAD_SCREWS.every(([sx,sz])=>Math.hypot(x-sx,z-sz)>C.HEAD_BOSS_R+r+2))continue;
+    for(const side of [-1,1]){const hg=new THREE.CircleGeometry(r,6);hg.rotateX(Math.PI/2);const m=new THREE.Mesh(hg,MAT.vent);m.position.set(x,side*(surfY(G,x,z)+0.25),z);shell.push(m)}}
+  // ---- inside the shell (seen in X-ray and cut views)
+  const ir=bodyRings(G,P.wall,G.HEAD_CAV,P.wall);inner.push(new THREE.Mesh(loft(ir.rings,ir.M,true,true),MAT.inner));
+  inner.push(cylX(C.HOOD_IN/2,C.NOSE_FRONT,-G.SLOT_W/2,MAT.dark,0,0,true),cylX(G.SLOT_DIA/2,-G.SLOT_W/2,G.SLOT_W/2,MAT.dark,0,0,true),
+    cylX(C.TUBE_IN/2,G.SLOT_W/2,G.CW_F,MAT.dark,0,0,true),cylX(C.TUBE_IN_HEAD_R,G.HEAD_CAV,G.CW_F,MAT.inner,0,0,true));
+  {const s=G.sec(G.CW_F),pts=[];for(let j=0;j<96;j++){const [u,v]=se(s.a-P.wall,s.b-P.wall,s.n,2*Math.PI*j/96);pts.push(new THREE.Vector2(u,s.zc+v))}
+   const wsh=new THREE.Shape(pts),w=5.75;wsh.holes.push(new THREE.Path([new THREE.Vector2(-w,-w),new THREE.Vector2(w,-w),new THREE.Vector2(w,w),new THREE.Vector2(-w,w)]));
+   const wg=new THREE.ExtrudeGeometry(wsh,{depth:3,bevelEnabled:false});wg.applyMatrix4(BASIS);const wm=new THREE.Mesh(wg,MAT.inner);wm.position.x=G.CW_F;inner.push(wm)}
+  {const pw=P.pbW+2*C.FIT,pt=P.pbT+2*C.FIT,r=Math.min(C.PB_ROUND,pw/2-0.1,pt/2-0.1),s=new THREE.Shape();
+   s.moveTo(-pw/2+r,-pt/2);s.lineTo(pw/2-r,-pt/2);s.quadraticCurveTo(pw/2,-pt/2,pw/2,-pt/2+r);s.lineTo(pw/2,pt/2-r);s.quadraticCurveTo(pw/2,pt/2,pw/2-r,pt/2);
+   s.lineTo(-pw/2+r,pt/2);s.quadraticCurveTo(-pw/2,pt/2,-pw/2,pt/2-r);s.lineTo(-pw/2,-pt/2+r);s.quadraticCurveTo(-pw/2,-pt/2,-pw/2+r,-pt/2);
+   const top=Math.min(-2,(G.PI_BOT-2-G.GRIP_TOP_Z)/Math.cos(P.gripAngle*D2R));
+   const eg=new THREE.ExtrudeGeometry(s,{depth:top+G.GRIP_LEN,bevelEnabled:false,curveSegments:6});eg.translate(0,0,-G.GRIP_LEN);eg.applyMatrix4(G.gm);inner.push(new THREE.Mesh(eg,MAT.inner))}
+  // ---- bought parts
+  const add=(m,key)=>{inside.push(m);m.userData.part=key;return m};
+  const mEye=partMat('eye',0xd9826f);const eye=cylX(16,-C.LENS_TO_EYE-40,-C.LENS_TO_EYE,mEye);eye.userData.eye=true;dyn.add(eye);
+  const ret=cylX(4.2,-C.LENS_TO_EYE-0.2,-C.LENS_TO_EYE+0.1,new THREE.MeshBasicMaterial({color:0x111111}));ret.userData.eye=true;dyn.add(ret);
+  add(cylX(P.lensDia/2,-P.lensThick/2,P.lensThick/2,partMat('lens',0x1d1f22),0,0,true),'lens');
+  add(cylX(P.lensDia/2-3,-P.lensThick/2,P.lensThick/2,partMat('lens',0x1d1f22,{side:THREE.BackSide}),0,0,true),'lens');
+  add(cylX(P.lensDia/2-3,-4,4,partMat('lens',0x9fd2ec,{transparent:true,opacity:0.55,roughness:0.1})),'lens');
+  const bf=G.CW_R+C.CAM_BOSS_H,ct=C.CAM_LENS_FROM_TOP,cb=ct-C.CAM_H;
+  add(boxM(bf,bf+1,-C.CAM_W/2,C.CAM_W/2,cb,ct,partMat('cam',0x1f7a46)),'cam');add(boxM(P.camDist,bf,-4.25,4.25,-4.25,4.25,partMat('cam',0x1a1b1e)),'cam');
+  add(cylX(2.5,G.CW_F-3,G.CW_R+4,partMat('cam',0xfff2b0,{emissive:0x665a20}),0,C.LED_ABOVE_AXIS),'cam');
+  G.piBoxes=piBoxes(G);const mPiB=partMat('pi',0x1f7a46),mPiC=partMat('pi',0xb7bcc2,{metalness:0.5,roughness:0.35});
+  G.piBoxes.forEach((b,i)=>add(boxM(b[0],b[1],b[2],b[3],b[4],b[5],i?mPiC:mPiB),'pi'));
+  const lcd=lcdBox(G);const lm=new THREE.Mesh(new THREE.BoxGeometry(lcd.e[0]*2,lcd.e[1]*2,lcd.e[2]*2),partMat('lcd',0x2a2d33));
+  lm.position.copy(lcd.c);lm.quaternion.setFromRotationMatrix(G.vm);add(lm,'lcd');G.lcd=lcd;
+  const pbG=new THREE.BoxGeometry(P.pbW,P.pbT,P.pbL);const pb=new THREE.Mesh(pbG,partMat('bank',0x2e3238));pb.position.set(0,0,-G.GRIP_LEN+P.pbL/2);
+  const gw=new THREE.Group();gw.applyMatrix4(G.gm);gw.add(pb);
+  const swm=new THREE.Mesh(new THREE.BoxGeometry(10,6.4,20),partMat('switch',0x2f55c4));swm.position.set(0,0,-17);gw.add(swm);
+  add(gw,'bank');
+  for(const [sx,sz] of G.HEAD_SCREWS){const s=G.sec(sx);add(cylY(C.HEAD_BOSS_R,s.a*0.92,sx,sz,partMat('screws',0xd7dadd)),'screws')}
+  for(const [sx,sz] of G.BARREL_SCREWS){add(cylY(1.7,12,sx,sz,partMat('screws',0x8a9097)),'screws')}
+  // optical axis + aerial image
+  const axis=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(-C.LENS_TO_EYE,0,0),new THREE.Vector3(P.camDist,0,0)]),new THREE.LineDashedMaterial({color:0x56b6c8,dashSize:3,gapSize:2}));
+  axis.computeLineDistances();inside.push(axis);
+  const ai=new THREE.Mesh(new THREE.CircleGeometry(9,40).applyMatrix4(BASIS),new THREE.MeshBasicMaterial({color:0x56b6c8,transparent:true,opacity:0.3,side:THREE.DoubleSide,depthWrite:false}));ai.position.x=C.LENS_F;inside.push(ai);
+  // groups + modes
+  const gShell=new THREE.Group(),gInner=new THREE.Group(),gIn=new THREE.Group();shell.forEach(m=>gShell.add(m));inner.forEach(m=>gInner.add(m));inside.forEach(m=>gIn.add(m));
+  gShell.name='shell';gInner.name='inner';gIn.name='inside';dyn.add(gShell,gInner,gIn);
+  // bounding box of the outside
+  const hb=new THREE.Box3();hb.expandByObject(body);hb.expandByObject(grip);G.hb=hb;const bb=hb.clone();bb.expandByObject(shell[3]);G.bb=bb;
+  runChecks();applyMode();buildGhost();buildDims();exportText();kv();
+}
+function cylY(r,half,x,z,mat){const g=new THREE.CylinderGeometry(r,r,half*2,32);const m=new THREE.Mesh(g,mat);m.position.set(x,0,z);return m}
+function piBoxes(G){const B=G.B,X=G.PI_X,bk=X+C.PI_PCB_T,W2=B.W/2,b=G.PI_BOT,t=G.PI_TOP;
+  if(B===BOARDS.pi4)return [[X,bk,-W2,W2,b,t],[bk,bk+16,-W2+2,-W2+18,b,b+17.5],[bk,bk+16,-W2+20,-W2+36,b,b+17.5],[bk,bk+13.5,-W2+39,-W2+54,b,b+19],[bk,bk+10,W2-6,W2-1,b+27,t-7]];
+  return [[X,bk,-W2,W2,b,t],[bk,bk+3.5,-6,6,b+20,b+32],[bk,bk+3.5,-W2+1,-W2+8,b,b+11],[bk,bk+2.5,W2-5,W2-0.5,b+8,t-8]]}
+function lcdBox(G){const x0=-2.1-C.SCR_THICK,x1=-2.5,lc=new THREE.Vector3((x0+x1)/2,0,P.scrAlong).applyMatrix4(G.vm);
+  const ax=[new THREE.Vector3(1,0,0),new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,1)].map(v=>v.transformDirection(G.vm));
+  return {c:lc,ax,e:[(x1-x0)/2,C.SCR_W/2,C.SCR_H/2]}}
+const aabb=b=>({c:new THREE.Vector3((b[0]+b[1])/2,(b[2]+b[3])/2,(b[4]+b[5])/2),ax:[new THREE.Vector3(1,0,0),new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,1)],e:[(b[1]-b[0])/2,(b[3]-b[2])/2,(b[5]-b[4])/2]});
+function sat(A,B){const axes=[...A.ax,...B.ax];for(const a of A.ax)for(const b of B.ax){const c=new THREE.Vector3().crossVectors(a,b);if(c.lengthSq()>1e-8)axes.push(c.normalize())}
+  const d=new THREE.Vector3().subVectors(B.c,A.c);let best=-1e9;
+  for(const L of axes){const ra=A.e.reduce((s,e,i)=>s+e*ab(A.ax[i].dot(L)),0),rb=B.e.reduce((s,e,i)=>s+e*ab(B.ax[i].dot(L)),0);best=Math.max(best,ab(d.dot(L))-ra-rb)}return best}
+function boxPts(o){const p=[];for(const i of [-1,0,1])for(const j of [-1,0,1])for(const k of [-1,0,1]){if(!i&&!j&&!k)continue;
+  p.push(o.c.clone().addScaledVector(o.ax[0],i*o.e[0]).addScaledVector(o.ax[1],j*o.e[1]).addScaledVector(o.ax[2],k*o.e[2]))}return p}
+
+// ===================== fit checks =====================
+function runChecks(){const R=[],W=P.wall,B=G.B;
+  const add=(id,name,val,st,note,pk)=>R.push({id,name,val,st,note,pk});
+  const gr=(v,bad,warn)=>v<bad?'bad':v<warn?'warn':'ok';
+  const secC=(p,inset)=>{const s=G.sec(p.x);return seClear(s.a-inset,s.b-inset,s.n,p.y,p.z-s.zc)};
+  const headC=p=>Math.min(secC(p,W),-(G.ct*(p.x-G.VX)+G.st*(p.z-G.zc))-W,p.x-G.HEAD_CAV);
+  const minOf=(pts,f)=>pts.reduce((m,p)=>Math.min(m,f(p)),1e9);
+  const piO=G.piBoxes.map(aabb);
+  const v1=minOf(piO.flatMap(boxPts),headC);
+  add('pi',B.name+' fits inside the head',v1,gr(v1,0,0.3),v1<0?'The board or its USB blocks poke through the wall: a bigger, taller or longer head is needed.':'Closest gap between the board (and its ports) and the inside wall.',['pi']);
+  const bf=G.CW_R+C.CAM_BOSS_H,camO=aabb([bf,bf+1,-C.CAM_W/2,C.CAM_W/2,C.CAM_LENS_FROM_TOP-C.CAM_H,C.CAM_LENS_FROM_TOP]);
+  const v2=minOf(boxPts(camO),headC);add('cam','Camera board fits inside the head',v2,gr(v2,0,1),'Board on the camera wall, lens through its window.',['cam']);
+  const v3=minOf(boxPts(G.lcd),p=>secC(p,W));add('lcd','Screen board fits the head',v3,gr(v3,0,1),'Its 58 × 35 mm board sits right behind the glass.',['lcd']);
+  const corners=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>[a*C.SCR_AW/2,P.scrAlong+b*C.SCR_AH/2]);
+  const v4=Math.min(...corners.map(([y,w])=>polyDist(G.glass,y,w)));add('glass','Screen shows through the glass',v4,gr(v4,0,1.5),'Picture area inside the smoked-glass outline.',['lcd']);
+  const v5=Math.min((P.scrAlong-C.SCR_H/2-C.FIT)-(P.focusAlong+C.BUTTON_HOLE/2),polyDist(G.glass,0,P.focusAlong)-C.BUTTON_HOLE/2);
+  add('button','Focus button clears the screen',v5,gr(v5,0,1.5),'12 mm button below the screen, inside the glass.',['button','lcd']);
+  const v6=Math.min(...piO.map(o=>sat(G.lcd,o)));add('lcdpi','Screen clears the '+B.name,v6,gr(v6,0,1),v6<0?'They overlap: lengthen the head or lower the tilt.':'Gap between the screen board and the Pi’s ports.',['lcd','pi']);
+  let v7=1e9;const others=[...piO,G.lcd,camO];
+  for(const [x,z] of G.HEAD_SCREWS){const s=G.sec(x);v7=Math.min(v7,seClear(s.a,s.b,s.n,0,z-s.zc)-C.HEAD_BOSS_R-1);
+    const bo=aabb([x-C.HEAD_BOSS_R,x+C.HEAD_BOSS_R,-s.a,s.a,z-C.HEAD_BOSS_R,z+C.HEAD_BOSS_R]);for(const o of others)v7=Math.min(v7,sat(bo,o))}
+  for(const [x,z] of G.BARREL_SCREWS){const s=G.sec(x);v7=Math.min(v7,seClear(s.a,s.b,s.n,0,z-s.zc)-4,ab(z)-C.TUBE_IN/2-2.5)}
+  add('screws','Screw posts have room',v7,gr(v7,-1.5,0),'6 hidden M3 screws: inside the shell, clear of the Pi, screen and tube.',['screws']);
+  let v8=1e9;for(let x=-G.SLOT_W/2;x<=G.SLOT_W/2;x+=1){const s=G.sec(x);v8=Math.min(v8,Math.min(s.a,s.b)-G.SLOT_DIA/2)}
+  add('slot','Wall beside the lens slot',v8,v8<2.5?'bad':v8<C.MAGNET_DIA+2?'warn':'ok',v8<C.MAGNET_DIA+2?'Too thin for the hatch’s 5 mm magnets: widen the barrel or measure the lens.':'Room for the felt-lined slot and the hatch magnets.',['lens']);
+  let v9=1e9,v9b=1e9;for(let x=G.HATCH;x<G.CW_F;x+=2){const s=G.sec(x),inHead=x>=G.HEAD_CAV,r=inHead?C.TUBE_IN_HEAD_R:C.TUBE_IN/2;
+    for(let j=0;j<36;j++){const th=j*Math.PI/18,u=r*Math.cos(th),v=r*Math.sin(th);if(inHead)v9b=Math.min(v9b,seClear(s.a-W,s.b-W,s.n,u,v-s.zc));else v9=Math.min(v9,seClear(s.a,s.b,s.n,u,v-s.zc))}}
+  add('tube','Wall around the light tube',v9b<0?v9b:v9,v9b<0||v9<1.6?'bad':v9<W?'warn':'ok',v9b<0?'The tube no longer fits inside the head.':'Thinnest plastic around the 44 mm light tube in the barrel.',['tube']);
+  const hsx=G.sec(P.haloX),v10a=hsx.b-C.HALO_DEPTH-(C.HALO_LED_R+1.6),v10b=(P.haloX-C.HALO_W/2)-(G.HATCH+1),v10=Math.min(v10a,v10b);
+  add('halo','Halo ring and its LED strip',v10,gr(v10,0,0.8),v10b<0?'The halo runs into the lens hatch: move it back.':'Room for the 5 mm LED strip under the ring’s groove.',['halo']);
+  const pw=P.pbW/2+C.FIT,pt=P.pbT/2+C.FIT,rr=Math.min(C.PB_ROUND,pw,pt);let v11=1e9;
+  for(let z=-G.GRIP_LEN;z<=-C.GRIP_TOP_ZONE;z+=4){const s=G.gsec(z);for(let j=0;j<48;j++){const th=j*Math.PI/24,
+    u=sg(Math.cos(th))*(pw-rr)+rr*Math.cos(th),v=sg(Math.sin(th))*(pt-rr)+rr*Math.sin(th);v11=Math.min(v11,seClear(s.a-W,s.b-W,s.n,u-s.sh,v))}}
+  add('bank','Power bank fits the grip',v11,gr(v11,0,0.3),v11<0?'The bank pokes through the grip wall: make the grip thicker or the bank smaller.':'Closest gap from the bank’s pocket to the grip’s inside wall.',['bank']);
+  const v12=P.gripLen-G.GRIP_LEN;add('bottom','Grip floor under the bank',v12,v12<3?'bad':v12<6?'warn':'ok',v12<6?'Lengthen the grip to about '+fmt(G.GRIP_LEN+8)+' mm (or use a shorter bank).':'Solid bottom that holds the lowest screw.',['bank']);
+  let v13=1e9;for(const z of [-7,-17,-27]){const s=G.gsec(z);for(const [u,v] of [[-5,-3.2],[5,-3.2],[-5,3.2],[5,3.2],[-7.5,0]])v13=Math.min(v13,seClear(s.a-W,s.b-W,s.n,u-s.sh,v))}
+  add('switch','Trigger switch has room',v13,gr(v13,0,1),'KW11 microswitch above the bank.',['switch']);
+  const top=G.gsec(0);let v14=1e9;for(const u of [-top.a+3,top.a-3]){const p=new THREE.Vector3(top.sh+u,0,0).applyMatrix4(G.gm);const s=G.sec(p.x);v14=Math.min(v14,seClear(s.a,s.b,s.n,0,p.z-s.zc),p.x<G.xEnd?99:-1)}
+  add('joint','Grip joins the head',v14,gr(v14,0,1),v14<0?'The grip’s top sticks out past the head: move it or the head.':'Top of the grip buried in the head.',['grip']);
+  const v15=P.camDist-C.LENS_F;add('focus','Camera can focus',v15,v15<C.CAM_MIN_FOCUS?'bad':v15>125?'warn':'ok',v15<C.CAM_MIN_FOCUS?'Closer than the Camera Module 3’s 10 cm focus limit.':v15>125?'Sharp, but the retina fills less of the photo.':'Camera to the floating image of the 30 D lens (~33 mm behind it).',['cam','lens']);
+  add('wall','Wall thickness',P.wall,P.wall<1.6?'bad':P.wall<2||P.wall>4.5?'warn':'ok',P.wall<2?'Thin for FDM: 4 lines of a 0.4 mm nozzle is 1.6 mm.':P.wall>4.5?'Strong but heavy and slow to print.':'Prints with 0.4 mm nozzles, stiff enough for screws.',[]);
+  const L=G.hb.max.x-G.hb.min.x,H=G.hb.max.z-G.hb.min.z,big=Math.max(L,H),v17=P.bed-big;
+  add('bed','Each half fits the '+P.bed+' mm bed',v17,v17<0?'bad':v17<6?'warn':'ok','A half lies on its cut face: '+Math.round(L)+' × '+Math.round(H)+' mm footprint.',[]);
+  checks=R;renderChecks();colourParts();}
+function renderChecks(){const order={bad:0,warn:1,ok:2},s=[...checks].sort((a,b)=>order[a.st]-order[b.st]);
+  const nb=checks.filter(c=>c.st==='bad').length,nw=checks.filter(c=>c.st==='warn').length;
+  const row=c=>`<button class="ck" data-ck="${c.id}"><span class="dot ${c.st==='ok'?'':c.st}"></span><b>${esc(c.name)}</b><span class="v ${c.st}">${c.id==='wall'?fmt(c.val)+' mm':(c.val>=0?'':'−')+fmt(Math.abs(c.val))+' mm'}</span><span class="n">${esc(c.note)}</span></button>`;
+  const probs=s.filter(c=>c.st!=='ok'),okc=s.filter(c=>c.st==='ok');
+  $('#checks').innerHTML=(probs.length?probs.map(row).join(''):`<p class="msg" style="margin:0 0 4px">All ${checks.length} checks pass: everything fits with room to spare.</p>`)+
+    `<details><summary>${probs.length?'Show the '+okc.length+' that pass':'Show all '+checks.length}</summary>${okc.map(row).join('')}</details>`;
+  $('#statDot').className='dot '+(nb?'bad':nw?'warn':'');
+  $('#statTxt').textContent=nb?nb+' part'+(nb>1?'s don’t':' doesn’t')+' fit'+(nw?', '+nw+' tight':''):nw?nw+' tight fit'+(nw>1?'s':'')+', the rest pass':'All '+checks.length+' fit checks pass'}
+function colourParts(){const worst={};const rank={ok:0,warn:1,bad:2};
+  for(const c of checks)for(const k of c.pk)if(!worst[k]||rank[c.st]>rank[worst[k]])worst[k]=c.st;
+  for(const k in parts)for(const m of parts[k]){if(k==='halo')continue;const st=worst[k]||'ok';
+    m.color.setHex(st==='bad'?0xe04848:st==='warn'?0xe8a23a:m.userData.base);m.emissive.setHex(st==='bad'?0x5a0d0d:st==='warn'?0x4a3005:(m.userData.base===0xfff2b0?0x665a20:0))}need=true}
+
+// ===================== look modes, ghost, dimensions =====================
+function applyMode(){if(!dyn)return;const sh=dyn.getObjectByName('shell'),inn=dyn.getObjectByName('inner'),ins=dyn.getObjectByName('inside');
+  const x=mode==='xray',cut=mode==='cut';inn.visible=cut;ins.visible=x||cut;
+  sh.traverse(o=>{if(!o.material)return;const m=o.material;if(m===MAT.shell||m===MAT.black||m===MAT.glass||m===MAT.vent){
+    m.transparent=x;m.opacity=x?0.16:1;m.depthWrite=!x;m.clippingPlanes=cut?[clipPlane]:[];m.needsUpdate=true}
+    else{m.clippingPlanes=cut?[clipPlane]:[];m.needsUpdate=true}});
+  MAT.inner.clippingPlanes=MAT.dark.clippingPlanes=cut?[clipPlane]:[];MAT.inner.needsUpdate=MAT.dark.needsUpdate=true;
+  dyn.traverse(o=>{if(o.userData.eye)o.visible=$('#tEye').checked});
+  document.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));need=true}
+function buildGhost(){if(ghost){ghost.traverse(o=>o.geometry&&o.geometry.dispose());scene.remove(ghost)}ghost=new THREE.Group();
+  const G0=derive(DEF),m=new THREE.LineDashedMaterial({color:0x1f9db5,dashSize:4,gapSize:2.5,depthTest:false,transparent:true,opacity:0.95});
+  const top=[],bot=[];for(let x=G0.S[0][0];x<=G0.xEnd;x+=1.5){const s=G0.sec(x);top.push(new THREE.Vector3(visorClampX(G0,x,s.zc+s.b),0,s.zc+s.b));bot.push(new THREE.Vector3(visorClampX(G0,x,s.zc-s.b),0,s.zc-s.b))}
+  const fr=[],bk=[];for(let z=14;z>=-145;z-=2){const s=G0.gsec(z);fr.push(new THREE.Vector3(s.sh-s.a,0,z).applyMatrix4(G0.gm));bk.push(new THREE.Vector3(s.sh+s.a,0,z).applyMatrix4(G0.gm))}
+  for(const pts of [top.concat(bot.reverse()),fr.concat(bk.reverse())]){const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),m);l.computeLineDistances();l.renderOrder=9;ghost.add(l)}
+  ghost.visible=$('#tGhost').checked;scene.add(ghost)}
+let dimG,dimLabels=[];
+function buildDims(){if(dimG){dimG.traverse(o=>o.geometry&&o.geometry.dispose());scene.remove(dimG)}dimG=new THREE.Group();const b=G.bb,m=new THREE.LineBasicMaterial({color:0x7a828c,depthTest:false,transparent:true});
+  const L=b.max.x-b.min.x,Wd=b.max.y-b.min.y,H=b.max.z-b.min.z,o=12;
+  const seg=(a,c)=>{const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints([a,c]),m);l.renderOrder=8;dimG.add(l)};
+  const V=(x,y,z)=>new THREE.Vector3(x,y,z);
+  const lines=[[V(b.min.x,b.max.y,b.min.z-o),V(b.max.x,b.max.y,b.min.z-o),Math.round(L)],[V(b.max.x+o,b.max.y,b.min.z),V(b.max.x+o,b.max.y,b.max.z),Math.round(H)],[V(b.max.x+o,b.min.y,b.max.z+o),V(b.max.x+o,b.max.y,b.max.z+o),Math.round(Wd)]];
+  dimLabels=[];for(const [a,c,v] of lines){seg(a,c);dimLabels.push({p:a.clone().add(c).multiplyScalar(0.5),t:v+' mm'})}
+  dimG.visible=$('#tDims').checked;scene.add(dimG);
+  $('#dimTxt').textContent=Math.round(L)+' × '+Math.round(Wd)+' × '+Math.round(H)+' mm'}
+function partLabels(){if(mode==='solid')return [];const g=G,a=[];
+  a.push({p:new THREE.Vector3(g.PI_X+6,0,g.PI_TOP),t:g.B.name},{p:new THREE.Vector3(g.CW_R,0,C.CAM_LENS_FROM_TOP+2),t:'Camera'},{p:new THREE.Vector3(0,0,P.lensDia/2+2),t:'30 D lens'},
+    {p:g.lcd.c.clone().add(new THREE.Vector3(0,0,C.SCR_H/2)),t:'Screen'},{p:new THREE.Vector3(0,0,-g.GRIP_LEN+P.pbL/2).applyMatrix4(g.gm),t:'Power bank'},{p:new THREE.Vector3(C.LENS_F,0,10),t:'Aerial image'});
+  if($('#tEye').checked)a.push({p:new THREE.Vector3(-C.LENS_TO_EYE-20,0,17),t:'Model eye'});return a}
+function updateLabels(){const box=$('#labels'),c=renderer.domElement,w=c.clientWidth,h=c.clientHeight;
+  const L=[...($('#tDims').checked?dimLabels.map(d=>Object.assign({dim:1},d)):[]),...partLabels()];
+  while(labelEls.length<L.length){const e=document.createElement('div');box.appendChild(e);labelEls.push(e)}
+  labelEls.forEach((e,i)=>{const d=L[i];if(!d){e.style.display='none';return}const v=d.p.clone().project(cam);
+    if(v.z>1){e.style.display='none';return}e.style.display='';e.className='lab'+(d.dim?' dim':'');e.textContent=d.t;
+    e.style.left=((v.x+1)/2*w)+'px';e.style.top=((1-v.y)/2*h)+'px'})}
+function kv(){const g=G,s=g.gsec(-40*g.fl);let per=0,prev=null;for(let j=0;j<=96;j++){const q=se(s.a,s.b,s.n,2*Math.PI*j/96);if(prev)per+=Math.hypot(q[0]-prev[0],q[1]-prev[1]);prev=q}
+  const items=[['Head',fmt(P.headW)+' × '+fmt(P.headH)+' mm'],['Barrel at lens','⌀ '+fmt(P.barrelD)+' mm'],['Grip around','≈ '+Math.round(per)+' mm'],['Back glass','tilted '+fmt(P.visorTilt)+'°']];
+  $('#kv').innerHTML=items.map(([a,b])=>`<div>${esc(a)}<b>${esc(b)}</b></div>`).join('')}
+function exportText(){const G0=derive(DEF),now=cadVars(P,G),old=cadVars(DEF,G0);
+  const lines=['# Aetheris slim case: sizes from the case sizer page ('+new Date().toLocaleDateString()+')','# Only the lines marked "# changed" differ from slim v2.'];
+  now.forEach(([k,v],i)=>{const s=pyVal(v),ch=s!==pyVal(old[i][1]);lines.push(k+' = '+s+(ch?'  # changed':''))});
+  $('#out').value=lines.join('\n');
+  const o={_tool:'aetheris-case-sizer',_sizer:P};now.forEach(([k,v])=>o[k]=r2(v));exportText.json='{\n'+Object.keys(o).map(k=>' '+JSON.stringify(k)+': '+JSON.stringify(o[k])).join(',\n')+'\n}';$('#outJs').value=exportText.json}
+
+// ===================== camera views =====================
+const VIEWS={three:[0.5,0.78,0.38],side:[0,1,0.02],back:[1,0.08,0.22],top:[0.02,0.001,1],left:[0.12,-1,0.18]};
+function setView(name,instant){const b=G.bb,c=b.getCenter(new THREE.Vector3()),r=b.getSize(new THREE.Vector3()).length()/2;
+  const dist=r/Math.tan(cam.fov*D2R/2)*(cam.aspect<1?1.45/cam.aspect*0.75:1.12),d=new THREE.Vector3(...VIEWS[name]).normalize();
+  const to=c.clone().addScaledVector(d,dist);document.querySelectorAll('[data-view]').forEach(e=>e.setAttribute('aria-pressed',String(e.dataset.view===name)));
+  if(instant||matchMedia('(prefers-reduced-motion: reduce)').matches){cam.position.copy(to);controls.target.copy(c);controls.update();need=true;return}
+  camAnim={t0:performance.now(),p0:cam.position.clone(),p1:to,c0:controls.target.clone(),c1:c}}
+
+function init(){
+  const cv=$('#c');renderer=new THREE.WebGLRenderer({canvas:cv,antialias:true,alpha:true});renderer.setPixelRatio(Math.min(2,devicePixelRatio));
+  renderer.outputEncoding=THREE.sRGBEncoding;renderer.localClippingEnabled=true;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.05;
+  scene=new THREE.Scene();cam=new THREE.PerspectiveCamera(30,1,1,6000);cam.up.set(0,0,1);
+  // soft studio light for reflections: a gradient dome with two bright panels
+  const env=new THREE.Scene(),dome=new THREE.Mesh(new THREE.SphereGeometry(100,32,16),new THREE.MeshBasicMaterial({side:THREE.BackSide,vertexColors:true}));
+  const dc=[],dp=dome.geometry.attributes.position;for(let i=0;i<dp.count;i++){const t=(dp.getY(i)/100+1)/2;dc.push(0.25+0.6*t,0.26+0.6*t,0.28+0.6*t)}dome.geometry.setAttribute('color',new THREE.Float32BufferAttribute(dc,3));env.add(dome);
+  for(const [x,y,z] of [[60,60,40],[-70,40,-30]]){const pnl=new THREE.Mesh(new THREE.PlaneGeometry(60,30),new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide}));pnl.position.set(x,y,z);pnl.lookAt(0,0,0);env.add(pnl)}
+  const pm=new THREE.PMREMGenerator(renderer);scene.environment=pm.fromScene(env,0.04).texture;
+  scene.add(new THREE.HemisphereLight(0xffffff,0x9098a0,0.35));const dl=new THREE.DirectionalLight(0xffffff,0.9);dl.position.set(200,300,500);scene.add(dl);
+  const dl2=new THREE.DirectionalLight(0xffffff,0.35);dl2.position.set(-300,-200,100);scene.add(dl2);
+  clipPlane=new THREE.Plane(new THREE.Vector3(0,-1,0),0);mats();SCREEN_TEX=screenTex();LOGO_TEX=logoTex();
+  controls=new THREE.OrbitControls(cam,cv);controls.enableDamping=false;controls.addEventListener('change',()=>{need=true;if(!camAnim)document.querySelectorAll('[data-view]').forEach(e=>e.setAttribute('aria-pressed','false'))});
+  const ro=new ResizeObserver(()=>{const w=cv.clientWidth,h=cv.clientHeight;if(!w||!h)return;renderer.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();need=true});ro.observe(cv);
+  const w=cv.clientWidth||800,h=cv.clientHeight||600;renderer.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();
+  build();setView('three',true);$('#loading').remove();
+  if(document.fonts)document.fonts.load('700 100px Inter').then(()=>{SCREEN_TEX.dispose();LOGO_TEX.dispose();SCREEN_TEX=screenTex();LOGO_TEX=logoTex();rebuildQ=true}).catch(()=>{});
+  const loop=t=>{requestAnimationFrame(loop);
+    if(rebuildQ){rebuildQ=false;build();need=true}
+    if(camAnim){const k=Math.min(1,(t-camAnim.t0)/450),e=k<.5?2*k*k:1-(-2*k+2)**2/2;cam.position.lerpVectors(camAnim.p0,camAnim.p1,e);controls.target.lerpVectors(camAnim.c0,camAnim.c1,e);controls.update();if(k>=1)camAnim=null;need=true}
+    if(mode==='cut'){const s=cam.position.y>=controls.target.y?-1:1;if(clipPlane.normal.y!==s){clipPlane.normal.set(0,s,0);need=true}}
+    if(flash){const k=(t-flash.t0)/1400;const on=k<1&&Math.floor(k*6)%2===0;for(const m of flash.m)m.emissive.setHex(on?0x1f9db5:(m.userData.em||0));if(k>=1){flash=null;colourParts()}need=true}
+    if(need){need=false;renderer.render(scene,cam);updateLabels()}};
+  requestAnimationFrame(loop)}
+
+// ===================== wiring =====================
+buildControls();syncControls();
+function changed(commit){syncControls();rebuildQ=true;save();if(commit)pushHist()}
+for(const c of ALL){const s=$('#s_'+c.k);
+  if(c.sel){s.addEventListener('change',()=>{pushHist();if(c.k==='bank'){const b=BANKS[+s.value];if(b){P.pbL=b[1];P.pbW=b[2];P.pbT=b[3]}s.value=''}else P[c.k]=c.k==='bed'?+s.value:s.value;changed()});continue}
+  const set=v=>{v=Math.max(c.min,Math.min(c.max,+v));if(!isFinite(v))return;c.set?c.set(P,v):P[c.k]=v;changed()};
+  s.addEventListener('pointerdown',pushHist);s.addEventListener('keydown',e=>{if(!e.repeat)pushHist()});
+  s.addEventListener('input',()=>set(s.value));
+  const n=$('#n_'+c.k);n.addEventListener('change',()=>{pushHist();set(n.value)})}
+$('#presets').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(b.id==='undo'){const s=hist.pop();if(s){P=Object.assign({},DEF,JSON.parse(s));changed()}return}
+  pushHist();P=Object.assign({},DEF,PRESETS[+b.dataset.pre].p);changed()});
+document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>G&&setView(b.dataset.view)));
+document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>{mode=b.dataset.mode;applyMode()}));
+$('#tDims').addEventListener('change',()=>{if(dimG)dimG.visible=$('#tDims').checked;need=true});
+$('#tGhost').addEventListener('change',()=>{if(ghost)ghost.visible=$('#tGhost').checked;need=true});
+$('#tEye').addEventListener('change',()=>{applyMode()});
+$('#statChip').addEventListener('click',()=>{$('#checksSec').scrollIntoView({behavior:'smooth',block:'start'})});
+$('#checks').addEventListener('click',e=>{const b=e.target.closest('[data-ck]');if(!b||!G)return;const c=checks.find(q=>q.id===b.dataset.ck);if(!c)return;
+  if(mode==='solid'&&c.pk.length&&!['halo','grip'].includes(c.pk[0])){mode='xray';applyMode()}
+  const ms=c.pk.flatMap(k=>parts[k]||[]).filter(m=>m.emissive&&m!==MAT.halo);ms.forEach(m=>m.userData.em=m.emissive.getHex());flash={t0:performance.now(),m:ms}});
+const copy=(txt,msg)=>{navigator.clipboard.writeText(txt).then(()=>{$('#cpMsg').textContent=msg},()=>{$('#cpMsg').textContent='Copy was blocked here: select the text below and copy it by hand.'})};
+$('#cpPy').addEventListener('click',()=>copy($('#out').value,'Python copied.'));
+$('#cpJs').addEventListener('click',()=>copy(exportText.json,'JSON copied. Save it as my_case.json next to the repo.'));
+$('#ldJs').addEventListener('click',()=>{try{const o=JSON.parse($('#inJs').value);const s=o._sizer||o;let n=0;pushHist();
+  for(const k in DEF)if(k in s&&typeof s[k]===typeof DEF[k]){P[k]=s[k];n++}
+  if(!n)throw new Error('no sizes');changed();$('#ldMsg').textContent='Loaded '+n+' sizes.'}catch(e){$('#ldMsg').textContent='That is not JSON copied from this page.'}});
+if(window.THREE&&THREE.OrbitControls){try{init()}catch(e){$('#loading').textContent='The 3D view could not start ('+e.message+').';console.error(e)}}
+else $('#loading').textContent='The 3D engine did not load. Check the connection and reload.';
+}
+</script>
+</body>
+</html>
