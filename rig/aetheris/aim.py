@@ -51,7 +51,7 @@ if RIG not in sys.path:
 from crop import erode, fill_rows, otsu_threshold  # noqa: E402
 
 S = th.SUPERSAMPLE
-VIEW_BOX = (8, 30, 192, 214)          # where the camera square sits on the 320 x 240 screen (x0, y0, x1, y1)
+VIEW_BOX = (10, 28, 194, 212)         # where the camera square sits on the 320 x 240 screen (x0, y0, x1, y1)
 VIEW = VIEW_BOX[2] - VIEW_BOX[0]      # 184 screen pixels
 ZOOM = 1.3                            # the square shows 1.3 x the circle's radius on each side of its centre
 WORK = 96                             # the image's outline is found on a 96 x 96 grey copy (fast on the Pi)
@@ -344,86 +344,87 @@ def chrome_version():
 
 
 def _meter(c, x0, x1, y, label, value, k, ok, marker=None):
-    """One measure: label, value text, a thin track with a fill (k = 0..1) or a marker (0..1), green when ok."""
-    from .screens import mix
-    col = th.ANSWER_COLOURS["clear"] if ok else th.ANSWER_COLOURS["unsure_refer"]
-    c.text(x0, y, label, 6.5, "semibold", th.FAINT, anchor="ls", tracking=0.8)
-    c.text(x1, y, value, 8.5, "medium", th.TEXT if ok else th.MUTED, anchor="rs")
-    c.rect(x0, y + 5, x1, y + 8, fill=th.LINE, radius=1.5)
+    """One measure as a list row: label and value on one line, a thin track under them with a fill (k = 0..1) or a
+    marker (0..1, with the OK band shaded); the value and the fill turn green when this measure is OK."""
+    from .screens import mix, section_label
+    good = th.ANSWER_COLOURS["clear"]
+    col = good if ok else th.ANSWER_COLOURS["unsure_refer"]
+    section_label(c, x0, y, label, fill=th.FAINT)
+    c.text(x1, y, value, 8.5, "medium", good if ok else th.TEXT, anchor="rs")
+    c.rect(x0, y + 5, x1, y + 7.5, fill=th.SURFACE_2, radius=1.2)
     if marker is not None:
         lo, hi = x0 + (x1 - x0) * 0.25, x0 + (x1 - x0) * 0.75     # the OK band in the middle
-        c.rect(lo, y + 5, hi, y + 8, fill=mix(th.ANSWER_COLOURS["clear"], th.BG, 0.65), radius=1.5)
+        c.rect(lo, y + 5, hi, y + 7.5, fill=mix(good, th.BG, 0.7), radius=1.2)
         mx = x0 + (x1 - x0) * max(0.0, min(1.0, marker))
-        c.rect(mx - 1.5, y + 3.5, mx + 1.5, y + 9.5, fill=col, radius=1)
+        c.rect(mx - 1.4, y + 3, mx + 1.4, y + 9.5, fill=col if not ok else good, radius=1)
     elif k > 0:
-        c.rect(x0, y + 5, x0 + (x1 - x0) * max(0.0, min(1.0, k)), y + 8, fill=col, radius=1.5)
+        c.rect(x0, y + 5, x0 + (x1 - x0) * max(0.0, min(1.0, k)), y + 7.5, fill=col, radius=1.2)
 
 
 def _draw_chrome(d):
-    from .screens import Canvas, footer, hint, top_bar
+    """Everything on the aim screen except the camera square: status bar (with the aiming light's state), the
+    state word, the four measures, and the soft keys."""
+    from .screens import Canvas, softkeys, top_bar
     c = Canvas()
     live = d.get("live", True)
-    fps = d.get("fps") or 0
-    right = d.get("print_id", "") + (f" · {fps:.0f} fps" if live and fps else "")
-    top_bar(c, d, right=right)
-    x0, y0, x1, y1 = VIEW_BOX
-    c.rect(x0 - 1, y0 - 1, x1 + 1, y1 + 1, fill=th.SURFACE, radius=11)
-    m = d.get("m") or {}
-    x, xr = 204, 310
-    if d.get("error"):
-        word, col = "CAMERA", th.ANSWER_COLOURS["refer"]
-    elif not live:
-        word, col = "PAUSED", th.MUTED
-    elif m.get("ready"):
-        word, col = "READY", th.ANSWER_COLOURS["clear"]
-    elif m.get("found"):
-        word, col = "ALIGN", th.ANSWER_COLOURS["unsure_refer"]
-    else:
-        word, col = "NO IMAGE", th.ANSWER_COLOURS["retake"]
-    size = 21
-    while size > 13 and c.text_width(word, size, "bold") > xr - x:
-        size -= 1
-    c.text(x, 56, word, size, "bold", col, anchor="ls")
-    if d.get("retake"):
-        c.text(x, 70, "RETAKE " + d.get("print_id", ""), 7.5, "semibold", th.ANSWER_COLOURS["retake"], anchor="ls",
-               tracking=0.8)
-    else:
-        sub = ("Light off" if not live else "Glow into the ring" if not m.get("ready") else "Press the trigger")
-        c.text(x, 70, sub, 8.5, "regular", th.MUTED, anchor="ls")
-    lim = AIM_LIMITS
-    if m.get("found") and live:
-        off, sz, foc, gl = m["offset"], m["size"], m.get("focus"), m["glare"]
-        _meter(c, x, xr, 92, "CENTRE", f"{100 * off:.0f}%", 1 - min(1.0, off / 0.4), off <= lim["offset"])
-        _meter(c, x, xr, 114, "SIZE", f"{100 * sz:.0f}%", 0, lim["size"][0] <= sz <= lim["size"][1],
-               marker=0.5 + (sz - 1.0) / 0.4)
-        if foc is None:                                    # still learning this print's best
-            _meter(c, x, xr, 136, "FOCUS", "\u2026", 0, False)
-        else:
-            _meter(c, x, xr, 136, "FOCUS", "best" if foc >= 0.9 else f"{100 * foc:.0f}%", foc, foc >= 0.9)
-        _meter(c, x, xr, 158, "GLARE", f"{100 * gl:.1f}%", min(1.0, gl / (4 * lim["glare"])), gl <= lim["glare"])
-    else:
-        for i, label in enumerate(("CENTRE", "SIZE", "FOCUS", "GLARE")):
-            _meter(c, x, xr, 92 + 22 * i, label, "–", 0, False)
-    if d.get("error"):
-        hint(c, x, 182, "TRIGGER", "capture")
-        hint(c, x, 201, "FOCUS", "try again")
-    elif live:
-        hint(c, x, 182, "TRIGGER", "capture")
-        hint(c, x, 201, "FOCUS", "light off")
-    else:
-        hint(c, x, 182, "FOCUS", "aim again")
-        hint(c, x, 201, "TRIGGER", "capture")
     light = d.get("light")
-    if (d.get("hot") or 0) >= HOT_C:
-        text = f"Pi hot ({d['hot']:.0f} °C): preview slowed"
+    # status bar: the print, and the aiming light (or a heat warning) instead of the old footer line
+    hot = (d.get("hot") or 0) >= HOT_C
+    if hot:
+        right = f"Pi hot {d['hot']:.0f} \u00b0C \u00b7 preview slowed"
     elif live and light is not None:
         left = d.get("left_s")
-        text = f"Aiming light {100 * light:.0f}%" + (f" · off in {max(0, left):.0f} s" if left is not None else "")
+        right = f"{d.get('print_id', '')} \u00b7 light {100 * light:.0f}%" + (
+            f" \u00b7 off in {max(0, left):.0f} s" if left is not None else "")
     elif not live and light is not None:
-        text = "Aiming light off · model eye only"
+        right = f"{d.get('print_id', '')} \u00b7 light off"
     else:
-        text = th.DISCLAIMER
-    footer(c, text)
+        right = d.get("print_id", "")
+    top_bar(c, d, right=right)
+    x0, y0, x1, y1 = VIEW_BOX
+    c.rect(x0 - 1, y0 - 1, x1 + 1, y1 + 1, fill=th.SURFACE, radius=8)
+    m = d.get("m") or {}
+    x, xr = 206, 310
+    if d.get("error"):
+        word, col, sub = "Camera", th.ANSWER_COLOURS["refer"], "Not responding"
+    elif not live:
+        word, col, sub = "Paused", th.MUTED, "Aiming light off"
+    elif m.get("ready"):
+        word, col, sub = "Ready", th.ANSWER_COLOURS["clear"], "Press the trigger"
+    elif m.get("found"):
+        word, col, sub = "Align", th.ANSWER_COLOURS["unsure_refer"], "Move glow into the ring"
+    else:
+        word, col, sub = "No image", th.ANSWER_COLOURS["retake"], "Light on? Print in place?"
+    c.circle(x + 4, 42, 4, fill=col)
+    c.text(x + 13, 42.5, word, 15, "semibold", th.TEXT, anchor="lm")
+    if d.get("retake"):
+        sub = "Retake " + d.get("print_id", "")
+    for i, ln in enumerate(c.wrap(sub, xr - x, 8.5, "regular")[:2]):
+        c.text(x, 64 + 11 * i, ln, 8.5, "regular",
+               th.ANSWER_COLOURS["retake"] if d.get("retake") else th.MUTED, anchor="ls")
+    c.line(x, 84, xr, 84, th.LINE)
+    lim = AIM_LIMITS
+    ys = (102, 128, 154, 180)
+    if m.get("found") and live:
+        off, sz, foc, gl = m["offset"], m["size"], m.get("focus"), m["glare"]
+        _meter(c, x, xr, ys[0], "Centre", f"{100 * off:.0f}%", 1 - min(1.0, off / 0.4), off <= lim["offset"])
+        _meter(c, x, xr, ys[1], "Size", f"{100 * sz:.0f}%", 0, lim["size"][0] <= sz <= lim["size"][1],
+               marker=0.5 + (sz - 1.0) / 0.4)
+        if foc is None:                                    # still learning this print's best
+            _meter(c, x, xr, ys[2], "Focus", "\u2026", 0, False)
+        else:
+            _meter(c, x, xr, ys[2], "Focus", "best" if foc >= 0.9 else f"{100 * foc:.0f}%", foc, foc >= 0.9)
+        _meter(c, x, xr, ys[3], "Glare", f"{100 * gl:.1f}%", min(1.0, gl / (4 * lim["glare"])), gl <= lim["glare"])
+    else:
+        for y, label in zip(ys, ("Centre", "Size", "Focus", "Glare")):
+            _meter(c, x, xr, y, label, "\u2013", 0, False)
+    c.text(x, 204, "Model eye only", 7.5, "regular", th.FAINT, anchor="ls")
+    if d.get("error"):
+        softkeys(c, left=("FOCUS", "Try again"), right=("TRIGGER", "Capture"))
+    elif live:
+        softkeys(c, left=("FOCUS", "Light off"), right=("TRIGGER", "Capture"))
+    else:
+        softkeys(c, left=("FOCUS", "Aim again"), right=("TRIGGER", "Capture"))
     return c.finish()
 
 
@@ -442,7 +443,7 @@ def _chrome_keys(d):
 def _round_mask():
     if "m" not in _mask:
         big = Image.new("L", (VIEW * S, VIEW * S), 0)
-        ImageDraw.Draw(big).rounded_rectangle((0, 0, VIEW * S - 1, VIEW * S - 1), radius=10 * S, fill=255)
+        ImageDraw.Draw(big).rounded_rectangle((0, 0, VIEW * S - 1, VIEW * S - 1), radius=8 * S, fill=255)
         _mask["m"] = big.resize((VIEW, VIEW), Image.Resampling.LANCZOS)
     return _mask["m"]
 
@@ -464,7 +465,7 @@ def _draw_view(d, t):
     c = (n - 1) / 2
     R = n / (2 * ZOOM)
     ready = m.get("ready") and live
-    col = th.ANSWER_COLOURS["clear"] if ready else th.ACCENT
+    col = th.ANSWER_COLOURS["clear"] if ready else mix(th.TEXT, th.BG, 0.15)
     if not live or d.get("error"):
         col = th.FAINT
     w = 2 * S if ready else int(1.5 * S)
@@ -498,7 +499,7 @@ def _draw_view(d, t):
         overlay = Image.new("RGBA", (n, n), (0, 0, 0, 0))
         od = ImageDraw.Draw(overlay)
         od.rounded_rectangle((n / 2 - 62 * S, n / 2 - 15 * S, n / 2 + 62 * S, n / 2 + (17 if sub else 9) * S),
-                             radius=7 * S, fill=mix(th.BG, (0, 0, 0), 0.3) + (215,))
+                             radius=6 * S, fill=th.SURFACE + (230,), outline=th.LINE, width=S)
         od.text((n / 2, n / 2 - 3 * S), msg, font=th.font(11, "semibold"), fill=th.TEXT, anchor="mm")
         if sub:
             od.text((n / 2, n / 2 + 9 * S), sub, font=th.font(8.5, "regular"), fill=th.MUTED, anchor="mm")

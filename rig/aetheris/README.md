@@ -7,6 +7,28 @@ diagnosis. Wiring and Pi set-up: `rig/PI_SETUP.md` section 7.
 
 ![Aiming](previews/aim_sheet.jpg)
 
+## The look (restyled 2026-12-08)
+
+The first version looked like a concept render (neon cyan, glowing rings, spinning arcs, a spaced-out wordmark,
+key-cap hints scattered over each screen). The restyle aims at a clinical instrument instead, and keeps every
+screen's behaviour, the buttons and the CSV output as they were (`check` 39/39):
+
+- Three fixed bands on every screen, as patient monitors have: a status bar (mark, AETHERIS, a DEMO tag; the print,
+  times and the aiming light on the right), the content, and a soft-key bar that says what the two physical buttons do
+  on THIS screen (FOCUS on the left, TRIGGER on the right, the main action filled).
+- Neutral near-black greys, hairline dividers, no glows; colour only for meaning. Each answer has its own icon
+  (check, !, ?, circular arrow) as well as its colour and word, so colour is never the only cue.
+- The photo as a square tile (the processed photo is square, black outside the eye) instead of a disc in a glowing
+  ring; the score on a segmented Clear | Unsure | Refer scale with the answer's segment filled and a pointer.
+- Grouped list rows for the menu, big numbers under small spaced labels for the session summary, list-row meters on
+  the aiming screen with a plain status dot.
+
+References studied on Mobbin (real shipped apps): Apple Health's assessment results (segmented scale with the result
+named on it), Noom and Cal AI (labelled range bars), WHOOP (tinted status chips, range bars per marker), Oura and
+Garmin Connect (small capital labels over large numbers, flat dark panels, hairlines), Stoic and DICE settings (dark
+grouped list rows), and the Qantas / Revolut (Onfido) / Grab card scanners (a single instruction, a quality warning
+with an icon). The web results page (`src/screenings.html`) uses the same palette, mark and answer words.
+
 ## Try it
 
 ```
@@ -100,7 +122,7 @@ Light and heat:
   light (invisible; the pupil stays open), a camera without an IR-cut filter (Camera Module 3 **NoIR**, not the standard
   module in the v1 parts) and a light-safety assessment (ISO 15004-2) before anyone's eye goes in front of it.
 - Heat: the v1 LED takes ~9 mA (~45 mW with its resistor): nothing to worry about even at full. The Pi's CPU works
-  harder while previewing; above 75 °C the preview slows to 5 frames/s and the footer says so (the Pi 4 throttles
+  harder while previewing; above 75 °C the preview slows to 5 frames/s and the status bar says so (the Pi 4 throttles
   itself at 80 °C).
 
 How it keeps up on the Pi 4 (estimates from `bench` in the cloud, NOT yet measured on the Pi):

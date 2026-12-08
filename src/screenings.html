@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Retna.Ai rig screen</title>
 <!--
-  Result screen for the Retna.Ai bench rig (v2: retina-centred design).
+  Result screen for the Retna.Ai bench rig (v3, 2026-12-08: restyled to match the Aetheris handheld screen).
 
-  The scanned fundus photo is the centre of every screen, shown as a round retina image with a coloured
-  ring for the outcome. If no photo is given, a drawn retina (SVG, made in code below) stands in.
+  The scanned fundus photo is the centre of every screen, shown as a square tile (black outside the eye, as
+  the processed photo is), with the answer as a coloured word and icon. If no photo is given, a drawn retina (SVG, made in code below) stands in.
 
   Answers match rig/rig_screen.py (answers.csv): clear / refer / unsure_refer / retake
   (screen.py's "cannot_read" is accepted as retake).
@@ -30,72 +30,86 @@
   Bench demo on PRINTS in a model eye: never a diagnosis, never for a real person's eye.
 -->
 <style>
+  /* v3 look (2026-12-08): matches the Aetheris handheld screen (rig/aetheris/theme.py). A clinical-instrument
+     style: neutral near-black, hairline dividers, Inter, colour only for meaning (the answer), no glows.
+     Layout and every id / class used by the script below are unchanged. */
   :root {
-    --bg: #07090d;
-    --panel: #10141b;
-    --line: #1d232d;
-    --text: #f2ede8;
-    --muted: #8f97a3;
-    --warm: #f0a35e;            /* the retina's own orange, used as the brand colour */
-    --accent: var(--warm);      /* changed per state */
+    --bg: #0a0b0d;
+    --panel: #16181b;          /* theme.SURFACE */
+    --panel-2: #212428;        /* theme.SURFACE_2 */
+    --line: #2e3238;           /* theme.LINE */
+    --text: #eceef0;
+    --muted: #9aa0a8;
+    --faint: #666c74;
+    --brand: #56b6c8;          /* theme.ACCENT, the brand teal */
+    --accent: var(--brand);    /* changed per state */
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body { height: 100%; }
   body {
-    background:
-      radial-gradient(ellipse at 28% 50%, rgba(240, 163, 94, 0.08), transparent 60%),
-      var(--bg);
+    background: var(--bg);
     color: var(--text);
-    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-family: Inter, "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-feature-settings: "tnum" 1;          /* numbers line up (scores, times) */
+    -webkit-font-smoothing: antialiased;
     overflow: hidden;
     cursor: none;
   }
 
-  /* ---------- Layout: retina on the left, words on the right (stacks on a tall screen) ---------- */
+  /* ---------- Layout: status bar / photo + words / footer (stacks on a tall screen) ---------- */
   #app {
     height: 100vh;
     display: grid;
     grid-template-rows: auto 1fr auto;
-    padding: 3vh 4vw;
-    gap: 2vh;
   }
   header, footer {
     display: flex; justify-content: space-between; align-items: center;
-    font-size: 2.4vmin; color: var(--muted); letter-spacing: 0.04em;
+    padding: 1.6vmin 4vw;
+    font-size: 2.2vmin; color: var(--muted);
+    background: var(--panel);
   }
-  .brand { font-weight: 800; color: var(--text); letter-spacing: 0.18em; }
-  .brand span { color: var(--warm); }
+  header { border-bottom: 1px solid var(--line); }
+  footer { border-top: 1px solid var(--line); color: var(--faint); }
+  .brand {
+    display: flex; align-items: center; gap: 1.4vmin;
+    font-weight: 600; color: var(--text); letter-spacing: 0.14em;
+  }
+  /* the Aetheris mark: a ring and a pupil dot */
+  .brand::before {
+    content: ""; width: 2.2vmin; height: 2.2vmin; border-radius: 50%;
+    border: 0.35vmin solid var(--brand);
+    background: radial-gradient(circle, var(--brand) 0 32%, transparent 34%);
+  }
+  .brand::after {
+    content: "DEMO"; font-size: 1.5vmin; font-weight: 600; letter-spacing: 0.08em; color: var(--muted);
+    border: 1px solid var(--faint); border-radius: 0.6vmin; padding: 0.2vmin 0.8vmin;
+  }
   main {
     display: grid;
     grid-template-columns: auto 1fr;
     align-items: center;
     gap: 5vw;
+    padding: 3vh 4vw;
     min-height: 0;
   }
   @media (max-aspect-ratio: 1/1) {
-    main { grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 3vh; }
-    .info { align-items: center; }
+    main { grid-template-columns: 1fr; justify-items: center; gap: 3vh; }
   }
 
-  /* ---------- The retina ---------- */
+  /* ---------- The photo: a square tile, black outside the eye, hairline frame ---------- */
   .eye {
     position: relative;
     width: min(62vh, 44vw);
     aspect-ratio: 1;
   }
-  @media (max-aspect-ratio: 1/1) { .eye { width: min(42vh, 78vw); } }
-
-  /* coloured ring + glow = the outcome */
+  @media (max-aspect-ratio: 1/1) { .eye { width: min(42vh, 86vw); } }
   .eye::before {
-    content: ""; position: absolute; inset: -2.2%;
-    border-radius: 50%;
-    border: 0.9vmin solid var(--accent);
-    box-shadow: 0 0 6vmin -1vmin var(--accent), inset 0 0 3vmin -1vmin var(--accent);
-    transition: border-color 0.4s, box-shadow 0.4s;
+    content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+    border-radius: 1.6vmin; border: 1px solid var(--line);
   }
   .disc {
     position: absolute; inset: 0;
-    border-radius: 50%;
+    border-radius: 1.6vmin;
     overflow: hidden;
     background: #000;
   }
@@ -103,111 +117,117 @@
     width: 100%; height: 100%; object-fit: cover; display: block;
     transition: filter 0.5s, transform 0.5s;
   }
+  .disc svg { clip-path: circle(48% at 50% 50%); }   /* the drawn retina: a disc on black, like a real photo */
   /* overlays drawn on top of the retina */
   .overlay { position: absolute; inset: 0; border-radius: 50%; pointer-events: none; }
 
   /* Aiming: dimmed look + reticle */
   .state-aiming .disc img, .state-aiming .disc svg { filter: grayscale(1) brightness(0.55) contrast(1.2); }
   .reticle { display: none; }
-  .state-aiming .reticle { display: block; animation: breathe 2s ease-in-out infinite; }
-  @keyframes breathe { 50% { opacity: 0.45; } }
+  .state-aiming .reticle { display: block; }
 
-  /* Scanning: a sweep going round the retina */
+  /* Scanning: a thin progress line under the photo instead of a glowing sweep */
   .sweep { display: none; }
   .state-scanning .sweep {
-    display: block;
-    background: conic-gradient(from 0deg, transparent 0 75%, rgba(240,163,94,0.05) 80%, rgba(255,214,170,0.55) 100%);
-    animation: spin 1.8s linear infinite;
+    display: block; inset: auto 0 -2.2vmin 0; height: 0.5vmin; border-radius: 1vmin;
+    background: linear-gradient(90deg, transparent 0 30%, var(--brand) 30% 60%, transparent 60%) var(--panel-2);
+    background-size: 200% 100%;
+    animation: slide 1.4s linear infinite;
   }
-  .state-scanning .disc img, .state-scanning .disc svg { filter: brightness(0.8); }
-  @keyframes spin { to { transform: rotate(360deg); } }
+  .state-scanning .disc img, .state-scanning .disc svg { filter: brightness(0.85); }
+  @keyframes slide { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
   /* Retake: the photo shows the problem (set from JavaScript per reason) */
   .glare {
     display: none;
     background: radial-gradient(circle at 42% 40%, rgba(255,255,255,0.95) 0 6%, rgba(255,255,255,0.35) 14%, transparent 30%);
   }
+  /* the answer's icon, as on the device: a small filled disc in the photo's corner */
   .badge {
-    position: absolute; right: 2%; bottom: 2%;
-    width: 22%; aspect-ratio: 1; border-radius: 50%;
+    position: absolute; right: 2.5%; bottom: 2.5%; z-index: 3;
+    width: 13%; aspect-ratio: 1; border-radius: 50%;
     background: var(--accent); color: var(--bg);
     display: flex; align-items: center; justify-content: center;
-    font-size: 7vmin; font-weight: 800;
-    box-shadow: 0 0 0 0.8vmin var(--bg);
-    transition: background 0.4s;
+    font-size: 4.2vmin; font-weight: 700;
+    box-shadow: 0 0 0 0.6vmin var(--bg);
+    transition: background 0.3s;
   }
   .badge:empty { display: none; }
 
   /* ---------- Words ---------- */
   .info { display: flex; flex-direction: column; gap: 2.2vh; align-items: flex-start; max-width: 46vw; }
-  @media (max-aspect-ratio: 1/1) { .info { max-width: 90vw; } }
+  @media (max-aspect-ratio: 1/1) { .info { max-width: 90vw; width: 100%; } }
+  /* the state / answer: a dot and a word in the answer's colour (no outline pill) */
   .pill {
-    font-size: 2.3vmin; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
-    padding: 0.8vmin 2vmin; border-radius: 99px;
-    color: var(--accent); border: 0.3vmin solid var(--accent);
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    display: flex; align-items: center; gap: 1.2vmin;
+    font-size: 2.2vmin; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--accent);
   }
-  #title  { font-size: 7.4vmin; font-weight: 800; line-height: 1.05; }
-  #detail { font-size: 3.6vmin; line-height: 1.35; color: var(--text); opacity: 0.92; }
+  .pill::before { content: ""; width: 1.4vmin; height: 1.4vmin; border-radius: 50%; background: var(--accent); }
+  #title  { font-size: 6.4vmin; font-weight: 600; line-height: 1.1; letter-spacing: -0.01em; }
+  #detail { font-size: 3.2vmin; line-height: 1.4; color: var(--muted); }
   .next {
     width: 100%;
-    background: var(--panel); border: 0.25vmin solid var(--line);
-    border-left: 0.8vmin solid var(--accent);
+    background: var(--panel); border: 1px solid var(--line);
     border-radius: 1.4vmin; padding: 2vmin 2.4vmin;
   }
   .next:empty { display: none; }
-  .next b { display: block; font-size: 2.1vmin; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.8vmin; }
-  .next p { font-size: 3vmin; line-height: 1.35; }
-  /* ---------- Eye picker (left / right), shown on the Ready screen ---------- */
-  .eye-pick { display: none; gap: 2vmin; width: 100%; }
+  .next b { display: block; font-size: 1.8vmin; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase;
+            color: var(--faint); margin-bottom: 0.8vmin; }
+  .next p { font-size: 2.8vmin; line-height: 1.4; }
+  /* ---------- Eye picker (left / right), shown on the Ready screen: a segmented control ---------- */
+  .eye-pick { display: none; gap: 0; width: 100%; background: var(--panel); border: 1px solid var(--line);
+              border-radius: 1.6vmin; padding: 0.6vmin; }
   .state-idle .eye-pick { display: flex; }
   .eye-btn {
     flex: 1;
     cursor: pointer;                       /* body hides the cursor; buttons still work by touch or click */
-    font: inherit; color: var(--text);
-    background: var(--panel);
-    border: 0.35vmin solid var(--line); border-radius: 1.6vmin;
-    padding: 2.2vmin 2vmin;
-    display: flex; flex-direction: column; align-items: center; gap: 0.6vmin;
-    transition: border-color 0.2s, background 0.2s, transform 0.1s;
+    font: inherit; color: var(--muted);
+    background: transparent;
+    border: 0; border-radius: 1.1vmin;
+    padding: 2vmin 2vmin;
+    display: flex; flex-direction: column; align-items: center; gap: 0.5vmin;
+    transition: background 0.2s, color 0.2s;
   }
-  .eye-btn:active { transform: scale(0.97); }
-  .eye-btn .big  { font-size: 4.2vmin; font-weight: 800; }
-  .eye-btn .code { font-size: 2.2vmin; letter-spacing: 0.16em; color: var(--muted); }
-  .eye-btn .key  { font-size: 1.9vmin; color: var(--muted); }
-  .eye-btn.selected {
-    border-color: var(--warm);
-    background: color-mix(in srgb, var(--warm) 14%, var(--panel));
-    box-shadow: 0 0 3vmin -1vmin var(--warm);
-  }
-  .eye-btn.selected .code { color: var(--warm); }
+  .eye-btn:active { transform: scale(0.98); }
+  .eye-btn .big  { font-size: 3.4vmin; font-weight: 600; }
+  .eye-btn .code { font-size: 1.9vmin; font-weight: 600; letter-spacing: 0.14em; color: var(--faint); }
+  .eye-btn .key  { font-size: 1.7vmin; color: var(--faint); }
+  .eye-btn.selected { background: var(--panel-2); color: var(--text); }
+  .eye-btn.selected .code { color: var(--brand); }
 
   /* eye chip in the header, on every screen once an eye is chosen */
   .head-right { display: flex; align-items: center; gap: 2vmin; }
   #eyeChip {
-    font-weight: 700; letter-spacing: 0.12em; color: var(--text);
-    border: 0.25vmin solid var(--line); border-radius: 99px; padding: 0.4vmin 1.6vmin;
+    font-weight: 600; letter-spacing: 0.1em; color: var(--text);
+    border: 1px solid var(--line); border-radius: 0.6vmin; padding: 0.3vmin 1.2vmin;
   }
   #eyeChip:empty { display: none; }
 
-  .stats { display: flex; gap: 1.4vmin; flex-wrap: wrap; }
+  /* facts about the result as one grouped row with hairline separators (label above, value below) */
+  .stats { display: flex; width: 100%; background: var(--panel); border: 1px solid var(--line);
+           border-radius: 1.4vmin; overflow: hidden; }
+  .stats:empty { display: none; }
   .stat {
-    background: var(--panel); border: 0.25vmin solid var(--line); border-radius: 1.2vmin;
-    padding: 1.2vmin 2vmin; font-size: 2.3vmin; color: var(--muted);
+    flex: 1; padding: 1.4vmin 2vmin; font-size: 1.7vmin; font-weight: 600; letter-spacing: 0.1em;
+    text-transform: uppercase; color: var(--faint);
+    display: flex; flex-direction: column; gap: 0.5vmin;
   }
-  .stat strong { color: var(--text); font-family: ui-monospace, Consolas, monospace; margin-left: 0.8vmin; }
+  .stat + .stat { border-left: 1px solid var(--line); }
+  .stat strong { color: var(--text); font-size: 2.8vmin; font-weight: 500; letter-spacing: 0; text-transform: none;
+                 margin-left: 0; }
 
-  /* ---------- State colours ---------- */
-  .state-idle     { --accent: #f0a35e; }
-  .state-aiming   { --accent: #b48cff; }
-  .state-scanning { --accent: #ffcf99; }
-  .state-clear    { --accent: #46c46e; }
-  .state-refer    { --accent: #ff5d52; }
-  .state-unsure   { --accent: #f2b33d; }
-  .state-retake   { --accent: #5aa9ff; }
-  .state-error    { --accent: #8b949e; }
+  /* ---------- State colours (the device's answer colours) ---------- */
+  .state-idle     { --accent: #56b6c8; }
+  .state-aiming   { --accent: #9aa0a8; }
+  .state-scanning { --accent: #56b6c8; }
+  .state-clear    { --accent: #34be7a; }
+  .state-refer    { --accent: #ec5454; }
+  .state-unsure   { --accent: #eea634; }
+  .state-retake   { --accent: #809ccc; }
+  .state-error    { --accent: #9aa0a8; }
 
-  #demo-help { position: fixed; top: 1.2vh; left: 50%; transform: translateX(-50%); font-size: 2vmin; color: var(--muted); display: none; }
+  #demo-help { position: fixed; bottom: 7vh; left: 50%; transform: translateX(-50%); font-size: 1.8vmin; color: var(--faint); display: none; }
 </style>
 </head>
 <body>
@@ -226,7 +246,7 @@
       <div class="overlay glare" id="glare"></div>
       <div class="overlay sweep"></div>
       <svg class="overlay reticle" viewBox="0 0 100 100" aria-hidden="true">
-        <g fill="none" stroke="#d9c7ff" stroke-width="0.5">
+        <g fill="none" stroke="#eceef0" stroke-opacity="0.8" stroke-width="0.4">
           <circle cx="50" cy="50" r="14"/><circle cx="50" cy="50" r="30" stroke-dasharray="2 3"/>
           <line x1="50" y1="2" x2="50" y2="30"/><line x1="50" y1="70" x2="50" y2="98"/>
           <line x1="2" y1="50" x2="30" y2="50"/><line x1="70" y1="50" x2="98" y2="50"/>
@@ -345,20 +365,20 @@ function drawRetinaSVG(seed = 7) {
 // =============================================================================================
 const ANSWERS = {
   clear: {
-    cls: "state-clear", pill: "Result", badge: "✓",
+    cls: "state-clear", pill: "Clear", badge: "✓",
     title: "No referable DR seen",
     detail: "No signs that need a referral were found on this print.",
     next: "Scan the next print.",
   },
   refer: {
-    cls: "state-refer", pill: "Result", badge: "!",
-    title: "Refer",
+    cls: "state-refer", pill: "Refer", badge: "!",
+    title: "Referable DR likely",
     detail: "Signs of referable diabetic retinopathy are likely on this print.",
     next: "Record the print ID. In a real clinic this would go to an eye specialist.",
   },
   unsure_refer: {
-    cls: "state-unsure", pill: "Result", badge: "?",
-    title: "Unsure — treat as refer",
+    cls: "state-unsure", pill: "Unsure", badge: "?",
+    title: "Borderline: treat as refer",
     detail: "The model could not decide, or its views of the photo disagreed.",
     next: "Count this print as a referral. A retake can help if the photo looks uneven.",
   },
