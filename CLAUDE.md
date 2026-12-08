@@ -390,6 +390,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   (~256 mm bed); whole case ~245 x 72 x 241 mm since the 2026-12-07 slim-down (head hugs the upright Pi 4). v0 (boxes) and v1 (revolved barrel + rounded box) are in git history.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
+- `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's
+  training and EyeQ photos; never a test-patient photo) into tars of at most `--max-mb` for `/mnt/project-files/`, with
+  each folder's preprocess.json and a manifest.json, so cloud jobs (2026-12-05) check preprocessing as on the laptop.
 - `bench.py`: speed test that times GPU-only training steps, image loading only (4 and 8 helpers) and both
   together, to find what limits training speed on a machine (~3-4 min; stop training first). `--aug strong` times
   the exp17 augmentation.

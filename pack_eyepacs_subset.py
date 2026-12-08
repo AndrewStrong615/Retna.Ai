@@ -21,14 +21,13 @@ folders' preprocess.json, so the cloud can check the preprocessing like the lapt
 manifest.json (in the first tar and next to the tars) lists every file and the 8,000 in order.
 
 Usage on the laptop (PowerShell), from the repo folder; defaults are the laptop's paths:
-    git show origin/claude/project-thread-6qtvto:pack_eyepacs_subset.py | .\\.venv\\Scripts\\python.exe -
+    .\\.venv\\Scripts\\python.exe pack_eyepacs_subset.py
 Writes %USERPROFILE%\\retina-data\\cloud_upload\\eyepacs_*.tar (each at most --max-mb).
 """
 
 import argparse
 import json
 import os
-import sys
 import tarfile
 
 import numpy as np
