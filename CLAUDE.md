@@ -382,8 +382,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   into left/right halves (all M3 screw heads on the left, each under a flush white plug; 1 mm V-groove along the seam: each half's outside edge chamfered 0.5 mm).
   Also (2026-12-07, "premium" pass): metal-look accent ring behind the eyecup, "AETHERIS" (the product name) inlaid in black on the head's right side (logo_inlay),
   "30 D" on the hatch; eyecup and grip pads meant for black TPU. Head: Camera Module 3 on the camera wall, Pi 4 upright behind
-  it, 2-inch LCD + focus button on the visor; grip: slim power bank + a trigger panel (the grip's own front surface raised
-  3.5 mm, pressed in, tips on a hidden 3 mm pin; its tab clicks a KW11-size lever microswitch at ~3 degrees; ledge = rest
+  it, 2-inch LCD + focus button on the visor; grip: slim power bank + a sculpted black trigger (since 2026-12-08: curved finger rest
+  with grip grooves sweeping into a 13.5 mm lip, `TRIGGER_PROFILE`; pressed in, tips on a hidden 3 mm pin; its tab clicks a KW11-size lever microswitch at ~3 degrees; ledge = rest
   stop; the loop handle was removed 2026-12-07 at Andrew's request). Every size is a named variable (MEASURE
   ones first); `--params my_case.json` replaces any of them and `derive()` recomputes the derived sizes (2026-12-08). `hardware/case_sizer.html`:
   a three.js page with sliders over the same numbers, the bought parts inside, 17 fit checks (about 1 mm) and Copy JSON/Python for `--params`. `python hardware/handheld_case.py` writes print-ready STL + STEP per part and an assembly STEP to

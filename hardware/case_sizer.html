@@ -150,7 +150,8 @@ textarea{width:100%;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,mo
 const C={FIT:0.3,FELT:1,LENS_TO_EYE:45,CAM_W:25,CAM_H:23.86,CAM_LENS_FROM_TOP:9.46,CAM_LENS_LEN:10.5,CAM_BOSS_H:2,LED_ABOVE_AXIS:14,
   TUBE_IN:44,HOOD_IN:46,TUBE_IN_HEAD_R:25,NOSE_R:27,NOSE_FRONT:-35,NOSE_LEN:9,VISOR_INSET:3.5,HALO_W:6,HALO_DEPTH:2,HALO_LED_R:26,
   PI_STANDOFF:10,PI_PCB_T:1.5,SCR_W:58,SCR_H:35,SCR_AW:40.8,SCR_AH:30.6,SCR_THICK:7,MAGNET_DIA:5,BUTTON_HOLE:12,PB_ROUND:6,
-  GRIP_TOP_ZONE:30,TRIGGER_W:20,TRIGGER_TOP:-11.5,TRIGGER_BOTTOM:-46,TRIGGER_ROUND:8,TRIGGER_PROUD:3.5,HEAD_BOSS_R:4.5,
+  GRIP_TOP_ZONE:30,TRIGGER_W:20,TRIGGER_TOP:-11.5,TRIGGER_BOTTOM:-46,TRIGGER_ROUND:8,
+  TRIGGER_PROFILE:[[-11.5,5],[-16,4],[-24,4],[-31,6],[-37,10],[-42,13.5],[-46,12.5]],HEAD_BOSS_R:4.5,
   LENS_F:33.3,CAM_MIN_FOCUS:100};
 const GRIP0=[[14,32,28,3.2,0],[-8,25.5,23,3.3,0],[-40,23,21.8,3.4,-0.5],[-91,22.8,21.6,3.4,-0.5],[-128,23.8,22.2,3.3,0.5],[-145,26.5,23.5,3,1.5]];
 const BOARDS={pi4:{name:'Pi 4',L:85,W:56,hdx:58,hdy:49},zero:{name:'Pi Zero 2 W',L:65,W:30,hdx:58,hdy:23}};
@@ -179,7 +180,7 @@ const GROUPS=[
   {k:'camDist',l:'Lens to camera',min:110,max:170,st:0.5,u:'mm',h:'Moves the whole head; rig used 13–14 cm'},
   {k:'lensDia',l:'30 D lens ring diameter',min:40,max:70,st:0.5,u:'mm',h:'MEASURE dad’s lens'},
   {k:'lensThick',l:'30 D lens ring thickness',min:8,max:26,st:0.5,u:'mm',h:'MEASURE'}]},
- {t:'Grip',p:'The power bank sits inside; the trigger panel is on its front.',c:[
+ {t:'Grip',p:'The power bank sits inside; the curved black trigger is on its front.',c:[
   {k:'gripAngle',l:'Grip lean',min:-5,max:25,st:0.5,u:'°'},
   {k:'gripLen',l:'Grip length',min:100,max:200,st:0.5,u:'mm',h:'Top of grip frame to the foot'},
   {k:'gripDepth',l:'Grip front-to-back',min:30,max:76,st:0.2,u:'mm'},
@@ -315,6 +316,16 @@ function bodyRings(G,inset,x0,clampInset){const M=144,rings=[];
   for(const x of xSamples(x0,G.xEnd,1.25,keys)){const s=G.sec(x),r=[];
     for(let j=0;j<M;j++){const [u,v]=se(s.a-inset,s.b-inset,s.n,2*Math.PI*(j+0.5)/M);const z=s.zc+v;r.push([visorClampX(G,x,z,clampInset),u,z])}
     rings.push(r)}return {rings,M}}
+// the trigger's side profile: how far its front stands out of the grip at height z
+// (a smooth curve through C.TRIGGER_PROFILE that never overshoots, as smooth_curve in the CAD)
+function trigProud(z){const P=[...C.TRIGGER_PROFILE].sort((a,b)=>a[0]-b[0]),n=P.length,zs=P.map(p=>p[0]),vs=P.map(p=>p[1]);
+  const d=[];for(let i=0;i<n-1;i++)d.push((vs[i+1]-vs[i])/(zs[i+1]-zs[i]));
+  const m=[d[0]];for(let i=1;i<n-1;i++)m.push(d[i-1]*d[i]<=0?0:(d[i-1]+d[i])/2);m.push(d[n-2]);
+  for(let i=0;i<n-1;i++){if(d[i]===0){m[i]=m[i+1]=0;continue}const a=m[i]/d[i],b=m[i+1]/d[i];
+    if(a*a+b*b>9){const t=3/Math.sqrt(a*a+b*b);m[i]=t*a*d[i];m[i+1]=t*b*d[i]}}
+  z=Math.min(Math.max(z,zs[0]),zs[n-1]);let i=0;while(i<n-2&&z>zs[i+1])i++;
+  const h=zs[i+1]-zs[i],t=(z-zs[i])/h;
+  return (2*t**3-3*t**2+1)*vs[i]+(t**3-2*t**2+t)*h*m[i]+(-2*t**3+3*t**2)*vs[i+1]+(t**3-t**2)*h*m[i+1]}
 function gripGeo(G,P,inset,colored){const M=160,rings=[],L=P.gripLen,keys=[C.TRIGGER_TOP,C.TRIGGER_BOTTOM,-22,-126*G.fl];
   const zs=xSamples(-L,14,1.25,keys).reverse();
   const rr=C.TRIGGER_ROUND,tw=C.TRIGGER_W/2,tz0=C.TRIGGER_BOTTOM,tz1=C.TRIGGER_TOP;
@@ -323,10 +334,21 @@ function gripGeo(G,P,inset,colored){const M=160,rings=[],L=P.gripLen,keys=[C.TRI
   const col=[];
   for(const z of zs){const s=G.gsec(z);let sh=0;const zb=-L;if(!inset&&z<zb+6){const q=zb+6-z;sh=6-Math.sqrt(Math.max(0,36-q*q))}
     const r=[];for(let j=0;j<M;j++){const [u,v]=se(s.a-inset-sh,s.b-inset-sh,s.n,Math.PI/2+2*Math.PI*(j+0.5)/M);let x=s.sh+u,c=WHITE;
-      if(colored){if(u<0&&inRR(v,z,-tw,tw,tz0,tz1,rr)){x-=C.TRIGGER_PROUD;c=BLACK}
+      if(colored){if(u<0&&inRR(v,z,-tw,tw,tz0,tz1,rr))c=BLACK
         else if(ab(v)>s.b*0.35&&inRR(x,z,px0,px1,pz0,pz1,11))c=BLACK}
       r.push([x,v,z]);col.push(c)}rings.push(r)}
   let k=0;const g=loft(rings,M,true,true,()=>col[k++]||WHITE);g.applyMatrix4(G.gm);g.computeVertexNormals();return g}
+// the trigger as its own black part: the side profile (front = the grip's front
+// moved forwards by trigProud, back 4 mm inside the skin), pushed across the
+// trigger's width with rounded edges, placed in the grip's frame
+function triggerGeo(G){const sh=new THREE.Shape(),N=40,t0=C.TRIGGER_TOP,t1=C.TRIGGER_BOTTOM,e=1;
+  const fx=z=>{const s=G.gsec(z);return s.sh-s.a-trigProud(z)};
+  for(let i=0;i<=N;i++){const z=t0+(t1-t0)*i/N,x=fx(z)+e;i?sh.lineTo(x,z):sh.moveTo(x,z)}
+  const s1=G.gsec(t1),s0=G.gsec(t0);sh.lineTo(s1.sh-s1.a+4,t1+e);sh.lineTo(s0.sh-s0.a+4,t0-e);sh.closePath();
+  const g=new THREE.ExtrudeGeometry(sh,{depth:C.TRIGGER_W-2*e,bevelEnabled:true,bevelThickness:e,bevelSize:e,bevelSegments:3,curveSegments:4});
+  // shape (x, z) + extrusion -> grip frame (x, y, z): y runs across, centred
+  g.applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(1,0,0),new THREE.Vector3(0,0,1),new THREE.Vector3(0,-1,0)));
+  g.translate(0,C.TRIGGER_W/2-e,0);g.applyMatrix4(G.gm);g.computeVertexNormals();return g}
 function cylX(r,x0,x1,mat,y,z,open){const g=new THREE.CylinderGeometry(r,r,x1-x0,64,1,!!open);g.rotateZ(-Math.PI/2);const m=new THREE.Mesh(g,mat);m.position.set((x0+x1)/2,y||0,z||0);return m}
 function boxM(x0,x1,y0,y1,z0,z1,mat){const m=new THREE.Mesh(new THREE.BoxGeometry(x1-x0,y1-y0,z1-z0),mat);m.position.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);return m}
 const BASIS=new THREE.Matrix4().makeBasis(new THREE.Vector3(0,1,0),new THREE.Vector3(0,0,1),new THREE.Vector3(1,0,0));
@@ -371,7 +393,9 @@ function build(){
   const xf=-C.LENS_TO_EYE+5,xb=C.NOSE_FRONT+C.NOSE_LEN-2.5,ri=C.NOSE_R+C.FIT;
   const cup=[[xb,ri],[xb,ri+2.4],[C.NOSE_FRONT-1,ri+3.4],[xf+1.5,34],[xf,33],[xf,C.HOOD_IN/2+1],[C.NOSE_FRONT-0.2,C.HOOD_IN/2+1],[C.NOSE_FRONT-0.2,ri],[xb,ri]];
   const lg=new THREE.LatheGeometry(cup.map(([x,r])=>new THREE.Vector2(r,x)),72);lg.rotateZ(-Math.PI/2);lg.computeVertexNormals();
-  shell.push(new THREE.Mesh(lg,MAT.black));
+  const cupMesh=new THREE.Mesh(lg,MAT.black);shell.push(cupMesh);
+  // the trigger (its own black part)
+  shell.push(new THREE.Mesh(triggerGeo(G),MAT.black));
   // halo ring
   const hs=G.sec(P.haloX),hr=hs.b+0.35;const halo=cylX(hr,P.haloX-C.HALO_W/2,P.haloX+C.HALO_W/2,MAT.halo,0,hs.zc,true);shell.push(halo);(parts.halo=parts.halo||[]).push(MAT.halo);
   // the black glass back, the screen behind it, focus button
@@ -433,7 +457,7 @@ function build(){
   const gShell=new THREE.Group(),gInner=new THREE.Group(),gIn=new THREE.Group();shell.forEach(m=>gShell.add(m));inner.forEach(m=>gInner.add(m));inside.forEach(m=>gIn.add(m));
   gShell.name='shell';gInner.name='inner';gIn.name='inside';dyn.add(gShell,gInner,gIn);
   // bounding box of the outside
-  const hb=new THREE.Box3();hb.expandByObject(body);hb.expandByObject(grip);G.hb=hb;const bb=hb.clone();bb.expandByObject(shell[3]);G.bb=bb;
+  const hb=new THREE.Box3();hb.expandByObject(body);hb.expandByObject(grip);G.hb=hb;const bb=hb.clone();bb.expandByObject(cupMesh);G.bb=bb;
   runChecks();applyMode();buildGhost();buildDims();exportText();kv();
 }
 function cylY(r,half,x,z,mat){const g=new THREE.CylinderGeometry(r,r,half*2,32);const m=new THREE.Mesh(g,mat);m.position.set(x,0,z);return m}
