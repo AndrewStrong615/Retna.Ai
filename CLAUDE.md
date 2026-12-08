@@ -1249,3 +1249,11 @@ and don't swap my hand-written components for library versions without asking.
 4. Stage 4: external validation (e.g. Messidor-2) and comparison with published benchmarks.
 5. Stage 5 (idea): a public demo page where people upload a photo and get the scores plus heat maps. Clearly an
    educational demo, not a diagnosis; store nothing; refuse images that are not usable retina photos.
+6. Rig arm, Aetheris handheld (separate from the paper; model eye and prints only, never human eyes). Done in code,
+   checked on simulated frames only: capture + crop + on-device screening (pi_screen.py), screen UI and buttons,
+   results web page, halo lights, live aiming preview, Grad-CAM heat maps, and point-and-shoot
+   auto-capture (cues, beeps, burst, sharpest frame; 2026-12-08). Not yet run on the real camera, LCD, LED strip or
+   buzzer. Next, once the parts arrive: the auto-capture checks in rig/PI_SETUP.md section 10 (direction words, lock
+   limits, Pi frame rate, lock-to-shot time, burst choice, print swap, light timeout), then >= 200 distinct set-up
+   prints, then compare exp15 / rig1 (with and without AdaBN) on real rig prints. Not started (andrew's 2026-12-08 idea
+   list): self-screening kiosk mode, federated fleet learning.

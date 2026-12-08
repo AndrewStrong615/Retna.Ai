@@ -338,3 +338,17 @@ python rig/aetheris_ui.py run --site ~/sites/rig_site1 --settings ~/rig_settings
 The limits (`autocapture.LOCK`, `aim.AIM_LIMITS`) and the direction words (`autocapture.GUIDE_WORDS`, `SIZE_CLOSER`)
 are guesses until the real camera is tried: whether "Move left" means moving the device left or right depends on
 the optics, so check it on the first prints and swap the words if needed.
+
+**First real-print checks for auto-capture** (nothing below has run on the real camera yet; write down what you see):
+
+1. Direction words: move the device by hand and check that "Move left/right/up/down" and "Move closer/back" point the
+   right way. If they are mirrored, swap them in `autocapture.GUIDE_WORDS` or flip `SIZE_CLOSER`.
+2. Lock limits: on ~20 prints, note how often it locks and how long it takes. If it never locks, loosen
+   `autocapture.LOCK` (focus 0.90, steady 0.04) or `aim.AIM_LIMITS` (centre 8%, size 90-110%, ring 85%, glare 0.5%) one
+   at a time; if it fires on blurry or off-centre shots, tighten them.
+3. Speed: `python rig/aetheris_ui.py bench` with auto on (preview frames per second on the Pi 4), and the lock-to-first-
+   frame time in `burst_log.csv` (want well under a second, or the hand has moved).
+4. Burst choice: open a few bursts' frames and check that the kept one really is the sharpest.
+5. Print swap: take a print out and put the next one in; it should not shoot until the new print is in and steady.
+6. Light: the aiming LED stays at 25% while aiming and goes off after 30 s without a press.
+7. Build `src/libsharpness.so` on the Pi (`fast_sharpness.py check` must pass) and, if fitted, try the buzzer.
