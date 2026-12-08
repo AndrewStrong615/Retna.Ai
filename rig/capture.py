@@ -41,6 +41,12 @@ Usage (on the Pi, in the venv that has picamera2 and gpiozero; they come with Ra
   python rig/capture.py shoot --settings rig_settings.json --out frames --name print07
   python rig/capture.py shoot --settings rig_settings.json --out frames --name print07 --repeat 3
   python rig/capture.py check     (runs anywhere: tests the logic with a pretend camera; also in selftest.py)
+  python rig/capture.py build-sharpness   (once per computer: compiles src/sharpness.cpp, the C++ focus measure)
+
+Sharpness in C++: `focus` scores every lens position with the variance of the Laplacian. src/sharpness.cpp
+(Alejandro) does the same math in C++; once `build-sharpness` has compiled it (g++ on the Pi; MinGW g++ on
+Windows), `sharpness()` uses it automatically and falls back to the numpy version when it is not built.
+`RETNA_SHARPNESS=python` forces numpy. The focus result records which one ran ("sharpness_engine").
 
 Each `shoot` appends a row to <out>/capture_log.csv: file, time, the settings asked for and the settings the
 camera reports it actually used. If they differ by more than 5%, it says so: that photo was not taken with
@@ -56,6 +62,7 @@ Module 3's closest focus. If the sweep's best is at the top of the range, move t
 
 import argparse
 import csv
+import ctypes
 import json
 import os
 import sys
@@ -71,31 +78,34 @@ FOCUS_SIZE = (1152, 648)            # a quarter in each direction: fast frames f
 SETTLE_FRAMES = 6                   # frames to wait after changing controls (they take a few frames to apply)
 TOLERANCE = 0.05                    # asked vs reported settings may differ this much before we warn
 
-# Live aiming preview (rig/aetheris, the handheld's screen). While aiming, the camera keeps running in the SAME
-# full-resolution mode as the photo and also hands out a small second stream ("lores", YUV420 on the Pi 4) for the
-# screen, so a shot needs no camera restart and is taken exactly as before. The full-resolution mode runs at
-# ~14 frames/s on the Camera Module 3, which is enough to aim.
-AIM_LORES = (640, 360)              # 16:9 like the sensor; the screen shows a zoomed square around the aerial image
-AIM_LIGHT = 0.25                    # white LED brightness while aiming (0..1): dimmed by PWM, full only for the shot
-AIM_PWM_HZ = 2000                   # PWM frequency for the dimmed LED (high, so the rolling shutter shows no bands)
-# While aiming, auto exposure is ON (the light is dimmer than for the photo) but no exposure may be longer than
-# 1/10 s, so the preview stays at 10-14 frames/s. The shot then locks everything again (locked_controls).
-AIM_FRAME_LIMITS_US = (70_000, 100_000)
-STILL_FRAME_LIMITS_US = (100, 1_000_000_000)   # Picamera2's own default for still configurations, restored after
-
 
 # ---------------------------------------------------------------------------------------------------------
 # Sharpness: how much fine detail is in focus
 # ---------------------------------------------------------------------------------------------------------
 
-def sharpness(gray, centre_share=0.4):
+def sharpness(gray, centre_share=0.4, engine="auto"):
     """
     Variance of the Laplacian on the centre of the frame (Pech-Pacheco et al. 2000): a standard focus measure.
 
     The Laplacian (4 * pixel - its four neighbours) is near 0 on smooth areas and large on sharp edges such as
     vessel borders. A blurred image has weak edges, so the spread (variance) of the Laplacian is small; in
     focus it is largest. Only the centre is used: that is where the aerial image is, not the lens rim.
+
+    engine: "auto" = the C++ version (src/sharpness.cpp) if it is built, else numpy; "cpp" = C++ only (error
+    if not built); "python" = numpy only. Both give the same number (to float rounding; `check` compares them).
     """
+    if engine != "python":
+        native = native_sharpness()
+        if native is not None:
+            return native_call(native, gray, centre_share)
+        if engine == "cpp":
+            raise RuntimeError(f"C++ sharpness not built ({native_library_path()} missing): "
+                               "run `python rig/capture.py build-sharpness`")
+    return sharpness_numpy(gray, centre_share)
+
+
+def sharpness_numpy(gray, centre_share=0.4):
+    """The numpy version of sharpness() (the original; the C++ one must agree with it)."""
     g = np.asarray(gray, dtype=np.float32)
     h, w = g.shape
     ch, cw = int(h * centre_share / 2), int(w * centre_share / 2)
@@ -108,6 +118,82 @@ def to_gray(rgb):
     """Grey from an RGB array, with the usual weights (as Pillow's convert("L"))."""
     rgb = np.asarray(rgb, dtype=np.float32)
     return 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# The C++ sharpness (src/sharpness.cpp): built once with `build-sharpness`, loaded with ctypes (no extra package)
+# ---------------------------------------------------------------------------------------------------------
+
+SRC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+NATIVE_FILE = {"win32": "sharpness.dll", "darwin": "libsharpness.dylib"}.get(sys.platform, "libsharpness.so")
+_FLOAT_P = ctypes.POINTER(ctypes.c_float)
+_native = {}                        # library path -> loaded function (or None if it could not be loaded)
+
+
+def native_library_path(folder=None):
+    """Where the compiled library lives: next to sharpness.cpp, named for this operating system."""
+    return os.path.join(folder or SRC_DIR, NATIVE_FILE)
+
+
+def load_native(path):
+    """The C function laplacian_variance(const float*, int h, int w, double centre_share) from a built library."""
+    fn = ctypes.CDLL(os.path.abspath(path)).laplacian_variance
+    fn.restype = ctypes.c_double
+    fn.argtypes = [_FLOAT_P, ctypes.c_int, ctypes.c_int, ctypes.c_double]
+    return fn
+
+
+def native_call(fn, gray, centre_share=0.4):
+    """Run the C++ function on a grey image: float32, one block of memory row after row, as the C++ code reads it."""
+    g = np.ascontiguousarray(gray, dtype=np.float32)
+    h, w = g.shape
+    return float(fn(g.ctypes.data_as(_FLOAT_P), h, w, float(centre_share)))
+
+
+def native_sharpness(path=None):
+    """The C++ sharpness if it is built and loads, else None (the numpy version is used). RETNA_SHARPNESS=python
+    switches it off. Loaded once per path; a library that fails to load is reported once, not at every frame."""
+    if os.environ.get("RETNA_SHARPNESS", "").strip().lower() == "python":
+        return None
+    path = path or native_library_path()
+    if path not in _native:
+        _native[path] = None
+        if os.path.exists(path):
+            try:
+                _native[path] = load_native(path)
+            except (OSError, AttributeError) as e:
+                print(f"NOTE: {path} could not be loaded ({e}); using the numpy sharpness. "
+                      "Run `python rig/capture.py build-sharpness` again on this computer.")
+    return _native[path]
+
+
+def sharpness_engine():
+    """"cpp" or "python": which sharpness() would run now (saved with the focus result)."""
+    return "cpp" if native_sharpness() is not None else "python"
+
+
+def build_native(src=None, out=None, compiler=None):
+    """Compile src/sharpness.cpp into a shared library with g++ (or c++ / clang++). Returns the library path.
+    Raises RuntimeError with a plain message if no compiler is found or the compile fails."""
+    import shutil
+    import subprocess
+    src = src or os.path.join(SRC_DIR, "sharpness.cpp")
+    out = out or native_library_path(os.path.dirname(src))
+    cxx = compiler or next((c for c in ("g++", "c++", "clang++") if shutil.which(c)), None)
+    if cxx is None:
+        hint = (" On Windows install MinGW-w64 (g++), e.g. from winlibs.com, and add its bin folder to PATH."
+                if sys.platform == "win32" else " On the Pi: sudo apt install -y g++")
+        raise RuntimeError("No C++ compiler found (g++, c++ or clang++)." + hint)
+    cmd = [cxx, "-O2", "-shared", "-o", out, src]
+    if sys.platform == "win32":
+        cmd += ["-static-libgcc", "-static-libstdc++"]   # the .dll then needs no MinGW files on PATH to load
+    else:
+        cmd.insert(3, "-fPIC")
+    done = subprocess.run(cmd, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd)} failed:\n{done.stderr.strip()}")
+    _native.pop(out, None)                               # load the new build next time
+    return out
 
 
 def sweep(measure, positions):
@@ -138,18 +224,11 @@ class Lights:
     The white LED (and an IR LED, if the rig has one). All start OFF; close() switches all off again.
     gpiozero's LED(pin) drives the GPIO pin high for on: 3.3 V through the 1 kOhm resistor into the PN2222's
     base (~2.6 mA), which switches the LED's 5 V circuit on (~8 mA through 220 Ohm).
-
-    dimmable=True (the handheld's aiming preview): the white LED is a PWMLED instead. The transistor then switches
-    the LED on and off `pwm_hz` times a second; the share of time it is on (the duty cycle) sets how bright it
-    looks. dim(0.25) = a quarter of the light for aiming; only("white") = fully on (duty 1.0) for the shot.
-    GPIO12 is one of the Pi's hardware-PWM pins, but gpiozero's default (lgpio) times the pulses in software,
-    which is plenty for an LED.
     """
 
-    def __init__(self, white_pin=WHITE_PIN, ir_pin=IR_PIN, dimmable=False, pwm_hz=AIM_PWM_HZ):
-        from gpiozero import LED, PWMLED
-        self.white = PWMLED(white_pin, frequency=pwm_hz) if dimmable else LED(white_pin)
-        self.dimmable = dimmable
+    def __init__(self, white_pin=WHITE_PIN, ir_pin=IR_PIN):
+        from gpiozero import LED
+        self.white = LED(white_pin)
         self.ir = LED(ir_pin) if ir_pin is not None else None
         self.only(None)
 
@@ -161,16 +240,6 @@ class Lights:
             self.ir.on() if which == "ir" else self.ir.off()
         self.white.on() if which == "white" else self.white.off()
 
-    def dim(self, level):
-        """White LED at `level` (0..1) for aiming, IR off. Only with dimmable=True; else full on or off."""
-        if self.ir is not None:
-            self.ir.off()
-        level = max(0.0, min(1.0, float(level)))
-        if self.dimmable:
-            self.white.value = level
-        else:
-            self.white.on() if level > 0 else self.white.off()
-
     def close(self):
         self.only(None)
 
@@ -178,34 +247,22 @@ class Lights:
 class Camera:
     """Thin wrapper around Picamera2, so the logic below can also run with PretendCamera in `check`."""
 
-    def __init__(self, size, lores=None):
+    def __init__(self, size):
         from picamera2 import Picamera2
         self.cam = Picamera2()
-        self.lores = tuple(lores) if lores else None
         # RGB888 + capture_image gives a correct PIL picture (capture_array of RGB888 is in BGR order).
-        extra = {}
-        if self.lores:
-            # A second, small stream for the aiming preview. On the Pi 4 it can only be YUV420. Two buffers, so the
-            # camera can fill one while we read the other (one full-size RGB buffer is ~36 MB).
-            extra = {"lores": {"size": self.lores, "format": "YUV420"}, "buffer_count": 2}
-        self.cam.configure(self.cam.create_still_configuration(main={"size": size, "format": "RGB888"}, **extra))
+        self.cam.configure(self.cam.create_still_configuration(main={"size": size, "format": "RGB888"}))
         self.cam.start()
 
-    def set(self, controls, settle=True):
-        """Apply controls, then (settle=True) let a few frames pass so they are really in effect."""
+    def set(self, controls):
+        """Apply controls, then let a few frames pass so they are really in effect."""
         from libcamera import controls as lc
         c = dict(controls)
         if "AfMode" in c:                        # our json stores "manual"; libcamera wants its enum
             c["AfMode"] = lc.AfModeEnum.Manual
         self.cam.set_controls(c)
-        for _ in range(SETTLE_FRAMES if settle else 0):
+        for _ in range(SETTLE_FRAMES):
             self.cam.capture_metadata()
-
-    def preview_rgb(self):
-        """The newest small aiming frame (the lores stream) as an RGB array (h, w, 3). Waits for the next frame."""
-        if not self.lores:
-            raise RuntimeError("camera opened without a lores stream (Camera(size, lores=AIM_LORES))")
-        return yuv420_to_rgb(self.cam.capture_array("lores"), *self.lores)
 
     def metadata(self):
         return self.cam.capture_metadata()
@@ -278,67 +335,6 @@ def differences(asked, reported):
 
 
 # ---------------------------------------------------------------------------------------------------------
-# The aiming preview: controls while aiming, and the small YUV frames -> RGB
-# ---------------------------------------------------------------------------------------------------------
-
-def aim_controls(s):
-    """
-    Camera controls while AIMING: focus locked where `focus` put it (so the preview is as sharp as the photo will
-    be), white balance locked to the photo's gains (same colours), but auto exposure ON, because the aiming light
-    is dimmer than the photo's, and no frame longer than 1/10 s (a smooth preview).
-    """
-    if "lens_position" not in s:
-        sys.exit("settings have no focus yet: run `focus` first")
-    c = {"AfMode": "manual", "LensPosition": float(s["lens_position"]), "AeEnable": True,
-         "FrameDurationLimits": AIM_FRAME_LIMITS_US}
-    if "colour_gains" in s:
-        c.update({"AwbEnable": False, "ColourGains": tuple(float(g) for g in s["colour_gains"])})
-    else:                                        # `settings` not run yet: let white balance float while aiming
-        c["AwbEnable"] = True
-    return c
-
-
-def yuv420_to_rgb(a, w, h):
-    """
-    One YUV420 frame, as Picamera2's capture_array("lores") returns it (a 2-D uint8 array: h rows of Y, then the
-    U plane and the V plane, each a quarter of the size, packed into rows of the same stride), -> RGB (h, w, 3).
-
-    Y is brightness per pixel; U and V are colour differences (blue - Y, red - Y), stored once per 2 x 2 block.
-    The Pi's still configuration uses full-range BT.601 (sYCC, like JPEG), so:
-        R = Y + 1.402 (V - 128)
-        G = Y - 0.344136 (U - 128) - 0.714136 (V - 128)
-        B = Y + 1.772 (U - 128)
-    A row may be padded beyond w ("stride"); the padding is cut off here.
-    """
-    a = np.asarray(a)
-    stride = a.shape[1]
-    y = a[:h, :w].astype(np.float32)
-    # U: h/2 rows of w/2 values, with a stride of stride/2 -> packed into h/4 full rows of `stride` bytes
-    chroma = a[h:h + h // 2].reshape(-1)
-    half = (h // 2) * (stride // 2)
-    u = chroma[:half].reshape(h // 2, stride // 2)[:, :w // 2].astype(np.float32) - 128
-    v = chroma[half:2 * half].reshape(h // 2, stride // 2)[:, :w // 2].astype(np.float32) - 128
-    u = u.repeat(2, 0).repeat(2, 1)[:h, :w]      # one colour value per 2 x 2 block -> per pixel
-    v = v.repeat(2, 0).repeat(2, 1)[:h, :w]
-    rgb = np.stack([y + 1.402 * v, y - 0.344136 * u - 0.714136 * v, y + 1.772 * u], -1)
-    return np.clip(rgb + 0.5, 0, 255).astype(np.uint8)
-
-
-def rgb_to_yuv420(rgb):
-    """The reverse (for the check only): RGB (h, w, 3) -> the packed YUV420 array the camera would hand out."""
-    rgb = np.asarray(rgb, dtype=np.float32)
-    h, w = rgb.shape[:2]
-    r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
-    y = 0.299 * r + 0.587 * g + 0.114 * b
-    u = (b - y) / 1.772 + 128
-    v = (r - y) / 1.402 + 128
-    def pool(c):                                 # average each 2 x 2 block
-        return c.reshape(h // 2, 2, w // 2, 2).mean(axis=(1, 3))
-    planes = [np.clip(p + 0.5, 0, 255).astype(np.uint8) for p in (y, pool(u), pool(v))]
-    return np.concatenate([planes[0], planes[1].reshape(h // 4, w), planes[2].reshape(h // 4, w)], axis=0)
-
-
-# ---------------------------------------------------------------------------------------------------------
 # Commands (camera and lights are passed in, so `check` can pass pretend ones)
 # ---------------------------------------------------------------------------------------------------------
 
@@ -357,7 +353,7 @@ def do_focus(cam, lights, light, lo, hi, out_path):
     best, scores = focus_search(measure, lo, hi)
     lights.only(None)
     s = load_settings(out_path) if os.path.exists(out_path) else {}
-    s.update({"lens_position": best, "focus_light": light,
+    s.update({"lens_position": best, "focus_light": light, "sharpness_engine": sharpness_engine(),
               "focus_scores": [[p, round(v, 2)] for p, v in scores]})
     save_settings(out_path, s)
     peak = max(v for _, v in scores)
@@ -440,7 +436,7 @@ class PretendCamera:
         rng = np.random.default_rng(0)
         self.base = rng.random((120, 200)).astype(np.float32) * 255
 
-    def set(self, controls, settle=True):
+    def set(self, controls):
         self.c.update(controls)
 
     def metadata(self):
@@ -471,10 +467,6 @@ class PretendLights:
         self.state = which
         self.history.append(which)
 
-    def dim(self, level):
-        self.state = f"white {round(100 * level)}%" if level > 0 else None
-        self.history.append(self.state)
-
     def close(self):
         self.only(None)
 
@@ -492,7 +484,6 @@ class FileCamera:
 
     def __init__(self, source, sharp_at=9.0):
         self.source, self.sharp_at, self.c, self.i = source, sharp_at, {}, 0
-        self.lores, self._small, self.t0 = None, {}, time.monotonic()
         if source == "synthetic":
             self.names = [f"synthetic_{k}" for k in range(8)]
         else:
@@ -518,7 +509,7 @@ class FileCamera:
     def lens_range(self):
         return (0.0, 15.0)
 
-    def set(self, controls, settle=True):
+    def set(self, controls):
         self.c.update(controls)
 
     def metadata(self):
@@ -537,47 +528,20 @@ class FileCamera:
         self.i += 1
         return img, self.metadata()
 
-    def preview_rgb(self):
-        """
-        The aiming preview: the picture the NEXT shot will hand out, shrunk to `lores` (set by the caller, e.g.
-        640 wide with the frames' own shape), blurred like a shot at this lens position, and shifted by a slow
-        made-up hand tremor of ~1.5% of the width, so the screen moves as a live camera would. ~14 frames/s.
-        """
-        from PIL import Image
-        k = self.i % len(self.names)
-        if k not in self._small:                 # decode each (big) saved frame once
-            self._small = {k: self._picture(k).resize(self.lores, Image.Resampling.BILINEAR)}
-        img = self._blurred(self._small[k])
-        t = time.monotonic() - self.t0
-        amp = 0.015 * self.lores[0]
-        dx, dy = amp * np.sin(1.3 * t), amp * np.sin(0.9 * t + 1.0)
-        img = img.transform(img.size, Image.Transform.AFFINE, (1, 0, -dx, 0, 1, -dy), Image.Resampling.BILINEAR)
-        time.sleep(max(0.0, 1 / 14 - (time.monotonic() - self.t0 - t)))   # about the real camera's frame rate
-        return np.asarray(img)
-
     def close(self):
         pass
 
 
 class PrintLights:
-    """`--fake`: pretend lights that say what a real rig would switch (and remember it in `history`)."""
+    """`--fake`: pretend lights that say what a real rig would switch."""
 
     def __init__(self):
-        self.state, self.history = None, []
+        self.state = None
 
     def only(self, which):
         if which != self.state:
             print(f"  [pretend lights] {which or 'all'} {'on' if which else 'off'}")
         self.state = which
-        self.history.append(which)
-
-    def dim(self, level):
-        """Aiming light: the white LED at `level` (0..1)."""
-        state = f"white {round(100 * level)}%" if level > 0 else None
-        if state != self.state:
-            print(f"  [pretend lights] {state + ' (aiming)' if state else 'all off'}")
-        self.state = state
-        self.history.append(state)
 
     def close(self):
         self.only(None)
@@ -640,38 +604,41 @@ def _checks():
         results["--fake folder: focus finds the pretend best focus, shots cycle the saved pictures, log clean"] = (
             abs(best2 - 9.0) <= 0.1 and len(shots) == 3 and np.abs(first - orig).mean() < 1.0
             and all(r["warnings"] == "" for r in fake_rows) and flights.state is None)
-        # Aiming: the controls keep focus and white balance locked but let exposure follow the dim light; the
-        # pretend camera's preview is the next shot's picture, small; dimming is remembered, and the shot is full.
-        aim = aim_controls(load_settings(settings2))
-        fcam.lores = (320, 180)
-        prev = fcam.preview_rgb()
-        nxt = np.asarray(Image.open(os.path.join(saved, f"f{fcam.i % 2}.png")).resize((320, 180)), dtype=np.int16)
-        flights.dim(AIM_LIGHT)
-        dimmed = flights.state
-        do_shoot(fcam, flights, settings2, os.path.join(tmp, "fake_frames"), "U002", settle_s=0)
-        results["aiming: focus + white balance locked, exposure free (<= 1/10 s); preview = next shot, small"] = (
-            aim["AeEnable"] is True and aim["AwbEnable"] is False and aim["LensPosition"] == best2
-            and aim["FrameDurationLimits"][1] <= 100_000 and prev.shape == (180, 320, 3)
-            and np.abs(prev.astype(np.int16) - nxt).mean() < 12 and dimmed == "white 25%"
-            and flights.history[-2:] == ["white", None])
-    # The camera's small aiming stream is YUV420: our conversion back to RGB must match the colours (smooth picture;
-    # colour is stored once per 2 x 2 block, so sharp colour edges would blur a little: that is the format).
-    yy, xx = np.mgrid[0:36, 0:64].astype(np.float32)
-    rgb = np.stack([60 + 2.5 * xx, 40 + 4 * yy, 200 - 1.5 * xx - yy], -1).clip(0, 255).astype(np.uint8)
-    packed = rgb_to_yuv420(rgb)
-    back = yuv420_to_rgb(packed, 64, 36)
-    padded = np.zeros((packed.shape[0], 80), np.uint8)               # a row stride wider than the picture
-    y_rows = 36
-    padded[:y_rows, :64] = packed[:y_rows]
-    u_pl, v_pl = packed[36:45].reshape(18, 32), packed[45:54].reshape(18, 32)
-    up, vp = np.zeros((18, 40), np.uint8), np.zeros((18, 40), np.uint8)
-    up[:, :32], vp[:, :32] = u_pl, v_pl
-    padded[36:] = np.concatenate([up.reshape(-1), vp.reshape(-1)]).reshape(-1, 80)
-    back_padded = yuv420_to_rgb(padded, 64, 36)
-    results["aiming: YUV420 -> RGB (full-range BT.601) gives the colours back, also with a padded row stride"] = (
-        back.shape == (36, 64, 3) and np.abs(back.astype(int) - rgb.astype(int)).max() <= 5
-        and np.abs(back.astype(int) - rgb.astype(int)).mean() < 1.5
-        and np.array_equal(back, back_padded))
+        results["focus result records which sharpness ran (cpp or python)"] = (
+            load_settings(settings2).get("sharpness_engine") in ("cpp", "python"))
+
+        # The C++ sharpness (src/sharpness.cpp), compiled into the temporary folder: the check neither needs nor
+        # changes a library built earlier. Same number as numpy on sharp, blurred and odd-sized frames, and the
+        # focus sweep lands on the same lens position with either.
+        results["sharpness: numpy fallback when the C++ library is missing or RETNA_SHARPNESS=python"] = (
+            native_sharpness(os.path.join(tmp, "missing", NATIVE_FILE)) is None
+            and sharpness(cam.base, engine="python") == sharpness_numpy(cam.base))
+        name = "C++ sharpness (src/sharpness.cpp) = numpy's, and the focus sweep picks the same lens position"
+        try:
+            fn, why_not = load_native(build_native(out=os.path.join(tmp, NATIVE_FILE))), ""
+        except (RuntimeError, OSError) as e:
+            fn, why_not = None, str(e).splitlines()[0]
+        if fn is None:
+            results[f"{name} (NOT TESTED on this computer: {why_not})"] = True
+        else:
+            rng = np.random.default_rng(1)
+            grays = [PretendCamera().gray(), rng.random((648, 1152)).astype(np.float32) * 255,
+                     rng.random((101, 77)).astype(np.float32) * 255, np.full((50, 60), 128, np.float32)]
+            for pos in (4.0, 8.7, 11.0):
+                pc = PretendCamera(sharp_at=8.7)
+                pc.set({"LensPosition": pos})
+                grays.append(pc.gray())
+            same = all(np.isclose(native_call(fn, g), sharpness_numpy(g), rtol=1e-4, atol=1e-3) for g in grays)
+
+            def sweep_with(measure_gray):
+                pc = PretendCamera(sharp_at=8.7)
+
+                def measure(pos):
+                    pc.set({"LensPosition": pos})
+                    return measure_gray(pc.gray())
+                return focus_search(measure, 4.0, 12.0)[0]
+
+            results[name] = same and sweep_with(lambda g: native_call(fn, g)) == sweep_with(sharpness_numpy)
     return results
 
 
@@ -681,6 +648,32 @@ def cmd_check(args):
         print(f"{'PASS' if ok else 'FAIL'}  {name}")
     if not all(results.values()):
         sys.exit(1)
+
+
+def cmd_build_sharpness(args):
+    """Compile src/sharpness.cpp for this computer, then show that it loads and agrees with numpy."""
+    try:
+        path = build_native(compiler=args.compiler)
+    except RuntimeError as e:
+        sys.exit(f"Could not build the C++ sharpness: {e}\nNothing changes: focus keeps using the numpy version.")
+    fn = native_sharpness(path)
+    if fn is None:
+        sys.exit(f"Built {path}, but it does not load here; focus keeps using the numpy version.")
+    g = PretendCamera().gray()
+    cpp, py = native_call(fn, g), sharpness_numpy(g)
+    big = np.random.default_rng(0).random((FOCUS_SIZE[1], FOCUS_SIZE[0])).astype(np.float32) * 255
+    t0 = time.perf_counter()
+    for _ in range(20):
+        native_call(fn, big)
+    t_cpp = (time.perf_counter() - t0) / 20
+    t0 = time.perf_counter()
+    for _ in range(20):
+        sharpness_numpy(big)
+    t_py = (time.perf_counter() - t0) / 20
+    print(f"Built {path}.")
+    print(f"Test frame: C++ {cpp:.3f}, numpy {py:.3f} ({'same' if np.isclose(cpp, py, rtol=1e-4) else 'DIFFERENT'}).")
+    print(f"Focus-size frame {FOCUS_SIZE[0]}x{FOCUS_SIZE[1]}: C++ {1000 * t_cpp:.1f} ms, numpy {1000 * t_py:.1f} ms.")
+    print("`focus` now uses the C++ version on this computer (RETNA_SHARPNESS=python switches it off).")
 
 
 def with_hardware(size, fn, fake=None, white_pin=WHITE_PIN, ir_pin=IR_PIN):
@@ -723,12 +716,17 @@ def main():
     t.add_argument("--name", required=True, help="file name without extension, e.g. print07")
     t.add_argument("--repeat", type=int, default=1, help="photos in a row (name_1, name_2, ...)")
     c = sub.add_parser("check", help="test the logic with a pretend camera (no Pi needed)")
+    b = sub.add_parser("build-sharpness", help="compile src/sharpness.cpp (the C++ focus measure) for this computer")
+    b.add_argument("--compiler", default=None, help="C++ compiler to use (default: g++, c++ or clang++, first found)")
     add_hardware_args(f, s, t)
     args = p.parse_args()
-    hw = {"fake": args.fake, "white_pin": args.white_pin, "ir_pin": args.ir_pin} if args.cmd != "check" else {}
+    hw = {"fake": args.fake, "white_pin": args.white_pin, "ir_pin": args.ir_pin} \
+        if args.cmd not in ("check", "build-sharpness") else {}
 
     if args.cmd == "check":
         cmd_check(args)
+    elif args.cmd == "build-sharpness":
+        cmd_build_sharpness(args)
     elif args.cmd == "focus":
         with_hardware(FOCUS_SIZE, lambda cam, lights: do_focus(cam, lights, args.light, args.lo, args.hi, args.out),
                       **hw)

@@ -34,3 +34,8 @@ venv/
 
 # Generated CAD files (rebuild with: python hardware/handheld_case.py)
 hardware/out/
+
+# Compiled C++ (python rig/capture.py build-sharpness makes these on each computer)
+*.so
+*.dll
+*.dylib
