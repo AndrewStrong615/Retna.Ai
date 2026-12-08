@@ -251,11 +251,13 @@ def cmd_bench(args):
     """
     Time each step of one aiming frame on this computer, and the SPI bus's share. Run it on the Pi: the numbers here
     in the cloud are ~4-6x faster than a Pi 4. The screen's frame rate is about 1 / (the main thread's total): the
-    camera thread's work (YUV -> RGB, measuring) runs alongside on another core.
+    camera thread's work (YUV -> RGB, measuring) runs alongside on another core. The camera thread's two steps are
+    timed with whatever runs here (Alejandro's C++, src/aimfast.cpp, when built), then numpy against C++ side by side.
     """
     import time
 
     import capture
+    import fast_aim
     from aetheris import aim
 
     def timed(fn, n=20):
@@ -274,8 +276,9 @@ def cmd_bench(args):
     aim.render(d)
     full = aim.render(dict(d, _fresh=True))
     rows = [
-        ("camera thread: YUV420 -> RGB (640 x 360)", timed(lambda: capture.yuv420_to_rgb(yuv, *capture.AIM_LORES))),
-        ("camera thread: cut the square + measure", timed(lambda: vf.process(frame))),
+        (f"camera thread: YUV420 -> RGB (640 x 360) [{fast_aim.engine()}]",
+         timed(lambda: capture.yuv420_to_rgb(yuv, *capture.AIM_LORES))),
+        (f"camera thread: cut the square + measure [{fast_aim.engine()}]", timed(lambda: vf.process(frame))),
         ("screen: draw the aim screen (text cached)", timed(lambda: aim.render(d))),
         ("screen: draw it with the text redrawn (<= 5x/s)", timed(lambda: aim.render(dict(d, _fresh=True)))),
         ("screen: turn + RGB565, whole screen", timed(lambda: displays.rgb565(full.rotate(90, expand=True)))),
@@ -297,6 +300,27 @@ def cmd_bench(args):
     print("On the Pi: real SPI is slower than the wire time (the clock is rounded down, and spidev sends 4,096 bytes "
           "per call unless /boot/firmware/cmdline.txt has spidev.bufsiz=65536). The aim screen's top bar shows the "
           "real camera frame rate while aiming.")
+
+    # The camera thread's two steps, numpy against Alejandro's C++ (src/aimfast.cpp; target on the Pi 4: both
+    # together under 20 ms). Without the library only numpy is timed.
+    steps = [("YUV420 -> RGB (640 x 360)", lambda: capture.yuv420_to_rgb(yuv, *capture.AIM_LORES)),
+             ("cut the square + measure", lambda: vf.process(frame))]
+    built = fast_aim.load() is not None
+    print("\nCamera thread, numpy vs C++" + ("" if built else
+          " (C++ not built here: python rig/fast_aim.py build; numpy only)") + ":")
+    total = {"numpy": 0.0, "C++": 0.0}
+    for name, fn in steps:
+        with fast_aim.using(None):
+            t_np = timed(fn)
+        total["numpy"] += t_np
+        if built:
+            t_cpp = timed(fn)
+            total["C++"] += t_cpp
+            print(f"{t_np:7.1f} ms numpy  {t_cpp:7.1f} ms C++  ({t_np / max(t_cpp, 1e-9):.1f}x)  {name}")
+        else:
+            print(f"{t_np:7.1f} ms numpy  {name}")
+    print(f"{total['numpy']:7.1f} ms numpy" + (f"  {total['C++']:7.1f} ms C++" if built else "")
+          + "            both steps together (Pi 4 target: under 20 ms)")
 
 
 def cmd_halo(args):
@@ -707,12 +731,14 @@ def _wait_result(app, timeout=20.0, n=1):
 
 
 def auto_checks():
-    """Point-and-shoot (autocapture.py, beeper.py, capture.do_burst, fast_sharpness): logic, simulated frames, flow."""
+    """Point-and-shoot (autocapture.py, beeper.py, capture.do_burst, fast_sharpness, fast_aim): logic, simulated
+    frames, flow."""
     import time
 
     import numpy as np
     from PIL import Image, ImageDraw
 
+    import fast_aim
     import fast_sharpness
     from aetheris import aim
 
@@ -720,6 +746,7 @@ def auto_checks():
     results.update(autocapture.checks())
     results.update(beeper_mod.checks())
     results.update(fast_sharpness.checks())
+    results.update(fast_aim.checks())
 
     # (a) simulated rig frames (the demo's aerial image settling into the ring, then a small fading tremor) through
     # the real preview measures: it locks only once the frame really is READY and at its sharpest, a few seconds in
