@@ -1254,3 +1254,12 @@ and don't swap my hand-written components for library versions without asking.
 4. Stage 4: external validation (e.g. Messidor-2) and comparison with published benchmarks.
 5. Stage 5 (idea): a public demo page where people upload a photo and get the scores plus heat maps. Clearly an
    educational demo, not a diagnosis; store nothing; refuse images that are not usable retina photos.
+6. Hardware arm (Aetheris handheld / bench rig; separate from the DR paper; MODEL EYE ONLY). Done in code: capture,
+   crop, on-device screening (pi_screen.py), screen UI, halo, results page, aiming preview, heat maps, case design.
+   Light safety by design DONE in software and on paper (PR 48, 2026-12-08): exposure estimate against ISO 15004-2 /
+   ANSI Z80.36, per-eye light budget + watchdogs + logging (`rig/light_safety.py`), aiming light 5%, and the
+   light-safety board design (PI_SETUP.md section 10). Remaining, in order: (1) build the light-safety board (~$12)
+   and pass `light_safety.py hwtest`; (2) measure the real LED (radiance or retinal-plane power + spectrum, borrowed
+   meter) and rerun `estimate` with `--measured-*`; (3) check the limit values against purchased ISO 15004-2 / ANSI
+   Z80.36 copies; (4) real model-eye prints (>= 200 set-up prints) through the rig. Any human eye only after a
+   qualified lab measurement, an adult mentor's sign-off and an approved study protocol (IRB).

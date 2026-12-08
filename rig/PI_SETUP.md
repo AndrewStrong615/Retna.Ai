@@ -322,6 +322,11 @@ ophthalmoscope does. Retinal light damage comes in two kinds: **photochemical** 
 a sunburn, so what counts is the dose) and **thermal** (heating; what counts is the power per area). A white light
 does not make the eye blink in time, and a dilated pupil lets everything in, so the device itself must limit the light.
 
+**Status (2026-12-08):** the software limits (10a) and the estimate (10c) are done and checked on the CPU; the board
+(10b) is designed but NOT built. Next, in order: (1) build the board and pass `python rig/light_safety.py hwtest`;
+(2) measure the real LED with a borrowed meter and rerun `estimate` with the `--measured-*` values; (3) check the
+limit values against purchased copies of ISO 15004-2 / ANSI Z80.36. None of these clears the rig for a human eye.
+
 ### 10a. What the software does now (works on the v1 wiring too)
 
 Every program that switches the LED (`capture.py`, `pi_screen.py live`, `aetheris_ui.py run`) now goes through
