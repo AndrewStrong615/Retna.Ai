@@ -95,13 +95,13 @@ sets). Camera: M2 x 5 self-tapping into its posts. Pi 4: M2.5 x 6 into the stand
   double-sided acrylic tape, not superglue (fumes fog acrylic).
 - **Lit halo.** A 5 mm wide addressable LED strip (WS2812B-2020 or SK6812-mini, 144-160 LEDs/m, about 25 LEDs,
   ~165 mm) lies in a channel under the halo's groove, LEDs facing out. Three thin wires (5 V, ground, data; 28-30
-  AWG) run back to the head in a 3 mm channel on the seam under the light tube. Wiring: 5 V and ground from the Pi's
-  5 V pin and a ground pin; data from GPIO12 (physical pin 32) through a 330 ohm resistor (the `rpi_ws281x`
-  library drives GPIO12/18/21; 18 is often the LCD's backlight). Keep the brightness low in software (25 LEDs at
-  full white draw about 1 A, more than the Pi's 5 V pin should give). A strip of white paper behind the halo, or sanding the halo's inside, spreads the dots
-  into an even glow. Pin check before wiring: Waveshare's 2-inch LCD demo uses GPIO27 for the screen's reset, the
-  same pin `rig/capture.py` uses for the white LED, so one of them has to move (`--white-pin`). The light patterns
-  (idle glow, "focusing", "shot taken", "refer") are not written yet.
+  AWG) run back to the head in a 3 mm channel on the seam under the light tube. Wiring and software:
+  `rig/PI_SETUP.md` section 9. Data goes from GPIO20 (physical pin 38, SPI1's data pin) through a 74AHCT125 level
+  shifter and a 330 ohm resistor; NOT GPIO12, which is the white LED's pin (section 1), and not GPIO13, the
+  light-safety board's aiming pin (section 10). The light patterns are written (`rig/aetheris/halo.py`); the software
+  keeps the strip at 30% brightness and under 400 mA (25 LEDs at full white draw about 1 A, more than the Pi's 5 V pin
+  should give). A strip of white paper behind the halo, or sanding the halo's inside, spreads the dots into an even
+  glow. (The old GPIO27 clash is gone: the white LED moved to GPIO12 on 2026-12-07, so GPIO27 is the LCD's reset.)
 - **Accent ring.** A 4 mm band where the black eyecup meets the white body, like the chrome ring on a camera lens.
   Print it in silver or gunmetal "silk" PLA, or paint it with a metallic spray, or wrap a printed ring in aluminium
   tape. It is trapped in its recess when the halves close (no glue).
