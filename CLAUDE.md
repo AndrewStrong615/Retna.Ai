@@ -244,6 +244,20 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   --name printNN [--repeat N]` takes full-resolution lossless PNGs with everything automatic OFF and those numbers,
   white LED on only for the shot, logs asked vs reported settings to capture_log.csv (warns past 5%), never
   overwrites a photo. `check` tests the logic with a pretend camera (also in selftest). Model eye only.
+  Since 2026-12-08 every command's lights go through `light_safety.SafeLights` (`open_lights`); `focus` sweeps under the
+  dim aiming light, `settings` settles auto exposure over <= 5 flashes of 0.6 s; `--aim-pin 13` = the light-safety board.
+- `rig/light_safety.py` (rig arm, 2026-12-08; MODEL EYE ONLY, clears nothing for human use): `estimate` = retinal exposure of
+  the flash, the aiming light and the all-transistors-shorted fault against ISO 15004-2 / ANSI Z80.36 limits (quoted from
+  secondary sources, lower value where they differ: Group 1 photochemical 220 uW/cm2, thermal 0.7 W/cm2, dose ceiling
+  2.2 J/cm2): an upper bound for any optics (radiance conserved: tau L pi (d/2f)^2, 7 mm pupil) from the Adafruit 754
+  LED's catalogue values at worst case, a modelled cool-white spectrum, A(lambda)/R(lambda) weights; `--measured-*`
+  replace guesses. Worst case on the board: flash 131 mW/cm2 A-weighted (ceiling after ~17 s of flash), aiming 5.8.
+  `SafeLights`: per-eye (print id) budget 20% of the ceiling per 24 h (never > 50%), 3 photos reserved from aiming,
+  flash watchdog 0.7 s, aiming 60 s, light_log.csv + ~/.aetheris/light_ledger.csv (budgets survive restarts), IR refused,
+  focus/settings logged but not budgeted (model eye). `hwtest` (Pi): the board's dual-555 timer (A: max on 1.1 s even with
+  GPIO12 held high; B: 2.0 s lock-out) read back on GPIO26; with the board the flash is refused without a pass in 24 h.
+  Board (rig/PI_SETUP.md section 10): 2-transistor constant-current sink ~9 mA (68 Ohm) + 47 Ohm backstop (<= 20 mA with
+  every transistor shorted), TLC556, separate aiming path GPIO13 via 10 kOhm (~0.25 mA). `check` (also in selftest).
 - `rig_sim.py` (bench rig, separate arm, NOT part of PREREG.md): simulates what the low-cost rig sees when it
   photographs a matte PRINT of a fundus photo in a model eye, on the RAW photo, in the order light travels: print
   (tones squeezed between ink black and paper white, colour lost, paper fibre texture, ink grain), one warm-white
@@ -301,7 +315,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   square of capture.py's small `lores` stream (640x360 YUV420 next to the full-res photo mode, so the shot is unchanged)
   around the calibrated circle, READY when the image is centred (<= 8% of the radius), 90-110% of its size, 85% of the
   ring lit and glare <= 0.5% (guessed limits, `aim.AIM_LIMITS`); FOCUS bar = sharpness / best on this print. White LED
-  dimmed by PWM to 25% while aiming (`--aim-light`; `capture.Lights(dimmable=True)`), off after 30 s without a press
+  dimmed by PWM to 5% while aiming (25% until 2026-12-08; `--aim-light`; `capture.Lights(dimmable=True)`), off after 30 s without a press
   (`--aim-timeout`) and on every other screen; full only for the shot. FOCUS on the aim screen = light off/on (summary
   moved to the menu); `--no-aim` = the old screen. The LCD gets only the 184x184 camera window per frame (partial
   CASET/RASET update); `bench` times each step. Model eye only. Not yet run on the Pi's camera, LED or panel.

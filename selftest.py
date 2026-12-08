@@ -849,12 +849,14 @@ def test_vit():
 
 
 def test_rig():
-    """The bench-rig scripts (rig/): crop on made-up rig frames, capture logic with a pretend camera."""
+    """The bench-rig scripts (rig/): crop on made-up rig frames, capture logic with a pretend camera, light safety."""
     sys.path.insert(0, os.path.join(HERE, "rig"))
     import capture as rig_capture
     import crop as rig_crop
+    import light_safety
     import pi_screen
-    for module, label in ((rig_crop, "rig/crop.py"), (rig_capture, "rig/capture.py"), (pi_screen, "rig/pi_screen.py")):
+    for module, label in ((rig_crop, "rig/crop.py"), (rig_capture, "rig/capture.py"),
+                          (light_safety, "rig/light_safety.py"), (pi_screen, "rig/pi_screen.py")):
         for name, ok in module._checks().items():
             check(f"{label}: {name}", ok)
     import aetheris_ui

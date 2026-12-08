@@ -26,6 +26,14 @@ had IR 850 nm on GPIO17 for aiming in the dark), pass `--ir-pin 17` and `focus -
 MODEL EYE ONLY: no human eye goes in front of this rig before a light-safety check (ISO 15004-2), an adult
 mentor and an approved study protocol.
 
+Light safety (rig/light_safety.py, rig/PI_SETUP.md section 10): every command's lights are wrapped in SafeLights:
+each period of light is timed, logged to light_log.csv (in the output folder) and to ~/.aetheris/light_ledger.csv,
+and counted against a per-eye budget (`shoot --name` = the eye/print); a flash is switched off after 0.7 s even if
+this program hangs between on and off. With the light-safety board (`--aim-pin 13`), a hardware timer also cuts the
+flash after ~1 s, locks it out for ~2 s, and the aiming light has its own fixed, dim path (no PWM on the flash pin).
+`focus` now sweeps under the dim aiming light, and `settings` lets auto exposure settle over a few short flashes
+(<= 0.6 s each) instead of one 2 s light: the hardware timer would cut anything longer.
+
 No Pi yet? Every command takes `--fake <folder>`: a pretend camera that hands out the photos in that folder
 (any PNG/JPG, e.g. rig frames saved earlier or rig_sim.py output; in name order, round and round), blurred
 more the further the lens is from a pretend best focus (9 dioptres), and pretend lights that only print. So
@@ -63,6 +71,10 @@ import time
 
 import numpy as np
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import light_safety                 # noqa: E402  (rig/light_safety.py: dose budget, watchdogs, light log)
+from light_safety import LightRefused  # noqa: E402,F401  (callers catch capture.LightRefused)
+
 SETTINGS_VERSION = 1
 WHITE_PIN = 12                      # BCM number of the white LED's transistor (physical pin 32; the LCD uses 27)
 IR_PIN = None                       # v1 has no IR LED (an earlier plan: GPIO17, physical pin 11)
@@ -76,7 +88,9 @@ TOLERANCE = 0.05                    # asked vs reported settings may differ this
 # screen, so a shot needs no camera restart and is taken exactly as before. The full-resolution mode runs at
 # ~14 frames/s on the Camera Module 3, which is enough to aim.
 AIM_LORES = (640, 360)              # 16:9 like the sensor; the screen shows a zoomed square around the aerial image
-AIM_LIGHT = 0.25                    # white LED brightness while aiming (0..1): dimmed by PWM, full only for the shot
+AIM_LIGHT = 0.05                    # white LED brightness while aiming (0..1): dimmed by PWM, full only for the shot.
+                                    # 5 % (was 25 % until 2026-12-08): white aiming light is most of an eye's light dose
+                                    # (light_safety.py estimate); auto exposure (<= 1/10 s, gain) makes up the rest
 AIM_PWM_HZ = 2000                   # PWM frequency for the dimmed LED (high, so the rolling shutter shows no bands)
 # While aiming, auto exposure is ON (the light is dimmer than for the photo) but no exposure may be longer than
 # 1/10 s, so the preview stays at 10-14 frames/s. The shot then locks everything again (locked_controls).
@@ -141,15 +155,21 @@ class Lights:
 
     dimmable=True (the handheld's aiming preview): the white LED is a PWMLED instead. The transistor then switches
     the LED on and off `pwm_hz` times a second; the share of time it is on (the duty cycle) sets how bright it
-    looks. dim(0.25) = a quarter of the light for aiming; only("white") = fully on (duty 1.0) for the shot.
+    looks. dim(0.05) = 5 % of the light for aiming; only("white") = fully on (duty 1.0) for the shot.
     GPIO12 is one of the Pi's hardware-PWM pins, but gpiozero's default (lgpio) times the pulses in software,
     which is plenty for an LED.
+
+    aim_pin (the light-safety board, rig/PI_SETUP.md section 10): the aiming light is a SEPARATE pin that switches the
+    LED through its own 10 kOhm path (a fixed ~0.25 mA, so `level` is ignored), and the flash pin is plain on/off:
+    never PWM it, because every pulse would restart the board's hardware flash timer.
     """
 
-    def __init__(self, white_pin=WHITE_PIN, ir_pin=IR_PIN, dimmable=False, pwm_hz=AIM_PWM_HZ):
+    def __init__(self, white_pin=WHITE_PIN, ir_pin=IR_PIN, dimmable=False, pwm_hz=AIM_PWM_HZ, aim_pin=None):
         from gpiozero import LED, PWMLED
-        self.white = PWMLED(white_pin, frequency=pwm_hz) if dimmable else LED(white_pin)
-        self.dimmable = dimmable
+        self.aim = LED(aim_pin) if aim_pin is not None else None
+        pwm = dimmable and self.aim is None
+        self.white = PWMLED(white_pin, frequency=pwm_hz) if pwm else LED(white_pin)
+        self.dimmable = dimmable or self.aim is not None
         self.ir = LED(ir_pin) if ir_pin is not None else None
         self.only(None)
 
@@ -159,6 +179,8 @@ class Lights:
             print("NOTE: this rig has no IR LED (--ir-pin not given); no light on.")
         if self.ir is not None:
             self.ir.on() if which == "ir" else self.ir.off()
+        if self.aim is not None:
+            self.aim.off()
         self.white.on() if which == "white" else self.white.off()
 
     def dim(self, level):
@@ -166,7 +188,10 @@ class Lights:
         if self.ir is not None:
             self.ir.off()
         level = max(0.0, min(1.0, float(level)))
-        if self.dimmable:
+        if self.aim is not None:                 # safety board: the fixed dim path, the flash off
+            self.white.off()
+            self.aim.on() if level > 0 else self.aim.off()
+        elif self.dimmable:
             self.white.value = level
         else:
             self.white.on() if level > 0 else self.white.off()
@@ -347,7 +372,14 @@ def do_focus(cam, lights, light, lo, hi, out_path):
     if rng is not None and (lo < rng[0] or hi > rng[1]):
         lo, hi = max(lo, rng[0]), min(hi, rng[1])
         print(f"Sweep clipped to the camera's own LensPosition range: {lo:g} to {hi:g} dioptres.")
-    lights.only(light)
+    if hasattr(lights, "set_subject"):
+        lights.set_subject("model eye (calibration)", budgeted=False)
+    if light == "white":
+        # The dim aiming light, not the flash: a sweep takes ~10 s, longer than a flash may last (light_safety.py).
+        # Auto exposure is on, so the dimmer light only means longer exposures; sharpness compares the same.
+        lights.dim(AIM_LIGHT)
+    else:
+        lights.only(light)
     cam.set({"AeEnable": True, "AwbEnable": True})     # let brightness settle so sharpness is comparable
 
     def measure(pos):
@@ -369,27 +401,58 @@ def do_focus(cam, lights, light, lo, hi, out_path):
     return best
 
 
-def do_settings(cam, lights, out_path, wait_s=2.0):
+def do_settings(cam, lights, out_path, wait_s=0.6, max_flashes=5, tol=0.03):
+    """
+    Let auto exposure and white balance find their numbers under the photo's own (full) white light, then save them.
+    The light comes as short flashes of `wait_s` seconds (the safety board's hardware timer cuts anything over ~1 s,
+    and software allows 0.7 s). Between flashes auto exposure is HELD at the numbers it reached, so it does not run
+    away in the dark; the next flash carries on from there. Done when exposure x gain changes by less than `tol`
+    from one flash to the next (usually 2-3 flashes).
+    """
     s = load_settings(out_path) if os.path.exists(out_path) else {}
     if "lens_position" not in s:
         sys.exit(f"{out_path} has no focus yet: run `focus` first")
-    lights.only("white")
-    cam.set({"AfMode": "manual", "LensPosition": s["lens_position"], "AeEnable": True, "AwbEnable": True})
-    time.sleep(wait_s)                                   # let auto exposure / white balance converge
-    md = cam.metadata()
-    lights.only(None)
-    s.update({"exposure_us": int(md["ExposureTime"]), "analogue_gain": float(md["AnalogueGain"]),
-              "colour_gains": [float(g) for g in md["ColourGains"]],
-              "measured_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+    if hasattr(lights, "set_subject"):
+        lights.set_subject("model eye (calibration)", budgeted=False)
+    cam.set({"AfMode": "manual", "LensPosition": s["lens_position"]})
+    prev, md, converged = None, None, False
+    for k in range(max_flashes):
+        try:
+            lights.only("white")
+            cam.set({"AeEnable": True, "AwbEnable": True}, settle=False)
+            time.sleep(wait_s)                           # auto exposure / white balance work on these frames
+            md = cam.metadata()
+        finally:
+            lights.only(None)
+        exp, gain, cg = int(md["ExposureTime"]), float(md["AnalogueGain"]), tuple(float(g) for g in md["ColourGains"])
+        cam.set({"AeEnable": False, "AwbEnable": False, "ExposureTime": exp, "AnalogueGain": gain,
+                 "ColourGains": cg}, settle=False)       # hold them while the light is off
+        level = exp * gain
+        if prev is not None and abs(level / prev[0] - 1) < tol and max(abs(a / b - 1) for a, b in zip(cg, prev[1])) < tol:
+            converged = True
+            break
+        prev = (level, cg)
+    s.update({"exposure_us": exp, "analogue_gain": gain, "colour_gains": list(cg),
+              "measured_at": time.strftime("%Y-%m-%d %H:%M:%S"), "settings_flashes": k + 1,
+              "settings_converged": converged})
     save_settings(out_path, s)
     print(f"Locked: exposure {s['exposure_us']} us, gain {s['analogue_gain']:.2f}, colour gains "
-          f"{s['colour_gains'][0]:.3f} / {s['colour_gains'][1]:.3f}, lens {s['lens_position']:.2f}. Saved {out_path}.")
+          f"{s['colour_gains'][0]:.3f} / {s['colour_gains'][1]:.3f}, lens {s['lens_position']:.2f} "
+          f"({k + 1} flashes). Saved {out_path}.")
+    if not converged:
+        print(f"NOTE: auto exposure was still moving after {max_flashes} flashes: run `settings` again.")
     if s["analogue_gain"] > 4:
         print("NOTE: high gain means a noisy photo; a brighter white LED (smaller resistor, within its rating) helps.")
 
 
-def do_shoot(cam, lights, settings_path, out_dir, name, repeat=1, settle_s=0.3):
+def do_shoot(cam, lights, settings_path, out_dir, name, repeat=1, settle_s=0.3, subject=None):
+    """
+    subject: the eye (on the bench: the print id) the light goes to, for the light budget (default: `name`).
+    Raises LightRefused (light off, nothing saved) when that eye's light budget is used.
+    """
     s = load_settings(settings_path)
+    if hasattr(lights, "set_subject"):
+        lights.set_subject(subject or name)
     asked = locked_controls(s)
     os.makedirs(out_dir, exist_ok=True)
     log_path = os.path.join(out_dir, "capture_log.csv")
@@ -652,8 +715,69 @@ def _checks():
         results["aiming: focus + white balance locked, exposure free (<= 1/10 s); preview = next shot, small"] = (
             aim["AeEnable"] is True and aim["AwbEnable"] is False and aim["LensPosition"] == best2
             and aim["FrameDurationLimits"][1] <= 100_000 and prev.shape == (180, 320, 3)
-            and np.abs(prev.astype(np.int16) - nxt).mean() < 12 and dimmed == "white 25%"
+            and np.abs(prev.astype(np.int16) - nxt).mean() < 12 and dimmed == f"white {round(100 * AIM_LIGHT)}%"
             and flights.history[-2:] == ["white", None])
+        # Light safety (light_safety.py): the same chain through SafeLights. Focus under the dim light, settings in
+        # short flashes, every period of light logged under its subject, a shot refused once its eye's budget is used.
+        llog = os.path.join(tmp, "safe", "light_log.csv")
+        safe = open_lights(fake=saved, light_log=llog)
+        scam = FileCamera(saved)
+        settings3 = os.path.join(tmp, "safe_settings.json")
+        do_focus(scam, safe, "white", 4.0, 12.0, settings3)
+        do_settings(scam, safe, settings3, wait_s=0)
+        do_shoot(scam, safe, settings3, os.path.join(tmp, "safe"), "S001", settle_s=0)
+        safe.totals["S002"] = safe.budget                # this eye has had its light already
+        try:
+            do_shoot(scam, safe, settings3, os.path.join(tmp, "safe"), "S002", settle_s=0)
+            refused = False
+        except LightRefused:
+            refused = not os.path.exists(os.path.join(tmp, "safe", "S002.png")) and safe.state is None
+        safe.close()
+        with open(llog) as f:
+            lrows = list(csv.DictReader(f))
+        cal = [r for r in lrows if r["subject"] == "model eye (calibration)"]
+        results["light safety: focus under the dim light, settings in short flashes, each light period logged "
+                "per eye; a shot is refused (light off, no photo) once that eye's budget is used"] = (
+            isinstance(safe, light_safety.SafeLights) and cal[0]["channel"] == "aim" and cal[0]["level"] == f"{AIM_LIGHT:.2f}"
+            and [r["channel"] for r in cal[1:]] == ["flash", "flash"] and load_settings(settings3)["settings_converged"]
+            and any(r["subject"] == "S001" and r["channel"] == "flash" for r in lrows)
+            and refused and lrows[-1]["note"] == "refused: budget")
+    # The real Lights class with a stand-in gpiozero: on the safety board the flash pin is never PWM'd, and the aiming
+    # light is its own pin; on the v1 wiring the flash pin is PWM-dimmed.
+    import types
+    pins = {}
+
+    class _Pin:
+        def __init__(self, pin, frequency=None):
+            self.pin, self.pwm, self.value = pin, frequency is not None, 0
+            pins[pin] = self
+
+        def on(self):
+            self.value = 1
+
+        def off(self):
+            self.value = 0
+
+    real = sys.modules.get("gpiozero")
+    sys.modules["gpiozero"] = types.SimpleNamespace(LED=_Pin, PWMLED=_Pin)
+    try:
+        board = Lights(12, None, dimmable=True, aim_pin=13)
+        board.dim(0.25)
+        aiming = (pins[12].value, pins[13].value)
+        board.only("white")
+        flash = (pins[12].value, pins[13].value)
+        board.close()
+        no_pwm = not pins[12].pwm and not pins[13].pwm and (pins[12].value, pins[13].value) == (0, 0)
+        v1 = Lights(12, None, dimmable=True)
+        v1.dim(0.25)
+        v1_ok = pins[12].pwm and pins[12].value == 0.25
+    finally:
+        if real is None:
+            sys.modules.pop("gpiozero")
+        else:
+            sys.modules["gpiozero"] = real
+    results["lights: safety board = flash pin plain on/off (never PWM), aiming on its own pin; v1 = PWM-dimmed"] = (
+        aiming == (0, 1) and flash == (1, 0) and no_pwm and v1_ok)
     # The camera's small aiming stream is YUV420: our conversion back to RGB must match the colours (smooth picture;
     # colour is stored once per 2 x 2 block, so sharp colour edges would blur a little: that is the format).
     yy, xx = np.mgrid[0:36, 0:64].astype(np.float32)
@@ -683,10 +807,24 @@ def cmd_check(args):
         sys.exit(1)
 
 
-def with_hardware(size, fn, fake=None, white_pin=WHITE_PIN, ir_pin=IR_PIN):
+def open_lights(fake=None, white_pin=WHITE_PIN, ir_pin=IR_PIN, aim_pin=None, light_log=None, dimmable=True):
+    """
+    The lights wrapped in light_safety.SafeLights (budget, watchdogs, light log). aim_pin = the light-safety board.
+    With real hardware on the board, refuses (LightRefused) until `light_safety.py hwtest` has passed in the last 24 h.
+    """
+    raw = PrintLights() if fake else Lights(white_pin, ir_pin, dimmable=dimmable, aim_pin=aim_pin)
+    try:
+        return light_safety.protect(raw, board="safe" if aim_pin is not None else "v1", log_path=light_log,
+                                    hardware=not fake)
+    except Exception:
+        raw.close()
+        raise
+
+
+def with_hardware(size, fn, fake=None, white_pin=WHITE_PIN, ir_pin=IR_PIN, aim_pin=None, light_log=None):
     """Open camera and lights (or, with `fake`, the pretend ones), run fn(cam, lights), and always switch the
-    lights off and close the camera."""
-    lights = PrintLights() if fake else Lights(white_pin, ir_pin)
+    lights off and close the camera. light_log: CSV of every period of light (light_safety.py)."""
+    lights = open_lights(fake, white_pin, ir_pin, aim_pin, light_log)
     cam = None
     try:
         cam = FileCamera(fake) if fake else Camera(size)
@@ -704,6 +842,8 @@ def add_hardware_args(*parsers):
                        help="no Pi: pretend camera from the pictures in FOLDER ('synthetic' = cartoon frames)")
         q.add_argument("--white-pin", type=int, default=WHITE_PIN, help=f"BCM pin of the white LED's transistor ({WHITE_PIN})")
         q.add_argument("--ir-pin", type=int, default=IR_PIN, help="BCM pin of an IR LED, if the rig has one")
+        q.add_argument("--aim-pin", type=int, default=None,
+                       help="the light-safety board's aiming pin (13); without it: the v1 wiring (PWM-dimmed flash pin)")
 
 
 def main():
@@ -725,19 +865,27 @@ def main():
     c = sub.add_parser("check", help="test the logic with a pretend camera (no Pi needed)")
     add_hardware_args(f, s, t)
     args = p.parse_args()
-    hw = {"fake": args.fake, "white_pin": args.white_pin, "ir_pin": args.ir_pin} if args.cmd != "check" else {}
+    hw = {"fake": args.fake, "white_pin": args.white_pin, "ir_pin": args.ir_pin,
+          "aim_pin": args.aim_pin} if args.cmd != "check" else {}
+    if args.cmd in ("focus", "settings"):
+        hw["light_log"] = os.path.join(os.path.dirname(os.path.abspath(args.out)), "light_log.csv")
+    elif args.cmd == "shoot":
+        hw["light_log"] = os.path.join(args.out, "light_log.csv")
 
-    if args.cmd == "check":
-        cmd_check(args)
-    elif args.cmd == "focus":
-        with_hardware(FOCUS_SIZE, lambda cam, lights: do_focus(cam, lights, args.light, args.lo, args.hi, args.out),
-                      **hw)
-    elif args.cmd == "settings":
-        # Measured at full size: exposure chosen on the photo's own sensor mode.
-        with_hardware(FULL_SIZE, lambda cam, lights: do_settings(cam, lights, args.out), **hw)
-    else:
-        with_hardware(FULL_SIZE, lambda cam, lights: do_shoot(cam, lights, args.settings, args.out, args.name,
-                                                               args.repeat), **hw)
+    try:
+        if args.cmd == "check":
+            cmd_check(args)
+        elif args.cmd == "focus":
+            with_hardware(FOCUS_SIZE, lambda cam, lights: do_focus(cam, lights, args.light, args.lo, args.hi,
+                                                                   args.out), **hw)
+        elif args.cmd == "settings":
+            # Measured at full size: exposure chosen on the photo's own sensor mode.
+            with_hardware(FULL_SIZE, lambda cam, lights: do_settings(cam, lights, args.out), **hw)
+        else:
+            with_hardware(FULL_SIZE, lambda cam, lights: do_shoot(cam, lights, args.settings, args.out, args.name,
+                                                                   args.repeat), **hw)
+    except LightRefused as e:
+        sys.exit(f"LIGHT SAFETY: {e}")
 
 
 if __name__ == "__main__":
