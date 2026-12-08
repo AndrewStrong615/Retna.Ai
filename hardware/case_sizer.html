@@ -129,7 +129,7 @@ textarea{width:100%;font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,mo
     <div id="groups"></div>
     <section class="sec">
       <h2>Export for the CAD</h2>
-      <p>Paste the Python over the same lines in <code>handheld_case.py</code>, or save the JSON as <code>my_case.json</code> and run <code>python hardware/handheld_case.py --params my_case.json</code>. Lines marked <code># changed</code> differ from slim v2.</p>
+      <p>Paste the Python over the same lines in <code>handheld_case.py</code>, or save the JSON as <code>my_case.json</code> and run <code>python hardware/handheld_case.py --params my_case.json</code>. Lines marked <code># changed</code> differ from slim v2. Big changes can make the CAD skip the cosmetic seam groove or a joint rounding; it prints a note when it does, and the parts stay valid.</p>
       <div class="row"><button class="btn pri" id="cpPy">Copy Python</button><button class="btn" id="cpJs">Copy JSON</button></div>
       <p class="msg" id="cpMsg" aria-live="polite"></p>
       <textarea id="out" rows="12" readonly aria-label="Parameters as Python"></textarea>
