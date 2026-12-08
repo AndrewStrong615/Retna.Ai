@@ -3,10 +3,16 @@ Where the answers come from. The app (app.py) only talks to an Engine:
 
     engine.start(status)            load what is needed; status("Loading the model") shows on the boot screen.
                                     Raise EngineError(title, message) to show a message screen instead.
-    engine.shoot(print_id, stage)   take ONE photo of the print and answer it. Call stage("capture"),
+    engine.shoot(print_id, stage, eye="")   take ONE photo of the print and answer it (eye: left / right / "", as
+                                    picked on the web results page; recorded with the answer). Call stage("capture"),
                                     stage("prepare"), stage("analyse", photo) as it goes (the analysing screen
                                     follows along); return a Result.
     engine.stop()                   lights off, camera closed.
+
+  and, if engine.can_aim (the live aiming preview, aim.py):
+    engine.aim(on)                  aiming light (dimmed) + live preview on / off. Must not block: it only asks the
+                                    Viewfinder thread. shoot() stops aiming itself (light off) before the photo.
+    engine.aim_view()               the newest preview: {"view", "m" (measures), "fps", "hot", "error", "light"}
 
 Two engines:
   DemoEngine  no model, no camera, no files: made-up retina pictures and a fixed list of answers, with the real
@@ -15,6 +21,10 @@ Two engines:
               hands out saved frames), pi_screen.measure_frame crops, preprocesses and scores it, answer_rows applies
               the quality gate and the three answers, finish() writes answers.csv and the site's rig_log.csv.
               Every number and rule is pi_screen.py's: the UI only shows them.
+
+Heat maps ("where the model looked"): RigEngine uses the bundle's heat-map file when it has one
+(rig/pi_bundle.py heatmap; same answers, the map comes out of the same model pass) and puts the photo with its map in
+Result.heat; DemoEngine draws a pretend map over its cartoon lesions. The result screen shows it (menu: Heat map on/off).
 """
 
 import datetime
@@ -26,6 +36,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
+
+from . import aim as aim_mod
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RIG = os.path.dirname(HERE)
@@ -50,11 +62,14 @@ class Result:
     views_agree: bool = True
     seconds: float = 0.0
     photo: object = field(default=None, repr=False)   # the processed photo (PIL), as the model saw it
+    views_same_side: str = ""      # "8/8" = every view on the same side of the cutoff (pi_screen.views_same_side)
+    eye: str = ""                  # left / right when picked on the web results page (rig/results_web.py)
+    heat: object = field(default=None, repr=False)    # the same photo with the heat map over it (PIL), or None
 
     def as_view(self):
         return {"answer": self.answer, "reason": self.reason, "score": self.score, "tiers": self.tiers,
                 "views_agree": self.views_agree, "seconds": self.seconds, "print_id": self.print_id,
-                "photo": self.photo}
+                "photo": self.photo, "heat": self.heat}
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -115,6 +130,32 @@ def demo_photo(kind="clear", size=320, seed=0):
     return out
 
 
+LESION_COLOURS = ((110, 20, 18), (246, 214, 112))     # demo_photo's blots and exudates
+
+
+def demo_cam(photo, grid=16):
+    """A PRETEND heat map for a demo_photo cartoon: how many of its drawn lesion pixels fall in each cell of a
+    grid x grid map, softened. Only for demos and previews (the real map comes from the model: heatmap.py)."""
+    a = np.asarray(photo.convert("RGB"), dtype=np.int16)
+    lesion = np.zeros(a.shape[:2], bool)
+    for c in LESION_COLOURS:
+        lesion |= np.abs(a - np.array(c)).max(axis=2) <= 6
+    s = a.shape[0] // grid
+    cells = lesion[:s * grid, :s * grid].reshape(grid, s, grid, s).mean(axis=(1, 3))
+    if cells.max() <= 0:
+        return np.zeros((grid, grid))
+    soft = np.asarray(Image.fromarray((cells * 255 / cells.max()).astype(np.uint8)).filter(
+        ImageFilter.GaussianBlur(1.2)), dtype=np.float64)
+    strength = min(1.0, lesion.mean() * 300)           # more drawn lesions = stronger evidence
+    return soft / max(soft.max(), 1e-6) * strength
+
+
+def demo_heat(photo):
+    """The cartoon with its pretend heat map over it."""
+    import heat_overlay
+    return heat_overlay.overlay(photo, demo_cam(photo), 0.6)
+
+
 # ---------------------------------------------------------------------------------------------------------
 # DemoEngine: no model, no camera
 # ---------------------------------------------------------------------------------------------------------
@@ -127,19 +168,38 @@ class DemoEngine:
     name = "demo"
     session_name = "demo"
 
-    def __init__(self, photos=None, seconds=1.8, script=DEMO_SCRIPT):
+    def __init__(self, photos=None, seconds=1.8, script=DEMO_SCRIPT, aim=True, aim_light=0.25):
         self.photos_dir, self.seconds, self.script, self.k = photos, seconds, script, 0
         self.files = []
         self.views = 1
+        self.can_aim, self.aim_light = aim, aim_light
+        self.viewfinder = None
+        self.heat_available = True
 
     def start(self, status):
         status("Starting the demo")
         if self.photos_dir:
             exts = (".png", ".jpg", ".jpeg")
             self.files = sorted(f for f in os.listdir(self.photos_dir) if f.lower().endswith(exts))
+        if self.can_aim:                            # a cartoon aerial image that settles into the ring
+            self.aim_cam = aim_mod.DemoAimCamera(lambda kind: demo_photo(kind, seed=self.k), self._next_kind())
+            self.viewfinder = aim_mod.Viewfinder(self.aim_cam.grab, aim_mod.DEMO_CIRCLE, temp=lambda: None,
+                                                 on_start=lambda: self.aim_cam.restart(self._next_kind()))
         time.sleep(min(0.6, self.seconds / 3))      # a moment on the boot screen
 
-    def shoot(self, print_id, stage):
+    def _next_kind(self):
+        return self.script[self.k % len(self.script)][0]
+
+    def aim(self, on):
+        if self.viewfinder is not None:
+            self.viewfinder.start() if on else self.viewfinder.stop()
+
+    def aim_view(self):
+        return dict(self.viewfinder.latest(), light=self.aim_light) if self.viewfinder else {}
+
+    def shoot(self, print_id, stage, eye=""):
+        if self.viewfinder is not None:
+            self.viewfinder.stop(wait=True)
         t0 = time.perf_counter()
         answer, score, reason = self.script[self.k % len(self.script)]
         stage("capture")
@@ -153,11 +213,14 @@ class DemoEngine:
         stage("analyse", photo)
         time.sleep(0.6 * self.seconds)
         self.k += 1
-        return Result(print_id, f"{print_id}_demo", answer, reason, score, (-0.40, 0.55), answer != "unsure_refer",
-                      time.perf_counter() - t0, photo)
+        heat = demo_heat(photo) if not self.files else None    # pretend maps only for the cartoons
+        return Result(print_id, f"{print_id}_demo{self.k}", answer, reason, score, (-0.40, 0.55),
+                      answer != "unsure_refer", time.perf_counter() - t0, photo,
+                      "5/8" if answer == "unsure_refer" else "8/8", eye, heat=heat)
 
     def stop(self):
-        pass
+        if self.viewfinder is not None:
+            self.viewfinder.close()
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -167,9 +230,13 @@ class DemoEngine:
 class RigEngine:
     name = "rig"
 
-    def __init__(self, site, settings, out=None, fake=None, white_pin=None, threads=None):
+    def __init__(self, site, settings, out=None, fake=None, white_pin=None, threads=None, aim=True, aim_light=None,
+                 aim_fps=15.0, heatmap=True):
         self.site_dir, self.settings, self.fake, self.threads = site, settings, fake, threads
+        self.want_heat, self.heat_available = heatmap, False
         self.white_pin = white_pin
+        self.can_aim, self.aim_light, self.aim_fps = aim, aim_light, aim_fps
+        self.viewfinder = None
         stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
         self.out = out or os.path.join(site, "sessions", f"ui-{stamp}")
         self.session_name = os.path.basename(os.path.normpath(self.out))
@@ -195,24 +262,75 @@ class RigEngine:
         self.views = self.bundle["views"]
         status("Loading the model")
         try:
-            self.model = pi_screen.open_model(self.bundle, self.threads)
+            # The heat-map model when the bundle has one (same scores and features, plus the map), else model.onnx.
+            self.model = pi_screen.open_heat_model(self.bundle, self.threads) if self.want_heat else None
+            self.heat_available = self.model is not None
+            self.model = self.model or pi_screen.open_model(self.bundle, self.threads)
         except SystemExit as e:
             raise EngineError("Model check failed", str(e))
         except ImportError:
             raise EngineError("ONNX Runtime missing", "pip install onnxruntime in the venv (rig/PI_SETUP.md).")
         status("Opening the camera" if not self.fake else "Opening the pretend camera")
+        if self.aim_light is None:
+            self.aim_light = capture.AIM_LIGHT
         try:
-            self.lights = capture.PrintLights() if self.fake else capture.Lights(self.white_pin or capture.WHITE_PIN)
-            self.cam = capture.FileCamera(self.fake) if self.fake else capture.Camera(capture.FULL_SIZE)
+            self.lights = capture.PrintLights() if self.fake else capture.Lights(
+                self.white_pin or capture.WHITE_PIN, dimmable=self.can_aim)
+            self.cam = capture.FileCamera(self.fake) if self.fake else capture.Camera(
+                capture.FULL_SIZE, lores=capture.AIM_LORES if self.can_aim else None)
         except SystemExit as e:
             raise EngineError("Camera problem", str(e))
         except Exception as e:                       # no camera cable, picamera2 missing, pin busy, ...
             raise EngineError("Camera problem", f"{type(e).__name__}: {e}")
+        if self.can_aim:
+            self._start_viewfinder()
         self.frames_dir = os.path.join(self.out, "frames")
         self.keep = os.path.join(self.out, "processed")
         os.makedirs(self.keep, exist_ok=True)
 
-    def shoot(self, print_id, stage):
+    def _start_viewfinder(self):
+        """
+        The aiming preview. The small stream is AIM_LORES (640 x 360) on the real camera; the pretend camera's frames
+        are shrunk to 640 wide with their own shape. The calibrated circle (site.json's copy of rig_calib.json, in
+        full-frame pixels) is scaled to that size: it is where rig/crop.py will cut, so it is the ring to aim at.
+        """
+        capture = self.capture
+        try:
+            s = capture.load_settings(self.settings)
+            controls = capture.aim_controls(s)
+        except SystemExit as e:
+            raise EngineError("Camera settings", str(e))
+        calib = self.site["calib"]
+        fw, fh = calib["frame_size"]
+        if self.fake:
+            self.cam.lores = (capture.AIM_LORES[0], max(2, round(fh * capture.AIM_LORES[0] / fw / 2) * 2))
+        lw, lh = self.cam.lores
+        if abs(lw / lh - fw / fh) > 0.02:
+            raise EngineError("Preview size", f"the preview is {lw}x{lh} but the calibration frames are {fw}x{fh}: "
+                                              "another shape, so the ring would be in the wrong place.")
+        k = lw / fw
+        circle = (calib["center"][0] * k, calib["center"][1] * k, calib["radius"] * k)
+
+        def on_start():                              # (on the Viewfinder's thread)
+            self.cam.set(controls, settle=False)     # focus + white balance locked, exposure follows the dim light
+            self.lights.dim(self.aim_light)
+
+        def on_stop():
+            self.lights.only(None)                   # light OFF first
+            self.cam.set({"FrameDurationLimits": capture.STILL_FRAME_LIMITS_US}, settle=False)
+
+        self.viewfinder = aim_mod.Viewfinder(self.cam.preview_rgb, circle, on_start, on_stop, max_fps=self.aim_fps)
+
+    def aim(self, on):
+        if self.viewfinder is not None:
+            self.viewfinder.start() if on else self.viewfinder.stop()
+
+    def aim_view(self):
+        return dict(self.viewfinder.latest(), light=self.aim_light) if self.viewfinder else {}
+
+    def shoot(self, print_id, stage, eye=""):
+        if self.viewfinder is not None:
+            self.viewfinder.stop(wait=True)          # aiming light off, camera free, before the locked shot
         ps, t0 = self.ps, time.perf_counter()
         name = ps.next_free(self.frames_dir, print_id)
         stage("capture")
@@ -226,14 +344,18 @@ class RigEngine:
                                         on_prepared=lambda img: stage("analyse", img))
         except Exception as e:                       # e.g. a frame of another size than the calibration
             raise EngineError("Could not read the photo", f"{name}: {e}")
-        row, = ps.answer_rows([measured], self.bundle, self.site)
+        row, = ps.answer_rows([measured], self.bundle, self.site, eye)
         ps.finish([row], self.out, self.site_dir)       # answers.csv + the site's rig_log.csv, as `live`
         photo = Image.open(os.path.join(self.keep, name + ".jpg")).convert("RGB")
+        heat = ps.heat_picture(photo, measured["cam"], self.model) if "cam" in measured else None
         t = self.site["tiers"]
         return Result(print_id, name, row["answer"], row["reason"], float(row["score"]),
-                      (t["t_sick"], t["t_healthy"]), bool(row["views_agree"]), time.perf_counter() - t0, photo)
+                      (t["t_sick"], t["t_healthy"]), bool(row["views_agree"]), time.perf_counter() - t0, photo,
+                      row["views_same_side"], eye, heat=heat)
 
     def stop(self):
+        if self.viewfinder is not None:
+            self.viewfinder.close()
         if self.lights is not None:
             self.lights.close()
         if self.cam is not None:

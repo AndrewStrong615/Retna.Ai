@@ -7,6 +7,8 @@ and gives one plain answer, with NO PyTorch: only numpy, Pillow and ONNX Runtime
       -> preprocess.py's preprocess_image   512 px, --enhance, --tight-mask: the SAME code as the training photos,
                                         then the same JPEG step (quality 95) the training files went through
       -> model.onnx (rig/pi_bundle.py)  the raw score and the 512 pooled features, 1 or 8 views
+                                        (with the bundle's optional heat-map file: model_cam.onnx, the same
+                                        network with a third output, the Grad-CAM map: "where it looked")
       -> quality gate                   picture checks + learned quality score + "unfamiliar photo" (quality_check.py
                                         version 2), limits re-placed on this rig's set-up frames
       -> decision                       the conformal "three answers" with cutoffs from EyePACS validation (screening.py)
@@ -35,6 +37,12 @@ Commands (the same on the Pi and on the laptop; on the laptop `--fake <folder>` 
       python rig/pi_screen.py live ... --fake frames_saved         (laptop, no camera)
   check   CPU checks without PyTorch and without a model file (a pretend model; also run by selftest.py)
 
+Heat maps (optional; `rig/pi_bundle.py heatmap` adds model_cam.onnx + heatmap.json to a bundle): `screen
+--heatmaps` writes <out>/heatmaps/<frame>.png, and rig/aetheris shows the map on the result screen. The heat-map
+file is the SAME network as model.onnx plus one output, checked when it was made to give the same scores and
+features, so the answers do not change; it costs no extra model run (the map is a by-product of the one pass).
+A heat map is a visual aid (where the evidence the model used sits), not a lesion detector and not a diagnosis.
+
 Frame names: <print>_<n>.png (e.g. S017_1.png); the print id is the part before the last "_<number>", so repeated
 shots of one print are grouped (and `setup` counts distinct prints, not frames).
 
@@ -61,6 +69,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
 from crop import CALIB_VERSION, crop_circle, list_images  # noqa: E402  (numpy + Pillow only)
 from preprocess import preprocess_image  # noqa: E402  (numpy + Pillow only)
+import heat_overlay  # noqa: E402  (numpy + Pillow only)
 
 BUNDLE_VERSION = 1
 # Share of set-up frames the learned quality score may flag ("retake"): the worst 5%, the same rule as the clinic
@@ -85,7 +94,10 @@ MESSAGES = {
 }
 ANSWER_COLUMNS = ["frame", "print_id", "answer", "message", "reason", "score", "views_agree", "low_quality",
                   "unfamiliar", "unusual_eye_area", "low_detail", "quality_logit", "class_distance", "eye_area",
-                  "detail", "seconds"]
+                  "detail", "seconds", "views_same_side", "eye"]
+# views_same_side: how many of the views fall on the majority side of the 90%-sensitivity cutoff ("8/8" = all
+# agree, "5/8" = they disagree, "1/1" with a 1-view bundle). eye: left / right when picked on the web results page
+# (rig/results_web.py), else empty. Both added 2026-12-07 at the END, so older answers.csv readers are unaffected.
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -133,18 +145,27 @@ def eight_views(x):
 # ---------------------------------------------------------------------------------------------------------
 
 class OnnxModel:
-    """model.onnx from rig/pi_bundle.py: input `image` (N, 3, S, S) RGB 0..1 -> `score` (N,), `features` (N, 512)."""
+    """model.onnx from rig/pi_bundle.py: input `image` (N, 3, S, S) RGB 0..1 -> `score` (N,), `features` (N, 512).
+    With cam=True (model_cam.onnx from `pi_bundle.py heatmap`), with_cam(x) also returns `cam` (N, h, w): the
+    Grad-CAM map of each image, computed inside the same pass (heatmap.analytic_cam)."""
 
-    def __init__(self, path, threads=None):
+    def __init__(self, path, threads=None, cam=False):
         import onnxruntime as ort
         so = ort.SessionOptions()
         if threads:
             so.intra_op_num_threads = threads
         self.sess = ort.InferenceSession(path, so, providers=["CPUExecutionProvider"])
+        self.cam = cam
+        self.heat = None                        # heatmap.json's contents when cam=True (scale, grid, ...)
 
     def __call__(self, x):
         score, feats = self.sess.run(["score", "features"], {"image": np.ascontiguousarray(x, dtype=np.float32)})
         return score.astype(np.float64), feats.astype(np.float64)
+
+    def with_cam(self, x):
+        score, feats, cam = self.sess.run(["score", "features", "cam"],
+                                          {"image": np.ascontiguousarray(x, dtype=np.float32)})
+        return score.astype(np.float64), feats.astype(np.float64), cam.astype(np.float64)
 
 
 def sha256(path):
@@ -173,6 +194,57 @@ def open_model(bundle, threads=None):
     if sha256(path) != bundle["model_sha256"]:
         raise SystemExit(f"{path} is not the file this bundle was built with (sha256 differs).")
     return OnnxModel(path, threads)
+
+
+def load_heatmap(bundle):
+    """The bundle's heatmap.json (rig/pi_bundle.py heatmap), or None if the bundle has no heat-map file. Refuses a
+    heat-map file made for another model.onnx (its scores could differ)."""
+    path = os.path.join(bundle["folder"], "heatmap.json")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        hm = json.load(f)
+    if hm.get("base_model_sha256") != bundle["model_sha256"]:
+        raise SystemExit(f"{path} was made for another model.onnx than this bundle's; make it again "
+                         f"(rig/pi_bundle.py heatmap) or delete heatmap.json.")
+    return hm
+
+
+def open_heat_model(bundle, threads=None):
+    """
+    The bundle's heat-map model (model_cam.onnx) instead of model.onnx, or None when the bundle has none.
+    model_cam.onnx is model.onnx's network with one more output; pi_bundle.py heatmap checked on real photos that
+    its scores and features equal model.onnx's, so answers do not change. model.onnx is still checked as usual (the
+    rig's set-up belongs to it).
+    """
+    hm = load_heatmap(bundle)
+    if hm is None:
+        return None
+    open_model(bundle, threads)                       # the usual check of model.onnx (raises if it changed)
+    path = os.path.join(bundle["folder"], hm["model_file"])
+    if not os.path.exists(path) or sha256(path) != hm["sha256"]:
+        raise SystemExit(f"{path} is missing or not the file heatmap.json was made with (sha256 differs).")
+    model = OnnxModel(path, threads, cam=True)
+    model.heat = hm
+    return model
+
+
+def score_photo_cam(model, x, views):
+    """As score_photo, plus the photo's heat map (h, w) in its own orientation (8 views: turned back, averaged)."""
+    x = x[None]
+    if views == 1:
+        s, f, cam = model.with_cam(x)
+        return s, f[0], cam[0]
+    s, f, cam = model.with_cam(np.concatenate(eight_views(x)))
+    return s, f[0], heat_overlay.combine_views(cam)
+
+
+def heat_picture(photo, cam, model):
+    """The processed photo with the heat map over it (PIL): each map to its own peak, but never stretched past the
+    floor measured on EyePACS validation (heatmap.json), so a photo with little evidence stays nearly uncoloured."""
+    hm = model.heat or {}
+    floor = hm.get("floor") or (hm.get("scale_info") or {}).get("floor")
+    return heat_overlay.overlay(photo, cam, None if floor else hm.get("scale"), floor=floor)
 
 
 def score_photo(model, x, views):
@@ -311,15 +383,22 @@ def measure_frame(path, model, bundle, calib, keep_dir=None, on_prepared=None):
             f.write(jpeg)
     if on_prepared is not None:
         on_prepared(img)
-    views, feats = score_photo(model, to_input(img, bundle["size"]), bundle["views"])
+    cam = None
+    if getattr(model, "cam", False):                   # heat-map model: the map comes out of the same pass
+        views, feats, cam = score_photo_cam(model, to_input(img, bundle["size"]), bundle["views"])
+    else:
+        views, feats = score_photo(model, to_input(img, bundle["size"]), bundle["views"])
     mean, sd = bundle["scale"]
     area, detail = picture_measures_array(np.asarray(img, dtype=np.float32))
-    return {"frame": name, "views": (views - mean) / sd, "features": feats, "eye_area": area, "detail": detail,
-            "seconds": time.perf_counter() - t0}
+    out = {"frame": name, "views": (views - mean) / sd, "features": feats, "eye_area": area, "detail": detail,
+           "seconds": time.perf_counter() - t0}
+    if cam is not None:
+        out["cam"] = cam
+    return out
 
 
-def answer_rows(measured, bundle, site):
-    """Measured frames -> one answer row per frame (ANSWER_COLUMNS)."""
+def answer_rows(measured, bundle, site, eye=""):
+    """Measured frames -> one answer row per frame (ANSWER_COLUMNS). `eye` (left / right / "") goes into every row."""
     if not measured:
         return []
     m = gate_measures(bundle["gate_ref"], np.stack([r["features"] for r in measured]),
@@ -337,16 +416,35 @@ def answer_rows(measured, bundle, site):
                      "quality_logit": round(float(m["quality_logit"][i]), 4) if "quality_logit" in m else "",
                      "class_distance": round(float(m["class_distance"][i]), 3),
                      "eye_area": round(r["eye_area"], 4), "detail": round(r["detail"], 3),
-                     "seconds": round(r["seconds"], 2)})
+                     "seconds": round(r["seconds"], 2), "views_same_side": views_same_side(r["views"], site),
+                     "eye": eye or ""})
     return rows
 
 
+def views_same_side(view_std, site):
+    """'8/8' when every view is on the same side of the cutoff, '5/8' when 3 disagree (k = the larger group)."""
+    sides = np.atleast_1d(view_std) >= site["cutoff"]
+    return f"{max(int(sides.sum()), int((~sides).sum()))}/{sides.size}"
+
+
 def write_rows(path, rows, extra=None):
-    """Append rows to a CSV (header only for a new file)."""
-    new = not os.path.exists(path)
+    """Append rows to a CSV (header only for a new file). A file written before a column was added (e.g. an older
+    rig_log.csv without `eye`) is rewritten once with the new columns at the end, the old rows left empty there."""
+    new = not os.path.exists(path) or os.path.getsize(path) == 0
     cols = list(extra or {}) + ANSWER_COLUMNS
+    if not new:
+        with open(path, newline="") as f:
+            reader = csv.DictReader(f)
+            header, old_rows = list(reader.fieldnames or []), list(reader)
+        if header and header != cols:
+            if not set(header) <= set(cols):                   # columns we do not know: keep them, add ours after
+                cols = header + [c for c in cols if c not in header]
+            with open(path, "w", newline="") as f:
+                w = csv.DictWriter(f, fieldnames=cols, restval="")
+                w.writeheader()
+                w.writerows(old_rows)
     with open(path, "a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=cols)
+        w = csv.DictWriter(f, fieldnames=cols, restval="")
         if new:
             w.writeheader()
         for r in rows:
@@ -457,13 +555,24 @@ def cmd_screen(args):
         raise SystemExit(f"{args.out} already holds answers; use a new --out for each session.")
     site, bundle = load_site(args.site)
     calib = load_calib(args.calib) if args.calib else site["calib"]
-    model = open_model(bundle, args.threads)
+    model = open_heat_model(bundle, args.threads) if getattr(args, "heatmaps", False) else None
+    if getattr(args, "heatmaps", False) and model is None:
+        raise SystemExit(f"--heatmaps: the bundle {bundle['folder']} has no heat-map file; add one with "
+                         f"rig/pi_bundle.py heatmap (or leave out --heatmaps).")
+    model = model or open_model(bundle, args.threads)
     keep = os.path.join(args.out, "processed")
     os.makedirs(keep, exist_ok=True)
+    heat_dir = os.path.join(args.out, "heatmaps")
+    if model is not None and getattr(model, "cam", False):
+        os.makedirs(heat_dir, exist_ok=True)
     measured, failed = [], []
     for f in list_images(args.frames):
         try:
-            measured.append(measure_frame(os.path.join(args.frames, f), model, bundle, calib, keep))
+            r = measure_frame(os.path.join(args.frames, f), model, bundle, calib, keep)
+            measured.append(r)
+            if "cam" in r:                             # the photo as the model read it, with its heat map
+                photo = Image.open(os.path.join(keep, r["frame"] + ".jpg")).convert("RGB")
+                heat_picture(photo, r["cam"], model).save(os.path.join(heat_dir, r["frame"] + ".png"))
         except Exception as e:
             failed.append(f"{f}: {e}")
             print(f"  FAILED {f}: {e}")
@@ -491,6 +600,13 @@ def cmd_live(args):
     frames_dir, keep = os.path.join(args.out, "frames"), os.path.join(args.out, "processed")
     os.makedirs(keep, exist_ok=True)
     names = iter(args.names) if args.names else None
+    web = None
+    if getattr(args, "web", None) is not None:
+        # The results page on the home network (rig/results_web.py): latest.json after every step, eye from the page.
+        import results_web
+        web = results_web.ResultsWeb(os.path.join(args.out, "web"), port=args.web,
+                                     host=getattr(args, "web_host", "0.0.0.0")).start()
+        web.idle()
 
     def ask():
         if names is not None:
@@ -507,13 +623,22 @@ def cmd_live(args):
             if not pid:
                 break
             name = next_free(frames_dir, pid)
+            eye = web.eye if web else ""                     # the eye picked on the page for this shot
+            if web:
+                web.scanning(pid)
             path, = capture.do_shoot(cam, lights, args.settings, frames_dir, name)
+            show = (lambda img: web.scanning(pid, img, name)) if web else None
             try:
-                rows = answer_rows([measure_frame(path, model, bundle, site["calib"], keep)], bundle, site)
+                rows = answer_rows([measure_frame(path, model, bundle, site["calib"], keep, on_prepared=show)],
+                                   bundle, site, eye)
             except Exception as e:                           # e.g. a frame of another size: say so, keep going
                 print(f"  could not read {name}: {e}")
+                if web:
+                    web.result("retake", pid, name, reason=f"could not read the frame: {e}")
                 continue
             r = rows[0]
+            if web:
+                web.result_row(r, os.path.join(keep, name + ".jpg"))
             print(f"  {name}: {r['answer'].upper()}  {r['message']}" + (f" [{r['reason']}]" if r["reason"] else "")
                   + f"  (score {r['score']:+.2f}, {r['seconds']:.1f} s)", flush=True)
             finish(rows, args.out, args.site)
@@ -521,8 +646,12 @@ def cmd_live(args):
         print(summary(done))
         return done
 
-    return capture.with_hardware(capture.FULL_SIZE, session, fake=args.fake, white_pin=args.white_pin,
-                                 ir_pin=args.ir_pin)
+    try:
+        return capture.with_hardware(capture.FULL_SIZE, session, fake=args.fake, white_pin=args.white_pin,
+                                     ir_pin=args.ir_pin)
+    finally:
+        if web:
+            web.close()
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -531,10 +660,19 @@ def cmd_live(args):
 
 class PretendModel:
     """A stand-in for model.onnx: score = how much darker-than-average the centre is (a 'lesion' score), features
-    = a fixed random projection of an 8x8 thumbnail. Same call signature as OnnxModel."""
+    = a fixed random projection of an 8x8 thumbnail. Same call signature as OnnxModel. cam=True: with_cam() also
+    gives a pretend heat map, how dark each 1/8 x 1/8 patch is (8 x 8 grid)."""
 
-    def __init__(self, dim=16, seed=0):
+    def __init__(self, dim=16, seed=0, cam=False):
         self.proj = np.random.default_rng(seed).normal(0, 1, (3 * 8 * 8, dim))
+        self.cam = cam
+        self.heat = {"scale": 0.5, "floor": 0.3} if cam else None
+
+    def with_cam(self, x):
+        n, _, s, _ = x.shape
+        score, feats = self(x)
+        dark = 1 - x.mean(axis=1).reshape(n, 8, s // 8, 8, s // 8).mean(axis=(2, 4))
+        return score, feats, dark.astype(np.float64)
 
     def __call__(self, x):
         n, _, s, _ = x.shape
@@ -678,6 +816,30 @@ def _checks():
                 len(rows) == 13 and all(r["answer"] in MESSAGES for r in rows)
                 and [r["score"] for r in rows] == [r["score"] for r in setup_rows]
                 and len(os.listdir(os.path.join(out, "processed"))) == 13 and rows[0]["print_id"] == "U000")
+            # heat maps: the same answers, plus one picture per frame (pretend heat-map model)
+            global open_heat_model
+            real_heat = open_heat_model
+            open_heat_model = lambda bundle, threads=None: PretendModel(cam=True)       # noqa: E731
+            try:
+                out_h = os.path.join(tmp, "session_heat")
+                with redirect_stdout(io.StringIO()):
+                    cmd_screen(argparse.Namespace(site=ns.out, frames=frames, out=out_h, calib=None, threads=None,
+                                                  heatmaps=True))
+            finally:
+                open_heat_model = real_heat
+            with open(os.path.join(out_h, "answers.csv")) as fh:
+                rows_h = list(csv.DictReader(fh))
+            pics = sorted(os.listdir(os.path.join(out_h, "heatmaps")))
+            results["screen --heatmaps: same answers and scores, one heat-map picture per frame"] = (
+                [(r["answer"], r["score"]) for r in rows_h] == [(r["answer"], r["score"]) for r in rows]
+                and len(pics) == 13 and Image.open(os.path.join(out_h, "heatmaps", pics[0])).size == (128, 128))
+            try:
+                with redirect_stdout(io.StringIO()):
+                    cmd_screen(argparse.Namespace(site=ns.out, frames=frames, out=os.path.join(tmp, "s_noheat"),
+                                                  calib=None, threads=None, heatmaps=True))
+                results["screen --heatmaps refuses a bundle without a heat-map file"] = False
+            except SystemExit:
+                results["screen --heatmaps refuses a bundle without a heat-map file"] = True
             try:
                 cmd_screen(argparse.Namespace(site=ns.out, frames=frames, out=out, calib=None, threads=None))
                 results["screen refuses a session folder that already holds answers"] = False
@@ -697,6 +859,35 @@ def _checks():
                 [r["frame"] for r in done] == ["S001_1", "S001_2", "S002_1"]
                 and os.path.exists(os.path.join(live_out, "frames", "capture_log.csv"))
                 and os.path.exists(os.path.join(ns.out, "rig_log.csv")))
+            # live --web: the results page's latest.json follows each answer; the eye picked there is recorded.
+            web_out = os.path.join(tmp, "live_web")
+            os.makedirs(os.path.join(web_out, "web"))
+            with open(os.path.join(web_out, "web", "eye.json"), "w") as fh:
+                json.dump({"eye": "right"}, fh)                # as if picked on the page before the session
+            with redirect_stdout(io.StringIO()):
+                done = cmd_live(argparse.Namespace(site=ns.out, settings=settings, out=web_out, fake=frames,
+                                                   names=["S003", "S004"], threads=None, white_pin=12, ir_pin=None,
+                                                   web=0, web_host="127.0.0.1"))
+            with open(os.path.join(web_out, "web", "latest.json")) as fh:
+                latest = json.load(fh)
+            with open(os.path.join(web_out, "answers.csv")) as fh:
+                web_rows = list(csv.DictReader(fh))
+            results["live --web: latest.json = the last answer (eye, views k/n, photo); eye in answers.csv"] = (
+                latest["frame"] == "S004_1" and latest["answer"] == done[-1]["answer"] and latest["eye"] == "right"
+                and os.path.exists(os.path.join(web_out, "web", latest["image"]))
+                and [r["eye"] for r in web_rows] == ["right", "right"]
+                and all(r["views_same_side"].endswith("/8") for r in web_rows))
+            # An older log without the new columns: rewritten once with them, old rows kept.
+            old_log = os.path.join(tmp, "old_log.csv")
+            with open(old_log, "w", newline="") as fh:
+                w = csv.DictWriter(fh, fieldnames=["time"] + ANSWER_COLUMNS[:-2])
+                w.writeheader()
+                w.writerow({"time": "old", "frame": "A_1", "answer": "clear"})
+            write_rows(old_log, web_rows[:1], {"time": "new"})
+            with open(old_log) as fh:
+                merged = list(csv.DictReader(fh))
+            results["an older rig_log.csv gets the new columns (eye) without losing rows"] = (
+                [r["time"] for r in merged] == ["old", "new"] and merged[0]["eye"] == "" and merged[1]["eye"] == "right")
         finally:
             open_model = real_open
     return results
@@ -730,6 +921,9 @@ def main():
     c.add_argument("--frames", required=True)
     c.add_argument("--out", required=True, help="new folder for this session (answers.csv, processed/)")
     c.add_argument("--calib", default=None, help="default: the calibration used at set-up")
+    c.add_argument("--heatmaps", action="store_true",
+                   help="also <out>/heatmaps/<frame>.png: where the model looked (needs the bundle's heat-map file, "
+                        "rig/pi_bundle.py heatmap; same answers, no extra model run)")
     lv = sub.add_parser("live", help="shoot and answer, print after print")
     lv.add_argument("--site", required=True)
     lv.add_argument("--settings", required=True, help="rig_settings.json from capture.py focus + settings")
@@ -738,6 +932,9 @@ def main():
     lv.add_argument("--fake", default=None, metavar="FOLDER", help="no camera: pretend camera from saved pictures")
     lv.add_argument("--white-pin", type=int, default=12, help="BCM pin of the white LED (capture.py's WHITE_PIN)")
     lv.add_argument("--ir-pin", type=int, default=None)
+    lv.add_argument("--web", type=int, nargs="?", const=8080, default=None, metavar="PORT",
+                    help="show each answer on the results page (src/screenings.html) at http://<Pi>:PORT/ "
+                         "(default port 8080; rig/results_web.py)")
     for p in (s, c, lv):
         p.add_argument("--threads", type=int, default=None, help="ONNX Runtime threads (default: all cores)")
     sub.add_parser("check", help="CPU checks without PyTorch or a model file")

@@ -1,7 +1,11 @@
 """
 Aetheris device UI: the handheld's 2-inch screen and its two buttons (TRIGGER, FOCUS), on top of rig/pi_screen.py.
 
-    ready -> TRIGGER -> analysing (~1.8 s on the Pi 4) -> CLEAR / REFER / UNSURE / RETAKE -> TRIGGER -> next print
+    aim -> TRIGGER -> analysing (~1.8 s on the Pi 4) -> CLEAR / REFER / UNSURE / RETAKE -> TRIGGER -> next print
+
+"aim" is the live aiming preview (aetheris/aim.py): the camera's picture with the calibrated ring, READY when the
+aerial image sits in it, under a DIMMED white LED that switches itself off after --aim-timeout seconds without a
+press (FOCUS = light off / on). `--no-aim` gives the old still "ready" screen.
 
 Every answer is rig/pi_screen.py's own (same crop, preprocessing, model, quality gate and three answers); the UI
 only shows it and writes the same answers.csv / rig_log.csv as `pi_screen.py live`. Bench demo on PRINTS in a model
@@ -15,9 +19,17 @@ Commands:
               python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.json --display lcd
           before the camera arrives, a pretend camera from saved frames (`--fake`, as capture.py):
               python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.json --fake frames/session1
+  --web   (demo and run) also the results page on the home network: http://<Pi>:8080/ on a phone or laptop shows
+          each answer with its photo and lets you pick the eye (left / right) for the next shot (rig/results_web.py,
+          page: src/screenings.html):
+              python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.json --display lcd --web
   render  every screen as a PNG (2x) + one contact sheet: previews, and for working on the design without a Pi
               python rig/aetheris_ui.py render --out ui_previews
+  halo    the lit ring alone (halo.py): `--gif halo.gif` / `--sheet halo.png` previews, or every pattern in turn on
+          the real strip as a wiring test (`--halo spi`, rig/PI_SETUP.md section 9)
   fonts   which font files the UI found (Inter looks best: `sudo apt install fonts-inter` on the Pi)
+  bench   how long each step of a preview frame takes on THIS computer (run it on the Pi), and what the SPI bus
+          allows at --lcd-mhz:  python rig/aetheris_ui.py bench
   check   CPU checks: screens, buttons, the LCD driver's bytes (pretend SPI), and the whole flow with a pretend model
           and the pretend camera (also run by selftest.py)
 
@@ -26,7 +38,8 @@ On the Pi with the LCD, the buttons are on GPIO (--buttons gpio, the default wit
 reads Enter / f / m / q from the shell instead (Raspberry Pi Connect, before the buttons are wired).
 
 Pins (BCM; rig/PI_SETUP.md has the wiring table): LCD DC 25, RST 27, BL 18, SPI0 CE0; TRIGGER 5, FOCUS 6;
-white LED 12 (capture.py's WHITE_PIN, moved from 27, which the LCD's reset uses).
+white LED 12 (capture.py's WHITE_PIN, moved from 27, which the LCD's reset uses); halo strip data GPIO20 (SPI1 MOSI).
+Halo (--halo): off by default; `spi` = the LED strip, `preview` = the ring drawn beside the screen (no hardware).
 """
 
 import argparse
@@ -38,7 +51,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
 
 from aetheris import buttons as btn  # noqa: E402
-from aetheris import displays, engines, screens, theme  # noqa: E402
+from aetheris import displays, engines, halo as halo_mod, screens, theme  # noqa: E402
 from aetheris.app import App, next_print_id, power_off, run  # noqa: E402
 
 
@@ -73,42 +86,79 @@ def make_inputs(args, display):
     return btn.Inputs(*sources)
 
 
-def go(engine, args, mode):
+def start_web(args, folder):
+    """--web: the results page (src/screenings.html) on the home network, fed by the app (rig/results_web.py)."""
+    if args.web is None:
+        return None
+    import results_web
+    try:
+        return results_web.ResultsWeb(folder, port=args.web).start()
+    except OSError as e:                         # port taken (another screener still running?): the device goes on
+        print(f"Results page not started ({e}); is another screener using port {args.web}?")
+        return None
+
+
+def make_halo(args, preview=None):
+    """The lit ring (halo.py): 'spi' = the real LED strip, 'preview' = drawn beside the screen, 'off' = none."""
+    choice = preview or args.halo
+    if choice == "off":
+        return None
+    strip = None
+    if choice == "spi":
+        bus, dev = (int(v) for v in args.halo_spi.split("."))
+        strip = halo_mod.SpiStrip(bus, dev, order=args.halo_order)
+    return halo_mod.Halo(strip=strip, n=args.halo_leds, brightness=args.halo_brightness, fps=args.halo_fps,
+                         first_deg=args.halo_first_deg, reverse=args.halo_reverse, max_ma=args.halo_max_ma)
+
+
+def go(engine, args, mode, web_folder):
     import signal
     display = make_display(args)
-    app = App(engine, first_id=args.first, names=args.names, allow_shutdown=args.allow_shutdown, mode=mode)
+    halo = make_halo(args)
+    inputs = make_inputs(args, display)
+    if halo is not None and halo.strip is None:              # preview: the ring drawn beside the screen
+        display = halo_mod.HaloPreviewDisplay(display, halo)
+    web = start_web(args, web_folder)
+    app = App(engine, first_id=args.first, names=args.names, allow_shutdown=args.allow_shutdown, mode=mode, web=web,
+              aim=not args.no_aim, aim_timeout=args.aim_timeout)
     # `systemctl stop` sends SIGTERM: treat it like Ctrl-C, so the LED, camera and backlight are switched off.
     signal.signal(signal.SIGTERM, lambda *a: (_ for _ in ()).throw(KeyboardInterrupt()))
     try:
-        why = run(app, display, make_inputs(args, display), fps=args.fps)
+        why = run(app, display, inputs, fps=args.fps, halo=halo.start() if halo is not None else None,
+                  redraw_always=halo is not None and halo.strip is None, aim_fps=args.aim_fps)
     except KeyboardInterrupt:
         print("Stopped.")
         return
+    finally:
+        if web is not None:
+            web.close()
     if why == "shutdown":
         power_off()
 
 
 def cmd_demo(args):
-    go(engines.DemoEngine(photos=args.photos, seconds=args.seconds), args, "demo")
+    import tempfile
+    go(engines.DemoEngine(photos=args.photos, seconds=args.seconds, aim=not args.no_aim, aim_light=args.aim_light),
+       args, "demo", os.path.join(tempfile.gettempdir(), "aetheris_demo_web"))
 
 
 def cmd_run(args):
     import capture
     engine = engines.RigEngine(args.site, args.settings, out=args.out, fake=args.fake,
-                               white_pin=args.white_pin or capture.WHITE_PIN, threads=args.threads)
-    go(engine, args, "pretend camera" if args.fake else "")
+                               white_pin=args.white_pin or capture.WHITE_PIN, threads=args.threads,
+                               aim=not args.no_aim, aim_light=args.aim_light, aim_fps=args.aim_fps,
+                               heatmap=not args.no_heatmap)
+    go(engine, args, "pretend camera" if args.fake else "", os.path.join(engine.out, "web"))
 
 
-def record_demo(path, scale=2, fps=12):
-    """An animated GIF of a demo session (real timing): boot, ready, a REFER, a CLEAR, an UNSURE, a RETAKE + retake,
-    then the summary. Takes ~25 s: the demo engine waits as long as the Pi would."""
+def record_aim(path, scale=2, fps=12):
+    """An animated GIF of aiming in the demo: the aerial image settles into the ring (ALIGN -> READY), TRIGGER, the
+    answer, TRIGGER, the next print's aiming. ~14 s."""
     import time
     from PIL import Image
     app = App(engines.DemoEngine(seconds=1.8), first_id="S017")
-    # (seconds after start, button)
-    script = [(2.4, "trigger"), (6.6, "trigger"), (7.8, "trigger"), (12.0, "trigger"), (13.2, "trigger"),
-              (17.4, "trigger"), (18.6, "trigger"), (22.8, "trigger"), (27.0, "focus")]
-    end, frames, t0 = 29.0, [], time.monotonic()
+    script = [(5.2, "trigger"), (9.4, "trigger")]
+    end, frames, t0 = 14.0, [], time.monotonic()
     while True:
         now = time.monotonic()
         t = now - t0
@@ -120,6 +170,39 @@ def record_demo(path, scale=2, fps=12):
         img = app.render(now)
         frames.append(img.resize((img.width * scale, img.height * scale), Image.Resampling.LANCZOS))
         time.sleep(max(0.0, 1.0 / fps - (time.monotonic() - now)))
+    app.engine.stop()
+    pal = [f.quantize(colors=160, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE) for f in frames]
+    pal[0].save(path, save_all=True, append_images=pal[1:], duration=int(1000 / fps), loop=0, optimize=True)
+    return len(frames)
+
+
+def record_demo(path, scale=2, fps=12, halo=None):
+    """An animated GIF of a demo session (real timing): boot, ready, a REFER, a CLEAR, an UNSURE, a RETAKE + retake,
+    then the summary. Takes ~25 s: the demo engine waits as long as the Pi would.
+    halo (a strip-less halo.Halo): the ring is drawn beside the screen."""
+    import time
+    from PIL import Image
+    app = App(engines.DemoEngine(seconds=1.8), first_id="S017")
+    # (seconds after start, button). The summary is in the menu now (FOCUS on the aim screen = aiming light).
+    script = [(2.4, "trigger"), (6.6, "trigger"), (7.8, "trigger"), (12.0, "trigger"), (13.2, "trigger"),
+              (17.4, "trigger"), (18.6, "trigger"), (22.8, "trigger"), (25.0, "focus_long"), (26.0, "trigger")]
+    end, frames, t0 = 29.0, [], time.monotonic()
+    while True:
+        now = time.monotonic()
+        t = now - t0
+        if t > end:
+            break
+        while script and script[0][0] <= t:
+            app.handle(script.pop(0)[1])
+        app.update()
+        img = app.render(now)
+        if halo is not None:
+            halo.set_view(app.screen, app.data, now)
+            img = halo_mod.side_by_side(img, halo_mod.draw_ring(halo.frame(now), halo.ang, halo.brightness,
+                                                                label=halo.describe()))
+        frames.append(img.resize((img.width * scale, img.height * scale), Image.Resampling.LANCZOS))
+        time.sleep(max(0.0, 1.0 / fps - (time.monotonic() - now)))
+    app.engine.stop()
     pal = [f.quantize(colors=128, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE) for f in frames]
     pal[0].save(path, save_all=True, append_images=pal[1:], duration=int(1000 / fps), loop=0, optimize=True)
     return len(frames)
@@ -129,7 +212,10 @@ def cmd_render(args):
     from PIL import Image
     os.makedirs(args.out, exist_ok=True)
     shots = []
-    for name, screen, data, t in screens.samples(lambda a: engines.demo_photo(a)):
+    from aetheris import aim
+    todo = list(screens.samples(lambda a: engines.demo_photo(a), engines.demo_heat))
+    todo += [(name, "aim", data, 0.0) for name, data in aim.samples(lambda a: engines.demo_photo(a))]
+    for name, screen, data, t in todo:
         img = screens.render(screen, data, t)
         big = img.resize((img.width * args.scale, img.height * args.scale), Image.Resampling.LANCZOS)
         big.save(os.path.join(args.out, f"{name}.png"))
@@ -145,6 +231,116 @@ def cmd_render(args):
     if args.gif:
         n = record_demo(os.path.join(args.out, "demo.gif"), scale=args.scale)
         print(f"Wrote demo.gif ({n} frames).")
+        n = record_aim(os.path.join(args.out, "aim.gif"), scale=args.scale)
+        print(f"Wrote aim.gif ({n} frames).")
+
+
+def cmd_bench(args):
+    """
+    Time each step of one aiming frame on this computer, and the SPI bus's share. Run it on the Pi: the numbers here
+    in the cloud are ~4-6x faster than a Pi 4. The screen's frame rate is about 1 / (the main thread's total): the
+    camera thread's work (YUV -> RGB, measuring) runs alongside on another core.
+    """
+    import time
+
+    import capture
+    from aetheris import aim
+
+    def timed(fn, n=20):
+        fn()
+        t0 = time.perf_counter()
+        for _ in range(n):
+            fn()
+        return (time.perf_counter() - t0) / n * 1000
+
+    cam = aim.DemoAimCamera(lambda a: engines.demo_photo(a), "clear")
+    frame = cam.frame_at(6.0)
+    yuv = capture.rgb_to_yuv420(frame)
+    vf = aim.Viewfinder(None, aim.DEMO_CIRCLE, thread=False)
+    shown = vf.process(frame)
+    d = dict(shown, print_id="S018", light=0.25, live=True, fps=14.0, left_s=20.0)
+    aim.render(d)
+    full = aim.render(dict(d, _fresh=True))
+    rows = [
+        ("camera thread: YUV420 -> RGB (640 x 360)", timed(lambda: capture.yuv420_to_rgb(yuv, *capture.AIM_LORES))),
+        ("camera thread: cut the square + measure", timed(lambda: vf.process(frame))),
+        ("screen: draw the aim screen (text cached)", timed(lambda: aim.render(d))),
+        ("screen: draw it with the text redrawn (<= 5x/s)", timed(lambda: aim.render(dict(d, _fresh=True)))),
+        ("screen: turn + RGB565, whole screen", timed(lambda: displays.rgb565(full.rotate(90, expand=True)))),
+        ("screen: turn + RGB565, camera square only", timed(
+            lambda: displays.rgb565(full.crop(aim.VIEW_BOX).rotate(90, expand=True)))),
+    ]
+    mhz = args.lcd_mhz
+    vw = aim.VIEW
+    spi_full = 240 * 320 * 2 * 8 / (mhz * 1e6) * 1000
+    spi_part = vw * vw * 2 * 8 / (mhz * 1e6) * 1000
+    rows += [(f"SPI at {mhz:g} MHz, whole screen (153,600 bytes), wire time only", spi_full),
+             (f"SPI at {mhz:g} MHz, camera square ({vw * vw * 2:,} bytes), wire time only", spi_part)]
+    for name, ms in rows:
+        print(f"{ms:7.1f} ms  {name}")
+    main = rows[2][1] + rows[5][1] + spi_part
+    main_text = rows[3][1] + rows[4][1] + spi_full
+    print(f"\nScreen thread per frame: ~{main:.0f} ms (square only), ~{main_text:.0f} ms when the text is redrawn "
+          f"-> at most ~{1000 / (0.8 * main + 0.2 * main_text):.0f} frames/s here (the camera gives ~14).")
+    print("On the Pi: real SPI is slower than the wire time (the clock is rounded down, and spidev sends 4,096 bytes "
+          "per call unless /boot/firmware/cmdline.txt has spidev.bufsiz=65536). The aim screen's top bar shows the "
+          "real camera frame rate while aiming.")
+
+
+def cmd_halo(args):
+    """The halo on its own: a preview GIF / a sheet of every pattern, or every pattern on the real strip in turn."""
+    import time
+    from PIL import Image
+    if args.gif or args.sheet:
+        h = make_halo(args, preview="preview")
+        if args.sheet:
+            ring = []
+            for st in halo_mod.ALL_STATES:
+                # a moment that shows each pattern well (retake: during a blink; messages: blink on)
+                t = {"boot": 0.8, "analysing": 0.3, "ready": 2.0, "message": 0.3}.get(st[0], 1.0)
+                t = 0.05 if st == ("result", "retake") else t
+                hh = make_halo(args, preview="preview")
+                hh.set_state(st, now=0.0)
+                hh.prev = None
+                ring.append(halo_mod.draw_ring(hh.frame(t), hh.ang, hh.brightness, label=halo_mod.describe(st)))
+            cols, pad = 5, 8
+            w, ht = ring[0].size
+            rows = (len(ring) + cols - 1) // cols
+            sheet = Image.new("RGB", (cols * (w + pad) + pad, rows * (ht + pad) + pad), (40, 42, 46))
+            for i, im in enumerate(ring):
+                sheet.paste(im, (pad + (i % cols) * (w + pad), pad + (i // cols) * (ht + pad)))
+            sheet = sheet.resize((sheet.width * args.scale, sheet.height * args.scale), Image.Resampling.LANCZOS)
+            sheet.save(args.sheet)
+            print(f"Wrote {args.sheet} ({len(ring)} patterns).")
+        if args.gif:
+            n = record_demo(args.gif, scale=args.scale, halo=h)
+            print(f"Wrote {args.gif} ({n} frames): the demo session with the halo beside the screen.")
+        return
+    # every pattern in turn on the real strip (wiring test), or in a window
+    h = make_halo(args)
+    if h is None:
+        raise SystemExit("Choose --halo spi (the strip) or --halo preview (a window), or --gif / --sheet.")
+    win = None
+    if h.strip is None:
+        win = displays.WindowDisplay(scale=args.scale, title="Aetheris halo preview")
+    h.start()
+    try:
+        for st in halo_mod.ALL_STATES:
+            print(f"  {halo_mod.describe(st)}")
+            h.set_state(st)
+            t_end = time.monotonic() + args.seconds
+            while time.monotonic() < t_end:
+                if win is not None:
+                    win.show(halo_mod.draw_ring(h.frame(), h.ang, h.brightness, label=h.describe()))
+                    if win.pump() == "quit":
+                        return
+                time.sleep(1 / 30)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        h.close()
+        if win is not None:
+            win.close()
 
 
 def cmd_fonts(args):
@@ -221,7 +417,7 @@ def checks():
     photo = lambda a: engines.demo_photo(a, size=160)          # noqa: E731
     # (a) every screen draws, at the panel's size
     ok = True
-    for name, screen, data, t in screens.samples(photo):
+    for name, screen, data, t in screens.samples(photo, engines.demo_heat):
         img = screens.render(screen, data, t)
         ok &= img.size == (theme.W, theme.H) and img.mode == "RGB" and np.asarray(img).std() > 5
     results["screens: every sample screen draws at 320 x 240"] = bool(ok)
@@ -266,7 +462,7 @@ def checks():
                 sys.modules[k] = v
 
     # (d) the flow with the demo engine (fast): ready -> shoot -> result -> next / retake / menu
-    app = App(engines.DemoEngine(seconds=0.01), first_id="S001")
+    app = App(engines.DemoEngine(seconds=0.01, aim=False), first_id="S001")   # the plain ready screen (no aiming)
     _wait(app)
     seq = [app.screen]
     app.handle("trigger"); seq.append(app.screen); _wait(app); seq.append(app.screen)
@@ -288,16 +484,47 @@ def checks():
     app.handle("focus"); app.handle("trigger")          # "Skip to next print"
     results["flow: hold FOCUS = menu; FOCUS moves, TRIGGER chooses (skip a print)"] = (
         m1 == "menu" and app.screen == "ready" and app.pid == next_print_id(retake_pid))
+    def choose(label):                                   # FOCUS until the item is selected, then TRIGGER
+        for _ in range(len(app.data["items"])):
+            if app.data["items"][app.data["selected"]] == label:
+                break
+            app.handle("focus")
+        app.handle("trigger")
+
     app.handle("focus"); summ = (app.screen, app.data.get("counts"))
     app.handle("trigger")
-    app.handle("focus_long"); app.handle("focus"); app.handle("focus"); app.handle("trigger")
+    app.handle("focus_long"); choose("Quit")
     confirm = app.screen == "message" and app.data.get("confirm") == "Quit"
     app.handle("focus")                                  # no
     back = app.screen
-    app.handle("focus_long"); app.handle("focus"); app.handle("focus"); app.handle("trigger"); app.handle("trigger")
+    app.handle("focus_long"); choose("Quit"); app.handle("trigger")
     results["flow: summary counts; Quit asks first, FOCUS = no, TRIGGER = yes"] = (
         summ[0] == "summary" and sum(summ[1].values()) == 5 and confirm and back == "ready" and app.done
         and not app.shutdown)
+
+    # (d2) heat map: the demo result carries one, the result screen shows it, the menu turns it off and on
+    app = App(engines.DemoEngine(seconds=0.01), first_id="S001")
+    _wait(app)
+    app.handle("trigger"); _wait(app)                    # 1st demo answer: refer, with lesions -> heat
+    res = app.results[-1]
+    with_heat = screens.render("result", app.data)
+    app.handle("focus_long")
+    has_item = "Heat map: on" in app.data["items"]
+    for _ in range(len(app.data["items"])):
+        if app.data["items"][app.data["selected"]].startswith("Heat map"):
+            break
+        app.handle("focus")
+    app.handle("trigger")
+    without = screens.render("result", app.data)
+    off_state = (app.screen, app.show_heat, app.data.get("show_heat"))
+    plain = screens.render("result", {"result": dict(res.as_view(), heat=None)})
+    results["heat map: shown on the result screen; menu 'Heat map' turns it off (plain photo) and back"] = (
+        res.heat is not None and has_item and off_state == ("result", False, False)
+        and np.asarray(with_heat).tobytes() != np.asarray(without).tobytes()
+        and np.asarray(without).tobytes() == np.asarray(plain).tobytes())
+    cold = engines.demo_cam(engines.demo_photo("clear", seed=0))
+    hot = engines.demo_cam(engines.demo_photo("refer", seed=0))
+    results["heat map (demo): lesions give heat, a clear cartoon almost none"] = cold.max() < 0.1 < hot.max()
 
     # (e) start-up errors are shown, not crashed on
     class Broken(engines.DemoEngine):
@@ -308,8 +535,38 @@ def checks():
     results["flow: a start-up problem shows a message screen (TRIGGER = try again)"] = (
         app.screen == "message" and app.data["title"] == "Rig not set up" and app.data["hint"][1] == "try again")
 
+    # (e2) the web results page follows the app: idle -> scanning -> the answer, with the eye picked on the page
+    import urllib.request
+    import results_web
+    with tempfile.TemporaryDirectory() as tmp:
+        web = results_web.ResultsWeb(os.path.join(tmp, "web"), port=0, host="127.0.0.1").start(quiet=True)
+        try:
+            app = App(engines.DemoEngine(seconds=0.01), first_id="S010", web=web)
+            _wait(app)
+            idle = json.load(open(os.path.join(tmp, "web", "latest.json")))
+            req = urllib.request.Request(f"http://127.0.0.1:{web.port}/eye", data=b'{"eye": "left"}', method="POST")
+            urllib.request.urlopen(req, timeout=5).read()
+            app.handle("trigger"); _wait(app)
+            with urllib.request.urlopen(f"http://127.0.0.1:{web.port}/latest.json", timeout=5) as r:
+                latest = json.loads(r.read())
+            results["web: ready -> idle, then the answer with its photo and the eye picked on the page"] = (
+                idle["state"] == "idle" and idle["print_id"] == "S010" and latest["answer"] == "refer"
+                and latest["print_id"] == "S010" and latest["eye"] == "left" and app.results[-1].eye == "left"
+                and latest["views_agree"] == "8/8" and os.path.exists(os.path.join(tmp, "web", latest["image"])))
+            app.handle("trigger")                               # next print: the page goes back to Ready
+            nxt = json.load(open(os.path.join(tmp, "web", "latest.json")))
+            def broken(data):
+                raise OSError("disk full")
+            web._write = broken                                 # a broken page must not stop the device
+            with redirect_stdout(io.StringIO()):
+                app.handle("trigger"); _wait(app)
+            results["web: next print -> Ready on the page; a broken page never stops the device"] = (
+                nxt["state"] == "idle" and nxt["print_id"] == "S011" and app.screen == "result")
+        finally:
+            web.close()
+
     # (f) the runner, headless, with scripted presses
-    app = App(engines.DemoEngine(seconds=0.01))
+    app = App(engines.DemoEngine(seconds=0.01, aim=False))
     mem = displays.MemoryDisplay()
     presses = [None] * 30 + ["trigger"] + [None] * 30 + ["quit"]
     why = run(app, mem, btn.ScriptedButtons(presses), fps=200, idle_fps=200)
@@ -348,10 +605,13 @@ def checks():
                 eng = engines.RigEngine(site, settings, out=os.path.join(tmp, "session"), fake=frames)
                 app = App(eng, first_id="S001")
                 _wait(app)
+                aim_seen = _wait_aim(app)                       # the live preview of the pretend camera
+                lit_while_aiming = eng.lights.state
                 for _ in range(3):
                     app.handle("trigger"); _wait(app)
                     if app.results[-1].answer != "retake":
                         app.handle("trigger")
+                history = list(eng.lights.history)
                 app.engine.stop()
             with open(os.path.join(tmp, "session", "answers.csv")) as fh:
                 rows = list(csv.DictReader(fh))
@@ -367,8 +627,189 @@ def checks():
                 and all(r.photo is not None and r.photo.size[0] > 0 for r in app.results)
                 and os.path.exists(os.path.join(site, "rig_log.csv"))
                 and len(os.listdir(os.path.join(tmp, "session", "processed"))) == 3)
+            m = (aim_seen or {}).get("m") or {}
+            # every shot: aiming light (dimmed) -> off -> full white for the photo -> off
+            shots = [i for i, h in enumerate(history) if h == "white"]
+            results["rig: live preview with the pretend camera finds the image in the calibrated ring; the light "
+                    "is dimmed while aiming, off before each shot, full only for the shot"] = (
+                bool(m.get("found")) and m["offset"] < 0.15 and 0.9 <= m["size"] <= 1.1
+                and lit_while_aiming == "white 25%" and len(shots) == 3
+                and all(history[i - 1] is None and history[i + 1] is None and "white 25%" in history[:i]
+                        for i in shots) and eng.lights.state is None)
         finally:
             pi_screen.open_model = real_open
+    # (h) the halo (halo.py): patterns, the SPI encoding, the strip driver, and the ring following the runner
+    results.update(halo_mod.checks())
+    app = App(engines.DemoEngine(seconds=0.01))
+    strip = halo_mod.MemoryStrip()
+    h = halo_mod.Halo(strip=strip, n=24, fps=200)
+    seen = []
+
+    class Watch(displays.MemoryDisplay):
+        def show(self, img):
+            seen.append(h.state)
+            super().show(img)
+    presses = [None] * 30 + ["trigger"] + [None] * 30 + ["quit"]
+    why = run(app, Watch(), btn.ScriptedButtons(presses), fps=200, idle_fps=200, halo=h.start())
+    results["halo: follows the runner (ready -> dark for the shot -> the answer's colour), off and closed at the end"] = (
+        why == "quit" and ("ready", False) in seen and ("result", app.results[-1].answer) in seen
+        and any(not f.any() for f in strip.frames) and strip.closed and not strip.frames[-1].any())
+    results.update(aim_checks())
+    return results
+
+
+def _wait_aim(app, timeout=10.0):
+    """Run the screen's side of aiming until a measured preview frame arrives; returns the screen's data."""
+    import time
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout:
+        app.update()
+        name, data, _ = app.view(time.monotonic())
+        if name == "aim" and data.get("m") is not None:
+            return dict(data)
+        time.sleep(0.02)
+    return None
+
+
+def _panel_emulator(log, w=240, h=320):
+    """Replays what an ST7789 driver sent (CASET, RASET, RAMWR + pixels) onto a pretend panel memory."""
+    import numpy as np
+    mem = np.zeros((h, w), dtype=">u2")
+    cmd, cols, rows = None, (0, w - 1), (0, h - 1)
+    dc = 0
+    for e in log:
+        if e[0] == "pin" and e[1] == 25:
+            dc = e[2]
+        elif e[0] == "bytes":
+            data = e[1]
+            if dc == 0:
+                cmd = data[0]
+            elif cmd == 0x2A:
+                cols = (data[0] << 8 | data[1], data[2] << 8 | data[3])
+            elif cmd == 0x2B:
+                rows = (data[0] << 8 | data[1], data[2] << 8 | data[3])
+            elif cmd == 0x2C:
+                px = np.frombuffer(data, dtype=">u2").reshape(rows[1] - rows[0] + 1, cols[1] - cols[0] + 1)
+                mem[rows[0]:rows[1] + 1, cols[0]:cols[1] + 1] = px
+    return mem
+
+
+def aim_checks():
+    """The live aiming preview (aim.py): measures, the thread, the flow, the LCD's partial updates."""
+    import time
+
+    import numpy as np
+    from PIL import Image, ImageDraw
+
+    from aetheris import aim
+
+    results = {}
+    # (a) measures on made-up frames: a disc in the ring / moved right and up / too small / missing / with glare
+    def frame(dx=0.0, dy=0.0, scale=1.0, glare=False):
+        w, h = aim.DEMO_FRAME
+        cx, cy, R = aim.DEMO_CIRCLE
+        img = Image.new("RGB", (w, h), (4, 3, 3))
+        d = ImageDraw.Draw(img)
+        x, y, r = cx + dx * R, cy + dy * R, R * scale
+        d.ellipse((x - r, y - r, x + r, y + r), fill=(190, 90, 45))
+        for k in range(6):                                       # vessels: fine detail for the focus measure
+            d.line((x - r * 0.7, y - r * 0.5 + k * r * 0.2, x + r * 0.7, y - r * 0.4 + k * r * 0.18),
+                   fill=(110, 30, 20), width=3)
+        d.arc((cx - 1.45 * R, cy - 1.45 * R, cx + 1.45 * R, cy + 1.45 * R), 200, 330, fill=(150, 150, 150), width=3)
+        if glare:
+            d.ellipse((x - 12, y - 12, x + 12, y + 12), fill=(255, 255, 255))
+        return np.asarray(img)
+    sq = lambda f: aim.view_square(f, aim.DEMO_CIRCLE)          # noqa: E731
+    good, moved, small = aim.measure(sq(frame())), aim.measure(sq(frame(0.3, -0.2))), aim.measure(sq(frame(scale=0.7)))
+    none, shiny = aim.measure(sq(np.zeros((360, 640, 3), np.uint8))), aim.measure(sq(frame(glare=True)))
+    results["aim: a centred disc is READY; one moved right/up is found there (+x, -y), not ready"] = (
+        good["ready"] and good["offset"] < 0.03 and abs(good["size"] - 1) < 0.05
+        and abs(moved["dx"] - 0.3) < 0.04 and abs(moved["dy"] + 0.2) < 0.04 and not moved["ready"])
+    results["aim: too small, no image and glare are each caught (lens rim arc ignored)"] = (
+        abs(small["size"] - 0.7) < 0.05 and not small["ready"] and not none["found"] and not none["ready"]
+        and shiny["glare"] > aim.AIM_LIMITS["glare"] and not shiny["ready"] and good["glare"] == 0.0)
+    blurred = aim.measure(sq(np.asarray(Image.fromarray(frame()).filter(__import__("PIL.ImageFilter").ImageFilter
+                                                                        .GaussianBlur(3)))))
+    results["aim: sharpness falls when the picture is out of focus"] = blurred["sharp"] < 0.3 * good["sharp"]
+
+    # (b) the Viewfinder thread switches the light on and off itself, and stop(wait=True) waits for "off"
+    log = []
+    vf = aim.Viewfinder(lambda: (time.sleep(0.01), frame())[1], aim.DEMO_CIRCLE, on_start=lambda: log.append("on"),
+                        on_stop=lambda: log.append("off"), max_fps=100, temp=lambda: None)
+    vf.start()
+    t0 = time.monotonic()
+    while vf.frames < 3 and time.monotonic() - t0 < 5:
+        time.sleep(0.01)
+    got = vf.latest()
+    vf.stop(wait=True)
+    after = (list(log), vf.idle.is_set())
+    vf.close()
+    results["aim: preview thread: light on, frames measured, stop(wait) returns with the light off"] = (
+        got.get("m", {}).get("ready") is True and got["view"].size[0] > 100 and after == (["on", "off"], True))
+
+    # (c) the flow with aiming: aim (live) -> FOCUS light off -> FOCUS on -> timeout -> TRIGGER shoots (light off)
+    eng = engines.DemoEngine(seconds=0.01)
+    app = App(eng, first_id="S001")
+    _wait(app)
+    first = _wait_aim(app)
+    live1 = eng.viewfinder.want.is_set()
+    app.handle("focus"); off = (app.data["live"], eng.viewfinder.want.is_set())
+    app.handle("focus"); on = (app.data["live"], eng.viewfinder.want.is_set())
+    app.aim_timeout = 0.05
+    time.sleep(0.1)
+    app.view(time.monotonic()); timed = (app.data["live"], eng.viewfinder.want.is_set())
+    app.aim_timeout = aim.AIM_TIMEOUT
+    app.handle("trigger"); shot = (app.screen, eng.viewfinder.want.is_set())
+    _wait(app)
+    res_screen = app.screen
+    app.handle("trigger"); back = (app.screen, app.pid, eng.viewfinder.want.is_set())
+    app.handle("focus_long"); menu = (app.screen, eng.viewfinder.want.is_set())
+    for _ in range(len(app.data["items"]) - 1):
+        app.handle("focus")
+    app.handle("trigger"); closed = (app.screen, eng.viewfinder.want.is_set())
+    eng.stop()
+    results["aim flow: live after start; FOCUS = light off/on; timeout = light off; TRIGGER shoots with the "
+            "light off; next print aims again; the menu switches it off and back on"] = (
+        first is not None and first.get("light") == 0.25 and live1 and off == (False, False) and on == (True, True)
+        and timed == (False, False) and shot == ("analysing", False) and res_screen == "result"
+        and back == ("aim", "S002", True) and menu == ("menu", False) and closed == ("aim", True))
+
+    # (d) the LCD's partial update: a full screen, then only the camera square -> the panel shows the new screen
+    from aetheris import displays
+    ok = True
+    for rot in (90, 270):
+        log = []
+        spidev, gz = _fake_hw_modules(log)
+        saved = {k: sys.modules.get(k) for k in ("spidev", "gpiozero")}
+        sys.modules["spidev"], sys.modules["gpiozero"] = spidev, gz
+        try:
+            lcd = displays.ST7789Display(rotate=rot)
+            log.clear()
+            base = {"print_id": "S001", "light": 0.25, "live": True}
+            vf = aim.Viewfinder(None, aim.DEMO_CIRCLE, thread=False)
+            a = aim.render(dict(base, **vf.process(frame()), _fresh=True))
+            lcd.show(a)
+            n_full = sum(len(e[1]) for e in log if e[0] == "bytes")
+            b = aim.render(dict(base, **vf.process(frame(0.1, 0.05)), _fresh=True))
+            # the second picture differs only inside the camera square here (same text: _fresh redraws it the same)
+            mark = len(log)
+            lcd.show(b, box=aim.VIEW_BOX)
+            n_part = sum(len(e[1]) for e in log[mark:] if e[0] == "bytes")
+            panel = _panel_emulator(log)
+            # what the panel should hold: screen a everywhere, with b's camera square pasted in
+            mixed = a.copy()
+            mixed.paste(b.crop(aim.VIEW_BOX), aim.VIEW_BOX[:2])
+            want = np.frombuffer(displays.rgb565(displays.ui_to_panel(mixed, rot)), dtype=">u2").reshape(320, 240)
+            ok &= bool(np.array_equal(panel, want)) and n_part < 0.5 * n_full
+            lcd.close()
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+    results["LCD: partial update of the camera square lands in the right place (turned 90 and 270), < half the "
+            "bytes"] = ok
     return results
 
 
@@ -395,6 +836,8 @@ def main():
     rn.add_argument("--fake", default=None, metavar="FOLDER", help="pretend camera from the frames in FOLDER")
     rn.add_argument("--white-pin", type=int, default=None, help="BCM pin of the white LED (default capture.py's, 12)")
     rn.add_argument("--threads", type=int, default=None, help="ONNX Runtime threads (default: all cores)")
+    rn.add_argument("--no-heatmap", action="store_true",
+                    help="do not use the bundle's heat-map file (default: use it when there is one)")
     for q in (demo, rn):
         q.add_argument("--display", choices=["window", "lcd", "png"], default="window")
         q.add_argument("--buttons", choices=["gpio", "terminal", "window", "none"], default=None,
@@ -404,6 +847,9 @@ def main():
         q.add_argument("--scale", type=int, default=2, help="window / png size: 2 = 640 x 480")
         q.add_argument("--png-out", default="aetheris_screen.png")
         q.add_argument("--fps", type=int, default=12, help="animation frames per second (lower = less CPU)")
+        q.add_argument("--web", type=int, nargs="?", const=8080, default=None, metavar="PORT",
+                       help="also show each answer on the results page at http://<Pi>:PORT/ (default 8080) for a "
+                            "phone or laptop on the same Wi-Fi; the eye (left / right) is picked there")
         q.add_argument("--allow-shutdown", action="store_true",
                        help="the menu's 'Shut down' powers the Pi off (sudo shutdown -h now)")
         q.add_argument("--trigger-pin", type=int, default=btn.TRIGGER_PIN)
@@ -417,14 +863,43 @@ def main():
         q.add_argument("--lcd-no-invert", action="store_true", help="for clones whose colours look negative")
         q.add_argument("--lcd-bgr", action="store_true", help="for clones with red and blue swapped")
         q.add_argument("--brightness", type=float, default=1.0, help="backlight 0..1")
+        q.add_argument("--no-aim", action="store_true", help="no live aiming preview: the old still ready screen")
+        q.add_argument("--aim-light", type=float, default=0.25,
+                       help="white LED brightness while aiming, 0..1 (PWM); full brightness only for the shot")
+        q.add_argument("--aim-timeout", type=float, default=30.0,
+                       help="seconds without a button press before the aiming light switches itself off")
+        q.add_argument("--aim-fps", type=float, default=15.0, help="preview frames per second (the camera gives ~14)")
+    hl = sub.add_parser("halo", help="the lit ring alone: preview GIF / pattern sheet, or test the real strip")
+    hl.add_argument("--gif", default=None, help="write the demo session with the halo beside the screen (~30 s)")
+    hl.add_argument("--sheet", default=None, help="write one PNG with every pattern")
+    hl.add_argument("--seconds", type=float, default=4.0, help="test: seconds per pattern")
+    hl.add_argument("--scale", type=int, default=2)
+    for q in (demo, rn, hl):
+        q.add_argument("--halo", choices=["off", "spi", "preview"], default="off",
+                       help="the lit ring: spi = the LED strip (rig/PI_SETUP.md section 9), preview = drawn "
+                            "beside the screen (no hardware), off (default)")
+        q.add_argument("--halo-leds", type=int, default=halo_mod.DEFAULT_LEDS, help="LEDs round the ring")
+        q.add_argument("--halo-brightness", type=float, default=halo_mod.DEFAULT_BRIGHTNESS, help="0..1 of full")
+        q.add_argument("--halo-spi", default="1.0", help="SPI bus.device of the strip (1.0 = /dev/spidev1.0, GPIO20)")
+        q.add_argument("--halo-order", default="GRB", choices=["GRB", "RGB", "GRBW"],
+                       help="colour order on the wire: GRB (WS2812B, SK6812), GRBW (SK6812 RGBW)")
+        q.add_argument("--halo-first-deg", type=float, default=180.0,
+                       help="where LED 0 sits, degrees clockwise from the top (180 = bottom, where the wires come in)")
+        q.add_argument("--halo-reverse", action="store_true", help="the strip runs anticlockwise")
+        q.add_argument("--halo-fps", type=int, default=30)
+        q.add_argument("--halo-max-ma", type=float, default=halo_mod.DEFAULT_MAX_MA,
+                       help="current limit for the strip in mA (it runs off the Pi's 5 V pin)")
     rd = sub.add_parser("render", help="every screen as a PNG + a contact sheet")
     rd.add_argument("--out", default="ui_previews")
     rd.add_argument("--scale", type=int, default=2)
     rd.add_argument("--gif", action="store_true", help="also record demo.gif, a ~30 s demo session (takes ~30 s)")
     sub.add_parser("fonts", help="which fonts the UI uses")
+    bn = sub.add_parser("bench", help="time each step of an aiming frame on this computer (run it on the Pi)")
+    bn.add_argument("--lcd-mhz", type=float, default=40)
     sub.add_parser("check", help="CPU checks (no Pi, no model, no window)")
     args = p.parse_args()
-    {"demo": cmd_demo, "run": cmd_run, "render": cmd_render, "fonts": cmd_fonts, "check": cmd_check}[args.cmd](args)
+    {"demo": cmd_demo, "run": cmd_run, "render": cmd_render, "halo": cmd_halo, "fonts": cmd_fonts, "bench": cmd_bench,
+     "check": cmd_check}[args.cmd](args)
 
 
 if __name__ == "__main__":

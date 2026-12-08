@@ -237,7 +237,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
 - `rig/capture.py` (on the Pi; picamera2 + gpiozero; v1 wiring: ONE white LED via a PN2222 on GPIO12 (GPIO27 until
   2026-12-07: the handheld's LCD needs it for its reset line), `--white-pin`;
   no IR LED unless `--ir-pin` is given; every command takes `--fake <folder>|synthetic` = a pretend camera from saved
-  pictures + pretend lights, for the laptop): `focus` sweeps LensPosition (clipped to the camera's own reported range)
+  pictures + pretend lights, for the laptop; `Camera(size, lores=AIM_LORES)`, `preview_rgb()`, `aim_controls()` and
+  `Lights(dimmable=True).dim()` serve the handheld's aiming preview): `focus` sweeps LensPosition (clipped to the camera's own reported range)
   (dioptres, coarse 0.5 then fine 0.1, sharpness = hand-written variance of the Laplacian on the centre), `settings`
   lets auto exposure/white balance settle once under the white LED and saves the numbers in rig_settings.json, `shoot
   --name printNN [--repeat N]` takes full-resolution lossless PNGs with everything automatic OFF and those numbers,
@@ -276,9 +277,31 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   on a print, not a diagnosis"), menu, summary, messages. `demo` (no model or camera, drawn cartoon retinas, real
   timing), `run --site --settings [--fake frames]` (pi_screen's measure_frame / answer_rows / finish: same answers,
   answers.csv and rig_log.csv as `live`), `render [--gif]` (previews), `check` (also in selftest: screens, LCD bytes on a
-  pretend SPI bus, button flow, the whole chain with a pretend model and camera). Displays: window (Tk), lcd, png.
+  pretend SPI bus, button flow, the whole chain with a pretend model and camera). With a bundle heat-map file the
+  result screen shows the photo with its Grad-CAM map ("where it looked"; menu "Heat map: on/off", `run --no-heatmap`). Displays: window (Tk), lcd, png.
   Pins: LCD DC 25 / RST 27 / BL 18 / CE0; LED GPIO12. Wiring: rig/PI_SETUP.md section 7; autostart unit
   rig/aetheris/aetheris-ui.service. `pi_screen.measure_frame(on_prepared=)` shows the processed photo early.
+- `rig/results_web.py` + `src/screenings.html` (rig arm; the page is Alejandro's): the answers live in a browser on the
+  home network. `pi_screen.py live --web [PORT]` and `aetheris_ui.py run|demo --web [PORT]` (default 8080) write
+  `<session>/web/latest.json` after each step (idle / scanning / the answer with its processed photo) and serve the page
+  from the Pi with Python's own http.server (only the page, latest.json, /eye and photos/<frame>.jpg; no password: home
+  network only). Open http://<Pi>:8080/ (= screenings.html?poll=latest.json&report=eye). The eye picked on the page
+  (POST /eye, kept in eye.json) goes into the next answer: answers.csv/rig_log.csv now end with `views_same_side`
+  ("8/8") and `eye`; write_rows adds new columns to an older rig_log.csv once, keeping its rows. `check` (also in selftest).
+  Halo (`rig/aetheris/halo.py`, `--halo spi|preview|off`, default off): the lit ring shows the state: cyan breathing
+  (ready), OFF while the photo is taken, cyan spinning (analysing), green steady CLEAR, red heartbeat REFER, amber
+  rocking UNSURE, blue blinks RETAKE (motion differs per answer, for colour blindness). WS2812B-2020 strip (~24 LEDs)
+  on SPI1 (data GPIO20, pin 38; `dtoverlay=spi1-1cs,cs0_pin=16`, `core_freq_min=500`), hand-written encoder (6.4 MHz,
+  one SPI byte per LED bit), 30% brightness, 400 mA cap. `aetheris_ui.py halo --gif/--sheet` previews; `halo --halo
+  spi` tests the strip. Wiring: rig/PI_SETUP.md section 9.
+  Live aiming preview (`rig/aetheris/aim.py`, 2026-12-07): with a camera the "aim" screen replaces "ready": a zoomed
+  square of capture.py's small `lores` stream (640x360 YUV420 next to the full-res photo mode, so the shot is unchanged)
+  around the calibrated circle, READY when the image is centred (<= 8% of the radius), 90-110% of its size, 85% of the
+  ring lit and glare <= 0.5% (guessed limits, `aim.AIM_LIMITS`); FOCUS bar = sharpness / best on this print. White LED
+  dimmed by PWM to 25% while aiming (`--aim-light`; `capture.Lights(dimmable=True)`), off after 30 s without a press
+  (`--aim-timeout`) and on every other screen; full only for the shot. FOCUS on the aim screen = light off/on (summary
+  moved to the menu); `--no-aim` = the old screen. The LCD gets only the 184x184 camera window per frame (partial
+  CASET/RASET update); `bench` times each step. Model eye only. Not yet run on the Pi's camera, LED or panel.
 - `rig/rig_screen.py` (rig arm, laptop): raw rig frames in, one answer per photo out. `setup --calib rig_calib.json
   --frames <>= 200 frames of DISTINCT set-up prints> --tta-run runs\rig1_tta --out runs\rig_site1` and `screen --site
   runs\rig_site1 --frames <session> --out <new folder>` chain the project's own tools as separate printed commands:
@@ -299,7 +322,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
 - `rig/compare_answers.py --answers <answers.csv> --grades <scored_grades.csv>` (rig arm, Pi or laptop, csv module only):
   answers per true class (referable = level >= 2), referable prints sent on / told clear, not-referable prints
   cleared, retake by class, seconds per photo. `check` (also in selftest).
-- `rig/pi_bundle.py` (rig arm, laptop/cloud, needs PyTorch): `build --run R [--tta-run R_tta] --images <EyePACS val
+- `rig/pi_bundle.py` (rig arm, laptop/cloud, needs PyTorch): `heatmap --bundle B --run R --images <EyePACS val
+  processed>` adds model_cam.onnx (model.onnx + a third output `cam`, heatmap.analytic_cam, same pass) + heatmap.json
+  (colour floor/scale from R's validation eyes) to an EXISTING bundle without changing it (no new rig setup); checks
+  on 32 photos: score/features = model.onnx's, maps = PyTorch Grad-CAM (1 and 8 views). rig1 (2026-12-07, cloud):
+  score diff 0, map diff 8e-7 of full heat, ~5% more model time. pi_screen.py uses it via `open_heat_model`
+  (`screen --heatmaps` -> <out>/heatmaps/*.png). `build --run R [--tta-run R_tta] --images <EyePACS val
   processed> --out B` packs model.onnx (outputs score + features), gate.npz (R's OWN version-2 quality_ref.pt, refused
   otherwise) and bundle.json (prep flags from config.json, validation scale, 90%-sens cutoff, conformal tiers; views 1
   from val_predictions.csv or 8 from the tta folder, never mixed), then checks the Pi path against the PyTorch tools
@@ -315,6 +343,23 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   8-view average inside. Checks PyTorch vs both files on `--n-check` real photos (max difference, same refer/clear
   answer, CPU time per photo) and exits 1 above `--tol` 0.001; export.json holds the input spec, cutoff, cutpoints
   and checkpoint hash. `check` (also in selftest).
+- `hardware/handheld_case.py` (rig arm, handheld v2, model eye only): parametric pistol-style case written in build123d
+  (`pip install build123d`, not in requirements.txt). One sculpted body: a loft through `BODY_SLICES` (superellipse
+  cross-sections: round barrel swelling at the lens, slim waist, squircle head), cut by an angled back "visor" covered by
+  2 mm smoked black acrylic (laser-cut, `visor_glass_2mm.dxf`; LCD right behind it, no window); a halo ring in a groove,
+  lit by a 5 mm addressable LED strip in a channel under it (wires in a 3 mm channel on the seam to the head); fading hexagon vents; two-tone (white halves; black lens hatch, trigger and
+  grip pads set flush into the grip's sides, added 2026-12-07); a
+  magnetic lens hatch (felt-lined slot, never glue the lens); eyecup; crossed polarizers hidden on the camera wall
+  (keyed LED cap + camera ring turned until glare is darkest, clamped by one M2 screw; replaced the filter card 2026-12-07). Hollowed and cut at y = 0
+  into left/right halves (all M3 screw heads on the left, each under a flush white plug; 1 mm V-groove along the seam: each half's outside edge chamfered 0.5 mm).
+  Also (2026-12-07, "premium" pass): metal-look accent ring behind the eyecup, "AETHERIS" (the product name) inlaid in black on the head's right side (logo_inlay),
+  "30 D" on the hatch; eyecup and grip pads meant for black TPU. Head: Camera Module 3 on the camera wall, Pi 4 upright behind
+  it, 2-inch LCD + focus button on the visor; grip: slim power bank + a trigger panel (the grip's own front surface raised
+  3.5 mm, pressed in, tips on a hidden 3 mm pin; its tab clicks a KW11-size lever microswitch at ~3 degrees; ledge = rest
+  stop; the loop handle was removed 2026-12-07 at Andrew's request). Every size is a named variable (MEASURE
+  ones first). `python hardware/handheld_case.py` writes print-ready STL + STEP per part and an assembly STEP to
+  `hardware/out/` (~7 min). Seams of the lofts must not lie on y = 0 (the halves' cut fails). Halves ~240 x 241 mm
+  (~256 mm bed); whole case ~245 x 72 x 241 mm since the 2026-12-07 slim-down (head hugs the upright Pi 4). v0 (boxes) and v1 (revolved barrel + rounded box) are in git history.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `bench.py`: speed test that times GPU-only training steps, image loading only (4 and 8 helpers) and both
@@ -322,7 +367,14 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   the exp17 augmentation.
 - `heatmap.py`: Grad-CAM written from scratch: for a finished run, colors where the model found evidence of
   disease on validation eyes (missed, false alarms, caught, cleared; refuses test images). Writes
-  `<run>/heatmaps/*.png`. Each map is scaled to its own peak; the label's `peak` compares strength across eyes.
+  `<run>/heatmaps/*.png` (or `--out`). Two ways to the same map: `GradCAM` (PyTorch backpropagation) and
+  `analytic_cam` (the gradient of GeM/avg pooling + the one linear output written out by hand: no backprop, so it
+  exports to ONNX for the Pi; `check` shows they agree to ~1e-7). `--views 8` = tta.py's 8 views, maps turned back
+  and averaged. `--scale own` (default: each map to its own peak), `fixed` (95th percentile of the per-photo peaks on
+  `--scale-photos` 400 random validation eyes), `floor` (own peak but at least the 75th percentile: the device's
+  choice; healthy eyes stay nearly uncoloured). `--figure`: one paper figure (figure_gradcam.png + figure.json).
+  A visual aid, never a localisation claim. `heat_overlay.py` (numpy + Pillow only, shared with the Pi): turning the
+  8 views back, upsampling, the colour ramp (dark purple -> red -> yellow), the overlay; `python heat_overlay.py`.
 - `analyze.py`: offline analysis from the predictions CSVs (no GPU). One run: AUC, sensitivity, specificity with
   95% ranges (bootstrap by patient), share referred per grade, per-patient numbers. Two runs: paired comparison
   on the same validation eyes with a verdict; `--noise-floor` adds measured seed-to-seed noise. Comparisons are

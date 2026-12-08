@@ -2,7 +2,8 @@
 #   sudo cp ~/Retna.Ai/rig/aetheris/aetheris-ui.service /etc/systemd/system/
 #   sudo systemctl enable --now aetheris-ui        (stop: sudo systemctl stop aetheris-ui; logs: journalctl -u aetheris-ui)
 # Change User, the paths and the --site / --settings / --first values to yours. Until the rig is set up, replace
-# `run --site ... --first S001` with `demo` to see the demo at power-on.
+# `run --site ... --first S001` with `demo --web` to see the demo at power-on.
+# --web: the results page on the home network, http://<Pi>:8080/ (rig/results_web.py); leave it out to turn it off.
 [Unit]
 Description=Aetheris device screen (bench demo)
 After=multi-user.target
@@ -10,7 +11,7 @@ After=multi-user.target
 [Service]
 User=andrew
 WorkingDirectory=/home/andrew/Retna.Ai
-ExecStart=/home/andrew/rig-venv/bin/python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.json --display lcd --allow-shutdown --first S001
+ExecStart=/home/andrew/rig-venv/bin/python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.json --display lcd --allow-shutdown --first S001 --web
 Restart=on-failure
 RestartSec=3
 

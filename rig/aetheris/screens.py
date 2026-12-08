@@ -98,6 +98,14 @@ class Canvas:
         ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
         self.img.paste(pic, (int((cx - r) * S), int((cy - r) * S)), mask)
 
+    def heat_key(self, x0, x1, y, h=3):
+        """heat_overlay's colour ramp as a thin rounded bar from x0 to x1 (the heat map's key)."""
+        import heat_overlay
+        bar = heat_overlay.legend(int((x1 - x0) * S), int(h * S))
+        mask = Image.new("L", bar.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, bar.size[0] - 1, bar.size[1] - 1), radius=h * S // 2, fill=255)
+        self.img.paste(bar, (int(x0 * S), int((y - h / 2) * S)), mask)
+
     def finish(self):
         return self.img.resize((th.W, th.H), Image.Resampling.LANCZOS)
 
@@ -276,11 +284,18 @@ def draw_result(c, d, t):
     top_bar(c, d, right=f"{r_['print_id']} · {r_.get('seconds', 0):.1f} s")
     cx, cy, r = 98, 118, 66
     c.glow(cx, cy, r, col, 0.30)
-    if r_.get("photo") is not None:
+    # The heat map ("where the model looked") over the photo when there is one; never on RETAKE (unreadable photo).
+    heat = r_.get("heat") if d.get("show_heat", True) and ans != "retake" else None
+    if heat is not None:
+        c.photo_disc(heat, cx, cy, r - 5)
+    elif r_.get("photo") is not None:
         c.photo_disc(r_["photo"], cx, cy, r - 5)
     else:
         c.circle(cx, cy, r - 5, fill=th.SURFACE)
     c.circle(cx, cy, r, outline=col, width=3)
+    if heat is not None:                                 # a tiny key under the photo: low -> full evidence
+        c.heat_key(cx - 34, cx + 34, cy + r + 13)
+        c.text(cx, cy + r + 24, "where it looked", 7, "medium", th.FAINT, anchor="mm")
     x = 186
     word = th.ANSWER_WORDS[ans]
     size = 30
@@ -370,6 +385,9 @@ SCREENS = {"boot": draw_boot, "ready": draw_ready, "analysing": draw_analysing, 
 
 def render(name, data, t=0.0):
     """Draw screen `name` with `data` at time t -> a 320 x 240 RGB picture."""
+    if name == "aim":                    # the live aiming preview draws itself (cached parts, a live picture)
+        from . import aim
+        return aim.render(data, t)
     c = Canvas()
     SCREENS[name](c, data, t)
     return c.finish()
@@ -379,12 +397,15 @@ def render(name, data, t=0.0):
 # Example data for every screen: `aetheris_ui.py render` draws these (previews, design work, the check)
 # ---------------------------------------------------------------------------------------------------------
 
-def samples(photo_for):
-    """[(file name, screen, data, t)] for previews. photo_for(answer) -> a PIL photo (engines.demo_photo)."""
+def samples(photo_for, heat_for=None):
+    """[(file name, screen, data, t)] for previews. photo_for(answer) -> a PIL photo (engines.demo_photo);
+    heat_for(photo) -> that photo with a (pretend) heat map over it (engines.demo_heat), or None."""
     tiers = (-0.40, 0.55)
     def res(ans, score, reason="", pid="S017", secs=1.8, agree=True):
+        photo = photo_for(ans)
         return {"result": {"answer": ans, "score": score, "reason": reason, "print_id": pid, "seconds": secs,
-                           "tiers": tiers, "photo": photo_for(ans), "views_agree": agree}, "count": 17}
+                           "tiers": tiers, "photo": photo, "views_agree": agree,
+                           "heat": heat_for(photo) if heat_for else None}, "count": 17}
     return [
         ("01_boot", "boot", {"status": "Loading the model"}, 0.9),
         ("02_ready", "ready", {"print_id": "S018", "count": 17,
@@ -397,7 +418,8 @@ def samples(photo_for):
         ("07_result_retake", "result", res("retake", 0.0, reason="low_detail", pid="S020"), 0),
         ("08_ready_retake", "ready", {"print_id": "S020", "retake": True, "count": 20,
                                       "last": {"print_id": "S020", "answer": "retake"}}, 1.4),
-        ("09_menu", "menu", {"items": ["Session summary", "Skip to next print", "Shut down", "Close menu"],
+        ("09_menu", "menu", {"items": ["Session summary", "Skip to next print", "Heat map: on", "Shut down",
+                                       "Close menu"],
                              "selected": 0}, 0),
         ("10_summary", "summary", {"counts": {"clear": 9, "refer": 6, "unsure_refer": 3, "retake": 2},
                                    "count": 20, "avg_seconds": 1.8, "session": "session 2026-12-07"}, 0),

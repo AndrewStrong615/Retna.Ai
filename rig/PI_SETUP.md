@@ -156,6 +156,21 @@ The gate must be fitted on the SAME run as the model (it reads that model's feat
 on the Pi, with cutoffs chosen on 8-view scores. The build ends with a check: the Pi's numpy + ONNX path must give
 the PyTorch tools' scores, gate decisions and answers on real EyePACS validation photos, or it stops.
 
+### Heat maps ("where the model looked"), optional
+
+```powershell
+python rig/pi_bundle.py heatmap --bundle bundles\rig1 --run runs\rig1 --images $env:USERPROFILE\retina-data\processed_512_enhanced_tight
+```
+
+adds `model_cam.onnx` (the same network with a third output, the Grad-CAM map) and `heatmap.json` to the bundle and
+changes nothing else: model.onnx, bundle.json and every rig set-up stay valid, so no new `setup` is needed. Its check
+shows model_cam.onnx gives model.onnx's scores and features (so the answers do not change) and PyTorch's own
+Grad-CAM maps. The map comes out of the same model pass (about 5% more model time). Copy both files into EVERY folder
+of that bundle on the Pi (e.g. `~/bundles/rig1` and `~/bundles/rig1_8view`: same network, so the same two files).
+Then the Aetheris UI shows the map on the result screen (menu: "Heat map: on/off"; `run --no-heatmap` to skip it),
+and `pi_screen.py screen --heatmaps` writes `<out>/heatmaps/<frame>.png`. A heat map is a visual aid (where the
+evidence the model used sits), not a lesion detector and not a diagnosis.
+
 ## 7. The screen and the buttons (Aetheris UI, `rig/aetheris_ui.py`)
 
 The handheld shows each answer on a 2-inch 240 x 320 SPI LCD (ST7789, Waveshare-style) behind the back "visor",
@@ -173,7 +188,7 @@ Wiring (BCM GPIO, physical pin in brackets). Nothing here clashes with the camer
 | Focus button | either leg / other leg | GND (39) / GPIO6 (31) |
 | White LED transistor base (1 kΩ) | | GPIO12 (32) |
 
-The buttons need no resistors (the Pi's own pull-ups). The halo LED strip, if fitted later, can use GPIO13 (33).
+The buttons need no resistors (the Pi's own pull-ups). The halo LED strip goes on GPIO20 (38), SPI1's data pin: section 9.
 
 Once, on the Pi:
 
@@ -200,6 +215,91 @@ python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.jso
   M = menu, Q = quit). Windows PowerShell: `python rig\aetheris_ui.py demo`.
 - Each `run` writes into `<site>/sessions/ui-<date-time>/` (frames, processed photos, answers.csv); `--out` to choose.
 
+**Aiming (live preview).** Between shots the screen shows what the camera sees, zoomed on the calibrated circle
+(`rig/crop.py calibrate`), under the white LED dimmed to 25% (`--aim-light`): move the print / model eye until the
+glow sits in the ring and the screen says READY, then pull the trigger. FOCUS switches the aiming light off and on;
+it also goes off by itself after 30 s without a press (`--aim-timeout`). Full brightness only for the photo, with the
+locked settings, as before. `--no-aim` = the old still screen. Model eye only. Two Pi settings help it run smoothly:
+
+```bash
+sudo sed -i 's/$/ spidev.bufsiz=65536/' /boot/firmware/cmdline.txt     # once: whole SPI frames per call; then reboot
+python rig/aetheris_ui.py bench          # how long each step of a preview frame takes on this Pi
+```
+
+Bench check once the LED is wired: in the aiming preview there should be no dark bands across the picture (if there
+are, the LED's PWM beats with the rolling shutter: try `--aim-light 1` to confirm, and tell Claude), and a photo
+taken after aiming should look exactly like one taken with `capture.py shoot` (capture_log.csv shows no warnings).
+
 Start at power-on (optional): copy `rig/aetheris/aetheris-ui.service` to `/etc/systemd/system/`, change its paths
 if yours differ, then `sudo systemctl enable --now aetheris-ui`. With `--allow-shutdown` in it, the menu's
 "Shut down" powers the Pi off cleanly (pulling the power can damage the SD card).
+
+## 8. The results page on a phone or laptop (`--web`)
+
+Alejandro's results page (`src/screenings.html`) can show every answer live, with the photo, on any phone or laptop on
+the same Wi-Fi as the Pi. The Pi serves it itself (Python's own web server, nothing to install). Add `--web`:
+
+```bash
+python rig/aetheris_ui.py demo --display lcd --buttons terminal --web     # made-up answers: try it now, no camera
+python rig/aetheris_ui.py run --site sites/rig_site1 --settings rig_settings.json --display lcd --first S001 --web
+python rig/pi_screen.py live --site sites/rig_site1 --settings rig_settings.json --out results/live1 --web
+```
+
+It prints the address; open it in the phone's browser: `http://192.168.50.139:8080/` (or `http://aetherisv1.local:8080/`).
+
+- Before each print, tap **Left eye** or **Right eye** on the page's Ready screen (or press L / R on a keyboard).
+  The choice stays until you change it and is saved with each answer (`eye` column in answers.csv and rig_log.csv).
+- After a result, pressing TRIGGER for the next print puts the page back on Ready.
+- Another port: `--web 8000`. Port taken: another screener is still running (`sudo systemctl stop aetheris-ui`).
+- Home network only: no password. It serves only the page, the latest answer and the session's processed photos.
+- `python rig/results_web.py serve --folder <session>/web` shows a finished session's last answer again.
+
+## 9. The halo lights (`rig/aetheris/halo.py`)
+
+The ring round the barrel shows the state without looking at the screen: cyan breathing = ready, dark while the
+photo is taken, cyan spinning = analysing, then **green steady = CLEAR**, **red heartbeat = REFER**, **amber rocking
+= UNSURE**, **blue blinks = RETAKE**. Each answer moves differently as well as having its own colour, for people who
+cannot tell red from green. Try it with no parts: `python rig/aetheris_ui.py demo --halo preview` (the ring is drawn
+beside the screen) or `python rig/aetheris_ui.py halo --gif halo.gif`.
+
+Part (not in the v1 order): a **5 mm wide WS2812B-2020 LED strip, 5 V, 144 or 160 LEDs per metre** (eBay,
+AliExpress or Amazon, ~$10-15 for 1 m; an SK6812-mini strip of the same width works too). The case's channel
+(PR 37) takes ~165 mm of it: **24 LEDs at 144/m, 26 at 160/m** (cut on the copper pads between LEDs; tell the UI with
+`--halo-leds`). Also a **74AHCT125** level shifter (~$1.50, e.g. Adafruit 1787), a 330 Ω resistor and a 100-470 µF
+capacitor (6.3 V or more).
+
+```
+Pi pin 4  (5 V)  ──────────────────────────────── strip 5V   (+ capacitor + leg)
+Pi pin 30 (GND)  ──────────────────────────────── strip GND  (+ capacitor − leg)
+Pi pin 38 (GPIO20, SPI1 MOSI) ── 74AHCT125 1A │ 1Y ── 330 Ω ── strip DIN (the arrow on the strip points AWAY from DIN)
+74AHCT125: pin 14 VCC → 5 V, pin 7 GND → GND, pin 1 (1OE) → GND
+```
+
+- Why the level shifter: the strip runs at 5 V and wants at least ~3.5 V for a "high"; the Pi gives 3.3 V. It often
+  works without one, then flickers on a warm day. No shifter to hand: a 1N4001 diode in the strip's 5 V wire (strip
+  at ~4.3 V) usually makes 3.3 V enough.
+- Why GPIO20 and not GPIO13 (the earlier plan) or GPIO18: the usual library (rpi_ws281x) drives these strips from
+  the PWM pins (12/13/18), but it needs root, turns off the Pi's audio, and GPIO12/18 are already the white LED
+  and the screen's backlight. halo.py instead sends the LED bits down the Pi's second SPI bus (hand-written, about
+  30 lines): no root, no extra library. The screen keeps SPI0; SPI1's data pin is GPIO20.
+- Current: the UI caps the strip at 400 mA (`--halo-max-ma`) and runs it at 30% brightness (`--halo-brightness`);
+  a colour pattern draws ~50-150 mA. Full white on every LED would be ~1 A, too much for the Pi's 5 V pin.
+
+Once, on the Pi (turns on SPI1 with its unused chip-select moved off GPIO18, the backlight's pin, and keeps the
+core clock steady, since the SPI clock comes from it and the LEDs need a steady 6.4 MHz):
+
+```bash
+echo "dtoverlay=spi1-1cs,cs0_pin=16" | sudo tee -a /boot/firmware/config.txt
+echo "core_freq_min=500" | sudo tee -a /boot/firmware/config.txt
+sudo reboot
+ls /dev/spidev1.0                                   # should exist
+python rig/aetheris_ui.py halo --halo spi           # every pattern in turn, 4 s each (Ctrl-C to stop)
+python rig/aetheris_ui.py demo --display lcd --halo spi
+```
+
+- Wrong colours (green and red swapped): `--halo-order RGB`. An RGBW strip: `--halo-order GRBW`.
+- The spinner starts at the wrong place or turns the wrong way: `--halo-first-deg` (where LED 0 sits, degrees
+  clockwise from the top; default 180, the bottom, where the wires come in) and `--halo-reverse`.
+- Nothing lights: check the strip's arrow (data goes in at DIN), the shared ground, and `ls /dev/spidev1.0`.
+- Add `--halo spi` to the `ExecStart` line of `aetheris-ui.service` to have it at power-on.
+
