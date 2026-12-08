@@ -57,7 +57,7 @@ import torch
 from PIL import Image, ImageFilter
 from scipy.stats import spearmanr
 
-from analyze import REFERABLE_FROM, auc, load_predictions, pick_cutoff, sens_spec
+from analyze import auc, load_predictions, pick_cutoff, sens_spec
 from external_test import adapt_batchnorm, two_halves
 from model import build_model
 

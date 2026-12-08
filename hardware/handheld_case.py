@@ -88,7 +88,6 @@ from build123d import (
     FontStyle,
     Cylinder,
     Edge,
-    Face,
     GeomType,
     Location,
     Plane,

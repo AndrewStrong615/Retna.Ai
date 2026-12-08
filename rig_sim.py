@@ -55,7 +55,7 @@ import sys
 from multiprocessing import Pool
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image
 
 from preprocess import crop_black_border, eye_mask, enhance, pad_to_square
 

@@ -90,14 +90,6 @@ class Canvas:
         x, y = int((cx - r - pad) * S), int((cy - r - pad) * S)
         self.img.paste(Image.new("RGB", patch.size, colour), (x, y), patch)
 
-    def photo_disc(self, photo, cx, cy, r):
-        """The processed fundus photo (square, black outside the eye) shown as a disc of radius r."""
-        size = int(2 * r * S)
-        pic = photo.convert("RGB").resize((size, size), Image.Resampling.LANCZOS)
-        mask = Image.new("L", (size, size), 0)
-        ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
-        self.img.paste(pic, (int((cx - r) * S), int((cy - r) * S)), mask)
-
     def heat_key(self, x0, x1, y, h=3):
         """heat_overlay's colour ramp as a thin rounded bar from x0 to x1 (the heat map's key)."""
         import heat_overlay
@@ -183,11 +175,6 @@ def softkeys(c, left=None, right=None, note=None):
     if note and not (left and right):
         c.text(th.W / 2 if not (left or right) else (th.W / 2 + (-40 if right else 40)), cy, note, 8.5, "regular",
                th.FAINT, anchor="mm")
-
-
-def footer(c, text=th.DISCLAIMER):
-    """Old name kept for older callers: the soft-key bar with only a centred note."""
-    softkeys(c, note=text)
 
 
 def hint(c, x, y, key, label, anchor="l"):
