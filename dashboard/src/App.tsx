@@ -7,6 +7,7 @@ import {
   overall, age, billingRows, PRIORITY, fmtDate, fmtTime, type Scan, type Result, type Referral,
 } from './data.ts'
 import { Badge, EhrStatus, btn, card, downloadCsv } from './ui.tsx'
+import { exportFhir } from './fhir.ts'
 import { ImportModal, loadImported, saveImported } from './Import.tsx'
 import { Detail } from './Detail.tsx'
 import { AuthScreen, Settings, store, initials, DEFAULT_PREFS, type User, type Prefs } from './Account.tsx'
@@ -37,10 +38,12 @@ function Dashboard({ user, onUser, onSignOut }: { user: User; onUser: (u: User) 
   const [importing, setImporting] = useState(false)
   // Keep imported scans (and their grades / sign-offs) across reloads; mock scans always start fresh.
   useEffect(() => { saveImported(scans) }, [scans])
-  const addImported = (s: Scan) => {
-    if (!saveImported([s, ...scans])) return false // storage full: keep the form open with a message
-    setScans([s, ...scans]); setImporting(false); setTab('queue'); setOpen(s.id); setToast(`Imported photos for ${s.name}`)
-    return true
+  const addImported = (added: Scan[]) => {
+    const next = [...added, ...scans]
+    setScans(next); setImporting(false); setTab('queue')
+    if (added.length === 1) setOpen(added[0].id)
+    setToast(saveImported(next) ? `Imported ${added.length === 1 ? `photos for ${added[0].name}` : `${added.length} patients`}`
+      : "Imported, but this browser's storage is full: they won't be kept after reload (Reset demo in Settings)")
   }
   const [open, setOpen] = useState<string | null>(null)
   const update = (id: string, patch: Partial<Scan>) => setScans((all) => all.map((s) => (s.id === id ? { ...s, ...patch } : s)))
@@ -227,6 +230,7 @@ function Queue({ scans, onOpen, onImport }: { scans: Scan[]; onOpen: (id: string
       <PageTitle title="Today's scan queue" sub={new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}>
         <div className="flex flex-wrap gap-2">
           <button className={btn.secondary} onClick={() => exportScans(scans, 'scan_queue')}><Download className="size-4" /> Export CSV</button>
+          <button className={btn.secondary} onClick={() => exportFhir(scans, 'scan_queue')} title="FHIR R4 bundle: most EHRs (Epic, Cerner, athena) can take it in"><Download className="size-4" /> Export FHIR</button>
           <button className={btn.primary} onClick={onImport}><ImagePlus className="size-4" /> Import photos</button>
         </div>
       </PageTitle>

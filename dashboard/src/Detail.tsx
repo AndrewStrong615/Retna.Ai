@@ -5,6 +5,7 @@ import { X, FileDown, Send, RotateCcw, CircleAlert, CircleCheck, CircleHelp, Pri
 import { Retina, type Mode } from './Retina.tsx'
 import { overall, age, fmtDate, fmtTime, RESULT_TEXT, SPECIALISTS, BILL_RATE, type Scan, type Eye, type Result } from './data.ts'
 import { Badge, EhrStatus, Modal, btn, card, download } from './ui.tsx'
+import { exportFhir } from './fhir.ts'
 import { DEFAULT_PREFS, type Prefs } from './Account.tsx'
 
 const REVIEWERS = ['Dr. R. Iyer, MD', 'Dr. M. Feldman, DO', 'J. Park, NP']
@@ -265,6 +266,9 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
               </button>
               <button className={btn.secondary + ' py-2.5'} onClick={saveImages}>
                 <ImageDown className="size-4" /> Download eye images (PNG)
+              </button>
+              <button className={btn.secondary + ' py-2.5'} onClick={() => { exportFhir([scan], scan.name.replace(/\W+/g, '_')); notify('FHIR file downloaded: import it into the EHR') }}>
+                <FileDown className="size-4" /> Export to EHR (FHIR)
               </button>
               {ov === 'retake' && <p className="text-xs text-slate-500">No report for an ungradable scan. Retake it, or refer.</p>}
             </div>
