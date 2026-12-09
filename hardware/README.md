@@ -32,6 +32,26 @@ Output (`hardware/out/`, not committed):
 - `visor_glass_2mm.dxf`: the black glass back's outline (with the focus button's hole) for a laser cutter
 - `summary.txt`: overall size and print size of each part
 
+## Changing sizes with the case sizer
+
+`case_sizer.html` (open it in a browser; it loads three.js from a CDN) is a live 3D model of this case built from
+the same numbers: sliders for the head (width, height, squareness, length, glass tilt), barrel, camera distance,
+lens ring, grip (length, thickness, lean, position), wall thickness, power bank and computer board (Pi 4 or a
+Pi Zero 2 W what-if). It shows the bought parts inside (X-ray and cut-in-half views) and runs 17 fit checks
+(Pi, camera, screen, glass, focus button, screw posts, lens slot and magnets, light tube, halo strip, power bank,
+grip floor, trigger switch, grip joint, camera focus distance, wall, print bed). The checks are measured on the
+page's own drawing of the loft, so trust them to about 1 mm; the CAD run is the final word.
+
+Its "Copy JSON" gives a file for this script:
+
+```
+python hardware/handheld_case.py --params my_case.json
+```
+
+`--params` replaces only the sizes named in the file (keys starting with `_` are notes), then recomputes every
+derived size (`derive()`), so the slot, camera wall, Pi position and grip pocket follow. Unknown or derived names are
+refused. "Copy Python" gives the same sizes as lines to paste over the PARAMETERS section instead.
+
 ## Before printing: measure these
 
 They are marked `MEASURE` in the script. Change the number and run it again.
@@ -135,17 +155,19 @@ on the ear are 5 degrees apart: note the one at the screw, so the setting can be
 
 ## The trigger
 
-The trigger is a rounded panel (20 x 35 mm) set into the front of the grip just under the head, with a thin 0.5 mm
-gap all round, like the buttons on a power drill or a hair dryer. Its front follows the grip's own curve but stands
-3.5 mm proud of it (`TRIGGER_PROUD`), so you see it from the side and find it without looking. You press it in with the index finger.
+The trigger is a real, sculpted trigger (20 mm wide, 35 mm tall, black) set into the front of the grip just under the
+head, with a thin 0.5 mm gap all round. Seen from the side it is shaped like a pistol trigger: a shallow curved finger
+rest at the top, 4 mm out of the grip, with three fine grip grooves across it, sweeping forward into a 13.5 mm lip at
+the bottom that your finger rests against (`TRIGGER_PROFILE`; changed 2026-12-08 from a panel 3.5 mm proud, which read as
+a button). Across, its face is flat, like a trigger blade. You press it in with the index finger.
 It tips on a 3 mm pin near its lower end, so the top (under your index finger) moves in most. The pin sits in blind
 holes in the walls beside the panel and is trapped when the halves close, so there is no hole on the outside. A tab
 on the panel's back pushes the lever of a small microswitch, which clicks after about 1 mm of tab travel (about 1.5 mm
 at the top of the panel) and tells the Pi to shoot. The switch's lever spring pushes the panel back out, and a ledge
-above the tab holds it flush. The switch body is the stop at about 8 degrees (about 4 mm at the top). Wire the
+above the tab holds it at rest. The switch body is the stop at about 8 degrees (about 4 mm at the top). Wire the
 switch's common and normally-open pins to a GPIO pin and ground.
-Checked in the script's geometry (not yet printed): at rest nothing overlaps; pressed from 0 to 10 degrees the panel
-never touches the shell or the power bank; it reaches the switch lever at about 3 degrees. If yours clicks too early or
+Checked in the script's geometry (not yet printed): at rest nothing overlaps; pressed from 0 to 10 degrees the trigger
+never touches the shell (rechecked for the sculpted shape 2026-12-08) or the power bank; it reaches the switch lever at about 3 degrees. If yours clicks too early or
 too late, move `SWITCH_X` or `TRIGGER_TAB`.
 
 The loop handle of the first v2 is gone (it is in git history). Without it the camera probably no longer stands up by

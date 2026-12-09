@@ -7,6 +7,7 @@ again, and every part follows.
 
     python hardware/handheld_case.py                 # parts + assembly -> hardware/out/
     python hardware/handheld_case.py --out somewhere
+    python hardware/handheld_case.py --params my_case.json   # sizes from the case sizer page
 
 Version 0 was built from boxes, version 1 from a revolved barrel + a rounded box
 (both in git history). Version 2 is ONE flowing body: a loft through a row of
@@ -287,8 +288,6 @@ SCR_ACTIVE_W = 40.8
 SCR_ACTIVE_H = 30.6
 SCR_ACTIVE_DY = 0.0     # MEASURE: sideways offset of the picture from the board centre
 SCR_THICK = 7.0
-SCR_POCKET = WALL - VISOR_PLATE_T - 0.1   # the board's pocket opens into the glass's recess:
-                                          # the LCD sits right behind the glass, no window frame
 
 # ---- Lens hatch magnets (no screws on the outside) ---------------------------
 MAGNET_DIA = 5.0        # 5 x 2 mm neodymium disc magnets: 4 in the hatch, 4 in the body
@@ -327,15 +326,17 @@ GRIP_SLICES = [
 GRIP_FOOT_ROUND = 6.0
 
 # ---- Trigger ----------------------------------------------------------------
-# The trigger: a panel set into the grip's front, with a thin even gap all round
-# (like the buttons on a power drill or a hair dryer). Its front is the grip's
-# own curved surface moved TRIGGER_PROUD forwards, so it follows the grip's shape
-# but stands out enough to see from the side and find without looking. You press it IN
-# with the index finger. It tips on a pin hidden near its lower end (a 3 mm
-# steel pin trapped between the two halves, no hole on the outside); a tab on
-# its back then pushes the lever of a small microswitch, which clicks (and tells
-# the Pi "shoot"). The switch's own lever spring pushes the panel back out, and
-# a ledge above the tab stops it at rest.
+# The trigger: a real, sculpted trigger set into the grip's front, with a thin
+# even gap all round. Seen from the side it is shaped like a pistol trigger: a
+# shallow curved FINGER REST at the top (where the index finger lies, with three
+# fine grip grooves across it) that sweeps forward into a LIP at the bottom (a
+# finger stop you feel without looking). TRIGGER_PROFILE says how far its front
+# stands out of the grip at each height; across, its face is flat, like the
+# blade of a real trigger. You press it IN with the index finger. It tips on a pin
+# hidden near its lower end (a 3 mm steel pin trapped between the two halves,
+# no hole on the outside); a tab on its back then pushes the lever of a small
+# microswitch, which clicks (and tells the Pi "shoot"). The switch's own lever
+# spring pushes the trigger back out, and a ledge above the tab stops it at rest.
 # All (x, z) here are in the grip's own frame (see grip_location): x < 0 is the
 # FRONT of the grip (where the finger is), z runs down the grip from its top.
 TRIGGER_W = 20.0                   # width of the panel (sideways)
@@ -343,7 +344,14 @@ TRIGGER_TOP = -11.5                # top end of the panel, just under the head (
 TRIGGER_BOTTOM = -46.0             # bottom end (about two fingers long)
 TRIGGER_ROUND = 8.0                # corner radius of the panel's outline (seen from the front)
 TRIGGER_GAP = 0.5                  # gap all round between the panel and the grip
-TRIGGER_PROUD = 3.5                # how far the panel stands out of the grip (so it shows from the side)
+# Side profile: (z, how far the trigger's front stands out of the grip there, mm),
+# top to bottom. A smooth curve runs through these points: 5 mm at the top, a
+# 4 mm finger rest, then forward to a 13.5 mm lip at the bottom.
+TRIGGER_PROFILE = [(-11.5, 5.0), (-16.0, 4.0), (-24.0, 4.0), (-31.0, 6.0), (-37.0, 10.0), (-42.0, 13.5),
+                   (-46.0, 12.5)]
+TRIGGER_GROOVES = [-17.5, -21.0, -24.5]   # z of the grip grooves across the finger rest
+TRIGGER_GROOVE_R = 0.6             # groove radius (also its depth)
+TRIGGER_EDGE_ROUND = 1.5           # rounding of the trigger's outside edges
 TRIGGER_BACK = -19.5               # flat back face of the panel (panel is ~4-6 mm thick)
 TRIGGER_PIVOT = (-20.0, -41.0)     # the pin, near the bottom: the TOP moves in most, under the index finger
 TRIGGER_PIN = 3.0                  # pin diameter (a 3 mm dowel, or a cut-down M3 screw/rod)
@@ -375,35 +383,7 @@ GRIP_PAD_PEG = 3.0                 # peg diameter; pegs are 1.2 mm long, their h
 
 JOIN_ROUND = 5.0        # radius that rounds the grip into the body
 
-# =============================================================================
-# DERIVED SIZES (no need to edit)
-# =============================================================================
-
-SLOT_DIA = LENS_RING_DIA + 2 * FELT + FIT
-SLOT_W = LENS_RING_THICK + 2 * FELT + FIT
-LENS_AP = LENS_RING_DIA - 2 * LENS_RIM_LIP
-SLOT_END_WALL = 4.0
-HATCH_HALF_X = SLOT_W / 2 + SLOT_END_WALL       # the hatch covers this much of the barrel's length
-HATCH_MAGNET_Y = (SLOT_DIA / 2 + 34.2) / 2      # magnets sit in the wall beside the slot
-
-CAM_WALL_T = 3.0
-CW_R = CAM_DIST + CAM_LENS_LEN - CAM_BOSS_H     # back face of the camera wall
-CW_F = CW_R - CAM_WALL_T                        # front face
-CAM_TOP = CAM_LENS_FROM_TOP
-CAM_BOTTOM = CAM_LENS_FROM_TOP - CAM_H
-CAM_HOLE_Z_TOP = CAM_LENS_FROM_TOP - CAM_HOLE_FROM_TOP
-CAM_HOLE_Z_BOT = CAM_HOLE_Z_TOP - CAM_HOLE_DZ
-
-HEAD_CAV_X0 = 112.0                             # the hollow head starts here (the barrel is solid in front)
-PI_TOP = HEAD_ZC + PI_L / 2
-PI_BOTTOM = HEAD_ZC - PI_L / 2
-PI_X = CW_R + PI_STANDOFF                       # front face of the Pi board
-
-GRIP_CAV_X = PB_W + 2 * FIT
-GRIP_CAV_Y = PB_T + 2 * FIT
-GRIP_LEN = GRIP_TOP_ZONE + PB_L + FIT           # top of grip -> top of its thick bottom
-
-# Clamshell screws, all running along Y across the cut at y = 0: (x, z).
+# ---- Clamshell screws, all running along Y across the cut at y = 0: (x, z) ----
 # Head ones sit in gaps between the tube, the camera wall, the Pi and the screen;
 # barrel ones in the barrel's thick wall above and below the light tube.
 # All screw heads are on the LEFT side; the right side stays clean. (The halo
@@ -411,7 +391,88 @@ GRIP_LEN = GRIP_TOP_ZONE + PB_L + FIT           # top of grip -> top of its thic
 BARREL_SCREWS = [(100.0, 25.0), (96.0, -29.0)]
 HEAD_SCREWS = [(124.0, 32.0), (124.0, -39.0), (175.0, 32.0), (176.0, -46.0)]
 HEAD_BOSS_R = 4.5
-GRIP_SCREWS_LOCAL = [(13.0, -6.0), (0.0, -GRIP_LEN - GRIP_BOTTOM_T / 2)]   # (x, z) in the grip's frame
+HEAD_CAV_X0 = 112.0     # the hollow head starts here (the barrel is solid in front)
+
+# Every name above is a size you may change, by hand or with --params (see load_params).
+PARAMETER_NAMES = sorted(k for k in list(globals()) if k.isupper())
+
+# =============================================================================
+# DERIVED SIZES (no need to edit: computed from the parameters by derive())
+# =============================================================================
+
+
+def derive():
+    """Compute every size that follows from the parameters. It runs once when the
+    file loads, and again after --params changes parameters, so nothing derived
+    keeps an old value."""
+    global SCR_POCKET, SLOT_DIA, SLOT_W, LENS_AP, SLOT_END_WALL, HATCH_HALF_X, HATCH_MAGNET_Y
+    global CAM_WALL_T, CW_R, CW_F, CAM_TOP, CAM_BOTTOM, CAM_HOLE_Z_TOP, CAM_HOLE_Z_BOT
+    global PI_TOP, PI_BOTTOM, PI_X, GRIP_CAV_X, GRIP_CAV_Y, GRIP_LEN, GRIP_SCREWS_LOCAL
+
+    # the LCD board's pocket opens into the glass's recess: the LCD sits right
+    # behind the glass, no window frame
+    SCR_POCKET = WALL - VISOR_PLATE_T - 0.1
+
+    SLOT_DIA = LENS_RING_DIA + 2 * FELT + FIT
+    SLOT_W = LENS_RING_THICK + 2 * FELT + FIT
+    LENS_AP = LENS_RING_DIA - 2 * LENS_RIM_LIP
+    SLOT_END_WALL = 4.0
+    HATCH_HALF_X = SLOT_W / 2 + SLOT_END_WALL       # the hatch covers this much of the barrel's length
+    # magnets sit in the wall beside the slot, halfway between the slot and a point
+    # 0.4 mm inside the barrel's outside at the lens (34.2 mm for the slim v2 barrel)
+    lens_r = min(BODY_SLICES, key=lambda row: abs(row[0]))[2]
+    HATCH_MAGNET_Y = (SLOT_DIA / 2 + lens_r - 0.4) / 2
+
+    CAM_WALL_T = 3.0
+    CW_R = CAM_DIST + CAM_LENS_LEN - CAM_BOSS_H     # back face of the camera wall
+    CW_F = CW_R - CAM_WALL_T                        # front face
+    CAM_TOP = CAM_LENS_FROM_TOP
+    CAM_BOTTOM = CAM_LENS_FROM_TOP - CAM_H
+    CAM_HOLE_Z_TOP = CAM_LENS_FROM_TOP - CAM_HOLE_FROM_TOP
+    CAM_HOLE_Z_BOT = CAM_HOLE_Z_TOP - CAM_HOLE_DZ
+
+    PI_TOP = HEAD_ZC + PI_L / 2
+    PI_BOTTOM = HEAD_ZC - PI_L / 2
+    PI_X = CW_R + PI_STANDOFF                       # front face of the Pi board
+
+    GRIP_CAV_X = PB_W + 2 * FIT
+    GRIP_CAV_Y = PB_T + 2 * FIT
+    GRIP_LEN = GRIP_TOP_ZONE + PB_L + FIT           # top of grip -> top of its thick bottom
+    GRIP_SCREWS_LOCAL = [(13.0, -6.0), (0.0, -GRIP_LEN - GRIP_BOTTOM_T / 2)]   # (x, z) in the grip's frame
+
+
+derive()
+
+
+def load_params(path):
+    """Read sizes from a JSON file (for example one copied from the case sizer
+    page) and use them instead of the values written above. Keys are the
+    parameter names (WALL, BODY_SLICES, ...); keys starting with "_" are notes
+    and are skipped. Lists become tuples where the file above uses tuples.
+    Returns the names that changed."""
+    import json
+    data = json.loads(Path(path).read_text())
+    changed = []
+    for name, value in data.items():
+        if name.startswith("_"):
+            continue
+        if name not in PARAMETER_NAMES:
+            raise SystemExit(f"--params: {name} is not a size in handheld_case.py "
+                             f"(derived sizes such as SLOT_DIA follow from the others)")
+        old = globals()[name]
+        if isinstance(old, (int, float)) and not isinstance(old, bool):
+            value = float(value)
+        elif isinstance(old, tuple):
+            value = tuple(value)
+        elif isinstance(old, list) and old and isinstance(old[0], tuple):
+            value = [tuple(row) for row in value]
+        elif type(old) is not type(value):
+            raise SystemExit(f"--params: {name} should be like {old!r}, got {value!r}")
+        if value != old:
+            changed.append(name)
+        globals()[name] = value
+    derive()
+    return changed
 
 
 def all_screws():
@@ -995,25 +1056,90 @@ def make_parts():
     }
 
 
+def smooth_curve(points, z):
+    """A smooth curve through (z, value) points, read at z: piecewise cubic
+    with slopes that never overshoot (Fritsch-Carlson), so the trigger's
+    outline has no bumps the points do not ask for."""
+    pts = sorted(points)
+    zs = [p[0] for p in pts]
+    vs = [p[1] for p in pts]
+    n = len(pts)
+    d = [(vs[i + 1] - vs[i]) / (zs[i + 1] - zs[i]) for i in range(n - 1)]     # slope of each piece
+    m = [d[0]] + [0.0 if d[i - 1] * d[i] <= 0 else (d[i - 1] + d[i]) / 2 for i in range(1, n - 1)] + [d[-1]]
+    for i in range(n - 1):                 # limit the slopes so the curve stays between its points
+        if d[i] == 0:
+            m[i] = m[i + 1] = 0.0
+            continue
+        a, b = m[i] / d[i], m[i + 1] / d[i]
+        if a * a + b * b > 9:
+            t = 3 / math.sqrt(a * a + b * b)
+            m[i], m[i + 1] = t * a * d[i], t * b * d[i]
+    z = min(max(z, zs[0]), zs[-1])
+    i = max(k for k in range(n - 1) if zs[k] <= z) if z < zs[-1] else n - 2
+    h = zs[i + 1] - zs[i]
+    t = (z - zs[i]) / h
+    h00, h10 = 2 * t ** 3 - 3 * t ** 2 + 1, t ** 3 - 2 * t ** 2 + t
+    h01, h11 = -2 * t ** 3 + 3 * t ** 2, t ** 3 - t ** 2
+    return h00 * vs[i] + h10 * h * m[i] + h01 * vs[i + 1] + h11 * h * m[i + 1]
+
+
+def grip_front_x(grip_here, z):
+    """Where the grip's front surface is (x, on the centre line) at height z,
+    in the grip's own frame."""
+    return (grip_here & box(-80, 0, -0.25, 0.25, z - 0.25, z + 0.25)).bounding_box().min.X
+
+
+def trigger_front_x(grip_here, z, skin=None):
+    """x of the trigger's front face at height z: the grip surface there, moved
+    forwards by the profile's amount."""
+    return (grip_front_x(grip_here, z) if skin is None else skin) - smooth_curve(TRIGGER_PROFILE, z)
+
+
 def make_trigger(outer):
-    """The trigger panel: the grip's own outside surface, moved TRIGGER_PROUD
-    forwards, inside the trigger outline and cut off flat at TRIGGER_BACK. So
-    its front follows the grip's curve but stands a little proud of it (you see
-    it from the side and feel it without looking). Behind it: a hub around the
-    pin and the tab that presses the microswitch. Its edges are rounded like a
-    moulded button."""
+    """The trigger, shaped like a pistol trigger seen from the side: its front
+    is a smooth curve TRIGGER_PROFILE out of the grip (a shallow finger rest
+    at the top, a lip at the bottom), its back is flat at TRIGGER_BACK, and its
+    outline seen from the front is the rounded rectangle of trigger_prism.
+    Rounded edges, three grip grooves across the finger rest. Behind it: a hub
+    around the pin and the tab that presses the microswitch."""
     g = grip_location()
     grip_here = g.inverse() * outer                      # work in the grip's frame
-    raised = Pos(-TRIGGER_PROUD, 0, 0) * grip_here       # the grip surface, moved forwards (x < 0 = front)
-    panel = first_solid(raised & trigger_prism(-60.0, TRIGGER_BACK))
-    panel = try_fillet(panel, panel.edges(), 1.5, "trigger edge")
+    # the grip's front surface, measured every 2.5 mm down the trigger's length
+    # (read in between by straight lines: the grip is nearly straight here)
+    n_skin = int((TRIGGER_TOP - TRIGGER_BOTTOM) / 2.5) + 1
+    skin_z = [TRIGGER_TOP - (TRIGGER_TOP - TRIGGER_BOTTOM) * i / (n_skin - 1) for i in range(n_skin)]
+    skin_x = [grip_front_x(grip_here, z) for z in skin_z]
+
+    def skin_at(z):
+        for i in range(n_skin - 1):
+            if skin_z[i + 1] <= z <= skin_z[i]:
+                t = (skin_z[i] - z) / (skin_z[i] - skin_z[i + 1])
+                return skin_x[i] + t * (skin_x[i + 1] - skin_x[i])
+        return skin_x[0] if z > skin_z[0] else skin_x[-1]
+
+    # side profile (in the x-z plane): the curved front from top to bottom,
+    # then straight back to the flat back face
+    steps = 60
+    front = []
+    for i in range(steps + 1):
+        z = TRIGGER_TOP - (TRIGGER_TOP - TRIGGER_BOTTOM) * i / steps
+        front.append((trigger_front_x(grip_here, z, skin_at(z)), 0.0, z))
+    pts = front + [(TRIGGER_BACK, 0.0, TRIGGER_BOTTOM), (TRIGGER_BACK, 0.0, TRIGGER_TOP)]
+    side = make_face(Polyline(*pts, close=True))
+    blade = first_solid(extrude(side, amount=TRIGGER_W, both=True))     # across the grip (y)
+    blade = first_solid(blade & trigger_prism(-60.0, TRIGGER_BACK))      # rounded corners seen from the front
+    blade = try_fillet(blade, blade.edges(), TRIGGER_EDGE_ROUND, "trigger edge")
+    # grip grooves across the finger rest
+    for z in TRIGGER_GROOVES:
+        x = trigger_front_x(grip_here, z, skin_at(z))
+        blade = first_solid(blade - cyl_y(TRIGGER_GROOVE_R, -TRIGGER_W, TRIGGER_W, x, z))
     px, pz = TRIGGER_PIVOT
     hub = cyl_y(3.0, -TRIGGER_W / 2, TRIGGER_W / 2, px, pz) & trigger_prism(-60.0, 0.0) & grip_here
     tab_x, tab_z0, tab_z1 = TRIGGER_TAB
     tab = box(TRIGGER_BACK - 1.0, tab_x, -3.0, 3.0, tab_z0, tab_z1)
-    panel = first_solid(panel + hub + tab)
-    panel = panel - cyl_y(TRIGGER_PIN / 2 + 0.15, -TRIGGER_W, TRIGGER_W, px, pz)    # turns freely on the pin
-    return g * first_solid(panel)
+    blade = first_solid(blade + hub + tab)
+    blade = blade - cyl_y(TRIGGER_PIN / 2 + 0.15, -TRIGGER_W, TRIGGER_W, px, pz)    # turns freely on the pin
+    return g * first_solid(blade)
 
 
 def make_grip_pad(side):
@@ -1245,7 +1371,13 @@ def summary(printed):
 def main():
     ap = argparse.ArgumentParser(description="Handheld retina camera case v2 (build123d)")
     ap.add_argument("--out", default=str(Path(__file__).parent / "out"))
+    ap.add_argument("--params", metavar="JSON",
+                    help="sizes to use instead of the ones in this file, e.g. a file copied from the "
+                         "case sizer page (keys = parameter names, like WALL or BODY_SLICES)")
     args = ap.parse_args()
+    if args.params:
+        changed = load_params(args.params)
+        print(f"Sizes from {args.params}: {', '.join(changed) if changed else 'all the same as this file'}")
     out = Path(args.out)
     (out / "stl").mkdir(parents=True, exist_ok=True)
     (out / "step").mkdir(parents=True, exist_ok=True)
