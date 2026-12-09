@@ -97,3 +97,33 @@ export function downloadCsv(name: string, rows: (string | number)[][]) {
   const cell = (v: string | number) => `"${String(v).replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`
   download(name, new Blob([rows.map((r) => r.map(cell).join(',')).join('\n')], { type: 'text/csv' }))
 }
+
+// Page header, KPI strip and table cell classes shared by the pages.
+export function PageTitle({ title, sub, children }: { title: string; sub: string; children?: ReactNode }) {
+  return (
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
+        <p className="mt-0.5 text-sm text-slate-500">{sub}</p>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+// KPI strip: one bordered card split by hairlines (the gap shows the grey behind the white cells).
+export const strip = 'mb-5 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200'
+export function Kpi({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div className="bg-white px-4 py-3">
+      <div className="text-xs font-medium text-slate-500">{label}</div>
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
+        <span className="text-2xl font-semibold tracking-tight">{value}</span>
+        {note && <span className="text-xs text-slate-500">{note}</span>}
+      </div>
+    </div>
+  )
+}
+
+export const th = 'px-3 xl:px-4 py-2.5 text-left text-xs font-medium text-slate-500 whitespace-nowrap'
+export const td = 'px-3 xl:px-4 py-3 whitespace-nowrap'

@@ -1,22 +1,25 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
-  ScanEye, Archive, Send, Receipt, Cpu, Search, ChevronDown, Check, Download, Printer, Wifi, WifiOff, BatteryCharging, ChevronRight, ArrowUpDown, CircleCheck, Settings as Gear, LogOut, ImagePlus,
+  ScanEye, Archive, Send, Receipt, Cpu, Search, ChevronDown, Check, Download, Printer, Wifi, WifiOff, BatteryCharging, ChevronRight, ArrowUpDown, Phone, ShieldCheck, CircleCheck, Settings as Gear, LogOut, ImagePlus,
 } from 'lucide-react'
 import {
   TODAY_SCANS, ARCHIVE_SCANS, CLINICS, DEVICES, HEDIS, MONTH_BILLABLE, BILL_RATE, RESULT_TEXT,
   overall, age, billingRows, PRIORITY, fmtDate, fmtTime, type Scan, type Result, type Referral,
+  DUE_DAYS, due, daysLate,
 } from './data.ts'
-import { Badge, EhrStatus, btn, card, downloadCsv, ExportMenu } from './ui.tsx'
+import { Badge, EhrStatus, Modal, btn, card, downloadCsv, ExportMenu, PageTitle, Kpi, strip, th, td } from './ui.tsx'
+import { Safety } from './Safety.tsx'
 import { exportFhir } from './fhir.ts'
 import { ImportModal, loadImported, saveImported } from './Import.tsx'
 import { Detail } from './Detail.tsx'
 import { AuthScreen, Settings, store, initials, DEFAULT_PREFS, type User, type Prefs } from './Account.tsx'
 
-type Tab = 'queue' | 'archive' | 'referrals' | 'billing' | 'fleet' | 'settings'
+type Tab = 'queue' | 'archive' | 'referrals' | 'safety' | 'billing' | 'fleet' | 'settings'
 const TABS: { id: Tab; label: string; icon: typeof ScanEye }[] = [
   { id: 'queue', label: 'Scan Queue (Today)', icon: ScanEye },
   { id: 'archive', label: 'Patient Archive', icon: Archive },
-  { id: 'referrals', label: 'Specialist Referrals', icon: Send },
+  { id: 'referrals', label: 'Referrals & Follow-up', icon: Send },
+  { id: 'safety', label: 'AI Safety & Quality', icon: ShieldCheck },
   { id: 'billing', label: 'Billing & HEDIS Reports', icon: Receipt },
   { id: 'fleet', label: 'Device Fleet', icon: Cpu },
   { id: 'settings', label: 'Settings', icon: Gear },
@@ -80,8 +83,9 @@ function Dashboard({ user, onUser, onSignOut }: { user: User; onUser: (u: User) 
           <div className="mx-auto max-w-7xl p-4 sm:p-6">
             {tab === 'queue' && <Queue scans={today} onOpen={setOpen} onImport={() => setImporting(true)} />}
             {tab === 'archive' && <ArchiveView scans={scans} onOpen={setOpen} />}
-            {tab === 'referrals' && <Referrals scans={scans} onOpen={setOpen} />}
+            {tab === 'referrals' && <Referrals scans={scans} onOpen={setOpen} update={update} notify={setToast} />}
             {tab === 'billing' && <Billing today={today} notify={setToast} />}
+            {tab === 'safety' && <Safety scans={scans} onOpen={setOpen} />}
             {tab === 'fleet' && <Fleet />}
             {tab === 'settings' && <Settings user={user} prefs={prefs} notify={setToast} onSignOut={onSignOut}
               onSave={(u) => { onUser(u); setClinic(u.clinic) }} onPrefs={(p) => { store.set('prefs', p); setPrefs(p) }} />}
@@ -160,32 +164,6 @@ function Header({ clinic, setClinic, user, onSettings, onSignOut }: { clinic: st
   )
 }
 
-function PageTitle({ title, sub, children }: { title: string; sub: string; children?: ReactNode }) {
-  return (
-    <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-        <p className="mt-0.5 text-sm text-slate-500">{sub}</p>
-      </div>
-      {children}
-    </div>
-  )
-}
-
-// KPI strip: one bordered card split by hairlines (the gap shows the grey behind the white cells).
-const strip = 'mb-5 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-slate-200 bg-slate-200'
-function Kpi({ label, value, note }: { label: string; value: string; note?: string }) {
-  return (
-    <div className="bg-white px-4 py-3">
-      <div className="text-xs font-medium text-slate-500">{label}</div>
-      <div className="mt-1 flex flex-wrap items-baseline gap-x-2">
-        <span className="text-2xl font-semibold tracking-tight">{value}</span>
-        {note && <span className="text-xs text-slate-500">{note}</span>}
-      </div>
-    </div>
-  )
-}
-
 function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
   return (
     <label className="relative block w-full sm:w-72">
@@ -197,8 +175,6 @@ function SearchBox({ value, onChange, placeholder }: { value: string; onChange: 
 }
 
 const matches = (s: Scan, q: string) => !q || (s.name + ' ' + s.mrn).toLowerCase().includes(q.trim().toLowerCase())
-const th = 'px-3 xl:px-4 py-2.5 text-left text-xs font-medium text-slate-500 whitespace-nowrap'
-const td = 'px-3 xl:px-4 py-3 whitespace-nowrap'
 
 type Filter = 'all' | Result | 'export'
 function Queue({ scans, onOpen, onImport }: { scans: Scan[]; onOpen: (id: string) => void; onImport: () => void }) {
@@ -364,42 +340,102 @@ function RefStatus({ r }: { r: Referral }) {
   return <span className={`text-sm ${r === 'none' ? 'text-slate-400' : r === 'seen' ? 'text-green-700' : 'text-slate-700'}`}>{REF_TEXT[r]}</span>
 }
 
-function Referrals({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) => void }) {
-  const rows = scans.filter((s) => s.referral !== 'none' || ['refer', 'unsure'].includes(overall(s))).sort((a, b) => +b.time - +a.time)
-  const steps: Referral[] = ['none', 'sent', 'viewed', 'booked', 'seen']
+function Referrals({ scans, onOpen, update, notify }: { scans: Scan[]; onOpen: (id: string) => void; update: (id: string, p: Partial<Scan>) => void; notify: (m: string) => void }) {
+  const [f, setF] = useState<'open' | 'overdue' | 'seen' | 'all'>('open')
+  const [logging, setLogging] = useState<Scan | null>(null)
+  const all = scans.filter((s) => s.referral !== 'none' || DUE_DAYS[overall(s)] !== undefined)
+  const late = (s: Scan) => daysLate(s) ?? -Infinity
+  const open = all.filter((s) => s.referral !== 'seen')
+  const overdue = open.filter((s) => late(s) > 0)
+  const rows = (f === 'open' ? open : f === 'overdue' ? overdue : f === 'seen' ? all.filter((s) => s.referral === 'seen') : all)
+    .sort((a, b) => late(b) - late(a) || +b.time - +a.time) // most overdue first
+  const closed = all.length - open.length
+  const callList = () => {
+    downloadCsv(`overdue_referrals_${new Date().toISOString().slice(0, 10)}_DEMO.csv`, [['patient', 'mrn', 'dob', 'scanned', 'ai_result', 'status', 'due', 'days_overdue', 'last_contact'],
+      ...overdue.map((s) => [s.name, s.mrn, s.dob, s.time.toISOString().slice(0, 10), overall(s), REF_TEXT[s.referral], due(s)!.toISOString().slice(0, 10), late(s), s.contacts?.at(-1)?.what ?? ''])])
+    notify(`Call list exported (${overdue.length} patients)`)
+  }
   return (
     <>
-      <PageTitle title="Specialist referrals" sub="Positive and unsure scans, and where each referral stands" />
-      <div className={`${strip} sm:grid-cols-5 [&>:last-child]:col-span-2 sm:[&>:last-child]:col-span-1`}>
-        {steps.map((r) => <Kpi key={r} label={REF_TEXT[r]} value={String(rows.filter((s) => s.referral === r).length)} />)}
+      <PageTitle title="Referrals & follow-up" sub="Every refer, unsure and ungradable scan until the patient is seen by eye care">
+        <button className={btn.secondary} onClick={callList} disabled={!overdue.length}><Download className="size-4" /> Export call list</button>
+      </PageTitle>
+      <div className={`${strip} sm:grid-cols-4`}>
+        <Kpi label="Open (not yet seen)" value={String(open.length)} />
+        <Kpi label="Overdue" value={String(overdue.length)} note={overdue.length ? 'call these first' : undefined} />
+        <Kpi label="Referral not sent yet" value={String(open.filter((s) => s.referral === 'none').length)} />
+        <Kpi label="Loop closed (seen)" value={`${all.length ? Math.round((closed / all.length) * 100) : 0}%`} note={`${closed} of ${all.length}`} />
       </div>
-      <div className={`${card} relative overflow-x-auto`}>
-        <table className="w-full text-sm">
-          <thead className="border-b border-slate-200 bg-slate-50/60">
-            <tr><th className={th}>Scanned</th><th className={th}>Patient</th><th className={th}>AI result</th><th className={th}>Finding</th><th className={th}>Status</th><th className={th}><span className="sr-only">Action</span></th></tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {rows.map((s) => {
-              const worst = s.od.result === overall(s) ? s.od : s.os
-              return (
-                <tr key={s.id} className="hover:bg-slate-50">
-                  <td className={`${td} text-slate-600`}>{fmtDate(s.time)}</td>
-                  <td className={td}><div className="font-medium">{s.name}</div><div className="text-xs text-slate-500">{s.mrn}</div></td>
-                  <td className={td}><Badge result={overall(s)} /></td>
-                  <td className={`${td} text-slate-600`}>{worst.finding} ({worst === s.od ? 'OD' : 'OS'})</td>
-                  <td className={td}><RefStatus r={s.referral} /></td>
-                  <td className={`${td} text-right`}>
-                    <button className={s.referral === 'none' ? btn.primary + ' py-1.5' : btn.secondary + ' py-1.5'} onClick={() => onOpen(s.id)}>
-                      {s.referral === 'none' ? 'Review & refer' : 'Open'}
-                    </button>
-                  </td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+      <div className={card}>
+        <div className="flex flex-wrap gap-1.5 border-b border-slate-200 p-3" role="group" aria-label="Filter referrals">
+          {([['open', 'Open', open.length], ['overdue', 'Overdue', overdue.length], ['seen', 'Seen', closed], ['all', 'All', all.length]] as const).map(([id, label, n]) => (
+            <button key={id} onClick={() => setF(id)} aria-pressed={f === id}
+              className={`rounded-md px-2.5 py-1 text-xs font-medium ${f === id ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}>
+              {label} <span className={f === id ? 'text-slate-300' : 'text-slate-400'}>{n}</span>
+            </button>
+          ))}
+        </div>
+        <div className="relative overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="border-b border-slate-200 bg-slate-50/60">
+              <tr><th className={th}>Scanned</th><th className={th}>Patient</th><th className={th}>AI result</th><th className={th}>Finding</th><th className={th}>Status / last contact</th><th className={th}>Due</th><th className={th}><span className="sr-only">Actions</span></th></tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.map((s) => {
+                const worst = s.od.result === overall(s) ? s.od : s.os
+                const d = due(s), n = late(s), last = s.contacts?.at(-1)
+                return (
+                  <tr key={s.id} onClick={() => onOpen(s.id)} className="cursor-pointer hover:bg-slate-50">
+                    <td className={`${td} text-slate-600`}>{fmtDate(s.time)}</td>
+                    <td className={td}><div className="font-medium">{s.name}</div><div className="text-xs text-slate-500">{s.mrn}</div></td>
+                    <td className={td}><Badge result={overall(s)} /></td>
+                    <td className={`${td} min-w-44 whitespace-normal text-slate-600`}>{worst.finding} ({worst === s.od ? 'OD' : 'OS'})</td>
+                    <td className={td}><RefStatus r={s.referral} />{last && <div className="text-xs text-slate-500">{last.what} · {fmtDate(last.at)}</div>}</td>
+                    <td className={td}>
+                      {d ? <><div>{fmtDate(d)}</div><div className={`text-xs ${n > 0 ? 'font-medium text-red-700' : 'text-slate-500'}`}>{n > 0 ? `${n} d overdue` : `in ${-n} d`}</div></> : <span className="text-green-700">Closed</span>}
+                    </td>
+                    <td className={`${td} text-right`}>
+                      {/* One next step per row: send the referral first, then chase it until the patient is seen. */}
+                      {s.referral === 'none' ? <button className={btn.primary + ' py-1.5'} onClick={(e) => { e.stopPropagation(); onOpen(s.id) }}>Review & refer</button>
+                        : s.referral !== 'seen' && <button className={btn.secondary + ' py-1.5'} onClick={(e) => { e.stopPropagation(); setLogging(s) }}><Phone className="size-4" /> Log contact</button>}
+                    </td>
+                  </tr>
+                )
+              })}
+              {!rows.length && <tr><td colSpan={7} className="px-4 py-10 text-center text-sm text-slate-500">Nothing here.</td></tr>}
+            </tbody>
+          </table>
+        </div>
       </div>
+      {logging && <ContactModal scan={logging} onClose={() => setLogging(null)} onSave={(what, referral) => {
+        update(logging.id, { contacts: [...(logging.contacts ?? []), { at: new Date(), what }], ...(referral && { referral }) })
+        notify(`Logged for ${logging.name}: ${what}`); setLogging(null)
+      }} />}
     </>
+  )
+}
+
+// Follow-up outcomes; the last two also move the referral forward.
+const OUTCOMES: [string, Referral?][] = [['Called, no answer'], ['Left voicemail'], ['Letter mailed'], ['Patient declined'],
+  ['Appointment booked', 'booked'], ['Seen by eye care (report received)', 'seen']]
+function ContactModal({ scan, onClose, onSave }: { scan: Scan; onClose: () => void; onSave: (what: string, r?: Referral) => void }) {
+  const [note, setNote] = useState('')
+  return (
+    <Modal title={`Log follow-up: ${scan.name}`} onClose={onClose}>
+      <div className="space-y-3 p-5">
+        <ol className="space-y-1 text-xs text-slate-500">
+          {(scan.contacts ?? []).map((c, i) => <li key={i}>{fmtDate(c.at)}: {c.what}</li>)}
+          {!scan.contacts?.length && <li>No contact logged yet.</li>}
+        </ol>
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note (optional)" aria-label="Note"
+          className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15" />
+        <div className="grid grid-cols-2 gap-2">
+          {OUTCOMES.map(([what, r]) => (
+            <button key={what} className={(r ? btn.primary : btn.secondary) + ' py-2 text-left'} onClick={() => onSave(note.trim() ? `${what}: ${note.trim()}` : what, r)}>{what}</button>
+          ))}
+        </div>
+      </div>
+    </Modal>
   )
 }
 
