@@ -1,6 +1,7 @@
 // Self-check of the mock data and the rules the dashboard relies on. Run: npm run check
 import assert from 'node:assert/strict'
-import { TODAY_SCANS, ARCHIVE_SCANS, overall, billable, billingRows, age, MONTH_BILLABLE, BILL_RATE, HEDIS, DEVICES } from './data.ts'
+import { TODAY_SCANS, ARCHIVE_SCANS, overall, billable, billingRows, age, MONTH_BILLABLE, BILL_RATE, HEDIS, DEVICES,
+  due, daysLate, agreement, drift, WEEKS, OPERATOR_QUALITY } from './data.ts'
 import { parseCsv, matchRows } from './importcsv.ts'
 
 const res = TODAY_SCANS.map(overall)
@@ -35,5 +36,34 @@ assert.equal(billable({ ...TODAY_SCANS.find((s) => overall(s) === 'clear')!, imp
   assert.equal(rows[0].sex, 'F'); assert.equal(rows[0].mrn, '1001'); assert.equal(rows[0].od?.name, 'a_od.jpg')
   assert.match(rows[1].problem ?? '', /date of birth/)
   assert.equal(parseCsv('a,"b ""q"""\n1,2')[0][1], 'b "q"')
+}
+// Follow-up: refer is due 30 days after the scan; 'seen' closes it; clear never comes due.
+{
+  const s = { ...TODAY_SCANS[0], time: new Date(2026, 0, 1, 12), referral: 'sent' as const }
+  assert.equal(overall(s), 'refer')
+  assert.equal(due(s)!.getDate(), 31)
+  assert.equal(daysLate(s, new Date(2026, 1, 5, 12)), 5)
+  assert.equal(due({ ...s, referral: 'seen' }), null)
+  assert.equal(due(TODAY_SCANS.find((x) => overall(x) === 'clear')!), null)
+  assert.ok(ARCHIVE_SCANS.some((x) => (daysLate(x) ?? 0) > 0), 'some mock referrals are overdue')
+}
+// Over-read: AI clear vs clinician refer is a possible miss; imported scans have no AI to agree with.
+{
+  const c = TODAY_SCANS.find((x) => overall(x) === 'clear')!
+  assert.equal(agreement({ ...c, overread: 'refer' }), 'missed')
+  assert.equal(agreement({ ...c, overread: 'clear' }), 'agree')
+  assert.equal(agreement({ ...TODAY_SCANS[0], overread: 'clear' }), 'over')
+  assert.equal(agreement({ ...c, overread: 'refer', imported: true }), null)
+  assert.equal(ARCHIVE_SCANS.filter((x) => agreement(x) === 'missed').length, 2, 'mock possible misses')
+}
+// Drift: only Pi-Scanner #02's retake share raises an alarm; the offline device has no last week to judge.
+{
+  const alarms = DEVICES.flatMap((d) => (['refer', 'unsure', 'retake'] as const).filter((k) => drift(WEEKS[d.id], k)?.alarm).map((k) => d.id + ' ' + k))
+  assert.deepEqual(alarms, ['Pi-Scanner #02 retake'])
+  assert.equal(drift(WEEKS['Pi-Scanner #03'], 'retake'), null)
+  const flat = Array.from({ length: 8 }, () => ({ start: new Date(), n: 100, refer: 20, unsure: 5, retake: 5 }))
+  assert.equal(drift(flat, 'refer')!.alarm, false)
+  assert.equal(drift([...flat.slice(0, 7), { ...flat[0], refer: 40 }], 'refer')!.alarm, true)
+  assert.ok(OPERATOR_QUALITY.every((o) => o.rescued <= Object.values(o.retakes).reduce((a, b) => a + b) - o.retakes.cataract), 'rescues only fixable')
 }
 console.log('data check: all passed')

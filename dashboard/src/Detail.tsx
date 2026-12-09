@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { X, FileDown, Send, RotateCcw, CircleAlert, CircleCheck, CircleHelp, Printer, Copy, Lock, Check, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2, PenLine } from 'lucide-react'
 import { Retina, type Mode } from './Retina.tsx'
-import { overall, age, fmtDate, fmtTime, RESULT_TEXT, SPECIALISTS, BILL_RATE, type Scan, type Eye, type Result } from './data.ts'
+import { overall, age, fmtDate, fmtTime, RESULT_TEXT, RETAKE_FIX, SPECIALISTS, BILL_RATE, type Scan, type Eye, type Result } from './data.ts'
 import { Badge, EhrStatus, Modal, btn, card, download, ExportMenu } from './ui.tsx'
 import { exportFhir } from './fhir.ts'
 import { DEFAULT_PREFS, type Prefs } from './Account.tsx'
@@ -63,6 +63,7 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
   const [contrast, setContrast] = useState(1)
   const [note, setNote] = useState(() => noteFor(scan))
   const [reviewer, setReviewer] = useState(scan.signed?.by ?? REVIEWERS[0])
+  const [read, setRead] = useState<Result>(scan.overread ?? overall(scan)) // the clinician's own answer (over-read)
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 }) // percent of the tile, shared by both eyes (linked view)
   const pos = nav.indexOf(scan.id)
@@ -93,7 +94,7 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
   // "Download signed report": the review is signed first (if not yet), then the report opens.
   const openReport = () => {
     if (!scan.signed) {
-      update({ signed: { by: reviewer, at: new Date() }, ehr: scan.ehr === 'review' ? 'pending' : scan.ehr })
+      update({ signed: { by: reviewer, at: new Date() }, ehr: scan.ehr === 'review' ? 'pending' : scan.ehr, ...(!scan.imported && { overread: read }) })
       notify(`Review signed by ${reviewer}`)
     }
     setModal('report')
@@ -201,6 +202,12 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
                 <div className="mt-2 text-xs opacity-75">{scan.imported ? 'Imported photos · graded by a clinician, not by the device' : `Aetheris on-device AI (rig1) · both eyes graded in ${38 + (scan.od.seed % 17)} s`}</div>
               </div>
             </div>
+            {(['od', 'os'] as const).filter((k) => scan[k].result === 'retake' && scan[k].reason).map((k) => (
+              <div key={k} className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+                <div className="font-medium">{k.toUpperCase()} unreadable: {RETAKE_FIX[scan[k].reason!].label}</div>
+                <div className="mt-0.5 text-slate-600">Next step: {RETAKE_FIX[scan[k].reason!].next}</div>
+              </div>
+            ))}
             {scan.flagged && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
                 Flagged for retake. The scanner will ask for this patient again on its next sync.
@@ -230,6 +237,14 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
                     {REVIEWERS.map((r) => <option key={r}>{r}</option>)}
                   </select>
                 </label>
+                {!scan.imported && (
+                  <label className="mt-2 flex items-center justify-between gap-3 text-sm">
+                    <span className="text-slate-500">Over-read: your own answer</span>
+                    <select value={read} onChange={(e) => setRead(e.target.value as Result)} disabled={!!scan.signed} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm disabled:bg-slate-50">
+                      {(['clear', 'refer', 'unsure', 'retake'] as const).map((r) => <option key={r} value={r}>{r === ov ? `${RESULT_TEXT[r].short} (agree with AI)` : RESULT_TEXT[r].short}</option>)}
+                    </select>
+                  </label>
+                )}
                 {scan.signed && (
                   <p className="mt-2 flex items-center gap-1.5 text-xs text-green-700"><PenLine className="size-3.5" /> Signed by {scan.signed.by} at {fmtTime(scan.signed.at)}</p>
                 )}

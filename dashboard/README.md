@@ -34,4 +34,12 @@ Exports: "Export CSV" on the queue and archive (one row per scan), "Download eye
 (each eye as shown: image mode, heat map, brightness/contrast), the signed report via Print / Save as PDF, and the Export menu (queue, archive, and "Export this scan" in the workspace) offers CSV, FHIR and PNG: an HL7
 FHIR R4 Bundle (Patient, one Observation per eye, DiagnosticReport) most EHRs can take in (`src/fhir.ts`). A file only:
 a real link would send it to the EHR's FHIR server with SMART on FHIR sign-in.
+Referrals & follow-up: every refer, unsure and ungradable scan stays on the list until the patient is seen by eye care.
+Each has a due date (refer and ungradable 30 days, unsure 60; `DUE_DAYS` in data.ts), overdue rows come first, staff log
+calls / letters / bookings ("Log contact"), and "Export call list" downloads the overdue patients as CSV.
+AI Safety & Quality (`src/Safety.tsx`): clinician-vs-AI agreement from the over-read recorded at sign-off (AI cleared
+but clinician did not = review first), a weekly drift alarm per device (last week's refer / unsure / retake share more than
+3 standard errors from that device's earlier weeks), unreadable photos by operator and reason with the fix for each
+(`RETAKE_FIX`, also shown in the scan workspace), and the same numbers by age group and sex. Weekly and operator numbers are
+fixed mock totals; with a backend they would come from real scans.
 Live copy: https://andrewstrong615.github.io/Retna.Ai/ (GitHub Pages, published by `.github/workflows/pages.yml`).
