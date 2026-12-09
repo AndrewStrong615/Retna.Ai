@@ -334,7 +334,15 @@ def yuv420_to_rgb(a, w, h):
         G = Y - 0.344136 (U - 128) - 0.714136 (V - 128)
         B = Y + 1.772 (U - 128)
     A row may be padded beyond w ("stride"); the padding is cut off here.
+    Alejandro's C++ version (src/aimfast.cpp, via rig/fast_aim.py) runs when it is built; else the numpy below.
     """
+    try:
+        import fast_aim
+        fast = fast_aim.yuv420_to_rgb(a, w, h)
+    except ImportError:                          # rig/ not on the path: numpy
+        fast = None
+    if fast is not None:
+        return fast
     a = np.asarray(a)
     stride = a.shape[1]
     y = a[:h, :w].astype(np.float32)

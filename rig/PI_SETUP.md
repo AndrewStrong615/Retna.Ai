@@ -553,6 +553,15 @@ cd ~/Retna.Ai && g++ -O2 -shared -fPIC -o src/libsharpness.so src/sharpness.cpp 
 python rig/fast_sharpness.py check
 ```
 
+Faster aiming preview (Alejandro's `src/aimfast.cpp`: the camera thread's YUV420 -> RGB and the ring's sharpness and
+glare), once per Pi; without it numpy is used (same answers). `bench` prints numpy against C++ for both steps:
+
+```bash
+cd ~/Retna.Ai && g++ -O2 -shared -fPIC -o src/libaimfast.so src/aimfast.cpp       # or: python rig/fast_aim.py build
+python rig/fast_aim.py check
+python rig/aetheris_ui.py bench
+```
+
 Beeps (optional, `--beep buzzer`): ticks that speed up as the image comes in, quick ticks during the countdown, a
 rising chirp when it shoots. Part: a **passive** piezo buzzer (~$1; an active one ignores the tone and only buzzes).
 
@@ -584,4 +593,5 @@ the optics, so check it on the first prints and swap the words if needed.
 5. Print swap: take a print out and put the next one in; it should not shoot until the new print is in and steady.
 6. Light: the aiming light stays at its dim level (`AIM_LIGHT`, 5%) while aiming and goes off after 30 s without a
    press; each burst appears in `light_log.csv` as one flash under its print id, well inside the 0.7 s watchdog.
-7. Build `src/libsharpness.so` on the Pi (`fast_sharpness.py check` must pass) and, if fitted, try the buzzer.
+7. Build `src/libsharpness.so` and `src/libaimfast.so` on the Pi (`fast_sharpness.py check` and `fast_aim.py check`
+   must pass) and, if fitted, try the buzzer.

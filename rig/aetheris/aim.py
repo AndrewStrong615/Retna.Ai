@@ -50,6 +50,7 @@ RIG = os.path.dirname(HERE)
 if RIG not in sys.path:
     sys.path.insert(0, RIG)
 from crop import erode, fill_rows, otsu_threshold  # noqa: E402
+import fast_aim  # noqa: E402  (Alejandro's C++ for the slow step of measure(), numpy when not built)
 
 S = th.SUPERSAMPLE
 VIEW_BOX = (10, 28, 194, 212)         # where the camera square sits on the 320 x 240 screen (x0, y0, x1, y1)
@@ -104,8 +105,8 @@ def measure(square, zoom=ZOOM):
       3. grow what is left back by 2 px (lit pixels only) and fill each row, so dark vessels inside count as disc;
          that is the disc: its centre of mass, and the radius of a circle with its area.
     """
-    grey_big = np.asarray(square.convert("L"), dtype=np.float32)
-    small = np.asarray(square.convert("L").resize((WORK, WORK), Image.Resampling.BOX))
+    grey = square.convert("L")
+    small = np.asarray(grey.resize((WORK, WORK), Image.Resampling.BOX))
     c = (WORK - 1) / 2
     R = WORK / (2 * zoom)
     yy, xx = np.mgrid[0:WORK, 0:WORK]
@@ -127,6 +128,20 @@ def measure(square, zoom=ZOOM):
                size=float(math.sqrt(area / math.pi) / R), coverage=float((disc & ring).sum() / ring.sum()))
     out["offset"] = math.hypot(out["dx"], out["dy"])
     # Sharpness and glare on the full-size square (fine detail and small glints vanish at WORK size).
+    # src/aimfast.cpp does both in one pass when it is built (rig/fast_aim.py); else the numpy below, unchanged.
+    fast = fast_aim.ring_stats(np.asarray(grey), zoom, GLARE_LEVEL)
+    if fast is not None:
+        out["sharp"], out["glare"] = fast
+    else:
+        _ring_stats_numpy(np.asarray(grey, dtype=np.float32), zoom, out)
+    lim = AIM_LIMITS
+    out["ready"] = bool(out["offset"] <= lim["offset"] and lim["size"][0] <= out["size"] <= lim["size"][1]
+                        and out["coverage"] >= lim["coverage"] and out["glare"] <= lim["glare"])
+    return out
+
+
+def _ring_stats_numpy(grey_big, zoom, out):
+    """measure()'s sharpness and glare in numpy (the reference for src/aimfast.cpp's ring_stats)."""
     n = grey_big.shape[0]
     cb, Rb = (n - 1) / 2, n / (2 * zoom)
     yb, xb = np.mgrid[0:n, 0:n]
@@ -136,10 +151,6 @@ def measure(square, zoom=ZOOM):
     out["sharp"] = float(lap[middle].var()) if middle.any() else 0.0
     inside = d2 <= Rb ** 2
     out["glare"] = float((grey_big[inside] >= GLARE_LEVEL).mean())
-    lim = AIM_LIMITS
-    out["ready"] = bool(out["offset"] <= lim["offset"] and lim["size"][0] <= out["size"] <= lim["size"][1]
-                        and out["coverage"] >= lim["coverage"] and out["glare"] <= lim["glare"])
-    return out
 
 
 def cpu_temp():
