@@ -392,7 +392,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
 - `dashboard/` (rig arm, clinic side, 2026-12-09; DEMO, mock data only): a React + TypeScript + Tailwind PWA for clinics
   using the Aetheris handheld: today's scan queue with KPIs, a two-eye review workspace (drawn retinas, Color / Red-free /
   850 nm NIR modes, heat map, brightness/contrast, gradability), a printable signed report with CPT 92229 / ICD-10,
-  an encrypted-referral-link modal (made up, nothing sent), retake flag, billing/HEDIS page (CSV export) and device fleet.
+  an encrypted-referral-link modal (made up, nothing sent), retake flag, billing/HEDIS page (CSV export), device fleet, demo sign-in / sign-up and settings (profile, home clinic, default image view and heat map; kept in localStorage, no server).
   Not connected to a scanner yet; answer words follow pi_screen.py. `npm run check` = data self-check. See dashboard/README.md.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.

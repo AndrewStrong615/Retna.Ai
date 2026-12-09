@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
-  ScanEye, Archive, Send, Receipt, Cpu, Search, ChevronDown, Check, Download, Printer, Wifi, WifiOff, BatteryCharging, ChevronRight, ArrowUpDown, CircleCheck,
+  ScanEye, Archive, Send, Receipt, Cpu, Search, ChevronDown, Check, Download, Printer, Wifi, WifiOff, BatteryCharging, ChevronRight, ArrowUpDown, CircleCheck, Settings as Gear, LogOut,
 } from 'lucide-react'
 import {
   TODAY_SCANS, ARCHIVE_SCANS, CLINICS, DEVICES, HEDIS, MONTH_BILLABLE, BILL_RATE, RESULT_TEXT,
@@ -8,19 +8,30 @@ import {
 } from './data.ts'
 import { Badge, EhrStatus, btn, card } from './ui.tsx'
 import { Detail } from './Detail.tsx'
+import { AuthScreen, Settings, store, initials, DEFAULT_PREFS, type User, type Prefs } from './Account.tsx'
 
-type Tab = 'queue' | 'archive' | 'referrals' | 'billing' | 'fleet'
+type Tab = 'queue' | 'archive' | 'referrals' | 'billing' | 'fleet' | 'settings'
 const TABS: { id: Tab; label: string; icon: typeof ScanEye }[] = [
   { id: 'queue', label: 'Scan Queue (Today)', icon: ScanEye },
   { id: 'archive', label: 'Patient Archive', icon: Archive },
   { id: 'referrals', label: 'Specialist Referrals', icon: Send },
   { id: 'billing', label: 'Billing & HEDIS Reports', icon: Receipt },
   { id: 'fleet', label: 'Device Fleet', icon: Cpu },
+  { id: 'settings', label: 'Settings', icon: Gear },
 ]
 
 export function App() {
+  const [user, setUser] = useState(() => store.get<User | null>('user', null))
+  const signIn = (u: User) => { store.set('user', u); store.set('profile', u); setUser(u) }
+  if (!user) return <AuthScreen onDone={signIn} />
+  // Keyed by email so a new sign-in starts with fresh state (tab, clinic, open scan).
+  return <Dashboard key={user.email} user={user} onUser={signIn} onSignOut={() => { store.set('user', null); setUser(null) }} />
+}
+
+function Dashboard({ user, onUser, onSignOut }: { user: User; onUser: (u: User) => void; onSignOut: () => void }) {
   const [tab, setTab] = useState<Tab>('queue')
-  const [clinic, setClinic] = useState(CLINICS[0])
+  const [clinic, setClinic] = useState(user.clinic)
+  const [prefs, setPrefs] = useState(() => store.get<Prefs>('prefs', DEFAULT_PREFS))
   const [scans, setScans] = useState<Scan[]>([...TODAY_SCANS, ...ARCHIVE_SCANS])
   const [open, setOpen] = useState<string | null>(null)
   const update = (id: string, patch: Partial<Scan>) => setScans((all) => all.map((s) => (s.id === id ? { ...s, ...patch } : s)))
@@ -42,7 +53,7 @@ export function App() {
       <div className="border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-center text-xs text-amber-900">
         <strong className="font-semibold">Demo</strong> · mock patients and data · not for clinical use · Aetheris is not a cleared medical device
       </div>
-      <Header clinic={clinic} setClinic={setClinic} />
+      <Header clinic={clinic} setClinic={setClinic} user={user} onSettings={() => setTab('settings')} onSignOut={onSignOut} />
       <div className="flex">
         <nav className="sticky top-0 hidden h-[calc(100dvh-6.5rem)] w-60 shrink-0 flex-col gap-0.5 border-r border-slate-200 p-3 xl:flex" aria-label="Main">
           {TABS.map((t) => <NavItem key={t.id} t={t} active={tab === t.id} onClick={() => setTab(t.id)} />)}
@@ -60,12 +71,14 @@ export function App() {
             {tab === 'referrals' && <Referrals scans={scans} onOpen={setOpen} />}
             {tab === 'billing' && <Billing today={today} notify={setToast} />}
             {tab === 'fleet' && <Fleet />}
+            {tab === 'settings' && <Settings user={user} prefs={prefs} notify={setToast} onSignOut={onSignOut}
+              onSave={(u) => { onUser(u); setClinic(u.clinic) }} onPrefs={(p) => { store.set('prefs', p); setPrefs(p) }} />}
           </div>
         </main>
       </div>
       {openScan && (
         <Detail key={openScan.id} scan={openScan} clinic={clinic} onClose={() => setOpen(null)} update={(p) => update(openScan.id, p)}
-          nav={navList} onNav={setOpen} notify={setToast} />
+          nav={navList} onNav={setOpen} notify={setToast} prefs={prefs} />
       )}
       <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-5 z-[60] flex justify-center px-4">
         {toast && (
@@ -89,8 +102,9 @@ function NavItem({ t, active, onClick, compact }: { t: (typeof TABS)[number]; ac
   )
 }
 
-function Header({ clinic, setClinic }: { clinic: string; setClinic: (c: string) => void }) {
+function Header({ clinic, setClinic, user, onSettings, onSignOut }: { clinic: string; setClinic: (c: string) => void; user: User; onSettings: () => void; onSignOut: () => void }) {
   const [menu, setMenu] = useState(false)
+  const [me, setMe] = useState(false)
   return (
     <header className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-200 bg-white px-4 py-2.5">
       <div className="flex items-center gap-2 pr-2">
@@ -116,9 +130,18 @@ function Header({ clinic, setClinic }: { clinic: string; setClinic: (c: string) 
         <span className="size-2 rounded-full bg-green-600" aria-hidden />
         Pi-Scanner #01 • Online • Last Sync 2m ago
       </span>
-      <div className="ml-auto flex items-center gap-2 text-sm">
-        <span className="hidden text-slate-500 sm:inline">K. Alvarez, RN</span>
-        <span className="grid size-8 place-items-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">KA</span>
+      <div className="relative ml-auto">
+        <button onClick={() => setMe(!me)} aria-expanded={me} aria-label="Account menu" className="flex items-center gap-2 rounded-lg px-1.5 py-1 text-sm hover:bg-slate-50">
+          <span className="hidden text-slate-500 sm:inline">{user.name}</span>
+          <span className="grid size-8 place-items-center rounded-full bg-slate-200 text-xs font-semibold text-slate-700">{initials(user.name)}</span>
+        </button>
+        {me && (
+          <div className="absolute right-0 z-40 mt-1 w-60 rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
+            <div className="border-b border-slate-100 px-3 py-2 text-xs text-slate-500"><div className="truncate font-medium text-slate-900">{user.name}</div><div className="truncate">{user.email}</div></div>
+            <button onClick={() => { onSettings(); setMe(false) }} className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50"><Gear className="size-4 text-slate-400" /> Settings</button>
+            <button onClick={onSignOut} className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm hover:bg-slate-50"><LogOut className="size-4 text-slate-400" /> Sign out</button>
+          </div>
+        )}
       </div>
     </header>
   )
@@ -211,7 +234,7 @@ function Queue({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) => void 
           </div>
           <SearchBox value={q} onChange={setQ} placeholder="Search name or MRN" />
         </div>
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="border-b border-slate-200 bg-slate-50/60">
               <tr><SortTh k="name">Patient</SortTh><th className={th}>DOB / Age</th><SortTh k="time">Scanned</SortTh><th className={th}>OD (right)</th><th className={th}>OS (left)</th><SortTh k="priority">AI result</SortTh><th className={th}>EHR</th><th className={th}><span className="sr-only">Action</span></th></tr>
@@ -291,7 +314,7 @@ function ArchiveView({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) =>
       <PageTitle title="Patient archive" sub={`${scans.length} scans on file`}>
         <SearchBox value={q} onChange={setQ} placeholder="Search name or MRN" />
       </PageTitle>
-      <div className={`${card} overflow-x-auto`}>
+      <div className={`${card} relative overflow-x-auto`}>
         <table className="w-full text-sm">
           <thead className="border-b border-slate-200 bg-slate-50/60">
             <tr><th className={th}>Date</th><th className={th}>Patient</th><th className={th}>Age</th><th className={th}>AI result</th><th className={th}>Referral</th><th className={th}>Device</th><th className={th}><span className="sr-only">Open</span></th></tr>
@@ -329,7 +352,7 @@ function Referrals({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) => v
       <div className={`${strip} sm:grid-cols-5 [&>:last-child]:col-span-2 sm:[&>:last-child]:col-span-1`}>
         {steps.map((r) => <Kpi key={r} label={REF_TEXT[r]} value={String(rows.filter((s) => s.referral === r).length)} />)}
       </div>
-      <div className={`${card} overflow-x-auto`}>
+      <div className={`${card} relative overflow-x-auto`}>
         <table className="w-full text-sm">
           <thead className="border-b border-slate-200 bg-slate-50/60">
             <tr><th className={th}>Scanned</th><th className={th}>Patient</th><th className={th}>AI result</th><th className={th}>Finding</th><th className={th}>Status</th><th className={th}><span className="sr-only">Action</span></th></tr>
@@ -408,7 +431,7 @@ function Billing({ today, notify }: { today: Scan[]; notify: (m: string) => void
           <p className="mt-3 text-xs text-slate-500">Ungradable scans are not billed.</p>
         </div>
       </div>
-      <div className={`${card} overflow-x-auto`} data-print>
+      <div className={`${card} relative overflow-x-auto`} data-print>
         <div className="hidden px-4 pt-4 text-sm font-semibold print:block">CPT 92229 batch, {month} · DEMO, mock data</div>
         <table className="w-full text-sm">
           <thead className="border-b border-slate-200 bg-slate-50/60">

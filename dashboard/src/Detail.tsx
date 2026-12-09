@@ -5,6 +5,7 @@ import { X, FileDown, Send, RotateCcw, CircleAlert, CircleCheck, CircleHelp, Pri
 import { Retina, type Mode } from './Retina.tsx'
 import { overall, age, fmtDate, fmtTime, RESULT_TEXT, SPECIALISTS, BILL_RATE, type Scan, type Eye, type Result } from './data.ts'
 import { Badge, EhrStatus, Modal, btn, card } from './ui.tsx'
+import { DEFAULT_PREFS, type Prefs } from './Account.tsx'
 
 const REVIEWERS = ['Dr. R. Iyer, MD', 'Dr. M. Feldman, DO', 'J. Park, NP']
 
@@ -46,12 +47,12 @@ Plan: ${PLAN[ov]}`
 
 interface DetailProps {
   scan: Scan; clinic: string; onClose: () => void; update: (p: Partial<Scan>) => void
-  nav: string[]; onNav: (id: string) => void; notify: (m: string) => void
+  nav: string[]; onNav: (id: string) => void; notify: (m: string) => void; prefs?: Prefs
 }
 
-export function Detail({ scan, clinic, onClose, update, nav, onNav, notify }: DetailProps) {
-  const [mode, setMode] = useState<Mode>('color')
-  const [heat, setHeat] = useState(false)
+export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, prefs = DEFAULT_PREFS }: DetailProps) {
+  const [mode, setMode] = useState<Mode>(prefs.mode)
+  const [heat, setHeat] = useState(prefs.heat)
   const [bright, setBright] = useState(1)
   const [contrast, setContrast] = useState(1)
   const [note, setNote] = useState(() => noteFor(scan))
