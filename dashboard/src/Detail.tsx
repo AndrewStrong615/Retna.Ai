@@ -1,0 +1,353 @@
+// The scan workspace: both eyes on the left (image modes, heat map, brightness/contrast),
+// the AI result, codes, note and actions on the right. Report and referral open as modals.
+import { useEffect, useState } from 'react'
+import { X, FileDown, Send, RotateCcw, CircleAlert, CircleCheck, CircleHelp, Printer, Copy, Lock, Check } from 'lucide-react'
+import { Retina, type Mode } from './Retina.tsx'
+import { overall, age, fmtDate, fmtTime, RESULT_TEXT, SPECIALISTS, BILL_RATE, type Scan, type Eye, type Result } from './data.ts'
+import { Badge, EhrStatus, Modal, btn, card } from './ui.tsx'
+
+const REVIEWERS = ['Dr. R. Iyer, MD', 'Dr. M. Feldman, DO', 'J. Park, NP']
+
+const BANNER: Record<Result, { title: string; tone: string; icon: typeof CircleAlert }> = {
+  refer: { title: 'Positive for referable diabetic retinopathy', tone: 'border-red-200 bg-red-50 text-red-800', icon: CircleAlert },
+  clear: { title: 'Negative for referable diabetic retinopathy', tone: 'border-green-200 bg-green-50 text-green-800', icon: CircleCheck },
+  unsure: { title: 'Unsure: refer for human grading', tone: 'border-amber-200 bg-amber-50 text-amber-900', icon: CircleHelp },
+  retake: { title: 'Ungradable: retake or refer', tone: 'border-amber-200 bg-amber-50 text-amber-900', icon: RotateCcw },
+}
+const PLAN: Record<Result, string> = {
+  refer: 'Refer to ophthalmology for a dilated eye exam. Patient informed of the result.',
+  clear: 'Rescreen in 12 months. Continue routine diabetes care.',
+  unsure: 'Refer for human grading or a dilated eye exam.',
+  retake: 'Retake today (try 850 nm NIR mode, or dilate); refer if still ungradable.',
+}
+export const codes = (r: Result) => ({
+  cpt: r === 'retake' ? null : '92229',
+  icd: r === 'refer' || r === 'unsure' ? 'E11.319' : 'E11.9',
+  icdText: r === 'refer' || r === 'unsure'
+    ? 'Type 2 diabetes mellitus with unspecified diabetic retinopathy without macular edema'
+    : 'Type 2 diabetes mellitus without complications',
+})
+
+function summary(s: Scan) {
+  const ov = overall(s)
+  const hits = ([['OD', s.od], ['OS', s.os]] as const).filter(([, e]) => e.result === ov)
+  if (ov === 'clear') return 'No referable diabetic retinopathy in either eye.'
+  return hits.map(([side, e]) => `${e.finding} in ${side}`).join('; ')
+}
+
+function noteFor(s: Scan) {
+  const ov = overall(s)
+  return `Point-of-care non-mydriatic retinal imaging of both eyes with the Aetheris handheld (${s.device}), operator ${s.operator}.
+Autonomous AI result: ${RESULT_TEXT[ov].long}.
+OD: ${s.od.finding} (gradability ${s.od.gradability}/100).
+OS: ${s.os.finding} (gradability ${s.os.gradability}/100).
+Plan: ${PLAN[ov]}`
+}
+
+export function Detail({ scan, clinic, onClose, update }: { scan: Scan; clinic: string; onClose: () => void; update: (p: Partial<Scan>) => void }) {
+  const [mode, setMode] = useState<Mode>('color')
+  const [heat, setHeat] = useState(false)
+  const [bright, setBright] = useState(1)
+  const [contrast, setContrast] = useState(1)
+  const [note, setNote] = useState(() => noteFor(scan))
+  const [reviewer, setReviewer] = useState(REVIEWERS[0])
+  const [modal, setModal] = useState<'report' | 'referral' | null>(null)
+  const ov = overall(scan)
+  const b = BANNER[ov]
+  const c = codes(ov)
+
+  useEffect(() => {
+    if (modal) return // the open modal handles Escape first
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    addEventListener('keydown', k)
+    return () => removeEventListener('keydown', k)
+  }, [modal, onClose])
+
+  const modes: [Mode, string][] = [['color', 'Color'], ['redfree', 'Red-free (green)'], ['nir', '850 nm NIR (cataract)']]
+
+  return (
+    <div className="fixed inset-0 z-40 flex justify-end bg-slate-900/40" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <section role="dialog" aria-modal aria-label={`Scan review: ${scan.name}`} className="flex h-full w-full max-w-[1280px] flex-col bg-slate-50 shadow-2xl">
+        <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-slate-200 bg-white px-5 py-3">
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-lg font-semibold tracking-tight">{scan.name}</h2>
+              <Badge result={ov} />
+            </div>
+            <p className="text-sm text-slate-500">
+              {scan.mrn} · {age(scan.dob)} y {scan.sex} · DOB {fmtDate(new Date(scan.dob + 'T00:00:00'))} · Scanned {fmtDate(scan.time)} {fmtTime(scan.time)} · {scan.device}
+            </p>
+          </div>
+          <div className="ml-auto flex items-center gap-3">
+            <EhrStatus ehr={scan.ehr} />
+            <button onClick={onClose} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Close"><X className="size-5" /></button>
+          </div>
+        </header>
+
+        <div className="grid flex-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] lg:p-5">
+          {/* Left: fundus viewer */}
+          <div className="flex flex-col gap-3 self-start rounded-xl bg-slate-950 p-3 text-slate-200 sm:p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex rounded-lg bg-slate-800/80 p-0.5" role="group" aria-label="Image mode">
+                {modes.map(([m, label]) => (
+                  <button key={m} onClick={() => setMode(m)} aria-pressed={mode === m}
+                    className={`rounded-md px-2.5 py-1.5 text-xs font-medium ${mode === m ? 'bg-slate-100 text-slate-900' : 'text-slate-300 hover:text-white'}`}>{label}</button>
+                ))}
+              </div>
+              <label className="ml-auto flex cursor-pointer items-center gap-2 text-xs font-medium">
+                <input type="checkbox" checked={heat} onChange={(e) => setHeat(e.target.checked)} className="peer sr-only" />
+                <span className="relative h-5 w-9 rounded-full bg-slate-700 transition peer-checked:bg-teal-600 peer-focus-visible:outline-2 peer-focus-visible:outline-teal-400 after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-4" />
+                AI lesion heat map
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              {([['OD', 'Right eye', scan.od], ['OS', 'Left eye', scan.os]] as const).map(([side, label, e]) => (
+                <EyePanel key={side} side={side} label={label} eye={e} mode={mode} heat={heat} bright={bright} contrast={contrast} />
+              ))}
+            </div>
+
+            {heat && (
+              <div className="flex items-center gap-3 text-xs text-slate-400">
+                <span>Low</span>
+                <span className="h-1.5 w-32 rounded-full" style={{ background: 'linear-gradient(90deg,#1e1b4b,#4c1d95,#ef4444,#fde047)' }} />
+                <span>High</span>
+                <span className="ml-auto">Where the AI found evidence. A visual aid, not a lesion map.</span>
+              </div>
+            )}
+
+            <div className="grid gap-3 border-t border-slate-800 pt-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+              <Slider label="Brightness" value={bright} onChange={setBright} />
+              <Slider label="Contrast" value={contrast} onChange={setContrast} />
+              <button onClick={() => { setBright(1); setContrast(1) }} className="rounded-md px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800">Reset</button>
+            </div>
+          </div>
+
+          {/* Right: AI result, codes, note, actions */}
+          <div className="flex flex-col gap-4">
+            <div className={`flex gap-3 rounded-xl border p-4 ${b.tone}`}>
+              <b.icon className="mt-0.5 size-5 shrink-0" aria-hidden />
+              <div>
+                <div className="font-semibold">{b.title}</div>
+                <div className="mt-0.5 text-sm opacity-90">{summary(scan)}</div>
+                <div className="mt-2 text-xs opacity-75">Aetheris on-device AI (rig1) · both eyes graded in {(38 + (scan.od.seed % 17))} s</div>
+              </div>
+            </div>
+            {scan.flagged && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
+                Flagged for retake. The scanner will ask for this patient again on its next sync.
+              </div>
+            )}
+
+            <div className={card}>
+              <div className="grid grid-cols-2 divide-x divide-slate-200 border-b border-slate-200">
+                <div className="p-4">
+                  <div className="text-xs font-medium text-slate-500">CPT</div>
+                  <div className="mt-1 font-mono text-sm font-semibold">{c.cpt ? `CPT ${c.cpt}` : 'Not billable'}</div>
+                  <div className="mt-1 text-xs text-slate-500">{c.cpt ? 'Retinal imaging, point-of-care automated analysis and report' : 'Ungradable images are not billed'}</div>
+                </div>
+                <div className="p-4">
+                  <div className="text-xs font-medium text-slate-500">ICD-10</div>
+                  <div className="mt-1 font-mono text-sm font-semibold">{c.icd}</div>
+                  <div className="mt-1 text-xs text-slate-500">{c.icdText}</div>
+                </div>
+              </div>
+              <div className="p-4">
+                <label htmlFor="note" className="text-xs font-medium text-slate-500">Clinical note (auto-filled, editable)</label>
+                <textarea id="note" value={note} onChange={(e) => setNote(e.target.value)} rows={6}
+                  className="mt-1.5 w-full resize-y rounded-lg border border-slate-200 p-3 text-sm leading-relaxed outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15" />
+                <label className="mt-3 flex items-center justify-between gap-3 text-sm">
+                  <span className="text-slate-500">Reviewed and signed by</span>
+                  <select value={reviewer} onChange={(e) => setReviewer(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm">
+                    {REVIEWERS.map((r) => <option key={r}>{r}</option>)}
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <button className={btn.primary + ' py-2.5'} onClick={() => setModal('report')} disabled={ov === 'retake'}>
+                <FileDown className="size-4" /> Download Signed EHR PDF Report
+              </button>
+              <button className={(ov === 'refer' ? btn.dark : btn.secondary) + ' py-2.5'} onClick={() => setModal('referral')}>
+                <Send className="size-4" /> {scan.referral === 'none' ? 'Send Ophthalmology Referral' : 'Referral sent · send again'}
+              </button>
+              <button className={btn.secondary + ' py-2.5'} onClick={() => update({ flagged: !scan.flagged })} aria-pressed={!!scan.flagged}>
+                <RotateCcw className="size-4" /> {scan.flagged ? 'Remove retake flag' : 'Flag for Retake'}
+              </button>
+              {ov === 'retake' && <p className="text-xs text-slate-500">No report for an ungradable scan. Retake it, or refer.</p>}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {modal === 'report' && (
+        <ReportModal scan={scan} clinic={clinic} note={note} reviewer={reviewer} onClose={() => setModal(null)}
+          onExport={() => { update({ ehr: 'exported' }); setModal(null) }} />
+      )}
+      {modal === 'referral' && <ReferralModal scan={scan} onClose={() => setModal(null)} onSent={() => update({ referral: 'sent' })} />}
+    </div>
+  )
+}
+
+function EyePanel({ side, label, eye, mode, heat, bright, contrast }: { side: string; label: string; eye: Eye; mode: Mode; heat: boolean; bright: number; contrast: number }) {
+  const low = eye.gradability < 60
+  return (
+    <figure className="flex flex-col gap-2">
+      <figcaption className="flex items-center justify-between text-xs">
+        <span><span className="font-semibold text-white">{side}</span> <span className="text-slate-400">{label}</span></span>
+        <span className={eye.result === 'refer' ? 'text-red-400' : eye.result === 'clear' ? 'text-green-400' : 'text-amber-400'}>{RESULT_TEXT[eye.result].short}</span>
+      </figcaption>
+      <div className="overflow-hidden rounded-lg bg-black ring-1 ring-slate-800">
+        <Retina eye={eye} side={side as 'OD' | 'OS'} mode={mode} heat={heat && eye.result !== 'retake'} brightness={bright} contrast={contrast} className="block aspect-square w-full" />
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
+        <span className="text-slate-300">{eye.finding}</span>
+        <span className={low ? 'text-amber-400' : 'text-slate-400'}>Gradability: {eye.gradability}/100</span>
+      </div>
+    </figure>
+  )
+}
+
+function Slider({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  return (
+    <label className="flex flex-col gap-1 text-xs text-slate-400">
+      <span className="flex justify-between">{label}<span className="text-slate-300">{Math.round(value * 100)}%</span></span>
+      <input type="range" min={0.5} max={1.8} step={0.05} value={value} onChange={(e) => onChange(+e.target.value)} className="accent-teal-500" />
+    </label>
+  )
+}
+
+function ReportModal({ scan, clinic, note, reviewer, onClose, onExport }: { scan: Scan; clinic: string; note: string; reviewer: string; onClose: () => void; onExport: () => void }) {
+  const ov = overall(scan)
+  const c = codes(ov)
+  const signed = new Date()
+  return (
+    <Modal title="EHR report preview" onClose={onClose} wide>
+      <div className="max-h-[70vh] overflow-y-auto bg-slate-100 p-4 sm:p-6">
+        {/* The printable sheet (print CSS shows only [data-print]). */}
+        <article data-print className="relative mx-auto max-w-[680px] overflow-hidden bg-white p-8 text-[13px] leading-relaxed text-slate-900 shadow-sm ring-1 ring-slate-200">
+          <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center" aria-hidden>
+            <span className="-rotate-30 text-6xl font-bold tracking-widest text-slate-900/[0.06]">DEMO · NOT FOR CLINICAL USE</span>
+          </div>
+          <header className="flex items-start justify-between border-b-2 border-slate-900 pb-3">
+            <div>
+              <div className="text-base font-semibold">{clinic}</div>
+              <div className="text-xs text-slate-500">1200 Example Ave, Suite 4 · Lakewood · (555) 010-0142</div>
+            </div>
+            <div className="text-right">
+              <div className="font-semibold">Diabetic Retinal Screening Report</div>
+              <div className="text-xs text-slate-500">Report {scan.mrn}-{scan.time.toISOString().slice(0, 10).replace(/-/g, '')}</div>
+            </div>
+          </header>
+
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-1 border-b border-slate-200 py-3 sm:grid-cols-3">
+            {[['Patient', scan.name], ['DOB', `${fmtDate(new Date(scan.dob + 'T00:00:00'))} (${age(scan.dob)} y)`], ['Sex', scan.sex], ['MRN', scan.mrn],
+              ['Exam date', `${fmtDate(scan.time)} ${fmtTime(scan.time)}`], ['Device', `Aetheris handheld, ${scan.device}`]].map(([k, v]) => (
+              <div key={k}><dt className="text-[11px] text-slate-500 uppercase">{k}</dt><dd className="font-medium">{v}</dd></div>
+            ))}
+          </dl>
+
+          <div className="grid grid-cols-2 justify-items-center gap-4 py-4">
+            {([['OD (right)', scan.od, 'OD'], ['OS (left)', scan.os, 'OS']] as const).map(([label, e, side]) => (
+              <div key={side} className="w-full max-w-[200px]">
+                <Retina eye={e} side={side} className="aspect-square w-full rounded" />
+                <div className="mt-1.5 flex justify-between text-xs"><span className="font-semibold">{label}</span><span>Gradability {e.gradability}/100</span></div>
+                <div className="text-xs text-slate-600">{e.finding}</div>
+              </div>
+            ))}
+          </div>
+
+          <section className="border-y border-slate-200 py-3">
+            <h3 className="text-[11px] font-semibold text-slate-500 uppercase">AI result</h3>
+            <p className="mt-1 font-semibold">{RESULT_TEXT[ov].long}</p>
+            <p className="text-slate-600">{summary(scan)}</p>
+          </section>
+
+          <section className="py-3">
+            <h3 className="text-[11px] font-semibold text-slate-500 uppercase">Clinical note</h3>
+            <p className="mt-1 whitespace-pre-line">{note}</p>
+          </section>
+
+          <section className="rounded border border-slate-300">
+            <h3 className="border-b border-slate-300 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-500 uppercase">Billing</h3>
+            <table className="w-full text-xs">
+              <thead><tr className="text-left text-slate-500"><th className="px-3 py-1.5 font-medium">CPT</th><th className="px-3 py-1.5 font-medium">ICD-10</th><th className="px-3 py-1.5 font-medium">Units</th><th className="px-3 py-1.5 font-medium">POS</th><th className="px-3 py-1.5 text-right font-medium">Charge</th></tr></thead>
+              <tbody><tr className="border-t border-slate-200"><td className="px-3 py-1.5 font-mono">{c.cpt}</td><td className="px-3 py-1.5 font-mono">{c.icd}</td><td className="px-3 py-1.5">1</td><td className="px-3 py-1.5">11 (office)</td><td className="px-3 py-1.5 text-right">${BILL_RATE}.00</td></tr></tbody>
+            </table>
+          </section>
+
+          <footer className="mt-8 grid grid-cols-2 items-end gap-6">
+            <div>
+              <div className="border-b border-slate-900 pb-1 font-serif text-lg italic">{reviewer.replace(/,.*/, '')}</div>
+              <div className="mt-1 text-xs text-slate-500">Electronically signed: {reviewer} · {fmtDate(signed)} {fmtTime(signed)}</div>
+            </div>
+            <p className="text-right text-[11px] text-slate-500">Demo document with mock data. Not a medical record, not a real signature. Aetheris is not a cleared medical device.</p>
+          </footer>
+        </article>
+      </div>
+      <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 px-5 py-3">
+        <button className={btn.secondary} onClick={() => print()}><Printer className="size-4" /> Print / Save as PDF</button>
+        <button className={btn.primary} onClick={onExport} disabled={scan.ehr === 'exported'}>
+          <FileDown className="size-4" /> {scan.ehr === 'exported' ? 'Already in EHR' : 'Send to EHR'}
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+function token() {
+  const b = crypto.getRandomValues(new Uint8Array(18))
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_')
+}
+
+function ReferralModal({ scan, onClose, onSent }: { scan: Scan; onClose: () => void; onSent: () => void }) {
+  const [to, setTo] = useState(SPECIALISTS[0].id)
+  const [urgency, setUrgency] = useState(overall(scan) === 'refer' ? 'Within 4 weeks' : 'Routine')
+  const [link, setLink] = useState<{ url: string; code: string } | null>(null)
+  const [copied, setCopied] = useState(false)
+  const generate = () => {
+    setLink({ url: `https://refer.aetheris.example/r/${token()}`, code: String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e6).padStart(6, '0') })
+    onSent()
+  }
+  return (
+    <Modal title="Send ophthalmology referral" onClose={onClose}>
+      <div className="space-y-4 p-5">
+        <fieldset>
+          <legend className="text-xs font-medium text-slate-500">Specialist</legend>
+          <div className="mt-1.5 space-y-1.5">
+            {SPECIALISTS.map((s) => (
+              <label key={s.id} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm ${to === s.id ? 'border-teal-600 bg-teal-50/40' : 'border-slate-200'}`}>
+                <input type="radio" name="spec" checked={to === s.id} onChange={() => setTo(s.id)} className="mt-0.5 accent-teal-600" disabled={!!link} />
+                <span><span className="font-medium">{s.name}</span><span className="block text-xs text-slate-500">{s.org} · next opening {s.wait}</span></span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <label className="flex items-center justify-between text-sm">
+          <span className="text-slate-500">Urgency</span>
+          <select value={urgency} onChange={(e) => setUrgency(e.target.value)} disabled={!!link} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm">
+            {['Routine', 'Within 4 weeks', 'Urgent (this week)'].map((u) => <option key={u}>{u}</option>)}
+          </select>
+        </label>
+        <p className="text-xs text-slate-500">Includes both images, the AI result and the signed report for {scan.name}.</p>
+
+        {!link ? (
+          <button className={btn.primary + ' w-full'} onClick={generate}><Lock className="size-4" /> Generate encrypted referral link</button>
+        ) : (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+            <div className="flex items-center gap-2 text-sm font-medium text-green-700"><Check className="size-4" /> Referral link ready</div>
+            <div className="mt-2 flex gap-2">
+              <input readOnly value={link.url} className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-xs" aria-label="Referral link" />
+              <button className={btn.secondary + ' px-2.5 py-1.5'} onClick={() => navigator.clipboard?.writeText(link.url).then(() => setCopied(true), () => {})}>
+                {copied ? <Check className="size-4" /> : <Copy className="size-4" />}<span className="sr-only">Copy link</span>
+              </button>
+            </div>
+            <p className="mt-2 text-xs text-slate-500">Access code <span className="font-mono font-semibold text-slate-700">{link.code}</span> (send separately) · expires in 14 days</p>
+            <p className="mt-1 text-xs text-amber-800">Demo: the link is made up and nothing is sent.</p>
+          </div>
+        )}
+      </div>
+    </Modal>
+  )
+}
