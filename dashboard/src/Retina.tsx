@@ -132,6 +132,7 @@ export function Retina({ eye, side, mode = 'color', heat = false, brightness = 1
       <rect width="200" height="200" fill="#000" />
       <g clipPath={`url(#clip${id})`}>
         <g filter={mode !== 'color' ? `url(#f${id})` : undefined}>
+          {eye.image ? <image href={eye.image} x="0" y="0" width="200" height="200" preserveAspectRatio="xMidYMid meet" /> : (
           <g filter={eye.haze ? `url(#soft${id})` : undefined}>
             <circle cx="100" cy="100" r="97" fill={`url(#bg${id})`} />
             {/* choroid: fine mottled texture under the retina */}
@@ -153,10 +154,10 @@ export function Retina({ eye, side, mode = 'color', heat = false, brightness = 1
             })}
             {/* lens vignette */}
             <circle cx="100" cy="100" r="97" fill={`url(#vig${id})`} />
-          </g>
+          </g>)}
           {haze > 0 && <circle cx="100" cy="100" r="97" fill="#e8d9c8" opacity={haze} />}
         </g>
-        {heat && heatSpots.map((p, i) => (
+        {heat && !eye.image && heatSpots.map((p, i) => (
           <circle key={i} cx={p.x} cy={p.y} r={p.rr} fill={`url(#heat${id})`} opacity={heatAlpha} style={{ mixBlendMode: 'screen' }} />
         ))}
       </g>

@@ -60,3 +60,17 @@ export const btn = {
   secondary: 'inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 disabled:opacity-50',
 }
 export const card = 'rounded-xl border border-slate-200 bg-white'
+
+// Save text or a picture as a file through a temporary link (no server involved).
+export function download(name: string, data: Blob | string) {
+  const a = document.createElement('a')
+  a.href = typeof data === 'string' ? data : URL.createObjectURL(data)
+  a.download = name
+  a.click()
+  if (typeof data !== 'string') setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+}
+export function downloadCsv(name: string, rows: (string | number)[][]) {
+  // Quote every cell, double inner quotes; a leading =+-@ is prefixed with ' so spreadsheets do not run it as a formula.
+  const cell = (v: string | number) => `"${String(v).replace(/^([=+\-@])/, "'$1").replace(/"/g, '""')}"`
+  download(name, new Blob([rows.map((r) => r.map(cell).join(',')).join('\n')], { type: 'text/csv' }))
+}

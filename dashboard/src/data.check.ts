@@ -23,4 +23,6 @@ assert.equal(billable({ ...TODAY_SCANS[1] }), false, 'ungradable scan not billed
 assert.equal(age('1960-12-10', new Date(2026, 11, 9)), 65, 'birthday tomorrow')
 assert.equal(age('1960-12-09', new Date(2026, 11, 9)), 66, 'birthday today')
 assert.equal(new Set(ARCHIVE_SCANS.map((s) => s.id)).size, ARCHIVE_SCANS.length)
+// Imported photos were never screened by the device: never billed as CPT 92229.
+assert.equal(billable({ ...TODAY_SCANS.find((s) => overall(s) === 'clear')!, imported: true }), false, 'imported not billed')
 console.log('data check: all passed')

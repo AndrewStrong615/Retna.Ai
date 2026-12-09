@@ -23,4 +23,10 @@ heat map), `src/ui.tsx` (badge, modal, buttons), `src/Account.tsx` (demo sign-in
 
 Sign-in is a demo: any email and password work, the profile and preferences are kept in this browser's
 localStorage only (no server, no password stored). Replace with a real auth backend before any real patient data.
+
+Import (`src/Import.tsx`): "Import photos" on the queue adds a scan from two saved fundus photos (OD, OS), shrunk to
+1024 px and kept in localStorage (~5 MB: a handful of scans; "Reset demo" in Settings clears them). The dashboard runs no
+AI, so imported eyes stay "Unsure" until a clinician grades them in the workspace, and they are never billed as CPT 92229.
+Exports: "Export CSV" on the queue and archive (one row per scan), "Download eye images (PNG)" in the workspace
+(each eye as shown: image mode, heat map, brightness/contrast), the signed report via Print / Save as PDF.
 Live copy: https://andrewstrong615.github.io/Retna.Ai/ (GitHub Pages, published by `.github/workflows/pages.yml`).

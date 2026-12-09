@@ -1,10 +1,10 @@
 // The scan workspace: both eyes on the left (image modes, heat map, brightness/contrast),
 // the AI result, codes, note and actions on the right. Report and referral open as modals.
 import { useEffect, useRef, useState } from 'react'
-import { X, FileDown, Send, RotateCcw, CircleAlert, CircleCheck, CircleHelp, Printer, Copy, Lock, Check, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2, PenLine } from 'lucide-react'
+import { X, FileDown, Send, RotateCcw, CircleAlert, CircleCheck, CircleHelp, Printer, Copy, Lock, Check, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2, PenLine, ImageDown } from 'lucide-react'
 import { Retina, type Mode } from './Retina.tsx'
 import { overall, age, fmtDate, fmtTime, RESULT_TEXT, SPECIALISTS, BILL_RATE, type Scan, type Eye, type Result } from './data.ts'
-import { Badge, EhrStatus, Modal, btn, card } from './ui.tsx'
+import { Badge, EhrStatus, Modal, btn, card, download } from './ui.tsx'
 import { DEFAULT_PREFS, type Prefs } from './Account.tsx'
 
 const REVIEWERS = ['Dr. R. Iyer, MD', 'Dr. M. Feldman, DO', 'J. Park, NP']
@@ -21,8 +21,9 @@ const PLAN: Record<Result, string> = {
   unsure: 'Refer for human grading or a dilated eye exam.',
   retake: 'Retake today (try 850 nm NIR mode, or dilate); refer if still ungradable.',
 }
-export const codes = (r: Result) => ({
-  cpt: r === 'retake' ? null : '92229',
+// CPT 92229 = point-of-care AUTOMATED analysis: not for ungradable scans, nor for imported photos the device never read.
+export const codes = (r: Result, imported = false) => ({
+  cpt: r === 'retake' || imported ? null : '92229',
   icd: r === 'refer' || r === 'unsure' ? 'E11.319' : 'E11.9',
   icdText: r === 'refer' || r === 'unsure'
     ? 'Type 2 diabetes mellitus with unspecified diabetic retinopathy without macular edema'
@@ -36,12 +37,16 @@ function summary(s: Scan) {
   return hits.map(([side, e]) => `${e.finding} in ${side}`).join('; ')
 }
 
+const grad = (e: Eye) => (e.image ? 'gradability not measured' : `gradability ${e.gradability}/100`)
 function noteFor(s: Scan) {
   const ov = overall(s)
-  return `Point-of-care non-mydriatic retinal imaging of both eyes with the Aetheris handheld (${s.device}), operator ${s.operator}.
-Autonomous AI result: ${RESULT_TEXT[ov].long}.
-OD: ${s.od.finding} (gradability ${s.od.gradability}/100).
-OS: ${s.os.finding} (gradability ${s.os.gradability}/100).
+  return (s.imported
+    ? `Fundus photos of both eyes imported from file (not taken or read by an Aetheris scanner), added by ${s.operator}.
+Clinician grading: ${RESULT_TEXT[ov].long}.`
+    : `Point-of-care non-mydriatic retinal imaging of both eyes with the Aetheris handheld (${s.device}), operator ${s.operator}.
+Autonomous AI result: ${RESULT_TEXT[ov].long}.`) + `
+OD: ${s.od.finding} (${grad(s.od)}).
+OS: ${s.os.finding} (${grad(s.os)}).
 Plan: ${PLAN[ov]}`
 }
 
@@ -66,6 +71,24 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
     setZoom(c)
     setPan((p) => ({ x: Math.max(-lim, Math.min(lim, p.x)), y: Math.max(-lim, Math.min(lim, p.y)) }))
   }
+  // Save each eye as a PNG exactly as shown (image mode, heat map, brightness/contrast; no zoom), 1024 px.
+  const saveImages = async () => {
+    const day = scan.time.toISOString().slice(0, 10)
+    for (const fig of document.querySelectorAll<HTMLElement>('[data-eye]')) {
+      const svg = fig.querySelector('svg')!.cloneNode(true) as SVGSVGElement
+      svg.setAttribute('width', '1024'); svg.setAttribute('height', '1024'); svg.removeAttribute('style') // applied below instead
+      const img = new Image()
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg))
+      await img.decode()
+      const c = document.createElement('canvas'); c.width = c.height = 1024
+      const ctx = c.getContext('2d')!
+      ctx.filter = `brightness(${bright}) contrast(${contrast})` // the on-screen sliders are a CSS filter on the picture
+      ctx.drawImage(img, 0, 0, 1024, 1024)
+      download(`${scan.name.replace(/[^\w-]+/g, '_')}_${fig.dataset.eye}_${mode}_${day}.png`, c.toDataURL('image/png'))
+    }
+    notify('Eye images downloaded')
+  }
+
   // "Download signed report": the review is signed first (if not yet), then the report opens.
   const openReport = () => {
     if (!scan.signed) {
@@ -77,7 +100,7 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
   const [modal, setModal] = useState<'report' | 'referral' | null>(null)
   const ov = overall(scan)
   const b = BANNER[ov]
-  const c = codes(ov)
+  const c = codes(ov, scan.imported)
 
   useEffect(() => {
     if (modal) return // the open modal handles Escape first
@@ -174,7 +197,7 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
               <div>
                 <div className="font-semibold">{b.title}</div>
                 <div className="mt-0.5 text-sm opacity-90">{summary(scan)}</div>
-                <div className="mt-2 text-xs opacity-75">Aetheris on-device AI (rig1) · both eyes graded in {(38 + (scan.od.seed % 17))} s</div>
+                <div className="mt-2 text-xs opacity-75">{scan.imported ? 'Imported photos · graded by a clinician, not by the device' : `Aetheris on-device AI (rig1) · both eyes graded in ${38 + (scan.od.seed % 17)} s`}</div>
               </div>
             </div>
             {scan.flagged && (
@@ -188,7 +211,7 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
                 <div className="p-4">
                   <div className="text-xs font-medium text-slate-500">CPT</div>
                   <div className="mt-1 font-mono text-sm font-semibold">{c.cpt ? `CPT ${c.cpt}` : 'Not billable'}</div>
-                  <div className="mt-1 text-xs text-slate-500">{c.cpt ? 'Retinal imaging, point-of-care automated analysis and report' : 'Ungradable images are not billed'}</div>
+                  <div className="mt-1 text-xs text-slate-500">{c.cpt ? 'Retinal imaging, point-of-care automated analysis and report' : scan.imported ? 'Imported photos are not billed as CPT 92229' : 'Ungradable images are not billed'}</div>
                 </div>
                 <div className="p-4">
                   <div className="text-xs font-medium text-slate-500">ICD-10</div>
@@ -212,6 +235,24 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
               </div>
             </div>
 
+            {scan.imported && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm">
+                <p className="mb-2 text-xs text-amber-900">Imported photos get no AI answer. Grade each eye yourself:</p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['od', 'os'] as const).map((k) => (
+                    <label key={k} className="flex flex-col gap-1 text-xs font-medium text-slate-700">{k.toUpperCase()}
+                      <select value={scan[k].result} onChange={(e) => {
+                        const result = e.target.value as Result
+                        const eye = { ...scan[k], result, finding: `Graded by hand: ${RESULT_TEXT[result].long.toLowerCase()}` }
+                        update({ [k]: eye }); setNote(noteFor({ ...scan, [k]: eye }))
+                      }} className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-sm font-normal">
+                        {(['clear', 'refer', 'unsure', 'retake'] as const).map((r) => <option key={r} value={r}>{RESULT_TEXT[r].short}</option>)}
+                      </select>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="flex flex-col gap-2">
               <button className={btn.primary + ' py-2.5'} onClick={openReport} disabled={ov === 'retake'}>
                 <FileDown className="size-4" /> Download Signed EHR PDF Report
@@ -221,6 +262,9 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
               </button>
               <button className={btn.secondary + ' py-2.5'} onClick={() => { update({ flagged: !scan.flagged }); notify(scan.flagged ? 'Retake flag removed' : `${scan.name} flagged for retake`) }} aria-pressed={!!scan.flagged}>
                 <RotateCcw className="size-4" /> {scan.flagged ? 'Remove retake flag' : 'Flag for Retake'}
+              </button>
+              <button className={btn.secondary + ' py-2.5'} onClick={saveImages}>
+                <ImageDown className="size-4" /> Download eye images (PNG)
               </button>
               {ov === 'retake' && <p className="text-xs text-slate-500">No report for an ungradable scan. Retake it, or refer.</p>}
             </div>
@@ -248,7 +292,7 @@ function EyePanel({ side, label, eye, mode, heat, bright, contrast, zoom, pan, s
   const lim = 50 - 50 / zoom // furthest pan (percent) that keeps the picture filling the tile
   const clamp = (v: number) => Math.max(-lim, Math.min(lim, v))
   return (
-    <figure className="flex flex-col gap-2">
+    <figure className="flex flex-col gap-2" data-eye={side}>
       <figcaption className="flex items-center justify-between text-xs">
         <span><span className="font-semibold text-white">{side}</span> <span className="text-slate-400">{label}</span></span>
         <span className={eye.result === 'refer' ? 'text-red-400' : eye.result === 'clear' ? 'text-green-400' : 'text-amber-400'}>{RESULT_TEXT[eye.result].short}</span>
@@ -264,7 +308,7 @@ function EyePanel({ side, label, eye, mode, heat, bright, contrast, zoom, pan, s
       </div>
       <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
         <span className="text-slate-300">{eye.finding}</span>
-        <span className={low ? 'text-amber-400' : 'text-slate-400'}>Gradability: {eye.gradability}/100</span>
+        <span className={low && !eye.image ? 'text-amber-400' : 'text-slate-400'}>Gradability: {eye.image ? 'not measured' : `${eye.gradability}/100`}</span>
       </div>
     </figure>
   )
@@ -281,7 +325,7 @@ function Slider({ label, value, onChange }: { label: string; value: number; onCh
 
 function ReportModal({ scan, clinic, note, reviewer, onClose, onExport }: { scan: Scan; clinic: string; note: string; reviewer: string; onClose: () => void; onExport: () => void }) {
   const ov = overall(scan)
-  const c = codes(ov)
+  const c = codes(ov, scan.imported)
   const signed = scan.signed?.at ?? new Date()
   return (
     <Modal title="EHR report preview" onClose={onClose} wide>
@@ -304,7 +348,7 @@ function ReportModal({ scan, clinic, note, reviewer, onClose, onExport }: { scan
 
           <dl className="grid grid-cols-2 gap-x-6 gap-y-1 border-b border-slate-200 py-3 sm:grid-cols-3">
             {[['Patient', scan.name], ['DOB', `${fmtDate(new Date(scan.dob + 'T00:00:00'))} (${age(scan.dob)} y)`], ['Sex', scan.sex], ['MRN', scan.mrn],
-              ['Exam date', `${fmtDate(scan.time)} ${fmtTime(scan.time)}`], ['Device', `Aetheris handheld, ${scan.device}`]].map(([k, v]) => (
+              ['Exam date', `${fmtDate(scan.time)} ${fmtTime(scan.time)}`], ['Device', scan.imported ? 'Imported photos (not an Aetheris scan)' : `Aetheris handheld, ${scan.device}`]].map(([k, v]) => (
               <div key={k}><dt className="text-[11px] text-slate-500 uppercase">{k}</dt><dd className="font-medium">{v}</dd></div>
             ))}
           </dl>
@@ -330,13 +374,13 @@ function ReportModal({ scan, clinic, note, reviewer, onClose, onExport }: { scan
             <p className="mt-1 whitespace-pre-line">{note}</p>
           </section>
 
-          <section className="rounded border border-slate-300">
+          {c.cpt && <section className="rounded border border-slate-300">
             <h3 className="border-b border-slate-300 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-500 uppercase">Billing</h3>
             <table className="w-full text-xs">
               <thead><tr className="text-left text-slate-500"><th className="px-3 py-1.5 font-medium">CPT</th><th className="px-3 py-1.5 font-medium">ICD-10</th><th className="px-3 py-1.5 font-medium">Units</th><th className="px-3 py-1.5 font-medium">POS</th><th className="px-3 py-1.5 text-right font-medium">Charge</th></tr></thead>
               <tbody><tr className="border-t border-slate-200"><td className="px-3 py-1.5 font-mono">{c.cpt}</td><td className="px-3 py-1.5 font-mono">{c.icd}</td><td className="px-3 py-1.5">1</td><td className="px-3 py-1.5">11 (office)</td><td className="px-3 py-1.5 text-right">${BILL_RATE}.00</td></tr></tbody>
             </table>
-          </section>
+          </section>}
 
           <footer className="mt-8 grid grid-cols-2 items-end gap-6">
             <div>
