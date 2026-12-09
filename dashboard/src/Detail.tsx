@@ -1,7 +1,7 @@
 // The scan workspace: both eyes on the left (image modes, heat map, brightness/contrast),
 // the AI result, codes, note and actions on the right. Report and referral open as modals.
-import { useEffect, useState } from 'react'
-import { X, FileDown, Send, RotateCcw, CircleAlert, CircleCheck, CircleHelp, Printer, Copy, Lock, Check } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { X, FileDown, Send, RotateCcw, CircleAlert, CircleCheck, CircleHelp, Printer, Copy, Lock, Check, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2, PenLine } from 'lucide-react'
 import { Retina, type Mode } from './Retina.tsx'
 import { overall, age, fmtDate, fmtTime, RESULT_TEXT, SPECIALISTS, BILL_RATE, type Scan, type Eye, type Result } from './data.ts'
 import { Badge, EhrStatus, Modal, btn, card } from './ui.tsx'
@@ -44,13 +44,35 @@ OS: ${s.os.finding} (gradability ${s.os.gradability}/100).
 Plan: ${PLAN[ov]}`
 }
 
-export function Detail({ scan, clinic, onClose, update }: { scan: Scan; clinic: string; onClose: () => void; update: (p: Partial<Scan>) => void }) {
+interface DetailProps {
+  scan: Scan; clinic: string; onClose: () => void; update: (p: Partial<Scan>) => void
+  nav: string[]; onNav: (id: string) => void; notify: (m: string) => void
+}
+
+export function Detail({ scan, clinic, onClose, update, nav, onNav, notify }: DetailProps) {
   const [mode, setMode] = useState<Mode>('color')
   const [heat, setHeat] = useState(false)
   const [bright, setBright] = useState(1)
   const [contrast, setContrast] = useState(1)
   const [note, setNote] = useState(() => noteFor(scan))
-  const [reviewer, setReviewer] = useState(REVIEWERS[0])
+  const [reviewer, setReviewer] = useState(scan.signed?.by ?? REVIEWERS[0])
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState({ x: 0, y: 0 }) // percent of the tile, shared by both eyes (linked view)
+  const pos = nav.indexOf(scan.id)
+  const go = (d: number) => { const id = nav[pos + d]; if (id) onNav(id) }
+  const zoomTo = (z: number) => {
+    const c = Math.min(4, Math.max(1, z)), lim = 50 - 50 / c
+    setZoom(c)
+    setPan((p) => ({ x: Math.max(-lim, Math.min(lim, p.x)), y: Math.max(-lim, Math.min(lim, p.y)) }))
+  }
+  // "Download signed report": the review is signed first (if not yet), then the report opens.
+  const openReport = () => {
+    if (!scan.signed) {
+      update({ signed: { by: reviewer, at: new Date() }, ehr: scan.ehr === 'review' ? 'pending' : scan.ehr })
+      notify(`Review signed by ${reviewer}`)
+    }
+    setModal('report')
+  }
   const [modal, setModal] = useState<'report' | 'referral' | null>(null)
   const ov = overall(scan)
   const b = BANNER[ov]
@@ -58,10 +80,18 @@ export function Detail({ scan, clinic, onClose, update }: { scan: Scan; clinic: 
 
   useEffect(() => {
     if (modal) return // the open modal handles Escape first
-    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const k = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') return onClose()
+      if ((e.target as HTMLElement).closest('input, textarea, select')) return // typing, not navigating
+      if (e.key === 'j' || e.key === 'ArrowRight') go(1)
+      if (e.key === 'k' || e.key === 'ArrowLeft') go(-1)
+      if (e.key === '+' || e.key === '=') zoomTo(zoom + 0.5)
+      if (e.key === '-') zoomTo(zoom - 0.5)
+      if (e.key === 'h') setHeat((h) => !h)
+    }
     addEventListener('keydown', k)
     return () => removeEventListener('keydown', k)
-  }, [modal, onClose])
+  })
 
   const modes: [Mode, string][] = [['color', 'Color'], ['redfree', 'Red-free (green)'], ['nir', '850 nm NIR (cataract)']]
 
@@ -80,6 +110,11 @@ export function Detail({ scan, clinic, onClose, update }: { scan: Scan; clinic: 
           </div>
           <div className="ml-auto flex items-center gap-3">
             <EhrStatus ehr={scan.ehr} />
+            <div className="flex items-center rounded-lg border border-slate-200">
+              <button onClick={() => go(-1)} disabled={pos <= 0} className="rounded-l-lg p-2 text-slate-600 hover:bg-slate-50 disabled:opacity-30" aria-label="Previous patient (K)"><ChevronLeft className="size-4" /></button>
+              <span className="border-x border-slate-200 px-2.5 text-xs text-slate-500 tabular-nums">{pos + 1} of {nav.length}</span>
+              <button onClick={() => go(1)} disabled={pos >= nav.length - 1} className="rounded-r-lg p-2 text-slate-600 hover:bg-slate-50 disabled:opacity-30" aria-label="Next patient (J)"><ChevronRight className="size-4" /></button>
+            </div>
             <button onClick={onClose} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100" aria-label="Close"><X className="size-5" /></button>
           </div>
         </header>
@@ -94,6 +129,12 @@ export function Detail({ scan, clinic, onClose, update }: { scan: Scan; clinic: 
                     className={`rounded-md px-2.5 py-1.5 text-xs font-medium ${mode === m ? 'bg-slate-100 text-slate-900' : 'text-slate-300 hover:text-white'}`}>{label}</button>
                 ))}
               </div>
+              <div className="flex items-center rounded-lg bg-slate-800/80 p-0.5 text-slate-300" role="group" aria-label="Zoom">
+                <button onClick={() => zoomTo(zoom - 0.5)} disabled={zoom <= 1} className="rounded-md p-1.5 hover:text-white disabled:opacity-30" aria-label="Zoom out"><ZoomOut className="size-3.5" /></button>
+                <span className="w-9 text-center text-xs tabular-nums">{Math.round(zoom * 100)}%</span>
+                <button onClick={() => zoomTo(zoom + 0.5)} disabled={zoom >= 4} className="rounded-md p-1.5 hover:text-white disabled:opacity-30" aria-label="Zoom in"><ZoomIn className="size-3.5" /></button>
+                <button onClick={() => zoomTo(1)} className="rounded-md p-1.5 hover:text-white" aria-label="Fit"><Maximize2 className="size-3.5" /></button>
+              </div>
               <label className="ml-auto flex cursor-pointer items-center gap-2 text-xs font-medium">
                 <input type="checkbox" checked={heat} onChange={(e) => setHeat(e.target.checked)} className="peer sr-only" />
                 <span className="relative h-5 w-9 rounded-full bg-slate-700 transition peer-checked:bg-teal-600 peer-focus-visible:outline-2 peer-focus-visible:outline-teal-400 after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-4" />
@@ -103,7 +144,8 @@ export function Detail({ scan, clinic, onClose, update }: { scan: Scan; clinic: 
 
             <div className="grid grid-cols-2 gap-3">
               {([['OD', 'Right eye', scan.od], ['OS', 'Left eye', scan.os]] as const).map(([side, label, e]) => (
-                <EyePanel key={side} side={side} label={label} eye={e} mode={mode} heat={heat} bright={bright} contrast={contrast} />
+                <EyePanel key={side} side={side} label={label} eye={e} mode={mode} heat={heat} bright={bright} contrast={contrast}
+                  zoom={zoom} pan={pan} setPan={setPan} onDouble={() => zoomTo(zoom >= 2.5 ? 1 : 2.5)} />
               ))}
             </div>
 
@@ -112,7 +154,7 @@ export function Detail({ scan, clinic, onClose, update }: { scan: Scan; clinic: 
                 <span>Low</span>
                 <span className="h-1.5 w-32 rounded-full" style={{ background: 'linear-gradient(90deg,#1e1b4b,#4c1d95,#ef4444,#fde047)' }} />
                 <span>High</span>
-                <span className="ml-auto">Where the AI found evidence. A visual aid, not a lesion map.</span>
+                <span className="ml-auto text-right">Where the AI found evidence. A visual aid, not a lesion map.</span>
               </div>
             )}
 
@@ -121,6 +163,7 @@ export function Detail({ scan, clinic, onClose, update }: { scan: Scan; clinic: 
               <Slider label="Contrast" value={contrast} onChange={setContrast} />
               <button onClick={() => { setBright(1); setContrast(1) }} className="rounded-md px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800">Reset</button>
             </div>
+            <p className="hidden text-[11px] text-slate-500 lg:block">Double-click an eye to zoom, drag to pan (both eyes move together). Keys: J / K next / previous patient, H heat map, + / − zoom, Esc close.</p>
           </div>
 
           {/* Right: AI result, codes, note, actions */}
@@ -158,21 +201,24 @@ export function Detail({ scan, clinic, onClose, update }: { scan: Scan; clinic: 
                   className="mt-1.5 w-full resize-y rounded-lg border border-slate-200 p-3 text-sm leading-relaxed outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15" />
                 <label className="mt-3 flex items-center justify-between gap-3 text-sm">
                   <span className="text-slate-500">Reviewed and signed by</span>
-                  <select value={reviewer} onChange={(e) => setReviewer(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm">
+                  <select value={reviewer} onChange={(e) => setReviewer(e.target.value)} disabled={!!scan.signed} className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm disabled:bg-slate-50">
                     {REVIEWERS.map((r) => <option key={r}>{r}</option>)}
                   </select>
                 </label>
+                {scan.signed && (
+                  <p className="mt-2 flex items-center gap-1.5 text-xs text-green-700"><PenLine className="size-3.5" /> Signed by {scan.signed.by} at {fmtTime(scan.signed.at)}</p>
+                )}
               </div>
             </div>
 
             <div className="flex flex-col gap-2">
-              <button className={btn.primary + ' py-2.5'} onClick={() => setModal('report')} disabled={ov === 'retake'}>
+              <button className={btn.primary + ' py-2.5'} onClick={openReport} disabled={ov === 'retake'}>
                 <FileDown className="size-4" /> Download Signed EHR PDF Report
               </button>
               <button className={(ov === 'refer' ? btn.dark : btn.secondary) + ' py-2.5'} onClick={() => setModal('referral')}>
                 <Send className="size-4" /> {scan.referral === 'none' ? 'Send Ophthalmology Referral' : 'Referral sent · send again'}
               </button>
-              <button className={btn.secondary + ' py-2.5'} onClick={() => update({ flagged: !scan.flagged })} aria-pressed={!!scan.flagged}>
+              <button className={btn.secondary + ' py-2.5'} onClick={() => { update({ flagged: !scan.flagged }); notify(scan.flagged ? 'Retake flag removed' : `${scan.name} flagged for retake`) }} aria-pressed={!!scan.flagged}>
                 <RotateCcw className="size-4" /> {scan.flagged ? 'Remove retake flag' : 'Flag for Retake'}
               </button>
               {ov === 'retake' && <p className="text-xs text-slate-500">No report for an ungradable scan. Retake it, or refer.</p>}
@@ -183,23 +229,37 @@ export function Detail({ scan, clinic, onClose, update }: { scan: Scan; clinic: 
 
       {modal === 'report' && (
         <ReportModal scan={scan} clinic={clinic} note={note} reviewer={reviewer} onClose={() => setModal(null)}
-          onExport={() => { update({ ehr: 'exported' }); setModal(null) }} />
+          onExport={() => { update({ ehr: 'exported' }); setModal(null); notify(`Report sent to EHR for ${scan.name}`) }} />
       )}
-      {modal === 'referral' && <ReferralModal scan={scan} onClose={() => setModal(null)} onSent={() => update({ referral: 'sent' })} />}
+      {modal === 'referral' && <ReferralModal scan={scan} onClose={() => setModal(null)} onSent={() => { update({ referral: 'sent' }); notify('Encrypted referral link created') }} />}
     </div>
   )
 }
 
-function EyePanel({ side, label, eye, mode, heat, bright, contrast }: { side: string; label: string; eye: Eye; mode: Mode; heat: boolean; bright: number; contrast: number }) {
+interface EyeProps {
+  side: string; label: string; eye: Eye; mode: Mode; heat: boolean; bright: number; contrast: number
+  zoom: number; pan: { x: number; y: number }; setPan: (p: { x: number; y: number }) => void; onDouble: () => void
+}
+
+function EyePanel({ side, label, eye, mode, heat, bright, contrast, zoom, pan, setPan, onDouble }: EyeProps) {
   const low = eye.gradability < 60
+  const drag = useRef<{ x: number; y: number; px: number; py: number; w: number } | null>(null)
+  const lim = 50 - 50 / zoom // furthest pan (percent) that keeps the picture filling the tile
+  const clamp = (v: number) => Math.max(-lim, Math.min(lim, v))
   return (
     <figure className="flex flex-col gap-2">
       <figcaption className="flex items-center justify-between text-xs">
         <span><span className="font-semibold text-white">{side}</span> <span className="text-slate-400">{label}</span></span>
         <span className={eye.result === 'refer' ? 'text-red-400' : eye.result === 'clear' ? 'text-green-400' : 'text-amber-400'}>{RESULT_TEXT[eye.result].short}</span>
       </figcaption>
-      <div className="overflow-hidden rounded-lg bg-black ring-1 ring-slate-800">
-        <Retina eye={eye} side={side as 'OD' | 'OS'} mode={mode} heat={heat && eye.result !== 'retake'} brightness={bright} contrast={contrast} className="block aspect-square w-full" />
+      <div className={`touch-none overflow-hidden rounded-lg bg-black ring-1 ring-slate-800 select-none ${zoom > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'}`}
+        onDoubleClick={onDouble}
+        onPointerDown={(e) => { if (zoom > 1) { e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y, w: e.currentTarget.clientWidth } } }}
+        onPointerMove={(e) => { const d = drag.current; if (d) setPan({ x: clamp(d.px + ((e.clientX - d.x) / d.w) * 100 / zoom), y: clamp(d.py + ((e.clientY - d.y) / d.w) * 100 / zoom) }) }}
+        onPointerUp={() => { drag.current = null }}>
+        <div style={{ transform: `scale(${zoom}) translate(${pan.x}%, ${pan.y}%)`, transition: drag.current ? 'none' : 'transform 120ms ease-out' }}>
+          <Retina eye={eye} side={side as 'OD' | 'OS'} mode={mode} heat={heat && eye.result !== 'retake'} brightness={bright} contrast={contrast} className="block aspect-square w-full" />
+        </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
         <span className="text-slate-300">{eye.finding}</span>
@@ -221,7 +281,7 @@ function Slider({ label, value, onChange }: { label: string; value: number; onCh
 function ReportModal({ scan, clinic, note, reviewer, onClose, onExport }: { scan: Scan; clinic: string; note: string; reviewer: string; onClose: () => void; onExport: () => void }) {
   const ov = overall(scan)
   const c = codes(ov)
-  const signed = new Date()
+  const signed = scan.signed?.at ?? new Date()
   return (
     <Modal title="EHR report preview" onClose={onClose} wide>
       <div className="max-h-[70vh] overflow-y-auto bg-slate-100 p-4 sm:p-6">

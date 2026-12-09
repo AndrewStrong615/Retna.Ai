@@ -28,6 +28,7 @@ export interface Scan {
   operator: string
   device: string
   flagged?: boolean // clinician asked for a retake; the scanner prompts on its next sync
+  signed?: { by: string; at: Date } // clinician review signed (moves 'review' to 'pending' export)
 }
 
 export const RESULT_TEXT: Record<Result, { short: string; long: string }> = {
@@ -36,6 +37,9 @@ export const RESULT_TEXT: Record<Result, { short: string; long: string }> = {
   unsure: { short: 'Unsure', long: 'Unsure — refer for human grading' },
   retake: { short: 'Retake', long: 'Ungradable — retake or refer' },
 }
+
+// Triage order for sorting: the most urgent answer first.
+export const PRIORITY: Record<Result, number> = { refer: 0, unsure: 1, retake: 2, clear: 3 }
 
 export const BILL_RATE = 50 // USD per CPT 92229 scan (mock payer rate)
 

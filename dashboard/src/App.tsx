@@ -1,10 +1,10 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
-  ScanEye, Archive, Send, Receipt, Cpu, Search, ChevronDown, Check, Download, Printer, Wifi, WifiOff, BatteryCharging, ChevronRight,
+  ScanEye, Archive, Send, Receipt, Cpu, Search, ChevronDown, Check, Download, Printer, Wifi, WifiOff, BatteryCharging, ChevronRight, ArrowUpDown, CircleCheck,
 } from 'lucide-react'
 import {
   TODAY_SCANS, ARCHIVE_SCANS, CLINICS, DEVICES, HEDIS, MONTH_BILLABLE, BILL_RATE, RESULT_TEXT,
-  overall, age, billingRows, fmtDate, fmtTime, type Scan, type Result, type Referral,
+  overall, age, billingRows, PRIORITY, fmtDate, fmtTime, type Scan, type Result, type Referral,
 } from './data.ts'
 import { Badge, EhrStatus, btn, card } from './ui.tsx'
 import { Detail } from './Detail.tsx'
@@ -26,6 +26,16 @@ export function App() {
   const update = (id: string, patch: Partial<Scan>) => setScans((all) => all.map((s) => (s.id === id ? { ...s, ...patch } : s)))
   const today = scans.filter((s) => s.id.startsWith('T'))
   const openScan = scans.find((s) => s.id === open)
+  // Previous / next in the workspace walk the list the scan came from: today's queue in triage order
+  // (its default sort), the archive newest first.
+  const navList = scans.filter((s) => s.id[0] === open?.[0])
+    .sort((a, b) => (open?.[0] === 'T' ? PRIORITY[overall(a)] - PRIORITY[overall(b)] : 0) || +b.time - +a.time).map((s) => s.id)
+  const [toast, setToast] = useState<string | null>(null)
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 3200)
+    return () => clearTimeout(t)
+  }, [toast])
 
   return (
     <div className="min-h-dvh">
@@ -48,12 +58,22 @@ export function App() {
             {tab === 'queue' && <Queue scans={today} onOpen={setOpen} />}
             {tab === 'archive' && <ArchiveView scans={scans} onOpen={setOpen} />}
             {tab === 'referrals' && <Referrals scans={scans} onOpen={setOpen} />}
-            {tab === 'billing' && <Billing today={today} />}
+            {tab === 'billing' && <Billing today={today} notify={setToast} />}
             {tab === 'fleet' && <Fleet />}
           </div>
         </main>
       </div>
-      {openScan && <Detail scan={openScan} clinic={clinic} onClose={() => setOpen(null)} update={(p) => update(openScan.id, p)} />}
+      {openScan && (
+        <Detail key={openScan.id} scan={openScan} clinic={clinic} onClose={() => setOpen(null)} update={(p) => update(openScan.id, p)}
+          nav={navList} onNav={setOpen} notify={setToast} />
+      )}
+      <div aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-5 z-[60] flex justify-center px-4">
+        {toast && (
+          <div className="flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2.5 text-sm text-white shadow-lg">
+            <CircleCheck className="size-4 text-teal-400" aria-hidden /> {toast}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
@@ -155,7 +175,19 @@ function Queue({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) => void 
     ...(['refer', 'unsure', 'retake', 'clear'] as Result[]).map((r): [Filter, string, number] => [r, RESULT_TEXT[r].short, scans.filter((s) => overall(s) === r).length]),
     ['export', 'Needs review / export', scans.filter((s) => s.ehr !== 'exported').length],
   ]
-  const rows = scans.filter((s) => matches(s, q) && (f === 'all' || (f === 'export' ? s.ehr !== 'exported' : overall(s) === f)))
+  const [sort, setSort] = useState<'priority' | 'time' | 'name'>('priority')
+  const rows = scans
+    .filter((s) => matches(s, q) && (f === 'all' || (f === 'export' ? s.ehr !== 'exported' : overall(s) === f)))
+    .sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name)
+      : sort === 'time' ? +b.time - +a.time
+      : PRIORITY[overall(a)] - PRIORITY[overall(b)] || +b.time - +a.time)
+  const SortTh = ({ k, children }: { k: typeof sort; children: ReactNode }) => (
+    <th className={th} aria-sort={sort === k ? (k === 'name' ? 'ascending' : 'descending') : undefined}>
+      <button onClick={() => setSort(k)} className={`inline-flex items-center gap-1 hover:text-slate-900 ${sort === k ? 'text-slate-900' : ''}`}>
+        {children} <ArrowUpDown className={`size-3 ${sort === k ? 'text-teal-600' : 'text-slate-300'}`} aria-hidden />
+      </button>
+    </th>
+  )
 
   return (
     <>
@@ -166,6 +198,7 @@ function Queue({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) => void 
         <Kpi label="Pending EHR export" value={String(pending)} />
         <Kpi label="Est. CPT 92229 revenue (month)" value={`$${(MONTH_BILLABLE * BILL_RATE).toLocaleString()}`} note={`${MONTH_BILLABLE} billable scans`} />
       </div>
+      <Activity scans={scans} />
       <div className={card}>
         <div className="flex flex-col gap-3 border-b border-slate-200 p-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="Filter by result">
@@ -181,12 +214,13 @@ function Queue({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) => void 
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="border-b border-slate-200 bg-slate-50/60">
-              <tr><th className={th}>Patient</th><th className={th}>DOB / Age</th><th className={th}>Scanned</th><th className={th}>OD (right)</th><th className={th}>OS (left)</th><th className={th}>AI result</th><th className={th}>EHR</th><th className={th}><span className="sr-only">Action</span></th></tr>
+              <tr><SortTh k="name">Patient</SortTh><th className={th}>DOB / Age</th><SortTh k="time">Scanned</SortTh><th className={th}>OD (right)</th><th className={th}>OS (left)</th><SortTh k="priority">AI result</SortTh><th className={th}>EHR</th><th className={th}><span className="sr-only">Action</span></th></tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {rows.map((s) => (
-                <tr key={s.id} onClick={() => onOpen(s.id)} className="cursor-pointer hover:bg-slate-50">
-                  <td className={td}><div className="font-medium">{s.name}</div><div className="text-xs text-slate-500">{s.mrn}</div></td>
+                <tr key={s.id} onClick={() => onOpen(s.id)} onKeyDown={(e) => e.key === 'Enter' && onOpen(s.id)} tabIndex={0}
+                  className={`cursor-pointer outline-none hover:bg-slate-50 focus-visible:bg-teal-50/60 ${s.ehr === 'exported' ? 'text-slate-500' : ''}`}>
+                  <td className={td}><div className="font-medium text-slate-900">{s.name}</div><div className="text-xs text-slate-500">{s.mrn}</div></td>
                   <td className={td}><div>{fmtDate(new Date(s.dob + 'T00:00:00'))}</div><div className="text-xs text-slate-500">{age(s.dob)} y · {s.sex}</div></td>
                   <td className={`${td} text-slate-600`}>{fmtTime(s.time)}</td>
                   <td className={td}><EyeCell result={s.od.result} /></td>
@@ -194,7 +228,9 @@ function Queue({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) => void 
                   <td className={td}><Badge result={overall(s)} />{s.flagged && <div className="mt-1 text-xs text-amber-700">Retake flagged</div>}</td>
                   <td className={td}><EhrStatus ehr={s.ehr} /></td>
                   <td className={`${td} text-right`}>
-                    <button className={btn.primary + ' py-1.5'} onClick={(e) => { e.stopPropagation(); onOpen(s.id) }}>Review &amp; Export</button>
+                    <button className={(s.ehr === 'exported' ? btn.secondary : btn.primary) + ' py-1.5'} onClick={(e) => { e.stopPropagation(); onOpen(s.id) }}>
+                      {s.ehr === 'exported' ? 'View' : 'Review & Export'}
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -204,6 +240,40 @@ function Queue({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) => void 
         </div>
       </div>
     </>
+  )
+}
+
+// Scans per hour today, stacked by answer: shows the clinic's rhythm and when positives came in.
+function Activity({ scans }: { scans: Scan[] }) {
+  const hours = Array.from({ length: 9 }, (_, i) => 8 + i)
+  const order: Result[] = ['refer', 'unsure', 'retake', 'clear']
+  const color = { refer: 'bg-red-600', unsure: 'bg-amber-500', retake: 'bg-amber-300', clear: 'bg-teal-600/70' }
+  const max = Math.max(...hours.map((h) => scans.filter((s) => s.time.getHours() === h).length), 1)
+  return (
+    <div className={`${card} mb-5 flex flex-col gap-3 p-4 sm:flex-row sm:items-end`}>
+      <div className="shrink-0 sm:w-44">
+        <div className="text-xs font-medium text-slate-500">Scans by hour</div>
+        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-500">
+          {order.map((r) => <span key={r} className="inline-flex items-center gap-1.5"><span className={`size-2 rounded-sm ${color[r]}`} />{RESULT_TEXT[r].short}</span>)}
+        </div>
+      </div>
+      <div className="grid flex-1 grid-cols-9 items-end gap-2">
+        {hours.map((h) => {
+          const at = scans.filter((s) => s.time.getHours() === h)
+          return (
+            <div key={h} className="flex flex-col items-center gap-1" title={`${at.length} scans`}>
+              <div className="flex h-12 w-full max-w-10 flex-col-reverse overflow-hidden rounded-sm bg-slate-100">
+                {order.slice().reverse().map((r) => {
+                  const n = at.filter((s) => overall(s) === r).length
+                  return n ? <div key={r} className={`${color[r]} border-t border-white`} style={{ height: `${(n / max) * 100}%` }} /> : null
+                })}
+              </div>
+              <span className="text-[11px] text-slate-400">{h > 12 ? h - 12 : h}{h >= 12 ? 'p' : 'a'}</span>
+            </div>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 
@@ -289,7 +359,7 @@ function Referrals({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) => v
   )
 }
 
-function Billing({ today }: { today: Scan[] }) {
+function Billing({ today, notify }: { today: Scan[]; notify: (m: string) => void }) {
   const rows = useMemo(() => billingRows(today), [today])
   const pct = Math.round((HEDIS.screened / HEDIS.registry) * 100)
   const month = new Date().toLocaleDateString([], { month: 'long', year: 'numeric' })
@@ -302,6 +372,7 @@ function Billing({ today }: { today: Scan[] }) {
     a.download = `cpt92229_batch_${new Date().toISOString().slice(0, 7)}_DEMO.csv`
     a.click()
     URL.revokeObjectURL(a.href)
+    notify(`CSV batch exported (${rows.length} scans)`)
   }
   return (
     <>
