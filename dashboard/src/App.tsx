@@ -6,7 +6,7 @@ import {
   TODAY_SCANS, ARCHIVE_SCANS, CLINICS, DEVICES, HEDIS, MONTH_BILLABLE, BILL_RATE, RESULT_TEXT,
   overall, age, billingRows, PRIORITY, fmtDate, fmtTime, type Scan, type Result, type Referral,
 } from './data.ts'
-import { Badge, EhrStatus, btn, card, downloadCsv } from './ui.tsx'
+import { Badge, EhrStatus, btn, card, downloadCsv, ExportMenu } from './ui.tsx'
 import { exportFhir } from './fhir.ts'
 import { ImportModal, loadImported, saveImported } from './Import.tsx'
 import { Detail } from './Detail.tsx'
@@ -229,8 +229,7 @@ function Queue({ scans, onOpen, onImport }: { scans: Scan[]; onOpen: (id: string
     <>
       <PageTitle title="Today's scan queue" sub={new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}>
         <div className="flex flex-wrap gap-2">
-          <button className={btn.secondary} onClick={() => exportScans(scans, 'scan_queue')}><Download className="size-4" /> Export CSV</button>
-          <button className={btn.secondary} onClick={() => exportFhir(scans, 'scan_queue')} title="FHIR R4 bundle: most EHRs (Epic, Cerner, athena) can take it in"><Download className="size-4" /> Export FHIR</button>
+          <ExportMenu items={exportItems(scans, 'scan_queue')} />
           <button className={btn.primary} onClick={onImport}><ImagePlus className="size-4" /> Import photos</button>
         </div>
       </PageTitle>
@@ -333,7 +332,7 @@ function ArchiveView({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) =>
       <PageTitle title="Patient archive" sub={`${scans.length} scans on file`}>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto">
           <SearchBox value={q} onChange={setQ} placeholder="Search name or MRN" />
-          <button className={btn.secondary} onClick={() => exportScans(rows, 'patient_archive')}><Download className="size-4" /> Export CSV</button>
+          <ExportMenu items={exportItems(rows, 'patient_archive')} />
         </div>
       </PageTitle>
       <div className={`${card} relative overflow-x-auto`}>
@@ -512,6 +511,12 @@ function Fleet() {
     </>
   )
 }
+
+// The queue's and archive's Export menu: a spreadsheet for people, a FHIR file for the clinic's own EHR.
+const exportItems = (scans: Scan[], name: string) => [
+  { label: 'Spreadsheet (CSV)', hint: 'One row per scan, opens in Excel or Sheets', onClick: () => exportScans(scans, name) },
+  { label: 'EHR file (FHIR)', hint: 'Imports into Epic, Oracle Health, athena', onClick: () => exportFhir(scans, name) },
+]
 
 // One row per scan, for the queue and archive "Export CSV" buttons (opens in Excel / Sheets).
 function exportScans(scans: Scan[], name: string) {

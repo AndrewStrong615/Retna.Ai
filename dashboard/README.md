@@ -31,7 +31,7 @@ AI, so imported eyes stay "Unsure" until a clinician grades them in the workspac
 right and left photo file names; common column names such as "Patient Name" or "Right Eye" also work) plus the photos;
 each row shows Ready or its problem before import (`src/importcsv.ts`, checked by `npm run check`).
 Exports: "Export CSV" on the queue and archive (one row per scan), "Download eye images (PNG)" in the workspace
-(each eye as shown: image mode, heat map, brightness/contrast), the signed report via Print / Save as PDF, and "Export FHIR" (queue) / "Export to EHR (FHIR)" (workspace): an HL7
+(each eye as shown: image mode, heat map, brightness/contrast), the signed report via Print / Save as PDF, and the Export menu (queue, archive, and "Export this scan" in the workspace) offers CSV, FHIR and PNG: an HL7
 FHIR R4 Bundle (Patient, one Observation per eye, DiagnosticReport) most EHRs can take in (`src/fhir.ts`). A file only:
 a real link would send it to the EHR's FHIR server with SMART on FHIR sign-in.
 Live copy: https://andrewstrong615.github.io/Retna.Ai/ (GitHub Pages, published by `.github/workflows/pages.yml`).

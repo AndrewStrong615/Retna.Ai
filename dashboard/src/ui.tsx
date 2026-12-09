@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react'
-import { CircleCheck, CircleAlert, CircleHelp, RotateCcw, X } from 'lucide-react'
+import { CircleCheck, CircleAlert, CircleHelp, RotateCcw, X, Download, ChevronDown } from 'lucide-react'
 import { RESULT_TEXT, type Result, type Ehr } from './data.ts'
 
 const TONE: Record<Result, string> = {
@@ -60,6 +60,29 @@ export const btn = {
   secondary: 'inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600 disabled:opacity-50',
 }
 export const card = 'rounded-xl border border-slate-200 bg-white'
+
+// One "Export" button with a short menu of formats, so pages carry one export control instead of a row of them.
+// Native <details>: keyboard and screen readers work with no extra code; it closes after a pick or a click outside.
+export function ExportMenu({ items, label = 'Export', up = false, className = '' }: {
+  items: { label: string; hint: string; onClick: () => void }[]; label?: string; up?: boolean; className?: string
+}) {
+  return (
+    <details className="group relative" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false }}>
+      <summary className={`${btn.secondary} w-full cursor-pointer list-none [&::-webkit-details-marker]:hidden ${className}`}>
+        <Download className="size-4" /> {label} <ChevronDown className="size-4 text-slate-400 transition group-open:rotate-180" aria-hidden />
+      </summary>
+      <div className={`absolute z-20 rounded-lg border border-slate-200 bg-white p-1 shadow-lg ${up ? 'inset-x-0 bottom-full mb-1' : 'left-0 top-full mt-1 w-64 sm:left-auto sm:right-0'}`}>
+        {items.map((it) => (
+          <button key={it.label} type="button" className="block w-full rounded-md px-3 py-2 text-left hover:bg-slate-50 focus-visible:bg-slate-50 focus-visible:outline-none"
+            onClick={(e) => { it.onClick(); e.currentTarget.closest('details')!.open = false }}>
+            <span className="block text-sm font-medium text-slate-800">{it.label}</span>
+            <span className="block text-xs text-slate-500">{it.hint}</span>
+          </button>
+        ))}
+      </div>
+    </details>
+  )
+}
 
 // Save text or a picture as a file through a temporary link (no server involved).
 export function download(name: string, data: Blob | string) {

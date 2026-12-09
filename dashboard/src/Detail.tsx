@@ -1,10 +1,10 @@
 // The scan workspace: both eyes on the left (image modes, heat map, brightness/contrast),
 // the AI result, codes, note and actions on the right. Report and referral open as modals.
 import { useEffect, useRef, useState } from 'react'
-import { X, FileDown, Send, RotateCcw, CircleAlert, CircleCheck, CircleHelp, Printer, Copy, Lock, Check, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2, PenLine, ImageDown } from 'lucide-react'
+import { X, FileDown, Send, RotateCcw, CircleAlert, CircleCheck, CircleHelp, Printer, Copy, Lock, Check, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2, PenLine } from 'lucide-react'
 import { Retina, type Mode } from './Retina.tsx'
 import { overall, age, fmtDate, fmtTime, RESULT_TEXT, SPECIALISTS, BILL_RATE, type Scan, type Eye, type Result } from './data.ts'
-import { Badge, EhrStatus, Modal, btn, card, download } from './ui.tsx'
+import { Badge, EhrStatus, Modal, btn, card, download, ExportMenu } from './ui.tsx'
 import { exportFhir } from './fhir.ts'
 import { DEFAULT_PREFS, type Prefs } from './Account.tsx'
 
@@ -264,12 +264,10 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
               <button className={btn.secondary + ' py-2.5'} onClick={() => { update({ flagged: !scan.flagged }); notify(scan.flagged ? 'Retake flag removed' : `${scan.name} flagged for retake`) }} aria-pressed={!!scan.flagged}>
                 <RotateCcw className="size-4" /> {scan.flagged ? 'Remove retake flag' : 'Flag for Retake'}
               </button>
-              <button className={btn.secondary + ' py-2.5'} onClick={saveImages}>
-                <ImageDown className="size-4" /> Download eye images (PNG)
-              </button>
-              <button className={btn.secondary + ' py-2.5'} onClick={() => { exportFhir([scan], scan.name.replace(/\W+/g, '_')); notify('FHIR file downloaded: import it into the EHR') }}>
-                <FileDown className="size-4" /> Export to EHR (FHIR)
-              </button>
+              <ExportMenu up className="py-2.5" label="Export this scan" items={[
+                { label: 'EHR file (FHIR)', hint: "Results for the clinic's own record system", onClick: () => { exportFhir([scan], scan.name.replace(/\W+/g, '_')); notify('FHIR file downloaded: import it into the EHR') } },
+                { label: 'Eye images (PNG)', hint: 'Both eyes as shown on screen', onClick: saveImages },
+              ]} />
               {ov === 'retake' && <p className="text-xs text-slate-500">No report for an ungradable scan. Retake it, or refer.</p>}
             </div>
           </div>
