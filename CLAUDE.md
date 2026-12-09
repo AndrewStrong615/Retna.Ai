@@ -399,6 +399,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   an HL7 FHIR R4 bundle per scan or for the queue (`src/fhir.ts`; a file only, nothing sent).
   2026-12-09: referral follow-up (due dates, overdue list, contact log, call-list CSV), unreadable-photo next steps per
   reason, and an "AI Safety & Quality" page (over-read agreement, weekly drift alarm per device, retakes per operator, by age/sex).
+  Round 3 (2026-12-09): last-visit comparison with new-spot rings, next-screening forecast (demo rule), second opinion,
+  patient letter en/es, Care Gaps page, overdue text reminders (logged, never sent), revenue strip; research previews:
+  self-calibration status per device, other-eye check, glaucoma slot, learning-loop corrections CSV.
   Not connected to a scanner yet; answer words follow pi_screen.py. `npm run check` = data self-check. See dashboard/README.md.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.

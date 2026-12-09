@@ -21,10 +21,11 @@ interface Props {
   brightness?: number
   contrast?: number
   className?: string
+  newFrom?: number // ring every lesion drawn after the first newFrom (new since an earlier visit)
 }
 
 type Seg = { x1: number; y1: number; x2: number; y2: number; w: number; vein: boolean }
-type Lesion = { x: number; y: number; s: number; rot: number; kind: 'ma' | 'blot' | 'ex' | 'cws' }
+type Lesion = { x: number; y: number; s: number; rot: number; kind: 'ma' | 'blot' | 'ex' | 'cws'; n: number } // n = the lesion's draw order
 
 function draw(eye: Eye, side: 'OD' | 'OS') {
   const r = rng(eye.seed)
@@ -66,15 +67,15 @@ function draw(eye: Eye, side: 'OD' | 'OS') {
     const a = r() * Math.PI * 2, dist = 8 + r() * 44
     const x = mac.x + Math.cos(a) * dist, y = mac.y + Math.sin(a) * dist * 0.8
     const roll = r()
-    if (roll < 0.35) les.push({ x, y, s: 0.55 + r() * 0.35, rot: 0, kind: 'ma' })
-    else if (roll < 0.65) les.push({ x, y, s: 1.3 + r() * 1.6, rot: r() * 180, kind: 'blot' })
-    else for (let j = 0; j < 3; j++) les.push({ x: x + (r() - 0.5) * 5, y: y + (r() - 0.5) * 4, s: 0.5 + r() * 0.8, rot: 0, kind: 'ex' })
+    if (roll < 0.35) les.push({ x, y, s: 0.55 + r() * 0.35, rot: 0, kind: 'ma', n: i })
+    else if (roll < 0.65) les.push({ x, y, s: 1.3 + r() * 1.6, rot: r() * 180, kind: 'blot', n: i })
+    else for (let j = 0; j < 3; j++) les.push({ x: x + (r() - 0.5) * 5, y: y + (r() - 0.5) * 4, s: 0.5 + r() * 0.8, rot: 0, kind: 'ex', n: i })
   }
-  if (eye.lesions > 20) for (let i = 0; i < 3; i++) les.push({ x: mac.x + (r() - 0.5) * 70, y: mac.y + (r() < 0.5 ? -1 : 1) * (28 + r() * 10), s: 3 + r() * 2, rot: r() * 180, kind: 'cws' })
+  if (eye.lesions > 20) for (let i = 0; i < 3; i++) les.push({ x: mac.x + (r() - 0.5) * 70, y: mac.y + (r() < 0.5 ? -1 : 1) * (28 + r() * 10), s: 3 + r() * 2, rot: r() * 180, kind: 'cws', n: eye.lesions })
   return { disc, mac, segs, les }
 }
 
-export function Retina({ eye, side, mode = 'color', heat = false, brightness = 1, contrast = 1, className = '' }: Props) {
+export function Retina({ eye, side, mode = 'color', heat = false, brightness = 1, contrast = 1, className = '', newFrom }: Props) {
   const id = useId().replace(/[^a-zA-Z0-9]/g, '')
   const g = useMemo(() => draw(eye, side), [eye, side])
   // Heat: where the lesions are; a healthy eye stays almost uncoloured (as on the device).
@@ -157,6 +158,9 @@ export function Retina({ eye, side, mode = 'color', heat = false, brightness = 1
           </g>)}
           {haze > 0 && <circle cx="100" cy="100" r="97" fill="#e8d9c8" opacity={haze} />}
         </g>
+        {newFrom !== undefined && !eye.image && g.les.filter((l) => l.n >= newFrom).map((l, i) => (
+          <circle key={'new' + i} cx={l.x} cy={l.y} r={l.s + 2.2} fill="none" stroke="#22d3ee" strokeWidth="0.8" />
+        ))}
         {heat && !eye.image && heatSpots.map((p, i) => (
           <circle key={i} cx={p.x} cy={p.y} r={p.rr} fill={`url(#heat${id})`} opacity={heatAlpha} style={{ mixBlendMode: 'screen' }} />
         ))}

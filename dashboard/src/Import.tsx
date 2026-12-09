@@ -12,9 +12,9 @@ const MAX_PX = 1024 // photos are shrunk so a few fit in localStorage (~5 MB in 
 
 export function loadImported(): Scan[] {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '[]') as Scan[]
-    // JSON turns dates into text: turn them back.
-    return raw.map((s) => ({ ...s, time: new Date(s.time), signed: s.signed && { ...s.signed, at: new Date(s.signed.at) } }))
+    // JSON turns dates into text: turn every ISO timestamp back into a Date (scan time, sign-off, contacts, second opinion).
+    // A date of birth (YYYY-MM-DD, no time) stays text.
+    return JSON.parse(localStorage.getItem(KEY) ?? '[]', (_, v) => (typeof v === 'string' && /^\d{4}-\d\d-\d\dT/.test(v) ? new Date(v) : v)) as Scan[]
   } catch { return [] }
 }
 export function saveImported(all: Scan[]): boolean {

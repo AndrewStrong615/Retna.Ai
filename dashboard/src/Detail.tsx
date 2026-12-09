@@ -1,11 +1,12 @@
 // The scan workspace: both eyes on the left (image modes, heat map, brightness/contrast),
 // the AI result, codes, note and actions on the right. Report and referral open as modals.
 import { useEffect, useRef, useState } from 'react'
-import { X, FileDown, Send, RotateCcw, CircleAlert, CircleCheck, CircleHelp, Printer, Copy, Lock, Check, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2, PenLine } from 'lucide-react'
+import { X, FileDown, Send, History, UserRoundCheck, Languages, RotateCcw, CircleAlert, CircleCheck, CircleHelp, Printer, Copy, Lock, Check, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, Maximize2, PenLine } from 'lucide-react'
 import { Retina, type Mode } from './Retina.tsx'
-import { overall, age, fmtDate, fmtTime, RESULT_TEXT, RETAKE_FIX, SPECIALISTS, BILL_RATE, type Scan, type Eye, type Result } from './data.ts'
+import { overall, age, fmtDate, fmtTime, RESULT_TEXT, RETAKE_FIX, SPECIALISTS, BILL_RATE, history, nextScreen, eyesDisagree, type Scan, type Eye, type Result } from './data.ts'
 import { Badge, EhrStatus, Modal, btn, card, download, ExportMenu } from './ui.tsx'
 import { exportFhir } from './fhir.ts'
+import { LetterModal } from './Letter.tsx'
 import { DEFAULT_PREFS, type Prefs } from './Account.tsx'
 
 const REVIEWERS = ['Dr. R. Iyer, MD', 'Dr. M. Feldman, DO', 'J. Park, NP']
@@ -99,7 +100,10 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
     }
     setModal('report')
   }
-  const [modal, setModal] = useState<'report' | 'referral' | null>(null)
+  const [modal, setModal] = useState<'report' | 'referral' | 'second' | 'letter' | null>(null)
+  const visits = history(scan)
+  const [compare, setCompare] = useState(false) // show the last visit above today's eyes, new lesions ringed
+  const plan = nextScreen(scan)
   const ov = overall(scan)
   const b = BANNER[ov]
   const c = codes(ov, scan.imported)
@@ -168,12 +172,40 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
               </label>
             </div>
 
+            {compare && visits[0] && (
+              <div className="grid grid-cols-2 gap-3 opacity-90">
+                {([['OD', `Last visit · ${fmtDate(visits[0].time)}`, visits[0].od], ['OS', `Last visit · ${fmtDate(visits[0].time)}`, visits[0].os]] as const).map(([side, label, e]) => (
+                  <EyePanel key={side} side={side} label={label} eye={e} mode={mode} heat={false} bright={bright} contrast={contrast}
+                    zoom={zoom} pan={pan} setPan={setPan} onDouble={() => zoomTo(zoom >= 2.5 ? 1 : 2.5)} />
+                ))}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
-              {([['OD', 'Right eye', scan.od], ['OS', 'Left eye', scan.os]] as const).map(([side, label, e]) => (
-                <EyePanel key={side} side={side} label={label} eye={e} mode={mode} heat={heat} bright={bright} contrast={contrast}
-                  zoom={zoom} pan={pan} setPan={setPan} onDouble={() => zoomTo(zoom >= 2.5 ? 1 : 2.5)} />
+              {([['OD', 'Right eye', scan.od, visits[0]?.od], ['OS', 'Left eye', scan.os, visits[0]?.os]] as const).map(([side, label, e, before]) => (
+                <EyePanel key={side} side={side} label={compare ? 'Today' : label} eye={e} mode={mode} heat={heat} bright={bright} contrast={contrast}
+                  zoom={zoom} pan={pan} setPan={setPan} onDouble={() => zoomTo(zoom >= 2.5 ? 1 : 2.5)} newFrom={compare && before ? before.lesions : undefined} />
               ))}
             </div>
+            {visits.length > 0 && (
+              <div className="rounded-lg border border-slate-800 p-3 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-medium text-slate-200"><History className="size-3.5" /> Change over time</span>
+                  <button onClick={() => setCompare(!compare)} aria-pressed={compare} className="rounded-md bg-slate-800 px-2.5 py-1 font-medium hover:bg-slate-700">{compare ? 'Hide last visit' : 'Compare with last visit'}</button>
+                </div>
+                <table className="mt-2 w-full text-left text-slate-300">
+                  <thead className="text-slate-500"><tr><th className="py-1 font-normal">Visit</th><th className="font-normal">OD</th><th className="font-normal">OS</th></tr></thead>
+                  <tbody>
+                    {[{ time: scan.time, od: scan.od, os: scan.os }, ...visits].map((v, i) => (
+                      <tr key={i} className="border-t border-slate-800">
+                        <td className="py-1">{i === 0 ? 'Today' : fmtDate(v.time)}</td>
+                        {[v.od, v.os].map((e, k) => <td key={k}>{RESULT_TEXT[e.result].short} <span className="text-slate-500">· {e.lesions} spots</span></td>)}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {compare && <p className="mt-2 text-slate-400"><span className="text-cyan-400">Cyan rings</span>: spots that were not there at the last visit ({Math.max(0, scan.od.lesions - visits[0].od.lesions)} OD, {Math.max(0, scan.os.lesions - visits[0].os.lesions)} OS).</p>}
+              </div>
+            )}
 
             {heat && (
               <div className="flex items-center gap-3 text-xs text-slate-400">
@@ -208,6 +240,23 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
                 <div className="mt-0.5 text-slate-600">Next step: {RETAKE_FIX[scan[k].reason!].next}</div>
               </div>
             ))}
+            {eyesDisagree(scan) && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                <div className="font-medium">Other-eye check: the two eyes disagree more than usual <Preview /></div>
+                <div className="mt-0.5">DR is usually in both eyes. Look at the {scan.od.result === 'clear' ? 'OD' : 'OS'} photo again, or treat this patient as unsure.</div>
+              </div>
+            )}
+            {scan.second && (
+              <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium">Second opinion · {scan.second.reader}</span>
+                  {scan.second.grade ? <Badge result={scan.second.grade} /> : <span className="text-xs text-slate-500">Waiting for the read…</span>}
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500">
+                  Sent {fmtTime(scan.second.sent)}{scan.second.at && ` · read ${fmtTime(scan.second.at)}`}{scan.second.grade && (scan.second.grade === ov ? ' · agrees with the AI' : ' · differs from the AI: saved for the learning loop')}
+                </div>
+              </div>
+            )}
             {scan.flagged && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
                 Flagged for retake. The scanner will ask for this patient again on its next sync.
@@ -269,6 +318,20 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
                 </div>
               </div>
             )}
+            {!scan.imported && (
+              <div className={`${card} divide-y divide-slate-100 text-sm`}>
+                <div className="p-4">
+                  <div className="text-xs font-medium text-slate-500">Next screening (risk forecast, demo rule)</div>
+                  <div className="mt-1 font-semibold">{plan.months ? `In ${plan.months} months · ${fmtDate(new Date(+scan.time + plan.months * 30.44 * 864e5))}` : 'Set by the eye doctor'}</div>
+                  <ul className="mt-1 list-disc pl-4 text-xs text-slate-500">{plan.why.map((w) => <li key={w}>{w}</li>)}</ul>
+                  {scan.labs && <div className="mt-1 text-xs text-slate-400">On file: HbA1c {scan.labs.a1c}% · {scan.labs.dmYears} y diabetes · BP {scan.labs.sbp} systolic</div>}
+                </div>
+                <div className="p-4">
+                  <div className="text-xs font-medium text-slate-500">Glaucoma suspect <Preview /></div>
+                  <div className="mt-1 text-slate-600">No answer yet: the glaucoma model is still being trained. This slot will show it on the same photos.</div>
+                </div>
+              </div>
+            )}
             <div className="flex flex-col gap-2">
               <button className={btn.primary + ' py-2.5'} onClick={openReport} disabled={ov === 'retake'}>
                 <FileDown className="size-4" /> Download Signed EHR PDF Report
@@ -279,6 +342,10 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
               <button className={btn.secondary + ' py-2.5'} onClick={() => { update({ flagged: !scan.flagged }); notify(scan.flagged ? 'Retake flag removed' : `${scan.name} flagged for retake`) }} aria-pressed={!!scan.flagged}>
                 <RotateCcw className="size-4" /> {scan.flagged ? 'Remove retake flag' : 'Flag for Retake'}
               </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button className={btn.secondary + ' py-2.5'} onClick={() => setModal('second')} disabled={!!scan.second && !scan.second.grade}><UserRoundCheck className="size-4" /> Second opinion</button>
+                <button className={btn.secondary + ' py-2.5'} onClick={() => setModal('letter')}><Languages className="size-4" /> Patient letter</button>
+              </div>
               <ExportMenu up className="py-2.5" label="Export this scan" items={[
                 { label: 'EHR file (FHIR)', hint: "Results for the clinic's own record system", onClick: () => { exportFhir([scan], scan.name.replace(/\W+/g, '_')); notify('FHIR file downloaded: import it into the EHR') } },
                 { label: 'Eye images (PNG)', hint: 'Both eyes as shown on screen', onClick: saveImages },
@@ -293,6 +360,14 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
         <ReportModal scan={scan} clinic={clinic} note={note} reviewer={reviewer} onClose={() => setModal(null)}
           onExport={() => { update({ ehr: 'exported' }); setModal(null); notify(`Report sent to EHR for ${scan.name}`) }} />
       )}
+      {modal === 'letter' && <LetterModal scan={scan} clinic={clinic} onClose={() => setModal(null)} />}
+      {modal === 'second' && <SecondModal onClose={() => setModal(null)} onSend={(reader) => {
+        const sent = new Date()
+        update({ second: { reader, sent } }); setModal(null); notify(`Sent to ${reader} for a second opinion`)
+        // Demo: the remote reader answers a few seconds later. Unsure scans get a firm call; otherwise they agree.
+        const grade: Result = ov === 'unsure' ? (scan.od.seed % 2 ? 'refer' : 'clear') : ov
+        setTimeout(() => { update({ second: { reader, sent, grade, at: new Date() } }); notify(`${reader} read ${scan.name}: ${RESULT_TEXT[grade].short}`) }, 4000)
+      }} />}
       {modal === 'referral' && <ReferralModal scan={scan} onClose={() => setModal(null)} onSent={() => { update({ referral: 'sent' }); notify('Encrypted referral link created') }} />}
     </div>
   )
@@ -301,9 +376,10 @@ export function Detail({ scan, clinic, onClose, update, nav, onNav, notify, pref
 interface EyeProps {
   side: string; label: string; eye: Eye; mode: Mode; heat: boolean; bright: number; contrast: number
   zoom: number; pan: { x: number; y: number }; setPan: (p: { x: number; y: number }) => void; onDouble: () => void
+  newFrom?: number
 }
 
-function EyePanel({ side, label, eye, mode, heat, bright, contrast, zoom, pan, setPan, onDouble }: EyeProps) {
+function EyePanel({ side, label, eye, mode, heat, bright, contrast, zoom, pan, setPan, onDouble, newFrom }: EyeProps) {
   const low = eye.gradability < 60
   const drag = useRef<{ x: number; y: number; px: number; py: number; w: number } | null>(null)
   const lim = 50 - 50 / zoom // furthest pan (percent) that keeps the picture filling the tile
@@ -320,7 +396,7 @@ function EyePanel({ side, label, eye, mode, heat, bright, contrast, zoom, pan, s
         onPointerMove={(e) => { const d = drag.current; if (d) setPan({ x: clamp(d.px + ((e.clientX - d.x) / d.w) * 100 / zoom), y: clamp(d.py + ((e.clientY - d.y) / d.w) * 100 / zoom) }) }}
         onPointerUp={() => { drag.current = null }}>
         <div style={{ transform: `scale(${zoom}) translate(${pan.x}%, ${pan.y}%)`, transition: drag.current ? 'none' : 'transform 120ms ease-out' }}>
-          <Retina eye={eye} side={side as 'OD' | 'OS'} mode={mode} heat={heat && eye.result !== 'retake'} brightness={bright} contrast={contrast} className="block aspect-square w-full" />
+          <Retina eye={eye} side={side as 'OD' | 'OS'} mode={mode} heat={heat && eye.result !== 'retake'} brightness={bright} contrast={contrast} className="block aspect-square w-full" newFrom={newFrom} />
         </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
@@ -469,6 +545,27 @@ function ReferralModal({ scan, onClose, onSent }: { scan: Scan; onClose: () => v
             <p className="mt-1 text-xs text-amber-800">Demo: the link is made up and nothing is sent.</p>
           </div>
         )}
+      </div>
+    </Modal>
+  )
+}
+
+const Preview = () => <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 align-middle text-[10px] font-medium tracking-wide text-slate-500 uppercase">Research preview</span>
+
+// Teleretinal second opinion: a remote eye doctor grades the photos and the grade comes back here (demo: simulated).
+function SecondModal({ onClose, onSend }: { onClose: () => void; onSend: (reader: string) => void }) {
+  const [to, setTo] = useState(SPECIALISTS[0].name)
+  return (
+    <Modal title="Ask a remote eye doctor" onClose={onClose}>
+      <div className="space-y-3 p-5">
+        {SPECIALISTS.map((s) => (
+          <label key={s.id} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 text-sm ${to === s.name ? 'border-teal-600 bg-teal-50/40' : 'border-slate-200'}`}>
+            <input type="radio" name="reader" checked={to === s.name} onChange={() => setTo(s.name)} className="mt-0.5 accent-teal-600" />
+            <span><span className="font-medium">{s.name}</span><span className="block text-xs text-slate-500">{s.org}</span></span>
+          </label>
+        ))}
+        <p className="text-xs text-slate-500">Sends both photos and the AI answer. Demo: the read comes back in a few seconds; nothing leaves this browser.</p>
+        <button className={btn.primary + ' w-full'} onClick={() => onSend(to)}><UserRoundCheck className="size-4" /> Send for a read</button>
       </div>
     </Modal>
   )

@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
-  ScanEye, Archive, Send, Receipt, Cpu, Search, ChevronDown, Check, Download, Printer, Wifi, WifiOff, BatteryCharging, ChevronRight, ArrowUpDown, Phone, ShieldCheck, CircleCheck, Settings as Gear, LogOut, ImagePlus,
+  ScanEye, Archive, Send, Receipt, Cpu, Search, ChevronDown, Check, Download, Printer, Wifi, WifiOff, BatteryCharging, ChevronRight, ArrowUpDown, Phone, ShieldCheck, MessageSquareText, UserSearch, CircleCheck, Settings as Gear, LogOut, ImagePlus,
 } from 'lucide-react'
 import {
   TODAY_SCANS, ARCHIVE_SCANS, CLINICS, DEVICES, HEDIS, MONTH_BILLABLE, BILL_RATE, RESULT_TEXT,
   overall, age, billingRows, PRIORITY, fmtDate, fmtTime, type Scan, type Result, type Referral,
-  DUE_DAYS, due, daysLate,
+  DUE_DAYS, due, daysLate, eyesDisagree, CARE_GAPS, CALIB_MIN, toGoal, billable, type Gap,
 } from './data.ts'
 import { Badge, EhrStatus, Modal, btn, card, downloadCsv, ExportMenu, PageTitle, Kpi, strip, th, td } from './ui.tsx'
 import { Safety } from './Safety.tsx'
@@ -14,13 +14,14 @@ import { ImportModal, loadImported, saveImported } from './Import.tsx'
 import { Detail } from './Detail.tsx'
 import { AuthScreen, Settings, store, initials, DEFAULT_PREFS, type User, type Prefs } from './Account.tsx'
 
-type Tab = 'queue' | 'archive' | 'referrals' | 'safety' | 'billing' | 'fleet' | 'settings'
+type Tab = 'queue' | 'archive' | 'referrals' | 'gaps' | 'safety' | 'billing' | 'fleet' | 'settings'
 const TABS: { id: Tab; label: string; icon: typeof ScanEye }[] = [
   { id: 'queue', label: 'Scan Queue (Today)', icon: ScanEye },
   { id: 'archive', label: 'Patient Archive', icon: Archive },
   { id: 'referrals', label: 'Referrals & Follow-up', icon: Send },
+  { id: 'gaps', label: 'Care Gaps', icon: UserSearch },
   { id: 'safety', label: 'AI Safety & Quality', icon: ShieldCheck },
-  { id: 'billing', label: 'Billing & HEDIS Reports', icon: Receipt },
+  { id: 'billing', label: 'Revenue & HEDIS', icon: Receipt },
   { id: 'fleet', label: 'Device Fleet', icon: Cpu },
   { id: 'settings', label: 'Settings', icon: Gear },
 ]
@@ -83,9 +84,10 @@ function Dashboard({ user, onUser, onSignOut }: { user: User; onUser: (u: User) 
           <div className="mx-auto max-w-7xl p-4 sm:p-6">
             {tab === 'queue' && <Queue scans={today} onOpen={setOpen} onImport={() => setImporting(true)} />}
             {tab === 'archive' && <ArchiveView scans={scans} onOpen={setOpen} />}
-            {tab === 'referrals' && <Referrals scans={scans} onOpen={setOpen} update={update} notify={setToast} />}
-            {tab === 'billing' && <Billing today={today} notify={setToast} />}
-            {tab === 'safety' && <Safety scans={scans} onOpen={setOpen} />}
+            {tab === 'referrals' && <Referrals scans={scans} onOpen={setOpen} update={update} notify={setToast} clinic={clinic} />}
+            {tab === 'gaps' && <CareGaps notify={setToast} clinic={clinic} />}
+            {tab === 'billing' && <Billing today={today} notify={setToast} onGaps={() => setTab('gaps')} />}
+            {tab === 'safety' && <Safety scans={scans} onOpen={setOpen} notify={setToast} />}
             {tab === 'fleet' && <Fleet />}
             {tab === 'settings' && <Settings user={user} prefs={prefs} notify={setToast} onSignOut={onSignOut}
               onSave={(u) => { onUser(u); setClinic(u.clinic) }} onPrefs={(p) => { store.set('prefs', p); setPrefs(p) }} />}
@@ -242,7 +244,7 @@ function Queue({ scans, onOpen, onImport }: { scans: Scan[]; onOpen: (id: string
                   <td className={`${td} text-slate-600`}>{fmtTime(s.time)}</td>
                   <td className={td}><EyeCell result={s.od.result} /></td>
                   <td className={td}><EyeCell result={s.os.result} /></td>
-                  <td className={td}><Badge result={overall(s)} />{s.flagged && <div className="mt-1 text-xs text-amber-700">Retake flagged</div>}</td>
+                  <td className={td}><Badge result={overall(s)} />{s.flagged && <div className="mt-1 text-xs text-amber-700">Retake flagged</div>}{eyesDisagree(s) && <div className="mt-1 text-xs text-amber-700">Eyes disagree</div>}</td>
                   <td className={td}><EhrStatus ehr={s.ehr} /></td>
                   <td className={`${td} text-right`}>
                     <button className={(s.ehr === 'exported' ? btn.secondary : btn.primary) + ' py-1.5'} onClick={(e) => { e.stopPropagation(); onOpen(s.id) }}>
@@ -340,7 +342,8 @@ function RefStatus({ r }: { r: Referral }) {
   return <span className={`text-sm ${r === 'none' ? 'text-slate-400' : r === 'seen' ? 'text-green-700' : 'text-slate-700'}`}>{REF_TEXT[r]}</span>
 }
 
-function Referrals({ scans, onOpen, update, notify }: { scans: Scan[]; onOpen: (id: string) => void; update: (id: string, p: Partial<Scan>) => void; notify: (m: string) => void }) {
+function Referrals({ scans, onOpen, update, notify, clinic }: { scans: Scan[]; onOpen: (id: string) => void; update: (id: string, p: Partial<Scan>) => void; notify: (m: string) => void; clinic: string }) {
+  const [texting, setTexting] = useState(false)
   const [f, setF] = useState<'open' | 'overdue' | 'seen' | 'all'>('open')
   const [logging, setLogging] = useState<Scan | null>(null)
   const all = scans.filter((s) => s.referral !== 'none' || DUE_DAYS[overall(s)] !== undefined)
@@ -358,7 +361,10 @@ function Referrals({ scans, onOpen, update, notify }: { scans: Scan[]; onOpen: (
   return (
     <>
       <PageTitle title="Referrals & follow-up" sub="Every refer, unsure and ungradable scan until the patient is seen by eye care">
-        <button className={btn.secondary} onClick={callList} disabled={!overdue.length}><Download className="size-4" /> Export call list</button>
+        <div className="flex flex-wrap gap-2">
+          <button className={btn.secondary} onClick={() => setTexting(true)} disabled={!overdue.length}><MessageSquareText className="size-4" /> Text overdue patients</button>
+          <button className={btn.secondary} onClick={callList} disabled={!overdue.length}><Download className="size-4" /> Export call list</button>
+        </div>
       </PageTitle>
       <div className={`${strip} sm:grid-cols-4`}>
         <Kpi label="Open (not yet seen)" value={String(open.length)} />
@@ -407,6 +413,12 @@ function Referrals({ scans, onOpen, update, notify }: { scans: Scan[]; onOpen: (
           </table>
         </div>
       </div>
+      {texting && <TextModal names={overdue.map((s) => s.name)} onClose={() => setTexting(false)}
+        message={(first) => `Hi ${first}, this is ${clinic}. Your eye photos showed you need to see an eye doctor. Please call us at (303) 555-0100 to book. Reply STOP to opt out.`}
+        onQueue={() => {
+          for (const s of overdue) update(s.id, { contacts: [...(s.contacts ?? []), { at: new Date(), what: 'Text reminder (demo, not sent)' }] })
+          notify(`${overdue.length} text reminders logged (demo: nothing was sent)`); setTexting(false)
+        }} />}
       {logging && <ContactModal scan={logging} onClose={() => setLogging(null)} onSave={(what, referral) => {
         update(logging.id, { contacts: [...(logging.contacts ?? []), { at: new Date(), what }], ...(referral && { referral }) })
         notify(`Logged for ${logging.name}: ${what}`); setLogging(null)
@@ -439,9 +451,10 @@ function ContactModal({ scan, onClose, onSave }: { scan: Scan; onClose: () => vo
   )
 }
 
-function Billing({ today, notify }: { today: Scan[]; notify: (m: string) => void }) {
+function Billing({ today, notify, onGaps }: { today: Scan[]; notify: (m: string) => void; onGaps: () => void }) {
   const rows = useMemo(() => billingRows(today), [today])
   const pct = Math.round((HEDIS.screened / HEDIS.registry) * 100)
+  const waiting = today.filter((s) => billable(s) && !s.signed && s.ehr === 'review').length
   const month = new Date().toLocaleDateString([], { month: 'long', year: 'numeric' })
   function csv() {
     downloadCsv(`cpt92229_batch_${new Date().toISOString().slice(0, 7)}_DEMO.csv`, [['date', 'patient', 'mrn', 'cpt', 'ai_result', 'amount_usd'],
@@ -450,12 +463,19 @@ function Billing({ today, notify }: { today: Scan[]; notify: (m: string) => void
   }
   return (
     <>
-      <PageTitle title="Billing & HEDIS reports" sub={`CPT 92229 batch for ${month}`}>
+      <PageTitle title="Revenue & HEDIS" sub={`CPT 92229 batch for ${month}`}>
         <div className="flex gap-2">
           <button className={btn.secondary} onClick={csv}><Download className="size-4" /> Export CSV</button>
           <button className={btn.secondary} onClick={() => print()}><Printer className="size-4" /> Export PDF</button>
         </div>
       </PageTitle>
+      {/* Revenue view: what was billed, what is waiting, what can never be billed, and the quality score, in one strip. */}
+      <div className={`${strip} lg:grid-cols-4`}>
+        <Kpi label="Billed this month (CPT 92229)" value={`$${(MONTH_BILLABLE * BILL_RATE).toLocaleString()}`} note={`${MONTH_BILLABLE} scans`} />
+        <Kpi label="Waiting for sign-off" value={`$${(waiting * BILL_RATE).toLocaleString()}`} note={`${waiting} scans today: sign to bill`} />
+        <Kpi label="Not billable today" value={String(today.length - today.filter(billable).length)} note="ungradable or imported" />
+        <Kpi label="HEDIS eye exam" value={`${pct}%`} note={`${toGoal()} more to reach 80%`} />
+      </div>
       <div className="mb-5 grid gap-4 lg:grid-cols-3">
         <div className={`${card} p-4 lg:col-span-2`}>
           <div className="flex items-baseline justify-between">
@@ -470,7 +490,7 @@ function Billing({ today, notify }: { today: Scan[]; notify: (m: string) => void
             <div className="h-full rounded-full bg-teal-600" style={{ width: pct + '%' }} />
             <div className="absolute top-[-3px] h-4 w-px bg-slate-400" style={{ left: '80%' }} title="Goal" />
           </div>
-          <p className="mt-3 text-xs text-slate-500">{HEDIS.registry - HEDIS.screened} patients still have an open care gap this year.</p>
+          <p className="mt-3 text-xs text-slate-500">{HEDIS.registry - HEDIS.screened} patients still have an open care gap this year. <button onClick={onGaps} className="font-medium text-teal-700 hover:underline">See who</button></p>
         </div>
         <div className={`${card} p-4`}>
           <h2 className="text-sm font-semibold">This month</h2>
@@ -506,6 +526,75 @@ function Billing({ today, notify }: { today: Scan[]; notify: (m: string) => void
   )
 }
 
+// Text reminders: preview the message, then log it on each patient. Demo: nothing is sent (needs a backend and a HIPAA-signed SMS vendor).
+function TextModal({ names, message, onQueue, onClose }: { names: string[]; message: (first: string) => string; onQueue: () => void; onClose: () => void }) {
+  return (
+    <Modal title={`Text ${names.length} patient${names.length === 1 ? '' : 's'}`} onClose={onClose}>
+      <div className="space-y-3 p-5 text-sm">
+        <div className="rounded-2xl rounded-bl-sm bg-slate-100 p-3">{message(names[0]?.split(' ')[0] ?? '')}</div>
+        <p className="text-xs text-slate-500">Each patient gets their own first name. To: {names.slice(0, 4).join(', ')}{names.length > 4 && ` and ${names.length - 4} more`}.</p>
+        <p className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-900">Demo: no text is sent. A real version needs a server and an SMS service that signs a HIPAA agreement.</p>
+        <button className={btn.primary + ' w-full'} onClick={onQueue}><MessageSquareText className="size-4" /> Log reminders (demo)</button>
+      </div>
+    </Modal>
+  )
+}
+
+// Care gaps: diabetic patients with no eye exam this year, those with a primary care visit booked first (screen them then).
+function CareGaps({ notify, clinic }: { notify: (m: string) => void; clinic: string }) {
+  const [texted, setTexted] = useState<Set<string>>(new Set())
+  const [texting, setTexting] = useState(false)
+  const [q, setQ] = useState('')
+  const rows = CARE_GAPS.filter((g) => !q || (g.name + ' ' + g.mrn).toLowerCase().includes(q.trim().toLowerCase()))
+    .sort((a, b) => (a.visit ? +a.visit : Infinity) - (b.visit ? +b.visit : Infinity) || (a.lastEye ? +a.lastEye : 0) - (b.lastEye ? +b.lastEye : 0))
+  const todo = rows.filter((g) => !g.visit && !texted.has(g.mrn))
+  const csv = () => {
+    downloadCsv(`care_gaps_${new Date().toISOString().slice(0, 10)}_DEMO.csv`, [['patient', 'mrn', 'dob', 'phone', 'last_eye_exam', 'next_visit'],
+      ...rows.map((g) => [g.name, g.mrn, g.dob, g.phone, g.lastEye?.toISOString().slice(0, 10) ?? 'never', g.visit?.toISOString().slice(0, 10) ?? ''])])
+    notify(`Care-gap list exported (${rows.length} patients)`)
+  }
+  const last = (g: Gap) => (g.lastEye ? fmtDate(g.lastEye) : <span className="text-red-700">Never</span>)
+  return (
+    <>
+      <PageTitle title="Care gaps" sub="Diabetic patients on the registry with no eye exam this year">
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          <SearchBox value={q} onChange={setQ} placeholder="Search name or MRN" />
+          <button className={btn.secondary} onClick={() => setTexting(true)} disabled={!todo.length}><MessageSquareText className="size-4" /> Text the rest</button>
+          <button className={btn.secondary} onClick={csv}><Download className="size-4" /> Export list</button>
+        </div>
+      </PageTitle>
+      <div className={`${strip} lg:grid-cols-4`}>
+        <Kpi label="Open care gaps" value={String(CARE_GAPS.length)} note={`of ${HEDIS.registry} on the registry`} />
+        <Kpi label="Visit booked in 30 days" value={String(CARE_GAPS.filter((g) => g.visit).length)} note="scan them at that visit" />
+        <Kpi label="Never had an eye exam" value={String(CARE_GAPS.filter((g) => !g.lastEye).length)} />
+        <Kpi label="Needed to reach 80%" value={String(toGoal())} note={`now ${Math.round((HEDIS.screened / HEDIS.registry) * 100)}%`} />
+      </div>
+      <div className={`${card} relative overflow-x-auto`}>
+        <table className="w-full text-sm">
+          <thead className="border-b border-slate-200 bg-slate-50/60">
+            <tr><th className={th}>Patient</th><th className={th}>Age</th><th className={th}>Last eye exam</th><th className={th}>Next primary care visit</th><th className={th}>Phone</th><th className={th}>Outreach</th></tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {rows.map((g) => (
+              <tr key={g.mrn}>
+                <td className={td}><div className="font-medium">{g.name}</div><div className="text-xs text-slate-500">{g.mrn}</div></td>
+                <td className={td}>{age(g.dob)}</td>
+                <td className={td}>{last(g)}</td>
+                <td className={td}>{g.visit ? <span className="font-medium text-teal-700">{fmtDate(g.visit)} · scan then</span> : <span className="text-slate-400">None booked</span>}</td>
+                <td className={`${td} text-slate-600`}>{g.phone}</td>
+                <td className={`${td} text-slate-600`}>{texted.has(g.mrn) ? 'Texted (demo)' : g.visit ? 'Flag on the visit' : 'Not contacted'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {texting && <TextModal names={todo.map((g) => g.name)} onClose={() => setTexting(false)}
+        message={(first) => `Hi ${first}, this is ${clinic}. Your yearly diabetic eye check is due. It takes 5 minutes, no eye drops. Call (303) 555-0100 to book. Reply STOP to opt out.`}
+        onQueue={() => { setTexted(new Set([...texted, ...todo.map((g) => g.mrn)])); notify(`${todo.length} text reminders logged (demo: nothing was sent)`); setTexting(false) }} />}
+    </>
+  )
+}
+
 function Fleet() {
   const S = {
     online: ['Online', 'bg-green-600', Wifi],
@@ -515,6 +604,12 @@ function Fleet() {
   return (
     <>
       <PageTitle title="Device fleet" sub="Handheld scanners registered to this clinic" />
+      <p className={`${card} mb-4 p-4 text-sm text-slate-600`}>
+        <strong className="font-semibold text-slate-900">Clinic self-calibration (research preview).</strong> A new camera shifts the AI's scores.
+        Each scanner re-measures its internal statistics on {CALIB_MIN} of the clinic's own photos, with no grades needed (AdaBN).
+        In this project's test on another clinic's camera (IDRiD), it raised the share of healthy eyes cleared from 40% to 75% while
+        still catching 96% of sick eyes. Not yet tested on Aetheris photos.
+      </p>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {DEVICES.map((d) => {
           const [label, dot, Icon] = S[d.status]
@@ -537,7 +632,21 @@ function Fleet() {
                 <dt className="text-slate-500">Software</dt><dd>{d.software}{d.software !== 'v0.4.2' && <span className="ml-1 text-amber-700">· update</span>}</dd>
                 <dt className="text-slate-500">Storage used</dt><dd>{d.storage}%</dd>
               </dl>
-              <div className="mt-4 flex items-center gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500">
+              <div className="mt-4 border-t border-slate-100 pt-3 text-sm">
+                <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                  <span>Clinic self-calibration</span>
+                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] tracking-wide uppercase">Research preview</span>
+                </div>
+                {d.calib.on
+                  ? <p className="mt-1 text-green-700">Calibrated to this clinic on {d.calib.on} from {d.calib.photos} ungraded photos</p>
+                  : <>
+                    <div className="mt-1.5 h-1.5 rounded-full bg-slate-100" role="progressbar" aria-valuenow={d.calib.photos} aria-valuemin={0} aria-valuemax={CALIB_MIN} aria-label="Set-up photos collected">
+                      <div className="h-full rounded-full bg-teal-600" style={{ width: `${Math.min(100, (d.calib.photos / CALIB_MIN) * 100)}%` }} />
+                    </div>
+                    <p className="mt-1 text-slate-600">{d.calib.photos} of {CALIB_MIN} set-up photos. Uses the factory settings until then.</p>
+                  </>}
+              </div>
+              <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500">
                 <Icon className="size-4" aria-hidden /> {d.status === 'offline' ? 'Not seen since last sync; check power and Wi-Fi' : 'Light-safety self-test passed in the last 24 h'}
               </div>
             </div>

@@ -34,7 +34,49 @@ export interface Scan {
   imported?: boolean // photos added by hand, not screened by a scanner (no AI answer, not billed)
   overread?: Result // the clinician's own answer at sign-off; differs from overall() = a disagreement with the AI
   contacts?: { at: Date; what: string }[] // follow-up calls / letters for this referral, oldest first
+  labs?: { a1c: number; dmYears: number; sbp: number } // from the clinic's record (mock): HbA1c %, years with diabetes, systolic BP
+  second?: { reader: string; sent: Date; grade?: Result; at?: Date } // remote eye doctor's read (teleretinal second opinion)
 }
+
+// Mock labs, the same on every load: HbA1c 6-11%, 1-25 years of diabetes, systolic BP 115-175.
+function labs(seed: number) {
+  const r = rng(seed)
+  return { a1c: Math.round((6 + r() * 5) * 10) / 10, dmYears: 1 + Math.floor(r() * 25), sbp: 115 + Math.floor(r() * 60) }
+}
+
+// Earlier visits for a scanned patient (mock): the same eyes a year and two years ago, with fewer lesions.
+// Retina.tsx draws lesions in a fixed order from the eye's seed, so the first n lesions of an earlier visit are the
+// same spots today: lesions past that count are new since that visit.
+export interface Visit { time: Date; od: Eye; os: Eye }
+const GRADE = (n: number): [Result, string] => n >= 10 ? ['refer', 'Moderate NPDR suspected'] : n >= 3 ? ['unsure', 'Borderline — possible mild NPDR'] : ['clear', 'No referable DR']
+export function history(s: Scan): Visit[] {
+  if (s.imported) return []
+  const back = (e: Eye, f: number): Eye => {
+    const lesions = Math.floor(e.lesions * f), [result, finding] = GRADE(lesions)
+    return { ...e, lesions, result, finding, gradability: 90 + (e.seed % 8), haze: false, reason: undefined }
+  }
+  return [1, 2].map((y) => ({ time: new Date(+s.time - y * 365 * 864e5), od: back(s.od, y === 1 ? 0.5 : 0), os: back(s.os, y === 1 ? 0.5 : 0) }))
+}
+
+// When to screen next (demo rule, NOT validated). Modelled on risk-based recall (Liverpool RCE, Diabetologia 2017):
+// the result, the last visit and HbA1c / diabetes duration / blood pressure. Every reason is shown to the clinician.
+export function nextScreen(s: Scan): { months: number | null; why: string[] } {
+  const ov = overall(s)
+  if (ov !== 'clear') return { months: null, why: ['Not clear today: the eye doctor sets the next exam'] }
+  if (!s.labs) return { months: 12, why: ['No HbA1c or blood pressure on file: yearly by default'] }
+  const { a1c, dmYears, sbp } = s.labs
+  const risk = [a1c >= 9 && `HbA1c ${a1c}% (9 or more)`, sbp >= 160 && `Systolic BP ${sbp} (160 or more)`, dmYears >= 15 && `${dmYears} years with diabetes (15 or more)`]
+    .filter((x): x is string => !!x)
+  const lastClear = history(s).slice(0, 1).every((v) => overall(v) === 'clear')
+  if (risk.length >= 2) return { months: 6, why: risk }
+  if (risk.length) return { months: 12, why: risk }
+  if (lastClear && a1c < 8) return { months: 24, why: ['Clear today and at the last visit', `HbA1c ${a1c}% (under 8)`, 'BP and diabetes duration not high'] }
+  return { months: 12, why: [lastClear ? `HbA1c ${a1c}% (8 to 9)` : 'Last visit was not clear'] }
+}
+
+// Other-eye check (research preview): DR is usually in both eyes, so one clear eye next to one referable eye is unusual.
+export const eyesDisagree = (s: Pick<Scan, 'od' | 'os'>) =>
+  [s.od.result, s.os.result].includes('clear') && [s.od.result, s.os.result].includes('refer') && Math.abs(s.od.lesions - s.os.lesions) >= 12
 
 // Why a photo could not be read, and what to do next (real programs lose 20-30% of patients here).
 export type RetakeReason = 'small_pupil' | 'cataract' | 'blur' | 'glare'
@@ -145,7 +187,7 @@ function mrn(i: number) {
 
 export const TODAY_SCANS: Scan[] = TODAY.map(([name, dob, sex, h, m, od, os, ehr, referral], i) => ({
   id: 'T' + i, name, mrn: mrn(i), dob, sex, time: at(0, h, m), od, os, ehr, referral,
-  operator: OPS[i % 3], device: 'Pi-Scanner #01',
+  operator: OPS[i % 3], device: 'Pi-Scanner #01', labs: labs(od.seed),
 }))
 
 // Older scans for the archive and referrals pages, generated once from a fixed seed.
@@ -183,6 +225,7 @@ function archive(): Scan[] {
       ehr: res === 'retake' ? 'review' : 'exported',
       referral: res === 'refer' || res === 'unsure' ? refs[Math.min(3, Math.floor(i / 6))] : 'none',
       operator: OPS[i % 3],
+      labs: labs(od.seed),
       device: i % 4 === 3 ? 'Pi-Scanner #02' : 'Pi-Scanner #01',
       // Signed earlier with the clinician agreeing; a few disagreements are set just below.
       overread: res === 'retake' ? undefined : res,
@@ -207,10 +250,12 @@ export const SPECIALISTS = [
 export const CLINICS = ['Lakewood Primary Care Clinic', 'Golden Family Health', 'Arvada Community Clinic']
 
 export const DEVICES = [
-  { id: 'Pi-Scanner #01', status: 'online' as const, sync: '2m ago', room: 'Exam room 3', model: 'rig1 · 1 view', software: 'v0.4.2', scansToday: 13, scansMonth: 118, storage: 34 },
-  { id: 'Pi-Scanner #02', status: 'charging' as const, sync: '3h ago', room: 'Nurse station', model: 'rig1 · 1 view', software: 'v0.4.2', scansToday: 1, scansMonth: 24, storage: 12 },
-  { id: 'Pi-Scanner #03', status: 'offline' as const, sync: '6 days ago', room: 'Satellite office', model: 'rig1 · 1 view', software: 'v0.3.9', scansToday: 0, scansMonth: 0, storage: 71 },
+  { id: 'Pi-Scanner #01', status: 'online' as const, sync: '2m ago', room: 'Exam room 3', model: 'rig1 · 1 view', software: 'v0.4.2', scansToday: 13, scansMonth: 118, storage: 34, calib: { photos: 214, on: '2026-11-30' } },
+  { id: 'Pi-Scanner #02', status: 'charging' as const, sync: '3h ago', room: 'Nurse station', model: 'rig1 · 1 view', software: 'v0.4.2', scansToday: 1, scansMonth: 24, storage: 12, calib: { photos: 87, on: null } },
+  { id: 'Pi-Scanner #03', status: 'offline' as const, sync: '6 days ago', room: 'Satellite office', model: 'rig1 · 1 view', software: 'v0.3.9', scansToday: 0, scansMonth: 0, storage: 71, calib: { photos: 0, on: null } },
 ]
+// Clinic self-calibration (AdaBN, research preview): ungraded set-up photos needed before a device uses its own settings.
+export const CALIB_MIN = 200
 
 // Drift watch: each device's weekly answer mix for the last 8 weeks (mock; oldest first).
 // Pi-Scanner #02's retake share jumps in the last week, as a smudged lens or a new operator would cause.
@@ -246,6 +291,22 @@ export const OPERATOR_QUALITY = [
 
 // HEDIS "Eye Exam for Patients With Diabetes": registry size and patients screened this year (mock).
 export const HEDIS = { registry: 420, screened: 328 } // 78%
+
+// Care gaps: diabetic patients on the registry with no eye exam this year (mock, one row per open gap).
+export interface Gap { name: string; mrn: string; dob: string; phone: string; lastEye: Date | null; visit: Date | null }
+export const CARE_GAPS: Gap[] = (() => {
+  const r = rng(55)
+  return Array.from({ length: HEDIS.registry - HEDIS.screened }, (_, i): Gap => ({
+    name: FIRST[(i * 5) % FIRST.length] + ' ' + LAST[(i * 11 + 3) % LAST.length],
+    mrn: mrn(400 + i),
+    dob: `${1945 + Math.floor(r() * 45)}-${String(1 + Math.floor(r() * 12)).padStart(2, '0')}-${String(1 + Math.floor(r() * 28)).padStart(2, '0')}`,
+    phone: `(303) 555-01${String(i % 100).padStart(2, '0')}`,
+    lastEye: r() < 0.2 ? null : at(380 + Math.floor(r() * 700), 9, 0),
+    visit: r() < 0.3 ? at(-1 - Math.floor(r() * 30), 9 + Math.floor(r() * 8), 0) : null, // primary care visit booked: screen then
+  }))
+})()
+// Patients still to screen to reach a HEDIS goal (share of the registry).
+export const toGoal = (goal = 0.8) => Math.max(0, Math.ceil(goal * HEDIS.registry) - HEDIS.screened)
 
 // Billing batch for this month: today's billable scans plus earlier ones, 129 in all (= $6,450 at $50).
 export const MONTH_BILLABLE = 129

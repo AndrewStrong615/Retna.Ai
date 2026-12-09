@@ -1,9 +1,9 @@
 // AI safety & quality: is the AI still working at this clinic? Over-read agreement, weekly drift per device,
 // ungradable photos per operator, and the same numbers by age and sex. Demo data (see data.ts).
-import { TriangleAlert } from 'lucide-react'
-import { DEVICES, WEEKS, OPERATOR_QUALITY, RETAKE_FIX, RESULT_TEXT, overall, agreement, drift, age, fmtDate,
+import { TriangleAlert, Download } from 'lucide-react'
+import { DEVICES, WEEKS, OPERATOR_QUALITY, RETAKE_FIX, RESULT_TEXT, overall, agreement, drift, age, fmtDate, eyesDisagree,
   type Scan, type Share, type RetakeReason } from './data.ts'
-import { Badge, PageTitle, Kpi, strip, th, td, card, btn } from './ui.tsx'
+import { Badge, PageTitle, Kpi, strip, th, td, card, btn, downloadCsv } from './ui.tsx'
 
 const SHARES: Share[] = ['refer', 'unsure', 'retake']
 const pct = (x: number) => `${Math.round(x * 100)}%`
@@ -14,7 +14,7 @@ const ADVICE: Record<Share, string> = {
   retake: 'More unreadable photos: clean the lens, check the light and the operator; revalidate before trusting answers.',
 }
 
-export function Safety({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) => void }) {
+export function Safety({ scans, onOpen, notify }: { scans: Scan[]; onOpen: (id: string) => void; notify: (m: string) => void }) {
   const read = scans.filter((s) => agreement(s))
   const agree = read.filter((s) => agreement(s) === 'agree').length
   const differ = read.filter((s) => agreement(s) !== 'agree').sort((a, b) => Number(agreement(b) === 'missed') - Number(agreement(a) === 'missed') || +b.time - +a.time)
@@ -27,6 +27,16 @@ export function Safety({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) 
     ['Female', (s) => s.sex === 'F'], ['Male', (s) => s.sex === 'M'],
   ]
   const ai = scans.filter((s) => !s.imported)
+  // Learning loop: every human read that differs from the AI (over-read at sign-off, or a remote second opinion).
+  const corrections = ai.flatMap((s) => [
+    ...(agreement(s) && agreement(s) !== 'agree' ? [{ s, by: 'over-read', human: s.overread! }] : []),
+    ...(s.second?.grade && s.second.grade !== overall(s) ? [{ s, by: 'second opinion', human: s.second.grade }] : []),
+  ])
+  const exportCorrections = () => {
+    downloadCsv(`ai_corrections_${new Date().toISOString().slice(0, 10)}_DEMO.csv`, [['scan_id', 'date', 'device', 'ai', 'human', 'source', 'od_gradability', 'os_gradability'],
+      ...corrections.map(({ s, by, human }) => [s.id, s.time.toISOString().slice(0, 10), s.device, overall(s), human, by, s.od.gradability, s.os.gradability])])
+    notify(`${corrections.length} corrections exported`)
+  }
 
   return (
     <>
@@ -175,6 +185,22 @@ export function Safety({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) 
           </table>
         </div>
         <p className="border-t border-slate-100 px-4 py-2.5 text-xs text-slate-500">AI accuracy can differ between groups (published DR models have varied by ethnicity). Small groups give noisy numbers: look at the counts.</p>
+      </section>
+
+      <section className={`${card} mt-5`}>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
+          <h2 className="text-sm font-semibold">Learning loop <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium tracking-wide text-slate-500 uppercase">Research preview</span></h2>
+          <button className={btn.secondary + ' py-1.5'} onClick={exportCorrections} disabled={!corrections.length}><Download className="size-4" /> Export corrections (CSV)</button>
+        </div>
+        <div className="grid gap-px bg-slate-100 sm:grid-cols-3">
+          <div className="bg-white p-4"><div className="text-2xl font-semibold">{corrections.length}</div><div className="text-xs text-slate-500">human reads that differ from the AI, saved</div></div>
+          <div className="bg-white p-4"><div className="text-2xl font-semibold">{corrections.filter((c) => overall(c.s) === 'clear').length}</div><div className="text-xs text-slate-500">of them where the AI said clear</div></div>
+          <div className="bg-white p-4"><div className="text-2xl font-semibold">{ai.filter(eyesDisagree).length}</div><div className="text-xs text-slate-500">scans where the two eyes disagree (other-eye check)</div></div>
+        </div>
+        <p className="border-t border-slate-100 px-4 py-2.5 text-xs text-slate-500">
+          Doctors' corrections are kept with the scan. The export is what the model team uses to re-check the AI and, after review, to retrain it
+          offline; a new model is only used after it passes validation again. Nothing is sent from this browser.
+        </p>
       </section>
     </>
   )

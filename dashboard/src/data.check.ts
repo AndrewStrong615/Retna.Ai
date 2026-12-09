@@ -1,7 +1,7 @@
 // Self-check of the mock data and the rules the dashboard relies on. Run: npm run check
 import assert from 'node:assert/strict'
 import { TODAY_SCANS, ARCHIVE_SCANS, overall, billable, billingRows, age, MONTH_BILLABLE, BILL_RATE, HEDIS, DEVICES,
-  due, daysLate, agreement, drift, WEEKS, OPERATOR_QUALITY } from './data.ts'
+  due, daysLate, agreement, drift, WEEKS, OPERATOR_QUALITY, history, nextScreen, eyesDisagree, CARE_GAPS, toGoal } from './data.ts'
 import { parseCsv, matchRows } from './importcsv.ts'
 
 const res = TODAY_SCANS.map(overall)
@@ -66,4 +66,32 @@ assert.equal(billable({ ...TODAY_SCANS.find((s) => overall(s) === 'clear')!, imp
   assert.equal(drift([...flat.slice(0, 7), { ...flat[0], refer: 40 }], 'refer')!.alarm, true)
   assert.ok(OPERATOR_QUALITY.every((o) => o.rescued <= Object.values(o.retakes).reduce((a, b) => a + b) - o.retakes.cataract), 'rescues only fixable')
 }
+// History: earlier visits have fewer lesions (prefix of today's, so new ones can be ringed); imported scans have none.
+{
+  const m = TODAY_SCANS[0], h = history(m)
+  assert.equal(h.length, 2)
+  assert.ok(h[0].os.lesions < m.os.lesions && h[1].os.lesions === 0)
+  assert.equal(history({ ...m, imported: true }).length, 0)
+}
+// Risk forecast (demo rule): referred -> eye doctor decides; two risk factors -> 6 months; low risk twice clear -> 24.
+{
+  const c = TODAY_SCANS.find((x) => overall(x) === 'clear')!
+  assert.equal(nextScreen(TODAY_SCANS[0]).months, null)
+  assert.equal(nextScreen({ ...c, labs: { a1c: 9.5, dmYears: 20, sbp: 130 } }).months, 6)
+  assert.equal(nextScreen({ ...c, labs: { a1c: 9.5, dmYears: 3, sbp: 130 } }).months, 12)
+  assert.equal(nextScreen({ ...c, labs: { a1c: 7.1, dmYears: 3, sbp: 130 } }).months, 24)
+  assert.equal(nextScreen({ ...c, labs: { a1c: 8.4, dmYears: 3, sbp: 130 } }).months, 12)
+  assert.equal(nextScreen({ ...c, labs: undefined }).months, 12)
+}
+// Other-eye check: one clear and one clearly referable eye; two referable eyes are not flagged.
+{
+  const e = (result: any, lesions: number) => ({ result, finding: '', gradability: 90, seed: 1, lesions })
+  assert.equal(eyesDisagree({ od: e('clear', 0), os: e('refer', 14) }), true)
+  assert.equal(eyesDisagree({ od: e('refer', 12), os: e('refer', 26) }), false)
+  assert.equal(eyesDisagree({ od: e('clear', 0), os: e('refer', 10) }), false)
+}
+// Care gaps: one row per unscreened registry patient; 80% of 420 = 336, 328 screened -> 8 to go.
+assert.equal(CARE_GAPS.length, HEDIS.registry - HEDIS.screened)
+assert.equal(new Set(CARE_GAPS.map((g) => g.mrn)).size, CARE_GAPS.length, 'unique MRNs')
+assert.equal(toGoal(), 8)
 console.log('data check: all passed')

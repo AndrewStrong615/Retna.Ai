@@ -42,4 +42,12 @@ but clinician did not = review first), a weekly drift alarm per device (last wee
 3 standard errors from that device's earlier weeks), unreadable photos by operator and reason with the fix for each
 (`RETAKE_FIX`, also shown in the scan workspace), and the same numbers by age group and sex. Weekly and operator numbers are
 fixed mock totals; with a backend they would come from real scans.
+Round 3 (all mock): change over time (last visit beside today, cyan rings on spots that are new; earlier visits are a
+prefix of today's drawn lesions), next-screening forecast from HbA1c / diabetes years / blood pressure (`nextScreen`, a demo
+rule, not validated), second opinion (pick a remote eye doctor, a made-up grade comes back), a patient letter in English
+and Spanish (`src/Letter.tsx`, add a language = add a block to `TEXT`), Care Gaps page (registry patients with no eye exam
+this year, next primary-care visit, CSV), "Text overdue patients" (logs a reminder, sends nothing), revenue strip on
+Revenue & HEDIS. Research previews: clinic self-calibration (AdaBN) status per device, other-eye check (one eye clear, the
+other refer with very different findings), glaucoma slot (no model yet), and a learning loop on the Safety page (doctor
+corrections kept and exported as CSV for offline re-checking).
 Live copy: https://andrewstrong615.github.io/Retna.Ai/ (GitHub Pages, published by `.github/workflows/pages.yml`).
