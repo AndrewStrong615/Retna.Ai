@@ -389,6 +389,11 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   a three.js page with sliders over the same numbers, the bought parts inside, 17 fit checks (about 1 mm) and Copy JSON/Python for `--params`. `python hardware/handheld_case.py` writes print-ready STL + STEP per part and an assembly STEP to
   `hardware/out/` (~7 min). Seams of the lofts must not lie on y = 0 (the halves' cut fails). Halves ~240 x 241 mm
   (~256 mm bed); whole case ~245 x 72 x 241 mm since the 2026-12-07 slim-down (head hugs the upright Pi 4). v0 (boxes) and v1 (revolved barrel + rounded box) are in git history.
+- `dashboard/` (rig arm, clinic side, 2026-12-09; DEMO, mock data only): a React + TypeScript + Tailwind PWA for clinics
+  using the Aetheris handheld: today's scan queue with KPIs, a two-eye review workspace (drawn retinas, Color / Red-free /
+  850 nm NIR modes, heat map, brightness/contrast, gradability), a printable signed report with CPT 92229 / ICD-10,
+  an encrypted-referral-link modal (made up, nothing sent), retake flag, billing/HEDIS page (CSV export) and device fleet.
+  Not connected to a scanner yet; answer words follow pi_screen.py. `npm run check` = data self-check. See dashboard/README.md.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's
