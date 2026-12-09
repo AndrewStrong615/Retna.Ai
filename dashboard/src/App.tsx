@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
-  ScanEye, Archive, Send, Receipt, Cpu, Search, ChevronDown, Check, Download, Printer, Wifi, WifiOff, BatteryCharging, ChevronRight, ArrowUpDown, CircleCheck, Settings as Gear, LogOut,
+  ScanEye, Archive, Send, Receipt, Cpu, Search, ChevronDown, Check, Download, Printer, Wifi, WifiOff, BatteryCharging, ChevronRight, ArrowUpDown, CircleCheck, Settings as Gear, LogOut, ImagePlus,
 } from 'lucide-react'
 import {
   TODAY_SCANS, ARCHIVE_SCANS, CLINICS, DEVICES, HEDIS, MONTH_BILLABLE, BILL_RATE, RESULT_TEXT,
   overall, age, billingRows, PRIORITY, fmtDate, fmtTime, type Scan, type Result, type Referral,
 } from './data.ts'
-import { Badge, EhrStatus, btn, card } from './ui.tsx'
+import { Badge, EhrStatus, btn, card, downloadCsv, ExportMenu } from './ui.tsx'
+import { exportFhir } from './fhir.ts'
+import { ImportModal, loadImported, saveImported } from './Import.tsx'
 import { Detail } from './Detail.tsx'
 import { AuthScreen, Settings, store, initials, DEFAULT_PREFS, type User, type Prefs } from './Account.tsx'
 
@@ -32,7 +34,17 @@ function Dashboard({ user, onUser, onSignOut }: { user: User; onUser: (u: User) 
   const [tab, setTab] = useState<Tab>('queue')
   const [clinic, setClinic] = useState(user.clinic)
   const [prefs, setPrefs] = useState(() => store.get<Prefs>('prefs', DEFAULT_PREFS))
-  const [scans, setScans] = useState<Scan[]>([...TODAY_SCANS, ...ARCHIVE_SCANS])
+  const [scans, setScans] = useState<Scan[]>(() => [...loadImported(), ...TODAY_SCANS, ...ARCHIVE_SCANS])
+  const [importing, setImporting] = useState(false)
+  // Keep imported scans (and their grades / sign-offs) across reloads; mock scans always start fresh.
+  useEffect(() => { saveImported(scans) }, [scans])
+  const addImported = (added: Scan[]) => {
+    const next = [...added, ...scans]
+    setScans(next); setImporting(false); setTab('queue')
+    if (added.length === 1) setOpen(added[0].id)
+    setToast(saveImported(next) ? `Imported ${added.length === 1 ? `photos for ${added[0].name}` : `${added.length} patients`}`
+      : "Imported, but this browser's storage is full: they won't be kept after reload (Reset demo in Settings)")
+  }
   const [open, setOpen] = useState<string | null>(null)
   const update = (id: string, patch: Partial<Scan>) => setScans((all) => all.map((s) => (s.id === id ? { ...s, ...patch } : s)))
   const today = scans.filter((s) => s.id.startsWith('T'))
@@ -66,7 +78,7 @@ function Dashboard({ user, onUser, onSignOut }: { user: User; onUser: (u: User) 
             {TABS.map((t) => <NavItem key={t.id} t={t} active={tab === t.id} onClick={() => setTab(t.id)} compact />)}
           </div>
           <div className="mx-auto max-w-7xl p-4 sm:p-6">
-            {tab === 'queue' && <Queue scans={today} onOpen={setOpen} />}
+            {tab === 'queue' && <Queue scans={today} onOpen={setOpen} onImport={() => setImporting(true)} />}
             {tab === 'archive' && <ArchiveView scans={scans} onOpen={setOpen} />}
             {tab === 'referrals' && <Referrals scans={scans} onOpen={setOpen} />}
             {tab === 'billing' && <Billing today={today} notify={setToast} />}
@@ -76,6 +88,7 @@ function Dashboard({ user, onUser, onSignOut }: { user: User; onUser: (u: User) 
           </div>
         </main>
       </div>
+      {importing && <ImportModal onClose={() => setImporting(false)} onImport={addImported} operator={user.name} />}
       {openScan && (
         <Detail key={openScan.id} scan={openScan} clinic={clinic} onClose={() => setOpen(null)} update={(p) => update(openScan.id, p)}
           nav={navList} onNav={setOpen} notify={setToast} prefs={prefs} />
@@ -188,7 +201,7 @@ const th = 'px-3 xl:px-4 py-2.5 text-left text-xs font-medium text-slate-500 whi
 const td = 'px-3 xl:px-4 py-3 whitespace-nowrap'
 
 type Filter = 'all' | Result | 'export'
-function Queue({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) => void }) {
+function Queue({ scans, onOpen, onImport }: { scans: Scan[]; onOpen: (id: string) => void; onImport: () => void }) {
   const [q, setQ] = useState('')
   const [f, setF] = useState<Filter>('all')
   const refer = scans.filter((s) => overall(s) === 'refer').length
@@ -214,7 +227,12 @@ function Queue({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) => void 
 
   return (
     <>
-      <PageTitle title="Today's scan queue" sub={new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })} />
+      <PageTitle title="Today's scan queue" sub={new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' })}>
+        <div className="flex flex-wrap gap-2">
+          <ExportMenu items={exportItems(scans, 'scan_queue')} />
+          <button className={btn.primary} onClick={onImport}><ImagePlus className="size-4" /> Import photos</button>
+        </div>
+      </PageTitle>
       <div className={`${strip} lg:grid-cols-4`}>
         <Kpi label="Scans today" value={String(scans.length)} />
         <Kpi label="Referable DR detected" value={String(refer)} note={`${Math.round((refer / scans.length) * 100)}%`} />
@@ -312,7 +330,10 @@ function ArchiveView({ scans, onOpen }: { scans: Scan[]; onOpen: (id: string) =>
   return (
     <>
       <PageTitle title="Patient archive" sub={`${scans.length} scans on file`}>
-        <SearchBox value={q} onChange={setQ} placeholder="Search name or MRN" />
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          <SearchBox value={q} onChange={setQ} placeholder="Search name or MRN" />
+          <ExportMenu items={exportItems(rows, 'patient_archive')} />
+        </div>
       </PageTitle>
       <div className={`${card} relative overflow-x-auto`}>
         <table className="w-full text-sm">
@@ -387,14 +408,8 @@ function Billing({ today, notify }: { today: Scan[]; notify: (m: string) => void
   const pct = Math.round((HEDIS.screened / HEDIS.registry) * 100)
   const month = new Date().toLocaleDateString([], { month: 'long', year: 'numeric' })
   function csv() {
-    const lines = [['date', 'patient', 'mrn', 'cpt', 'ai_result', 'amount_usd'],
-      ...rows.map((r) => [r.date.toISOString().slice(0, 10), r.name, r.mrn, '92229', r.result, BILL_RATE])]
-    const text = lines.map((l) => l.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n')
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }))
-    a.download = `cpt92229_batch_${new Date().toISOString().slice(0, 7)}_DEMO.csv`
-    a.click()
-    URL.revokeObjectURL(a.href)
+    downloadCsv(`cpt92229_batch_${new Date().toISOString().slice(0, 7)}_DEMO.csv`, [['date', 'patient', 'mrn', 'cpt', 'ai_result', 'amount_usd'],
+      ...rows.map((r) => [r.date.toISOString().slice(0, 10), r.name, r.mrn, '92229', r.result, BILL_RATE])])
     notify(`CSV batch exported (${rows.length} scans)`)
   }
   return (
@@ -495,4 +510,19 @@ function Fleet() {
       </div>
     </>
   )
+}
+
+// The queue's and archive's Export menu: a spreadsheet for people, a FHIR file for the clinic's own EHR.
+const exportItems = (scans: Scan[], name: string) => [
+  { label: 'Spreadsheet (CSV)', hint: 'One row per scan, opens in Excel or Sheets', onClick: () => exportScans(scans, name) },
+  { label: 'EHR file (FHIR)', hint: 'Imports into Epic, Oracle Health, athena', onClick: () => exportFhir(scans, name) },
+]
+
+// One row per scan, for the queue and archive "Export CSV" buttons (opens in Excel / Sheets).
+function exportScans(scans: Scan[], name: string) {
+  downloadCsv(`aetheris_${name}_${new Date().toISOString().slice(0, 10)}_DEMO.csv`, [
+    ['scanned', 'patient', 'mrn', 'dob', 'sex', 'od_result', 'od_finding', 'os_result', 'os_finding', 'overall', 'ehr', 'referral', 'signed_by', 'device', 'source'],
+    ...scans.map((s) => [s.time.toISOString(), s.name, s.mrn, s.dob, s.sex, s.od.result, s.od.finding, s.os.result, s.os.finding,
+      overall(s), s.ehr, s.referral, s.signed?.by ?? '', s.device, s.imported ? 'imported' : 'scanner']),
+  ])
 }

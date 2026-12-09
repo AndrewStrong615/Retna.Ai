@@ -23,4 +23,15 @@ heat map), `src/ui.tsx` (badge, modal, buttons), `src/Account.tsx` (demo sign-in
 
 Sign-in is a demo: any email and password work, the profile and preferences are kept in this browser's
 localStorage only (no server, no password stored). Replace with a real auth backend before any real patient data.
+
+Import (`src/Import.tsx`): "Import photos" on the queue adds a scan from two saved fundus photos (OD, OS), shrunk to
+1024 px and kept in localStorage (~5 MB: a handful of scans; "Reset demo" in Settings clears them). The dashboard runs no
+AI, so imported eyes stay "Unsure" until a clinician grades them in the workspace, and they are never billed as CPT 92229.
+"Many, from your system": a CSV patient list exported from the clinic's own EHR / PACS (name, DOB YYYY-MM-DD, sex, MRN,
+right and left photo file names; common column names such as "Patient Name" or "Right Eye" also work) plus the photos;
+each row shows Ready or its problem before import (`src/importcsv.ts`, checked by `npm run check`).
+Exports: "Export CSV" on the queue and archive (one row per scan), "Download eye images (PNG)" in the workspace
+(each eye as shown: image mode, heat map, brightness/contrast), the signed report via Print / Save as PDF, and the Export menu (queue, archive, and "Export this scan" in the workspace) offers CSV, FHIR and PNG: an HL7
+FHIR R4 Bundle (Patient, one Observation per eye, DiagnosticReport) most EHRs can take in (`src/fhir.ts`). A file only:
+a real link would send it to the EHR's FHIR server with SMART on FHIR sign-in.
 Live copy: https://andrewstrong615.github.io/Retna.Ai/ (GitHub Pages, published by `.github/workflows/pages.yml`).

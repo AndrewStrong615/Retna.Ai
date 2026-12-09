@@ -12,6 +12,7 @@ export interface Eye {
   seed: number // draws this eye's vessels and lesions
   lesions: number // 0 = none drawn
   haze?: boolean // media opacity (cataract) or small pupil: picture washed out
+  image?: string // an imported photo (data URL), shown instead of the drawn retina
 }
 
 export interface Scan {
@@ -29,6 +30,7 @@ export interface Scan {
   device: string
   flagged?: boolean // clinician asked for a retake; the scanner prompts on its next sync
   signed?: { by: string; at: Date } // clinician review signed (moves 'review' to 'pending' export)
+  imported?: boolean // photos added by hand, not screened by a scanner (no AI answer, not billed)
 }
 
 export const RESULT_TEXT: Record<Result, { short: string; long: string }> = {
@@ -50,7 +52,8 @@ export function overall(s: Pick<Scan, 'od' | 'os'>): Result {
   return 'clear'
 }
 
-export const billable = (s: Scan) => overall(s) !== 'retake' // an unreadable scan is not billed
+// An unreadable scan is not billed; an imported photo was never screened by the device, so no CPT 92229 either.
+export const billable = (s: Scan) => overall(s) !== 'retake' && !s.imported
 
 export function age(dob: string, on = new Date()) {
   const d = new Date(dob + 'T00:00:00')
