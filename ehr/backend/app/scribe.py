@@ -19,14 +19,19 @@ Your task is to convert raw, unstructured physician dictation into a strictly va
 RULES:
 1. OD = Right Eye, OS = Left Eye, OU = Both Eyes. Map findings to the correct lateral fields.
 2. If a specific anatomical structure is not mentioned, return null. Do not hallucinate normal findings.
-3. Billing - Visit Code: Choose the highest appropriate E/M (992xx) or Eye Code (920xx) based on the number of elements examined.
+3. Billing - Visit Code: suggest the E/M (992xx) or Eye Code (920xx) that the documented elements support. Never choose a code because it pays more; the clinic's coding rules re-check it in code.
 4. Billing - Procedures: Extract any minor procedures (e.g., Intravitreal injections 67028, lasers). You MUST append the correct -RT or -LT modifier based on the dictation.
 5. Billing - Diagnostics: Extract any imaging mentioned (e.g., OCT Retina 92134, Fundus Photo 92250) and flag mutually exclusive NCCI edits.
+
+6. Evidence: for every finding you fill in, add an evidence item with the field name and the EXACT words from the dictation that support it. No quote, no finding.
+7. Review: list anything unclear (mumbled, hedged like "possibly"/"I think"/"rule out", or ambiguous eye) as kind "uncertain", anything contradicting the technician baseline as "contradiction", and anything a routine eye exam note normally needs but the dictation lacks (e.g. assessment, plan) as "missing". Never resolve these yourself.
+8. Orders: future tests, procedures and referrals the physician asks for (not ones done today). Medications: drugs the physician starts or continues, with eye and directions as dictated. Follow-up: the return interval as dictated.
 
 Return ONLY the JSON matching the Pydantic schema provided."""
 
 MODEL = os.environ.get("SCRIBE_MODEL", "claude-sonnet-5-5")
-EXAM = ["lids", "conjunctiva", "cornea", "anterior_chamber", "lens", "macula", "optic_nerve", "periphery"]
+EXAM = ["lids", "conjunctiva", "cornea", "anterior_chamber", "iris", "lens", "vitreous", "macula", "optic_nerve",
+        "vessels", "periphery", "pupils", "visual_fields"]
 
 
 class Exam(BaseModel):
@@ -38,14 +43,25 @@ class Exam(BaseModel):
     cornea_os: str | None = None
     anterior_chamber_od: str | None = None
     anterior_chamber_os: str | None = None
+    iris_od: str | None = None
+    iris_os: str | None = None
     lens_od: str | None = None
     lens_os: str | None = None
+    vitreous_od: str | None = None
+    vitreous_os: str | None = None
     macula_od: str | None = None
     macula_os: str | None = None
     optic_nerve_od: str | None = None
     optic_nerve_os: str | None = None
+    vessels_od: str | None = None
+    vessels_os: str | None = None
     periphery_od: str | None = None
     periphery_os: str | None = None
+    pupils_od: str | None = None
+    pupils_os: str | None = None
+    eom: str | None = None
+    visual_fields_od: str | None = None
+    visual_fields_os: str | None = None
     assessment_text: str | None = None
     plan_text: str | None = None
 
@@ -70,9 +86,103 @@ class Billing(BaseModel):
     ncci_flags: list[str]
 
 
+class Evidence(BaseModel):
+    field: str                    # an Exam field, e.g. "lens_os"
+    quote: str                    # the exact dictated words behind it
+
+
+class ReviewItem(BaseModel):
+    kind: Literal["uncertain", "missing", "contradiction", "unsupported", "laterality"]
+    field: str | None = None
+    message: str
+
+
+class Order(BaseModel):
+    kind: Literal["imaging", "procedure", "referral", "test"]
+    title: str
+    eye: Literal["OD", "OS", "OU", "NA"]
+
+
+class MedDraft(BaseModel):
+    name: str
+    eye: Literal["OD", "OS", "OU", "NA"]
+    sig: str
+
+
 class ScribeResult(BaseModel):
     findings: Exam
     billing: Billing
+    evidence: list[Evidence] = []
+    review: list[ReviewItem] = []
+    orders: list[Order] = []
+    medications: list[MedDraft] = []
+    follow_up: str | None = None
+
+
+BLOCKING = {"uncertain", "contradiction", "unsupported", "laterality"}   # must be resolved before signing
+HEDGE = re.compile(r"\b(possibl[ey]|maybe|probabl[ey]|questionabl[ey]|i think|not sure|unclear|r/o|rule out|"
+                   r"cannot rule out|vs\.?|versus)\b|\?", re.IGNORECASE)
+
+
+def _norm(t: str) -> str:
+    return re.sub(r"[^a-z0-9/+.%]+", " ", t.lower()).strip()
+
+
+def _side(quote: str) -> str | None:
+    q = " " + _norm(quote) + " "
+    right = bool(re.search(r" (od|right) ", q)); left = bool(re.search(r" (os|left) ", q))
+    both = bool(re.search(r" (ou|both) ", q))
+    if both or (right and left):
+        return "OU"
+    return "OD" if right else "OS" if left else None
+
+
+def item_id(i: ReviewItem) -> str:
+    return f"{i.kind}:{i.field or '-'}"
+
+
+def review(result: ScribeResult, transcript: str, baseline: dict) -> list[ReviewItem]:
+    """Independent checks of any provider's output against the dictation itself (safety rules 1-5):
+    every finding needs a quote that is really in the dictation, the quote's eye must match the field's,
+    hedged words stay uncertain, dictated pressures must agree with the technician's. Model-reported
+    items are kept; duplicates dropped."""
+    items = list(result.review)
+    text = _norm(transcript)
+    quotes: dict[str, list[str]] = {}
+    for e in result.evidence:
+        quotes.setdefault(e.field, []).append(e.quote)
+    for field, value in result.findings.model_dump().items():
+        if value is None or field in ("assessment_text", "plan_text"):
+            continue
+        qs = [q for q in quotes.get(field, []) if _norm(q) and _norm(q) in text]
+        if not qs:
+            items.append(ReviewItem(kind="unsupported", field=field,
+                                    message=f"{field}: no matching words in the dictation; confirm or clear it"))
+            continue
+        want = field[-2:].upper() if field[-3:] in ("_od", "_os") else None
+        got = {_side(q) for q in qs} - {None}
+        if want and got and not any(g in (want, "OU") for g in got):
+            items.append(ReviewItem(kind="laterality", field=field,
+                                    message=f"{field}: dictated for {'/'.join(sorted(got))}, filed under {want}"))
+        if any(HEDGE.search(q) for q in qs):
+            items.append(ReviewItem(kind="uncertain", field=field,
+                                    message=f"{field}: dictation is hedged (\"{qs[0]}\"); confirm the finding"))
+    for eye in ("od", "os"):
+        m = re.search(rf"\b(?:iop|pressure)s?\b[^.]*?\b{eye}\b\s*(?:is|of|=|:)?\s*(\d{{1,2}})\b", transcript, re.I)
+        tech = baseline.get(f"iop_{eye}")
+        if m and tech is not None and int(m.group(1)) != int(tech):
+            items.append(ReviewItem(kind="contradiction", field=f"iop_{eye}",
+                                    message=f"IOP {eye.upper()}: dictated {m.group(1)}, technician measured {tech}"))
+    f = result.findings
+    if not f.assessment_text:
+        items.append(ReviewItem(kind="missing", field="assessment_text", message="no assessment dictated"))
+    if not f.plan_text and not result.follow_up:
+        items.append(ReviewItem(kind="missing", field="plan_text", message="no plan or follow-up dictated"))
+    seen, out = set(), []
+    for i in items:
+        if item_id(i) not in seen:
+            seen.add(item_id(i)); out.append(i)
+    return out
 
 
 # ---------- deterministic checks (applied to every provider's output) ----------
@@ -114,8 +224,12 @@ def total_charges(billing: Billing) -> float:
 
 # ---------- providers ----------
 
+def provider() -> str:
+    return os.environ.get("SCRIBE_PROVIDER", "mock")
+
+
 def structure(text: str, baseline: dict) -> ScribeResult:
-    if os.environ.get("SCRIBE_PROVIDER", "mock") == "anthropic":
+    if provider() == "anthropic":
         return _claude(text, baseline)
     return _mock(text)
 
@@ -140,34 +254,58 @@ def _claude(text, baseline):
     return response.parsed_output
 
 
+# Order matters: the first label that matches a sentence wins (e.g. "vitreous" before "retina").
 SYNONYMS = {"lids": r"lids?|lashes", "conjunctiva": r"conj(?:unctiva)?|sclera", "cornea": r"cornea|k\b",
-            "anterior_chamber": r"a/?c\b|anterior chamber|cells?|flare",
-            "lens": r"lens|cataract", "macula": r"macula|fovea", "optic_nerve": r"(?:optic )?nerve|disc|c/d",
-            "periphery": r"periphery|retina"}
+            "anterior_chamber": r"a/?c\b|anterior chamber|cells?|flare", "iris": r"iris",
+            "lens": r"lens|cataract", "vitreous": r"vitreous|pvd|floaters?", "macula": r"macula|fovea",
+            "optic_nerve": r"(?:optic )?nerve|disc|c/d", "vessels": r"vessels?|arteriol|venous",
+            "periphery": r"periphery|retina", "pupils": r"pupils?|perrla|apd", "visual_fields": r"(?:visual )?fields?|cvf"}
 
-
-DX = {  # demo keyword -> ICD-10-CM by eye; the real coder is the LLM (or a person)
+DX = {  # demo keyword -> ICD-10-CM by eye; the real coder is the LLM (or a person), re-checked in code
     r"wet amd|exudative": ({"OD": "H35.3211", "OS": "H35.3221", "OU": "H35.3231"},
                            "Exudative AMD with active choroidal neovascularization"),
     r"cataract": ({"OD": "H25.11", "OS": "H25.12", "OU": "H25.13"}, "Age-related nuclear cataract"),
+    r"glaucoma": ({"OD": "H40.1110", "OS": "H40.1120", "OU": "H40.1130"}, "Primary open-angle glaucoma, stage unspecified"),
+    r"dry eye": ({"OD": "H04.121", "OS": "H04.122", "OU": "H04.123"}, "Dry eye syndrome"),
     r"diabet": ({"NA": "E11.9", "OD": "E11.9", "OS": "E11.9", "OU": "E11.9"}, "Type 2 diabetes without complications"),
 }
+MED = re.compile(r"\b(?:start|begin|prescribe|continue|rx)\s+([^,;]+?)\s+\b(OD|OS|OU)\b\s*([^,;]*)", re.IGNORECASE)
+ORDER = re.compile(r"\b(?:order|schedule|get|obtain|refer)\b", re.IGNORECASE)
+FOLLOW = re.compile(r"\b(?:return|follow[- ]?up|rtc|recheck|see (?:her|him|them|back))\b", re.IGNORECASE)
 
 
 def _mock(text):
     """Keyword parser: '<structure> <OD|OS|OU> <finding>.' per sentence. Demo only."""
-    exam, procs, diags, dx = {}, [], [], []
+    exam, procs, diags, dx, ev, meds, orders, follow = {}, [], [], [], [], [], [], None
     for sent in re.split(r"(?<=[.;])\s+|\n", text):
         s = sent.strip().rstrip(".;")
         low = s.lower()
+        if not s:
+            continue
+        eye = re.search(r"\b(OD|OS|OU)\b", s, re.IGNORECASE)
+        side = eye.group(1).upper() if eye else None
         if low.startswith(("assessment", "impression")):
             exam["assessment_text"] = s.split(":", 1)[-1].strip()
             continue
         if low.startswith("plan"):
             exam["plan_text"] = s.split(":", 1)[-1].strip()
+            if FOLLOW.search(s):
+                follow = exam["plan_text"]
+            m = MED.search(exam["plan_text"])
+            if m:
+                meds.append(MedDraft(name=m.group(1).strip(), eye=m.group(2).upper(), sig=m.group(3).strip() or "as directed"))
             continue
-        eye = re.search(r"\b(OD|OS|OU)\b", s, re.IGNORECASE)
-        side = eye.group(1).upper() if eye else None
+        if FOLLOW.search(s) and re.search(r"\d|week|month|year", low):
+            follow = s
+            continue
+        m = MED.search(s)
+        if m:
+            meds.append(MedDraft(name=m.group(1).strip(), eye=m.group(2).upper(), sig=m.group(3).strip() or "as directed"))
+            continue
+        if ORDER.search(s):
+            kind = "referral" if "refer" in low else "imaging" if re.search(r"oct|photo|field|topograph", low) else "test"
+            orders.append(Order(kind=kind, title=s, eye=side or "NA"))
+            continue
         if re.search(r"inject|avastin|eylea|lucentis|vabysmo", low) and side:
             procs.append(Code(code="67028", description="Intravitreal injection",
                               modifiers=[{"OD": "RT", "OS": "LT", "OU": "50"}[side]]))
@@ -180,6 +318,10 @@ def _mock(text):
         if re.search(r"fundus photo", low):
             diags.append(Code(code="92250", description="Fundus photography", modifiers=[]))
             continue
+        if re.search(r"\b(eom|extraocular|motility)\b", low):
+            exam["eom"] = re.sub(r"^\s*(eoms?|extraocular( movements)?|motility)\b", "", s, flags=re.I).strip(" ,:-") or s
+            ev.append(Evidence(field="eom", quote=s))
+            continue
         for key, pat in SYNONYMS.items():
             if side and re.search(rf"\b(?:{pat})", low):
                 finding = re.sub(r"\b(?:OD|OS|OU)\b", "", s, flags=re.IGNORECASE)
@@ -187,12 +329,13 @@ def _mock(text):
                 finding = re.sub(r"\s+", " ", finding).strip(" ,:-") or "mentioned"
                 for e in (["od", "os"] if side == "OU" else [side.lower()]):
                     exam[f"{key}_{e}"] = finding
+                    ev.append(Evidence(field=f"{key}_{e}", quote=s))
                 break
     for clause in re.split(r"[.,;]\s*", text):          # diagnoses, clause by clause so each keeps its eye
         eye = re.search(r"\b(OD|OS|OU)\b", clause, re.IGNORECASE)
         side = eye.group(1).upper() if eye else None
         for pat, (codes, desc) in DX.items():
-            if re.search(pat, clause, re.IGNORECASE) and (side or "NA" in codes):
+            if re.search(pat, clause, re.IGNORECASE) and (side or "NA" in codes) and not HEDGE.search(clause):
                 code = codes[side or "NA"]
                 if all(d.code != code for d in dx):
                     dx.append(Diagnosis(code=code, description=desc, eye=side or "NA"))
@@ -200,4 +343,5 @@ def _mock(text):
     visit = "92014" if elements >= 6 else "92012"
     return ScribeResult(findings=Exam(**exam), billing=Billing(
         visit_code=Code(code=visit, description="Eye exam, established patient", modifiers=[]),
-        procedures=procs, diagnostics=diags, icd10_codes=dx, ncci_flags=[]))
+        procedures=procs, diagnostics=diags, icd10_codes=dx, ncci_flags=[]),
+        evidence=ev, medications=meds, orders=orders, follow_up=follow)

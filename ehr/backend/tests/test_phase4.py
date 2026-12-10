@@ -65,6 +65,7 @@ def test_full_patient_trip(env, tmp_path, monkeypatch):
     claim = c.post(f"/encounters/{eid}/sign", headers=doc,
                    json={"findings": note["findings"], "billing": note["billing"]}).json()["claim"]
     cid, house = claim["claim_id"], clearinghouse.StubClearinghouse(tmp_path)
+    assert c.post(f"/claims/{cid}/approve", headers=biller).status_code == 200   # NCCI pair: reviewed first
     assert worker.process(claim["clinic_id"], cid, house) == "accepted"
     r = c.post(f"/claims/{cid}/remit", headers=biller).json()
     assert r["clearinghouse_status"] == "denied" and r["denial_code"] == "CO-197"

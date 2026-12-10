@@ -61,7 +61,7 @@ def build_837p(c: dict, control: int, sender_id: str = "AETHERISEHR", receiver_i
            ["GS", "HC", sender_id, receiver_id, d8, t4, str(control), "X", "005010X222A1"]]
     tail = [["GE", "1", str(control)], ["IEA", "1", ctl]]
     segs = env + body + tail
-    return SEG.join(ELEM.join(str(v) for v in s) for s in segs) + SEG
+    return SEG.join(ELEM.join("" if v is None else str(v) for v in s) for s in segs) + SEG
 
 
 def build_270(p: dict, control: int, sender_id: str = "AETHERISEHR", receiver_id: str = "CLEARINGHOUSE",
@@ -83,4 +83,4 @@ def build_270(p: dict, control: int, sender_id: str = "AETHERISEHR", receiver_id
             d8[2:], t4, "^", "00501", ctl, "0", "T", COMP],
            ["GS", "HS", sender_id, receiver_id, d8, t4, str(control), "X", "005010X279A1"]]
     segs = env + body + [["GE", "1", str(control)], ["IEA", "1", ctl]]
-    return SEG.join(ELEM.join(str(v) for v in s) for s in segs) + SEG
+    return SEG.join(ELEM.join("" if v is None else str(v) for v in s) for s in segs) + SEG

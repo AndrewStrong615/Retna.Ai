@@ -16,6 +16,8 @@ class Result:
     status: str          # submitted | accepted | rejected
     reference: str
     detail: str = ""
+    ack_999: str | None = None     # syntax acknowledgement of the file (A accepted, R rejected)
+    ack_277ca: str | None = None   # claim-level acknowledgement from the payer side
 
 
 @dataclass
@@ -45,7 +47,14 @@ class StubClearinghouse:
         self.outbox.mkdir(parents=True, exist_ok=True)
         path = self.outbox / f"{claim_id}.837"
         path.write_text(edi)
-        return Result("accepted", f"STUB-{claim_id[:8]}", f"stub: written to {path}, not sent anywhere")
+        ref = f"STUB-{claim_id[:8]}"
+        nm1 = next((seg.split("*") for seg in edi.split("~") if seg.startswith("NM1*IL*")), [])
+        member = nm1[9] if len(nm1) > 9 else ""
+        if not member.strip():   # what a real 277CA does with a claim that names no subscriber ID
+            return Result("rejected", ref, "stub 277CA: A7:164 entity's contract/member number missing",
+                          ack_999="A (stub)", ack_277ca="A7:164 rejected (stub)")
+        return Result("accepted", ref, f"stub: written to {path}, not sent anywhere",
+                      ack_999="A (stub)", ack_277ca="A1:20 accepted for processing (stub)")
 
     def eligibility(self, patient_id: str, edi270: str, member_id: str | None) -> Eligibility:
         """Pretend payer: coverage is active unless the member ID is missing or starts with X."""

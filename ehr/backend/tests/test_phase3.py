@@ -24,6 +24,10 @@ def test_claim_to_837(env, tmp_path, monkeypatch):
     claim = c.post(f"/encounters/{eid}/sign", headers=doc, json={"findings": note["findings"],
                                                                   "billing": note["billing"]}).json()["claim"]
     cid = claim["claim_id"]
+    assert claim["clearinghouse_status"] == "review" and not queue.items  # NCCI pair -> biller reviews first
+    assert c.post(f"/claims/{cid}/approve", headers=doc).status_code == 403
+    assert c.post(f"/claims/{cid}/approve", headers=biller).status_code == 200
+    assert c.post(f"/claims/{cid}/approve", headers=biller).status_code == 409   # only once
     assert queue.items and cid in queue.items[0][1]                     # queued after commit
     row = next(r for r in c.get("/claims", headers=biller).json() if r["claim_id"] == cid)
     assert row["clearinghouse_status"] == "queued"
@@ -46,4 +50,5 @@ def test_claim_to_837(env, tmp_path, monkeypatch):
 
     row = next(r for r in c.get("/claims", headers=biller).json() if r["claim_id"] == cid)
     assert row["clearinghouse_status"] == "accepted" and row["clearinghouse_ref"].startswith("STUB-")
+    assert row["ack_999"].startswith("A") and "accepted" in row["ack_277ca"]
     assert c.get(f"/encounters/{eid}", headers=doc).json()["status"] == "billed"

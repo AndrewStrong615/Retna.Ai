@@ -15,10 +15,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import re
 
-from . import audit, auth, clearinghouse, db, deid, scribe, worker, x12
+from . import audit, auth, cds, clearinghouse, db, deid, erx, scribe, worker, x12
 
 app = FastAPI(title="Aetheris EHR", version="0.1.0")
 CLINICAL = ("provider", "technician", "admin")
+FRONT = ("frontdesk", "provider", "technician", "admin")   # scheduling, registration, check-in
 
 
 def _conn(user=Depends(auth.current_user)):
@@ -77,7 +78,7 @@ def mfa_verify(body: Code, claims=Depends(auth.pending_user)):
     return {"access_token": auth.issue(u, "access"), "token_type": "bearer"}
 
 
-@app.get("/providers", dependencies=[Depends(auth.require_role(*CLINICAL))])
+@app.get("/providers", dependencies=[Depends(auth.require_role(*FRONT))])
 def providers(conn=conn_for):
     """Who a technician can queue a visit for (names only, no PHI)."""
     return conn.execute("SELECT user_id, full_name FROM users WHERE role = 'provider' "
@@ -86,31 +87,70 @@ def providers(conn=conn_for):
 
 # ---------- patients ----------
 
-class PatientIn(BaseModel):
+class Demographics(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    first_name: str = Field(min_length=1)
-    last_name: str = Field(min_length=1)
-    dob: dt.date
+    sex: Literal["M", "F", "U"] | None = None
+    phone: str | None = Field(None, max_length=40)
+    email: str | None = Field(None, max_length=120)
+    address_line: str | None = Field(None, max_length=200)
+    city: str | None = Field(None, max_length=80)
+    state: str | None = Field(None, max_length=2)
+    zip: str | None = Field(None, max_length=10)
+    emergency_contact: str | None = Field(None, max_length=200)
     insurance_payer_id: str | None = None
     insurance_member_id: str | None = None
 
 
-@app.post("/patients", status_code=201, dependencies=[Depends(auth.require_role(*CLINICAL))])
-def create_patient(body: PatientIn, conn=conn_for):
-    return conn.execute(
-        "INSERT INTO patients (clinic_id, first_name, last_name, dob, insurance_payer_id, "
-        "insurance_member_id) VALUES (current_clinic(), %(first_name)s, %(last_name)s, %(dob)s, "
-        "%(insurance_payer_id)s, %(insurance_member_id)s) RETURNING *", body.model_dump()).fetchone()
+class PatientIn(Demographics):
+    first_name: str = Field(min_length=1)
+    last_name: str = Field(min_length=1)
+    dob: dt.date
 
 
-@app.get("/patients", dependencies=[Depends(auth.require_role(*CLINICAL, "biller"))])
+@app.post("/patients", status_code=201, dependencies=[Depends(auth.require_role(*FRONT))])
+def create_patient(body: PatientIn, confirm_new: bool = False, conn=conn_for):
+    """Register. Same last name + date of birth already on file -> 409 with the possible matches,
+    so the front desk picks the existing chart instead of making a duplicate (confirm_new=true overrides)."""
+    if not confirm_new:
+        same = conn.execute("SELECT patient_id, first_name, last_name, dob FROM patients "
+                            "WHERE lower(last_name) = lower(%s) AND dob = %s", (body.last_name, body.dob)).fetchall()
+        if same:
+            audit.read(conn, "patients", same, "patient_id")
+            raise HTTPException(409, {"possible_duplicates": [{**r, "patient_id": str(r["patient_id"]),
+                                                               "dob": str(r["dob"])} for r in same]})
+    data = body.model_dump(exclude_none=True)
+    cols = [sql.Identifier(k) for k in data]
+    return conn.execute(sql.SQL("INSERT INTO patients (clinic_id, {c}) VALUES (current_clinic(), {v}) RETURNING *").format(
+        c=sql.SQL(", ").join(cols), v=sql.SQL(", ").join(sql.Placeholder(k) for k in data)), data).fetchone()
+
+
+@app.patch("/patients/{patient_id}", dependencies=[Depends(auth.require_role(*FRONT))])
+def update_patient(patient_id: UUID, body: Demographics, conn=conn_for):
+    data = body.model_dump(exclude_unset=True)
+    if not data:
+        raise HTTPException(422, "no fields")
+    p = conn.execute(sql.SQL("UPDATE patients SET {s} WHERE patient_id = %(pid)s RETURNING *").format(
+        s=sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder(k)) for k in data)),
+        {**data, "pid": patient_id}).fetchone()
+    if not p:
+        raise HTTPException(404, "patient not found")
+    return p
+
+
+@app.get("/patients", dependencies=[Depends(auth.require_role(*FRONT, "biller"))])
 def list_patients(q: str = "", conn=conn_for):
-    rows = conn.execute("SELECT * FROM patients WHERE last_name ILIKE %s || '%%' "
-                        "ORDER BY last_name, first_name LIMIT 100", (q,)).fetchall()
+    """Search by last name, 'last, first', or date of birth (YYYY-MM-DD)."""
+    q = q.strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", q):
+        rows = conn.execute("SELECT * FROM patients WHERE dob = %s ORDER BY last_name LIMIT 100", (q,)).fetchall()
+    else:
+        last, _, first = (x.strip() for x in q.partition(","))
+        rows = conn.execute("SELECT * FROM patients WHERE last_name ILIKE %s || '%%' AND first_name ILIKE %s || '%%' "
+                            "ORDER BY last_name, first_name LIMIT 100", (last, first)).fetchall()
     return audit.read(conn, "patients", rows, "patient_id")
 
 
-@app.get("/patients/{patient_id}", dependencies=[Depends(auth.require_role(*CLINICAL, "biller"))])
+@app.get("/patients/{patient_id}", dependencies=[Depends(auth.require_role(*FRONT, "biller"))])
 def get_patient(patient_id: UUID, conn=conn_for):
     p = conn.execute("SELECT * FROM patients WHERE patient_id = %s", (patient_id,)).fetchone()
     if not p:
@@ -133,7 +173,93 @@ def get_patient(patient_id: UUID, conn=conn_for):
                 "SELECT i.* FROM imaging_studies i JOIN encounters e USING (encounter_id, clinic_id) "
                 "WHERE e.patient_id = %s ORDER BY i.created_at DESC"), "study_id"),
             "recalls": audit.read(conn, "recalls", q(
-                "SELECT * FROM recalls WHERE patient_id = %s ORDER BY due_on"), "recall_id")}
+                "SELECT * FROM recalls WHERE patient_id = %s ORDER BY due_on"), "recall_id"),
+            **chart_lists(conn, patient_id),
+            "notes": audit.read(conn, "notes", q(
+                "SELECT n.note_id, n.encounter_id, n.version, n.kind, n.content, n.model, n.created_at, n.created_by "
+                "FROM notes n JOIN encounters e USING (encounter_id, clinic_id) WHERE e.patient_id = %s "
+                "AND n.kind <> 'ai_draft' ORDER BY n.created_at DESC"), "note_id"),
+            "tasks": audit.read(conn, "tasks", q(
+                "SELECT * FROM tasks WHERE patient_id = %s ORDER BY status, due_on NULLS LAST, created_at DESC"), "task_id"),
+            "claims": audit.read(conn, "billing_claims", q(
+                "SELECT b.claim_id, b.encounter_id, b.cpt_codes, b.total_charges, b.clearinghouse_status, b.paid_amount, "
+                "b.denial_code FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) "
+                "WHERE e.patient_id = %s ORDER BY b.created_at DESC"), "claim_id")}
+
+
+# ---------- chart lists: allergies, medications, problems ----------
+
+def chart_lists(conn, patient_id, active_only=False):
+    q = lambda s: conn.execute(s, (patient_id,)).fetchall()
+    act = lambda col: f" AND {col} = 'active'" if active_only else ""
+    return {"allergies": audit.read(conn, "allergies", q(
+                "SELECT * FROM allergies WHERE patient_id = %s ORDER BY recorded_at"), "allergy_id"),
+            "medications": audit.read(conn, "medications", q(
+                "SELECT * FROM medications WHERE patient_id = %s" + act("status") +
+                " ORDER BY status, recorded_at DESC"), "med_id"),
+            "problems": audit.read(conn, "problems", q(
+                "SELECT * FROM problems WHERE patient_id = %s" + act("status") +
+                " ORDER BY status, recorded_at DESC"), "problem_id")}
+
+
+class AllergyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    substance: str = Field(min_length=1, max_length=120)
+    reaction: str | None = Field(None, max_length=200)
+    severity: Literal["mild", "moderate", "severe"] | None = None
+
+
+class MedIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=120)
+    eye: Literal["OD", "OS", "OU", "NA"] = "NA"
+    sig: str | None = Field(None, max_length=200)
+
+
+class ProblemIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    description: str = Field(min_length=1, max_length=200)
+    code: str | None = Field(None, pattern=r"^[A-Z]\d{2}(\.\w{1,4})?$")
+    eye: Literal["OD", "OS", "OU", "NA"] = "NA"
+
+
+def _patient_exists(conn, patient_id):
+    if not conn.execute("SELECT 1 FROM patients WHERE patient_id = %s", (patient_id,)).fetchone():
+        raise HTTPException(404, "patient not found")
+
+
+@app.post("/patients/{patient_id}/allergies", status_code=201, dependencies=[Depends(auth.require_role(*FRONT))])
+def add_allergy(patient_id: UUID, body: AllergyIn, user=Depends(auth.current_user), conn=conn_for):
+    _patient_exists(conn, patient_id)
+    return conn.execute("INSERT INTO allergies (clinic_id, patient_id, substance, reaction, severity, source) "
+                        "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
+                        (patient_id, body.substance, body.reaction, body.severity, user["role"])).fetchone()
+
+
+@app.post("/patients/{patient_id}/medications", status_code=201, dependencies=[Depends(auth.require_role(*FRONT))])
+def add_medication(patient_id: UUID, body: MedIn, user=Depends(auth.current_user), conn=conn_for):
+    """A medication the patient already takes (reconciliation); new prescriptions come from a signed visit."""
+    _patient_exists(conn, patient_id)
+    return conn.execute("INSERT INTO medications (clinic_id, patient_id, name, eye, sig, erx_status, source) "
+                        "VALUES (current_clinic(), %s, %s, %s, %s, 'n/a', %s) RETURNING *",
+                        (patient_id, body.name, body.eye, body.sig, user["role"])).fetchone()
+
+
+@app.post("/medications/{med_id}/stop", dependencies=[Depends(auth.require_role("provider", "technician", "admin"))])
+def stop_medication(med_id: UUID, conn=conn_for):
+    m = conn.execute("UPDATE medications SET status = 'stopped', stopped_at = now() WHERE med_id = %s "
+                     "AND status = 'active' RETURNING *", (med_id,)).fetchone()
+    if not m:
+        raise HTTPException(409, "medication not found or already stopped")
+    return m
+
+
+@app.post("/patients/{patient_id}/problems", status_code=201, dependencies=[Depends(auth.require_role(*CLINICAL))])
+def add_problem(patient_id: UUID, body: ProblemIn, user=Depends(auth.current_user), conn=conn_for):
+    _patient_exists(conn, patient_id)
+    return conn.execute("INSERT INTO problems (clinic_id, patient_id, code, description, eye, source) "
+                        "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
+                        (patient_id, body.code, body.description, body.eye, user["role"])).fetchone()
 
 
 # ---------- encounters + findings ----------
@@ -147,7 +273,8 @@ class EncounterIn(BaseModel):
 
 
 VA = r"^(20/\d{2,3}|CF|HM|LP|NLP)$"
-VITALS = {"va_sc_od", "va_sc_os", "iop_od", "iop_os", "dilation_time"}
+VITALS = {"va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "dilation_time",
+          "pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os"}
 
 
 class FindingsIn(BaseModel):
@@ -155,6 +282,19 @@ class FindingsIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     va_sc_od: str | None = Field(None, pattern=VA)
     va_sc_os: str | None = Field(None, pattern=VA)
+    va_cc_od: str | None = Field(None, pattern=VA)
+    va_cc_os: str | None = Field(None, pattern=VA)
+    pupils_od: str | None = None
+    pupils_os: str | None = None
+    eom: str | None = None
+    visual_fields_od: str | None = None
+    visual_fields_os: str | None = None
+    iris_od: str | None = None
+    iris_os: str | None = None
+    vitreous_od: str | None = None
+    vitreous_os: str | None = None
+    vessels_od: str | None = None
+    vessels_os: str | None = None
     iop_od: int | None = Field(None, ge=0, le=80)
     iop_os: int | None = Field(None, ge=0, le=80)
     dilation_time: dt.datetime | None = None
@@ -194,6 +334,20 @@ def create_encounter(body: EncounterIn, user=Depends(auth.require_role(*CLINICAL
         (body.patient_id, provider, body.date_of_service, body.chief_complaint)).fetchone()
 
 
+@app.post("/encounters/{encounter_id}/intake-done", dependencies=[Depends(auth.require_role("technician", "provider"))])
+def intake_done(encounter_id: UUID, conn=conn_for):
+    """Technician hands the visit to the physician (the worklist shows it as ready)."""
+    f = conn.execute("SELECT va_sc_od, va_sc_os, va_cc_od, va_cc_os, iop_od, iop_os FROM clinical_findings "
+                     "WHERE encounter_id = %s", (encounter_id,)).fetchone()
+    if not f or all(v is None for v in f.values()):
+        raise HTTPException(422, "enter at least vision or pressure before marking intake complete")
+    e = conn.execute("UPDATE encounters SET intake_done_at = now() WHERE encounter_id = %s "
+                     "AND status IN ('queued', 'in-progress') RETURNING *", (encounter_id,)).fetchone()
+    if not e:
+        raise HTTPException(409, "encounter not found or already signed")
+    return e
+
+
 @app.get("/encounters", dependencies=[Depends(auth.require_role(*CLINICAL, "biller"))])
 def list_encounters(day: dt.date | None = None, conn=conn_for):
     """Worklist: one day's encounters (default today) with patient names."""
@@ -219,18 +373,55 @@ def get_encounter(encounter_id: UUID, conn=conn_for):
     audit.read(conn, "clinical_findings", [f] if f else [], "encounter_id")
     rx = conn.execute("SELECT * FROM prescriptions WHERE encounter_id = %s ORDER BY created_at", (encounter_id,)).fetchall()
     im = conn.execute("SELECT * FROM imaging_studies WHERE encounter_id = %s ORDER BY created_at", (encounter_id,)).fetchall()
+    notes = conn.execute("SELECT * FROM notes WHERE encounter_id = %s ORDER BY version", (encounter_id,)).fetchall()
     return {**e, "findings": f, "prescriptions": audit.read(conn, "prescriptions", rx, "rx_id"),
-            "imaging": audit.read(conn, "imaging_studies", im, "study_id")}
+            "imaging": audit.read(conn, "imaging_studies", im, "study_id"),
+            "notes": audit.read(conn, "notes", notes, "note_id"), "context": context(conn, e)}
+
+
+def context(conn, e) -> dict:
+    """The prepared encounter: what the physician needs, assembled from the chart with source and date.
+    Deterministic (no AI), so it cannot invent anything; the original records stay as they are."""
+    pid = e["patient_id"]
+    lists = chart_lists(conn, pid, active_only=True)
+    prev = conn.execute(
+        "SELECT e.encounter_id, e.date_of_service, u.full_name AS provider, f.assessment_text, f.plan_text, "
+        "f.iop_od, f.iop_os, f.va_sc_od, f.va_sc_os FROM encounters e JOIN users u ON u.user_id = e.provider_id "
+        "LEFT JOIN clinical_findings f ON f.encounter_id = e.encounter_id WHERE e.patient_id = %s "
+        "AND e.encounter_id <> %s AND e.status IN ('signed', 'billed') ORDER BY e.date_of_service DESC, "
+        "e.signed_at DESC NULLS LAST LIMIT 3", (pid, e["encounter_id"])).fetchall()
+    recalls = conn.execute("SELECT * FROM recalls WHERE patient_id = %s AND status = 'due' ORDER BY due_on",
+                           (pid,)).fetchall()
+    tasks = conn.execute("SELECT * FROM tasks WHERE patient_id = %s AND status = 'open' ORDER BY created_at",
+                         (pid,)).fetchall()
+    elig = conn.execute("SELECT * FROM eligibility_checks WHERE patient_id = %s ORDER BY checked_at DESC LIMIT 1",
+                        (pid,)).fetchone()
+    audit.read(conn, "encounters", prev, "encounter_id")
+    audit.read(conn, "recalls", recalls, "recall_id")
+    audit.read(conn, "tasks", tasks, "task_id")
+    alerts = cds.alerts(lists["allergies"], lists["problems"], [], recalls)
+    if elig and not elig["active"]:
+        alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
+                       "source": f"eligibility {str(elig['checked_at'])[:10]}"})
+    return {**lists, "previous": prev, "recalls": recalls, "open_tasks": tasks, "eligibility": elig,
+            "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
 @app.put("/encounters/{encounter_id}/findings")
-def put_findings(encounter_id: UUID, body: FindingsIn,
+def put_findings(encounter_id: UUID, body: FindingsIn, confirm: bool = False,
                  user=Depends(auth.require_role("provider", "technician")), conn=conn_for):
+    """Partial save. A measurement already on file is never silently replaced by a different value:
+    the call returns 409 with both values, and goes through only with confirm=true (the audit log keeps both)."""
     data = body.model_dump(exclude_unset=True)
     if not data:
         raise HTTPException(422, "no fields")
     if user["role"] == "technician" and set(data) - VITALS:
         raise HTTPException(403, "technicians enter vitals only: " + ", ".join(sorted(VITALS)))
+    old = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
+    clash = {k: {"on_file": old[k], "new": v} for k, v in data.items()
+             if k in VITALS and old.get(k) is not None and v is not None and str(old[k]) != str(v)}
+    if clash and not confirm:
+        raise HTTPException(409, {"conflicts": {k: {kk: str(vv) for kk, vv in c.items()} for k, c in clash.items()}})
     e = conn.execute("UPDATE encounters SET status = 'in-progress' WHERE encounter_id = %s "
                      "AND status IN ('queued', 'in-progress') RETURNING encounter_id",
                      (encounter_id,)).fetchone()
@@ -268,11 +459,12 @@ def _own_open_encounter(conn, encounter_id, user):
 @app.post("/encounters/{encounter_id}/process")
 def process(encounter_id: UUID, body: Dictation, user=Depends(auth.require_role("provider")),
             conn=conn_for):
-    """Edge transcript + tech baseline -> de-identify -> LLM -> structured note and codes.
-    Nothing is saved here; the provider reviews and then calls /sign."""
+    """Edge transcript + tech baseline -> de-identify -> scribe -> structured draft, checked in code.
+    The draft is stored as a note version (with the original dictation) but changes no clinical field;
+    the physician reviews it and then calls /sign."""
     e = _own_open_encounter(conn, encounter_id, user)
     audit.read(conn, "patients", [e], "patient_id")   # name/DOB read to mask them
-    f = conn.execute("SELECT va_sc_od, va_sc_os, iop_od, iop_os FROM clinical_findings "
+    f = conn.execute("SELECT va_sc_od, va_sc_os, va_cc_od, va_cc_os, iop_od, iop_os FROM clinical_findings "
                      "WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
     masked = deid.mask(body.transcript, e["first_name"], e["last_name"], e["dob"])
     baseline = {k: v for k, v in f.items() if v is not None}
@@ -281,27 +473,72 @@ def process(encounter_id: UUID, body: Dictation, user=Depends(auth.require_role(
     try:
         result = scribe.structure(masked, baseline)
     except Exception as exc:  # provider down, refusal, bad output: tell the UI, save nothing
-        raise HTTPException(502, f"scribe failed: {exc}")
+        raise HTTPException(502, f"scribe failed ({exc}); the dictation is kept on screen, try again or type the note")
+    result.review = scribe.review(result, masked, baseline)
     problems = scribe.check(result.billing)
-    return {"sent_to_llm": masked, "baseline": baseline, **result.model_dump(),
-            "problems": problems, "total_charges": scribe.total_charges(result.billing)}
+    lists = chart_lists(conn, e["patient_id"], active_only=True)
+    alerts = cds.alerts(lists["allergies"], lists["problems"], [m.model_dump() for m in result.medications])
+    version = conn.execute("SELECT coalesce(max(version), 0) + 1 AS v FROM notes WHERE encounter_id = %s",
+                           (encounter_id,)).fetchone()["v"]
+    model = scribe.MODEL if scribe.provider() == "anthropic" else "mock keyword parser"
+    out = {**result.model_dump(), "problems": problems, "alerts": alerts,
+           "total_charges": scribe.total_charges(result.billing)}
+    conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) "
+                 "VALUES (current_clinic(), %s, %s, 'ai_draft', %s, %s, %s, %s)",
+                 (encounter_id, version, body.transcript, Jsonb(out), model, user["sub"]))
+    return {"sent_to_llm": masked, "baseline": baseline, "draft_version": version, "model": model, **out}
+
+
+class Metrics(BaseModel):
+    """Measured in the browser: seconds from opening the visit to signing, minus time the page was hidden,
+    and how many fields the physician changed. No PHI."""
+    physician_seconds: int = Field(ge=0, le=36000)
+    edits: int = Field(0, ge=0, le=10000)
 
 
 class SignIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     findings: scribe.Exam
     billing: scribe.Billing
+    orders: list[scribe.Order] = []
+    medications: list[scribe.MedDraft] = []
+    follow_up: str | None = None
+    acknowledged: list[str] = []      # review item / alert ids the physician has checked
+    metrics: Metrics | None = None
+
+
+def _blocking(conn, encounter_id, body: SignIn) -> list[str]:
+    """Review items and stop-alerts that are still open. Recomputed here, never trusted from the browser."""
+    draft = conn.execute("SELECT content FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' "
+                         "ORDER BY version DESC LIMIT 1", (encounter_id,)).fetchone()
+    open_ = []
+    if draft:
+        for i in draft["content"].get("review", []):
+            item = scribe.ReviewItem(**i)
+            if item.kind in scribe.BLOCKING and scribe.item_id(item) not in body.acknowledged:
+                open_.append(item.message)
+    pid = conn.execute("SELECT patient_id FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()["patient_id"]
+    lists = chart_lists(conn, pid, active_only=True)
+    for a in cds.alerts(lists["allergies"], lists["problems"], [m.model_dump() for m in body.medications]):
+        if a["severity"] == "stop" and a["id"] not in body.acknowledged:
+            open_.append(a["message"])
+    return open_
 
 
 @app.post("/encounters/{encounter_id}/sign")
 def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
          user=Depends(auth.require_role("provider")), conn=conn_for):
-    """Provider signs the reviewed note: findings saved, claim created, encounter locked.
-    The claim is queued for the billing worker after the response (i.e. after the commit)."""
-    _own_open_encounter(conn, encounter_id, user)
+    """Provider signs the reviewed note. In one transaction: findings saved, note version locked, problems,
+    medications, tasks and recall created, claim created and either queued (clean, clinic allows it) or sent
+    to the biller's review queue. The claim is queued for the worker after the commit."""
+    e = _own_open_encounter(conn, encounter_id, user)
     problems = scribe.check(body.billing)
     if problems:
         raise HTTPException(422, {"problems": problems})
+    still_open = _blocking(conn, encounter_id, body)
+    if still_open:
+        raise HTTPException(422, {"problems": ["resolve before signing: " + m for m in still_open]})
+    pid = e["patient_id"]
     data = body.findings.model_dump()
     cols = [sql.Identifier(k) for k in data]
     conn.execute(sql.SQL("INSERT INTO clinical_findings (encounter_id, clinic_id, {cols}) "
@@ -311,22 +548,150 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         vals=sql.SQL(", ").join(sql.Placeholder(k) for k in data),
         sets=sql.SQL(", ").join(sql.SQL("{c} = EXCLUDED.{c}").format(c=c) for c in cols)),
         {**data, "eid": encounter_id})
+    signed = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone()
+    version = conn.execute("SELECT coalesce(max(version), 0) + 1 AS v FROM notes WHERE encounter_id = %s",
+                           (encounter_id,)).fetchone()["v"]
+    transcript = conn.execute("SELECT transcript FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' "
+                              "ORDER BY version DESC LIMIT 1", (encounter_id,)).fetchone()
+    content = {"findings": {k: (str(v) if isinstance(v, (dt.datetime, dt.date)) else v) for k, v in signed.items()
+                            if k not in ("encounter_id", "clinic_id", "updated_at") and v is not None},
+               "billing": body.billing.model_dump(), "orders": [o.model_dump() for o in body.orders],
+               "medications": [m.model_dump() for m in body.medications], "follow_up": body.follow_up,
+               "acknowledged": body.acknowledged}
+    conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, created_by) "
+                 "VALUES (current_clinic(), %s, %s, 'signed', %s, %s, %s)",
+                 (encounter_id, version, transcript and transcript["transcript"], Jsonb(content), user["sub"]))
+
+    # Downstream work, from what the physician just approved (nothing here comes from the AI unreviewed).
+    for d in body.billing.icd10_codes:
+        if not conn.execute("SELECT 1 FROM problems WHERE patient_id = %s AND code = %s AND status = 'active'",
+                            (pid, d.code)).fetchone():
+            conn.execute("INSERT INTO problems (clinic_id, patient_id, encounter_id, code, description, eye, source) "
+                         "VALUES (current_clinic(), %s, %s, %s, %s, %s, 'signed visit')",
+                         (pid, encounter_id, d.code, d.description, d.eye))
+    house = erx.get()
+    for m in body.medications:
+        try:
+            house.send(m.model_dump(), {"user_id": user["sub"]}, None)
+            erx_status = "sent"
+        except erx.NotConfigured:
+            erx_status = "not-sent"
+        except Exception:
+            erx_status = "failed"
+        conn.execute("INSERT INTO medications (clinic_id, patient_id, encounter_id, name, eye, sig, erx_status, source) "
+                     "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, 'signed visit')",
+                     (pid, encounter_id, m.name, m.eye, m.sig, erx_status))
+        if erx_status != "sent":
+            _task(conn, pid, encounter_id, "rx", f"Prescription not sent electronically ({erx_status}): "
+                  f"{m.name} {m.eye} {m.sig}. Print or call it in.", m.eye, "frontdesk")
+    for o in body.orders:
+        _task(conn, pid, encounter_id, "referral" if o.kind == "referral" else "order", o.title, o.eye,
+              "frontdesk" if o.kind == "referral" else "technician")
+    due = recall_due(body.follow_up) or recall_due(body.findings.plan_text)
+    if due:
+        reason = (body.findings.assessment_text or "follow-up")[:200]
+        conn.execute("INSERT INTO recalls (clinic_id, patient_id, due_on, reason) VALUES (current_clinic(), %s, %s, %s)",
+                     (pid, due, reason))
+        _task(conn, pid, encounter_id, "follow-up", f"Book follow-up by {due}: {reason}", None, "frontdesk", due)
+
     b = body.billing
     lines = [b.visit_code] + b.procedures + b.diagnostics
+    auto = conn.execute("SELECT auto_submit_clean_claims FROM clinics WHERE clinic_id = current_clinic()").fetchone()
+    reasons = list(b.ncci_flags) + ([] if auto["auto_submit_clean_claims"] else ["clinic policy: every claim reviewed"])
     claim = conn.execute(
-        "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, "
-        "total_charges) VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
-        (encounter_id, Jsonb([c.model_dump() for c in lines]),
-         Jsonb([d.model_dump() for d in b.icd10_codes]),
-         Jsonb(sorted({m for c in lines for m in c.modifiers})), scribe.total_charges(b))).fetchone()
-    conn.execute("UPDATE encounters SET status = 'signed' WHERE encounter_id = %s", (encounter_id,))
-    due = recall_due(body.findings.plan_text)
-    if due:
-        conn.execute("INSERT INTO recalls (clinic_id, patient_id, due_on, reason) SELECT current_clinic(), "
-                     "patient_id, %s, %s FROM encounters WHERE encounter_id = %s",
-                     (due, (body.findings.assessment_text or "follow-up")[:200], encounter_id))
-    background.add_task(worker.enqueue, user["clinic"], claim["claim_id"])
-    return {"status": "signed", "claim": claim, "ncci_flags": b.ncci_flags}
+        "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, "
+        "clearinghouse_status, review_reasons) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s) "
+        "ON CONFLICT (encounter_id) DO NOTHING RETURNING *",
+        (encounter_id, Jsonb([c.model_dump() for c in lines]), Jsonb([d.model_dump() for d in b.icd10_codes]),
+         Jsonb(sorted({m for c in lines for m in c.modifiers})), scribe.total_charges(b),
+         "review" if reasons else "pending", Jsonb(reasons))).fetchone()
+    if not claim:
+        raise HTTPException(409, "this visit already has a claim")
+    if reasons:
+        _task(conn, pid, encounter_id, "claim-review", "Review claim: " + "; ".join(reasons), None, "biller")
+    m = body.metrics
+    conn.execute("UPDATE encounters SET status = 'signed', signed_at = now(), signed_by = %s, physician_seconds = %s, "
+                 "edits = %s, uncertain_count = %s WHERE encounter_id = %s",
+                 (user["sub"], m and m.physician_seconds, m and m.edits, len(body.acknowledged), encounter_id))
+    if not reasons:
+        background.add_task(worker.enqueue, user["clinic"], claim["claim_id"])
+    return {"status": "signed", "note_version": version, "claim": claim, "ncci_flags": b.ncci_flags,
+            "claim_review": reasons, "recall_due": due}
+
+
+def _task(conn, pid, eid, kind, title, eye, role, due=None):
+    conn.execute("INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, eye, role, due_on) "
+                 "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s)", (pid, eid, kind, title[:300], eye, role, due))
+
+
+class AmendIn(BaseModel):
+    text: str = Field(min_length=1, max_length=5000)
+
+
+@app.post("/encounters/{encounter_id}/amend", status_code=201)
+def amend(encounter_id: UUID, body: AmendIn, user=Depends(auth.require_role("provider")), conn=conn_for):
+    """A signed note is never edited: a correction is added as a new, dated version by its provider."""
+    e = conn.execute("SELECT provider_id, status FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()
+    if not e:
+        raise HTTPException(404, "encounter not found")
+    if e["status"] not in ("signed", "billed") or str(e["provider_id"]) != user["sub"]:
+        raise HTTPException(409, "only the signing provider can amend a signed note")
+    return conn.execute(
+        "INSERT INTO notes (clinic_id, encounter_id, version, kind, content, created_by) SELECT current_clinic(), %s, "
+        "coalesce(max(version), 0) + 1, 'amendment', %s, %s FROM notes WHERE encounter_id = %s RETURNING *",
+        (encounter_id, Jsonb({"text": body.text}), user["sub"], encounter_id)).fetchone()
+
+
+# ---------- work queues ----------
+
+@app.get("/tasks")
+def list_tasks(role: str | None = None, status: str = "open", user=Depends(auth.current_user), conn=conn_for):
+    rows = conn.execute("SELECT t.*, p.first_name, p.last_name FROM tasks t JOIN patients p USING (patient_id, clinic_id) "
+                        "WHERE t.role = %s AND t.status = %s ORDER BY t.due_on NULLS LAST, t.created_at",
+                        (role or user["role"], status)).fetchall()
+    audit.read(conn, "patients", rows, "patient_id")
+    return audit.read(conn, "tasks", rows, "task_id")
+
+
+@app.post("/tasks/{task_id}/done")
+def task_done(task_id: UUID, user=Depends(auth.current_user), conn=conn_for):
+    t = conn.execute("UPDATE tasks SET status = 'done', done_at = now() WHERE task_id = %s AND status = 'open' "
+                     "AND (role = %s OR %s = 'admin') RETURNING *", (task_id, user["role"], user["role"])).fetchone()
+    if not t:
+        raise HTTPException(409, "task not found, not yours, or already done")
+    return t
+
+
+@app.post("/claims/{claim_id}/approve", dependencies=[Depends(auth.require_role("biller", "admin"))])
+def approve_claim(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.current_user), conn=conn_for):
+    """Biller clears a claim from the review queue; it then goes to the clearinghouse like a clean one."""
+    c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', approved_by = %s WHERE claim_id = %s "
+                     "AND clearinghouse_status = 'review' RETURNING *", (user["sub"], claim_id)).fetchone()
+    if not c:
+        raise HTTPException(409, "claim not found or not waiting for review")
+    conn.execute("UPDATE tasks SET status = 'done', done_at = now() WHERE encounter_id = %s AND kind = 'claim-review' "
+                 "AND status = 'open'", (c["encounter_id"],))
+    background.add_task(worker.enqueue, user["clinic"], claim_id)
+    return c
+
+
+@app.get("/reports/metrics", dependencies=[Depends(auth.require_role("admin"))])
+def metrics(days: int = 30, conn=conn_for):
+    """What the product promises, measured: physician time per signed visit, automation, claims. Counts only."""
+    v = conn.execute(
+        "SELECT count(*) AS signed, percentile_cont(0.5) WITHIN GROUP (ORDER BY physician_seconds) AS median_seconds, "
+        "avg((physician_seconds < 60)::int) AS share_under_60s, avg(edits) AS mean_edits, "
+        "avg((uncertain_count > 0)::int) AS share_with_review_items, count(physician_seconds) AS timed "
+        "FROM encounters WHERE signed_at > now() - make_interval(days => %s)", (days,)).fetchone()
+    c = conn.execute("SELECT clearinghouse_status AS status, count(*) AS n FROM billing_claims "
+                     "WHERE created_at > now() - make_interval(days => %s) GROUP BY 1 ORDER BY 1", (days,)).fetchall()
+    auto = conn.execute("SELECT avg((approved_by IS NULL AND review_reasons = '[]')::int) AS share FROM billing_claims "
+                        "WHERE created_at > now() - make_interval(days => %s)", (days,)).fetchone()
+    reuse = conn.execute("SELECT avg((iop_od IS NOT NULL OR va_sc_od IS NOT NULL)::int) AS share FROM clinical_findings f "
+                         "JOIN encounters e USING (encounter_id, clinic_id) WHERE e.signed_at > now() - make_interval(days => %s)",
+                         (days,)).fetchone()
+    return {"days": days, "visits": v, "claims_by_status": c, "claims_without_manual_touch": auto["share"],
+            "visits_with_technician_data": reuse["share"]}
 
 
 # ---------- audit ----------
@@ -342,7 +707,8 @@ def claims(conn=conn_for):
     """Billing worklist: recent claims and where each one is with the clearinghouse."""
     rows = conn.execute("SELECT b.claim_id, b.encounter_id, b.cpt_codes, b.total_charges, b.clearinghouse_status, "
                         "b.clearinghouse_ref, b.status_detail, b.submitted_at, b.paid_amount, "
-                        "b.patient_responsibility, b.adjustment, b.denial_code, b.posted_at, e.date_of_service, "
+                        "b.patient_responsibility, b.adjustment, b.denial_code, b.posted_at, b.review_reasons, b.ack_999, b.ack_277ca, "
+                        "e.date_of_service, "
                         "p.first_name, p.last_name FROM billing_claims b "
                         "JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
                         "ORDER BY b.created_at DESC LIMIT 200").fetchall()
@@ -381,7 +747,7 @@ def check_eligibility(conn, patient_id) -> dict:
          r.deductible_remaining, r.detail)).fetchone()
 
 
-@app.post("/patients/{patient_id}/eligibility", dependencies=[Depends(auth.require_role(*CLINICAL, "biller"))])
+@app.post("/patients/{patient_id}/eligibility", dependencies=[Depends(auth.require_role(*FRONT, "biller"))])
 def eligibility(patient_id: UUID, conn=conn_for):
     return check_eligibility(conn, patient_id)
 
@@ -402,14 +768,14 @@ def _provider(conn, user, provider_id):
 
 
 @app.post("/appointments", status_code=201)
-def create_appointment(body: AppointmentIn, user=Depends(auth.require_role(*CLINICAL, "biller")), conn=conn_for):
+def create_appointment(body: AppointmentIn, user=Depends(auth.require_role(*FRONT, "biller")), conn=conn_for):
     return conn.execute(
         "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason) "
         "VALUES (current_clinic(), %s, %s, %s, %s) RETURNING *",
         (body.patient_id, _provider(conn, user, body.provider_id), body.starts_at, body.reason)).fetchone()
 
 
-@app.get("/appointments", dependencies=[Depends(auth.require_role(*CLINICAL, "biller"))])
+@app.get("/appointments", dependencies=[Depends(auth.require_role(*FRONT, "biller"))])
 def list_appointments(day: dt.date | None = None, conn=conn_for):
     """The day's schedule with each patient's latest insurance check (today's, if any)."""
     rows = conn.execute(
@@ -422,7 +788,7 @@ def list_appointments(day: dt.date | None = None, conn=conn_for):
     return audit.read(conn, "appointments", rows, "appointment_id")
 
 
-@app.post("/appointments/{appointment_id}/check-in", dependencies=[Depends(auth.require_role(*CLINICAL))])
+@app.post("/appointments/{appointment_id}/check-in", dependencies=[Depends(auth.require_role(*FRONT))])
 def check_in(appointment_id: UUID, conn=conn_for):
     """Front desk: verify insurance, open the visit, hand it to the technician."""
     a = conn.execute("SELECT * FROM appointments WHERE appointment_id = %s", (appointment_id,)).fetchone()
@@ -443,7 +809,7 @@ class AppointmentStatus(BaseModel):
     status: Literal["no-show", "cancelled"]
 
 
-@app.post("/appointments/{appointment_id}/status", dependencies=[Depends(auth.require_role(*CLINICAL, "biller"))])
+@app.post("/appointments/{appointment_id}/status", dependencies=[Depends(auth.require_role(*FRONT, "biller"))])
 def appointment_status(appointment_id: UUID, body: AppointmentStatus, conn=conn_for):
     a = conn.execute("UPDATE appointments SET status = %s WHERE appointment_id = %s AND status = 'scheduled' "
                      "RETURNING *", (body.status, appointment_id)).fetchone()
@@ -543,7 +909,7 @@ def interpret_imaging(study_id: UUID, body: ReadIn, user=Depends(auth.require_ro
     return s
 
 
-@app.get("/recalls", dependencies=[Depends(auth.require_role(*CLINICAL, "biller"))])
+@app.get("/recalls", dependencies=[Depends(auth.require_role(*FRONT, "biller"))])
 def list_recalls(status: str = "due", conn=conn_for):
     rows = conn.execute("SELECT r.*, p.first_name, p.last_name FROM recalls r JOIN patients p USING (patient_id, clinic_id) "
                         "WHERE r.status = %s ORDER BY r.due_on", (status,)).fetchall()
@@ -557,7 +923,7 @@ class ScheduleRecall(BaseModel):
 
 
 @app.post("/recalls/{recall_id}/schedule", status_code=201)
-def schedule_recall(recall_id: UUID, body: ScheduleRecall, user=Depends(auth.require_role(*CLINICAL, "biller")),
+def schedule_recall(recall_id: UUID, body: ScheduleRecall, user=Depends(auth.require_role(*FRONT, "biller")),
                     conn=conn_for):
     r = conn.execute("UPDATE recalls SET status = 'scheduled' WHERE recall_id = %s AND status = 'due' RETURNING *",
                      (recall_id,)).fetchone()
