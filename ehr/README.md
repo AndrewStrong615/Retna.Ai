@@ -9,21 +9,40 @@ Built in three phases, all in.
 | 2 | 45-second visit: Next.js PWA, in-browser Whisper (transformers.js), de-identification, LLM structuring + coding (pydantic), sign | done |
 | 3 | Redis billing worker, X12 837P generator, clearinghouse client behind an interface (stub, no real push) | done |
 
-## Run (backend)
+## Run on Windows (PowerShell or Command Prompt)
 
-    cd ehr && docker compose up -d                  # Postgres 16 on :5432, Redis on :6379
-    cd backend && pip install -r requirements.txt
-    cp .env.example .env && set -a && . ./.env && set +a   # set a real JWT_SECRET
-    python -m app.migrate && python -m app.seed
-    uvicorn app.main:app --reload                   # docs at http://localhost:8000/docs
-    python -m app.worker                            # billing worker (another terminal)
+Needs Docker Desktop (running), Python 3.11+ and Node.js 20+. Three terminals, all from `C:\Users\a1str\Retna.Ai`:
+
+    # terminal 1: database + queue, then the API
+    git pull
+    cd ehr
+    docker compose up -d
+    cd backend
+    pip install -r requirements.txt
+    copy .env.example .env
+    python -c "import secrets; print(secrets.token_hex(32))"   # paste this into .env as JWT_SECRET
+    python -m app.migrate
+    python -m app.seed
+    uvicorn app.main:app --reload                               # http://localhost:8000/docs
+
+    # terminal 2: billing worker
+    cd ehr\backend
+    python -m app.worker
+
+    # terminal 3: the website
+    cd ehr\web
+    npm install
+    npm run dev                                                 # open http://localhost:3000
+
+The backend reads `ehr/backend/.env` by itself (`app/__init__.py`), so no shell tricks are needed.
+If a step fails: `docker compose up -d` needs Docker Desktop open; `python -m app.migrate` fails with
+"connection refused" until the database has started (wait 10 s, run it again); `npm` not found = install Node.js.
 
 Log in as `provider@demo.example` (also `technician@`, `biller@`, `admin@`; second clinic `@other.example`),
-password `demo-password-1234`. First login returns a TOTP secret: add it to an authenticator app.
+password `demo-password-1234`. First login shows a TOTP secret: add it to an authenticator app.
+The website forwards `/api/*` to the backend at `API_URL` (default http://localhost:8000). iPad: use the laptop's IP.
 
-Frontend (second terminal; forwards `/api/*` to the backend at `API_URL`, default http://localhost:8000):
-
-    cd ehr/web && npm install && npm run dev        # http://localhost:3000 (iPad: use the laptop's IP)
+On Mac/Linux the same steps work with `cp` instead of `copy` and `/` instead of `\`.
 
 Dictation needs a microphone and, the first time, downloads the Whisper model (~80 MB, `onnx-community/whisper-base.en`)
 from huggingface.co into the browser cache; after that, speech is transcribed on the device with no network round trip.
