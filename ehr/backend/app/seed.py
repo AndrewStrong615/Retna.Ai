@@ -1,4 +1,4 @@
-"""Synthetic demo data: two clinics, four staff each, made-up patients. No real PHI.
+"""Synthetic demo data (NPIs are made-up placeholders, not real providers): two clinics, four staff each, made-up patients. No real PHI.
 
 python -m app.seed   (owner URL). Every account's password is DEMO_PASSWORD; MFA is
 enrolled on first login.
@@ -24,12 +24,14 @@ def seed(url=None):
     pw = hasher.hash(DEMO_PASSWORD)
     with psycopg.connect(url or config.OWNER_DATABASE_URL) as conn:
         for name, (slug, patients) in CLINICS.items():
-            cid = conn.execute("INSERT INTO clinics (name) VALUES (%s) RETURNING clinic_id",
-                               (name,)).fetchone()[0]
+            cid = conn.execute("INSERT INTO clinics (name, npi, tax_id, address_line, city, state, zip) "
+                               "VALUES (%s, '1234567893', '00-0000000', '1 Demo Way', 'Dallas', 'TX', '75201') "
+                               "RETURNING clinic_id", (name,)).fetchone()[0]
             for role in ROLES:
-                conn.execute("INSERT INTO users (clinic_id, email, full_name, role, password_hash) "
-                             "VALUES (%s, %s, %s, %s, %s)",
-                             (cid, f"{role}@{slug}.example", f"Demo {role.title()}", role, pw))
+                conn.execute("INSERT INTO users (clinic_id, email, full_name, role, password_hash, npi) "
+                             "VALUES (%s, %s, %s, %s, %s, %s)",
+                             (cid, f"{role}@{slug}.example", f"Demo {role.title()}", role, pw,
+                              "1234567893" if role == "provider" else None))
             for first, last, dob in patients:
                 conn.execute("INSERT INTO patients (clinic_id, first_name, last_name, dob, "
                              "insurance_payer_id, insurance_member_id) VALUES (%s, %s, %s, %s, %s, %s)",

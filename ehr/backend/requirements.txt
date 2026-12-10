@@ -8,3 +8,4 @@ argon2-cffi==25.1.0
 httpx2==2.13.1   # FastAPI TestClient
 pytest==9.1.1
 anthropic==2.19.0   # only for SCRIBE_PROVIDER=anthropic
+redis==8.2.0

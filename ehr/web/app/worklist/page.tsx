@@ -38,7 +38,10 @@ export default function Worklist() {
     <main>
       <div className="row" style={{ justifyContent: "space-between" }}>
         <h1>Today</h1>
-        <button onClick={() => (sessionStorage.clear(), (location.href = "/"))}>Sign out</button>
+        <div className="row">
+          {me !== "technician" && <button onClick={() => (location.href = "/claims")}>Claims</button>}
+          <button onClick={() => (sessionStorage.clear(), (location.href = "/"))}>Sign out</button>
+        </div>
       </div>
       {err && <p className="bad">{err}</p>}
       <div className="card list">

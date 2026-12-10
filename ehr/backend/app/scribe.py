@@ -92,6 +92,8 @@ DEMO_FEES = {"92002": 120, "92004": 210, "92012": 110, "92014": 165, "99202": 75
 def check(billing: Billing) -> list[str]:
     """Problems that must be fixed before signing; also fills in NCCI flags the model missed."""
     problems = []
+    if not billing.icd10_codes:
+        problems.append("at least one ICD-10 diagnosis is needed to bill (dictate an assessment)")
     if billing.visit_code.code not in VISIT_CODES:
         problems.append(f"visit code {billing.visit_code.code} is not an eye (920xx) or E/M (992xx) code")
     for p in billing.procedures:
@@ -144,6 +146,14 @@ SYNONYMS = {"lids": r"lids?|lashes", "conjunctiva": r"conj(?:unctiva)?|sclera", 
             "periphery": r"periphery|retina"}
 
 
+DX = {  # demo keyword -> ICD-10-CM by eye; the real coder is the LLM (or a person)
+    r"wet amd|exudative": ({"OD": "H35.3211", "OS": "H35.3221", "OU": "H35.3231"},
+                           "Exudative AMD with active choroidal neovascularization"),
+    r"cataract": ({"OD": "H25.11", "OS": "H25.12", "OU": "H25.13"}, "Age-related nuclear cataract"),
+    r"diabet": ({"NA": "E11.9", "OD": "E11.9", "OS": "E11.9", "OU": "E11.9"}, "Type 2 diabetes without complications"),
+}
+
+
 def _mock(text):
     """Keyword parser: '<structure> <OD|OS|OU> <finding>.' per sentence. Demo only."""
     exam, procs, diags, dx = {}, [], [], []
@@ -178,8 +188,14 @@ def _mock(text):
                 for e in (["od", "os"] if side == "OU" else [side.lower()]):
                     exam[f"{key}_{e}"] = finding
                 break
-    if re.search(r"diabet", text, re.IGNORECASE):
-        dx.append(Diagnosis(code="E11.9", description="Type 2 diabetes without complications", eye="NA"))
+    for clause in re.split(r"[.,;]\s*", text):          # diagnoses, clause by clause so each keeps its eye
+        eye = re.search(r"\b(OD|OS|OU)\b", clause, re.IGNORECASE)
+        side = eye.group(1).upper() if eye else None
+        for pat, (codes, desc) in DX.items():
+            if re.search(pat, clause, re.IGNORECASE) and (side or "NA" in codes):
+                code = codes[side or "NA"]
+                if all(d.code != code for d in dx):
+                    dx.append(Diagnosis(code=code, description=desc, eye=side or "NA"))
     elements = sum(1 for k in exam if k[:-3] in EXAM)
     visit = "92014" if elements >= 6 else "92012"
     return ScribeResult(findings=Exam(**exam), billing=Billing(

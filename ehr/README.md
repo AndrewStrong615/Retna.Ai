@@ -1,21 +1,22 @@
 # Aetheris EHR (dev scaffold)
 
 Ophthalmology EHR + practice management, replacing `dashboard/`. **Synthetic patients only.**
-Built in phases; phases 1 and 2 are in.
+Built in three phases, all in.
 
 | Phase | What | State |
 |---|---|---|
 | 1 | Postgres schema, row-level security per clinic, immutable audit log, password + forced TOTP MFA, JWT, patients / encounters / tech handoff (VA, IOP) | done |
 | 2 | 45-second visit: Next.js PWA, in-browser Whisper (transformers.js), de-identification, LLM structuring + coding (pydantic), sign | done |
-| 3 | Redis billing worker, X12 837 generator, clearinghouse client behind an interface (stub, no real push) | next |
+| 3 | Redis billing worker, X12 837P generator, clearinghouse client behind an interface (stub, no real push) | done |
 
 ## Run (backend)
 
-    cd ehr && docker compose up -d                  # Postgres 16 on :5432
+    cd ehr && docker compose up -d                  # Postgres 16 on :5432, Redis on :6379
     cd backend && pip install -r requirements.txt
     cp .env.example .env && set -a && . ./.env && set +a   # set a real JWT_SECRET
     python -m app.migrate && python -m app.seed
     uvicorn app.main:app --reload                   # docs at http://localhost:8000/docs
+    python -m app.worker                            # billing worker (another terminal)
 
 Log in as `provider@demo.example` (also `technician@`, `biller@`, `admin@`; second clinic `@other.example`),
 password `demo-password-1234`. First login returns a TOTP secret: add it to an authenticator app.
@@ -34,6 +35,13 @@ de-identified text to Claude (`SCRIBE_MODEL`, default `claude-sonnet-5-5`; needs
 with the blueprint's prompt and a pydantic schema (structured outputs), and opts into Anthropic's server-side refusal
 fallback. Either way `scribe.check()` re-applies the coding rules in code (laterality modifier on lateral procedures,
 valid visit code, NCCI pairs) and `/sign` refuses a claim that fails them.
+
+Billing: signing a visit creates the claim and, after the commit, pushes it onto the Redis queue. `app.worker` turns it
+into an X12 837P (005010X222A1, test indicator `T`) and hands it to the clearinghouse interface. `CLEARINGHOUSE=stub`
+(default) writes `outbox/<claim>.837` and marks it accepted; nothing leaves the machine. A Waystar (or other) client
+slots in behind the same `submit()` once there is a contract, BAA, payer enrolment and API credentials; it must then
+also read 999/277CA acknowledgements. Signing needs at least one ICD-10 code (an 837 without HI is invalid).
+The Claims page (biller/admin/provider) shows each claim's status.
 
 Tests (real Postgres, drops/recreates database `ehr_test`):
 

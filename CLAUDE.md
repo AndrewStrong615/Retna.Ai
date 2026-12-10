@@ -399,8 +399,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   blueprint's prompt, default model claude-sonnet-5-5) -> `scribe.check` re-applies laterality (-RT/-LT/-50), visit-code
   and a demo NCCI pair table in code -> `POST /sign` saves findings + billing_claims, locks the note. `ehr/web`: Next.js
   PWA (sign-in + MFA, worklist, visit screen; in-browser Whisper `onnx-community/whisper-base.en` via transformers.js in
-  a worker, WebGPU or WASM). `pytest` runs against a real Postgres (`EHR_TEST_ADMIN_URL`). Next: phase 3 billing worker
-  (Redis, X12 837 stub). Not HIPAA-compliant by code alone: see ehr/README.md.
+  a worker, WebGPU or WASM). Billing: sign -> Redis queue (after commit) -> `app.worker`
+  -> `x12.py` 837P -> `clearinghouse.py` (stub writes outbox/*.837; Waystar slot raises until contracted) -> claim status
+  on the Claims page. `pytest` runs against a real Postgres (`EHR_TEST_ADMIN_URL`). Not HIPAA-compliant by code alone: see ehr/README.md.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's

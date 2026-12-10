@@ -8,12 +8,12 @@ import datetime as dt
 from typing import Literal
 from uuid import UUID
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
 from psycopg import sql
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, db, deid, scribe
+from . import audit, auth, db, deid, scribe, worker
 
 app = FastAPI(title="Aetheris EHR", version="0.1.0")
 CLINICAL = ("provider", "technician", "admin")
@@ -274,8 +274,10 @@ class SignIn(BaseModel):
 
 
 @app.post("/encounters/{encounter_id}/sign")
-def sign(encounter_id: UUID, body: SignIn, user=Depends(auth.require_role("provider")), conn=conn_for):
-    """Provider signs the reviewed note: findings saved, claim created, encounter locked."""
+def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
+         user=Depends(auth.require_role("provider")), conn=conn_for):
+    """Provider signs the reviewed note: findings saved, claim created, encounter locked.
+    The claim is queued for the billing worker after the response (i.e. after the commit)."""
     _own_open_encounter(conn, encounter_id, user)
     problems = scribe.check(body.billing)
     if problems:
@@ -298,6 +300,7 @@ def sign(encounter_id: UUID, body: SignIn, user=Depends(auth.require_role("provi
          Jsonb([d.model_dump() for d in b.icd10_codes]),
          Jsonb(sorted({m for c in lines for m in c.modifiers})), scribe.total_charges(b))).fetchone()
     conn.execute("UPDATE encounters SET status = 'signed' WHERE encounter_id = %s", (encounter_id,))
+    background.add_task(worker.enqueue, user["clinic"], claim["claim_id"])
     return {"status": "signed", "claim": claim, "ncci_flags": b.ncci_flags}
 
 
@@ -307,3 +310,14 @@ def sign(encounter_id: UUID, body: SignIn, user=Depends(auth.require_role("provi
 def audit_log(limit: int = 200, conn=conn_for):
     return conn.execute("SELECT * FROM audit_logs ORDER BY log_id DESC LIMIT %s",
                         (min(limit, 1000),)).fetchall()
+
+
+@app.get("/claims", dependencies=[Depends(auth.require_role("biller", "admin", "provider"))])
+def claims(conn=conn_for):
+    """Billing worklist: recent claims and where each one is with the clearinghouse."""
+    rows = conn.execute("SELECT b.claim_id, b.encounter_id, b.cpt_codes, b.total_charges, b.clearinghouse_status, "
+                        "b.clearinghouse_ref, b.status_detail, b.submitted_at, e.date_of_service, "
+                        "p.first_name, p.last_name FROM billing_claims b "
+                        "JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
+                        "ORDER BY b.created_at DESC LIMIT 200").fetchall()
+    return audit.read(conn, "billing_claims", rows, "claim_id")
