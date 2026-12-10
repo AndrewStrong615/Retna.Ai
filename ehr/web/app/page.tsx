@@ -1,7 +1,7 @@
 "use client";
 // Sign in: password, then a 6-digit authenticator code (enrolled on first sign-in).
 import { useState } from "react";
-import { api } from "@/lib/api";
+import { api, DEMO, go } from "@/lib/api";
 
 export default function Login() {
   const [email, setEmail] = useState("provider@demo.example");
@@ -29,7 +29,7 @@ export default function Login() {
     try {
       const r = await api("/auth/mfa/verify", { body: { code }, auth: pending! });
       sessionStorage.setItem("token", r.access_token);
-      location.href = "/worklist";
+      go("/worklist");
     } catch (x: any) {
       setErr(x.message);
     }
@@ -45,7 +45,7 @@ export default function Login() {
           <label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></label>
           <p />
           <button className="primary big" style={{ width: "100%" }}>Continue</button>
-          <p className="muted">Demo accounts: provider@, technician@, biller@, admin@demo.example, password demo-password-1234.</p>
+          <p className="muted">Demo accounts: provider@, technician@, biller@, admin@demo.example, password demo-password-1234.{DEMO && " In this demo any password and any 6-digit code work."}</p>
         </form>
       ) : (
         <form className="card" onSubmit={verify}>

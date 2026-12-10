@@ -1,5 +1,15 @@
 // Tiny fetch wrapper. The access token lives in sessionStorage (gone when the tab
 // closes) and expires after 15 minutes on the server.
+import { demoApi } from "./demo";
+
+// Public demo build (NEXT_PUBLIC_DEMO=1): no server, a fake backend in the browser (lib/demo.ts).
+export const DEMO = process.env.NEXT_PUBLIC_DEMO === "1";
+// Set when the site lives under a sub-path (GitHub Pages: /Retna.Ai).
+export const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+// The static demo is built with trailing slashes (visit/index.html), so /visit?id=1 becomes /visit/?id=1.
+export const go = (path: string) =>
+  (location.href = BASE + (DEMO ? path.replace(/^([^?]*[^/?])(\?|$)/, "$1/$2") : path));
+
 export type Role = "provider" | "technician" | "biller" | "admin";
 
 export function token() {
@@ -18,14 +28,18 @@ export function role(): Role | null {
 
 export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; auth?: string } = {}): Promise<T> {
   const bearer = opts.auth ?? token();
+  if (DEMO) return demoApi(path, opts.method ?? (opts.body ? "POST" : "GET"), opts.body, bearer).catch((e) => {
+    if (e.message === "not signed in" && location.pathname !== BASE + "/") go("/");
+    throw e;
+  });
   const res = await fetch("/api" + path, {
     method: opts.method ?? (opts.body ? "POST" : "GET"),
     headers: { "Content-Type": "application/json", ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
-  if (res.status === 401 && !opts.auth && typeof window !== "undefined" && location.pathname !== "/") {
+  if (res.status === 401 && !opts.auth && typeof window !== "undefined" && location.pathname !== BASE + "/") {
     sessionStorage.removeItem("token");
-    location.href = "/";
+    go("/");
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {
