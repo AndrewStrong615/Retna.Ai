@@ -137,7 +137,8 @@ export default function Visit() {
             <button className="big" onClick={processNote} disabled={!transcript.trim() || !!busy}>Process</button>
             <span className="muted">Speech is transcribed on this device; only de-identified text is sent for structuring.</span>
           </div>
-          {dict.status === "error" && <p className="bad">Microphone not available. You can type the dictation below.</p>}
+          {dict.status === "error" && <p className="bad">Dictation stopped: {dict.error || "microphone not available"}. Press Start to try again, or type the dictation below.</p>}
+          {dict.status === "loading" && <p className="muted">First use downloads the speech model (about 80 MB), then it is cached. Keep talking; audio is kept while it loads.</p>}
           <p />
           <textarea ref={box} value={transcript} onChange={(e) => setTranscript(e.target.value)}
             placeholder="e.g. Lids OU clear. Trace cell OD. Lens OS 2+ NS. OCT macula. Eylea injection OS. Plan: return 4 weeks." />
