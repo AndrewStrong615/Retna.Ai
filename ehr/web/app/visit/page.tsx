@@ -2,8 +2,9 @@
 // The 45-second visit: tech vitals -> doctor dictates (in-browser Whisper) -> Process
 // (de-identified text to the scribe model) -> review the note and codes -> Sign.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, BASE, role, type Role } from "@/lib/api";
+import { api, BASE, DEMO, role, type Role } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
+import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
 
 const EXAM: [string, string][] = [
   ["lids", "Lids"], ["conjunctiva", "Conjunctiva"], ["cornea", "Cornea"], ["anterior_chamber", "Anterior chamber"],
@@ -44,7 +45,13 @@ export default function Visit() {
   }, []);
 
   const onCommit = useCallback((t: string) => setTranscript((s) => (s ? s + " " : "") + t), []);
-  const dict = useDictation(onCommit);
+  // Demo: the browser's own speech recognition when it has one (instant, no download). Real app, or a
+  // browser without it (Firefox): on-device Whisper. Both hooks are called so React's hook order never changes.
+  const whisper = useDictation(onCommit);
+  const browser = useBrowserSpeech(onCommit);
+  const [useBrowser, setUseBrowser] = useState(false);
+  useEffect(() => setUseBrowser(DEMO && hasBrowserSpeech()), []);
+  const dict = useBrowser ? browser : whisper;
   const signed = enc && !["queued", "in-progress"].includes(enc.status);
 
   async function saveVitals() {
@@ -135,7 +142,7 @@ export default function Visit() {
               {dict.status === "listening" ? "Stop" : dict.status === "loading" ? `Loading speech model ${dict.progress}%` : "Start"}
             </button>
             <button className="big" onClick={processNote} disabled={!transcript.trim() || !!busy}>Process</button>
-            <span className="muted">Speech is transcribed on this device; only de-identified text is sent for structuring.</span>
+            <span className="muted">{useBrowser ? "Demo: uses your browser's speech recognition. Press Start, talk, press Stop." : "Speech is transcribed on this device; only de-identified text is sent for structuring."}</span>
           </div>
           {dict.status === "error" && <p className="bad">Dictation stopped: {dict.error || "microphone not available"}. Press Start to try again, or type the dictation below.</p>}
           {dict.status === "loading" && <p className="muted">First use downloads the speech model (about 80 MB), then it is cached. Keep talking; audio is kept while it loads.</p>}
