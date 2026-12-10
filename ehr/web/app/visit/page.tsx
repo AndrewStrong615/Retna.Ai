@@ -56,6 +56,9 @@ export default function Visit() {
   const draftFindings = useRef<Record<string, string | null>>({});
   const [next, setNext] = useState<any>(null);
   const [recSecs, setRecSecs] = useState(0);
+  // Open recalls this visit completes: only what is ticked here is closed at Sign (the one booked for this visit is
+  // pre-ticked); every other follow-up of the patient stays open.
+  const [fulfil, setFulfil] = useState<Set<string> | null>(null);
 
   useEffect(() => {
     setId(qs("id")); setMe(role()); tm.current.openedAt = tm.current.lastInput = performance.now();
@@ -66,6 +69,7 @@ export default function Visit() {
   const load = () => api(`/encounters/${id}`).then((e) => {
     tm.current.contextMs ??= Math.round(performance.now() - tm.current.openedAt);
     setEnc(e);
+    setFulfil((cur) => cur ?? new Set((e.context?.recalls ?? []).filter((r: any) => r.booked_for_this_visit).map((r: any) => r.recall_id)));
     // Reload: bring back the latest stored draft and its dictation, so nothing dictated is lost.
     const d = [...(e.notes ?? [])].reverse().find((n: any) => n.kind === "ai_draft");
     if (d && ["queued", "in-progress"].includes(e.status)) setNote((cur) => cur ?? (draftFindings.current = d.content.findings,
@@ -144,6 +148,7 @@ export default function Visit() {
       const c = tm.current;
       const r = await api(`/encounters/${id}/sign`, { body: { draft_version: note.draft_version, acknowledged: [...ack],
         findings: note.findings, billing: note.billing, orders: note.orders, medications: note.medications, follow_up: note.follow_up,
+        fulfilled_recalls: [...(fulfil ?? [])],
         telemetry: { active_seconds: c.active, dictation_seconds: c.dictation, review_seconds: c.review, idle_seconds: c.idle,
           background_seconds: c.background, open_to_context_ms: c.contextMs, dictation_start_ms: c.startMs,
           partial_latency_ms: c.partialMs, final_transcript_ms: c.finalMs, structuring_ms: c.structMs, edits, manual_entries: c.manual } } });
@@ -230,6 +235,11 @@ export default function Visit() {
               {(p.iop_od != null || p.iop_os != null) && <div className="muted">IOP {p.iop_od ?? "–"} / {p.iop_os ?? "–"}</div>}</div>)) : <p className="muted">First visit here.</p>}
           {ctx.open_tasks.length > 0 && <><h3 style={{ marginTop: 12 }}>Open items</h3>
             {ctx.open_tasks.map((t: any) => <div key={t.task_id} className="item">{t.title} <span className="src">{t.role} · {day(t.created_at)}</span></div>)}</>}
+          {ctx.recalls.length > 0 && <><h3 style={{ marginTop: 12 }}>Follow-ups due</h3>
+            {ctx.recalls.map((r: any) => <div key={r.recall_id} className="item">{r.reason || "follow-up"} <span className="src">due {day(r.due_on)} · {r.status}</span>
+              {open && me === "provider" && <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={!!fulfil?.has(r.recall_id)}
+                onChange={() => setFulfil((f) => { const g = new Set(f ?? []); g.has(r.recall_id) ? g.delete(r.recall_id) : g.add(r.recall_id); return g; })} />
+                Completed by this visit</label>}</div>)}</>}
           <h3 style={{ marginTop: 12 }}>Insurance</h3>
           {ctx.eligibility ? <div className="item">{ctx.eligibility.active ? "Active" : "Not active"} · {ctx.eligibility.plan_name} <span className="src">checked {day(ctx.eligibility.checked_at)}</span></div> : <p className="muted">Not checked.</p>}
           <p><a href={link(`/patient?id=${enc.patient_id}`)}>Full chart</a></p>

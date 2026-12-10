@@ -458,8 +458,11 @@ def context(conn, e) -> dict:
         "LEFT JOIN clinical_findings f ON f.encounter_id = e.encounter_id WHERE e.patient_id = %s "
         "AND e.encounter_id <> %s AND e.status IN ('signed', 'billed') ORDER BY e.date_of_service DESC, "
         "e.signed_at DESC NULLS LAST LIMIT 3", (pid, e["encounter_id"])).fetchall()
-    recalls = conn.execute("SELECT * FROM recalls WHERE patient_id = %s AND status = 'due' ORDER BY due_on",
-                           (pid,)).fetchall()
+    # Open follow-ups (due, or booked). The one this visit was booked from is marked, so the screen can suggest it;
+    # only the physician's choice at /sign closes any of them.
+    recalls = conn.execute("SELECT r.*, EXISTS (SELECT 1 FROM appointments a WHERE a.recall_id = r.recall_id "
+                           "AND a.encounter_id = %s) AS booked_for_this_visit FROM recalls r WHERE r.patient_id = %s "
+                           "AND r.status IN ('due', 'scheduled') ORDER BY r.due_on", (e["encounter_id"], pid)).fetchall()
     tasks = conn.execute("SELECT * FROM tasks WHERE patient_id = %s AND status = 'open' ORDER BY created_at",
                          (pid,)).fetchall()
     elig = conn.execute("SELECT * FROM eligibility_checks WHERE patient_id = %s ORDER BY checked_at DESC LIMIT 1",
@@ -606,6 +609,7 @@ class SignIn(BaseModel):
     medications: list[scribe.MedDraft] = []
     follow_up: str | None = Field(None, max_length=500)
     acknowledged: list[str] = Field([], max_length=200)   # review item / alert ids the physician explicitly confirmed
+    fulfilled_recalls: list[UUID] = Field([], max_length=20)   # open recalls of this patient that this visit completes
     telemetry: Telemetry | None = None
 
 
@@ -615,7 +619,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     """Provider signs the reviewed note. The server re-reviews the final note against the stored draft, the original
     dictation and the technician's values (signing.py); nothing the browser says about review state is trusted.
     Then, in one transaction: findings saved, signed note version (with provenance), problems, medications, tasks and
-    recall created, claim created and either queued or sent to the biller. The claim is queued after the commit."""
+    recall created, the recalls the physician named marked fulfilled (no others), claim created and either queued or sent
+    to the biller. The claim is queued after the commit."""
     e = _own_open_encounter(conn, encounter_id, user)
     audit.read(conn, "patients", [e], "patient_id")   # name/DOB read to mask the stored dictation again
     pid, dos = e["patient_id"], e["date_of_service"]
@@ -662,6 +667,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                "acknowledged": [{"id": k, "message": m} for k, m in {**r["acknowledged"], **stop_acked}.items()],
                "billing": body.billing.model_dump(), "orders": [o.model_dump() for o in body.orders],
                "medications": [m.model_dump() for m in body.medications], "follow_up": body.follow_up,
+               "recalls_fulfilled": [str(x) for x in dict.fromkeys(body.fulfilled_recalls)],
                "changed_from_draft": {
                    "codes": signing.list_diff([ai_billing.visit_code] + ai_billing.procedures + ai_billing.diagnostics
                                               + ai_billing.icd10_codes, [body.billing.visit_code] + body.billing.procedures
@@ -683,8 +689,13 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
             conn.execute("INSERT INTO problems (clinic_id, patient_id, encounter_id, code, description, eye, source) "
                          "VALUES (current_clinic(), %s, %s, %s, %s, %s, 'signed visit')",
                          (pid, encounter_id, d.code, d.description, d.eye))
-    # This visit fulfils any follow-up that was due; the new one (if dictated) is added below.
-    conn.execute("UPDATE recalls SET status = 'done' WHERE patient_id = %s AND status = 'due'", (pid,))
+    # Only the recalls the physician names are completed by this visit (with the visit, who and when); every other
+    # recall of the patient stays as it is. Not this patient's, another clinic's (RLS) or not open -> nothing is signed.
+    for rid in dict.fromkeys(body.fulfilled_recalls):
+        if not conn.execute("UPDATE recalls SET status = 'done', fulfilled_by_encounter = %s, done_at = now(), done_by = %s "
+                            "WHERE recall_id = %s AND patient_id = %s AND status IN ('due', 'scheduled') RETURNING recall_id",
+                            (encounter_id, user["sub"], rid, pid)).fetchone():
+            raise HTTPException(422, {"problems": [f"recall {rid} is not an open recall of this patient"]})
     for a_id, msg in stop_acked.items():   # an overridden allergy/drug alert: clinical staff confirm before dispensing
         _task(conn, pid, encounter_id, "clinical", "Alert overridden at signing: " + msg, None, "technician",
               detail="The physician acknowledged this decision-support alert and kept the medication. Confirm with "
@@ -755,7 +766,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     if not reasons:
         background.add_task(worker.enqueue, user["clinic"], claim["claim_id"])
     return {"status": "signed", "note_version": version, "claim": claim, "ncci_flags": b.ncci_flags,
-            "claim_review": reasons, "recall_due": due, "corrections": r["corrections"]}
+            "claim_review": reasons, "recall_due": due, "recalls_fulfilled": [str(x) for x in dict.fromkeys(body.fulfilled_recalls)],
+            "corrections": r["corrections"]}
 
 
 def _task(conn, pid, eid, kind, title, eye, role, due=None, detail=None):
@@ -1120,9 +1132,9 @@ def schedule_recall(recall_id: UUID, body: ScheduleRecall, user=Depends(auth.req
         raise HTTPException(409, "recall not found or already scheduled")
     first = conn.execute("SELECT user_id FROM users WHERE role = 'provider' ORDER BY full_name LIMIT 1").fetchone()
     pid = body.provider_id or (user["sub"] if user["role"] == "provider" else first and first["user_id"])
-    return conn.execute("INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason) "
-                        "VALUES (current_clinic(), %s, %s, %s, %s) RETURNING *",
-                        (r["patient_id"], _provider(conn, user, pid), body.starts_at, r["reason"])).fetchone()
+    return conn.execute("INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, recall_id) "
+                        "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
+                        (r["patient_id"], _provider(conn, user, pid), body.starts_at, r["reason"], recall_id)).fetchone()
 
 
 @app.post("/claims/{claim_id}/remit", dependencies=[Depends(auth.require_role("biller", "admin"))])
