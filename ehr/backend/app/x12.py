@@ -61,4 +61,26 @@ def build_837p(c: dict, control: int, sender_id: str = "AETHERISEHR", receiver_i
            ["GS", "HC", sender_id, receiver_id, d8, t4, str(control), "X", "005010X222A1"]]
     tail = [["GE", "1", str(control)], ["IEA", "1", ctl]]
     segs = env + body + tail
-    return SEG.join(ELEM.join(str(v) for v in s) for s in segs) + SEG
+    return SEG.join(ELEM.join("" if v is None else str(v) for v in s) for s in segs) + SEG
+
+
+def build_270(p: dict, control: int, sender_id: str = "AETHERISEHR", receiver_id: str = "CLEARINGHOUSE",
+              now: dt.datetime | None = None) -> str:
+    """X12 270 eligibility inquiry (005010X279A1) for one patient who is their own subscriber,
+    asking about service type 30 (health benefit plan coverage). p: patient + clinic fields."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    p = {k: _clean(v) if isinstance(v, str) else v for k, v in p.items()}
+    d8, t4, ctl = now.strftime("%Y%m%d"), now.strftime("%H%M"), f"{control:09d}"
+    body = [["ST", "270", "0001", "005010X279A1"], ["BHT", "0022", "13", str(control), d8, t4],
+            ["HL", "1", "", "20", "1"], ["NM1", "PR", "2", p.get("insurance_payer_id") or "UNKNOWN", "", "", "", "",
+                                         "PI", p.get("insurance_payer_id") or "UNKNOWN"],
+            ["HL", "2", "1", "21", "1"], ["NM1", "1P", "2", p["clinic_name"], "", "", "", "", "XX", p["clinic_npi"]],
+            ["HL", "3", "2", "22", "0"], ["NM1", "IL", "1", p["last_name"], p["first_name"], "", "", "", "MI",
+                                          p.get("insurance_member_id") or ""],
+            ["DMG", "D8", str(p["dob"]).replace("-", "")], ["DTP", "291", "D8", d8], ["EQ", "30"]]
+    body.append(["SE", str(len(body) + 1), "0001"])
+    env = [["ISA", "00", " " * 10, "00", " " * 10, "ZZ", sender_id.ljust(15), "ZZ", receiver_id.ljust(15),
+            d8[2:], t4, "^", "00501", ctl, "0", "T", COMP],
+           ["GS", "HS", sender_id, receiver_id, d8, t4, str(control), "X", "005010X279A1"]]
+    segs = env + body + [["GE", "1", str(control)], ["IEA", "1", ctl]]
+    return SEG.join(ELEM.join("" if v is None else str(v) for v in s) for s in segs) + SEG

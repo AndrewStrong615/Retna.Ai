@@ -401,7 +401,15 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   PWA (sign-in + MFA, worklist, visit screen; in-browser Whisper `onnx-community/whisper-base.en` via transformers.js in
   a worker, WebGPU or WASM). Billing: sign -> Redis queue (after commit) -> `app.worker`
   -> `x12.py` 837P -> `clearinghouse.py` (stub writes outbox/*.837; Waystar slot raises until contracted) -> claim status
-  on the Claims page. `pytest` runs against a real Postgres (`EHR_TEST_ADMIN_URL`). Public demo: `NEXT_PUBLIC_DEMO=1`
+  on the Claims page. 2026-12-10 lifecycle (migrations 003-004, `ehr/PLAN.md` = capability matrix): front desk role,
+  schedule + check-in (270/271 stub), technician intake (a different value on file -> 409 unless confirmed), prepared
+  encounter context (`context()`: chart lists, previous visits, tasks, eligibility, `cds.py` alerts, each with source +
+  date, no AI), `scribe.review()` (evidence quote must be in the dictation, quote's eye must match the field, hedged words
+  -> uncertain, dictated vs tech IOP), blocking items + stop alerts re-checked at `/sign`, append-only `notes` versions
+  (ai_draft / signed / amendment, original dictation kept), sign -> problems, medications (`erx.py`: not live, never
+  'sent'), tasks, recall, claim (one per encounter; NCCI or clinic policy -> 'review' for the biller), 999/277CA,
+  `/reports/metrics` (physician seconds, % under 60 s). `tests/test_lifecycle.py` = the brief's 24-step scenario +
+  failure cases. `pytest` runs against a real Postgres (`EHR_TEST_ADMIN_URL`). Public demo: `NEXT_PUBLIC_DEMO=1`
   builds ehr/web as a static site with a fake backend in the browser (`lib/demo.ts`), deployed to GitHub Pages by
   `.github/workflows/pages.yml`; the visit page is `/visit?id=` (static hosting has no `[id]` routes). Not HIPAA-compliant by code alone: see ehr/README.md.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run

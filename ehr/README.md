@@ -5,9 +5,13 @@ Built in three phases, all in.
 
 | Phase | What | State |
 |---|---|---|
-| 1 | Postgres schema, row-level security per clinic, immutable audit log, password + forced TOTP MFA, JWT, patients / encounters / tech handoff (VA, IOP) | done |
-| 2 | 45-second visit: Next.js PWA, in-browser Whisper (transformers.js), de-identification, LLM structuring + coding (pydantic), sign | done |
+| 1 | Postgres schema, row-level security per clinic, immutable audit log, password + forced TOTP MFA, JWT | done |
+| 2 | Visit: Next.js PWA, in-browser Whisper (transformers.js), de-identification, LLM structuring + coding (pydantic), sign | done |
 | 3 | Redis billing worker, X12 837P generator, clearinghouse client behind an interface (stub, no real push) | done |
+| 4 | One patient's day end to end: front desk (register with duplicate check, book, check in with 270/271), technician intake (conflicting values never overwritten silently), prepared one-screen physician visit (context with sources and dates, allergies, alerts), dictation with waveform, draft with evidence per finding and uncertain / contradicting / unsupported / wrong-eye items that block signing, decision support (allergy incl. sulfa class, timolol + asthma), versioned notes + amendments, tasks, recalls, medications (eRx not live), claim policy (clean claims auto-queued, NCCI to biller review), 999 + 277CA, 835, metrics page | done |
+
+What is still missing, module by module, is in [PLAN.md](PLAN.md) (capability matrix and next phases).
+Roles: `frontdesk`, `technician`, `provider`, `biller`, `admin`; each sees only its own areas.
 
 ## Run on Windows (PowerShell or Command Prompt)
 
@@ -38,7 +42,7 @@ The backend reads `ehr/backend/.env` by itself (`app/__init__.py`), so no shell 
 If a step fails: `docker compose up -d` needs Docker Desktop open; `python -m app.migrate` fails with
 "connection refused" until the database has started (wait 10 s, run it again); `npm` not found = install Node.js.
 
-Log in as `provider@demo.example` (also `technician@`, `biller@`, `admin@`; second clinic `@other.example`),
+Log in as `provider@demo.example` (also `frontdesk@`, `technician@`, `biller@`, `admin@`; second clinic `@other.example`),
 password `demo-password-1234`. First login shows a TOTP secret: add it to an authenticator app.
 The website forwards `/api/*` to the backend at `API_URL` (default http://localhost:8000). iPad: use the laptop's IP.
 

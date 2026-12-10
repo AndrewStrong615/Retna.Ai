@@ -17,7 +17,7 @@ CLINICS = {
                                  ("Eve", "Testova", "1983-09-09")]),
     "Other Eye Clinic": ("other", [("Finn", "Dummyson", "1961-04-04"), ("Gia", "Samplewood", "1990-12-12")]),
 }
-ROLES = ["provider", "technician", "biller", "admin"]
+ROLES = ["provider", "technician", "frontdesk", "biller", "admin"]
 
 
 def seed(url=None):

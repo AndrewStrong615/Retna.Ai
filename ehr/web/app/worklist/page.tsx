@@ -1,76 +1,54 @@
 "use client";
-// Today's visits, plus patient search to queue a new one.
+// Today's encounters. Technicians open the intake screen, physicians the one-screen visit.
+// Ready visits come first for the physician; waiting-for-intake first for the technician.
 import { useEffect, useState } from "react";
-import { api, go, role, type Role } from "@/lib/api";
+import { api, errText, go, role, type Role } from "@/lib/api";
+import { Shell } from "@/components/Shell";
+import { PatientPicker } from "@/components/PatientPicker";
 
-type Enc = { encounter_id: string; first_name: string; last_name: string; status: string; chief_complaint: string | null };
-type Patient = { patient_id: string; first_name: string; last_name: string; dob: string };
+const stage = (e: any) => e.status === "signed" || e.status === "billed" ? e.status
+  : e.intake_done_at ? "ready for doctor" : "waiting for intake";
+const CLS: Record<string, string> = { "ready for doctor": "ok", "waiting for intake": "warn", signed: "", billed: "" };
 
 export default function Worklist() {
-  const [visits, setVisits] = useState<Enc[]>([]);
-  const [patients, setPatients] = useState<Patient[]>([]);
-  const [providers, setProviders] = useState<{ user_id: string; full_name: string }[]>([]);
-  const [provider, setProvider] = useState("");
-  const [q, setQ] = useState("");
+  const [rows, setRows] = useState<any[]>([]);
+  const [me, setMe] = useState<Role | null>(null);
+  const [walkIn, setWalkIn] = useState(false);
   const [err, setErr] = useState("");
-  const [me, setMe] = useState<Role | null>(null); // read after mount (sessionStorage is client-only)
-  useEffect(() => setMe(role()), []);
-
   useEffect(() => {
-    api<Enc[]>("/encounters").then(setVisits).catch((e) => setErr(e.message));
-    api("/providers").then((p) => (setProviders(p), setProvider(p[0]?.user_id ?? ""))).catch(() => {});
+    setMe(role());
+    const load = () => api("/encounters").then(setRows).catch((x) => setErr(errText(x)));
+    load();
+    const t = setInterval(load, 10000);   // picks up check-ins and finished intakes without a reload
+    return () => clearInterval(t);
   }, []);
-  useEffect(() => {
-    const t = setTimeout(() => api<Patient[]>(`/patients?q=${encodeURIComponent(q)}`).then(setPatients).catch(() => {}), 200);
-    return () => clearTimeout(t);
-  }, [q]);
+  const order = me === "technician" ? ["waiting for intake", "ready for doctor", "signed", "billed"] : ["ready for doctor", "waiting for intake", "signed", "billed"];
+  const sorted = [...rows].sort((a, b) => order.indexOf(stage(a)) - order.indexOf(stage(b)));
+  const open = (e: any) => go((me === "technician" && !["signed", "billed"].includes(e.status) ? "/intake?id=" : "/visit?id=") + e.encounter_id);
 
-  async function startVisit(p: Patient) {
-    try {
-      const e = await api("/encounters", { body: { patient_id: p.patient_id, provider_id: me === "provider" ? undefined : provider } });
-      go(`/visit?id=${e.encounter_id}`);
-    } catch (x: any) {
-      setErr(x.message);
-    }
+  async function startWalkIn(pid: string) {
+    try { const e = await api("/encounters", { body: { patient_id: pid } }); go((me === "technician" ? "/intake?id=" : "/visit?id=") + e.encounter_id); }
+    catch (x) { setErr(errText(x)); }
   }
 
   return (
-    <main>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <h1>Today</h1>
-        <div className="row">
-          {me !== "technician" && <button onClick={() => go("/claims")}>Claims</button>}
-          <button onClick={() => (sessionStorage.clear(), go("/"))}>Sign out</button>
-        </div>
-      </div>
+    <Shell title={me === "technician" ? "Intake queue" : "Today's encounters"}>
       {err && <p className="bad">{err}</p>}
       <div className="card list">
-        <h2>Visits</h2>
-        {visits.length === 0 && <p className="muted">No visits yet today.</p>}
-        {visits.map((v) => (
-          <button key={v.encounter_id} onClick={() => go(`/visit?id=${v.encounter_id}`)}>
-            <span>{v.last_name}, {v.first_name} <span className="muted">{v.chief_complaint ?? ""}</span></span>
-            <span className="pill">{v.status}</span>
+        {sorted.length === 0 && <p className="muted">No visits yet today. Patients appear here when the front desk checks them in.</p>}
+        {sorted.map((e) => (
+          <button key={e.encounter_id} onClick={() => open(e)}>
+            <span>{e.last_name}, {e.first_name} <span className="muted">{e.chief_complaint ?? ""}</span></span>
+            <span className={"pill " + CLS[stage(e)]}>{stage(e)}</span>
           </button>
         ))}
       </div>
-      <div className="card list">
-        <h2>Start a visit</h2>
-        <div className="row" style={{ marginBottom: 12 }}>
-          <input style={{ flex: 2, minWidth: 220 }} placeholder="Search last name" value={q} onChange={(e) => setQ(e.target.value)} />
-          {me !== "provider" && (
-            <select style={{ flex: 1, minWidth: 180 }} value={provider} onChange={(e) => setProvider(e.target.value)} aria-label="Provider">
-              {providers.map((p) => <option key={p.user_id} value={p.user_id}>{p.full_name}</option>)}
-            </select>
-          )}
+      {me === "provider" && (
+        <div className="card">
+          <button className="link" onClick={() => setWalkIn(!walkIn)}>{walkIn ? "Close" : "Walk-in or unscheduled visit"}</button>
+          {walkIn && <PatientPicker action="Start visit" onPick={(p) => startWalkIn(p.patient_id)} />}
         </div>
-        {patients.map((p) => (
-          <button key={p.patient_id} onClick={() => startVisit(p)}>
-            <span>{p.last_name}, {p.first_name} <span className="muted">DOB {p.dob}</span></span>
-            <span>Start</span>
-          </button>
-        ))}
-      </div>
-    </main>
+      )}
+    </Shell>
   );
 }

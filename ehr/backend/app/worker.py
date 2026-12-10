@@ -52,12 +52,12 @@ def process(clinic_id, claim_id, house=None):
         try:
             edi = x12.build_837p(c, control)
             res = house.submit(str(claim_id), edi)
-            status, ref, detail = res.status, res.reference, res.detail
+            status, ref, detail, a999, a277 = res.status, res.reference, res.detail, res.ack_999, res.ack_277ca
         except Exception as exc:
-            status, ref, detail = "error", None, str(exc)[:500]
+            status, ref, detail, a999, a277 = "error", None, str(exc)[:500], None, None
         conn.execute("UPDATE billing_claims SET clearinghouse_status = %s, clearinghouse_ref = %s, "
-                     "status_detail = %s, submitted_at = now() WHERE claim_id = %s",
-                     (status, ref, detail, claim_id))
+                     "status_detail = %s, ack_999 = %s, ack_277ca = %s, submitted_at = now() WHERE claim_id = %s",
+                     (status, ref, detail, a999, a277, claim_id))
         if status == "accepted":
             conn.execute("UPDATE encounters SET status = 'billed' WHERE encounter_id = %s", (c["encounter_id"],))
     return status
