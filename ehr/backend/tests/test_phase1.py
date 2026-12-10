@@ -1,0 +1,115 @@
+"""Phase 1 checks against a real Postgres (RLS, triggers and grants can't be mocked).
+
+EHR_TEST_ADMIN_URL=postgresql://postgres:postgres@localhost/postgres pytest -q
+The fixture drops and recreates the database `ehr_test` on that server.
+"""
+import os
+import re
+
+import psycopg
+import pyotp
+import pytest
+from fastapi.testclient import TestClient
+
+from app import config, main, migrate, seed
+
+ADMIN = os.environ.get("EHR_TEST_ADMIN_URL")
+pytestmark = pytest.mark.skipif(not ADMIN, reason="set EHR_TEST_ADMIN_URL to a Postgres superuser URL")
+
+
+@pytest.fixture(scope="module")
+def env():
+    with psycopg.connect(ADMIN, autocommit=True) as c:
+        c.execute("DROP DATABASE IF EXISTS ehr_test WITH (FORCE)")
+        c.execute("CREATE DATABASE ehr_test")
+    owner = re.sub(r"/[^/]*$", "/ehr_test", ADMIN)
+    migrate.migrate(owner)
+    seed.seed(owner)
+    host = re.search(r"@([^/]+)/", ADMIN).group(1)
+    config.DATABASE_URL = f"postgresql://ehr_app:ehr_app_dev@{host}/ehr_test"
+    config.JWT_SECRET = "test-secret-" + "x" * 32
+    return {"owner": owner, "client": TestClient(main.app)}
+
+
+def login(client, email, secrets={}):
+    """Password -> (enroll on first login) -> TOTP -> access headers."""
+    r = client.post("/auth/login", json={"email": email, "password": seed.DEMO_PASSWORD})
+    assert r.status_code == 200, r.text
+    pending = {"Authorization": "Bearer " + r.json()["pending_token"]}
+    if not r.json()["mfa_enrolled"]:
+        secrets[email] = client.post("/auth/mfa/enroll", headers=pending).json()["secret"]
+    code = pyotp.TOTP(secrets[email]).now()
+    r = client.post("/auth/mfa/verify", headers=pending, json={"code": code})
+    assert r.status_code == 200, r.text
+    return {"Authorization": "Bearer " + r.json()["access_token"]}
+
+
+def test_login_needs_password_and_mfa(env):
+    c = env["client"]
+    assert c.post("/auth/login", json={"email": "provider@demo.example", "password": "nope"}).status_code == 401
+    assert c.post("/auth/login", json={"email": "ghost@demo.example", "password": "x"}).status_code == 401
+    r = c.post("/auth/login", json={"email": "provider@demo.example", "password": seed.DEMO_PASSWORD})
+    pending = {"Authorization": "Bearer " + r.json()["pending_token"]}
+    assert c.get("/patients", headers=pending).status_code == 401          # password alone: no data
+    assert c.get("/patients").status_code == 401
+    login(c, "provider@demo.example")
+    # once enrolled, a password holder cannot re-enroll a new authenticator
+    r = c.post("/auth/login", json={"email": "provider@demo.example", "password": seed.DEMO_PASSWORD})
+    pending = {"Authorization": "Bearer " + r.json()["pending_token"]}
+    assert c.post("/auth/mfa/enroll", headers=pending).status_code == 409
+    assert c.post("/auth/mfa/verify", headers=pending, json={"code": "000000"}).status_code == 401
+
+
+def test_clinics_are_isolated(env):
+    c = env["client"]
+    a, b = login(c, "provider@demo.example"), login(c, "provider@other.example")
+    names_a = {p["last_name"] for p in c.get("/patients", headers=a).json()}
+    names_b = {p["last_name"] for p in c.get("/patients", headers=b).json()}
+    assert len(names_a) == 5 and len(names_b) == 2 and not names_a & names_b
+    other_id = c.get("/patients", headers=b).json()[0]["patient_id"]
+    assert c.get(f"/patients/{other_id}", headers=a).status_code == 404
+    assert c.post("/encounters", headers=a, json={"patient_id": other_id}).status_code == 404
+    # the app role sees nothing at all without a clinic set
+    with psycopg.connect(config.DATABASE_URL) as conn:
+        assert conn.execute("SELECT count(*) FROM patients").fetchone()[0] == 0
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("INSERT INTO patients (clinic_id, first_name, last_name, dob) "
+                         "SELECT clinic_id, 'X', 'Y', '2000-01-01' FROM clinics LIMIT 1")
+
+
+def test_tech_handoff_and_audit(env):
+    c = env["client"]
+    doc, tech, admin = (login(c, f"{r}@demo.example") for r in ("provider", "technician", "admin"))
+    pid = c.get("/patients?q=Synth", headers=doc).json()[0]["patient_id"]
+    enc = c.post("/encounters", headers=doc, json={"patient_id": pid, "chief_complaint": "blurry OS"})
+    assert enc.status_code == 201, enc.text
+    eid = enc.json()["encounter_id"]
+    r = c.put(f"/encounters/{eid}/findings", headers=tech,
+              json={"va_sc_od": "20/25", "va_sc_os": "20/60", "iop_od": 15, "iop_os": 17})
+    assert r.status_code == 200, r.text
+    assert c.put(f"/encounters/{eid}/findings", headers=tech, json={"plan_text": "x"}).status_code == 403
+    assert c.put(f"/encounters/{eid}/findings", headers=tech, json={"iop_od": 99}).status_code == 422
+    assert c.put(f"/encounters/{eid}/findings", headers=doc,
+                 json={"lens_os": "2+ NS"}).json()["iop_os"] == 17   # partial update keeps vitals
+    got = c.get(f"/encounters/{eid}", headers=doc).json()
+    assert got["status"] == "in-progress" and got["findings"]["va_sc_os"] == "20/60"
+
+    log = c.get("/audit", headers=admin).json()
+    mine = [(l["action"], l["table_name"]) for l in log if l["record_id"] in (eid, pid)]
+    assert ("CREATE", "encounters") in mine and ("CREATE", "clinical_findings") in mine
+    assert ("UPDATE", "clinical_findings") in mine and ("READ", "clinical_findings") in mine
+    assert ("READ", "patients") in mine
+    assert all(l["user_id"] for l in log if l["record_id"] == eid)   # who did it is recorded
+    assert c.get("/audit", headers=doc).status_code == 403
+
+
+def test_audit_log_is_append_only(env):
+    with psycopg.connect(config.DATABASE_URL) as conn:        # app role: no grant
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("DELETE FROM audit_logs")
+    with psycopg.connect(env["owner"]) as conn:               # even the owner: trigger blocks it
+        for stmt in ("UPDATE audit_logs SET action = 'READ'", "DELETE FROM audit_logs",
+                     "TRUNCATE audit_logs"):
+            with pytest.raises(psycopg.errors.RaiseException):
+                conn.execute(stmt)
+            conn.rollback()

@@ -1,0 +1,9 @@
+fastapi==0.166.0
+uvicorn==0.54.0
+pydantic==2.13.5
+psycopg[binary]==3.3.10
+PyJWT==2.15.0
+pyotp==2.12.4
+argon2-cffi==25.1.0
+httpx2==2.13.1   # FastAPI TestClient
+pytest==9.1.1

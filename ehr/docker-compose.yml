@@ -1,0 +1,13 @@
+# Dev database only. ehr_owner is a superuser here so 001_init.sql can create the
+# ehr_app role; in production use a managed Postgres with encryption at rest (KMS).
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ehr
+      POSTGRES_USER: ehr_owner
+      POSTGRES_PASSWORD: ehr_owner_dev
+    ports: ["5432:5432"]
+    volumes: [ehr_pg:/var/lib/postgresql/data]
+volumes:
+  ehr_pg:

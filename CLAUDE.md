@@ -400,6 +400,13 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   2026-12-09: referral follow-up (due dates, overdue list, contact log, call-list CSV), unreadable-photo next steps per
   reason, and an "AI Safety & Quality" page (over-read agreement, weekly drift alarm per device, retakes per operator, by age/sex).
   Not connected to a scanner yet; answer words follow pi_screen.py. `npm run check` = data self-check. See dashboard/README.md.
+- `ehr/` (2026-12-10; replaces `dashboard/` once its frontend lands; SYNTHETIC patients only): ophthalmology EHR + practice
+  management. Phase 1 = `ehr/backend` (FastAPI + Postgres 16): schema (patients, encounters, clinical_findings OD/OS,
+  billing_claims, audit_logs), row-level security per clinic (API connects as `ehr_app`, clinic set per transaction
+  from the JWT), writes audited by triggers and reads by `audit.read()`, audit log append-only even for the owner,
+  argon2 passwords + forced TOTP MFA + 15-min JWTs. `pytest` runs against a real Postgres (`EHR_TEST_ADMIN_URL`).
+  Phases 2 (Next.js PWA, in-browser Whisper, LLM structuring + coding) and 3 (billing worker, X12 837 stub) next.
+  Not HIPAA-compliant by code alone: see ehr/README.md.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's
