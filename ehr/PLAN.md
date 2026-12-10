@@ -1,5 +1,18 @@
 # Aetheris EHR: capability matrix and build plan
 
+> **History.** This file is the phase plan as written during the build (phase 0 audit and PRs 62-65). The **verified
+> current status** and the roadmap from here are in [MASTER_ROADMAP.md](MASTER_ROADMAP.md) (audit of 2026-12-10,
+> commit f8ae2e9). Where the two differ, MASTER_ROADMAP.md wins. Corrections found by that audit:
+> - "done" below means "works on the happy path with backend tests", not production-ready. Scheduling, technician
+>   intake and patient registration are partial (no provider calendars, double-booking check, refraction, IOP
+>   method/time, MRN or scored duplicate matching).
+> - Signing closes every due recall of the patient, not only the one the visit fulfils (MASTER_ROADMAP C-1).
+> - A claim cannot be corrected: codes are fixed and only one claim per encounter is allowed (C-2).
+> - A claim left 'pending' when Redis is down is never re-queued (C-3); login and MFA have no throttling (C-4).
+> - Glasses/contact Rx, imaging order and read, prior auth, recall booking and audit review exist as API routes only.
+> - CI's browser test runs the in-browser demo backend, not the real API. The Claude scribe and Whisper have never
+>   run on real input here, and the under-60-second goal has never been measured.
+
 Phase 0 audit of `ehr/` (2026-12-10), against the master brief. Andrew's priority: **complete end-to-end
 workflows before feature count**, held to three targets: under 60 s of physician interaction per routine
 visit, near-zero duplicate entry, one system for the whole practice. Synthetic data only. Every third-party
