@@ -1,0 +1,64 @@
+"""Build an X12 837P (professional claim, 005010X222A1) for one signed encounter.
+
+Covers the loops a single eye-clinic visit needs: submitter/receiver, billing provider,
+subscriber = patient (self), payer, claim (CLM + HI diagnoses), rendering provider and one
+service line per CPT code (SV1 with modifiers and diagnosis pointers). Real submission
+also needs the clearinghouse's enrolment IDs, payer IDs from its list, and its 999/277CA
+acknowledgements; those come with the clearinghouse contract.
+"""
+import datetime as dt
+
+SEG, ELEM, COMP = "~", "*", ":"
+
+
+def _clean(v) -> str:
+    """X12 separators may not appear inside values."""
+    return str(v or "").replace(SEG, " ").replace(ELEM, " ").replace(COMP, " ").upper().strip()
+
+
+def build_837p(c: dict, control: int, sender_id: str = "AETHERISEHR", receiver_id: str = "CLEARINGHOUSE",
+               now: dt.datetime | None = None) -> str:
+    """c: claim + encounter + patient + clinic + provider fields (see worker.CLAIM_SQL)."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    c = {k: _clean(v) if isinstance(v, str) else v for k, v in c.items()}   # free text can't break segments
+    d8, t4 = now.strftime("%Y%m%d"), now.strftime("%H%M")
+    ctl = f"{control:09d}"
+    dx = [_clean(x["code"]).replace(".", "") for x in c["icd10_codes"]][:12]
+    pointers = COMP.join(str(i + 1) for i in range(min(len(dx), 4)))
+    lines = c["cpt_codes"]
+    total = f"{float(c['total_charges']):.2f}"
+    fee = c["fees"]
+
+    body = [
+        ["ST", "837", "0001", "005010X222A1"],
+        ["BHT", "0019", "00", str(c["claim_id"])[:30], d8, t4, "CH"],
+        ["NM1", "41", "2", c["clinic_name"], "", "", "", "", "46", sender_id],        # 1000A submitter
+        ["PER", "IC", "BILLING OFFICE", "TE", "0000000000"],
+        ["NM1", "40", "2", receiver_id, "", "", "", "", "46", receiver_id],          # 1000B receiver
+        ["HL", "1", "", "20", "1"],                                                  # 2000A billing provider
+        ["NM1", "85", "2", c["clinic_name"], "", "", "", "", "XX", c["clinic_npi"]],
+        ["N3", c["address_line"]], ["N4", c["city"], c["state"], c["zip"]],
+        ["REF", "EI", (c["tax_id"] or "").replace("-", "")],
+        ["HL", "2", "1", "22", "0"],                                                 # 2000B subscriber
+        ["SBR", "P", "18", "", "", "", "", "", "", "CI"],
+        ["NM1", "IL", "1", c["last_name"], c["first_name"], "", "", "", "MI", c["insurance_member_id"]],
+        ["DMG", "D8", c["dob"].strftime("%Y%m%d"), c["sex"] or "U"],
+        ["NM1", "PR", "2", c["insurance_payer_id"], "", "", "", "", "PI", c["insurance_payer_id"]],
+        ["CLM", str(c["claim_id"])[:20], total, "", "", f"11{COMP}B{COMP}1", "Y", "A", "Y", "Y"],
+        ["HI", *[f"{'ABK' if i == 0 else 'ABF'}{COMP}{code}" for i, code in enumerate(dx)]] if dx else None,
+        ["NM1", "82", "1", c["provider_last"], c["provider_first"], "", "", "", "XX", c["provider_npi"]],
+    ]
+    for n, line in enumerate(lines, 1):
+        proc = COMP.join(["HC", _clean(line["code"]), *[_clean(m) for m in line["modifiers"][:4]]])
+        body += [["LX", str(n)],
+                 ["SV1", proc, f"{fee.get(line['code'], 0):.2f}", "UN", "1", "", "", pointers or "1"],
+                 ["DTP", "472", "D8", c["date_of_service"].strftime("%Y%m%d")]]
+    body = [s for s in body if s]
+    body.append(["SE", str(len(body) + 1), "0001"])
+
+    env = [["ISA", "00", " " * 10, "00", " " * 10, "ZZ", sender_id.ljust(15), "ZZ", receiver_id.ljust(15),
+            d8[2:], t4, "^", "00501", ctl, "0", "T", COMP],      # T = test indicator, never P here
+           ["GS", "HC", sender_id, receiver_id, d8, t4, str(control), "X", "005010X222A1"]]
+    tail = [["GE", "1", str(control)], ["IEA", "1", ctl]]
+    segs = env + body + tail
+    return SEG.join(ELEM.join(str(v) for v in s) for s in segs) + SEG

@@ -1,0 +1,27 @@
+/* Touch-first: 18 px text, 52 px tap targets, no hover-only controls. */
+:root { --ink: #14212b; --muted: #5d6b76; --line: #d9dee3; --bg: #f6f7f9; --brand: #0f3d5c; --ok: #1d7a4a; --warn: #9a6400; --bad: #b42318; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 18px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: var(--bg); -webkit-tap-highlight-color: transparent; }
+main { max-width: 1100px; margin: 0 auto; padding: 20px; }
+h1 { font-size: 26px; margin: 8px 0 16px; } h2 { font-size: 20px; margin: 0 0 12px; }
+.demo { background: #fff4d6; color: #6b4a00; font-size: 14px; text-align: center; padding: 6px; }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 18px; margin-bottom: 16px; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+label { display: block; font-size: 14px; color: var(--muted); }
+input, textarea, select { width: 100%; font: inherit; padding: 12px 14px; min-height: 52px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+textarea { min-height: 120px; }
+button { font: inherit; font-weight: 600; min-height: 52px; padding: 0 22px; border-radius: 12px; border: 1px solid var(--brand); background: #fff; color: var(--brand); cursor: pointer; touch-action: manipulation; }
+button.primary { background: var(--brand); color: #fff; }
+button.big { min-height: 72px; font-size: 22px; padding: 0 34px; }
+button.rec { background: var(--bad); border-color: var(--bad); color: #fff; }
+button:disabled { opacity: .45; cursor: default; }
+table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+th { font-size: 14px; color: var(--muted); font-weight: 600; }
+.muted { color: var(--muted); font-size: 15px; } .partial { color: var(--muted); font-style: italic; }
+.pill { display: inline-block; padding: 3px 10px; border-radius: 99px; font-size: 14px; background: #e8eef3; }
+.warn { color: var(--warn); } .bad { color: var(--bad); } .ok { color: var(--ok); }
+.list button { width: 100%; text-align: left; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+.timer { font-variant-numeric: tabular-nums; font-size: 22px; font-weight: 700; }
+pre { white-space: pre-wrap; background: var(--bg); padding: 12px; border-radius: 10px; font-size: 15px; }
+label input, label textarea, label select { font-size: 18px; color: var(--ink); margin-top: 4px; }

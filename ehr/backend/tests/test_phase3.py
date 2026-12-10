@@ -1,0 +1,49 @@
+"""Phase 3: signed claim -> queue -> X12 837P -> clearinghouse stub."""
+from app import clearinghouse, worker
+from tests.test_phase1 import env, login, pytestmark  # noqa: F401
+from tests.test_phase2 import DICTATION
+
+
+class FakeRedis:
+    def __init__(self):
+        self.items = []
+
+    def lpush(self, key, value):
+        self.items.append((key, value))
+
+
+def test_claim_to_837(env, tmp_path, monkeypatch):
+    queue = FakeRedis()
+    monkeypatch.setattr(worker, "redis_client", lambda: queue)
+    c = env["client"]
+    doc, biller = login(c, "provider@demo.example"), login(c, "biller@demo.example")
+    pid = c.get("/patients?q=Placeholder", headers=doc).json()[0]["patient_id"]
+    eid = c.post("/encounters", headers=doc, json={"patient_id": pid}).json()["encounter_id"]
+    note = c.post(f"/encounters/{eid}/process", headers=doc,
+                  json={"transcript": DICTATION + " Diabetic, no retinopathy OD."}).json()
+    claim = c.post(f"/encounters/{eid}/sign", headers=doc, json={"findings": note["findings"],
+                                                                  "billing": note["billing"]}).json()["claim"]
+    cid = claim["claim_id"]
+    assert queue.items and cid in queue.items[0][1]                     # queued after commit
+    row = next(r for r in c.get("/claims", headers=biller).json() if r["claim_id"] == cid)
+    assert row["clearinghouse_status"] == "queued"
+
+    house = clearinghouse.StubClearinghouse(tmp_path)
+    assert worker.process(claim["clinic_id"], cid, house) == "accepted"
+    assert worker.process(claim["clinic_id"], cid, house) is None        # never submitted twice
+    edi = (tmp_path / f"{cid}.837").read_text()
+    segs = [s.split("*") for s in edi.rstrip("~").split("~")]
+    ids = [s[0] for s in segs]
+    assert ids[0] == "ISA" and ids[-1] == "IEA" and len(segs[0]) == 17 and segs[0][15] == "T"
+    st, se = ids.index("ST"), ids.index("SE")
+    assert int(segs[se][1]) == se - st + 1                               # SE counts ST..SE
+    clm = segs[ids.index("CLM")]
+    assert clm[2] == "380.00" and clm[5] == "11:B:1"
+    assert segs[ids.index("HI")][1:] == ["ABK:H353221", "ABF:E119"]   # principal first
+    sv1 = [s for s in segs if s[0] == "SV1"]
+    assert [s[1] for s in sv1] == ["HC:92014", "HC:67028:LT", "HC:92134", "HC:92250"]
+    assert ["NM1", "IL", "1", "PLACEHOLDER", "BEN"] == segs[ids.index("NM1", ids.index("SBR"))][:5]
+
+    row = next(r for r in c.get("/claims", headers=biller).json() if r["claim_id"] == cid)
+    assert row["clearinghouse_status"] == "accepted" and row["clearinghouse_ref"].startswith("STUB-")
+    assert c.get(f"/encounters/{eid}", headers=doc).json()["status"] == "billed"
