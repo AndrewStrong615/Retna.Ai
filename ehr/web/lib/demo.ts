@@ -231,8 +231,8 @@ const recallDue = (plan?: string | null) => {
   const days = Number(m[1]) * ({ day: 1, week: 7, wk: 7, month: 30, mo: 30, year: 365, yr: 365 } as Record<string, number>)[m[2].toLowerCase()];
   return ymd(addDays(days));
 };
-const task = (db: Db, pid: string, eid: string | null, kind: string, title: string, eye: string | null, role: string, due: string | null = null) =>
-  db.tasks.push({ task_id: uid(), patient_id: pid, encounter_id: eid, kind, title, eye, role, due_on: due, status: "open", created_at: now() });
+const task = (db: Db, pid: string, eid: string | null, kind: string, title: string, eye: string | null, role: string, due: string | null = null, detail: string | null = null) =>
+  db.tasks.push({ task_id: uid(), patient_id: pid, encounter_id: eid, kind, title, eye, role, due_on: due, status: "open", created_at: now(), detail });
 const withName = (db: Db, r: Row): Row => { const p = db.patients.find((x) => x.patient_id === r.patient_id)!; return { ...r, first_name: p.first_name, last_name: p.last_name, dob: p.dob }; };
 
 // ---- the endpoints ----
@@ -245,6 +245,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (!u || !body.password) fail("wrong email or password", 401);
     return { pending_token: tokenFor(u!), mfa_enrolled: false };
   }
+  if (path === "/status") return { mode: "demo", scribe: { provider: "mock", model: "mock keyword parser (simulated, not AI)", simulated: true,
+    prompt_version: "demo" }, clearinghouse: { name: "demo", environment: "test" }, erx: { live: false }, coding: "demo-2026.1 (demo subset, not authoritative)" };
   if (path === "/auth/mfa/enroll") return { secret: "DEMO-ANY-6-DIGITS", otpauth_uri: "#" };
   if (path === "/auth/mfa/verify") { if (!/^\d{6}$/.test(body.code)) fail("enter any 6 digits", 401); return { access_token: auth }; }
   const me = who(auth);
@@ -363,25 +365,37 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const baseline: Row = {}; for (const k of ["va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os"]) if (f[k] != null) baseline[k] = f[k];
     const r = scribe(sent);
     r.review = review(r, sent, baseline);
-    const out = { ...r, problems: check(r.billing), alerts: alerts(e.patient_id, db, r.medications), total_charges: total(r.billing) };
+    const out = { ...r, problems: check(r.billing), alerts: alerts(e.patient_id, db, r.medications), total_charges: total(r.billing),
+      model: "mock keyword parser (simulated, not AI)", simulated: true, prompt_version: "demo" };
+    // While dictating: a preview only, never stored, so it can never be signed (same rule as the API).
+    if (q.get("provisional") === "true") return { sent_to_llm: sent, baseline, provisional: true, draft_version: null, ...out };
     const version = Math.max(0, ...db.notes.filter((n) => n.encounter_id === p[1]).map((n) => n.version)) + 1;
     db.notes.push({ note_id: uid(), encounter_id: p[1], version, kind: "ai_draft", transcript: body.transcript, content: out, model: "mock keyword parser", created_at: now() });
-    return done({ sent_to_llm: sent, baseline, draft_version: version, model: "mock keyword parser (demo)", ...out });
+    return done({ sent_to_llm: sent, baseline, provisional: false, draft_version: version, ...out });
   }
   if (p[2] === "check-meds") return alerts(enc(p[1]).patient_id, db, body.medications ?? []).filter((a) => a.severity === "stop");
   if (p[2] === "sign") {
     const e = openEnc(p[1]), pid = e.patient_id, ack: string[] = body.acknowledged ?? [];
+    const draft = db.notes.filter((n) => n.encounter_id === p[1] && n.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
+    if (!draft) fail("structure the dictation first: there is no draft to sign", 422);
+    if (body.draft_version !== draft.version) fail(`draft ${body.draft_version} is not the latest (version ${draft.version}); review the latest draft`, 409);
     const problems = check(body.billing);
     if (problems.length) fail(problems.join("; "), 422);
-    const draft = db.notes.filter((n) => n.encounter_id === p[1] && n.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
-    const open = [...(draft?.content.review ?? []).filter((i: Row) => BLOCKING.includes(i.kind) && !ack.includes(`${i.kind}:${i.field ?? "-"}`)).map((i: Row) => i.message),
+    // As backend/app/signing.py: items re-derived from the stored draft; clearing a field drops that field's
+    // unsupported/laterality/uncertain items; nothing else is cleared by an edit; only explicit acks count.
+    const cleared = (f: string | null) => f != null && body.findings[f] in { "": 1, null: 1, undefined: 1 } && draft.content.findings[f] != null;
+    const items = review(draft.content, mask(draft.transcript, e), Object.fromEntries(["iop_od", "iop_os"].map((k) => [k, db.findings[p[1]]?.[k]])))
+      .filter((i: Row) => BLOCKING.includes(i.kind) && !(cleared(i.field) && i.kind !== "contradiction"));
+    const open = [...items.filter((i: Row) => !ack.includes(`${i.kind}:${i.field ?? "-"}`)).map((i: Row) => i.message),
+      ...(String(body.findings.assessment_text ?? "").trim() ? [] : ["an assessment is required before signing"]),
       ...alerts(pid, db, body.medications ?? []).filter((a) => a.severity === "stop" && !ack.includes(a.id)).map((a) => a.message)];
     if (open.length) fail(open.map((m) => "resolve before signing: " + m).join("; "), 422);
     if (db.claims.some((c) => c.encounter_id === p[1])) fail("this visit already has a claim", 409);
     db.findings[p[1]] = { ...db.findings[p[1]], ...Object.fromEntries(Object.entries(body.findings).filter(([, v]) => v != null)) };
     const version = Math.max(0, ...db.notes.filter((n) => n.encounter_id === p[1]).map((n) => n.version)) + 1;
     db.notes.push({ note_id: uid(), encounter_id: p[1], version, kind: "signed", transcript: draft?.transcript ?? null, created_at: now(),
-      content: { findings: db.findings[p[1]], billing: body.billing, orders: body.orders ?? [], medications: body.medications ?? [], follow_up: body.follow_up, acknowledged: ack } });
+      content: { findings: db.findings[p[1]], billing: body.billing, orders: body.orders ?? [], medications: body.medications ?? [], follow_up: body.follow_up,
+        acknowledged: ack, draft_version: draft.version, draft_simulated: true } });
     for (const d of body.billing.icd10_codes)
       if (!db.problems.some((x) => x.patient_id === pid && x.code === d.code && x.status === "active"))
         db.problems.push({ problem_id: uid(), patient_id: pid, encounter_id: p[1], code: d.code, description: d.description, eye: d.eye, status: "active", source: "signed visit", recorded_at: now() });
@@ -389,7 +403,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     for (const m of body.medications ?? []) {
       if (db.medications.some((x) => x.patient_id === pid && x.status === "active" && x.name.toLowerCase() === m.name.toLowerCase() && x.eye === m.eye)) continue;
       db.medications.push({ med_id: uid(), patient_id: pid, encounter_id: p[1], ...m, status: "active", erx_status: "not-sent", source: "signed visit", recorded_at: now() });
-      task(db, pid, p[1], "rx", `Prescription not sent electronically (not-sent): ${m.name} ${m.eye} ${m.sig}. Print or call it in.`, m.eye, "frontdesk");
+      task(db, pid, p[1], "rx", `Prescription not sent electronically (not-sent): ${m.name} ${m.eye} ${m.sig}`, m.eye, "technician", null,
+        "Electronic prescribing is not live. Print it for the physician's signature or call it in; close with the pharmacy and how it was sent.");
     }
     for (const o of body.orders ?? []) task(db, pid, p[1], o.kind === "referral" ? "referral" : "order", o.title, o.eye, o.kind === "referral" ? "frontdesk" : "technician");
     const due = recallDue(body.follow_up) ?? recallDue(body.findings.plan_text);
@@ -397,14 +412,16 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       const reason = (body.findings.assessment_text ?? "follow-up").slice(0, 200);
       db.recalls.push({ recall_id: uid(), patient_id: pid, due_on: due, reason, status: "due", created_at: now() });
       task(db, pid, p[1], "follow-up", `Book follow-up by ${due}: ${reason}`, null, "frontdesk", due);
-    }
+    } else task(db, pid, p[1], "follow-up", "No return interval in the signed plan", null, "frontdesk", null,
+      "The signed note names no follow-up interval. Check the plan; book a return visit if one is expected, otherwise close with 'none needed per plan'.");
     const b = body.billing, reasons = [...b.ncci_flags];
     const claim = { claim_id: uid(), encounter_id: p[1], total_charges: total(b).toFixed(2), cpt_codes: [b.visit_code, ...b.procedures, ...b.diagnostics],
-      clearinghouse_status: reasons.length ? "review" : "queued", review_reasons: reasons, clearinghouse_ref: null, status_detail: null, created_at: now(), created: Date.now() };
+      clearinghouse_status: reasons.length ? "review" : "queued", review_reasons: reasons, clearinghouse_ref: null, status_detail: null, created_at: now(), created: Date.now(),
+      environment: "test", coding_version: "demo-2026.1 (demo subset, not authoritative)" };
     db.claims.unshift(claim);
     if (reasons.length) task(db, pid, p[1], "claim-review", "Review claim: " + reasons.join("; "), null, "biller");
-    Object.assign(db.encounters.find((x) => x.encounter_id === p[1])!, { status: "signed", signed_at: now(), physician_seconds: body.metrics?.physician_seconds ?? null,
-      edits: body.metrics?.edits ?? null, uncertain_count: ack.length });
+    Object.assign(db.encounters.find((x) => x.encounter_id === p[1])!, { status: "signed", signed_at: now(), physician_seconds: body.telemetry?.active_seconds ?? null,
+      edits: body.telemetry?.edits ?? null, uncertain_count: ack.length, telemetry: body.telemetry ?? null });
     return done({ status: "signed", note_version: version, claim, ncci_flags: b.ncci_flags, claim_review: reasons, recall_due: due });
   }
   if (p[2] === "amend") {
@@ -416,11 +433,13 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
 
   // work queues, claims, reports
-  if (path.startsWith("/tasks") && p.length === 1)
-    return db.tasks.filter((t) => t.role === (q.get("role") ?? role) && t.status === "open").map((t) => withName(db, t));
+  if (path.startsWith("/tasks") && p.length === 1) {
+    if (q.get("role") && q.get("role") !== role && role !== "admin") fail("you can only see your own role's queue", 403);
+    return db.tasks.filter((t) => t.role === (q.get("role") ?? role) && t.status === (q.get("status") ?? "open")).map((t) => (t.patient_id ? withName(db, t) : t));
+  }
   if (p[0] === "tasks" && p[2] === "done") {
     const t = db.tasks.find((x) => x.task_id === p[1] && x.status === "open" && (x.role === role || role === "admin")) ?? fail("task not found, not yours, or already done", 409);
-    return done(Object.assign(t, { status: "done", done_at: now() }));
+    return done(Object.assign(t, { status: "done", done_at: now(), done_by: me.sub, resolution: body?.resolution ?? null }));
   }
   if (path === "/claims") {
     // The "billing worker" + pretend clearinghouse: a queued claim gets its 999 + 277CA a few seconds later.
@@ -446,7 +465,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       const t = Number(c.total_charges), pr = Math.min(40, t), paid = Math.max(0, Math.round((t * 0.8 - pr) * 100) / 100);
       Object.assign(c, { clearinghouse_status: "paid", paid_amount: paid.toFixed(2), patient_responsibility: pr.toFixed(2), status_detail: "stub 835: not a real payment" });
     } else if (p[2] === "resubmit") {
-      if (!["denied", "rejected"].includes(c.clearinghouse_status)) fail("only a denied or rejected claim can be resubmitted", 409);
+      if (!["denied", "rejected", "error"].includes(c.clearinghouse_status)) fail("only a denied, rejected or failed (error) claim can be resubmitted", 409);
       Object.assign(c, { clearinghouse_status: "queued", denial_code: null, created: Date.now() });
     }
     return done(c);
@@ -458,7 +477,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const by: Row = {}; for (const c of db.claims) by[c.clearinghouse_status] = (by[c.clearinghouse_status] ?? 0) + 1;
     return { days: 30, visits: { signed: s.length, timed: t.length, median_seconds: med, share_under_60s: avg(t.map((x) => +(x < 60))),
       mean_edits: avg(s.filter((e) => e.edits != null).map((e) => e.edits)), share_with_review_items: avg(s.map((e) => +((e.uncertain_count ?? 0) > 0))) },
-      claims_by_status: Object.entries(by).map(([status, n]) => ({ status, n })),
+      claims_by_status: Object.entries(by).map(([status, n]) => ({ status, n })), source: "browser-measured per visit",
+      telemetry_medians: Object.fromEntries(["active_seconds", "dictation_seconds", "review_seconds", "idle_seconds", "background_seconds",
+        "open_to_context_ms", "dictation_start_ms", "partial_latency_ms", "final_transcript_ms", "structuring_ms", "edits", "manual_entries"]
+        .map((k) => { const xs = s.map((e) => e.telemetry?.[k]).filter((x) => x != null).sort((a, b) => a - b);
+          return [k, xs.length ? (xs.length % 2 ? xs[(xs.length - 1) / 2] : (xs[xs.length / 2 - 1] + xs[xs.length / 2]) / 2) : null]; })),
       claims_without_manual_touch: avg(db.claims.map((c) => +(!c.approved_by && !c.review_reasons?.length))),
       visits_with_technician_data: avg(s.map((e) => +(db.findings[e.encounter_id]?.iop_od != null || db.findings[e.encounter_id]?.va_sc_od != null))) };
   }

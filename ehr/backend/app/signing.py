@@ -1,0 +1,67 @@
+"""What may be signed: the server's own review of the final note, never the browser's.
+
+At /sign the server rebuilds everything from what it stored itself (the AI draft and the original dictation) and the
+chart (technician values), compares it with the final note the physician submits, and decides which items are open.
+The browser only contributes the physician's final values and the items they explicitly acknowledged.
+
+Rules (each one is tested in tests/test_signing.py):
+- No draft, or not the latest draft -> no signing (the physician must sign what they reviewed).
+- Every finding gets a source: "dictation" (the AI's extraction, with its quote), "chart" (technician or earlier
+  entry), or "physician" (changed or added by the signer, recorded as a correction with the AI's value).
+- A field the physician removed (empty) is not documented, so its review items no longer apply.
+- Changing a flagged field does NOT clear its items: the physician must acknowledge each one. Items of other fields
+  are untouched by the edit.
+- A final value that differs from a technician measurement is a contradiction to acknowledge.
+- An assessment is required; it cannot be acknowledged away.
+"""
+from . import scribe
+
+TECH_FIELDS = {"pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os"}   # Exam fields a tech can enter
+
+
+def review_final(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, on_file: dict,
+                 acknowledged: list[str]) -> dict:
+    """ai: the stored AI draft. final: the physician's note. masked: the original dictation, de-identified exactly as
+    it was sent. on_file: the encounter's clinical_findings row (technician values). Returns open items, provenance."""
+    baseline = {k: v for k, v in on_file.items() if k.startswith(("iop_", "va_")) and v is not None}
+    items = scribe.review(ai, masked, baseline)          # recomputed, not read back from the stored draft
+    quotes: dict[str, list[str]] = {}
+    for e in ai.evidence:
+        quotes.setdefault(e.field, []).append(e.quote)
+    provenance, corrections, removed = {}, [], set()
+    a, f = ai.findings.model_dump(), final.model_dump()
+    for field, fv in f.items():
+        av, ov = a.get(field), on_file.get(field)
+        if fv in (None, ""):
+            if av not in (None, ""):
+                removed.add(field)
+                corrections.append({"field": field, "ai_value": av, "final_value": None, "change": "removed"})
+            continue
+        if fv == av:
+            provenance[field] = {"source": "dictation", "quotes": quotes.get(field, [])}
+        elif ov is not None and str(fv) == str(ov):
+            provenance[field] = {"source": "chart"}
+            if av not in (None, ""):
+                corrections.append({"field": field, "ai_value": av, "final_value": fv, "change": "kept chart value"})
+        else:
+            provenance[field] = {"source": "physician"}
+            corrections.append({"field": field, "ai_value": av, "final_value": fv,
+                                "change": "added" if av in (None, "") else "changed"})
+        if field in TECH_FIELDS and ov is not None and str(fv) != str(ov):
+            items.append(scribe.ReviewItem(kind="contradiction", field=field,
+                                           message=f"{field}: note says \"{fv}\", technician recorded \"{ov}\""))
+    # A removed finding is not documented, so nothing about it can be wrong any more. Nothing else is cleared.
+    items = [i for i in items if not (i.field in removed and i.kind in ("unsupported", "laterality", "uncertain"))]
+    blocking = [i for i in items if i.kind in scribe.BLOCKING]
+    valid = {scribe.item_id(i): i.message for i in blocking}
+    acked = {k: valid[k] for k in acknowledged if k in valid}
+    open_ = [i.message for i in blocking if scribe.item_id(i) not in acked]
+    required = [] if (final.assessment_text or "").strip() else ["an assessment is required before signing"]
+    return {"open": open_, "required": required, "acknowledged": acked, "provenance": provenance,
+            "corrections": corrections, "items": [i.model_dump() for i in items]}
+
+
+def list_diff(ai: list, final: list, key) -> dict:
+    """What the physician added to / removed from an AI-suggested list (orders, medications, codes)."""
+    a, f = {key(x) for x in ai}, {key(x) for x in final}
+    return {"added": sorted(f - a), "removed": sorted(a - f)}

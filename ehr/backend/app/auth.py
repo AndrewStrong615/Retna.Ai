@@ -28,20 +28,27 @@ def check_password(stored_hash, password):
         return False
 
 
+def _secret():
+    """Never sign or accept tokens with an empty or short key (an empty HMAC key would make tokens forgeable)."""
+    if len(config.JWT_SECRET) < 32:
+        raise HTTPException(500, "server misconfigured: JWT_SECRET must be at least 32 characters")
+    return config.JWT_SECRET
+
+
 def issue(user, scope):
     minutes = config.ACCESS_MINUTES if scope == "access" else config.PENDING_MINUTES
     now = dt.datetime.now(dt.timezone.utc)
     claims = {"sub": str(user["user_id"]), "clinic": str(user["clinic_id"]),
               "role": user["role"], "scope": scope,
               "iat": now, "exp": now + dt.timedelta(minutes=minutes)}
-    return jwt.encode(claims, config.JWT_SECRET, algorithm="HS256")
+    return jwt.encode(claims, _secret(), algorithm="HS256")
 
 
 def _claims(creds: HTTPAuthorizationCredentials | None, scope):
     if creds is None:
         raise HTTPException(401, "missing token")
     try:
-        c = jwt.decode(creds.credentials, config.JWT_SECRET, algorithms=["HS256"])
+        c = jwt.decode(creds.credentials, _secret(), algorithms=["HS256"])
     except jwt.PyJWTError:
         raise HTTPException(401, "invalid or expired token")
     if c.get("scope") != scope:

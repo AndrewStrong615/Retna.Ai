@@ -412,6 +412,21 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   failure cases. `pytest` runs against a real Postgres (`EHR_TEST_ADMIN_URL`). Public demo: `NEXT_PUBLIC_DEMO=1`
   builds ehr/web as a static site with a fake backend in the browser (`lib/demo.ts`), deployed to GitHub Pages by
   `.github/workflows/pages.yml`; the visit page is `/visit?id=` (static hosting has no `[id]` routes). Not HIPAA-compliant by code alone: see ehr/README.md.
+  Hardening (2026-12-10, migration 005): `/sign` needs the latest `draft_version` and the server re-reviews the final
+  note itself (`signing.py`: only acks of open items count, edits never clear warnings, provenance + corrections
+  stored); DB triggers lock signed visits; `/tasks` queue from the identity; biller/front-desk chart sections;
+  `APP_MODE` (production refuses mock AI, stub clearinghouse, demo coding); `ScribeError` per failure, never a mock
+  fallback; provisional drafts (`?provisional=true`) never stored; coding rules versioned in `app/coding_data/`;
+  failures become owned tasks; browser telemetry; psycopg_pool; `bench.py`; CI `.github/workflows/ehr-ci.yml`
+  (pytest, tsc + build, `ehr/web/e2e/demo.js`).
+  PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,
+  imaging and reads, the encounter row except signed -> billed, notes except amendments), claim codes/charges fixed at
+  creation, failed requests audited (`audit.failed`: re-logged reads + a FAILED row), audit rows only in the caller's
+  name, clinics under RLS, API role may update only users' MFA columns; code format checks (CPT/ICD/modifiers, <= 12
+  diagnoses, <= 4 modifiers) and codes changed from the draft -> biller review; worker locks the claim row, 'error'
+  is resubmitted by a person; production second locks in scribe/clearinghouse/coding. CI = three jobs (EHR backend,
+  EHR web build, EHR browser e2e) gated by a `changes` job. Tests: `test_authz.py` (route x role policy table,
+  other clinics' ids, RLS/grants), `test_integrity.py`.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's

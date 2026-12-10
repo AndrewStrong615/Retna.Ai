@@ -11,7 +11,7 @@ import pyotp
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, main, migrate, seed
+from app import config, db, main, migrate, seed
 
 ADMIN = os.environ.get("EHR_TEST_ADMIN_URL")
 pytestmark = pytest.mark.skipif(not ADMIN, reason="set EHR_TEST_ADMIN_URL to a Postgres superuser URL")
@@ -19,6 +19,7 @@ pytestmark = pytest.mark.skipif(not ADMIN, reason="set EHR_TEST_ADMIN_URL to a P
 
 @pytest.fixture(scope="module")
 def env():
+    db.close_all()   # pooled connections to the old test database would die with it
     with psycopg.connect(ADMIN, autocommit=True) as c:
         c.execute("DROP DATABASE IF EXISTS ehr_test WITH (FORCE)")
         c.execute("CREATE DATABASE ehr_test")
@@ -28,7 +29,8 @@ def env():
     host = re.search(r"@([^/]+)/", ADMIN).group(1)
     config.DATABASE_URL = f"postgresql://ehr_app:ehr_app_dev@{host}/ehr_test"
     config.JWT_SECRET = "test-secret-" + "x" * 32
-    return {"owner": owner, "client": TestClient(main.app)}
+    yield {"owner": owner, "client": TestClient(main.app)}
+    db.close_all()
 
 
 def login(client, email, secrets={}):
@@ -69,12 +71,15 @@ def test_clinics_are_isolated(env):
     other_id = c.get("/patients", headers=b).json()[0]["patient_id"]
     assert c.get(f"/patients/{other_id}", headers=a).status_code == 404
     assert c.post("/encounters", headers=a, json={"patient_id": other_id}).status_code == 404
-    # the app role sees nothing at all without a clinic set
+    # the app role sees nothing at all without a clinic set (clinics included, since 006) and cannot write
+    with psycopg.connect(env["owner"]) as owner:
+        clinic = owner.execute("SELECT clinic_id FROM clinics LIMIT 1").fetchone()[0]
     with psycopg.connect(config.DATABASE_URL) as conn:
         assert conn.execute("SELECT count(*) FROM patients").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM clinics").fetchone()[0] == 0
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("INSERT INTO patients (clinic_id, first_name, last_name, dob) "
-                         "SELECT clinic_id, 'X', 'Y', '2000-01-01' FROM clinics LIMIT 1")
+                         "VALUES (%s, 'X', 'Y', '2000-01-01')", (clinic,))
 
 
 def test_tech_handoff_and_audit(env):

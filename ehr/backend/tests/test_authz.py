@@ -1,0 +1,290 @@
+"""PR 65 review, item 2: every endpoint, every role, other clinics, and row-level security in the database itself.
+
+The expected policy is written out here by hand (not read from the code), so a route whose roles change, or a new
+route nobody added to POLICY, fails this file.
+"""
+import datetime as dt
+import uuid
+
+import psycopg
+import pytest
+
+from app import config, main, worker
+from tests.test_phase1 import env, login, pytestmark  # noqa: F401
+from tests.test_phase3 import FakeRedis
+
+ROLES = ("provider", "technician", "frontdesk", "biller", "admin")
+ALL = set(ROLES)
+FRONT = {"frontdesk", "provider", "technician", "admin"}
+CLIN = {"provider", "technician", "admin"}
+
+# (method, path): roles that get past the role check. Everything else must answer 403.
+POLICY = {
+    ("GET", "/status"): ALL,
+    ("GET", "/providers"): FRONT,
+    ("POST", "/patients"): FRONT,
+    ("PATCH", "/patients/{patient_id}"): FRONT,
+    ("GET", "/patients"): FRONT | {"biller"},
+    ("GET", "/patients/{patient_id}"): FRONT | {"biller"},
+    ("POST", "/patients/{patient_id}/allergies"): FRONT,
+    ("POST", "/patients/{patient_id}/medications"): FRONT,
+    ("POST", "/medications/{med_id}/stop"): CLIN,
+    ("POST", "/patients/{patient_id}/problems"): CLIN,
+    ("POST", "/encounters"): CLIN,
+    ("POST", "/encounters/{encounter_id}/intake-done"): {"technician", "provider"},
+    ("GET", "/encounters"): CLIN,
+    ("GET", "/encounters/{encounter_id}"): CLIN,
+    ("PUT", "/encounters/{encounter_id}/findings"): {"provider", "technician"},
+    ("POST", "/encounters/{encounter_id}/process"): {"provider"},
+    ("POST", "/encounters/{encounter_id}/check-meds"): {"provider"},
+    ("POST", "/encounters/{encounter_id}/sign"): {"provider"},
+    ("POST", "/encounters/{encounter_id}/amend"): {"provider"},
+    ("GET", "/tasks"): ALL,                       # own queue only: tested in test_rbac
+    ("POST", "/tasks/{task_id}/done"): ALL,       # own queue only: tested in test_rbac
+    ("POST", "/claims/{claim_id}/approve"): {"biller", "admin"},
+    ("GET", "/reports/metrics"): {"admin"},
+    ("GET", "/audit"): {"admin"},
+    ("GET", "/claims"): {"biller", "admin", "provider"},
+    ("POST", "/patients/{patient_id}/eligibility"): FRONT | {"biller"},
+    ("POST", "/appointments"): FRONT,
+    ("GET", "/appointments"): FRONT,
+    ("POST", "/appointments/{appointment_id}/check-in"): FRONT,
+    ("POST", "/appointments/{appointment_id}/status"): FRONT,
+    ("POST", "/patients/{patient_id}/prior-auths"): {"provider", "biller", "admin"},
+    ("POST", "/encounters/{encounter_id}/prescriptions"): {"provider"},
+    ("POST", "/encounters/{encounter_id}/imaging"): {"provider", "technician"},
+    ("PUT", "/imaging/{study_id}"): {"provider"},
+    ("GET", "/recalls"): FRONT,
+    ("POST", "/recalls/{recall_id}/schedule"): FRONT,
+    ("POST", "/claims/{claim_id}/remit"): {"biller", "admin"},
+    ("POST", "/claims/{claim_id}/resubmit"): {"biller", "admin"},
+}
+PUBLIC = {("POST", "/auth/login")}
+PENDING = {("POST", "/auth/mfa/enroll"), ("POST", "/auth/mfa/verify")}
+
+
+def routes():
+    out = set()
+    for r in main.app.routes:
+        if hasattr(r, "methods") and not r.path.startswith(("/docs", "/redoc", "/openapi")):
+            out |= {(m, r.path) for m in r.methods if m != "HEAD"}
+    return out
+
+
+def url(path):
+    """Fill every path id with a random UUID: the role check must answer before any lookup."""
+    return path.format(**{k: uuid.uuid4() for k in
+                          ("patient_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
+                           "study_id", "recall_id")})
+
+
+@pytest.fixture(scope="module")
+def heads(env):
+    c = env["client"]
+    return {f"{r}@{clinic}": login(c, f"{r}@{clinic}.example") for r in ROLES for clinic in ("demo", "other")}
+
+
+def test_policy_covers_every_route():
+    assert routes() == set(POLICY) | PUBLIC | PENDING
+
+
+def test_every_route_every_role(env, heads):
+    c = env["client"]
+    for (method, path), allowed in POLICY.items():
+        u = url(path)
+        assert c.request(method, u, json={}).status_code == 401, (method, path)                 # no token
+        for role in ROLES:
+            r = c.request(method, u, headers=heads[f"{role}@demo"], json={})
+            assert (r.status_code == 403) == (role not in allowed), (method, path, role, r.status_code, r.text)
+
+
+def test_password_alone_reaches_nothing(env):
+    """A token from the password step (MFA not done) opens only the MFA routes."""
+    c = env["client"]
+    r = c.post("/auth/login", json={"email": "admin@demo.example", "password": __import__("app.seed").seed.DEMO_PASSWORD})
+    pending = {"Authorization": "Bearer " + r.json()["pending_token"]}
+    for method, path in POLICY:
+        assert c.request(method, url(path), headers=pending, json={}).status_code == 401, (method, path)
+
+
+@pytest.fixture(scope="module")
+def other(env, heads):
+    """The other clinic's records: one signed visit (claim, tasks, recall, Rx, imaging), one open visit,
+    an appointment, a chart medication."""
+    import app.worker as w
+    w_redis, w.redis_client = w.redis_client, lambda: FakeRedis()
+    c, h = env["client"], {r: heads[f"{r}@other"] for r in ROLES}
+    pid = c.get("/patients?q=Dummyson", headers=h["provider"]).json()[0]["patient_id"]
+    med = c.post(f"/patients/{pid}/medications", headers=h["frontdesk"], json={"name": "artificial tears"}).json()
+    eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
+    study = c.post(f"/encounters/{eid}/imaging", headers=h["technician"], json={"kind": "oct_macula", "eye": "OS"}).json()
+    rx = c.post(f"/encounters/{eid}/prescriptions", headers=h["provider"],
+                json={"kind": "glasses", "od": {"sph": -1.0}, "os": {"sph": -1.0}}).json()
+    note = c.post(f"/encounters/{eid}/process", headers=h["provider"],
+                  json={"transcript": "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year. Order visual field OU."}).json()
+    body = {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
+    s = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json=body)
+    assert s.status_code == 200, s.text
+    open_eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
+    appt = c.post("/appointments", headers=h["provider"], json={
+        "patient_id": pid, "starts_at": (dt.datetime.now() + dt.timedelta(days=1)).isoformat()}).json()
+    recall = c.get("/recalls", headers=h["frontdesk"]).json()[0]
+    task = c.get("/tasks", headers=h["technician"]).json()[0]
+    w.redis_client = w_redis
+    return {"patient_id": pid, "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+            "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
+            "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
+            "clinic": s.json()["claim"]["clinic_id"]}
+
+
+def snapshot(owner_url, clinic):
+    """Every row of one clinic, in every table but the audit log, as text: to prove nothing changed."""
+    with psycopg.connect(owner_url) as conn:
+        tables = [r[0] for r in conn.execute(
+            "SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = "
+            "'clinic_id' AND table_name NOT IN ('audit_logs') ORDER BY 1")]
+        return {t: conn.execute(f"SELECT coalesce(string_agg(to_jsonb(x)::text, '|' ORDER BY to_jsonb(x)::text), '') "
+                                f"FROM {t} x WHERE clinic_id = %s", (clinic,)).fetchone()[0] for t in tables}
+
+
+def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
+    """Every route that takes an id, called by every allowed role of the demo clinic with the other clinic's ids and
+    a valid body: never 2xx, never their data in the answer, and nothing of theirs changes."""
+    c = env["client"]
+    when = (dt.datetime.now() + dt.timedelta(days=2)).isoformat()
+    bodies = {
+        ("PATCH", "/patients/{patient_id}"): {"phone": "555-0100"},
+        ("POST", "/patients/{patient_id}/allergies"): {"substance": "sulfa"},
+        ("POST", "/patients/{patient_id}/medications"): {"name": "timolol"},
+        ("POST", "/patients/{patient_id}/problems"): {"description": "x"},
+        ("PUT", "/encounters/{encounter_id}/findings"): {"iop_od": 12},
+        ("POST", "/encounters/{encounter_id}/process"): {"transcript": "Lens OS clear."},
+        ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
+        ("POST", "/encounters/{encounter_id}/amend"): {"text": "x"},
+        ("POST", "/tasks/{task_id}/done"): {"resolution": "x"},
+        ("POST", "/appointments/{appointment_id}/status"): {"status": "cancelled"},
+        ("POST", "/patients/{patient_id}/prior-auths"): {"cpt_code": "67028"},
+        ("POST", "/encounters/{encounter_id}/prescriptions"): {"kind": "glasses", "od": {"sph": 0}, "os": {"sph": 0}},
+        ("POST", "/encounters/{encounter_id}/imaging"): {"kind": "oct_macula", "eye": "OD"},
+        ("PUT", "/imaging/{study_id}"): {"interpretation": "x"},
+        ("POST", "/recalls/{recall_id}/schedule"): {"starts_at": when},
+    }
+    sign = c.post(f"/encounters/{other['encounter_id']}/process", headers=heads["provider@other"],
+                  json={"transcript": "x"})   # their encounter is signed: 409 even for them
+    assert sign.status_code == 409
+    before = snapshot(env["owner"], other["clinic"])
+    names = ("Dummyson", "Samplewood", "Finn", "Gia")
+    tried = 0
+    for (method, path), allowed in POLICY.items():
+        if "{" not in path:
+            continue
+        for eid_key in (("encounter_id", "open") if "{encounter_id}" in path else (None,)):
+            ids = {**other, **({"encounter_id": other[eid_key]} if eid_key else {})}
+            u = path.format(**ids)
+            body = bodies.get((method, path), {})
+            if path.endswith("/sign"):
+                body = {"draft_version": 1, "findings": {"assessment_text": "x"}, "billing": {
+                    "visit_code": {"code": "92012", "description": "", "modifiers": []}, "procedures": [],
+                    "diagnostics": [], "icd10_codes": [{"code": "H25.12", "description": "", "eye": "OS"}],
+                    "ncci_flags": []}}
+            for role in allowed:
+                r = c.request(method, u, headers=heads[f"{role}@demo"], json=body)
+                tried += 1
+                assert r.status_code in (404, 409, 422), (method, u, role, r.status_code, r.text)
+                assert not any(n in r.text for n in names), (method, path, role)
+    assert tried > 60
+    # list endpoints never show them either
+    for role, path in (("admin", "/encounters"), ("frontdesk", "/appointments"), ("frontdesk", "/recalls"),
+                       ("biller", "/claims"), ("biller", "/patients")):
+        text = c.get(path, headers=heads[f"{role}@demo"]).text
+        assert not any(str(other[k]) in text for k in ("patient_id", "encounter_id", "claim_id", "appointment_id",
+                                                       "recall_id")), path
+    # the audit log holds only the demo clinic's rows: no READ of theirs, and each refused attempt as FAILED
+    log = c.get("/audit?limit=1000", headers=heads["admin@demo"]).json()
+    theirs = {str(other[k]) for k in ("patient_id", "encounter_id", "open", "claim_id", "study_id", "task_id")}
+    assert all(l["clinic_id"] != other["clinic"] for l in log)
+    assert not [l for l in log if l["action"] == "READ" and l["record_id"] in theirs]
+    failed = [l for l in log if l["action"] == "FAILED" and set(map(str, l["detail"]["path_params"].values())) & theirs]
+    assert len(failed) >= 40 and all(l["user_id"] and l["detail"]["status"] in (404, 409, 422) for l in failed)
+    for role in ("technician", "frontdesk", "biller"):
+        text = c.get(f"/tasks?role={role}", headers=heads["admin@demo"]).text
+        assert other["task_id"] not in text and not any(n in text for n in names)
+    assert snapshot(env["owner"], other["clinic"]) == before
+
+
+# ---------- the database itself ----------
+
+def test_every_table_the_api_can_read_has_row_level_security(env):
+    with psycopg.connect(env["owner"]) as conn:
+        rows = conn.execute(
+            "SELECT c.relname, c.relrowsecurity, has_table_privilege('ehr_app', c.oid, 'SELECT') FROM pg_class c "
+            "JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r'").fetchall()
+        readable = {t for t, _, sel in rows if sel}
+        assert readable and all(rls for t, rls, sel in rows if sel), [t for t, rls, sel in rows if sel and not rls]
+        assert "clinics" in readable and "schema_migrations" not in readable
+        # every policy filters by the request's clinic
+        pol = conn.execute("SELECT tablename, policyname, cmd, qual, with_check FROM pg_policies "
+                           "WHERE schemaname = 'public'").fetchall()
+        assert {t for t, *_ in pol} == readable
+        for t, name, cmd, qual, check in pol:
+            assert "current_clinic()" in ((qual or "") + (check or "")), (t, name)
+        role = conn.execute("SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'ehr_app'").fetchone()
+        assert role == (False, False)
+        owners = conn.execute("SELECT count(*) FROM pg_tables WHERE schemaname = 'public' AND tableowner = 'ehr_app'")
+        assert owners.fetchone()[0] == 0
+        # no deletes anywhere; notes and the audit log are insert-only; users: MFA columns only
+        for t in readable:
+            assert not conn.execute("SELECT has_table_privilege('ehr_app', %s, 'DELETE') OR "
+                                    "has_table_privilege('ehr_app', %s, 'TRUNCATE')", (t, t)).fetchone()[0], t
+        for t in ("notes", "audit_logs", "clinics"):
+            assert not conn.execute("SELECT has_table_privilege('ehr_app', %s, 'UPDATE')", (t,)).fetchone()[0], t
+        cols = {r[0] for r in conn.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = 'users' "
+            "AND has_column_privilege('ehr_app', 'users', column_name, 'UPDATE')")}
+        assert cols == {"mfa_secret", "mfa_enabled"}
+
+
+def test_rls_blocks_reads_writes_and_forged_rows(env, other):
+    with psycopg.connect(env["owner"]) as owner:
+        demo, demo_user = owner.execute("SELECT c.clinic_id, u.user_id FROM clinics c JOIN users u USING (clinic_id) "
+                                        "WHERE c.name = 'Demo Eye Clinic' AND u.role = 'provider'").fetchone()
+        tables = [r[0] for r in owner.execute(
+            "SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' "
+            "AND column_name = 'clinic_id'")]
+        theirs = {t: owner.execute(f"SELECT count(*) FROM {t} WHERE clinic_id = %s", (other["clinic"],)).fetchone()[0]
+                  for t in tables}
+    assert theirs["patients"] and theirs["billing_claims"] and theirs["notes"] and theirs["clinics"] == 1
+
+    def scoped():
+        conn = psycopg.connect(config.DATABASE_URL)
+        conn.execute("SELECT set_config('app.clinic_id', %s, false), set_config('app.user_id', %s, false)",
+                     (str(demo), str(demo_user)))
+        return conn
+
+    with scoped() as conn:
+        for t in tables:   # the demo clinic sees none of the other clinic's rows, in any table
+            assert conn.execute(f"SELECT count(*) FROM {t} WHERE clinic_id = %s", (other["clinic"],)).fetchone()[0] == 0, t
+        for t in ("patients", "encounters", "billing_claims", "tasks", "medications", "appointments", "recalls"):
+            n = conn.execute(f"UPDATE {t} SET clinic_id = clinic_id WHERE clinic_id = %s", (other["clinic"],)).rowcount
+            assert n == 0, t
+        conn.rollback()
+    writes = [   # rows claiming the other clinic, or another user in the audit log: refused by the policies
+        ("INSERT INTO patients (clinic_id, first_name, last_name, dob) VALUES (%(o)s, 'X', 'Y', '2000-01-01')", {}),
+        ("INSERT INTO tasks (clinic_id, patient_id, kind, title, role) VALUES (%(o)s, %(p)s, 'order', 'x', 'admin')", {}),
+        ("INSERT INTO notes (clinic_id, encounter_id, version, kind, content) VALUES (%(o)s, %(e)s, 99, 'amendment', '{}')", {}),
+        ("INSERT INTO audit_logs (clinic_id, user_id, action, table_name, record_id) "
+         "VALUES (%(o)s, %(u)s, 'READ', 'patients', 'x')", {}),
+        ("INSERT INTO audit_logs (clinic_id, user_id, action, table_name, record_id) "
+         "VALUES (%(d)s, gen_random_uuid(), 'READ', 'patients', 'forged')", {}),   # own clinic, someone else's name
+    ]
+    for stmt, _ in writes:
+        with scoped() as conn:
+            with pytest.raises(psycopg.errors.InsufficientPrivilege):
+                conn.execute(stmt, {"o": other["clinic"], "p": other["patient_id"], "e": other["encounter_id"],
+                                    "u": str(demo_user), "d": str(demo)})
+    with scoped() as conn:   # but its own audit rows in its own name still work
+        conn.execute("INSERT INTO audit_logs (clinic_id, user_id, action, table_name, record_id) "
+                     "VALUES (%s, %s, 'READ', 'patients', 'own')", (demo, demo_user))
+        conn.rollback()
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):   # role and password are not the API's to change
+            conn.execute("UPDATE users SET role = 'admin' WHERE user_id = %s", (demo_user,))
