@@ -32,17 +32,8 @@ function sql(q) {
 const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
 const recallRow = (id) => sql(`SELECT * FROM recalls WHERE recall_id = ${lit(id)}`)[0];
 
-// ---- TOTP (RFC 6238, SHA-1, 6 digits, 30 s), as an authenticator app computes it ----
-function totp(secret) {
-  const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  let bits = '';
-  for (const ch of secret.replace(/=+$/, '').toUpperCase()) bits += alpha.indexOf(ch).toString(2).padStart(5, '0');
-  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
-  const ctr = Buffer.alloc(8); ctr.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
-  const mac = crypto.createHmac('sha1', key).update(ctr).digest();
-  const o = mac[19] & 15;
-  return String((mac.readUInt32BE(o) & 0x7fffffff) % 1e6).padStart(6, '0');
-}
+// ---- TOTP: e2e/totp.js (each code is accepted once, so every sign-in waits for an unused step) ----
+const { freshCode } = require('./totp');
 const secrets = {};   // email -> TOTP secret, kept from the first (enrolling) sign-in
 
 // ---- the API, through the same Next.js server the browser uses (/api/* -> FastAPI) ----
@@ -58,7 +49,7 @@ async function api(path, { method, body, token } = {}) {
 async function apiLogin(email) {
   const r = await api('/auth/login', { body: { email, password: PASSWORD } });
   if (!r.mfa_enrolled) secrets[email] = (await api('/auth/mfa/enroll', { method: 'POST', token: r.pending_token })).secret;
-  return (await api('/auth/mfa/verify', { body: { code: totp(secrets[email]) }, token: r.pending_token })).access_token;
+  return (await api('/auth/mfa/verify', { body: { code: await freshCode(secrets[email]) }, token: r.pending_token })).access_token;
 }
 async function signedVisit(prov, pid, transcript) {   // setup only: an earlier visit that leaves a recall behind
   const e = await api('/encounters', { body: { patient_id: pid }, token: prov });
@@ -101,7 +92,7 @@ async function bookAndCheckIn(desk, recallId) {
     await page.fill('input[autocomplete=username]', 'provider@demo.example');
     await page.fill('input[type=password]', PASSWORD);
     await page.click('button:has-text("Continue")');
-    await page.fill('input[autocomplete=one-time-code]', totp(secrets['provider@demo.example']));
+    await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets['provider@demo.example']));
     await page.click('button:has-text("Sign in")');
     await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
 

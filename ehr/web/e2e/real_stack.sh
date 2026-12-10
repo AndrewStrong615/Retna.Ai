@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Real stack for e2e/recalls_real.js: a fresh PostgreSQL database (migrated + seeded with synthetic data),
+# Real stack for e2e/recalls_real.js and e2e/auth_real.js: a fresh PostgreSQL database (migrated + seeded with synthetic data),
 # FastAPI (uvicorn, API role ehr_app under RLS, mock scribe, stub clearinghouse, APP_MODE=test), and the
 # production Next.js server (`next build` + `next start`, NOT the demo build) forwarding /api/* to FastAPI.
 # Needs: a Postgres superuser URL in EHR_TEST_ADMIN_URL, Python with ehr/backend's requirements, node + npm ci done
@@ -21,7 +21,7 @@ psql "$ADMIN" -q -c "DROP DATABASE IF EXISTS ehr_e2e WITH (FORCE)" -c "CREATE DA
 
 (cd ../backend && exec env APP_MODE=test DATABASE_URL="postgresql://ehr_app:ehr_app_dev@$HOST/ehr_e2e" \
   JWT_SECRET="e2e-only-secret-$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
-  setsid python -m uvicorn app.main:app --port "$API_PORT" >"$LOGS/api.log" 2>&1) & pids+=($!)
+  setsid python -m uvicorn app.main:app --no-proxy-headers --port "$API_PORT" >"$LOGS/api.log" 2>&1) & pids+=($!)
 
 if [ ! -f .next/BUILD_ID ] || [ -f out/index.html ] || [ "${E2E_REBUILD:-0}" = 1 ]; then
   rm -rf .next && API_URL="http://localhost:$API_PORT" npx next build >"$LOGS/build.log" 2>&1
@@ -33,3 +33,4 @@ for url in "http://localhost:$API_PORT/docs" "http://localhost:$WEB_PORT/"; do  
     [ "$i" = 60 ] && { echo "not up: $url"; tail -n 50 "$LOGS"/*.log; exit 1; }; done
 done
 E2E_WEB="http://localhost:$WEB_PORT" E2E_OWNER_URL="$OWNER" node "$WEB/e2e/recalls_real.js"
+E2E_WEB="http://localhost:$WEB_PORT" E2E_OWNER_URL="$OWNER" node "$WEB/e2e/auth_real.js"

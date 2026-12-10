@@ -58,6 +58,7 @@ POLICY = {
     ("POST", "/recalls/{recall_id}/schedule"): FRONT,
     ("POST", "/claims/{claim_id}/remit"): {"biller", "admin"},
     ("POST", "/claims/{claim_id}/resubmit"): {"biller", "admin"},
+    ("POST", "/users/{user_id}/unlock"): {"admin"},
 }
 PUBLIC = {("POST", "/auth/login")}
 PENDING = {("POST", "/auth/mfa/enroll"), ("POST", "/auth/mfa/verify")}
@@ -75,7 +76,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id")})
+                           "study_id", "recall_id", "user_id")})
 
 
 @pytest.fixture(scope="module")
@@ -134,7 +135,12 @@ def other(env, heads):
     return {"patient_id": pid, "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
-            "clinic": s.json()["claim"]["clinic_id"]}
+            "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example")}
+
+
+def owner_user(env, email):
+    with psycopg.connect(env["owner"]) as conn:
+        return str(conn.execute("SELECT user_id FROM users WHERE email = %s", (email,)).fetchone()[0])
 
 
 def snapshot(owner_url, clinic):
@@ -251,6 +257,11 @@ def test_rls_blocks_reads_writes_and_forged_rows(env, other):
         tables = [r[0] for r in owner.execute(
             "SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' "
             "AND column_name = 'clinic_id'")]
+        # the sign-in counters (migration 010) are not readable by the API role at all, not even its own clinic's rows
+        hidden = {t for t in tables if not owner.execute("SELECT has_table_privilege('ehr_app', %s, 'SELECT')",
+                                                         (t,)).fetchone()[0]}
+        assert hidden == {"auth_attempts"}
+        tables = [t for t in tables if t not in hidden]
         theirs = {t: owner.execute(f"SELECT count(*) FROM {t} WHERE clinic_id = %s", (other["clinic"],)).fetchone()[0]
                   for t in tables}
     assert theirs["patients"] and theirs["billing_claims"] and theirs["notes"] and theirs["clinics"] == 1

@@ -5,8 +5,9 @@ uses db.scoped(), so Postgres RLS limits it to the caller's clinic, writes are a
 by triggers, and reads are audited by audit.read().
 """
 import datetime as dt
+import logging
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from typing import Literal
 from uuid import UUID
 
@@ -71,12 +72,58 @@ class Code(BaseModel):
     code: str = Field(pattern=r"^\d{6}$")
 
 
+LOCKED = "too many sign-in attempts; try again later"
+UNAVAILABLE = "sign-in is unavailable; try again shortly"
+log = logging.getLogger("aetheris.auth")
+
+# Database failures that mean "the database cannot answer right now", not "the code is wrong": no connection or pool
+# timeout, server shutting down, lock or statement timeout, deadlock / serialization failure (all OperationalError),
+# a client-side broken connection (InterfaceError) and a failover to a read-only server. Sign-in answers these with
+# 503 and never a token. Anything else (a programming error, a missing grant, a uniqueness violation) is NOT turned
+# into 503: it propagates as a 500, which also issues no token.
+DB_UNAVAILABLE = (psycopg.OperationalError, psycopg.InterfaceError, psycopg.errors.ReadOnlySqlTransaction)
+
+
+@contextmanager
+def _db_required(step):
+    """Wrap one database step of sign-in. Unavailable database -> 503 with fixed words (no SQL, no exception text);
+    the log gets the step and the exception class only."""
+    try:
+        yield
+    except DB_UNAVAILABLE as exc:
+        log.error("auth: database unavailable at %s (%s); sign-in refused", step, type(exc).__name__)
+        raise HTTPException(503, UNAVAILABLE, headers={"Retry-After": "30"}) from None
+
+
+def _gate(stage, ip, email=None, user=None):
+    """Reserve one attempt (migration 010 auth_gate), committed before the password or code is checked. Refused ->
+    429 with the same words for every account, existing or not. Database unavailable -> 503: never a sign-in."""
+    with _db_required(stage + " gate"), db.connect() as conn:
+        g = conn.execute("SELECT * FROM auth_gate(%s, %s, %s, %s, %s)",
+                         (stage, email, user and user["user_id"], user and user["clinic_id"], ip)).fetchone()
+    if not g["allowed"]:
+        log.warning("auth: %s refused, locked, ip=%s user=%s", stage, ip, user and user["user_id"])
+        raise HTTPException(429, LOCKED, headers={"Retry-After": str(g["retry_after"])})
+    return g["attempt_id"]
+
+
+def _finish(attempt_id, ok, reason, step):
+    """Finish a reserved attempt in its own transaction. If this fails the caller gets 503 (no token), and the attempt
+    stays 'pending', which keeps counting as a failure: the outcome is never lost in the attacker's favour."""
+    with _db_required(step), db.connect() as conn:
+        conn.execute("SELECT auth_finish(%s, %s, %s)", (attempt_id, ok, reason))
+
+
 @app.post("/auth/login")
-def login(body: Login):
-    with db.connect() as conn:
+def login(body: Login, request: Request):
+    ip = auth.client_ip(request)
+    with _db_required("password lookup"), db.connect() as conn:
         u = conn.execute("SELECT * FROM auth_lookup(%s)", (body.email,)).fetchone()
+    attempt = _gate("password", ip, email=body.email, user=u)
     if not auth.check_password(u and u["password_hash"], body.password):
+        _finish(attempt, False, "wrong_password", "password failure record")
         raise HTTPException(401, "wrong email or password")
+    _finish(attempt, True, None, "password success record")   # the pending token exists only after this committed
     return {"pending_token": auth.issue(u, "mfa_pending"), "mfa_enrolled": u["mfa_enabled"]}
 
 
@@ -95,15 +142,41 @@ def mfa_enroll(claims=Depends(auth.pending_user)):
 
 
 @app.post("/auth/mfa/verify")
-def mfa_verify(body: Code, claims=Depends(auth.pending_user)):
-    with db.scoped(claims["clinic"], claims["sub"]) as conn:
+def mfa_verify(body: Code, request: Request, claims=Depends(auth.pending_user)):
+    """The code is checked only after a reserved attempt (5 wrong codes in 5 minutes, then a 15-minute lock, per
+    account, whatever pending token is used), and its 30-second step is claimed in the same transaction that
+    issues the session: a code is accepted once, even by two requests at the same instant."""
+    ip = auth.client_ip(request)
+    attempt = _gate("totp", ip, user={"user_id": claims["sub"], "clinic_id": claims["clinic"]})
+    reason = None
+    # One transaction: read the secret, claim the step, switch MFA on, finish the attempt as 'ok'. It commits before
+    # the token is issued; if any of it fails, all of it rolls back (the step stays unclaimed, the attempt 'pending').
+    with _db_required("code check"), db.scoped(claims["clinic"], claims["sub"]) as conn:
         u = conn.execute("SELECT user_id, clinic_id, role, mfa_secret, mfa_enabled FROM users "
                          "WHERE user_id = %s", (claims["sub"],)).fetchone()
-        if not auth.totp_ok(u["mfa_secret"], body.code):
-            raise HTTPException(401, "wrong code")
-        if not u["mfa_enabled"]:
-            conn.execute("UPDATE users SET mfa_enabled = true WHERE user_id = %s", (claims["sub"],))
+        step = auth.totp_step(u and u["mfa_secret"], body.code)
+        if step is None:
+            reason = "wrong_code"
+        elif not conn.execute("SELECT totp_claim(%s) AS ok", (step,)).fetchone()["ok"]:
+            reason = "replay"
+        else:
+            if not u["mfa_enabled"]:
+                conn.execute("UPDATE users SET mfa_enabled = true WHERE user_id = %s", (claims["sub"],))
+            conn.execute("SELECT auth_finish(%s, true, NULL)", (attempt,))
+    if reason:
+        _finish(attempt, False, reason, "code failure record")
+        if reason == "replay":
+            log.warning("auth: replayed TOTP code refused, user=%s ip=%s", claims["sub"], ip)
+        raise HTTPException(401, "wrong code")   # same words for a wrong and a reused code
     return {"access_token": auth.issue(u, "access"), "token_type": "bearer"}
+
+
+@app.post("/users/{user_id}/unlock", dependencies=[Depends(auth.require_role("admin"))])
+def unlock_user(user_id: UUID, conn=conn_for):
+    """Lift a user's sign-in locks early (both stages; audited). Only users of the admin's own clinic."""
+    if not conn.execute("SELECT auth_unlock(%s) AS ok", (user_id,)).fetchone()["ok"]:
+        raise HTTPException(404, "no such user")
+    return {"unlocked": str(user_id)}
 
 
 @app.get("/status")

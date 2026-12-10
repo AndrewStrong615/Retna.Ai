@@ -19,6 +19,11 @@ JWT_SECRET = os.environ.get("JWT_SECRET", "")
 ACCESS_MINUTES = 15   # short-lived session token
 PENDING_MINUTES = 5   # token between password and MFA code
 
+# Addresses allowed to tell the API the real client address in X-Forwarded-For (sign-in throttling counts per IP).
+# Default: loopback, where the Next.js server that forwards /api/* runs. Behind a load balancer add its addresses
+# (comma-separated IPs or CIDR ranges); "none" trusts no proxy. Production must set it explicitly (problems()).
+TRUSTED_PROXIES = os.environ.get("TRUSTED_PROXIES", "127.0.0.1/32,::1/128")
+
 
 DEV_PASSWORDS = ("ehr_app_dev", "ehr_worker_dev", "ehr_owner_dev")   # created by the migrations; development only
 
@@ -46,7 +51,15 @@ def problems() -> list[str]:
             check()
         except (RuntimeError, ValueError, LookupError) as exc:
             out.append(str(exc))
+    try:
+        from . import auth
+        auth._trusted()
+    except ValueError as exc:
+        out.append(f"TRUSTED_PROXIES is not a list of IP addresses / CIDR ranges: {exc}")
     if mode() == "production":
+        if "TRUSTED_PROXIES" not in os.environ:
+            out.append("production must set TRUSTED_PROXIES (the proxies in front of the API, or 'none'): "
+                       "sign-in throttling counts per client address")
         if os.environ.get("SCRIBE_PROVIDER", "mock") == "mock":
             out.append("production cannot use the mock scribe (SCRIBE_PROVIDER=anthropic)")
         if os.environ.get("AI_PHI_APPROVED") != "1":

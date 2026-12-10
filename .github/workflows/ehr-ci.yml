@@ -4,7 +4,7 @@
 #   EHR web build    web typecheck + static demo build
 #   EHR browser e2e  the browser end-to-end run of that build (one patient's day, with the safety failure cases)
 #   EHR real-stack e2e  the production web server (`next start`) against FastAPI + Postgres: recall checkboxes at
-#                    signing (e2e/recalls_real.js). Not in the required list yet: add it there once it has proved stable.
+#                    signing (e2e/recalls_real.js) and sign-in throttling + TOTP replay (e2e/auth_real.js). Not in the required list yet: add it there once it has proved stable.
 # To block merging on failures, make the three required status checks on the default branch (repo admin, once):
 # Settings -> Branches -> branch protection rule (or a ruleset) -> Require status checks -> add all three names.
 name: EHR checks
@@ -114,7 +114,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: ehr/web/package-lock.json }
       - run: npm ci
-      - name: Recall checkboxes, real web app + FastAPI + Postgres
+      - name: Recall checkboxes and sign-in limits / code replay, real web app + FastAPI + Postgres
         run: |
           npm i --prefix /tmp/pw playwright@1.63.0
           /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
