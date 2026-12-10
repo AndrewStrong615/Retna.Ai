@@ -85,7 +85,12 @@ biller task, never an automatic resend. Every step writes a CLAIM audit row. Run
 `python -m app.worker` (one or more; they never submit a claim twice) with `WORKER_DATABASE_URL` set: it connects as
 its own role `ehr_worker` (migration 009), the only role allowed to call `claim_jobs_due()` (which claims are due, in
 which clinic: ids only); `ehr_app` cannot. `ehr_worker` has only the column grants the worker uses (no password hashes,
-MFA seeds, notes or findings; no DELETE; cannot change claim codes) and reads/changes each claim under that clinic's RLS. `app.worker` turns it
+MFA seeds, notes or findings; no DELETE; cannot change claim codes) and reads/changes each claim under that clinic's RLS.
+Deploying: migration 009 creates `ehr_worker` with the development password `ehr_worker_dev` (public in this repo).
+Before the worker runs anywhere real, set a generated password from your secret manager, as the owner:
+`ALTER ROLE ehr_worker PASSWORD '<from the secret store>';`, and give the worker process (only it, never the API) that
+URL in `WORKER_DATABASE_URL`. With `APP_MODE=production` the worker refuses to start on `ehr_worker_dev`. Rotate it the
+same way. (`ehr_app` and the owner also ship with dev passwords: replace those too.) `app.worker` turns it
 into an X12 837P (005010X222A1, test indicator `T`) and hands it to the clearinghouse interface. `CLEARINGHOUSE=stub`
 (default) writes `outbox/<claim>.837` and marks it accepted; nothing leaves the machine. A Waystar (or other) client
 slots in behind the same `submit()` once there is a contract, BAA, payer enrolment and API credentials; it must then

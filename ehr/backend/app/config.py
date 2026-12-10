@@ -20,6 +20,14 @@ ACCESS_MINUTES = 15   # short-lived session token
 PENDING_MINUTES = 5   # token between password and MFA code
 
 
+DEV_PASSWORDS = ("ehr_app_dev", "ehr_worker_dev", "ehr_owner_dev")   # created by the migrations; development only
+
+
+def dev_credentials(url: str) -> bool:
+    """True if a database URL still uses a password the migrations ship with (public in this repository)."""
+    return any(f":{p}@" in url for p in DEV_PASSWORDS)
+
+
 def mode() -> str:
     m = os.environ.get("APP_MODE", "development")
     if m not in MODES:

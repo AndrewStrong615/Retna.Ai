@@ -355,6 +355,15 @@ def test_failures_are_audited_without_phi(env, h, tmp_path, monkeypatch, fast):
     assert not any("Synth" in d["d"] or "timed out" in d["d"] for d in details)   # states only, no names or messages
 
 
+def test_production_worker_refuses_the_development_password(monkeypatch):
+    monkeypatch.setenv("APP_MODE", "production")
+    monkeypatch.setattr(config, "WORKER_DATABASE_URL", "postgresql://ehr_worker:ehr_worker_dev@db/ehr")
+    with pytest.raises(RuntimeError, match="development password of ehr_worker"):
+        worker.run()                                                         # refuses before any connection
+    monkeypatch.setattr(config, "WORKER_DATABASE_URL", "postgresql://ehr_worker:s3cret-from-vault@db/ehr")
+    assert worker._db().endswith("@db/ehr")
+
+
 # the real thing: worker process + Postgres, Redis down, then up, then the worker killed and restarted
 def _free_port():
     with socket.socket() as s:

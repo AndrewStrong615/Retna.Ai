@@ -43,6 +43,9 @@ def _db():
     (claim_jobs_due); every claim it reads or changes is still behind that clinic's RLS."""
     if not config.WORKER_DATABASE_URL:
         raise RuntimeError("WORKER_DATABASE_URL is not set (the billing worker connects as role ehr_worker)")
+    if config.mode() == "production" and config.dev_credentials(config.WORKER_DATABASE_URL):
+        raise RuntimeError("production cannot use the development password of ehr_worker: set a managed one "
+                           "(ALTER ROLE ehr_worker PASSWORD ...) and put it in WORKER_DATABASE_URL")
     return config.WORKER_DATABASE_URL
 
 
