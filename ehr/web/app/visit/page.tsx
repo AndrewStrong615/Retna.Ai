@@ -3,7 +3,7 @@
 // the structured draft with every uncertain item flagged, and Review & Sign. Nothing is saved to the
 // chart until Sign; the server re-checks every open item, so the browser cannot skip one.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, DEMO, errText, link, qs, role, type Role } from "@/lib/api";
+import { api, DEMO, errText, go, link, qs, role, type Role } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
 import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
 import { useWave } from "@/lib/useWave";
@@ -44,6 +44,7 @@ export default function Visit() {
   // Physician time: counted while this page is visible, from opening the visit to signing (sent with the signature).
   const active = useRef(0);
   const [secs, setSecs] = useState(0);
+  const [next, setNext] = useState<any>(null);
   const [recSecs, setRecSecs] = useState(0);
 
   useEffect(() => { setId(qs("id")); setMe(role()); }, []);
@@ -93,6 +94,8 @@ export default function Visit() {
       setMsg({ text: `Signed in ${mmss(active.current)}. Claim ${r.claim_review.length ? "sent to billing review (" + r.claim_review.join("; ") + ")" : "queued for submission"}` +
         (r.recall_due ? `; follow-up due ${r.recall_due}.` : "."), cls: "ok" });
       setNote(null); load();
+      // Straight on to the next patient who is ready (no trip back to the list).
+      api<any[]>("/encounters").then((rs) => setNext(rs.find((e) => e.encounter_id !== id && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null)).catch(() => {});
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     setBusy("");
   }
@@ -128,7 +131,7 @@ export default function Visit() {
   return (
     <Shell wide>
       {/* A. Patient header: identity, status, allergies, alerts, technician measurements */}
-      <div className="card">
+      <div className="card banner">
         <div className="row between">
           <div>
             <h1 style={{ margin: 0 }}>{enc.last_name}, {enc.first_name}</h1>
@@ -142,7 +145,9 @@ export default function Visit() {
             : <span className="chip warn">No allergies recorded</span>}
           {ctx.alerts.map((a: Alert) => <span key={a.id} className={"chip " + (a.severity === "info" ? "" : "warn")} title={a.source}>{a.message}</span>)}
         </div>
-        <div className="meas" style={{ marginTop: 10 }}>
+      </div>
+      <div className="card">
+        <div className="meas">
           {[["VA sc", "va_sc"], ["VA cc", "va_cc"], ["IOP", "iop"]].map(([label, k]) => (
             <div key={k}><span>{label} OD / OS</span><b>{f[`${k}_od`] ?? "–"} / {f[`${k}_os`] ?? "–"}</b></div>))}
           {(f.pupils_od || f.pupils_os) && <div><span>Pupils</span><b style={{ fontSize: 15 }}>{f.pupils_od ?? "–"} / {f.pupils_os ?? "–"}</b></div>}
@@ -150,6 +155,8 @@ export default function Visit() {
         </div>
       </div>
       <Msg m={msg} />
+      {next && <div className="alert ok row between"><span>Next ready: <b>{next.last_name}, {next.first_name}</b> {next.chief_complaint ?? ""}</span>
+        <button className="primary" onClick={() => go("/visit?id=" + next.encounter_id)}>Open next patient</button></div>}
 
       <div className="split">
         {/* Prepared context: from the chart, each item with its source and date */}

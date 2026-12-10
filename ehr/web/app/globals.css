@@ -7,15 +7,49 @@ body { margin: 0; font: 17px/1.45 system-ui, -apple-system, "Segoe UI", sans-ser
 main { max-width: 1100px; margin: 0 auto; padding: 18px 20px 120px; } main.wide { max-width: 1400px; }
 h1 { font-size: 24px; margin: 4px 0 14px; } h2 { font-size: 19px; margin: 0 0 10px; } h3 { font-size: 15px; margin: 0; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .demo { background: var(--warn-bg); color: var(--warn); font-size: 13px; text-align: center; padding: 5px; }
-.topbar { display: flex; gap: 4px; align-items: center; padding: 6px 16px; background: #fff; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
-.topbar a { color: var(--ink); text-decoration: none; padding: 10px 14px; border-radius: 10px; font-weight: 600; font-size: 16px; }
-.topbar a.on { background: #e8f0fb; color: var(--brand); } .brand { margin-right: 12px; color: var(--brand); }
+/* App frame: sidebar (240 px) + content. Under 900 px the sidebar becomes a bottom tab bar. */
+.app { display: flex; min-height: calc(100vh - 28px); }
+.side { width: 232px; flex: none; position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; background: #fff; border-right: 1px solid var(--line); z-index: 5; }
+.side .brand { color: var(--brand); font-size: 19px; padding: 4px 12px 12px; }
+.side a, .side .find { display: flex; align-items: center; gap: 10px; color: var(--ink); text-decoration: none; padding: 0 12px; min-height: 46px; border-radius: 10px; font-weight: 600; font-size: 16px; }
+.side a:hover { background: var(--bg); } .side a.on { background: #e8f0fb; color: var(--brand); }
+.side a span { flex: 1; }
+.side em { font-style: normal; font-size: 13px; min-width: 24px; text-align: center; padding: 1px 7px; border-radius: 99px; background: var(--brand); color: #fff; }
+.side .find { border: 1px solid var(--line); background: var(--bg); color: var(--muted); font-weight: 500; margin-bottom: 10px; width: 100%; }
+.side .find span { flex: 1; text-align: left; }
+kbd { font: 12px system-ui; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: 1px 6px; background: #fff; color: var(--muted); }
+.side .grow { flex: 1; } .side .who { display: flex; flex-direction: column; align-items: flex-start; padding: 8px 4px; border-top: 1px solid var(--line); }
+.app > main { flex: 1; min-width: 0; margin: 0; max-width: none; } .app > main > * { max-width: 1100px; } .app > main.wide > * { max-width: 1400px; }
+@media (max-width: 900px) {
+  .app { display: block; }
+  .side { position: fixed; bottom: 0; top: auto; left: 0; right: 0; width: auto; height: auto; flex-direction: row; padding: 4px; border-right: 0; border-top: 1px solid var(--line); justify-content: space-around; }
+  .side .brand, .side .grow, .side kbd, .side .who .muted, .side .who .demo-reset { display: none; }
+  .side .who { border: 0; padding: 0; justify-content: center; } .side .who button { min-height: 56px; font-size: 12px; }
+  .side a, .side .find { flex-direction: column; gap: 2px; font-size: 12px; min-height: 56px; padding: 4px 8px; margin: 0; width: auto; border: 0; background: none; position: relative; }
+  .side a span, .side .find span { flex: none; } .side em { position: absolute; top: 2px; right: 0; }
+  .signbar { bottom: 64px !important; }
+}
+/* Ctrl K search */
+.scrim { position: fixed; inset: 0; background: rgba(11,31,58,.35); z-index: 20; display: flex; justify-content: center; align-items: flex-start; padding-top: 12vh; }
+.palette { width: min(620px, 94vw); background: #fff; border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,.25); padding: 10px; }
+.palette > .row { padding: 0 8px; color: var(--muted); flex-wrap: nowrap; } .palette input { border: 0; font-size: 19px; outline: none; }
+.palette .results { max-height: 50vh; overflow: auto; border-top: 1px solid var(--line); padding-top: 4px; }
+.palette h3 { padding: 8px 10px 2px; font-size: 12px; }
+.palette .results button { width: 100%; border: 0; display: flex; gap: 10px; align-items: center; text-align: left; min-height: 44px; color: var(--ink); background: none; }
+.palette .results button.on { background: #e8f0fb; } .palette .hint { margin: 6px 10px 0; font-size: 12px; } .palette .results p { padding: 10px; }
+/* Sticky patient banner on the visit screen: who, allergies, timer always in view while scrolling */
+.banner { position: sticky; top: 0; z-index: 4; box-shadow: 0 1px 0 var(--line); }
+.banner h1 { font-size: 22px; }
+/* Queue tabs with counts */
+.tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.tabs button { min-height: 42px; border-color: var(--line); color: var(--ink); } .tabs button.on { background: var(--ink); border-color: var(--ink); color: #fff; }
+.tabs b { font-variant-numeric: tabular-nums; margin-left: 6px; opacity: .7; }
 .card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 14px; }
 .card.inset { background: var(--bg); margin-top: 10px; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; } .between { justify-content: space-between; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .split { display: grid; grid-template-columns: 320px 1fr; gap: 14px; align-items: start; }
-@media (max-width: 900px) { .split { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .split { grid-template-columns: 1fr; } .signbar { left: 0 !important; } }
 label { display: block; font-size: 13px; color: var(--muted); }
 input, textarea, select { width: 100%; font: inherit; padding: 10px 12px; min-height: 48px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); }
 textarea { min-height: 110px; }
@@ -51,7 +85,7 @@ td input { min-height: 42px; padding: 6px 10px; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--bad); animation: blink 1s infinite; }
 @keyframes blink { 50% { opacity: .2; } }
 @media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
-.signbar { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--line); padding: 10px 20px; display: flex; gap: 12px; align-items: center; justify-content: flex-end; z-index: 6; }
+.signbar { position: fixed; left: 232px; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--line); padding: 10px 20px; display: flex; gap: 12px; align-items: center; justify-content: flex-end; z-index: 6; }
 pre { white-space: pre-wrap; background: var(--bg); padding: 10px; border-radius: 10px; font-size: 14px; }
 details summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; }
 .timeline .ev { border-left: 3px solid var(--line); padding: 4px 0 12px 14px; position: relative; }

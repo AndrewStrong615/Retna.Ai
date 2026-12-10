@@ -1,30 +1,130 @@
 "use client";
-// Top bar for every signed-in page: the role's areas only (a receptionist never sees exam controls,
-// a physician never sees billing setup), the current user's role, sign out.
-import { useEffect, useState } from "react";
-import { BASE, DEMO, go, link, NAV, role, type Role } from "@/lib/api";
+// Frame for every signed-in page (patterns from Mobbin: Heidi, Front, Wrike):
+// - left sidebar with the role's areas only, each with a live count (patients ready, open tasks),
+//   so the doctor sees "what is waiting for me" without opening anything; on narrow screens it
+//   becomes a bottom tab bar (iPad portrait / phone);
+// - one search box (Ctrl K or "/" from anywhere): patients by name or DOB, today's visits, pages.
+import { useEffect, useRef, useState } from "react";
+import { api, BASE, DEMO, go, link, NAV, role, type Role } from "@/lib/api";
+
+// Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
+const ICON: Record<string, string> = {
+  "/worklist": "M4 5h16M4 12h16M4 19h10",
+  "/schedule": "M5 4h14v16H5zM5 9h14M9 2v4M15 2v4",
+  "/patients": "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6",
+  "/tasks": "M5 12l4 4L19 6",
+  "/claims": "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
+  "/reports": "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5",
+};
+export const Icon = ({ d, size = 20 }: { d: string; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICON[d] ?? d} /></svg>
+);
+
+const ready = (e: any) => !["signed", "billed"].includes(e.status) && !!e.intake_done_at;
+const waiting = (e: any) => !["signed", "billed"].includes(e.status) && !e.intake_done_at;
 
 export function Shell({ title, children, wide }: { title?: string; children: React.ReactNode; wide?: boolean }) {
   const [me, setMe] = useState<Role | null>(null);
   const [here, setHere] = useState("");
-  useEffect(() => { setMe(role()); setHere(location.pathname.replace(BASE, "").replace(/\/$/, "")); }, []);
+  const [count, setCount] = useState<Record<string, number>>({});
+  const [find, setFind] = useState(false);
+  useEffect(() => {
+    const r = role();
+    setMe(r);
+    setHere(location.pathname.replace(BASE, "").replace(/\/$/, ""));
+    if (!r) return;
+    // Counts on the sidebar: what is waiting for THIS role. Refreshed every 20 s.
+    const load = () => Promise.all([
+      NAV[r].some(([h]) => h === "/worklist") ? api<any[]>("/encounters").catch(() => []) : Promise.resolve([]),
+      api<any[]>("/tasks").catch(() => []),
+    ]).then(([encs, tasks]) => setCount({ "/worklist": encs.filter(r === "technician" ? waiting : ready).length, "/tasks": tasks.length }));
+    load();
+    const t = setInterval(load, 20000);
+    const key = (e: KeyboardEvent) => {
+      const typing = /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName);
+      if ((e.key === "k" && (e.ctrlKey || e.metaKey)) || (e.key === "/" && !typing)) { e.preventDefault(); setFind(true); }
+    };
+    addEventListener("keydown", key);
+    return () => { clearInterval(t); removeEventListener("keydown", key); };
+  }, []);
+
   return (
-    <>
-      <nav className="topbar">
+    <div className="app">
+      <nav className="side" aria-label="Main">
         <b className="brand">Aetheris</b>
+        <button className="find" onClick={() => setFind(true)}><Icon d="search" /> <span>Search</span> <kbd>Ctrl K</kbd></button>
         {me && NAV[me].map(([href, label]) => (
-          <a key={href} href={link(href)} className={here === href ? "on" : ""}>{label}</a>
+          <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
+            <Icon d={href} /> <span>{label}</span>{count[href] ? <em aria-label={`${count[href]} waiting`}>{count[href]}</em> : null}
+          </a>
         ))}
-        <span style={{ flex: 1 }} />
-        {me && <span className="muted">{me === "frontdesk" ? "front desk" : me}</span>}
-        {DEMO && <button className="link" onClick={() => confirm("Reset the demo to its starting patients?") && (localStorage.removeItem("aetheris-demo-v2"), location.reload())}>Reset demo</button>}
-        <button className="link" onClick={() => (sessionStorage.clear(), go("/"))}>Sign out</button>
+        <span className="grow" />
+        <div className="who">
+          {me && <span className="muted">Role: {me === "frontdesk" ? "front desk" : me}</span>}
+          {DEMO && <button className="link demo-reset" onClick={() => confirm("Reset the demo to its starting patients?") && (localStorage.removeItem("aetheris-demo-v2"), location.reload())}>Reset demo</button>}
+          <button className="link" onClick={() => (sessionStorage.clear(), go("/"))}>Sign out</button>
+        </div>
       </nav>
       <main className={wide ? "wide" : ""}>
         {title && <h1>{title}</h1>}
         {children}
       </main>
-    </>
+      {find && me && <Find me={me} close={() => setFind(false)} />}
+    </div>
+  );
+}
+
+// The Ctrl K box. Typing a name ("doe", "doe, ja") or a DOB (1950-03-14) finds patients; today's
+// visits and the role's pages match by name. Arrow keys + Enter, Esc closes.
+function Find({ me, close }: { me: Role; close: () => void }) {
+  const [q, setQ] = useState("");
+  const [encs, setEncs] = useState<any[]>([]);
+  const [pts, setPts] = useState<any[]>([]);
+  const [i, setI] = useState(0);
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => { box.current?.focus(); api<any[]>("/encounters").then(setEncs).catch(() => {}); }, []);
+  useEffect(() => {
+    if (!q.trim()) return setPts([]);
+    const t = setTimeout(() => api<any[]>(`/patients?q=${encodeURIComponent(q)}`).then(setPts).catch(() => setPts([])), 150);
+    return () => clearTimeout(t);
+  }, [q]);
+  const s = q.trim().toLowerCase();
+  const visitPath = (e: any) => (me === "technician" && !["signed", "billed"].includes(e.status) ? "/intake?id=" : "/visit?id=") + e.encounter_id;
+  const items: { group: string; label: string; sub?: string; path: string }[] = [
+    ...encs.filter((e) => !["signed", "billed"].includes(e.status) && (!s || `${e.last_name}, ${e.first_name}`.toLowerCase().includes(s)))
+      .slice(0, 6).map((e) => ({ group: "Today's visits", label: `${e.last_name}, ${e.first_name}`, sub: e.chief_complaint ?? "", path: visitPath(e) })),
+    ...pts.slice(0, 8).map((p) => ({ group: "Patients", label: `${p.last_name}, ${p.first_name}`, sub: `DOB ${p.dob}`, path: `/patient?id=${p.patient_id}` })),
+    ...NAV[me].filter(([, l]) => !s || l.toLowerCase().includes(s)).map(([h, l]) => ({ group: "Go to", label: l, path: h })),
+  ];
+  const pick = (n: number) => items[n] && go(items[n].path);
+  return (
+    <div className="scrim" onClick={close}>
+      <div className="palette" role="dialog" aria-label="Search" onClick={(e) => e.stopPropagation()}>
+        <div className="row"><Icon d="search" />
+          <input ref={box} value={q} placeholder="Patient name, DOB (YYYY-MM-DD) or page" aria-label="Search"
+            onChange={(e) => { setQ(e.target.value); setI(0); }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") close();
+              if (e.key === "ArrowDown") { e.preventDefault(); setI((i + 1) % Math.max(items.length, 1)); }
+              if (e.key === "ArrowUp") { e.preventDefault(); setI((i - 1 + items.length) % Math.max(items.length, 1)); }
+              if (e.key === "Enter") pick(i);
+            }} />
+        </div>
+        <div className="results" role="listbox">
+          {items.length === 0 && <p className="muted">{s ? "No match. Patients are found by last name, \"last, first\" or date of birth." : "Type to search."}</p>}
+          {items.map((it, n) => (
+            <div key={it.group + it.path}>
+              {(n === 0 || items[n - 1].group !== it.group) && <h3>{it.group}</h3>}
+              <button role="option" aria-selected={n === i} className={n === i ? "on" : ""} onMouseEnter={() => setI(n)} onClick={() => pick(n)}>
+                <span>{it.label}</span> <span className="muted">{it.sub}</span>
+              </button>
+            </div>
+          ))}
+        </div>
+        <p className="muted hint">↑ ↓ to move · Enter to open · Esc to close</p>
+      </div>
+    </div>
   );
 }
 
