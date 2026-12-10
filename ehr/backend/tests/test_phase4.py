@@ -63,7 +63,7 @@ def test_full_patient_trip(env, tmp_path, monkeypatch):
     # 4. sign with an injection but NO prior auth -> claim accepted, then the 835 denies it CO-197
     note = c.post(f"/encounters/{eid}/process", headers=doc, json={"transcript": DICTATION}).json()
     claim = c.post(f"/encounters/{eid}/sign", headers=doc,
-                   json={"findings": note["findings"], "billing": note["billing"]}).json()["claim"]
+                   json={"draft_version": note["draft_version"], "findings": note["findings"], "billing": note["billing"]}).json()["claim"]
     cid, house = claim["claim_id"], clearinghouse.StubClearinghouse(tmp_path)
     assert c.post(f"/claims/{cid}/approve", headers=biller).status_code == 200   # NCCI pair: reviewed first
     assert worker.process(claim["clinic_id"], cid, house) == "accepted"

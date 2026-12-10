@@ -39,12 +39,12 @@ def test_visit_process_and_sign(env):
     assert note["billing"]["procedures"][0]["modifiers"] == ["LT"]
     assert note["billing"]["ncci_flags"] and not note["problems"]
 
-    bad = {"findings": note["findings"], "billing": {**note["billing"], "procedures": [
+    bad = {"draft_version": note["draft_version"], "findings": note["findings"], "billing": {**note["billing"], "procedures": [
         {"code": "67028", "description": "Intravitreal injection", "modifiers": []}]}}
     assert c.post(f"/encounters/{eid}/sign", headers=doc, json=bad).status_code == 422  # no -RT/-LT
 
     r = c.post(f"/encounters/{eid}/sign", headers=doc,
-               json={"findings": note["findings"], "billing": note["billing"]})
+               json={"draft_version": note["draft_version"], "findings": note["findings"], "billing": note["billing"]})
     assert r.status_code == 200, r.text
     claim = r.json()["claim"]
     assert claim["modifiers"] == ["LT"] and float(claim["total_charges"]) == 380.0
@@ -53,7 +53,7 @@ def test_visit_process_and_sign(env):
     # a signed note is locked
     assert c.put(f"/encounters/{eid}/findings", headers=doc, json={"lens_os": "x"}).status_code == 409
     assert c.post(f"/encounters/{eid}/sign", headers=doc,
-                  json={"findings": note["findings"], "billing": note["billing"]}).status_code == 409
+                  json={"draft_version": note["draft_version"], "findings": note["findings"], "billing": note["billing"]}).status_code == 409
     assert any(e["encounter_id"] == eid for e in c.get("/encounters", headers=doc).json())
     with psycopg.connect(env["owner"]) as conn:
         n = conn.execute("SELECT count(*) FROM audit_logs WHERE table_name = 'billing_claims' "

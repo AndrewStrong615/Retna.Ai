@@ -26,6 +26,26 @@ PATTERNS = [
 ]
 
 
+MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September",
+               "October", "November", "December"]
+
+
+def _ordinal(d: int) -> str:
+    return f"{d}{'th' if 11 <= d % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(d % 10, 'th')}"
+
+
+def dob_forms(dob) -> set[str]:
+    """Spellings of one date. Built by hand, not with strftime: "%-d" does not exist on Windows and "%B"
+    follows the machine's locale, so the result would differ by operating system."""
+    m, d, y = MONTH_NAMES[dob.month - 1], dob.day, dob.year
+    forms = {dob.isoformat(), f"{dob.month}/{d}/{y}", f"{dob.month:02d}/{d:02d}/{y}", f"{dob.month}-{d}-{y}",
+             f"{dob.month:02d}-{d:02d}-{y}", f"{dob.month}/{d}/{y % 100:02d}"}
+    for day in {str(d), f"{d:02d}", _ordinal(d)}:
+        for month in (m, m[:3], m[:3] + "."):
+            forms |= {f"{month} {day}, {y}", f"{month} {day} {y}", f"{day} {month} {y}"}
+    return forms
+
+
 def mask(text: str, first_name: str = "", last_name: str = "", dob=None) -> str:
     out = text
     for pat, tag in PATTERNS[:2]:  # e-mails/URLs first, before a name inside them is masked
@@ -34,10 +54,8 @@ def mask(text: str, first_name: str = "", last_name: str = "", dob=None) -> str:
         if name and len(name) > 1:
             out = re.sub(rf"\b{re.escape(name)}\b", tag, out, flags=re.IGNORECASE)
     if dob:  # the exact DOB in the ways it is said or typed
-        for form in {dob.isoformat(), f"{dob.month}/{dob.day}/{dob.year}",
-                     f"{dob.month:02d}/{dob.day:02d}/{dob.year}", dob.strftime("%B %d, %Y"),
-                     dob.strftime("%B %-d, %Y"), dob.strftime("%B %-d %Y")}:
-            out = re.sub(re.escape(form), "[DOB]", out, flags=re.IGNORECASE)
+        for form in dob_forms(dob):
+            out = re.sub(r"\b" + re.escape(form) + r"\b", "[DOB]", out, flags=re.IGNORECASE)
     for pat, tag in PATTERNS[2:]:
         out = re.sub(pat, tag, out, flags=re.IGNORECASE)
     return out

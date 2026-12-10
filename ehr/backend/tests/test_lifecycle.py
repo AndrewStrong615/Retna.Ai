@@ -79,7 +79,7 @@ def test_patient_day_end_to_end(env, tmp_path, monkeypatch):
     assert any(a["id"] == "cds:disease:timolol 0.5%" for a in note["alerts"])  # timolol + asthma
     assert e["findings"]["lens_os"] is None                               # draft did not touch the record
 
-    body = {k: note[k] for k in ("findings", "billing", "orders", "medications", "follow_up")}
+    body = {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
     r = c.post(f"/encounters/{eid}/sign", headers=doc, json=body)
     assert r.status_code == 422 and len(r.json()["detail"]["problems"]) == 3   # 2 review items + timolol alert
 
@@ -92,7 +92,7 @@ def test_patient_day_end_to_end(env, tmp_path, monkeypatch):
     r = c.post(f"/encounters/{eid}/sign", headers=doc, json=body)
     assert r.status_code == 422 and "sulfa" in r.text
     body["medications"] = [{"name": "latanoprost 0.005%", "eye": "OU", "sig": "1 drop qHS"}]
-    body["metrics"] = {"physician_seconds": 48, "edits": 2}
+    body["telemetry"] = {"active_seconds": 48, "edits": 2}
     s = c.post(f"/encounters/{eid}/sign", headers=doc, json=body).json()
     assert s["status"] == "signed" and s["claim"]["clearinghouse_status"] == "pending" and not s["claim_review"]
     assert c.post(f"/encounters/{eid}/sign", headers=doc, json=body).status_code == 409   # double click: no 2nd claim
@@ -135,10 +135,10 @@ def test_failures(env, tmp_path, monkeypatch):
 
     # AI unavailable: 502 with a clear message, nothing stored
     def down(*a):
-        raise RuntimeError("provider unavailable")
+        raise scribe.ScribeError("unavailable", "AI service unavailable", retryable=True)
     monkeypatch.setattr(scribe, "structure", down)
     r = c.post(f"/encounters/{eid}/process", headers=doc, json={"transcript": DICTATION})
-    assert r.status_code == 502 and "kept on screen" in r.text
+    assert r.status_code == 503 and "kept on screen" in r.text
     assert c.get(f"/encounters/{eid}", headers=doc).json()["notes"] == []
     monkeypatch.undo()
     monkeypatch.setenv("OUTBOX_DIR", str(tmp_path))
@@ -146,13 +146,13 @@ def test_failures(env, tmp_path, monkeypatch):
     # missing medical information: no assessment -> flagged, and no diagnosis -> cannot sign
     note = c.post(f"/encounters/{eid}/process", headers=doc, json={"transcript": "Lids OU normal."}).json()
     assert any(i["kind"] == "missing" and i["field"] == "assessment_text" for i in note["review"])
-    r = c.post(f"/encounters/{eid}/sign", headers=doc, json={"findings": note["findings"], "billing": note["billing"]})
+    r = c.post(f"/encounters/{eid}/sign", headers=doc, json={"draft_version": note["draft_version"], "findings": note["findings"], "billing": note["billing"]})
     assert r.status_code == 422 and "ICD-10" in r.text
 
     # clearinghouse rejection: no member ID -> 277CA rejects -> biller can resubmit after fixing
     note = c.post(f"/encounters/{eid}/process", headers=doc,
                   json={"transcript": "Lens OU 1+ NS. Assessment: cataract OU. Plan: return 1 year."}).json()
-    s = c.post(f"/encounters/{eid}/sign", headers=doc, json={k: note[k] for k in ("findings", "billing")}).json()
+    s = c.post(f"/encounters/{eid}/sign", headers=doc, json={k: note[k] for k in ("draft_version", "findings", "billing")}).json()
     cid = s["claim"]["claim_id"]
     assert worker.process(s["claim"]["clinic_id"], cid, clearinghouse.StubClearinghouse(tmp_path)) == "rejected"
     assert c.patch(f"/patients/{pid}", headers=desk, json={"insurance_member_id": "M-IVY"}).status_code == 200
@@ -164,7 +164,7 @@ def test_failures(env, tmp_path, monkeypatch):
     eid2 = c.post("/encounters", headers=doc, json={"patient_id": pid}).json()["encounter_id"]
     note = c.post(f"/encounters/{eid2}/process", headers=doc, json={"transcript":
                   "Lens OU 1+ NS. Assessment: cataract OU. Plan: start artificial tears OU qid."}).json()
-    c.post(f"/encounters/{eid2}/sign", headers=doc, json={k: note[k] for k in ("findings", "billing", "medications")})
+    c.post(f"/encounters/{eid2}/sign", headers=doc, json={k: note[k] for k in ("draft_version", "findings", "billing", "medications")})
     meds = c.get(f"/patients/{pid}", headers=doc).json()["medications"]
     assert meds[0]["erx_status"] == "failed"
 

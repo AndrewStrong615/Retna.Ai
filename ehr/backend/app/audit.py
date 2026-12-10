@@ -11,3 +11,12 @@ def read(conn, table, rows, key):
                 "VALUES (current_clinic(), current_app_user(), 'READ', %s, %s)",
                 [(table, str(r[key])) for r in rows])
     return rows
+
+
+def event(conn, action, table, record_id, detail=None):
+    """Log a named action (SIGN, AMEND, APPROVE, ADMIN) with non-PHI metadata: ids, counts, versions,
+    endpoint. Never names, dates of birth or note text."""
+    from psycopg.types.json import Jsonb
+    conn.execute("INSERT INTO audit_logs (clinic_id, user_id, action, table_name, record_id, detail) "
+                 "VALUES (current_clinic(), current_app_user(), %s, %s, %s, %s)",
+                 (action, table, str(record_id), Jsonb(detail or {})))

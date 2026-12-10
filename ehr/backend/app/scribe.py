@@ -7,11 +7,16 @@ Only de-identified text and the technician's numbers are ever passed in (see dei
 Whatever the provider returns, check() re-applies the coding rules in code, because a
 model's billing output is a suggestion until the provider signs it.
 """
+import datetime as dt
 import os
 import re
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, PrivateAttr, ValidationError
+
+from . import coding
+
+PROMPT_VERSION = "scribe-prompt 2026-12-10.2"   # stored with every draft; bump when PROMPT changes
 
 PROMPT = """You are an expert Ophthalmic Scribe and Certified Medical Coder (COA/CPC). 
 Your task is to convert raw, unstructured physician dictation into a strictly validated JSON object containing the clinical findings and billing codes.
@@ -110,6 +115,7 @@ class MedDraft(BaseModel):
 
 
 class ScribeResult(BaseModel):
+    _served_by: str | None = PrivateAttr(default=None)   # not part of the schema the model fills in
     findings: Exam
     billing: Billing
     evidence: list[Evidence] = []
@@ -187,45 +193,68 @@ def review(result: ScribeResult, transcript: str, baseline: dict) -> list[Review
 
 # ---------- deterministic checks (applied to every provider's output) ----------
 
-VISIT_CODES = {"92002", "92004", "92012", "92014", "99202", "99203", "99204", "99205",
-               "99212", "99213", "99214", "99215"}
-LATERAL_PROCEDURES = {"67028", "67210", "67228", "66821", "65855", "68200"}
-# Demo subset of NCCI pairs that come up in eye clinics; not the full CMS table.
-NCCI_PAIRS = {frozenset({"92134", "92250"}): "92134 (OCT retina) + 92250 (fundus photo) same day: NCCI pair, "
-                                               "usually only one is paid",
-              frozenset({"92133", "92134"}): "92133 (OCT nerve) + 92134 (OCT retina) same day: mutually exclusive"}
-DEMO_FEES = {"92002": 120, "92004": 210, "92012": 110, "92014": 165, "99202": 75, "99203": 115,
-             "99204": 170, "99205": 225, "99212": 60, "99213": 95, "99214": 135, "99215": 185,
-             "67028": 110, "67210": 520, "67228": 560, "66821": 310, "92134": 45, "92133": 42, "92250": 60}
-
-
-def check(billing: Billing) -> list[str]:
-    """Problems that must be fixed before signing; also fills in NCCI flags the model missed."""
+def check(billing: Billing, dos: dt.date | None = None) -> list[str]:
+    """Problems that must be fixed before signing; also fills in NCCI flags the model missed.
+    Rules come from the coding resource in force on the date of service (coding.py), never from the model."""
+    try:
+        r = coding.resource(dos)
+    except LookupError as exc:
+        return [str(exc)]
     problems = []
     if not billing.icd10_codes:
         problems.append("at least one ICD-10 diagnosis is needed to bill (dictate an assessment)")
-    if billing.visit_code.code not in VISIT_CODES:
-        problems.append(f"visit code {billing.visit_code.code} is not an eye (920xx) or E/M (992xx) code")
+    if billing.visit_code.code not in r["visit_codes"]:
+        problems.append(f"visit code {billing.visit_code.code} is not an eye (920xx) or E/M (992xx) code in {r['version']}")
     for p in billing.procedures:
         side = {"RT", "LT", "50"} & set(p.modifiers)
-        if p.code in LATERAL_PROCEDURES and len(side) != 1:
+        if p.code in r["lateral_procedures"] and len(side) != 1:
             problems.append(f"procedure {p.code} needs exactly one of -RT / -LT / -50")
     codes = {c.code for c in billing.procedures + billing.diagnostics}
-    for pair, msg in NCCI_PAIRS.items():
-        if pair <= codes and msg not in billing.ncci_flags:
-            billing.ncci_flags.append(msg)
+    for pair in r["ncci_pairs"]:
+        if set(pair["codes"]) <= codes and pair["message"] not in billing.ncci_flags:
+            billing.ncci_flags.append(pair["message"])
     return problems
 
 
-def total_charges(billing: Billing) -> float:
-    return float(sum(DEMO_FEES.get(c.code, 0)
-                     for c in [billing.visit_code] + billing.procedures + billing.diagnostics))
+def claim_warnings(billing: Billing, dos: dt.date | None = None) -> list[str]:
+    """Not blocking for the physician, but a biller must look: codes the loaded set does not know."""
+    r = coding.resource(dos)
+    out = [f"ICD-10 {d.code} is not in the loaded code set {r['version']}" for d in billing.icd10_codes
+           if d.code not in r["icd10"]]
+    out += [f"CPT {c.code} has no fee in {r['version']}" for c in [billing.visit_code] + billing.procedures
+            + billing.diagnostics if c.code not in r["fees"]]
+    return out
+
+
+def total_charges(billing: Billing, dos: dt.date | None = None) -> float:
+    fees = coding.resource(dos)["fees"]
+    return float(sum(fees.get(c.code, 0) for c in [billing.visit_code] + billing.procedures + billing.diagnostics))
 
 
 # ---------- providers ----------
 
+class ScribeError(Exception):
+    """The provider gave no usable result. kind: unavailable | timeout | rate_limited | refused | invalid_output.
+    Never answered by falling back to the mock parser: the physician is told and the dictation stays on screen."""
+    def __init__(self, kind: str, message: str, retryable: bool):
+        super().__init__(message)
+        self.kind, self.retryable = kind, retryable
+
+
 def provider() -> str:
-    return os.environ.get("SCRIBE_PROVIDER", "mock")
+    p = os.environ.get("SCRIBE_PROVIDER", "mock")
+    if p not in ("mock", "anthropic"):
+        raise RuntimeError(f"SCRIBE_PROVIDER must be mock or anthropic, not {p!r}")
+    return p
+
+
+def simulated() -> bool:
+    """True when drafts come from the keyword parser: the UI must say so, and they must never be called AI output."""
+    return provider() == "mock"
+
+
+def label() -> str:
+    return MODEL if provider() == "anthropic" else "mock keyword parser (simulated, not AI)"
 
 
 def structure(text: str, baseline: dict) -> ScribeResult:
@@ -234,11 +263,39 @@ def structure(text: str, baseline: dict) -> ScribeResult:
     return _mock(text)
 
 
+TIMEOUT_S = float(os.environ.get("SCRIBE_TIMEOUT_S", "60"))
+
+
 def _claude(text, baseline):
     import anthropic  # only needed for this provider
 
-    client = anthropic.Anthropic()
-    response = client.beta.messages.parse(
+    # The SDK retries connection errors, 429 and 5xx itself (max_retries); a timeout is per attempt.
+    client = anthropic.Anthropic(timeout=TIMEOUT_S, max_retries=2)
+    try:
+        response = _call(client, text, baseline)
+    except anthropic.RateLimitError as exc:
+        raise ScribeError("rate_limited", f"AI service busy (429) after retries: {exc.message}", True)
+    except anthropic.APITimeoutError:
+        raise ScribeError("timeout", f"AI service did not answer within {TIMEOUT_S:.0f} s", True)
+    except anthropic.APIConnectionError:
+        raise ScribeError("unavailable", "AI service unreachable (network)", True)
+    except anthropic.AuthenticationError:
+        raise ScribeError("unavailable", "AI service rejected the credentials (server configuration)", False)
+    except anthropic.APIStatusError as exc:
+        raise ScribeError("unavailable", f"AI service error {exc.status_code}", exc.status_code >= 500)
+    except ValidationError as exc:   # reply did not match the clinical schema
+        raise ScribeError("invalid_output", f"AI reply failed schema validation ({exc.error_count()} errors)", True)
+    if response.stop_reason == "refusal":
+        raise ScribeError("refused", "AI service declined this dictation", False)
+    if response.parsed_output is None:
+        raise ScribeError("invalid_output", f"AI reply had no structured result (stop_reason={response.stop_reason})", True)
+    out = response.parsed_output
+    out._served_by = response.model   # with a server-side fallback this can differ from MODEL; stored with the draft
+    return out
+
+
+def _call(client, text, baseline):
+    return client.beta.messages.parse(
         model=MODEL,
         max_tokens=16000,
         system=PROMPT,
@@ -249,9 +306,6 @@ def _claude(text, baseline):
                    f"Technician baseline (already recorded, do not repeat in findings): {baseline}\n\n"
                    f"Physician dictation (de-identified):\n{text}"}],
     )
-    if response.stop_reason == "refusal" or response.parsed_output is None:
-        raise RuntimeError(f"scribe model returned no result (stop_reason={response.stop_reason})")
-    return response.parsed_output
 
 
 # Order matters: the first label that matches a sentence wins (e.g. "vitreous" before "retina").

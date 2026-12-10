@@ -21,7 +21,7 @@ def test_claim_to_837(env, tmp_path, monkeypatch):
     eid = c.post("/encounters", headers=doc, json={"patient_id": pid}).json()["encounter_id"]
     note = c.post(f"/encounters/{eid}/process", headers=doc,
                   json={"transcript": DICTATION + " Diabetic, no retinopathy OD."}).json()
-    claim = c.post(f"/encounters/{eid}/sign", headers=doc, json={"findings": note["findings"],
+    claim = c.post(f"/encounters/{eid}/sign", headers=doc, json={"draft_version": note["draft_version"], "findings": note["findings"],
                                                                   "billing": note["billing"]}).json()["claim"]
     cid = claim["claim_id"]
     assert claim["clearinghouse_status"] == "review" and not queue.items  # NCCI pair -> biller reviews first

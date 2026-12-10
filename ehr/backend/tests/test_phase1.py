@@ -11,7 +11,7 @@ import pyotp
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, main, migrate, seed
+from app import config, db, main, migrate, seed
 
 ADMIN = os.environ.get("EHR_TEST_ADMIN_URL")
 pytestmark = pytest.mark.skipif(not ADMIN, reason="set EHR_TEST_ADMIN_URL to a Postgres superuser URL")
@@ -19,6 +19,7 @@ pytestmark = pytest.mark.skipif(not ADMIN, reason="set EHR_TEST_ADMIN_URL to a P
 
 @pytest.fixture(scope="module")
 def env():
+    db.close_all()   # pooled connections to the old test database would die with it
     with psycopg.connect(ADMIN, autocommit=True) as c:
         c.execute("DROP DATABASE IF EXISTS ehr_test WITH (FORCE)")
         c.execute("CREATE DATABASE ehr_test")
@@ -28,7 +29,8 @@ def env():
     host = re.search(r"@([^/]+)/", ADMIN).group(1)
     config.DATABASE_URL = f"postgresql://ehr_app:ehr_app_dev@{host}/ehr_test"
     config.JWT_SECRET = "test-secret-" + "x" * 32
-    return {"owner": owner, "client": TestClient(main.app)}
+    yield {"owner": owner, "client": TestClient(main.app)}
+    db.close_all()
 
 
 def login(client, email, secrets={}):

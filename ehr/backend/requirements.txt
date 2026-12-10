@@ -2,6 +2,7 @@ fastapi==0.166.0
 uvicorn==0.54.0
 pydantic==2.13.5
 psycopg[binary]==3.3.10
+psycopg-pool==3.3.4
 PyJWT==2.15.0
 pyotp==2.12.4
 argon2-cffi==25.1.0

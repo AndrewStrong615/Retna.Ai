@@ -8,11 +8,11 @@ import json
 import os
 import time
 
-from . import clearinghouse, db, scribe, x12
+from . import clearinghouse, coding, db, x12
 
 QUEUE, PROCESSING = "claims", "claims:processing"
 CLAIM_SQL = """
-SELECT b.*, e.date_of_service, p.first_name, p.last_name, p.dob, p.sex, p.insurance_payer_id,
+SELECT b.*, e.date_of_service, e.patient_id, p.first_name, p.last_name, p.dob, p.sex, p.insurance_payer_id,
        p.insurance_member_id, c.name AS clinic_name, c.npi AS clinic_npi, c.tax_id, c.address_line,
        c.city, c.state, c.zip, u.full_name AS provider_name, u.npi AS provider_npi
 FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id)
@@ -47,7 +47,7 @@ def process(clinic_id, claim_id, house=None):
         if not c or c["clearinghouse_status"] not in ("pending", "queued", "error"):
             return None   # unknown, or already sent: never submit twice
         first, _, last = c["provider_name"].partition(" ")
-        c.update(provider_first=first, provider_last=last or first, fees=scribe.DEMO_FEES)
+        c.update(provider_first=first, provider_last=last or first, fees=coding.resource(c["date_of_service"])["fees"])
         control = conn.execute("SELECT nextval('x12_control_seq')").fetchone()["nextval"]
         try:
             edi = x12.build_837p(c, control)
@@ -60,7 +60,22 @@ def process(clinic_id, claim_id, house=None):
                      (status, ref, detail, a999, a277, claim_id))
         if status == "accepted":
             conn.execute("UPDATE encounters SET status = 'billed' WHERE encounter_id = %s", (c["encounter_id"],))
+        else:   # rejected or error: a person must see it, it never just sits in a status column
+            conn.execute("INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, role, detail) "
+                         "VALUES (current_clinic(), %s, %s, 'claim-rejected', %s, 'biller', %s)",
+                         (c["patient_id"], c["encounter_id"], f"Claim {status} by clearinghouse",
+                          f"{detail or ''} Fix the claim, then resubmit it from Claims.".strip()))
     return status
+
+
+def system_task(clinic_id, title, detail):
+    """A job failed outside any one claim (e.g. the database was down): admin's system queue."""
+    try:
+        with db.scoped(clinic_id, "") as conn:
+            conn.execute("INSERT INTO tasks (clinic_id, kind, title, role, detail) VALUES "
+                         "(current_clinic(), 'system', %s, 'admin', %s)", (title, detail[:500]))
+    except Exception as exc:
+        print("could not record system task:", exc)
 
 
 def run():
@@ -77,6 +92,7 @@ def run():
             print(j["claim_id"], process(j["clinic_id"], j["claim_id"]))
         except Exception as exc:   # DB down etc.: keep the job, retry shortly
             print("retry later:", j["claim_id"], exc)
+            system_task(j["clinic_id"], "Billing job failed, will retry", f"claim {j['claim_id']}: {exc}")
             r.lmove(PROCESSING, QUEUE, "RIGHT", "LEFT")
             time.sleep(5)
             continue

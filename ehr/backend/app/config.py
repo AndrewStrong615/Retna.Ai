@@ -1,8 +1,43 @@
-"""Settings from environment variables. No secret has a default."""
+"""Settings from environment variables. No secret has a default.
+
+APP_MODE says what this server is for, and the API refuses combinations that would mislead:
+- development: a developer's machine; mock AI and the test clearinghouse are fine.
+- demo:        synthetic-data demonstration; same as development, every simulated part labelled.
+- test:        automated tests (pytest, CI).
+- production:  real patients. Refuses to start with the mock scribe, the stub clearinghouse, a weak JWT secret,
+               or without AI_PHI_APPROVED=1 (the person deploying states that the AI vendor arrangement, e.g. a
+               BAA, covers PHI; code cannot check a contract).
+"""
 import os
+
+MODES = ("development", "demo", "test", "production")
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")          # role ehr_app (RLS applies)
 OWNER_DATABASE_URL = os.environ.get("OWNER_DATABASE_URL", "")  # migrations + seed only
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
 ACCESS_MINUTES = 15   # short-lived session token
 PENDING_MINUTES = 5   # token between password and MFA code
+
+
+def mode() -> str:
+    m = os.environ.get("APP_MODE", "development")
+    if m not in MODES:
+        raise RuntimeError(f"APP_MODE must be one of {MODES}, not {m!r}")
+    return m
+
+
+def problems() -> list[str]:
+    """Why this configuration must not serve requests (empty = fine). Checked at startup and by /status."""
+    out = []
+    if len(JWT_SECRET) < 32:
+        out.append("JWT_SECRET must be at least 32 characters")
+    if mode() == "production":
+        if os.environ.get("SCRIBE_PROVIDER", "mock") == "mock":
+            out.append("production cannot use the mock scribe (SCRIBE_PROVIDER=anthropic)")
+        if os.environ.get("AI_PHI_APPROVED") != "1":
+            out.append("production needs AI_PHI_APPROVED=1: confirm the AI vendor arrangement (BAA) covers PHI")
+        if os.environ.get("CLEARINGHOUSE", "stub") == "stub":
+            out.append("production cannot use the stub clearinghouse")
+        if os.environ.get("CODING_RESOURCES", "demo") == "demo":
+            out.append("production cannot use the demo coding subset (CODING_RESOURCES)")
+    return out

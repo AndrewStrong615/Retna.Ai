@@ -90,5 +90,20 @@ class WaystarClient:
     eligibility = prior_auth = remit = submit
 
 
+ADAPTERS = {"stub": StubClearinghouse, "waystar": WaystarClient}
+
+
+def name():
+    n = os.environ.get("CLEARINGHOUSE", "stub")
+    if n not in ADAPTERS:
+        raise ValueError(f"CLEARINGHOUSE={n!r}: use one of {sorted(ADAPTERS)}")
+    return n
+
+
+def environment():
+    """'test' for the stub: its claims are files in an outbox, never a submission to a payer."""
+    return "test" if name() == "stub" else "production"
+
+
 def get():
-    return {"stub": StubClearinghouse, "waystar": WaystarClient}[os.environ.get("CLEARINGHOUSE", "stub")]()
+    return ADAPTERS[name()]()

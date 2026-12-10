@@ -1,0 +1,29 @@
+{
+  "version": "demo-2026.1",
+  "authoritative": false,
+  "source": "Hand-written DEMO subset for synthetic testing. NOT the CMS NCCI tables, NOT the AMA CPT data file, NOT the CDC ICD-10-CM release, NOT a fee schedule. A clinic deployment must load licensed, current resources (CPT needs an AMA license) and set CODING_RESOURCES accordingly.",
+  "effective_from": "2026-01-01",
+  "effective_to": "2027-12-31",
+  "visit_codes": ["92002", "92004", "92012", "92014", "99202", "99203", "99204", "99205", "99212", "99213", "99214", "99215"],
+  "lateral_procedures": ["67028", "67210", "67228", "66821", "65855", "68200"],
+  "ncci_pairs": [
+    {"codes": ["92134", "92250"], "message": "92134 (OCT retina) + 92250 (fundus photo) same day: NCCI pair, usually only one is paid"},
+    {"codes": ["92133", "92134"], "message": "92133 (OCT nerve) + 92134 (OCT retina) same day: mutually exclusive"}
+  ],
+  "fees": {"92002": 120, "92004": 210, "92012": 110, "92014": 165, "99202": 75, "99203": 115, "99204": 170, "99205": 225,
+           "99212": 60, "99213": 95, "99214": 135, "99215": 185, "67028": 110, "67210": 520, "67228": 560, "66821": 310,
+           "92134": 45, "92133": 42, "92250": 60},
+  "icd10": {
+    "H25.11": "Age-related nuclear cataract, right eye", "H25.12": "Age-related nuclear cataract, left eye",
+    "H25.13": "Age-related nuclear cataract, bilateral",
+    "H40.1110": "Primary open-angle glaucoma, right eye, stage unspecified",
+    "H40.1120": "Primary open-angle glaucoma, left eye, stage unspecified",
+    "H40.1130": "Primary open-angle glaucoma, bilateral, stage unspecified",
+    "H35.3211": "Exudative AMD, right eye, with active choroidal neovascularization",
+    "H35.3221": "Exudative AMD, left eye, with active choroidal neovascularization",
+    "H35.3231": "Exudative AMD, bilateral, with active choroidal neovascularization",
+    "H04.121": "Dry eye syndrome of right lacrimal gland", "H04.122": "Dry eye syndrome of left lacrimal gland",
+    "H04.123": "Dry eye syndrome of bilateral lacrimal glands", "E11.9": "Type 2 diabetes mellitus without complications",
+    "J45.909": "Unspecified asthma, uncomplicated"
+  }
+}
