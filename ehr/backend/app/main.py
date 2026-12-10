@@ -10,7 +10,9 @@ from contextlib import asynccontextmanager
 from typing import Literal
 from uuid import UUID
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
+import psycopg
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from psycopg import sql
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
@@ -33,14 +35,29 @@ CLINICAL = ("provider", "technician", "admin")
 FRONT = ("frontdesk", "provider", "technician", "admin")   # scheduling, registration, check-in
 
 
-def _conn(user=Depends(auth.current_user)):
+def _conn(request: Request, user=Depends(auth.current_user)):
     # Commit (or roll back on any error, HTTPException included) BEFORE the response
     # is sent, so a 2xx always means the write and its audit rows are stored.
-    with db.scoped(user["clinic"], user["sub"]) as conn:
-        yield conn
+    # A failed request's transaction is rolled back with its READ rows, although the data was read (and may have
+    # gone into the error, or to the AI service): those reads and the failure are written again, in their own
+    # transaction (audit.failed).
+    reads = []
+    try:
+        with db.scoped(user["clinic"], user["sub"]) as conn:
+            audit.track(conn, reads)
+            yield conn
+    except Exception as exc:
+        audit.failed(user, request, exc, reads)
+        raise
 
 
 conn_for = Depends(_conn, scope="function")
+
+
+@app.exception_handler(psycopg.errors.CheckViolation)
+def _locked(_request, exc):
+    """The database's own locks (signed visit, fixed claim codes) answer 409 with their reason, not a 500."""
+    return JSONResponse({"detail": str(exc.diag.message_primary or exc)}, status_code=409)
 
 
 # ---------- auth ----------
@@ -387,6 +404,7 @@ def create_encounter(body: EncounterIn, user=Depends(auth.require_role(*CLINICAL
 @app.post("/encounters/{encounter_id}/intake-done", dependencies=[Depends(auth.require_role("technician", "provider"))])
 def intake_done(encounter_id: UUID, conn=conn_for):
     """Technician hands the visit to the physician (the worklist shows it as ready)."""
+    _open_encounter(conn, encounter_id)
     f = conn.execute("SELECT va_sc_od, va_sc_os, va_cc_od, va_cc_os, iop_od, iop_os FROM clinical_findings "
                      "WHERE encounter_id = %s", (encounter_id,)).fetchone()
     if not f or all(v is None for v in f.values()):
@@ -586,8 +604,8 @@ class SignIn(BaseModel):
     billing: scribe.Billing
     orders: list[scribe.Order] = []
     medications: list[scribe.MedDraft] = []
-    follow_up: str | None = None
-    acknowledged: list[str] = []      # review item / alert ids the physician explicitly confirmed
+    follow_up: str | None = Field(None, max_length=500)
+    acknowledged: list[str] = Field([], max_length=200)   # review item / alert ids the physician explicitly confirmed
     telemetry: Telemetry | None = None
 
 
@@ -599,6 +617,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     Then, in one transaction: findings saved, signed note version (with provenance), problems, medications, tasks and
     recall created, claim created and either queued or sent to the biller. The claim is queued after the commit."""
     e = _own_open_encounter(conn, encounter_id, user)
+    audit.read(conn, "patients", [e], "patient_id")   # name/DOB read to mask the stored dictation again
     pid, dos = e["patient_id"], e["date_of_service"]
     draft = conn.execute("SELECT version, transcript, content FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' "
                          "ORDER BY version DESC LIMIT 1", (encounter_id,)).fetchone()
@@ -707,7 +726,11 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     b = body.billing
     lines = [b.visit_code] + b.procedures + b.diagnostics
     auto = conn.execute("SELECT auto_submit_clean_claims FROM clinics WHERE clinic_id = current_clinic()").fetchone()
+    changed = content["changed_from_draft"]["codes"]
     reasons = list(b.ncci_flags) + scribe.claim_warnings(b, dos) + \
+        ([f"codes changed at signing from the reviewed draft (added {', '.join(changed['added']) or 'none'}; removed "
+          f"{', '.join(changed['removed']) or 'none'}): confirm the note documents them"]
+         if changed["added"] or changed["removed"] else []) + \
         ([] if auto["auto_submit_clean_claims"] else ["clinic policy: every claim reviewed"])
     claim = conn.execute(
         "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, "
@@ -811,7 +834,7 @@ TELEMETRY_KEYS = ("active_seconds", "dictation_seconds", "review_seconds", "idle
 
 
 @app.get("/reports/metrics")
-def metrics(days: int = 30, user=Depends(auth.require_role("admin")), conn=conn_for):
+def metrics(days: int = Query(30, ge=1, le=3660), user=Depends(auth.require_role("admin")), conn=conn_for):
     """What the product promises, measured: physician time per signed visit, automation, claims. Counts only.
     Times come from the browser (active input time, not wall clock) and the server; visits signed without
     telemetry are counted but not timed."""
@@ -840,7 +863,7 @@ def metrics(days: int = 30, user=Depends(auth.require_role("admin")), conn=conn_
 # ---------- audit ----------
 
 @app.get("/audit", dependencies=[Depends(auth.require_role("admin"))])
-def audit_log(limit: int = 200, conn=conn_for):
+def audit_log(limit: int = Query(200, ge=1, le=1000), conn=conn_for):
     audit.event(conn, "ADMIN", "audit_logs", "list", {"limit": limit})   # who looked at the audit trail
     return conn.execute("SELECT * FROM audit_logs ORDER BY log_id DESC LIMIT %s",
                         (min(limit, 1000),)).fetchall()
@@ -871,6 +894,8 @@ def recall_due(plan: str | None, today: dt.date | None = None) -> dt.date | None
         return None
     n, unit = int(m.group(1)), m.group(2).lower()
     days = n * {"day": 1, "week": 7, "wk": 7, "month": 30, "mo": 30, "year": 365, "yr": 365}[unit]
+    if not 0 < days <= 3660:   # "return in 0 days" or "in 500 years" is not a recall: a person checks the plan
+        return None
     return (today or dt.date.today()) + dt.timedelta(days=days)
 
 
@@ -914,6 +939,7 @@ def _provider(conn, user, provider_id):
 
 @app.post("/appointments", status_code=201)
 def create_appointment(body: AppointmentIn, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
+    _patient_exists(conn, body.patient_id)   # another clinic's patient: 404 (was a foreign-key error, 500)
     return conn.execute(
         "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason) "
         "VALUES (current_clinic(), %s, %s, %s, %s) RETURNING *",
@@ -1023,8 +1049,7 @@ def prescribe(encounter_id: UUID, body: RxIn, user=Depends(auth.require_role("pr
             raise HTTPException(422, f"{side}: a cylinder needs an axis (1-180)")
         if body.kind == "contacts" and not (eye.bc and eye.dia):
             raise HTTPException(422, f"{side}: contact lenses need base curve and diameter")
-    if not conn.execute("SELECT 1 FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone():
-        raise HTTPException(404, "encounter not found")
+    _open_encounter(conn, encounter_id)
     expires = dt.date.today() + dt.timedelta(days=365)   # 1 year for both here; many states allow 2 for glasses
     return conn.execute(
         "INSERT INTO prescriptions (clinic_id, encounter_id, kind, od, os, pd_mm, notes, expires_on) "
@@ -1042,8 +1067,7 @@ class ImagingIn(BaseModel):
 @app.post("/encounters/{encounter_id}/imaging", status_code=201,
           dependencies=[Depends(auth.require_role("provider", "technician"))])
 def order_imaging(encounter_id: UUID, body: ImagingIn, conn=conn_for):
-    if not conn.execute("SELECT 1 FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone():
-        raise HTTPException(404, "encounter not found")
+    _open_encounter(conn, encounter_id)
     return conn.execute("INSERT INTO imaging_studies (clinic_id, encounter_id, kind, eye) "
                         "VALUES (current_clinic(), %s, %s, %s) RETURNING *",
                         (encounter_id, body.kind, body.eye)).fetchone()
@@ -1056,11 +1080,22 @@ class ReadIn(BaseModel):
 @app.put("/imaging/{study_id}")
 def interpret_imaging(study_id: UUID, body: ReadIn, user=Depends(auth.require_role("provider")), conn=conn_for):
     """The provider's read of the study (needed to bill 92134/92133/92250)."""
-    s = conn.execute("UPDATE imaging_studies SET interpretation = %s, reviewed_by = %s, reviewed_at = now() "
-                     "WHERE study_id = %s RETURNING *", (body.interpretation, user["sub"], study_id)).fetchone()
+    s = conn.execute("SELECT i.interpretation, e.status FROM imaging_studies i JOIN encounters e "
+                     "USING (encounter_id, clinic_id) WHERE study_id = %s", (study_id,)).fetchone()
     if not s:
         raise HTTPException(404, "study not found")
-    return s
+    if s["interpretation"] or s["status"] in ("signed", "billed"):   # a read is part of the record: never overwritten
+        raise HTTPException(409, "study already read or visit signed: add an amendment to the note")
+    return conn.execute("UPDATE imaging_studies SET interpretation = %s, reviewed_by = %s, reviewed_at = now() "
+                        "WHERE study_id = %s RETURNING *", (body.interpretation, user["sub"], study_id)).fetchone()
+
+
+def _open_encounter(conn, encounter_id):
+    e = conn.execute("SELECT status FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()
+    if not e:
+        raise HTTPException(404, "encounter not found")
+    if e["status"] in ("signed", "billed"):
+        raise HTTPException(409, "encounter is signed: add an amendment instead")
 
 
 @app.get("/recalls", dependencies=[Depends(auth.require_role(*FRONT))])
@@ -1083,8 +1118,8 @@ def schedule_recall(recall_id: UUID, body: ScheduleRecall, user=Depends(auth.req
                      (recall_id,)).fetchone()
     if not r:
         raise HTTPException(409, "recall not found or already scheduled")
-    pid = body.provider_id or (user["sub"] if user["role"] == "provider" else conn.execute(
-        "SELECT user_id FROM users WHERE role = 'provider' ORDER BY full_name LIMIT 1").fetchone()["user_id"])
+    first = conn.execute("SELECT user_id FROM users WHERE role = 'provider' ORDER BY full_name LIMIT 1").fetchone()
+    pid = body.provider_id or (user["sub"] if user["role"] == "provider" else first and first["user_id"])
     return conn.execute("INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason) "
                         "VALUES (current_clinic(), %s, %s, %s, %s) RETURNING *",
                         (r["patient_id"], _provider(conn, user, pid), body.starts_at, r["reason"])).fetchone()
@@ -1121,9 +1156,12 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
              conn=conn_for):
     """After fixing a denial (e.g. getting the prior auth), send the claim again."""
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', denial_code = NULL, posted_at = NULL "
-                     "WHERE claim_id = %s AND clearinghouse_status IN ('denied', 'rejected') RETURNING *",
+                     "WHERE claim_id = %s AND clearinghouse_status IN ('denied', 'rejected', 'error') RETURNING *",
                      (claim_id,)).fetchone()
     if not c:
-        raise HTTPException(409, "only a denied or rejected claim can be resubmitted")
+        raise HTTPException(409, "only a denied, rejected or failed (error) claim can be resubmitted")
+    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'claim resubmitted' "
+                 "WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open'", (user["sub"], c["encounter_id"]))
+    audit.event(conn, "APPROVE", "billing_claims", claim_id, {"resubmitted": True})
     background.add_task(worker.enqueue, user["clinic"], claim_id)
     return c

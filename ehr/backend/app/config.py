@@ -28,9 +28,15 @@ def mode() -> str:
 
 def problems() -> list[str]:
     """Why this configuration must not serve requests (empty = fine). Checked at startup and by /status."""
+    from . import clearinghouse, coding, scribe   # late: they import config
     out = []
     if len(JWT_SECRET) < 32:
         out.append("JWT_SECRET must be at least 32 characters")
+    for check in (scribe.provider, clearinghouse.name, coding.resource):   # a typo is refused, not defaulted
+        try:
+            check()
+        except (RuntimeError, ValueError, LookupError) as exc:
+            out.append(str(exc))
     if mode() == "production":
         if os.environ.get("SCRIBE_PROVIDER", "mock") == "mock":
             out.append("production cannot use the mock scribe (SCRIBE_PROVIDER=anthropic)")
@@ -38,6 +44,7 @@ def problems() -> list[str]:
             out.append("production needs AI_PHI_APPROVED=1: confirm the AI vendor arrangement (BAA) covers PHI")
         if os.environ.get("CLEARINGHOUSE", "stub") == "stub":
             out.append("production cannot use the stub clearinghouse")
-        if os.environ.get("CODING_RESOURCES", "demo") == "demo":
-            out.append("production cannot use the demo coding subset (CODING_RESOURCES)")
+        if os.environ.get("CODING_RESOURCES", "demo") == "demo" or not coding.all_authoritative():
+            out.append("production cannot use the demo coding subset or any set marked not authoritative "
+                       "(CODING_RESOURCES)")
     return out

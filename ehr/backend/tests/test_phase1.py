@@ -71,12 +71,15 @@ def test_clinics_are_isolated(env):
     other_id = c.get("/patients", headers=b).json()[0]["patient_id"]
     assert c.get(f"/patients/{other_id}", headers=a).status_code == 404
     assert c.post("/encounters", headers=a, json={"patient_id": other_id}).status_code == 404
-    # the app role sees nothing at all without a clinic set
+    # the app role sees nothing at all without a clinic set (clinics included, since 006) and cannot write
+    with psycopg.connect(env["owner"]) as owner:
+        clinic = owner.execute("SELECT clinic_id FROM clinics LIMIT 1").fetchone()[0]
     with psycopg.connect(config.DATABASE_URL) as conn:
         assert conn.execute("SELECT count(*) FROM patients").fetchone()[0] == 0
+        assert conn.execute("SELECT count(*) FROM clinics").fetchone()[0] == 0
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conn.execute("INSERT INTO patients (clinic_id, first_name, last_name, dob) "
-                         "SELECT clinic_id, 'X', 'Y', '2000-01-01' FROM clinics LIMIT 1")
+                         "VALUES (%s, 'X', 'Y', '2000-01-01')", (clinic,))
 
 
 def test_tech_handoff_and_audit(env):

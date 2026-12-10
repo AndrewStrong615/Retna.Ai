@@ -46,7 +46,7 @@ export default function Claims() {
                   {r.paid_amount != null && <div>paid ${r.paid_amount}, patient owes ${r.patient_responsibility}</div>}
                   {r.denial_code && <div className="bad">denied {r.denial_code}</div>}{r.status_detail && <div>{r.status_detail}</div>}</td>
                 <td>{r.clearinghouse_status === "accepted" && <button onClick={() => act(r.claim_id, "remit")}>Post 835</button>}
-                  {["denied", "rejected"].includes(r.clearinghouse_status) && <button onClick={() => act(r.claim_id, "resubmit")}>Resubmit</button>}</td>
+                  {["denied", "rejected", "error"].includes(r.clearinghouse_status) && <button onClick={() => act(r.claim_id, "resubmit")}>Resubmit</button>}</td>
               </tr>))}
           </tbody>
         </table>

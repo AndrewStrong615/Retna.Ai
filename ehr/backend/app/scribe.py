@@ -12,9 +12,9 @@ import os
 import re
 from typing import Literal
 
-from pydantic import BaseModel, PrivateAttr, ValidationError
+from pydantic import BaseModel, ConfigDict, PrivateAttr, ValidationError
 
-from . import coding
+from . import coding, config
 
 PROMPT_VERSION = "scribe-prompt 2026-12-10.2"   # stored with every draft; bump when PROMPT changes
 
@@ -40,6 +40,7 @@ EXAM = ["lids", "conjunctiva", "cornea", "anterior_chamber", "iris", "lens", "vi
 
 
 class Exam(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # an unknown field is an error, never silently dropped
     lids_od: str | None = None
     lids_os: str | None = None
     conjunctiva_od: str | None = None
@@ -72,18 +73,21 @@ class Exam(BaseModel):
 
 
 class Code(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # an unknown field is an error, never silently dropped
     code: str
     description: str
     modifiers: list[str]          # e.g. ["RT"], ["LT"], ["50"]; empty for codes without laterality
 
 
 class Diagnosis(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # an unknown field is an error, never silently dropped
     code: str                     # ICD-10-CM
     description: str
     eye: Literal["OD", "OS", "OU", "NA"]
 
 
 class Billing(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # an unknown field is an error, never silently dropped
     visit_code: Code
     procedures: list[Code]
     diagnostics: list[Code]
@@ -103,12 +107,14 @@ class ReviewItem(BaseModel):
 
 
 class Order(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # an unknown field is an error, never silently dropped
     kind: Literal["imaging", "procedure", "referral", "test"]
     title: str
     eye: Literal["OD", "OS", "OU", "NA"]
 
 
 class MedDraft(BaseModel):
+    model_config = ConfigDict(extra="forbid")   # an unknown field is an error, never silently dropped
     name: str
     eye: Literal["OD", "OS", "OU", "NA"]
     sig: str
@@ -201,6 +207,14 @@ def check(billing: Billing, dos: dt.date | None = None) -> list[str]:
     except LookupError as exc:
         return [str(exc)]
     problems = []
+    lines = [billing.visit_code] + billing.procedures + billing.diagnostics
+    problems += [f"{c.code!r} is not a CPT/HCPCS code (5 characters)" for c in lines if not CPT.fullmatch(c.code)]
+    problems += [f"{d.code!r} is not an ICD-10-CM code" for d in billing.icd10_codes if not ICD.fullmatch(d.code)]
+    problems += [f"{c.code}: modifier {m!r} is not a 2-character modifier" for c in lines for m in c.modifiers
+                 if not MOD.fullmatch(m)]
+    problems += [f"{c.code}: at most 4 modifiers fit on a claim line" for c in lines if len(c.modifiers) > 4]
+    if len(billing.icd10_codes) > 12:   # the 837P holds 12; extra ones would be dropped without a word
+        problems.append(f"{len(billing.icd10_codes)} diagnoses: a claim holds at most 12")
     if not billing.icd10_codes:
         problems.append("at least one ICD-10 diagnosis is needed to bill (dictate an assessment)")
     if billing.visit_code.code not in r["visit_codes"]:
@@ -216,14 +230,25 @@ def check(billing: Billing, dos: dt.date | None = None) -> list[str]:
     return problems
 
 
+CPT = re.compile(r"[0-9]{4}[0-9A-Z]|[A-Z][0-9]{4}")
+ICD = re.compile(r"[A-Z][0-9][0-9A-Z](\.[0-9A-Z]{1,4})?")
+MOD = re.compile(r"[0-9A-Z]{2}")
+SIDE_EYES = {"RT": {"OD", "OU"}, "LT": {"OS", "OU"}, "50": {"OU"}}
+
+
 def claim_warnings(billing: Billing, dos: dt.date | None = None) -> list[str]:
-    """Not blocking for the physician, but a biller must look: codes the loaded set does not know."""
+    """Not blocking for the physician, but a biller must look: codes the loaded set does not know, and an eye
+    procedure whose side has no diagnosis for that eye (e.g. 67028-RT with only a left-eye diagnosis)."""
     r = coding.resource(dos)
+    eyes = {d.eye for d in billing.icd10_codes}
+    eyes |= {"OU"} if {"OD", "OS"} <= eyes else set()
+    side = [f"{p.code}-{m} has no diagnosis for that eye" for p in billing.procedures if p.code in r["lateral_procedures"]
+            for m in p.modifiers if m in SIDE_EYES and not SIDE_EYES[m] & eyes]
     out = [f"ICD-10 {d.code} is not in the loaded code set {r['version']}" for d in billing.icd10_codes
            if d.code not in r["icd10"]]
     out += [f"CPT {c.code} has no fee in {r['version']}" for c in [billing.visit_code] + billing.procedures
             + billing.diagnostics if c.code not in r["fees"]]
-    return out
+    return out + side
 
 
 def total_charges(billing: Billing, dos: dt.date | None = None) -> float:
@@ -258,6 +283,8 @@ def label() -> str:
 
 
 def structure(text: str, baseline: dict) -> ScribeResult:
+    if simulated() and config.mode() == "production":   # second lock behind the startup check (config.problems)
+        raise ScribeError("unavailable", "the simulated scribe is refused in production", False)
     if provider() == "anthropic":
         return _claude(text, baseline)
     return _mock(text)

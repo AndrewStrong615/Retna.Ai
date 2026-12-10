@@ -465,7 +465,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       const t = Number(c.total_charges), pr = Math.min(40, t), paid = Math.max(0, Math.round((t * 0.8 - pr) * 100) / 100);
       Object.assign(c, { clearinghouse_status: "paid", paid_amount: paid.toFixed(2), patient_responsibility: pr.toFixed(2), status_detail: "stub 835: not a real payment" });
     } else if (p[2] === "resubmit") {
-      if (!["denied", "rejected"].includes(c.clearinghouse_status)) fail("only a denied or rejected claim can be resubmitted", 409);
+      if (!["denied", "rejected", "error"].includes(c.clearinghouse_status)) fail("only a denied, rejected or failed (error) claim can be resubmitted", 409);
       Object.assign(c, { clearinghouse_status: "queued", denial_code: null, created: Date.now() });
     }
     return done(c);

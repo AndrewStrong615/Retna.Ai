@@ -87,10 +87,14 @@ Tests (real Postgres, drops/recreates database `ehr_test`):
     EHR_TEST_ADMIN_URL=postgresql://postgres:postgres@localhost/postgres python -m pytest -q tests
 
 `tests/test_signing.py` (what may be signed), `test_rbac.py` (every role, every tenant, API and database),
-`test_ai_modes.py` (AI failures, modes, de-identification, coding), `test_lifecycle.py` (the brief's 24-step day).
+`test_ai_modes.py` (AI failures, modes, de-identification, coding), `test_lifecycle.py` (the brief's 24-step day),
+`test_authz.py` (every route x every role, other clinics' ids on every route, RLS and grants per table) and
+`test_integrity.py` (fields a physician submits at Sign, signed visits frozen in API and database, rollback, pooled
+connections, audit of failed requests, the billing pipeline, production refusals).
 Browser end to end on the demo build: `NEXT_PUBLIC_DEMO=1 NEXT_PUBLIC_BASE_PATH=/Retna.Ai npm run build`, serve `out/`
-as `/Retna.Ai`, then `node e2e/demo.js` (needs `playwright`). `.github/workflows/ehr-ci.yml` runs all three on every
-pull request; to block merging on a failure, a repo admin marks its jobs as required checks (branch protection).
+as `/Retna.Ai`, then `node e2e/demo.js` (needs `playwright`). `.github/workflows/ehr-ci.yml` runs them as three jobs on
+every pull request (EHR backend, EHR web build, EHR browser e2e; skipped, which counts as passed, when `ehr/` is
+untouched); to block merging on a failure they are required status checks of the default branch (branch protection).
 Speed: `python bench.py` (5,000 synthetic patients, 20 visits; medians per step).
 
 ## Public demo (GitHub Pages)
@@ -115,13 +119,21 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 - **De-identification** (`deid.py`): before the scribe call, the patient's own name and DOB are masked, plus dates,
   phones, e-mails, SSNs, long ID numbers, street addresses, URLs and ages 90+. The review screen shows exactly what was
   sent. Pattern masking can miss things (a relative's name), so the LLM vendor still needs a BAA.
-- **Transactions**: each request commits before its response is sent; any error rolls back data and audit rows.
+- **Transactions**: each request commits before its response is sent; any error rolls back its data. The reads it made
+  and a `FAILED` row (route, ids, status, AI error kind; no PHI) are then written in their own transaction, so a failed
+  request still leaves a trace. The API role may only write audit rows in its own name.
 - **Signing** (`signing.py`): the server re-derives every review item from the draft it stored and the original
   dictation, and compares the physician's final note with it. Only acknowledgements of items that are really open
   count; editing a flagged field does not clear it; clearing a finding drops only that finding's own items; a final
   value that differs from the technician's is a contradiction; an assessment is required. The signed note stores each
-  finding's source (dictation with its quote, chart, or physician) and every correction. In the database, a signed
-  visit's findings cannot be updated or deleted and the visit cannot be reopened (triggers); notes are insert-only.
+  finding's source (dictation with its quote, chart, or physician) and every correction. In the database (triggers, migrations 005-006),
+  nothing of a signed visit changes: findings, glasses/contact Rx, imaging studies and their reads (no insert, update
+  or delete), the encounter row (only signed -> billed), and its notes (only amendments). A claim's codes and charges
+  are fixed when it is created. A physician's code changes from the reviewed draft, malformed codes and an eye
+  procedure without a diagnosis for that eye go to the biller (or are refused); unknown fields are refused.
+- **Billing worker**: the claim row is locked while it is submitted, so a job queued twice is sent once; only a
+  rejection or an error makes a biller task ('submitted' is not a rejection); an error is never retried by itself (the
+  clearinghouse may have the file): the biller resubmits it.
 - **Roles**: `/tasks` shows the caller's own queue (only an admin may ask for another role's). Billers and the front
   desk get a chart with their sections only (no notes, problems, imaging); billers cannot open encounters or the
   schedule. SIGN, AMEND, APPROVE and admin reads of the audit trail and reports are audit events with non-PHI metadata.

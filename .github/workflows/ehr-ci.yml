@@ -1,18 +1,38 @@
-# EHR checks on every pull request and push that touches ehr/: backend tests against a real Postgres (auth, RLS
-# tenants, roles, signing safety, AI failure handling, billing), web typecheck + build, and the browser end-to-end
-# run of the demo build (one patient's day, with the safety failure cases). To block merging on failures, add the
-# three jobs as required status checks: Settings -> Branches -> branch protection rule (a repo admin does this once).
+# EHR checks on every pull request and push that touches ehr/, as three jobs (their names are the status checks):
+#   EHR backend      backend tests against a real Postgres (auth, RLS tenants, roles, signing safety, signed-visit
+#                    locks, rollback and pooled connections, audit of failed requests, billing, production refusals)
+#   EHR web build    web typecheck + static demo build
+#   EHR browser e2e  the browser end-to-end run of that build (one patient's day, with the safety failure cases)
+# To block merging on failures, make the three required status checks on the default branch (repo admin, once):
+# Settings -> Branches -> branch protection rule (or a ruleset) -> Require status checks -> add all three names.
 name: EHR checks
+# No `paths:` filter on purpose: a required check that never runs would block every other pull request. Instead the
+# `changes` job looks at what changed and the three jobs are skipped when ehr/ is untouched (GitHub counts a skipped
+# required job as passed).
 on:
   pull_request:
-    paths: ['ehr/**', '.github/workflows/ehr-ci.yml']
   push:
     branches: [claude/new-session-y2tfsa]
-    paths: ['ehr/**', '.github/workflows/ehr-ci.yml']
 permissions:
   contents: read
 jobs:
+  changes:
+    name: EHR changed?
+    runs-on: ubuntu-latest
+    outputs: { ehr: '${{ steps.d.outputs.ehr }}' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - id: d
+        env: { BASE: '${{ github.event.pull_request.base.sha || github.event.before }}' }
+        run: |
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then echo ehr=true >> "$GITHUB_OUTPUT"; exit 0; fi
+          if git diff --name-only "$BASE" HEAD | grep -qE '^(ehr/|\.github/workflows/ehr-ci\.yml$)'; then
+            echo ehr=true >> "$GITHUB_OUTPUT"; else echo ehr=false >> "$GITHUB_OUTPUT"; fi
   backend:
+    name: EHR backend
+    needs: changes
+    if: needs.changes.outputs.ehr == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -32,6 +52,9 @@ jobs:
       - run: python -m compileall -q app
       - run: python -m pytest -q
   web:
+    name: EHR web build
+    needs: changes
+    if: needs.changes.outputs.ehr == 'true'
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: ehr/web } }
     env: { NEXT_PUBLIC_DEMO: '1', NEXT_PUBLIC_BASE_PATH: /Retna.Ai }
@@ -42,13 +65,26 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - run: npm run build
-      - name: Browser end-to-end (demo build)
+      - uses: actions/upload-artifact@v4
+        with: { name: demo-site, path: ehr/web/out, retention-days: 3 }
+  e2e:
+    name: EHR browser e2e
+    needs: web
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: ehr/web } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: demo-site, path: ehr/web/out }
+      - name: Browser end-to-end (the demo build from the web job)
         run: |
-          npm i --no-save playwright@1.63.0
-          npx playwright install --with-deps chromium
+          npm i --prefix /tmp/pw playwright@1.63.0     # only Playwright: the site is already built
+          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
           mkdir -p /tmp/site && ln -s "$PWD/out" /tmp/site/Retna.Ai
           (cd /tmp/site && python3 -m http.server 8765 &) && sleep 1
-          E2E_SHOTS=/tmp/shots node e2e/demo.js
+          E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo.js
       - if: failure()
         uses: actions/upload-artifact@v4
         with: { name: e2e-screenshots, path: /tmp/shots }

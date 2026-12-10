@@ -106,4 +106,7 @@ def environment():
 
 
 def get():
+    from . import config
+    if name() == "stub" and config.mode() == "production":   # second lock behind config.problems
+        raise RuntimeError("the stub clearinghouse is refused in production")
     return ADAPTERS[name()]()
