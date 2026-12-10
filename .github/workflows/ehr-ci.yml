@@ -3,6 +3,8 @@
 #                    locks, rollback and pooled connections, audit of failed requests, billing, production refusals)
 #   EHR web build    web typecheck + static demo build
 #   EHR browser e2e  the browser end-to-end run of that build (one patient's day, with the safety failure cases)
+#   EHR real-stack e2e  the production web server (`next start`) against FastAPI + Postgres: recall checkboxes at
+#                    signing (e2e/recalls_real.js). Not in the required list yet: add it there once it has proved stable.
 # To block merging on failures, make the three required status checks on the default branch (repo admin, once):
 # Settings -> Branches -> branch protection rule (or a ruleset) -> Require status checks -> add all three names.
 name: EHR checks
@@ -88,3 +90,36 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v4
         with: { name: e2e-screenshots, path: /tmp/shots }
+  realstack:
+    name: EHR real-stack e2e
+    needs: changes
+    if: needs.changes.outputs.ehr == 'true'
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    defaults: { run: { working-directory: ehr/web } }
+    env: { EHR_TEST_ADMIN_URL: 'postgresql://postgres:postgres@localhost/postgres' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13', cache: pip, cache-dependency-path: ehr/backend/requirements.txt }
+      - run: pip install -r ../backend/requirements.txt
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ehr/web/package-lock.json }
+      - run: npm ci
+      - name: Recall checkboxes, real web app + FastAPI + Postgres
+        run: |
+          npm i --prefix /tmp/pw playwright@1.63.0
+          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+          E2E_SHOTS=/tmp/shots-real E2E_LOGS=/tmp/e2e-real-logs NODE_PATH=/tmp/pw/node_modules bash e2e/real_stack.sh
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-stack-e2e
+          path: |
+            /tmp/shots-real
+            /tmp/e2e-real-logs

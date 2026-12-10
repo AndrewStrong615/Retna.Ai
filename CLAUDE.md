@@ -419,6 +419,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   fallback; provisional drafts (`?provisional=true`) never stored; coding rules versioned in `app/coding_data/`;
   failures become owned tasks; browser telemetry; psycopg_pool; `bench.py`; CI `.github/workflows/ehr-ci.yml`
   (pytest, tsc + build, `ehr/web/e2e/demo.js`).
+  Recall fix (2026-12-10, migration 007): `/sign` completes only the recalls named in `fulfilled_recalls` (open recalls
+  of that patient; the visit screen pre-ticks the one the appointment was booked from), recording the visit, who and
+  when; a completed recall cannot change. Before, signing closed every due recall of the patient. `tests/test_recalls.py`; `ehr/web/e2e/recalls_real.js` (run by
+  `e2e/real_stack.sh`, CI job "EHR real-stack e2e") drives the real `next start` app against FastAPI + Postgres.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,
   imaging and reads, the encounter row except signed -> billed, notes except amendments), claim codes/charges fixed at
   creation, failed requests audited (`audit.failed`: re-logged reads + a FAILED row), audit rows only in the caller's

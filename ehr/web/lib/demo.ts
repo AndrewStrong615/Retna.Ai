@@ -341,7 +341,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const al = alerts(pid, db, []);
     if (el && !el.active) al.push({ id: "elig", severity: "warn", message: "insurance not active at last check", source: `eligibility ${el.checked_at.slice(0, 10)}` });
     return { ...e, findings: db.findings[p[1]] ?? null, prescriptions: [], imaging: [], notes: db.notes.filter((n) => n.encounter_id === p[1]).sort((a, b) => a.version - b.version),
-      context: { ...l, previous, recalls: db.recalls.filter((r) => r.patient_id === pid && r.status === "due"),
+      context: { ...l, previous, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: false })),
         open_tasks: db.tasks.filter((t) => t.patient_id === pid && t.status === "open"), eligibility: el, alerts: al, rules_version: RULES } };
   }
   if (p[2] === "findings") {
@@ -391,15 +391,21 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       ...alerts(pid, db, body.medications ?? []).filter((a) => a.severity === "stop" && !ack.includes(a.id)).map((a) => a.message)];
     if (open.length) fail(open.map((m) => "resolve before signing: " + m).join("; "), 422);
     if (db.claims.some((c) => c.encounter_id === p[1])) fail("this visit already has a claim", 409);
+    // As the API: only the recalls the physician names are completed; checked before anything is written.
+    const fulfilled: string[] = [...new Set<string>(body.fulfilled_recalls ?? [])];
+    for (const rid of fulfilled)
+      if (!db.recalls.some((r) => r.recall_id === rid && r.patient_id === pid && ["due", "scheduled"].includes(r.status)))
+        fail(`recall ${rid} is not an open recall of this patient`, 422);
     db.findings[p[1]] = { ...db.findings[p[1]], ...Object.fromEntries(Object.entries(body.findings).filter(([, v]) => v != null)) };
     const version = Math.max(0, ...db.notes.filter((n) => n.encounter_id === p[1]).map((n) => n.version)) + 1;
     db.notes.push({ note_id: uid(), encounter_id: p[1], version, kind: "signed", transcript: draft?.transcript ?? null, created_at: now(),
       content: { findings: db.findings[p[1]], billing: body.billing, orders: body.orders ?? [], medications: body.medications ?? [], follow_up: body.follow_up,
-        acknowledged: ack, draft_version: draft.version, draft_simulated: true } });
+        recalls_fulfilled: fulfilled, acknowledged: ack, draft_version: draft.version, draft_simulated: true } });
     for (const d of body.billing.icd10_codes)
       if (!db.problems.some((x) => x.patient_id === pid && x.code === d.code && x.status === "active"))
         db.problems.push({ problem_id: uid(), patient_id: pid, encounter_id: p[1], code: d.code, description: d.description, eye: d.eye, status: "active", source: "signed visit", recorded_at: now() });
-    db.recalls.filter((r) => r.patient_id === pid && r.status === "due").forEach((r) => (r.status = "done"));   // this visit fulfils it
+    db.recalls.filter((r) => fulfilled.includes(r.recall_id))
+      .forEach((r) => Object.assign(r, { status: "done", fulfilled_by_encounter: p[1], done_at: now(), done_by: me.sub }));
     for (const m of body.medications ?? []) {
       if (db.medications.some((x) => x.patient_id === pid && x.status === "active" && x.name.toLowerCase() === m.name.toLowerCase() && x.eye === m.eye)) continue;
       db.medications.push({ med_id: uid(), patient_id: pid, encounter_id: p[1], ...m, status: "active", erx_status: "not-sent", source: "signed visit", recorded_at: now() });
@@ -422,7 +428,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (reasons.length) task(db, pid, p[1], "claim-review", "Review claim: " + reasons.join("; "), null, "biller");
     Object.assign(db.encounters.find((x) => x.encounter_id === p[1])!, { status: "signed", signed_at: now(), physician_seconds: body.telemetry?.active_seconds ?? null,
       edits: body.telemetry?.edits ?? null, uncertain_count: ack.length, telemetry: body.telemetry ?? null });
-    return done({ status: "signed", note_version: version, claim, ncci_flags: b.ncci_flags, claim_review: reasons, recall_due: due });
+    return done({ status: "signed", note_version: version, claim, ncci_flags: b.ncci_flags, claim_review: reasons, recall_due: due, recalls_fulfilled: fulfilled });
   }
   if (p[2] === "amend") {
     const e = enc(p[1]);

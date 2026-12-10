@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Real stack for e2e/recalls_real.js: a fresh PostgreSQL database (migrated + seeded with synthetic data),
+# FastAPI (uvicorn, API role ehr_app under RLS, mock scribe, stub clearinghouse, APP_MODE=test), and the
+# production Next.js server (`next build` + `next start`, NOT the demo build) forwarding /api/* to FastAPI.
+# Needs: a Postgres superuser URL in EHR_TEST_ADMIN_URL, Python with ehr/backend's requirements, node + npm ci done
+# in ehr/web, Playwright on NODE_PATH, psql. Usage (from ehr/web): bash e2e/real_stack.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+WEB=$PWD
+ADMIN=${EHR_TEST_ADMIN_URL:-postgresql://postgres:postgres@localhost/postgres}
+HOST=$(echo "$ADMIN" | sed -E 's|.*@([^/]+)/.*|\1|')
+OWNER=$(echo "$ADMIN" | sed -E 's|/[^/]*$|/ehr_e2e|')
+API_PORT=${API_PORT:-8000}; WEB_PORT=${WEB_PORT:-3000}
+LOGS=${E2E_LOGS:-/tmp/e2e-real-logs}; mkdir -p "$LOGS"
+pids=()
+# each server runs in its own process group (setsid), so the whole group (npx -> next-server) is stopped at exit
+trap 'for p in "${pids[@]}"; do kill -- -"$p" 2>/dev/null || true; done' EXIT
+
+psql "$ADMIN" -q -c "DROP DATABASE IF EXISTS ehr_e2e WITH (FORCE)" -c "CREATE DATABASE ehr_e2e"
+(cd ../backend && python -c "from app import migrate, seed; migrate.migrate('$OWNER'); seed.seed('$OWNER')")
+
+(cd ../backend && exec env APP_MODE=test DATABASE_URL="postgresql://ehr_app:ehr_app_dev@$HOST/ehr_e2e" \
+  JWT_SECRET="e2e-only-secret-$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
+  setsid python -m uvicorn app.main:app --port "$API_PORT" >"$LOGS/api.log" 2>&1) & pids+=($!)
+
+if [ ! -f .next/BUILD_ID ] || [ -f out/index.html ] || [ "${E2E_REBUILD:-0}" = 1 ]; then
+  rm -rf .next && API_URL="http://localhost:$API_PORT" npx next build >"$LOGS/build.log" 2>&1
+fi
+API_URL="http://localhost:$API_PORT" setsid npx next start -p "$WEB_PORT" >"$LOGS/web.log" 2>&1 & pids+=($!)
+
+for url in "http://localhost:$API_PORT/docs" "http://localhost:$WEB_PORT/"; do   # wait until both answer
+  for i in $(seq 60); do curl -sf -o /dev/null "$url" && break; sleep 1
+    [ "$i" = 60 ] && { echo "not up: $url"; tail -n 50 "$LOGS"/*.log; exit 1; }; done
+done
+E2E_WEB="http://localhost:$WEB_PORT" E2E_OWNER_URL="$OWNER" node "$WEB/e2e/recalls_real.js"
