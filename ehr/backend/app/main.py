@@ -10,9 +10,10 @@ from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException
 from psycopg import sql
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, db
+from . import audit, auth, db, deid, scribe
 
 app = FastAPI(title="Aetheris EHR", version="0.1.0")
 CLINICAL = ("provider", "technician", "admin")
@@ -72,6 +73,13 @@ def mfa_verify(body: Code, claims=Depends(auth.pending_user)):
         if not u["mfa_enabled"]:
             conn.execute("UPDATE users SET mfa_enabled = true WHERE user_id = %s", (claims["sub"],))
     return {"access_token": auth.issue(u, "access"), "token_type": "bearer"}
+
+
+@app.get("/providers", dependencies=[Depends(auth.require_role(*CLINICAL))])
+def providers(conn=conn_for):
+    """Who a technician can queue a visit for (names only, no PHI)."""
+    return conn.execute("SELECT user_id, full_name FROM users WHERE role = 'provider' "
+                        "ORDER BY full_name").fetchall()
 
 
 # ---------- patients ----------
@@ -139,6 +147,8 @@ class FindingsIn(BaseModel):
     conjunctiva_os: str | None = None
     cornea_od: str | None = None
     cornea_os: str | None = None
+    anterior_chamber_od: str | None = None
+    anterior_chamber_os: str | None = None
     lens_od: str | None = None
     lens_os: str | None = None
     macula_od: str | None = None
@@ -167,11 +177,25 @@ def create_encounter(body: EncounterIn, user=Depends(auth.require_role(*CLINICAL
         (body.patient_id, provider, body.date_of_service, body.chief_complaint)).fetchone()
 
 
+@app.get("/encounters", dependencies=[Depends(auth.require_role(*CLINICAL, "biller"))])
+def list_encounters(day: dt.date | None = None, conn=conn_for):
+    """Worklist: one day's encounters (default today) with patient names."""
+    rows = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob FROM encounters e "
+                        "JOIN patients p USING (patient_id, clinic_id) "
+                        "WHERE e.date_of_service = coalesce(%s, current_date) ORDER BY e.created_at",
+                        (day,)).fetchall()
+    audit.read(conn, "patients", rows, "patient_id")
+    return audit.read(conn, "encounters", rows, "encounter_id")
+
+
 @app.get("/encounters/{encounter_id}", dependencies=[Depends(auth.require_role(*CLINICAL, "biller"))])
 def get_encounter(encounter_id: UUID, conn=conn_for):
-    e = conn.execute("SELECT * FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()
+    e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob FROM encounters e "
+                     "JOIN patients p USING (patient_id, clinic_id) WHERE encounter_id = %s",
+                     (encounter_id,)).fetchone()
     if not e:
         raise HTTPException(404, "encounter not found")
+    audit.read(conn, "patients", [e], "patient_id")
     f = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s",
                      (encounter_id,)).fetchone()
     audit.read(conn, "encounters", [e], "encounter_id")
@@ -200,6 +224,81 @@ def put_findings(encounter_id: UUID, body: FindingsIn,
         vals=sql.SQL(", ").join(sql.Placeholder(k) for k in data),
         sets=sql.SQL(", ").join(sql.SQL("{c} = EXCLUDED.{c}").format(c=c) for c in cols))
     return conn.execute(q, {**data, "eid": encounter_id}).fetchone()
+
+
+# ---------- the 45-second visit: process dictation, review, sign ----------
+
+class Dictation(BaseModel):
+    transcript: str = Field(min_length=1, max_length=20000)
+
+
+def _own_open_encounter(conn, encounter_id, user):
+    e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob FROM encounters e "
+                     "JOIN patients p USING (patient_id, clinic_id) WHERE encounter_id = %s",
+                     (encounter_id,)).fetchone()
+    if not e:
+        raise HTTPException(404, "encounter not found")
+    if str(e["provider_id"]) != user["sub"]:
+        raise HTTPException(403, "only the encounter's provider can process or sign it")
+    if e["status"] not in ("queued", "in-progress"):
+        raise HTTPException(409, "encounter already signed")
+    return e
+
+
+@app.post("/encounters/{encounter_id}/process")
+def process(encounter_id: UUID, body: Dictation, user=Depends(auth.require_role("provider")),
+            conn=conn_for):
+    """Edge transcript + tech baseline -> de-identify -> LLM -> structured note and codes.
+    Nothing is saved here; the provider reviews and then calls /sign."""
+    e = _own_open_encounter(conn, encounter_id, user)
+    audit.read(conn, "patients", [e], "patient_id")   # name/DOB read to mask them
+    f = conn.execute("SELECT va_sc_od, va_sc_os, iop_od, iop_os FROM clinical_findings "
+                     "WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
+    masked = deid.mask(body.transcript, e["first_name"], e["last_name"], e["dob"])
+    baseline = {k: v for k, v in f.items() if v is not None}
+    if e["chief_complaint"]:
+        baseline["chief_complaint"] = deid.mask(e["chief_complaint"], e["first_name"], e["last_name"], e["dob"])
+    try:
+        result = scribe.structure(masked, baseline)
+    except Exception as exc:  # provider down, refusal, bad output: tell the UI, save nothing
+        raise HTTPException(502, f"scribe failed: {exc}")
+    problems = scribe.check(result.billing)
+    return {"sent_to_llm": masked, "baseline": baseline, **result.model_dump(),
+            "problems": problems, "total_charges": scribe.total_charges(result.billing)}
+
+
+class SignIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    findings: scribe.Exam
+    billing: scribe.Billing
+
+
+@app.post("/encounters/{encounter_id}/sign")
+def sign(encounter_id: UUID, body: SignIn, user=Depends(auth.require_role("provider")), conn=conn_for):
+    """Provider signs the reviewed note: findings saved, claim created, encounter locked."""
+    _own_open_encounter(conn, encounter_id, user)
+    problems = scribe.check(body.billing)
+    if problems:
+        raise HTTPException(422, {"problems": problems})
+    data = body.findings.model_dump()
+    cols = [sql.Identifier(k) for k in data]
+    conn.execute(sql.SQL("INSERT INTO clinical_findings (encounter_id, clinic_id, {cols}) "
+                         "VALUES (%(eid)s, current_clinic(), {vals}) ON CONFLICT (encounter_id) "
+                         "DO UPDATE SET {sets}, updated_at = now()").format(
+        cols=sql.SQL(", ").join(cols),
+        vals=sql.SQL(", ").join(sql.Placeholder(k) for k in data),
+        sets=sql.SQL(", ").join(sql.SQL("{c} = EXCLUDED.{c}").format(c=c) for c in cols)),
+        {**data, "eid": encounter_id})
+    b = body.billing
+    lines = [b.visit_code] + b.procedures + b.diagnostics
+    claim = conn.execute(
+        "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, "
+        "total_charges) VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
+        (encounter_id, Jsonb([c.model_dump() for c in lines]),
+         Jsonb([d.model_dump() for d in b.icd10_codes]),
+         Jsonb(sorted({m for c in lines for m in c.modifiers})), scribe.total_charges(b))).fetchone()
+    conn.execute("UPDATE encounters SET status = 'signed' WHERE encounter_id = %s", (encounter_id,))
+    return {"status": "signed", "claim": claim, "ncci_flags": b.ncci_flags}
 
 
 # ---------- audit ----------

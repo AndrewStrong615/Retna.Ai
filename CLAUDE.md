@@ -389,24 +389,18 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   a three.js page with sliders over the same numbers, the bought parts inside, 17 fit checks (about 1 mm) and Copy JSON/Python for `--params`. `python hardware/handheld_case.py` writes print-ready STL + STEP per part and an assembly STEP to
   `hardware/out/` (~7 min). Seams of the lofts must not lie on y = 0 (the halves' cut fails). Halves ~240 x 241 mm
   (~256 mm bed); whole case ~245 x 72 x 241 mm since the 2026-12-07 slim-down (head hugs the upright Pi 4). v0 (boxes) and v1 (revolved barrel + rounded box) are in git history.
-- `dashboard/` (rig arm, clinic side, 2026-12-09; DEMO, mock data only): a React + TypeScript + Tailwind PWA for clinics
-  using the Aetheris handheld: today's scan queue with KPIs, a two-eye review workspace (drawn retinas, Color / Red-free /
-  850 nm NIR modes, heat map, brightness/contrast, gradability), a printable signed report with CPT 92229 / ICD-10,
-  an encrypted-referral-link modal (made up, nothing sent), retake flag, billing/HEDIS page (CSV export), device fleet, demo sign-in / sign-up and settings (profile, home clinic, default image view and heat map; kept in localStorage, no server).
-  Import saved photos (OD + OS JPEG/PNG, shrunk to 1024 px, kept in localStorage; no AI answer: "unsure" until a clinician
-  grades each eye; never billed as CPT 92229), one patient or many at once (a CSV patient list from the clinic's own EHR/PACS
-  + its photos, matched by file name; `src/importcsv.ts`), and exports: queue / archive CSV, each eye as a PNG as shown, and
-  an HL7 FHIR R4 bundle per scan or for the queue (`src/fhir.ts`; a file only, nothing sent).
-  2026-12-09: referral follow-up (due dates, overdue list, contact log, call-list CSV), unreadable-photo next steps per
-  reason, and an "AI Safety & Quality" page (over-read agreement, weekly drift alarm per device, retakes per operator, by age/sex).
-  Not connected to a scanner yet; answer words follow pi_screen.py. `npm run check` = data self-check. See dashboard/README.md.
-- `ehr/` (2026-12-10; replaces `dashboard/` once its frontend lands; SYNTHETIC patients only): ophthalmology EHR + practice
-  management. Phase 1 = `ehr/backend` (FastAPI + Postgres 16): schema (patients, encounters, clinical_findings OD/OS,
-  billing_claims, audit_logs), row-level security per clinic (API connects as `ehr_app`, clinic set per transaction
-  from the JWT), writes audited by triggers and reads by `audit.read()`, audit log append-only even for the owner,
-  argon2 passwords + forced TOTP MFA + 15-min JWTs. `pytest` runs against a real Postgres (`EHR_TEST_ADMIN_URL`).
-  Phases 2 (Next.js PWA, in-browser Whisper, LLM structuring + coding) and 3 (billing worker, X12 837 stub) next.
-  Not HIPAA-compliant by code alone: see ehr/README.md.
+- `ehr/` (2026-12-10; replaced `dashboard/`, the mock clinic dashboard, and its GitHub Pages deploy; both are in git
+  history; SYNTHETIC patients only): ophthalmology EHR + practice management. `ehr/backend` (FastAPI + Postgres 16):
+  schema (patients, encounters, clinical_findings OD/OS incl. anterior chamber, billing_claims, audit_logs), row-level
+  security per clinic (API connects as `ehr_app`, clinic set per transaction from the JWT), writes audited by triggers
+  and reads by `audit.read()`, audit log append-only even for the owner, argon2 + forced TOTP MFA + 15-min JWTs.
+  45-second visit: technician vitals -> `POST /encounters/{id}/process` (deid.py masks name/DOB/phones/dates/IDs, then
+  scribe.py: `SCRIBE_PROVIDER=mock` offline keyword parser or `anthropic` = Claude structured outputs with the
+  blueprint's prompt, default model claude-sonnet-5-5) -> `scribe.check` re-applies laterality (-RT/-LT/-50), visit-code
+  and a demo NCCI pair table in code -> `POST /sign` saves findings + billing_claims, locks the note. `ehr/web`: Next.js
+  PWA (sign-in + MFA, worklist, visit screen; in-browser Whisper `onnx-community/whisper-base.en` via transformers.js in
+  a worker, WebGPU or WASM). `pytest` runs against a real Postgres (`EHR_TEST_ADMIN_URL`). Next: phase 3 billing worker
+  (Redis, X12 837 stub). Not HIPAA-compliant by code alone: see ehr/README.md.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's

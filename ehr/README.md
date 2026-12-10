@@ -1,13 +1,13 @@
 # Aetheris EHR (dev scaffold)
 
 Ophthalmology EHR + practice management, replacing `dashboard/`. **Synthetic patients only.**
-Built in phases; this is phase 1.
+Built in phases; phases 1 and 2 are in.
 
 | Phase | What | State |
 |---|---|---|
 | 1 | Postgres schema, row-level security per clinic, immutable audit log, password + forced TOTP MFA, JWT, patients / encounters / tech handoff (VA, IOP) | done |
-| 2 | 45-second visit: Next.js PWA, in-browser Whisper (transformers.js), de-identification, LLM structuring + coding (pydantic), sign | next |
-| 3 | Redis billing worker, X12 837 generator, clearinghouse client behind an interface (stub, no real push) | later |
+| 2 | 45-second visit: Next.js PWA, in-browser Whisper (transformers.js), de-identification, LLM structuring + coding (pydantic), sign | done |
+| 3 | Redis billing worker, X12 837 generator, clearinghouse client behind an interface (stub, no real push) | next |
 
 ## Run (backend)
 
@@ -19,6 +19,21 @@ Built in phases; this is phase 1.
 
 Log in as `provider@demo.example` (also `technician@`, `biller@`, `admin@`; second clinic `@other.example`),
 password `demo-password-1234`. First login returns a TOTP secret: add it to an authenticator app.
+
+Frontend (second terminal; forwards `/api/*` to the backend at `API_URL`, default http://localhost:8000):
+
+    cd ehr/web && npm install && npm run dev        # http://localhost:3000 (iPad: use the laptop's IP)
+
+Dictation needs a microphone and, the first time, downloads the Whisper model (~80 MB, `onnx-community/whisper-base.en`)
+from huggingface.co into the browser cache; after that, speech is transcribed on the device with no network round trip.
+To avoid even that download, host the model files yourself (transformers.js `env.localModelPath`). Without a microphone,
+type the dictation into the same box. The microphone needs https (or localhost).
+
+Scribe: `SCRIBE_PROVIDER=mock` (default) is an offline keyword parser for demos. `SCRIBE_PROVIDER=anthropic` sends the
+de-identified text to Claude (`SCRIBE_MODEL`, default `claude-sonnet-5-5`; needs `ANTHROPIC_API_KEY` or `ant auth login`)
+with the blueprint's prompt and a pydantic schema (structured outputs), and opts into Anthropic's server-side refusal
+fallback. Either way `scribe.check()` re-applies the coding rules in code (laterality modifier on lateral procedures,
+valid visit code, NCCI pairs) and `/sign` refuses a claim that fails them.
 
 Tests (real Postgres, drops/recreates database `ehr_test`):
 
@@ -35,6 +50,9 @@ Tests (real Postgres, drops/recreates database `ehr_test`):
 - **Auth**: argon2id passwords; password alone gives a 5-minute token usable only for MFA; TOTP is forced for
   every account (stricter than providers-only); access tokens last 15 minutes. MFA re-enrolment is refused
   once enabled.
+- **De-identification** (`deid.py`): before the scribe call, the patient's own name and DOB are masked, plus dates,
+  phones, e-mails, SSNs, long ID numbers, street addresses, URLs and ages 90+. The review screen shows exactly what was
+  sent. Pattern masking can miss things (a relative's name), so the LLM vendor still needs a BAA.
 - **Transactions**: each request commits before its response is sent; any error rolls back data and audit rows.
 
 ## Not covered by code (needed before any real patient)

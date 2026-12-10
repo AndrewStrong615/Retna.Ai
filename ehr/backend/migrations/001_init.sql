@@ -75,7 +75,9 @@ CREATE TABLE clinical_findings (
   dilation_time timestamptz,
   -- Anterior segment
   lids_od text, lids_os text, conjunctiva_od text, conjunctiva_os text,
-  cornea_od text, cornea_os text, lens_od text, lens_os text,
+  cornea_od text, cornea_os text,
+  anterior_chamber_od text, anterior_chamber_os text,   -- not in the blueprint list; needed for 'trace cell OD'
+  lens_od text, lens_os text,
   -- Posterior segment
   macula_od text, macula_os text, optic_nerve_od text, optic_nerve_os text,
   periphery_od text, periphery_os text,
