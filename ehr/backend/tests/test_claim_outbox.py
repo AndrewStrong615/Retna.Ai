@@ -93,11 +93,11 @@ def test_redis_down_or_api_gone_at_signing_loses_nothing(env, h, tmp_path, monke
     assert r.status_code == 200                                              # signing never depends on Redis
     a = r.json()["claim"]["claim_id"]
     assert claim_row(env, a)["clearinghouse_status"] == "pending"
-    # the API process dies after the commit, before its after-commit nudge runs
-    monkeypatch.setattr(worker, "enqueue", lambda *a, **k: (_ for _ in ()).throw(SystemExit("API killed")))
+    # the API process dies after the commit, before its after-commit nudge runs: the nudge never happens.
+    # (Raising SystemExit inside the TestClient's background task instead can deadlock its event-loop thread.)
+    monkeypatch.setattr(worker, "enqueue", lambda *a, **k: None)
     eid2, _, _, body2 = new_visit(c, h)
-    with pytest.raises(SystemExit):
-        sign(c, h, eid2, body2)
+    assert sign(c, h, eid2, body2).status_code == 200
     b = owner_rows(env, "SELECT claim_id FROM billing_claims WHERE encounter_id = %s", eid2)[0]["claim_id"]
     assert claim_row(env, b)["clearinghouse_status"] == "pending"           # committed before the crash
     # restart: fresh connection pools, fresh app; the worker finds both claims in Postgres
