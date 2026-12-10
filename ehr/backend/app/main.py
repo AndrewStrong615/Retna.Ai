@@ -829,8 +829,8 @@ def task_done(task_id: UUID, body: TaskDone | None = None, user=Depends(auth.cur
 @app.post("/claims/{claim_id}/approve", dependencies=[Depends(auth.require_role("biller", "admin"))])
 def approve_claim(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.current_user), conn=conn_for):
     """Biller clears a claim from the review queue; it then goes to the clearinghouse like a clean one."""
-    c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', approved_by = %s WHERE claim_id = %s "
-                     "AND clearinghouse_status = 'review' RETURNING *", (user["sub"], claim_id)).fetchone()
+    c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', approved_by = %s, "
+                     "next_attempt_at = now() WHERE claim_id = %s AND clearinghouse_status = 'review' RETURNING *", (user["sub"], claim_id)).fetchone()
     if not c:
         raise HTTPException(409, "claim not found or not waiting for review")
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'claim approved by biller' "
@@ -888,6 +888,7 @@ def claims(conn=conn_for):
                         "b.clearinghouse_ref, b.status_detail, b.submitted_at, b.paid_amount, "
                         "b.patient_responsibility, b.adjustment, b.denial_code, b.posted_at, b.review_reasons, b.ack_999, b.ack_277ca, "
                         "b.environment, b.coding_version, b.approved_by, "
+                        "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, "
                         "e.date_of_service, "
                         "p.first_name, p.last_name FROM billing_claims b "
                         "JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
@@ -1167,7 +1168,8 @@ def post_remittance(claim_id: UUID, conn=conn_for):
 def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.require_role("biller", "admin")),
              conn=conn_for):
     """After fixing a denial (e.g. getting the prior auth), send the claim again."""
-    c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', denial_code = NULL, posted_at = NULL "
+    c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', denial_code = NULL, posted_at = NULL, "
+                     "attempts = 0, next_attempt_at = now(), last_error = NULL "   # a person's resubmit: full retries again
                      "WHERE claim_id = %s AND clearinghouse_status IN ('denied', 'rejected', 'error') RETURNING *",
                      (claim_id,)).fetchone()
     if not c:

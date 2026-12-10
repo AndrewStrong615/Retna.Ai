@@ -75,7 +75,14 @@ procedures, NCCI pairs, fees and known ICD-10 codes, with a version and the date
 demo subset, marked not authoritative on every claim; a licensed set (CMS NCCI files, AMA CPT, CDC ICD-10-CM, the
 clinic's fees) replaces the file, not the code. A date of service no set covers is refused.
 
-Billing: signing a visit creates the claim and, after the commit, pushes it onto the Redis queue. `app.worker` turns it
+Billing: signing a visit creates the claim ('pending') in the same transaction; the claim row is the worker's job
+(transactional outbox, migration 008). After the commit the API nudges the worker through Redis; if Redis is down the
+worker still finds the claim when it polls Postgres (`CLAIM_POLL_SECONDS`). Each attempt leases the claim
+('submitting'), submits with no transaction open, then records the answer only if it still holds the lease. "Not sent"
+failures (`clearinghouse.NotSent`) retry with back-off up to `CLAIM_MAX_ATTEMPTS`; any failure where the clearinghouse
+may have received the file, a build error, or a worker that died mid-submission (lease expired) becomes 'error' with a
+biller task, never an automatic resend. Every step writes a CLAIM audit row. Run the worker with
+`python -m app.worker` (one or more; they never submit a claim twice). `app.worker` turns it
 into an X12 837P (005010X222A1, test indicator `T`) and hands it to the clearinghouse interface. `CLEARINGHOUSE=stub`
 (default) writes `outbox/<claim>.837` and marks it accepted; nothing leaves the machine. A Waystar (or other) client
 slots in behind the same `submit()` once there is a contract, BAA, payer enrolment and API credentials; it must then
