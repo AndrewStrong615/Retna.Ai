@@ -427,6 +427,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   (`claim_jobs_due`, owner-rights ids only) and Redis is only a wake-up nudge; lease -> submit -> record, "not sent"
   retried with back-off, anything ambiguous or a dead worker's lease -> 'error' + biller task; CLAIM audit rows.
   `tests/test_claim_outbox.py` (incl. the real worker process with Redis down/up and a kill/restart).
+  Sign-in throttling (migration 010, Phase 0.3 / C-4): attempts reserved in Postgres before checking (`auth_gate` /
+  `auth_finish`, SECURITY DEFINER, no table access for ehr_app); code 5 wrong / 5 min per account -> 6th refused +
+  15-min lock; password 10 / 15 min per email (unknown emails alike); IP 30 / 15 min; success clears the account
+  counter only; admin `POST /users/{id}/unlock`; accepted TOTP steps in `totp_used` (unique, monotonic, no codes
+  stored); AUTH audit rows; `TRUSTED_PROXIES` for X-Forwarded-For (Next.js passes a client's header through: the
+  TLS proxy must set it). `tests/test_auth_throttle.py`, `ehr/web/e2e/auth_real.js` (run by real_stack.sh).
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,

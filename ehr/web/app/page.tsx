@@ -11,6 +11,14 @@ export default function Login() {
   const [code, setCode] = useState("");
   const [err, setErr] = useState("");
 
+  // The server's words, made actionable. 429 = too many attempts (the same answer for every account, real or not).
+  const explain = (x: any, step: "password" | "code") =>
+    x?.status === 429
+      ? "Too many sign-in attempts. Wait 15 minutes, or ask a clinic admin to unlock your account."
+      : x?.status === 401 && step === "code"
+        ? "Code not accepted. Enter the newest code from your authenticator app (each code works once)."
+        : x.message;
+
   async function signIn(e: React.FormEvent) {
     e.preventDefault();
     setErr("");
@@ -19,7 +27,7 @@ export default function Login() {
       setPending(r.pending_token);
       if (!r.mfa_enrolled) setEnroll(await api("/auth/mfa/enroll", { method: "POST", auth: r.pending_token }));
     } catch (x: any) {
-      setErr(x.message);
+      setErr(explain(x, "password"));
     }
   }
 
@@ -31,7 +39,7 @@ export default function Login() {
       sessionStorage.setItem("token", r.access_token);
       go(HOME[role() ?? "provider"]);
     } catch (x: any) {
-      setErr(x.message);
+      setErr(explain(x, "code"));
     }
   }
 
@@ -62,7 +70,7 @@ export default function Login() {
           <button className="primary big" style={{ width: "100%" }}>Sign in</button>
         </form>
       )}
-      {err && <p className="bad">{err}</p>}
+      {err && <p className="bad" role="alert">{err}</p>}
     </main>
   );
 }

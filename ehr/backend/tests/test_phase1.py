@@ -34,17 +34,30 @@ def env():
     db.close_all()
 
 
-def login(client, email, secrets={}):
-    """Password -> (enroll on first login) -> TOTP -> access headers."""
+def login(client, email, secrets={}, fresh=False):
+    """Password -> (enroll on first login) -> TOTP -> access headers.
+
+    A TOTP code is accepted once (migration 010), so a second sign-in of the same account inside the same 30-second
+    step would be refused, as it should. The helper therefore reuses this client's access token for an account while
+    it is well inside its 15 minutes; fresh=True always signs in again (waiting for the next step if needed)."""
+    import time
+    cache = client.__dict__.setdefault("_ehr_tokens", {})
+    if not fresh and email in cache and time.time() - cache[email][1] < 600:
+        return cache[email][0]
     r = client.post("/auth/login", json={"email": email, "password": seed.DEMO_PASSWORD})
     assert r.status_code == 200, r.text
     pending = {"Authorization": "Bearer " + r.json()["pending_token"]}
     if not r.json()["mfa_enrolled"]:
         secrets[email] = client.post("/auth/mfa/enroll", headers=pending).json()["secret"]
-    code = pyotp.TOTP(secrets[email]).now()
-    r = client.post("/auth/mfa/verify", headers=pending, json={"code": code})
+    totp = pyotp.TOTP(secrets[email])
+    r = client.post("/auth/mfa/verify", headers=pending, json={"code": totp.now()})
+    if r.status_code == 401 and fresh:   # this step's code was already used: the next step's code is accepted soon
+        time.sleep(totp.interval - time.time() % totp.interval + 0.5)
+        r = client.post("/auth/mfa/verify", headers=pending, json={"code": totp.now()})
     assert r.status_code == 200, r.text
-    return {"Authorization": "Bearer " + r.json()["access_token"]}
+    heads = {"Authorization": "Bearer " + r.json()["access_token"]}
+    cache[email] = (heads, time.time())
+    return heads
 
 
 def test_login_needs_password_and_mfa(env):

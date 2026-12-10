@@ -105,7 +105,9 @@ Tests (real Postgres, drops/recreates database `ehr_test`):
 `test_ai_modes.py` (AI failures, modes, de-identification, coding), `test_lifecycle.py` (the brief's 24-step day),
 `test_authz.py` (every route x every role, other clinics' ids on every route, RLS and grants per table) and
 `test_integrity.py` (fields a physician submits at Sign, signed visits frozen in API and database, rollback, pooled
-connections, audit of failed requests, the billing pipeline, production refusals).
+connections, audit of failed requests, the billing pipeline, production refusals) and `test_auth_throttle.py` (sign-in
+limits, lockout and expiry, concurrent guesses, no account enumeration, trusted proxies, TOTP replay incl. racing
+requests, database failures, no credentials in logs).
 Browser end to end on the demo build: `NEXT_PUBLIC_DEMO=1 NEXT_PUBLIC_BASE_PATH=/Retna.Ai npm run build`, serve `out/`
 as `/Retna.Ai`, then `node e2e/demo.js` (needs `playwright`). `.github/workflows/ehr-ci.yml` runs them as three jobs on
 every pull request (EHR backend, EHR web build, EHR browser e2e; skipped, which counts as passed, when `ehr/` is
@@ -131,6 +133,34 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 - **Auth**: argon2id passwords; password alone gives a 5-minute token usable only for MFA; TOTP is forced for
   every account (stricter than providers-only); access tokens last 15 minutes. MFA re-enrolment is refused
   once enabled.
+- **Sign-in throttling and code replay** (migration 010, `app/auth.py`): every password or code attempt is first
+  reserved in PostgreSQL (`auth_gate`, its own committed transaction, serialized per account and per IP), then checked,
+  then finished once (`auth_finish`). Counters are shared by every API instance; no Redis, no process memory. Limits:
+  **code**: 5 wrong codes in 5 minutes per account, the 6th attempt is refused (even with the right code) and locks
+  MFA for that account for 15 minutes (only a password holder can cause this); **password**: 10 failures in 15
+  minutes per email, then a 15-minute lock (unknown emails are counted and answered exactly like real ones);
+  **IP**: 30 failures (both steps) in 15 minutes, then a 15-minute block. A success clears that account's counter
+  for that step, never an IP's. Locks always expire; an admin can lift a user's locks early (`POST
+  /users/{id}/unlock`, own clinic only, audited). Refused attempts answer 429 with the same words for every account
+  and a `Retry-After`. An accepted code is stored as its 30-second step in `totp_used` (unique per user and step; the
+  code itself is never stored); that step and any earlier one are refused afterwards, so a code works once, even
+  for two requests sent at the same instant (one gets 401). Failure behaviour: if the database cannot be reached,
+  sign-in answers 503, never a token; an attempt whose result could not be recorded stays 'pending' and counts as a
+  failure. Events for real accounts are `AUTH` rows in `audit_logs` (step, result, reason, IP; written by the
+  database functions); unknown emails appear only in `auth_attempts`, as a hash. No password, code or secret is
+  logged. The API role has no access to these tables, only to the functions. Retention: `auth_attempts` grows
+  with every attempt; purge rows older than e.g. 90 days as the owner (nothing reads them after 15 minutes except
+  for investigation).
+- **Client address** (`TRUSTED_PROXIES`, default loopback): the per-IP limit uses `X-Forwarded-For` only from a
+  trusted proxy, read from the right. Next.js forwards `/api/*` but passes a client's own `X-Forwarded-For` through
+  unchanged (it only fills the header in when it is missing; checked on Next 16.5.1), so in production the TLS proxy
+  in front of Next.js must set or append the real address (nginx `proxy_set_header X-Forwarded-For
+  $proxy_add_x_forwarded_for;`, Caddy and cloud load balancers do it by default). Without one, a client could invent
+  addresses to dodge the per-IP limit (the per-account limits still hold). Run uvicorn with `--no-proxy-headers` so
+  the app is the only place that reads the header (`e2e/real_stack.sh` does), and list in `TRUSTED_PROXIES` the
+  Next.js host and any proxy between it and the API. `APP_MODE=production` refuses to start without
+  `TRUSTED_PROXIES` set (`none` trusts no proxy, which counts every request through Next.js as one address: then 30
+  failures from anyone block everyone for 15 minutes, so do not use it behind Next.js).
 - **De-identification** (`deid.py`): before the scribe call, the patient's own name and DOB are masked, plus dates,
   phones, e-mails, SSNs, long ID numbers, street addresses, URLs and ages 90+. The review screen shows exactly what was
   sent. Pattern masking can miss things (a relative's name), so the LLM vendor still needs a BAA.
@@ -163,5 +193,5 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 HIPAA compliance is not something code alone gives. Still needed: a signed BAA with every vendor that touches
 PHI (cloud host, database, LLM API, transcription if server-side, clearinghouse); encryption at rest via the
 host (RDS/Aurora + S3 with customer-managed KMS keys) and TLS 1.2+ at the load balancer; secrets in a secret
-manager (not `.env`); TOTP seeds encrypted (KMS); login rate limiting and lockout; backups and disaster recovery;
+manager (not `.env`); TOTP seeds encrypted (KMS); backups and disaster recovery;
 a risk assessment, policies, staff training and breach procedures. Until then: synthetic data only.
