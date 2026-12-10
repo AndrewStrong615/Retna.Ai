@@ -20,7 +20,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from . import clearinghouse, coding, db, x12
+from . import clearinghouse, coding, config, db, x12
 
 QUEUE = "claims"                                                 # Redis list used only as a wake-up signal
 POLL_SECONDS = float(os.environ.get("CLAIM_POLL_SECONDS", "10"))   # longest a claim waits when Redis is down
@@ -36,6 +36,14 @@ SELECT b.*, b.next_attempt_at <= now() AS due, b.lease_until < now() AS lease_ov
 FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id)
 JOIN patients p USING (patient_id, clinic_id) JOIN clinics c ON c.clinic_id = b.clinic_id
 JOIN users u ON u.user_id = e.provider_id WHERE b.claim_id = %s FOR UPDATE OF b"""
+
+
+def _db():
+    """The worker's own role (ehr_worker, migration 009): the only role that may list due claims across clinics
+    (claim_jobs_due); every claim it reads or changes is still behind that clinic's RLS."""
+    if not config.WORKER_DATABASE_URL:
+        raise RuntimeError("WORKER_DATABASE_URL is not set (the billing worker connects as role ehr_worker)")
+    return config.WORKER_DATABASE_URL
 
 
 def redis_client():
@@ -84,7 +92,7 @@ def process(clinic_id, claim_id, house=None):
     to do (unknown, not due, already sent, waiting for review or for a person). The lease step locks the claim row,
     so two workers (or a job seen twice) never both start an attempt: the second waits, then finds it taken."""
     # 1. lease
-    with db.scoped(clinic_id, "") as conn:
+    with db.scoped(clinic_id, "", _db()) as conn:
         c = conn.execute(CLAIM_SQL, (claim_id,)).fetchone()
         if not c:
             return None
@@ -122,7 +130,7 @@ def process(clinic_id, claim_id, house=None):
         ambiguous = f"{type(exc).__name__}: {str(exc)[:400]}"
 
     # 3. record, only if this attempt still owns the claim
-    with db.scoped(clinic_id, "") as conn:
+    with db.scoped(clinic_id, "", _db()) as conn:
         c = conn.execute(CLAIM_SQL, (claim_id,)).fetchone()
         if not c or c["clearinghouse_status"] != "submitting" or c["attempts"] != attempt:
             return None   # the lease ran out and the claim was handed to a person meanwhile: leave it to them
@@ -157,7 +165,7 @@ def system_task(clinic_id, title, detail):
     """A job failed outside any one claim (e.g. the database was down): admin's system queue. One open task per
     title, so a job retried every few seconds does not flood the queue."""
     try:
-        with db.scoped(clinic_id, "") as conn:
+        with db.scoped(clinic_id, "", _db()) as conn:
             conn.execute("INSERT INTO tasks (clinic_id, kind, title, role, detail) SELECT current_clinic(), 'system', "
                          "%s, 'admin', %s WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE kind = 'system' AND status = 'open' "
                          "AND title = %s)", (title, detail[:500], title))
@@ -168,7 +176,7 @@ def system_task(clinic_id, title, detail):
 def run_once(house=None, limit=50):
     """Work every claim that is due now, oldest first. Returns [(claim_id, outcome)]. A failure of one job (e.g.
     the database went away mid-step) is logged and left for the next pass: the claim is still in the database."""
-    with db.connect() as conn, conn.transaction():
+    with db.connect(_db()) as conn, conn.transaction():
         jobs = conn.execute("SELECT * FROM claim_jobs_due(%s)", (limit,)).fetchall()
     out = []
     for j in jobs:
@@ -194,6 +202,7 @@ def wait_for_nudge(r):
 
 
 def run():
+    _db()   # refuse to start without the worker's own database role
     r = redis_client()
     print("billing worker: polling Postgres every", POLL_SECONDS, "s, woken early by Redis when available")
     while True:

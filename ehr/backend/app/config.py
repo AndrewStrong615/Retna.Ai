@@ -13,6 +13,7 @@ import os
 MODES = ("development", "demo", "test", "production")
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")          # role ehr_app (RLS applies)
+WORKER_DATABASE_URL = os.environ.get("WORKER_DATABASE_URL", "")  # role ehr_worker: billing worker only (RLS applies)
 OWNER_DATABASE_URL = os.environ.get("OWNER_DATABASE_URL", "")  # migrations + seed only
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
 ACCESS_MINUTES = 15   # short-lived session token

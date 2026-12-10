@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
@@ -285,10 +286,61 @@ def test_claim_work_stays_inside_its_clinic(env, h, tmp_path):
     for who in (h["provider"], h["technician"], h["frontdesk"]):
         assert c.post(f"/claims/{cid}/resubmit", headers=who).status_code == 403
     assert c.post(f"/claims/{cid}/resubmit", headers=obiller).status_code == 409
-    # claim_jobs_due gives the API role ids only, never claim content
-    with db.connect() as conn, conn.transaction():
-        cols = [d.name for d in conn.execute("SELECT * FROM claim_jobs_due(1)").description]
-    assert cols == ["clinic_id", "claim_id", "stale"]
+
+
+# 10b. job discovery across clinics belongs to the worker's own role (migration 009), never to the API's
+def test_only_the_worker_role_lists_claims_across_clinics(env, h, tmp_path):
+    c = env["client"]
+    h_other = {r: login(c, f"{r}@other.example") for r in ("provider", "technician", "frontdesk", "biller", "admin")}
+    _, a = clean_claim(env, h)
+    _, b = clean_claim(env, h_other)
+    assert a["clinic_id"] != b["clinic_id"]
+    with pytest.raises(psycopg.errors.InsufficientPrivilege):               # API role (ehr_app)
+        with db.connect() as conn, conn.transaction():
+            conn.execute("SELECT * FROM claim_jobs_due(100)")
+    assert owner_rows(env, "SELECT has_function_privilege('ehr_app', 'claim_jobs_due(integer)', 'EXECUTE') AS x, "
+                           "has_function_privilege('public', 'claim_jobs_due(integer)', 'EXECUTE') AS y")[0] == \
+        {"x": False, "y": False}
+    with db.connect(config.WORKER_DATABASE_URL) as conn, conn.transaction():   # worker role (ehr_worker)
+        cur = conn.execute("SELECT * FROM claim_jobs_due(1000)")
+        jobs = {str(r["claim_id"]): str(r["clinic_id"]) for r in cur.fetchall()}
+    assert [d.name for d in cur.description] == ["clinic_id", "claim_id", "stale"]   # ids only, no claim content
+    assert jobs[str(a["claim_id"])] == str(a["clinic_id"]) and jobs[str(b["claim_id"])] == str(b["clinic_id"])
+    house = CountingHouse(tmp_path)
+    out = worker.run_once(house, limit=1000)                                 # one worker serves both clinics
+    assert mine(out, a["claim_id"]) == ["accepted"] and mine(out, b["claim_id"]) == ["accepted"]
+    assert claim_row(env, b["claim_id"])["clearinghouse_status"] == "accepted"
+
+
+def test_worker_role_cannot_reach_another_clinic_or_more_than_it_needs(env, h, tmp_path):
+    c = env["client"]
+    h_other = {r: login(c, f"{r}@other.example") for r in ("provider", "frontdesk", "biller")}
+    _, a = clean_claim(env, h)
+    _, b = clean_claim(env, h_other)
+    W = config.WORKER_DATABASE_URL
+    with db.scoped(a["clinic_id"], "", W) as conn:                           # scoped to clinic A: B is invisible
+        assert not conn.execute("SELECT 1 FROM billing_claims WHERE claim_id = %s", (b["claim_id"],)).fetchall()
+        assert conn.execute("UPDATE billing_claims SET last_error = 'x' WHERE claim_id = %s",
+                            (b["claim_id"],)).rowcount == 0
+        assert conn.execute("UPDATE billing_claims SET last_error = 'x' WHERE clinic_id = %s",
+                            (b["clinic_id"],)).rowcount == 0
+    with db.connect(W) as conn, conn.transaction():                          # no clinic set: nothing at all
+        assert not conn.execute("SELECT 1 FROM billing_claims").fetchall()
+        assert not conn.execute("SELECT 1 FROM patients").fetchall()
+    assert claim_row(env, b["claim_id"])["last_error"] is None
+    denied = [                                                               # outside what the worker does
+        "SELECT password_hash FROM users", "SELECT mfa_secret FROM users", "SELECT * FROM notes",
+        "SELECT chief_complaint FROM encounters", "SELECT * FROM clinical_findings",
+        "UPDATE billing_claims SET cpt_codes = cpt_codes", "UPDATE billing_claims SET clinic_id = clinic_id",
+        "DELETE FROM billing_claims", "INSERT INTO billing_claims (clinic_id) VALUES (current_clinic())",
+        "UPDATE audit_logs SET detail = NULL", "DELETE FROM audit_logs", "UPDATE tasks SET status = 'done'",
+        "UPDATE encounters SET patient_id = patient_id",
+    ]
+    for q in denied:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            with db.scoped(a["clinic_id"], "", W) as conn:
+                conn.execute(q)
+    worker.run_once(CountingHouse(tmp_path), limit=1000)                    # leave no due claims to later tests
 
 
 # 11. audit of failures (successes: test 1)
@@ -325,7 +377,7 @@ def test_real_worker_process_survives_redis_outage_and_restart(env, h, tmp_path,
     url = f"redis://127.0.0.1:{port}/0"
     monkeypatch.setenv("REDIS_URL", url)                                     # the API's nudges go here too
     monkeypatch.setattr(worker, "redis_client", lambda: __import__("redis").Redis.from_url(url, socket_timeout=2))
-    wenv = {**os.environ, "DATABASE_URL": config.DATABASE_URL, "REDIS_URL": url, "APP_MODE": "test",
+    wenv = {**os.environ, "WORKER_DATABASE_URL": config.WORKER_DATABASE_URL, "REDIS_URL": url, "APP_MODE": "test",
             "CLEARINGHOUSE": "stub", "OUTBOX_DIR": str(tmp_path), "CLAIM_POLL_SECONDS": "0.5", "PYTHONUNBUFFERED": "1"}
     log = open(tmp_path / "worker.log", "w")
     start = lambda: subprocess.Popen([sys.executable, "-m", "app.worker"], cwd=BACKEND, env=wenv,  # noqa: E731

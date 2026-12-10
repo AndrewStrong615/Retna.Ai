@@ -14,8 +14,8 @@ from . import config
 _pools: dict[str, ConnectionPool] = {}
 
 
-def pool() -> ConnectionPool:
-    url = config.DATABASE_URL
+def pool(url=None) -> ConnectionPool:
+    url = url or config.DATABASE_URL   # the API's role; the billing worker passes its own (config.WORKER_DATABASE_URL)
     if url not in _pools:   # keyed by URL: tests point config at a fresh database
         _pools[url] = ConnectionPool(url, min_size=1, max_size=10, kwargs={"row_factory": dict_row}, open=True)
     return _pools[url]
@@ -27,16 +27,16 @@ def close_all():
 
 
 @contextmanager
-def connect():
-    """A pooled connection with no clinic set (RLS shows nothing; used only by login's auth_lookup)."""
-    with pool().connection() as conn:
+def connect(url=None):
+    """A pooled connection with no clinic set (RLS shows nothing; login's auth_lookup, the worker's claim_jobs_due)."""
+    with pool(url).connection() as conn:
         yield conn
 
 
 @contextmanager
-def scoped(clinic_id, user_id):
+def scoped(clinic_id, user_id, url=None):
     """Yield a connection inside a transaction bound to one clinic and user."""
-    with pool().connection() as conn, conn.transaction():
+    with pool(url).connection() as conn, conn.transaction():
         conn.execute("SELECT set_config('app.clinic_id', %s, true), "
                      "set_config('app.user_id', %s, true)", (str(clinic_id), str(user_id)))
         yield conn

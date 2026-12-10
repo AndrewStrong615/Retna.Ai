@@ -82,7 +82,10 @@ worker still finds the claim when it polls Postgres (`CLAIM_POLL_SECONDS`). Each
 failures (`clearinghouse.NotSent`) retry with back-off up to `CLAIM_MAX_ATTEMPTS`; any failure where the clearinghouse
 may have received the file, a build error, or a worker that died mid-submission (lease expired) becomes 'error' with a
 biller task, never an automatic resend. Every step writes a CLAIM audit row. Run the worker with
-`python -m app.worker` (one or more; they never submit a claim twice). `app.worker` turns it
+`python -m app.worker` (one or more; they never submit a claim twice) with `WORKER_DATABASE_URL` set: it connects as
+its own role `ehr_worker` (migration 009), the only role allowed to call `claim_jobs_due()` (which claims are due, in
+which clinic: ids only); `ehr_app` cannot. `ehr_worker` has only the column grants the worker uses (no password hashes,
+MFA seeds, notes or findings; no DELETE; cannot change claim codes) and reads/changes each claim under that clinic's RLS. `app.worker` turns it
 into an X12 837P (005010X222A1, test indicator `T`) and hands it to the clearinghouse interface. `CLEARINGHOUSE=stub`
 (default) writes `outbox/<claim>.837` and marks it accepted; nothing leaves the machine. A Waystar (or other) client
 slots in behind the same `submit()` once there is a contract, BAA, payer enrolment and API credentials; it must then
@@ -116,7 +119,7 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 
 - **Tenant isolation**: every table carries `clinic_id`; RLS policy `clinic_id = current_clinic()`. The API
   connects as `ehr_app` (no BYPASSRLS, not the owner) and sets the clinic per transaction from the JWT, so a
-  query bug cannot return another clinic's rows. Composite foreign keys stop cross-clinic links.
+  query bug cannot return another clinic's rows. The billing worker uses its own role `ehr_worker` (also RLS-bound). Composite foreign keys stop cross-clinic links.
 - **Audit**: writes (CREATE/UPDATE/DELETE) are logged by database triggers, so no code path can skip them;
   reads are logged by `audit.read()` in the same transaction as the query. `audit_logs` has no UPDATE/DELETE
   grant and a trigger that rejects UPDATE, DELETE and TRUNCATE even from the owner.
