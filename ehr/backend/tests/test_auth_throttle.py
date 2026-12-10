@@ -6,7 +6,10 @@ password 10 failures / 15 min per email (unknown emails alike); IP 30 failures /
 account's counter for that stage, never the IP's; locks expire, an admin of the same clinic can lift them early.
 """
 import concurrent.futures as cf
+import contextlib
+import hashlib
 import json
+import threading
 import uuid
 
 import psycopg
@@ -14,7 +17,7 @@ import pyotp
 import pytest
 from fastapi.testclient import TestClient
 
-from app import auth, config, main, seed
+from app import auth, config, db, main, seed
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 
 SECRET = pyotp.random_base32()   # every test account's authenticator (set directly, so no code is spent enrolling)
@@ -199,6 +202,66 @@ def test_concurrent_reservations_in_the_database_are_serialized(env):
     assert got.count(True) == 5 and got.count(False) == 35, got
 
 
+def test_ip_limit_holds_when_many_accounts_race_at_once_in_the_database(env):
+    """IP serialization on its own: 45 DIFFERENT accounts (so no two attempts share an account lock) from ONE address,
+    released together by a barrier, each on its own PostgreSQL connection. Exactly 30 may be reserved; the other 15
+    must be refused with the IP lock. Without the per-IP lock in auth_gate, racing reservations read the same stale
+    count and more than 30 get through (checked by removing that lock: this test then fails)."""
+    the_ip = ip()
+    emails = [make_user(env) for _ in range(20)] + [f"race{i}-{uuid.uuid4().hex[:6]}@demo.example" for i in range(25)]
+    users = {e: owner(env, "SELECT user_id, clinic_id FROM users WHERE email = %s", e) for e in emails}
+    conns = [psycopg.connect(config.DATABASE_URL, autocommit=True) for _ in emails]   # the API role, as in production
+    start = threading.Barrier(len(conns))
+
+    def one(i):
+        u = users[emails[i]][0] if users[emails[i]] else (None, None)
+        start.wait()
+        return conns[i].execute("SELECT allowed, retry_after FROM auth_gate('password', %s, %s, %s, %s)",
+                                (emails[i], u[0], u[1], the_ip)).fetchone()
+    try:
+        with cf.ThreadPoolExecutor(len(conns)) as pool:
+            got = list(pool.map(one, range(len(conns))))
+    finally:
+        for c in conns:
+            c.close()
+    assert sum(a for a, _ in got) == 30, got
+    assert all(890 <= r <= 900 for a, r in got if not a)
+    rows = dict(owner(env, "SELECT result, count(*) FROM auth_attempts WHERE ip = %s GROUP BY 1", the_ip))
+    assert rows == {"pending": 30, "locked": 15}
+    reasons = owner(env, "SELECT DISTINCT reason FROM auth_attempts WHERE ip = %s AND result = 'locked'", the_ip)
+    assert reasons == [("ip_locked",)]
+    assert lockouts(env, "ip", the_ip) == [(True,)]
+    # no ACCOUNT was locked: every account made one attempt, so the refusals came from the IP limit alone
+    assert owner(env, "SELECT count(*) FROM auth_lockouts WHERE scope = 'password' AND key = ANY(%s)",
+                 [email_key(e) for e in emails])[0][0] == 0
+    # another address is unaffected, for the same accounts
+    assert client(ip()).post("/auth/login", json={"email": emails[0], "password": seed.DEMO_PASSWORD}).status_code == 200
+
+
+def test_ip_limit_holds_when_many_accounts_race_at_once_over_http(env):
+    """The same race through the API (FastAPI threadpool, the pooled ehr_app connections, real argon2): 45 accounts,
+    one address, all released together. 30 wrong passwords are answered 401, the other 15 get the 429 lockout."""
+    the_ip = ip()
+    emails = [make_user(env) for _ in range(15)] + [f"hrace{i}-{uuid.uuid4().hex[:6]}@demo.example" for i in range(30)]
+    clients = [client(the_ip) for _ in emails]
+    start = threading.Barrier(len(emails))
+
+    def one(i):
+        start.wait()
+        r = clients[i].post("/auth/login", json={"email": emails[i], "password": "wrong-password"})
+        return r.status_code, r.json()["detail"]
+    with cf.ThreadPoolExecutor(len(emails)) as pool:
+        got = list(pool.map(one, range(len(emails))))
+    assert sorted(s for s, _ in got) == [401] * 30 + [429] * 15, got
+    assert all(d == main.LOCKED for s, d in got if s == 429)
+    rows = dict(owner(env, "SELECT result, count(*) FROM auth_attempts WHERE ip = %s GROUP BY 1", the_ip))
+    assert rows == {"fail": 30, "locked": 15}
+    assert lockouts(env, "ip", the_ip) == [(True,)]
+    # even the right password is refused from that address now, and accepted from another
+    assert client(the_ip).post("/auth/login", json={"email": emails[0], "password": seed.DEMO_PASSWORD}).status_code == 429
+    assert client(ip()).post("/auth/login", json={"email": emails[0], "password": seed.DEMO_PASSWORD}).status_code == 200
+
+
 # ---------- password: per account, per IP, no enumeration ----------
 
 def test_password_limit_per_account_and_unknown_emails_behave_the_same(env):
@@ -365,29 +428,135 @@ def test_admin_unlocks_own_clinic_only(env):
 
 # ---------- the database failing never signs anyone in ----------
 
-def test_database_failure_refuses_sign_in(env):
-    email, c = make_user(env), client(ip())
-    owner(env, "REVOKE EXECUTE ON FUNCTION auth_gate(text, text, uuid, uuid, text) FROM ehr_app")
+@contextlib.contextmanager
+def stalled(env, table):
+    """The database cannot answer in time: an owner transaction holds `table` locked (ACCESS EXCLUSIVE, as a stuck
+    migration or a long maintenance job would), and the API role gives up waiting after 0.3 s (lock_timeout ->
+    LockNotAvailable, an OperationalError). Real PostgreSQL, no mocks; only the API's NEW connections get the
+    timeout, so the pool is reopened on the way in and out."""
+    owner(env, "ALTER ROLE ehr_app SET lock_timeout = '300ms'")
+    db.close_all()
+    holder = psycopg.connect(env["owner"])
+    holder.execute(f"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE")
     try:
-        r = c.post("/auth/login", json={"email": email, "password": seed.DEMO_PASSWORD})
-        assert r.status_code == 503 and "pending_token" not in r.text
+        yield
     finally:
-        owner(env, "GRANT EXECUTE ON FUNCTION auth_gate(text, text, uuid, uuid, text) TO ehr_app")
+        holder.rollback()
+        holder.close()
+        owner(env, "ALTER ROLE ehr_app RESET lock_timeout")
+        db.close_all()
+
+
+def unavailable(r, token_key):
+    """The one answer for 'the database could not complete sign-in': 503, fixed words, no token, no internals."""
+    assert r.status_code == 503, (r.status_code, r.text)
+    assert r.json() == {"detail": main.UNAVAILABLE} and r.headers.get("Retry-After") == "30"
+    assert token_key not in r.text
+    for leak in ("auth_", "SELECT", "lock", "psycopg", "LockNotAvailable", "ehr_app", "postgres"):
+        assert leak not in r.text, leak
+
+
+def attempts(env, account_key):
+    return [r for (r,) in owner(env, "SELECT result FROM auth_attempts WHERE account_key = %s ORDER BY at", account_key)]
+
+
+def email_key(email):
+    return "email:" + hashlib.sha256(email.lower().encode()).hexdigest()
+
+
+def test_password_step_database_failures_answer_503(env):
+    email, fake, c = make_user(env), f"ghost{uuid.uuid4().hex[:8]}@demo.example", client(ip())
+    # 1. the account lookup cannot run
+    with stalled(env, "users"):
+        unavailable(c.post("/auth/login", json={"email": email, "password": seed.DEMO_PASSWORD}), "pending_token")
+    assert attempts(env, email_key(email)) == []                      # nothing was reserved
+    # 2. the attempt cannot be reserved: real and unknown emails get the identical 503
+    with stalled(env, "auth_lockouts"):
+        a = c.post("/auth/login", json={"email": email, "password": seed.DEMO_PASSWORD})
+        b = c.post("/auth/login", json={"email": fake, "password": seed.DEMO_PASSWORD})
+    unavailable(a, "pending_token")
+    unavailable(b, "pending_token")
+    assert (a.status_code, a.json(), dict(a.headers).get("retry-after")) == \
+        (b.status_code, b.json(), dict(b.headers).get("retry-after"))
+    assert attempts(env, email_key(email)) == [] and attempts(env, email_key(fake)) == []
+    # 3. the right password, but its success cannot be recorded (the AUTH audit row for a real account is part of it):
+    #    no pending token, and the attempt stays 'pending', i.e. counted as a failure
+    with stalled(env, "audit_logs"):
+        unavailable(c.post("/auth/login", json={"email": email, "password": seed.DEMO_PASSWORD}), "pending_token")
+    assert attempts(env, email_key(email)) == ["pending"]
+    # 4. a wrong password whose failure cannot be recorded: 503 too (never a silent 401), still counted
+    with stalled(env, "audit_logs"):
+        unavailable(c.post("/auth/login", json={"email": email, "password": "wrong"}), "pending_token")
+    assert attempts(env, email_key(email)) == ["pending", "pending"]
+    # back to normal: the two unfinished attempts count, so 8 more failures reach the limit of 10
+    codes = [c.post("/auth/login", json={"email": email, "password": "wrong"}).status_code for _ in range(9)]
+    assert codes == [401] * 8 + [429]
+
+
+def test_code_step_database_failures_answer_503(env):
+    email, c = make_user(env), client(ip())
+    heads, uid = pending(c, email), user_id(env, email)
+    key = "user:" + uid
+    # 1. the attempt cannot be reserved
+    with stalled(env, "auth_lockouts"):
+        unavailable(verify(c, heads, code()), "access_token")
+    assert attempts(env, key) == []
+    # 2. the step cannot be claimed: no session, and the whole transaction rolled back, so the code was NOT used up
+    cd = code()
+    with stalled(env, "totp_used"):
+        unavailable(verify(c, heads, cd), "access_token")
+    assert owner(env, "SELECT count(*) FROM totp_used WHERE user_id = %s", uid)[0][0] == 0
+    assert attempts(env, key) == ["pending"]
+    # 3. claimed, but the success cannot be recorded in the same transaction: rolled back as a whole, no session
+    with stalled(env, "audit_logs"):
+        unavailable(verify(c, heads, cd), "access_token")
+    assert owner(env, "SELECT count(*) FROM totp_used WHERE user_id = %s", uid)[0][0] == 0
+    assert attempts(env, key) == ["pending", "pending"]
+    # 4. wrong codes whose failure cannot be recorded: 503, all counted; with 2 + 3 unfinished the 6th is locked
+    with stalled(env, "audit_logs"):
+        for _ in range(3):
+            unavailable(verify(c, heads, wrong()), "access_token")
+    assert attempts(env, key) == ["pending"] * 5
+    r = verify(c, heads, cd)
+    assert r.status_code == 429                                       # fail closed: unknown outcomes count
+    expire_locks_and_attempts(env)
+    assert verify(c, heads, cd).status_code == 200                    # the code the failures never consumed
+    assert verify(c, pending(c, email), cd).status_code == 401        # and now it is used
+
+
+def test_no_database_connection_answers_503(env, monkeypatch):
+    """No connection at all (pool exhausted / server down: psycopg_pool.PoolTimeout, an OperationalError). A real
+    outage takes the pool's 30-second timeout, so here the pool itself raises it, once per step."""
+    import psycopg_pool
+    email, c = make_user(env), client(ip())
+    heads = pending(c, email)
+
+    @contextlib.contextmanager
+    def down(url=None):
+        raise psycopg_pool.PoolTimeout("couldn't get a connection after 30.00 sec")
+        yield
+    monkeypatch.setattr(db, "connect", down)
+    unavailable(c.post("/auth/login", json={"email": email, "password": seed.DEMO_PASSWORD}), "pending_token")
+    unavailable(verify(c, heads, code()), "access_token")
+
+
+def test_programming_errors_are_not_reported_as_unavailable(env):
+    """A missing grant is a deployment bug, not an outage: 500 (no token), not a misleading 503."""
+    email, c = make_user(env), client(ip())
     heads = pending(c, email)
     owner(env, "REVOKE EXECUTE ON FUNCTION totp_claim(bigint) FROM ehr_app")
     try:
         r = verify(c, heads, code())
-        assert r.status_code == 500 and "access_token" not in r.text
+        assert r.status_code == 500 and "access_token" not in r.text and "totp_claim" not in r.text
     finally:
         owner(env, "GRANT EXECUTE ON FUNCTION totp_claim(bigint) TO ehr_app")
-    # recording a failure fails: the attempt stays 'pending', which still counts (fail closed)
-    owner(env, "REVOKE EXECUTE ON FUNCTION auth_finish(uuid, boolean, text) FROM ehr_app")
+    owner(env, "REVOKE EXECUTE ON FUNCTION auth_gate(text, text, uuid, uuid, text) FROM ehr_app")
     try:
-        assert [verify(c, heads, wrong()).status_code for _ in range(5)] == [401] * 4 + [429]
+        r = c.post("/auth/login", json={"email": email, "password": seed.DEMO_PASSWORD})
+        assert r.status_code == 500 and "pending_token" not in r.text
     finally:
-        owner(env, "GRANT EXECUTE ON FUNCTION auth_finish(uuid, boolean, text) TO ehr_app")
-    assert owner(env, "SELECT count(*) FROM auth_attempts WHERE account_key = %s AND result = 'pending'",
-                 "user:" + user_id(env, email))[0][0] == 5   # the failed claim + 4 unrecorded failures
+        owner(env, "GRANT EXECUTE ON FUNCTION auth_gate(text, text, uuid, uuid, text) TO ehr_app")
+    assert attempts(env, "user:" + user_id(env, email)) == ["pending"]   # the failed claim still counts
 
 
 # ---------- the existing flow ----------

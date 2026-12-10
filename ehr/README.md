@@ -144,9 +144,12 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   /users/{id}/unlock`, own clinic only, audited). Refused attempts answer 429 with the same words for every account
   and a `Retry-After`. An accepted code is stored as its 30-second step in `totp_used` (unique per user and step; the
   code itself is never stored); that step and any earlier one are refused afterwards, so a code works once, even
-  for two requests sent at the same instant (one gets 401). Failure behaviour: if the database cannot be reached,
-  sign-in answers 503, never a token; an attempt whose result could not be recorded stays 'pending' and counts as a
-  failure. Events for real accounts are `AUTH` rows in `audit_logs` (step, result, reason, IP; written by the
+  for two requests sent at the same instant (one gets 401). Failure behaviour: every database step of both sign-in
+  steps (account lookup, reserving the attempt, checking the code + claiming its step, recording success or failure)
+  answers 503 "sign-in is unavailable" (`Retry-After: 30`, no SQL or exception text) when the database cannot answer
+  (no connection / pool timeout, lock or statement timeout, shutdown, deadlock, read-only failover), and no token is
+  issued; a token is issued only after the success has committed. An attempt whose result could not be recorded stays
+  'pending' and counts as a failure. Other database errors (a missing grant, a bug) are 500, also without a token. Events for real accounts are `AUTH` rows in `audit_logs` (step, result, reason, IP; written by the
   database functions); unknown emails appear only in `auth_attempts`, as a hash. No password, code or secret is
   logged. The API role has no access to these tables, only to the functions. Retention: `auth_attempts` grows
   with every attempt; purge rows older than e.g. 90 days as the owner (nothing reads them after 15 minutes except

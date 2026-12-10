@@ -7,7 +7,7 @@ by triggers, and reads are audited by audit.read().
 import datetime as dt
 import logging
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from typing import Literal
 from uuid import UUID
 
@@ -73,48 +73,57 @@ class Code(BaseModel):
 
 
 LOCKED = "too many sign-in attempts; try again later"
+UNAVAILABLE = "sign-in is unavailable; try again shortly"
 log = logging.getLogger("aetheris.auth")
+
+# Database failures that mean "the database cannot answer right now", not "the code is wrong": no connection or pool
+# timeout, server shutting down, lock or statement timeout, deadlock / serialization failure (all OperationalError),
+# a client-side broken connection (InterfaceError) and a failover to a read-only server. Sign-in answers these with
+# 503 and never a token. Anything else (a programming error, a missing grant, a uniqueness violation) is NOT turned
+# into 503: it propagates as a 500, which also issues no token.
+DB_UNAVAILABLE = (psycopg.OperationalError, psycopg.InterfaceError, psycopg.errors.ReadOnlySqlTransaction)
+
+
+@contextmanager
+def _db_required(step):
+    """Wrap one database step of sign-in. Unavailable database -> 503 with fixed words (no SQL, no exception text);
+    the log gets the step and the exception class only."""
+    try:
+        yield
+    except DB_UNAVAILABLE as exc:
+        log.error("auth: database unavailable at %s (%s); sign-in refused", step, type(exc).__name__)
+        raise HTTPException(503, UNAVAILABLE, headers={"Retry-After": "30"}) from None
 
 
 def _gate(stage, ip, email=None, user=None):
     """Reserve one attempt (migration 010 auth_gate), committed before the password or code is checked. Refused ->
-    429 with the same words for every account, existing or not. Any database error -> 503: never a sign-in."""
-    try:
-        with db.connect() as conn:
-            g = conn.execute("SELECT * FROM auth_gate(%s, %s, %s, %s, %s)",
-                             (stage, email, user and user["user_id"], user and user["clinic_id"], ip)).fetchone()
-    except psycopg.Error as exc:
-        log.error("auth: %s gate unavailable (%s)", stage, type(exc).__name__)
-        raise HTTPException(503, "sign-in is unavailable; try again shortly")
+    429 with the same words for every account, existing or not. Database unavailable -> 503: never a sign-in."""
+    with _db_required(stage + " gate"), db.connect() as conn:
+        g = conn.execute("SELECT * FROM auth_gate(%s, %s, %s, %s, %s)",
+                         (stage, email, user and user["user_id"], user and user["clinic_id"], ip)).fetchone()
     if not g["allowed"]:
         log.warning("auth: %s refused, locked, ip=%s user=%s", stage, ip, user and user["user_id"])
         raise HTTPException(429, LOCKED, headers={"Retry-After": str(g["retry_after"])})
     return g["attempt_id"]
 
 
-def _fail(attempt_id, reason):
-    """Record a failed attempt. If this write fails the attempt stays 'pending', which counts as a failure anyway."""
-    try:
-        with db.connect() as conn:
-            conn.execute("SELECT auth_finish(%s, false, %s)", (attempt_id, reason))
-    except psycopg.Error as exc:
-        log.error("auth: could not record a failed attempt (%s); it stays counted as pending", type(exc).__name__)
+def _finish(attempt_id, ok, reason, step):
+    """Finish a reserved attempt in its own transaction. If this fails the caller gets 503 (no token), and the attempt
+    stays 'pending', which keeps counting as a failure: the outcome is never lost in the attacker's favour."""
+    with _db_required(step), db.connect() as conn:
+        conn.execute("SELECT auth_finish(%s, %s, %s)", (attempt_id, ok, reason))
 
 
 @app.post("/auth/login")
 def login(body: Login, request: Request):
     ip = auth.client_ip(request)
-    try:
-        with db.connect() as conn:
-            u = conn.execute("SELECT * FROM auth_lookup(%s)", (body.email,)).fetchone()
-    except psycopg.Error:
-        raise HTTPException(503, "sign-in is unavailable; try again shortly")
+    with _db_required("password lookup"), db.connect() as conn:
+        u = conn.execute("SELECT * FROM auth_lookup(%s)", (body.email,)).fetchone()
     attempt = _gate("password", ip, email=body.email, user=u)
     if not auth.check_password(u and u["password_hash"], body.password):
-        _fail(attempt, "wrong_password")
+        _finish(attempt, False, "wrong_password", "password failure record")
         raise HTTPException(401, "wrong email or password")
-    with db.connect() as conn:
-        conn.execute("SELECT auth_finish(%s, true, NULL)", (attempt,))
+    _finish(attempt, True, None, "password success record")   # the pending token exists only after this committed
     return {"pending_token": auth.issue(u, "mfa_pending"), "mfa_enrolled": u["mfa_enabled"]}
 
 
@@ -140,7 +149,9 @@ def mfa_verify(body: Code, request: Request, claims=Depends(auth.pending_user)):
     ip = auth.client_ip(request)
     attempt = _gate("totp", ip, user={"user_id": claims["sub"], "clinic_id": claims["clinic"]})
     reason = None
-    with db.scoped(claims["clinic"], claims["sub"]) as conn:
+    # One transaction: read the secret, claim the step, switch MFA on, finish the attempt as 'ok'. It commits before
+    # the token is issued; if any of it fails, all of it rolls back (the step stays unclaimed, the attempt 'pending').
+    with _db_required("code check"), db.scoped(claims["clinic"], claims["sub"]) as conn:
         u = conn.execute("SELECT user_id, clinic_id, role, mfa_secret, mfa_enabled FROM users "
                          "WHERE user_id = %s", (claims["sub"],)).fetchone()
         step = auth.totp_step(u and u["mfa_secret"], body.code)
@@ -153,7 +164,7 @@ def mfa_verify(body: Code, request: Request, claims=Depends(auth.pending_user)):
                 conn.execute("UPDATE users SET mfa_enabled = true WHERE user_id = %s", (claims["sub"],))
             conn.execute("SELECT auth_finish(%s, true, NULL)", (attempt,))
     if reason:
-        _fail(attempt, reason)
+        _finish(attempt, False, reason, "code failure record")
         if reason == "replay":
             log.warning("auth: replayed TOTP code refused, user=%s ip=%s", claims["sub"], ip)
         raise HTTPException(401, "wrong code")   # same words for a wrong and a reused code
