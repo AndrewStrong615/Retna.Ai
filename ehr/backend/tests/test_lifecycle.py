@@ -87,6 +87,8 @@ def test_patient_day_end_to_end(env, tmp_path, monkeypatch):
     body["findings"]["lens_os"] = "early nuclear sclerosis"
     body["medications"] = [{"name": "dorzolamide 2%", "eye": "OU", "sig": "tid"}]   # sulfa allergy -> stop
     body["acknowledged"] = ["uncertain:lens_os", "contradiction:iop_od"]
+    live = c.post(f"/encounters/{eid}/check-meds", headers=doc, json={"medications": body["medications"]}).json()
+    assert live[0]["id"] == "cds:allergy:dorzolamide 2%"
     r = c.post(f"/encounters/{eid}/sign", headers=doc, json=body)
     assert r.status_code == 422 and "sulfa" in r.text
     body["medications"] = [{"name": "latanoprost 0.005%", "eye": "OU", "sig": "1 drop qHS"}]

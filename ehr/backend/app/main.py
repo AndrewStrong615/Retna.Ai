@@ -183,7 +183,7 @@ def get_patient(patient_id: UUID, conn=conn_for):
                 "SELECT * FROM tasks WHERE patient_id = %s ORDER BY status, due_on NULLS LAST, created_at DESC"), "task_id"),
             "claims": audit.read(conn, "billing_claims", q(
                 "SELECT b.claim_id, b.encounter_id, b.cpt_codes, b.total_charges, b.clearinghouse_status, b.paid_amount, "
-                "b.denial_code FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) "
+                "b.denial_code, b.created_at FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) "
                 "WHERE e.patient_id = %s ORDER BY b.created_at DESC"), "claim_id")}
 
 
@@ -489,6 +489,19 @@ def process(encounter_id: UUID, body: Dictation, user=Depends(auth.require_role(
     return {"sent_to_llm": masked, "baseline": baseline, "draft_version": version, "model": model, **out}
 
 
+class MedCheck(BaseModel):
+    medications: list[scribe.MedDraft]
+
+
+@app.post("/encounters/{encounter_id}/check-meds")
+def check_meds(encounter_id: UUID, body: MedCheck, user=Depends(auth.require_role("provider")), conn=conn_for):
+    """Decision support for the medication drafts as the physician edits them (same rules as /sign)."""
+    e = _own_open_encounter(conn, encounter_id, user)
+    lists = chart_lists(conn, e["patient_id"], active_only=True)
+    return [a for a in cds.alerts(lists["allergies"], lists["problems"], [m.model_dump() for m in body.medications])
+            if a["severity"] == "stop"]
+
+
 class Metrics(BaseModel):
     """Measured in the browser: seconds from opening the visit to signing, minus time the page was hidden,
     and how many fields the physician changed. No PHI."""
@@ -569,8 +582,13 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
             conn.execute("INSERT INTO problems (clinic_id, patient_id, encounter_id, code, description, eye, source) "
                          "VALUES (current_clinic(), %s, %s, %s, %s, %s, 'signed visit')",
                          (pid, encounter_id, d.code, d.description, d.eye))
+    # This visit fulfils any follow-up that was due; the new one (if dictated) is added below.
+    conn.execute("UPDATE recalls SET status = 'done' WHERE patient_id = %s AND status = 'due'", (pid,))
     house = erx.get()
     for m in body.medications:
+        if conn.execute("SELECT 1 FROM medications WHERE patient_id = %s AND status = 'active' AND lower(name) = lower(%s) "
+                        "AND eye = %s", (pid, m.name, m.eye)).fetchone():
+            continue   # "continue X": already on the list, nothing new to send
         try:
             house.send(m.model_dump(), {"user_id": user["sub"]}, None)
             erx_status = "sent"

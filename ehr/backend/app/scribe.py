@@ -287,6 +287,8 @@ def _mock(text):
         if low.startswith(("assessment", "impression")):
             exam["assessment_text"] = s.split(":", 1)[-1].strip()
             continue
+        if "plan_text" in exam and not low.startswith("plan"):   # sentences after "Plan:" belong to the plan too
+            exam["plan_text"] += ". " + s
         if low.startswith("plan"):
             exam["plan_text"] = s.split(":", 1)[-1].strip()
             if FOLLOW.search(s):

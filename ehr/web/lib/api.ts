@@ -7,10 +7,22 @@ export const DEMO = process.env.NEXT_PUBLIC_DEMO === "1";
 // Set when the site lives under a sub-path (GitHub Pages: /Retna.Ai).
 export const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 // The static demo is built with trailing slashes (visit/index.html), so /visit?id=1 becomes /visit/?id=1.
-export const go = (path: string) =>
-  (location.href = BASE + (DEMO ? path.replace(/^([^?]*[^/?])(\?|$)/, "$1/$2") : path));
+export const link = (path: string) => BASE + (DEMO ? path.replace(/^([^?]*[^/?])(\?|$)/, "$1/$2") : path);
+export const go = (path: string) => (location.href = link(path));
 
-export type Role = "provider" | "technician" | "biller" | "admin";
+export type Role = "provider" | "technician" | "frontdesk" | "biller" | "admin";
+
+// Where each role lands after sign-in, and what its top bar shows (brief section 19: role workspaces).
+export const HOME: Record<Role, string> = { provider: "/worklist", technician: "/worklist", frontdesk: "/schedule", biller: "/claims", admin: "/schedule" };
+export const NAV: Record<Role, [string, string][]> = {
+  provider: [["/worklist", "Encounters"], ["/patients", "Patients"], ["/tasks", "Tasks"]],
+  technician: [["/worklist", "Intake"], ["/patients", "Patients"], ["/tasks", "Tasks"]],
+  frontdesk: [["/schedule", "Schedule"], ["/patients", "Patients"], ["/tasks", "Tasks"]],
+  biller: [["/claims", "Claims"], ["/tasks", "Tasks"], ["/patients", "Patients"]],
+  admin: [["/schedule", "Schedule"], ["/worklist", "Encounters"], ["/patients", "Patients"], ["/claims", "Claims"], ["/reports", "Reports"]],
+};
+export const errText = (x: any) => (x instanceof Error ? x.message : String(x));
+export const qs = (k: string) => (typeof window === "undefined" ? "" : new URLSearchParams(location.search).get(k) ?? "");
 
 export function token() {
   return typeof window === "undefined" ? null : sessionStorage.getItem("token");
@@ -44,7 +56,8 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const d = data?.detail;
-    throw new Error(typeof d === "string" ? d : d?.problems?.join("; ") ?? JSON.stringify(d ?? res.statusText));
+    throw Object.assign(new Error(typeof d === "string" ? d : d?.problems?.join("; ") ?? JSON.stringify(d ?? res.statusText)),
+      { status: res.status, detail: d });
   }
   return data as T;
 }
