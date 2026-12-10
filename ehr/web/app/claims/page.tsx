@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { api, errText, link } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
 
-const CLS: Record<string, string> = { accepted: "ok", paid: "ok", rejected: "bad", denied: "bad", error: "bad", review: "warn", pending: "warn", queued: "warn" };
+const CLS: Record<string, string> = { accepted: "ok", paid: "ok", rejected: "bad", denied: "bad", error: "bad", review: "warn", pending: "warn", queued: "warn", submitting: "warn" };
 
 export default function Claims() {
   const [rows, setRows] = useState<any[]>([]);

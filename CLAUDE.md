@@ -423,6 +423,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   of that patient; the visit screen pre-ticks the one the appointment was booked from), recording the visit, who and
   when; a completed recall cannot change. Before, signing closed every due recall of the patient. `tests/test_recalls.py`; `ehr/web/e2e/recalls_real.js` (run by
   `e2e/real_stack.sh`, CI job "EHR real-stack e2e") drives the real `next start` app against FastAPI + Postgres.
+  Claim recovery (2026-12-10, migration 008): the claim row is the billing job (outbox); the worker polls Postgres
+  (`claim_jobs_due`, owner-rights ids only) and Redis is only a wake-up nudge; lease -> submit -> record, "not sent"
+  retried with back-off, anything ambiguous or a dead worker's lease -> 'error' + biller task; CLAIM audit rows.
+  `tests/test_claim_outbox.py` (incl. the real worker process with Redis down/up and a kill/restart).
+  Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
+  that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,
   imaging and reads, the encounter row except signed -> billed, notes except amendments), claim codes/charges fixed at
   creation, failed requests audited (`audit.failed`: re-logged reads + a FAILED row), audit rows only in the caller's

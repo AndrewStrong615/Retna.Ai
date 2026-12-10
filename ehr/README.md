@@ -75,7 +75,22 @@ procedures, NCCI pairs, fees and known ICD-10 codes, with a version and the date
 demo subset, marked not authoritative on every claim; a licensed set (CMS NCCI files, AMA CPT, CDC ICD-10-CM, the
 clinic's fees) replaces the file, not the code. A date of service no set covers is refused.
 
-Billing: signing a visit creates the claim and, after the commit, pushes it onto the Redis queue. `app.worker` turns it
+Billing: signing a visit creates the claim ('pending') in the same transaction; the claim row is the worker's job
+(transactional outbox, migration 008). After the commit the API nudges the worker through Redis; if Redis is down the
+worker still finds the claim when it polls Postgres (`CLAIM_POLL_SECONDS`). Each attempt leases the claim
+('submitting'), submits with no transaction open, then records the answer only if it still holds the lease. "Not sent"
+failures (`clearinghouse.NotSent`) retry with back-off up to `CLAIM_MAX_ATTEMPTS`; any failure where the clearinghouse
+may have received the file, a build error, or a worker that died mid-submission (lease expired) becomes 'error' with a
+biller task, never an automatic resend. Every step writes a CLAIM audit row. Run the worker with
+`python -m app.worker` (one or more; they never submit a claim twice) with `WORKER_DATABASE_URL` set: it connects as
+its own role `ehr_worker` (migration 009), the only role allowed to call `claim_jobs_due()` (which claims are due, in
+which clinic: ids only); `ehr_app` cannot. `ehr_worker` has only the column grants the worker uses (no password hashes,
+MFA seeds, notes or findings; no DELETE; cannot change claim codes) and reads/changes each claim under that clinic's RLS.
+Deploying: migration 009 creates `ehr_worker` with the development password `ehr_worker_dev` (public in this repo).
+Before the worker runs anywhere real, set a generated password from your secret manager, as the owner:
+`ALTER ROLE ehr_worker PASSWORD '<from the secret store>';`, and give the worker process (only it, never the API) that
+URL in `WORKER_DATABASE_URL`. With `APP_MODE=production` the worker refuses to start on `ehr_worker_dev`. Rotate it the
+same way. (`ehr_app` and the owner also ship with dev passwords: replace those too.) `app.worker` turns it
 into an X12 837P (005010X222A1, test indicator `T`) and hands it to the clearinghouse interface. `CLEARINGHOUSE=stub`
 (default) writes `outbox/<claim>.837` and marks it accepted; nothing leaves the machine. A Waystar (or other) client
 slots in behind the same `submit()` once there is a contract, BAA, payer enrolment and API credentials; it must then
@@ -109,7 +124,7 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 
 - **Tenant isolation**: every table carries `clinic_id`; RLS policy `clinic_id = current_clinic()`. The API
   connects as `ehr_app` (no BYPASSRLS, not the owner) and sets the clinic per transaction from the JWT, so a
-  query bug cannot return another clinic's rows. Composite foreign keys stop cross-clinic links.
+  query bug cannot return another clinic's rows. The billing worker uses its own role `ehr_worker` (also RLS-bound). Composite foreign keys stop cross-clinic links.
 - **Audit**: writes (CREATE/UPDATE/DELETE) are logged by database triggers, so no code path can skip them;
   reads are logged by `audit.read()` in the same transaction as the query. `audit_logs` has no UPDATE/DELETE
   grant and a trigger that rejects UPDATE, DELETE and TRUNCATE even from the owner.

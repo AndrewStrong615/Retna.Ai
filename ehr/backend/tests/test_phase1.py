@@ -28,6 +28,7 @@ def env():
     seed.seed(owner)
     host = re.search(r"@([^/]+)/", ADMIN).group(1)
     config.DATABASE_URL = f"postgresql://ehr_app:ehr_app_dev@{host}/ehr_test"
+    config.WORKER_DATABASE_URL = f"postgresql://ehr_worker:ehr_worker_dev@{host}/ehr_test"
     config.JWT_SECRET = "test-secret-" + "x" * 32
     yield {"owner": owner, "client": TestClient(main.app)}
     db.close_all()

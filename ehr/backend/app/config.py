@@ -13,10 +13,19 @@ import os
 MODES = ("development", "demo", "test", "production")
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "")          # role ehr_app (RLS applies)
+WORKER_DATABASE_URL = os.environ.get("WORKER_DATABASE_URL", "")  # role ehr_worker: billing worker only (RLS applies)
 OWNER_DATABASE_URL = os.environ.get("OWNER_DATABASE_URL", "")  # migrations + seed only
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
 ACCESS_MINUTES = 15   # short-lived session token
 PENDING_MINUTES = 5   # token between password and MFA code
+
+
+DEV_PASSWORDS = ("ehr_app_dev", "ehr_worker_dev", "ehr_owner_dev")   # created by the migrations; development only
+
+
+def dev_credentials(url: str) -> bool:
+    """True if a database URL still uses a password the migrations ship with (public in this repository)."""
+    return any(f":{p}@" in url for p in DEV_PASSWORDS)
 
 
 def mode() -> str:

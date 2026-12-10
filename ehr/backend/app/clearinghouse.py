@@ -11,6 +11,12 @@ import pathlib
 from dataclasses import dataclass, field
 
 
+class NotSent(Exception):
+    """The submission certainly did not reach the clearinghouse (e.g. connection refused, HTTP 503 before upload).
+    An adapter raises it only when it KNOWS nothing was received: the worker then retries later by itself.
+    Any other exception from submit() is treated as "may have been received", so a person checks before resending."""
+
+
 @dataclass
 class Result:
     status: str          # submitted | accepted | rejected

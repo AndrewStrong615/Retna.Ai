@@ -1,18 +1,36 @@
 """Billing worker: signed claim -> X12 837P -> clearinghouse. Run: python -m app.worker
 
-Queue in Redis (REDIS_URL). Jobs move atomically from "claims" to "claims:processing" while being
-worked on (BLMOVE), so a crash leaves them there instead of losing them; restart re-runs them.
-Each job carries its clinic_id, and the worker reads the claim through RLS for that clinic only.
+The work list is the database, not Redis (migration 008, a transactional outbox): a claim committed as 'pending' (or
+'queued') IS the job. The worker asks Postgres which claims are due (claim_jobs_due) and works each one under that
+clinic's RLS. Redis (REDIS_URL) is only a wake-up nudge sent after signing so the claim goes out within a second; if
+Redis is down the worker still finds the claim at its next poll (POLL_SECONDS), and the claim never depends on the push.
+
+One attempt = three short steps, so a submission is never repeated by accident:
+  1. lease  (one transaction, claim row locked): pending/queued and due -> 'submitting', attempts + 1, lease_until.
+  2. send   (no transaction open): build nothing new, hand the 837 to the clearinghouse.
+  3. record (one transaction): only if the claim is still 'submitting' with THIS attempt number, store the answer.
+A worker that dies between 1 and 3 leaves the claim 'submitting'; when the lease runs out the claim becomes 'error'
+with a biller task ("check the clearinghouse before resubmitting"), because the file may have been received. Only a
+clearinghouse.NotSent failure (certainly not received) is retried by the worker itself, with back-off, up to
+MAX_ATTEMPTS; then it too becomes 'error' for a person. Every step writes one CLAIM audit row (ids, states, attempt).
 """
 import json
 import os
 import time
 
-from . import clearinghouse, coding, db, x12
+from psycopg.types.json import Jsonb
 
-QUEUE, PROCESSING = "claims", "claims:processing"
+from . import clearinghouse, coding, config, db, x12
+
+QUEUE = "claims"                                                 # Redis list used only as a wake-up signal
+POLL_SECONDS = float(os.environ.get("CLAIM_POLL_SECONDS", "10"))   # longest a claim waits when Redis is down
+LEASE_SECONDS = int(os.environ.get("CLAIM_LEASE_SECONDS", "300"))  # a submit() must finish within this
+MAX_ATTEMPTS = int(os.environ.get("CLAIM_MAX_ATTEMPTS", "5"))      # "not sent" retries before a person is asked
+BACKOFF_SECONDS = float(os.environ.get("CLAIM_BACKOFF_SECONDS", "30"))  # 30 s, 60 s, 2 min, 4 min, ...
+
 CLAIM_SQL = """
-SELECT b.*, e.date_of_service, e.patient_id, p.first_name, p.last_name, p.dob, p.sex, p.insurance_payer_id,
+SELECT b.*, b.next_attempt_at <= now() AS due, b.lease_until < now() AS lease_over,
+       e.date_of_service, e.patient_id, p.first_name, p.last_name, p.dob, p.sex, p.insurance_payer_id,
        p.insurance_member_id, c.name AS clinic_name, c.npi AS clinic_npi, c.tax_id, c.address_line,
        c.city, c.state, c.zip, u.full_name AS provider_name, u.npi AS provider_npi
 FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id)
@@ -20,63 +38,137 @@ JOIN patients p USING (patient_id, clinic_id) JOIN clinics c ON c.clinic_id = b.
 JOIN users u ON u.user_id = e.provider_id WHERE b.claim_id = %s FOR UPDATE OF b"""
 
 
+def _db():
+    """The worker's own role (ehr_worker, migration 009): the only role that may list due claims across clinics
+    (claim_jobs_due); every claim it reads or changes is still behind that clinic's RLS."""
+    if not config.WORKER_DATABASE_URL:
+        raise RuntimeError("WORKER_DATABASE_URL is not set (the billing worker connects as role ehr_worker)")
+    if config.mode() == "production" and config.dev_credentials(config.WORKER_DATABASE_URL):
+        raise RuntimeError("production cannot use the development password of ehr_worker: set a managed one "
+                           "(ALTER ROLE ehr_worker PASSWORD ...) and put it in WORKER_DATABASE_URL")
+    return config.WORKER_DATABASE_URL
+
+
 def redis_client():
     import redis
     return redis.Redis.from_url(os.environ.get("REDIS_URL", "redis://localhost:6379/0"),
-                                  decode_responses=True, socket_timeout=30)  # longer than the 5 s BLMOVE wait
+                                  decode_responses=True, socket_timeout=POLL_SECONDS + 5)
 
 
 def enqueue(clinic_id, claim_id, r=None):
-    """Called after the sign transaction commits. If Redis is down the claim stays 'pending'."""
+    """Called after the sign/approve/resubmit transaction commits: nudge the worker. The claim is already durable as
+    'pending'; if Redis is down nothing is lost, the worker's next poll picks it up."""
     try:
         (r or redis_client()).lpush(QUEUE, json.dumps({"clinic_id": str(clinic_id), "claim_id": str(claim_id)}))
     except Exception as exc:
-        print("billing queue unavailable, claim stays pending:", claim_id, exc)
+        print("billing nudge not sent (Redis unavailable); the worker's poll will pick the claim up:", claim_id, exc)
         return False
-    with db.scoped(clinic_id, "") as conn:
+    with db.scoped(clinic_id, "") as conn:   # 'queued' = a worker was told; 'pending' = it will find it by polling
         conn.execute("UPDATE billing_claims SET clearinghouse_status = 'queued' WHERE claim_id = %s "
                      "AND clearinghouse_status = 'pending'", (claim_id,))
     return True
 
 
+def _event(conn, claim_id, frm, to, attempt, **extra):
+    """One CLAIM audit row per transition. No PHI: states, attempt number, the kind of failure."""
+    conn.execute("INSERT INTO audit_logs (clinic_id, user_id, action, table_name, record_id, detail) "
+                 "VALUES (current_clinic(), current_app_user(), 'CLAIM', 'billing_claims', %s, %s)",
+                 (str(claim_id), Jsonb({"from": frm, "to": to, "attempt": attempt, **extra})))
+
+
+def _task(conn, c, title, detail):
+    conn.execute("INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, role, detail) "
+                 "VALUES (current_clinic(), %s, %s, 'claim-rejected', %s, 'biller', %s)",
+                 (c["patient_id"], c["encounter_id"], title, detail))
+
+
+def _fail(conn, c, attempt, detail, kind):
+    """Stop: the claim becomes 'error' and a biller task says why. A person resubmits it."""
+    conn.execute("UPDATE billing_claims SET clearinghouse_status = 'error', status_detail = %s, last_error = %s, "
+                 "lease_until = NULL WHERE claim_id = %s", (detail, detail, c["claim_id"]))
+    _event(conn, c["claim_id"], c["clearinghouse_status"], "error", attempt, failure=kind)
+    _task(conn, c, "Claim error: needs a person", f"{detail} Fix the cause, then resubmit it from Claims.")
+
+
 def process(clinic_id, claim_id, house=None):
-    """Build and submit one claim; record the outcome on the claim.
-    The claim row is locked (FOR UPDATE) for the whole attempt, so two workers, or a job queued twice, can never
-    submit it twice: the second one waits, then sees it is no longer pending and stops. 'error' is not retried
-    here: a person resubmits it (the clearinghouse may have received a file before the error)."""
-    with db.scoped(clinic_id, "") as conn:
+    """One attempt at one claim (see the module notes). Returns the claim's new status, or None if there was nothing
+    to do (unknown, not due, already sent, waiting for review or for a person). The lease step locks the claim row,
+    so two workers (or a job seen twice) never both start an attempt: the second waits, then finds it taken."""
+    # 1. lease
+    with db.scoped(clinic_id, "", _db()) as conn:
         c = conn.execute(CLAIM_SQL, (claim_id,)).fetchone()
-        if not c or c["clearinghouse_status"] not in ("pending", "queued"):
-            return None   # unknown, already sent, in review, or failed and waiting for a person: never submit twice
+        if not c:
+            return None
+        if c["clearinghouse_status"] == "submitting":
+            if not c["lease_over"]:
+                return None   # another worker is submitting it right now
+            _fail(conn, c, c["attempts"], "The worker stopped during submission (attempt "
+                  f"{c['attempts']}); the clearinghouse may or may not have received it. Check there before "
+                  "resubmitting.", "lease expired")
+            return "error"
+        if c["clearinghouse_status"] not in ("pending", "queued") or not c["due"]:
+            return None
+        attempt = c["attempts"] + 1
         first, _, last = c["provider_name"].partition(" ")
         c.update(provider_first=first, provider_last=last or first)
         control = conn.execute("SELECT nextval('x12_control_seq')").fetchone()["nextval"]
-        try:   # anything that goes wrong for THIS claim (no coding set for its date, adapter refused) is its error
+        try:   # a claim that cannot be built (no coding set for its date, bad data) can never succeed: no retry
             c["fees"] = coding.resource(c["date_of_service"])["fees"]
             edi = x12.build_837p(c, control)
-            res = (house or clearinghouse.get()).submit(str(claim_id), edi)
-            status, ref, detail, a999, a277 = res.status, res.reference, res.detail, res.ack_999, res.ack_277ca
         except Exception as exc:
-            status, ref, detail, a999, a277 = "error", None, str(exc)[:500], None, None
-        conn.execute("UPDATE billing_claims SET clearinghouse_status = %s, clearinghouse_ref = %s, "
-                     "status_detail = %s, ack_999 = %s, ack_277ca = %s, "
-                     "submitted_at = CASE WHEN %s = 'error' THEN submitted_at ELSE now() END WHERE claim_id = %s",
-                     (status, ref, detail, a999, a277, status, claim_id))
-        if status == "accepted":
+            _fail(conn, c, attempt, f"Claim could not be built: {str(exc)[:400]}", "build")
+            return "error"
+        conn.execute("UPDATE billing_claims SET clearinghouse_status = 'submitting', attempts = %s, "
+                     "last_attempt_at = now(), lease_until = now() + make_interval(secs => %s) WHERE claim_id = %s",
+                     (attempt, LEASE_SECONDS, claim_id))
+        _event(conn, claim_id, c["clearinghouse_status"], "submitting", attempt)
+
+    # 2. send (nothing locked, no transaction open)
+    retry = ambiguous = None
+    try:
+        res = (house or clearinghouse.get()).submit(str(claim_id), edi)
+    except clearinghouse.NotSent as exc:
+        retry = str(exc)[:400] or "not sent"
+    except Exception as exc:
+        ambiguous = f"{type(exc).__name__}: {str(exc)[:400]}"
+
+    # 3. record, only if this attempt still owns the claim
+    with db.scoped(clinic_id, "", _db()) as conn:
+        c = conn.execute(CLAIM_SQL, (claim_id,)).fetchone()
+        if not c or c["clearinghouse_status"] != "submitting" or c["attempts"] != attempt:
+            return None   # the lease ran out and the claim was handed to a person meanwhile: leave it to them
+        if ambiguous:
+            _fail(conn, c, attempt, f"Submission failed and may have reached the clearinghouse ({ambiguous}). "
+                  "Check there before resubmitting.", "ambiguous")
+            return "error"
+        if retry:
+            if attempt >= MAX_ATTEMPTS:
+                _fail(conn, c, attempt, f"Not sent after {attempt} attempts; last: {retry}.", "gave up")
+                return "error"
+            wait = BACKOFF_SECONDS * 2 ** (attempt - 1)
+            conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', lease_until = NULL, "
+                         "last_error = %s, status_detail = %s, next_attempt_at = now() + make_interval(secs => %s) "
+                         "WHERE claim_id = %s", (retry, f"Not sent (attempt {attempt}): {retry}. Retrying automatically.",
+                                                  wait, claim_id))
+            _event(conn, claim_id, "submitting", "pending", attempt, failure="not sent", retry_in_s=wait)
+            return "pending"
+        conn.execute("UPDATE billing_claims SET clearinghouse_status = %s, clearinghouse_ref = %s, status_detail = %s, "
+                     "ack_999 = %s, ack_277ca = %s, submitted_at = now(), lease_until = NULL WHERE claim_id = %s",
+                     (res.status, res.reference, res.detail, res.ack_999, res.ack_277ca, claim_id))
+        _event(conn, claim_id, "submitting", res.status, attempt)
+        if res.status == "accepted":
             conn.execute("UPDATE encounters SET status = 'billed' WHERE encounter_id = %s", (c["encounter_id"],))
-        elif status in ("rejected", "error"):   # a person must see it, it never just sits in a status column
-            conn.execute("INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, role, detail) "
-                         "VALUES (current_clinic(), %s, %s, 'claim-rejected', %s, 'biller', %s)",
-                         (c["patient_id"], c["encounter_id"], f"Claim {status} by clearinghouse",
-                          f"{detail or ''} Fix the claim, then resubmit it from Claims.".strip()))
-    return status
+        elif res.status == "rejected":   # a person must see it, it never just sits in a status column
+            _task(conn, c, "Claim rejected by clearinghouse",
+                  f"{res.detail or ''} Fix the claim, then resubmit it from Claims.".strip())
+    return res.status
 
 
 def system_task(clinic_id, title, detail):
     """A job failed outside any one claim (e.g. the database was down): admin's system queue. One open task per
     title, so a job retried every few seconds does not flood the queue."""
     try:
-        with db.scoped(clinic_id, "") as conn:
+        with db.scoped(clinic_id, "", _db()) as conn:
             conn.execute("INSERT INTO tasks (clinic_id, kind, title, role, detail) SELECT current_clinic(), 'system', "
                          "%s, 'admin', %s WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE kind = 'system' AND status = 'open' "
                          "AND title = %s)", (title, detail[:500], title))
@@ -84,25 +176,47 @@ def system_task(clinic_id, title, detail):
         print("could not record system task:", exc)
 
 
-def run():
-    r = redis_client()
-    for job in r.lrange(PROCESSING, 0, -1):      # left over from a crash: put back in the queue
-        r.lmove(PROCESSING, QUEUE, "RIGHT", "LEFT")
-    print("billing worker waiting for claims")
-    while True:
-        job = r.blmove(QUEUE, PROCESSING, 5, "RIGHT", "LEFT")
-        if not job:
-            continue
-        j = json.loads(job)
+def run_once(house=None, limit=50):
+    """Work every claim that is due now, oldest first. Returns [(claim_id, outcome)]. A failure of one job (e.g.
+    the database went away mid-step) is logged and left for the next pass: the claim is still in the database."""
+    with db.connect(_db()) as conn, conn.transaction():
+        jobs = conn.execute("SELECT * FROM claim_jobs_due(%s)", (limit,)).fetchall()
+    out = []
+    for j in jobs:
         try:
-            print(j["claim_id"], process(j["clinic_id"], j["claim_id"]))
-        except Exception as exc:   # DB down etc.: keep the job, retry shortly
+            out.append((str(j["claim_id"]), process(j["clinic_id"], j["claim_id"], house)))
+        except Exception as exc:
             print("retry later:", j["claim_id"], exc)
             system_task(j["clinic_id"], f"Billing job for claim {j['claim_id']} failed, retrying", str(exc))
-            r.lmove(PROCESSING, QUEUE, "RIGHT", "LEFT")
-            time.sleep(5)
+            out.append((str(j["claim_id"]), None))
+    return out
+
+
+def wait_for_nudge(r):
+    """Sleep until a claim is signed (Redis nudge) or POLL_SECONDS pass. Without Redis: just sleep."""
+    try:
+        if r.blpop(QUEUE, timeout=POLL_SECONDS):
+            r.delete(QUEUE)   # one pass handles every due claim; older nudges are redundant
+        return True
+    except Exception as exc:
+        print("Redis unavailable, polling the database every", POLL_SECONDS, "s:", exc)
+        time.sleep(POLL_SECONDS)
+        return False
+
+
+def run():
+    _db()   # refuse to start without the worker's own database role
+    r = redis_client()
+    print("billing worker: polling Postgres every", POLL_SECONDS, "s, woken early by Redis when available")
+    while True:
+        try:
+            done = run_once()
+        except Exception as exc:   # database unreachable: nothing was lost, try again shortly
+            print("database unavailable, retrying:", exc)
+            time.sleep(POLL_SECONDS)
             continue
-        r.lrem(PROCESSING, 1, job)
+        if not any(outcome for _, outcome in done):   # nothing moved: wait instead of spinning
+            wait_for_nudge(r)
 
 
 if __name__ == "__main__":
