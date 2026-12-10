@@ -401,7 +401,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   PWA (sign-in + MFA, worklist, visit screen; in-browser Whisper `onnx-community/whisper-base.en` via transformers.js in
   a worker, WebGPU or WASM). Billing: sign -> Redis queue (after commit) -> `app.worker`
   -> `x12.py` 837P -> `clearinghouse.py` (stub writes outbox/*.837; Waystar slot raises until contracted) -> claim status
-  on the Claims page. `pytest` runs against a real Postgres (`EHR_TEST_ADMIN_URL`). Not HIPAA-compliant by code alone: see ehr/README.md.
+  on the Claims page. `pytest` runs against a real Postgres (`EHR_TEST_ADMIN_URL`). Public demo: `NEXT_PUBLIC_DEMO=1`
+  builds ehr/web as a static site with a fake backend in the browser (`lib/demo.ts`), deployed to GitHub Pages by
+  `.github/workflows/pages.yml`; the visit page is `/visit?id=` (static hosting has no `[id]` routes). Not HIPAA-compliant by code alone: see ehr/README.md.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's

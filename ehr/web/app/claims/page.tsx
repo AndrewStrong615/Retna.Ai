@@ -1,7 +1,7 @@
 "use client";
 // Billing: each signed visit's claim and where it is with the clearinghouse (stub in dev).
 import { useEffect, useState } from "react";
-import { api } from "@/lib/api";
+import { api, BASE } from "@/lib/api";
 
 type Claim = { claim_id: string; first_name: string; last_name: string; date_of_service: string; total_charges: string;
   clearinghouse_status: string; clearinghouse_ref: string | null; status_detail: string | null; cpt_codes: { code: string; modifiers: string[] }[] };
@@ -18,7 +18,7 @@ export default function Claims() {
   }, []);
   return (
     <main>
-      <a href="/worklist" className="muted">Back to today</a>
+      <a href={BASE + "/worklist"} className="muted">Back to today</a>
       <h1>Claims</h1>
       {err && <p className="bad">{err}</p>}
       <div className="card">

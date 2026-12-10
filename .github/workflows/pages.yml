@@ -1,0 +1,31 @@
+# Publishes the EHR's browser-only DEMO (ehr/web with NEXT_PUBLIC_DEMO=1: made-up patients, fake backend in
+# the browser, no server) to GitHub Pages: https://andrewstrong615.github.io/Retna.Ai/
+# One-time setup (done 2026-12-09): repo Settings -> Pages -> Source: "GitHub Actions".
+name: Publish EHR demo
+on:
+  push:
+    branches: [claude/new-session-y2tfsa]
+    paths: ['ehr/web/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency: { group: pages, cancel-in-progress: true }
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: { name: github-pages, url: '${{ steps.deploy.outputs.page_url }}' }
+    defaults: { run: { working-directory: ehr/web } }
+    env: { NEXT_PUBLIC_DEMO: '1', NEXT_PUBLIC_BASE_PATH: /Retna.Ai }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm, cache-dependency-path: ehr/web/package-lock.json }
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: ehr/web/out }
+      - id: deploy
+        uses: actions/deploy-pages@v4

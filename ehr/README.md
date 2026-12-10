@@ -66,6 +66,14 @@ Tests (real Postgres, drops/recreates database `ehr_test`):
 
     EHR_TEST_ADMIN_URL=postgresql://postgres:postgres@localhost/postgres python -m pytest -q tests
 
+## Public demo (GitHub Pages)
+
+https://andrewstrong615.github.io/Retna.Ai/ is a browser-only demo: `NEXT_PUBLIC_DEMO=1` builds ehr/web as a static
+site whose API calls go to `lib/demo.ts` (made-up patients in localStorage, the mock scribe, a pretend clearinghouse
+that accepts each claim after ~4 s). No server, no database, no real MFA: any password and any 6 digits work.
+Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the default branch. To try it locally:
+`NEXT_PUBLIC_DEMO=1 npm run build`, then serve `out/`.
+
 ## How the safeguards work
 
 - **Tenant isolation**: every table carries `clinic_id`; RLS policy `clinic_id = current_clinic()`. The API

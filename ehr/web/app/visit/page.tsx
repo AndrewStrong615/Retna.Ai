@@ -1,8 +1,8 @@
 "use client";
 // The 45-second visit: tech vitals -> doctor dictates (in-browser Whisper) -> Process
 // (de-identified text to the scribe model) -> review the note and codes -> Sign.
-import { use, useCallback, useEffect, useRef, useState } from "react";
-import { api, role, type Role } from "@/lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, BASE, role, type Role } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
 
 const EXAM: [string, string][] = [
@@ -16,8 +16,9 @@ type Note = {
   billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
 };
 
-export default function Visit({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = use(params);
+export default function Visit() {
+  const [id, setId] = useState(""); // from ?id=, read after mount
+  useEffect(() => setId(new URLSearchParams(location.search).get("id") ?? ""), []);
   const [me, setMe] = useState<Role | null>(null); // read after mount (sessionStorage is client-only)
   useEffect(() => setMe(role()), []);
   const [enc, setEnc] = useState<any>(null);
@@ -36,7 +37,7 @@ export default function Visit({ params }: { params: Promise<{ id: string }> }) {
       setEnc(e);
       setVitals(Object.fromEntries(VITALS.map((k) => [k, e.findings?.[k]?.toString() ?? ""])));
     }).catch((x) => setMsg({ text: x.message, cls: "bad" }));
-  useEffect(() => void load(), [id]);
+  useEffect(() => void (id && load()), [id]);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(t);
@@ -104,7 +105,7 @@ export default function Visit({ params }: { params: Promise<{ id: string }> }) {
     <main>
       <div className="row" style={{ justifyContent: "space-between" }}>
         <div>
-          <a href="/worklist" className="muted">Back to today</a>
+          <a href={BASE + "/worklist"} className="muted">Back to today</a>
           <h1 style={{ marginBottom: 0 }}>{enc.last_name}, {enc.first_name}</h1>
           <span className="muted">DOB {enc.dob} · {enc.date_of_service} · </span><span className="pill">{enc.status}</span>
         </div>

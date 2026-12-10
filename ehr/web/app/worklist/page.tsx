@@ -1,7 +1,7 @@
 "use client";
 // Today's visits, plus patient search to queue a new one.
 import { useEffect, useState } from "react";
-import { api, role, type Role } from "@/lib/api";
+import { api, go, role, type Role } from "@/lib/api";
 
 type Enc = { encounter_id: string; first_name: string; last_name: string; status: string; chief_complaint: string | null };
 type Patient = { patient_id: string; first_name: string; last_name: string; dob: string };
@@ -28,7 +28,7 @@ export default function Worklist() {
   async function startVisit(p: Patient) {
     try {
       const e = await api("/encounters", { body: { patient_id: p.patient_id, provider_id: me === "provider" ? undefined : provider } });
-      location.href = `/visit/${e.encounter_id}`;
+      go(`/visit?id=${e.encounter_id}`);
     } catch (x: any) {
       setErr(x.message);
     }
@@ -39,8 +39,8 @@ export default function Worklist() {
       <div className="row" style={{ justifyContent: "space-between" }}>
         <h1>Today</h1>
         <div className="row">
-          {me !== "technician" && <button onClick={() => (location.href = "/claims")}>Claims</button>}
-          <button onClick={() => (sessionStorage.clear(), (location.href = "/"))}>Sign out</button>
+          {me !== "technician" && <button onClick={() => go("/claims")}>Claims</button>}
+          <button onClick={() => (sessionStorage.clear(), go("/"))}>Sign out</button>
         </div>
       </div>
       {err && <p className="bad">{err}</p>}
@@ -48,7 +48,7 @@ export default function Worklist() {
         <h2>Visits</h2>
         {visits.length === 0 && <p className="muted">No visits yet today.</p>}
         {visits.map((v) => (
-          <button key={v.encounter_id} onClick={() => (location.href = `/visit/${v.encounter_id}`)}>
+          <button key={v.encounter_id} onClick={() => go(`/visit?id=${v.encounter_id}`)}>
             <span>{v.last_name}, {v.first_name} <span className="muted">{v.chief_complaint ?? ""}</span></span>
             <span className="pill">{v.status}</span>
           </button>
