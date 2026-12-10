@@ -40,7 +40,8 @@ export default function Claims() {
             {rows.map((r) => (
               <tr key={r.claim_id}>
                 <td>{r.date_of_service}</td><td>{r.last_name}, {r.first_name}</td><td>{codes(r)}</td><td>${r.total_charges}</td>
-                <td><span className={"pill " + (CLS[r.clearinghouse_status] ?? "")}>{r.clearinghouse_status}</span></td>
+                <td><span className={"pill " + (CLS[r.clearinghouse_status] ?? "")}>{r.clearinghouse_status}</span>
+                  {r.environment !== "production" && <div className="muted" title={r.coding_version ?? ""}>TEST claim: not sent to a payer</div>}</td>
                 <td className="muted">{r.ack_999 && <div>999: {r.ack_999}</div>}{r.ack_277ca && <div>277CA: {r.ack_277ca}</div>}
                   {r.paid_amount != null && <div>paid ${r.paid_amount}, patient owes ${r.patient_responsibility}</div>}
                   {r.denial_code && <div className="bad">denied {r.denial_code}</div>}{r.status_detail && <div>{r.status_detail}</div>}</td>

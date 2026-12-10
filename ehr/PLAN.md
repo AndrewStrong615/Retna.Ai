@@ -24,9 +24,11 @@ interface + stub + tests, no real network; **missing**.
 | Orders, Rx drafts, follow-up (8, 10) | partial | orders (imaging/procedures), medication drafts and follow-up come from dictation, are reviewed, and become tasks / recalls / medications at sign. eRx: adapter only (status "not transmitted"). |
 | Clinical decision support (11) | partial | allergy vs drug (incl. sulfa class), timolol with asthma/COPD, IOP disagreement, overdue recall; rule table versioned. No maintained knowledge base. |
 | Imaging (9) | partial | studies ordered/read per eye; no image storage (S3/DICOM) yet. |
-| Coding + NCCI (13) | partial | deterministic checks (visit code, laterality, demo NCCI pairs); fees and NCCI table are demo subsets, not the CMS files. |
+| Coding + NCCI (13) | partial | versioned rule set by date of service (`coding_data/`), deterministic checks (visit code, laterality, NCCI pairs, unknown ICD-10, code without fee); the shipped set is a demo subset marked not authoritative. Payer-specific rules: missing. AI suggests, rules check, physician signs, biller approves flagged claims, submission is a separate status. |
 | Claims lifecycle (13) | adapter | sign -> policy: clean claims auto-queued, flagged ones to biller review -> 837P -> stub clearinghouse -> 999 + 277CA tracked -> 835 remit; one claim per encounter (idempotent). |
-| Telemetry (24) | done | physician seconds, edits, uncertain items per signed visit; Reports page: median, % under 60 s. No PHI in metrics. |
+| Telemetry (24) | partial | per visit, measured in the browser: active input, dictation, review, idle and background seconds; open-to-context, dictation start, first words, stop-to-final-text and structuring latencies; edits and typed entries. Reports: medians. Not yet measured on real visits, so the under-60 s goal is unproven. |
+| Signing safety (hardening, 2026-12-10) | done | server-side re-review at Sign (`signing.py`), provenance and corrections stored, DB triggers lock signed visits, draft version required, provisional drafts never stored. |
+| CI (hardening) | done | `.github/workflows/ehr-ci.yml`: backend tests on Postgres 16, web typecheck + build, browser e2e of the demo. Required-check setting is a repo admin step. No linter configured yet. |
 | Patient portal (14) | missing | phase 8. |
 | Interoperability: FHIR, HL7, C-CDA, DICOM, migration (15) | missing | phase 8-9. |
 | Production hardening (9) | missing | phase 9: hosting, KMS, backups, monitoring, BAAs, policies. |

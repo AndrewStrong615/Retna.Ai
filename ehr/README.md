@@ -53,11 +53,27 @@ from huggingface.co into the browser cache; after that, speech is transcribed on
 To avoid even that download, host the model files yourself (transformers.js `env.localModelPath`). Without a microphone,
 type the dictation into the same box. The microphone needs https (or localhost).
 
+Modes (`APP_MODE`): `development` (default), `demo`, `test` or `production`. The API refuses to start in production with
+the mock scribe, the stub clearinghouse, the demo coding subset, a JWT secret under 32 characters, or without
+`AI_PHI_APPROVED=1` (the person deploying confirms the AI vendor arrangement, e.g. a BAA, covers PHI). `GET /status`
+says which parts are simulated; the visit screen labels a mock draft "Simulated draft: keyword parser, not AI" and the
+Claims page labels every stub claim "TEST claim: not sent to a payer".
+
 Scribe: `SCRIBE_PROVIDER=mock` (default) is an offline keyword parser for demos. `SCRIBE_PROVIDER=anthropic` sends the
 de-identified text to Claude (`SCRIBE_MODEL`, default `claude-sonnet-5-5`; needs `ANTHROPIC_API_KEY` or `ant auth login`)
 with the blueprint's prompt and a pydantic schema (structured outputs), and opts into Anthropic's server-side refusal
-fallback. Either way `scribe.check()` re-applies the coding rules in code (laterality modifier on lateral procedures,
+fallback. Timeout `SCRIBE_TIMEOUT_S` (60), 2 SDK retries; every failure (timeout, rate limit, network, credentials,
+refusal, reply not matching the schema) is shown to the physician as a named error with the dictation kept on screen,
+and never answered with mock output. Each draft stores the model that served it, `scribe.PROMPT_VERSION` and whether it
+was simulated. While the physician talks, the screen asks for a provisional draft (`/process?provisional=true`): shown
+as "Provisional", never stored, never signable; "Done" makes the stored draft that Sign must name (`draft_version`).
+Either way `scribe.check()` re-applies the coding rules in code (laterality modifier on lateral procedures,
 valid visit code, NCCI pairs) and `/sign` refuses a claim that fails them.
+
+Coding rules are data: `app/coding_data/demo-2026.json` (`CODING_RESOURCES=demo`) holds the visit codes, lateral
+procedures, NCCI pairs, fees and known ICD-10 codes, with a version and the dates of service it covers. It is a small
+demo subset, marked not authoritative on every claim; a licensed set (CMS NCCI files, AMA CPT, CDC ICD-10-CM, the
+clinic's fees) replaces the file, not the code. A date of service no set covers is refused.
 
 Billing: signing a visit creates the claim and, after the commit, pushes it onto the Redis queue. `app.worker` turns it
 into an X12 837P (005010X222A1, test indicator `T`) and hands it to the clearinghouse interface. `CLEARINGHOUSE=stub`
@@ -69,6 +85,13 @@ The Claims page (biller/admin/provider) shows each claim's status.
 Tests (real Postgres, drops/recreates database `ehr_test`):
 
     EHR_TEST_ADMIN_URL=postgresql://postgres:postgres@localhost/postgres python -m pytest -q tests
+
+`tests/test_signing.py` (what may be signed), `test_rbac.py` (every role, every tenant, API and database),
+`test_ai_modes.py` (AI failures, modes, de-identification, coding), `test_lifecycle.py` (the brief's 24-step day).
+Browser end to end on the demo build: `NEXT_PUBLIC_DEMO=1 NEXT_PUBLIC_BASE_PATH=/Retna.Ai npm run build`, serve `out/`
+as `/Retna.Ai`, then `node e2e/demo.js` (needs `playwright`). `.github/workflows/ehr-ci.yml` runs all three on every
+pull request; to block merging on a failure, a repo admin marks its jobs as required checks (branch protection).
+Speed: `python bench.py` (5,000 synthetic patients, 20 visits; medians per step).
 
 ## Public demo (GitHub Pages)
 
@@ -93,6 +116,20 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   phones, e-mails, SSNs, long ID numbers, street addresses, URLs and ages 90+. The review screen shows exactly what was
   sent. Pattern masking can miss things (a relative's name), so the LLM vendor still needs a BAA.
 - **Transactions**: each request commits before its response is sent; any error rolls back data and audit rows.
+- **Signing** (`signing.py`): the server re-derives every review item from the draft it stored and the original
+  dictation, and compares the physician's final note with it. Only acknowledgements of items that are really open
+  count; editing a flagged field does not clear it; clearing a finding drops only that finding's own items; a final
+  value that differs from the technician's is a contradiction; an assessment is required. The signed note stores each
+  finding's source (dictation with its quote, chart, or physician) and every correction. In the database, a signed
+  visit's findings cannot be updated or deleted and the visit cannot be reopened (triggers); notes are insert-only.
+- **Roles**: `/tasks` shows the caller's own queue (only an admin may ask for another role's). Billers and the front
+  desk get a chart with their sections only (no notes, problems, imaging); billers cannot open encounters or the
+  schedule. SIGN, AMEND, APPROVE and admin reads of the audit trail and reports are audit events with non-PHI metadata.
+- **Nothing disappears**: failures become tasks with an owner role, an explanation and a resolution note: insurance not
+  verified (front desk), claim rejected or denied (biller), overridden allergy alert (clinical staff), prescription not
+  sent (technician), no follow-up in the plan (front desk), failed billing job (admin, `system`).
+- **Speech**: the real app transcribes on the device (Whisper in the browser; only the model weights are downloaded).
+  The browser's own speech recognition (Chrome sends audio to Google) is used only in the demo build, never with PHI.
 
 ## Not covered by code (needed before any real patient)
 

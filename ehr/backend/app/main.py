@@ -563,12 +563,13 @@ class Telemetry(BaseModel):
     """Measured in the browser, no PHI. Seconds are split so the target is about software time, not patient care:
     active = the physician touching/typing on this screen while it is visible; dictation = microphone on (that is
     talking to/about the patient, not software work); review = from the draft appearing to Sign; idle = visible but
-    untouched. Latencies in ms."""
+    untouched; background = tab hidden. Latencies in ms."""
     model_config = ConfigDict(extra="forbid")
     active_seconds: int = Field(ge=0, le=36000)
     dictation_seconds: int = Field(0, ge=0, le=36000)
     review_seconds: int = Field(0, ge=0, le=36000)
     idle_seconds: int = Field(0, ge=0, le=36000)
+    background_seconds: int = Field(0, ge=0, le=36000)   # tab hidden (another window, another patient)
     open_to_context_ms: int | None = Field(None, ge=0, le=600000)
     dictation_start_ms: int | None = Field(None, ge=0, le=600000)
     partial_latency_ms: int | None = Field(None, ge=0, le=600000)
@@ -804,7 +805,7 @@ def approve_claim(claim_id: UUID, background: BackgroundTasks, user=Depends(auth
     return c
 
 
-TELEMETRY_KEYS = ("active_seconds", "dictation_seconds", "review_seconds", "idle_seconds", "open_to_context_ms",
+TELEMETRY_KEYS = ("active_seconds", "dictation_seconds", "review_seconds", "idle_seconds", "background_seconds", "open_to_context_ms",
                   "dictation_start_ms", "partial_latency_ms", "final_transcript_ms", "structuring_ms", "edits",
                   "manual_entries")
 

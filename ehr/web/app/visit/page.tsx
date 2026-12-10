@@ -2,6 +2,9 @@
 // The physician's one screen: prepared context (left), measurements and alerts (header), dictation,
 // the structured draft with every uncertain item flagged, and Review & Sign. Nothing is saved to the
 // chart until Sign; the server re-checks every open item, so the browser cannot skip one.
+// While the physician talks, a provisional draft is built in the background (never stored, never signable);
+// "Done" makes the real draft. Timing is measured here (active input, dictation, review, idle, background)
+// and sent with the signature; no PHI in it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, link, qs, role, type Role } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
@@ -20,7 +23,7 @@ type Code = { code: string; description: string; modifiers: string[] };
 type Item = { kind: string; field: string | null; message: string };
 type Alert = { id: string; severity: string; message: string; source: string };
 type Note = {
-  sent_to_llm: string; model: string; findings: Record<string, string | null>; problems: string[]; total_charges: number;
+  sent_to_llm: string; model: string; draft_version: number | null; simulated: boolean; provisional?: boolean; findings: Record<string, string | null>; problems: string[]; total_charges: number;
   review: Item[]; alerts: Alert[]; evidence: { field: string; quote: string }[];
   orders: { kind: string; title: string; eye: string }[]; medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
   billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
@@ -28,6 +31,8 @@ type Note = {
 const BLOCKING = ["uncertain", "contradiction", "unsupported", "laterality"];
 const itemId = (i: Item) => `${i.kind}:${i.field ?? "-"}`;
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+const empty = (v: unknown) => v == null || v === "";
+const IDLE_AFTER_MS = 15000;   // no touch/typing for this long while visible = idle, not active work
 
 export default function Visit() {
   const [id, setId] = useState("");
@@ -41,18 +46,39 @@ export default function Visit() {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [amend, setAmend] = useState("");
-  // Physician time: counted while this page is visible, from opening the visit to signing (sent with the signature).
-  const active = useRef(0);
+  // Telemetry (sent with the signature). active = touching/typing on this visible page; dictation = microphone on;
+  // review = draft on screen; idle = visible, untouched; background = tab hidden. Latencies in ms.
+  const tm = useRef({ active: 0, dictation: 0, review: 0, idle: 0, background: 0, manual: 0, lastInput: 0, openedAt: 0,
+    contextMs: null as number | null, startAt: 0, startMs: null as number | null, partialMs: null as number | null,
+    stopAt: 0, finalMs: null as number | null, structMs: null as number | null });
   const [secs, setSecs] = useState(0);
+  const [prov, setProv] = useState<Note | null>(null);
+  const draftFindings = useRef<Record<string, string | null>>({});
   const [next, setNext] = useState<any>(null);
   const [recSecs, setRecSecs] = useState(0);
 
-  useEffect(() => { setId(qs("id")); setMe(role()); }, []);
-  const load = () => api(`/encounters/${id}`).then(setEnc).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+  useEffect(() => {
+    setId(qs("id")); setMe(role()); tm.current.openedAt = tm.current.lastInput = performance.now();
+    const touched = () => { tm.current.lastInput = performance.now(); };
+    addEventListener("pointerdown", touched); addEventListener("keydown", touched);
+    return () => { removeEventListener("pointerdown", touched); removeEventListener("keydown", touched); };
+  }, []);
+  const load = () => api(`/encounters/${id}`).then((e) => {
+    tm.current.contextMs ??= Math.round(performance.now() - tm.current.openedAt);
+    setEnc(e);
+    // Reload: bring back the latest stored draft and its dictation, so nothing dictated is lost.
+    const d = [...(e.notes ?? [])].reverse().find((n: any) => n.kind === "ai_draft");
+    if (d && ["queued", "in-progress"].includes(e.status)) setNote((cur) => cur ?? (draftFindings.current = d.content.findings,
+      setTranscript((t) => t || d.transcript || ""), { ...d.content, draft_version: d.version, sent_to_llm: d.content.sent_to_llm ?? "" }));
+  }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => void (id && load()), [id]);
   const open = enc && ["queued", "in-progress"].includes(enc.status);
 
-  const onCommit = useCallback((t: string) => setTranscript((s) => (s ? s + " " : "") + t), []);
+  const onCommit = useCallback((t: string) => {
+    const c = tm.current;
+    if (c.stopAt && c.finalMs == null) c.finalMs = Math.round(performance.now() - c.stopAt);   // stop -> final text
+    setTranscript((s) => (s ? s + " " : "") + t);
+  }, []);
   // Demo: the browser's own speech recognition when present (Chrome sends audio to Google: demo only).
   // Real app: on-device Whisper, audio never leaves the device. Both hooks always run (fixed hook order).
   const whisper = useDictation(onCommit);
@@ -65,19 +91,47 @@ export default function Visit() {
 
   useEffect(() => {
     const t = setInterval(() => {
-      if (open && me === "provider" && document.visibilityState === "visible") setSecs(++active.current);
-      if (listening) setRecSecs((s) => s + 1);
+      if (!open || me !== "provider") return;
+      const c = tm.current;
+      if (document.visibilityState !== "visible") c.background++;
+      else if (listening) { c.dictation++; setRecSecs((s) => s + 1); }
+      else if (performance.now() - c.lastInput < IDLE_AFTER_MS) setSecs(++c.active);
+      else c.idle++;
+      if (note) c.review++;
     }, 1000);
     return () => clearInterval(t);
-  }, [open, me, listening]);
+  }, [open, me, listening, note]);
+  // Dictation latencies: button -> microphone live, and microphone live -> first words on screen.
+  useEffect(() => {
+    const c = tm.current;
+    if (listening && c.startAt && c.startMs == null) c.startMs = Math.round(performance.now() - c.startAt);
+    if (dict.partial && c.startAt && c.partialMs == null) c.partialMs = Math.round(performance.now() - c.startAt);
+  }, [listening, dict.partial]);
+  const startStop = () => {
+    if (listening) { tm.current.stopAt = performance.now(); dict.stop(); return; }
+    Object.assign(tm.current, { startAt: performance.now(), startMs: null, partialMs: null, stopAt: 0, finalMs: null });
+    dict.start();
+  };
+
+  // Background structuring while the physician talks: a provisional preview, never stored and never signable.
+  useEffect(() => {
+    if (!open || me !== "provider" || note || transcript.trim().length < 25) return;
+    const t = setTimeout(() => api<Note>(`/encounters/${id}/process?provisional=true`, { body: { transcript } })
+      .then((n) => setProv(n.provisional ? n : null)).catch(() => {}), 1500);
+    return () => clearTimeout(t);
+  }, [transcript, note, open, me]);
 
   async function processNote() {
-    if (listening || dict.status === "loading") dict.stop();
+    if (listening || dict.status === "loading") { tm.current.stopAt = performance.now(); dict.stop(); }
     if (!transcript.trim()) return;
     setBusy("Structuring the note...");
+    const t0 = performance.now();
     try {
+      // The final draft: checked again against the full dictation and stored; only this one can be signed.
       const n = await api<Note>(`/encounters/${id}/process`, { body: { transcript } });
-      setNote(n); setAck(new Set()); setMsg(null);
+      tm.current.structMs = Math.round(performance.now() - t0);
+      draftFindings.current = { ...n.findings };
+      setNote(n); setProv(null); setAck(new Set()); setMsg(null);
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     setBusy("");
   }
@@ -86,12 +140,14 @@ export default function Visit() {
     if (!note) return;
     setBusy("Signing...");
     try {
-      // An edited field resolves its review items: send those items' ids, as the server knows them.
-      const acknowledged = [...[...ack].filter((k) => !k.startsWith("resolved:")), ...note.review.filter((i) => ack.has(`resolved:${i.field}`)).map(itemId)];
-      const r = await api(`/encounters/${id}/sign`, { body: { acknowledged,
-        findings: note.findings, billing: note.billing, orders: note.orders, medications: note.medications,
-        follow_up: note.follow_up, metrics: { physician_seconds: active.current, edits } } });
-      setMsg({ text: `Signed in ${mmss(active.current)}. Claim ${r.claim_review.length ? "sent to billing review (" + r.claim_review.join("; ") + ")" : "queued for submission"}` +
+      // Only what the physician ticked is sent as acknowledged; the server re-derives every item itself.
+      const c = tm.current;
+      const r = await api(`/encounters/${id}/sign`, { body: { draft_version: note.draft_version, acknowledged: [...ack],
+        findings: note.findings, billing: note.billing, orders: note.orders, medications: note.medications, follow_up: note.follow_up,
+        telemetry: { active_seconds: c.active, dictation_seconds: c.dictation, review_seconds: c.review, idle_seconds: c.idle,
+          background_seconds: c.background, open_to_context_ms: c.contextMs, dictation_start_ms: c.startMs,
+          partial_latency_ms: c.partialMs, final_transcript_ms: c.finalMs, structuring_ms: c.structMs, edits, manual_entries: c.manual } } });
+      setMsg({ text: `Signed. Your active time on this visit: ${mmss(c.active)}. Claim ${r.claim_review.length ? "sent to billing review (" + r.claim_review.join("; ") + ")" : "queued for submission"}` +
         (r.recall_due ? `; follow-up due ${r.recall_due}.` : "."), cls: "ok" });
       setNote(null); load();
       // Straight on to the next patient who is ready (no trip back to the list).
@@ -112,21 +168,23 @@ export default function Visit() {
       .then((stop) => setNote((n) => n && { ...n, alerts: [...n.alerts.filter((a) => a.severity !== "stop"), ...stop] })).catch(() => {}), 400);
     return () => clearTimeout(t);
   }, [medKey]);
-  const touch = (f: string | null) => { setEdits((n) => n + 1); if (f) setAck((a) => new Set(a).add(`resolved:${f}`)); };
-  const setField = (k: string, v: string) => { touch(k); setNote((n) => n && { ...n, findings: { ...n.findings, [k]: v || null } }); };
-  const upd = (fn: (n: Note) => Note) => { touch(null); setNote((n) => n && fn(n)); };
+  // Editing never resolves a warning (the physician ticks it); clearing a finding drops that finding's own
+  // unsupported / wrong-eye / hedged items, because it is no longer documented. Same rule as the server.
+  const setField = (k: string, v: string) => { setEdits((n) => n + 1); setNote((n) => n && { ...n, findings: { ...n.findings, [k]: v || null } }); };
+  const upd = (fn: (n: Note) => Note) => { setEdits((n) => n + 1); setNote((n) => n && fn(n)); };
   const toggle = (k: string) => setAck((a) => { const b = new Set(a); b.has(k) ? b.delete(k) : b.add(k); return b; });
 
   if (!enc) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
   const f = enc.findings ?? {}, ctx = enc.context;
-  const flagged = new Set((note?.review ?? []).filter((i) => BLOCKING.includes(i.kind)).map((i) => i.field));
-  // An item is resolved when ticked, or when the physician edited that field.
-  const openItems = note ? [...note.review.filter((i) => BLOCKING.includes(i.kind) && !ack.has(itemId(i)) && !ack.has(`resolved:${i.field}`)),
-    ...note.alerts.filter((a) => a.severity === "stop" && !ack.has(a.id))] : [];
+  const cleared = (i: Item) => i.kind !== "contradiction" && !!i.field && empty(note?.findings[i.field]) && !empty(draftFindings.current[i.field]);
+  const live = (note?.review ?? []).filter((i) => BLOCKING.includes(i.kind) && !cleared(i));
+  const flagged = new Set(live.filter((i) => !ack.has(itemId(i))).map((i) => i.field));
+  const openItems = note ? [...live.filter((i) => !ack.has(itemId(i))), ...note.alerts.filter((a) => a.severity === "stop" && !ack.has(a.id)),
+    ...(empty(note.findings.assessment_text?.trim()) ? [{ message: "an assessment is required" }] : [])] : [];
   const evidence = (k: string) => note?.evidence.filter((e) => e.field === k).map((e) => e.quote).join(" | ");
   const rows = EXAM.filter(([k]) => showAll || note?.findings[`${k}_od`] || note?.findings[`${k}_os`] || flagged.has(`${k}_od`) || flagged.has(`${k}_os`));
   const signedNote = [...(enc.notes ?? [])].reverse().find((n: any) => n.kind === "signed");
-  const ackList = (k: string) => ack.has(k) || ack.has(`resolved:${k.split(":")[1]}`);
+  const ackList = (k: string) => ack.has(k);
 
   return (
     <Shell wide>
@@ -182,7 +240,7 @@ export default function Visit() {
           {open && me === "provider" && (
             <section className="card">
               <div className="row">
-                <button className={"big " + (listening ? "rec" : "primary")} onClick={() => (listening ? dict.stop() : dict.start())} disabled={dict.status === "loading"}>
+                <button className={"big " + (listening ? "rec" : "primary")} onClick={startStop} disabled={dict.status === "loading"}>
                   {listening ? "Pause" : dict.status === "loading" ? `Loading speech ${dict.progress}%` : transcript ? "Resume dictation" : "Start dictation"}
                 </button>
                 {listening && <><span className="dot" aria-label="recording" /><canvas ref={wave} className="wave" width={160} height={40} /></>}
@@ -193,20 +251,27 @@ export default function Visit() {
               <p className="muted">{useBrowser ? "Demo: your browser's speech recognition (Chrome sends audio to Google; demo patients only)." : "Speech is transcribed on this device; only de-identified text goes to the structuring service."}</p>
               {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Press the button to try again, or type below.</p>}
               {dict.status === "loading" && <p className="muted">First use downloads the speech model (~80 MB), then it is cached. Keep talking; audio is kept while it loads.</p>}
-              <textarea value={transcript} onChange={(e) => setTranscript(e.target.value)} aria-label="Dictation"
+              <textarea value={transcript} onChange={(e) => { if (!listening) tm.current.manual++; setTranscript(e.target.value); }} aria-label="Dictation"
                 placeholder="Speak naturally, e.g. Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
               {dict.partial && <p className="partial">{dict.partial}</p>}
               {busy && <p className="muted">{busy}</p>}
+              {prov && !note && (
+                <div className="alert" aria-live="polite">
+                  <b>Provisional</b> <span className="muted">(preview while you talk; not saved, cannot be signed. Press Done to make the draft.)</span>
+                  <div>{Object.entries(prov.findings).filter(([, v]) => !empty(v)).map(([k, v]) => <span key={k} className="chip">{k.replace(/_/g, " ")}: {v}</span>)}</div>
+                  {prov.review.filter((i) => BLOCKING.includes(i.kind)).length > 0 && <div className="warn">{prov.review.filter((i) => BLOCKING.includes(i.kind)).length} item(s) will need your review</div>}
+                </div>)}
             </section>
           )}
 
           {/* C/D. Structured draft, review items, codes */}
           {note && open && (
             <section className="card">
-              <div className="row between"><h2>Draft note</h2><span className="muted">{note.model}</span></div>
+              <div className="row between"><h2>Draft note <span className="muted">v{note.draft_version}</span></h2>
+                <span className={"pill " + (note.simulated ? "warn" : "")} title="What produced this draft">{note.simulated ? "Simulated draft: keyword parser, not AI" : note.model}</span></div>
               {[...note.review, ...note.alerts.map((a) => ({ kind: a.severity === "stop" ? "alert" : "info", field: a.id, message: a.message }))].map((i) => {
                 const k = i.kind === "alert" || i.kind === "info" ? i.field! : itemId(i as Item);
-                const blocking = BLOCKING.includes(i.kind) || i.kind === "alert";
+                const blocking = (BLOCKING.includes(i.kind) && !cleared(i as Item)) || i.kind === "alert";
                 return (
                   <div key={k} className={"alert " + (blocking && !ackList(k) ? "warn" : "ok")}>
                     <label className="row" style={{ color: "var(--ink)", fontSize: 15 }}>
@@ -222,7 +287,7 @@ export default function Visit() {
                     <tr key={k}>
                       <td>{(n === 0 || rows[n - 1][2] !== seg) && <div className="src" style={{ margin: 0 }}>{seg}</div>}{label}</td>
                       {["od", "os"].map((e) => {
-                        const key = `${k}_${e}`, hot = flagged.has(key) && !ack.has(`resolved:${key}`);
+                        const key = `${k}_${e}`, hot = flagged.has(key);
                         return <td key={e}><input value={note.findings[key] ?? ""} placeholder="not examined" title={evidence(key) ? "Dictated: " + evidence(key) : ""}
                           style={hot ? { borderColor: "var(--warn)", background: "var(--warn-bg)" } : undefined} aria-label={`${label} ${e.toUpperCase()}`}
                           onChange={(ev) => setField(key, ev.target.value)} /></td>;
@@ -300,7 +365,7 @@ export default function Visit() {
 
       {note && open && (
         <div className="signbar">
-          <span className={openItems.length ? "warn" : "ok"}>{openItems.length ? `${openItems.length} item${openItems.length > 1 ? "s" : ""} to resolve` : note.problems.length ? note.problems[0] : "Ready to sign"}</span>
+          <span className={openItems.length ? "warn" : "ok"}>{openItems.length ? `${openItems.length} item${openItems.length > 1 ? "s" : ""} to resolve (tick each one you have checked)` : note.problems.length ? note.problems[0] : "Ready to sign"}</span>
           <button className="primary big" onClick={sign} disabled={!!busy || openItems.length > 0}>Review &amp; Sign</button>
         </div>
       )}
