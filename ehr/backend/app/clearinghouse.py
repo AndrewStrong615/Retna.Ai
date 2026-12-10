@@ -1,18 +1,39 @@
 """Where 837 files go. One small interface so a real clearinghouse can replace the stub.
 
 CLEARINGHOUSE=stub (default): writes the file to OUTBOX_DIR and answers "accepted", nothing leaves
-the machine. A real client (e.g. Waystar) needs a signed contract and BAA, enrolment with each payer,
+the machine; eligibility (270/271), prior auth and remittance (835) answer from simple
+made-up rules. A real client (e.g. Waystar) needs a signed contract and BAA, enrolment with each payer,
 API credentials and the vendor's API spec; it then also has to read 999 / 277CA acknowledgements.
 """
+import datetime as dt
 import os
 import pathlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass
 class Result:
     status: str          # submitted | accepted | rejected
     reference: str
+    detail: str = ""
+
+
+@dataclass
+class Eligibility:            # what a 271 response boils down to for the front desk
+    active: bool
+    plan_name: str = ""
+    copay: float | None = None
+    deductible_remaining: float | None = None
+    detail: str = ""
+
+
+@dataclass
+class Remittance:             # one claim's line in an 835: paid, or denied with a CARC reason code
+    status: str               # paid | denied
+    paid_amount: float = 0.0
+    patient_responsibility: float = 0.0
+    adjustment: float = 0.0
+    denial_code: str | None = None
     detail: str = ""
 
 
@@ -26,10 +47,38 @@ class StubClearinghouse:
         path.write_text(edi)
         return Result("accepted", f"STUB-{claim_id[:8]}", f"stub: written to {path}, not sent anywhere")
 
+    def eligibility(self, patient_id: str, edi270: str, member_id: str | None) -> Eligibility:
+        """Pretend payer: coverage is active unless the member ID is missing or starts with X."""
+        self.outbox.mkdir(parents=True, exist_ok=True)
+        (self.outbox / f"elig-{patient_id}.270").write_text(edi270)
+        if not member_id or member_id.upper().startswith("X"):
+            return Eligibility(False, detail="stub 271: no active coverage found for this member ID")
+        return Eligibility(True, "DEMO PPO (stub)", 40.0, 250.0, "stub 271: not a real payer response")
+
+    def prior_auth(self, cpt_code: str, drug: str | None) -> tuple[str, str | None]:
+        """Pretend payer portal: approves everything except 'step therapy' brand drugs tried first."""
+        if drug and drug.lower() in {"eylea hd", "vabysmo"}:
+            return "denied", None   # many plans want bevacizumab (Avastin) tried first
+        return "approved", f"PA-STUB-{cpt_code}-{dt.date.today():%m%d}"
+
+    def remit(self, claim: dict) -> Remittance:
+        """Pretend 835: injections (67028) without an approved prior auth are denied CO-197
+        (precertification absent); everything else pays 80% of charges minus the copay."""
+        codes = {c["code"] for c in claim["cpt_codes"]}
+        if "67028" in codes and "67028" not in claim["authorized_cpts"]:
+            return Remittance("denied", denial_code="CO-197",
+                              detail="stub 835: precertification/authorization absent for 67028")
+        total = float(claim["total_charges"])
+        pr = min(float(claim.get("copay") or 0), total)
+        paid = round(total * 0.8 - pr, 2) if total * 0.8 > pr else 0.0
+        return Remittance("paid", paid, pr, round(total - paid - pr, 2), detail="stub 835: not a real payment")
+
 
 class WaystarClient:
     def submit(self, claim_id: str, edi: str) -> Result:
         raise NotImplementedError("Waystar needs a contract, BAA, payer enrolment and API credentials first")
+
+    eligibility = prior_auth = remit = submit
 
 
 def get():

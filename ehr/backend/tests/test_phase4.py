@@ -1,0 +1,97 @@
+"""Phase 4: schedule -> check-in (270/271) -> Rx + imaging -> prior auth -> claim -> 835 paid/denied -> recall."""
+import datetime as dt
+
+from app import clearinghouse, main, worker
+from tests.test_phase1 import env, login, pytestmark  # noqa: F401
+from tests.test_phase2 import DICTATION
+from tests.test_phase3 import FakeRedis
+
+
+def test_recall_due_parses_plans():
+    d = dt.date(2026, 1, 1)
+    assert main.recall_due("Plan: return 4 weeks", d) == dt.date(2026, 1, 29)
+    assert main.recall_due("RTC 6 months for DFE", d) == d + dt.timedelta(days=180)
+    assert main.recall_due("follow up 1 year", d) == dt.date(2027, 1, 1)
+    assert main.recall_due("as needed", d) is None
+
+
+def test_270_segments():
+    edi = __import__("app.x12", fromlist=["x"]).build_270(
+        {"first_name": "Ben", "last_name": "Placeholder", "dob": dt.date(1949, 11, 2), "insurance_payer_id": "P1",
+         "insurance_member_id": "M1", "clinic_name": "Demo", "clinic_npi": "1234567893"}, 7)
+    segs = [s.split("*") for s in edi.rstrip("~").split("~")]
+    ids = [s[0] for s in segs]
+    assert ids[0] == "ISA" and segs[0][15] == "T" and segs[ids.index("ST")][1] == "270"
+    assert int(segs[ids.index("SE")][1]) == ids.index("SE") - ids.index("ST") + 1
+    assert segs[ids.index("EQ")] == ["EQ", "30"]
+
+
+def test_full_patient_trip(env, tmp_path, monkeypatch):
+    monkeypatch.setenv("OUTBOX_DIR", str(tmp_path))
+    queue = FakeRedis()
+    monkeypatch.setattr(worker, "redis_client", lambda: queue)
+    c = env["client"]
+    doc, tech, biller = (login(c, f"{r}@demo.example") for r in ("provider", "technician", "biller"))
+    pid = c.get("/patients?q=Synthetic", headers=doc).json()[0]["patient_id"]
+    prov = c.get("/providers", headers=tech).json()[0]["user_id"]
+
+    # 1. schedule, 2. check-in: insurance verified (stub 271), visit opened
+    when = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    appt = c.post("/appointments", headers=tech, json={"patient_id": pid, "provider_id": prov,
+                                                         "starts_at": when, "reason": "blurry vision OS"}).json()
+    day = c.get("/appointments", headers=tech).json()
+    assert any(a["appointment_id"] == appt["appointment_id"] for a in day)
+    ci = c.post(f"/appointments/{appt['appointment_id']}/check-in", headers=tech).json()
+    assert ci["eligibility"]["active"] and float(ci["eligibility"]["copay"]) == 40
+    assert (tmp_path / f"elig-{pid}.270").read_text().startswith("ISA")
+    eid = ci["encounter"]["encounter_id"]
+    assert c.post(f"/appointments/{appt['appointment_id']}/check-in", headers=tech).status_code == 409
+
+    # 3. technician orders OCT, provider reads it; glasses Rx with validation
+    st = c.post(f"/encounters/{eid}/imaging", headers=tech, json={"kind": "oct_macula", "eye": "OS"}).json()
+    assert c.put(f"/imaging/{st['study_id']}", headers=tech, json={"interpretation": "x"}).status_code == 403
+    assert c.put(f"/imaging/{st['study_id']}", headers=doc,
+                 json={"interpretation": "Subretinal fluid OS"}).json()["reviewed_by"]
+    bad = {"kind": "glasses", "od": {"sph": -2.25, "cyl": -0.5}, "os": {"sph": -2.0}}
+    assert c.post(f"/encounters/{eid}/prescriptions", headers=doc, json=bad).status_code == 422   # cyl without axis
+    rx = {"kind": "glasses", "od": {"sph": -2.25, "cyl": -0.5, "axis": 90, "add": 2.0},
+          "os": {"sph": -2.0, "add": 2.0}, "pd_mm": 63}
+    assert c.post(f"/encounters/{eid}/prescriptions", headers=doc, json=rx).status_code == 201
+    e = c.get(f"/encounters/{eid}", headers=doc).json()
+    assert len(e["prescriptions"]) == 1 and e["imaging"][0]["interpretation"]
+
+    # 4. sign with an injection but NO prior auth -> claim accepted, then the 835 denies it CO-197
+    note = c.post(f"/encounters/{eid}/process", headers=doc, json={"transcript": DICTATION}).json()
+    claim = c.post(f"/encounters/{eid}/sign", headers=doc,
+                   json={"findings": note["findings"], "billing": note["billing"]}).json()["claim"]
+    cid, house = claim["claim_id"], clearinghouse.StubClearinghouse(tmp_path)
+    assert worker.process(claim["clinic_id"], cid, house) == "accepted"
+    r = c.post(f"/claims/{cid}/remit", headers=biller).json()
+    assert r["clearinghouse_status"] == "denied" and r["denial_code"] == "CO-197"
+
+    # 5. biller gets the prior auth, resubmits, payment posts
+    pa = c.post(f"/patients/{pid}/prior-auths", headers=biller,
+                json={"cpt_code": "67028", "drug": "Avastin", "eye": "OS"}).json()
+    assert pa["status"] == "approved" and pa["auth_number"].startswith("PA-STUB")
+    assert c.post(f"/patients/{pid}/prior-auths", headers=biller,
+                  json={"cpt_code": "67028", "drug": "Vabysmo"}).json()["status"] == "denied"
+    assert c.post(f"/claims/{cid}/resubmit", headers=biller).json()["clearinghouse_status"] == "pending"
+    assert worker.process(claim["clinic_id"], cid, house) == "accepted"
+    paid = c.post(f"/claims/{cid}/remit", headers=biller).json()
+    assert paid["clearinghouse_status"] == "paid" and float(paid["paid_amount"]) == round(380 * 0.8 - 40, 2)
+    assert float(paid["patient_responsibility"]) == 40
+
+    # 6. the plan "return 4 weeks" became a recall; scheduling it books the next appointment
+    rec = [x for x in c.get("/recalls", headers=tech).json() if x["patient_id"] == pid]
+    assert rec and rec[0]["due_on"] == str(dt.date.today() + dt.timedelta(days=28))
+    nxt = c.post(f"/recalls/{rec[0]['recall_id']}/schedule", headers=tech,
+                 json={"starts_at": (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=28)).isoformat()})
+    assert nxt.status_code == 201
+    chart = c.get(f"/patients/{pid}", headers=doc).json()
+    assert len(chart["appointments"]) == 2 and chart["recalls"][0]["status"] == "scheduled"
+    assert chart["prior_auths"] and chart["prescriptions"] and chart["imaging"] and chart["eligibility"]
+
+    # other clinic sees none of it
+    other = login(c, "provider@other.example")
+    assert c.get(f"/patients/{pid}", headers=other).status_code == 404
+    assert c.post(f"/claims/{cid}/remit", headers=login(c, "biller@other.example")).status_code == 409
