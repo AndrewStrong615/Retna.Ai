@@ -51,6 +51,13 @@ Add `--web` to `demo` or `run` and open `http://<the Pi's address>:8080/` (e.g. 
 phone or laptop on the same Wi-Fi: Alejandro's page (`src/screenings.html`) shows each answer with its photo, and its
 Ready screen picks the eye (left / right) that is saved with the next answer. Details: `rig/results_web.py`.
 
+## The screens on an ESP32 (no Pi)
+
+To show the device screens on the same 2-inch LCD driven by an ESP32 (a look-and-feel demo: pictures only, no
+camera, no model, no buttons), `python rig/esp32_screens.py export` packs every screen above into
+`rig/esp32/aetheris_screens/screens.h`; then upload `rig/esp32/aetheris_screens/aetheris_screens.ino` from Arduino IDE
+(board, partition and wiring steps at the top of the .ino). It plays all 21 screens in a loop, 2.5 s each.
+
 ## Heat map: where the model looked
 
 ![Result screen with a heat map (cartoon retina, pretend map)](previews/result_heatmap.png)
