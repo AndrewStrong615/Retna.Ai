@@ -12,7 +12,7 @@ from typing import Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from psycopg import sql
 from psycopg.types.json import Jsonb
@@ -73,26 +73,10 @@ class Code(BaseModel):
 
 
 LOCKED = "too many sign-in attempts; try again later"
-UNAVAILABLE = "sign-in is unavailable; try again shortly"
-log = logging.getLogger("aetheris.auth")
-
-# Database failures that mean "the database cannot answer right now", not "the code is wrong": no connection or pool
-# timeout, server shutting down, lock or statement timeout, deadlock / serialization failure (all OperationalError),
-# a client-side broken connection (InterfaceError) and a failover to a read-only server. Sign-in answers these with
-# 503 and never a token. Anything else (a programming error, a missing grant, a uniqueness violation) is NOT turned
-# into 503: it propagates as a 500, which also issues no token.
-DB_UNAVAILABLE = (psycopg.OperationalError, psycopg.InterfaceError, psycopg.errors.ReadOnlySqlTransaction)
-
-
-@contextmanager
-def _db_required(step):
-    """Wrap one database step of sign-in. Unavailable database -> 503 with fixed words (no SQL, no exception text);
-    the log gets the step and the exception class only."""
-    try:
-        yield
-    except DB_UNAVAILABLE as exc:
-        log.error("auth: database unavailable at %s (%s); sign-in refused", step, type(exc).__name__)
-        raise HTTPException(503, UNAVAILABLE, headers={"Retry-After": "30"}) from None
+UNAVAILABLE = auth.UNAVAILABLE
+log = auth.log
+DB_UNAVAILABLE = auth.DB_UNAVAILABLE      # shared with the per-request session check (auth.current_user)
+_db_required = auth.db_required
 
 
 def _gate(stage, ip, email=None, user=None):
@@ -123,6 +107,9 @@ def login(body: Login, request: Request):
     if not auth.check_password(u and u["password_hash"], body.password):
         _finish(attempt, False, "wrong_password", "password failure record")
         raise HTTPException(401, "wrong email or password")
+    if u["disabled"]:   # same answer as a wrong password: a disabled account gets no pending token at all
+        _finish(attempt, False, "account_disabled", "password failure record")
+        raise HTTPException(401, "wrong email or password")
     _finish(attempt, True, None, "password success record")   # the pending token exists only after this committed
     return {"pending_token": auth.issue(u, "mfa_pending"), "mfa_enrolled": u["mfa_enabled"]}
 
@@ -142,10 +129,12 @@ def mfa_enroll(claims=Depends(auth.pending_user)):
 
 
 @app.post("/auth/mfa/verify")
-def mfa_verify(body: Code, request: Request, claims=Depends(auth.pending_user)):
+def mfa_verify(body: Code, request: Request, response: Response, claims=Depends(auth.pending_user)):
     """The code is checked only after a reserved attempt (5 wrong codes in 5 minutes, then a 15-minute lock, per
     account, whatever pending token is used), and its 30-second step is claimed in the same transaction that
-    issues the session: a code is accepted once, even by two requests at the same instant."""
+    creates the server-side session (migration 011): a code is accepted once, even by two requests at the same
+    instant, and no session exists unless the whole check committed. The refresh token goes into an HttpOnly cookie;
+    only its hash is stored."""
     ip = auth.client_ip(request)
     attempt = _gate("totp", ip, user={"user_id": claims["sub"], "clinic_id": claims["clinic"]})
     reason = None
@@ -162,13 +151,123 @@ def mfa_verify(body: Code, request: Request, claims=Depends(auth.pending_user)):
         else:
             if not u["mfa_enabled"]:
                 conn.execute("UPDATE users SET mfa_enabled = true WHERE user_id = %s", (claims["sub"],))
+            raw, digest = auth.new_refresh_token()
+            s = conn.execute(
+                "SELECT * FROM session_create(%s, make_interval(mins => %s), make_interval(hours => %s), %s, %s)",
+                (digest, config.SESSION_IDLE_MINUTES, config.SESSION_ABSOLUTE_HOURS,
+                 _device(request), ip)).fetchone()
+            if s["session_id"] is None:   # disabled since the password step: roll back; the attempt stays a failure
+                raise HTTPException(401, "wrong code")
             conn.execute("SELECT auth_finish(%s, true, NULL)", (attempt,))
     if reason:
         _finish(attempt, False, reason, "code failure record")
         if reason == "replay":
             log.warning("auth: replayed TOTP code refused, user=%s ip=%s", claims["sub"], ip)
         raise HTTPException(401, "wrong code")   # same words for a wrong and a reused code
-    return {"access_token": auth.issue(u, "access"), "token_type": "bearer"}
+    auth.set_refresh_cookie(response, raw, s["absolute_expires_at"])
+    return {"access_token": auth.issue(u, "access", s["session_id"], s["absolute_expires_at"]), "token_type": "bearer",
+            "session_expires_at": s["absolute_expires_at"]}
+
+
+def _device(request):
+    """A short browser description to recognise a session in the list ("Chrome on Windows"), nothing more."""
+    ua = request.headers.get("user-agent", "")
+    browser = next((b for b in ("Edg", "Firefox", "Chrome", "Safari") if b in ua), "other browser")
+    system = next((o for o in ("Windows", "iPad", "iPhone", "Android", "Mac OS", "Linux") if o in ua), "")
+    return (browser.replace("Edg", "Edge") + (" on " + system.replace("Mac OS", "macOS") if system else ""))[:120]
+
+
+@app.post("/auth/refresh", dependencies=[Depends(auth.require_csrf_header)])
+def refresh(response: Response, aetheris_refresh: str | None = Cookie(None)):
+    """Rotate the refresh token: the presented one is marked used and a new one issued, in one transaction that locks
+    the token and its session (migration 011 session_refresh). A used token presented again revokes the session.
+    The new access token never outlives the session's absolute expiry; refreshing does not count as activity.
+    Database unavailable -> 503 and the cookie is left alone (nothing was rotated)."""
+    if not aetheris_refresh:
+        raise HTTPException(401, auth.SESSION_ENDED, headers=_cleared())
+    raw, digest = auth.new_refresh_token()
+    with _db_required("refresh"), db.connect() as conn:
+        r = conn.execute("SELECT * FROM session_refresh(%s, %s)",
+                         (auth.token_hash(aetheris_refresh), digest)).fetchone()
+    if r["status"] != "ok":
+        if r["status"] == "reuse":
+            log.warning("auth: reused refresh token; session %s revoked", r["session_id"])
+        raise HTTPException(401, auth.SESSION_ENDED, headers=_cleared())
+    auth.set_refresh_cookie(response, raw, r["absolute_expires_at"])
+    return {"access_token": auth.issue(r, "access", r["session_id"], r["absolute_expires_at"]),
+            "token_type": "bearer", "session_expires_at": r["absolute_expires_at"]}
+
+
+def _cleared():
+    """The Set-Cookie header that removes the refresh cookie, for error answers (HTTPException drops `response`)."""
+    out = Response()
+    auth.clear_refresh_cookie(out)
+    return {"set-cookie": out.headers["set-cookie"]}
+
+
+@app.post("/auth/logout", dependencies=[Depends(auth.require_csrf_header)])
+def logout(request: Request, response: Response, aetheris_refresh: str | None = Cookie(None)):
+    """End this session on the server and remove the cookie. Works with the refresh cookie, the access token, or both
+    (an access token past its 15 minutes still names its session: its signature proves it is ours). Safe to call
+    again: an ended or unknown session answers the same. Database unavailable -> 503 (the cookie is still removed)."""
+    sid = sub = None
+    head = request.headers.get("authorization", "")
+    if head.lower().startswith("bearer "):
+        try:
+            c = auth.decode(head[7:], verify_exp=False)
+            if c.get("scope") == "access":
+                sid, sub = c.get("sid"), c.get("sub")
+        except Exception:   # a bad token simply names no session
+            pass
+    if not aetheris_refresh and not sid:
+        auth.clear_refresh_cookie(response)
+        return {"signed_out": True}
+    try:
+        with _db_required("logout"), db.connect() as conn:
+            conn.execute("SELECT session_logout(%s, %s, %s)",
+                         (aetheris_refresh and auth.token_hash(aetheris_refresh), sid, sub))
+    except HTTPException as exc:   # 503: say the server could not end it, but still drop the cookie here
+        raise HTTPException(exc.status_code, exc.detail, headers={**(exc.headers or {}), **_cleared()}) from None
+    auth.clear_refresh_cookie(response)
+    return {"signed_out": True}
+
+
+@app.post("/auth/logout-all")
+def logout_all(response: Response, user=Depends(auth.current_user), conn=conn_for):
+    """End every session of the signed-in user (all devices), this one included."""
+    n = conn.execute("SELECT session_revoke_all() AS n").fetchone()["n"]
+    auth.clear_refresh_cookie(response)
+    return {"revoked": n}
+
+
+@app.get("/auth/sessions")
+def my_sessions(user=Depends(auth.current_user), conn=conn_for):
+    """The signed-in user's own open sessions (never anyone else's)."""
+    rows = conn.execute("SELECT * FROM session_list()").fetchall()
+    return [{**r, "current": str(r["session_id"]) == user["sid"]} for r in rows]
+
+
+@app.post("/auth/sessions/{session_id}/revoke")
+def revoke_session(session_id: UUID, response: Response, user=Depends(auth.current_user), conn=conn_for):
+    """End one of the user's own sessions. Another user's (or clinic's) session answers 404, like an unknown one."""
+    if not conn.execute("SELECT session_revoke(%s) AS ok", (session_id,)).fetchone()["ok"]:
+        raise HTTPException(404, "no such session")
+    if str(session_id) == user["sid"]:
+        auth.clear_refresh_cookie(response)
+    return {"revoked": str(session_id)}
+
+
+class Disable(BaseModel):
+    disabled: bool
+
+
+@app.post("/users/{user_id}/disabled", dependencies=[Depends(auth.require_role("admin"))])
+def set_disabled(user_id: UUID, body: Disable, conn=conn_for):
+    """Disable (or re-enable) a user of the admin's own clinic. Disabling ends every session of that user at once
+    (migration 011 trigger); a disabled user cannot sign in or refresh. An admin cannot disable themselves."""
+    if not conn.execute("SELECT auth_set_disabled(%s, %s) AS ok", (user_id, body.disabled)).fetchone()["ok"]:
+        raise HTTPException(404, "no such user")
+    return {"user_id": str(user_id), "disabled": body.disabled}
 
 
 @app.post("/users/{user_id}/unlock", dependencies=[Depends(auth.require_role("admin"))])

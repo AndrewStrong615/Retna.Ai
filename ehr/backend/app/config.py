@@ -19,6 +19,24 @@ JWT_SECRET = os.environ.get("JWT_SECRET", "")
 ACCESS_MINUTES = 15   # short-lived session token
 PENDING_MINUTES = 5   # token between password and MFA code
 
+# Server-side sessions (Phase 0.4, migration 011). A session starts at the TOTP step and ends at logout, revocation,
+# after SESSION_IDLE_MINUTES without the person working (background polls do not count), or SESSION_ABSOLUTE_HOURS
+# after sign-in, whatever happens in between (refreshing never extends it). Activity is written to the database at
+# most once per SESSION_ACTIVITY_WRITE_SECONDS per session, so idle is measured to within that much.
+SESSION_IDLE_MINUTES = int(os.environ.get("SESSION_IDLE_MINUTES", "30"))
+SESSION_ABSOLUTE_HOURS = int(os.environ.get("SESSION_ABSOLUTE_HOURS", "12"))
+SESSION_ACTIVITY_WRITE_SECONDS = int(os.environ.get("SESSION_ACTIVITY_WRITE_SECONDS", "60"))
+# The refresh token's cookie: HttpOnly (JavaScript never sees it), SameSite=Strict, sent only to the auth routes.
+# REFRESH_COOKIE_PATH is the path the BROWSER uses: Next.js serves the API under /api, so /api/auth.
+REFRESH_COOKIE = "aetheris_refresh"
+REFRESH_COOKIE_PATH = os.environ.get("REFRESH_COOKIE_PATH", "/api/auth")
+
+
+def cookie_secure() -> bool:
+    """Secure cookies (HTTPS only): always in production; elsewhere only if COOKIE_SECURE=1 (local http works)."""
+    v = os.environ.get("COOKIE_SECURE")
+    return mode() == "production" if v is None else v == "1"
+
 # Addresses allowed to tell the API the real client address in X-Forwarded-For (sign-in throttling counts per IP).
 # Default: loopback, where the Next.js server that forwards /api/* runs. Behind a load balancer add its addresses
 # (comma-separated IPs or CIDR ranges); "none" trusts no proxy. Production must set it explicitly (problems()).
@@ -56,7 +74,15 @@ def problems() -> list[str]:
         auth._trusted()
     except ValueError as exc:
         out.append(f"TRUSTED_PROXIES is not a list of IP addresses / CIDR ranges: {exc}")
+    if not 1 <= SESSION_IDLE_MINUTES <= 1440:
+        out.append("SESSION_IDLE_MINUTES must be 1-1440")
+    if not 1 <= SESSION_ABSOLUTE_HOURS <= 168 or SESSION_IDLE_MINUTES > SESSION_ABSOLUTE_HOURS * 60:
+        out.append("SESSION_ABSOLUTE_HOURS must be 1-168 and at least the idle timeout")
+    if not 0 <= SESSION_ACTIVITY_WRITE_SECONDS <= 300 or SESSION_ACTIVITY_WRITE_SECONDS >= SESSION_IDLE_MINUTES * 60:
+        out.append("SESSION_ACTIVITY_WRITE_SECONDS must be 0-300 and shorter than the idle timeout")
     if mode() == "production":
+        if not cookie_secure():
+            out.append("production cannot use COOKIE_SECURE=0: the refresh-token cookie must be HTTPS-only")
         if "TRUSTED_PROXIES" not in os.environ:
             out.append("production must set TRUSTED_PROXIES (the proxies in front of the API, or 'none'): "
                        "sign-in throttling counts per client address")

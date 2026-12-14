@@ -9,24 +9,56 @@ every attempt is reserved in PostgreSQL (auth_gate) BEFORE the password or code 
 transaction, and finished once (auth_finish). Shared by all API instances; no Redis, no process memory. If the
 database cannot be reached the attempt fails (503): there is no path that signs in without the check.
 An accepted TOTP code is recorded as its 30-second step (totp_claim) and never accepted again.
+
+Sessions (Phase 0.4, migration 011): the TOTP step starts a server-side session in the same transaction that claims
+the code. The access JWT names its session ("sid"), and EVERY request that presents one is checked against the session
+in PostgreSQL (current_user -> session_check): revoked, idle, past its absolute lifetime or the user disabled -> 401,
+database unreachable -> 503. A refresh token (256 random bits, only its sha256 stored) lives in an HttpOnly cookie and
+is rotated on every refresh (POST /auth/refresh); a rotated token presented again revokes the session.
 """
 import datetime as dt
+import hashlib
 import hmac
 import ipaddress
+import logging
+import secrets
 import time
+from contextlib import contextmanager
 
 import jwt
 import pyotp
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
-from fastapi import Depends, HTTPException
+import psycopg
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from . import config
+from . import config, db
 
 hasher = PasswordHasher()  # argon2id
 bearer = HTTPBearer(auto_error=False)
 DUMMY_HASH = hasher.hash("timing-equalizer")
+log = logging.getLogger("aetheris.auth")
+
+UNAVAILABLE = "sign-in is unavailable; try again shortly"
+SESSION_ENDED = "session ended; sign in again"
+# Database failures that mean "the database cannot answer right now", not "the code is wrong": no connection or pool
+# timeout, server shutting down, lock or statement timeout, deadlock / serialization failure (all OperationalError),
+# a client-side broken connection (InterfaceError) and a failover to a read-only server. Sign-in and session checks
+# answer these with 503 and never a token or access. Anything else (a programming error, a missing grant, a uniqueness
+# violation) is NOT turned into 503: it propagates as a 500, which also grants nothing.
+DB_UNAVAILABLE = (psycopg.OperationalError, psycopg.InterfaceError, psycopg.errors.ReadOnlySqlTransaction)
+
+
+@contextmanager
+def db_required(step):
+    """Wrap one database step of authentication. Unavailable database -> 503 with fixed words (no SQL, no exception
+    text); the log gets the step and the exception class only."""
+    try:
+        yield
+    except DB_UNAVAILABLE as exc:
+        log.error("auth: database unavailable at %s (%s); refused", step, type(exc).__name__)
+        raise HTTPException(503, UNAVAILABLE, headers={"Retry-After": "30"}) from None
 
 
 def check_password(stored_hash, password):
@@ -44,20 +76,33 @@ def _secret():
     return config.JWT_SECRET
 
 
-def issue(user, scope):
+def issue(user, scope, session_id=None, not_after=None):
+    """A signed JWT. Access tokens need their session id and never outlive the session's absolute expiry."""
     minutes = config.ACCESS_MINUTES if scope == "access" else config.PENDING_MINUTES
     now = dt.datetime.now(dt.timezone.utc)
+    exp = now + dt.timedelta(minutes=minutes)
+    if scope == "access":
+        if session_id is None:
+            raise ValueError("an access token needs its session")
+        if not_after is not None:
+            exp = min(exp, not_after)
     claims = {"sub": str(user["user_id"]), "clinic": str(user["clinic_id"]),
               "role": user["role"], "scope": scope,
-              "iat": now, "exp": now + dt.timedelta(minutes=minutes)}
+              "iat": now, "exp": exp}
+    if session_id is not None:
+        claims["sid"] = str(session_id)
     return jwt.encode(claims, _secret(), algorithm="HS256")
+
+
+def decode(token, verify_exp=True):
+    return jwt.decode(token, _secret(), algorithms=["HS256"], options={"verify_exp": verify_exp})
 
 
 def _claims(creds: HTTPAuthorizationCredentials | None, scope):
     if creds is None:
         raise HTTPException(401, "missing token")
     try:
-        c = jwt.decode(creds.credentials, _secret(), algorithms=["HS256"])
+        c = decode(creds.credentials)
     except jwt.PyJWTError:
         raise HTTPException(401, "invalid or expired token")
     if c.get("scope") != scope:
@@ -69,8 +114,60 @@ def pending_user(creds=Depends(bearer)):
     return _claims(creds, "mfa_pending")
 
 
-def current_user(creds=Depends(bearer)):
-    return _claims(creds, "access")
+# A request the page makes on its own (a poll that refreshes counts or a list) sends this header; it does not count as
+# the person working, so it never keeps an unattended session alive. Faking it can only shorten one's own session.
+BACKGROUND_HEADER = "x-aetheris-background"
+
+
+def current_user(request: Request, creds=Depends(bearer)):
+    """The signed access token AND its live server-side session. Nothing in the token is trusted about the session:
+    the database says whether it is still open (logout, revocation, idle, absolute lifetime, disabled user)."""
+    c = _claims(creds, "access")
+    if not c.get("sid"):
+        raise HTTPException(401, SESSION_ENDED)   # a token from before sessions existed
+    activity = request.headers.get(BACKGROUND_HEADER) != "1"
+    with db_required("session check"), db.connect() as conn:
+        why = conn.execute("SELECT session_check(%s, %s, %s, make_interval(secs => %s)) AS why",
+                           (c["sid"], c["sub"], activity, config.SESSION_ACTIVITY_WRITE_SECONDS)).fetchone()["why"]
+    if why is not None:
+        raise HTTPException(401, SESSION_ENDED)
+    return c
+
+
+# ---------- refresh tokens ----------
+
+def new_refresh_token():
+    """(token for the cookie, sha256 for the database). 256 bits from the OS's secure generator."""
+    raw = secrets.token_urlsafe(32)
+    return raw, token_hash(raw)
+
+
+def token_hash(raw: str) -> bytes:
+    # A plain hash is enough: the token is 256 random bits, so it cannot be guessed back from a leaked hash.
+    return hashlib.sha256(raw.encode()).digest()
+
+
+def set_refresh_cookie(response, raw, expires_at):
+    max_age = max(1, int((expires_at - dt.datetime.now(dt.timezone.utc)).total_seconds()))
+    response.set_cookie(config.REFRESH_COOKIE, raw, max_age=max_age, path=config.REFRESH_COOKIE_PATH,
+                        secure=config.cookie_secure(), httponly=True, samesite="strict")
+
+
+def clear_refresh_cookie(response):
+    """Same name, path and attributes as when it was set, so every browser removes it."""
+    response.delete_cookie(config.REFRESH_COOKIE, path=config.REFRESH_COOKIE_PATH,
+                           secure=config.cookie_secure(), httponly=True, samesite="strict")
+
+
+# Cookie-authenticated routes (refresh, logout) also require this header: a cross-site page cannot add it without a
+# CORS preflight, which this API never answers (defence in depth on top of SameSite=Strict).
+CSRF_HEADER = "x-requested-with"
+CSRF_VALUE = "aetheris"
+
+
+def require_csrf_header(request: Request):
+    if request.headers.get(CSRF_HEADER) != CSRF_VALUE:
+        raise HTTPException(403, "missing X-Requested-With: aetheris")
 
 
 def require_role(*roles):
