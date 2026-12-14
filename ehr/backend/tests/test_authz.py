@@ -12,6 +12,7 @@ import pytest
 from app import config, main, worker
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 from tests.test_phase3 import FakeRedis
+from tests.test_imaging import PNG
 
 ROLES = ("provider", "technician", "frontdesk", "biller", "admin")
 ALL = set(ROLES)
@@ -54,6 +55,12 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/prescriptions"): {"provider"},
     ("POST", "/encounters/{encounter_id}/imaging"): {"provider", "technician"},
     ("PUT", "/imaging/{study_id}"): {"provider"},
+    ("GET", "/patients/{patient_id}/imaging"): CLIN,                 # Imaging Center (Phase 2A, app/imaging.py)
+    ("POST", "/patients/{patient_id}/imaging"): {"provider", "technician"},
+    ("GET", "/imaging/{study_id}"): CLIN,
+    ("POST", "/imaging/{study_id}/instances"): {"provider", "technician"},
+    ("POST", "/imaging/instances/{instance_id}/links"): CLIN,
+    ("POST", "/imaging/instances/{instance_id}/remove"): {"provider", "admin"},
     ("GET", "/recalls"): FRONT,
     ("POST", "/recalls/{recall_id}/schedule"): FRONT,
     ("POST", "/claims/{claim_id}/remit"): {"biller", "admin"},
@@ -70,6 +77,8 @@ PUBLIC = {("POST", "/auth/login")}
 # refresh and logout take the refresh cookie (no role), logout-all any signed-in user.
 SESSION = {("POST", "/auth/refresh"), ("POST", "/auth/logout"), ("POST", "/auth/logout-all")}
 PENDING = {("POST", "/auth/mfa/enroll"), ("POST", "/auth/mfa/verify")}
+# Image bytes: no bearer token (an <img> cannot send one); the signed link itself is checked. Tested in test_imaging.
+LINK = {("GET", "/imaging/content/{token}")}
 
 
 def routes():
@@ -84,7 +93,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "user_id", "session_id")})
+                           "study_id", "recall_id", "user_id", "session_id", "instance_id")})
 
 
 @pytest.fixture(scope="module")
@@ -94,7 +103,7 @@ def heads(env):
 
 
 def test_policy_covers_every_route():
-    assert routes() == set(POLICY) | PUBLIC | PENDING | SESSION
+    assert routes() == set(POLICY) | PUBLIC | PENDING | SESSION | LINK
 
 
 def test_every_route_every_role(env, heads):
@@ -127,6 +136,10 @@ def other(env, heads):
     med = c.post(f"/patients/{pid}/medications", headers=h["frontdesk"], json={"name": "artificial tears"}).json()
     eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
     study = c.post(f"/encounters/{eid}/imaging", headers=h["technician"], json={"kind": "oct_macula", "eye": "OS"}).json()
+    photo_study = c.post(f"/patients/{pid}/imaging", headers=h["technician"],
+                         json={"kind": "fundus_photo", "eye": "OD"}).json()
+    img = c.post(f"/imaging/{photo_study['study_id']}/instances?eye=OD", headers={**h["technician"],
+                 "Content-Type": "image/png"}, content=PNG).json()["instances"][0]
     rx = c.post(f"/encounters/{eid}/prescriptions", headers=h["provider"],
                 json={"kind": "glasses", "od": {"sph": -1.0}, "os": {"sph": -1.0}}).json()
     note = c.post(f"/encounters/{eid}/process", headers=h["provider"],
@@ -144,7 +157,7 @@ def other(env, heads):
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
-            "session_id": jwt_claims(h["provider"])["sid"]}
+            "session_id": jwt_claims(h["provider"])["sid"], "instance_id": img["instance_id"]}
 
 
 def jwt_claims(heads):
@@ -188,6 +201,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/encounters/{encounter_id}/prescriptions"): {"kind": "glasses", "od": {"sph": 0}, "os": {"sph": 0}},
         ("POST", "/encounters/{encounter_id}/imaging"): {"kind": "oct_macula", "eye": "OD"},
         ("PUT", "/imaging/{study_id}"): {"interpretation": "x"},
+        ("POST", "/patients/{patient_id}/imaging"): {"kind": "fundus_photo", "eye": "OD"},
+        ("POST", "/imaging/instances/{instance_id}/remove"): {"reason": "entered in error"},
         ("POST", "/recalls/{recall_id}/schedule"): {"starts_at": when},
     }
     sign = c.post(f"/encounters/{other['encounter_id']}/process", headers=heads["provider@other"],
@@ -209,7 +224,11 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
                     "diagnostics": [], "icd10_codes": [{"code": "H25.12", "description": "", "eye": "OS"}],
                     "ncci_flags": []}}
             for role in allowed:
-                r = c.request(method, u, headers=heads[f"{role}@demo"], json=body)
+                if path.endswith("/instances"):   # an upload is a raw file body, not JSON
+                    r = c.post(u + "?eye=OD", headers={**heads[f"{role}@demo"], "Content-Type": "image/png"},
+                               content=PNG)
+                else:
+                    r = c.request(method, u, headers=heads[f"{role}@demo"], json=body)
                 tried += 1
                 assert r.status_code in (404, 409, 422), (method, u, role, r.status_code, r.text)
                 assert not any(n in r.text for n in names), (method, path, role)
@@ -222,7 +241,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
                                                        "recall_id")), path
     # the audit log holds only the demo clinic's rows: no READ of theirs, and each refused attempt as FAILED
     log = c.get("/audit?limit=1000", headers=heads["admin@demo"]).json()
-    theirs = {str(other[k]) for k in ("patient_id", "encounter_id", "open", "claim_id", "study_id", "task_id")}
+    theirs = {str(other[k]) for k in ("patient_id", "encounter_id", "open", "claim_id", "study_id", "task_id",
+                                      "instance_id")}
     assert all(l["clinic_id"] != other["clinic"] for l in log)
     assert not [l for l in log if l["action"] == "READ" and l["record_id"] in theirs]
     failed = [l for l in log if l["action"] == "FAILED" and set(map(str, l["detail"]["path_params"].values())) & theirs]

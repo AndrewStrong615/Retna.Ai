@@ -1,0 +1,172 @@
+// Real-stack end-to-end check of the Imaging Center (Phase 2A): the real Next.js server (`next start`) forwarding
+// /api/* to FastAPI on PostgreSQL, with the development (local folder) image store. Run it with e2e/real_stack.sh.
+// Synthetic patients and made-up image files only. Checks:
+//  1. a prior DICOM study (filed through the API) shows in the chart with its date and eye from the file;
+//  2. a technician uploads a photo on the visit screen, stating the eye; it is stored for THIS visit and patient;
+//  3. the provider sees this visit's study first and the prior one, opens both images (signed links) and reviews
+//     them side by side, each labelled with its own eye and date, with no claim of an automated comparison;
+//  4. the viewer shows the patient banner, the study facts and what the file did not state;
+//  5. another patient's chart does not list it; another clinic gets 404 for the study, the image and its link;
+//     a tampered link is refused; and every image view is in the audit log.
+const { chromium } = require('playwright');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const WEB = process.env.E2E_WEB || 'http://localhost:3000';
+const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
+const SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
+const PASSWORD = 'demo-password-1234';   // seed.DEMO_PASSWORD (synthetic accounts)
+fs.mkdirSync(SHOTS, { recursive: true });
+
+function check(ok, msg) { if (!ok) throw new Error('FAILED: ' + msg); console.log('ok  ' + msg); }
+function sql(q) {   // read-only checks as the owner
+  const out = execFileSync('psql', [OWNER, '-At', '-v', 'ON_ERROR_STOP=1', '-c',
+    `SELECT coalesce(json_agg(t), '[]') FROM (${q}) t`], { encoding: 'utf8' });
+  return JSON.parse(out);
+}
+const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const { freshCode } = require('./totp');
+const secrets = {};
+
+async function api(p, { method, body, token, raw, type, ok = true } = {}) {
+  const r = await fetch(WEB + '/api' + p, {
+    method: method || (body || raw ? 'POST' : 'GET'),
+    headers: { 'content-type': raw ? type : 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) },
+    body: raw ?? (body ? JSON.stringify(body) : undefined) });
+  const text = await r.text();
+  if (ok && !r.ok) throw new Error(`${p} -> ${r.status} ${text}`);
+  return ok ? (text ? JSON.parse(text) : null) : { status: r.status, text };
+}
+async function apiLogin(email) {
+  const r = await api('/auth/login', { body: { email, password: PASSWORD } });
+  if (!r.mfa_enrolled) secrets[email] = (await api('/auth/mfa/enroll', { method: 'POST', token: r.pending_token })).secret;
+  return (await api('/auth/mfa/verify', { body: { code: await freshCode(secrets[email]) }, token: r.pending_token })).access_token;
+}
+async function uiLogin(browser, email) {
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 } })).newPage();
+  page.on('dialog', (d) => d.accept());
+  await page.goto(WEB + '/');
+  await page.fill('input[autocomplete=username]', email);
+  await page.fill('input[type=password]', PASSWORD);
+  await page.click('button:has-text("Continue")');
+  await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email]));
+  await page.click('button:has-text("Sign in")');
+  await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
+  return page;
+}
+// Synthetic files, made by the backend test helpers (pydicom / Pillow).
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'imaging-e2e-'));
+function makeFiles(last, dob) {
+  execFileSync('python3', ['-c', `
+import sys; sys.path.insert(0, '.')
+from tests.test_imaging import dcm, png
+open(sys.argv[1], 'wb').write(dcm(image_lat='R', name=sys.argv[3] + '^E2E', dob=sys.argv[4]))
+open(sys.argv[2], 'wb').write(png(77, 64))`, path.join(tmp, 'prior.dcm'), path.join(tmp, 'today.png'), last, dob],
+  { cwd: path.join(__dirname, '..', '..', 'backend') });
+}
+const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((x) => x.complete && x.naturalWidth > 0));
+
+(async () => {
+  const desk = await apiLogin('frontdesk@demo.example');
+  const tech = await apiLogin('technician@demo.example');
+  const prov = await apiLogin('provider@demo.example');
+  const other = await apiLogin('provider@other.example');
+  const last = 'Imaging' + crypto.randomBytes(3).toString('hex');
+  const A = await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Iris', last_name: last, dob: '1961-07-04' } });
+  const B = await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Other', last_name: last + 'b', dob: '1970-01-01' } });
+  makeFiles(last, '19610704');
+  // 1. a prior study, filed under the patient (no visit), from a DICOM file that states its eye and date
+  const prior = await api(`/patients/${A.patient_id}/imaging`, { token: tech, body: { kind: 'fundus_photo', eye: 'OD', description: 'outside photo' } });
+  const pst = await api(`/imaging/${prior.study_id}/instances`, { token: tech, raw: fs.readFileSync(path.join(tmp, 'prior.dcm')), type: 'application/dicom' });
+  check(pst.study_local.startsWith('2026-12-01T10:15') && pst.study_at === null && pst.instances[0].laterality === 'OD' && pst.instances[0].identity_check === 'match',
+    'prior DICOM: date (device time, no zone guessed) and eye from the file, patient name and birth date match the chart');
+  const enc = await api('/encounters', { token: prov, body: { patient_id: A.patient_id } });
+
+  const browser = await chromium.launch();
+  let page;
+  try {
+    // 2. the technician uploads today's photo from the visit screen and must say which eye it shows
+    page = await uiLogin(browser, 'technician@demo.example');
+    await page.goto(`${WEB}/visit?id=${enc.encounter_id}`);
+    await page.waitForSelector('text=Imaging · this visit and prior');
+    await page.click('button:has-text("Add images")');
+    await page.getByLabel('Type').selectOption('fundus_photo');
+    await page.getByLabel('Study eye').selectOption('OS');
+    await page.setInputFiles('input[type=file]', path.join(tmp, 'today.png'));
+    check(await page.getByRole('button', { name: 'Upload', exact: true }).isDisabled(), 'a photo cannot be uploaded before its eye is chosen');
+    await page.getByLabel('Which eye is this photo? (required)').selectOption('OS');
+    await page.getByRole('button', { name: 'Upload', exact: true }).click();
+    await page.waitForSelector('text=Image stored. It is not read until a provider records a read.');
+    const today = sql(`SELECT s.study_id, s.patient_id, s.encounter_id, s.eye, s.interpretation, i.laterality, i.laterality_source,
+      i.status, i.format FROM imaging_studies s JOIN imaging_instances i USING (study_id) WHERE s.encounter_id = ${lit(enc.encounter_id)}`);
+    check(today.length === 1 && today[0].patient_id === A.patient_id && today[0].eye === 'OS' && today[0].laterality === 'OS'
+      && today[0].laterality_source === 'uploader' && today[0].status === 'stored' && today[0].interpretation === null,
+      'stored in PostgreSQL for this visit and patient, eye OS as stated, not read');
+    await page.close();
+
+    // 3. the provider reviews today's and the prior study side by side on the visit screen
+    page = await uiLogin(browser, 'provider@demo.example');
+    await page.goto(`${WEB}/visit?id=${enc.encounter_id}`);
+    await page.waitForSelector('text=Imaging · this visit and prior');
+    const studies = page.locator('.imaging .study');
+    check(await studies.count() === 2, 'two studies listed (this visit and the prior one)');
+    check((await studies.nth(0).innerText()).includes('this visit') && (await studies.nth(0).innerText()).includes('OS · left eye'),
+      'this visit\'s study comes first, labelled OS');
+    check((await studies.nth(1).innerText()).includes('OD · right eye') && (await studies.nth(1).innerText()).includes('not read'),
+      'the prior study is labelled OD and not read');
+    for (let i = 0; i < 2; i++) await studies.nth(i).locator('button:has-text("Show images")').click();
+    await page.waitForFunction(() => [...document.querySelectorAll('.imaging .study img')].length === 2
+      && [...document.querySelectorAll('.imaging .study img')].every((x) => x.complete && x.naturalWidth > 0));
+    check(true, 'both images load through signed links');
+    for (const box of await page.locator('.imaging .study input[type=checkbox]').all()) await box.check();
+    await page.waitForSelector('.compare');
+    await page.waitForFunction(() => [...document.querySelectorAll('.compare img')].length === 2
+      && [...document.querySelectorAll('.compare img')].every((x) => x.complete && x.naturalWidth > 0));
+    const cmp = await page.locator('.compare').innerText();
+    check(cmp.includes(last) && cmp.includes('There is no automated comparison or interpretation'), 'side-by-side view names the patient and claims no comparison');
+    const heads = await page.locator('.compare .cmphead').allInnerTexts();
+    check(heads.length === 2 && heads[0].includes('OD · right eye') && heads[0].includes('prior') && heads[1].includes('OS · left eye')
+      && heads[1].includes('this visit'), 'oldest first, each image with its own eye and visit label');
+    check((await imgsLoaded(page, '.compare')).every(Boolean), 'compare images rendered');
+    await page.screenshot({ path: `${SHOTS}/imaging_compare.png`, fullPage: true });
+
+    // 4. the viewer: patient banner, study facts, what the file did not state
+    await page.goto(`${WEB}/imaging?id=${prior.study_id}`);
+    await page.waitForSelector('text=File metadata');
+    const v = await page.innerText('body');
+    check(v.includes(`${last}, Iris`) && v.includes('DOB 1961-07-04') && v.includes('SynthCam Model 1') && v.includes('none (filed under the patient)'),
+      'viewer shows the patient banner and the study facts');
+    await page.click('text=File metadata');
+    check((await page.innerText('body')).includes('Not in the file:'), 'missing metadata is said, not hidden');
+    await page.waitForFunction(() => [...document.querySelectorAll('.tile img')].every((x) => x.complete && x.naturalWidth > 0));
+    await page.screenshot({ path: `${SHOTS}/imaging_viewer.png`, fullPage: true });
+
+    // 5. other patient, other clinic, tampered link, audit
+    const bList = await api(`/patients/${B.patient_id}/imaging`, { token: prov });
+    check(bList.studies.length === 0, "another patient's chart lists none of these studies");
+    const iid = pst.instances[0].instance_id;
+    for (const [p, opts] of [[`/imaging/${prior.study_id}`, {}], [`/patients/${A.patient_id}/imaging`, {}],
+      [`/imaging/instances/${iid}/links`, { method: 'POST' }]]) {
+      const r = await api(p, { ...opts, token: other, ok: false });
+      check(r.status === 404 && !r.text.includes(last), `other clinic: ${p.replace(/[0-9a-f-]{36}/g, '<id>')} -> 404, nothing disclosed`);
+    }
+    const links = await api(`/imaging/instances/${iid}/links`, { method: 'POST', token: prov });
+    const bad = await fetch(WEB + '/api' + links.view_url.slice(0, -4) + 'AAAA');
+    check(bad.status === 403, 'a tampered image link is refused');
+    const good = await fetch(WEB + '/api' + links.view_url);
+    check(good.status === 200 && good.headers.get('cache-control') === 'private, no-store', 'a valid link serves the image, not cached');
+    const views = sql(`SELECT a.detail->>'part' AS part, u.email FROM audit_logs a JOIN users u USING (user_id)
+      WHERE a.action = 'READ' AND a.table_name = 'imaging_instances' AND a.detail->>'via' = 'signed_link'
+      AND a.record_id = ${lit(iid)}`);
+    check(views.some((x) => x.email === 'provider@demo.example' && x.part === 'preview'), 'image views are in the audit log');
+    console.log('imaging e2e passed');
+  } catch (e) {
+    if (page) await page.screenshot({ path: `${SHOTS}/imaging_failure.png`, fullPage: true }).catch(() => {});
+    console.error(e); process.exitCode = 1;
+  } finally {
+    await browser.close();
+  }
+})();

@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from app import clearinghouse, coding, config, db, main, scribe, worker
+from app import clearinghouse, coding, config, db, main, scribe, storage, worker
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 from tests.test_phase3 import FakeRedis
 
@@ -490,8 +490,10 @@ def test_a_claim_that_cannot_be_built_fails_once(env, h, tmp_path, monkeypatch):
 def ready_for_production(monkeypatch, tmp_path, authoritative=True):
     monkeypatch.setattr(config, "JWT_SECRET", "p" * 48)
     for k, v in {"APP_MODE": "production", "SCRIBE_PROVIDER": "anthropic", "AI_PHI_APPROVED": "1",
-                 "CLEARINGHOUSE": "waystar", "CODING_RESOURCES": "clinic", "TRUSTED_PROXIES": "10.0.0.0/8"}.items():
+                 "CLEARINGHOUSE": "waystar", "CODING_RESOURCES": "clinic", "TRUSTED_PROXIES": "10.0.0.0/8",
+                 "IMAGING_STORAGE": "s3", "IMAGING_S3_BUCKET": "clinic-imaging", "IMAGING_S3_REGION": "us-east-1"}.items():
         monkeypatch.setenv(k, v)
+    monkeypatch.setattr(storage, "_store", None)   # re-read the imaging store settings above
     data = json.loads((pathlib.Path(coding.__file__).parent / "coding_data" / "demo-2026.json").read_text())
     (tmp_path / "clinic-2026.json").write_text(json.dumps({**data, "version": "clinic-2026.1",
                                                            "authoritative": authoritative}))

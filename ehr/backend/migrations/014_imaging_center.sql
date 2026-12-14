@@ -1,0 +1,190 @@
+-- Phase 2A: Imaging Center foundation. Studies belong to a PATIENT (and, optionally, to one of that patient's visits),
+-- carry the metadata a study really has (nothing is guessed: unknown stays NULL / 'unknown'), and hold image instances
+-- whose bytes live in object storage (app/storage.py). The database enforces the safety rules itself, so no API bug can
+-- move an image to another patient, another clinic or another eye.
+--
+-- 1. imaging_studies (from 003): patient_id added (backfilled from the visit), encounter_id now optional. A visit given
+--    must be THIS patient's (composite FK on encounters (encounter_id, patient_id, clinic_id)). Patient, clinic and visit
+--    never change after creation. New: modality, study date/time, DICOM Study Instance UID, accession number, body part,
+--    ordering provider, performing organization, source device, description, provenance, who created / changed it.
+--    eye: OD, OS, OU, or explicitly 'unknown' / 'NA' (not applicable).
+-- 2. imaging_series: DICOM series (Series Instance UID, modality, laterality) inside one study.
+-- 3. imaging_instances: one stored file each (original bytes + an optional derived PNG preview), its own laterality and
+--    where that laterality came from (the file, or the uploader), checksum, size, status, failure reason, whitelisted
+--    metadata (never patient names, IDs or birth dates), removal / replacement history. Fixed columns never change;
+--    status moves only uploading -> stored | failed, stored -> replaced | deleted. No DELETE grant: rows are history.
+-- 4. The signed-visit lock (006) covers images too: no image is added to, removed from or replaced in a signed visit's
+--    study (an upload that started before signing may still finish or fail).
+-- 5. Identifiers are unique per clinic: a Study / Series / SOP Instance UID can never land on two patients.
+
+-- 1. studies -------------------------------------------------------------------------------------------------------
+ALTER TABLE encounters ADD CONSTRAINT encounters_patient_key UNIQUE (encounter_id, patient_id, clinic_id);
+
+ALTER TABLE imaging_studies
+  ADD COLUMN patient_id uuid,
+  ADD COLUMN modality text CHECK (modality IN ('OP', 'OPT', 'OPV', 'OPM', 'XC', 'OT', 'SC')),
+  ADD COLUMN study_at timestamptz,                -- when the study was performed, time zone known; NULL = not known
+  -- As written in a DICOM file (StudyDate/StudyTime): the device's local clock, NO time zone in the file. Kept as
+  -- written instead of guessing a zone; shown as "device time".
+  ADD COLUMN study_local timestamp,
+  ADD COLUMN study_instance_uid text CHECK (study_instance_uid ~ '^[0-9]+(\.[0-9]+)*$' AND length(study_instance_uid) <= 64),
+  ADD COLUMN accession_number text CHECK (length(accession_number) BETWEEN 1 AND 64),
+  ADD COLUMN body_part text CHECK (length(body_part) <= 64),
+  ADD COLUMN ordering_provider_id uuid REFERENCES users,
+  ADD COLUMN performing_organization text CHECK (length(performing_organization) <= 200),
+  ADD COLUMN source_device text CHECK (length(source_device) <= 200),
+  ADD COLUMN description text CHECK (length(description) <= 500),
+  ADD COLUMN provenance jsonb NOT NULL DEFAULT '{}'::jsonb,
+  ADD COLUMN created_by uuid REFERENCES users,
+  ADD COLUMN updated_at timestamptz,
+  ADD COLUMN updated_by uuid REFERENCES users;
+
+-- Backfill without firing the signed-visit lock or writing audit rows for a schema change.
+ALTER TABLE imaging_studies DISABLE TRIGGER encounter_locked;
+ALTER TABLE imaging_studies DISABLE TRIGGER audit;
+UPDATE imaging_studies i SET patient_id = e.patient_id,
+       provenance = jsonb_build_object('created_via', 'order', 'backfilled_by', '014_imaging_center.sql')
+  FROM encounters e WHERE e.encounter_id = i.encounter_id;
+ALTER TABLE imaging_studies ENABLE TRIGGER encounter_locked;
+ALTER TABLE imaging_studies ENABLE TRIGGER audit;
+
+ALTER TABLE imaging_studies
+  ALTER COLUMN patient_id SET NOT NULL,
+  ALTER COLUMN encounter_id DROP NOT NULL,
+  DROP CONSTRAINT imaging_studies_encounter_id_clinic_id_fkey,
+  ADD FOREIGN KEY (patient_id, clinic_id) REFERENCES patients (patient_id, clinic_id),
+  ADD FOREIGN KEY (encounter_id, patient_id, clinic_id) REFERENCES encounters (encounter_id, patient_id, clinic_id),
+  DROP CONSTRAINT imaging_studies_eye_check,
+  ADD CONSTRAINT imaging_studies_eye_check CHECK (eye IN ('OD', 'OS', 'OU', 'unknown', 'NA')),
+  ADD UNIQUE (study_id, clinic_id);
+CREATE UNIQUE INDEX imaging_studies_uid ON imaging_studies (clinic_id, study_instance_uid)
+  WHERE study_instance_uid IS NOT NULL;
+CREATE UNIQUE INDEX imaging_studies_accession ON imaging_studies (clinic_id, accession_number)
+  WHERE accession_number IS NOT NULL;
+CREATE INDEX imaging_studies_patient ON imaging_studies (clinic_id, patient_id);
+CREATE INDEX imaging_studies_encounter ON imaging_studies (encounter_id) WHERE encounter_id IS NOT NULL;
+
+-- A study never moves to another patient, clinic or visit, and who created it never changes. Blanks may be filled
+-- (e.g. the Study Instance UID from the first DICOM file), but a known identifier is never replaced.
+CREATE FUNCTION imaging_study_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF (NEW.patient_id, NEW.clinic_id, NEW.encounter_id, NEW.created_by, NEW.created_at, NEW.kind)
+     IS DISTINCT FROM (OLD.patient_id, OLD.clinic_id, OLD.encounter_id, OLD.created_by, OLD.created_at, OLD.kind)
+     OR (OLD.study_instance_uid IS NOT NULL AND NEW.study_instance_uid IS DISTINCT FROM OLD.study_instance_uid)
+     OR (OLD.accession_number IS NOT NULL AND NEW.accession_number IS DISTINCT FROM OLD.accession_number)
+     OR (OLD.eye <> 'unknown' AND NEW.eye IS DISTINCT FROM OLD.eye) THEN
+    RAISE EXCEPTION 'an imaging study''s patient, visit, type, eye and identifiers cannot be changed'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER imaging_study_fixed BEFORE UPDATE ON imaging_studies
+  FOR EACH ROW EXECUTE FUNCTION imaging_study_fixed();
+
+-- 2. series ---------------------------------------------------------------------------------------------------------
+CREATE TABLE imaging_series (
+  series_id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  clinic_id          uuid NOT NULL,
+  study_id           uuid NOT NULL,
+  series_instance_uid text NOT NULL CHECK (series_instance_uid ~ '^[0-9]+(\.[0-9]+)*$' AND length(series_instance_uid) <= 64),
+  modality           text NOT NULL,
+  laterality         text NOT NULL CHECK (laterality IN ('OD', 'OS', 'OU', 'unknown', 'NA')),
+  series_number      integer,
+  description        text CHECK (length(description) <= 200),
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (study_id, clinic_id) REFERENCES imaging_studies (study_id, clinic_id),
+  UNIQUE (series_id, study_id, clinic_id),
+  UNIQUE (clinic_id, series_instance_uid)
+);
+
+-- 3. instances ------------------------------------------------------------------------------------------------------
+CREATE TABLE imaging_instances (
+  instance_id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  clinic_id            uuid NOT NULL,
+  study_id             uuid NOT NULL,
+  series_id            uuid,
+  sop_instance_uid     text CHECK (sop_instance_uid ~ '^[0-9]+(\.[0-9]+)*$' AND length(sop_instance_uid) <= 64),
+  sop_class_uid        text CHECK (length(sop_class_uid) <= 64),
+  format               text NOT NULL CHECK (format IN ('dicom', 'jpeg', 'png')),
+  content_type         text NOT NULL CHECK (content_type IN ('application/dicom', 'image/jpeg', 'image/png')),
+  size_bytes           bigint NOT NULL CHECK (size_bytes > 0),
+  sha256               text NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
+  laterality           text NOT NULL CHECK (laterality IN ('OD', 'OS', 'OU', 'unknown', 'NA')),
+  laterality_source    text NOT NULL CHECK (laterality_source IN ('file', 'uploader', 'none')),
+  acquired_local       timestamp,                           -- from the file, device clock, no zone; NULL = not in the file
+  identity_check       text NOT NULL CHECK (identity_check IN ('match', 'mismatch_confirmed', 'not_in_file', 'not_applicable')),
+  metadata             jsonb NOT NULL DEFAULT '{}'::jsonb,  -- whitelisted, non-identifying (app/dicom.py)
+  object_key           text NOT NULL UNIQUE,
+  preview_key          text UNIQUE,
+  preview_note         text,                                -- why there is no preview, if there is none
+  status               text NOT NULL DEFAULT 'uploading'
+                       CHECK (status IN ('uploading', 'stored', 'failed', 'replaced', 'deleted')),
+  failure              text,
+  replaces_instance_id uuid REFERENCES imaging_instances,
+  removed_reason       text CHECK (length(removed_reason) BETWEEN 3 AND 500),
+  removed_by           uuid REFERENCES users,
+  removed_at           timestamptz,
+  created_by           uuid NOT NULL REFERENCES users,
+  created_at           timestamptz NOT NULL DEFAULT now(),
+  updated_at           timestamptz,
+  FOREIGN KEY (study_id, clinic_id) REFERENCES imaging_studies (study_id, clinic_id),
+  FOREIGN KEY (series_id, study_id, clinic_id) REFERENCES imaging_series (series_id, study_id, clinic_id),
+  CHECK ((status = 'deleted') = (removed_at IS NOT NULL AND removed_by IS NOT NULL AND removed_reason IS NOT NULL)),
+  CHECK (format = 'dicom' OR (sop_instance_uid IS NULL AND series_id IS NULL))
+);
+-- Active copies only: a removed or failed file may be uploaded again.
+CREATE UNIQUE INDEX imaging_instances_sop ON imaging_instances (clinic_id, sop_instance_uid)
+  WHERE sop_instance_uid IS NOT NULL AND status IN ('uploading', 'stored');
+CREATE UNIQUE INDEX imaging_instances_same_file ON imaging_instances (study_id, sha256)
+  WHERE status IN ('uploading', 'stored');
+CREATE INDEX imaging_instances_study ON imaging_instances (study_id, created_at);
+CREATE INDEX imaging_instances_stale ON imaging_instances (clinic_id, created_at) WHERE status = 'uploading';
+
+-- What a file IS never changes; only its status (in the allowed directions) and the removal / preview fields.
+CREATE FUNCTION imaging_instance_rules() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE locked boolean;
+BEGIN
+  SELECT e.status IN ('signed', 'billed') INTO locked FROM imaging_studies s
+    LEFT JOIN encounters e ON e.encounter_id = s.encounter_id WHERE s.study_id = NEW.study_id;
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.status <> 'uploading' THEN
+      RAISE EXCEPTION 'an image starts as uploading' USING ERRCODE = 'check_violation';
+    END IF;
+    IF coalesce(locked, false) THEN
+      RAISE EXCEPTION 'encounter is signed: images cannot be added to its studies (upload to the patient instead)'
+        USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF (to_jsonb(NEW) - ARRAY['status', 'failure', 'removed_reason', 'removed_by', 'removed_at', 'updated_at',
+                            'preview_note'])
+     IS DISTINCT FROM
+     (to_jsonb(OLD) - ARRAY['status', 'failure', 'removed_reason', 'removed_by', 'removed_at', 'updated_at',
+                            'preview_note']) THEN
+    RAISE EXCEPTION 'a stored image''s file, patient, study and metadata cannot be changed (upload a replacement)'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.status IS DISTINCT FROM OLD.status AND NOT (
+       (OLD.status = 'uploading' AND NEW.status IN ('stored', 'failed'))
+    OR (OLD.status = 'stored' AND NEW.status IN ('replaced', 'deleted') AND NOT coalesce(locked, false))) THEN
+    RAISE EXCEPTION 'image status cannot go from % to %', OLD.status, NEW.status
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER imaging_instance_rules BEFORE INSERT OR UPDATE ON imaging_instances
+  FOR EACH ROW EXECUTE FUNCTION imaging_instance_rules();
+
+-- 4./5. audit, tenancy, grants --------------------------------------------------------------------------------------
+CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON imaging_series
+  FOR EACH ROW EXECUTE FUNCTION audit_write('series_id');
+CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON imaging_instances
+  FOR EACH ROW EXECUTE FUNCTION audit_write('instance_id');
+DO $$ DECLARE t text; BEGIN
+  FOREACH t IN ARRAY ARRAY['imaging_series', 'imaging_instances'] LOOP
+    EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+    EXECUTE format('CREATE POLICY tenant ON %I USING (clinic_id = current_clinic()) '
+                   'WITH CHECK (clinic_id = current_clinic())', t);
+  END LOOP;
+END $$;
+GRANT SELECT, INSERT, UPDATE ON imaging_series, imaging_instances TO ehr_app;

@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import re
 
-from . import audit, auth, cds, clearinghouse, coding, config, db, deid, erx, scribe, signing, worker, x12
+from . import audit, auth, cds, clearinghouse, coding, config, db, deid, erx, scribe, signing, storage, worker, x12
 
 
 @asynccontextmanager
@@ -46,10 +46,15 @@ def _conn(request: Request, user=Depends(auth.current_user)):
     try:
         with db.scoped(user["clinic"], user["sub"]) as conn:
             audit.track(conn, reads)
+            conn._after = None   # pooled connection: never carry the last request's list
             yield conn
     except Exception as exc:
         audit.failed(user, request, exc, reads)
         raise
+    after = getattr(conn, "_after", None)   # imaging: storage objects to delete once the change is committed
+    if after:
+        from . import imaging
+        imaging._purge(after)
 
 
 conn_for = Depends(_conn, scope="function")
@@ -339,7 +344,7 @@ def status(user=Depends(auth.current_user)):
             "clearinghouse": {"name": clearinghouse.name(), "environment": clearinghouse.environment()},
             "erx": {"live": False, "detail": "not configured: prescriptions are printed or called in"},
             "coding": {"version": r["version"], "authoritative": r["authoritative"]},
-            "cds_rules": cds.RULES_VERSION}
+            "cds_rules": cds.RULES_VERSION, "imaging_storage": storage.describe()}
 
 
 @app.get("/providers", dependencies=[Depends(auth.require_role(*FRONT))])
@@ -456,8 +461,8 @@ def _chart(conn, patient_id, queue_role=None):
                 "SELECT r.* FROM prescriptions r JOIN encounters e USING (encounter_id, clinic_id) "
                 "WHERE e.patient_id = %s ORDER BY r.created_at DESC"), "rx_id"),
             "imaging": lambda: audit.read(conn, "imaging_studies", q(
-                "SELECT i.* FROM imaging_studies i JOIN encounters e USING (encounter_id, clinic_id) "
-                "WHERE e.patient_id = %s ORDER BY i.created_at DESC"), "study_id"),
+                "SELECT * FROM imaging_studies WHERE patient_id = %s "
+                "ORDER BY coalesce(study_at, study_local AT TIME ZONE 'UTC', created_at) DESC"), "study_id"),
             "recalls": lambda: audit.read(conn, "recalls", q(
                 "SELECT * FROM recalls WHERE patient_id = %s ORDER BY due_on"), "recall_id"),
             "notes": lambda: audit.read(conn, "notes", q(
@@ -900,7 +905,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                "draft_version": draft["version"], "draft_model": draft["content"].get("model"),
                "draft_simulated": draft["content"].get("simulated"),
                "prompt_version": draft["content"].get("prompt_version"), "coding_version": coding.label(res),
-               "cds_rules": cds.RULES_VERSION}
+               "cds_rules": cds.RULES_VERSION, "imaging_storage": storage.describe()}
     conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, created_by) "
                  "VALUES (current_clinic(), %s, %s, 'signed', %s, %s, %s)",
                  (encounter_id, version, draft["transcript"], Jsonb(content), user["sub"]))
@@ -1302,11 +1307,12 @@ class ImagingIn(BaseModel):
 
 @app.post("/encounters/{encounter_id}/imaging", status_code=201,
           dependencies=[Depends(auth.require_role("provider", "technician"))])
-def order_imaging(encounter_id: UUID, body: ImagingIn, conn=conn_for):
+def order_imaging(encounter_id: UUID, body: ImagingIn, user=Depends(auth.current_user), conn=conn_for):
     _open_encounter(conn, encounter_id)
-    return conn.execute("INSERT INTO imaging_studies (clinic_id, encounter_id, kind, eye) "
-                        "VALUES (current_clinic(), %s, %s, %s) RETURNING *",
-                        (encounter_id, body.kind, body.eye)).fetchone()
+    return conn.execute("INSERT INTO imaging_studies (clinic_id, encounter_id, patient_id, kind, eye, provenance, "
+                        "created_by) SELECT current_clinic(), encounter_id, patient_id, %s, %s, "
+                        "'{\"created_via\": \"order\"}'::jsonb, %s FROM encounters WHERE encounter_id = %s RETURNING *",
+                        (body.kind, body.eye, user["sub"], encounter_id)).fetchone()
 
 
 class ReadIn(BaseModel):
@@ -1316,8 +1322,8 @@ class ReadIn(BaseModel):
 @app.put("/imaging/{study_id}")
 def interpret_imaging(study_id: UUID, body: ReadIn, user=Depends(auth.require_role("provider")), conn=conn_for):
     """The provider's read of the study (needed to bill 92134/92133/92250)."""
-    s = conn.execute("SELECT i.interpretation, e.status FROM imaging_studies i JOIN encounters e "
-                     "USING (encounter_id, clinic_id) WHERE study_id = %s", (study_id,)).fetchone()
+    s = conn.execute("SELECT i.interpretation, e.status FROM imaging_studies i LEFT JOIN encounters e "
+                     "ON e.encounter_id = i.encounter_id WHERE study_id = %s", (study_id,)).fetchone()
     if not s:
         raise HTTPException(404, "study not found")
     if s["interpretation"] or s["status"] in ("signed", "billed"):   # a read is part of the record: never overwritten
@@ -1402,3 +1408,7 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
     audit.event(conn, "APPROVE", "billing_claims", claim_id, {"resubmitted": True})
     background.add_task(worker.enqueue, user["clinic"], claim_id)
     return c
+
+
+# Imaging Center (Phase 2A): its routes live in app/imaging.py, which registers them on `app` and uses conn_for above.
+from . import imaging  # noqa: E402,F401

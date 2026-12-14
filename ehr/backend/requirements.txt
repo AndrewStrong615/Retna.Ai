@@ -10,3 +10,9 @@ httpx2==2.13.1   # FastAPI TestClient
 pytest==9.1.1
 anthropic==2.19.0   # only for SCRIBE_PROVIDER=anthropic
 redis==8.2.0
+# Imaging Center (Phase 2A)
+pydicom==3.0.2      # DICOM metadata + pixel data for previews
+pillow==13.0.0.post1  # JPEG/PNG checks, PNG previews
+numpy==2.5.3        # pixel scaling for previews
+boto3==1.45.0       # IMAGING_STORAGE=s3 (any S3-compatible store)
+moto[s3]==5.2.7     # tests only: in-process S3 for the S3 backend test

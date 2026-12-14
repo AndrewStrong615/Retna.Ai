@@ -455,6 +455,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   /users/{id}/role` (own clinic, never oneself); `session_purge()` (worker, hourly) deletes sessions ended > 30 days.
   `tests/test_sessions.py`, `tests/test_roles.py`, `tests/test_migrations.py` (upgrade from 011 = fresh schema),
   `ehr/web/e2e/sessions_real.js`, `ehr/web/e2e/refresh_real.js`.
+  Imaging Center (migration 014, Phase 2A): `app/imaging.py` routes (patient/visit studies, raw-body upload, signed
+  image links bound to the session, remove with reason, replace), `app/storage.py` (S3-compatible via boto3, or a local
+  folder refused in production; no fallback), `app/dicom.py` (pydicom metadata, laterality from the file never
+  overridden, patient name/DOB compared with the chart then dropped, PNG preview), web `components/Imaging.tsx` (chart +
+  visit panels, side-by-side review) and `/imaging?id=` viewer. `tests/test_imaging.py` (incl. moto S3, 013 -> 014
+  upgrade), `ehr/web/e2e/imaging_real.js`. No DICOMweb/DIMSE yet.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,

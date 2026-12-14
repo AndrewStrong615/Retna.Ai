@@ -46,6 +46,12 @@ def cookie_secure() -> bool:
 TRUSTED_PROXIES = os.environ.get("TRUSTED_PROXIES", "127.0.0.1/32,::1/128")
 
 
+# Imaging Center (Phase 2A). The store itself is chosen in app/storage.py (IMAGING_STORAGE=s3|local, IMAGING_S3_*).
+IMAGING_MAX_BYTES = int(os.environ.get("IMAGING_MAX_BYTES", str(64 * 1024 * 1024)))   # one uploaded file
+IMAGING_LINK_SECONDS = int(os.environ.get("IMAGING_LINK_SECONDS", "120"))   # signed image links
+IMAGING_STALE_MINUTES = int(os.environ.get("IMAGING_STALE_MINUTES", "15"))  # 'uploading' this long -> 'failed'
+
+
 DEV_PASSWORDS = ("ehr_app_dev", "ehr_worker_dev", "ehr_owner_dev")   # created by the migrations; development only
 
 
@@ -85,7 +91,17 @@ def problems() -> list[str]:
         out.append("SESSION_ACTIVITY_WRITE_SECONDS must be 0-300 and shorter than the idle timeout")
     if not 0 <= REFRESH_RECOVERY_SECONDS <= 600:
         out.append("REFRESH_RECOVERY_SECONDS must be 0-600")
+    from . import storage
+    try:
+        storage.backend()
+    except storage.StorageError as exc:
+        out.append(f"imaging storage: {exc}")
+    if not 1 <= IMAGING_LINK_SECONDS <= 900:
+        out.append("IMAGING_LINK_SECONDS must be 1-900")
     if mode() == "production":
+        if os.environ.get("IMAGING_STORAGE", "local") != "s3" or not storage.describe()["production_ready"]:
+            out.append("production needs IMAGING_STORAGE=s3 with server-side encryption (IMAGING_S3_SSE aws:kms or "
+                       "AES256): the local folder store is for development only")
         if not cookie_secure():
             out.append("production cannot use COOKIE_SECURE=0: the refresh-token cookie must be HTTPS-only")
         if "TRUSTED_PROXIES" not in os.environ:

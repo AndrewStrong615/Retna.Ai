@@ -2,9 +2,10 @@
 // The longitudinal chart: demographics, allergies / medications / problems, and one timeline of everything
 // that happened (appointments, visits with their signed note versions, imaging, prescriptions, claims).
 import { useEffect, useState } from "react";
-import { api, errText, link, qs } from "@/lib/api";
+import { api, errText, link, qs, role } from "@/lib/api";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { ChartLists } from "@/components/ChartLists";
+import { ImagingPanel, KINDS } from "@/components/Imaging";
 
 type Ev = { at: string; kind: string; title: React.ReactNode; detail?: React.ReactNode };
 
@@ -30,7 +31,7 @@ export default function Chart() {
       title: <><a href={link(`/visit?id=${e.encounter_id}`)}>Visit {e.date_of_service}</a> <span className="pill">{e.status}</span></>,
       detail: notesBy(e.encounter_id).map((n: any) => <div key={n.note_id} className="muted">{n.kind} v{n.version} · {new Date(n.created_at).toLocaleString()}
         {n.kind === "signed" && n.content.findings?.assessment_text ? ` · ${n.content.findings.assessment_text}` : ""}{n.kind === "amendment" ? ` · ${n.content.text}` : ""}</div>) })),
-    ...p.imaging.map((i: any) => ({ at: i.created_at, kind: "imaging", title: <>{i.kind.replace("_", " ")} {EYE(i.eye)} {i.interpretation ? `· read: ${i.interpretation}` : <span className="chip warn">not read</span>}</> })),
+    ...(p.imaging ?? []).map((i: any) => ({ at: i.study_at ?? i.created_at, kind: "imaging", title: <><a href={link(`/imaging?id=${i.study_id}`)}>{KINDS[i.kind] ?? i.kind}</a> {EYE(i.eye === "unknown" ? "eye unknown" : i.eye)} {i.interpretation ? `· read: ${i.interpretation}` : <span className="chip warn">not read</span>}</> })),
     ...p.prescriptions.map((r: any) => ({ at: r.created_at, kind: "glasses Rx", title: <>{r.kind} Rx, expires {r.expires_on}</> })),
     ...p.claims.map((c: any) => ({ at: c.created_at ?? "", kind: "claim", title: <>Claim ${c.total_charges} <span className="pill">{c.clearinghouse_status}</span> {c.denial_code ?? ""}</> })),
   ].filter((x) => x.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -58,6 +59,7 @@ export default function Chart() {
               {p.tasks.filter((t: any) => t.status === "open").map((t: any) => <div key={t.task_id} className="item"><span className="chip">{t.kind}</span> {t.title} <span className="src">{t.role}{t.due_on ? ` · due ${t.due_on}` : ""}</span></div>)}</div>)}
           {p.recalls.length > 0 && <div className="card"><h2>Recalls</h2>
             {p.recalls.map((r: any) => <div key={r.recall_id} className="item">Due {r.due_on} · {r.reason} <span className="pill">{r.status}</span></div>)}</div>}
+          {p.imaging && <div className="card"><ImagingPanel pid={id} canUpload={["provider", "technician"].includes(role() ?? "")} canRemove={["provider", "admin"].includes(role() ?? "")} /></div>}
           <div className="card timeline"><h2>Timeline</h2>
             {ev.length === 0 && <p className="muted">Nothing yet.</p>}
             {ev.map((e, i) => <div key={i} className="ev"><div className="src" style={{ margin: 0 }}>{day(e.at)} · {e.kind}</div><div>{e.title}</div>{e.detail}</div>)}

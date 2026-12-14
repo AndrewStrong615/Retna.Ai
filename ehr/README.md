@@ -239,6 +239,43 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 - **Speech**: the real app transcribes on the device (Whisper in the browser; only the model weights are downloaded).
   The browser's own speech recognition (Chrome sends audio to Google) is used only in the demo build, never with PHI.
 
+## Imaging Center (Phase 2A, migration 014)
+
+Studies belong to a patient and, optionally, to one of that patient's visits (the database refuses a visit of another
+patient). Each holds image files (DICOM, JPEG, PNG) kept in object storage; the database keeps who/when/what, a checksum,
+whitelisted metadata and the status (uploading -> stored | failed; stored -> replaced | deleted). Screens: the chart's
+Imaging card, the visit screen (this visit's studies first, then prior ones), `/imaging?id=<study>` (viewer), and a
+side-by-side review of any images of one patient (oldest first, each labelled with its own eye and date; no automated
+comparison or interpretation exists). Roles: provider/technician upload, provider/technician/admin view, provider/admin
+remove (with a reason; the file is deleted from storage, the row stays). Front desk and billers see no imaging.
+
+| Setting | Meaning |
+|---|---|
+| `IMAGING_STORAGE` | `local` (default; a folder, development and tests only, shown on screen as "not for real patients"; production refuses to start with it) or `s3` |
+| `IMAGING_LOCAL_DIR` | folder for `local` (default `backend/imaging-dev-store/`, git-ignored) |
+| `IMAGING_S3_BUCKET`, `IMAGING_S3_PREFIX`, `IMAGING_S3_REGION`, `IMAGING_S3_ENDPOINT` | the bucket; an endpoint for S3-compatible stores (MinIO etc.). Credentials: the standard AWS chain (env, profile, instance role), never in code |
+| `IMAGING_S3_SSE`, `IMAGING_S3_KMS_KEY_ID` | `aws:kms` (default) or `AES256`; `none` is refused in production |
+| `IMAGING_MAX_BYTES` (64 MiB), `IMAGING_LINK_SECONDS` (120), `IMAGING_STALE_MINUTES` (15) | upload size limit; signed image link lifetime; an upload still "uploading" after this long is marked failed and its object deleted |
+
+Safety rules (code + database): the patient always comes from the study row, never from the client; a file's eye is the
+file's own DICOM laterality when it states one, and the uploader may not override it; a photo must have its eye stated
+(OD, OS, OU, or explicitly unknown / not applicable, no default); an image must fit its study's eye; Study / Series /
+SOP Instance UIDs and accession numbers are unique per clinic, so a DICOM study can never be filed under two patients;
+a DICOM file whose patient name or birth date disagrees with the chart is refused unless the uploader confirms (the
+values are compared, never stored or logged; the confirmation is kept on the image); nothing is added to, removed from
+or replaced in a signed visit's study; an upload never marks a study as read. Images are never given a public or
+presigned URL: the API issues signed links (one image, one part, this session, ~2 minutes), and the content route
+re-checks the session, the clinic (RLS) and the image's status on every use and audits it.
+
+DICOM, what is and is not done: Part 10 files are parsed with pydicom; kept are the Study / Series / SOP Instance UIDs,
+SOP Class, modality (OP, OPT, OPV, OPM, XC, OT, SC; others such as CT or MR are refused), image and series laterality,
+dates, body part, device, series number/description, size and frames; missing items are listed, not filled in. The
+original file is stored byte for byte; a PNG preview (middle frame of a volume, plain min-max scaling, a display aid
+only) is made when the pixels can be decoded (uncompressed and baseline JPEG; otherwise "no preview" with the reason).
+NOT implemented: DICOMweb (QIDO/WADO/STOW), DIMSE (C-STORE / C-FIND / modality worklist), device integration,
+compressed transfer syntaxes other than baseline JPEG for previews, structured reports, a diagnostic viewer
+(windowing, measurements), provider reads of individual images. Full DICOM interoperability is not claimed.
+
 ## Not covered by code (needed before any real patient)
 
 HIPAA compliance is not something code alone gives. Still needed: a signed BAA with every vendor that touches
