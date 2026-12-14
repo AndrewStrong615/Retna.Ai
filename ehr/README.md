@@ -107,7 +107,18 @@ Tests (real Postgres, drops/recreates database `ehr_test`):
 `test_integrity.py` (fields a physician submits at Sign, signed visits frozen in API and database, rollback, pooled
 connections, audit of failed requests, the billing pipeline, production refusals) and `test_auth_throttle.py` (sign-in
 limits, lockout and expiry, concurrent guesses, no account enumeration, trusted proxies, TOTP replay incl. racing
-requests, database failures, no credentials in logs).
+requests, database failures, no credentials in logs) and `test_sessions.py` (sessions: rotation, reuse, racing
+refreshes over HTTP and in the database, logout / logout-all / own-session revocation, idle and absolute expiry,
+password / MFA / disabled-account revocation, other users' and clinics' sessions, hidden tables, database failures,
+cookie attributes, no tokens stored). Real stack (`e2e/real_stack.sh`): `recalls_real.js`, `auth_real.js` and
+`sessions_real.js` (cookie flags, new tab, one refresh per page, two tabs, Sessions page, sign out, idle, sign out
+everywhere) and `refresh_real.js` (startup: valid, expired access token, revoked, expired, disabled, role changed, 503 / network /
+hung refresh, recovery, nothing rendered before /auth/me; tabs: three tabs refreshing at once with and without Web
+Locks, lock exclusivity under load, closed / crashed / suspended holder, replayed token) and `refresh_recovery_real.js`
+(a tab suspended past its lease after the server rotated, a delayed or lost answer, a late answer arriving after a
+newer rotation (Web Locks and IndexedDB), network failure before the server got the request, old tokens outside the protocol, expired recovery window, disabled / revoked sessions) in a real
+browser against `next start` + FastAPI + Postgres. `test_refresh_recovery.py` covers the same protocol over HTTP and
+straight at PostgreSQL. `E2E_SCRIPTS="refresh_recovery_real.js" bash e2e/real_stack.sh` runs one script.
 Browser end to end on the demo build: `NEXT_PUBLIC_DEMO=1 NEXT_PUBLIC_BASE_PATH=/Retna.Ai npm run build`, serve `out/`
 as `/Retna.Ai`, then `node e2e/demo.js` (needs `playwright`). `.github/workflows/ehr-ci.yml` runs them as three jobs on
 every pull request (EHR backend, EHR web build, EHR browser e2e; skipped, which counts as passed, when `ehr/` is
@@ -164,6 +175,43 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   Next.js host and any proxy between it and the API. `APP_MODE=production` refuses to start without
   `TRUSTED_PROXIES` set (`none` trusts no proxy, which counts every request through Next.js as one address: then 30
   failures from anyone block everyone for 15 minutes, so do not use it behind Next.js).
+- **Sessions** (migration 011, `app/auth.py`, Phase 0.4): the TOTP step starts a server-side session (`auth_sessions`)
+  in the same transaction that claims the code. The browser gets a 15-minute access token (in the tab's
+  sessionStorage, naming its session) and a refresh token (256 random bits) in an HttpOnly, SameSite=Strict cookie
+  sent only to `/api/auth`; the database stores only its sha256. Every authenticated request checks its session in
+  PostgreSQL, so logout or revocation takes effect at once. `POST /auth/refresh` rotates the token (row lock + at most
+  one unused token per session); a used token presented again ends the session (`refresh_reuse`, AUTH audit row).
+  Ends: `POST /auth/logout` (refresh cookie and/or access token, safe to repeat, clears the cookie with the same
+  attributes), `POST /auth/logout-all`, `POST /auth/sessions/{id}/revoke` (own sessions only, `GET /auth/sessions`
+  lists them), idle (`SESSION_IDLE_MINUTES`, default 30), absolute (`SESSION_ABSOLUTE_HOURS`, default 12; refreshing
+  never extends it), and a trigger on a new password hash, a replaced MFA secret or `POST /users/{id}/disabled`
+  (admin, own clinic, not oneself). Activity = any authenticated request except the page's own polls (header
+  `X-Aetheris-Background: 1`), written at most once per `SESSION_ACTIVITY_WRITE_SECONDS` (60). Refresh and logout also
+  need `X-Requested-With: aetheris` (no cross-site form can send it). Database unreachable -> 503, never access.
+  Production: cookies are Secure (HTTPS only) and `COOKIE_SECURE=0` is refused; set `REFRESH_COOKIE_PATH` if the API
+  is not served under `/api`; access tokens from before this migration are refused (everyone signs in again).
+  Migration 012: a role (or clinic) change ends every session of that user (trigger, `role_changed`, audited with
+  from/to whoever makes it) and every request's check also compares the token's role with the database's; admins change
+  roles only via `POST /users/{id}/role` (own clinic, never their own). The billing worker runs `session_purge()` hourly:
+  sessions that ended (or passed their absolute expiry) more than 30 days ago are deleted with their token hashes; their
+  AUTH audit rows stay. The web app asks `GET /auth/me` on every page load before showing anything, and tabs take turns
+  rotating the cookie (`lib/tablock.ts`: Web Locks, else an atomic IndexedDB lease).
+  Migration 013 (interrupted rotations): a lease alone cannot make rotation safe (a tab can be suspended, or an answer
+  lost, AFTER the server rotated), so the server recognises a retry of its own rotation. The web app names each refresh
+  operation with a random id (`X-Aetheris-Refresh-Op`, kept in localStorage until a 200 or 401; worthless without the
+  HttpOnly cookie) and the new token is HMAC(server key, old token, op id) instead of random. The same old cookie with
+  the same op id, within `REFRESH_RECOVERY_SECONDS` (default 120, 0 = off) of the rotation, while the new token is
+  still unused and the session still usable, gets that SAME new token again (`refresh_recovered` audit row; nothing
+  rotated twice). Any other use of an old token (no op id, another op id, after the new token was used, after the
+  window) is reuse and ends the session as before. A thief holding the old cookie AND the op id within the window gets
+  the same token as the user, so whichever of them uses it second still ends the session.
+  Late answers: each token has its own cookie name (`aetheris_refresh_<16 hex>`, derived from the token), so the answer
+  of an old rotation that arrives after another tab already rotated again adds a second cookie instead of overwriting
+  the newer one. The refresh then carries both; the server uses the live (unused) one and leaves used tokens of the SAME
+  session that came with it alone (older links of the chain the live token proves). A used token of ANOTHER session is
+  never covered: that session ends as reuse, and the live session carries on. Every answer that sets a token deletes the
+  refresh cookies its request carried; logout, sign-out everywhere and refused refreshes delete all of them. A used
+  token presented without the live one is still reuse. At most 8 refresh cookies per request are read.
 - **De-identification** (`deid.py`): before the scribe call, the patient's own name and DOB are masked, plus dates,
   phones, e-mails, SSNs, long ID numbers, street addresses, URLs and ages 90+. The review screen shows exactly what was
   sent. Pattern masking can miss things (a relative's name), so the LLM vendor still needs a BAA.

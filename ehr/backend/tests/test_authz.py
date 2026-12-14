@@ -59,8 +59,16 @@ POLICY = {
     ("POST", "/claims/{claim_id}/remit"): {"biller", "admin"},
     ("POST", "/claims/{claim_id}/resubmit"): {"biller", "admin"},
     ("POST", "/users/{user_id}/unlock"): {"admin"},
+    ("POST", "/users/{user_id}/disabled"): {"admin"},
+    ("POST", "/users/{user_id}/role"): {"admin"},                 # own clinic, never oneself: tested in test_roles
+    ("GET", "/auth/me"): ALL,
+    ("GET", "/auth/sessions"): ALL,                               # own sessions only: tested in test_sessions
+    ("POST", "/auth/sessions/{session_id}/revoke"): ALL,          # own sessions only: tested in test_sessions
 }
 PUBLIC = {("POST", "/auth/login")}
+# Session routes outside the role loop (calling them would end the shared test sessions); tested in test_sessions:
+# refresh and logout take the refresh cookie (no role), logout-all any signed-in user.
+SESSION = {("POST", "/auth/refresh"), ("POST", "/auth/logout"), ("POST", "/auth/logout-all")}
 PENDING = {("POST", "/auth/mfa/enroll"), ("POST", "/auth/mfa/verify")}
 
 
@@ -76,7 +84,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "user_id")})
+                           "study_id", "recall_id", "user_id", "session_id")})
 
 
 @pytest.fixture(scope="module")
@@ -86,7 +94,7 @@ def heads(env):
 
 
 def test_policy_covers_every_route():
-    assert routes() == set(POLICY) | PUBLIC | PENDING
+    assert routes() == set(POLICY) | PUBLIC | PENDING | SESSION
 
 
 def test_every_route_every_role(env, heads):
@@ -135,7 +143,14 @@ def other(env, heads):
     return {"patient_id": pid, "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
-            "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example")}
+            "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
+            "session_id": jwt_claims(h["provider"])["sid"]}
+
+
+def jwt_claims(heads):
+    """The claims of a test access token (signature checked)."""
+    from app import auth
+    return auth.decode(heads["Authorization"].split()[1])
 
 
 def owner_user(env, email):
@@ -257,10 +272,11 @@ def test_rls_blocks_reads_writes_and_forged_rows(env, other):
         tables = [r[0] for r in owner.execute(
             "SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' "
             "AND column_name = 'clinic_id'")]
-        # the sign-in counters (migration 010) are not readable by the API role at all, not even its own clinic's rows
+        # the sign-in counters (migration 010) and the sessions (011) are not readable by the API role at all, not even
+        # its own clinic's rows
         hidden = {t for t in tables if not owner.execute("SELECT has_table_privilege('ehr_app', %s, 'SELECT')",
                                                          (t,)).fetchone()[0]}
-        assert hidden == {"auth_attempts"}
+        assert hidden == {"auth_attempts", "auth_sessions"}
         tables = [t for t in tables if t not in hidden]
         theirs = {t: owner.execute(f"SELECT count(*) FROM {t} WHERE clinic_id = %s", (other["clinic"],)).fetchone()[0]
                   for t in tables}

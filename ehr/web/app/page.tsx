@@ -1,7 +1,7 @@
 "use client";
 // Sign in: password, then a 6-digit authenticator code (enrolled on first sign-in).
-import { useState } from "react";
-import { api, DEMO, go, HOME, role } from "@/lib/api";
+import { useEffect, useState } from "react";
+import { api, DEMO, go, HOME, qs, role } from "@/lib/api";
 
 export default function Login() {
   const [email, setEmail] = useState("provider@demo.example");
@@ -10,6 +10,8 @@ export default function Login() {
   const [enroll, setEnroll] = useState<{ secret: string; otpauth_uri: string } | null>(null);
   const [code, setCode] = useState("");
   const [err, setErr] = useState("");
+  const [ended, setEnded] = useState(false);
+  useEffect(() => setEnded(qs("ended") === "1"), []);
 
   // The server's words, made actionable. 429 = too many attempts (the same answer for every account, real or not).
   const explain = (x: any, step: "password" | "code") =>
@@ -46,6 +48,7 @@ export default function Login() {
   return (
     <main style={{ maxWidth: 460 }}>
       <h1>Aetheris EHR</h1>
+      {ended && !pending && <p className="msg warn" role="status">Your session ended (signed out, timed out or ended from another device). Sign in again.</p>}
       {!pending ? (
         <form className="card" onSubmit={signIn}>
           <label>Email<input value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" /></label>

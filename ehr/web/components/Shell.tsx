@@ -5,7 +5,7 @@
 //   becomes a bottom tab bar (iPad portrait / phone);
 // - one search box (Ctrl K or "/" from anywhere): patients by name or DOB, today's visits, pages.
 import { useEffect, useRef, useState } from "react";
-import { api, BASE, DEMO, go, link, NAV, role, type Role } from "@/lib/api";
+import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
 
 // Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
 const ICON: Record<string, string> = {
@@ -29,24 +29,56 @@ export function Shell({ title, children, wide }: { title?: string; children: Rea
   const [here, setHere] = useState("");
   const [count, setCount] = useState<Record<string, number>>({});
   const [find, setFind] = useState(false);
+  // "checking": asking the server; "down": the server could not say whether the session is valid (outage, network,
+  // timeout): no page content is shown and nobody is signed out; "ok": the server confirmed it.
+  const [state, setState] = useState<"checking" | "down" | "ok">("checking");
+  const [trying, setTrying] = useState(false);
+  // Every page load asks the server (/auth/me): a token in this tab only says who it was issued to, not whether the
+  // session is still open or the role still the user's. api() handles the answers: 401 -> one refresh through the
+  // refresh cookie (a new tab has no access token yet) -> retry; a refusal from the server sends the tab to sign-in
+  // (that promise never settles); 503, network failure or no answer throws, which here means "down".
+  const verify = async (): Promise<Role | null> => {
+    try {
+      return (await api<{ role: Role }>("/auth/me")).role;
+    } catch {
+      return null;
+    }
+  };
+  const retry = async () => {
+    if (trying) return;
+    setTrying(true);
+    const r = await verify();
+    setTrying(false);
+    if (r) location.reload();   // reload, so the page loads its data with the confirmed session
+  };
   useEffect(() => {
-    const r = role();
-    setMe(r);
+    if (state !== "down") return;
+    addEventListener("online", retry);
+    return () => removeEventListener("online", retry);
+  });
+  useEffect(() => {
+    let t: ReturnType<typeof setInterval> | undefined;
     setHere(location.pathname.replace(BASE, "").replace(/\/$/, ""));
-    if (!r) return;
-    // Counts on the sidebar: what is waiting for THIS role. Refreshed every 20 s.
-    const load = () => Promise.all([
-      NAV[r].some(([h]) => h === "/worklist") ? api<any[]>("/encounters").catch(() => []) : Promise.resolve([]),
-      api<any[]>("/tasks").catch(() => []),
-    ]).then(([encs, tasks]) => setCount({ "/worklist": encs.filter(r === "technician" ? waiting : ready).length, "/tasks": tasks.length }));
-    load();
-    const t = setInterval(load, 20000);
+    (async () => {
+      const r = await verify();
+      if (!r) return setState("down");
+      setMe(r);
+      setState("ok");
+      // Counts on the sidebar: what is waiting for THIS role. Refreshed every 20 s, as background requests (a screen
+      // left open does not keep the session alive).
+      const load = () => Promise.all([
+        NAV[r].some(([h]) => h === "/worklist") ? api<any[]>("/encounters", { background: true }).catch(() => []) : Promise.resolve([]),
+        api<any[]>("/tasks", { background: true }).catch(() => []),
+      ]).then(([encs, tasks]) => setCount({ "/worklist": encs.filter(r === "technician" ? waiting : ready).length, "/tasks": tasks.length }));
+      load();
+      t = setInterval(load, 20000);
+    })();
     const key = (e: KeyboardEvent) => {
       const typing = /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName);
       if ((e.key === "k" && (e.ctrlKey || e.metaKey)) || (e.key === "/" && !typing)) { e.preventDefault(); setFind(true); }
     };
     addEventListener("keydown", key);
-    return () => { clearInterval(t); removeEventListener("keydown", key); };
+    return () => { if (t) clearInterval(t); removeEventListener("keydown", key); };
   }, []);
 
   return (
@@ -63,12 +95,20 @@ export function Shell({ title, children, wide }: { title?: string; children: Rea
         <div className="who">
           {me && <span className="muted">Role: {me === "frontdesk" ? "front desk" : me}</span>}
           {DEMO && <button className="link demo-reset" onClick={() => confirm("Reset the demo to its starting patients?") && (localStorage.removeItem("aetheris-demo-v2"), location.reload())}>Reset demo</button>}
-          <button className="link" onClick={() => (sessionStorage.clear(), go("/"))}>Sign out</button>
+          {!DEMO && <a href={link("/sessions")} className={here === "/sessions" ? "on" : ""}>Sessions</a>}
+          <button className="link" onClick={() => signOut()}>Sign out</button>
         </div>
       </nav>
       <main className={wide ? "wide" : ""}>
-        {title && <h1>{title}</h1>}
-        {children}
+        {state === "ok" ? <>{title && <h1>{title}</h1>}{children}</> : state === "checking" ? (
+          <p className="muted" role="status">Checking your session…</p>
+        ) : (
+          <div className="msg bad" role="alert">
+            <p><b>Cannot reach the server to check your session.</b> You are still signed in; nothing is shown until the
+              session is confirmed. Check the connection and try again.</p>
+            <button onClick={retry} disabled={trying}>{trying ? "Checking…" : "Try again"}</button>
+          </div>
+        )}
       </main>
       {find && me && <Find me={me} close={() => setFind(false)} />}
     </div>

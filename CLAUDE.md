@@ -433,6 +433,28 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   counter only; admin `POST /users/{id}/unlock`; accepted TOTP steps in `totp_used` (unique, monotonic, no codes
   stored); AUTH audit rows; `TRUSTED_PROXIES` for X-Forwarded-For (Next.js passes a client's header through: the
   TLS proxy must set it). `tests/test_auth_throttle.py`, `ehr/web/e2e/auth_real.js` (run by real_stack.sh).
+  Sessions (migration 011, Phase 0.4): server-side `auth_sessions` started at the TOTP step; access JWT carries `sid`
+  and every request checks it in Postgres (revoked / idle 30 min / absolute 12 h / disabled -> 401, DB down -> 503);
+  refresh token in an HttpOnly SameSite=Strict cookie (Path /api/auth, only sha256 stored), rotated by `/auth/refresh`,
+  a reused one revokes the session; `/auth/logout`, `/auth/logout-all`, `/auth/sessions` (+ revoke own),
+  `/users/{id}/disabled`; a trigger ends sessions on a new password hash / MFA secret / disable. Web: one refresh at a
+  time across tabs (`lib/tablock.ts`: Web Locks, else an IndexedDB lease taken in ONE readwrite transaction, 15 s,
+  ownership re-read right before sending; refresh answer window 10 s, server rotation capped at 5 s), polls send
+  `X-Aetheris-Background: 1`, Sessions page. Every page load asks `GET /auth/me` before rendering anything; only a 401
+  signs out; 503 / network / timeout -> "cannot reach the server" with Try again, no page content (PR 71 review).
+  Migration 013 (PR 71 final review): a refresh whose answer was lost/delayed or whose tab was suspended past its lease
+  after the server rotated is recoverable: the web app sends a random op id per refresh operation (`X-Aetheris-Refresh-Op`,
+  localStorage until 200/401), the new token = HMAC(server key, old token, op id), so the same old cookie + same op id
+  within `REFRESH_RECOVERY_SECONDS` (120) while the new token is unused gets the SAME token again (`refresh_recovered`);
+  anything else with a used token is still reuse. One cookie NAME per token (`aetheris_refresh_<16 hex>`), so a late
+  answer adds a cookie instead of overwriting a newer one; the server uses the live token among those presented and
+  ignores used ones only when the live one of the SAME session came with them (a used token of another session ends that session as reuse; review 4). `tests/test_refresh_recovery.py`, `ehr/web/e2e/refresh_recovery_real.js`
+  (`E2E_SCRIPTS=<script> bash e2e/real_stack.sh` runs one).
+  Migration 012 (PR 71 review 2): a role or clinic change ends the user's sessions (trigger, reason `role_changed`,
+  audited from/to) and `session_check` also compares the token's role with the database's; admin `POST
+  /users/{id}/role` (own clinic, never oneself); `session_purge()` (worker, hourly) deletes sessions ended > 30 days.
+  `tests/test_sessions.py`, `tests/test_roles.py`, `tests/test_migrations.py` (upgrade from 011 = fresh schema),
+  `ehr/web/e2e/sessions_real.js`, `ehr/web/e2e/refresh_real.js`.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,
