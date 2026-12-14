@@ -23,6 +23,7 @@ from psycopg.types.json import Jsonb
 from . import clearinghouse, coding, config, db, x12
 
 QUEUE = "claims"                                                 # Redis list used only as a wake-up signal
+PURGE_SECONDS = 3600   # how often the worker deletes old ended sessions (session_purge)
 POLL_SECONDS = float(os.environ.get("CLAIM_POLL_SECONDS", "10"))   # longest a claim waits when Redis is down
 LEASE_SECONDS = int(os.environ.get("CLAIM_LEASE_SECONDS", "300"))  # a submit() must finish within this
 MAX_ATTEMPTS = int(os.environ.get("CLAIM_MAX_ATTEMPTS", "5"))      # "not sent" retries before a person is asked
@@ -208,7 +209,16 @@ def run():
     _db()   # refuse to start without the worker's own database role
     r = redis_client()
     print("billing worker: polling Postgres every", POLL_SECONDS, "s, woken early by Redis when available")
+    purged_at = 0.0
     while True:
+        if time.time() - purged_at > PURGE_SECONDS:   # session retention (migration 012); never blocks billing
+            try:
+                with db.connect(_db()) as conn, conn.transaction():
+                    n = conn.execute("SELECT session_purge() AS n").fetchone()["n"]
+                print("session purge: removed", n, "ended sessions older than 30 days")
+                purged_at = time.time()
+            except Exception as exc:
+                print("session purge failed, will retry:", type(exc).__name__)
         try:
             done = run_once()
         except Exception as exc:   # database unreachable: nothing was lost, try again shortly

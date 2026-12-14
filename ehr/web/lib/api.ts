@@ -1,10 +1,11 @@
 // Tiny fetch wrapper.
 // Sessions (Phase 0.4): the server keeps the session. The 15-minute access token lives in this tab's sessionStorage;
 // the refresh token is an HttpOnly cookie this code never sees. When a request answers 401, the page asks
-// /auth/refresh for a new access token ONCE (one refresh at a time across all tabs: the Web Locks API, or a localStorage lease where it is missing) and
+// /auth/refresh for a new access token ONCE (one refresh at a time across all tabs: lib/tablock.ts) and
 // retries the request once; if the refresh is refused (logged out, revoked, idle, expired, disabled) it goes to
 // sign-in. Every rule (rotation, reuse, expiry) is enforced by the server; nothing here is a security control.
 import { demoApi } from "./demo";
+import { exclusive, type Holder } from "./tablock";
 
 // Public demo build (NEXT_PUBLIC_DEMO=1): no server, a fake backend in the browser (lib/demo.ts).
 export const DEMO = process.env.NEXT_PUBLIC_DEMO === "1";
@@ -46,20 +47,23 @@ const onLogin = () => typeof window !== "undefined" && location.pathname.replace
 
 let refreshing: Promise<boolean | null> | null = null;
 const REFRESH_TIMEOUT_MS = 10000;   // a refresh that has not answered by then counts as "server unreachable"
-const LOCK_KEY = "aetheris-refresh-lock";
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const MARGIN_MS = 3000;             // a refresh must be answered this long before the tab's lease runs out
 
-// One refresh at a time: every request of this tab that got 401 waits for the same one, and other tabs wait for the
-// lock (the cookie they then send is the rotated one, so no tab ever presents a used token, which the server would
-// treat as theft and end the session). true = this tab has a new access token, false = the session is over,
-// null = the server could not be reached, or the tabs could not agree who refreshes (the session may still be fine:
-// no sign-out, and nothing was sent).
+// One refresh at a time: every request of this tab that got 401 waits for the same one, and the tabs take turns
+// through lib/tablock.ts (Web Locks, or an atomic IndexedDB lease), so the cookie a tab sends is always the one the
+// previous holder received: no tab ever presents a used token, which the server would treat as theft and end the
+// session. true = this tab has a new access token, false = the server refused (the session is over),
+// null = no answer (server down, network, timeout) or the tabs could not agree who refreshes: nothing is decided,
+// nobody is signed out, and in the last case nothing was sent.
 export function refreshSession(): Promise<boolean | null> {
   if (DEMO) return Promise.resolve(!!token());
   if (!refreshing) {
-    const run = async () => {
+    const run = async ({ left }: Holder) => {
+      // A tab frozen after taking the lease may wake after it expired and another tab took over: then send nothing.
+      const ms = Math.min(REFRESH_TIMEOUT_MS, (await left()) - MARGIN_MS);
+      if (!(ms > 1000)) return null;
       const stop = new AbortController();
-      const timer = setTimeout(() => stop.abort(), REFRESH_TIMEOUT_MS);
+      const timer = setTimeout(() => stop.abort(), ms);
       try {
         const r = await fetch("/api/auth/refresh", { method: "POST", headers: { "X-Requested-With": "aetheris" }, signal: stop.signal }).catch(() => null);
         if (r?.ok) {
@@ -68,52 +72,16 @@ export function refreshSession(): Promise<boolean | null> {
           sessionStorage.setItem("token", body.access_token);
           return true;
         }
-        if (!r || r.status === 503 || r.status >= 500) return null;
+        if (!r || r.status >= 500) return null;
         sessionStorage.removeItem("token");   // refused (401): the session is over
         return false;
       } finally {
         clearTimeout(timer);
       }
     };
-    // Web Locks: the browser releases the lock by itself when a tab closes or crashes.
-    const p: Promise<boolean | null> = navigator.locks
-      ? (navigator.locks.request("aetheris-refresh", run) as unknown as Promise<boolean | null>)
-      : storageLock(run);
-    refreshing = p.finally(() => (refreshing = null));
+    refreshing = exclusive("aetheris-refresh", run).finally(() => (refreshing = null));
   }
   return refreshing!;
-}
-
-// Fallback for browsers without Web Locks (older browsers, or a page served over plain http on a LAN address, where
-// navigator.locks does not exist): a lease in localStorage, shared by every tab of this site. A tab writes its id
-// with an expiry, waits, and refreshes only if its id is still there (if two tabs wrote at the same moment, the
-// later write wins and the other keeps waiting). The lease outlives the refresh timeout, so a tab that closes or
-// hangs mid-refresh blocks the others for at most LEASE_MS. A tab that cannot get the lease within WAIT_MS does not
-// refresh at all (answer null: "try again"), so it never sends a token another tab may be rotating.
-const LEASE_MS = REFRESH_TIMEOUT_MS + 5000;
-const WAIT_MS = 2 * LEASE_MS;
-async function storageLock(run: () => Promise<boolean | null>): Promise<boolean | null> {
-  const me = Math.random().toString(36).slice(2) + Date.now().toString(36);
-  const read = () => { try { return JSON.parse(localStorage.getItem(LOCK_KEY) ?? "null"); } catch { return null; } };
-  const give = () => { if (read()?.id === me) localStorage.removeItem(LOCK_KEY); };
-  const giveUp = Date.now() + WAIT_MS;
-  for (;;) {
-    const held = read();
-    if (!held || held.until < Date.now()) {
-      localStorage.setItem(LOCK_KEY, JSON.stringify({ id: me, until: Date.now() + LEASE_MS }));
-      await sleep(150);   // let a competing tab's write land; the last writer owns the lease
-      if (read()?.id === me) break;
-    }
-    if (Date.now() > giveUp) return null;
-    await sleep(100 + Math.random() * 150);
-  }
-  addEventListener("pagehide", give);   // tab closing mid-refresh: free the lease at once
-  try {
-    return await run();
-  } finally {
-    removeEventListener("pagehide", give);
-    give();
-  }
 }
 
 // Ask the server to end this session (or all of the user's sessions), then leave. The server removes the cookie.

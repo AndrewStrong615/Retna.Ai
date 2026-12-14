@@ -187,6 +187,10 @@ def refresh(response: Response, aetheris_refresh: str | None = Cookie(None)):
         raise HTTPException(401, auth.SESSION_ENDED, headers=_cleared())
     raw, digest = auth.new_refresh_token()
     with _db_required("refresh"), db.connect() as conn:
+        # Bounded: a rotation either commits within 5 s or is rolled back (-> 503, nothing rotated). The web app gives
+        # each refresh a 10 s answer window inside a 15 s cross-tab lease (lib/tablock.ts); a rotation that could finish
+        # after the lease ran out would let the next tab send a token that was just used.
+        conn.execute("SET LOCAL statement_timeout = '5s'")
         r = conn.execute("SELECT * FROM session_refresh(%s, %s)",
                          (auth.token_hash(aetheris_refresh), digest)).fetchone()
     if r["status"] != "ok":
@@ -240,6 +244,13 @@ def logout_all(response: Response, user=Depends(auth.current_user), conn=conn_fo
     return {"revoked": n}
 
 
+@app.get("/auth/me")
+def me(user=Depends(auth.current_user)):
+    """Who the server says is signed in: the session is live and the role is the database's (checked by
+    current_user). The web app asks this before it shows any page, rather than trusting the token it holds."""
+    return {"user_id": user["sub"], "role": user["role"], "session_id": user["sid"]}
+
+
 @app.get("/auth/sessions")
 def my_sessions(user=Depends(auth.current_user), conn=conn_for):
     """The signed-in user's own open sessions (never anyone else's)."""
@@ -268,6 +279,25 @@ def set_disabled(user_id: UUID, body: Disable, conn=conn_for):
     if not conn.execute("SELECT auth_set_disabled(%s, %s) AS ok", (user_id, body.disabled)).fetchone()["ok"]:
         raise HTTPException(404, "no such user")
     return {"user_id": str(user_id), "disabled": body.disabled}
+
+
+class SetRole(BaseModel):
+    role: str
+
+
+@app.post("/users/{user_id}/role", dependencies=[Depends(auth.require_role("admin"))])
+def set_role(user_id: UUID, body: SetRole, conn=conn_for):
+    """Change the role of a user of the admin's own clinic (not their own). The change is audited and ends every
+    session of that user at once (migration 012 trigger): they sign in again and get the new role's access only then.
+    Another clinic's user answers 404, like an unknown one."""
+    r = conn.execute("SELECT auth_set_role(%s, %s) AS r", (user_id, body.role)).fetchone()["r"]
+    if r == "bad_role":
+        raise HTTPException(422, "unknown role")
+    if r == "not_allowed":
+        raise HTTPException(403, "an admin cannot change their own role")
+    if r == "no_user":
+        raise HTTPException(404, "no such user")
+    return {"user_id": str(user_id), "role": body.role, "changed": r == "ok"}
 
 
 @app.post("/users/{user_id}/unlock", dependencies=[Depends(auth.require_role("admin"))])

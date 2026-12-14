@@ -121,14 +121,16 @@ BACKGROUND_HEADER = "x-aetheris-background"
 
 def current_user(request: Request, creds=Depends(bearer)):
     """The signed access token AND its live server-side session. Nothing in the token is trusted about the session:
-    the database says whether it is still open (logout, revocation, idle, absolute lifetime, disabled user)."""
+    the database says whether it is still open (logout, revocation, idle, absolute lifetime, disabled user) and whether
+    the role and clinic the token names are still the user's (migration 012): a demoted user's old token is refused,
+    so require_role below only ever sees a role the database confirmed for this request."""
     c = _claims(creds, "access")
     if not c.get("sid"):
         raise HTTPException(401, SESSION_ENDED)   # a token from before sessions existed
     activity = request.headers.get(BACKGROUND_HEADER) != "1"
     with db_required("session check"), db.connect() as conn:
-        why = conn.execute("SELECT session_check(%s, %s, %s, %s, make_interval(secs => %s)) AS why",
-                           (c["sid"], c["sub"], c["clinic"], activity,
+        why = conn.execute("SELECT session_check(%s, %s, %s, %s, %s, make_interval(secs => %s)) AS why",
+                           (c["sid"], c["sub"], c["clinic"], c.get("role"), activity,
                             config.SESSION_ACTIVITY_WRITE_SECONDS)).fetchone()["why"]
     if why is not None:
         raise HTTPException(401, SESSION_ENDED)

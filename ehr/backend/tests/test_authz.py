@@ -60,6 +60,8 @@ POLICY = {
     ("POST", "/claims/{claim_id}/resubmit"): {"biller", "admin"},
     ("POST", "/users/{user_id}/unlock"): {"admin"},
     ("POST", "/users/{user_id}/disabled"): {"admin"},
+    ("POST", "/users/{user_id}/role"): {"admin"},                 # own clinic, never oneself: tested in test_roles
+    ("GET", "/auth/me"): ALL,
     ("GET", "/auth/sessions"): ALL,                               # own sessions only: tested in test_sessions
     ("POST", "/auth/sessions/{session_id}/revoke"): ALL,          # own sessions only: tested in test_sessions
 }

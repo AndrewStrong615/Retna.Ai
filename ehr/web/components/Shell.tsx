@@ -5,7 +5,7 @@
 //   becomes a bottom tab bar (iPad portrait / phone);
 // - one search box (Ctrl K or "/" from anywhere): patients by name or DOB, today's visits, pages.
 import { useEffect, useRef, useState } from "react";
-import { api, BASE, DEMO, go, link, NAV, refreshSession, role, signOut, type Role } from "@/lib/api";
+import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
 
 // Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
 const ICON: Record<string, string> = {
@@ -29,26 +29,27 @@ export function Shell({ title, children, wide }: { title?: string; children: Rea
   const [here, setHere] = useState("");
   const [count, setCount] = useState<Record<string, number>>({});
   const [find, setFind] = useState(false);
-  // "checking": no access token yet, asking the server; "down": the server could not say whether the session is
-  // valid (outage, network): no page content is shown and nobody is signed out; "ok": the server confirmed it.
+  // "checking": asking the server; "down": the server could not say whether the session is valid (outage, network,
+  // timeout): no page content is shown and nobody is signed out; "ok": the server confirmed it.
   const [state, setState] = useState<"checking" | "down" | "ok">("checking");
   const [trying, setTrying] = useState(false);
-  // A new tab has no access token yet: get one from the session (refresh cookie). Only a refusal from the server
-  // (false) means sign in again; "unreachable" (null) waits for the person to retry, or for the network to return.
-  const verify = async (): Promise<"ok" | "down" | "ended"> => {
-    if (role()) return "ok";
-    const ok = await refreshSession();
-    if (ok === null) return "down";
-    if (ok && role()) return "ok";
-    go("/?ended=1");
-    return "ended";
+  // Every page load asks the server (/auth/me): a token in this tab only says who it was issued to, not whether the
+  // session is still open or the role still the user's. api() handles the answers: 401 -> one refresh through the
+  // refresh cookie (a new tab has no access token yet) -> retry; a refusal from the server sends the tab to sign-in
+  // (that promise never settles); 503, network failure or no answer throws, which here means "down".
+  const verify = async (): Promise<Role | null> => {
+    try {
+      return (await api<{ role: Role }>("/auth/me")).role;
+    } catch {
+      return null;
+    }
   };
   const retry = async () => {
     if (trying) return;
     setTrying(true);
-    const v = await verify();
+    const r = await verify();
     setTrying(false);
-    if (v === "ok") location.reload();   // reload, so the page loads its data with the new access token
+    if (r) location.reload();   // reload, so the page loads its data with the confirmed session
   };
   useEffect(() => {
     if (state !== "down") return;
@@ -59,9 +60,8 @@ export function Shell({ title, children, wide }: { title?: string; children: Rea
     let t: ReturnType<typeof setInterval> | undefined;
     setHere(location.pathname.replace(BASE, "").replace(/\/$/, ""));
     (async () => {
-      const v = await verify();
-      if (v !== "ok") return v === "down" && setState("down");
-      const r = role()!;
+      const r = await verify();
+      if (!r) return setState("down");
       setMe(r);
       setState("ok");
       // Counts on the sidebar: what is waiting for THIS role. Refreshed every 20 s, as background requests (a screen

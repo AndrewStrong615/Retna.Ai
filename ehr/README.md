@@ -112,8 +112,9 @@ refreshes over HTTP and in the database, logout / logout-all / own-session revoc
 password / MFA / disabled-account revocation, other users' and clinics' sessions, hidden tables, database failures,
 cookie attributes, no tokens stored). Real stack (`e2e/real_stack.sh`): `recalls_real.js`, `auth_real.js` and
 `sessions_real.js` (cookie flags, new tab, one refresh per page, two tabs, Sessions page, sign out, idle, sign out
-everywhere) and `refresh_real.js` (new tab during a 503 / network failure / hung refresh: message, no data, no sign-out,
-Try again recovers; revoked session; two tabs without Web Locks; abandoned lease) in a real browser against `next start` + FastAPI + Postgres.
+everywhere) and `refresh_real.js` (startup: valid, expired access token, revoked, expired, disabled, role changed, 503 / network /
+hung refresh, recovery, nothing rendered before /auth/me; tabs: three tabs refreshing at once with and without Web
+Locks, lock exclusivity under load, closed / crashed / suspended holder, lost rotation answer, replayed token) in a real browser against `next start` + FastAPI + Postgres.
 Browser end to end on the demo build: `NEXT_PUBLIC_DEMO=1 NEXT_PUBLIC_BASE_PATH=/Retna.Ai npm run build`, serve `out/`
 as `/Retna.Ai`, then `node e2e/demo.js` (needs `playwright`). `.github/workflows/ehr-ci.yml` runs them as three jobs on
 every pull request (EHR backend, EHR web build, EHR browser e2e; skipped, which counts as passed, when `ehr/` is
@@ -184,8 +185,13 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   `X-Aetheris-Background: 1`), written at most once per `SESSION_ACTIVITY_WRITE_SECONDS` (60). Refresh and logout also
   need `X-Requested-With: aetheris` (no cross-site form can send it). Database unreachable -> 503, never access.
   Production: cookies are Secure (HTTPS only) and `COOKIE_SECURE=0` is refused; set `REFRESH_COOKIE_PATH` if the API
-  is not served under `/api`; access tokens from before this migration are refused (everyone signs in again). Session
-  rows are kept for audit; purge old ones as the owner like the sign-in attempts.
+  is not served under `/api`; access tokens from before this migration are refused (everyone signs in again).
+  Migration 012: a role (or clinic) change ends every session of that user (trigger, `role_changed`, audited with
+  from/to whoever makes it) and every request's check also compares the token's role with the database's; admins change
+  roles only via `POST /users/{id}/role` (own clinic, never their own). The billing worker runs `session_purge()` hourly:
+  sessions that ended (or passed their absolute expiry) more than 30 days ago are deleted with their token hashes; their
+  AUTH audit rows stay. The web app asks `GET /auth/me` on every page load before showing anything, and tabs take turns
+  rotating the cookie (`lib/tablock.ts`: Web Locks, else an atomic IndexedDB lease).
 - **De-identification** (`deid.py`): before the scribe call, the patient's own name and DOB are masked, plus dates,
   phones, e-mails, SSNs, long ID numbers, street addresses, URLs and ages 90+. The review screen shows exactly what was
   sent. Pattern masking can miss things (a relative's name), so the LLM vendor still needs a BAA.

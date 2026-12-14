@@ -390,10 +390,10 @@ def test_session_tables_are_hidden_from_the_api_role(env):
             conn.execute("SELECT session_revoke_all()")
         # the session check needs the session's own user (from the signed token), not just its id
         claims = auth.decode(heads["Authorization"].split()[1])
-        assert conn.execute("SELECT session_check(%s, gen_random_uuid(), %s, true, '1 minute')",
-                            (sid(heads), claims["clinic"])).fetchone()[0] == "invalid"
-        assert conn.execute("SELECT session_check(%s, %s, gen_random_uuid(), true, '1 minute')",
-                            (sid(heads), claims["sub"])).fetchone()[0] == "invalid"
+        assert conn.execute("SELECT session_check(%s, gen_random_uuid(), %s, %s, true, '1 minute')",
+                            (sid(heads), claims["clinic"], claims["role"])).fetchone()[0] == "invalid"
+        assert conn.execute("SELECT session_check(%s, %s, gen_random_uuid(), %s, true, '1 minute')",
+                            (sid(heads), claims["sub"], claims["role"])).fetchone()[0] == "invalid"
     assert ok(c, heads) == 200
 
 

@@ -438,9 +438,14 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   refresh token in an HttpOnly SameSite=Strict cookie (Path /api/auth, only sha256 stored), rotated by `/auth/refresh`,
   a reused one revokes the session; `/auth/logout`, `/auth/logout-all`, `/auth/sessions` (+ revoke own),
   `/users/{id}/disabled`; a trigger ends sessions on a new password hash / MFA secret / disable. Web: one refresh at a
-  time across tabs (Web Locks; without them a localStorage lease, 15 s, released on pagehide; refresh times out after
-  10 s), polls send `X-Aetheris-Background: 1`, Sessions page. Only a 401 from /auth/refresh signs out; 503 / network /
-  timeout -> Shell shows "cannot reach the server" with Try again, no page content (PR 71 review). `tests/test_sessions.py`,
+  time across tabs (`lib/tablock.ts`: Web Locks, else an IndexedDB lease taken in ONE readwrite transaction, 15 s,
+  ownership re-read right before sending; refresh answer window 10 s, server rotation capped at 5 s), polls send
+  `X-Aetheris-Background: 1`, Sessions page. Every page load asks `GET /auth/me` before rendering anything; only a 401
+  signs out; 503 / network / timeout -> "cannot reach the server" with Try again, no page content (PR 71 review).
+  Migration 012 (PR 71 review 2): a role or clinic change ends the user's sessions (trigger, reason `role_changed`,
+  audited from/to) and `session_check` also compares the token's role with the database's; admin `POST
+  /users/{id}/role` (own clinic, never oneself); `session_purge()` (worker, hourly) deletes sessions ended > 30 days.
+  `tests/test_sessions.py`, `tests/test_roles.py`, `tests/test_migrations.py` (upgrade from 011 = fresh schema),
   `ehr/web/e2e/sessions_real.js`, `ehr/web/e2e/refresh_real.js`.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
