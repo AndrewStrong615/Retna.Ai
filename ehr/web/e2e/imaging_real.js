@@ -30,6 +30,20 @@ function sql(q) {   // read-only checks as the owner
 const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
 const { freshCode } = require('./totp');
 const secrets = {};
+// Each run gets its own users (copies of the seeded accounts, own TOTP secret): earlier suites on the same database
+// already enrolled the seeded accounts, and their secrets are not known here.
+const users = {};
+function own(seeded) {
+  if (!users[seeded]) {
+    const email = `img-${crypto.randomBytes(3).toString('hex')}-${seeded}`;
+    const secret = Array.from(crypto.randomBytes(16), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('');
+    execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c',
+      `INSERT INTO users (clinic_id, email, full_name, role, password_hash, mfa_secret, mfa_enabled)
+       SELECT clinic_id, ${lit(email)}, full_name, role, password_hash, ${lit(secret)}, true FROM users WHERE email = ${lit(seeded)}`]);
+    users[seeded] = email; secrets[email] = secret;
+  }
+  return users[seeded];
+}
 
 async function api(p, { method, body, token, raw, type, ok = true } = {}) {
   const r = await fetch(WEB + '/api' + p, {
@@ -40,12 +54,14 @@ async function api(p, { method, body, token, raw, type, ok = true } = {}) {
   if (ok && !r.ok) throw new Error(`${p} -> ${r.status} ${text}`);
   return ok ? (text ? JSON.parse(text) : null) : { status: r.status, text };
 }
-async function apiLogin(email) {
+async function apiLogin(seeded) {
+  const email = own(seeded);
   const r = await api('/auth/login', { body: { email, password: PASSWORD } });
   if (!r.mfa_enrolled) secrets[email] = (await api('/auth/mfa/enroll', { method: 'POST', token: r.pending_token })).secret;
   return (await api('/auth/mfa/verify', { body: { code: await freshCode(secrets[email]) }, token: r.pending_token })).access_token;
 }
-async function uiLogin(browser, email) {
+async function uiLogin(browser, seeded) {
+  const email = own(seeded);
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 } })).newPage();
   page.on('dialog', (d) => d.accept());
   await page.goto(WEB + '/');
@@ -161,7 +177,7 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     const views = sql(`SELECT a.detail->>'part' AS part, u.email FROM audit_logs a JOIN users u USING (user_id)
       WHERE a.action = 'READ' AND a.table_name = 'imaging_instances' AND a.detail->>'via' = 'signed_link'
       AND a.record_id = ${lit(iid)}`);
-    check(views.some((x) => x.email === 'provider@demo.example' && x.part === 'preview'), 'image views are in the audit log');
+    check(views.some((x) => x.email === own('provider@demo.example') && x.part === 'preview'), 'image views are in the audit log');
     console.log('imaging e2e passed');
   } catch (e) {
     if (page) await page.screenshot({ path: `${SHOTS}/imaging_failure.png`, fullPage: true }).catch(() => {});
