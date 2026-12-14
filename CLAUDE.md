@@ -433,6 +433,13 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   counter only; admin `POST /users/{id}/unlock`; accepted TOTP steps in `totp_used` (unique, monotonic, no codes
   stored); AUTH audit rows; `TRUSTED_PROXIES` for X-Forwarded-For (Next.js passes a client's header through: the
   TLS proxy must set it). `tests/test_auth_throttle.py`, `ehr/web/e2e/auth_real.js` (run by real_stack.sh).
+  Sessions (migration 011, Phase 0.4): server-side `auth_sessions` started at the TOTP step; access JWT carries `sid`
+  and every request checks it in Postgres (revoked / idle 30 min / absolute 12 h / disabled -> 401, DB down -> 503);
+  refresh token in an HttpOnly SameSite=Strict cookie (Path /api/auth, only sha256 stored), rotated by `/auth/refresh`,
+  a reused one revokes the session; `/auth/logout`, `/auth/logout-all`, `/auth/sessions` (+ revoke own),
+  `/users/{id}/disabled`; a trigger ends sessions on a new password hash / MFA secret / disable. Web: one refresh at a
+  time across tabs (Web Locks), polls send `X-Aetheris-Background: 1`, Sessions page. `tests/test_sessions.py`,
+  `ehr/web/e2e/sessions_real.js`.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,

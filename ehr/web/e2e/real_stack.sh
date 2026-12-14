@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Real stack for e2e/recalls_real.js and e2e/auth_real.js: a fresh PostgreSQL database (migrated + seeded with synthetic data),
+# Real stack for e2e/recalls_real.js, e2e/auth_real.js and e2e/sessions_real.js: a fresh PostgreSQL database (migrated + seeded with synthetic data),
 # FastAPI (uvicorn, API role ehr_app under RLS, mock scribe, stub clearinghouse, APP_MODE=test), and the
 # production Next.js server (`next build` + `next start`, NOT the demo build) forwarding /api/* to FastAPI.
 # Needs: a Postgres superuser URL in EHR_TEST_ADMIN_URL, Python with ehr/backend's requirements, node + npm ci done
@@ -34,3 +34,4 @@ for url in "http://localhost:$API_PORT/docs" "http://localhost:$WEB_PORT/"; do  
 done
 E2E_WEB="http://localhost:$WEB_PORT" E2E_OWNER_URL="$OWNER" node "$WEB/e2e/recalls_real.js"
 E2E_WEB="http://localhost:$WEB_PORT" E2E_OWNER_URL="$OWNER" node "$WEB/e2e/auth_real.js"
+E2E_WEB="http://localhost:$WEB_PORT" E2E_OWNER_URL="$OWNER" node "$WEB/e2e/sessions_real.js"

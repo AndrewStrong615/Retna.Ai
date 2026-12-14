@@ -1,5 +1,9 @@
-// Tiny fetch wrapper. The access token lives in sessionStorage (gone when the tab
-// closes) and expires after 15 minutes on the server.
+// Tiny fetch wrapper.
+// Sessions (Phase 0.4): the server keeps the session. The 15-minute access token lives in this tab's sessionStorage;
+// the refresh token is an HttpOnly cookie this code never sees. When a request answers 401, the page asks
+// /auth/refresh for a new access token ONCE (one refresh at a time across all tabs, via the Web Locks API) and
+// retries the request once; if the refresh is refused (logged out, revoked, idle, expired, disabled) it goes to
+// sign-in. Every rule (rotation, reuse, expiry) is enforced by the server; nothing here is a security control.
 import { demoApi } from "./demo";
 
 // Public demo build (NEXT_PUBLIC_DEMO=1): no server, a fake backend in the browser (lib/demo.ts).
@@ -38,7 +42,52 @@ export function role(): Role | null {
   }
 }
 
-export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; auth?: string } = {}): Promise<T> {
+const onLogin = () => typeof window !== "undefined" && location.pathname.replace(/\/$/, "") === BASE;
+
+let refreshing: Promise<boolean | null> | null = null;
+// One refresh at a time: every request of this tab that got 401 waits for the same one, and other tabs wait for the
+// lock (the cookie they then send is the rotated one, so no tab ever presents a used token, which the server would
+// treat as theft and end the session). true = this tab has a new access token, false = the session is over,
+// null = the server could not be reached (the session may still be fine: no sign-out).
+export function refreshSession(): Promise<boolean | null> {
+  if (DEMO) return Promise.resolve(!!token());
+  if (!refreshing) {
+    const run = async () => {
+      const r = await fetch("/api/auth/refresh", { method: "POST", headers: { "X-Requested-With": "aetheris" } }).catch(() => null);
+      if (r?.ok) {
+        sessionStorage.setItem("token", (await r.json()).access_token);
+        return true;
+      }
+      if (!r || r.status === 503) return null;
+      sessionStorage.removeItem("token");   // refused: the session is over
+      return false;
+    };
+    const p: Promise<boolean | null> = navigator.locks ? (navigator.locks.request("aetheris-refresh", run) as unknown as Promise<boolean | null>) : run();
+    refreshing = p.finally(() => (refreshing = null));
+  }
+  return refreshing!;
+}
+
+// Ask the server to end this session (or all of the user's sessions), then leave. The server removes the cookie.
+export async function signOut(everywhere = false) {
+  if (DEMO) { sessionStorage.clear(); go("/"); return; }
+  try {
+    if (everywhere) await api("/auth/logout-all", { method: "POST" });
+    else {
+      const t = token();
+      const r = await fetch("/api/auth/logout", { method: "POST", headers: { "X-Requested-With": "aetheris", ...(t ? { Authorization: `Bearer ${t}` } : {}) } });
+      if (!r.ok) throw new Error("server");
+    }
+  } catch {
+    alert("Signed out on this device, but the server could not be reached to end the session. It ends by itself after the idle timeout.");
+  }
+  sessionStorage.clear();
+  go("/");
+}
+
+// background: a request the page makes on its own (a poll). The server does not count it as the person working, so a
+// screen left open does not keep the session alive past the idle timeout.
+export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; auth?: string; background?: boolean } = {}, retried = false): Promise<T> {
   const bearer = opts.auth ?? token();
   if (DEMO) return demoApi(path, opts.method ?? (opts.body ? "POST" : "GET"), opts.body, bearer).catch((e) => {
     if (e.message === "not signed in" && location.pathname !== BASE + "/") go("/");
@@ -46,12 +95,17 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   });
   const res = await fetch("/api" + path, {
     method: opts.method ?? (opts.body ? "POST" : "GET"),
-    headers: { "Content-Type": "application/json", ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
+    headers: { "Content-Type": "application/json", "X-Requested-With": "aetheris",
+      ...(opts.background ? { "X-Aetheris-Background": "1" } : {}), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
     body: opts.body ? JSON.stringify(opts.body) : undefined,
   });
-  if (res.status === 401 && !opts.auth && typeof window !== "undefined" && location.pathname !== BASE + "/") {
+  if (res.status === 401 && opts.auth === undefined && typeof window !== "undefined" && !onLogin()) {
+    const fresh = retried ? false : await refreshSession();
+    if (fresh) return api<T>(path, opts, true);   // at most one retry per request
+    if (fresh === null) throw Object.assign(new Error("The server could not be reached. Try again shortly."), { status: 503 });
     sessionStorage.removeItem("token");
-    go("/");
+    go("/?ended=1");
+    return new Promise<T>(() => {});   // leaving the page
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {

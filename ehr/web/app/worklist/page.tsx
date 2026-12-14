@@ -18,9 +18,9 @@ export default function Worklist() {
   const [err, setErr] = useState("");
   useEffect(() => {
     setMe(role());
-    const load = () => api("/encounters").then(setRows).catch((x) => setErr(errText(x)));
+    const load = (background = false) => api("/encounters", { background }).then(setRows).catch((x) => setErr(errText(x)));
     load();
-    const t = setInterval(load, 10000);   // picks up check-ins and finished intakes without a reload
+    const t = setInterval(() => load(true), 10000);   // picks up check-ins and finished intakes without a reload
     return () => clearInterval(t);
   }, []);
   const order = me === "technician" ? ["waiting for intake", "ready for doctor", "signed", "billed"] : ["ready for doctor", "waiting for intake", "signed", "billed"];

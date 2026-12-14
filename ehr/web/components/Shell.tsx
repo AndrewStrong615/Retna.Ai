@@ -5,7 +5,7 @@
 //   becomes a bottom tab bar (iPad portrait / phone);
 // - one search box (Ctrl K or "/" from anywhere): patients by name or DOB, today's visits, pages.
 import { useEffect, useRef, useState } from "react";
-import { api, BASE, DEMO, go, link, NAV, role, type Role } from "@/lib/api";
+import { api, BASE, DEMO, go, link, NAV, refreshSession, role, signOut, type Role } from "@/lib/api";
 
 // Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
 const ICON: Record<string, string> = {
@@ -30,23 +30,28 @@ export function Shell({ title, children, wide }: { title?: string; children: Rea
   const [count, setCount] = useState<Record<string, number>>({});
   const [find, setFind] = useState(false);
   useEffect(() => {
-    const r = role();
-    setMe(r);
+    let t: ReturnType<typeof setInterval> | undefined;
     setHere(location.pathname.replace(BASE, "").replace(/\/$/, ""));
-    if (!r) return;
-    // Counts on the sidebar: what is waiting for THIS role. Refreshed every 20 s.
-    const load = () => Promise.all([
-      NAV[r].some(([h]) => h === "/worklist") ? api<any[]>("/encounters").catch(() => []) : Promise.resolve([]),
-      api<any[]>("/tasks").catch(() => []),
-    ]).then(([encs, tasks]) => setCount({ "/worklist": encs.filter(r === "technician" ? waiting : ready).length, "/tasks": tasks.length }));
-    load();
-    const t = setInterval(load, 20000);
+    (async () => {
+      // A new tab has no access token yet: get one from the session (refresh cookie), else back to sign-in.
+      const r = role() ?? ((await refreshSession()) ? role() : null);
+      setMe(r);
+      if (!r) return go("/?ended=1");
+      // Counts on the sidebar: what is waiting for THIS role. Refreshed every 20 s, as background requests (a screen
+      // left open does not keep the session alive).
+      const load = () => Promise.all([
+        NAV[r].some(([h]) => h === "/worklist") ? api<any[]>("/encounters", { background: true }).catch(() => []) : Promise.resolve([]),
+        api<any[]>("/tasks", { background: true }).catch(() => []),
+      ]).then(([encs, tasks]) => setCount({ "/worklist": encs.filter(r === "technician" ? waiting : ready).length, "/tasks": tasks.length }));
+      load();
+      t = setInterval(load, 20000);
+    })();
     const key = (e: KeyboardEvent) => {
       const typing = /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName);
       if ((e.key === "k" && (e.ctrlKey || e.metaKey)) || (e.key === "/" && !typing)) { e.preventDefault(); setFind(true); }
     };
     addEventListener("keydown", key);
-    return () => { clearInterval(t); removeEventListener("keydown", key); };
+    return () => { if (t) clearInterval(t); removeEventListener("keydown", key); };
   }, []);
 
   return (
@@ -63,7 +68,8 @@ export function Shell({ title, children, wide }: { title?: string; children: Rea
         <div className="who">
           {me && <span className="muted">Role: {me === "frontdesk" ? "front desk" : me}</span>}
           {DEMO && <button className="link demo-reset" onClick={() => confirm("Reset the demo to its starting patients?") && (localStorage.removeItem("aetheris-demo-v2"), location.reload())}>Reset demo</button>}
-          <button className="link" onClick={() => (sessionStorage.clear(), go("/"))}>Sign out</button>
+          {!DEMO && <a href={link("/sessions")} className={here === "/sessions" ? "on" : ""}>Sessions</a>}
+          <button className="link" onClick={() => signOut()}>Sign out</button>
         </div>
       </nav>
       <main className={wide ? "wide" : ""}>

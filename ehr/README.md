@@ -107,7 +107,12 @@ Tests (real Postgres, drops/recreates database `ehr_test`):
 `test_integrity.py` (fields a physician submits at Sign, signed visits frozen in API and database, rollback, pooled
 connections, audit of failed requests, the billing pipeline, production refusals) and `test_auth_throttle.py` (sign-in
 limits, lockout and expiry, concurrent guesses, no account enumeration, trusted proxies, TOTP replay incl. racing
-requests, database failures, no credentials in logs).
+requests, database failures, no credentials in logs) and `test_sessions.py` (sessions: rotation, reuse, racing
+refreshes over HTTP and in the database, logout / logout-all / own-session revocation, idle and absolute expiry,
+password / MFA / disabled-account revocation, other users' and clinics' sessions, hidden tables, database failures,
+cookie attributes, no tokens stored). Real stack (`e2e/real_stack.sh`): `recalls_real.js`, `auth_real.js` and
+`sessions_real.js` (cookie flags, new tab, one refresh per page, two tabs, Sessions page, sign out, idle, sign out
+everywhere) in a real browser against `next start` + FastAPI + Postgres.
 Browser end to end on the demo build: `NEXT_PUBLIC_DEMO=1 NEXT_PUBLIC_BASE_PATH=/Retna.Ai npm run build`, serve `out/`
 as `/Retna.Ai`, then `node e2e/demo.js` (needs `playwright`). `.github/workflows/ehr-ci.yml` runs them as three jobs on
 every pull request (EHR backend, EHR web build, EHR browser e2e; skipped, which counts as passed, when `ehr/` is
@@ -164,6 +169,22 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   Next.js host and any proxy between it and the API. `APP_MODE=production` refuses to start without
   `TRUSTED_PROXIES` set (`none` trusts no proxy, which counts every request through Next.js as one address: then 30
   failures from anyone block everyone for 15 minutes, so do not use it behind Next.js).
+- **Sessions** (migration 011, `app/auth.py`, Phase 0.4): the TOTP step starts a server-side session (`auth_sessions`)
+  in the same transaction that claims the code. The browser gets a 15-minute access token (in the tab's
+  sessionStorage, naming its session) and a refresh token (256 random bits) in an HttpOnly, SameSite=Strict cookie
+  sent only to `/api/auth`; the database stores only its sha256. Every authenticated request checks its session in
+  PostgreSQL, so logout or revocation takes effect at once. `POST /auth/refresh` rotates the token (row lock + at most
+  one unused token per session); a used token presented again ends the session (`refresh_reuse`, AUTH audit row).
+  Ends: `POST /auth/logout` (refresh cookie and/or access token, safe to repeat, clears the cookie with the same
+  attributes), `POST /auth/logout-all`, `POST /auth/sessions/{id}/revoke` (own sessions only, `GET /auth/sessions`
+  lists them), idle (`SESSION_IDLE_MINUTES`, default 30), absolute (`SESSION_ABSOLUTE_HOURS`, default 12; refreshing
+  never extends it), and a trigger on a new password hash, a replaced MFA secret or `POST /users/{id}/disabled`
+  (admin, own clinic, not oneself). Activity = any authenticated request except the page's own polls (header
+  `X-Aetheris-Background: 1`), written at most once per `SESSION_ACTIVITY_WRITE_SECONDS` (60). Refresh and logout also
+  need `X-Requested-With: aetheris` (no cross-site form can send it). Database unreachable -> 503, never access.
+  Production: cookies are Secure (HTTPS only) and `COOKIE_SECURE=0` is refused; set `REFRESH_COOKIE_PATH` if the API
+  is not served under `/api`; access tokens from before this migration are refused (everyone signs in again). Session
+  rows are kept for audit; purge old ones as the owner like the sign-in attempts.
 - **De-identification** (`deid.py`): before the scribe call, the patient's own name and DOB are masked, plus dates,
   phones, e-mails, SSNs, long ID numbers, street addresses, URLs and ages 90+. The review screen shows exactly what was
   sent. Pattern masking can miss things (a relative's name), so the LLM vendor still needs a BAA.

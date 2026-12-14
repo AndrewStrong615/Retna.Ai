@@ -10,8 +10,8 @@ const CLS: Record<string, string> = { accepted: "ok", paid: "ok", rejected: "bad
 export default function Claims() {
   const [rows, setRows] = useState<any[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
-  const load = () => api("/claims").then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
-  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, []);
+  const load = (background = false) => api("/claims", { background }).then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+  useEffect(() => { load(); const t = setInterval(() => load(true), 5000); return () => clearInterval(t); }, []);
   const act = async (id: string, what: string) => {
     try { await api(`/claims/${id}/${what}`, { method: "POST" }); setMsg({ text: `Claim ${id.slice(0, 8)}: ${what} done`, cls: "ok" }); load(); }
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
