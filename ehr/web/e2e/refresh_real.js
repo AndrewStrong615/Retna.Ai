@@ -11,9 +11,9 @@
 // B. Tabs and the refresh token (lib/tablock.ts):
 //    three tabs refreshing at once, with Web Locks and without (IndexedDB lease), every refresh held 1 s on its way so
 //    they surely overlap; mutual exclusion of the lock itself under load (32 critical sections from 4 tabs, checked
-//    for overlap); a holder tab that closes, crashes, or is frozen past its lease; a rotation whose answer is lost on
-//    the way back (the next refresh is a reuse and ends the session: fail-safe, by design); a stale tab / attacker
-//    presenting an old token (session ended); and no legitimate session ended anywhere else.
+//    for overlap); a holder tab that closes, crashes, or is frozen past its lease; a stale tab / attacker presenting an
+//    old token (session ended); and no legitimate session ended anywhere else. (Lost or delayed answers:
+//    e2e/refresh_recovery_real.js.)
 // Env: E2E_WEB, E2E_OWNER_URL (Postgres owner URL), E2E_JWT_SECRET (the API's signing key), E2E_SHOTS.
 const { chromium } = require('playwright');
 const { execFileSync } = require('child_process');
@@ -340,33 +340,8 @@ async function expectEnded(tab, log, since, label) {
       await c.close();
     }
 
-    // a rotation whose answer never reaches the browser: the server rotated, the browser kept the old cookie, so the
-    // next refresh presents a used token and the session ends. Fail-safe by design (strict replay protection).
-    {
-      const { ctx: c, log: clog } = await context(browser);
-      const usr = newUser('lost');
-      const p = await c.newPage();
-      shotPage = p;
-      await signIn(p, usr);
-      const s = claimsOf(await accessToken(p)).sid;
-      // the request reaches the server (which rotates), then the connection drops before the answer arrives. Playwright's
-      // route.fetch stores the answer's cookie in the context, so put the old one back: the browser never saw the new one.
-      const old = (await c.cookies()).find((k) => k.name === 'aetheris_refresh');
-      const lose = async (r) => { await r.fetch().catch(() => {}); await c.addCookies([old]); await r.abort('connectionreset'); };
-      await p.route('**/api/auth/refresh', lose);
-      await breakToken(p);
-      let since = Date.now();
-      await p.reload();
-      await expectDown(p, '/worklist', clog, since, 'rotation answer lost');
-      check(sql(`SELECT count(*)::int AS n FROM refresh_tokens WHERE session_id = '${s}'`)[0].n === 2,
-        'the server did rotate (two generations), the browser never got the new cookie');
-      await p.unroute('**/api/auth/refresh', lose);
-      since = Date.now();
-      await p.click('button:has-text("Try again")');
-      await expectEnded(p, clog, since, 'retry after a lost rotation');
-      check(reason(s) === 'refresh_reuse', 'the session ended as a reused token (fail-safe), never silently kept');
-      await c.close();
-    }
+    // A rotation whose answer never reaches the browser (lost, delayed, tab suspended) is recovered without ending the
+    // session since migration 013: e2e/refresh_recovery_real.js checks that, and that every other reuse still ends it.
 
     check(errs.length === 0, 'no page errors' + (errs.length ? ': ' + errs.join(' | ') : ''));
     console.log('refresh e2e: all checks passed');

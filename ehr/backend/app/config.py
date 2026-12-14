@@ -26,6 +26,9 @@ PENDING_MINUTES = 5   # token between password and MFA code
 SESSION_IDLE_MINUTES = int(os.environ.get("SESSION_IDLE_MINUTES", "30"))
 SESSION_ABSOLUTE_HOURS = int(os.environ.get("SESSION_ABSOLUTE_HOURS", "12"))
 SESSION_ACTIVITY_WRITE_SECONDS = int(os.environ.get("SESSION_ACTIVITY_WRITE_SECONDS", "60"))
+# A rotation whose answer never reached the browser (lost, delayed, tab suspended) can be retried with the same
+# operation id for this long and gets the same new token (migration 013); later, the old token is reuse. 0 = off.
+REFRESH_RECOVERY_SECONDS = int(os.environ.get("REFRESH_RECOVERY_SECONDS", "120"))
 # The refresh token's cookie: HttpOnly (JavaScript never sees it), SameSite=Strict, sent only to the auth routes.
 # REFRESH_COOKIE_PATH is the path the BROWSER uses: Next.js serves the API under /api, so /api/auth.
 REFRESH_COOKIE = "aetheris_refresh"
@@ -80,6 +83,8 @@ def problems() -> list[str]:
         out.append("SESSION_ABSOLUTE_HOURS must be 1-168 and at least the idle timeout")
     if not 0 <= SESSION_ACTIVITY_WRITE_SECONDS <= 300 or SESSION_ACTIVITY_WRITE_SECONDS >= SESSION_IDLE_MINUTES * 60:
         out.append("SESSION_ACTIVITY_WRITE_SECONDS must be 0-300 and shorter than the idle timeout")
+    if not 0 <= REFRESH_RECOVERY_SECONDS <= 600:
+        out.append("REFRESH_RECOVERY_SECONDS must be 0-600")
     if mode() == "production":
         if not cookie_secure():
             out.append("production cannot use COOKIE_SECURE=0: the refresh-token cookie must be HTTPS-only")

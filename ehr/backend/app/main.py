@@ -12,7 +12,7 @@ from typing import Literal
 from uuid import UUID
 
 import psycopg
-from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from psycopg import sql
 from psycopg.types.json import Jsonb
@@ -178,25 +178,39 @@ def _device(request):
 
 
 @app.post("/auth/refresh", dependencies=[Depends(auth.require_csrf_header)])
-def refresh(response: Response, aetheris_refresh: str | None = Cookie(None)):
+def refresh(response: Response, aetheris_refresh: str | None = Cookie(None),
+            op: str | None = Header(None, alias="X-Aetheris-Refresh-Op")):
     """Rotate the refresh token: the presented one is marked used and a new one issued, in one transaction that locks
     the token and its session (migration 011 session_refresh). A used token presented again revokes the session.
     The new access token never outlives the session's absolute expiry; refreshing does not count as activity.
-    Database unavailable -> 503 and the cookie is left alone (nothing was rotated)."""
+    Database unavailable -> 503 and the cookie is left alone (nothing was rotated).
+
+    Recovery (migration 013): with X-Aetheris-Refresh-Op (the web app's id for this rotation operation, kept until it
+    got a definite answer) the new token is derived from the old one and the op id (auth.successor_token). If the
+    server already rotated this token in this same operation but the answer never reached the browser, the retry
+    within REFRESH_RECOVERY_SECONDS gets that same new token again (nothing rotated twice); anything else presenting
+    a used token is still reuse and ends the session."""
     if not aetheris_refresh:
         raise HTTPException(401, auth.SESSION_ENDED, headers=_cleared())
-    raw, digest = auth.new_refresh_token()
+    if op is not None and not auth.REFRESH_OP.fullmatch(op):
+        raise HTTPException(400, "bad refresh operation id")
+    if op:
+        raw = auth.successor_token(aetheris_refresh, op)
+        digest = auth.token_hash(raw)
+    else:
+        raw, digest = auth.new_refresh_token()
     with _db_required("refresh"), db.connect() as conn:
         # Bounded: a rotation either commits within 5 s or is rolled back (-> 503, nothing rotated). The web app gives
-        # each refresh a 10 s answer window inside a 15 s cross-tab lease (lib/tablock.ts); a rotation that could finish
-        # after the lease ran out would let the next tab send a token that was just used.
+        # each refresh a 10 s answer window inside a 15 s cross-tab lease (lib/tablock.ts).
         conn.execute("SET LOCAL statement_timeout = '5s'")
-        r = conn.execute("SELECT * FROM session_refresh(%s, %s)",
-                         (auth.token_hash(aetheris_refresh), digest)).fetchone()
+        r = conn.execute("SELECT * FROM session_refresh(%s, %s, make_interval(secs => %s))",
+                         (auth.token_hash(aetheris_refresh), digest, config.REFRESH_RECOVERY_SECONDS)).fetchone()
     if r["status"] != "ok":
         if r["status"] == "reuse":
             log.warning("auth: reused refresh token; session %s revoked", r["session_id"])
         raise HTTPException(401, auth.SESSION_ENDED, headers=_cleared())
+    if r["recovered"]:
+        log.info("auth: refresh answer re-delivered after an interrupted rotation; session %s", r["session_id"])
     auth.set_refresh_cookie(response, raw, r["absolute_expires_at"])
     return {"access_token": auth.issue(r, "access", r["session_id"], r["absolute_expires_at"]),
             "token_type": "bearer", "session_expires_at": r["absolute_expires_at"]}

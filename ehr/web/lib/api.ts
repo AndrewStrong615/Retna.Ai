@@ -49,10 +49,32 @@ let refreshing: Promise<boolean | null> | null = null;
 const REFRESH_TIMEOUT_MS = 10000;   // a refresh that has not answered by then counts as "server unreachable"
 const MARGIN_MS = 3000;             // a refresh must be answered this long before the tab's lease runs out
 
+// The id of the refresh operation in progress (migration 013). A refresh whose answer never arrived (timeout, network,
+// a tab suspended past its lease) may still have been carried out by the server; the browser then still holds the old
+// cookie. Retrying with the SAME id lets the server recognise its own rotation and hand back the same new token instead
+// of treating the old cookie as a replay. The id is kept in localStorage so that whichever tab refreshes next retries
+// the same operation, and dropped once an answer was definite (200 or 401). It is not a secret credential: it is
+// worthless without the HttpOnly refresh cookie, which JavaScript never sees. Without localStorage, this tab's memory.
+const OP_KEY = "aetheris-refresh-op";
+let memOp: string | null = null;
+function pendingOp(): string {
+  let op: string | null = null;
+  try { op = localStorage.getItem(OP_KEY); } catch {}
+  op ??= memOp ?? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  memOp = op;
+  try { localStorage.setItem(OP_KEY, op); } catch {}
+  return op;
+}
+function opDone(op: string) {
+  if (memOp === op) memOp = null;
+  try { if (localStorage.getItem(OP_KEY) === op) localStorage.removeItem(OP_KEY); } catch {}
+}
+
 // One refresh at a time: every request of this tab that got 401 waits for the same one, and the tabs take turns
 // through lib/tablock.ts (Web Locks, or an atomic IndexedDB lease), so the cookie a tab sends is always the one the
-// previous holder received: no tab ever presents a used token, which the server would treat as theft and end the
-// session. true = this tab has a new access token, false = the server refused (the session is over),
+// previous holder received: no tab presents a used token, which the server would treat as theft and end the
+// session (except the retry of an interrupted operation, which the server recognises by its op id, see above).
+// true = this tab has a new access token, false = the server refused (the session is over),
 // null = no answer (server down, network, timeout) or the tabs could not agree who refreshes: nothing is decided,
 // nobody is signed out, and in the last case nothing was sent.
 export function refreshSession(): Promise<boolean | null> {
@@ -64,15 +86,18 @@ export function refreshSession(): Promise<boolean | null> {
       if (!(ms > 1000)) return null;
       const stop = new AbortController();
       const timer = setTimeout(() => stop.abort(), ms);
+      const op = pendingOp();
       try {
-        const r = await fetch("/api/auth/refresh", { method: "POST", headers: { "X-Requested-With": "aetheris" }, signal: stop.signal }).catch(() => null);
+        const r = await fetch("/api/auth/refresh", { method: "POST", headers: { "X-Requested-With": "aetheris", "X-Aetheris-Refresh-Op": op }, signal: stop.signal }).catch(() => null);
         if (r?.ok) {
           const body = await r.json().catch(() => null);
           if (!body?.access_token) return null;
+          opDone(op);
           sessionStorage.setItem("token", body.access_token);
           return true;
         }
-        if (!r || r.status >= 500) return null;
+        if (!r || r.status >= 500) return null;   // no definite answer: keep the op id for the retry
+        opDone(op);
         sessionStorage.removeItem("token");   // refused (401): the session is over
         return false;
       } finally {

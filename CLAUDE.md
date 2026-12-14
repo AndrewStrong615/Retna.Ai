@@ -442,6 +442,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   ownership re-read right before sending; refresh answer window 10 s, server rotation capped at 5 s), polls send
   `X-Aetheris-Background: 1`, Sessions page. Every page load asks `GET /auth/me` before rendering anything; only a 401
   signs out; 503 / network / timeout -> "cannot reach the server" with Try again, no page content (PR 71 review).
+  Migration 013 (PR 71 final review): a refresh whose answer was lost/delayed or whose tab was suspended past its lease
+  after the server rotated is recoverable: the web app sends a random op id per refresh operation (`X-Aetheris-Refresh-Op`,
+  localStorage until 200/401), the new token = HMAC(server key, old token, op id), so the same old cookie + same op id
+  within `REFRESH_RECOVERY_SECONDS` (120) while the new token is unused gets the SAME token again (`refresh_recovered`);
+  anything else with a used token is still reuse. `tests/test_refresh_recovery.py`, `ehr/web/e2e/refresh_recovery_real.js`
+  (`E2E_SCRIPTS=<script> bash e2e/real_stack.sh` runs one).
   Migration 012 (PR 71 review 2): a role or clinic change ends the user's sessions (trigger, reason `role_changed`,
   audited from/to) and `session_check` also compares the token's role with the database's; admin `POST
   /users/{id}/role` (own clinic, never oneself); `session_purge()` (worker, hourly) deletes sessions ended > 30 days.

@@ -276,7 +276,7 @@ def test_concurrent_refreshes_in_the_database_are_serialized(env):
     def one(i_conn):
         i, conn = i_conn
         gate.wait()
-        return conn.execute("SELECT status FROM session_refresh(%s, %s)",
+        return conn.execute("SELECT status FROM session_refresh(%s, %s, interval '2 minutes')",
                             (auth.token_hash(tok), auth.token_hash(f"new-{i}-{time.time()}"))).fetchone()[0]
     try:
         with cf.ThreadPoolExecutor(len(conns)) as pool:

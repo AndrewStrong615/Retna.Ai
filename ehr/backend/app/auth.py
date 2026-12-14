@@ -16,11 +16,13 @@ in PostgreSQL (current_user -> session_check): revoked, idle, past its absolute 
 database unreachable -> 503. A refresh token (256 random bits, only its sha256 stored) lives in an HttpOnly cookie and
 is rotated on every refresh (POST /auth/refresh); a rotated token presented again revokes the session.
 """
+import base64
 import datetime as dt
 import hashlib
 import hmac
 import ipaddress
 import logging
+import re
 import secrets
 import time
 from contextlib import contextmanager
@@ -143,6 +145,20 @@ def new_refresh_token():
     """(token for the cookie, sha256 for the database). 256 bits from the OS's secure generator."""
     raw = secrets.token_urlsafe(32)
     return raw, token_hash(raw)
+
+
+# A rotation operation's id (header X-Aetheris-Refresh-Op): 128-512 bits, base64url, chosen by the web app.
+REFRESH_OP = re.compile(r"[A-Za-z0-9_-]{22,86}")
+
+
+def successor_token(old: str, op: str) -> str:
+    """The token that replaces `old` in the rotation named `op` (migration 013). Derived, not drawn: HMAC with the
+    server's key over both, so a retry of the same rotation (same old cookie, same op id) yields the same successor
+    and the database can tell it apart from a replay. Without the key nobody can compute it from the old token.
+    Same format and strength as new_refresh_token (256 bits, base64url)."""
+    key = hmac.new(_secret().encode(), b"aetheris refresh successor v1", hashlib.sha256).digest()
+    mac = hmac.new(key, old.encode() + b"\0" + op.encode(), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(mac).rstrip(b"=").decode()
 
 
 def token_hash(raw: str) -> bytes:

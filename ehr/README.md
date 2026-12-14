@@ -114,7 +114,11 @@ cookie attributes, no tokens stored). Real stack (`e2e/real_stack.sh`): `recalls
 `sessions_real.js` (cookie flags, new tab, one refresh per page, two tabs, Sessions page, sign out, idle, sign out
 everywhere) and `refresh_real.js` (startup: valid, expired access token, revoked, expired, disabled, role changed, 503 / network /
 hung refresh, recovery, nothing rendered before /auth/me; tabs: three tabs refreshing at once with and without Web
-Locks, lock exclusivity under load, closed / crashed / suspended holder, lost rotation answer, replayed token) in a real browser against `next start` + FastAPI + Postgres.
+Locks, lock exclusivity under load, closed / crashed / suspended holder, replayed token) and `refresh_recovery_real.js`
+(a tab suspended past its lease after the server rotated, a delayed or lost answer, network failure before the server
+got the request, old tokens outside the protocol, expired recovery window, disabled / revoked sessions) in a real
+browser against `next start` + FastAPI + Postgres. `test_refresh_recovery.py` covers the same protocol over HTTP and
+straight at PostgreSQL. `E2E_SCRIPTS="refresh_recovery_real.js" bash e2e/real_stack.sh` runs one script.
 Browser end to end on the demo build: `NEXT_PUBLIC_DEMO=1 NEXT_PUBLIC_BASE_PATH=/Retna.Ai npm run build`, serve `out/`
 as `/Retna.Ai`, then `node e2e/demo.js` (needs `playwright`). `.github/workflows/ehr-ci.yml` runs them as three jobs on
 every pull request (EHR backend, EHR web build, EHR browser e2e; skipped, which counts as passed, when `ehr/` is
@@ -192,6 +196,15 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   sessions that ended (or passed their absolute expiry) more than 30 days ago are deleted with their token hashes; their
   AUTH audit rows stay. The web app asks `GET /auth/me` on every page load before showing anything, and tabs take turns
   rotating the cookie (`lib/tablock.ts`: Web Locks, else an atomic IndexedDB lease).
+  Migration 013 (interrupted rotations): a lease alone cannot make rotation safe (a tab can be suspended, or an answer
+  lost, AFTER the server rotated), so the server recognises a retry of its own rotation. The web app names each refresh
+  operation with a random id (`X-Aetheris-Refresh-Op`, kept in localStorage until a 200 or 401; worthless without the
+  HttpOnly cookie) and the new token is HMAC(server key, old token, op id) instead of random. The same old cookie with
+  the same op id, within `REFRESH_RECOVERY_SECONDS` (default 120, 0 = off) of the rotation, while the new token is
+  still unused and the session still usable, gets that SAME new token again (`refresh_recovered` audit row; nothing
+  rotated twice). Any other use of an old token (no op id, another op id, after the new token was used, after the
+  window) is reuse and ends the session as before. A thief holding the old cookie AND the op id within the window gets
+  the same token as the user, so whichever of them uses it second still ends the session.
 - **De-identification** (`deid.py`): before the scribe call, the patient's own name and DOB are masked, plus dates,
   phones, e-mails, SSNs, long ID numbers, street addresses, URLs and ages 90+. The review screen shows exactly what was
   sent. Pattern masking can miss things (a relative's name), so the LLM vendor still needs a BAA.
