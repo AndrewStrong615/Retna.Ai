@@ -127,8 +127,9 @@ def current_user(request: Request, creds=Depends(bearer)):
         raise HTTPException(401, SESSION_ENDED)   # a token from before sessions existed
     activity = request.headers.get(BACKGROUND_HEADER) != "1"
     with db_required("session check"), db.connect() as conn:
-        why = conn.execute("SELECT session_check(%s, %s, %s, make_interval(secs => %s)) AS why",
-                           (c["sid"], c["sub"], activity, config.SESSION_ACTIVITY_WRITE_SECONDS)).fetchone()["why"]
+        why = conn.execute("SELECT session_check(%s, %s, %s, %s, make_interval(secs => %s)) AS why",
+                           (c["sid"], c["sub"], c["clinic"], activity,
+                            config.SESSION_ACTIVITY_WRITE_SECONDS)).fetchone()["why"]
     if why is not None:
         raise HTTPException(401, SESSION_ENDED)
     return c

@@ -154,15 +154,17 @@ END $$;
 REVOKE ALL ON FUNCTION session_refresh(bytea, bytea) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION session_refresh(bytea, bytea) TO ehr_app;
 
--- Checked on every authenticated request. p_user comes from the signed access token and must own the session.
+-- Checked on every authenticated request. p_user and p_clinic come from the signed access token and must be the
+-- session's own (the token's clinic is the one every query of the request is scoped to).
 -- p_activity: the request is the person working (not a background poll); last_activity_at is then written if it is
 -- older than p_write_after (a throttled write: idle is measured to within that much). Returns NULL if the session is
 -- usable, else the reason; an expired or disabled session is ended here.
-CREATE FUNCTION session_check(p_session uuid, p_user uuid, p_activity boolean, p_write_after interval) RETURNS text
+CREATE FUNCTION session_check(p_session uuid, p_user uuid, p_clinic uuid, p_activity boolean, p_write_after interval)
+RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE s auth_sessions;  d timestamptz;  why text;
 BEGIN
-  SELECT * INTO s FROM auth_sessions a WHERE a.session_id = p_session AND a.user_id = p_user;
+  SELECT * INTO s FROM auth_sessions a WHERE a.session_id = p_session AND a.user_id = p_user AND a.clinic_id = p_clinic;
   IF NOT FOUND THEN RETURN 'invalid'; END IF;
   SELECT disabled_at INTO d FROM users WHERE user_id = p_user;
   why := session_problem(s, d);
@@ -176,8 +178,8 @@ BEGIN
   END IF;
   RETURN NULL;
 END $$;
-REVOKE ALL ON FUNCTION session_check(uuid, uuid, boolean, interval) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION session_check(uuid, uuid, boolean, interval) TO ehr_app;
+REVOKE ALL ON FUNCTION session_check(uuid, uuid, uuid, boolean, interval) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION session_check(uuid, uuid, uuid, boolean, interval) TO ehr_app;
 
 -- Logout. By refresh token (any generation of the session: whoever holds one may end it), or by the session id and
 -- user of a signed access token. Safe to call again: returns false when there was nothing open to end.
