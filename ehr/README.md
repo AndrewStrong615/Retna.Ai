@@ -112,7 +112,8 @@ refreshes over HTTP and in the database, logout / logout-all / own-session revoc
 password / MFA / disabled-account revocation, other users' and clinics' sessions, hidden tables, database failures,
 cookie attributes, no tokens stored). Real stack (`e2e/real_stack.sh`): `recalls_real.js`, `auth_real.js` and
 `sessions_real.js` (cookie flags, new tab, one refresh per page, two tabs, Sessions page, sign out, idle, sign out
-everywhere) in a real browser against `next start` + FastAPI + Postgres.
+everywhere) and `refresh_real.js` (new tab during a 503 / network failure / hung refresh: message, no data, no sign-out,
+Try again recovers; revoked session; two tabs without Web Locks; abandoned lease) in a real browser against `next start` + FastAPI + Postgres.
 Browser end to end on the demo build: `NEXT_PUBLIC_DEMO=1 NEXT_PUBLIC_BASE_PATH=/Retna.Ai npm run build`, serve `out/`
 as `/Retna.Ai`, then `node e2e/demo.js` (needs `playwright`). `.github/workflows/ehr-ci.yml` runs them as three jobs on
 every pull request (EHR backend, EHR web build, EHR browser e2e; skipped, which counts as passed, when `ehr/` is

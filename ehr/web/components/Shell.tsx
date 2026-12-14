@@ -29,14 +29,41 @@ export function Shell({ title, children, wide }: { title?: string; children: Rea
   const [here, setHere] = useState("");
   const [count, setCount] = useState<Record<string, number>>({});
   const [find, setFind] = useState(false);
+  // "checking": no access token yet, asking the server; "down": the server could not say whether the session is
+  // valid (outage, network): no page content is shown and nobody is signed out; "ok": the server confirmed it.
+  const [state, setState] = useState<"checking" | "down" | "ok">("checking");
+  const [trying, setTrying] = useState(false);
+  // A new tab has no access token yet: get one from the session (refresh cookie). Only a refusal from the server
+  // (false) means sign in again; "unreachable" (null) waits for the person to retry, or for the network to return.
+  const verify = async (): Promise<"ok" | "down" | "ended"> => {
+    if (role()) return "ok";
+    const ok = await refreshSession();
+    if (ok === null) return "down";
+    if (ok && role()) return "ok";
+    go("/?ended=1");
+    return "ended";
+  };
+  const retry = async () => {
+    if (trying) return;
+    setTrying(true);
+    const v = await verify();
+    setTrying(false);
+    if (v === "ok") location.reload();   // reload, so the page loads its data with the new access token
+  };
+  useEffect(() => {
+    if (state !== "down") return;
+    addEventListener("online", retry);
+    return () => removeEventListener("online", retry);
+  });
   useEffect(() => {
     let t: ReturnType<typeof setInterval> | undefined;
     setHere(location.pathname.replace(BASE, "").replace(/\/$/, ""));
     (async () => {
-      // A new tab has no access token yet: get one from the session (refresh cookie), else back to sign-in.
-      const r = role() ?? ((await refreshSession()) ? role() : null);
+      const v = await verify();
+      if (v !== "ok") return v === "down" && setState("down");
+      const r = role()!;
       setMe(r);
-      if (!r) return go("/?ended=1");
+      setState("ok");
       // Counts on the sidebar: what is waiting for THIS role. Refreshed every 20 s, as background requests (a screen
       // left open does not keep the session alive).
       const load = () => Promise.all([
@@ -73,8 +100,15 @@ export function Shell({ title, children, wide }: { title?: string; children: Rea
         </div>
       </nav>
       <main className={wide ? "wide" : ""}>
-        {title && <h1>{title}</h1>}
-        {children}
+        {state === "ok" ? <>{title && <h1>{title}</h1>}{children}</> : state === "checking" ? (
+          <p className="muted" role="status">Checking your session…</p>
+        ) : (
+          <div className="msg bad" role="alert">
+            <p><b>Cannot reach the server to check your session.</b> You are still signed in; nothing is shown until the
+              session is confirmed. Check the connection and try again.</p>
+            <button onClick={retry} disabled={trying}>{trying ? "Checking…" : "Try again"}</button>
+          </div>
+        )}
       </main>
       {find && me && <Find me={me} close={() => setFind(false)} />}
     </div>

@@ -438,8 +438,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   refresh token in an HttpOnly SameSite=Strict cookie (Path /api/auth, only sha256 stored), rotated by `/auth/refresh`,
   a reused one revokes the session; `/auth/logout`, `/auth/logout-all`, `/auth/sessions` (+ revoke own),
   `/users/{id}/disabled`; a trigger ends sessions on a new password hash / MFA secret / disable. Web: one refresh at a
-  time across tabs (Web Locks), polls send `X-Aetheris-Background: 1`, Sessions page. `tests/test_sessions.py`,
-  `ehr/web/e2e/sessions_real.js`.
+  time across tabs (Web Locks; without them a localStorage lease, 15 s, released on pagehide; refresh times out after
+  10 s), polls send `X-Aetheris-Background: 1`, Sessions page. Only a 401 from /auth/refresh signs out; 503 / network /
+  timeout -> Shell shows "cannot reach the server" with Try again, no page content (PR 71 review). `tests/test_sessions.py`,
+  `ehr/web/e2e/sessions_real.js`, `ehr/web/e2e/refresh_real.js`.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,
