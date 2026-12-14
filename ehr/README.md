@@ -207,8 +207,9 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   the same token as the user, so whichever of them uses it second still ends the session.
   Late answers: each token has its own cookie name (`aetheris_refresh_<16 hex>`, derived from the token), so the answer
   of an old rotation that arrives after another tab already rotated again adds a second cookie instead of overwriting
-  the newer one. The refresh then carries both; the server uses the live (unused) one and leaves used tokens that came
-  WITH it alone (whoever presents the live token already holds the session). Every answer that sets a token deletes the
+  the newer one. The refresh then carries both; the server uses the live (unused) one and leaves used tokens of the SAME
+  session that came with it alone (older links of the chain the live token proves). A used token of ANOTHER session is
+  never covered: that session ends as reuse, and the live session carries on. Every answer that sets a token deletes the
   refresh cookies its request carried; logout, sign-out everywhere and refused refreshes delete all of them. A used
   token presented without the live one is still reuse. At most 8 refresh cookies per request are read.
 - **De-identification** (`deid.py`): before the scribe call, the patient's own name and DOB are masked, plus dates,

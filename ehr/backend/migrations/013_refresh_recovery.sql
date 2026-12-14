@@ -27,11 +27,14 @@
 -- refresh would be reuse. So each token gets its OWN cookie name (app/auth.refresh_cookie_name): a late answer adds a
 -- second cookie instead of replacing the newer one, and the browser sends both. This function therefore takes every
 -- presented token and uses ONE of them:
---   * the presented token that is still unused (the live one) if there is one; the others are left alone: a used token
---     is harmless when the same request also proves possession of a live token (whoever has the live token already
---     has the session);
+--   * the presented token that is still unused (the live one) if there is one. A used token of the SAME session next
+--     to it is harmless: it is an older link of the chain the live token proves (one unused token per session, so the
+--     live one is that session's newest), and whoever has the live token already has the session;
 --   * otherwise the most recently issued presented token, judged exactly as before (recovery, or reuse = session ends).
--- A used token presented WITHOUT a live one is therefore still reuse. p_new holds the successor proposed for each
+-- A used token presented WITHOUT its own session's live token is therefore still reuse. A used token of ANOTHER
+-- session is never made harmless by this session's live token (PR 71 review 4): that other session is judged on its
+-- own and ended as 'refresh_reuse' (if still open), while the session of the chosen token is handled as usual, so an
+-- unrelated live session is not ended by someone else's replayed cookie. p_new holds the successor proposed for each
 -- presented token (derived from it and the op id, or random), in the same order; new_hash says which one was used.
 
 DROP FUNCTION session_refresh(bytea, bytea);
@@ -43,7 +46,7 @@ CREATE FUNCTION session_refresh(p_old bytea[], p_new bytea[], p_recover interval
                                 OUT role text, OUT absolute_expires_at timestamptz, OUT recovered boolean,
                                 OUT new_hash bytea)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE t refresh_tokens;  n refresh_tokens;  s auth_sessions;  u users;  why text;  p_cand bytea;
+DECLARE t refresh_tokens;  n refresh_tokens;  s auth_sessions;  o auth_sessions;  u users;  why text;  p_cand bytea;
 BEGIN
   recovered := false;
   IF coalesce(array_length(p_old, 1), 0) = 0 OR array_length(p_old, 1) <> array_length(p_new, 1)
@@ -62,6 +65,19 @@ BEGIN
     recovered := coalesce(p_recover > interval '0' AND n.token_hash = p_cand AND n.used_at IS NULL
                           AND clock_timestamp() < t.used_at + p_recover, false);
   END IF;
+  -- every session a presented token belongs to, locked in session_id order (so two such requests cannot deadlock)
+  PERFORM 1 FROM auth_sessions a
+  WHERE a.session_id IN (SELECT r.session_id FROM refresh_tokens r WHERE r.token_hash = ANY (p_old))
+  ORDER BY a.session_id FOR UPDATE;
+  -- replay detection for OTHER sessions: their used tokens are not covered by this session's live token
+  FOR o IN SELECT a.* FROM auth_sessions a
+           WHERE a.session_id <> t.session_id AND a.session_id IN
+                 (SELECT r.session_id FROM refresh_tokens r WHERE r.token_hash = ANY (p_old) AND r.used_at IS NOT NULL)
+           ORDER BY a.session_id LOOP
+    IF session_end(o.session_id, 'refresh_reuse') THEN
+      PERFORM session_audit(o, 'refresh_reuse', jsonb_build_object('presented_with_session', t.session_id));
+    END IF;
+  END LOOP;
   SELECT * INTO s FROM auth_sessions a WHERE a.session_id = t.session_id FOR UPDATE;
   SELECT * INTO u FROM users x WHERE x.user_id = s.user_id;
   session_id := s.session_id;

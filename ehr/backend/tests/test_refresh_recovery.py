@@ -269,17 +269,45 @@ def test_used_tokens_without_the_live_one_are_still_reuse(env, which):
     assert session(env, sid(heads))["reason"] == "refresh_reuse"
 
 
-def test_another_sessions_old_token_next_to_a_live_one_is_ignored(env):
-    """Leftover cookies of another (ended) session do not block or end the live one."""
+def test_same_sessions_old_token_next_to_its_live_one_is_harmless(env):
+    """A late cookie of the SAME session (an older link of the chain) next to that session's live token."""
+    c = client(ip())
+    heads, s0, _ = sign_in(c, make_user(env))
+    s1 = cookie(refresh_jar(c, [s0]))
+    r = refresh_jar(c, [s0, s1])                     # s0 used, s1 live, same session
+    assert r.status_code == 200 and session(env, sid(heads))["reason"] is None
+    assert chain(env, sid(heads)) == [(1, True), (2, True), (3, False)]
+
+
+def test_ended_sessions_old_token_next_to_a_live_one_is_ignored(env):
+    """A leftover cookie of a session that really ended (logged out) does not block or end the live one."""
     c = client(ip())
     email = make_user(env)
     h1, a0, _ = sign_in(c, email)
     a1 = cookie(refresh_jar(c, [a0]))
-    assert a1
+    r = c.post("/auth/logout", headers={**CSRF, "Cookie": f"{auth.refresh_cookie_name(a1)}={a1}"})
+    assert r.status_code == 200 and session(env, sid(h1))["reason"] == "logout"
     h2, b0, _ = sign_in(c, email)
-    r = refresh_jar(c, [a0, b0])                     # a0 is used (session 1), b0 is live (session 2)
+    r = refresh_jar(c, [a0, b0])                     # a0 used (ended session 1), b0 live (session 2)
     assert r.status_code == 200 and session(env, sid(h2))["reason"] is None
+    assert session(env, sid(h1))["reason"] == "logout"   # not rewritten as reuse
     assert chain(env, sid(h2)) == [(1, True), (2, False)]
+
+
+def test_another_active_sessions_used_token_is_reuse_for_that_session_only(env):
+    """A used token of another STILL ACTIVE session is not hidden by this session's live token: that other session
+    ends as reuse, and the unrelated live session carries on."""
+    c = client(ip())
+    email = make_user(env)
+    h1, a0, _ = sign_in(c, email)
+    a1 = cookie(refresh_jar(c, [a0]))                # session 1 still active, a1 live
+    h2, b0, _ = sign_in(c, email)
+    r = refresh_jar(c, [a0, b0])                     # replayed a0 (session 1) next to live b0 (session 2)
+    assert r.status_code == 200 and session(env, sid(h2))["reason"] is None
+    assert session(env, sid(h1))["reason"] == "refresh_reuse"
+    assert chain(env, sid(h2)) == [(1, True), (2, False)]
+    ended(refresh_jar(c, [a1]))                      # session 1's live token no longer works
+    assert events(env, sid(h1), "refresh_reuse") == 1 and events(env, sid(h2), "refresh_reuse") == 0
 
 
 def test_too_many_cookies_are_not_all_read(env):

@@ -448,7 +448,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   within `REFRESH_RECOVERY_SECONDS` (120) while the new token is unused gets the SAME token again (`refresh_recovered`);
   anything else with a used token is still reuse. One cookie NAME per token (`aetheris_refresh_<16 hex>`), so a late
   answer adds a cookie instead of overwriting a newer one; the server uses the live token among those presented and
-  ignores used ones only when the live one came with them. `tests/test_refresh_recovery.py`, `ehr/web/e2e/refresh_recovery_real.js`
+  ignores used ones only when the live one of the SAME session came with them (a used token of another session ends that session as reuse; review 4). `tests/test_refresh_recovery.py`, `ehr/web/e2e/refresh_recovery_real.js`
   (`E2E_SCRIPTS=<script> bash e2e/real_stack.sh` runs one).
   Migration 012 (PR 71 review 2): a role or clinic change ends the user's sessions (trigger, reason `role_changed`,
   audited from/to) and `session_check` also compares the token's role with the database's; admin `POST
