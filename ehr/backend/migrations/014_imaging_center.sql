@@ -112,7 +112,9 @@ CREATE TABLE imaging_instances (
   laterality           text NOT NULL CHECK (laterality IN ('OD', 'OS', 'OU', 'unknown', 'NA')),
   laterality_source    text NOT NULL CHECK (laterality_source IN ('file', 'uploader', 'none')),
   acquired_local       timestamp,                           -- from the file, device clock, no zone; NULL = not in the file
-  identity_check       text NOT NULL CHECK (identity_check IN ('match', 'mismatch_confirmed', 'not_in_file', 'not_applicable')),
+  identity_check       text NOT NULL CHECK (identity_check IN ('match', 'incomplete', 'mismatch_confirmed', 'not_in_file',
+                                                             'not_applicable')),
+  identity_detail      jsonb,                               -- field NAMES agreeing / conflicting / missing, never values
   metadata             jsonb NOT NULL DEFAULT '{}'::jsonb,  -- whitelisted, non-identifying (app/dicom.py)
   object_key           text NOT NULL UNIQUE,
   preview_key          text UNIQUE,
@@ -141,16 +143,24 @@ CREATE INDEX imaging_instances_study ON imaging_instances (study_id, created_at)
 CREATE INDEX imaging_instances_stale ON imaging_instances (clinic_id, created_at) WHERE status = 'uploading';
 
 -- What a file IS never changes; only its status (in the allowed directions) and the removal / preview fields.
+--
+-- Signing vs images (deterministic policy): an encounter is signed with exactly the images that are stored when the
+-- signature commits. While any image of the visit is still 'uploading' (or being replaced), signing is refused
+-- (encounter_sign_waits_for_images below) and the user is told to wait; once signed, nothing can be added, finish
+-- uploading, replace or remove an image of that visit. Both sides lock the encounter row (this trigger takes it FOR
+-- SHARE, signing UPDATEs it), so the two can never interleave: whichever commits first decides, the other sees it.
 CREATE FUNCTION imaging_instance_rules() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE locked boolean;
+DECLARE enc uuid; locked boolean := false;
 BEGIN
-  SELECT e.status IN ('signed', 'billed') INTO locked FROM imaging_studies s
-    LEFT JOIN encounters e ON e.encounter_id = s.encounter_id WHERE s.study_id = NEW.study_id;
+  SELECT encounter_id INTO enc FROM imaging_studies WHERE study_id = NEW.study_id;
+  IF enc IS NOT NULL THEN
+    SELECT status IN ('signed', 'billed') INTO locked FROM encounters WHERE encounter_id = enc FOR SHARE;
+  END IF;
   IF TG_OP = 'INSERT' THEN
     IF NEW.status <> 'uploading' THEN
       RAISE EXCEPTION 'an image starts as uploading' USING ERRCODE = 'check_violation';
     END IF;
-    IF coalesce(locked, false) THEN
+    IF locked THEN
       RAISE EXCEPTION 'encounter is signed: images cannot be added to its studies (upload to the patient instead)'
         USING ERRCODE = 'check_violation';
     END IF;
@@ -165,8 +175,9 @@ BEGIN
       USING ERRCODE = 'check_violation';
   END IF;
   IF NEW.status IS DISTINCT FROM OLD.status AND NOT (
-       (OLD.status = 'uploading' AND NEW.status IN ('stored', 'failed'))
-    OR (OLD.status = 'stored' AND NEW.status IN ('replaced', 'deleted') AND NOT coalesce(locked, false))) THEN
+       (OLD.status = 'uploading' AND NEW.status = 'failed')
+    OR (OLD.status = 'uploading' AND NEW.status = 'stored' AND NOT locked)
+    OR (OLD.status = 'stored' AND NEW.status IN ('replaced', 'deleted') AND NOT locked)) THEN
     RAISE EXCEPTION 'image status cannot go from % to %', OLD.status, NEW.status
       USING ERRCODE = 'check_violation';
   END IF;
@@ -175,16 +186,99 @@ END $$;
 CREATE TRIGGER imaging_instance_rules BEFORE INSERT OR UPDATE ON imaging_instances
   FOR EACH ROW EXECUTE FUNCTION imaging_instance_rules();
 
+CREATE FUNCTION encounter_sign_waits_for_images() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM imaging_instances i JOIN imaging_studies s USING (study_id)
+             WHERE s.encounter_id = NEW.encounter_id AND i.status = 'uploading') THEN
+    RAISE EXCEPTION 'an image is still uploading to this visit: wait until it is stored (or has failed), then sign'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER encounter_sign_waits_for_images BEFORE UPDATE OF status ON encounters
+  FOR EACH ROW WHEN (NEW.status IN ('signed', 'billed') AND OLD.status NOT IN ('signed', 'billed'))
+  EXECUTE FUNCTION encounter_sign_waits_for_images();
+
+-- 3b. deleting files from object storage: a durable outbox -------------------------------------------------------
+-- When an image is removed (or its upload failed), its row stays as clinical history and one cleanup job per stored
+-- object (original, preview) is written IN THE SAME TRANSACTION, so a crash cannot lose it. The API tries the jobs
+-- at once after committing; whatever fails is retried by the worker (app.worker -> imaging_cleanup.run_due) with
+-- back-off until the store confirms the delete. Deleting is idempotent (a missing object counts as deleted), so a job
+-- tried twice is harmless. 'done' is set only after the store said yes. Jobs are never deleted (history).
+CREATE TABLE imaging_object_cleanup (
+  cleanup_id      uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  clinic_id       uuid NOT NULL,
+  instance_id     uuid NOT NULL REFERENCES imaging_instances,
+  part            text NOT NULL CHECK (part IN ('original', 'preview')),
+  object_key      text NOT NULL UNIQUE,
+  reason          text NOT NULL CHECK (reason IN ('removed', 'upload_failed')),
+  status          text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'done')),
+  attempts        integer NOT NULL DEFAULT 0,
+  next_attempt_at timestamptz NOT NULL DEFAULT now(),
+  last_attempt_at timestamptz,
+  last_error      text CHECK (length(last_error) <= 200),   -- the kind of failure only (no keys, no patient data)
+  alerted         boolean NOT NULL DEFAULT false,            -- an admin task was opened for it
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  done_at         timestamptz,
+  CHECK ((status = 'done') = (done_at IS NOT NULL))
+);
+CREATE INDEX imaging_object_cleanup_due ON imaging_object_cleanup (next_attempt_at) WHERE status = 'pending';
+CREATE INDEX imaging_object_cleanup_instance ON imaging_object_cleanup (instance_id);
+
+CREATE FUNCTION imaging_queue_cleanup() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = public AS $$
+BEGIN
+  INSERT INTO imaging_object_cleanup (clinic_id, instance_id, part, object_key, reason)
+  SELECT NEW.clinic_id, NEW.instance_id, k.part, k.key,
+         CASE NEW.status WHEN 'deleted' THEN 'removed' ELSE 'upload_failed' END
+  FROM (VALUES ('original', NEW.object_key), ('preview', NEW.preview_key)) AS k(part, key)
+  WHERE k.key IS NOT NULL
+  ON CONFLICT (object_key) DO NOTHING;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER imaging_queue_cleanup AFTER UPDATE OF status ON imaging_instances
+  FOR EACH ROW WHEN (NEW.status IN ('deleted', 'failed') AND OLD.status IS DISTINCT FROM NEW.status)
+  EXECUTE FUNCTION imaging_queue_cleanup();
+
+-- A job's identity never changes, and a confirmed delete is never undone.
+CREATE FUNCTION imaging_cleanup_rules() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF (NEW.cleanup_id, NEW.clinic_id, NEW.instance_id, NEW.part, NEW.object_key, NEW.reason, NEW.created_at)
+     IS DISTINCT FROM (OLD.cleanup_id, OLD.clinic_id, OLD.instance_id, OLD.part, OLD.object_key, OLD.reason,
+                       OLD.created_at)
+     OR (OLD.status = 'done' AND (NEW.status, NEW.done_at) IS DISTINCT FROM (OLD.status, OLD.done_at)) THEN
+    RAISE EXCEPTION 'a storage cleanup job cannot be changed, and a confirmed delete cannot be undone'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER imaging_cleanup_rules BEFORE UPDATE ON imaging_object_cleanup
+  FOR EACH ROW EXECUTE FUNCTION imaging_cleanup_rules();
+
+-- The worker lists due jobs of every clinic (ids only, owner rights) and then works each under that clinic's RLS.
+CREATE FUNCTION imaging_cleanup_due(max_rows integer) RETURNS TABLE (clinic_id uuid, cleanup_id uuid)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT c.clinic_id, c.cleanup_id FROM imaging_object_cleanup c
+  WHERE c.status = 'pending' AND c.next_attempt_at <= now() ORDER BY c.next_attempt_at LIMIT max_rows
+$$;
+REVOKE ALL ON FUNCTION imaging_cleanup_due(integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION imaging_cleanup_due(integer) TO ehr_worker;
+
 -- 4./5. audit, tenancy, grants --------------------------------------------------------------------------------------
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON imaging_series
   FOR EACH ROW EXECUTE FUNCTION audit_write('series_id');
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON imaging_instances
   FOR EACH ROW EXECUTE FUNCTION audit_write('instance_id');
+CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON imaging_object_cleanup
+  FOR EACH ROW EXECUTE FUNCTION audit_write('cleanup_id');
 DO $$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['imaging_series', 'imaging_instances'] LOOP
+  FOREACH t IN ARRAY ARRAY['imaging_series', 'imaging_instances', 'imaging_object_cleanup'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('CREATE POLICY tenant ON %I USING (clinic_id = current_clinic()) '
                    'WITH CHECK (clinic_id = current_clinic())', t);
   END LOOP;
 END $$;
 GRANT SELECT, INSERT, UPDATE ON imaging_series, imaging_instances TO ehr_app;
+-- cleanup jobs: written only by the trigger; the API and the worker may record attempts, nothing else (no DELETE)
+GRANT SELECT, UPDATE (status, attempts, next_attempt_at, last_attempt_at, last_error, alerted, done_at)
+  ON imaging_object_cleanup TO ehr_app, ehr_worker;

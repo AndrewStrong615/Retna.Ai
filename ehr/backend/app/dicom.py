@@ -10,7 +10,7 @@ agree with them):
 - JPEG and PNG photos (image/jpeg, image/png): opened with Pillow, size-limited. They carry no reliable eye or patient,
   so the uploader must state the eye.
 
-Patient identifiers in a DICOM file (name, birth date) are only COMPARED with the chart (identity()) and then dropped:
+Patient identifiers in a DICOM file (structured name, birth date) are only COMPARED with the chart (identity()), then dropped:
 they are never put in metadata, logs or error messages. The original file is stored byte for byte; the metadata here
 is a normalized copy, and the PNG preview is derived from it (display only, not a diagnostic rendering).
 Not implemented (documented in the PR): DICOMweb / DIMSE (C-STORE, QIDO, WADO), compressed transfer syntaxes other
@@ -78,21 +78,93 @@ def _when(date, time=None):
 
 
 def _norm(s):
+    """Letters only, accents dropped, case folded: 'Müller-Lüdenscheidt ' and 'MULLER LUDENSCHEIDT' compare equal.
+    Non-Latin letters are kept (an ideographic chart name compares with an ideographic file name)."""
     s = unicodedata.normalize("NFKD", s or "")
-    return re.sub(r"[^a-z]", "", s.encode("ascii", "ignore").decode().lower())
+    return "".join(ch for ch in s.casefold() if ch.isalpha() and not unicodedata.combining(ch))
 
 
-def identity(file_ident: dict, last_name: str, dob) -> str:
-    """'match' | 'mismatch' | 'not_in_file'. Family name (letters only, accents dropped) and birth date are compared
-    where the file has them; any disagreement is a mismatch. The values are not returned or kept."""
-    fam, born = file_ident.get("family"), file_ident.get("dob")
-    if not fam and not born:
-        return "not_in_file"
-    if fam and _norm(fam) != _norm(last_name):
-        return "mismatch"
-    if born and born != dob.isoformat():
-        return "mismatch"
-    return "match"
+def _words(s):
+    return [w for w in (_norm(x) for x in re.split(r"[\s\-.,']+", s or "")) if w]
+
+
+def _latin(s):
+    return s.isascii()
+
+
+# The identity fields compared with the chart, in report order. DICOM Patient ID is NOT used: it is the sending
+# system's own number, and this EHR has no documented mapping from any device's IDs to its patients.
+FIELDS = ("family_name", "given_name", "birth_date")
+FIELD_WORDS = {"family_name": "family name", "given_name": "given name", "birth_date": "birth date"}
+
+
+def person_names(pn):
+    """A DICOM Patient Name (PN) -> [(family, given), ...], one pair per representation that has a name: alphabetic,
+    ideographic, phonetic ('Yamada^Tarou=山田^太郎=やまだ^たろう'). Components are split on '^' (family^given^middle^
+    prefix^suffix). A group written without '^' but with one comma ('Doe, John', a common device habit) is read as
+    family, given; any other group without '^' is a family name only (never guessed apart)."""
+    if pn is None:
+        return []
+    groups = [str(g) for g in getattr(pn, "components", None) or str(pn).split("=")]
+    out = []
+    for g in groups:
+        g = g.strip()
+        if not g:
+            continue
+        if "^" in g:
+            parts = g.split("^")
+            fam, giv = parts[0].strip(), (parts[1].strip() if len(parts) > 1 else "")
+        elif g.count(",") == 1:
+            fam, giv = (x.strip() for x in g.split(","))
+        else:
+            fam, giv = g, ""
+        if fam or giv:
+            out.append((fam or None, giv or None))
+    return out
+
+
+def _component(file_values, chart, words_prefix=False):
+    """'agree' | 'conflict' | 'missing' for one name component. Agree: some representation equals the chart's value
+    (for the given name, the file may add middle names after the chart's given name: 'Ada Marie' vs 'Ada').
+    Conflict: a representation in the chart's script (Latin or not) is present and differs, and none agrees.
+    Missing: the file has none, or only representations in another script, which cannot be compared."""
+    want = _norm(chart)
+    vals = [v for v in file_values if v and _norm(v)]
+    if not vals or not want:
+        return "missing"
+    for v in vals:
+        if _norm(v) == want:
+            return "agree"
+        if words_prefix:
+            fw, cw = _words(v), _words(chart)
+            if cw and fw[:len(cw)] == cw:
+                return "agree"
+    return "conflict" if any(_latin(_norm(v)) == _latin(want) for v in vals) else "missing"
+
+
+def identity(file_ident: dict, first_name: str, last_name: str, dob):
+    """Compare a file's patient identity with the chart. Returns (status, detail):
+      'match'        family name, given name AND birth date are all in the file and all agree with the chart;
+      'mismatch'     any available field disagrees (one agreeing field never outweighs a disagreeing one);
+      'incomplete'   nothing disagrees, but at least one field is missing or unreadable in the file;
+      'not_in_file'  the file has no name and no birth date.
+    detail = {"agree": [...], "conflict": [...], "missing": [...]}: field NAMES only (FIELDS), never the values,
+    so it can be stored and shown. The values themselves are not returned, logged or kept."""
+    names = file_ident.get("names") or []
+    res = {
+        "family_name": _component([f for f, _ in names], last_name),
+        "given_name": _component([g for _, g in names], first_name, words_prefix=True),
+    }
+    if file_ident.get("dob"):
+        res["birth_date"] = "agree" if file_ident["dob"] == dob.isoformat() else "conflict"
+    else:
+        res["birth_date"] = "missing"   # absent, or present but not a valid date
+    detail = {k: [f for f in FIELDS if res[f] == k] for k in ("agree", "conflict", "missing")}
+    if detail["conflict"]:
+        return "mismatch", detail
+    if not names and not file_ident.get("dob_present"):
+        return "not_in_file", detail
+    return ("match" if not detail["missing"] else "incomplete"), detail
 
 
 def _preview_png(img):
@@ -177,9 +249,10 @@ def _inspect_dicom(data):
                                    "Device", "AccessionNumber") if not meta.get(k)]
     if not img_lat and not ser_lat:
         meta["missing"].append("Laterality")
-    pn = ds.get("PatientName")
-    ident = {"family": (str(pn).split("^")[0].strip() or None) if pn else None,
-             "dob": _when(ds.get("PatientBirthDate"))}
+    born = _txt(ds.get("PatientBirthDate"))
+    ident = {"names": person_names(ds.get("PatientName")),
+             "dob": _when(born),                     # None if absent or not a valid date
+             "dob_present": bool(born)}
     preview, note = _dicom_preview(ds)
     return {"format": "dicom", "laterality": lat, "metadata": meta, "identity": ident,
             "preview": preview, "preview_note": note}

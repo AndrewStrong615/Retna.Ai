@@ -7,13 +7,16 @@ metadata, short-lived signed image links, removal and replacement. Routes:
   POST /imaging/{study_id}/instances       upload one file (raw body: DICOM, JPEG or PNG)               provider, technician
   POST /imaging/instances/{id}/links       signed links to view / download one image (IMAGING_LINK_SECONDS)  view roles
   GET  /imaging/content/{token}            the bytes, for a valid link of a still-open session          (the link)
-  POST /imaging/instances/{id}/remove      entered in error: file deleted from storage, row kept        provider, admin
+  POST /imaging/instances/{id}/remove      entered in error: row kept, file deletion queued + tried      provider, admin
+  GET  /imaging/storage/cleanup            files not yet confirmed deleted from storage                 admin
+  POST /imaging/storage/cleanup/retry      retry those deletions now                                    admin
 
 Safety rules (also enforced by the database, migration 014): the patient always comes from the study row, never from
 the client; a file's eye is the file's own laterality when it has one, never overridden; an image must fit its study's
 eye; identifiers are unique per clinic, so a DICOM study can never be filed under two patients; a file whose patient
 name or birth date disagrees with the chart is refused unless the uploader confirms; nothing is added to or removed
-from a signed visit's study. An upload is not a read: studies stay "not read" until a provider records one.
+from a signed visit's study, and a visit cannot be signed while one of its images is still uploading.
+An upload is not a read: studies stay "not read" until a provider records one.
 """
 import datetime as dt
 import uuid
@@ -27,7 +30,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, config, db, dicom, storage
+from . import audit, auth, config, db, dicom, imaging_cleanup, storage
 from .main import app as router, conn_for   # routes are registered on the app itself (one route table)
 
 VIEW = ("provider", "technician", "admin")
@@ -49,34 +52,43 @@ def _status(instances):
         return "processing"
     if "failed" in live:
         return "failed"
+    if "deleted" in live:
+        return "removed"
     return "no_images"
 
 
 def _public(i):
-    out = {k: v for k, v in i.items() if k not in INTERNAL}
+    out = {k: v for k, v in i.items() if k not in INTERNAL and k != "cleanup_jobs"}
+    out["file_deletion"] = _deletion(i.get("cleanup_jobs"))
     out["has_preview"] = i["preview_key"] is not None or i["format"] in ("jpeg", "png")
     return out
 
 
 def sweep(conn):
     """Uploads that never finished (process died between 'uploading' and 'stored') become 'failed' after
-    config.IMAGING_STALE_MINUTES, so they are visible; their objects (if any were written) are returned for deletion."""
-    rows = conn.execute("UPDATE imaging_instances SET status = 'failed', failure = 'upload interrupted', "
-                        "updated_at = now() WHERE status = 'uploading' AND created_at < now() - make_interval(mins => %s) "
-                        "RETURNING object_key, preview_key", (config.IMAGING_STALE_MINUTES,)).fetchall()
-    return [k for r in rows for k in (r["object_key"], r["preview_key"]) if k]
+    config.IMAGING_STALE_MINUTES, so they are visible; the database queues their objects (if any were written) for
+    deletion (imaging_object_cleanup). Returns how many were marked."""
+    return len(conn.execute("UPDATE imaging_instances SET status = 'failed', failure = 'upload interrupted', "
+                            "updated_at = now() WHERE status = 'uploading' AND created_at < now() - "
+                            "make_interval(mins => %s) RETURNING instance_id", (config.IMAGING_STALE_MINUTES,)).fetchall())
 
 
-def _purge(keys):
-    """Best effort: delete objects nothing points to any more. Returns False if any delete failed."""
-    ok = True
-    for k in keys:
-        try:
-            storage.backend().delete(k)
-        except storage.StorageError as exc:
-            ok = False
-            auth.log.error("imaging: object cleanup failed (%s)", type(exc).__name__)
-    return ok
+def _cleanup_now(clinic_id, user_id, ids=None):
+    """Try queued storage deletions right away (after the change committed). Never raises: whatever fails stays
+    queued for the worker, and the caller reports what really happened."""
+    try:
+        return imaging_cleanup.run_clinic(clinic_id, user_id, ids=ids)
+    except Exception as exc:
+        auth.log.error("imaging: cleanup attempt failed, left queued (%s)", type(exc).__name__)
+        return {}
+
+
+def _deletion(jobs):
+    """An image's file deletion as shown: None (nothing to delete), 'done' (the store confirmed every object),
+    'pending' (queued or being retried)."""
+    if not jobs:
+        return None
+    return "done" if all(j == "done" for j in jobs) else "pending"
 
 
 def studies(conn, where, params):
@@ -91,7 +103,9 @@ def studies(conn, where, params):
     audit.read(conn, "imaging_studies", rows, "study_id")
     inst = conn.execute(
         "SELECT i.*, se.series_instance_uid, se.series_number, se.description AS series_description, "
-        "u.full_name AS created_by_name FROM imaging_instances i LEFT JOIN imaging_series se USING (series_id) "
+        "u.full_name AS created_by_name, (SELECT array_agg(c.status) FROM imaging_object_cleanup c "
+        "WHERE c.instance_id = i.instance_id) AS cleanup_jobs FROM imaging_instances i "
+        "LEFT JOIN imaging_series se USING (series_id) "
         "LEFT JOIN users u ON u.user_id = i.created_by WHERE i.study_id = ANY(%s) ORDER BY i.created_at",
         ([r["study_id"] for r in rows],)).fetchall()
     audit.read(conn, "imaging_instances", inst, "instance_id")
@@ -110,14 +124,13 @@ def _patient(conn, patient_id):
     return audit.read(conn, "patients", [p], "patient_id")[0]
 
 
-@router.get("/patients/{patient_id}/imaging", dependencies=[Depends(auth.require_role(*VIEW))])
-def patient_imaging(patient_id: UUID, conn=conn_for):
+@router.get("/patients/{patient_id}/imaging")
+def patient_imaging(patient_id: UUID, user=Depends(auth.require_role(*VIEW)), conn=conn_for):
     p = _patient(conn, patient_id)
-    stale = sweep(conn)
-    out = {"patient": p, "studies": studies(conn, "s.patient_id = %s", (patient_id,)),
-           "storage": storage.describe()}
-    conn._after = stale   # objects of interrupted uploads: deleted once this request has committed
-    return out
+    if sweep(conn):   # objects of interrupted uploads: deletion tried once this request has committed
+        conn._after = lambda: _cleanup_now(user["clinic"], user["sub"])
+    return {"patient": p, "studies": studies(conn, "s.patient_id = %s", (patient_id,)),
+            "storage": storage.describe()}
 
 
 class StudyIn(BaseModel):
@@ -196,7 +209,7 @@ def _upload(user, study_id, ctype, data, eye, confirm_identity, replaces):
     with _db("record"), db.scoped(user["clinic"], user["sub"]) as conn:
         stale = sweep(conn)
         s = conn.execute(
-            "SELECT s.*, p.last_name, p.dob, e.status AS encounter_status FROM imaging_studies s "
+            "SELECT s.*, p.first_name, p.last_name, p.dob, e.status AS encounter_status FROM imaging_studies s "
             "JOIN patients p USING (patient_id, clinic_id) LEFT JOIN encounters e ON e.encounter_id = s.encounter_id "
             "WHERE s.study_id = %s", (study_id,)).fetchone()
         if not s:
@@ -218,17 +231,21 @@ def _upload(user, study_id, ctype, data, eye, confirm_identity, replaces):
             lat, source = (eye, "uploader") if eye else ("unknown", "none")
         if s["eye"] in FITS and lat not in FITS[s["eye"]]:
             raise HTTPException(409, f"this image is {lat} but the study is {s['eye']}: nothing was stored")
-        ident = "not_applicable"
+        ident, ident_detail = "not_applicable", None
         if info["format"] == "dicom":
             mod = meta["Modality"]
             if mod not in dicom.KIND_MODALITIES[s["kind"]]:
                 raise HTTPException(409, f"a {mod} file does not belong in a {s['kind'].replace('_', ' ')} study")
-            ident = dicom.identity(info["identity"], s["last_name"], s["dob"])
+            ident, ident_detail = dicom.identity(info["identity"], s["first_name"], s["last_name"], s["dob"])
             if ident == "mismatch":
+                words = [dicom.FIELD_WORDS[f] for f in ident_detail["conflict"]]
                 if not confirm_identity:
-                    raise HTTPException(409, {"code": "identity_mismatch",
-                                              "message": "the patient name or birth date in this file does not match "
-                                                         "this chart. Check the file is this patient's; nothing was stored."})
+                    raise HTTPException(409, {
+                        "code": "identity_mismatch", "conflicts": ident_detail["conflict"],
+                        "missing": ident_detail["missing"],
+                        "message": f"The {' and '.join(words)} in this file do{'es' if len(words) == 1 else ''} not "
+                                   "match this chart. Nothing was stored. Check that the file is this patient's; store "
+                                   "it only if you are sure (it will be marked as stored despite a mismatch)."})
                 ident = "mismatch_confirmed"
             uid = meta["StudyInstanceUID"]
             if s["study_instance_uid"] and s["study_instance_uid"] != uid:
@@ -273,16 +290,17 @@ def _upload(user, study_id, ctype, data, eye, confirm_identity, replaces):
             conn.execute(
                 "INSERT INTO imaging_instances (instance_id, clinic_id, study_id, series_id, sop_instance_uid, "
                 "sop_class_uid, format, content_type, size_bytes, sha256, laterality, laterality_source, acquired_local, "
-                "identity_check, metadata, object_key, preview_key, preview_note, replaces_instance_id, created_by) "
-                "VALUES (%s, current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
-                "%s::timestamp, %s, %s, %s, %s, %s, %s, %s)",
+                "identity_check, identity_detail, metadata, object_key, preview_key, preview_note, replaces_instance_id, "
+                "created_by) VALUES (%s, current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, "
+                "%s::timestamp, %s, %s, %s, %s, %s, %s, %s, %s)",
                 (iid, study_id, ser["series_id"] if info["format"] == "dicom" else None, meta.get("SOPInstanceUID"),
                  meta.get("SOPClassUID"), info["format"], info["content_type"], info["size"], info["sha256"], lat,
-                 source, meta.get("AcquisitionDateTime"), ident, Jsonb(meta), key, pkey, info["preview_note"],
+                 source, meta.get("AcquisitionDateTime"), ident, Jsonb(ident_detail) if ident_detail else None, Jsonb(meta), key, pkey, info["preview_note"],
                  replaces, user["sub"]))
         except psycopg.errors.UniqueViolation:
             raise HTTPException(409, "this image is already stored (same identifier or same file)") from None
-    _purge(stale)
+    if stale:
+        _cleanup_now(user["clinic"], user["sub"])
     try:   # the row is committed as 'uploading' first, so an interruption here leaves a visible, sweepable record
         store.put(key, data, info["content_type"])
         if pkey:
@@ -290,9 +308,27 @@ def _upload(user, study_id, ctype, data, eye, confirm_identity, replaces):
     except storage.StorageError as exc:
         with _db("failure record"), db.scoped(user["clinic"], user["sub"]) as conn:
             conn.execute("UPDATE imaging_instances SET status = 'failed', failure = %s, updated_at = now() "
-                         "WHERE instance_id = %s", (str(exc)[:300], iid))
-        _purge([k for k in (key, pkey) if k])
+                         "WHERE instance_id = %s", (str(exc)[:300], iid))   # queues deletion of any partial object
+        _cleanup_now(user["clinic"], user["sub"])
         raise HTTPException(503, f"image storage failed, nothing was stored: {exc}") from None
+    try:
+        return _finish(user, study_id, iid, replaces)
+    except psycopg.errors.CheckViolation:
+        # Backstop only: signing refuses while an image is uploading, so this should not happen. If the visit was
+        # signed anyway, the image does NOT join the signed record: it is marked failed (objects queued for deletion)
+        # and the user is told plainly. The signed note is untouched.
+        with _db("failure record"), db.scoped(user["clinic"], user["sub"]) as conn:
+            conn.execute("UPDATE imaging_instances SET status = 'failed', failure = %s, updated_at = now() "
+                         "WHERE instance_id = %s AND status = 'uploading'", (SIGNED_DURING_UPLOAD, iid))
+        _cleanup_now(user["clinic"], user["sub"])
+        raise HTTPException(409, SIGNED_DURING_UPLOAD) from None
+
+
+SIGNED_DURING_UPLOAD = ("the visit was signed while this image was uploading, so it was not added to the signed "
+                        "record; upload it again to the patient (a study without a visit)")
+
+
+def _finish(user, study_id, iid, replaces):
     with _db("finish"), db.scoped(user["clinic"], user["sub"]) as conn:
         if replaces:
             conn.execute("UPDATE imaging_instances SET status = 'replaced', updated_at = now() "
@@ -395,17 +431,58 @@ class RemoveIn(BaseModel):
 
 
 @router.post("/imaging/instances/{instance_id}/remove")
-def remove(instance_id: UUID, body: RemoveIn, user=Depends(auth.require_role(*REMOVE)), conn=conn_for):
-    """Entered in error (wrong patient, wrong eye, unusable): the row stays as history (who, when, why, checksum) and
-    the file is deleted from storage. A signed visit's images cannot be removed (the database refuses)."""
-    i = conn.execute("SELECT status, object_key, preview_key FROM imaging_instances WHERE instance_id = %s",
-                     (instance_id,)).fetchone()
-    if not i:
-        raise HTTPException(404, "image not found")
-    if i["status"] != "stored":
-        raise HTTPException(409, f"only a stored image can be removed (this one is {i['status']})")
-    conn.execute("UPDATE imaging_instances SET status = 'deleted', removed_reason = %s, removed_by = %s, "
-                 "removed_at = now(), updated_at = now() WHERE instance_id = %s", (body.reason, user["sub"], instance_id))
-    audit.event(conn, "DELETE", "imaging_instances", instance_id, {"file_deleted_from_storage": True})
-    conn._after = [k for k in (i["object_key"], i["preview_key"]) if k]
-    return {"instance_id": instance_id, "status": "deleted"}
+def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(auth.require_role(*REMOVE))):
+    """Entered in error (wrong patient, wrong eye, unusable). Two separate facts, reported separately:
+    1. removal from the record: one transaction marks the row 'deleted' (who, when, why; the row and its audit stay
+       as history), which also queues deletion of its stored objects (imaging_object_cleanup). From this commit on,
+       no link serves the image (the content route only serves stored/replaced images).
+    2. deletion from storage: tried right after the commit; file_deletion is 'done' only if the store confirmed
+       every object, else 'pending' (retried by the worker until it succeeds; admins see the queue).
+    A signed visit's images cannot be removed (the database refuses, also when signing races with this)."""
+    try:
+        with _db("remove"), db.scoped(user["clinic"], user["sub"]) as conn:
+            i = conn.execute("SELECT status FROM imaging_instances WHERE instance_id = %s FOR UPDATE",
+                             (instance_id,)).fetchone()
+            if not i:
+                raise HTTPException(404, "image not found")
+            if i["status"] != "stored":
+                raise HTTPException(409, f"only a stored image can be removed (this one is {i['status']})")
+            conn.execute("UPDATE imaging_instances SET status = 'deleted', removed_reason = %s, removed_by = %s, "
+                         "removed_at = now(), updated_at = now() WHERE instance_id = %s",
+                         (body.reason, user["sub"], instance_id))
+            jobs = [r["cleanup_id"] for r in conn.execute(
+                "SELECT cleanup_id FROM imaging_object_cleanup WHERE instance_id = %s", (instance_id,)).fetchall()]
+            audit.event(conn, "DELETE", "imaging_instances", instance_id,
+                        {"removed_from_record": True, "file_deletion": "queued", "objects": len(jobs)})
+    except Exception as exc:
+        audit.failed(user, request, exc, [])
+        raise
+    done = _cleanup_now(user["clinic"], user["sub"], ids=jobs)
+    state = _deletion([done.get(j, "pending") for j in jobs])
+    return {"instance_id": instance_id, "status": "deleted", "file_deletion": state,
+            "message": "Removed from the record. " + (
+                "The file was deleted from image storage." if state == "done" else
+                "Deleting the file from image storage did not succeed yet; it is queued and retried automatically.")}
+
+
+# ---------- storage cleanup queue (admins) ----------
+
+@router.get("/imaging/storage/cleanup", dependencies=[Depends(auth.require_role("admin"))])
+def cleanup_queue(conn=conn_for):
+    """Files of removed images (and failed uploads) that image storage has not yet confirmed deleted, oldest first,
+    with attempts and the kind of the last error. No object keys, no patient data."""
+    rows = conn.execute(
+        "SELECT c.cleanup_id, c.instance_id, i.study_id, c.part, c.reason, c.attempts, c.last_error, c.last_attempt_at, "
+        "c.next_attempt_at, c.created_at FROM imaging_object_cleanup c JOIN imaging_instances i USING (instance_id) "
+        "WHERE c.status = 'pending' ORDER BY c.created_at").fetchall()
+    done = conn.execute("SELECT count(*) AS n FROM imaging_object_cleanup WHERE status = 'done'").fetchone()["n"]
+    return {"pending": rows, "done": done}
+
+
+@router.post("/imaging/storage/cleanup/retry")
+def cleanup_retry(user=Depends(auth.require_role("admin"))):
+    """Try every pending deletion of this clinic now (after fixing the storage problem), ignoring the back-off."""
+    with _db("cleanup retry"):
+        out = imaging_cleanup.run_clinic(user["clinic"], user["sub"], now=True, limit=500)
+    return {"tried": len(out), "done": sum(v == "done" for v in out.values()),
+            "still_pending": sum(v == "pending" for v in out.values())}

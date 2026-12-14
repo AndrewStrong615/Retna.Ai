@@ -46,15 +46,14 @@ def _conn(request: Request, user=Depends(auth.current_user)):
     try:
         with db.scoped(user["clinic"], user["sub"]) as conn:
             audit.track(conn, reads)
-            conn._after = None   # pooled connection: never carry the last request's list
+            conn._after = None   # pooled connection: never carry the last request's callback
             yield conn
     except Exception as exc:
         audit.failed(user, request, exc, reads)
         raise
-    after = getattr(conn, "_after", None)   # imaging: storage objects to delete once the change is committed
+    after = getattr(conn, "_after", None)   # imaging: queued storage deletions, tried once the change is committed
     if after:
-        from . import imaging
-        imaging._purge(after)
+        after()
 
 
 conn_for = Depends(_conn, scope="function")
@@ -852,6 +851,14 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     e = _own_open_encounter(conn, encounter_id, user)
     audit.read(conn, "patients", [e], "patient_id")   # name/DOB read to mask the stored dictation again
     pid, dos = e["patient_id"], e["date_of_service"]
+    # A visit is signed with exactly the images stored at that moment: not while one is still uploading (the database
+    # enforces this too, race-free: trigger encounter_sign_waits_for_images, migration 014). Stale uploads fail first.
+    from . import imaging
+    imaging.sweep(conn)
+    if conn.execute("SELECT 1 FROM imaging_instances i JOIN imaging_studies s USING (study_id) "
+                    "WHERE s.encounter_id = %s AND i.status = 'uploading'", (encounter_id,)).fetchone():
+        raise HTTPException(409, "an image is still uploading to this visit: wait until it is stored (or has failed), "
+                                 "then sign")
     draft = conn.execute("SELECT version, transcript, content FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' "
                          "ORDER BY version DESC LIMIT 1", (encounter_id,)).fetchone()
     if not draft:

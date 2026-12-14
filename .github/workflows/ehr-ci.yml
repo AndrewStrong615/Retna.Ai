@@ -114,7 +114,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: ehr/web/package-lock.json }
       - run: npm ci
-      - name: Recall checkboxes and sign-in limits / code replay, real web app + FastAPI + Postgres
+      - name: Recalls, sign-in limits, sessions and refresh, imaging center (real web app + FastAPI + Postgres)
         run: |
           npm i --prefix /tmp/pw playwright@1.63.0
           /tmp/pw/node_modules/.bin/playwright install --with-deps chromium

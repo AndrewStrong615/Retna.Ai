@@ -247,7 +247,8 @@ whitelisted metadata and the status (uploading -> stored | failed; stored -> rep
 Imaging card, the visit screen (this visit's studies first, then prior ones), `/imaging?id=<study>` (viewer), and a
 side-by-side review of any images of one patient (oldest first, each labelled with its own eye and date; no automated
 comparison or interpretation exists). Roles: provider/technician upload, provider/technician/admin view, provider/admin
-remove (with a reason; the file is deleted from storage, the row stays). Front desk and billers see no imaging.
+remove (with a reason; the row stays, the file deletion is queued and confirmed, see below). Front desk and billers see
+no imaging.
 
 | Setting | Meaning |
 |---|---|
@@ -255,15 +256,40 @@ remove (with a reason; the file is deleted from storage, the row stays). Front d
 | `IMAGING_LOCAL_DIR` | folder for `local` (default `backend/imaging-dev-store/`, git-ignored) |
 | `IMAGING_S3_BUCKET`, `IMAGING_S3_PREFIX`, `IMAGING_S3_REGION`, `IMAGING_S3_ENDPOINT` | the bucket; an endpoint for S3-compatible stores (MinIO etc.). Credentials: the standard AWS chain (env, profile, instance role), never in code |
 | `IMAGING_S3_SSE`, `IMAGING_S3_KMS_KEY_ID` | `aws:kms` (default) or `AES256`; `none` is refused in production |
-| `IMAGING_MAX_BYTES` (64 MiB), `IMAGING_LINK_SECONDS` (120), `IMAGING_STALE_MINUTES` (15) | upload size limit; signed image link lifetime; an upload still "uploading" after this long is marked failed and its object deleted |
+| `IMAGING_MAX_BYTES` (64 MiB), `IMAGING_LINK_SECONDS` (120), `IMAGING_STALE_MINUTES` (15) | upload size limit; signed image link lifetime; an upload still "uploading" after this long is marked failed and its object queued for deletion |
+| `IMAGING_CLEANUP_BACKOFF_SECONDS` (30), `IMAGING_CLEANUP_MAX_BACKOFF_SECONDS` (3600), `IMAGING_CLEANUP_ALERT_AFTER` (3) | storage deletion retries: first wait, longest wait, failed attempts before an admin task |
 
 Safety rules (code + database): the patient always comes from the study row, never from the client; a file's eye is the
 file's own DICOM laterality when it states one, and the uploader may not override it; a photo must have its eye stated
 (OD, OS, OU, or explicitly unknown / not applicable, no default); an image must fit its study's eye; Study / Series /
 SOP Instance UIDs and accession numbers are unique per clinic, so a DICOM study can never be filed under two patients;
-a DICOM file whose patient name or birth date disagrees with the chart is refused unless the uploader confirms (the
-values are compared, never stored or logged; the confirmation is kept on the image); nothing is added to, removed from
-or replaced in a signed visit's study; an upload never marks a study as read. Images are never given a public or
+a DICOM file's patient identity is compared with the chart (below); nothing is added to, removed from or replaced in a
+signed visit's study; an upload never marks a study as read.
+
+Patient identity in DICOM files (`app/dicom.py identity()`): the structured Patient Name is parsed into its components
+(family^given^middle^prefix^suffix) for each representation (alphabetic, ideographic, phonetic), with case, accents,
+spaces and punctuation ignored, and "Family, Given" read as two components; family name, given name (middle names
+after it are allowed) and birth date are compared with the chart. `match` = all three present and agreeing;
+`mismatch` = any present field disagrees (one agreeing field never outweighs it): refused with the conflicting field
+names, stored only if the uploader confirms (`mismatch_confirmed`); `incomplete` = no disagreement but a field missing
+or unreadable (stored, shown as "partly checked"); `not_in_file`. Only field names are stored (`identity_detail`), never
+the values. DICOM Patient ID is not used: there is no documented mapping from a device's IDs to this EHR's patients.
+
+Signing and images: a visit is signed with exactly the images stored at that moment. Signing is refused while an image
+of the visit is still uploading ("wait until it is stored, then sign"); once signed, nothing can be added, finish
+uploading, be replaced or removed. The database enforces it race-free (the image trigger locks the encounter row FOR
+SHARE, signing updates it, `encounter_sign_waits_for_images` checks for pending uploads). An upload that dies leaves an
+'uploading' row that blocks signing until it is marked failed (`IMAGING_STALE_MINUTES`).
+
+Removing an image is two facts, reported separately. (1) Removal from the record: the row becomes 'deleted' (who, when,
+why kept) and links stop serving it at once. (2) Deletion from storage: the same transaction writes one job per object
+to `imaging_object_cleanup` (a durable outbox); the API tries them right after committing and answers
+`file_deletion: done` only when the store confirmed every delete, else `pending`. The worker (`python -m app.worker`)
+retries pending jobs with back-off until they succeed (deletes are idempotent, so a repeat is harmless); after
+`IMAGING_CLEANUP_ALERT_AFTER` failures an admin task is opened, and admins see the queue (`GET /imaging/storage/cleanup`,
+kinds of error only, no keys) and can retry now (`POST /imaging/storage/cleanup/retry`). Failed uploads' partial
+objects go through the same queue. With a versioned S3 bucket a delete only adds a delete marker: use an unversioned
+bucket or a lifecycle rule that expires noncurrent versions. Images are never given a public or
 presigned URL: the API issues signed links (one image, one part, this session, ~2 minutes), and the content route
 re-checks the session, the clinic (RLS) and the image's status on every use and audits it.
 

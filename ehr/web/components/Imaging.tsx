@@ -10,7 +10,7 @@ import { Msg } from "@/components/Shell";
 export const KINDS: Record<string, string> = { fundus_photo: "Fundus photo", oct_macula: "OCT macula", oct_nerve: "OCT nerve", visual_field: "Visual field" };
 const EYE_WORDS: Record<string, string> = { OD: "OD · right eye", OS: "OS · left eye", OU: "OU · both eyes", unknown: "Eye unknown", NA: "Eye n/a" };
 const SOURCE: Record<string, string> = { file: "from the file", uploader: "stated at upload", none: "not in the file" };
-const STATUS: Record<string, [string, string]> = { available: ["available", "ok"], processing: ["processing", "warn"], failed: ["upload failed", "bad"], no_images: ["no images yet", ""] };
+const STATUS: Record<string, [string, string]> = { available: ["available", "ok"], processing: ["processing", "warn"], failed: ["upload failed", "bad"], removed: ["images removed", ""], no_images: ["no images yet", ""] };
 
 // Big, unmistakable eye label. Unknown is shown as a warning, never as a blank.
 export const EyeTag = ({ eye, big }: { eye: string; big?: boolean }) => (
@@ -32,11 +32,15 @@ export function useLinks() {
   return { urls, get };
 }
 
+const FIELD: Record<string, string> = { family_name: "family name", given_name: "given name", birth_date: "birth date" };
+const fieldList = (xs?: string[]) => (xs ?? []).map((x) => FIELD[x] ?? x).join(", ");
+
 export function ImageTile({ i, urls, get, big }: { i: any; urls: Record<string, any>; get: (iid: string) => void; big?: boolean }) {
   const l = urls[i.instance_id];
   useEffect(() => { if (!l && (i.status === "stored" || i.status === "replaced")) get(i.instance_id); }, [i.instance_id]);
-  if (i.status === "deleted") return <div className="tile gone">Removed {when(i.removed_at)}: {i.removed_reason}</div>;
-  if (i.status === "failed") return <div className="tile gone bad">Upload failed: {i.failure}</div>;
+  const fileGone = i.file_deletion === "done" ? "file deleted from storage" : i.file_deletion === "pending" ? "file deletion from storage pending (retried automatically)" : null;
+  if (i.status === "deleted") return <div className="tile gone">Removed {when(i.removed_at)}: {i.removed_reason}{fileGone && <div className={i.file_deletion === "pending" ? "src warn" : "src"}>{fileGone}</div>}</div>;
+  if (i.status === "failed") return <div className="tile gone bad">Upload failed: {i.failure}{i.file_deletion === "pending" && <div className="src warn">{fileGone}</div>}</div>;
   if (i.status === "uploading") return <div className="tile gone warn">Uploading...</div>;
   return (
     <figure className={"tile" + (big ? " big" : "")}>
@@ -46,7 +50,9 @@ export function ImageTile({ i, urls, get, big }: { i: any; urls: Record<string, 
       <figcaption>
         <EyeTag eye={i.laterality} /> <span className="src">{SOURCE[i.laterality_source]}</span>
         {i.status === "replaced" && <span className="chip warn">replaced</span>}
-        {i.identity_check === "mismatch_confirmed" && <span className="chip warn" title="The name or birth date in the file did not match; the uploader confirmed it is this patient">identity confirmed by uploader</span>}
+        {i.identity_check === "mismatch_confirmed" && <span className="chip bad" title={`The file's ${fieldList(i.identity_detail?.conflict)} did not match this chart; the uploader confirmed it is this patient`}>identity mismatch: confirmed by uploader</span>}
+        {i.identity_check === "incomplete" && <span className="chip warn" title={`Agreed: ${fieldList(i.identity_detail?.agree) || "nothing"}. Not in the file: ${fieldList(i.identity_detail?.missing)}`}>identity partly checked ({fieldList(i.identity_detail?.missing)} not in file)</span>}
+        {i.identity_check === "not_in_file" && <span className="chip warn" title="The file has no patient name or birth date to compare">identity not in file</span>}
         <div className="src">{i.format.toUpperCase()}{i.metadata?.Modality ? ` · ${i.metadata.Modality}` : ""} · acquired {deviceTime(i.acquired_local) ?? "not in the file"}{i.preview_note && l?.view_url ? ` · ${i.preview_note}` : ""}</div>
         {l?.original_url && <a href={"/api" + l.original_url} target="_blank" rel="noreferrer">{i.format === "dicom" ? "Download DICOM" : "Open original"}</a>}
       </figcaption>
@@ -75,7 +81,10 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact }
   async function remove(iid: string) {
     const reason = prompt("Why is this image being removed? (e.g. wrong patient, wrong eye, unusable). It stays in the history.");
     if (!reason) return;
-    try { await api(`/imaging/instances/${iid}/remove`, { body: { reason } }); setMsg({ text: "Image removed.", cls: "ok" }); load(); }
+    try {
+      const r = await api(`/imaging/instances/${iid}/remove`, { body: { reason } });
+      setMsg({ text: r.message, cls: r.file_deletion === "done" ? "ok" : "warn" }); load();
+    }
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   }
 
@@ -109,7 +118,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact }
             </div>
             {!compact && <div className="src">{[s.accession_number && `Accession ${s.accession_number}`, s.source_device, s.performing_organization, s.ordering_provider && `ordered by ${s.ordering_provider}`, s.description].filter(Boolean).join(" · ")}</div>}
             <div className="row" style={{ gap: 6 }}>
-              {live.length > 0 && <button className="link" onClick={() => setOpen({ ...open, [s.study_id]: !open[s.study_id] })}>{open[s.study_id] ? "Hide" : "Show"} images ({live.length})</button>}
+              {s.instances.length > 0 && <button className="link" onClick={() => setOpen({ ...open, [s.study_id]: !open[s.study_id] })}>{open[s.study_id] ? "Hide" : "Show"} images ({live.length}{live.length < s.instances.length ? `, ${s.instances.length - live.length} removed or replaced` : ""})</button>}
               <a href={link(`/imaging?id=${s.study_id}`)}>Open viewer</a>
             </div>
             {open[s.study_id] && <div className="tiles">

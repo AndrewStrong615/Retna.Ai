@@ -61,6 +61,8 @@ POLICY = {
     ("POST", "/imaging/{study_id}/instances"): {"provider", "technician"},
     ("POST", "/imaging/instances/{instance_id}/links"): CLIN,
     ("POST", "/imaging/instances/{instance_id}/remove"): {"provider", "admin"},
+    ("GET", "/imaging/storage/cleanup"): {"admin"},                  # storage deletion queue (PR 72 review)
+    ("POST", "/imaging/storage/cleanup/retry"): {"admin"},
     ("GET", "/recalls"): FRONT,
     ("POST", "/recalls/{recall_id}/schedule"): FRONT,
     ("POST", "/claims/{claim_id}/remit"): {"biller", "admin"},

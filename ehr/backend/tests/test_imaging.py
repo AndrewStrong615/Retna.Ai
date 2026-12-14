@@ -55,6 +55,8 @@ def dcm(modality="OP", image_lat="R", series_lat=None, study=None, series=None, 
     if series_lat:
         ds.Laterality = series_lat
     if name:
+        if not name.isascii():
+            ds.SpecificCharacterSet = "ISO_IR 192"   # UTF-8, for ideographic / phonetic name representations
         ds.PatientName = name
     if dob:
         ds.PatientBirthDate = dob
@@ -536,9 +538,9 @@ def test_production_refuses_the_development_store(monkeypatch):
 def test_dicom_parser_units():
     out = dicom.inspect(dcm(image_lat="L", name="Synthetic^Ada"), "application/dicom")
     assert out["laterality"] == "OS" and out["metadata"]["Modality"] == "OP" and out["preview"][:4] == b"\x89PNG"
-    assert dicom.identity(out["identity"], "Synthetic", dt.date(1957, 3, 14)) == "match"
-    assert dicom.identity(out["identity"], "Synthetic", dt.date(1957, 3, 15)) == "mismatch"
-    assert dicom.identity({}, "Synthetic", dt.date(1957, 3, 14)) == "not_in_file"
+    assert dicom.identity(out["identity"], "Ada", "Synthetic", dt.date(1957, 3, 14))[0] == "match"
+    assert dicom.identity(out["identity"], "Ada", "Synthetic", dt.date(1957, 3, 15))[0] == "mismatch"
+    assert dicom.identity({}, "Ada", "Synthetic", dt.date(1957, 3, 14))[0] == "not_in_file"
     assert dicom._when("20261301") is None and dicom._when("20261201", "2561") == "2026-12-01"
     assert dicom.inspect(dcm(image_lat="B"), "application/dicom")["laterality"] == "OU"
     assert dicom.inspect(dcm(image_lat="U"), "application/dicom")["laterality"] == "unknown"

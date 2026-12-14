@@ -79,8 +79,10 @@ function makeFiles(last, dob) {
   execFileSync('python3', ['-c', `
 import sys; sys.path.insert(0, '.')
 from tests.test_imaging import dcm, png
-open(sys.argv[1], 'wb').write(dcm(image_lat='R', name=sys.argv[3] + '^E2E', dob=sys.argv[4]))
-open(sys.argv[2], 'wb').write(png(77, 64))`, path.join(tmp, 'prior.dcm'), path.join(tmp, 'today.png'), last, dob],
+open(sys.argv[1], 'wb').write(dcm(image_lat='R', name=sys.argv[3] + '^Iris', dob=sys.argv[4]))
+open(sys.argv[2], 'wb').write(png(77, 64))
+open(sys.argv[5], 'wb').write(dcm(image_lat='R', name=sys.argv[3] + '^Irene', dob=sys.argv[4]))`,
+  path.join(tmp, 'prior.dcm'), path.join(tmp, 'today.png'), last, dob, path.join(tmp, 'wrong_given.dcm')],
   { cwd: path.join(__dirname, '..', '..', 'backend') });
 }
 const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((x) => x.complete && x.naturalWidth > 0));
@@ -178,6 +180,30 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
       WHERE a.action = 'READ' AND a.table_name = 'imaging_instances' AND a.detail->>'via' = 'signed_link'
       AND a.record_id = ${lit(iid)}`);
     check(views.some((x) => x.email === own('provider@demo.example') && x.part === 'preview'), 'image views are in the audit log');
+
+    // 6. identity: right family name and birth date but another given name is a mismatch, and nothing is stored
+    const wrong = await api(`/imaging/${prior.study_id}/instances`, { token: tech, raw: fs.readFileSync(path.join(tmp, 'wrong_given.dcm')),
+      type: 'application/dicom', ok: false });
+    const wj = JSON.parse(wrong.text);
+    check(wrong.status === 409 && wj.detail.code === 'identity_mismatch' && JSON.stringify(wj.detail.conflicts) === '["given_name"]'
+      && !wrong.text.includes('Irene') && sql(`SELECT 1 FROM imaging_instances WHERE study_id = ${lit(prior.study_id)}`).length === 1,
+      'a different given name is an identity mismatch (named, values not echoed); nothing stored');
+
+    // 7. removal: the record keeps the row, the file is deleted from storage and that is confirmed, links stop working
+    const todayIid = sql(`SELECT i.instance_id FROM imaging_instances i JOIN imaging_studies s USING (study_id)
+      WHERE s.encounter_id = ${lit(enc.encounter_id)}`)[0].instance_id;
+    const tl = await api(`/imaging/instances/${todayIid}/links`, { method: 'POST', token: prov });
+    const rm = await api(`/imaging/instances/${todayIid}/remove`, { token: prov, body: { reason: 'entered in error (e2e)' } });
+    const jobs = sql(`SELECT status FROM imaging_object_cleanup WHERE instance_id = ${lit(todayIid)}`);
+    check(rm.status === 'deleted' && rm.file_deletion === 'done' && jobs.length >= 1 && jobs.every((j) => j.status === 'done'),
+      'removal: row kept as deleted, file deletion confirmed by the store and recorded');
+    check((await fetch(WEB + '/api' + tl.view_url)).status === 404, "a removed image's existing link no longer serves it");
+    await page.goto(`${WEB}/visit?id=${enc.encounter_id}`);
+    await page.waitForSelector('text=Imaging · this visit and prior');
+    await page.locator('.imaging .study').nth(0).locator('button:has-text("Show images")').click();
+    await page.waitForSelector('text=file deleted from storage');
+    check((await page.locator('.imaging .study').nth(0).innerText()).includes('entered in error (e2e)'),
+      'the visit screen shows the removal, its reason and that the file was deleted from storage');
     console.log('imaging e2e passed');
   } catch (e) {
     if (page) await page.screenshot({ path: `${SHOTS}/imaging_failure.png`, fullPage: true }).catch(() => {});

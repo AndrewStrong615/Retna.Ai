@@ -461,6 +461,13 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   overridden, patient name/DOB compared with the chart then dropped, PNG preview), web `components/Imaging.tsx` (chart +
   visit panels, side-by-side review) and `/imaging?id=` viewer. `tests/test_imaging.py` (incl. moto S3, 013 -> 014
   upgrade), `ehr/web/e2e/imaging_real.js`. No DICOMweb/DIMSE yet.
+  PR 72 review: identity = structured PN (family + given per representation) + DOB, `match` only if all three agree,
+  any conflict -> `mismatch` (409 naming the fields, confirm to store), missing -> `incomplete`; field names only in
+  `identity_detail`; DICOM Patient ID unused. Removal: row 'deleted' + jobs in `imaging_object_cleanup` (same txn, durable
+  outbox), tried after commit, retried by `app.worker` (`app/imaging_cleanup.py`, back-off, admin task after 3 failures,
+  admin `GET/POST /imaging/storage/cleanup[/retry]`); `file_deletion` done/pending reported truthfully. Signing refused
+  while an image of the visit is 'uploading' (trigger `encounter_sign_waits_for_images`; image trigger locks the
+  encounter FOR SHARE). `tests/test_imaging_safety.py` (identity cases, deletion/retry/restart, 4 real-Postgres races).
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,
