@@ -164,7 +164,7 @@ def mfa_verify(body: Code, request: Request, response: Response, claims=Depends(
         if reason == "replay":
             log.warning("auth: replayed TOTP code refused, user=%s ip=%s", claims["sub"], ip)
         raise HTTPException(401, "wrong code")   # same words for a wrong and a reused code
-    auth.set_refresh_cookie(response, raw, s["absolute_expires_at"])
+    auth.set_refresh_cookie(response, raw, s["absolute_expires_at"], request)   # also drops older refresh cookies
     return {"access_token": auth.issue(u, "access", s["session_id"], s["absolute_expires_at"]), "token_type": "bearer",
             "session_expires_at": s["absolute_expires_at"]}
 
@@ -178,56 +178,61 @@ def _device(request):
 
 
 @app.post("/auth/refresh", dependencies=[Depends(auth.require_csrf_header)])
-def refresh(response: Response, aetheris_refresh: str | None = Cookie(None),
+def refresh(request: Request, response: Response,
             op: str | None = Header(None, alias="X-Aetheris-Refresh-Op")):
     """Rotate the refresh token: the presented one is marked used and a new one issued, in one transaction that locks
     the token and its session (migration 011 session_refresh). A used token presented again revokes the session.
     The new access token never outlives the session's absolute expiry; refreshing does not count as activity.
-    Database unavailable -> 503 and the cookie is left alone (nothing was rotated).
+    Database unavailable -> 503 and the cookies are left alone (nothing was rotated).
 
-    Recovery (migration 013): with X-Aetheris-Refresh-Op (the web app's id for this rotation operation, kept until it
-    got a definite answer) the new token is derived from the old one and the op id (auth.successor_token). If the
-    server already rotated this token in this same operation but the answer never reached the browser, the retry
-    within REFRESH_RECOVERY_SECONDS gets that same new token again (nothing rotated twice); anything else presenting
-    a used token is still reuse and ends the session."""
-    if not aetheris_refresh:
-        raise HTTPException(401, auth.SESSION_ENDED, headers=_cleared())
+    Migration 013:
+    * Recovery: with X-Aetheris-Refresh-Op (the web app's id for this rotation operation, kept until it got a definite
+      answer) the new token is derived from the old one and the op id (auth.successor_token). If the server already
+      rotated this token in this same operation but the answer never reached the browser, the retry within
+      REFRESH_RECOVERY_SECONDS gets that same new token again (nothing rotated twice).
+    * Several cookies: each token has its own cookie name (auth.refresh_cookie_name), so a late answer cannot overwrite
+      a newer cookie; the request may then carry both. The database uses the live (unused) one and ignores older used
+      tokens of the SAME session only when that live token came with them. A used token on its own is still reuse and
+      ends the session."""
+    jar = auth.refresh_cookies(request)
+    if not jar:
+        return _ended(request)
     if op is not None and not auth.REFRESH_OP.fullmatch(op):
         raise HTTPException(400, "bad refresh operation id")
-    if op:
-        raw = auth.successor_token(aetheris_refresh, op)
-        digest = auth.token_hash(raw)
-    else:
-        raw, digest = auth.new_refresh_token()
+    # a proposed successor for every presented token (the database decides which presented token it uses)
+    olds = list(jar.values())
+    news = [auth.successor_token(v, op) if op else auth.new_refresh_token()[0] for v in olds]
     with _db_required("refresh"), db.connect() as conn:
         # Bounded: a rotation either commits within 5 s or is rolled back (-> 503, nothing rotated). The web app gives
         # each refresh a 10 s answer window inside a 15 s cross-tab lease (lib/tablock.ts).
         conn.execute("SET LOCAL statement_timeout = '5s'")
         r = conn.execute("SELECT * FROM session_refresh(%s, %s, make_interval(secs => %s))",
-                         (auth.token_hash(aetheris_refresh), digest, config.REFRESH_RECOVERY_SECONDS)).fetchone()
+                         ([auth.token_hash(v) for v in olds], [auth.token_hash(v) for v in news],
+                          config.REFRESH_RECOVERY_SECONDS)).fetchone()
     if r["status"] != "ok":
         if r["status"] == "reuse":
             log.warning("auth: reused refresh token; session %s revoked", r["session_id"])
-        raise HTTPException(401, auth.SESSION_ENDED, headers=_cleared())
+        return _ended(request)
     if r["recovered"]:
         log.info("auth: refresh answer re-delivered after an interrupted rotation; session %s", r["session_id"])
-    auth.set_refresh_cookie(response, raw, r["absolute_expires_at"])
+    raw = next(v for v in news if auth.token_hash(v) == bytes(r["new_hash"]))
+    auth.set_refresh_cookie(response, raw, r["absolute_expires_at"], request)
     return {"access_token": auth.issue(r, "access", r["session_id"], r["absolute_expires_at"]),
             "token_type": "bearer", "session_expires_at": r["absolute_expires_at"]}
 
 
-def _cleared():
-    """The Set-Cookie header that removes the refresh cookie, for error answers (HTTPException drops `response`)."""
-    out = Response()
-    auth.clear_refresh_cookie(out)
-    return {"set-cookie": out.headers["set-cookie"]}
+def _ended(request, status=401, detail=auth.SESSION_ENDED, headers=None):
+    """An error answer that also deletes every refresh cookie the request carried."""
+    out = JSONResponse({"detail": detail}, status_code=status, headers=headers)
+    auth.clear_refresh_cookie(out, request)
+    return out
 
 
 @app.post("/auth/logout", dependencies=[Depends(auth.require_csrf_header)])
-def logout(request: Request, response: Response, aetheris_refresh: str | None = Cookie(None)):
-    """End this session on the server and remove the cookie. Works with the refresh cookie, the access token, or both
-    (an access token past its 15 minutes still names its session: its signature proves it is ours). Safe to call
-    again: an ended or unknown session answers the same. Database unavailable -> 503 (the cookie is still removed)."""
+def logout(request: Request, response: Response):
+    """End this session on the server and remove the cookies. Works with the refresh cookie(s), the access token, or
+    both (an access token past its 15 minutes still names its session: its signature proves it is ours). Safe to call
+    again: an ended or unknown session answers the same. Database unavailable -> 503 (the cookies are still removed)."""
     sid = sub = None
     head = request.headers.get("authorization", "")
     if head.lower().startswith("bearer "):
@@ -237,24 +242,25 @@ def logout(request: Request, response: Response, aetheris_refresh: str | None = 
                 sid, sub = c.get("sid"), c.get("sub")
         except Exception:   # a bad token simply names no session
             pass
-    if not aetheris_refresh and not sid:
-        auth.clear_refresh_cookie(response)
+    jar = auth.refresh_cookies(request)
+    if not jar and not sid:
+        auth.clear_refresh_cookie(response, request)
         return {"signed_out": True}
     try:
         with _db_required("logout"), db.connect() as conn:
-            conn.execute("SELECT session_logout(%s, %s, %s)",
-                         (aetheris_refresh and auth.token_hash(aetheris_refresh), sid, sub))
-    except HTTPException as exc:   # 503: say the server could not end it, but still drop the cookie here
-        raise HTTPException(exc.status_code, exc.detail, headers={**(exc.headers or {}), **_cleared()}) from None
-    auth.clear_refresh_cookie(response)
+            for h in [auth.token_hash(v) for v in jar.values()] or [None]:   # every session these cookies name
+                conn.execute("SELECT session_logout(%s, %s, %s)", (h, sid, sub))
+    except HTTPException as exc:   # 503: say the server could not end it, but still drop the cookies here
+        return _ended(request, exc.status_code, exc.detail, exc.headers)
+    auth.clear_refresh_cookie(response, request)
     return {"signed_out": True}
 
 
 @app.post("/auth/logout-all")
-def logout_all(response: Response, user=Depends(auth.current_user), conn=conn_for):
+def logout_all(request: Request, response: Response, user=Depends(auth.current_user), conn=conn_for):
     """End every session of the signed-in user (all devices), this one included."""
     n = conn.execute("SELECT session_revoke_all() AS n").fetchone()["n"]
-    auth.clear_refresh_cookie(response)
+    auth.clear_refresh_cookie(response, request)
     return {"revoked": n}
 
 
@@ -273,12 +279,13 @@ def my_sessions(user=Depends(auth.current_user), conn=conn_for):
 
 
 @app.post("/auth/sessions/{session_id}/revoke")
-def revoke_session(session_id: UUID, response: Response, user=Depends(auth.current_user), conn=conn_for):
+def revoke_session(session_id: UUID, request: Request, response: Response, user=Depends(auth.current_user),
+                   conn=conn_for):
     """End one of the user's own sessions. Another user's (or clinic's) session answers 404, like an unknown one."""
     if not conn.execute("SELECT session_revoke(%s) AS ok", (session_id,)).fetchone()["ok"]:
         raise HTTPException(404, "no such session")
     if str(session_id) == user["sid"]:
-        auth.clear_refresh_cookie(response)
+        auth.clear_refresh_cookie(response, request)
     return {"revoked": str(session_id)}
 
 

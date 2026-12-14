@@ -47,7 +47,9 @@ def sign_in(c, email):
 
 
 def set_cookies(r):
-    return [h for h in r.headers.get_list("set-cookie") if h.startswith(config.REFRESH_COOKIE + "=")]
+    """The Set-Cookie headers for refresh cookies (bare name or the per-token names of migration 013)."""
+    return [h for h in r.headers.get_list("set-cookie")
+            if h.split("=", 1)[0] == config.REFRESH_COOKIE or h.startswith(config.REFRESH_COOKIE + "_")]
 
 
 def cookie(r):
@@ -103,7 +105,8 @@ def test_sign_in_creates_a_server_side_session_and_an_httponly_cookie(env):
     uid = owner(env, "SELECT user_id, clinic_id FROM users WHERE email = %s", email)[0]
     assert (s["user_id"], s["clinic_id"]) == uid and s["revoked_at"] is None
     absolute = s["absolute_expires_at"]
-    assert dt.timedelta(hours=11, minutes=59) < absolute - s["last_activity_at"] <= dt.timedelta(hours=12)
+    # (both columns come from clock_timestamp() in one INSERT, so they can differ by microseconds either way)
+    assert dt.timedelta(hours=11, minutes=59) < absolute - s["last_activity_at"] <= dt.timedelta(hours=12, seconds=1)
     # the database holds only the token's sha256, one live generation
     rows = owner(env, "SELECT token_hash, generation, used_at FROM refresh_tokens WHERE session_id = %s", sid(heads))
     assert rows == [(auth.token_hash(tok), 1, None)] and len(tok) >= 43            # 256 bits, url-safe
@@ -276,7 +279,7 @@ def test_concurrent_refreshes_in_the_database_are_serialized(env):
     def one(i_conn):
         i, conn = i_conn
         gate.wait()
-        return conn.execute("SELECT status FROM session_refresh(%s, %s, interval '2 minutes')",
+        return conn.execute("SELECT status FROM session_refresh(ARRAY[%s], ARRAY[%s], interval '2 minutes')",
                             (auth.token_hash(tok), auth.token_hash(f"new-{i}-{time.time()}"))).fetchone()[0]
     try:
         with cf.ThreadPoolExecutor(len(conns)) as pool:

@@ -65,7 +65,7 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
   try {
     // ---- 1. the cookie ----
     await signIn(page);
-    const cookies = (await ctx.cookies()).filter((c) => c.name === 'aetheris_refresh');
+    const cookies = (await ctx.cookies()).filter((c) => c.name.startsWith('aetheris_refresh'));
     check(cookies.length === 1 && cookies[0].httpOnly && cookies[0].sameSite === 'Strict' && cookies[0].path === '/api/auth',
       'refresh token is an HttpOnly, SameSite=Strict cookie for /api/auth only');
     check(!(await page.evaluate(() => document.cookie)).includes('aetheris_refresh'), 'JavaScript cannot read the refresh token');
@@ -130,7 +130,7 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
     await page.click('nav.side button:has-text("Sign out")');
     await page.waitForURL((u) => new URL(u).pathname === '/');
     check(reason(sid) === 'logout', 'Sign out ended the session on the server');
-    check(!(await ctx.cookies()).some((c) => c.name === 'aetheris_refresh'), 'the cookie is gone');
+    check(!(await ctx.cookies()).some((c) => c.name.startsWith('aetheris_refresh')), 'the cookie is gone');
     await tab2.click('nav.side a:has-text("Patients")');
     await tab2.waitForURL(/\/\?ended=1/);
     check(true, 'the second tab (still holding an access token) is sent to sign-in on its next request');

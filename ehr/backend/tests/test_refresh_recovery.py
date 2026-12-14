@@ -198,10 +198,104 @@ def test_recovery_in_the_database_needs_the_matching_successor_hash(env):
     op = new_op()
     assert refresh(c, tok, op).status_code == 200
     with psycopg.connect(config.DATABASE_URL, autocommit=True) as conn:
-        st = conn.execute("SELECT status, recovered FROM session_refresh(%s, %s, interval '2 minutes')",
+        st = conn.execute("SELECT status, recovered FROM session_refresh(ARRAY[%s], ARRAY[%s], interval '2 minutes')",
                           (auth.token_hash(tok), auth.token_hash(auth.successor_token(tok, op)))).fetchone()
         assert st == ("ok", True)
-        st = conn.execute("SELECT status, recovered FROM session_refresh(%s, %s, interval '2 minutes')",
+        st = conn.execute("SELECT status, recovered FROM session_refresh(ARRAY[%s], ARRAY[%s], interval '2 minutes')",
                           (auth.token_hash(tok), auth.token_hash("guess"))).fetchone()
         assert st == ("reuse", False)
     assert session(env, sid(heads))["reason"] == "refresh_reuse"
+
+
+# ---------- late answers: one cookie name per token (migration 013) ----------
+
+def refresh_jar(c, toks, op=None):
+    """A refresh carrying several refresh cookies, each under its own name, as the browser keeps them."""
+    jar = "; ".join(f"{auth.refresh_cookie_name(t)}={t}" for t in toks)
+    heads = {**CSRF, "Cookie": jar, **({"X-Aetheris-Refresh-Op": op} if op else {})}
+    r = c.post("/auth/refresh", headers=heads)
+    if r.status_code == 200:
+        TOKENS.append(cookie(r))
+    return r
+
+
+def deleted(r):
+    """Names of the refresh cookies this answer deletes."""
+    return {h.split("=", 1)[0] for h in r.headers.get_list("set-cookie")
+            if h.startswith(config.REFRESH_COOKIE) and "max-age=0" in h.lower()}
+
+
+def test_each_token_gets_its_own_cookie_name_and_older_ones_are_deleted(env):
+    c = client(ip())
+    heads, s0, login = sign_in(c, make_user(env))
+    assert [h.split("=", 1)[0] for h in login.headers.get_list("set-cookie")] == [auth.refresh_cookie_name(s0)]
+    r = refresh_jar(c, [s0], new_op())
+    s1 = cookie(r)
+    names = [h.split("=", 1)[0] for h in r.headers.get_list("set-cookie") if "max-age=0" not in h.lower()]
+    assert names == [auth.refresh_cookie_name(s1)] != [auth.refresh_cookie_name(s0)]
+    assert deleted(r) == {auth.refresh_cookie_name(s0)}
+
+
+def test_a_late_answer_cannot_end_the_session(env):
+    """Andrew's sequence: A's rotation S0 -> S1 is answered late; B recovers S1, then rotates S1 -> S2; then A's answer
+    lands (its cookie S1 now sits NEXT TO S2, under its own name). The next refresh carries both: S2 is used, S1 is
+    ignored, the session stays open."""
+    c = client(ip())
+    heads, s0, _ = sign_in(c, make_user(env))
+    s, op = sid(heads), new_op()
+    late = refresh_jar(c, [s0], op)                  # A: rotated on the server, answer held on the network
+    s1 = cookie(late)
+    rec = refresh_jar(c, [s0], op)                   # B: same operation, recovers S1
+    assert rec.status_code == 200 and cookie(rec) == s1
+    s2 = cookie(refresh_jar(c, [s1], new_op()))      # B: S1 -> S2
+    nxt = refresh_jar(c, [s1, s2], new_op())         # A's late Set-Cookie for S1 landed: the jar holds S1 and S2
+    assert nxt.status_code == 200 and session(env, s)["reason"] is None
+    assert deleted(nxt) == {auth.refresh_cookie_name(s1), auth.refresh_cookie_name(s2)}   # both old names cleared
+    assert chain(env, s) == [(1, True), (2, True), (3, True), (4, False)]
+    assert events(env, s, "refresh_reuse") == 0
+    # order in the Cookie header does not matter
+    s4 = cookie(refresh_jar(c, [cookie(nxt), s2, s1], new_op()))
+    assert s4 and session(env, s)["reason"] is None
+
+
+@pytest.mark.parametrize("which", ["one used token", "two used tokens"])
+def test_used_tokens_without_the_live_one_are_still_reuse(env, which):
+    c = client(ip())
+    heads, s0, _ = sign_in(c, make_user(env))
+    s1 = cookie(refresh_jar(c, [s0]))
+    s2 = cookie(refresh_jar(c, [s1]))
+    assert s2
+    ended(refresh_jar(c, [s1] if which == "one used token" else [s0, s1]))
+    assert session(env, sid(heads))["reason"] == "refresh_reuse"
+
+
+def test_another_sessions_old_token_next_to_a_live_one_is_ignored(env):
+    """Leftover cookies of another (ended) session do not block or end the live one."""
+    c = client(ip())
+    email = make_user(env)
+    h1, a0, _ = sign_in(c, email)
+    a1 = cookie(refresh_jar(c, [a0]))
+    assert a1
+    h2, b0, _ = sign_in(c, email)
+    r = refresh_jar(c, [a0, b0])                     # a0 is used (session 1), b0 is live (session 2)
+    assert r.status_code == 200 and session(env, sid(h2))["reason"] is None
+    assert chain(env, sid(h2)) == [(1, True), (2, False)]
+
+
+def test_too_many_cookies_are_not_all_read(env):
+    c = client(ip())
+    heads, s0, _ = sign_in(c, make_user(env))
+    junk = [secrets.token_urlsafe(32) for _ in range(auth.MAX_REFRESH_COOKIES)]
+    ended(refresh_jar(c, junk + [s0]))               # the live token is the 9th: not read; nothing known -> 401
+    assert session(env, sid(heads))["reason"] is None   # unknown tokens end nothing
+    assert refresh_jar(c, [s0]).status_code == 200
+
+
+def test_logout_with_several_cookies_ends_the_session_and_deletes_them_all(env):
+    c = client(ip())
+    heads, s0, _ = sign_in(c, make_user(env))
+    s1 = cookie(refresh_jar(c, [s0]))
+    jar = "; ".join(f"{auth.refresh_cookie_name(t)}={t}" for t in (s0, s1))
+    r = c.post("/auth/logout", headers={**CSRF, "Cookie": jar})
+    assert r.status_code == 200 and session(env, sid(heads))["reason"] == "logout"
+    assert deleted(r) == {auth.refresh_cookie_name(s0), auth.refresh_cookie_name(s1), config.REFRESH_COOKIE}

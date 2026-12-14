@@ -115,8 +115,8 @@ cookie attributes, no tokens stored). Real stack (`e2e/real_stack.sh`): `recalls
 everywhere) and `refresh_real.js` (startup: valid, expired access token, revoked, expired, disabled, role changed, 503 / network /
 hung refresh, recovery, nothing rendered before /auth/me; tabs: three tabs refreshing at once with and without Web
 Locks, lock exclusivity under load, closed / crashed / suspended holder, replayed token) and `refresh_recovery_real.js`
-(a tab suspended past its lease after the server rotated, a delayed or lost answer, network failure before the server
-got the request, old tokens outside the protocol, expired recovery window, disabled / revoked sessions) in a real
+(a tab suspended past its lease after the server rotated, a delayed or lost answer, a late answer arriving after a
+newer rotation (Web Locks and IndexedDB), network failure before the server got the request, old tokens outside the protocol, expired recovery window, disabled / revoked sessions) in a real
 browser against `next start` + FastAPI + Postgres. `test_refresh_recovery.py` covers the same protocol over HTTP and
 straight at PostgreSQL. `E2E_SCRIPTS="refresh_recovery_real.js" bash e2e/real_stack.sh` runs one script.
 Browser end to end on the demo build: `NEXT_PUBLIC_DEMO=1 NEXT_PUBLIC_BASE_PATH=/Retna.Ai npm run build`, serve `out/`
@@ -205,6 +205,12 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   rotated twice). Any other use of an old token (no op id, another op id, after the new token was used, after the
   window) is reuse and ends the session as before. A thief holding the old cookie AND the op id within the window gets
   the same token as the user, so whichever of them uses it second still ends the session.
+  Late answers: each token has its own cookie name (`aetheris_refresh_<16 hex>`, derived from the token), so the answer
+  of an old rotation that arrives after another tab already rotated again adds a second cookie instead of overwriting
+  the newer one. The refresh then carries both; the server uses the live (unused) one and leaves used tokens that came
+  WITH it alone (whoever presents the live token already holds the session). Every answer that sets a token deletes the
+  refresh cookies its request carried; logout, sign-out everywhere and refused refreshes delete all of them. A used
+  token presented without the live one is still reuse. At most 8 refresh cookies per request are read.
 - **De-identification** (`deid.py`): before the scribe call, the patient's own name and DOB are masked, plus dates,
   phones, e-mails, SSNs, long ID numbers, street addresses, URLs and ages 90+. The review screen shows exactly what was
   sent. Pattern masking can miss things (a relative's name), so the LLM vendor still needs a BAA.

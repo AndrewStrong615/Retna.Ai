@@ -166,15 +166,45 @@ def token_hash(raw: str) -> bytes:
     return hashlib.sha256(raw.encode()).digest()
 
 
-def set_refresh_cookie(response, raw, expires_at):
+# One cookie NAME per refresh token (aetheris_refresh_<16 hex>, derived from the token; migration 013). A browser stores
+# cookies by name, so the answer of an old rotation that arrives late (held on the network while another tab already
+# rotated again) adds its own cookie next to the newer one instead of overwriting it. The next refresh then sends both
+# and the server uses the live one (session_refresh). Every answer that sets a token also deletes the refresh cookies
+# its request carried, so normally exactly one is left. The bare name `aetheris_refresh` is still read and deleted.
+MAX_REFRESH_COOKIES = 8   # more than this in one request is not a browser we made: read the first 8 only
+
+
+def refresh_cookie_name(raw: str) -> str:
+    return f"{config.REFRESH_COOKIE}_{hashlib.sha256(b'aetheris cookie name|' + raw.encode()).hexdigest()[:16]}"
+
+
+def refresh_cookies(request) -> dict:
+    """{name: token} of the refresh cookies this request carried (none for no request)."""
+    p = config.REFRESH_COOKIE
+    got = {k: v for k, v in (request.cookies.items() if request is not None else ())
+           if v and (k == p or k.startswith(p + "_"))}
+    return dict(list(got.items())[:MAX_REFRESH_COOKIES])
+
+
+def set_refresh_cookie(response, raw, expires_at, request=None):
+    """Store `raw` under its own name and delete the other refresh cookies the request carried."""
+    name = refresh_cookie_name(raw)
+    for old in refresh_cookies(request):
+        if old != name:
+            _delete(response, old)
     max_age = max(1, int((expires_at - dt.datetime.now(dt.timezone.utc)).total_seconds()))
-    response.set_cookie(config.REFRESH_COOKIE, raw, max_age=max_age, path=config.REFRESH_COOKIE_PATH,
+    response.set_cookie(name, raw, max_age=max_age, path=config.REFRESH_COOKIE_PATH,
                         secure=config.cookie_secure(), httponly=True, samesite="strict")
 
 
-def clear_refresh_cookie(response):
-    """Same name, path and attributes as when it was set, so every browser removes it."""
-    response.delete_cookie(config.REFRESH_COOKIE, path=config.REFRESH_COOKIE_PATH,
+def clear_refresh_cookie(response, request=None):
+    """Delete every refresh cookie the request carried (and the bare name), with the attributes they were set with."""
+    for name in {config.REFRESH_COOKIE, *refresh_cookies(request)}:
+        _delete(response, name)
+
+
+def _delete(response, name):
+    response.delete_cookie(name, path=config.REFRESH_COOKIE_PATH,
                            secure=config.cookie_secure(), httponly=True, samesite="strict")
 
 

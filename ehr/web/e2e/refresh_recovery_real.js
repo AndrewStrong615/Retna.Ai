@@ -48,7 +48,12 @@ const audits = (sid, ev) => sql(`SELECT 1 FROM audit_logs WHERE record_id = '${s
 const claimsOf = (token) => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
 const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'));
 const breakToken = (p) => p.evaluate(() => { const t = sessionStorage.getItem('token'); sessionStorage.setItem('token', t.slice(0, -6) + 'AAAAAA'); });
-const cookie = async (c) => (await c.cookies()).find((k) => k.name === 'aetheris_refresh');
+// the refresh cookie(s): since migration 013 each token has its own name, aetheris_refresh_<16 hex>
+const refreshJar = async (c) => (await c.cookies()).filter((k) => k.name.startsWith('aetheris_refresh'));
+const cookie = async (c) => (await refreshJar(c))[0];
+// an attacker / stale copy presenting ONE old token, from outside the browser (nothing else in its cookie jar)
+const replay = (token, extra = {}) => fetch(WEB + '/api/auth/refresh', { method: 'POST',
+  headers: { 'X-Requested-With': 'aetheris', Cookie: `aetheris_refresh=${token}`, ...extra } });
 const errs = [];
 
 async function signIn(page, u) {
@@ -64,6 +69,9 @@ async function signIn(page, u) {
 async function context(browser, { locks = true } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 } });
   if (!locks) await ctx.addInitScript(() => Object.defineProperty(Navigator.prototype, 'locks', { get: () => undefined }));
+  // The pages' own background polls (every 10 s) are dropped: one landing between a test's breakToken and its reload
+  // would start an extra refresh and make the token counts below depend on timing.
+  await ctx.route('**/api/**', (r) => (r.request().headers()['x-aetheris-background'] ? r.abort() : r.fallback()));
   ctx.on('page', (p) => { p.on('dialog', (d) => d.accept()); p.on('pageerror', (e) => errs.push(e.message)); });
   return ctx;
 }
@@ -83,17 +91,34 @@ async function intercept(page, c) {
   const h = {};
   h.sent = new Promise((ok) => { h._ok = ok; });
   const handler = async (route) => {
-    const old = await cookie(c);
+    const before = await refreshJar(c);
+    const old = before[0];
     h.op = route.request().headers()['x-aetheris-refresh-op'] ?? null;
     const resp = await route.fetch();
     h.status = resp.status();
-    await c.addCookies([old]);
-    h.deliver = () => route.fulfill({ response: resp }).catch(() => {});
+    h.newCookie = (resp.headersArray().find((x) => x.name.toLowerCase() === 'set-cookie' && /^aetheris_refresh[^=]*=[^;]{20,}/.test(x.value))?.value.match(/=([^;]*)/) || [])[1];
+    // undo what route.fetch stored: the browser has not received this answer
+    for (const k of await refreshJar(c)) await c.clearCookies({ name: k.name });
+    await c.addCookies(before);
+    // the late answer arrives: the page gets it if it is still waiting, and the browser's cookie store applies its
+    // Set-Cookie headers either way (the network stack does that on receipt, whatever the tab is doing)
+    h.deliver = async () => { await route.fulfill({ response: resp }).catch(() => {}); await applySetCookies(c, resp, old); };
     h.drop = () => route.abort('connectionreset').catch(() => {});
     h._ok();
   };
   await page.route('**/api/auth/refresh', handler, { times: 1 });   // only the next refresh of this tab
   return h;
+}
+// What the browser does with an answer's Set-Cookie headers for the refresh cookie(s): store or delete them.
+async function applySetCookies(c, resp, like) {
+  for (const { name, value } of resp.headersArray()) {
+    if (name.toLowerCase() !== 'set-cookie' || !value.startsWith('aetheris_refresh')) continue;
+    const [nv, ...attrs] = value.split(';');
+    const [n, v] = [nv.slice(0, nv.indexOf('=')).trim(), nv.slice(nv.indexOf('=') + 1).trim()];
+    const gone = !v || v === '""' || attrs.some((x) => /max-age=0\b/i.test(x.trim()));
+    if (gone) await c.clearCookies({ name: n });
+    else await c.addCookies([{ ...like, name: n, value: v, expires: like.expires }]);
+  }
 }
 async function expectEnded(tab, label) {
   await tab.waitForURL(/\/\?ended=1/, { timeout: 25000 });
@@ -138,7 +163,7 @@ const down = (tab) => tab.waitForSelector('text=Cannot reach the server to check
       check(reason(sid) === null && tokens(sid).length >= n0 + 3 && live(sid) === 1 && audits(sid, 'refresh_reuse') === 0,
         `tab A resumed after the rotation: both tabs refresh normally afterwards, one live token, session open`);
       // nothing JavaScript can read holds a refresh token: localStorage, sessionStorage and the IndexedDB lease store
-      const raw = (await cookie(c)).value;
+      const raws = (await refreshJar(c)).map((k) => k.value);
       for (const t of [a, b]) {
         const dump = await t.evaluate(() => new Promise((ok) => {
           const out = [JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }), document.cookie];
@@ -149,7 +174,7 @@ const down = (tab) => tab.waitForSelector('text=Cannot reach the server to check
             all.onsuccess = () => ok([...out, JSON.stringify(all.result)].join('\n'));
           };
         }));
-        check(raw.length >= 43 && !dump.includes(raw) && !dump.includes('aetheris_refresh'),
+        check(raws.length >= 1 && raws.every((raw) => raw.length >= 43 && !dump.includes(raw)) && !dump.includes('aetheris_refresh'),
           'no refresh token in localStorage, sessionStorage, IndexedDB or document.cookie');
       }
       await c.close();
@@ -208,9 +233,9 @@ const down = (tab) => tab.waitForSelector('text=Cannot reach the server to check
 
     // ---- 5. Genuine reuse outside the protocol still ends the session ----
     for (const [label, how, again] of [
-      ['an old token without the recovery id', (old, op) => ({ Cookie: `aetheris_refresh=${old}` })],
-      ['an old token with another recovery id', (old, op) => ({ Cookie: `aetheris_refresh=${old}`, 'X-Aetheris-Refresh-Op': crypto.randomBytes(16).toString('base64url') })],
-      ['an old token with its recovery id after the new token was used', (old, op) => ({ Cookie: `aetheris_refresh=${old}`, 'X-Aetheris-Refresh-Op': op }), true],
+      ['an old token without the recovery id', (op) => ({})],
+      ['an old token with another recovery id', (op) => ({ 'X-Aetheris-Refresh-Op': crypto.randomBytes(16).toString('base64url') })],
+      ['an old token with its recovery id after the new token was used', (op) => ({ 'X-Aetheris-Refresh-Op': op }), true],
     ]) {
       const { c, pages: [p], sid } = await setup(browser, 'reuse');
       shot = p;
@@ -226,8 +251,8 @@ const down = (tab) => tab.waitForSelector('text=Cannot reach the server to check
         await p.waitForSelector(READY);
       }
       check(!!op, 'the page sent a recovery id with its refresh');
-      const r = await c.request.post(WEB + '/api/auth/refresh', { headers: { 'X-Requested-With': 'aetheris', ...how(old, op) } });
-      check(r.status() === 401 && reason(sid) === 'refresh_reuse' && audits(sid, 'refresh_reuse') === 1,
+      const r = await replay(old, how(op));
+      check(r.status === 401 && reason(sid) === 'refresh_reuse' && audits(sid, 'refresh_reuse') === 1,
         `${label}: refused (401) and the session ended as refresh_reuse`);
       await breakToken(p);
       await p.reload();
@@ -253,6 +278,42 @@ const down = (tab) => tab.waitForSelector('text=Cannot reach the server to check
       await p.click('button:has-text("Try again")');
       await expectEnded(p, `${label}: the retry`);
       check(reason(sid) === want && audits(sid, 'refresh_recovered') === 0, `${label}: no recovery, session ended (${reason(sid)})`);
+      await c.close();
+    }
+
+    // ---- 8. A late answer must not replace a NEWER cookie (Web Locks and IndexedDB) ----
+    // A's refresh rotates S0 -> S1 but its answer is held; B recovers S1 (same operation) and then rotates S1 -> S2;
+    // only THEN does A's answer arrive, with its Set-Cookie for S1. The next refresh must not end the session.
+    for (const locks of [true, false]) {
+      const kind = locks ? 'Web Locks' : 'IndexedDB lease';
+      const { c, pages: [a, b], sid } = await setup(browser, 'late', { locks, tabs: 2 });
+      shot = a;
+      const n0 = tokens(sid).length;
+      const h = await intercept(a, c);
+      await breakToken(a);
+      a.reload();
+      await h.sent;
+      await down(a);                                  // A gave up waiting; its answer is still on the way
+      await breakToken(b);
+      await b.reload();
+      await b.waitForSelector(READY, { timeout: 30000 });
+      check(audits(sid, 'refresh_recovered') === 1 && tokens(sid).length === n0 + 1, `${kind}: B recovered A's rotation (S1)`);
+      await breakToken(b);
+      await b.reload();
+      await b.waitForSelector(READY, { timeout: 30000 });
+      check(tokens(sid).length === n0 + 2 && live(sid) === 1, `${kind}: B rotated again (S1 -> S2)`);
+      await h.deliver();                              // A's original answer finally arrives (Set-Cookie for S1)
+      await sleep(500);
+      const jar = (await refreshJar(c)).map((k) => k.value);
+      check(jar.includes(h.newCookie) && jar.length === 2,
+        `${kind}: the late answer's cookie (S1) landed NEXT TO the newer one (S2), not over it`);
+      await breakToken(b);
+      await b.reload();
+      await b.waitForSelector(READY, { timeout: 30000 });
+      await a.click('button:has-text("Try again")');
+      await a.waitForSelector(READY, { timeout: 30000 });
+      check(reason(sid) === null && audits(sid, 'refresh_reuse') === 0 && live(sid) === 1 && tokens(sid).length >= n0 + 3,
+        `${kind}: after the late answer both tabs refresh normally, session open, no reuse`);
       await c.close();
     }
 

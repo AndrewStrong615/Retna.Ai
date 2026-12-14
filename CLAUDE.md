@@ -446,7 +446,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   after the server rotated is recoverable: the web app sends a random op id per refresh operation (`X-Aetheris-Refresh-Op`,
   localStorage until 200/401), the new token = HMAC(server key, old token, op id), so the same old cookie + same op id
   within `REFRESH_RECOVERY_SECONDS` (120) while the new token is unused gets the SAME token again (`refresh_recovered`);
-  anything else with a used token is still reuse. `tests/test_refresh_recovery.py`, `ehr/web/e2e/refresh_recovery_real.js`
+  anything else with a used token is still reuse. One cookie NAME per token (`aetheris_refresh_<16 hex>`), so a late
+  answer adds a cookie instead of overwriting a newer one; the server uses the live token among those presented and
+  ignores used ones only when the live one came with them. `tests/test_refresh_recovery.py`, `ehr/web/e2e/refresh_recovery_real.js`
   (`E2E_SCRIPTS=<script> bash e2e/real_stack.sh` runs one).
   Migration 012 (PR 71 review 2): a role or clinic change ends the user's sessions (trigger, reason `role_changed`,
   audited from/to) and `session_check` also compares the token's role with the database's; admin `POST

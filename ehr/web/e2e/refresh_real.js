@@ -328,12 +328,13 @@ async function expectEnded(tab, log, since, label) {
       }
 
       // a stale tab / attacker presenting an old refresh token: the server ends the session (replay protection)
-      const before = (await c.cookies()).find((k) => k.name === 'aetheris_refresh').value;
+      const before = (await c.cookies()).find((k) => k.name.startsWith('aetheris_refresh')).value;
       await breakToken(tabs3[0]);
       await tabs3[0].reload();
       await tabs3[0].waitForSelector(READY);
-      const replay = await c.request.post(WEB + '/api/auth/refresh', { headers: { 'X-Requested-With': 'aetheris', Cookie: `aetheris_refresh=${before}` } });
-      check(replay.status() === 401 && reason(s) === 'refresh_reuse', `${kind}: an old refresh token presented again is refused and ends the session`);
+      // sent from outside the browser: only the old token (the browser's jar would add the live one too)
+      const replay = await fetch(WEB + '/api/auth/refresh', { method: 'POST', headers: { 'X-Requested-With': 'aetheris', Cookie: `aetheris_refresh=${before}` } });
+      check(replay.status === 401 && reason(s) === 'refresh_reuse', `${kind}: an old refresh token presented again is refused and ends the session`);
       const since = Date.now();
       await tabs3[1].reload();
       await expectEnded(tabs3[1], clog, since, `${kind}: after the replay, the other tabs`);
