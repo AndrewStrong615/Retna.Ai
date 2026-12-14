@@ -137,6 +137,21 @@ const down = (tab) => tab.waitForSelector('text=Cannot reach the server to check
       await b.waitForSelector(READY, { timeout: 30000 });
       check(reason(sid) === null && tokens(sid).length >= n0 + 3 && live(sid) === 1 && audits(sid, 'refresh_reuse') === 0,
         `tab A resumed after the rotation: both tabs refresh normally afterwards, one live token, session open`);
+      // nothing JavaScript can read holds a refresh token: localStorage, sessionStorage and the IndexedDB lease store
+      const raw = (await cookie(c)).value;
+      for (const t of [a, b]) {
+        const dump = await t.evaluate(() => new Promise((ok) => {
+          const out = [JSON.stringify({ ...localStorage }), JSON.stringify({ ...sessionStorage }), document.cookie];
+          const req = indexedDB.open('aetheris-coordination', 1);
+          req.onupgradeneeded = () => req.result.createObjectStore('locks');
+          req.onsuccess = () => {
+            const all = req.result.transaction('locks').objectStore('locks').getAll();
+            all.onsuccess = () => ok([...out, JSON.stringify(all.result)].join('\n'));
+          };
+        }));
+        check(raw.length >= 43 && !dump.includes(raw) && !dump.includes('aetheris_refresh'),
+          'no refresh token in localStorage, sessionStorage, IndexedDB or document.cookie');
+      }
       await c.close();
     }
 
