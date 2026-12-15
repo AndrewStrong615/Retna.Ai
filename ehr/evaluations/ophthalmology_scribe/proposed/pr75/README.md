@@ -27,15 +27,32 @@ candidate files says so); `compare_vs_frozen_baseline_scoring_1_0_0.txt` needed 
 Blobs: scribe.py `1b672d9f`, signing.py `76a1f37c`, scribe_review.py `4fc244c8`, scribe_final.py `1921f86e` (full ids in `PROPOSED_APPROVAL.json`).
 The blobs are bound to the files: if any of them changes, regenerate the files here.
 
-## What remains for the reviewer
+## Exact procedure for the reviewer
 
-1. Read `ehr/backend/SCRIBE_REVIEW.md` and the diffs (`backend-status`).
-2. Decide whether scoring 1.1.0 is acceptable (`docs/SCORING_1_1.md`, `tests/test_scorer_lists.py`). If not, stop: the frozen scorer stays.
-3. If the backend change is accepted: fill `approved_by`, `approved_on`, `source` (the merge commit) in `PROPOSED_APPROVAL.json` and copy
-   the four records under `approved_updates` in `data/source_manifest.json` (scope `behavior_changing_rebaselined`). Re-run
-   `backend-check` first if any backend file changed after this folder was made (the blobs are bound to the files).
-4. In the same reviewed change: set the default in `scribe_eval/__init__.py` to `1.1.0`, run
-   `python -B -m scribe_eval all --out out`, then `freeze --update-baseline --out out` so `baseline/` shows exactly what moved, and
-   re-pin `reference_run_sha256` in the records (the new reference file changes it; `validate` enforces this).
-5. `validate`, `all`, both `compare` commands and the tests must pass.
-Until then the suite fails closed on the PR 75 tree ("backend differs from the recorded base"), by design.
+Everything below is for a person; nothing in this PR performs it. Rehearse it first in a throw-away checkout (the drill is not an approval):
+`git worktree add --detach /tmp/x <commit>` then `MODE=approve-only bash proposed/pr75/rebaseline_drill.sh /tmp/x` (and `MODE=rebaseline`).
+
+**A. Approve the backend files (no baseline change).** Result of the drill on the combined PR 75 + 76 + 77 tree: `validate`, `all`, both `compare`
+commands (0 regressions) and the **whole test suite (113 passed)** pass with the five blobs approved. Steps:
+1. `backend-status` and `backend-check --out out`; read `ehr/backend/SCRIBE_REVIEW.md`, the diffs and `combined_tree_check.json`.
+2. Copy the records of `PROPOSED_APPROVAL.json` into `approved_updates` of `data/source_manifest.json`, filling `approved_by`, `approved_on`,
+   `source` (merge commit). Compute every blob yourself (`git hash-object <file>` on the merged tree): the blobs are bound to the files, and
+   `config.py` depends on whichever PR 76 head is merged (currently `c1ed8a99…`).
+3. `validate`, `all`, `compare` x2, `pytest tests`.
+
+**B. Re-baseline with scoring 1.1.0 (a separate, deliberate change).** Set the default in `scribe_eval/__init__.py` to `1.1.0`, `all --out out`,
+`freeze --update-baseline --out out`, then **re-pin `reference_run_sha256` of EVERY record, including the existing PR 72 `config.py` record**
+(freezing changes the hash; `validate` fails until this is done; the drill found this). The drill also showed that four tests pin today's
+behaviour and must be edited by the reviewer in that same change, because under 1.1.0 no mutant and no unflagged error is left for them to use:
+`test_compare_semantics.py::test_N_lost_mutation_detection_with_unchanged_totals` (needs an uncaught mutant), `test_run_modes.py::test_cli_exit_codes` and
+`::test_strict_policy_still_fails_a_clean_run_with_unflagged_defects` (`--strict` now passes), and
+`::test_backend_check_reports_behaviour_identity_with_the_pr72_config` (the frozen reference is the new scribe). I did not edit them: changing
+what they assert is part of the baseline decision.
+
+## What remains undetected and what is not evidence (unchanged by this round)
+
+* 57 of 80 omitted facts (dictated but missing from the note) are not alerted: an omission has no text to check. Only the 23 that touch a
+  checkable item are.
+* Only dictation cut off inside a finding word is recognised (`check_truncated`).
+* The numbers here are a **keyword parser (mock) on 136 synthetic, clinician-unreviewed cases**. Real Claude extraction and real Whisper
+  transcription were NOT evaluated; the 89.3% F1 and 48/48 are not AI accuracy and not clinical validation.

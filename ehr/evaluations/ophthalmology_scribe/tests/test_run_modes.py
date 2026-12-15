@@ -330,10 +330,13 @@ def _fake_repo(tmp_path):
 
 
 def _manifest_without_config_approval(monkeypatch):
-    """Test-local manifest: the real one's approved_updates entry for config.py (once a human adds it) must not change
-    what these tests simulate. The real manifest file is never touched."""
+    """Test-local manifest: the real one's approved_updates (config.py, and once a human approves a candidate also the scribe
+    files, each bound to the real baseline/reference_run.json) must not change what these tests simulate. They simulate the approval
+    process from the recorded base with ONE approval at a time, so every record of the real manifest is dropped here. Without
+    this, approving a candidate would break them (check_approvals compares every record with the test's own reference hash).
+    The real manifest file is never touched; no assertion of the tests is relaxed."""
     man = copy.deepcopy(backend.manifest())
-    man.get("approved_updates", {}).pop("ehr/backend/app/config.py", None)
+    man["approved_updates"] = {}
     monkeypatch.setattr(backend, "manifest", lambda: man)
     return man
 

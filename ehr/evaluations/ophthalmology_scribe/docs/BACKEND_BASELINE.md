@@ -88,3 +88,10 @@ The four changed files (`scribe.py`, `signing.py`, `scribe_review.py`, `scribe_f
 approves them. `proposed/pr75/` holds the evidence and `PROPOSED_APPROVAL.json` (approved_by empty: nothing here is an approval).
 `backend-check` (frozen scoring 1.0.0): not identical to the frozen reference; 0 regressions, 21 cases changed, 30 errors newly
 alerted, 0 lost, extraction (facts, F1 89.3%) unchanged. Steps left for the reviewer are in `proposed/pr75/README.md`.
+
+### Test isolation of the approval-process tests (PR 75, round 4)
+`test_pr72_style_config_change_is_unverified_drift_until_a_reviewed_approval` and its sibling simulate ONE approval at a time from the recorded
+base, but their test-local manifest used to drop only the `config.py` record. Once a person approves the scribe files (each record bound to the real
+`reference_run.json`), `check_approvals` in the test compared those records with the test's own reference hash and failed. The helper now drops
+every record of the real manifest for the test's lifetime; no assertion was changed. Drill (`proposed/pr75/rebaseline_drill.sh`): with all five
+blobs approved on the combined tree, `validate`, `all`, both `compare` commands and all 113 tests pass.

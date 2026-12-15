@@ -47,15 +47,15 @@
   ]
  },
  "combined_with_pr76_only_if_pr76_merges": {
-  "note": "Not part of PR 75's tree. If PR 76 merges first or together, its config.py (blob below) replaces the already-approved a66294a9 blob; on the integrated tree the scribe's alert maps, extraction F1 and mutant totals were identical to PR 75 alone, i.e. neutral for the scribe (see COMBINED_TREE.md). A reviewer must re-check this with backend-check on the real merged tree before committing the record.",
+  "note": "Not part of PR 75's tree. Verified on a local tree = PR 75 d1f64f7 + PR 76 4245754 + PR 77 a52fdee (see combined_tree_check.json). The blob is bound to that exact PR 76 file: if PR 76 changes config.py again, recompute it (git ls-tree <PR76 head> ehr/backend/app/config.py) and rerun reproduce.sh. This record is added NEXT TO the existing PR 72 record (a66294a9), which is only needed while a tree still has that file.",
   "ehr/backend/app/config.py": [
    {
-    "blob": "4c540759c76771472efe3d95bb6745a51b6037de",
+    "blob": "c1ed8a9971e14d08c452d5dc7e92cb0735dba341",
     "source": "",
     "approved_by": "",
     "approved_on": "",
     "scope": "behavior_neutral_verified",
-    "reason": "PR 76: LEGACY_UNBOUND_ACK setting only; scribe output unchanged on the integrated tree (COMBINED_TREE.md)",
+    "reason": "PR 76 (head 4245754) config.py: LEGACY_UNBOUND_ACK now defaults to OFF (bare acknowledgements refused). Neutral for the SCRIBE's output on all 136 cases and 48 mutants (identical content hashes, combined_tree_check.json); NOT neutral for signing, which this suite does not measure. Approve it only as 'the scribe suite output is unchanged'.",
     "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"
    }
   ]
