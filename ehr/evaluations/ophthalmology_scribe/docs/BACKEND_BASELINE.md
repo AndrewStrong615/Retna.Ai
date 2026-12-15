@@ -47,20 +47,23 @@ Evidence, with who produced it:
 - With a temporary local approval record (never committed): `validate`, `all`, both `compare` commands and all 91 tests pass
   on the merged backend.
 
-**The approval record is NOT committed.** `approved_by` must name a human and `approved_on` a date; no tool or reviewer
-here may fill them in. Until a person commits the record, `validate` on the merged tree reports unverified drift and the
-runtime commands refuse to run: that is the intended behaviour, not a bug.
+**Approval committed 2026-12-15** in `data/source_manifest.json` (`approved_updates`): approver andrew (project owner, via
+a decision card in the PR 73 thread), scope `behavior_neutral_verified`, bound to `reference_run_sha256` above. The independent
+Codex result is cited in the record's `reason` as the owner's report. With it, `validate`, `backend-status`, `all`, both
+`compare` commands and all 91 tests pass on the merged backend; runs record `backend_state: approved_update`. The approval covers
+exactly blob `a66294a9` of `config.py`: any other `config.py` (or any other pinned file) is unverified drift again, and changing
+`baseline/reference_run.json` invalidates the record until `backend-check` is rerun.
 
-Proposed record (for `approved_updates["ehr/backend/app/config.py"]` in `data/source_manifest.json`):
+Record as committed:
 
     {"blob": "a66294a956bf016d0d22d1d95fdcd20313af034e",
      "source": "PR 72 squash merge e0328b860026408b8e897fae94e33a03f6404d13",
-     "approved_by": "<name of the approving person>", "approved_on": "<date>",
+     "approved_by": "andrew (project owner; approved via decision card in the PR 73 thread)", "approved_on": "2026-12-15",
      "scope": "behavior_neutral_verified",
-     "reason": "PR 72 adds imaging settings and an imaging storage check to config.py; scribe behaviour identical on all 136 cases (backend-check; independent Codex review also identical)",
+     "reason": "PR 72 adds imaging settings and an imaging storage check to config.py; scribe behaviour identical on all 136 cases (this suite's backend-check; an independent Codex review reported by the project owner also found identical behaviour, zero baseline and mutation regressions)",
      "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"}
 
-## Exact sequence after a backend merge (steps 1-3 were done for PR 72 on 2026-12-15; step 4 awaits a person)
+## Exact sequence after a backend merge (all steps were done for PR 72 on 2026-12-15)
 
 1. Check out the merged default branch with this suite. `python -B -m scribe_eval validate` fails with "backend differs from
    the recorded base and has no approved update": expected, the pinned `config.py` changed.
