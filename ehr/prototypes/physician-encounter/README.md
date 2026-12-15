@@ -38,6 +38,27 @@ From an empty encounter: 5 clicks (Start, Finish, one review decision, Review & 
 0 keystrokes, 0 navigation keys, 1 review decision. Dictation (~19 simulated seconds) and waiting are simulated and
 NOT counted as physician time; automation time is not physician time.
 
+Exception flows (same test file, real key events): one corrected finding + the alternative review choice = 5 clicks,
+12 typed keys, 1 decision; missing technician intake with two typed IOP values = 5 clicks, 4 typed keys, 1 decision.
+These are interaction counts, not measured physician time: no physician used this prototype, and no stopwatch
+claim (such as "under 60 seconds") is made or supported by these tests.
+
+## Signing and saving rules (v2)
+
+- A signed record is immutable in the reducer (the single entry point `reducer()` ignores every clinical action once
+  `phase === "signed"`, and while a signature request is in flight), and the inputs are disabled in the UI.
+- The signed state is written through to storage at once. Reload shows it signed and read-only. Only the demo
+  "Reset to start" / "Load reference screen" or a patient switch leaves it.
+- Storage keeps the scenario flags, missing-intake state, physician-entered IOP and not-obtained mark, review
+  resolutions, per-field source, transcript, imaging view. Reload rebuilds from an EMPTY encounter plus the record,
+  never from the reference draft, so missing data is never replaced by default findings.
+- A save is reported as saved only after the value is read back from storage. A throwing or lossy store shows
+  "Save failed" plus a notice, and signing is blocked.
+- A corrupt, foreign or old-version record is rejected as a whole: an empty encounter plus a visible notice.
+- Limits: if the browser cannot store the signed record, a reload shows the last stored draft (a notice says so). If
+  clearing storage fails on Reset, a reload may bring the old record back (not surfaced yet). Two tabs on the same
+  patient share one stored record and are not synchronised.
+
 ## Layout
 
 Wide (>= 1280 px): three columns. 900-1279 (iPad landscape): note + dictation/imaging, context in a drawer.

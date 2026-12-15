@@ -26,7 +26,8 @@ const mitchell: PatientFixture = {
       { name: "Artificial tears", eye: "OU", sig: "as needed", source: "Chart, 2026-06-16" },
     ],
     lastVisit: {
-      date: "2026-06-16", by: "Dr. Priya Raman", iop: { od: 18, os: 19 },
+      date: "2026-06-16", by: "Dr. Priya Raman", iop: { od: 18, os: 19 }, va: { od: "20/25", os: "20/25" },
+      exam: { cornea_od: "Clear", cornea_os: "Clear", anterior_chamber_od: "Deep and quiet", anterior_chamber_os: "Deep and quiet", optic_nerve_od: "Cup-to-disc 0.65", optic_nerve_os: "Cup-to-disc 0.70" },
       summary: "POAG stable on latanoprost. Cup-to-disc 0.65 OD, 0.70 OS. Visual field stable. Return in 6 months.",
     },
     previousNote:
@@ -102,7 +103,7 @@ const okafor: PatientFixture = {
       { name: "Metformin 1000 mg", sig: "twice daily", source: "Patient list, 2026-01-12" },
       { name: "Empagliflozin 10 mg", sig: "daily", source: "Patient list, 2026-01-12" },
     ],
-    lastVisit: { date: "2025-12-04", by: "Dr. Priya Raman", iop: { od: 15, os: 15 }, summary: "No diabetic retinopathy. Return in 12 months." },
+    lastVisit: { date: "2025-12-04", by: "Dr. Priya Raman", iop: { od: 15, os: 15 }, va: { od: "20/20", os: "20/25" }, exam: { cornea_od: "Clear", cornea_os: "Clear", macula_od: "Flat, no retinopathy", macula_os: "Flat, no retinopathy" }, summary: "No diabetic retinopathy. Return in 12 months." },
     previousNote:
       "2025-12-04 · Dr. Priya Raman\nExam: cornea clear OU. Macula flat OU. No diabetic retinopathy.\nAssessment: Type 2 diabetes without retinopathy OU.\nPlan: glycemic control with PCP.\nFollow-up: 12 months.",
     notOnFile: ["Latest HbA1c result"],

@@ -3,6 +3,7 @@
 // their results come back as actions carrying the epoch and request id they were started with, so a late result for
 // another patient or an older request is ignored here and can never touch the current encounter.
 import { defaultScenarios, getPatient } from "./fixtures";
+import type { SavedRecord } from "./store";
 import { patientOf, finalText, pendingSegments, scriptComplete, blockers, draftUsable } from "./selectors";
 import type { Dialog, Draft, DraftSpec, Eye, Field, HistoryEntry, PatientKey, ReviewItem, Scenarios, State, Tab } from "./types";
 
@@ -25,21 +26,22 @@ export type Action =
   | { type: "SIGN_DONE"; epoch: number; reqId: number }
   | { type: "SIGN_FAILED"; epoch: number; reqId: number; kind: "rejected" | "stale"; message: string }
   | { type: "REFRESH_REVISION" }
-  | { type: "NEXT_PATIENT" } | { type: "SWITCH"; patient: PatientKey } | { type: "RESET" } | { type: "LOAD_REFERENCE" }
+  | { type: "NEXT_PATIENT"; saved?: SavedRecord; notice?: string } | { type: "SWITCH"; patient: PatientKey; saved?: SavedRecord; notice?: string }
+  | { type: "PERSIST_RESULT"; epoch: number; ok: boolean; error?: string; at?: string } | { type: "DISMISS_NOTICE" } | { type: "RESET" } | { type: "LOAD_REFERENCE" }
   | { type: "SET_SCENARIO"; key: keyof Scenarios; value: boolean }
   | { type: "IMAGING"; patch: Partial<State["imaging"]> }
   | { type: "MANUAL"; field: "iopOd" | "iopOs"; value: string } | { type: "NOT_OBTAINED" }
-  | { type: "RESTORE"; saved: Partial<State> };
+;
 
 const emptySave = { status: "saved", at: null, reqId: 0 } as const;
 
-function baseState(patient: PatientKey, epoch: number, scenarios: Scenarios): State {
+export function emptyState(patient: PatientKey, epoch: number, scenarios: Scenarios): State {
   return {
     epoch, patient, scenarios, phase: "start", wall: 0, elapsed: 0, segs: [], editedTranscript: null,
     gen: { status: "idle", reqId: 0 }, draft: null, serverRevision: 1,
     manual: { iopOd: "", iopOs: "", notObtained: false },
     save: { ...emptySave }, sign: { status: "idle", reqId: 0 }, tab: "draft", selected: null, dialog: null,
-    imaging: { eye: "OD", priorId: null, crossEye: false, otherEyeStudy: null }, exited: false, exitAfterSave: false,
+    imaging: { eye: "OD", priorId: null, crossEye: false, otherEyeStudy: null }, notice: null, exited: false, exitAfterSave: false,
     counts: { clicks: 0, keys: 0, nav: 0, decisions: 0 }, clock: 0,
   };
 }
@@ -69,10 +71,25 @@ export function buildDraft(spec: DraftSpec, revision: number, previous?: Draft |
   return { revision, fields, review, history, valid: true, reconciled: false, keptEdits: kept };
 }
 
+/** Rebuild an encounter from a validated saved record on top of the patient's EMPTY state (never the reference draft),
+ *  so nothing that was not saved (a default finding, a normal measurement) can appear. */
+export function hydrate(base: State, saved: SavedRecord, notice: string | null = null): State {
+  const phase = saved.phase === "dictating" || saved.phase === "finalizing" ? "paused" : saved.phase; // never resume recording by itself
+  return {
+    ...base, scenarios: saved.scenarios, phase, wall: saved.wall, elapsed: saved.elapsed, segs: saved.segs,
+    editedTranscript: saved.editedTranscript, draft: saved.draft, serverRevision: saved.serverRevision, manual: saved.manual,
+    tab: saved.tab, counts: saved.counts, imaging: saved.imaging, notice,
+    sign: { status: phase === "signed" ? "signed" : "idle", reqId: 0 }, save: { status: "saved", at: saved.savedAt, reqId: 0 },
+  };
+}
+
+/** Per-encounter demo conditions reset when another patient opens; only the cosmetic long-text switch is global. */
+const freshScenarios = (s: Scenarios): Scenarios => ({ ...defaultScenarios, longText: s.longText });
+
 /** The screen the reference shows: dictation finished, draft ready, one review item outstanding. */
 export function referenceState(patient: PatientKey = "mitchell", scenarios: Scenarios = defaultScenarios, epoch = 0): State {
   const p = getPatient(patient);
-  const s = baseState(patient, epoch, scenarios);
+  const s = emptyState(patient, epoch, scenarios);
   return {
     ...s, phase: "drafted", elapsed: p.script[p.script.length - 1].startAt + 4, wall: 40,
     segs: p.script.map((g) => ({ id: g.id, state: "final" as const, appearedWall: 0 })),
@@ -95,7 +112,7 @@ function setField(d: Draft, key: string, value: string | null, by: "physician" |
   return { ...d, fields: { ...d.fields, [key]: { ...f, value, source: "physician" } }, history };
 }
 
-export function reducer(s: State, a: Action): State {
+function reduce(s: State, a: Action): State {
   switch (a.type) {
     case "COUNT": return { ...s, counts: { ...s.counts, [a.what]: s.counts[a.what] + 1 } };
     case "SET_SCENARIO": {
@@ -226,16 +243,43 @@ export function reducer(s: State, a: Action): State {
     case "NEXT_PATIENT": {
       if (s.phase !== "signed") return s;
       const next: PatientKey = s.patient === "mitchell" ? "okafor" : "mitchell";
-      // Everything is rebuilt from the other patient's fixture: nothing carries over. The epoch change makes any
-      // response still in flight for the previous patient harmless.
-      return { ...baseState(next, s.epoch + 1, { ...s.scenarios, genFailure: false, saveFailure: false, signRejection: false, staleRevision: false }), clock: s.clock };
+      // Everything is rebuilt from the other patient's own record (or empty): nothing carries over. The epoch change
+      // makes any response still in flight for the previous patient harmless.
+      const base = { ...emptyState(next, s.epoch + 1, freshScenarios(s.scenarios)), clock: s.clock };
+      return a.saved ? hydrate(base, a.saved, a.notice ?? null) : { ...base, notice: a.notice ?? null };
     }
-    case "SWITCH": return { ...baseState(a.patient, s.epoch + 1, s.scenarios), clock: s.clock };
-    case "RESET": return { ...baseState(s.patient, s.epoch + 1, s.scenarios), clock: s.clock };
+    case "SWITCH": {
+      const base = { ...emptyState(a.patient, s.epoch + 1, freshScenarios(s.scenarios)), clock: s.clock };
+      return a.saved ? hydrate(base, a.saved, a.notice ?? null) : { ...base, notice: a.notice ?? null };
+    }
+    case "PERSIST_RESULT": {
+      if (a.epoch !== s.epoch) return s;
+      return a.ok ? { ...s, save: { status: "saved", at: a.at ?? s.save.at, reqId: s.save.reqId }, notice: null }
+        : { ...s, save: { ...s.save, status: "failed", error: a.error }, notice: a.error ?? "Could not store the record in this browser." };
+    }
+    case "DISMISS_NOTICE": return { ...s, notice: null };
+    case "RESET": return { ...emptyState(s.patient, s.epoch + 1, s.scenarios), clock: s.clock };
     case "LOAD_REFERENCE": return { ...referenceState(s.patient, s.scenarios, s.epoch + 1), clock: s.clock };
-    case "RESTORE": return { ...s, ...a.saved, epoch: s.epoch, dialog: null, sign: { status: "idle", reqId: s.clock }, gen: { status: "idle", reqId: s.clock } };
     default: return s;
   }
+}
+
+/** Actions that stay possible on a SIGNED encounter: looking around, and leaving it. Nothing clinical can change. */
+const SIGNED_OK = new Set<Action["type"]>(["COUNT", "SET_TAB", "DIALOG", "SELECT_FIELD", "IMAGING", "NEXT_PATIENT", "SWITCH", "RESET", "LOAD_REFERENCE", "DISMISS_NOTICE", "PERSIST_RESULT"]);
+/** While a signature request is in flight the note is frozen too, so what is signed is what is on screen. */
+const FROZEN_WHILE_SIGNING = new Set<Action["type"]>(["EDIT_FIELD", "RESOLVE", "MANUAL", "NOT_OBTAINED", "EDIT_TRANSCRIPT", "REVERT_TRANSCRIPT", "RECONCILE", "DICTATE_START", "DICTATE_PAUSE", "DICTATE_FINISH", "GEN_RETRY", "REFRESH_REVISION", "SAVE_START"]);
+const DISPLAY_ONLY_SCENARIOS = new Set<keyof Scenarios>(["longText", "noPriorImaging"]);
+
+/** Single entry point. The lock lives here, not only in the UI, so no code path can mutate a signed record. */
+export function reducer(s: State, a: Action): State {
+  if (s.phase === "signed") {
+    if (a.type === "SET_SCENARIO") return DISPLAY_ONLY_SCENARIOS.has(a.key) ? reduce(s, a) : s;
+    if (!SIGNED_OK.has(a.type)) return s;
+  } else if (s.sign.status === "submitting") {
+    if (FROZEN_WHILE_SIGNING.has(a.type)) return s;
+    if (a.type === "SET_SCENARIO" && !DISPLAY_ONLY_SCENARIOS.has(a.key)) return s;
+  }
+  return reduce(s, a);
 }
 
 export { finalText, draftUsable };

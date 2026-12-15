@@ -16,13 +16,13 @@ export function SignBar({ s, d }: { s: State; d: (a: Action) => void }) {
   const bl = blockers(s);
   const n = reviewCount(s);
   const first = bl[0];
-  const saveText = s.save.status === "saving" ? "Saving…" : s.save.status === "failed" ? "Save failed" : s.save.status === "dirty" ? "Unsaved changes" : s.save.at ? `Saved ${s.save.at}` : "Nothing to save";
   const signed = s.phase === "signed";
+  const saveText = signed ? (s.save.status === "failed" ? "Signed record not stored" : "Signed record stored") : s.save.status === "saving" ? "Saving…" : s.save.status === "failed" ? "Save failed" : s.save.status === "dirty" ? "Unsaved changes" : s.save.at ? `Saved ${s.save.at}` : "Nothing to save";
   return (
     <footer className="footer" aria-label="Encounter actions" data-testid="footer">
       <div className="state" data-testid="save-state">
         <Icon n={s.save.status === "failed" ? "alert" : "save"} size={16} /><span role="status">{saveText}</span>
-        {s.save.status === "failed" && <button id="save-retry" className="link" onClick={() => d({ type: "SAVE_START" })}>Retry</button>}
+        {s.save.status === "failed" && !signed && <button id="save-retry" className="link" onClick={() => d({ type: "SAVE_START" })}>Retry</button>}
       </div>
       <button className={"count" + (n === 0 ? " zero" : "")} disabled={n === 0} onClick={() => focusId(bl.find((b) => b.id.startsWith("review") || b.id === "assessment")?.focus)} data-testid="review-count">
         {n === 0 ? "Nothing to review" : `${n} to review`}

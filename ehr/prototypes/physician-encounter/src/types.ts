@@ -21,7 +21,7 @@ export interface PatientProfile {
   allergies: { substance: string; reaction: string }[] | "none-confirmed" | "unknown";
   problems: { text: string; eye?: Eye | "OU"; since: string }[];
   medications: { name: string; eye?: Eye | "OU"; sig: string; source: string }[];
-  lastVisit: { date: string; by: string; summary: string; iop: { od: number; os: number } };
+  lastVisit: { date: string; by: string; summary: string; iop: { od: number; os: number }; va: { od: string; os: string }; exam: Record<string, string> };
   previousNote: string;
   notOnFile: string[];
   confirmedAbsent: string[];
@@ -131,6 +131,8 @@ export interface GenState { status: "idle" | "running" | "failed"; reqId: number
 export interface ImagingView {
   eye: Eye;
   priorId: string | null;
+  mode?: "side" | "blink"; // side by side (default) or one image at a time
+  blinkShowPrior?: boolean;
   crossEye: boolean; // intentional comparison of OD against OS
   otherEyeStudy: string | null;
 }
@@ -154,6 +156,7 @@ export interface State {
   selected: string | null; // field whose source evidence is shown
   dialog: Dialog;
   imaging: ImagingView;
+  notice: string | null; // honest message about storage or a saved record (never shown as success)
   exitAfterSave: boolean;
   exited: boolean; // Save & exit pressed and the save succeeded
   counts: { clicks: number; keys: number; nav: number; decisions: number };

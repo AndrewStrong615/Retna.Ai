@@ -6,6 +6,7 @@ import type { ReviewItem, State } from "../types";
 /** One flagged item, with the dictated words that justify the flag and a real decision. No "dismiss all". */
 export function ReviewItemView({ s, d, item }: { s: State; d: (a: Action) => void; item: ReviewItem }) {
   const dr = s.draft!;
+  const ro = s.phase === "signed" || s.sign.status === "submitting";
   const resolved = !!item.resolution && dr.fields[item.field]?.value === item.resolution.value;
   const script = patientOf(s).script;
   const quotes = dr.fields[item.field].evidence.map((id) => script[id].text);
@@ -23,7 +24,7 @@ export function ReviewItemView({ s, d, item }: { s: State; d: (a: Action) => voi
           <p className="why small">{item.why}</p>
           <div className="choices">
             {item.choices.map((c, i) => (
-              <button key={c.label} id={i === 0 ? `review-${item.id}` : undefined} className={"btn sm" + (c.value === null ? " danger" : "")} onClick={() => d({ type: "RESOLVE", id: item.id, choice: i })}>{c.label}</button>
+              <button key={c.label} disabled={ro} id={i === 0 ? `review-${item.id}` : undefined} className={"btn sm" + (c.value === null ? " danger" : "")} onClick={() => d({ type: "RESOLVE", id: item.id, choice: i })}>{c.label}</button>
             ))}
             <span className="small muted" style={{ alignSelf: "center" }}>or edit the field above</span>
           </div>

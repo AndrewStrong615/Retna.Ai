@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createMockAdapter, type EncounterAdapter } from "./adapter";
 import { finalText, patientOf } from "./selectors";
-import { reducer, referenceState } from "./reducer";
+import { emptyState, hydrate, reducer, referenceState } from "./reducer";
+import { defaultScenarios } from "./fixtures";
 import { clearDraft, loadDraft, saveDraft } from "./store";
 import { Dialog } from "./ui/Dialog";
 import { ChartDrawer } from "./components/ChartDrawer";
@@ -16,7 +17,8 @@ import { PatientContext } from "./components/PatientContext";
 import { SignBar, SignDialog } from "./components/SignBar";
 import { Icon } from "./ui/Icons";
 import { EyeBadge, SourceTag } from "./components/common";
-import type { State } from "./types";
+import { getPatient } from "./fixtures";
+import type { PatientKey, State } from "./types";
 
 function useMedia(q: string): boolean {
   const [m, setM] = useState(() => window.matchMedia(q).matches);
@@ -24,10 +26,15 @@ function useMedia(q: string): boolean {
   return m;
 }
 
+const unreadable = (name: string, reason: string) => `A saved draft for ${name} was found but could not be read (${reason}). It was ignored and nothing was filled in for you.`;
+
+/** First screen: a saved encounter wins (rebuilt from the EMPTY state plus what was saved). No record = the reference
+ *  screen. A record that cannot be read = an empty encounter with a notice, never default findings. */
 function init(): State {
-  const base = referenceState();
-  const saved = loadDraft(base.patient);
-  return saved ? { ...base, ...saved, save: { status: "saved", at: "earlier", reqId: 0 } } : base;
+  const out = loadDraft("mitchell");
+  if (out.status === "ok") return hydrate(emptyState("mitchell", 0, defaultScenarios), out.saved);
+  if (out.status === "invalid") return { ...emptyState("mitchell", 0, defaultScenarios), notice: unreadable("Eleanor Mitchell", out.reason) };
+  return referenceState();
 }
 
 export default function App({ adapter: injected }: { adapter?: EncounterAdapter }) {
@@ -57,8 +64,11 @@ export default function App({ adapter: injected }: { adapter?: EncounterAdapter 
     const key = `s${s.epoch}:${s.save.reqId}`; if (started.current.has(key)) return; started.current.add(key);
     const epoch = s.epoch, reqId = s.save.reqId;
     adapter.save({ patient: s.patient, scenarios: s.scenarios }).then((r) => {
-      if (r.ok && ref.current.epoch === epoch) saveDraft(ref.current);
-      d(r.ok ? { type: "SAVE_DONE", epoch, reqId, at: r.at } : { type: "SAVE_FAILED", epoch, reqId, error: r.error });
+      if (!r.ok) return d({ type: "SAVE_FAILED", epoch, reqId, error: r.error });
+      if (ref.current.epoch !== epoch) return;
+      // "Saved" is only ever shown after the browser really kept the record (written and read back).
+      const w = saveDraft(ref.current, r.at);
+      d(w.ok ? { type: "SAVE_DONE", epoch, reqId, at: r.at } : { type: "SAVE_FAILED", epoch, reqId, error: w.error });
     });
   }, [s.save, s.epoch, s.patient, s.scenarios, adapter]);
   useEffect(() => {
@@ -68,6 +78,16 @@ export default function App({ adapter: injected }: { adapter?: EncounterAdapter 
     adapter.sign({ patient: s.patient, revision: s.draft!.revision, serverRevision: s.serverRevision, scenarios: s.scenarios }).then((r) =>
       d(r.ok ? { type: "SIGN_DONE", epoch, reqId } : { type: "SIGN_FAILED", epoch, reqId, kind: r.kind, message: r.message }));
   }, [s.sign, s.epoch, s.patient, s.scenarios, s.draft, s.serverRevision, adapter]);
+
+  // A signed record is written through at once, so a reload shows the signed record and never the older editable draft.
+  const persistedSigned = useRef("");
+  useEffect(() => {
+    if (s.phase !== "signed") return;
+    const key = `${s.epoch}`; if (persistedSigned.current === key) return; persistedSigned.current = key;
+    const at = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const w = saveDraft(s, at);
+    d(w.ok ? { type: "PERSIST_RESULT", epoch: s.epoch, ok: true, at } : { type: "PERSIST_RESULT", epoch: s.epoch, ok: false, error: `Signed (simulated), but ${w.error} Reloading would lose this signed record and show the last saved draft.` });
+  }, [s]);
 
   // Physician interaction counter (clicks, typed characters, navigation keys). Demo-menu clicks are excluded.
   useEffect(() => {
@@ -87,13 +107,20 @@ export default function App({ adapter: injected }: { adapter?: EncounterAdapter 
   useEffect(() => {
     setAnnounce(s.phase === "drafted" ? "Draft ready for review." : s.phase === "signed" ? "Signature simulated. Record is read-only." : s.phase === "finalizing" ? "Finalizing dictation." : s.phase === "dictating" ? "Dictation started." : s.phase === "paused" ? "Dictation paused." : "");
   }, [s.phase]);
-  useEffect(() => { if (s.save.status === "saved" && s.save.at) setAnnounce("Draft saved."); if (s.save.status === "failed") setAnnounce("Save failed. Your edits are kept on screen."); }, [s.save.status, s.save.at]);
+  useEffect(() => { if (s.save.status === "saved" && s.save.at && s.phase !== "signed") setAnnounce("Draft saved."); if (s.save.status === "failed") setAnnounce("Save failed. Your edits are kept on screen."); }, [s.save.status, s.save.at]);
   useEffect(() => { if (s.sign.status === "rejected" || s.sign.status === "stale") setAnnounce(s.sign.error ?? ""); }, [s.sign.status, s.sign.error]);
   useEffect(() => { if (s.gen.status === "failed") setAnnounce(s.gen.error ?? ""); }, [s.gen.status, s.gen.error]);
 
   const p = patientOf(s).profile;
   const staleRev = !!s.draft && s.serverRevision !== s.draft.revision && s.phase !== "signed";
   const close = () => d({ type: "DIALOG", dialog: null });
+  const openPatient = (patient: PatientKey | "next") => {
+    const target: PatientKey = patient === "next" ? (s.patient === "mitchell" ? "okafor" : "mitchell") : patient;
+    const out = loadDraft(target);
+    const saved = out.status === "ok" ? out.saved : undefined;
+    const notice = out.status === "invalid" ? unreadable(getPatient(target).profile.name, out.reason) : undefined;
+    d(patient === "next" ? { type: "NEXT_PATIENT", saved, notice } : { type: "SWITCH", patient: target, saved, notice });
+  };
   const clear = () => clearDraft(s.patient);
 
   return (
@@ -101,12 +128,18 @@ export default function App({ adapter: injected }: { adapter?: EncounterAdapter 
       <Rail />
       <div className="main">
         <TopBar onDemo={() => setDemoOpen((o) => !o)} demoOpen={demoOpen} />
-        {demoOpen && <DemoMenu s={s} d={d} onClear={clear} />}
+        {demoOpen && <DemoMenu s={s} d={d} onClear={clear} onSwitch={() => openPatient(s.patient === "mitchell" ? "okafor" : "mitchell")} />}
         <EncounterHeader s={s} d={d} isWide={isWide} isMid={isMid} />
         {s.phase === "signed" && (
           <div className="banner ok" role="status" data-testid="signed-banner">
             <Icon n="check" /><span className="grow"><b>Signed (simulated).</b> This record is read-only. No real signature or chart update happened.</span>
-            <button className="btn primary" onClick={() => d({ type: "NEXT_PATIENT" })}>Open next patient</button>
+            <button className="btn primary" onClick={() => openPatient("next")}>Open next patient</button>
+          </div>
+        )}
+        {s.notice && (
+          <div className="banner warn" role="alert" data-testid="notice">
+            <Icon n="alert" /><span className="grow">{s.notice}</span>
+            <button className="btn sm" onClick={() => d({ type: "DISMISS_NOTICE" })}>Dismiss</button>
           </div>
         )}
         {staleRev && (

@@ -230,3 +230,31 @@ test("after signing, the next patient has no carried-over medication, allergy, r
   await draftReady(page);
   await expect(page.getByTestId("review-count")).toHaveText("Nothing to review");
 });
+
+// Exception workflows. Counts are physician clicks and typed keys; dictation and waiting are simulated and not timed here.
+test("exception workflow counts: one correction, and missing intake with two typed IOP values", async ({ page }) => {
+  await open(page);
+  await resetToStart(page);
+  await dictateAll(page); await draftReady(page);                                  // 2 clicks
+  await page.getByLabel("OD Cornea").fill("");
+  await page.getByLabel("OD Cornea").pressSequentially("Trace edema");              // 1 field edit, typed with real key events
+  await page.getByRole("button", { name: "Use 4 months" }).click();                // 1 decision
+  await page.getByRole("button", { name: "Review & sign" }).click({ force: true });
+  await page.getByRole("button", { name: "Simulate signature" }).click();
+  const a = await counts(page);
+  console.log(`EXCEPTION (one correction) interactions: ${JSON.stringify(a)}`);
+  expect(a.decisions).toBe(1); expect(a.clicks).toBeLessThanOrEqual(8); expect(a.keys).toBeGreaterThan(0); expect(a.keys).toBeLessThanOrEqual(16);
+
+  await resetToStart(page);
+  await scenario(page, "Missing technician intake");
+  await dictateAll(page); await draftReady(page);
+  await page.getByLabel("IOP OD (mmHg), entered by physician").pressSequentially("15");
+  await page.getByLabel("IOP OS (mmHg), entered by physician").pressSequentially("16");
+  await page.getByRole("button", { name: "Keep 6 months" }).click();
+  await page.getByRole("button", { name: "Review & sign" }).click({ force: true });
+  await page.getByRole("button", { name: "Simulate signature" }).click();
+  await expect(page.getByTestId("signed-banner")).toBeVisible();
+  const b = await counts(page);
+  console.log(`EXCEPTION (missing intake) interactions: ${JSON.stringify(b)}`);
+  expect(b.keys).toBe(4);
+});

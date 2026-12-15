@@ -8,14 +8,14 @@ const LABEL = (k: string) => {
 };
 
 /** "Where did this come from?" for the selected field: the dictated words, the technician, or the physician's edit. */
-export function EvidencePanel({ s }: { s: State }) {
+export function EvidencePanel({ s, onClose }: { s: State; onClose: () => void }) {
   const f = s.selected && s.draft?.fields[s.selected];
   const script = patientOf(s).script;
   return (
     <div className="evidence" role="region" aria-label="Source evidence" aria-live="polite" data-testid="evidence">
-      {!f ? <span className="muted">Select <b>Source</b> beside any entry to see exactly where it came from.</span> : (
+      {!f ? null : (
         <>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><b>Source for {LABEL(f.key)}</b><SourceTag source={f.source} /></div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><b>Source for {LABEL(f.key)}</b><SourceTag source={f.source} /><span style={{ flex: 1 }} /><button className="link small" onClick={onClose}>Hide</button></div>
           {f.source === "physician" && <p className="small" style={{ margin: "4px 0" }}>You edited this. Originally: {f.originalValue ? `“${f.originalValue}” (${f.originalSource})` : "not documented"}.</p>}
           {f.source === "assistant" && <p className="small" style={{ margin: "4px 0" }}>Worded by the assistant from the dictation below. Edit it if the wording is wrong.</p>}
           {f.source === "previous" && <p className="small" style={{ margin: "4px 0" }}>Carried from the previous signed note. It was not dictated today.</p>}

@@ -78,12 +78,15 @@ export function ImagingViewer({ s, d }: { s: State; d: (a: Action) => void }) {
               </label>
             ))}
           </fieldset>
-          <label>Prior study{" "}
-            <select value={prior?.id ?? ""} disabled={ps.length === 0 || im.crossEye} onChange={(e) => d({ type: "IMAGING", patch: { priorId: e.target.value } })} aria-label="Prior study date">
-              {ps.length === 0 && <option value="">None on file</option>}
-              {ps.map((x) => <option key={x.id} value={x.id}>{fmtDate(x.date)} · {x.label}</option>)}
-            </select>
-          </label>
+          <fieldset style={{ border: 0, padding: 0, margin: 0, display: "flex", gap: 4 }} className="seg-ctl">
+            <legend className="sr-only">View</legend>
+            {(["side", "blink"] as const).map((m) => (
+              <label key={m} className={"segopt" + ((im.mode ?? "side") === m ? " on" : "")}>
+                <input type="radio" name="vmode" className="sr-only" checked={(im.mode ?? "side") === m} onChange={() => d({ type: "IMAGING", patch: { mode: m } })} />
+                {m === "side" ? "Side by side" : "Blink"}
+              </label>
+            ))}
+          </fieldset>
           <label style={{ display: "inline-flex", gap: 6, alignItems: "center", minHeight: 44 }}>
             <input type="checkbox" checked={im.crossEye} onChange={(e) => d({ type: "IMAGING", patch: { crossEye: e.target.checked } })} />
             Compare {eye} with {other} (different eyes)
@@ -92,10 +95,31 @@ export function ImagingViewer({ s, d }: { s: State; d: (a: Action) => void }) {
         {im.crossEye && <div className="banner warn" style={{ margin: "0 0 12px" }} role="status">Cross-eye comparison: these are different eyes, not a change over time.</div>}
         {!im.crossEye && ps.length === 0 && <div className="banner warn" style={{ margin: "0 0 12px" }} role="status">No dated prior {eye} study is on file{undated(s, eye).length ? ` (${undated(s, eye).length} undated study is not treated as a prior)` : ""}. Showing today’s study only.</div>}
         {!im.crossEye && ps.length > 0 && undated(s, eye).length > 0 && <p className="small muted" style={{ marginTop: 0 }}>{undated(s, eye).length} undated {eye} study not used as a prior.</p>}
-        <div className="panels">
-          {im.crossEye ? <Pane st={cur} role={`${eye} current`} /> : <Pane st={left} role="Prior" />}
-          <Pane st={right} role={im.crossEye ? `${other} current` : "Current"} />
-        </div>
+        {!im.crossEye && ps.length > 0 && (
+          <fieldset className="timeline" style={{ border: 0, padding: 0, margin: "0 0 12px" }}>
+            <legend className="small muted">Compare today with an earlier {eye} study</legend>
+            {ps.map((x) => (
+              <label key={x.id} className={"tl" + (prior?.id === x.id ? " on" : "")}>
+                <input type="radio" name="prior" className="sr-only" checked={prior?.id === x.id} onChange={() => d({ type: "IMAGING", patch: { priorId: x.id } })} />
+                <span className="thumb" aria-hidden="true"><Illustration study={x} label="" /></span>
+                <b>{fmtDate(x.date)}</b><span className="small muted">{x.label}</span>
+              </label>
+            ))}
+            <span className="tl now"><span className="thumb" aria-hidden="true">{cur && <Illustration study={cur} label="" />}</span><b>{cur ? fmtDate(cur.date) : "Today"}</b><span className="badge ok">Current</span></span>
+          </fieldset>
+        )}
+        {(im.mode ?? "side") === "blink" && !im.crossEye && left ? (
+          <div className="panels one">
+            <Pane st={im.blinkShowPrior ? left : right} role={im.blinkShowPrior ? "Prior" : "Current"} />
+            <button className="btn" onClick={() => d({ type: "IMAGING", patch: { blinkShowPrior: !im.blinkShowPrior } })} aria-pressed={!!im.blinkShowPrior}>Show {im.blinkShowPrior ? "current" : "prior"}</button>
+            <div role="status" className="sr-only">{im.blinkShowPrior ? "Showing prior study" : "Showing current study"}</div>
+          </div>
+        ) : (
+          <div className="panels">
+            {im.crossEye ? <Pane st={cur} role={`${eye} current`} /> : <Pane st={left} role="Prior" />}
+            <Pane st={right} role={im.crossEye ? `${other} current` : "Current"} />
+          </div>
+        )}
       </div>
     </Dialog>
   );

@@ -3,10 +3,11 @@ import { expect, open, scenario, test } from "./fixtures";
 test("imaging: same eye across dates by default, labels on every panel, change eyes, close restores focus and scroll", async ({ page }) => {
   await open(page, { width: 1568, height: 1003 });
   await page.evaluate(() => window.scrollTo(0, 120));
-  const before = await page.evaluate(() => window.scrollY);
   const opener = page.getByRole("button", { name: "Compare with prior" });
   await opener.focus();
   await opener.click();
+  // The opener sits below the fold, so the click itself scrolls it into view: record the position the viewer was opened from.
+  const before = await page.evaluate(() => window.scrollY);
   const dlg = page.getByTestId("imaging-viewer");
   await expect(dlg).toContainText("16 Jun 2026"); await expect(dlg).toContainText("15 Dec 2026");
   await expect(dlg.locator(".pane").nth(0)).toContainText("OD · right"); await expect(dlg.locator(".pane").nth(0)).toContainText("Prior");
@@ -15,7 +16,15 @@ test("imaging: same eye across dates by default, labels on every panel, change e
   await expect(dlg).toContainText("1 undated OD study not used as a prior");
   await dlg.getByRole("radio", { name: /OS/ }).check();
   await expect(dlg.locator(".pane").nth(0)).toContainText("OS · left");
-  await dlg.getByLabel("Prior study date").selectOption({ index: 0 });
+  await dlg.locator("label.tl", { hasText: /\d{4}/ }).first().click();
+  // Blink mode shows one study at a time, announced to assistive technology, and says which one.
+  await dlg.locator("label.segopt", { hasText: "Blink" }).click();
+  await expect(dlg.getByRole("radio", { name: "Blink" })).toBeChecked();
+  await expect(dlg.locator(".pane")).toHaveCount(1);
+  await expect(dlg.locator(".pane")).toContainText("Current");
+  await dlg.getByRole("button", { name: /Show prior/ }).click();
+  await expect(dlg.locator(".pane")).toContainText("Prior");
+  await expect(dlg.getByRole("status").filter({ hasText: "Showing prior study" })).toHaveCount(1);
   await page.keyboard.press("Escape");
   await expect(dlg).toHaveCount(0);
   await expect(opener).toBeFocused();
