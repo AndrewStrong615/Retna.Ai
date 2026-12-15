@@ -16,7 +16,7 @@ against the image, and no pixel accuracy is claimed.
     npm run verify         # typecheck, unit tests, build, browser tests
 
 Scripts: `typecheck`, `test` (vitest, reducer), `build`, `preview` (serves `dist` on 4312), `test:e2e`
-(Playwright, starts its own preview server and uses a fresh browser profile per test), `shots` (screenshots).
+(Playwright, starts its own preview server and uses a fresh browser profile per test), `shots` (screenshots: `e2e/responsive.spec.ts` and `e2e/screenshots.spec.ts`).
 Browser: if Chromium is not installed, `npx playwright install chromium`, or point at one with `PW_CHROMIUM=/path`.
 Screenshots go to `$SHOT_DIR` (default `/tmp/aetheris-encounter-shots`), outside Git.
 
@@ -55,9 +55,33 @@ claim (such as "under 60 seconds") is made or supported by these tests.
 - A save is reported as saved only after the value is read back from storage. A throwing or lossy store shows
   "Save failed" plus a notice, and signing is blocked.
 - A corrupt, foreign or old-version record is rejected as a whole: an empty encounter plus a visible notice.
-- Limits: if the browser cannot store the signed record, a reload shows the last stored draft (a notice says so). If
-  clearing storage fails on Reset, a reload may bring the old record back (not surfaced yet). Two tabs on the same
-  patient share one stored record and are not synchronised.
+
+## Several windows (tabs) of the same browser
+
+Every stored encounter has separate identities: patient, `encounterId` (new on every demo reset), storage `rev`
+(+1 per successful write; the compare-and-set token), the clinical `draft.revision` (inside the note), the signed
+flag and, in memory, the epoch + request id of each async call.
+
+- Every write (save, sign) runs read -> compare -> write -> read-back inside ONE exclusive Web Lock
+  (`aetheris-encounter-store`) shared by all windows. It is accepted only if the stored `encounterId` and `rev` still
+  match what this window last read or wrote and the stored record is not signed. Signed is terminal: nothing but an
+  explicit demo reset replaces it. A stale window gets a conflict, writes nothing, and keeps what the physician typed.
+- `storage` events only warn other windows early (banner, Save and Sign blocked); they are not the protection. The
+  tests include "deaf" windows that ignore them, so the lock + compare-and-set itself is what is exercised.
+- Conflict messages: "This encounter was signed in another window. Your changes were not saved." (button: Load signed
+  record), "This encounter has been updated in another window. Review the latest version before saving." (Load latest
+  version), reset elsewhere (Load current encounter). Loading is explicit; this window's own unsaved entries are listed
+  in a banner, never merged and never applied.
+- Signing stores the SIGNED record first; only then does the screen say signed. A conflict or a storage failure at that
+  step leaves the encounter unsigned and editable with a truthful message.
+- A demo reset stores a reset marker with a NEW `encounterId` first, so windows from before the reset cannot bring the
+  old record back; a reload after a reset opens the empty (or reference) encounter.
+- Compatibility: needs Web Locks (Chrome/Edge 69+, Firefox 96+, Safari 15.4+) and localStorage. Without Web Locks,
+  saving and signing are refused with an explanation (work stays on screen). Without storage, the app opens with a
+  notice and nothing is saved. Private-mode quota errors, interrupted writes and corrupt records are reported, never
+  shown as saved. A window that is closed or reloaded loses its unsaved typing (no unload prompt).
+- Not covered by a browser prototype: another device, another browser profile, a cleared profile, or storage edited by
+  hand. See INTEGRATION.md for what the real server must enforce.
 
 ## Layout
 

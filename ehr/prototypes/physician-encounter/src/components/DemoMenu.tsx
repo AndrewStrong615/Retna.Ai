@@ -12,7 +12,7 @@ const SCEN: { key: keyof Scenarios; label: string }[] = [
 ];
 
 /** Test controls, kept out of the physician's screen. Clicks in here are not counted as physician interactions. */
-export function DemoMenu({ s, d, onClear, onSwitch }: { s: State; d: (a: Action) => void; onClear: () => void; onSwitch: () => void }) {
+export function DemoMenu({ s, d, onReset, onSwitch }: { s: State; d: (a: Action) => void; onReset: (kind: "start" | "reference") => void; onSwitch: () => void }) {
   const c = s.counts;
   return (
     <div className="demo-menu" id="demo-menu" role="region" aria-label="Demo menu" data-demo data-testid="demo-menu">
@@ -23,8 +23,8 @@ export function DemoMenu({ s, d, onClear, onSwitch }: { s: State; d: (a: Action)
       ))}
       <h3>Encounter</h3>
       <div className="row">
-        <button className="btn sm" onClick={() => { onClear(); d({ type: "RESET" }); }}>Reset to start</button>
-        <button className="btn sm" onClick={() => { onClear(); d({ type: "LOAD_REFERENCE" }); }}>Load reference screen</button>
+        <button className="btn sm" onClick={() => { onReset("start"); }}>Reset to start</button>
+        <button className="btn sm" onClick={() => { onReset("reference"); }}>Load reference screen</button>
         <button className="btn sm" onClick={onSwitch}>Switch patient</button>
       </div>
       <h3>Physician interactions this encounter</h3>

@@ -124,8 +124,15 @@ export type Phase = "start" | "dictating" | "paused" | "finalizing" | "drafted" 
 export type Dialog = null | "chart" | "imaging" | "sign" | "context" | "side" | "demo" | "history";
 export type Tab = "draft" | "transcript" | "previous";
 
+/** Why this window's copy can no longer be written: another window signed, saved a newer version, or reset the encounter. */
+export type ConflictKind = "signed" | "updated" | "reset";
+/** Storage identity of this window's copy. `encounterId` = which encounter (new on every reset), `rev` = how many successful
+ *  writes it had when this window last read or wrote it (the compare-and-set token). Not the clinical draft revision. */
+export interface Sync { encounterId: string; rev: number; conflict: ConflictKind | null }
+export interface Rescued { field: string; value: string | null }
+
 export interface SaveState { status: "saved" | "dirty" | "saving" | "failed"; at: string | null; error?: string; reqId: number }
-export interface SignState { status: "idle" | "submitting" | "rejected" | "stale" | "signed"; error?: string; reqId: number }
+export interface SignState { status: "idle" | "submitting" | "rejected" | "stale" | "storage" | "signed"; error?: string; reqId: number }
 export interface GenState { status: "idle" | "running" | "failed"; reqId: number; error?: string; kind?: "failed" | "unsupported" }
 
 export interface ImagingView {
@@ -156,6 +163,8 @@ export interface State {
   selected: string | null; // field whose source evidence is shown
   dialog: Dialog;
   imaging: ImagingView;
+  sync: Sync;
+  rescued: Rescued[] | null; // this window's unsaved physician entries that were NOT applied when the latest version was loaded
   notice: string | null; // honest message about storage or a saved record (never shown as success)
   exitAfterSave: boolean;
   exited: boolean; // Save & exit pressed and the save succeeded

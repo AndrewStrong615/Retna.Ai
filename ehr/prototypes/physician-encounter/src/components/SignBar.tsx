@@ -31,7 +31,7 @@ export function SignBar({ s, d }: { s: State; d: (a: Action) => void }) {
         {signed ? "Signed (simulated). Record is read-only." : first ? <><Icon n="alert" size={16} />{first.text}{bl.length > 1 && <span className="muted small">&nbsp;+{bl.length - 1} more</span>}</> : <><Icon n="check" size={16} />Ready to review and sign.</>}
       </div>
       <div className="actions">
-        <button className="btn" disabled={signed || s.save.status === "saving"} onClick={() => d({ type: "SAVE_START", exit: true })}>Save &amp; exit</button>
+        <button className="btn" disabled={signed || s.save.status === "saving" || !!s.sync.conflict} onClick={() => d({ type: "SAVE_START", exit: true })}>Save &amp; exit</button>
         <button className="btn primary" aria-disabled={bl.length > 0 || signed} aria-describedby="sign-reason" disabled={signed}
           onClick={() => (bl.length ? focusId(first.focus) : d({ type: "DIALOG", dialog: "sign" }))}>
           <Icon n="shield" size={16} />Review &amp; sign
@@ -62,7 +62,7 @@ export function SignDialog({ s, d }: { s: State; d: (a: Action) => void }) {
         <li>Review decisions made by you: {s.counts.decisions}</li>
         <li>Fields you edited: {edits}</li>
       </ul>
-      {(s.sign.status === "rejected" || s.sign.status === "stale") && <div className="banner bad" style={{ margin: 0 }} role="alert">{s.sign.error}</div>}
+      {(s.sign.status === "rejected" || s.sign.status === "stale" || s.sign.status === "storage") && <div className="banner bad" style={{ margin: 0 }} role="alert">{s.sign.error}</div>}
     </Dialog>
   );
 }

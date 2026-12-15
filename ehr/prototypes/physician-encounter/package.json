@@ -12,7 +12,7 @@
     "test": "vitest run",
     "build": "tsc --noEmit && vite build",
     "test:e2e": "playwright test --trace off",
-    "shots": "playwright test e2e/screenshots.spec.ts --trace off",
+    "shots": "playwright test e2e/responsive.spec.ts e2e/screenshots.spec.ts --trace off",
     "verify": "npm run typecheck && npm test && npm run build && npm run test:e2e"
   },
   "dependencies": {

@@ -36,7 +36,7 @@ test("save, resume, sign, reload: the signed record stays signed and read-only (
   await expect(page.getByTestId("signed-banner")).toHaveCount(0);
   await page.reload();
   await expect(page.getByTestId("signed-banner")).toHaveCount(0);
-  await expect(page.getByLabel("OD Cornea")).not.toHaveValue("Trace edema");
+  await expect(page.getByTestId("empty-draft")).toBeVisible();   // a reset is stored too: the reload opens the empty encounter
 });
 
 test("missing technician intake survives save and reload: nothing is invented and signing stays blocked", async ({ page }) => {
@@ -79,8 +79,9 @@ test("storage failure: no 'saved' message, a visible notice, edits kept, signing
 });
 
 test("an unreadable saved record opens an empty encounter with a notice, never default findings", async ({ page }) => {
-  await page.addInitScript(() => { localStorage.setItem(Object.keys(localStorage)[0] ?? "aetheris-encounter-preview:v2:mitchell:mitchell-" + new Date().toISOString().slice(0, 10), "{broken"); });
   await open(page);
+  await page.getByRole("button", { name: "Save & exit" }).click();
+  await page.getByRole("button", { name: "Resume encounter" }).click();
   await page.evaluate(() => { for (const k of Object.keys(localStorage)) localStorage.setItem(k, "{broken"); });
   await page.reload();
   await expect(page.getByTestId("notice")).toBeVisible();

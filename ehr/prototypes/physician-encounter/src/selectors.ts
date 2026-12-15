@@ -32,7 +32,8 @@ export function blockers(s: State): Blocker[] {
   if (s.draft && !s.draft.fields.assessment?.value?.trim()) b.push({ id: "assessment", text: "An assessment is required. It cannot be skipped.", focus: "field-assessment" });
   for (const r of reviewOpen(s.draft)) b.push({ id: `review-${r.id}`, text: r.message, focus: `review-${r.id}` });
   if (!manualMeasuresDone(s)) b.push({ id: "intake", text: "Technician intake is missing. Enter IOP for both eyes or mark it not obtained.", focus: "measure-iop-od" });
-  if (s.save.status === "failed") b.push({ id: "savefail", text: "The last save failed. Retry saving.", focus: "save-retry" });
+  if (s.sync.conflict) b.unshift({ id: "conflict", text: s.sync.conflict === "signed" ? "This encounter was signed in another window. Load the signed record." : s.sync.conflict === "reset" ? "This encounter was reset in another window. Load the current one." : "This encounter was updated in another window. Review the latest version first.", focus: "conflict-load" });
+  if (s.save.status === "failed" && !s.sync.conflict) b.push({ id: "savefail", text: "The last save failed. Retry saving.", focus: "save-retry" });
   if (s.save.status === "saving") b.push({ id: "saving", text: "Saving. Wait a moment." });
   if (s.sign.status === "submitting") b.push({ id: "submitting", text: "Signature in progress." });
   return b;

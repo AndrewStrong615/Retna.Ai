@@ -22,3 +22,29 @@ re-implement clinical rules (review items, NCCI, laterality, assessment-required
 
 Porting notes: components use relative imports and plain React, so they can move into `ehr/web/components` under the
 existing Next.js app. Styles are namespaced under `.enc-root` and use CSS variables (`src/tokens.css`).
+
+
+## Concurrency, signing and conflicts: what production must enforce
+
+The browser protections in this prototype (Web Lock + compare-and-set on localStorage, signed-is-terminal, reset
+identity) only keep several windows of ONE browser profile honest. They are NOT sufficient for production: they do not
+cover other devices, other users, other browsers, a cleared profile, or a hostile client. The authoritative server must:
+
+1. Own the encounter: a server `encounter_id` and a monotonically increasing `version` (row version / ETag). Every
+   save and every sign request carries the `version` the client based itself on; the server applies it only if it is
+   still current (`UPDATE ... WHERE id = ? AND version = ?`, or `If-Match`), else answers 409 with the latest version.
+2. Make signing atomic and terminal: one transaction checks the version and the state, writes the signed note, the
+   audit trail and the claim/outbox rows, and flips `status = signed`. Concurrent sign requests: exactly one wins, the
+   others get 409 "already signed". A signed encounter is immutable by database constraint or trigger (amendments are
+   new linked records, never edits), not just by API checks.
+3. Reject stale writers with a typed conflict (`signed`, `updated`, `reset`/`deleted`) that the client maps to the
+   messages in `src/App.tsx`. Never auto-merge clinical content; return the latest version so the client can show it.
+4. Make requests idempotent (a client-generated request id) so a retried sign after a lost response returns the same
+   result instead of failing or signing twice; the screen may say "signed" only after the server confirmed AND the
+   response was received.
+5. Keep reset/delete as privileged, audited actions that create a new encounter identity; old identities stay
+   rejectable. Do not ship the demo reset.
+6. Treat the browser draft cache as a convenience: server state wins on reload, unsaved local text is offered back,
+   never silently applied. Use server push (or polling) to warn open windows; the version check remains the guard.
+7. Keep a server-side audit of who saved or signed which version, and test the races with real database
+   transactions (parallel sign, save-after-sign, save-after-reset), not only with browser tests.
