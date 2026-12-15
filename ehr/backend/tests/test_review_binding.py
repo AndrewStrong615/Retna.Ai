@@ -9,7 +9,8 @@ import uuid
 import pytest
 
 from app import config
-from tests.test_integrity import h, new_visit, owner_rows  # noqa: F401
+from tests.review_util import sign_confirming  # noqa: E402
+from tests.test_integrity import code, h, new_visit, owner_rows  # noqa: F401
 from tests.test_phase1 import env, pytestmark  # noqa: F401
 from tests.test_physician_drafts import content, rows, save, url
 
@@ -163,22 +164,35 @@ def test_a_refused_signature_leaves_no_side_effects(env, h):
     assert snapshot(env, eid) == before and len(rows(env, eid)) == 1
 
 
-def test_legacy_signing_without_a_working_draft(env, h):
-    """P: old clients that never save a draft keep signing with bare ids; the switch can refuse them everywhere."""
+def test_bare_ids_are_refused_by_default_even_without_a_working_draft(env, h):
+    """The reviewed loophole: confirm "2+ NS", change to "4+ NS", old bare id still attached -> must NOT sign."""
+    assert config.LEGACY_UNBOUND_ACK is False             # default config
     c = env["client"]
     eid, _, _, body = new_visit(c, h, text=HEDGED)
-    assert sign(c, h, eid, body).status_code == 422
-    ok = sign(c, h, eid, body, acknowledged=[LENS])
+    body["findings"]["lens_os"] = "4+ NS"                 # changed after the confirmation
+    r = sign(c, h, eid, body, acknowledged=[LENS])
+    d = r.json()["detail"]
+    assert r.status_code == 422 and d["code"] == "review_required"
+    assert d["review"]["legacy_acknowledged_ignored"] is True
+    assert any(i["item_id"] == LENS and i["fingerprint"] and i["actions"] for i in d["review"]["items"])
+    assert owner_rows(env, "SELECT 1 FROM notes WHERE encounter_id = %s AND kind = 'signed'", eid) == []
+    assert owner_rows(env, "SELECT 1 FROM billing_claims WHERE encounter_id = %s", eid) == []
+    # a fresh value-bound confirmation of the CURRENT value signs, once
+    ok = sign_confirming(c, h["provider"], eid, body)
+    assert ok.status_code == 200, ok.text
+
+
+def test_legacy_opt_in_is_explicit_and_recorded(env, h):
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, text=HEDGED)
+    config.LEGACY_UNBOUND_ACK = True
+    try:
+        ok = sign(c, h, eid, body, acknowledged=[LENS])
+    finally:
+        config.LEGACY_UNBOUND_ACK = False
     assert ok.status_code == 200, ok.text
     signed = owner_rows(env, "SELECT content FROM notes WHERE encounter_id = %s AND kind = 'signed'", eid)[0]["content"]
     assert [a for a in signed["acknowledged"] if a["id"] == LENS][0]["binding"] == "legacy-unbound"
-    eid2, _, _, b2 = new_visit(c, h, text=HEDGED)
-    config.LEGACY_UNBOUND_ACK = False
-    try:
-        r = sign(c, h, eid2, b2, acknowledged=[LENS])
-        assert r.status_code == 422 and r.json()["detail"]["review"]["legacy_acknowledged_ignored"] is True
-    finally:
-        config.LEGACY_UNBOUND_ACK = True
 
 
 def test_legacy_fields_cannot_bypass_the_binding(env, h):
@@ -290,3 +304,77 @@ def test_confirming_one_order_does_not_cover_a_different_order(env, h):
     r2 = sign(c, h, eid, {**body, "orders": [o1, changed]}, acknowledgements=ack1)
     open_ = [i for i in r2.json()["detail"]["review"]["items"] if (i["field"] or "").startswith("orders")]
     assert r2.status_code == 422 and len(open_) == 1 and open_[0]["item_id"] != its[0]["item_id"]   # o1 stays confirmed
+
+
+def _open(r):
+    return {i["item_id"]: i for i in r.json()["detail"]["review"]["items"]}
+
+
+def test_every_kind_of_confirmed_content_needs_a_new_confirmation_when_it_changes(env, h):
+    """Round 3 (no working draft, default config): confirm the current value of each reviewable thing, change just
+    that thing, and the old confirmation must not cover it. One item's confirmation never resolves another."""
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, text=HEDGED, allergy="sulfa")
+    base = {**body, "medications": [{"name": "DORZOLAMIDE 2%", "eye": "OU", "sig": "TID"}]}
+    first = sign(c, h, eid, base)
+    assert first.status_code == 422
+    mine = _open(first)
+    assert LENS in mine and any(k.startswith("cds:allergy") for k in mine)          # finding + safety alert
+    acks = {k: {"item_id": k, "fingerprint": i["fingerprint"]} for k, i in mine.items() if "confirm" in i["actions"]}
+    # the assessment is a required item: it can only be corrected, never "confirmed"
+    before = snapshot(env, eid)
+    changes = {
+        "finding": lambda b: with_findings(b, lens_os="4+ NS"),
+        "alert (other drug)": lambda b: {**b, "medications": [{"name": "SULFACETAMIDE 10%", "eye": "OU", "sig": "TID"}]},
+    }
+    if HAVE75:        # list-line review (eye, dose, directions) is PR 75's logic
+        changes |= {
+        "medication eye": lambda b: {**b, "medications": [{**b["medications"][0], "eye": "OD"}]},
+        "medication dose": lambda b: {**b, "medications": [{**b["medications"][0], "name": "DORZOLAMIDE 0.5%"}]},
+        "medication directions": lambda b: {**b, "medications": [{**b["medications"][0], "sig": "QID"}]},
+        }
+    for name, change in changes.items():
+        r = sign(c, h, eid, change(base), acknowledgements=list(acks.values()))
+        assert r.status_code == 422, name
+        d = r.json()["detail"]["review"]
+        assert snapshot(env, eid) == before, name                                     # nothing created by a refusal
+        # every confirmation that still has a matching item must carry its CURRENT fingerprint, i.e. it was reissued
+        cur = _open(r)
+        assert cur, name
+        if name == "finding":
+            assert cur[LENS]["fingerprint"] != acks[LENS]["fingerprint"]
+            assert any(x["item_id"] == LENS and x["reason"] == "stale_fingerprint" for x in d["rejected_acknowledgements"])
+    # one item's fingerprint does not resolve another item
+    lens, alert = LENS, next(k for k in acks if k.startswith("cds:allergy"))
+    swapped = [{"item_id": lens, "fingerprint": acks[alert]["fingerprint"]}, acks[alert]]
+    r = sign(c, h, eid, base, acknowledgements=swapped)
+    assert r.status_code == 422 and lens in _open(r)
+    # and the full, current set signs exactly once
+    ok = sign(c, h, eid, base, acknowledgements=list(acks.values()))
+    assert ok.status_code == 200, ok.text
+    again = sign(c, h, eid, base, acknowledgements=list(acks.values()))
+    assert again.status_code == 409
+    s = snapshot(env, eid)
+    assert s[2] == 1 and sum(1 for _ in owner_rows(env, "SELECT 1 FROM notes WHERE encounter_id = %s AND kind='signed'", eid)) == 1
+
+
+@pr75
+def test_orders_procedures_and_follow_up_changes_reopen_review(env, h):
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h)
+    base = {**body, "follow_up": "return in 2 weeks", "orders": [{"kind": "test", "title": "OCT macula", "eye": "OU"}],
+            "billing": {**body["billing"], "procedures": [*body["billing"]["procedures"], code("92134")]}}
+    first = sign(c, h, eid, base)
+    assert first.status_code == 422
+    cur = _open(first)
+    acks = [{"item_id": k, "fingerprint": i["fingerprint"]} for k, i in cur.items() if "confirm" in i["actions"]]
+    assert {i["category"] for i in cur.values()} >= {"follow_up", "orders"} or len(cur) >= 2
+    before = snapshot(env, eid)
+    for edit in ({"follow_up": "return in 6 months"},
+                 {"orders": [{"kind": "test", "title": "OCT macula", "eye": "OD"}]},
+                 {"billing": {**base["billing"], "procedures": [*body["billing"]["procedures"], code("92250")]}}):
+        r = sign(c, h, eid, {**base, **edit}, acknowledgements=acks)
+        assert r.status_code == 422, edit
+        assert snapshot(env, eid) == before
+    ok = sign(c, h, eid, base, acknowledgements=acks)
+    assert ok.status_code == 200, ok.text

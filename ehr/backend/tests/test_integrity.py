@@ -129,7 +129,7 @@ def test_medications_added_at_signing_meet_the_same_alerts(env, h):
         assert sign(c, h, eid, {**body, "medications": [med], "acknowledged": ack}).status_code == 422
     for extra in ({"erx_status": "sent"}, {"controlled": True}):              # the client cannot claim it was sent
         assert sign(c, h, eid, {**body, "medications": [{**med, **extra}]}).status_code == 422
-    r = sign_confirming(c, h["provider"], eid, {**body, "medications": [med], "acknowledged": ["cds:allergy:dorzolamide 2%"]})
+    r = sign_confirming(c, h["provider"], eid, {**body, "medications": [med]})
     assert r.status_code == 200, r.text
     m = owner_rows(env, "SELECT erx_status FROM medications WHERE encounter_id = %s", eid)
     assert [x["erx_status"] for x in m] == ["not-sent"]                       # never 'sent' without a network
@@ -169,7 +169,7 @@ def test_findings_outside_the_note_or_against_the_technician(env, h):
     f = {**body["findings"], "pupils_od": "APD", "macula_os": "flat"}          # contradicts the tech; added by doc
     r = sign(c, h, eid, {**body, "findings": f})
     assert r.status_code == 422 and "technician recorded" in r.text
-    r = sign(c, h, eid, {**body, "findings": f, "acknowledged": ["contradiction:pupils_od"]})
+    r = sign_confirming(c, h["provider"], eid, {**body, "findings": f})
     assert r.status_code == 200, r.text
     got = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["findings"]
     assert got["iop_od"] == 14 and got["pupils_od"] == "APD"                  # tech IOP kept; physician's read wins

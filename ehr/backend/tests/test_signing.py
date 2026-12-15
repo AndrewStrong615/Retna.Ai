@@ -3,6 +3,7 @@ import psycopg
 import pytest
 
 from app import config, scribe
+from tests.review_util import acks_for  # noqa: E402
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 
 TEXT = "Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: return 1 year."
@@ -67,7 +68,7 @@ def test_manipulated_request_cannot_bypass_review(env, risky):
     # the assessment cannot be acknowledged away
     eid, note, body = visit(c, doc)
     body["findings"]["assessment_text"] = ""
-    body["acknowledged"] = sorted(ids(note))
+    body["acknowledgements"] = acks_for(c, doc, eid, body)
     r = c.post(f"/encounters/{eid}/sign", headers=doc, json=body)
     assert r.status_code == 422 and "assessment is required" in r.text
 
@@ -81,10 +82,10 @@ def test_edit_does_not_clear_warnings(env, risky):
     r = c.post(f"/encounters/{eid}/sign", headers=doc, json=body).json()["detail"]["problems"]
     assert any("lens_od" in p for p in r) and any("macula_os" in p for p in r)   # unrelated item untouched
     assert not any("cornea_os" in p for p in r)
-    body["acknowledged"] = ["laterality:lens_od"]
+    body["acknowledgements"] = acks_for(c, doc, eid, body, {"laterality:lens_od"})
     r = c.post(f"/encounters/{eid}/sign", headers=doc, json=body).json()["detail"]["problems"]
     assert len(r) == 1 and "macula_os" in r[0]          # one ack clears one item only
-    body["acknowledged"].append("unsupported:macula_os")
+    body["acknowledgements"] += acks_for(c, doc, eid, body, {"unsupported:macula_os"})
     s = c.post(f"/encounters/{eid}/sign", headers=doc, json=body)
     assert s.status_code == 200, s.text
     signed = next(n for n in c.get(f"/encounters/{eid}", headers=doc).json()["notes"] if n["kind"] == "signed")

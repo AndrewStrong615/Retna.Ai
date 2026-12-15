@@ -138,10 +138,17 @@ New optional fields:
 - `working_revision`: if the visit has a working draft made on the CURRENT AI draft, the latest revision must be named,
   else 409 `working_revision_stale` (`current_revision`, `your_revision`) and nothing is signed.
 - `acknowledgements`: `[{"item_id", "fingerprint"}]`, value-bound confirmations (same shape as a saved decision).
-- `acknowledged` (old protocol, bare ids): ignored whenever a working draft of the current AI draft exists, because a bare id
-  cannot say which value was confirmed (that was the bug: a confirmation of "3+ NS" also signed "4+ NS"). Only a visit
-  with no working draft still accepts them (legacy clients), recorded as `binding: "legacy-unbound"`; the switch
-  `EHR_LEGACY_UNBOUND_ACK=0` refuses them everywhere.
+- `acknowledged` (old protocol, bare ids): **refused by default, with or without a working draft.** A bare id cannot say
+  which value was confirmed (a confirmation of "2+ NS" also signed "4+ NS"). The id is ignored, the 422 `review_required`
+  lists every open item with its current `fingerprint` and `actions`, and `review.legacy_acknowledged_ignored` is `true`.
+  Nothing is created by the refusal. Fresh confirmations of the current values (`acknowledgements`) sign in one more call.
+  Only a deliberate, temporary opt-in `EHR_LEGACY_UNBOUND_ACK=1` (default `0`) honors bare ids, and only for a visit with
+  no working draft of the current AI draft; they are recorded as `binding: "legacy-unbound"`. Do not enable it in production.
+
+**Classic frontend:** `ehr/web/app/visit/page.tsx` and `lib/demo.ts` still send bare `acknowledged` ids, so with the
+default config a classic-page signature that needs a review item answers 422 `review_required`. The frontend owner must send
+`acknowledgements: [{item_id, fingerprint}]` from `detail.review.items` (what the physician workspace, PR 77, already
+does). Visits with nothing to review still sign unchanged.
 
 The server reviews the EXACT submitted note (findings, medications, orders, billed lines, follow-up, alerts), inside the
 signing transaction, with the encounter row locked. Confirmations that count = the body's `acknowledgements` plus the

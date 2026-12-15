@@ -852,7 +852,7 @@ class SignIn(BaseModel):
     follow_up: str | None = Field(None, max_length=500)
     working_revision: int | None = Field(None, ge=1)   # the saved working draft (physician-draft) this signature is based on
     acknowledgements: list[Ack] = Field([], max_length=200)   # value-bound confirmations (see review_protocol.py)
-    acknowledged: list[str] = Field([], max_length=200)   # OLD protocol: bare ids; ignored once a working draft exists
+    acknowledged: list[str] = Field([], max_length=200)   # OLD protocol: bare ids; refused unless EHR_LEGACY_UNBOUND_ACK=1 (and then only without a working draft)
     fulfilled_recalls: list[UUID] = Field([], max_length=20)   # open recalls of this patient that this visit completes
     telemetry: Telemetry | None = None
 
