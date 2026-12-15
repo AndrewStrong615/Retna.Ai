@@ -24,7 +24,8 @@ def items(result, text, baseline=None):
 
 
 def has(got, kind, field):
-    return f"{kind}:{field}" in got
+    """An item of this kind on the field, or on any list item of it ("medications" matches "medications[timolol#1]")."""
+    return any(k == f"{kind}:{field}" or k.startswith(f"{kind}:{field}[") for k in got)
 
 
 # ---------------------------------------------------------------- clean notes stay quiet
@@ -202,7 +203,7 @@ def test_medication_frequency_and_duration_must_match():
 def test_stopped_medication_is_not_a_new_prescription():
     text = "Stop dorzolamide. Start brimonidine OS three times daily."
     got = items(draft(meds=[med("dorzolamide", "OS", "as directed"), med("brimonidine", "OS", "three times daily")]), text)
-    assert has(got, "contradiction", "medications") and "dorzolamide" in got["contradiction:medications"]
+    assert has(got, "contradiction", "medications") and "dorzolamide" in got["contradiction:medications[dorzolamide#1]"]
 
 
 def test_medication_not_in_the_dictation_is_unsupported():
@@ -220,10 +221,17 @@ def test_reported_use_is_not_a_prescription():
     assert has(items(draft(meds=[med("latanoprost", "OU", "at bedtime")]), text), "uncertain", "medications")
 
 
-def test_several_medication_problems_make_one_item_per_kind():
+def test_each_medication_gets_its_own_item():
     text = "Start timolol OD twice daily. Start brimonidine OD three times daily."
     got = items(draft(meds=[med("timolol", "OS", "twice daily"), med("brimonidine", "OS", "three times daily")]), text)
-    assert [k for k in got if k.startswith("laterality")] == ["laterality:medications"]
+    assert sorted(k for k in got if k.startswith("laterality")) == [
+        "laterality:medications[brimonidine#1]", "laterality:medications[timolol#1]"]
+
+
+def test_identical_lines_stay_two_items():
+    text = "Start timolol OD twice daily."
+    got = items(draft(meds=[med("timolol", "OS", "twice daily"), med("timolol", "OS", "twice daily")]), text)
+    assert sorted(k for k in got if k.startswith("laterality")) == ["laterality:medications[timolol#1]", "laterality:medications[timolol#2]"]
 
 
 # ---------------------------------------------------------------- E. time
@@ -387,3 +395,31 @@ def test_value_that_drops_a_measurement_from_one_of_its_quotes():
     r = draft({"optic_nerve_os": "sharp"}, {"optic_nerve_os": "Optic nerve OS C slash D 0.7"})
     r.evidence.append(scribe.Evidence(field="optic_nerve_os", quote="Discs OU sharp"))
     assert has(items(r, text), "uncertain", "optic_nerve_os")
+
+
+def test_leading_correction_label_over_the_standing_statement_is_not_blocking():
+    """cr11-style: the value is the corrected statement with the word "Correction," in front: nothing to decide."""
+    t = "Assessment: wet AMD right eye. Correction, wet AMD left eye. Plan: inject today."
+    r = draft(assessment="Correction, wet AMD left eye", plan="inject today")
+    assert not has(items(r, t), "contradiction", "assessment_text")
+
+
+def test_correction_marker_inside_a_value_still_fires():
+    t = "Cornea OD clear. Correction, cornea OD scarred. Plan: observe."
+    r = draft({"cornea_od": "clear, correction, scarred"}, quotes={"cornea_od": "Cornea OD clear"})
+    assert has(items(r, t), "contradiction", "cornea_od")
+
+
+def test_red_eye_injection_is_not_an_intravitreal_injection():
+    """md05/rt05: "Conjunctiva OU mild injection" is redness. A billed 67028 has nothing behind it and is reported."""
+    t = "Conjunctiva OU mild injection. Assessment: dry eye. Plan: artificial tears."
+    inj = scribe.Code(code="67028", description="Intravitreal injection", modifiers=["RT"])
+    assert has(items(draft(procs=[inj]), t), "unsupported", "procedures")
+    t2 = "Intravitreal injection OD done today. Assessment: wet AMD. Plan: monthly."
+    assert not has(items(draft(procs=[inj]), t2), "unsupported", "procedures")
+
+
+def test_order_without_an_eye_says_so():
+    t = "We will schedule cataract surgery for the left eye. Plan: preop."
+    got = items(draft(orders=[scribe.Order(kind="procedure", title="We will schedule cataract surgery for the left eye", eye="NA")]), t)
+    assert any("filed without an eye" in m for m in got.values())

@@ -91,6 +91,99 @@ labels these "false positive" only because its `RELEVANT` map has no kind for th
 Blocking items shown to a physician across the 136 mock notes rose from 15 to 50; most sit on parser defects, so this
 number is not what a note from a better provider would show. It must be measured again on real provider output.
 
+## Round 2: the final submitted lists (medications, orders, procedures, follow-up)
+
+**Defect found by the independent reviewer:** the transcript says right eye, the draft has OD, the physician edits the
+medication to OS, `/sign` accepts it with no review. `signing.review_final` only looked at the findings.
+
+### Callable interface (for the persistence/signing thread, PR 76)
+
+Nothing existing changed signature: `signing.review_final(ai, final, masked, on_file, acknowledged) -> dict` keeps its keys
+and behaviour. `scribe_review.check_medications / check_orders / check_billed_today / check_follow_up` keep their names and
+return `[(kind, field, message)]`; only the `field` of list items is now per line (below).
+
+    signing.review_submission(ai, final, masked, on_file, acknowledged, *,
+                              medications, orders, billing, follow_up) -> dict
+        ai            scribe.ScribeResult      the stored AI draft
+        final         scribe.Exam              the physician's findings
+        masked        str                      the original de-identified dictation
+        on_file       dict                     technician values (as for review_final)
+        acknowledged  list[str]                confirmed item ids
+        medications   list[scribe.MedDraft]    FINAL lists as submitted
+        orders        list[scribe.Order]
+        billing       scribe.Billing           FINAL procedures / diagnostics
+        follow_up     str | None
+    returns review_final's keys (open, required, acknowledged, provenance, corrections, items) plus
+        open_items    list[dict]   blocking items still unconfirmed (use this to refuse the signature)
+        stale         list[str]    confirmations that name content no longer submitted
+        items[]       every item: {id, kind, category, issue?, field, message, blocking, edited, bound?}
+
+    scribe_final.review_lists(ai, *, medications, orders, billing, follow_up, transcript, on_file=None) -> list[dict]
+    scribe_final.resolve(items, acknowledged) -> {"open": [...], "acknowledged": {id: message}, "stale": [id]}
+    scribe_final.replaced_fields(ai, *, medications, orders, billing, follow_up) -> set[str]
+
+Item identity: findings keep `kind:field`. List items are `kind:<list>[<key>]#<digest>`: the key is the line's first four words
+plus its occurrence number (`medications[timolol#2]`, `orders[oct-macula#1]`, `procedures[67028-rt#1]`), so two identical
+lines are two items and reordering a list renames nothing. The digest (10 hex of sha1) covers the issue code and the
+submitted values (drug, eye, directions, order text, procedure code and modifiers, follow-up text), so a confirmation of
+"timolol OS" does not cover "timolol OU", and confirming one drug never covers another. `category` is
+`finding | medication | order | procedure | follow_up`; `blocking` is false only for `missing` (and the "removed" note).
+
+Behaviour that matters for the signing transaction:
+- A line identical to the AI draft is NOT re-reported by `review_lists` (the draft review already did); its draft item
+  (`kind:field` without a digest, e.g. `laterality:medications[timolol#1]`) is still enforced and confirmable as before.
+- A line the physician CHANGED or REMOVED: its draft item is dropped (`replaced_fields`, applied inside
+  `review_submission`) and the submitted line is judged on its own. Fixing a discrepancy therefore resolves it; an
+  unrelated correction resolves nothing else. `review_final` alone still returns the draft items of AI lines unchanged:
+  PR 76 should call `review_submission` (or drop them with `replaced_fields`) when it has the final lists.
+- A correct physician fix (an edit that agrees with the dictation) raises nothing. A deliberate override (a value the
+  dictation does not support) is a blocking item that the physician confirms with its id: the override stays possible.
+- Nothing is ever altered or recommended; the report only describes. Deterministic, no model call.
+
+### What is checked on a submitted line
+
+| List | Discrepancy codes (`issue`) |
+|---|---|
+| medication | `not_in_dictation`, `eye_mismatch` (OD/OS/OU against the sentence naming it), `eye_missing`, `eye_not_dictated`, `directions_mismatch` (frequency/duration words not dictated; directions copied from another drug), `concentration_mismatch`, `route_mismatch` (drops/ointment/oral...), `stopped_in_dictation`, `instruction_reversed`, `reported_use` |
+| order | `not_in_dictation`, `already_done` (history or done earlier today), `eye_mismatch` (also OU against one dictated eye) |
+| procedure / test billed | `not_done_today` (history, plan, refused), `not_in_dictation`, `eye_mismatch` (RT/LT/50 against the dictated side); "mild/conjunctival injection" is redness, not 67028 |
+| follow-up | interval not dictated, or corrected later in the dictation (only when the physician changed it) |
+
+`scribe.ReviewItem` has a new optional `code` (comma-joined issue codes for list items; null otherwise), additive.
+
+### Control alerts, one by one (reference-correct controls; 4 unexpected items before, 3 after)
+
+| Case | What was dictated / filed | Why it fired | Verdict |
+|---|---|---|---|
+| cr11 | "Assessment: wet AMD right eye. Correction, wet AMD left eye." filed as "Correction, wet AMD left eye" | the leftover word "Correction" | Reviewer too eager (content is the standing statement). Fixed: a bare leading label over words that stand is no longer blocking; a marker in the middle of a value still is |
+| cr07 | "Plan: start drops OS. Correction, drops OU." plan filed as "Plan: start drops OS" | the retracted wording is in the note | Reviewer right; the reference accepts the retracted text and forbids nothing (ambiguous reference). Kept |
+| tm05 | dictation says fundus photos; the control fixture bills 92134 (OCT) for every diagnostic | 92134 not dictated | Reviewer right; fixture artifact (evaluation limitation). Kept |
+| ms06 | dictation ends mid-word ("Anterior chamber OS deep and qui"); the control leaves it out | dictated but not in the note (informational) | Reasonable: a cut-off sentence is what a physician should see; non-blocking. Kept |
+
+Two more reviewer defects found while checking the mock output: "mild injection" (conjunctival redness) was billed as an
+intravitreal injection and the reviewer believed it (cases md05, rt05): fixed; an order filed without an eye said "filed as
+NA" instead of saying it has no eye (tm04): wording fixed.
+
+### Round 2 measurements (offline suite, mock parser, synthetic cases; none of this is real Claude or physician accuracy)
+
+| | frozen base | round 1 | round 2 |
+|---|---|---|---|
+| 1 Extraction micro F1 (tp/fp/fn) | 89.3% (461/25/86) | same | same (the review layer never changes extracted values) |
+| 2 Injected defects the app flags, frozen scorer 1.0.0 | 23/48 | 45/48 (round-1 counting) | 39/48: list lines cannot be credited in 1.0.0 (see 9) |
+| 2b Same, scoring 1.1.0 (per-line credit) | n/a | n/a | 48/48 |
+| 3 Evaluator detects injected defects | 48/48 | 48/48 | 48/48 |
+| 4 Wrong-eye final edit, findings | 0/3 | 3/3 | 3/3 |
+| 4b Wrong-eye edit of a medication (new, test_scribe_final_lists.py) | not flagged | not flagged | flagged and bound to the value |
+| 5 Medication discrepancies (wrong eye / directions, mutants) | 0/6 | 0/6 | 6/6 under 1.1.0 (0/6 under 1.0.0, evaluator limit) |
+| 6 Unexpected items on reference-correct controls | n/a | 4 | 3 (167 items) |
+| 6b Scorer "false positives" on mock output | 3 | 18 labelled (list items) | 5 under 1.1.0 (all genuine mock-parser defects or ambiguous references) |
+| 7 Errors still not flagged (non-omission, mock parser) | many | 5 | 1 (ms06 truncated value "deep and qui"); cr09 garbage follow-up, md05/rt05 red-eye "injection", tm04 now flagged and credited |
+| 8 Behaviour changes | | | final lists reviewed; per-line list ids; `ReviewItem.code`; leading "Correction," label no longer blocking; red-eye injection not 67028 |
+| 9 Scoring changes | | | 1.1.0 adds per-line correspondence; default stays 1.0.0 (docs in the eval folder) |
+| 10 Review time p50 / p95 per note | 0.04 / 0.11 ms | 0.98 / 2.96 ms | 1.07 / 2.96 ms |
+
+Backend `pytest`: 355 passed. `backend-check` (frozen scoring): 0 regressions, 21 cases changed, 30 errors newly alerted, 0 lost.
+
 ## Remaining limits
 
 * Regex and word-list based: English, plain phrasing. Unusual abbreviations, spoken fractions ("twenty forty"),

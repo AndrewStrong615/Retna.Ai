@@ -7,7 +7,9 @@
   "ehr/backend/app/deid.py": "58708ef88c6d48473ca78ff2f7e53c7c39e0c880",
   "ehr/backend/app/scribe.py": "62836966c9add6d2f5c33fa8872f2b937f9ed4de",
   "ehr/backend/app/signing.py": "b99388a6640d60132798e2c9689825002accd878",
-  "ehr/backend/app/coding_data/demo-2026.json": "36e946edae5612d5c69d3cfafdb98806feaa1635"
+  "ehr/backend/app/coding_data/demo-2026.json": "36e946edae5612d5c69d3cfafdb98806feaa1635",
+  "ehr/backend/app/scribe_review.py": null,
+  "ehr/backend/app/scribe_final.py": null
  },
  "read_only_reviewed": {
   "ehr/backend/app/main.py": "eb7d5f2c8a6b16f5aa1df1436d2273feac353626",
@@ -29,5 +31,6 @@
     "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"
    }
   ]
- }
+ },
+ "_note": "null = file absent at base_sha, imported by a later reviewed backend change; verified only through an approved_updates record naming its blob"
 }

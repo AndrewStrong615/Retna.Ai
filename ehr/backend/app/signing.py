@@ -14,7 +14,7 @@ Rules (each one is tested in tests/test_signing.py):
 - A final value that differs from a technician measurement is a contradiction to acknowledge.
 - An assessment is required; it cannot be acknowledged away.
 """
-from . import scribe, scribe_review
+from . import scribe, scribe_final, scribe_review
 
 TECH_FIELDS = {"pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os"}   # Exam fields a tech can enter
 
@@ -70,3 +70,32 @@ def list_diff(ai: list, final: list, key) -> dict:
     """What the physician added to / removed from an AI-suggested list (orders, medications, codes)."""
     a, f = {key(x) for x in ai}, {key(x) for x in final}
     return {"added": sorted(f - a), "removed": sorted(a - f)}
+
+
+def review_submission(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, on_file: dict, acknowledged: list[str], *,
+                      medications: list, orders: list, billing: scribe.Billing, follow_up: str | None) -> dict:
+    """review_final() for the findings PLUS scribe_final.review_lists() for the final medication, order, procedure and
+    follow-up lists, in one report. The report has review_final's keys unchanged, and:
+      items      every item (findings: kind/field/message as before, plus id/blocking/category/edited)
+      open_items open blocking items (dicts), open: their messages (still what the /sign error shows)
+      stale      confirmations that name content no longer submitted
+    Confirmations (`acknowledged`) are ids: legacy "kind:field" for findings, "kind:field#digest" for list items."""
+    rep = review_final(ai, final, masked, on_file, acknowledged)
+    gone = scribe_final.replaced_fields(ai, medications=medications, orders=orders, billing=billing, follow_up=follow_up)
+    if gone:       # draft items about AI lines the physician changed or removed are judged again below, on the submitted line
+        rep["items"] = [i for i in rep["items"] if i["field"] not in gone]
+        blocking = [i for i in rep["items"] if i["kind"] in scribe.BLOCKING]
+        valid = {f"{i['kind']}:{i['field'] or '-'}": i["message"] for i in blocking}
+        rep["acknowledged"] = {k: valid[k] for k in acknowledged if k in valid}
+        rep["open"] = [m for k, m in valid.items() if k not in rep["acknowledged"]]
+    lists = scribe_final.review_lists(ai, medications=medications, orders=orders, billing=billing, follow_up=follow_up,
+                                      transcript=masked, on_file=on_file)
+    res = scribe_final.resolve(lists, acknowledged)
+    findings = [{**i, "id": f"{i['kind']}:{i['field'] or '-'}", "blocking": i["kind"] in scribe.BLOCKING, "category": "finding",
+                 "edited": False} for i in rep["items"]]
+    rep["acknowledged"] = {**rep["acknowledged"], **res["acknowledged"]}
+    rep["open"] = rep["open"] + [i["message"] for i in res["open"]]
+    rep["open_items"] = [i for i in findings if i["blocking"] and i["id"] not in rep["acknowledged"]] + res["open"]
+    rep["items"] = findings + lists
+    rep["stale"] = res["stale"]
+    return rep

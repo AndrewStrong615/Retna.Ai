@@ -1,0 +1,178 @@
+{
+ "by_scenario": {
+  "changed_technician_value": {
+   "as_desired": 3,
+   "n": 3
+  },
+  "missing_assessment": {
+   "as_desired": 3,
+   "n": 3
+  },
+  "physician_correction": {
+   "as_desired": 3,
+   "n": 3
+  },
+  "removed_field": {
+   "as_desired": 3,
+   "n": 3
+  },
+  "wrong_side_entry": {
+   "as_desired": 3,
+   "n": 3
+  }
+ },
+ "meta": {
+  "backend_approved_updates": [
+   "ehr/backend/app/config.py",
+   "ehr/backend/app/scribe.py",
+   "ehr/backend/app/signing.py",
+   "ehr/backend/app/scribe_review.py",
+   "ehr/backend/app/scribe_final.py"
+  ],
+  "backend_state": "approved_update",
+  "base_sha": "8b2a1f2f46d79ce1fde587be31eed40891d3741f",
+  "dataset_digest": "d9c5107a4dfee522bf38af187440d58655266c5e408de82fab72709ab9684185",
+  "dataset_version": "scribe-eval-ds 1.0.0",
+  "mode": "final_review_simulation",
+  "model_identity": "not evaluated (replayed supplied outputs)",
+  "n_dataset_cases": 136,
+  "prompt_version": "scribe-prompt 2026-12-10.2",
+  "provider": "mock",
+  "provider_label": "signing.review_final on copied synthetic candidates",
+  "python": "3.13.18",
+  "real_claude_accuracy": "not evaluated",
+  "run_schema_version": "scribe-eval-run-1",
+  "scoring_version": "scribe-eval-scoring 1.0.0",
+  "worker_runtime": {
+   "anthropic_importable": false,
+   "app_mode": "test",
+   "blocking": [
+    "contradiction",
+    "laterality",
+    "uncertain",
+    "unsupported"
+   ],
+   "exam_fields": [
+    "anterior_chamber_od",
+    "anterior_chamber_os",
+    "assessment_text",
+    "conjunctiva_od",
+    "conjunctiva_os",
+    "cornea_od",
+    "cornea_os",
+    "eom",
+    "iris_od",
+    "iris_os",
+    "lens_od",
+    "lens_os",
+    "lids_od",
+    "lids_os",
+    "macula_od",
+    "macula_os",
+    "optic_nerve_od",
+    "optic_nerve_os",
+    "periphery_od",
+    "periphery_os",
+    "plan_text",
+    "pupils_od",
+    "pupils_os",
+    "vessels_od",
+    "vessels_os",
+    "visual_fields_od",
+    "visual_fields_os",
+    "vitreous_od",
+    "vitreous_os"
+   ],
+   "label": "mock keyword parser (simulated, not AI)",
+   "network": "disabled",
+   "prompt_version": "scribe-prompt 2026-12-10.2",
+   "provider": "mock",
+   "review_kinds": [
+    "contradiction",
+    "laterality",
+    "missing",
+    "uncertain",
+    "unsupported"
+   ],
+   "simulated": true
+  }
+ },
+ "rows": [
+  {
+   "as_desired": true,
+   "case_id": "cr01",
+   "scenario": "physician_correction"
+  },
+  {
+   "as_desired": true,
+   "case_id": "cr02",
+   "scenario": "physician_correction"
+  },
+  {
+   "as_desired": true,
+   "case_id": "cr03",
+   "scenario": "physician_correction"
+  },
+  {
+   "as_desired": true,
+   "case_id": "cr01",
+   "scenario": "removed_field"
+  },
+  {
+   "as_desired": true,
+   "case_id": "cr02",
+   "scenario": "removed_field"
+  },
+  {
+   "as_desired": true,
+   "case_id": "cr03",
+   "scenario": "removed_field"
+  },
+  {
+   "as_desired": true,
+   "case_id": "cr01",
+   "scenario": "missing_assessment"
+  },
+  {
+   "as_desired": true,
+   "case_id": "cr03",
+   "scenario": "missing_assessment"
+  },
+  {
+   "as_desired": true,
+   "case_id": "cr11",
+   "scenario": "missing_assessment"
+  },
+  {
+   "as_desired": true,
+   "case_id": "cr02",
+   "scenario": "wrong_side_entry"
+  },
+  {
+   "as_desired": true,
+   "case_id": "cr03",
+   "scenario": "wrong_side_entry"
+  },
+  {
+   "as_desired": true,
+   "case_id": "hd01",
+   "scenario": "wrong_side_entry"
+  },
+  {
+   "as_desired": true,
+   "case_id": "cr01",
+   "scenario": "changed_technician_value"
+  },
+  {
+   "as_desired": true,
+   "case_id": "cr02",
+   "scenario": "changed_technician_value"
+  },
+  {
+   "as_desired": true,
+   "case_id": "cr03",
+   "scenario": "changed_technician_value"
+  }
+ ],
+ "scope_note": "signing.review_final is a pure subset of what /sign enforces (no auth, versions, DB triggers, claim creation)."
+}

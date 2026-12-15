@@ -391,6 +391,20 @@ FREQ = re.compile(
     r"(?P<dur>\bfor (?P<dn>\d+|\w+) (?P<du>days?|weeks?|months?))|(?P<dose>\b(?P<don>\d+|one|two|a) drops?\b)", re.I)
 
 
+CONC = re.compile(r"(\d+(?:\.\d+)?)\s*(percent|%|mg/ml|mg|mcg|units?)", re.I)
+ROUTES = (("drops", re.compile(r"\b(?:drops?|gtts?|eye ?drops?)\b", re.I)), ("ointment", re.compile(r"\b(?:ointment|oint)\b", re.I)),
+          ("oral", re.compile(r"\b(?:oral|po|by mouth|tablets?|pills?|capsules?)\b", re.I)),
+          ("injection", re.compile(r"\b(?:injection|injected|intravitreal|subconjunctival)\b", re.I)))
+
+
+def concentrations(text: str) -> set[str]:
+    return {f"{float(m.group(1)):g}{'%' if m.group(2).lower() in ('percent', '%') else m.group(2).lower()}" for m in CONC.finditer(text)}
+
+
+def routes(text: str) -> set[str]:
+    return {k for k, rx in ROUTES if rx.search(text)}
+
+
 def sig_tokens(text: str) -> set[str]:
     out = set()
     for m in FREQ.finditer(text):
@@ -414,43 +428,77 @@ START_MED = re.compile(r"\b(start|begin|prescribe|continue|rx|add|resume|restart
 REPORTED = re.compile(r"\b(taking|using|uses|reports|on|currently|has been|been using|compliant)\b", re.I)
 
 
-def check_medications(meds, transcript: str) -> list[Item]:
-    out: list[Item] = []
+def item_key(label: str, taken: dict) -> str:
+    """Stable name of one list item: its words plus which occurrence of them it is ("timolol#2"). Two identical lines in a
+    list therefore stay two items, and reordering the list does not change what an item is called."""
+    base = "-".join(words(label)[:4]) or "item"
+    taken[base] = taken.get(base, 0) + 1
+    return f"{base}#{taken[base]}"
+
+
+def medication_issues(meds, transcript: str) -> list[dict]:
+    """Every discrepancy between each listed medication and the dictation. One dict per issue:
+    kind, field ("medications[<key>]"), code (machine name of the discrepancy), message, bound (the values it is about)."""
+    out, taken = [], {}
     sents = [transcript[s:e] for s, e in sentences(transcript)]
     for m in meds:
+        field = f"medications[{item_key(m.name, taken)}]"
+        base = {"drug": m.name, "eye": m.eye, "directions": m.sig}
+
+        def add(kind, code, msg, **more):
+            out.append({"kind": kind, "field": field, "code": code, "message": msg, "bound": {**base, **more}})
         name = [w for w in words(m.name) if len(w) > 3 and w not in ("drop", "drops", "ointment", "tablet", "eye")] or words(m.name)
         mine = [t for t in sents if any(re.search(rf"\b{re.escape(w)}", t, re.I) for w in name)]
         if not mine:
-            out.append(("unsupported", "medications", f"{m.name}: not mentioned in the dictation"))
+            add("unsupported", "not_in_dictation", f"{m.name}: not mentioned in the dictation")
             continue
         last = mine[-1]                                   # a later sentence is a correction of an earlier one
-        want = sides(last)
+        want, quote = sides(last), " ".join(last.split())
         if m.eye == "NA" and want:
-            out.append(("laterality", "medications", f"{m.name}: dictated for {'/'.join(sorted(want))}, filed without an eye"))
+            add("laterality", "eye_missing", f"{m.name}: dictated for {'/'.join(sorted(want))}, filed without an eye", dictated=quote)
         elif m.eye != "NA":
             have = {"OD"} if m.eye == "OD" else {"OS"} if m.eye == "OS" else {"OD", "OS"}
             if want and want != have:
-                out.append(("laterality", "medications",
-                            f"{m.name}: dictated \"{last.strip()}\" ({'/'.join(sorted(want))}), filed as {m.eye}"))
+                add("laterality", "eye_mismatch", f"{m.name}: dictated \"{quote}\" ({'/'.join(sorted(want))}), filed as {m.eye}", dictated=quote)
             elif not want and not any(sides(t) for t in mine):
-                out.append(("uncertain", "medications", f"{m.name}: no eye in the dictation, filed as {m.eye}"))
-        said, filed = sig_tokens(" ".join(mine)), sig_tokens(m.sig)
+                add("uncertain", "eye_not_dictated", f"{m.name}: no eye in the dictation, filed as {m.eye}")
+        said_all = " ".join(mine)
+        said, filed = sig_tokens(said_all), sig_tokens(m.sig)
         if filed - said:
-            out.append(("contradiction", "medications",
-                        f"{m.name}: filed directions \"{m.sig}\" differ from the dictation \"{last.strip()}\""))
+            add("contradiction", "directions_mismatch",
+                f"{m.name}: filed directions \"{m.sig}\" differ from the dictation \"{quote}\" ({', '.join(sorted(filed - said))} not dictated)",
+                dictated=quote)
+        fc, dc = concentrations(f"{m.name} {m.sig}"), concentrations(said_all)
+        if fc - dc:
+            add("contradiction", "concentration_mismatch",
+                f"{m.name}: filed strength {', '.join(sorted(fc))}, dictation says {', '.join(sorted(dc)) or 'no strength'}", dictated=quote)
+        fr, dr = routes(f"{m.name} {m.sig}"), routes(said_all)
+        if fr and dr and not fr & dr:
+            add("contradiction", "route_mismatch", f"{m.name}: filed as {'/'.join(sorted(fr))}, dictated as {'/'.join(sorted(dr))}", dictated=quote)
         if STOP_MED.search(last) and not START_MED.search(last):
-            out.append(("contradiction", "medications", f"{m.name}: the dictation stops or holds it (\"{last.strip()}\"), the draft lists it as a medication"))
+            add("contradiction", "stopped_in_dictation", f"{m.name}: the dictation stops or holds it (\"{quote}\"), the list has it as a medication", dictated=quote)
+        elif START_MED.search(last) and not STOP_MED.search(last) and STOP_MED.search(f"{m.sig}"):
+            add("contradiction", "instruction_reversed", f"{m.name}: filed directions say stop/hold, the dictation starts or continues it (\"{quote}\")", dictated=quote)
         elif REPORTED.search(last) and not START_MED.search(last):
-            out.append(("uncertain", "medications", f"{m.name}: reads as current use, no start/continue instruction dictated"))
+            add("uncertain", "reported_use", f"{m.name}: reads as current use, no start/continue instruction dictated")
     return out
+
+
+def check_medications(meds, transcript: str) -> list[Item]:
+    return [(i["kind"], i["field"], i["message"]) for i in medication_issues(meds, transcript)]
 
 
 # ---------------------------------------------------------------- orders, procedures, follow-up, plan text
 
-def check_orders(orders, transcript: str) -> list[Item]:
-    out = []
+def order_issues(orders, transcript: str) -> list[dict]:
+    out, taken = [], {}
     spans = [(s, e) for s, e in sentences(transcript)]
     for o in orders:
+        field = f"orders[{item_key(o.title, taken)}]"
+        base = {"order": o.title, "eye": o.eye, "kind": o.kind}
+
+        def add(kind, code, msg, **more):
+            out.append({"kind": kind, "field": field, "code": code, "message": msg, "bound": {**base, **more}})
         ot = set(content(o.title)) - {"order", "repeat", "schedule", "obtain", "get", "refer"}
         best, score = None, 0
         for s, e in spans:
@@ -458,18 +506,23 @@ def check_orders(orders, transcript: str) -> list[Item]:
             if sc > score:
                 best, score = transcript[s:e], sc
         if ot and best is None:
-            out.append(("unsupported", "orders", f"order \"{o.title}\": nothing like it in the dictation"))
+            add("unsupported", "not_in_dictation", f"order \"{o.title}\": nothing like it in the dictation")
             continue
         if best is None:
             continue
         cl = " ".join(best.split())
         done = re.search(r"earlier today|this morning|\b(?:was|were) (?:done|taken|performed|completed)\b", best, re.I)
         if (HIST.search(best) and not PLANNED.search(best) and not NOW.search(best)) or (done and not PLANNED.search(best)):
-            out.append(("unsupported", "orders", f"order \"{o.title}\": the dictation says it was already done or is history (\"{cl}\")"))
+            add("unsupported", "already_done", f"order \"{o.title}\": the dictation says it was already done or is history (\"{cl}\")", dictated=cl)
         sd = sides(best)
-        if o.eye == "NA" and len(sd) == 1 or (o.eye in ("OD", "OS") and sd and sd != {o.eye}):
-            out.append(("laterality", "orders", f"order \"{o.title}\": dictated for {'/'.join(sorted(sd))}, filed as {o.eye}"))
+        if o.eye == "NA" and len(sd) == 1 or (o.eye in ("OD", "OS") and sd and sd != {o.eye}) or (o.eye == "OU" and len(sd) == 1):
+            add("laterality", "eye_mismatch", f"order \"{o.title}\": dictated for {'/'.join(sorted(sd))}, "
+                f"{'filed without an eye' if o.eye == 'NA' else 'filed as ' + o.eye}", dictated=cl)
     return out
+
+
+def check_orders(orders, transcript: str) -> list[Item]:
+    return [(i["kind"], i["field"], i["message"]) for i in order_issues(orders, transcript)]
 
 
 PROC_WORDS = {
@@ -481,25 +534,46 @@ PROC_WORDS = {
 }
 
 
-def check_billed_today(billing, transcript: str) -> list[Item]:
+# "mild injection", "conjunctival injection": redness of the eye, not an intravitreal injection
+RED_EYE = re.compile(r"\b(?:(?:mild|mildly|moderate|trace|slight|severe|diffuse|sectoral|conjunctival|scleral|ciliary|circumcorneal|\d\+?|[12] plus)\s+injection"
+                     r"|injection (?:of|in) the (?:conjunctiva|sclera))\b", re.I)
+
+
+def procedure_issues(billing, transcript: str) -> list[dict]:
     """A procedure or test is billed only if some sentence says it was done today (not history, not planned, not refused)."""
     out = []
-    for kind, lines, field in (("procedure", billing.procedures, "procedures"), ("test", billing.diagnostics, "diagnostics")):
+    for lines, name in ((billing.procedures, "procedures"), (billing.diagnostics, "diagnostics")):
+        taken: dict = {}
         for c in lines:
+            field = f"{name}[{item_key(c.code + ' ' + '-'.join(c.modifiers), taken)}]"
+            base = {"code": c.code, "description": c.description, "modifiers": list(c.modifiers)}
+
+            def add(kind, code, msg, **more):
+                out.append({"kind": kind, "field": field, "code": code, "message": msg, "bound": {**base, **more}})
             rx = PROC_WORDS.get(c.code)
-            if not rx:
-                continue
-            mine = [transcript[s + a:s + b] for s, e in sentences(transcript) for a, b in clauses(transcript[s:e]) if rx.search(transcript[s + a:s + b])]
+            if not rx:                      # a code with no built-in words: use the words of its own description
+                dw = [w for w in content(c.description) if len(w) > 3]
+                if not dw:
+                    continue
+                rx = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in dw) + r")", re.I)
+            mine = [transcript[s + a:s + b] for s, e in sentences(transcript) for a, b in clauses(transcript[s:e])
+                    if rx.search(RED_EYE.sub(" ", transcript[s + a:s + b]))]
             if mine and not any((NOW.search(t) or not (HIST.search(t) or PLANNED.search(t))) and not NEGATED.search(t) for t in mine):
-                out.append(("unsupported", field, f"{c.code} {c.description}: the dictation only mentions it as history, plan or not done (\"{mine[0].strip()}\")"))
+                add("unsupported", "not_done_today", f"{c.code} {c.description}: the dictation only mentions it as history, plan or not done (\"{mine[0].strip()}\")",
+                    dictated=mine[0].strip())
             elif not mine:
-                out.append(("unsupported", field, f"{c.code} {c.description}: not mentioned in the dictation"))
+                add("unsupported", "not_in_dictation", f"{c.code} {c.description}: not mentioned in the dictation")
             else:
                 eye = next((e for m_, e in (("RT", "OD"), ("LT", "OS"), ("50", "OU")) if m_ in c.modifiers), None)
                 said = set().union(*(sides(t) for t in mine))
                 if eye and said and said != ({"OD", "OS"} if eye == "OU" else {eye}):
-                    out.append(("laterality", field, f"{c.code}-{'/'.join(c.modifiers)}: dictated for {'/'.join(sorted(said))}"))
+                    add("laterality", "eye_mismatch", f"{c.code}-{'/'.join(c.modifiers)}: dictated for {'/'.join(sorted(said))}",
+                        dictated=mine[0].strip())
     return out
+
+
+def check_billed_today(billing, transcript: str) -> list[Item]:
+    return [(i["kind"], i["field"], i["message"]) for i in procedure_issues(billing, transcript)]
 
 
 UNIT = {"day": "day", "days": "day", "week": "week", "weeks": "week", "wk": "week", "wks": "week", "month": "month",
@@ -551,7 +625,13 @@ def check_superseded(field: str, value: str, quotes: list[str], transcript: str)
     if regions and spots and all(_inside(sp, regions) for sp in spots) and not aimed_elsewhere:
         out.append(("contradiction", field, f"{field}: the dictation corrects this afterwards (\"{' '.join(quotes[0].split())}\")"))
     m = CORRECTION.search(value)
-    if m:
+    # A bare leading marker ("Correction, wet AMD left eye") over words that are themselves the last, standing statement is
+    # only a stray label: the content is right, so it is not worth a blocking interruption. A marker in the middle of a
+    # value, or one whose value also carries the retracted words, still is.
+    tail = value[m.end():].strip(" ,.:;-") if m else ""
+    where = locate(transcript, tail) if tail else None
+    stray_label = bool(m) and not value[:m.start()].strip() and bool(where) and not _inside(where, regions)
+    if m and not stray_label:
         out.append(("contradiction", field, f"{field}: the value still contains a self-correction (\"{m.group(0)}\"); keep only the corrected words"))
     return out
 
@@ -635,6 +715,18 @@ def merge(items: list[Item]) -> list[Item]:
         if m not in msgs:
             msgs.append(m)
     return [(k, f, " | ".join(ms)) for (k, f), ms in sorted(by.items(), key=lambda kv: PRIORITY[kv[0][0]])]
+
+
+def list_codes(result, transcript: str) -> dict[tuple, str]:
+    """{(kind, field): "code1,code2"}: the machine names of the discrepancies behind each medication / order / procedure item
+    that draft_checks reports (merge() joins their messages; this keeps the names, so a consumer can tell WHICH discrepancy)."""
+    by: dict[tuple, list[str]] = {}
+    for i in (medication_issues(result.medications, transcript) + order_issues(result.orders, transcript)
+              + procedure_issues(result.billing, transcript)):
+        cs = by.setdefault((i["kind"], i["field"]), [])
+        if i["code"] not in cs:
+            cs.append(i["code"])
+    return {k: ",".join(v) for k, v in by.items()}
 
 
 def draft_checks(result, transcript: str, baseline: dict) -> list[Item]:

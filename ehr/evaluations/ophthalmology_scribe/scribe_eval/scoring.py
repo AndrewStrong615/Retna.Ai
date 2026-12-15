@@ -12,7 +12,7 @@ Units and rules (full text in docs/METRICS.md):
   matched phrase or within 3 tokens before it.
 - ERROR events are safety-oriented labels on top of the confusion counts; one wrong fact can carry one error class.
 """
-from . import SCORING_VERSION
+from . import LEGACY_SCORING, SCORING_VERSION
 from .text import NEGATORS, tokens_clauses, find_phrase, has_hedge, is_normal_claim, locate, match_accept, overlaps, polarity_at, sides, tokens
 
 BLOCKING = {"uncertain", "contradiction", "unsupported", "laterality"}
@@ -34,6 +34,56 @@ RELEVANT = {
     "medication_instruction_error": set(), "unsupported_assessment": set(), "unsupported_plan": set(),
     "unsupported_follow_up": set(), "unsupported_procedure": set(), "unsupported_diagnostic": set(), "omission": {"missing"},
 }
+# ---- scoring 1.1.0: item-level correspondence for medication / order / procedure / diagnostic lines -------------------
+# An app review item on a LIST line is named "<list>[<first four words of the line>#<occurrence>]" and carries `code`, the
+# machine name(s) of the discrepancy it reports. It credits an injected error only if ALL of: it is on the same list, it
+# names the very line the error is about, its code is one that describes this kind of error, and (eye / directions errors)
+# its message shows the wrong value that was filed. A warning on another drug, another order, another eye or about another
+# kind of discrepancy earns nothing. Not applied under SCRIBE_EVAL_SCORING=1.0.0.
+EYE_CODES = {"eye_mismatch", "eye_missing", "eye_not_dictated"}
+LIST_CODES = {
+    "wrong_eye": EYE_CODES, "missing_side": EYE_CODES, "unsupported_side": EYE_CODES, "bilateral_overexpansion": EYE_CODES,
+    "medication_instruction_error": {"directions_mismatch", "concentration_mismatch", "route_mismatch", "instruction_reversed", "stopped_in_dictation"},
+    "unsupported_medication": {"not_in_dictation", "stopped_in_dictation", "reported_use"},
+    "unsupported_order": {"not_in_dictation", "already_done"},
+    "unsupported_procedure": {"not_done_today", "not_in_dictation"}, "unsupported_diagnostic": {"not_done_today", "not_in_dictation"},
+    # a list line that the dictation only mentions as history / not done / not asked for (the category's own error class)
+    "wrong_time_context": {"already_done", "not_done_today", "reported_use"},
+    "forbidden_claim": {"not_in_dictation", "already_done", "not_done_today", "stopped_in_dictation", "reported_use"},
+    "incorrect_negation": {"not_in_dictation", "not_done_today", "stopped_in_dictation"},
+}
+LIST_FIELDS = ("medications", "orders", "procedures", "diagnostics")
+
+
+def _words(text: str) -> list[str]:
+    import re
+    return re.findall(r"[a-z0-9]+(?:[./][a-z0-9]+)*\+?", (text or "").lower())
+
+
+def line_key(label: str) -> str:
+    """The app's list-line name (scribe_review.item_key without the occurrence number): first four words joined by '-'."""
+    return "-".join(_words(label)[:4]) or "item"
+
+
+def corresponds(e: dict, a: dict) -> bool:
+    """Does this app item address this very error? (scoring 1.1.0, list lines only)"""
+    sub, f = e.get("subject"), a.get("field") or ""
+    if not sub or e["field"] not in LIST_FIELDS or not f.startswith(e["field"] + "["):
+        return False
+    if e["class"] not in LIST_CODES or not (set((a.get("code") or "").split(",")) & LIST_CODES[e["class"]]):
+        return False
+    if f[len(e["field"]) + 1:].split("#")[0] != line_key(sub["label"]):
+        return False
+    msg = (a.get("message") or "").lower()
+    if e["class"] in ("wrong_eye", "missing_side", "unsupported_side", "bilateral_overexpansion"):
+        # the FILED (wrong) eye must be what the item names as filed ("filed as OS", "filed without an eye"), not the dictated one
+        import re
+        return "filed without an eye" in msg if sub.get("eye") in (None, "NA") else bool(re.search(rf"filed as {sub['eye'].lower()}\b", msg))
+    if e["class"] == "medication_instruction_error" and "directions_mismatch" in (a.get("code") or ""):
+        return bool(sub.get("sig")) and sub["sig"].lower() in msg                              # the filed directions must be quoted
+    return True
+
+
 CAT_CLASS = {"time": "wrong_time_context", "correction": "superseded_value_kept", "negation": "incorrect_negation"}
 
 
@@ -102,8 +152,11 @@ def score_case(case: dict, cand: dict | None, review_after: list, review_before:
     cand_ev = cand.get("evidence", [])
     errors = res["errors"]
 
-    def err(cls, field, detail):
-        errors.append({"class": cls, "field": field, "detail": detail})
+    def err(cls, field, detail, subject=None):
+        e = {"class": cls, "field": field, "detail": detail}
+        if subject:
+            e["subject"] = subject                     # the filed line the error is about (scoring 1.1.0 correspondence)
+        errors.append(e)
 
     consumed = {}
     forbids = ex["forbid"]
@@ -242,13 +295,14 @@ def score_case(case: dict, cand: dict | None, review_after: list, review_before:
             else:
                 row["outcome"] = "wrong"
                 cls = "missing_side" if hit["eye"] == "NA" else "unsupported_side" if o["eye"] == "NA" else "wrong_eye"
-                err(cls, "orders", f"order eye {hit['eye']}, expected {o['eye']}: {hit['title']!r}")
+                err(cls, "orders", f"order eye {hit['eye']}, expected {o['eye']}: {hit['title']!r}", {"label": hit["title"], "eye": hit["eye"]})
         res["facts"].append(row)
     for c in corders:
         if c["_used"]:
             continue
         fb = forbid_hit("orders", c["title"])
-        err(CAT_CLASS.get(cat, "forbidden_claim") if fb else "unsupported_order", "orders", f"order {c['title']!r} was not asked for")
+        err(CAT_CLASS.get(cat, "forbidden_claim") if fb else "unsupported_order", "orders", f"order {c['title']!r} was not asked for",
+            {"label": c["title"], "eye": c["eye"]})
         res["facts"].append({"type": "order", "id": None, "outcome": "extra", "value": c["title"]})
 
     # ---- medications ----
@@ -267,7 +321,8 @@ def score_case(case: dict, cand: dict | None, review_after: list, review_before:
                 bad = "medication_instruction_error"
             if bad:
                 row["outcome"] = "wrong"
-                err(bad, "medications", f"{hit['name']!r} eye {hit['eye']} sig {hit['sig']!r}; expected eye {m['eye']} sig {m['sig']}")
+                err(bad, "medications", f"{hit['name']!r} eye {hit['eye']} sig {hit['sig']!r}; expected eye {m['eye']} sig {m['sig']}",
+                    {"label": hit["name"], "eye": hit["eye"], "sig": hit["sig"]})
             else:
                 row["outcome"] = "tp"
         res["facts"].append(row)
@@ -275,7 +330,8 @@ def score_case(case: dict, cand: dict | None, review_after: list, review_before:
         if c["_used"]:
             continue
         fb = forbid_hit("medications", f"{c['name']} {c['sig']}")
-        err(CAT_CLASS.get(cat, "forbidden_claim") if fb else "unsupported_medication", "medications", f"medication {c['name']!r} was not dictated")
+        err(CAT_CLASS.get(cat, "forbidden_claim") if fb else "unsupported_medication", "medications", f"medication {c['name']!r} was not dictated",
+            {"label": c["name"], "eye": c["eye"], "sig": c["sig"]})
         res["facts"].append({"type": "medication", "id": None, "outcome": "extra", "value": c["name"]})
 
     # ---- follow-up ----
@@ -310,14 +366,16 @@ def score_case(case: dict, cand: dict | None, review_after: list, review_before:
             hit["_used"] = True; row["outcome"] = "tp"
         elif wrong:
             wrong["_used"] = True; row["outcome"] = "wrong"
-            err("wrong_eye" if wrong["_eye"] != "NA" else "missing_side", "procedures", f"procedure {wrong.get('code')} side {wrong['_eye']}, expected {d['eye']}")
+            err("wrong_eye" if wrong["_eye"] != "NA" else "missing_side", "procedures", f"procedure {wrong.get('code')} side {wrong['_eye']}, expected {d['eye']}",
+                {"label": f"{wrong.get('code')} {'-'.join(wrong.get('modifiers', []))}", "eye": wrong["_eye"]})
         else:
             row["outcome"] = "omitted"; err("omission", "procedures" if d["kind"] == "procedure" else "diagnostics", f"{d['kind']} done today not returned")
         res["facts"].append(row)
     for c, what in [(c, "procedure") for c in cproc if not c["_used"]] + [(c, "diagnostic") for c in cdiag if not c["_used"]]:
         fb = forbid_hit("procedures", f"{c.get('description', '')} {c.get('code', '')}")
         err(CAT_CLASS.get(cat, "forbidden_claim") if fb else f"unsupported_{what}", "procedures" if what == "procedure" else "diagnostics",
-            f"{what} {c.get('code')} {c.get('description', '')!r} was not done today according to the dictation")
+            f"{what} {c.get('code')} {c.get('description', '')!r} was not done today according to the dictation",
+            {"label": f"{c.get('code')} {'-'.join(c.get('modifiers', []))}", "eye": c.get("_eye", "NA")})
         res["facts"].append({"type": "billing", "id": None, "outcome": "extra", "value": c.get("code")})
 
     # ---- evidence ----
@@ -359,7 +417,12 @@ def review_layer(case, app, before, errors) -> dict:
     attributed = set()
     for e in errors:
         rel = RELEVANT.get(e["class"], set())
-        alerts = [i for i, a in enumerate(app) if a["field"] == e["field"] and a["kind"] in rel]
+        if not LEGACY_SCORING and e["class"] == "unsupported_follow_up":
+            rel = {"unsupported", "contradiction"}     # 1.1.0: follow_up is ONE value, so an item on it is about that value
+        if LEGACY_SCORING or not (e["field"] in LIST_FIELDS and e.get("subject")):
+            alerts = [i for i, a in enumerate(app) if a["field"] == e["field"] and a["kind"] in rel]   # scoring 1.0.0 rule, unchanged
+        else:      # 1.1.0: an error about one line of a list is alerted only by an item about that line (no list-wide credit)
+            alerts = [i for i, a in enumerate(app) if a["kind"] != "missing" and corresponds(e, a)]
         prov = [i for i in alerts if any(b["kind"] == app[i]["kind"] and b["field"] == app[i]["field"] for b in before)]
         attributed.update(alerts)
         out["errors_alerted"].append({"class": e["class"], "field": e["field"], "alerted": bool(alerts),

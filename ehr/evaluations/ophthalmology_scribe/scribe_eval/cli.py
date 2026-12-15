@@ -72,9 +72,11 @@ def cmd_backend_status(args):
     for r in rows:
         print(f"{r['state']:17} {r['path']}")
         if r["state"] in ("approved_update", "unverified_drift"):
-            old = _base_text(r["base"])
+            old = _base_text(r["base"]) if r["base"] else ""
             new = (backend.repo_root() / r["path"]).read_text(encoding="utf-8")
-            if old is None:
+            if r["base"] is None:
+                print(f"   (new file, absent at the base: {len(new.splitlines())} lines)")
+            elif old is None:
                 print("   (base blob not available locally: fetch the base SHA to see the diff)")
             else:
                 print("".join("   " + ln for ln in difflib.unified_diff(old.splitlines(True), new.splitlines(True), "base", "working", n=1)))
@@ -88,7 +90,7 @@ def cmd_backend_status(args):
 def cmd_backend_check(args):
     """Runs the baseline on the CURRENT backend files and compares it with the frozen reference. Prints the approval
     records a human may commit; never edits the manifest and never accepts a hash by itself."""
-    rows = [r for r in backend.classify() if r["state"] != "base"]
+    rows = [r for r in backend.classify() if r["state"] not in ("base", "absent_at_base")]
     if not rows:
         print("backend is exactly the recorded base: nothing to approve")
         return 0

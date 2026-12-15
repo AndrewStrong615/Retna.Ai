@@ -75,3 +75,16 @@ Record as committed:
 6. If it printed `False`: backend behaviour changed. Review `out/backend_check.json`, approve with scope
    `behavior_changing_rebaselined`, and run `freeze --update-baseline` in that same reviewed change.
 7. Comparison semantics version (`scribe-eval-compare-2`) is independent of backend approvals and needs no regeneration.
+
+## Files added after the base (PR 75: `scribe_review.py`, `scribe_final.py`)
+
+`scribe.py` and `signing.py` now import two new modules. The manifest lists them with a `null` blob ("absent at base"):
+they are exported when present, are `absent_at_base` (fine) when not, and when present are `approved_update` only with an
+approval record naming their exact blob, else `unverified_drift`. So registering them approves nothing.
+
+## Status for PR 75 (behaviour-changing, NOT approved)
+
+The four changed files (`scribe.py`, `signing.py`, `scribe_review.py`, `scribe_final.py`) are unverified drift until a person
+approves them. `proposed/pr75/` holds the evidence and `PROPOSED_APPROVAL.json` (approved_by empty: nothing here is an approval).
+`backend-check` (frozen scoring 1.0.0): not identical to the frozen reference; 0 regressions, 21 cases changed, 30 errors newly
+alerted, 0 lost, extraction (facts, F1 89.3%) unchanged. Steps left for the reviewer are in `proposed/pr75/README.md`.

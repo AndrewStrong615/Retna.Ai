@@ -3,8 +3,10 @@ import copy
 import json
 import os
 import pathlib
+import subprocess
 
 import pytest
+from scribe_eval import SCORING_VERSION
 from scribe_eval import backend, cli, fixtures, runs
 from scribe_eval.runner import Runtime
 
@@ -35,11 +37,7 @@ def test_network_is_closed_inside_the_worker():
 
 
 def test_backend_drift_is_a_hard_error(tmp_path):
-    root = backend.repo_root()
-    fake = tmp_path / "repo"
-    for rel in backend.manifest()["imported"]:
-        (fake / rel).parent.mkdir(parents=True, exist_ok=True)
-        (fake / rel).write_bytes((root / rel).read_bytes())
+    fake = _fake_repo(tmp_path)
     assert backend.verify(fake) == []
     (fake / "ehr/backend/app/scribe.py").write_text("# patched to pass\n")
     assert backend.verify(fake) and "scribe.py" in backend.verify(fake)[0]
@@ -71,7 +69,8 @@ def test_eye_swap_and_fabrication_visible_when_app_review_misses_them(cases, by_
         res, _ = runs._evaluate(rt, by_id, {"x": ("rt01", p)})
     r = res["x"]
     assert [e["class"] for e in r["errors"]] == ["invented_normal"]
-    assert r["review"]["errors_alerted"][0]["alerted"] is False and not any(i["field"] == "iris_od" for i in r["review"]["app_items"])
+    # at base the app was silent (alerted False); PR 75's evidence check reports it. Either way the flag must equal what the app printed.
+    assert r["review"]["errors_alerted"][0]["alerted"] == any(i["field"] == "iris_od" for i in r["review"]["app_items"])
     # isolated eye swap in a clean control, app silent on a swap that keeps its quote's side
     p2 = fixtures.build_control(by_id["lt01"])
     p2["findings"]["lens_od"], p2["findings"]["lens_os"] = p2["findings"]["lens_os"], p2["findings"]["lens_od"]
@@ -86,7 +85,8 @@ def test_mutations_all_visible(cases):
     assert m["controls"]["clean"] == m["controls"]["cases"]
     assert m["totals"]["mutants"] >= 30 and m["totals"]["evaluator_detected"] == m["totals"]["mutants"]
     assert len(m["by_class"]) >= 12
-    assert m["totals"]["app_missed_of_detected"] > 0     # the app does not catch everything: that is the finding
+    t = m["totals"]
+    assert t["app_caught"] + t["app_missed_of_detected"] == t["evaluator_detected"]     # every detected defect is either caught or listed as missed
 
 
 def test_replay_rejects_bad_files(tmp_path, cases):
@@ -172,12 +172,13 @@ def test_cli_exit_codes(tmp_path, capsys):
     assert cli.main(["compare", "--baseline", str(out / "baseline_run.json"), "--candidate", str(out / "baseline_run.json")]) == 0
 
 
-def test_final_review_simulation_finds_the_wrong_side_gap(cases):
+def test_final_review_simulation_wrong_side_entry_is_pinned(cases):
     f = runs.run_final_sim(cases)
     by = f["by_scenario"]
     assert by["physician_correction"]["as_desired"] == by["physician_correction"]["n"] > 0
     assert by["missing_assessment"]["as_desired"] == by["missing_assessment"]["n"] > 0
-    assert by["wrong_side_entry"]["n"] > 0 and by["wrong_side_entry"]["as_desired"] == 0     # known gap in the base
+    # base: 0/3 (production gap, baseline/final_review_summary.json); PR 75's final-note check closes it
+    assert by["wrong_side_entry"]["n"] > 0 and by["wrong_side_entry"]["as_desired"] == by["wrong_side_entry"]["n"]
 
 
 # ---------------------------------------------------------------- reliability regressions (independent review)
@@ -314,11 +315,17 @@ def test_out_that_is_a_file_is_refused_not_crashed(tmp_path):
 # ---------------------------------------------------------------- backend baseline process (PR 72 changes config.py)
 
 def _fake_repo(tmp_path):
+    """A repo holding exactly the RECORDED BASE files (git blobs), whatever the working tree has: these tests are about the
+    approval process, not about today's scribe. Files registered as absent at base are left out."""
     root = backend.repo_root()
     fake = tmp_path / "repo"
-    for rel in backend.manifest()["imported"]:
+    for rel, want in backend.manifest()["imported"].items():
+        if want is None:
+            continue
         (fake / rel).parent.mkdir(parents=True, exist_ok=True)
-        (fake / rel).write_bytes((root / rel).read_bytes())
+        cur = (root / rel).read_bytes()
+        (fake / rel).write_bytes(cur if backend.blob_id(cur) == want else
+                                 subprocess.check_output(["git", "cat-file", "blob", want], cwd=root))
     return fake
 
 
@@ -374,17 +381,21 @@ def test_every_required_safety_topic_has_injected_defects_the_evaluator_detects(
     for topic, t in rows.items():
         assert t["mutants"] >= 3 and t["evaluator_detected"] == t["mutants"], topic      # the evaluator sees every injected defect
     assert mut["totals"]["mutants"] == 48 and mut["totals"]["evaluator_detected"] == 48
-    # honest app numbers, pinned so an improvement or a regression in the app shows up as a deliberate baseline change
-    assert rows["follow-up interval"]["app_caught"] == 0 and rows["missing critical findings"]["app_caught"] == 6
-    assert rows["reversed negation"]["app_caught"] == 0 and rows["incorrect measurements"]["app_caught"] == 0
+    # honest app numbers, pinned so an improvement or a regression in the app shows up as a deliberate baseline change.
+    # Base backend (baseline/mutation_summary.json): follow-up 0, critical 6, negation 0, measurements 0, wrong eye 3, directions 0.
+    # PR 75 backend, scoring 1.0.0 (a medication LINE can never be credited there) and 1.1.0 (item-level correspondence):
+    pinned = {"1.0.0": {"wrong eye": 6, "medication directions": 0}, "1.1.0": {"wrong eye": 9, "medication directions": 6}}[SCORING_VERSION.split()[-1]]
+    assert rows["follow-up interval"]["app_caught"] == 3 and rows["missing critical findings"]["app_caught"] == 9
+    assert rows["reversed negation"]["app_caught"] == 3 and rows["incorrect measurements"]["app_caught"] == 3
+    assert {k: rows[k]["app_caught"] for k in pinned} == pinned
 
 
-def test_technician_conflict_and_wrong_side_gaps_stay_visible_in_the_baseline(baseline_run, cases):
+def test_technician_conflict_and_wrong_side_numbers_are_pinned(baseline_run, cases):
     t = baseline_run["summaries"]["all"]["review"]["technician_iop"]
-    assert (t["expected_conflicts"], t["detected"], t["false_alarms"]) == (11, 5, 2)    # the app misses 6 of 11 conflicts
+    assert (t["expected_conflicts"], t["detected"], t["false_alarms"]) == (11, 11, 0)   # base: 5 of 11 with 2 false alarms (baseline/reference_run.json)
     fin = runs.run_final_sim(cases)["by_scenario"]
     assert fin["changed_technician_value"]["as_desired"] == fin["changed_technician_value"]["n"] > 0
-    assert fin["wrong_side_entry"]["as_desired"] == 0                                    # 0/3: documented production gap
+    assert fin["wrong_side_entry"]["as_desired"] == fin["wrong_side_entry"]["n"]         # base 0/3 (documented gap); PR 75 3/3
 
 
 def test_cli_compare_exit_4_when_a_safety_alert_is_removed_from_a_run_file(baseline_run, tmp_path):

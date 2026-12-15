@@ -104,6 +104,9 @@ class ReviewItem(BaseModel):
     kind: Literal["uncertain", "missing", "contradiction", "unsupported", "laterality"]
     field: str | None = None
     message: str
+    # Machine name(s) of the discrepancy behind a medication / order / procedure item, comma-joined (e.g. "eye_mismatch").
+    # Optional and additive: older clients and providers never set it. See scribe_review.list_codes.
+    code: str | None = None
 
 
 class Order(BaseModel):
@@ -177,7 +180,9 @@ def review(result: ScribeResult, transcript: str, baseline: dict) -> list[Review
                                     message=f"{field}: dictated for {'/'.join(sorted(got))}, filed under {want}"))
     # Content checks against the words each fact cites (numbers, negation, eye, history, medications, orders,
     # follow-up, omissions, technician IOP/VA): see scribe_review.py. Deterministic; no model call.
-    items += [ReviewItem(kind=k, field=fld, message=m) for k, fld, m in scribe_review.draft_checks(result, transcript, baseline)]
+    codes = scribe_review.list_codes(result, transcript)
+    items += [ReviewItem(kind=k, field=fld, message=m, code=codes.get((k, fld)))
+              for k, fld, m in scribe_review.draft_checks(result, transcript, baseline)]
     f = result.findings
     if not f.assessment_text:
         items.append(ReviewItem(kind="missing", field="assessment_text", message="no assessment dictated"))
