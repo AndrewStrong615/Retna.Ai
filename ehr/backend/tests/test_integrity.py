@@ -15,6 +15,7 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from app import clearinghouse, coding, config, db, main, scribe, storage, worker
+from tests.review_util import sign_confirming  # noqa: E402
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 from tests.test_phase3 import FakeRedis
 
@@ -96,7 +97,7 @@ def test_codes_changed_at_signing_go_to_the_biller(env, h, queue):
     b = {**body["billing"], "visit_code": code("92014"),                         # upcoded visit
          "procedures": [code("67028", ["RT"])],                                  # injection, right eye
          "diagnostics": [code("92134"), code("92250")], "ncci_flags": []}       # an NCCI pair, flags removed
-    r = sign(c, h, eid, {**body, "billing": b})
+    r = sign_confirming(c, h["provider"], eid, {**body, "billing": b})
     assert r.status_code == 200, r.text
     reasons = " ".join(r.json()["claim_review"])
     assert "codes changed at signing" in reasons and "92014" in reasons and "92012" in reasons
@@ -128,7 +129,7 @@ def test_medications_added_at_signing_meet_the_same_alerts(env, h):
         assert sign(c, h, eid, {**body, "medications": [med], "acknowledged": ack}).status_code == 422
     for extra in ({"erx_status": "sent"}, {"controlled": True}):              # the client cannot claim it was sent
         assert sign(c, h, eid, {**body, "medications": [{**med, **extra}]}).status_code == 422
-    r = sign(c, h, eid, {**body, "medications": [med], "acknowledged": ["cds:allergy:dorzolamide 2%"]})
+    r = sign_confirming(c, h["provider"], eid, {**body, "medications": [med], "acknowledged": ["cds:allergy:dorzolamide 2%"]})
     assert r.status_code == 200, r.text
     m = owner_rows(env, "SELECT erx_status FROM medications WHERE encounter_id = %s", eid)
     assert [x["erx_status"] for x in m] == ["not-sent"]                       # never 'sent' without a network
@@ -136,7 +137,7 @@ def test_medications_added_at_signing_meet_the_same_alerts(env, h):
     assert kinds["clinical"] == "technician" and kinds["rx"] == "technician"  # override and unsent Rx: owned
     signed = owner_rows(env, "SELECT content FROM notes WHERE encounter_id = %s AND kind = 'signed'", eid)[0]["content"]
     assert signed["changed_from_draft"]["medications"]["added"] == ["DORZOLAMIDE 2% OU"]
-    assert signed["acknowledged"][0]["id"] == "cds:allergy:dorzolamide 2%"
+    assert "cds:allergy:dorzolamide 2%" in {a["id"] for a in signed["acknowledged"]}
 
 
 def test_orders_and_follow_up_from_the_physician(env, h):
@@ -148,15 +149,15 @@ def test_orders_and_follow_up_from_the_physician(env, h):
         assert sign(c, h, eid, {**body, **bad}).status_code == 422, bad
     orders = [{"kind": "referral", "title": "Refer to retina", "eye": "OS"},
               {"kind": "imaging", "title": "OCT macula", "eye": "OU"}]
-    r = sign(c, h, eid, {**body, "orders": orders, "follow_up": "return in 500 years",
-                         "findings": {**body["findings"], "plan_text": "observe"}})
+    r = sign_confirming(c, h["provider"], eid, {**body, "orders": orders, "follow_up": "return in 500 years",
+                                                "findings": {**body["findings"], "plan_text": "observe"}})
     assert r.status_code == 200, r.text
     assert r.json()["recall_due"] is None                                     # not a date: a person checks it
     t = {(x["kind"], x["role"]) for x in owner_rows(env, "SELECT kind, role FROM tasks WHERE encounter_id = %s", eid)}
     assert {("referral", "frontdesk"), ("order", "technician"), ("follow-up", "frontdesk")} <= t
     assert not owner_rows(env, "SELECT 1 FROM recalls WHERE patient_id = %s AND status = 'due'", pid)
     eid, pid, _, body = new_visit(c, h)
-    r = sign(c, h, eid, {**body, "follow_up": "RTC 2 weeks"})
+    r = sign_confirming(c, h["provider"], eid, {**body, "follow_up": "RTC 2 weeks"})
     assert r.json()["recall_due"] == str(dt.date.today() + dt.timedelta(days=14))
 
 

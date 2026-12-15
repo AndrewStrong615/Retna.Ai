@@ -71,16 +71,32 @@ attempt, the same one when retrying that attempt. `expected_revision`: the revis
 
 200: the same body as GET for the new revision, plus `"replayed": false`.
 
-### Review decisions
+### Review decisions and fingerprints
 
-`decision` is `confirm` (the value is right as dictated), `correct` (the physician changed it and stands by the new
-value) or `remove` (the finding is deleted: its field must be empty in `content`). `item_id` is `kind:field` from
-`review.items`; `fingerprint` is that item's `fingerprint`, copied from the response the physician was looking at.
-The server recomputes the review itself (same rules as `/sign`, `signing.review_final`): a decision counts only while
-the item exists and the field still has the value the fingerprint was taken from. Edit a confirmed field and the
-decision becomes `status: "reopened"` and the item is open again; deciding again with the NEW fingerprint (read
-from the response) resolves it. Nothing the client says about "everything resolved" is read. `/sign` still re-checks
-everything and takes its own `acknowledged` list.
+`review.items` lists every current review item for the saved note, each:
+
+```json
+{"item_id": "uncertain:lens_os", "kind": "uncertain", "field": "lens_os", "message": "lens_os: dictation is hedged (...); confirm the finding",
+ "blocking": true, "fingerprint": "9f2c41aa07d1b3e5", "source_draft_version": 1, "working_revision": 2,
+ "ref": null, "actions": ["confirm", "correct", "remove"]}
+```
+
+- `item_id`: `kind:field` for findings, follow-up and alerts (`cds:allergy:<drug>`); `kind:medications:<hash>`,
+  `kind:orders:<hash>`, `kind:procedures:<hash>`, `kind:diagnostics:<hash>` for ONE list entry (the hash covers that
+  entry's content, so another eye, other directions or another drug is a different id; identical entries are numbered
+  and interchangeable). `ref: {"list": "medications", "index": 0}` says which row of the submitted list it is now.
+- `fingerprint`: computed by the SERVER from the encounter, the source AI draft version, the item id, the item's own
+  clinical content, the technician value it is compared with, and the warning text. Never computed or trusted from the
+  client. It changes when the confirmed value, eye, directions, technician measurement, dictation (new AI draft) or the
+  warning changes, and not when something unrelated is edited.
+- `actions`: what the physician may do. `confirm` = the value is right as it stands; `correct` = they changed it and
+  stand by the new value; `remove` = they deleted the finding or entry. `[]` for non-blocking items. The assessment
+  (`required:assessment_text`) can only be corrected, never confirmed.
+
+A decision is `{item_id, decision, fingerprint}` with the fingerprint copied from the item as the physician saw it.
+A confirm or correct counts only while the item exists AND the server's CURRENT fingerprint equals it; otherwise the
+decision is stored as history with `status: "reopened"` and the item is open again. A `remove` is valid only when the
+finding is empty / the entry is gone. The client's own view of "resolved" is never read.
 
 ### Errors
 
@@ -116,18 +132,59 @@ attempt (a new edit) always gets a new `request_id`.
 
 ## Signing interaction (`POST /encounters/{id}/sign`)
 
-New optional body field `working_revision`. If the visit has a working draft made on the CURRENT AI draft, `/sign` must
-name its latest revision, otherwise it answers 409 `working_revision_stale` (`current_revision`, `your_revision`) and signs
-nothing. This also stops legacy clients and old windows from signing over saved edits. No working draft, or only one
-made on an older AI draft: signing is exactly as before. The signed note's content records `working_revision` and
-`working_matches_signed` (whether the signed content equals the saved revision; the physician may still make last
-edits in the sign request). Imaging checks, review checks and the one-claim rule are unchanged. A second concurrent sign
-gets 409.
+New optional fields:
+
+- `working_revision`: if the visit has a working draft made on the CURRENT AI draft, the latest revision must be named,
+  else 409 `working_revision_stale` (`current_revision`, `your_revision`) and nothing is signed.
+- `acknowledgements`: `[{"item_id", "fingerprint"}]`, value-bound confirmations (same shape as a saved decision).
+- `acknowledged` (old protocol, bare ids): ignored whenever a working draft of the current AI draft exists, because a bare id
+  cannot say which value was confirmed (that was the bug: a confirmation of "3+ NS" also signed "4+ NS"). Only a visit
+  with no working draft still accepts them (legacy clients), recorded as `binding: "legacy-unbound"`; the switch
+  `EHR_LEGACY_UNBOUND_ACK=0` refuses them everywhere.
+
+The server reviews the EXACT submitted note (findings, medications, orders, billed lines, follow-up, alerts), inside the
+signing transaction, with the encounter row locked. Confirmations that count = the body's `acknowledgements` plus the
+saved decisions of the current working draft, each only where its fingerprint still equals the server's fingerprint
+for the submitted content. Unrelated edits therefore keep their confirmations; a changed value needs a new one.
+
+### Final edit semantics
+
+- Sign an unchanged saved revision: send `working_revision`; saved confirmations count. 
+- Sign after extra edits (unsaved): allowed; the submitted content is what is reviewed. Items whose value changed come
+  back as a structured 422 (below); confirm them with the fingerprints in that response and sign again. The note records
+  `working_matches_signed: false`. Chosen over "must save first" because it is one round trip, needs no second persisted
+  revision, and is exactly as safe: the fingerprints bind each confirmation to the submitted value, atomically.
+- Autosave outstanding: the save that has not reached the server loses (409 `already_signed`) or, if it lands first, makes
+  the sign 409 `working_revision_stale`. The client reloads either way.
+- Obsolete revision: 409 `working_revision_stale`. Newer AI draft: 409 for the old `draft_version`; old working drafts
+  are history (`stale_source`), and confirmations made on the old source never apply (the source version is in the fingerprint).
+- No working draft: as before.
+
+### Structured rejection (422)
+
+```json
+{"detail": {"code": "review_required",
+  "problems": ["resolve before signing: lens_os: changed from \"2+ NS\" to \"3+ NS\"; 3 is not in the dictation or the chart"],
+  "review": {"source_draft_version": 1, "working_revision": 2, "legacy_acknowledged_ignored": false,
+    "items": [{"item_id": "uncertain:lens_os", "kind": "uncertain", "field": "lens_os", "message": "...", "blocking": true,
+               "fingerprint": "b3c1...", "source_draft_version": 1, "working_revision": 2, "ref": null,
+               "actions": ["confirm", "correct", "remove"]}],
+    "rejected_acknowledgements": [{"item_id": "uncertain:lens_os", "reason": "stale_fingerprint"}]}}}
+```
+
+`items` = the blocking items still open for the submitted content. `problems` is the old human-readable list (kept for
+compatibility). `rejected_acknowledgements[].reason`: `stale_fingerprint` (the value changed), `unknown_item` (no such
+item now), `not_confirmable`. No clinical content is put in these reasons. Resubmit with `acknowledgements` built from `items`.
+Other 422s (`{"problems": [...]}` without `code`: invalid codes etc.) are unchanged.
+
+A separate non-signing "validate" endpoint is not needed: `PUT physician-draft` already returns the same items (and
+saves a revision, which has no clinical side effects); `GET physician-draft` returns them for the saved revision.
 
 ## Concurrency (server side)
 
-`PUT`, `/sign` and `/process` lock the encounter row first (`FOR UPDATE`), then read notes and drafts. One lock order,
-so they serialize and cannot deadlock with each other; imaging already takes the same row `FOR SHARE`. The table trigger
+`PUT` and `/sign` lock the encounter row first (`FOR UPDATE`), then read notes and drafts. `/process` does NOT hold a lock
+while the AI model works: it locks only for the short write at the end, re-checks the visit is not signed, and numbers
+the new AI draft under the lock. One lock order, so they serialize and cannot deadlock with each other; imaging already takes the same row `FOR SHARE`. The table trigger
 repeats the key rules inside the database (encounter not signed, patient/provider match the encounter, source is the
 latest AI draft, revisions consecutive, rows never updated or deleted, even by the owner). Application memory, browser
 locks and timestamps are never used.
@@ -140,7 +197,8 @@ locks and timestamps are never used.
 - Show "saved" only after a 200. On 409 keep the physician's unsaved text visible, show the server's `working`, and make
   them choose; do not merge.
 - Take `open_items`, `decisions[].status`, `assessment_missing` from the response; never compute review state locally.
-- Send `working_revision` with `/sign`; map 409 `working_revision_stale` and `already_signed` to the conflict screens.
+- Send `working_revision` and `acknowledgements` (from `review.items`, never bare ids) with `/sign`; map 409 `working_revision_stale` and `already_signed` to the conflict screens; on 422 `review_required` render `detail.review.items` (confirm / correct / remove) and resubmit.
+- After ANY edit, re-read `review.items` from the save response before offering a confirmation: a fingerprint belongs to one value.
 - Poll GET (with `X-Aetheris-Background: 1`) to warn an open window; the revision check remains the guard.
 
 ## Limitations

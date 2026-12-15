@@ -199,13 +199,13 @@ def test_retry_after_a_lost_answer_stores_one_revision(env, h):
 def test_signing_needs_the_saved_revision_and_records_it(env, h):
     c = env["client"]
     eid, _, _, body = new_visit(c, h)
-    assert save(c, h, eid, body, edit={"lens_os": "3+ NS"}).status_code == 200
-    assert save(c, h, eid, body, expected=1, edit={"lens_os": "4+ NS"}).status_code == 200
+    assert save(c, h, eid, body, edit={"lens_os": "mild NS"}).status_code == 200
+    assert save(c, h, eid, body, expected=1, edit={"lens_os": "moderate NS"}).status_code == 200
     for bad in ({}, {"working_revision": 1}):                                 # legacy client, or an old window
         r = sign(c, h, eid, {**body, **bad})
         assert r.status_code == 409 and r.json()["detail"]["code"] == "working_revision_stale", r.text
     assert owner_rows(env, "SELECT status FROM encounters WHERE encounter_id = %s", eid)[0]["status"] != "signed"
-    ok = sign(c, h, eid, {**body, "findings": {**body["findings"], "lens_os": "4+ NS"}, "working_revision": 2})
+    ok = sign(c, h, eid, {**body, "findings": {**body["findings"], "lens_os": "moderate NS"}, "working_revision": 2})
     assert ok.status_code == 200, ok.text
     signed = owner_rows(env, "SELECT content FROM notes WHERE encounter_id = %s AND kind = 'signed'", eid)[0]["content"]
     assert signed["working_revision"] == 2 and signed["working_matches_signed"] is True and signed["draft_version"] == 1

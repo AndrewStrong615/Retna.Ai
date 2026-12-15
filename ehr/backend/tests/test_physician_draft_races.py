@@ -78,15 +78,15 @@ def test_save_racing_the_signature(env, h):
     seen = set()
     for _ in range(ROUNDS):
         eid, _, _, body = new_visit(env["client"], h)
-        assert put(h, eid, body, 0, {"lens_os": "3+ NS"})(env["client"]).status_code == 200
-        body = {**body, "findings": {**body["findings"], "lens_os": "3+ NS"}}
-        s, p = parallel(h, sign(h, eid, body, 1), put(h, eid, body, 1, {"lens_os": "4+ NS"}))
+        assert put(h, eid, body, 0, {"lens_os": "mild NS"})(env["client"]).status_code == 200
+        body = {**body, "findings": {**body["findings"], "lens_os": "mild NS"}}
+        s, p = parallel(h, sign(h, eid, body, 1), put(h, eid, body, 1, {"lens_os": "moderate NS"}))
         n = len(rows(env, eid))
         if s.status_code == 200:                         # the signature won: the late save is refused, nothing stored
             assert p.status_code == 409 and p.json()["detail"]["code"] == "already_signed" and n == 1
             assert status(env, eid) == "signed"
             sig = owner_rows(env, "SELECT content FROM notes WHERE encounter_id = %s AND kind = 'signed'", eid)[0]["content"]
-            assert sig["working_revision"] == 1 and sig["findings"]["lens_os"] == "3+ NS"   # exactly what was reviewed
+            assert sig["working_revision"] == 1 and sig["findings"]["lens_os"] == "mild NS"   # exactly what was reviewed
             seen.add("sign first")
         else:                                            # the save won: the signature named a revision that is gone
             assert p.status_code == 200 and s.status_code == 409 and s.json()["detail"]["code"] == "working_revision_stale"
@@ -146,3 +146,21 @@ def test_a_late_save_after_the_signature_changes_nothing(env, h):
     late = put(h, eid, body, 1, {"lens_os": "late"})(env["client"])
     assert late.status_code == 409 and late.json()["detail"]["code"] == "already_signed"
     assert (rows(env, eid), owner_rows(env, "SELECT * FROM notes WHERE encounter_id = %s ORDER BY version", eid)) == before
+
+
+def test_signing_a_confirmed_value_while_another_window_changes_it(env, h):
+    """The confirmation signed is always for the value that was reviewed: either the signature wins with the
+    reviewed value, or the other window's change wins and the signature is refused (stale revision)."""
+    from tests.test_review_binding import HEDGED, LENS, confirm, item
+    from tests.test_physician_drafts import save as save_rev
+    for _ in range(ROUNDS):
+        eid, _, _, body = new_visit(env["client"], h, text=HEDGED)
+        save_rev(env["client"], h, eid, body)
+        confirm(env["client"], h, eid, body, 1, [(LENS, "confirm")])
+        s, p = parallel(h, sign(h, eid, body, 2), put(h, eid, body, 2, {"lens_os": "mild NS"}))
+        if s.status_code == 200:
+            assert p.status_code == 409 and p.json()["detail"]["code"] == "already_signed"
+            sig = owner_rows(env, "SELECT content FROM notes WHERE encounter_id = %s AND kind = 'signed'", eid)[0]["content"]
+            assert sig["findings"]["lens_os"] == body["findings"]["lens_os"] and sig["working_revision"] == 2
+        else:
+            assert s.status_code == 409 and p.status_code == 200 and status(env, eid) != "signed"

@@ -93,7 +93,8 @@ def test_patient_day_end_to_end(env, tmp_path, monkeypatch):
     assert r.status_code == 422 and "sulfa" in r.text
     body["medications"] = [{"name": "latanoprost 0.005%", "eye": "OU", "sig": "1 drop qHS"}]
     body["telemetry"] = {"active_seconds": 48, "edits": 2}
-    s = c.post(f"/encounters/{eid}/sign", headers=doc, json=body).json()
+    from tests.review_util import sign_confirming
+    s = sign_confirming(c, doc, eid, body).json()
     assert s["status"] == "signed" and s["claim"]["clearinghouse_status"] == "pending" and not s["claim_review"]
     assert c.post(f"/encounters/{eid}/sign", headers=doc, json=body).status_code == 409   # double click: no 2nd claim
 

@@ -118,11 +118,11 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
     for item_id, fp in acks:
         it = by_id.get(item_id)
         if it is None:
-            rejected.append({"item_id": item_id, "reason": "unknown_item"})
+            _reject(rejected, item_id, "unknown_item")
         elif not it["actions"] or "confirm" not in it["actions"]:
-            rejected.append({"item_id": item_id, "reason": "not_confirmable"})
+            _reject(rejected, item_id, "not_confirmable")
         elif fp != it["fingerprint"]:
-            rejected.append({"item_id": item_id, "reason": "stale_fingerprint"})
+            _reject(rejected, item_id, "stale_fingerprint")
         else:
             accepted[item_id] = "value-bound"
     for lid in legacy_ids:                # old protocol: bare id, covers every current item of that id or kind:field
@@ -130,9 +130,15 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
             if it["blocking"] and "confirm" in it["actions"] and (
                     it["item_id"] == lid or (it["ref"] is not None and it["item_id"].startswith(lid + ":"))):
                 accepted.setdefault(it["item_id"], "legacy-unbound")
+    rejected = [x for x in rejected if x["item_id"] not in accepted]
     r = signing.review_final(ai, findings, masked, on_file, list(accepted))   # ignores ids it has no item for
     return {"items": items, "open": [i for i in items if i["blocking"] and i["item_id"] not in accepted],
             "accepted": accepted, "rejected": rejected, "r": r}
+
+
+def _reject(rejected: list, item_id: str, reason: str):
+    if {"item_id": item_id, "reason": reason} not in rejected:
+        rejected.append({"item_id": item_id, "reason": reason})
 
 
 def problems(open_items) -> list[str]:
