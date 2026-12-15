@@ -39,8 +39,7 @@ edit / restore the draft value / remove a finding / inspect evidence. A confirma
 Sign sends `working_revision` and `acknowledgements` (never bare ids); 409 `working_revision_stale`, `revision_conflict`, `source_draft_changed`, `already_signed` and
 `request_id_reused`, and 422 `invalid_review_decisions` / `review_required` are handled by code, never by message text. Conflicts never merge: the banner shows both versions of
 the differing fields and the physician chooses "Load the saved version" or "Keep mine and save it as the new version". Still waiting for backend: per-value measurement source
-and technician name, a pressure/VA series endpoint, recent procedures in the context, MRN, "confirmed absent" vs "not on file" per chart section, and re-checking of medication /
-order lists after a physician edit (PR 75 does not cover that yet).
+and technician name, a pressure/VA series endpoint, recent procedures in the context, MRN, "confirmed absent" vs "not on file" per chart section,.
 
 **D. Only in the synthetic prototype, deliberately NOT ported:** scripted dictation clock, fixtures and fake adapter, localStorage persistence and cross-tab compare-and-set
 (no clinical data is stored in the browser), the simulated signature, the demo menu, the illustrative imaging pictures, the interaction counter UI.

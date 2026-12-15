@@ -97,7 +97,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
     await api(`/encounters/${e}/findings`, { method: 'PUT', token: tech, body: { va_sc_od: '20/20', va_sc_os: '20/25', iop_od: 14, iop_os: 15 } }); await api(`/encounters/${e}/intake-done`, { method: 'POST', token: tech }); return e; };
   const page = await uiLogin(browser, 'provider@demo.example', { width: 1568, height: 1003 });
 
-  const E1 = await mkE(P.patient_id, 'routine'), E2 = await mkE(P.patient_id, 'hedged'), E3 = await mkE(P.patient_id, 'tabs'), E4 = await mkE(P.patient_id, 'source'), E5 = await mkE(P.patient_id, 'delayed'), E6 = await mkE(P.patient_id, 'exit'), E7 = await mkE(Q.patient_id, 'other');
+  const E1 = await mkE(P.patient_id, 'routine'), E2 = await mkE(P.patient_id, 'hedged'), E3 = await mkE(P.patient_id, 'tabs'), E4 = await mkE(P.patient_id, 'source'), E5 = await mkE(P.patient_id, 'delayed'), E6 = await mkE(P.patient_id, 'exit'), E7 = await mkE(Q.patient_id, 'other'), E8 = await mkE(P.patient_id, 'meds');
 
   // A. routine: no warnings, autosaved by itself, signs with the saved revision
   await open(page, E1); await structure(page, ROUTINE);
@@ -239,6 +239,24 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   const put = await api(`/encounters/${E5}/physician-draft`, { method: 'PUT', token: prov, ok: false, body: { source_draft_version: 1, expected_revision: 99, request_id: crypto.randomUUID(), content: { findings: {}, billing: { visit_code: { code: '92014', description: 'x', modifiers: [] }, procedures: [], diagnostics: [], icd10_codes: [], ncci_flags: [] }, orders: [], medications: [], follow_up: null, fulfilled_recalls: [] }, review_decisions: [] } });
   check(put.status === 409 && /already_signed/.test(put.text), 'O. signed: the server refuses any further draft write (already_signed)');
   await SHOT(page, '9_signed');
+
+  // P. medication laterality: the dictated eye is changed in the Rx list -> a new server warning that can be resolved by correcting it back
+  await open(page, E8); await structure(page, 'Start latanoprost OD at bedtime. Assessment: glaucoma OD. Plan: return 3 months.');
+  const dm = (await draft(E8, prov)).working.content.medications;
+  check(dm.length >= 1, 'P. the dictated medication is in the draft (' + (dm[0] && dm[0].name) + ', ' + (dm[0] && dm[0].eye) + ')');
+  check(await page.locator('[data-testid=review-item][data-open=true]').count() === 0 && await page.isEnabled('[data-testid=review-sign]'), 'P. as dictated: nothing flagged');
+  await page.click('#extras > summary');
+  await page.selectOption('#extras select[aria-label=Eye]', dm[0].eye === 'OS' ? 'OD' : 'OS');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=review-item][data-open=true]').length >= 1, null, { timeout: 20000 });
+  const mi = await page.locator('[data-testid=review-item][data-open=true]').first().innerText();
+  check(/filed as|eye/i.test(mi) && await page.isDisabled('[data-testid=review-sign]'), 'P. changing the eye of the prescription opens a laterality warning and blocks signing');
+  check(await page.locator('[data-testid=review-item][data-open=true] [data-testid=remove-item]').count() === 0, 'P. a list line has no "remove finding" shortcut (remove it in the list)');
+  await SHOT(page, '5_medication_laterality');
+  await page.click('[data-testid=review-item][data-open=true] [data-testid=edit-item]');
+  await page.selectOption('#extras select[aria-label=Eye]', dm[0].eye);
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=review-item][data-open=true]').length === 0, null, { timeout: 20000 });
+  await saved(page);
+  check(await page.isEnabled('[data-testid=review-sign]') && (await draft(E8, prov)).review.open_items.length === 0, 'P. correcting the eye back clears the warning (server confirms), signing is possible again; nothing was auto-confirmed');
   console.log('ALL OK (combined)');
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
