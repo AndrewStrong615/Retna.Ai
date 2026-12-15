@@ -14,7 +14,7 @@ Rules (each one is tested in tests/test_signing.py):
 - A final value that differs from a technician measurement is a contradiction to acknowledge.
 - An assessment is required; it cannot be acknowledged away.
 """
-from . import scribe
+from . import scribe, scribe_review
 
 TECH_FIELDS = {"pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os"}   # Exam fields a tech can enter
 
@@ -50,6 +50,11 @@ def review_final(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, on_fi
         if field in TECH_FIELDS and ov is not None and str(fv) != str(ov):
             items.append(scribe.ReviewItem(kind="contradiction", field=field,
                                            message=f"{field}: note says \"{fv}\", technician recorded \"{ov}\""))
+    # Slips the physician's own edits introduced (finding moved to the other eye, a number nobody said, assessment and
+    # plan about different eyes). New wording is never flagged: see scribe_review.final_note_checks.
+    have = {scribe.item_id(i) for i in items}
+    items += [i for k, fld, m in scribe_review.final_note_checks(a, f, masked, on_file)
+              if scribe.item_id(i := scribe.ReviewItem(kind=k, field=fld, message=m)) not in have]
     # A removed finding is not documented, so nothing about it can be wrong any more. Nothing else is cleared.
     items = [i for i in items if not (i.field in removed and i.kind in ("unsupported", "laterality", "uncertain"))]
     blocking = [i for i in items if i.kind in scribe.BLOCKING]
