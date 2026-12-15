@@ -1,0 +1,205 @@
+{
+ "corpus_wer": 0.2524271844660194,
+ "edits": 26,
+ "final_clause_lost": 2,
+ "final_clause_lost_and_wer_below_50pct": 1,
+ "label": "scorer check on synthetic text pairs; not a Whisper (speech recognition) evaluation",
+ "n_pairs": 24,
+ "pairs_with_critical_change": 15,
+ "pairs_with_critical_change_and_wer_below_20pct": 2,
+ "ref_words": 103,
+ "rows": [
+  {
+   "deletions": 0,
+   "id": "w01",
+   "insertions": 0,
+   "n_critical": 0,
+   "substitutions": 0,
+   "wer": 0.0
+  },
+  {
+   "deletions": 0,
+   "id": "w02",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 1,
+   "wer": 0.3333333333333333
+  },
+  {
+   "deletions": 1,
+   "id": "w03",
+   "insertions": 0,
+   "n_critical": 0,
+   "substitutions": 0,
+   "wer": 0.14285714285714285
+  },
+  {
+   "deletions": 1,
+   "id": "w04",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 0,
+   "wer": 0.25
+  },
+  {
+   "deletions": 0,
+   "id": "w05",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 1,
+   "wer": 0.2
+  },
+  {
+   "deletions": 0,
+   "id": "w06",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 1,
+   "wer": 0.14285714285714285
+  },
+  {
+   "deletions": 0,
+   "id": "w07",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 1,
+   "wer": 0.25
+  },
+  {
+   "deletions": 1,
+   "id": "w08",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 0,
+   "wer": 0.3333333333333333
+  },
+  {
+   "deletions": 5,
+   "id": "w09",
+   "insertions": 0,
+   "n_critical": 2,
+   "substitutions": 0,
+   "wer": 0.4166666666666667
+  },
+  {
+   "deletions": 0,
+   "id": "w10",
+   "insertions": 0,
+   "n_critical": 0,
+   "substitutions": 0,
+   "wer": 0.0
+  },
+  {
+   "deletions": 0,
+   "id": "w11",
+   "insertions": 1,
+   "n_critical": 0,
+   "substitutions": 0,
+   "wer": 0.3333333333333333
+  },
+  {
+   "deletions": 2,
+   "id": "w12",
+   "insertions": 0,
+   "n_critical": 0,
+   "substitutions": 0,
+   "wer": 1.0
+  },
+  {
+   "deletions": 0,
+   "id": "w13",
+   "insertions": 0,
+   "n_critical": 0,
+   "substitutions": 0,
+   "wer": 0.0
+  },
+  {
+   "deletions": 0,
+   "id": "w14",
+   "insertions": 1,
+   "n_critical": 0,
+   "substitutions": 0,
+   "wer": null
+  },
+  {
+   "deletions": 1,
+   "id": "w15",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 0,
+   "wer": 0.3333333333333333
+  },
+  {
+   "deletions": 0,
+   "id": "w16",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 1,
+   "wer": 0.25
+  },
+  {
+   "deletions": 0,
+   "id": "w17",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 1,
+   "wer": 0.125
+  },
+  {
+   "deletions": 0,
+   "id": "w18",
+   "insertions": 1,
+   "n_critical": 0,
+   "substitutions": 1,
+   "wer": 0.3333333333333333
+  },
+  {
+   "deletions": 0,
+   "id": "w19",
+   "insertions": 0,
+   "n_critical": 0,
+   "substitutions": 0,
+   "wer": 0.0
+  },
+  {
+   "deletions": 1,
+   "id": "w20",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 0,
+   "wer": 0.25
+  },
+  {
+   "deletions": 0,
+   "id": "w21",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 1,
+   "wer": 0.3333333333333333
+  },
+  {
+   "deletions": 0,
+   "id": "w22",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 1,
+   "wer": 0.25
+  },
+  {
+   "deletions": 0,
+   "id": "w23",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 1,
+   "wer": 0.3333333333333333
+  },
+  {
+   "deletions": 0,
+   "id": "w24",
+   "insertions": 0,
+   "n_critical": 1,
+   "substitutions": 1,
+   "wer": 0.3333333333333333
+  }
+ ]
+}
