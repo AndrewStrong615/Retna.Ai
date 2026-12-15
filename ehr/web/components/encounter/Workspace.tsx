@@ -27,11 +27,27 @@ export function EncounterWorkspace({ id }: { id: string }) {
   return <Inner key={id} id={id} />;
 }
 
+function ConflictBanner({ w }: { w: ReturnType<typeof useEncounter> }) {
+  const c = w.conflict!, diff = w.mineVsTheirs(c.working);
+  const text = c.kind === "signed" ? "This visit was signed in another window. Your unsaved edits here were not saved."
+    : c.kind === "source" ? "A newer AI draft replaced the one you were editing. Your edits were not saved to it."
+    : c.kind === "stale_sign" ? "Nothing was signed: a newer saved version exists than the one on this screen."
+    : c.kind === "remote" ? "This visit was changed in another window."
+    : "A newer saved version exists (another window or session saved first). Nothing was overwritten.";
+  return (
+    <div className="banner2 warn" role="alert" data-testid="conflict"><span><b>{text}</b>
+      {diff.length > 0 && <ul style={{ margin: "4px 0 0" }}>{diff.slice(0, 8).map((d) => <li key={d.field}>{d.field.replace(/_/g, " ")}: yours “{d.mine || "empty"}” · saved “{d.theirs || "empty"}”</li>)}</ul>}</span>
+      <button onClick={() => w.loadServerVersion()} data-testid="load-theirs">{c.kind === "signed" ? "Reload visit" : "Load the saved version"}</button>
+      {(c.kind === "revision" || c.kind === "remote" || c.kind === "stale_sign") && w.provider && <button onClick={w.overwriteServer} data-testid="keep-mine">Keep mine and save it as the new version</button>}
+    </div>);
+}
+
 function Inner({ id }: { id: string }) {
   const w = useEncounter(id);
   const dict = useDictation(w.onCommit);
   const [stopping, setStopping] = useState(false), [finishing, setFinishing] = useState(false);
   const [recSecs, setRecSecs] = useState(0);
+  const [hideL, setHideL] = useState(false), [hideR, setHideR] = useState(false), [imgFirst, setImgFirst] = useState(false);   // layout choices only; nothing clinical
   const [sheet, setSheet] = useState<null | "context" | "side">(null);
   const wide = useMedia("(min-width: 1280px)"), mid = useMedia("(min-width: 900px)");
   const listening = dict.status === "listening";
@@ -55,15 +71,19 @@ function Inner({ id }: { id: string }) {
     const f = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
     addEventListener("beforeunload", f); return () => removeEventListener("beforeunload", f);
   }, [w.dirty]);
-  const confirmLeave = useCallback(() => !w.dirty || confirm("You have edits that are not saved on the server. Leave and lose them?"), [w.dirty]);
+  const confirmLeave = useCallback(() => !w.dirty || confirm(w.mode === "on" ? "Your latest edits are not saved yet. Leave and lose them?" : "You have edits that are not saved on the server. Leave and lose them?"), [w.dirty, w.mode]);
 
   if (!w.enc) return <Shell wide><div className="ws">{w.loadError ? <div className="banner2 bad" role="alert" data-testid="load-error"><span>{w.loadError}</span><button onClick={() => w.load()}>Try again</button></div> : <p className="muted">Loading…</p>}</div></Shell>;
   const { enc } = w, phase = phaseOf(w, dict, stopping);
-  const right = <><Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} />
-    <EncounterImaging patientId={enc.patient_id} encounterId={enc.encounter_id} /></>;
+  const right = <div className={"rightcol" + (imgFirst ? " imgfirst" : "")}><Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} />
+    <EncounterImaging patientId={enc.patient_id} encounterId={enc.encounter_id} /></div>;
   const ctx = <Context enc={enc} open={w.open} provider={w.provider} fulfil={w.fulfil} setFulfil={w.setFulfil} confirmLeave={confirmLeave} />;
   const center = (
     <div className="col-note">
+      {w.notice && <div className="banner2 warn" role="status" data-testid="sync-notice"><span>{w.notice}</span><button onClick={() => w.setNotice("")}>Dismiss</button></div>}
+      {w.conflict && w.open && <ConflictBanner w={w} />}
+      {w.staleSource && w.open && <div className="banner2 warn" role="status" data-testid="stale-source"><span><b>An earlier saved draft exists for an older AI version.</b> It was not applied to this newer draft. {w.staleSource.mine.length ? "It differed in: " + w.staleSource.mine.map((d) => `${d.field.replace(/_/g, " ")} (“${d.mine || "empty"}”)`).join("; ") + "." : ""}</span></div>}
+      {w.mode === "on" && w.savedAt && w.open && w.note && <p className="muted" style={{ margin: "0 0 6px", fontSize: 13 }} data-testid="resume-line">Working draft saved {new Date(w.savedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · server-kept; this is not a signed note.</p>}
       {w.sign.status === "signed" && <div className="banner2 ok" role="status" data-testid="signed-banner"><span><b>Signed.</b> {w.sign.claim} Your active time on this visit: {Math.floor(w.secs / 60)}:{String(w.secs % 60).padStart(2, "0")}.</span>
         {w.next && <button className="primary" onClick={() => go("/visit?id=" + w.next.encounter_id)}>Open next: {w.next.last_name}</button>}</div>}
       {w.sign.status === "rejected" && <div className="banner2 bad" role="alert" data-testid="sign-rejected"><span><b>The server did not sign this note.</b><ul style={{ margin: "4px 0 0" }}>{w.sign.problems?.map((p) => <li key={p}>{p}</li>)}</ul></span></div>}
@@ -80,7 +100,11 @@ function Inner({ id }: { id: string }) {
         <Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} />
         {!wide && <div className="drawer-bar"><button onClick={() => setSheet("context")} data-testid="open-context">Patient context</button>{!mid && <button onClick={() => setSheet("side")} data-testid="open-side">Imaging</button>}
           <span style={{ flex: 1 }} /><a href={link(`/visit?id=${id}&view=classic`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Classic view</a></div>}
-        {wide ? <div className="grid3"><div className="col">{ctx}</div>{center}<div className="col">{right}</div></div>
+        {wide ? <><div className="layoutbar" role="toolbar" aria-label="Layout">
+          <button className="link" aria-pressed={hideL} onClick={() => setHideL(!hideL)} data-testid="toggle-context">{hideL ? "Show patient context" : "Hide patient context"}</button>
+          <button className="link" aria-pressed={hideR} onClick={() => setHideR(!hideR)} data-testid="toggle-right">{hideR ? "Show dictation & imaging" : "Hide dictation & imaging"}</button>
+          <button className="link" aria-pressed={imgFirst} onClick={() => setImgFirst(!imgFirst)} data-testid="toggle-imgfirst">{imgFirst ? "Dictation first" : "Imaging first"}</button></div>
+          <div className={"grid3" + (hideL ? " nol" : "") + (hideR ? " nor" : "")}>{!hideL && <div className="col">{ctx}</div>}{center}{!hideR && <div className="col">{right}</div>}</div></>
           : mid ? <div className="grid2">{center}<div className="col">{right}</div></div>
             : <>{w.open && <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} />}{center}</>}
         {wide && <p className="muted"><a href={link(`/visit?id=${id}&view=classic`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Open the classic visit screen</a></p>}

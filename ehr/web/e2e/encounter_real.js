@@ -57,6 +57,19 @@ async function uiLogin(browser, seeded, viewport = { width: 1440, height: 900 })
 }
 const open = async (page, id, q = '') => { await page.goto(`${WEB}/visit?id=${id}${q}`); await page.waitForSelector('[data-testid=workspace]'); };
 const shot = async (page, n) => { await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(150); return page.screenshot({ path: `${SHOTS}/${n}.png`, fullPage: false }); };
+// Confirm every open review item the way a physician does: one explicit button per item (never a bulk tick). In "server draft" mode the
+// button waits for the server's review of the latest edit, so this also covers the wait for the re-review.
+const DRAFTS = process.env.E2E_DRAFT_API === '1';
+async function confirmAll(p) {
+  for (let i = 0; i < 80; i++) {
+    const o = p.locator('[data-testid=review-item][data-open=true]');
+    if (!(await o.count())) return;
+    const b = o.first().locator('[data-testid=confirm-item]');
+    if (await b.count()) { if (await b.isEnabled()) await b.click(); } else await o.first().locator('input').check();
+    await p.waitForTimeout(120);
+  }
+  throw new Error('review items did not settle');
+}
 const ROUTINE = 'Lids OU normal. Lens OU 1+ NS. Assessment: cataract OU. Plan: return 1 year.';
 const HEDGED = 'Lens OS possible 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: return 6 months.';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'enc-e2e-'));
@@ -139,10 +152,10 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   // 3. dictation states, structuring failure + retry, draft, review warnings, correction
   check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'ready' && await page.isDisabled('[data-testid=structure]'), 'dictation: Ready, Finish disabled with nothing dictated');
   check(await page.isDisabled('[data-testid=review-sign]') && /Dictate and press Finish/.test(await page.innerText('[data-testid=blocked-reason]')), 'Review & sign disabled, with the reason');
-  check(await page.isDisabled('[data-testid=save-exit]'), 'Save & exit is disabled (the server cannot keep a physician draft yet) rather than pretending to save');
+  if (!DRAFTS) check(await page.isDisabled('[data-testid=save-exit]'), 'Save & exit is disabled (the server cannot keep a physician draft) rather than pretending to save');
   await page.fill('#tx', HEDGED);
   check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'paused', 'dictation: text present, not recording = Paused');
-  check(/Not saved on the server/.test(await page.innerText('[data-testid=unsaved]')), 'unsaved dictation is announced as not saved');
+  if (!DRAFTS) check(/Not saved on the server/.test(await page.innerText('[data-testid=unsaved]')), 'unsaved dictation is announced as not saved');
   let n = 0; await apiRoute(/\/api\/encounters\/[^/]+\/process$/, async (route) => { n++; if (n === 1) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: { scribe_error: 'overloaded', message: 'The structuring service is busy.', retryable: true } }) }); return route.continue(); });
   await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=gen-failed]');
   check((await page.inputValue('#tx')) === HEDGED && (await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'failed', 'structuring failed: dictation kept, state Failed, nothing signed');
@@ -150,29 +163,37 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   await shot(page, 'x_processing_failure');
   await page.click('text=Try again'); await page.waitForSelector('[data-testid=review]');
   check(await page.locator('[data-testid=gen-failed]').count() === 0, 'retry makes the draft; the failure banner is gone');
+  await page.waitForFunction(() => /to resolve/.test(document.querySelector('[data-testid=blocked-reason]')?.textContent || ''), null, { timeout: 20000 });   // saved + re-reviewed by the server first
   const open1 = await page.locator('[data-testid=review-item][data-open=true]').count();
   check(open1 >= 1 && /to resolve/.test(await page.innerText('[data-testid=blocked-reason]')) && await page.isDisabled('[data-testid=review-sign]'), `the hedged dictation raises ${open1} review item(s); signing blocked, with the count`);
   check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'review', 'state: Awaiting review');
   check((await page.innerText('[data-testid=review]')).includes('possible'), 'the review item shows the dictated words');
   await shot(page, '3_unresolved_clinical_warning');
   // correction: editing never clears a warning
-  await page.fill('#assessment_text', 'Nuclear cataract OS, mild; glaucoma stable per IOP');
+  await page.fill('#f-assessment_text', 'Nuclear cataract OS, mild; glaucoma stable per IOP');
   check((await page.locator('[data-testid=review-item][data-open=true]').count()) === open1, 'editing text does not resolve the warning');
-  await page.locator('#assessment_text ~ details summary').first().click();
+  await page.locator('#f-assessment_text ~ details summary').first().click();
   check(/Edited by you/.test(await page.innerText('.ap')), 'source of an edited field: "Edited by you", with what the draft said');
   // stale: a newer draft appears on the server (another window re-structured)
   await api(`/encounters/${E1}/process`, { token: prov, body: { transcript: HEDGED + ' Cornea OU clear.' } });
-  for (const cb of await page.locator('[data-testid=review-item] input').all()) await cb.check();
+  if (DRAFTS) {   // with server drafts the next save (or the background check) meets the newer AI draft first: conflict, nothing saved to it, nothing signable
+    await page.fill('#f-plan_text', 'plan typed after a newer draft appeared');
+    await page.waitForSelector('[data-testid=conflict]', { timeout: 30000 });
+    check(status(E1).status !== 'signed' && await page.isDisabled('[data-testid=review-sign]') && /newer AI draft/.test(await page.innerText('[data-testid=conflict]')), 'stale draft: newer AI draft detected, nothing signed, signing blocked until the physician loads it');
+    await page.click('[data-testid=load-theirs]'); await page.waitForSelector('[data-testid=rescued]');
+  } else {
+  await confirmAll(page);
   check(await page.isEnabled('[data-testid=review-sign]'), 'all items confirmed: Review & sign enabled');
   await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]');
   await page.waitForSelector('[data-testid=sign-stale]');
   check(status(E1).status !== 'signed' && /Load latest/.test(await page.innerText('[data-testid=sign-stale]')), 'stale draft: server refused, nothing signed, explicit "Load latest draft"');
   check(await page.isDisabled('[data-testid=review-sign]') && /newer draft/.test(await page.innerText('[data-testid=blocked-reason]')), 'signing stays blocked until the newer draft is loaded');
   await page.click('[data-testid=load-latest]'); await page.waitForSelector('[data-testid=rescued]');
-  check((await page.innerText('[data-testid=rescued]')).includes('assessment text') && !(await page.inputValue('#assessment_text')).includes('glaucoma stable'), 'newer draft loaded; the physician\'s earlier correction is listed, NOT merged or silently applied');
+  check((await page.innerText('[data-testid=rescued]')).includes('assessment text') && !(await page.inputValue('#f-assessment_text')).includes('glaucoma stable'), 'newer draft loaded; the physician\'s earlier correction is listed, NOT merged or silently applied');
+  }
   check((await page.locator('[data-testid=review-item][data-open=true]').count()) >= 1, 'review items are open again on the new draft (nothing carried over)');
   // 4. sign rejection (server 422), then success; duplicate click
-  for (const cb of await page.locator('[data-testid=review-item] input').all()) await cb.check();
+  await confirmAll(page);
   await shot(page, '2_draft_ready_for_review');
   await apiRoute(/\/api\/encounters\/[^/]+\/sign$/, (route) => route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ detail: { problems: ['resolve before signing: example server refusal'] } }) }), 1);
   await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=sign-rejected]');
@@ -184,10 +205,10 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   check(posts('/sign') - before === 1, 'double-clicking Sign sends ONE signature request');
   const s = status(E1);
   check(s.status === 'signed' && s.claims == 1 && s.signed_notes == 1, 'the server signed once: one signed note, one claim');
-  check(await page.locator('#assessment_text').count() === 0 && await page.locator('[data-testid=signed-note]').count() === 1 && await page.isDisabled('[data-testid=save-exit]').catch(() => true), 'signed record is read-only');
+  check(await page.locator('#f-assessment_text').count() === 0 && await page.locator('[data-testid=signed-note]').count() === 1 && await page.locator('[data-testid=save-exit]').count() === 0, 'signed record is read-only, no Save & exit');
   await shot(page, '6_signed_encounter');
   await page.reload(); await page.waitForSelector('[data-testid=signed-note]');
-  check(await page.locator('#assessment_text').count() === 0 && /Signed/.test(await page.innerText('[data-testid=actions]')), 'reload: still signed, read-only, from the server');
+  check(await page.locator('#f-assessment_text').count() === 0 && /Signed/.test(await page.innerText('[data-testid=actions]')), 'reload: still signed, read-only, from the server');
   const again = await api(`/encounters/${E1}/sign`, { token: prov, ok: false, body: { draft_version: 1, findings: {}, billing: { visit_code: { code: '92014', description: 'x', modifiers: [] }, procedures: [], diagnostics: [], icd10_codes: [], ncci_flags: [] } } });
   check(again.status === 409 || again.status === 422 || again.status === 404, 'the server refuses a second signature on a signed visit (' + again.status + ')');
 
@@ -209,14 +230,25 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   check((await page.textContent('[data-testid=patient-name]')).includes('Ada') && !(await page.content()).includes('blepharitis'), 'rapid switch: the late answer for the other patient never shows on this chart');
   await page.close();
 
-  // 6. session expiry while unsigned: the server refuses, nothing is signed, the user is sent to sign in
+  // 6. the session ends while a visit is unsigned. The app may notice by itself (background check) before the physician clicks, or at the
+  // click; both are legitimate. What must hold either way: the session is revoked, the old token cannot sign, nothing is signed, no claim
+  // is made, and the screen ends up signed out.
   const p3 = await uiLogin(browser, 'provider@demo.example');
   await open(p3, E3); await p3.fill('#tx', ROUTINE); await p3.click('[data-testid=structure]'); await p3.waitForSelector('[data-testid=review]');
   const tok = await p3.evaluate(() => sessionStorage.getItem('token'));
+  const claims0 = sql(`SELECT count(*) AS n FROM billing_claims`)[0].n;
   await api('/auth/logout-all', { method: 'POST', token: tok });
-  await p3.click('[data-testid=review-sign]'); await p3.click('[data-testid=confirm-sign]');
-  await p3.waitForURL(/ended=1/, { timeout: 20000 });
-  check(status(E3).status !== 'signed', 'expired/ended session: sent to sign-in, nothing signed');
+  check(sql(`SELECT count(*) AS n FROM auth_sessions s JOIN users u USING (user_id) WHERE u.email = ${lit(users['provider@demo.example'])} AND s.revoked_at IS NULL`)[0].n === 0, 'session expiry: every session of this user is revoked in the database');
+  const direct = await api(`/encounters/${E3}/sign`, { token: tok, ok: false, body: { draft_version: 1, findings: {}, billing: { visit_code: { code: '92014', description: 'x', modifiers: [] }, procedures: [], diagnostics: [], icd10_codes: [], ncci_flags: [] } } });
+  check(direct.status === 401, 'session expiry: the old token cannot sign (HTTP ' + direct.status + ')');
+  let how = 'background check';
+  for (let i = 0; i < 60 && !/ended=1/.test(p3.url()); i++) {   // the screen may already be on its way to sign-in; if not, the physician tries to sign
+    if (await p3.locator('[data-testid=review-sign]').isEnabled().catch(() => false)) { how = 'sign attempt'; await p3.click('[data-testid=review-sign]', { timeout: 2000 }).catch(() => {}); await p3.click('[data-testid=confirm-sign]', { timeout: 2000 }).catch(() => {}); }
+    await p3.waitForTimeout(500);
+  }
+  check(/ended=1/.test(p3.url()), `session expiry: the screen reached the signed-out state (noticed by: ${how})`);
+  check(await p3.locator('text=Your session ended').count() === 1 && await p3.locator('[data-testid=workspace]').count() === 0, 'session expiry: sign-in page explains it; no clinical content left on screen');
+  check(status(E3).status !== 'signed' && status(E3).signed_notes == 0 && sql(`SELECT count(*) AS n FROM billing_claims`)[0].n === claims0, 'session expiry: no signed note, no new claim');
   await p3.close();
 
   // 7. classic view is still there, and the legacy page needs nothing from the workspace
@@ -237,8 +269,8 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   const routine = await read(pc);
   await open(pc, E6); await pc.fill('#tx', HEDGED); await count(pc);
   await pc.click('[data-testid=structure]'); await pc.waitForSelector('[data-testid=review]');
-  await pc.locator('#assessment_text').click(); await pc.keyboard.type(' mild', { delay: 5 });
-  for (const cb of await pc.locator('[data-testid=review-item] input').all()) await cb.click();
+  await pc.locator('#f-assessment_text').click(); await pc.keyboard.type(' mild', { delay: 5 });
+  await confirmAll(pc);
   await pc.click('[data-testid=review-sign]'); await pc.click('[data-testid=confirm-sign]'); await pc.waitForSelector('[data-testid=signed-banner]');
   const exception = await read(pc);
   console.log(`MEASURED interaction counts (not physician time): routine visit, nothing flagged = ${routine.clicks} clicks, ${routine.keys} keys; visit with one flagged item and one typed correction = ${exception.clicks} clicks, ${exception.keys} keys`);

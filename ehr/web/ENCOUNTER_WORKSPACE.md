@@ -29,12 +29,18 @@ with the dictated words, source on demand per field (dictated quote or "Edited b
 (same eye, both values present, numbers only), imaging for the right patient with an explicit-eye, dated "compare with prior", responsive layout
 (3 columns, 2 + panel on iPad landscape, 1 + panels on portrait/zoom), stale-draft handling ("Load latest draft"; your earlier corrections are listed, never merged).
 
-**C. Waiting for backend:** (1) server-side physician draft: `GET/PUT /encounters/{id}/physician-draft` (owned by the persistence work; NOT called; `lib/encounter/adapter.ts`
-`physicianDraftAvailable = false` is the one switch). Until then "Save & exit" is visibly disabled with its reason, an "unsaved" line says edits live on screen only, and
-the browser warns before the page is left. (2) per-item review choices (confirm / correct / remove) as in the preview: today the server only takes an acknowledgement.
-(3) per-value measurement source and technician name (only `intake_done_at` exists). (4) a pressure/VA series endpoint (the strip uses the last 3 signed visits).
-(5) recent procedures/treatments in the context. (6) MRN (none stored: the header says "no MRN on file"). (7) "confirmed absent" vs "not on file" per chart section
-(allergies show "none recorded", never "no known allergies"). (8) a read-latest-revision endpoint without side effects (a re-read of `GET /encounters/{id}` is used).
+**C. Server working drafts (PR 76, `GET/PUT /encounters/{id}/physician-draft`, `lib/encounter/drafts.ts`):** detected, not assumed. A server without the routes answers a
+plain 404; the workspace then runs as before ("Save & exit" disabled with its reason, an "unsaved" line, the browser asks before leaving, confirmations bound to the value on
+screen and sent as bare ids). With the routes: the AI draft is saved at once so the server can review it; every edit is autosaved (debounced, one request in flight, a new
+`request_id` per edit, the same one only for retrying an attempt whose outcome is unknown); the screen says Saved (with the time) only after a 200 for the newest edit; the
+server's own review of the saved note (items with fingerprints and allowed actions, resolved/reopened, open items) is what the review card and the Sign button follow; while the
+latest edit is not yet saved and re-reviewed the count says "checking" and signing waits. Review actions come from the server item: confirm as dictated / confirm my correction /
+edit / restore the draft value / remove a finding / inspect evidence. A confirmation is `{item_id, fingerprint}` as the server reported it; changing the value reopens the item.
+Sign sends `working_revision` and `acknowledgements` (never bare ids); 409 `working_revision_stale`, `revision_conflict`, `source_draft_changed`, `already_signed` and
+`request_id_reused`, and 422 `invalid_review_decisions` / `review_required` are handled by code, never by message text. Conflicts never merge: the banner shows both versions of
+the differing fields and the physician chooses "Load the saved version" or "Keep mine and save it as the new version". Still waiting for backend: per-value measurement source
+and technician name, a pressure/VA series endpoint, recent procedures in the context, MRN, "confirmed absent" vs "not on file" per chart section, and re-checking of medication /
+order lists after a physician edit (PR 75 does not cover that yet).
 
 **D. Only in the synthetic prototype, deliberately NOT ported:** scripted dictation clock, fixtures and fake adapter, localStorage persistence and cross-tab compare-and-set
 (no clinical data is stored in the browser), the simulated signature, the demo menu, the illustrative imaging pictures, the interaction counter UI.
@@ -50,17 +56,23 @@ only the newest structuring request fills the draft; the draft is locked while s
 from the server; no `localStorage`/`sessionStorage`/console output of clinical content. A session that ended is sent to sign-in by the existing `api()` client (unsaved
 edits are lost, as on the classic screen: the page asks before any normal navigation).
 
+## Layout (round 2)
+
+Wider centre column (about 52%), larger clinical text, side panels collapsible ("Hide patient context", "Hide dictation & imaging"), "Imaging first" swaps the right column.
+Imaging shows thumbnails of the two newest studies by default, each labelled eye, date, study type, This visit / Previous, read status, and says when images are pending or unavailable;
+"Compare with prior" opens both images side by side with no automated reading.
+
 ## Tests
 
-`e2e/encounter_real.js` (real Next.js + FastAPI + PostgreSQL, synthetic patients, mock scribe, 55 checks): right patient, measurements/missing values, changes since last visit,
-imaging list + compare, dictation states, processing failure + retry, review warning (editing does not clear it), stale draft, server refusal, double-click sign (one request,
-one claim), signed read-only + reload, missing intake, late answer after switching patient, ended session, classic fallback, five layouts (1568, 1366, iPad both ways, 200% zoom).
-Run: `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_REBUILD=1 E2E_SCRIPTS=encounter_real.js bash e2e/real_stack.sh` (needs Postgres, as for the other real-stack scripts).
-Flag off: build WITHOUT the flag and run `E2E_EXPECT=legacy E2E_SCRIPTS=encounter_real.js ...` (alongside the existing scripts, which all pass on that build).
-Not testable here: real microphone/Whisper (model download blocked), so dictation text is typed; a real Anthropic scribe; physician-draft persistence (PR 76 unmerged).
-Interaction counts (clicks/keys by the physician; dictation excluded; NOT time): routine, nothing flagged = 3 clicks, 0 keys; one flagged item + one typed correction = 5 clicks, 5 keys.
-
-## Persistence (PR 76, not merged)
-
-The planned `GET/PUT /encounters/{id}/physician-draft` contract (`expected_revision`, `source_draft_version`, per-edit `request_id`, review decisions `{item_id, decision, fingerprint}`,
-`working_revision` at `/sign`; never auto-merge on 409) belongs behind `lib/encounter/adapter.ts`. It is not called today. Wiring it will also let "Save & exit" be enabled.
+`e2e/encounter_real.js`: workspace on a real Next.js + FastAPI + PostgreSQL stack (works with and without the PR 76 routes; `E2E_DRAFT_API=1` for a backend that has them):
+right patient, measurements/missing values, changes since last visit, imaging, dictation states, structuring failure + retry, review warning, newer AI draft, server refusal, double-click sign,
+signed read-only + reload, missing intake, late answer after patient switch, **session expiry** (sessions revoked in the database, the old token gets 401 on sign, the screen reaches the
+signed-out page whether the background check or the sign attempt notices first, no signed note, no new claim), classic fallback, five layouts.
+`e2e/encounter_combined.js` (needs PR 75 + PR 76 backend): routine; uncertainty confirmed item by item with the server reporting nothing open; editing Lens OS to a number nobody dictated opens
+a new, resolvable warning; intentional override with explicit confirmation; editing an already-confirmed value reopens it; the server refuses a signature whose value differs from the confirmed
+one; autosave without a button + refresh; resume with saved time; a second login saving first (conflict, nothing overwritten, stale sign refused); newer AI draft replacing the one being edited;
+delayed save answers; save failure + retry; Save & exit; patient switch with a save in flight; sign failure then success; signed = server refuses further draft writes.
+Run: `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_DRAFT_API=1 E2E_REBUILD=1 E2E_SCRIPTS="encounter_real.js encounter_combined.js" bash e2e/real_stack.sh`.
+Flag off: build WITHOUT the flag and run `E2E_EXPECT=legacy E2E_SCRIPTS=encounter_real.js ...` (alongside the existing scripts).
+Not testable here: real microphone/Whisper (model download blocked), a real Anthropic scribe. Interaction counts (clicks/keys by automation; dictation excluded; NOT physician time):
+routine, nothing flagged = 3 clicks, 0 keys; one flagged item + one typed correction = 5 clicks, 5 keys.

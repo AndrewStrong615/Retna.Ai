@@ -35,17 +35,18 @@ export function EncounterImaging({ patientId, encounterId }: { patientId: string
       {err && <p className="bad" role="alert">{err}</p>}
       {!d && !err && <p className="muted">Loading…</p>}
       {d && studies.length === 0 && <p className="muted" data-testid="no-imaging">No imaging studies on file for this patient.</p>}
-      {studies.map((s) => { const p = imgs(s).length ? priorOf(s) : null; const here = s.encounter_id === encounterId;
+      {studies.map((s, idx) => { const p = imgs(s).length ? priorOf(s) : null; const here = s.encounter_id === encounterId;
         return (
           <div key={s.study_id} className="study2" data-testid="study">
-            <div className="row between" style={{ gap: 6 }}><div><EyeTag eye={s.eye} big /> <b>{KINDS[s.kind] ?? s.kind}</b> {here && <span className="pill ok">this visit</span>}
+            <div className="row between" style={{ gap: 6 }}><div><EyeTag eye={s.eye} big /> <b>{KINDS[s.kind] ?? s.kind}</b> <span className={"pill" + (here ? " ok" : "")}>{here ? "This visit" : "Previous"}</span>
               <div className="studydate">{studyDate(s)}</div></div><ReadPill s={s} /></div>
             <div className="row" style={{ gap: 4 }}>
-              {imgs(s).length > 0 && <button className="link" onClick={() => setShow({ ...show, [s.study_id]: !show[s.study_id] })}>{show[s.study_id] ? "Hide" : "Show"} image{imgs(s).length > 1 ? "s" : ""}</button>}
+              {imgs(s).length > 0 && <button className="link" onClick={() => setShow({ ...show, [s.study_id]: !(show[s.study_id] ?? idx < 2) })}>{(show[s.study_id] ?? idx < 2) ? "Hide" : "Show"} image{imgs(s).length > 1 ? "s" : ""}</button>}
+              {imgs(s).length === 0 && <span className="muted" data-testid="no-image-state">{s.instances.some((i: any) => i.status === "uploading") ? "Upload in progress: not viewable yet." : s.instances.some((i: any) => i.status === "failed") ? "Image unavailable (upload failed)." : "No stored images."}</span>}
               {p && <button className="link" onClick={() => compare(s, p)} data-testid="compare">Compare with prior</button>}
               <a href={link(`/imaging?id=${s.study_id}`)} target="_blank" rel="noreferrer">Open viewer</a>
             </div>
-            {show[s.study_id] && <div className="tiles2">{imgs(s).map((i: any) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} />)}</div>}
+            {(show[s.study_id] ?? idx < 2) && <div className="tiles2">{imgs(s).map((i: any) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} />)}</div>}
           </div>); })}
       {cmp && (
         <Modal label="Side-by-side imaging" onClose={() => setCmp(null)} testId="compare-dialog">

@@ -12,9 +12,4 @@ export const sign = (id: string, body: unknown) => api(`/encounters/${id}/sign`,
 export const amend = (id: string, text: string) => api(`/encounters/${id}/amend`, { body: { text } });
 export const nextReady = (not: string) => api<any[]>("/encounters").then((rs) => rs.find((e) => e.encounter_id !== not && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null);
 
-// ---- Pending: saving the physician's edits on the server -------------------------------------------------------------
-// Edits are NOT stored anywhere until /sign (the same as the classic screen). The server-side draft is planned as
-//   GET/PUT /encounters/{encounter_id}/physician-draft            (owned by the persistence work; schema not final)
-// and is deliberately NOT called: its availability is not established. When it ships, this is the one place to wire it in
-// (and then "Save & exit" can be enabled); until then the workspace shows "Not saved on the server" and warns before leaving.
-export const physicianDraftAvailable = false as const;
+// Saving the physician's edits on the server (physician-draft routes) lives in ./drafts.ts; it is detected at run time, not assumed.

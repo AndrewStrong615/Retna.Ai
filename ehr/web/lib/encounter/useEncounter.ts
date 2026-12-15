@@ -1,20 +1,32 @@
 "use client";
-// All state and server calls of one encounter in the workspace. One instance per encounter id (the workspace is
-// mounted with key=id), and every async answer is checked before it is used:
+// All state and server calls of one encounter in the workspace. One instance per encounter id (mounted with key=id), and
+// every async answer is checked before it is used:
 //  - `alive`: the screen still shows this encounter (a late answer for a patient you left changes nothing);
-//  - the answer's own encounter_id must equal the requested id (never trust that the server answered for what was asked);
-//  - `genSeq`: only the NEWEST structuring request may fill the draft (an older, slower answer is dropped);
-//  - `signing`: one signature request at a time (a double click sends one);
-//  - while a draft is being structured the draft is locked, so an answer can never overwrite a correction typed meanwhile.
-// "Signed" appears only after the server's 200 for /sign. Nothing is written to browser storage.
+//  - the answer's own encounter_id must equal the requested id;
+//  - `genSeq`: only the NEWEST structuring request may fill the draft;
+//  - saves are SERIALIZED (one in flight), each carries the revision it was based on and a request id that is reused only to
+//    retry that same attempt; an answer that arrives after newer edits does not mark them saved;
+//  - `signing`: one signature request at a time; "Signed" only after the server's 200.
+// Review state: when the server keeps working drafts (PR 76), the server's own review of the saved content is the authority
+// (open items, fingerprints). Until the latest edit has been saved and re-reviewed, the count is provisional and signing is
+// blocked. A confirmation is bound to the value it was made about: change the value and it no longer counts.
+// Nothing clinical is written to browser storage.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errText, role, type Role } from "@/lib/api";
+import { errText, go, role, type Role } from "@/lib/api";
 import * as srv from "./adapter";
-import { BLOCKING, isEmpty, itemId, type Findings, type Item, type Note } from "./model";
+import * as dr from "./drafts";
+import { BLOCKING, isEmpty, type Findings, type Item, type Note } from "./model";
 
 export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
 export type SignState = { status: "idle" | "submitting" | "rejected" | "stale" | "failed" | "signed"; problems?: string[]; message?: string; claim?: string };
-const IDLE_AFTER_MS = 15000;
+export type Mode = "unknown" | "on" | "off";
+export type SyncStatus = "none" | "modified" | "saving" | "saved" | "failed" | "conflict";
+export type Conflict = { kind: "revision" | "source" | "signed" | "stale_sign" | "remote"; working?: dr.Working | null; current?: number; latestSource?: number };
+type Decision = { item_id: string; decision: dr.DecisionKind; fingerprint: string; scope: string };
+export type ItemState = "open" | "confirmed" | "reopened" | "checking";
+export type ReviewRow = { id: string; kind: string; field: string | null; message: string; fingerprint: string | null; actions: string[]; category: string; blocking: boolean; state: ItemState; decision?: dr.DecisionKind };
+const IDLE_AFTER_MS = 15000, DEBOUNCE_MS = 1200, POLL_MS = 15000;
+const FINDING_FIELD = /^[a-z_]+_(od|os)$|^(eom|assessment_text|plan_text)$/;
 
 export function useEncounter(id: string) {
   const [me, setMe] = useState<Role | null>(null);
@@ -22,17 +34,36 @@ export function useEncounter(id: string) {
   const [loadError, setLoadError] = useState("");
   const [transcript, setTranscript] = useState("");
   const [note, setNote] = useState<Note | null>(null);
-  const [baseline, setBaseline] = useState<Findings>({});     // what the draft said when it arrived: edits are measured against it
-  const [ack, setAck] = useState<Set<string>>(new Set());
+  const [baseline, setBaseline] = useState<Findings>({});       // what the AI draft said: "your edit" and "restore" are measured against it
   const [edits, setEdits] = useState(0);
   const [gen, setGen] = useState<Gen>({ status: "idle" });
   const [sign, setSign] = useState<SignState>({ status: "idle" });
-  const [fulfil, setFulfil] = useState<Set<string> | null>(null);
+  const [fulfil, setFulfilS] = useState<Set<string> | null>(null);
   const [rescued, setRescued] = useState<{ field: string; value: string | null }[]>([]);
   const [next, setNext] = useState<any>(null);
   const [signedHere, setSignedHere] = useState(false);
+  // review decisions (the physician's own), alert acknowledgements, both bound to the value they were made about
+  const [decisions, setDecisions] = useState<Decision[]>([]);
+  // server persistence
+  const [mode, setMode] = useState<Mode>("unknown");
+  const [status, setStatus] = useState<SyncStatus>("none");
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<{ message: string; retryable: boolean } | null>(null);
+  const [conflict, setConflict] = useState<Conflict | null>(null);
+  const [review, setReview] = useState<dr.ServerReview | null>(null);
+  const [seq, setSeq] = useState(0), [reviewSeq, setReviewSeq] = useState(-1);   // local change counter; the change counter the server's review belongs to
+  const [staleSource, setStaleSource] = useState<{ working: dr.Working; mine: { field: string; mine: string; theirs: string }[] } | null>(null);
+  const [notice, setNotice] = useState("");
   const alive = useRef(true), genSeq = useRef(0), signing = useRef(false);
   const noteRef = useRef(note); noteRef.current = note;
+  const decRef = useRef(decisions); decRef.current = decisions;
+  const fulfilRef = useRef(fulfil); fulfilRef.current = fulfil;
+  const modeRef = useRef<Mode>("unknown"); modeRef.current = mode;
+  const conflictRef = useRef(conflict); conflictRef.current = conflict;
+  const openRef = useRef(false);
+  const seqRef = useRef(0), savedSeqRef = useRef(0), revisionRef = useRef(0);
+  const saving = useRef<Promise<boolean> | null>(null), pending = useRef<{ requestId: string; seq: number; body: Parameters<typeof dr.putDraft>[1] } | null>(null);
+  const reviewRef = useRef<dr.ServerReview | null>(null), retries = useRef(0), timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tm = useRef({ active: 0, dictation: 0, review: 0, idle: 0, background: 0, manual: 0, lastInput: 0, openedAt: 0, contextMs: null as number | null,
     structMs: null as number | null, startAt: 0, startMs: null as number | null, partialMs: null as number | null, stopAt: 0, finalMs: null as number | null });
   const [secs, setSecs] = useState(0);
@@ -42,9 +73,96 @@ export function useEncounter(id: string) {
     alive.current = true; setMe(role()); tm.current.openedAt = tm.current.lastInput = performance.now();
     const touched = () => { tm.current.lastInput = performance.now(); };
     addEventListener("pointerdown", touched); addEventListener("keydown", touched);
-    return () => { alive.current = false; removeEventListener("pointerdown", touched); removeEventListener("keydown", touched); };
+    return () => { alive.current = false; if (timer.current) clearTimeout(timer.current); removeEventListener("pointerdown", touched); removeEventListener("keydown", touched); };
   }, []);
 
+  // ---- what a decision is bound to ----------------------------------------------------------------------------------
+  // The current value of the thing a review item is about. A decision made about one value does not stand for another.
+  const scopeOf = (n: Note | null, itemId: string): string => {
+    const field = itemId.split(":").slice(1).join(":");
+    if (!n) return "";
+    if (field in n.findings || FINDING_FIELD.test(field)) return String(n.findings[field] ?? "");
+    if (field === "medications") return JSON.stringify(n.medications);
+    if (field === "orders") return JSON.stringify(n.orders);
+    if (field === "follow_up") return n.follow_up ?? "";
+    if (field === "procedures") return JSON.stringify(n.billing.procedures);
+    if (field === "diagnostics") return JSON.stringify(n.billing.diagnostics);
+    return "";   // chart-side values (technician measurements, chief complaint): not editable here
+  };
+  const valid = (d: Decision, n: Note | null) => d.decision === "remove" ? isEmpty(n?.findings[d.item_id.split(":").slice(1).join(":")]) : scopeOf(n, d.item_id) === d.scope;
+
+  // ---- local change tracking ---------------------------------------------------------------------------------------------
+  const touch = () => {
+    seqRef.current++; setSeq(seqRef.current);
+    if (modeRef.current === "on" && openRef.current && !conflictRef.current) setStatus((s) => (s === "saving" ? s : "modified"));
+  };
+
+  // ---- server working draft: save (serialized) ---------------------------------------------------------------------------------
+  const sendable = (n: Note) => decRef.current.filter((d) => valid(d, n)).map(({ item_id, decision, fingerprint }) => ({ item_id, decision, fingerprint }));
+  const saveNow = useCallback((): Promise<boolean> => {
+    if (saving.current) return saving.current.then(() => (seqRef.current === savedSeqRef.current && !pending.current && !conflictRef.current) || saveNow());
+    if (timer.current) { clearTimeout(timer.current); timer.current = null; }
+    const run = async (): Promise<boolean> => {
+      for (let guard = 0; guard < 20; guard++) {
+        const n = noteRef.current;
+        if (!n || modeRef.current !== "on" || conflictRef.current || !openRef.current) return false;
+        if (seqRef.current === savedSeqRef.current && !pending.current) { setStatus("saved"); return true; }
+        // A save whose outcome is unknown is sent AGAIN exactly as it was (same request id); newer edits go in the next round.
+        const attempt = pending.current ?? { requestId: dr.uuid(), seq: seqRef.current, body: { source_draft_version: n.draft_version!, expected_revision: revisionRef.current,
+          request_id: "", content: dr.contentOf(n, [...(fulfilRef.current ?? [])]), review_decisions: sendable(n) } };
+        attempt.body.request_id = attempt.requestId;
+        setStatus("saving"); setSyncError(null);
+        try {
+          const r = await dr.putDraft(id, attempt.body);
+          if (!alive.current) return false;
+          pending.current = null; retries.current = 0;
+          revisionRef.current = r.working!.revision; savedSeqRef.current = Math.max(savedSeqRef.current, attempt.seq);
+          setSavedAt(r.working!.updated_at); reviewRef.current = r.review; setReview(r.review); setReviewSeq(attempt.seq);
+          if (seqRef.current !== attempt.seq) { setStatus("modified"); continue; }   // typed while saving: save again, never mark these as saved
+          setStatus("saved"); return true;
+        } catch (x) {
+          if (!alive.current) return false;
+          const e = dr.toError(x);
+          if (e.retryable) {   // outcome unknown: keep the attempt, say so, try once more shortly, then wait for the physician
+            pending.current = attempt; setStatus("failed"); setSyncError({ message: e.message, retryable: true });
+            if (retries.current++ < 2) timer.current = setTimeout(() => { saveNow(); }, 4000 * retries.current);
+            return false;
+          }
+          pending.current = null;
+          if (e.code === "request_id_reused") continue;   // new id next round
+          if (e.code === "invalid_review_decisions") {   // drop only the decisions the server named (it starts each problem with the item id); none matched = drop all
+            const named = decRef.current.filter((d) => (e.problems ?? []).some((p) => p.startsWith(d.item_id + ":")));
+            const keep = named.length ? decRef.current.filter((d) => !named.includes(d)) : [];
+            decRef.current = keep; setDecisions(keep); seqRef.current++; setSeq(seqRef.current);
+            setNotice("The server did not accept some confirmations for the current text. Please confirm those items again."); continue; }
+          if (e.code === "revision_conflict") { setConflict({ kind: "revision", working: e.working, current: e.current_revision }); setStatus("conflict"); return false; }
+          if (e.code === "source_draft_changed") { setConflict({ kind: "source", working: e.working, latestSource: e.latest_source_draft_version }); setStatus("conflict"); return false; }
+          if (e.code === "already_signed") { setConflict({ kind: "signed" }); setStatus("conflict"); return false; }
+          if (e.code === "unavailable") { setMode("off"); modeRef.current = "off"; setStatus("none"); return false; }
+          setStatus("failed"); setSyncError({ message: e.message + (e.problems?.length ? " " + e.problems.join("; ") : ""), retryable: false }); return false;
+        }
+      }
+      return false;
+    };
+    const p = run().finally(() => { saving.current = null; });
+    saving.current = p; return p;
+  }, [id]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // debounced autosave: one request after typing pauses, never one per keystroke
+  useEffect(() => {
+    if (mode !== "on" || !openRef.current || conflict || seq === savedSeqRef.current || !noteRef.current) return;
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => { saveNow(); }, DEBOUNCE_MS);
+    return () => { if (timer.current) clearTimeout(timer.current); };
+  }, [seq, mode, conflict, saveNow]);
+
+  // ---- loading and resuming -------------------------------------------------------------------------------------------------------
+  const applyWorking = (ai: Note, w: dr.Working, body: dr.DraftBody) => {
+    const n: Note = { ...ai, findings: { ...ai.findings, ...w.content.findings }, billing: w.content.billing, orders: w.content.orders, medications: w.content.medications, follow_up: w.content.follow_up };
+    const ds: Decision[] = w.review_decisions.map((d) => ({ item_id: d.item_id, decision: d.decision, fingerprint: d.fingerprint, scope: scopeOf(n, d.item_id) }));
+    revisionRef.current = w.revision; setSavedAt(w.updated_at); setReview(body.review); reviewRef.current = body.review;
+    return { n, ds };
+  };
   const load = useCallback(async (restoreDraft = true) => {
     try {
       const e = await srv.getEncounter(id);
@@ -52,24 +170,63 @@ export function useEncounter(id: string) {
       if (e.encounter_id !== id) throw new Error("The server answered for a different encounter. Nothing was shown.");
       tm.current.contextMs ??= Math.round(performance.now() - tm.current.openedAt);
       setEnc(e); setLoadError("");
-      setFulfil((cur) => cur ?? new Set((e.context?.recalls ?? []).filter((r: any) => r.booked_for_this_visit).map((r: any) => r.recall_id)));
+      const isOpen = ["queued", "in-progress"].includes(e.status);
+      openRef.current = isOpen && !signedHereRef.current;
+      setFulfilS((cur) => cur ?? new Set((e.context?.recalls ?? []).filter((r: any) => r.booked_for_this_visit).map((r: any) => r.recall_id)));
       const d = [...(e.notes ?? [])].reverse().find((n: any) => n.kind === "ai_draft");
-      // Reopening a visit brings back the latest stored draft and its dictation: nothing dictated is lost.
-      if (restoreDraft && d && ["queued", "in-progress"].includes(e.status))
-        setNote((cur) => cur ?? (setBaseline({ ...d.content.findings }), setTranscript((t) => t || d.transcript || ""),
-          { ...d.content, draft_version: d.version, sent_to_llm: d.content.sent_to_llm ?? "" }));
+      if (restoreDraft && d && isOpen && !noteRef.current) {
+        let n: Note = { ...d.content, draft_version: d.version, sent_to_llm: d.content.sent_to_llm ?? "" };
+        const base = { ...d.content.findings };
+        let ds: Decision[] = [], found = false, resumed = false;
+        if (role() === "provider" && modeRef.current !== "off") {
+          try {
+            const body = await dr.getDraft(id);
+            if (!alive.current) return;
+            setMode("on"); modeRef.current = "on"; found = true;
+            if (body.working && !body.stale_source) { const a = applyWorking(n, body.working, body); n = a.n; ds = a.ds; resumed = true; savedSeqRef.current = seqRef.current; setReviewSeq(seqRef.current); setStatus("saved"); }
+            else if (body.working && body.stale_source) {   // saved edits belong to an EARLIER AI draft: shown, never applied
+              revisionRef.current = body.working.revision;
+              setStaleSource({ working: body.working, mine: dr.diffContent(body.working.content, dr.contentOf(n, [])) });
+            }
+          } catch (x) {
+            const er = dr.toError(x);
+            if (er.code === "unavailable") { setMode("off"); modeRef.current = "off"; } else { setSyncError({ message: er.message, retryable: true }); }
+          }
+        }
+        setBaseline(base); setTranscript((t) => t || d.transcript || ""); setDecisions(ds); decRef.current = ds; noteRef.current = n; setNote(n);
+        // a draft that has no saved working copy yet is saved at once (unchanged), so the server can review it and give each item its identity
+        if (found && modeRef.current === "on" && !resumed) { savedSeqRef.current = -1; touch(); setTimeout(() => { saveNow(); }, 0); }
+      }
       return e;
     } catch (x) { if (alive.current) setLoadError(errText(x)); }
-  }, [id]);
+  }, [id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const signedHereRef = useRef(false);
   useEffect(() => { if (id) load(); else setLoadError("No encounter selected."); }, [id, load]);
   const open = !!enc && !signedHere && ["queued", "in-progress"].includes(enc.status);
+  openRef.current = open;
   const provider = me === "provider";
 
-  // ---- timing (sent with the signature, no PHI) -------------------------------------------------------------------
+  // other windows: a light background poll tells this one early (the revision check at save/sign remains the guard)
+  useEffect(() => {
+    if (mode !== "on" || !open) return;
+    const t = setInterval(async () => {
+      if (saving.current || conflictRef.current || document.visibilityState !== "visible") return;
+      try {
+        const b = await dr.getDraft(id, true);
+        if (!alive.current || saving.current || conflictRef.current) return;
+        if (b.encounter_status === "signed" || b.encounter_status === "billed") setConflict({ kind: "signed" });
+        else if (b.latest_source_draft_version != null && noteRef.current?.draft_version != null && b.latest_source_draft_version > noteRef.current.draft_version) { setConflict({ kind: "source", working: b.working, latestSource: b.latest_source_draft_version }); setStatus("conflict"); }
+        else if (b.working && b.working.revision > revisionRef.current) { setConflict({ kind: "remote", working: b.working, current: b.working.revision }); setStatus("conflict"); }
+      } catch { /* a poll that fails says nothing */ }
+    }, POLL_MS);
+    return () => clearInterval(t);
+  }, [mode, open, id]);
+
+  // ---- timing (sent with the signature, no PHI) ----------------------------------------------------------------------------------
   const setListening = (v: boolean) => { listeningRef.current = v; };
   useEffect(() => {
     const t = setInterval(() => {
-      if (!open || !provider) return;
+      if (!openRef.current || role() !== "provider") return;
       const c = tm.current;
       if (document.visibilityState !== "visible") c.background++;
       else if (listeningRef.current) c.dictation++;
@@ -78,15 +235,14 @@ export function useEncounter(id: string) {
       if (noteRef.current) c.review++;
     }, 1000);
     return () => clearInterval(t);
-  }, [open, provider]);
-
+  }, []);
   const onCommit = useCallback((t: string) => {
     const c = tm.current;
     if (c.stopAt && c.finalMs == null) c.finalMs = Math.round(performance.now() - c.stopAt);
     setTranscript((s) => (s ? s + " " : "") + t);
   }, []);
 
-  // ---- structuring ---------------------------------------------------------------------------------------------------
+  // ---- structuring ------------------------------------------------------------------------------------------------------------
   const structure = useCallback(async () => {
     const text = transcript;
     if (!text.trim() || gen.status === "processing" || sign.status === "submitting") return;
@@ -95,25 +251,28 @@ export function useEncounter(id: string) {
     const t0 = performance.now();
     try {
       const n = await srv.structure(id, text);
-      if (!alive.current || mine !== genSeq.current) return;   // left the patient, or a newer request exists
+      if (!alive.current || mine !== genSeq.current) return;
       tm.current.structMs = Math.round(performance.now() - t0);
-      setBaseline({ ...n.findings }); setNote(n); setAck(new Set()); setEdits(0); setRescued([]); setGen({ status: "idle" });
-      setSign({ status: "idle" });
+      setBaseline({ ...n.findings }); noteRef.current = n; setNote(n); setDecisions([]); decRef.current = [];  setEdits(0); setRescued([]); setGen({ status: "idle" });
+      setSign({ status: "idle" }); setReview(null); reviewRef.current = null; setReviewSeq(-1); setStaleSource(null); pending.current = null;
+      // a new AI draft: the first copy is saved at once so the server can review it (same counter, new source version)
+      seqRef.current++; setSeq(seqRef.current); if (modeRef.current !== "off") { if (modeRef.current === "unknown") { try { await dr.getDraft(id); setMode("on"); modeRef.current = "on"; } catch (x) { if (dr.toError(x).code === "unavailable") { setMode("off"); modeRef.current = "off"; } } } if (modeRef.current === "on") { setStatus("modified"); saveNow(); } }
     } catch (x: any) {
       if (!alive.current || mine !== genSeq.current) return;
-      const d = x?.detail;
-      setGen({ status: "failed", error: errText(x), retryable: d?.retryable ?? true });   // the dictation stays; nothing was saved
+      setGen({ status: "failed", error: errText(x), retryable: x?.detail?.retryable ?? true });
     }
-  }, [id, transcript, gen.status, sign.status]);
+  }, [id, transcript, gen.status, sign.status, saveNow]);
 
-  // ---- editing (never resolves a warning: the physician confirms each one) -----------------------------------------
+  // ---- editing ------------------------------------------------------------------------------------------------------------------------
   const editable = open && provider && gen.status !== "processing" && sign.status !== "submitting";
-  const setField = (k: string, v: string) => { if (!editable) return; setEdits((n) => n + 1); setNote((n) => n && { ...n, findings: { ...n.findings, [k]: v || null } }); };
-  const upd = (fn: (n: Note) => Note) => { if (!editable) return; setEdits((n) => n + 1); setNote((n) => n && fn(n)); };
-  const toggle = (k: string) => { if (editable) setAck((a) => { const b = new Set(a); b.has(k) ? b.delete(k) : b.add(k); return b; }); };
+  const mutate = (fn: (n: Note) => Note) => { if (!editable) return; setEdits((c) => c + 1); const n = noteRef.current && fn(noteRef.current); if (n) { noteRef.current = n; setNote(n); touch(); } };
+  const setField = (k: string, v: string) => mutate((n) => ({ ...n, findings: { ...n.findings, [k]: v || null } }));
+  const upd = (fn: (n: Note) => Note) => mutate(fn);
+  const setFulfil = (f: Set<string>) => { setFulfilS(f); fulfilRef.current = f; touch(); };
   const setText = (t: string, manual = true) => { if (manual) tm.current.manual++; setTranscript(t); };
+  const flush = () => { if (modeRef.current === "on" && seqRef.current !== savedSeqRef.current) saveNow(); };   // leaving a field saves now
 
-  // Medication drafts changed: the same allergy / drug-disease checks the server applies at Sign.
+  // medication drafts changed: the same allergy / drug-disease checks the server applies at Sign
   const medKey = JSON.stringify(note?.medications ?? null);
   useEffect(() => {
     if (!note || !open) return;
@@ -122,58 +281,130 @@ export function useEncounter(id: string) {
     return () => clearTimeout(t);
   }, [medKey]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ---- derived review state (a mirror for the screen; the server re-derives everything at /sign) ------------------------
-  const cleared = (i: Item) => i.kind !== "contradiction" && !!i.field && isEmpty(note?.findings[i.field]) && !isEmpty(baseline[i.field]);
-  const live = (note?.review ?? []).filter((i) => BLOCKING.includes(i.kind) && !cleared(i));
-  const openReview = live.filter((i) => !ack.has(itemId(i)));
-  const openAlerts = (note?.alerts ?? []).filter((a) => a.severity === "stop" && !ack.has(a.id));
-  const noAssessment = !!note && isEmpty(note.findings.assessment_text?.trim());
-  const openCount = openReview.length + openAlerts.length + (noAssessment ? 1 : 0);
-  const dirty = open && ((!!note && (edits > 0 || ack.size > 0)) || (!note && transcript.trim().length > 0));
+  // ---- review: what is open, what is confirmed, what is being re-checked -------------------------------------------------------
+  // With server drafts the server's review of the SAVED note is the authority: its items (with the server's own fingerprints and the
+  // actions it allows), which decisions are resolved, and what is still open. Nothing is computed locally except "this is not saved yet".
+  const inSync = mode === "on" && status === "saved" && seq === savedSeqRef.current && reviewSeq === savedSeqRef.current && !!review;
+  type Src = { id: string; kind: string; field: string | null; message: string; fingerprint: string | null; actions: string[]; category: string; blocking: boolean };
+  const FIELDY = (f: string | null) => !!f && FINDING_FIELD.test(f);
+  const meds = JSON.stringify(note?.medications ?? []);
+  const sourceItems: Src[] = mode === "on" && review
+    ? review.items.map((i) => ({ id: i.item_id, kind: i.kind, field: i.field, message: i.message, fingerprint: i.fingerprint, actions: i.actions, category: i.category, blocking: i.blocking }))
+    : [...(note?.review ?? []).map((i) => ({ id: `${i.kind}:${i.field ?? "-"}`, kind: i.kind, field: i.field, message: i.message, fingerprint: null, actions: FIELDY(i.field) ? ["confirm", "correct", "remove"] : ["confirm"], category: FIELDY(i.field) ? "finding" : "other", blocking: BLOCKING.includes(i.kind) })),
+      ...(note?.alerts ?? []).filter((a) => a.severity === "stop").map((a) => ({ id: a.id, kind: "alert", field: null, message: a.message, fingerprint: null, actions: ["confirm"], category: "alert", blocking: true }))];
+  const rows: ReviewRow[] = sourceItems.filter((i) => i.blocking).map((it) => {
+    const d = decisions.find((x) => x.item_id === it.id);
+    const sd = review?.decisions.find((x) => x.item_id === it.id);
+    let state: ItemState = "open";
+    if (mode === "on") { if (d && !inSync) state = "checking"; else if (sd?.status === "resolved") state = "confirmed"; else if (sd?.status === "reopened") state = "reopened"; }
+    else if (d && valid(d, note)) state = "confirmed";
+    else if (d) state = "reopened";
+    else if (it.kind !== "alert" && FIELDY(it.field) && isEmpty(note?.findings[it.field!]) && !isEmpty(baseline[it.field!]) && it.kind !== "contradiction") state = "confirmed";   // old server only: a removed finding has nothing left to question
+    return { ...it, state, decision: d?.decision };
+  });
+  const softItems = sourceItems.filter((i) => !i.blocking);
+  const noAssessment = mode !== "on" && !!note && isEmpty(note.findings.assessment_text?.trim());
+  // The authoritative count when the saved review is current; otherwise a provisional one (and signing waits).
+  const openCount = inSync ? review!.open_items.length + (review!.assessment_missing && !review!.open_items.some((i) => i.kind === "required") ? 1 : 0)
+    : rows.filter((r) => r.state !== "confirmed").length + (noAssessment ? 1 : 0);
+  const checking = mode === "on" && !!note && !inSync && !conflict;
+  const dirty = open && (mode === "on" ? !!note && (seq !== savedSeqRef.current || status === "failed") : (!!note && (edits > 0 || decisions.length > 0)) || (!note && transcript.trim().length > 0));
 
-  // ---- signing -------------------------------------------------------------------------------------------------------
+  const decide = (r: ReviewRow, kind: dr.DecisionKind) => {
+    if (!editable || !note || !r.actions.includes(kind)) return;
+    if (mode === "on" && !(inSync && r.fingerprint)) return;   // the identity of the value is the server's fingerprint of what it last reviewed
+    if (kind === "remove") {   // removal = the value is gone from the note; the decision records that the physician did it on purpose
+      if (r.category !== "finding") return;   // an order, prescription or code line is removed in its own list; the server then drops the item
+      if (FIELDY(r.field)) mutate((n) => ({ ...n, findings: { ...n.findings, [r.field!]: null } }));
+      else return;
+    }
+    const n = noteRef.current!;
+    const d: Decision = { item_id: r.id, decision: kind, fingerprint: r.fingerprint ?? "", scope: kind === "remove" ? "" : r.kind === "alert" ? JSON.stringify(n.medications) : scopeOf(n, r.id) };
+    const ds = [...decRef.current.filter((x) => x.item_id !== r.id), d]; decRef.current = ds; setDecisions(ds); touch();
+    if (mode === "on") setTimeout(() => saveNow(), 0);
+  };
+  const undecide = (r: ReviewRow) => { if (!editable) return; const ds = decRef.current.filter((x) => x.item_id !== r.id); decRef.current = ds; setDecisions(ds); touch(); if (mode === "on") setTimeout(() => saveNow(), 0); };
+  const restore = (field: string) => { if (field in baseline) setField(field, String(baseline[field] ?? "")); };
+
+  // ---- signing -------------------------------------------------------------------------------------------------------------------------
+  // Server drafts: value-bound acknowledgements ({item_id, fingerprint} the server itself reported as resolved), never bare ids.
+  const acknowledgements = () => decRef.current.filter((d) => d.decision !== "remove" && reviewRef.current?.decisions.find((x) => x.item_id === d.item_id)?.status === "resolved").map(({ item_id, fingerprint }) => ({ item_id, fingerprint }));
+  const acknowledged = (): string[] => decRef.current.filter((d) => d.decision !== "remove" && valid(d, noteRef.current)).map((d) => d.item_id);   // old servers only
   const doSign = useCallback(async () => {
-    const n = noteRef.current;
-    if (!n || signing.current || !open || openCount > 0) return;
+    const n0 = noteRef.current;
+    if (!n0 || signing.current || !openRef.current) return;
     signing.current = true; setSign({ status: "submitting" });
-    const c = tm.current;
     try {
-      const r: any = await srv.sign(id, { draft_version: n.draft_version, acknowledged: [...ack], findings: n.findings, billing: n.billing,
-        orders: n.orders, medications: n.medications, follow_up: n.follow_up, fulfilled_recalls: [...(fulfil ?? [])],
+      let working: number | undefined;
+      if (modeRef.current === "on") {
+        // The signature must refer to exactly the content that was saved, reviewed and shown: flush first, then check the server's review of it.
+        const ok = await saveNow();
+        if (!alive.current) return;
+        if (!ok || seqRef.current !== savedSeqRef.current) { setSign({ status: "failed", message: "Your latest edits could not be saved, so nothing was signed. Fix the save problem shown below, then try again." }); return; }
+        const rv = reviewRef.current;
+        if (rv && (rv.open_items.length || rv.assessment_missing)) { setSign({ status: "rejected", problems: [...rv.open_items.map((i) => i.message), ...(rv.assessment_missing ? ["An assessment is required."] : [])] }); return; }
+        working = revisionRef.current;
+      }
+      const n = noteRef.current!, c = tm.current;
+      const r: any = await srv.sign(id, { draft_version: n.draft_version, ...(working ? { acknowledgements: acknowledgements() } : { acknowledged: acknowledged() }), findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications,
+        follow_up: n.follow_up, fulfilled_recalls: [...(fulfilRef.current ?? [])], ...(working ? { working_revision: working } : {}),
         telemetry: { active_seconds: c.active, dictation_seconds: c.dictation, review_seconds: c.review, idle_seconds: c.idle, background_seconds: c.background,
-          open_to_context_ms: c.contextMs, dictation_start_ms: c.startMs, partial_latency_ms: c.partialMs, final_transcript_ms: c.finalMs,
-          structuring_ms: c.structMs, edits, manual_entries: c.manual } });
+          open_to_context_ms: c.contextMs, dictation_start_ms: c.startMs, partial_latency_ms: c.partialMs, final_transcript_ms: c.finalMs, structuring_ms: c.structMs, edits, manual_entries: c.manual } });
       if (!alive.current) return;
-      // Only now (the server's 200) is the visit signed.
-      setSignedHere(true);
+      signedHereRef.current = true; openRef.current = false; setSignedHere(true);   // only now (the server's 200) is the visit signed
       setSign({ status: "signed", claim: `Claim ${r.claim_review?.length ? "sent to billing review (" + r.claim_review.join("; ") + ")" : "queued for submission"}` + (r.recall_due ? `; follow-up due ${r.recall_due}.` : ".") });
-      setNote(null);
-      load(false);
+      setNote(null); load(false);
       srv.nextReady(id).then((x) => alive.current && setNext(x)).catch(() => {});
     } catch (x: any) {
       if (!alive.current) return;
-      const d = x?.detail, problems: string[] | undefined = d?.problems;
-      if (x?.status === 409 && /not the latest/.test(problems?.join(" ") ?? "")) setSign({ status: "stale", message: problems!.join("; ") });
-      else if (x?.status === 409 || x?.status === 422) setSign({ status: "rejected", problems: problems ?? [errText(x)] });
-      else setSign({ status: "failed", message: errText(x) });
+      const e = dr.toError(x), d = x?.detail, problems: string[] | undefined = d?.problems;
+      if (e.code === "working_revision_stale") { setConflict({ kind: "stale_sign", working: e.working, current: e.current_revision }); setStatus("conflict"); setSign({ status: "stale", message: "This visit has a newer saved version than the one on this screen." }); }
+      else if (e.code === "already_signed" || (x?.status === 409 && /already|not open|signed/i.test(String(d))) ) { setSign({ status: "failed", message: "This visit is no longer open for signing (it may have been signed elsewhere). Reload to see its current state." }); }
+      else if (x?.status === 409 && /not the latest/.test(problems?.join(" ") ?? "")) setSign({ status: "stale", message: problems!.join("; ") });
+      else if (x?.status === 409 || x?.status === 422) {
+        setSign({ status: "rejected", problems: problems ?? [errText(x)] });
+        // The server may have found something the screen does not show: ask it for its structured review of what is saved.
+        if (modeRef.current === "on") dr.getDraft(id).then((b) => { if (alive.current && b.review) { reviewRef.current = b.review; setReview(b.review); setReviewSeq(savedSeqRef.current); } }).catch(() => {});
+      } else setSign({ status: "failed", message: errText(x) });
     } finally { signing.current = false; }
-  }, [id, open, openCount, ack, fulfil, edits, load]);
+  }, [id, load, saveNow, edits]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The server holds a newer draft than the one on screen: load it. The physician's own entries on this draft are NOT
-  // merged and NOT applied; they are listed, so they can be re-entered if still right.
-  const reloadLatest = useCallback(async () => {
-    const mine = noteRef.current;
-    const lost: { field: string; value: string | null }[] = mine ? Object.entries(mine.findings).filter(([k, v]) => (v ?? null) !== (baseline[k] ?? null)).map(([field, value]) => ({ field, value })) : [];
+  // ---- conflicts: never merged, never silent ------------------------------------------------------------------------------------------
+  const mineVsTheirs = (w?: dr.Working | null) => (w && noteRef.current ? dr.diffContent(dr.contentOf(noteRef.current, [...(fulfilRef.current ?? [])]), w.content) : []);
+  // Load the server's version. This window's own differing entries are listed (rescued), not applied.
+  const loadServerVersion = useCallback(async () => {
+    const cw = conflictRef.current?.working, cur = noteRef.current;
+    // what this window changed and the loaded version will not contain: against the saved version when there is one, else against the draft it started from
+    const lost = cw ? mineVsTheirs(cw).map((d) => ({ field: d.field, value: d.mine || null }))
+      : cur ? Object.keys(cur.findings).filter((k) => (cur.findings[k] ?? null) !== (baseline[k] ?? null)).map((k) => ({ field: k, value: (cur.findings[k] as string) ?? null })) : [];
     const e = await load(false);
     if (!e || !alive.current) return;
-    const d = [...(e.notes ?? [])].reverse().find((n: any) => n.kind === "ai_draft");
-    if (d && ["queued", "in-progress"].includes(e.status)) {
-      setBaseline({ ...d.content.findings }); setNote({ ...d.content, draft_version: d.version, sent_to_llm: d.content.sent_to_llm ?? "" });
-      setAck(new Set()); setEdits(0); setRescued(lost); setSign({ status: "idle" });
-    }
-  }, [load, baseline]);
+    if (!["queued", "in-progress"].includes(e.status)) { setConflict(null); setSign({ status: "idle" }); return; }
+    try {
+      const body: dr.DraftBody | null = modeRef.current === "on" ? await dr.getDraft(id) : null;
+      const d = [...(e.notes ?? [])].reverse().find((n: any) => n.kind === "ai_draft");
+      if (!d) return;
+      let n: Note = { ...d.content, draft_version: d.version, sent_to_llm: d.content.sent_to_llm ?? "" }; let ds: Decision[] = [];
+      pending.current = null;
+      if (body?.working && !body.stale_source) { const a = applyWorking(n, body.working, body); n = a.n; ds = a.ds; }
+      else { setReview(null); reviewRef.current = null; if (body?.working) revisionRef.current = body.working.revision; }
+      setBaseline({ ...d.content.findings }); noteRef.current = n; setNote(n); setDecisions(ds); decRef.current = ds; setEdits(0); 
+      const fromServer = !!(body?.working && !body.stale_source);
+      seqRef.current++; setSeq(seqRef.current); savedSeqRef.current = fromServer ? seqRef.current : -1; setReviewSeq(fromServer ? seqRef.current : -1);
+      setStatus(modeRef.current !== "on" ? "none" : fromServer ? "saved" : "modified"); setConflict(null); setSign({ status: "idle" }); setRescued(lost);
+      setStaleSource(body?.working && body.stale_source ? { working: body.working, mine: dr.diffContent(body.working.content, dr.contentOf(n, [])) } : null);
+      if (modeRef.current === "on" && !fromServer) { setTimeout(() => saveNow(), 0); }   // a new AI draft: its first working copy
+    } catch (x) { setSyncError({ message: dr.toError(x).message, retryable: true }); }
+  }, [id, load, saveNow, baseline]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // Explicit choice: keep THIS window's content and save it over the newer saved version.
+  const overwriteServer = () => { const c = conflictRef.current; if (!c || c.current == null) return; revisionRef.current = c.current; pending.current = null; setConflict(null); conflictRef.current = null; setStatus("modified"); seqRef.current++; setSeq(seqRef.current); setSign({ status: "idle" }); setTimeout(() => saveNow(), 0); };
+  const retrySave = () => { retries.current = 0; saveNow(); };
+  const saveAndExit = async () => { const ok = await saveNow(); if (ok && alive.current) go("/worklist"); return ok; };
+  const reloadLatest = loadServerVersion;
 
   const addAmendment = async (text: string) => { await srv.amend(id, text); await load(false); };
-  return { me, provider, enc, loadError, open, secs, transcript, setText, onCommit, setListening, tm, note, baseline, ack, edits, gen, sign, fulfil, setFulfil,
-    rescued, setRescued, next, editable, setField, upd, toggle, structure, doSign, reloadLatest, load, addAmendment, live, openReview, openAlerts, noAssessment, openCount, dirty, cleared };
+  return { me, provider, enc, loadError, open, secs, transcript, setText, onCommit, setListening, tm, note, baseline, edits, gen, sign, fulfil, setFulfil,
+    rescued, setRescued, next, editable, setField, upd, structure, doSign, reloadLatest, load, addAmendment,
+    rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
+    mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign };
 }

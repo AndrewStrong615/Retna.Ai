@@ -1,0 +1,54 @@
+// Adapter for the server's physician working drafts (PR 76: GET/PUT /encounters/{id}/physician-draft; contract in
+// ehr/backend/docs/PHYSICIAN_DRAFT_API.md). The ONLY place that knows these routes. Capability is detected, not assumed:
+// a server without the routes answers 404 with a plain "Not Found" (no `code`), and the workspace then runs without server
+// persistence (honestly labelled) exactly as before. Nothing is stored in the browser.
+import { api } from "@/lib/api";
+import type { Findings, Item, Note } from "./model";
+
+export type Content = { findings: Findings; billing: Note["billing"]; orders: Note["orders"]; medications: Note["medications"]; follow_up: string | null; fulfilled_recalls: string[] };
+export type DecisionKind = "confirm" | "correct" | "remove";
+export type SItem = Item & { item_id: string; fingerprint: string; blocking: boolean; actions: DecisionKind[]; category: string };
+export type SDecision = { item_id: string; decision: DecisionKind; fingerprint: string; status?: "resolved" | "reopened" };
+export type ServerReview = { items: SItem[]; decisions: SDecision[]; open_items: Item[]; assessment_missing: boolean };
+export type Working = { revision: number; source_draft_version: number; content: Content; review_decisions: SDecision[]; updated_at: string; updated_by: string };
+export type DraftBody = { encounter_id: string; encounter_status: string; latest_source_draft_version: number | null; working: Working | null; stale_source: boolean; review: ServerReview | null; replayed?: boolean };
+export type ConflictCode = "revision_conflict" | "source_draft_changed" | "already_signed" | "request_id_reused" | "invalid_review_decisions" | "working_revision_stale" | "review_required" | "forbidden" | "no_ai_draft" | "not_found";
+export type DraftError = { code: ConflictCode | "network" | "server" | "unavailable"; message: string; retryable: boolean; current_revision?: number; working?: Working | null; latest_source_draft_version?: number; problems?: string[]; review?: { items: SItem[]; rejected_acknowledgements?: { item_id: string; reason: string }[] } };
+
+
+export const uuid = () => {
+  const b = crypto.getRandomValues(new Uint8Array(16)); b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+};
+
+// Turn whatever api() threw into the server's structured error. Only `detail.code` (a machine value) is read, never message text.
+export function toError(x: any): DraftError {
+  const d = x?.detail, status: number | undefined = x?.status;
+  if (d && typeof d === "object" && typeof d.code === "string") {
+    const map: Record<string, ConflictCode> = { revision_conflict: "revision_conflict", source_draft_changed: "source_draft_changed", already_signed: "already_signed", request_id_reused: "request_id_reused",
+      invalid_review_decisions: "invalid_review_decisions", review_required: "review_required", working_revision_stale: "working_revision_stale", not_encounter_provider: "forbidden", no_ai_draft: "no_ai_draft", encounter_not_found: "not_found" };
+    return { code: map[d.code] ?? "server", message: d.message ?? "The server refused the request.", retryable: false, current_revision: d.current_revision, working: d.working, latest_source_draft_version: d.latest_source_draft_version, problems: d.problems, review: d.review };
+  }
+  if (status === 401 || status === 403) return { code: "forbidden", message: x?.message ?? "Not allowed.", retryable: false };
+  if (status === 404 || status === 405) return { code: "unavailable", message: "The server has no physician-draft service.", retryable: false };
+  if (status === 422) return { code: "server", message: "The server refused the content as invalid.", retryable: false, problems: Array.isArray(d) ? d.map((p: any) => p?.msg).filter(Boolean) : undefined };
+  // no answer, a gateway error or a 5xx: the outcome is UNKNOWN (the save may or may not have been stored)
+  return { code: status ? "server" : "network", message: x?.message ?? "The server could not be reached.", retryable: true };
+}
+
+export const getDraft = (id: string, background = false) => api<DraftBody>(`/encounters/${id}/physician-draft`, { background });
+export const putDraft = (id: string, body: { source_draft_version: number; expected_revision: number; request_id: string; content: Content; review_decisions: { item_id: string; decision: DecisionKind; fingerprint: string }[] }) =>
+  api<DraftBody>(`/encounters/${id}/physician-draft`, { method: "PUT", body });
+
+export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+// The part of a note a working draft keeps.
+export const contentOf = (n: Note, fulfilled: string[]): Content => ({ findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications, follow_up: n.follow_up, fulfilled_recalls: fulfilled });
+// Field-by-field difference between two contents, for showing a conflict without merging it.
+export function diffContent(mine: Content, theirs: Content): { field: string; mine: string; theirs: string }[] {
+  const out: { field: string; mine: string; theirs: string }[] = [];
+  const s = (v: unknown) => (v == null || v === "" ? "" : typeof v === "string" ? v : JSON.stringify(v));
+  for (const k of new Set([...Object.keys(mine.findings), ...Object.keys(theirs.findings)])) if (s(mine.findings[k]) !== s(theirs.findings[k])) out.push({ field: k.replace(/_/g, " "), mine: s(mine.findings[k]), theirs: s(theirs.findings[k]) });
+  for (const k of ["follow_up", "medications", "orders", "billing"] as const) if (!sameJson(mine[k], theirs[k])) out.push({ field: k.replace(/_/g, " "), mine: s(mine[k]), theirs: s(theirs[k]) });
+  return out;
+}

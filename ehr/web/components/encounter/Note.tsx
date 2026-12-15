@@ -3,7 +3,7 @@
 // then the exam OD/OS. Each entry keeps its source reachable ("Source" shows the dictated words or your edit) without a
 // badge on every row. Editing never resolves a warning: the physician confirms each one, and the server re-checks at Sign.
 import { useState } from "react";
-import { BLOCKING, EXAM, isEmpty, itemId, KIND_WORDS, type Findings, type Item, type Note } from "@/lib/encounter/model";
+import { BLOCKING, EXAM, isEmpty, KIND_WORDS, type Findings, type Note } from "@/lib/encounter/model";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { EYE } from "@/components/Shell";
 
@@ -18,41 +18,61 @@ function Source({ k, note, baseline, edited }: { k: string; note: Note; baseline
     </details>);
 }
 
+const FIELD_RX = /^[a-z_]+_(od|os)$|^(eom|assessment_text|plan_text)$/;
+const STATE_WORDS: Record<string, string> = { confirmed: "Confirmed", reopened: "Changed since you confirmed: confirm again", checking: "Checking your latest edit…" };
+
 export function NoteColumn({ w }: { w: E }) {
-  const { note, baseline, ack, toggle, setField, upd, editable, live, openAlerts, noAssessment, cleared } = w;
+  const { note, baseline, setField, upd, editable, rows, noAssessment, openCount, decide, undecide, restore, checking, mode, review } = w;
   const [all, setAll] = useState(false);
   if (!note) return null;
-  const flagged = new Set(live.filter((i) => !ack.has(itemId(i))).map((i) => i.field));
-  const rows = EXAM.filter(([k]) => all || note.findings[`${k}_od`] || note.findings[`${k}_os`] || flagged.has(`${k}_od`) || flagged.has(`${k}_os`));
+  const flagged = new Set(rows.filter((r) => r.state !== "confirmed" && r.field).map((r) => r.field!));
+  const exam = EXAM.filter(([k]) => all || note.findings[`${k}_od`] || note.findings[`${k}_os`] || flagged.has(`${k}_od`) || flagged.has(`${k}_os`));
   const edited = (k: string) => (note.findings[k] ?? null) !== (baseline[k] ?? null);
-  const items: (Item & { id: string; blocking: boolean })[] = [
-    ...note.review.map((i) => ({ ...i, id: itemId(i), blocking: BLOCKING.includes(i.kind) && !cleared(i) })),
-    ...note.alerts.filter((a) => a.severity === "stop").map((a) => ({ kind: "alert", field: null, message: a.message, id: a.id, blocking: true }))];
-  const need = items.filter((i) => i.blocking);
   const evidence = (f: string | null) => (f ? note.evidence.filter((e) => e.field === f).map((e) => e.quote).join(" | ") : "");
-  const left = need.filter((i) => !ack.has(i.id)).length + (noAssessment ? 1 : 0);
+  const soft = w.softItems;
+  const focus = (f: string | null, cat?: string) => { if (cat && cat !== "finding" && cat !== "alert") { const d = document.getElementById("extras") as HTMLDetailsElement | null; if (d) { d.open = true; d.scrollIntoView({ block: "center" }); } return; } const el = f ? document.getElementById("f-" + f) : null; if (el) (el as HTMLElement).focus(); };
+  const total = rows.length;
+  const left = openCount;
+  const complete = !checking && left === 0 && mode !== "unknown";
   return (
     <div className="col-note" data-testid="note">
       <section className={"card " + (left ? "need" : "")} aria-labelledby="rv-h" data-testid="review">
-        <div className="row between"><h2 id="rv-h">{left ? `Needs your review (${left})` : need.length ? "Review complete" : "Nothing flagged"}</h2>
+        <div className="row between"><h2 id="rv-h" data-testid="review-title">{checking ? `Review (checking your latest edit…)` : left ? `Needs your review (${left})` : total ? "Review complete" : "Nothing flagged"}</h2>
           <span className="src" title="What produced this draft">{note.simulated ? "Simulated draft: keyword parser, not AI" : note.model} · draft v{note.draft_version}</span></div>
-        {need.map((i) => (
-          <div key={i.id} className={"rv " + (ack.has(i.id) ? "done" : "")} data-testid="review-item" data-open={!ack.has(i.id)}>
-            <div><span className="kind">{KIND_WORDS[i.kind] ?? "Alert"}</span> {i.field && <span className="src">{i.field.replace(/_/g, " ")}</span>}
-              <div>{i.message}</div>{evidence(i.field) && <q>Dictated: “{evidence(i.field)}”</q>}</div>
-            <label className="row" style={{ color: "inherit", gap: 8, fontSize: 15 }}>
-              <input type="checkbox" style={{ width: 26, minHeight: 26 }} checked={ack.has(i.id)} disabled={!editable} onChange={() => toggle(i.id)} aria-label={`Confirm: ${i.message}`} /> {ack.has(i.id) ? "Confirmed" : "Confirm"}</label>
-          </div>))}
+        {rows.map((r) => {
+          const isF = !!r.field && FIELD_RX.test(r.field) && r.category === "finding", cur = r.field ? note.findings[r.field] : undefined, was = r.field ? baseline[r.field] : undefined;
+          const changed = isF && r.field ? edited(r.field) : false;
+          const done = r.state === "confirmed";
+          const canAct = editable && !(mode === "on" && !(w.inSync && r.fingerprint));
+          return (
+          <div key={r.id} className={"rv " + (done ? "done" : "")} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
+            <div><span className="kind">{KIND_WORDS[r.kind] ?? "Review"}</span> {r.field && <span className="src">{r.field.replace(/_/g, " ")}</span>}
+              <div>{r.message}</div>
+              {isF && <div className="muted">{changed ? <>Your entry: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b> · draft said: {isEmpty(was) ? "(nothing)" : String(was)}</> : <>Current: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b></>}</div>}
+              {STATE_WORDS[r.state] && <div className={r.state === "reopened" ? "warn" : "muted"} data-testid="item-state">{STATE_WORDS[r.state]}{done && r.decision ? ` (${r.decision === "remove" ? "removed" : r.decision === "correct" ? "your correction" : "as dictated"})` : ""}</div>}
+              {evidence(r.field) && <details className="why"><summary>Inspect evidence</summary>Dictated: “{evidence(r.field)}”</details>}</div>
+            <div className="acts">
+              {done ? <button onClick={() => undecide(r)} disabled={!editable} data-testid="undo-confirm">Undo</button> : <>
+                {r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className="primary" disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{changed ? "Confirm my correction" : "Confirm as dictated"}</button> : null}
+                {(isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => focus(r.field, r.category)} data-testid="edit-item">{isF ? "Edit field" : "Edit below"}</button>}
+                {isF && changed && <button disabled={!editable} onClick={() => restore(r.field!)} data-testid="restore-item">Restore draft value</button>}
+                {r.actions.includes("remove") && r.category === "finding" && !isEmpty(cur) && <button disabled={!canAct} onClick={() => decide(r, "remove")} data-testid="remove-item">Remove this finding</button>}
+              </>}
+            </div>
+          </div>); })}
         {noAssessment && <p className="warn" style={{ margin: "6px 0 0" }} data-testid="need-assessment">An assessment is required before signing.</p>}
-        {items.filter((i) => !i.blocking).map((i) => <p key={i.id} className="muted" style={{ margin: "4px 0 0" }}>{i.message}</p>)}
+        {mode === "off" && <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>The server cannot keep your draft yet, so confirmations are kept on this screen only and the server re-checks everything at Sign.</p>}
+        {soft.map((i) => <p key={i.id} className="muted" style={{ margin: "4px 0 0" }}>{i.message}</p>)}
         {note.problems.map((p) => <p key={p} className="bad" style={{ margin: "6px 0 0" }}>Fix before signing: {p}</p>)}
+        {complete && <span className="sr" data-testid="review-complete">complete</span>}
+        {review && !checking && mode === "on" && left === 0 && total > 0 && <p className="ok" style={{ margin: "6px 0 0" }}>The server confirms nothing is left open.</p>}
       </section>
 
       <section className="card" aria-label="Assessment and plan">
         <div className="ap">
           {(["assessment_text", "plan_text"] as const).map((k) => (
-            <div key={k}><label htmlFor={k}>{k === "assessment_text" ? "Assessment" : "Plan"}</label>
-              <textarea id={k} className={edited(k) ? "edited" : ""} value={note.findings[k] ?? ""} disabled={!editable} onChange={(e) => setField(k, e.target.value)} />
+            <div key={k}><label htmlFor={"f-" + k}>{k === "assessment_text" ? "Assessment" : "Plan"}</label>
+              <textarea id={"f-" + k} className={edited(k) ? "edited" : ""} value={note.findings[k] ?? ""} disabled={!editable} onChange={(e) => setField(k, e.target.value)} onBlur={w.flush} />
               {(edited(k) || evidence(k)) && <Source k={k} note={note} baseline={baseline} edited={edited(k)} />}</div>))}
         </div>
         <div className="rowx" style={{ marginTop: 6 }}><label htmlFor="fu" style={{ margin: 0 }}>Follow-up</label>
@@ -61,19 +81,19 @@ export function NoteColumn({ w }: { w: E }) {
 
       <section className="card" aria-label="Examination">
         <div className="row between"><h2>Examination</h2><button className="link" onClick={() => setAll(!all)}>{all ? "Show dictated fields only" : "Show all exam fields"}</button></div>
-        {rows.length === 0 && <p className="muted">No exam findings were dictated.</p>}
+        {exam.length === 0 && <p className="muted">No exam findings were dictated.</p>}
         <table className="exam"><thead><tr><th /><th><span className="eyeb od">OD</span> right</th><th><span className="eyeb os">OS</span> left</th></tr></thead>
-          <tbody>{rows.map(([k, label, seg], n) => (
-            <tr key={k}><td>{(n === 0 || rows[n - 1][2] !== seg) && <div className="src" style={{ margin: 0 }}>{seg}</div>}{label}</td>
+          <tbody>{exam.map(([k, label, seg], n) => (
+            <tr key={k}><td>{(n === 0 || exam[n - 1][2] !== seg) && <div className="src" style={{ margin: 0 }}>{seg}</div>}{label}</td>
               {["od", "os"].map((e) => { const key = `${k}_${e}`;
-                return <td key={e}><input value={note.findings[key] ?? ""} placeholder="not examined" disabled={!editable} aria-label={`${label} ${e.toUpperCase()}`}
-                  className={flagged.has(key) ? "hot" : edited(key) ? "edited" : ""} onChange={(ev) => setField(key, ev.target.value)} />
+                return <td key={e}><input id={"f-" + key} value={note.findings[key] ?? ""} placeholder="not examined" disabled={!editable} aria-label={`${label} ${e.toUpperCase()}`}
+                  className={flagged.has(key) ? "hot" : edited(key) ? "edited" : ""} onChange={(ev) => setField(key, ev.target.value)} onBlur={w.flush} />
                   {(edited(key) || evidence(key)) && <Source k={key} note={note} baseline={baseline} edited={edited(key)} />}</td>; })}
             </tr>))}</tbody></table>
         {note.findings.eom && <p><b>Motility:</b> {note.findings.eom}</p>}
       </section>
 
-      <details className="card extras"><summary>Orders, prescriptions and codes <span className="src">prepared from the plan; created when you sign</span></summary>
+      <details className="card extras" id="extras"><summary>Orders, prescriptions and codes <span className="src">prepared from the plan; created when you sign</span></summary>
         {note.medications.map((m, i) => (
           <div key={"m" + i} className="rowx"><span className="chip">Rx</span>
             <input style={{ flex: 2, minWidth: 140 }} value={m.name} aria-label="Medication" disabled={!editable} onChange={(e) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, name: e.target.value } : x) }))} />
