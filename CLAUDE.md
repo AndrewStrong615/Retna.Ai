@@ -482,6 +482,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   per revision in `imaging_reads` (`kind` read | no_images), so identical words after a re-review are allowed; all
   images removed -> `POST /imaging/{id}/resolve-no-images` (provider, reason) = `resolved_no_images`, then signing
   works. `tests/test_imaging_reads.py`.
+  PR 72 final round: reads / resolution / removal / identity reasons trimmed (Unicode whitespace + zero-width, `app/textcheck.py`)
+  before length checks, stored trimmed; DB `imaging_text_ok` refuses blank or untrimmed new text (pre-014 reads kept).
+  `tests/test_imaging_text.py`.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,

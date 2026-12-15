@@ -580,8 +580,15 @@ def test_upgrade_from_013_backfills_patients_and_keeps_locks(env):
                            "RETURNING encounter_id", (clinic, pid, prov)).fetchone()[0]
         sid = conn.execute("INSERT INTO imaging_studies (clinic_id, encounter_id, kind, eye, interpretation) VALUES "
                            "(%s, %s, 'oct_macula', 'OS', 'CME OS') RETURNING study_id", (clinic, eid)).fetchone()[0]
+        # a read written before 014 with surrounding whitespace: history, kept exactly as written by the upgrade
+        legacy = conn.execute("INSERT INTO imaging_studies (clinic_id, encounter_id, kind, eye, interpretation) VALUES "
+                              "(%s, %s, 'fundus_photo', 'OD', '  Legacy read\n') RETURNING study_id",
+                              (clinic, eid)).fetchone()[0]
         conn.execute("UPDATE encounters SET status = 'signed', signed_at = now() WHERE encounter_id = %s", (eid,))
     migrate.migrate(url)
+    with psycopg.connect(url) as conn:
+        assert conn.execute("SELECT s.interpretation, r.interpretation FROM imaging_studies s JOIN imaging_reads r "
+                            "USING (study_id) WHERE study_id = %s", (legacy,)).fetchone() == ("  Legacy read\n",) * 2
     with psycopg.connect(url) as conn:
         row = conn.execute("SELECT patient_id, eye, interpretation, provenance FROM imaging_studies WHERE study_id = %s",
                            (sid,)).fetchone()

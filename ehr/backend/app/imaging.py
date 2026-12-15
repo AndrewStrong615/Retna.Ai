@@ -38,6 +38,7 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import audit, auth, config, db, dicom, imaging_cleanup, storage
+from .textcheck import required_text, trim
 from .main import app as router, conn_for   # routes are registered on the app itself (one route table)
 
 VIEW = ("provider", "technician", "admin")
@@ -181,7 +182,7 @@ def review(conn, user, study_id, revision, interpretation=None, reason=None):
 
 class ResolveIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    reason: str = Field(min_length=5, max_length=500)
+    reason: required_text(5, 500)   # trimmed, then at least 5 characters (textcheck.py)
     image_revision: int = Field(ge=0)
 
 
@@ -479,7 +480,7 @@ async def upload(study_id: UUID, request: Request, eye: EYES | None = None, repl
     stays out of access logs)."""
     try:
         token = request.headers.get("x-identity-confirmation")
-        reason = unquote(request.headers.get("x-identity-confirmation-reason") or "").strip()
+        reason = trim(unquote(request.headers.get("x-identity-confirmation-reason") or ""))
         if token and not 5 <= len(reason) <= 500:
             raise HTTPException(422, "say why you are sure this file is this patient's (5 to 500 characters)")
         ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -565,7 +566,7 @@ def content(token: str):
 
 class RemoveIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    reason: str = Field(min_length=3, max_length=500)
+    reason: required_text(3, 500)   # trimmed, then at least 3 characters (textcheck.py)
 
 
 @router.post("/imaging/instances/{instance_id}/remove")

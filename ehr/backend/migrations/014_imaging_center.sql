@@ -17,6 +17,15 @@
 --    study (an upload that started before signing may still finish or fail).
 -- 5. Identifiers are unique per clinic: a Study / Series / SOP Instance UID can never land on two patients.
 
+-- 0. Required clinical text (a read, a no-image resolution reason, a removal reason) must say something: no blank
+--    text and no surrounding whitespace stored. Same rule and same character list as the API (app/textcheck.py EDGE):
+--    every Unicode whitespace character (Python's str.isspace) plus zero-width space, word joiner and byte-order mark,
+--    trimmed at both ends only. The API trims before storing; here, text that is blank or still has those characters at
+--    either end is refused. Applies to NEW writes only: reads recorded before 014 are kept exactly as written.
+CREATE FUNCTION imaging_text_ok(t text, lo integer, hi integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+  SELECT t IS NULL OR (t = btrim(t, U&'\0009\000A\000B\000C\000D\001C\001D\001E\001F\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\200B\2060\FEFF') AND char_length(t) BETWEEN lo AND hi)
+$$;
+
 -- 1. studies -------------------------------------------------------------------------------------------------------
 ALTER TABLE encounters ADD CONSTRAINT encounters_patient_key UNIQUE (encounter_id, patient_id, clinic_id);
 
@@ -123,7 +132,7 @@ CREATE TABLE imaging_instances (
                        CHECK (status IN ('uploading', 'stored', 'failed', 'replaced', 'deleted')),
   failure              text,
   replaces_instance_id uuid REFERENCES imaging_instances,
-  removed_reason       text CHECK (length(removed_reason) BETWEEN 3 AND 500),
+  removed_reason       text CHECK (imaging_text_ok(removed_reason, 3, 500)),
   removed_by           uuid REFERENCES users,
   removed_at           timestamptz,
   created_by           uuid NOT NULL REFERENCES users,
@@ -294,7 +303,7 @@ GRANT EXECUTE ON FUNCTION imaging_cleanup_due(integer) TO ehr_worker;
 ALTER TABLE imaging_studies
   ADD COLUMN image_revision integer NOT NULL DEFAULT 0,
   ADD COLUMN read_revision integer,                     -- the revision the current review event covered
-  ADD COLUMN no_images_reason text CHECK (length(no_images_reason) BETWEEN 5 AND 500),
+  ADD COLUMN no_images_reason text CHECK (imaging_text_ok(no_images_reason, 5, 500)),
   ADD COLUMN read_outdated_at timestamptz,
   ADD COLUMN read_outdated_reason text CHECK (length(read_outdated_reason) <= 200),
   ADD CHECK (read_outdated_at IS NULL OR read_revision IS NOT NULL),
@@ -319,7 +328,7 @@ CREATE TABLE imaging_reads (
   study_id       uuid NOT NULL,
   kind           text NOT NULL DEFAULT 'read' CHECK (kind IN ('read', 'no_images')),
   interpretation text,
-  reason         text,
+  reason         text CHECK (imaging_text_ok(reason, 5, 500)),
   image_revision integer NOT NULL,   -- the image set reviewed
   reviewed_by    uuid REFERENCES users,
   reviewed_at    timestamptz,
@@ -384,6 +393,9 @@ BEGIN
         OR (NEW.image_revision > 0       -- revision 0 = nothing was ever uploaded: read at the device, as before
             AND NOT EXISTS (SELECT 1 FROM imaging_instances WHERE study_id = NEW.study_id AND status = 'stored')) THEN
     RAISE EXCEPTION 'a read needs stored images once images were uploaded' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NOT imaging_text_ok(NEW.interpretation, 1, 2000) THEN   -- a new read is never blank (older reads stay as written)
+    RAISE EXCEPTION 'a read must contain text, without surrounding whitespace' USING ERRCODE = 'check_violation';
   END IF;
   NEW.read_outdated_at := NULL;
   NEW.read_outdated_reason := NULL;

@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import re
 
 from . import audit, auth, cds, clearinghouse, coding, config, db, deid, erx, scribe, signing, storage, worker, x12
+from .textcheck import required_text
 
 
 @asynccontextmanager
@@ -1327,7 +1328,7 @@ def order_imaging(encounter_id: UUID, body: ImagingIn, user=Depends(auth.current
 
 
 class ReadIn(BaseModel):
-    interpretation: str = Field(min_length=1, max_length=2000)
+    interpretation: required_text(1, 2000)   # trimmed, then checked: never blank (textcheck.py)
     image_revision: int = Field(ge=0)   # the image set the viewer showed (GET /imaging/{id} -> image_revision)
 
 

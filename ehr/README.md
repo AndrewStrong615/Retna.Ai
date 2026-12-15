@@ -311,6 +311,12 @@ for a new image set. When every image of a read study is removed, the provider c
 `resolved_no_images`, the earlier read and the removal reasons stay, no read is made up, and only then can the visit
 sign. A study read at the device with nothing ever uploaded (revision 0) can still be read as before.
 
+Required imaging text is never blank (PR 72 final round): a read, a no-image resolution reason (5+ characters), a
+removal reason (3+) and an identity-confirmation reason (5+) are trimmed at both ends (every Unicode whitespace
+character plus zero-width space, word joiner and byte-order mark: `app/textcheck.py`) before their length is checked,
+and the trimmed text is stored; inner line breaks and spacing are kept. The database refuses blank or untrimmed text
+written directly (`imaging_text_ok`, same character list); reads recorded before migration 014 are kept as written.
+
 Signing and images: a visit is signed with exactly the images stored at that moment. Signing is refused while an image
 of the visit is still uploading ("wait until it is stored, then sign"); once signed, nothing can be added, finish
 uploading, be replaced or removed. The database enforces it race-free (the image trigger locks the encounter row FOR
