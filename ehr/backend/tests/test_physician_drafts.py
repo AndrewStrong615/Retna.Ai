@@ -121,13 +121,8 @@ def test_review_decisions_are_checked_and_reopen_when_the_value_changes(env, h):
     fp3 = next((i["fingerprint"] for i in probe.json()["review"]["items"] if i["item_id"] == iid), None)
     assert fp3 is None and probe.json()["review"]["open_items"] == []      # removed: nothing about it can be wrong
     rm = save(c, h, eid, body, expected=5, edit={field: None},
-              decisions=[{"item_id": iid, "decision": "remove", "fingerprint": _fp_none()}])
+              decisions=[{"item_id": iid, "decision": "remove", "fingerprint": "0"}])
     assert rm.status_code == 200 and rm.json()["review"]["decisions"][0]["status"] == "resolved"
-
-
-def _fp_none():
-    from app.physician_drafts import _fingerprint
-    return _fingerprint({"x": None}, "uncertain:x")
 
 
 def test_stale_revision_changed_source_and_unknown_fields(env, h):

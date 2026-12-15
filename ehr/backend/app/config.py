@@ -16,6 +16,9 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")          # role ehr_app (RLS a
 WORKER_DATABASE_URL = os.environ.get("WORKER_DATABASE_URL", "")  # role ehr_worker: billing worker only (RLS applies)
 OWNER_DATABASE_URL = os.environ.get("OWNER_DATABASE_URL", "")  # migrations + seed only
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
+# Old-protocol review confirmations (bare ids in /sign `acknowledged`): honored only for a visit with no working draft.
+# They cannot say which value was confirmed; set EHR_LEGACY_UNBOUND_ACK=0 to refuse them everywhere.
+LEGACY_UNBOUND_ACK = os.environ.get("EHR_LEGACY_UNBOUND_ACK", "1") != "0"
 ACCESS_MINUTES = 15   # short-lived session token
 PENDING_MINUTES = 5   # token between password and MFA code
 

@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import re
 
-from . import audit, auth, cds, clearinghouse, coding, config, db, deid, erx, scribe, signing, storage, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, db, deid, erx, scribe, signing, storage, worker, x12
 from .textcheck import required_text
 
 
@@ -764,7 +764,7 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     provisional=true (while the physician is still talking): the draft is returned for display only, marked
     provisional, and nothing is stored, so it can never be signed. Otherwise it is stored as a note version with the
     original dictation; no clinical field changes until /sign."""
-    e = _own_open_encounter(conn, encounter_id, user)
+    e = _own_open_encounter(conn, encounter_id, user, lock=False)   # no lock across the (slow) AI call: see below
     audit.read(conn, "patients", [e], "patient_id")   # name/DOB read to mask them
     f = conn.execute("SELECT va_sc_od, va_sc_os, va_cc_od, va_cc_os, iop_od, iop_os FROM clinical_findings "
                      "WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
@@ -789,6 +789,11 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
            "total_charges": scribe.total_charges(result.billing, e["date_of_service"]), **meta}
     if provisional:
         return {"sent_to_llm": masked, "baseline": baseline, "provisional": True, "draft_version": None, **out}
+    # Only now, for the short write, take the encounter lock (same order as sign and physician-draft saves) and look
+    # again: the visit may have been signed while the model was working; the version is numbered under the lock.
+    now = conn.execute("SELECT status FROM encounters WHERE encounter_id = %s FOR UPDATE", (encounter_id,)).fetchone()
+    if now["status"] not in ("queued", "in-progress"):
+        raise HTTPException(409, "encounter already signed")
     version = conn.execute("SELECT coalesce(max(version), 0) + 1 AS v FROM notes WHERE encounter_id = %s",
                            (encounter_id,)).fetchone()["v"]
     conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) "
@@ -830,6 +835,13 @@ class Telemetry(BaseModel):
     manual_entries: int = Field(0, ge=0, le=10000)
 
 
+class Ack(BaseModel):
+    """A confirmation of ONE review item as it looked: `fingerprint` is copied from the item the server sent."""
+    model_config = ConfigDict(extra="forbid")
+    item_id: str = Field(max_length=120)
+    fingerprint: str = Field(max_length=32)
+
+
 class SignIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     draft_version: int                # the AI draft the physician reviewed; must be the latest one
@@ -839,7 +851,8 @@ class SignIn(BaseModel):
     medications: list[scribe.MedDraft] = []
     follow_up: str | None = Field(None, max_length=500)
     working_revision: int | None = Field(None, ge=1)   # the saved working draft (physician-draft) this signature is based on
-    acknowledged: list[str] = Field([], max_length=200)   # review item / alert ids the physician explicitly confirmed
+    acknowledgements: list[Ack] = Field([], max_length=200)   # value-bound confirmations (see review_protocol.py)
+    acknowledged: list[str] = Field([], max_length=200)   # OLD protocol: bare ids; ignored once a working draft exists
     fulfilled_recalls: list[UUID] = Field([], max_length=20)   # open recalls of this patient that this visit completes
     telemetry: Telemetry | None = None
 
@@ -876,7 +889,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                                                f"{draft['version']}); review the latest draft"]})
     # A saved working draft of THIS AI draft must be named: a client that never saw it (legacy, or an old tab) cannot
     # sign over the physician's saved edits. No working draft (or one made on an older AI draft) -> as before.
-    wd = conn.execute("SELECT revision, source_draft_version, content FROM physician_drafts WHERE encounter_id = %s "
+    wd = conn.execute("SELECT revision, source_draft_version, content, review_decisions FROM physician_drafts WHERE encounter_id = %s "
                       "ORDER BY revision DESC LIMIT 1", (encounter_id,)).fetchone()
     if wd and wd["source_draft_version"] == draft["version"] and body.working_revision != wd["revision"]:
         raise HTTPException(409, {"code": "working_revision_stale", "message": "this visit has a saved working draft "
@@ -888,14 +901,30 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     ai = scribe.ScribeResult(**{k: draft["content"][k] for k in scribe.ScribeResult.model_fields if k in draft["content"]})
     masked = deid.mask(draft["transcript"], e["first_name"], e["last_name"], e["dob"])
     on_file = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
-    r = signing.review_final(ai, body.findings, masked, on_file, body.acknowledged)
     lists = chart_lists(conn, pid, active_only=True)
     stops = [a for a in cds.alerts(lists["allergies"], lists["problems"], [m.model_dump() for m in body.medications])
              if a["severity"] == "stop"]
-    stop_acked = {a["id"]: a["message"] for a in stops if a["id"] in body.acknowledged}
-    still_open = r["required"] + r["open"] + [a["message"] for a in stops if a["id"] not in stop_acked]
-    if still_open:
-        raise HTTPException(422, {"problems": ["resolve before signing: " + m for m in still_open]})
+    # Review of the EXACT submitted note (review_protocol.py): a confirmation counts only for the value it was made
+    # about. Saved confirmations of the current working draft count too, but only where their fingerprint still equals
+    # the server's fingerprint for the submitted content. Bare `acknowledged` ids are the old protocol: ignored once a
+    # working draft of this AI draft exists (they cannot say WHICH value was confirmed), else accepted if allowed.
+    live_wd = wd and wd["source_draft_version"] == draft["version"]
+    acks = [(a.item_id, a.fingerprint) for a in body.acknowledgements]
+    if live_wd:
+        acks += [(d["item_id"], d["fingerprint"]) for d in wd["review_decisions"] if d["decision"] in ("confirm", "correct")]
+    legacy = [] if live_wd or not config.LEGACY_UNBOUND_ACK else body.acknowledged
+    rv = review_protocol.evaluate(
+        encounter_id=encounter_id, source_version=draft["version"], working_revision=wd["revision"] if live_wd else None,
+        ai=ai, masked=masked, on_file=on_file, findings=body.findings, billing=body.billing, orders=body.orders,
+        medications=body.medications, follow_up=body.follow_up, stops=stops, acks=acks, legacy_ids=legacy)
+    r = rv["r"]
+    if rv["open"]:
+        raise HTTPException(422, {"code": "review_required", "problems": review_protocol.problems(rv["open"]),
+                                  "review": {"source_draft_version": draft["version"],
+                                             "working_revision": wd["revision"] if live_wd else None,
+                                             "items": rv["open"], "rejected_acknowledgements": rv["rejected"],
+                                             "legacy_acknowledged_ignored": bool(body.acknowledged) and not legacy}})
+    stop_acked = {a["id"]: a["message"] for a in stops if a["id"] in rv["accepted"]}
 
     # Only values that are documented are written; an empty field never erases a technician's measurement.
     data = {k: v for k, v in body.findings.model_dump().items() if v not in (None, "")}
@@ -915,7 +944,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     content = {"findings": {k: (str(v) if isinstance(v, (dt.datetime, dt.date)) else v) for k, v in signed.items()
                             if k not in ("encounter_id", "clinic_id", "updated_at") and v is not None},
                "provenance": r["provenance"], "corrections": r["corrections"],
-               "acknowledged": [{"id": k, "message": m} for k, m in {**r["acknowledged"], **stop_acked}.items()],
+               "acknowledged": [{"id": i["item_id"], "message": i["message"], "binding": rv["accepted"][i["item_id"]]}
+                                for i in rv["items"] if i["item_id"] in rv["accepted"]],
                "billing": body.billing.model_dump(), "orders": [o.model_dump() for o in body.orders],
                "medications": [m.model_dump() for m in body.medications], "follow_up": body.follow_up,
                "recalls_fulfilled": [str(x) for x in dict.fromkeys(body.fulfilled_recalls)],
@@ -1012,7 +1042,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     t = body.telemetry
     conn.execute("UPDATE encounters SET status = 'signed', signed_at = now(), signed_by = %s, physician_seconds = %s, "
                  "edits = %s, uncertain_count = %s, telemetry = %s WHERE encounter_id = %s",
-                 (user["sub"], t and t.active_seconds, t and t.edits, len(r["acknowledged"]) + len(stop_acked),
+                 (user["sub"], t and t.active_seconds, t and t.edits, len(rv["accepted"]),
                   Jsonb({**(t.model_dump() if t else {}), "server_structuring_ms": draft["content"].get("structuring_ms"),
                          "corrections": len(r["corrections"])}), encounter_id))
     audit.event(conn, "SIGN", "encounters", encounter_id, {"note_version": version, "acknowledged": len(content["acknowledged"]),

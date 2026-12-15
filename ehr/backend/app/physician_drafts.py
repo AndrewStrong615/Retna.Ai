@@ -10,8 +10,6 @@ Locking (one order everywhere): the encounter row FOR UPDATE first, then notes /
 same lock, so a save, a new AI draft and a signature are always serialized; whichever commits first decides and the
 others see its result (409). Full contract and examples: docs/PHYSICIAN_DRAFT_API.md.
 """
-import hashlib
-import json
 from typing import Literal
 from uuid import UUID
 
@@ -20,7 +18,7 @@ from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, deid, scribe, signing
+from . import audit, auth, cds, deid, review_protocol, scribe
 from .main import app, conn_for
 
 DECISIONS = Literal["confirm", "correct", "remove"]
@@ -39,7 +37,7 @@ class DraftContent(BaseModel):
 
 class Decision(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    item_id: str = Field(max_length=100)    # scribe.item_id of a review item, e.g. "uncertain:lens_os"
+    item_id: str = Field(max_length=120)    # an item_id from `review.items`, e.g. "uncertain:lens_os"
     decision: DECISIONS
     fingerprint: str = Field(max_length=32)  # the item's `fingerprint` the physician saw: the value they decided about
 
@@ -55,13 +53,6 @@ class DraftSave(BaseModel):
 
 def _err(status, code, message, **extra):
     return HTTPException(status, jsonable_encoder({"code": code, "message": message, **extra}))
-
-
-def _fingerprint(findings: dict, item_id: str) -> str:
-    """What a decision was made about: the item's field value (or the whole findings for a field-less item)."""
-    field = item_id.split(":", 1)[1]
-    v = findings.get(field) if field != "-" else findings
-    return hashlib.sha256(json.dumps(v, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
 def _public(row) -> dict:
@@ -91,34 +82,37 @@ def _latest_rev(conn, encounter_id):
                         (encounter_id,)).fetchone()
 
 
-def review_state(conn, e, ai_row, content: dict, decisions: list[dict]) -> dict:
-    """The server's own review of a saved draft: which items exist now, which decisions still hold. A decision counts
-    only while its item still exists AND the field it was made about still has the value it had then. The client's
-    word that "everything is resolved" is never an input. Reuses signing.review_final (clinical rules live there)."""
+def review_state(conn, e, ai_row, content: dict, decisions: list[dict], working_revision: int | None = None) -> dict:
+    """The server's own review of a saved draft: which items exist now, which decisions still hold. Same function
+    as /sign (review_protocol.evaluate): a decision counts only while its item still exists AND the server's current
+    fingerprint for it equals the one the physician confirmed. The client's word that "everything is resolved" is
+    never an input. The clinical rules themselves stay in signing.py / scribe_review.py."""
+    from .main import chart_lists
     ai = scribe.ScribeResult(**{k: ai_row["content"][k] for k in scribe.ScribeResult.model_fields if k in ai_row["content"]})
     masked = deid.mask(ai_row["transcript"], e["first_name"], e["last_name"], e["dob"])
     on_file = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (e["encounter_id"],)).fetchone() or {}
-    final = scribe.Exam(**content["findings"])
-    ids = [d["item_id"] for d in decisions if d.get("decision") in ("confirm", "correct")]
-    r = signing.review_final(ai, final, masked, on_file, ids)
-    items = {scribe.item_id(scribe.ReviewItem(**i)): i for i in r["items"]}
-    findings = final.model_dump()
+    c = DraftContent(**content)
+    lists = chart_lists(conn, e["patient_id"], active_only=True)
+    stops = [a for a in cds.alerts(lists["allergies"], lists["problems"], [m.model_dump() for m in c.medications])
+             if a["severity"] == "stop"]
+    rv = review_protocol.evaluate(
+        encounter_id=e["encounter_id"], source_version=ai_row["version"], working_revision=working_revision, ai=ai,
+        masked=masked, on_file=on_file, findings=c.findings, billing=c.billing, orders=c.orders,
+        medications=c.medications, follow_up=c.follow_up, stops=stops,
+        acks=[(d["item_id"], d["fingerprint"]) for d in decisions if d["decision"] in ("confirm", "correct")])
+    present = {i["item_id"] for i in rv["items"]}
     out = []
     for d in decisions:
-        i = items.get(d["item_id"])
-        ok = i is not None or d["decision"] == "remove"      # a removed field has no item left: that is the point
-        same = d["fingerprint"] == _fingerprint(findings, d["item_id"])   # changed since they decided -> reopened
-        out.append({**d, "status": "resolved" if ok and same else "reopened"})
+        ok = d["item_id"] in rv["accepted"] if d["decision"] != "remove" else d["item_id"] not in present
+        out.append({**d, "status": "resolved" if ok else "reopened"})
     resolved = {d["item_id"] for d in out if d["status"] == "resolved"}
-    blocking = [i for k, i in items.items() if i["kind"] in scribe.BLOCKING]
-    return {"decisions": out,
-            "open_items": [i for i in blocking if scribe.item_id(scribe.ReviewItem(**i)) not in resolved],
-            "assessment_missing": bool(r["required"]),
-            "items": [{**i, "item_id": k, "fingerprint": _fingerprint(findings, k)} for k, i in items.items()]}
+    return {"decisions": out, "items": rv["items"],
+            "open_items": [i for i in rv["open"] if i["item_id"] not in resolved],
+            "assessment_missing": any(i["kind"] == "required" for i in rv["items"])}
 
 
 def _body(conn, e, ai_row, row) -> dict:
-    state = review_state(conn, e, ai_row, row["content"], row["review_decisions"]) if row else None
+    state = review_state(conn, e, ai_row, row["content"], row["review_decisions"], row["revision"]) if row else None
     return {"encounter_id": str(e["encounter_id"]), "encounter_status": e["status"],
             "latest_source_draft_version": ai_row["version"] if ai_row else None,
             "working": _public(row) if row else None,
@@ -169,15 +163,16 @@ def put_draft(encounter_id: UUID, body: DraftSave, response: Response, user=Depe
                    working=_public(latest) if latest else None)
     audit.read(conn, "patients", [e], "patient_id")
     decisions = [d.model_dump() for d in body.review_decisions]
-    state = review_state(conn, e, ai, content, decisions)
+    state = review_state(conn, e, ai, content, decisions, have + 1)
     items = {i["item_id"] for i in state["items"]}
     findings = body.content.findings.model_dump()
     bad = []
     for d in decisions:
         if d["decision"] == "remove":
-            field = d["item_id"].split(":", 1)[1]
-            if field == "-" or findings.get(field) not in (None, ""):
-                bad.append(f"{d['item_id']}: 'remove' needs the field to be empty in the saved note")
+            field = d["item_id"].split(":")[1] if ":" in d["item_id"] else "-"
+            gone = d["item_id"] not in items and findings.get(field) in (None, "")
+            if field == "-" or not gone:
+                bad.append(f"{d['item_id']}: 'remove' needs the field or entry to be gone from the saved note")
         elif d["item_id"] not in items:
             bad.append(f"{d['item_id']}: no such review item for this draft")
     if len({d["item_id"] for d in decisions}) != len(decisions):
