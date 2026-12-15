@@ -1,0 +1,259 @@
+// Real-stack check of the physician workspace (NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 build): the production Next.js server
+// forwarding /api/* to FastAPI on PostgreSQL, synthetic patients, the mock scribe. Run with e2e/real_stack.sh, built with the flag:
+//   NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_REBUILD=1 E2E_SCRIPTS=encounter_real.js bash e2e/real_stack.sh
+// With E2E_EXPECT=legacy (a build WITHOUT the flag) it only checks that the classic visit page is what opens.
+// Dictation by voice cannot run here (the Whisper model is downloaded from huggingface.co, not reachable from CI): the dictation
+// box is typed into instead, and the real microphone path is only checked as far as its failure state.
+const { chromium } = require('playwright');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const fs = require('fs'), os = require('os'), path = require('path');
+const { freshCode } = require('./totp');
+
+const WEB = process.env.E2E_WEB || 'http://localhost:3000';
+const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
+const SHOTS = process.env.E2E_SHOTS || '/tmp/shots-encounter';
+const PASSWORD = 'demo-password-1234';
+fs.mkdirSync(SHOTS, { recursive: true });
+const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); console.log('ok  ' + msg); };
+const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const sql = (q) => JSON.parse(execFileSync('psql', [OWNER, '-At', '-v', 'ON_ERROR_STOP=1', '-c', `SELECT coalesce(json_agg(t), '[]') FROM (${q}) t`], { encoding: 'utf8' }));
+const secrets = {}, users = {};
+function own(seeded) {
+  if (!users[seeded]) {
+    const email = `enc-${crypto.randomBytes(3).toString('hex')}-${seeded}`;
+    const secret = Array.from(crypto.randomBytes(16), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('');
+    execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `INSERT INTO users (clinic_id, email, full_name, role, password_hash, mfa_secret, mfa_enabled)
+      SELECT clinic_id, ${lit(email)}, full_name, role, password_hash, ${lit(secret)}, true FROM users WHERE email = ${lit(seeded)}`]);
+    users[seeded] = email; secrets[email] = secret;
+  }
+  return users[seeded];
+}
+async function api(p, { method, body, token, raw, type, ok = true } = {}) {
+  const r = await fetch(WEB + '/api' + p, { method: method || (body || raw ? 'POST' : 'GET'), headers: { 'content-type': raw ? type : 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: raw ?? (body ? JSON.stringify(body) : undefined) });
+  const text = await r.text();
+  if (ok && !r.ok) throw new Error(`${p} -> ${r.status} ${text}`);
+  return ok ? (text ? JSON.parse(text) : null) : { status: r.status, text, json: () => JSON.parse(text) };
+}
+async function apiLogin(seeded) {
+  const email = own(seeded);
+  const r = await api('/auth/login', { body: { email, password: PASSWORD } });
+  if (!r.mfa_enrolled) secrets[email] = (await api('/auth/mfa/enroll', { method: 'POST', token: r.pending_token })).secret;
+  return (await api('/auth/mfa/verify', { body: { code: await freshCode(secrets[email]) }, token: r.pending_token })).access_token;
+}
+async function uiLogin(browser, seeded, viewport = { width: 1440, height: 900 }) {
+  const email = own(seeded);
+  const ctx = await browser.newContext({ viewport, deviceScaleFactor: Number(process.env.DSF || 1) });
+  const page = await ctx.newPage();
+  page.on('dialog', (d) => d.accept());
+  page.errs = []; page.on('pageerror', (e) => page.errs.push(e.message));
+  await page.goto(WEB + '/');
+  await page.fill('input[autocomplete=username]', email); await page.fill('input[type=password]', PASSWORD);
+  await page.click('button:has-text("Continue")');
+  await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email]));
+  await page.click('button:has-text("Sign in")');
+  await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
+  return page;
+}
+const open = async (page, id, q = '') => { await page.goto(`${WEB}/visit?id=${id}${q}`); await page.waitForSelector('[data-testid=workspace]'); };
+const shot = async (page, n) => { await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(150); return page.screenshot({ path: `${SHOTS}/${n}.png`, fullPage: false }); };
+const ROUTINE = 'Lids OU normal. Lens OU 1+ NS. Assessment: cataract OU. Plan: return 1 year.';
+const HEDGED = 'Lens OS possible 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: return 6 months.';
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'enc-e2e-'));
+function png(n, seed) {
+  execFileSync('python3', ['-c', `import sys; sys.path.insert(0,'.'); from tests.test_imaging import png; open(sys.argv[1],'wb').write(png(${seed}, 96))`, path.join(tmp, n)], { cwd: path.join(__dirname, '..', '..', 'backend') });
+  return fs.readFileSync(path.join(tmp, n));
+}
+const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims c WHERE c.encounter_id = e.encounter_id) AS claims, (SELECT count(*) FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind = 'signed') AS signed_notes FROM encounters e WHERE encounter_id = ${lit(id)}`)[0];
+
+(async () => {
+  const browser = await chromium.launch();
+  const prov = await apiLogin('provider@demo.example');
+  if (process.env.E2E_EXPECT === 'legacy') {
+    const desk = await apiLogin('frontdesk@demo.example');
+    const P = await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Flag', last_name: 'Off' + crypto.randomBytes(3).toString('hex'), dob: '1960-01-01' } });
+    const e = await api('/encounters', { token: prov, body: { patient_id: P.patient_id } });
+    const page = await uiLogin(browser, 'provider@demo.example');
+    await page.goto(`${WEB}/visit?id=${e.encounter_id}`); await page.waitForSelector('.card.banner');
+    check(await page.locator('[data-testid=workspace]').count() === 0 && await page.locator('text=Start dictation').count() === 1, 'flag OFF: the classic visit page opens, the workspace code path is not used');
+    await page.goto(`${WEB}/visit?id=${e.encounter_id}&view=workspace`); await page.waitForSelector('.card.banner');
+    check(await page.locator('[data-testid=workspace]').count() === 0, 'flag OFF: asking for the workspace in the URL does not turn it on');
+    await browser.close(); console.log('ALL OK (flag off)'); return;
+  }
+  const desk = await apiLogin('frontdesk@demo.example'), tech = await apiLogin('technician@demo.example');
+  const last = 'Workspace' + crypto.randomBytes(3).toString('hex');
+  const mk = (first, l = last, dob = '1958-03-09') => api('/patients?confirm_new=true', { token: desk, body: { first_name: first, last_name: l, dob } });
+  const A = await mk('Ada');
+  await api(`/patients/${A.patient_id}/allergies`, { token: desk, body: { substance: 'sulfa', reaction: 'rash' } });
+  await api(`/patients/${A.patient_id}/problems`, { token: tech, body: { description: 'Primary open-angle glaucoma', code: 'H40.1131' } });
+  await api(`/patients/${A.patient_id}/medications`, { token: tech, body: { name: 'Latanoprost', eye: 'OU', sig: 'qHS' } });
+  const intake = async (id, f) => { await api(`/encounters/${id}/findings`, { method: 'PUT', token: tech, body: f }); await api(`/encounters/${id}/intake-done`, { method: 'POST', token: tech }); };
+  // an earlier signed visit (IOP 17/18, VA 20/25 20/40), then today's visit with different measurements
+  const old = await api('/encounters', { token: prov, body: { patient_id: A.patient_id, date_of_service: '2026-06-01', chief_complaint: 'glaucoma check' } });
+  await intake(old.encounter_id, { va_sc_od: '20/25', va_sc_os: '20/40', iop_od: 17, iop_os: 18 });
+  const on = await api(`/encounters/${old.encounter_id}/process`, { token: prov, body: { transcript: ROUTINE } });
+  await api(`/encounters/${old.encounter_id}/sign`, { token: prov, body: { draft_version: on.draft_version, findings: on.findings, billing: on.billing, medications: on.medications } });
+  const today = async (patient, complaint = 'glaucoma follow-up') => (await api('/encounters', { token: prov, body: { patient_id: patient, chief_complaint: complaint } })).encounter_id;
+  const E1 = await today(A.patient_id);
+  await intake(E1, { va_sc_od: '20/25', va_sc_os: '20/60', iop_od: 22, iop_os: 18 });
+  // imaging: a prior OD fundus photo (June) and today's (this visit)
+  const study = async (kind, eye, encounter_id, at, n, seed) => { const s = await api(`/patients/${A.patient_id}/imaging`, { token: tech, body: { kind, eye, encounter_id, study_at: at } });
+    await api(`/imaging/${s.study_id}/instances?eye=${eye}`, { token: tech, raw: png(n, seed), type: 'image/png' }); return s; };
+  await study('fundus_photo', 'OD', undefined, '2026-06-01T10:00:00Z', 'a.png', 11);
+  await study('fundus_photo', 'OD', E1, '2026-12-15T10:00:00Z', 'b.png', 99);
+  // patient B: intake NOT finished
+  const B = await mk('Ben', 'Other' + crypto.randomBytes(3).toString('hex'), '1971-11-30');
+  const E2 = await today(B.patient_id, 'blurred vision');
+  const E4 = await today(A.patient_id, 'responsive check'); await intake(E4, { va_sc_od: '20/20', va_sc_os: '20/25', iop_od: 16, iop_os: 17 });
+  const E5 = await today(A.patient_id, 'routine count'); await intake(E5, { va_sc_od: '20/20', va_sc_os: '20/20', iop_od: 14, iop_os: 15 });
+  const E6 = await today(A.patient_id, 'exception count'); await intake(E6, { va_sc_od: '20/20', va_sc_os: '20/20', iop_od: 14, iop_os: 15 });
+  const E3 = await today(A.patient_id, 'recheck'); await intake(E3, { iop_od: 15, iop_os: 15 });   // made before any session is ended below
+
+  const page = await uiLogin(browser, 'provider@demo.example');
+  const requests = []; page.on('request', (r) => { if (r.url().includes('/api/encounters/') && r.method() === 'POST') requests.push(r.url().split('/api')[1]); });
+  const apiRoute = (re, handler, times) => page.route(re, handler, times ? { times } : undefined);
+  const posts = (suffix) => requests.filter((u) => u.endsWith(suffix)).length;
+
+  // 1. loads the right patient, with real values; missing values stay missing; changes since last visit; no fabricated normals
+  await open(page, E1);
+  check((await page.textContent('[data-testid=patient-name]')).includes(`${last}, Ada`), 'opens the right patient (name from the server)');
+  const strip = await page.innerText('[data-testid=strip]');
+  check(/20\/25/.test(strip) && /22 mmHg/.test(strip) && /20\/60/.test(strip), 'technician measurements shown with explicit eyes');
+  check(/17 → 22 \(\+5\)/.test(strip) && /20\/40 → 20\/60/.test(strip) && !/progress|worse|better|improv/i.test(strip), 'changes since last visit: same eye, dated, numbers only, no interpretation');
+  check(/not recorded/.test(strip), 'a value nobody recorded (corrected VA, pupils) says "not recorded", never a normal value');
+  check((await page.innerText('[data-testid=context]')).includes('Primary open-angle glaucoma') && (await page.innerText('.ws .head')).includes('Allergy: sulfa'), 'context: problems, medications; allergy in the header');
+  await page.click('text=More: earlier visits');
+  // 2. imaging: this patient's studies, explicit eyes and dates, compare with prior
+  await page.waitForSelector('[data-testid=study]');
+  const st = await page.locator('[data-testid=study]').count();
+  check(st === 2, 'imaging: both studies of THIS patient listed');
+  check((await page.innerText('[data-testid=imaging]')).includes('OD · right eye') && await page.locator('[data-testid=compare]').count() === 1, 'imaging: eye stated, one "compare with prior"');
+  await shot(page, '1_standard_encounter_desktop_1440');
+  await page.click('[data-testid=compare]'); await page.waitForSelector('[data-testid=compare-dialog] img');
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=compare-dialog] img')].length === 2 && [...document.querySelectorAll('[data-testid=compare-dialog] img')].every((i) => i.complete && i.naturalWidth > 0));
+  const cmpTxt = await page.innerText('[data-testid=compare-dialog]');
+  check(/Jun 1, 2026|1 Jun 2026|06\/01\/2026/.test(cmpTxt) && /prior/.test(cmpTxt) && /this visit/.test(cmpTxt) && /no automated comparison/i.test(cmpTxt), 'side-by-side: both images loaded through signed links, each dated and labelled prior / this visit, no automated interpretation');
+  await shot(page, '4_imaging_comparison'); await page.click('[data-testid=compare-dialog] button:has-text("Close")');
+  check(sql(`SELECT count(*) AS n FROM audit_logs WHERE action = 'READ' AND table_name = 'imaging_instances'`)[0].n >= 2, 'both image views were audited by the server (the existing imaging audit)');
+
+  // 3. dictation states, structuring failure + retry, draft, review warnings, correction
+  check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'ready' && await page.isDisabled('[data-testid=structure]'), 'dictation: Ready, Finish disabled with nothing dictated');
+  check(await page.isDisabled('[data-testid=review-sign]') && /Dictate and press Finish/.test(await page.innerText('[data-testid=blocked-reason]')), 'Review & sign disabled, with the reason');
+  check(await page.isDisabled('[data-testid=save-exit]'), 'Save & exit is disabled (the server cannot keep a physician draft yet) rather than pretending to save');
+  await page.fill('#tx', HEDGED);
+  check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'paused', 'dictation: text present, not recording = Paused');
+  check(/Not saved on the server/.test(await page.innerText('[data-testid=unsaved]')), 'unsaved dictation is announced as not saved');
+  let n = 0; await apiRoute(/\/api\/encounters\/[^/]+\/process$/, async (route) => { n++; if (n === 1) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: { scribe_error: 'overloaded', message: 'The structuring service is busy.', retryable: true } }) }); return route.continue(); });
+  await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=gen-failed]');
+  check((await page.inputValue('#tx')) === HEDGED && (await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'failed', 'structuring failed: dictation kept, state Failed, nothing signed');
+  check(status(E1).status !== 'signed' && sql(`SELECT count(*) AS n FROM notes WHERE encounter_id = ${lit(E1)} AND kind = 'ai_draft'`)[0].n === 0, 'a failed request stored nothing');
+  await shot(page, 'x_processing_failure');
+  await page.click('text=Try again'); await page.waitForSelector('[data-testid=review]');
+  check(await page.locator('[data-testid=gen-failed]').count() === 0, 'retry makes the draft; the failure banner is gone');
+  const open1 = await page.locator('[data-testid=review-item][data-open=true]').count();
+  check(open1 >= 1 && /to resolve/.test(await page.innerText('[data-testid=blocked-reason]')) && await page.isDisabled('[data-testid=review-sign]'), `the hedged dictation raises ${open1} review item(s); signing blocked, with the count`);
+  check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'review', 'state: Awaiting review');
+  check((await page.innerText('[data-testid=review]')).includes('possible'), 'the review item shows the dictated words');
+  await shot(page, '3_unresolved_clinical_warning');
+  // correction: editing never clears a warning
+  await page.fill('#assessment_text', 'Nuclear cataract OS, mild; glaucoma stable per IOP');
+  check((await page.locator('[data-testid=review-item][data-open=true]').count()) === open1, 'editing text does not resolve the warning');
+  await page.locator('#assessment_text ~ details summary').first().click();
+  check(/Edited by you/.test(await page.innerText('.ap')), 'source of an edited field: "Edited by you", with what the draft said');
+  // stale: a newer draft appears on the server (another window re-structured)
+  await api(`/encounters/${E1}/process`, { token: prov, body: { transcript: HEDGED + ' Cornea OU clear.' } });
+  for (const cb of await page.locator('[data-testid=review-item] input').all()) await cb.check();
+  check(await page.isEnabled('[data-testid=review-sign]'), 'all items confirmed: Review & sign enabled');
+  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]');
+  await page.waitForSelector('[data-testid=sign-stale]');
+  check(status(E1).status !== 'signed' && /Load latest/.test(await page.innerText('[data-testid=sign-stale]')), 'stale draft: server refused, nothing signed, explicit "Load latest draft"');
+  check(await page.isDisabled('[data-testid=review-sign]') && /newer draft/.test(await page.innerText('[data-testid=blocked-reason]')), 'signing stays blocked until the newer draft is loaded');
+  await page.click('[data-testid=load-latest]'); await page.waitForSelector('[data-testid=rescued]');
+  check((await page.innerText('[data-testid=rescued]')).includes('assessment text') && !(await page.inputValue('#assessment_text')).includes('glaucoma stable'), 'newer draft loaded; the physician\'s earlier correction is listed, NOT merged or silently applied');
+  check((await page.locator('[data-testid=review-item][data-open=true]').count()) >= 1, 'review items are open again on the new draft (nothing carried over)');
+  // 4. sign rejection (server 422), then success; duplicate click
+  for (const cb of await page.locator('[data-testid=review-item] input').all()) await cb.check();
+  await shot(page, '2_draft_ready_for_review');
+  await apiRoute(/\/api\/encounters\/[^/]+\/sign$/, (route) => route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ detail: { problems: ['resolve before signing: example server refusal'] } }) }), 1);
+  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=sign-rejected]');
+  check(/example server refusal/.test(await page.innerText('[data-testid=sign-rejected]')) && status(E1).status !== 'signed' && !(await page.locator('[data-testid=signed-banner]').count()), 'server refusal shown with its reason; no success shown; still unsigned');
+  const before = posts('/sign');
+  await page.click('[data-testid=review-sign]');
+  await page.dblclick('[data-testid=confirm-sign]');
+  await page.waitForSelector('[data-testid=signed-banner]');
+  check(posts('/sign') - before === 1, 'double-clicking Sign sends ONE signature request');
+  const s = status(E1);
+  check(s.status === 'signed' && s.claims == 1 && s.signed_notes == 1, 'the server signed once: one signed note, one claim');
+  check(await page.locator('#assessment_text').count() === 0 && await page.locator('[data-testid=signed-note]').count() === 1 && await page.isDisabled('[data-testid=save-exit]').catch(() => true), 'signed record is read-only');
+  await shot(page, '6_signed_encounter');
+  await page.reload(); await page.waitForSelector('[data-testid=signed-note]');
+  check(await page.locator('#assessment_text').count() === 0 && /Signed/.test(await page.innerText('[data-testid=actions]')), 'reload: still signed, read-only, from the server');
+  const again = await api(`/encounters/${E1}/sign`, { token: prov, ok: false, body: { draft_version: 1, findings: {}, billing: { visit_code: { code: '92014', description: 'x', modifiers: [] }, procedures: [], diagnostics: [], icd10_codes: [], ncci_flags: [] } } });
+  check(again.status === 409 || again.status === 422 || again.status === 404, 'the server refuses a second signature on a signed visit (' + again.status + ')');
+
+  // 5. missing intake, then rapid switching and late answers
+  await open(page, E2);
+  check((await page.innerText('[data-testid=strip]')).includes('Not finished by the technician') && await page.locator('[data-testid=intake-banner]').count() === 1, 'missing intake is visible and says so');
+  check(!/\d\/\d\d/.test(await page.innerText('[data-testid=strip]')) && /not recorded/.test(await page.innerText('[data-testid=strip]')), 'no measurement is invented for the missing intake');
+  await page.reload(); await page.waitForSelector('[data-testid=intake-banner]');
+  check(sql(`SELECT intake_done_at FROM encounters WHERE encounter_id = ${lit(E2)}`)[0].intake_done_at === null, 'reload does not complete the intake');
+  await shot(page, '5_missing_technician_intake');
+  // late process answer stays on its own patient: delay it, leave for the other patient
+  let release; const gate = new Promise((r) => (release = r));
+  await apiRoute(/\/api\/encounters\/[^/]+\/process$/, async (route) => { await gate; try { await route.continue(); } catch {} }, 1);
+  await page.fill('#tx', 'Lids OU normal. Assessment: blepharitis OU. Plan: lid hygiene, return 3 months.');
+  await page.click('[data-testid=structure]');
+  check(await page.isDisabled('#tx') && /Structuring/.test(await page.innerText('[data-testid=structure]')), 'while the draft is being made the dictation is locked (a late answer cannot overwrite typing)');
+  await page.goto(`${WEB}/visit?id=${E1}`); await page.waitForSelector('[data-testid=workspace]'); release();
+  await page.waitForTimeout(800);
+  check((await page.textContent('[data-testid=patient-name]')).includes('Ada') && !(await page.content()).includes('blepharitis'), 'rapid switch: the late answer for the other patient never shows on this chart');
+  await page.close();
+
+  // 6. session expiry while unsigned: the server refuses, nothing is signed, the user is sent to sign in
+  const p3 = await uiLogin(browser, 'provider@demo.example');
+  await open(p3, E3); await p3.fill('#tx', ROUTINE); await p3.click('[data-testid=structure]'); await p3.waitForSelector('[data-testid=review]');
+  const tok = await p3.evaluate(() => sessionStorage.getItem('token'));
+  await api('/auth/logout-all', { method: 'POST', token: tok });
+  await p3.click('[data-testid=review-sign]'); await p3.click('[data-testid=confirm-sign]');
+  await p3.waitForURL(/ended=1/, { timeout: 20000 });
+  check(status(E3).status !== 'signed', 'expired/ended session: sent to sign-in, nothing signed');
+  await p3.close();
+
+  // 7. classic view is still there, and the legacy page needs nothing from the workspace
+  const p4 = await uiLogin(browser, 'provider@demo.example');
+  await p4.goto(`${WEB}/visit?id=${E3}&view=classic`); await p4.waitForSelector('.card.banner');
+  check(await p4.locator('[data-testid=workspace]').count() === 0 && await p4.locator('text=Full chart').count() === 1 && await p4.locator('.signbar').count() === 1, 'classic view still opens with &view=classic, with its stored draft and Review & Sign');
+  await p4.close();
+
+
+  // 7b. interaction counts (clicks and typed keys by the physician, from the page itself). Dictation is typed here only as a stand-in
+  // for speaking, so the typing of the dictation text is NOT counted; automation time is not physician time and no time claim is made.
+  const count = async (p) => { await p.evaluate(() => { window.__c = { clicks: 0, keys: 0 }; document.addEventListener('click', () => window.__c.clicks++, true); document.addEventListener('keydown', (e) => { if (!['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) window.__c.keys++; }, true); }); };
+  const read = (p) => p.evaluate(() => window.__c);
+  const pc = await uiLogin(browser, 'provider@demo.example');
+  await open(pc, E5); await pc.fill('#tx', ROUTINE); await count(pc);
+  await pc.click('[data-testid=structure]'); await pc.waitForSelector('[data-testid=review]');
+  await pc.click('[data-testid=review-sign]'); await pc.click('[data-testid=confirm-sign]'); await pc.waitForSelector('[data-testid=signed-banner]');
+  const routine = await read(pc);
+  await open(pc, E6); await pc.fill('#tx', HEDGED); await count(pc);
+  await pc.click('[data-testid=structure]'); await pc.waitForSelector('[data-testid=review]');
+  await pc.locator('#assessment_text').click(); await pc.keyboard.type(' mild', { delay: 5 });
+  for (const cb of await pc.locator('[data-testid=review-item] input').all()) await cb.click();
+  await pc.click('[data-testid=review-sign]'); await pc.click('[data-testid=confirm-sign]'); await pc.waitForSelector('[data-testid=signed-banner]');
+  const exception = await read(pc);
+  console.log(`MEASURED interaction counts (not physician time): routine visit, nothing flagged = ${routine.clicks} clicks, ${routine.keys} keys; visit with one flagged item and one typed correction = ${exception.clicks} clicks, ${exception.keys} keys`);
+  check(routine.clicks === 3 && routine.keys === 0, 'routine flow: Finish, Review & sign, Sign = 3 clicks, 0 keys (dictation excluded)');
+  await pc.close();
+
+  // 8. responsive layouts (no horizontal scrolling, key controls reachable) + screenshots
+  for (const [name, vp] of [['desktop_1568x1003', [1568, 1003]], ['desktop_1366x768', [1366, 768]], ['ipad_landscape_1194x834', [1194, 834]], ['ipad_portrait_834x1194', [834, 1194]], ['zoom200_720x500', [720, 500]]]) {
+    const p = await uiLogin(browser, 'provider@demo.example', { width: vp[0], height: vp[1] });
+    await open(p, E4); await p.fill('#tx', ROUTINE); await p.click('[data-testid=structure]'); await p.waitForSelector('[data-testid=review]');
+    check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${name}: no horizontal scrolling`);
+    check(await p.isVisible('[data-testid=actions]') && await p.isVisible('[data-testid=review-sign]'), `${name}: action bar and sign button visible`);
+    if (vp[0] < 1280) { await p.click('[data-testid=open-context]'); check(await p.isVisible('[data-testid=context]'), `${name}: patient context opens in a panel`); await p.keyboard.press('Escape'); }
+    await shot(p, name); await p.close();
+  }
+  await browser.close();
+  console.log('ALL OK');
+})().catch((e) => { console.error(e); process.exit(1); });

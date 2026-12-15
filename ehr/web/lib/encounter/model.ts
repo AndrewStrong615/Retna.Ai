@@ -1,0 +1,61 @@
+// Shapes and pure helpers for the physician workspace. Types mirror what the production API returns today
+// (GET /encounters/{id}, POST /encounters/{id}/process); nothing here decides anything clinical: review items,
+// alerts, laterality and coding are all the server's. The few helpers below only format or compare what the chart holds.
+export type Code = { code: string; description: string; modifiers: string[] };
+export type Item = { kind: string; field: string | null; message: string };
+export type Alert = { id: string; severity: string; message: string; source: string };
+export type Findings = Record<string, string | null>;
+export type Note = {
+  sent_to_llm: string; model: string; draft_version: number | null; simulated: boolean; provisional?: boolean;
+  findings: Findings; problems: string[]; total_charges: number; review: Item[]; alerts: Alert[];
+  evidence: { field: string; quote: string }[]; orders: { kind: string; title: string; eye: string }[];
+  medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
+  billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
+};
+
+export const EXAM: [string, string, string][] = [
+  ["lids", "Lids", "Anterior"], ["conjunctiva", "Conjunctiva", "Anterior"], ["cornea", "Cornea", "Anterior"],
+  ["anterior_chamber", "Anterior chamber", "Anterior"], ["iris", "Iris", "Anterior"], ["lens", "Lens", "Anterior"],
+  ["vitreous", "Vitreous", "Posterior"], ["macula", "Macula", "Posterior"], ["optic_nerve", "Optic nerve", "Posterior"],
+  ["vessels", "Vessels", "Posterior"], ["periphery", "Periphery", "Posterior"],
+  ["pupils", "Pupils", "Other"], ["visual_fields", "Visual fields", "Other"],
+];
+// The review kinds that block signing (the server re-derives and enforces them; this only mirrors them for the screen).
+export const BLOCKING = ["uncertain", "contradiction", "unsupported", "laterality"];
+export const itemId = (i: Item) => `${i.kind}:${i.field ?? "-"}`;
+export const isEmpty = (v: unknown) => v == null || v === "";
+export const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+export const KIND_WORDS: Record<string, string> = { uncertain: "Unclear", contradiction: "Contradiction", unsupported: "Not dictated", laterality: "Check eye" };
+
+export function ageOn(dob: string, on = new Date()): number | null {
+  const d = /^(\d{4})-(\d{2})-(\d{2})/.exec(dob ?? "");
+  if (!d) return null;
+  let a = on.getFullYear() - +d[1];
+  if (on.getMonth() + 1 < +d[2] || (on.getMonth() + 1 === +d[2] && on.getDate() < +d[3])) a--;
+  return a;
+}
+
+// ---- Changes since the last visit -------------------------------------------------------------------------------
+// Only values that exist on BOTH visits, for the SAME eye and the same kind of reading, are compared. Pressure is numeric.
+// Visual acuity is shown as two values, never as a calculated change (lines of acuity are not a subtraction), and nothing
+// here says "worse", "progression" or "stable": those are the physician's call.
+export type Change = { label: string; eye: "OD" | "OS"; now: string; before: string; since: string; delta?: string };
+type Prev = { date_of_service: string; iop_od?: number | null; iop_os?: number | null; va_sc_od?: string | null; va_sc_os?: string | null };
+export function changesSince(f: Findings | null | undefined, previous: Prev[] | undefined): Change[] {
+  const out: Change[] = [];
+  const cur = f ?? {};
+  for (const eye of ["OD", "OS"] as const) {
+    const e = eye.toLowerCase();
+    const iop = cur[`iop_${e}`], va = cur[`va_sc_${e}`];
+    // newest earlier visit that has this value (the list is newest first)
+    const pIop = (previous ?? []).find((p) => (p as any)[`iop_${e}`] != null);
+    const pVa = (previous ?? []).find((p) => !isEmpty((p as any)[`va_sc_${e}`]));
+    if (!isEmpty(iop) && pIop && Number.isFinite(Number(iop))) {
+      const d = Number(iop) - Number((pIop as any)[`iop_${e}`]);
+      out.push({ label: "IOP mmHg", eye, now: String(iop), before: String((pIop as any)[`iop_${e}`]), since: pIop.date_of_service, delta: d === 0 ? "no change" : (d > 0 ? "+" : "") + d });
+    }
+    if (!isEmpty(va) && pVa && String(va) !== String((pVa as any)[`va_sc_${e}`]))
+      out.push({ label: "VA (uncorrected)", eye, now: String(va), before: String((pVa as any)[`va_sc_${e}`]), since: pVa.date_of_service });
+  }
+  return out;
+}
