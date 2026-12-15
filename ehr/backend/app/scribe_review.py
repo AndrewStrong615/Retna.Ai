@@ -423,6 +423,23 @@ def sig_tokens(text: str) -> set[str]:
     return out
 
 
+SIG_WORDS = {"f4": "four times daily", "f3": "three times daily", "f2": "twice daily", "f1": "once daily", "hs": "at bedtime",
+             "prn": "as needed", "q": "every hour"}
+
+
+def sig_phrase(token: str) -> str:
+    """A sig_tokens() name in the words a physician would say ("q1h" -> "every 1 hour"); the message must not show internals."""
+    if token in SIG_WORDS:
+        return SIG_WORDS[token]
+    if m := re.fullmatch(r"q(\d+)h", token):
+        return f"every {m.group(1)} hour" + ("s" if m.group(1) != "1" else "")
+    if m := re.fullmatch(r"for(\w+?)(day|week|month)", token):
+        return f"for {m.group(1)} {m.group(2)}" + ("s" if m.group(1) != "1" else "")
+    if m := re.fullmatch(r"(\w+)drop", token):
+        return f"{m.group(1)} drop" + ("s" if m.group(1) not in ("1", "one", "a") else "")
+    return token
+
+
 STOP_MED = re.compile(r"\b(stop(?:ped)?|discontinue[d]?|d/c|hold|held|no longer|no new|off)\b", re.I)
 START_MED = re.compile(r"\b(start|begin|prescribe|continue|rx|add|resume|restart|increase|decrease|taper|switch|change)\b", re.I)
 REPORTED = re.compile(r"\b(taking|using|uses|reports|on|currently|has been|been using|compliant)\b", re.I)
@@ -466,7 +483,7 @@ def medication_issues(meds, transcript: str) -> list[dict]:
         said, filed = sig_tokens(said_all), sig_tokens(m.sig)
         if filed - said:
             add("contradiction", "directions_mismatch",
-                f"{m.name}: filed directions \"{m.sig}\" differ from the dictation \"{quote}\" ({', '.join(sorted(filed - said))} not dictated)",
+                f"{m.name}: filed directions \"{m.sig}\" differ from the dictation \"{quote}\" ({', '.join(sig_phrase(t) for t in sorted(filed - said))} not dictated)",
                 dictated=quote)
         fc, dc = concentrations(f"{m.name} {m.sig}"), concentrations(said_all)
         if fc - dc:
@@ -729,6 +746,35 @@ def list_codes(result, transcript: str) -> dict[tuple, str]:
     return {k: ",".join(v) for k, v in by.items()}
 
 
+# Words an exam finding typically ends on. Only used to recognise a dictation that stops in the MIDDLE of one of them.
+ENDINGS = ("quiet", "clear", "deep", "shallow", "flat", "normal", "round", "reactive", "sharp", "pink", "healthy", "attached", "intact",
+           "edema", "edematous", "cataract", "opacity", "sclerosis", "atrophy", "hemorrhage", "hemorrhages", "exudates", "drusen", "cells",
+           "cell", "flare", "formed", "reflex", "present", "absent", "symmetric", "symmetrical", "elevated", "detached", "thickened",
+           "pallor", "swelling", "staining", "scarring", "scarred", "infiltrate", "injection", "dry", "moist", "white", "red", "mild",
+           "moderate", "severe", "trace", "centered", "dilated", "constricted", "tortuous", "perfused", "unremarkable", "within", "limits",
+           "cupping", "pigmentation", "peripheral", "central", "macular", "foveal", "stable", "improved", "worse", "resolved")
+
+
+def check_truncated(result, transcript: str) -> list[Item]:
+    """A dictation that stops in the middle of a word ("... deep and qui") cannot be trusted at its end: a value built on the
+    cut-off words is reported as uncertain. Needs all of: no sentence ending after the last word, the last word is at least
+    three letters, is not itself a word of the dictation's own vocabulary, and is the beginning of a typical finding word."""
+    t = transcript.rstrip()
+    m = re.search(r"([A-Za-z]{3,})$", t)
+    if not m or t.endswith((".", "!", "?")):
+        return []
+    last = m.group(1).lower()
+    others = set(words(t[:m.start()])) | set(ENDINGS)
+    if last in others or not any(w.startswith(last) and w != last for w in ENDINGS):
+        return []
+    out: list[Item] = []
+    for e in result.evidence:
+        loc = locate(transcript, e.quote)
+        if loc and loc[1] >= len(t) - 1 and e.field in result.findings.model_dump() and e.field not in ("assessment_text", "plan_text"):
+            out.append(("uncertain", e.field, f"{e.field}: the dictation stops in the middle of a word (\"{last}\"); confirm or clear the value"))
+    return out
+
+
 def draft_checks(result, transcript: str, baseline: dict) -> list[Item]:
     """All checks on a provider's draft (a scribe.ScribeResult). Used by scribe.review()."""
     f = result.findings.model_dump()
@@ -754,6 +800,7 @@ def draft_checks(result, transcript: str, baseline: dict) -> list[Item]:
     items += check_follow_up(result.follow_up, transcript)
     items += check_text("assessment_text", f.get("assessment_text"), transcript, ev) + check_text("plan_text", f.get("plan_text"), transcript, ev)
     items += check_omissions(f, ev, transcript)
+    items += check_truncated(result, transcript)
     return merge(items)
 
 

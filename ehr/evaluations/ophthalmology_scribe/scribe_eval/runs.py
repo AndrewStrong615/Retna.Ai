@@ -178,6 +178,7 @@ def run_mutations(cases, allow_drift=False, argv=None):
             rows.append({"mutant_id": m["mutant_id"], "class": m["class"], "case_id": m["case_id"], "category": by_id[m["case_id"]]["category"],
                          "split": by_id[m["case_id"]]["split"], "expect_error": m["expect_error"], "description": m["description"],
                          "evaluator_detected": detected(r, m), "app_caught": app_caught(r, m),
+                         "alerted_by": sorted({x for e, a in zip(r["errors"], r["review"]["errors_alerted"]) if e["class"] == m["expect_error"] for x in a.get("by", [])}),
                          "app_blocking_items": [f"{a['kind']}:{a['field']}" for a in r["review"]["app_items"] if a["blocking"]],
                          "control_blocking_items": [f"{a['kind']}:{a['field']}" for a in ctrl[m["case_id"]]["review"]["app_items"] if a["blocking"]]})
         by_class = {}

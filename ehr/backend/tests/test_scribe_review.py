@@ -423,3 +423,22 @@ def test_order_without_an_eye_says_so():
     t = "We will schedule cataract surgery for the left eye. Plan: preop."
     got = items(draft(orders=[scribe.Order(kind="procedure", title="We will schedule cataract surgery for the left eye", eye="NA")]), t)
     assert any("filed without an eye" in m for m in got.values())
+
+
+def test_dictation_cut_off_mid_word_makes_its_value_uncertain():
+    """ms06: "Anterior chamber OS deep and qui" was filed as 'deep and qui' with no warning."""
+    t = "Anterior chamber OD deep and quiet. Anterior chamber OS deep and qui"
+    r = draft({"anterior_chamber_os": "deep and qui", "anterior_chamber_od": "deep and quiet"},
+              quotes={"anterior_chamber_os": "Anterior chamber OS deep and qui", "anterior_chamber_od": "Anterior chamber OD deep and quiet"})
+    got = items(r, t)
+    assert has(got, "uncertain", "anterior_chamber_os") and not has(got, "uncertain", "anterior_chamber_od")
+
+
+def test_a_dictation_that_just_has_no_final_period_is_not_truncated():
+    for end in ("deep and quiet", "clear", "1 plus nuclear sclerosis", "OD"):
+        t = f"Anterior chamber OD {end}"
+        r = draft({"anterior_chamber_od": end}, quotes={"anterior_chamber_od": t})
+        assert not has(items(r, t), "uncertain", "anterior_chamber_od"), end
+    t = "Cornea OS clea"                             # the start of "clear", dictation ends there
+    r = draft({"cornea_os": "clea"}, quotes={"cornea_os": t})
+    assert has(items(r, t), "uncertain", "cornea_os")

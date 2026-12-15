@@ -426,6 +426,7 @@ def review_layer(case, app, before, errors) -> dict:
         prov = [i for i in alerts if any(b["kind"] == app[i]["kind"] and b["field"] == app[i]["field"] for b in before)]
         attributed.update(alerts)
         out["errors_alerted"].append({"class": e["class"], "field": e["field"], "alerted": bool(alerts),
+                                      "by": [f"{app[i]['kind']}:{app[i]['field']}" for i in alerts],        # which app items gave the credit (audit)
                                       "blocking": any(app[i]["kind"] in BLOCKING for i in alerts), "by_provider": bool(prov)})
     ids = {}
     for i, a in enumerate(app):
@@ -435,6 +436,7 @@ def review_layer(case, app, before, errors) -> dict:
         was_expected = i in used or any(a["kind"] == x["kind"] and field_matches(x["field"], a["field"] or "-") for x in exp)
         origin = "provider" if any(b["kind"] == a["kind"] and b["field"] == a["field"] for b in before) else "deterministic"
         out["app_items"].append({"kind": a["kind"], "field": a["field"], "blocking": a["kind"] in BLOCKING, "origin": origin,
+                                 "code": a.get("code"), "message": a.get("message"),
                                  "class": "expected" if was_expected else "justified" if i in attributed else "false_positive"})
     seen, dup = set(), 0
     for b in before:
