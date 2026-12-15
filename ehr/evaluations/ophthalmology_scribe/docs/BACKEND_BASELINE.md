@@ -33,21 +33,39 @@ commit), `unverified_drift` (anything else), `missing`. Only the last two fail. 
 6. Runs record `backend_state` (`base` | `approved_update` | `unverified_drift`). `compare` refuses a candidate on
    unverified drift (exit 2).
 
-## Status for PR 72 (open at time of writing)
+## Status for PR 72 (merged 2026-12-15, squash commit e0328b860026408b8e897fae94e33a03f6404d13)
 
-Its `config.py` blob (`git hash-object`) is not in the manifest. `tests/test_run_modes.py` proves, using a copy of that file
-in `tests/fixtures/`, that it is classified as drift today and that `backend-check` reports the scribe behaviour on all 136
-cases is identical with it. Real regeneration, meaning committing the approval record, is **pending**: do it after PR 72
-merges (its final config.py may still change, and the record must name the merged blob). Until then the suite on the PR 72 branch
-fails `validate` by design; run `backend-status` there.
+PR 74 (physician encounter prototype) also merged; it touches no pinned backend file. Of the seven pinned files only
+`config.py` changed since base 8b2a1f2; its merged blob is `a66294a956bf016d0d22d1d95fdcd20313af034e`, identical to the blob
+reviewed earlier on the PR 72 branch (checked with `git rev-parse <merge commit>:ehr/backend/app/config.py`).
 
-## Exact sequence after PR 72 merges (nothing here has been done or approved yet)
+Evidence, with who produced it:
+- This suite (`backend-check`, run on the merged tree): behaviour identical to the frozen reference on all 136 cases, with
+  `reference_run_sha256` c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01.
+- An independent Codex review (reported by the project owner, not re-run by this suite): identical behaviour across all 136
+  cases, zero baseline and zero mutation regressions.
+- With a temporary local approval record (never committed): `validate`, `all`, both `compare` commands and all 91 tests pass
+  on the merged backend.
+
+**The approval record is NOT committed.** `approved_by` must name a human and `approved_on` a date; no tool or reviewer
+here may fill them in. Until a person commits the record, `validate` on the merged tree reports unverified drift and the
+runtime commands refuse to run: that is the intended behaviour, not a bug.
+
+Proposed record (for `approved_updates["ehr/backend/app/config.py"]` in `data/source_manifest.json`):
+
+    {"blob": "a66294a956bf016d0d22d1d95fdcd20313af034e",
+     "source": "PR 72 squash merge e0328b860026408b8e897fae94e33a03f6404d13",
+     "approved_by": "<name of the approving person>", "approved_on": "<date>",
+     "scope": "behavior_neutral_verified",
+     "reason": "PR 72 adds imaging settings and an imaging storage check to config.py; scribe behaviour identical on all 136 cases (backend-check; independent Codex review also identical)",
+     "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"}
+
+## Exact sequence after a backend merge (steps 1-3 were done for PR 72 on 2026-12-15; step 4 awaits a person)
 
 1. Check out the merged default branch with this suite. `python -B -m scribe_eval validate` fails with "backend differs from
    the recorded base and has no approved update": expected, the pinned `config.py` changed.
 2. `python -B -m scribe_eval backend-status` and read the diff of `config.py`.
-3. `python -B -m scribe_eval backend-check --out out`. A reviewer independently got blob `a66294a9...` (PR 72's head at the time)
-   behaving identically on every frozen case. That is evidence, not an approval: the merged blob may differ, so run it on the merged file.
+3. `python -B -m scribe_eval backend-check --out out`. The merged blob `a66294a9...` equals the one reviewed earlier and behaves identically on every frozen case. That is evidence, not an approval.
 4. Only if it prints "identical ... True": a reviewer adds the printed record to `approved_updates` in `data/source_manifest.json`
    with the real PR/merge commit, their name and date. The framework never fills those in.
 5. `validate`, `all --out out`, `compare` against `baseline/reference_run.json` and `baseline/mutation_summary.json` must exit 0.
