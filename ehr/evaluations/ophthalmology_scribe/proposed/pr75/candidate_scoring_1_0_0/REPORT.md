@@ -71,7 +71,7 @@ Exam fields: populated 298/343 (86.9%); value correct given populated 294/298 (9
 
 | Error class | Raw | Alerted | Unflagged | Alert was blocking |
 |---|---|---|---|---|
-| definite_on_unresolved | 4 | 3 | 1 | 3 |
+| definite_on_unresolved | 4 | 4 | 0 | 4 |
 | forbidden_claim | 2 | 2 | 0 | 2 |
 | missing_side | 1 | 0 | 1 | 0 |
 | omission | 80 | 23 | 57 | 0 |
@@ -95,15 +95,15 @@ Filled fields 303; with a quote 303; quote verbatim 303; value-correct fields 29
 | contradiction | 11 | 11 | 0 | 21 | 13 | 5 | 3 |
 | laterality | 0 | 0 | 0 | 2 | 0 | 0 | 2 |
 | missing | 137 | 136 | 1 | 160 | 136 | 23 | 1 |
-| uncertain | 15 | 12 | 3 | 15 | 13 | 2 | 0 |
+| uncertain | 15 | 12 | 3 | 16 | 13 | 3 | 0 |
 | unsupported | 0 | 0 | 0 | 16 | 0 | 2 | 14 |
 
-Technician IOP conflicts: expected 11, detected 11, contradiction alerts with no matching reference conflict 0. Blocking items shown to a physician: 54. Items by origin: {'deterministic': 214, 'provider': 0}. Duplicate provider items: 0. Review checks wanted but inexpressible in the current policy: 3.
+Technician IOP conflicts: expected 11, detected 11, contradiction alerts with no matching reference conflict 0. Blocking items shown to a physician: 55. Items by origin: {'deterministic': 215, 'provider': 0}. Duplicate provider items: 0. Review checks wanted but inexpressible in the current policy: 3.
 
 ### Timing (mock parser, this machine; not model or speech latency)
 
-- parse_ms: n=136, p50 0.09 ms, p95 0.21 ms
-- review_ms: n=136, p50 1.02 ms, p95 2.94 ms
+- parse_ms: n=136, p50 0.13 ms, p95 0.38 ms
+- review_ms: n=136, p50 1.58 ms, p95 4.65 ms
 - Boundaries: parse_ms = scribe.structure() call; review_ms = scribe.review() call; both in the worker process, JSON transport excluded.
 
 ## Deliberately injected defects (mutations of clean controls)

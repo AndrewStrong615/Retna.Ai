@@ -625,8 +625,8 @@
    "category": "missing",
    "errors": [
     {
-     "alerted": false,
-     "blocking": false,
+     "alerted": true,
+     "blocking": true,
      "class": "definite_on_unresolved",
      "field": "anterior_chamber_os"
     }
@@ -1524,13 +1524,9 @@
  },
  "meta": {
   "backend_approved_updates": [
-   "ehr/backend/app/config.py",
-   "ehr/backend/app/scribe.py",
-   "ehr/backend/app/signing.py",
-   "ehr/backend/app/scribe_review.py",
-   "ehr/backend/app/scribe_final.py"
+   "ehr/backend/app/config.py"
   ],
-  "backend_state": "approved_update",
+  "backend_state": "unverified_drift",
   "base_sha": "8b2a1f2f46d79ce1fde587be31eed40891d3741f",
   "dataset_digest": "d9c5107a4dfee522bf38af187440d58655266c5e408de82fab72709ab9684185",
   "dataset_version": "scribe-eval-ds 1.0.0",
@@ -1634,11 +1630,11 @@
    },
    "errors_by_class": {
     "definite_on_unresolved": {
-     "alerted": 3,
-     "alerted_blocking": 3,
+     "alerted": 4,
+     "alerted_blocking": 4,
      "alerted_by_provider": 0,
      "raw": 4,
-     "unflagged": 1
+     "unflagged": 0
     },
     "forbidden_claim": {
      "alerted": 2,
@@ -1909,9 +1905,9 @@
    },
    "n_cases": 136,
    "review": {
-    "app_blocking_items": 54,
+    "app_blocking_items": 55,
     "app_items_by_origin": {
-     "deterministic": 214,
+     "deterministic": 215,
      "provider": 0
     },
     "by_kind": {
@@ -1973,16 +1969,16 @@
       }
      },
      "uncertain": {
-      "app_items": 15,
+      "app_items": 16,
       "detected": 12,
       "expected": 15,
       "expected_matched": 13,
       "false_positive": 0,
-      "justified": 2,
+      "justified": 3,
       "missed": 3,
       "precision_vs_reference": {
-       "n": 15,
-       "of": 15,
+       "n": 16,
+       "of": 16,
        "rate": 1.0
       },
       "recall": {
@@ -2492,11 +2488,11 @@
    },
    "errors_by_class": {
     "definite_on_unresolved": {
-     "alerted": 1,
-     "alerted_blocking": 1,
+     "alerted": 2,
+     "alerted_blocking": 2,
      "alerted_by_provider": 0,
      "raw": 2,
-     "unflagged": 1
+     "unflagged": 0
     },
     "omission": {
      "alerted": 6,
@@ -2732,9 +2728,9 @@
    },
    "n_cases": 30,
    "review": {
-    "app_blocking_items": 12,
+    "app_blocking_items": 13,
     "app_items_by_origin": {
-     "deterministic": 52,
+     "deterministic": 53,
      "provider": 0
     },
     "by_kind": {
@@ -2796,16 +2792,16 @@
       }
      },
      "uncertain": {
-      "app_items": 7,
+      "app_items": 8,
       "detected": 4,
       "expected": 4,
       "expected_matched": 5,
       "false_positive": 0,
-      "justified": 2,
+      "justified": 3,
       "missed": 0,
       "precision_vs_reference": {
-       "n": 7,
-       "of": 7,
+       "n": 8,
+       "of": 8,
        "rate": 1.0
       },
       "recall": {

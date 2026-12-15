@@ -23,13 +23,9 @@
  },
  "meta": {
   "backend_approved_updates": [
-   "ehr/backend/app/config.py",
-   "ehr/backend/app/scribe.py",
-   "ehr/backend/app/signing.py",
-   "ehr/backend/app/scribe_review.py",
-   "ehr/backend/app/scribe_final.py"
+   "ehr/backend/app/config.py"
   ],
-  "backend_state": "approved_update",
+  "backend_state": "unverified_drift",
   "base_sha": "8b2a1f2f46d79ce1fde587be31eed40891d3741f",
   "dataset_digest": "d9c5107a4dfee522bf38af187440d58655266c5e408de82fab72709ab9684185",
   "dataset_version": "scribe-eval-ds 1.0.0",

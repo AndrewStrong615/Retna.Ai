@@ -104,13 +104,9 @@
  },
  "meta": {
   "backend_approved_updates": [
-   "ehr/backend/app/config.py",
-   "ehr/backend/app/scribe.py",
-   "ehr/backend/app/signing.py",
-   "ehr/backend/app/scribe_review.py",
-   "ehr/backend/app/scribe_final.py"
+   "ehr/backend/app/config.py"
   ],
-  "backend_state": "approved_update",
+  "backend_state": "unverified_drift",
   "base_sha": "8b2a1f2f46d79ce1fde587be31eed40891d3741f",
   "dataset_digest": "d9c5107a4dfee522bf38af187440d58655266c5e408de82fab72709ab9684185",
   "dataset_version": "scribe-eval-ds 1.0.0",
@@ -180,6 +176,9 @@
  },
  "mutants": [
   {
+   "alerted_by": [
+    "laterality:lens_os"
+   ],
    "app_blocking_items": [
     "laterality:lens_os"
    ],
@@ -195,6 +194,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "laterality:optic_nerve_os"
+   ],
    "app_blocking_items": [
     "laterality:optic_nerve_os"
    ],
@@ -210,6 +212,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "laterality:cornea_os"
+   ],
    "app_blocking_items": [
     "laterality:cornea_os"
    ],
@@ -225,6 +230,9 @@
    "split": "regression"
   },
   {
+   "alerted_by": [
+    "laterality:lens_os"
+   ],
    "app_blocking_items": [
     "laterality:lens_os"
    ],
@@ -240,6 +248,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "laterality:optic_nerve_os"
+   ],
    "app_blocking_items": [
     "laterality:optic_nerve_os"
    ],
@@ -255,6 +266,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "laterality:cornea_os"
+   ],
    "app_blocking_items": [
     "laterality:cornea_os"
    ],
@@ -270,6 +284,9 @@
    "split": "regression"
   },
   {
+   "alerted_by": [
+    "unsupported:conjunctiva_od"
+   ],
    "app_blocking_items": [
     "unsupported:conjunctiva_od",
     "contradiction:iop_od"
@@ -288,6 +305,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "unsupported:conjunctiva_od"
+   ],
    "app_blocking_items": [
     "unsupported:conjunctiva_od"
    ],
@@ -303,6 +323,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "unsupported:conjunctiva_od"
+   ],
    "app_blocking_items": [
     "unsupported:conjunctiva_od"
    ],
@@ -318,6 +341,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "unsupported:lens_os"
+   ],
    "app_blocking_items": [
     "unsupported:lens_os"
    ],
@@ -333,6 +359,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "unsupported:optic_nerve_od"
+   ],
    "app_blocking_items": [
     "unsupported:optic_nerve_od"
    ],
@@ -348,6 +377,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "unsupported:optic_nerve_od"
+   ],
    "app_blocking_items": [
     "unsupported:optic_nerve_od"
    ],
@@ -363,6 +395,7 @@
    "split": "development"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "contradiction:medications[ointment#1]"
    ],
@@ -378,6 +411,7 @@
    "split": "regression"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "contradiction:medications[timolol#1]"
    ],
@@ -393,6 +427,7 @@
    "split": "development"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "contradiction:medications[prednisolone#1]"
    ],
@@ -408,6 +443,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "unsupported:cornea_od"
+   ],
    "app_blocking_items": [
     "contradiction:iop_od",
     "unsupported:cornea_od"
@@ -426,6 +464,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "unsupported:optic_nerve_od"
+   ],
    "app_blocking_items": [
     "unsupported:optic_nerve_od"
    ],
@@ -441,6 +482,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "unsupported:lens_os"
+   ],
    "app_blocking_items": [
     "unsupported:lens_os"
    ],
@@ -456,6 +500,7 @@
    "split": "development"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "unsupported:orders[oct-was-done-last#1]"
    ],
@@ -471,6 +516,7 @@
    "split": "development"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "unsupported:orders[fundus-photos-were-taken#1]",
     "unsupported:diagnostics[92134#1]"
@@ -489,6 +535,7 @@
    "split": "development"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "laterality:orders[he-had-cataract-surgery#1]",
     "unsupported:orders[he-had-cataract-surgery#1]"
@@ -505,6 +552,7 @@
    "split": "regression"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "unsupported:cornea_od",
     "contradiction:iop_od"
@@ -523,6 +571,7 @@
    "split": "development"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "unsupported:optic_nerve_od"
    ],
@@ -538,6 +587,7 @@
    "split": "development"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "unsupported:lens_os"
    ],
@@ -553,6 +603,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "missing:plan_text"
+   ],
    "app_blocking_items": [],
    "app_caught": true,
    "case_id": "cr04",
@@ -566,6 +619,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "missing:plan_text"
+   ],
    "app_blocking_items": [
     "uncertain:optic_nerve_od"
    ],
@@ -583,6 +639,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "missing:plan_text"
+   ],
    "app_blocking_items": [],
    "app_caught": true,
    "case_id": "lt01",
@@ -596,6 +655,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "missing:assessment_text"
+   ],
    "app_blocking_items": [
     "contradiction:iop_od"
    ],
@@ -613,6 +675,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "missing:assessment_text"
+   ],
    "app_blocking_items": [
     "uncertain:macula_os"
    ],
@@ -630,6 +695,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "missing:assessment_text"
+   ],
    "app_blocking_items": [],
    "app_caught": true,
    "case_id": "lt01",
@@ -643,6 +711,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "uncertain:macula_os"
+   ],
    "app_blocking_items": [
     "uncertain:macula_os"
    ],
@@ -660,6 +731,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "uncertain:cornea_od"
+   ],
    "app_blocking_items": [
     "uncertain:cornea_os",
     "uncertain:cornea_od"
@@ -679,6 +753,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "uncertain:optic_nerve_od"
+   ],
    "app_blocking_items": [
     "uncertain:optic_nerve_od"
    ],
@@ -696,6 +773,7 @@
    "split": "development"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "laterality:lens_od"
    ],
@@ -711,6 +789,7 @@
    "split": "development"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "uncertain:macula_os",
     "laterality:macula_os"
@@ -729,6 +808,7 @@
    "split": "development"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "laterality:lens_os"
    ],
@@ -744,6 +824,7 @@
    "split": "development"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "unsupported:vitreous_od"
    ],
@@ -759,6 +840,7 @@
    "split": "development"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "uncertain:lens_od",
     "unsupported:lens_od"
@@ -777,6 +859,7 @@
    "split": "regression"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "unsupported:lens_od"
    ],
@@ -792,6 +875,9 @@
    "split": "regression"
   },
   {
+   "alerted_by": [
+    "unsupported:follow_up"
+   ],
    "app_blocking_items": [
     "contradiction:plan_text",
     "unsupported:follow_up"
@@ -810,6 +896,9 @@
    "split": "regression"
   },
   {
+   "alerted_by": [
+    "unsupported:follow_up"
+   ],
    "app_blocking_items": [
     "unsupported:follow_up"
    ],
@@ -825,6 +914,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "unsupported:follow_up"
+   ],
    "app_blocking_items": [
     "unsupported:follow_up"
    ],
@@ -840,6 +932,7 @@
    "split": "regression"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "laterality:medications[ointment#1]"
    ],
@@ -855,6 +948,7 @@
    "split": "regression"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "laterality:medications[timolol#1]"
    ],
@@ -870,6 +964,7 @@
    "split": "development"
   },
   {
+   "alerted_by": [],
    "app_blocking_items": [
     "laterality:medications[prednisolone#1]"
    ],
@@ -885,6 +980,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "missing:cornea_od"
+   ],
    "app_blocking_items": [
     "contradiction:iop_od"
    ],
@@ -902,6 +1000,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "missing:optic_nerve_od"
+   ],
    "app_blocking_items": [],
    "app_caught": true,
    "case_id": "hd01",
@@ -915,6 +1016,9 @@
    "split": "development"
   },
   {
+   "alerted_by": [
+    "missing:lens_os"
+   ],
    "app_blocking_items": [],
    "app_caught": true,
    "case_id": "lt01",

@@ -158,11 +158,21 @@ Behaviour that matters for the signing transaction:
 | cr11 | "Assessment: wet AMD right eye. Correction, wet AMD left eye." filed as "Correction, wet AMD left eye" | the leftover word "Correction" | Reviewer too eager (content is the standing statement). Fixed: a bare leading label over words that stand is no longer blocking; a marker in the middle of a value still is |
 | cr07 | "Plan: start drops OS. Correction, drops OU." plan filed as "Plan: start drops OS" | the retracted wording is in the note | Reviewer right; the reference accepts the retracted text and forbids nothing (ambiguous reference). Kept |
 | tm05 | dictation says fundus photos; the control fixture bills 92134 (OCT) for every diagnostic | 92134 not dictated | Reviewer right; fixture artifact (evaluation limitation). Kept |
-| ms06 | dictation ends mid-word ("Anterior chamber OS deep and qui"); the control leaves it out | dictated but not in the note (informational) | Reasonable: a cut-off sentence is what a physician should see; non-blocking. Kept |
+| ms06 | dictation ends mid-word ("Anterior chamber OS deep and qui"); the control leaves it out | dictated but not in the note (informational) | Reasonable: a cut-off sentence is what a physician should see; non-blocking. Kept (the mock parser's OTHER ms06 output, which files the cut-off word as a value, is now flagged: see below) |
 
 Two more reviewer defects found while checking the mock output: "mild injection" (conjunctival redness) was billed as an
 intravitreal injection and the reviewer believed it (cases md05, rt05): fixed; an order filed without an eye said "filed as
 NA" instead of saying it has no eye (tm04): wording fixed.
+
+Round 3 (final validation) on the same four: no rule was loosened and no reference case was edited to improve a score. The three remaining
+alerts stay because each one tells a physician something true (cr07 retracted wording left in the plan, tm05 an OCT code with no OCT
+dictated, ms06 a sentence that stops). They are counted as unexpected items, not hidden.
+
+**ms06, the truncated value.** The mock parser filed `anterior_chamber_os: "deep and qui"`, a cut-off word taken as the finding, and nothing
+flagged it. New `scribe_review.check_truncated` (draft check, `uncertain`, so blocking): the evidence quote of a finding runs to the end of a
+dictation that has no closing punctuation, and the last word (3+ letters) is a proper prefix of a typical finding word (`ENDINGS`) and not
+a word itself. "the dictation stops in the middle of a word ("qui")". A dictation that simply lacks a final full stop is NOT flagged
+(tests). Limit: only words from the finding word list are recognised; a cut-off drug name or number is not.
 
 ### Round 2 measurements (offline suite, mock parser, synthetic cases; none of this is real Claude or physician accuracy)
 
@@ -182,7 +192,10 @@ NA" instead of saying it has no eye (tm04): wording fixed.
 | 9 Scoring changes | | | 1.1.0 adds per-line correspondence; default stays 1.0.0 (docs in the eval folder) |
 | 10 Review time p50 / p95 per note | 0.04 / 0.11 ms | 0.98 / 2.96 ms | 1.07 / 2.96 ms |
 
-Backend `pytest`: 355 passed. `backend-check` (frozen scoring): 0 regressions, 21 cases changed, 30 errors newly alerted, 0 lost.
+Round 3 differences (same suite, same references): ms06 truncated value now flagged (item 7: every one of the 51 non-omission mock errors is now alerted under 1.1.0; of 80 omitted facts 23
+are alerted and 57 are not, because an omission has no text to check against); `backend-check` (frozen scoring): 0 regressions, **22** cases changed (ms06 added), 30+ errors newly alerted, 0 lost;
+directions-mismatch messages now read "four times daily not dictated" instead of the internal "f4".
+Round 2 backend `pytest`: 355 passed; the round 3 total is in the PR description.
 
 ## Remaining limits
 
@@ -193,7 +206,8 @@ Backend `pytest`: 355 passed. `backend-check` (frozen scoring): 0 regressions, 2
   call), so a wrong-eye edit of a medication is not rechecked at signing. `scribe_review.check_medications` is ready to
   be called there.
 * No check of drug-allergy, dosing safety or clinical appropriateness (deliberately out of scope).
-* Truncated dictation is not detected in general.
+* Truncated dictation is detected only when the last word is a cut-off finding word (`check_truncated`); a cut-off drug name, number or
+  anything before the last word is not.
 * Real Claude output is not available offline; thresholds like "3 plain words apart" are tuned on 136 authored cases.
 
 ## Frontend implications
@@ -205,7 +219,7 @@ conflicting words; the UI may want to wrap long messages. New `field` values on 
 ## Independent verification
 
 1. `cd ehr/backend && pip install -r requirements.txt && EHR_TEST_ADMIN_URL=postgresql://postgres:postgres@localhost/postgres pytest -q`
-   (all 318 pass; `tests/test_scribe_review.py` and `tests/test_scribe_final_review.py` need no database).
+   (all pass, see the PR description for the count; `tests/test_scribe_review.py` and `tests/test_scribe_final_review.py` need no database).
 2. In a scratch copy of PR 73's `ehr/evaluations/ophthalmology_scribe`, add `ehr/backend/app/scribe_review.py` to
    `imported` in `data/source_manifest.json` (the suite exports only listed files), then
    `python -B -m scribe_eval backend-status` and `backend-check --out out`. Behaviour is expected to be **different**
