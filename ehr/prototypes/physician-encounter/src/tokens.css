@@ -1,0 +1,23 @@
+/* Design tokens. Plain CSS variables so they port to the Next.js app's globals.css unchanged. */
+.enc-root {
+  --bg: #f4f7fa;
+  --panel: #ffffff;
+  --border: #dbe3ea;
+  --border-strong: #c3cfda;
+  --ink: #0b1f33;          /* navy text */
+  --muted: #475a6c;        /* >= 7:1 on white */
+  --rail: #0b1f33;
+  --teal: #0f766e;         /* actions, 5.5:1 on white */
+  --teal-dark: #0b5c56;
+  --teal-tint: #e3f4f1;
+  --od: #1d4ed8; --od-bg: #e3ebff;
+  --os: #6d28d9; --os-bg: #eee6ff;
+  --amber: #8a4b08; --amber-bg: #fff4d6; --amber-border: #e8b84a;
+  --red: #b42318; --red-bg: #fdeceb; --red-border: #f1a9a3;
+  --green: #14633a; --green-bg: #e4f5ea;
+  --focus: #0b57d0;
+  --radius: 8px; --radius-sm: 6px;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px;
+}
