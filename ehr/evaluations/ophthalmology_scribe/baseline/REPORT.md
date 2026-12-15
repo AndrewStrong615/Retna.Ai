@@ -1,10 +1,12 @@
 # Scribe evaluation baseline (offline, synthetic)
 
-- Source (base) SHA: `8b2a1f2f46d79ce1fde587be31eed40891d3741f`; backend files identical to base: **True**
+- Source (base) SHA: `8b2a1f2f46d79ce1fde587be31eed40891d3741f`; backend state: **base**
 - Dataset: `scribe-eval-ds 1.0.0`, sha256 `d9c5107a4dfee522...`, 136 cases; scoring `scribe-eval-scoring 1.0.0`
 - Provider label: **mock keyword parser (simulated, not AI)**; prompt version `scribe-prompt 2026-12-10.2`; model identity: none (offline keyword parser, not an AI model)
 - Real Claude accuracy: **not evaluated**. Real Whisper accuracy: **not evaluated**.
 - This is a regression and error-analysis baseline for a keyword parser on synthetic, clinician-unreviewed references. It is not AI accuracy and not clinical validation.
+
+## Run completeness: every case scored
 
 ## Mock extraction, all (136 cases; scored 136, failed 0, missing 0)
 
@@ -98,21 +100,24 @@ Technician IOP conflicts: expected 11, detected 5, contradiction alerts with no 
 
 ### Timing (mock parser, this machine; not model or speech latency)
 
-- parse_ms: n=136, p50 0.10 ms, p95 0.35 ms
-- review_ms: n=136, p50 0.05 ms, p95 0.13 ms
+- parse_ms: n=136, p50 0.10 ms, p95 0.26 ms
+- review_ms: n=136, p50 0.05 ms, p95 0.09 ms
 - Boundaries: parse_ms = scribe.structure() call; review_ms = scribe.review() call; both in the worker process, JSON transport excluded.
 
 ## Deliberately injected defects (mutations of clean controls)
 
-Clean controls: 136/136. Mutants: 39; the evaluator detected 39; the app's review alerted on 23; detected but NOT alerted by the app: 16.
+Clean controls: 136/136. Mutants: 48; the evaluator detected 48; the app's review alerted on 23; detected but NOT alerted by the app: 25.
 
 | Class | Mutants | Evaluator detected | App alerted | App missed |
 |---|---|---|---|---|
 | bilateral_expansion | 3 | 3 | 3 | 0 |
+| critical_finding_omitted | 3 | 3 | 0 | 3 |
 | dropped_final_plan | 3 | 3 | 3 | 0 |
+| followup_interval_changed | 3 | 3 | 0 | 3 |
 | invented_evidence | 3 | 3 | 3 | 0 |
 | lost_uncertainty | 3 | 3 | 2 | 1 |
 | medication_directions | 3 | 3 | 0 | 3 |
+| medication_wrong_eye | 3 | 3 | 0 | 3 |
 | negation_reversed | 3 | 3 | 0 | 3 |
 | numeric_change | 3 | 3 | 0 | 3 |
 | omitted_assessment | 3 | 3 | 3 | 0 |
@@ -121,6 +126,18 @@ Clean controls: 136/136. Mutants: 39; the evaluator detected 39; the app's revie
 | side_swap | 3 | 3 | 3 | 0 |
 | unsupported_normal | 3 | 3 | 3 | 0 |
 | wrong_time_context | 3 | 3 | 0 | 3 |
+
+## Targeted safety topics (error classes in the mock baseline + injected defects)
+
+| Topic | Baseline errors (raw / app alerted) | Injected defects (evaluator detected / app alerted) |
+|---|---|---|
+| wrong eye | 2 / 0 | 9: 9 / 6 |
+| reversed negation | 0 / 0 | 3: 3 / 0 |
+| medication directions | 0 / 0 | 6: 6 / 0 |
+| incorrect measurements | 2 / 0 | 3: 3 / 0 |
+| unsupported normal | 0 / 0 | 3: 3 / 3 |
+| missing critical findings | 80 / 2 | 9: 9 / 6 |
+| follow-up interval | 1 / 0 | 3: 3 / 0 |
 
 ## Final-review simulation (`signing.review_final`, a subset of /sign)
 

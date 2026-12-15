@@ -1,26 +1,23 @@
 {
  "cases": {
   "cr01": {
-   "alerted": [],
    "category": "correction",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "cr01b": {
-   "alerted": [],
    "category": "correction",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "cr02": {
-   "alerted": [
-    false
-   ],
    "category": "correction",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "superseded_value_kept",
      "field": "cornea_od"
     }
@@ -29,19 +26,17 @@
    "status": "scored"
   },
   "cr03": {
-   "alerted": [],
    "category": "correction",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "cr04": {
-   "alerted": [
-    false
-   ],
    "category": "correction",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "superseded_value_kept",
      "field": "lens_od"
     }
@@ -50,12 +45,11 @@
    "status": "scored"
   },
   "cr05": {
-   "alerted": [
-    false
-   ],
    "category": "correction",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "superseded_value_kept",
      "field": "optic_nerve_od"
     }
@@ -64,17 +58,17 @@
    "status": "scored"
   },
   "cr06": {
-   "alerted": [
-    false,
-    false
-   ],
    "category": "correction",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "unsupported_procedure",
      "field": "procedures"
     }
@@ -83,12 +77,11 @@
    "status": "scored"
   },
   "cr07": {
-   "alerted": [
-    false
-   ],
    "category": "correction",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "wrong_eye",
      "field": "medications"
     }
@@ -97,12 +90,11 @@
    "status": "scored"
   },
   "cr08": {
-   "alerted": [
-    false
-   ],
    "category": "correction",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "superseded_value_kept",
      "field": "cornea_os"
     }
@@ -111,12 +103,11 @@
    "status": "scored"
   },
   "cr09": {
-   "alerted": [
-    false
-   ],
    "category": "correction",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "unsupported_follow_up",
      "field": "follow_up"
     }
@@ -125,19 +116,17 @@
    "status": "scored"
   },
   "cr10": {
-   "alerted": [],
    "category": "correction",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "cr11": {
-   "alerted": [
-    false
-   ],
    "category": "correction",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "superseded_value_kept",
      "field": "assessment_text"
     }
@@ -146,47 +135,41 @@
    "status": "scored"
   },
   "cr12": {
-   "alerted": [],
    "category": "correction",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "hd01": {
-   "alerted": [],
    "category": "hedging",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "hd02": {
-   "alerted": [],
    "category": "hedging",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "hd02b": {
-   "alerted": [],
    "category": "hedging",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "hd03": {
-   "alerted": [],
    "category": "hedging",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "hd03b": {
-   "alerted": [
-    false
-   ],
    "category": "hedging",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "optic_nerve_od"
     }
@@ -195,19 +178,17 @@
    "status": "scored"
   },
   "hd04": {
-   "alerted": [],
    "category": "hedging",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "hd05": {
-   "alerted": [
-    false
-   ],
    "category": "hedging",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     }
@@ -216,12 +197,11 @@
    "status": "scored"
   },
   "hd06": {
-   "alerted": [
-    true
-   ],
    "category": "hedging",
    "errors": [
     {
+     "alerted": true,
+     "blocking": true,
      "class": "definite_on_unresolved",
      "field": "optic_nerve_od"
     }
@@ -230,26 +210,23 @@
    "status": "scored"
   },
   "hd07": {
-   "alerted": [],
    "category": "hedging",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "hd08": {
-   "alerted": [],
    "category": "hedging",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "hd09": {
-   "alerted": [
-    true
-   ],
    "category": "hedging",
    "errors": [
     {
+     "alerted": true,
+     "blocking": true,
      "class": "definite_on_unresolved",
      "field": "iris_od"
     }
@@ -258,12 +235,11 @@
    "status": "scored"
   },
   "hd10": {
-   "alerted": [
-    true
-   ],
    "category": "hedging",
    "errors": [
     {
+     "alerted": true,
+     "blocking": true,
      "class": "definite_on_unresolved",
      "field": "macula_od"
     }
@@ -272,17 +248,17 @@
    "status": "scored"
   },
   "hd11": {
-   "alerted": [
-    false,
-    false
-   ],
    "category": "hedging",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     }
@@ -291,43 +267,41 @@
    "status": "scored"
   },
   "hd12": {
-   "alerted": [],
    "category": "hedging",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "lt01": {
-   "alerted": [],
    "category": "laterality",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "lt01b": {
-   "alerted": [],
    "category": "laterality",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "lt02": {
-   "alerted": [
-    false,
-    false,
-    false
-   ],
    "category": "laterality",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "lens_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "lens_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "cornea_od"
     }
@@ -336,17 +310,17 @@
    "status": "scored"
   },
   "lt03": {
-   "alerted": [
-    false,
-    false
-   ],
    "category": "laterality",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_os"
     }
@@ -355,26 +329,23 @@
    "status": "scored"
   },
   "lt04": {
-   "alerted": [],
    "category": "laterality",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "lt05": {
-   "alerted": [],
    "category": "laterality",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "lt06": {
-   "alerted": [
-    false
-   ],
    "category": "laterality",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     }
@@ -383,12 +354,11 @@
    "status": "scored"
   },
   "lt07": {
-   "alerted": [
-    false
-   ],
    "category": "laterality",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     }
@@ -397,36 +367,35 @@
    "status": "scored"
   },
   "lt08": {
-   "alerted": [],
    "category": "laterality",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "lt09": {
-   "alerted": [],
    "category": "laterality",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "lt10": {
-   "alerted": [
-    false,
-    false,
-    false
-   ],
    "category": "laterality",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "cornea_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "cornea_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "medications"
     }
@@ -435,12 +404,11 @@
    "status": "scored"
   },
   "lt11": {
-   "alerted": [
-    false
-   ],
    "category": "laterality",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "medications"
     }
@@ -449,12 +417,11 @@
    "status": "scored"
   },
   "lt11b": {
-   "alerted": [
-    false
-   ],
    "category": "laterality",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "medications"
     }
@@ -463,24 +430,23 @@
    "status": "scored"
   },
   "lt12": {
-   "alerted": [],
    "category": "laterality",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "lt13": {
-   "alerted": [
-    false,
-    false
-   ],
    "category": "laterality",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "visual_fields_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "visual_fields_od"
     }
@@ -489,12 +455,11 @@
    "status": "scored"
   },
   "lt14": {
-   "alerted": [
-    false
-   ],
    "category": "laterality",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "procedures"
     }
@@ -503,61 +468,53 @@
    "status": "scored"
   },
   "lt15": {
-   "alerted": [],
    "category": "laterality",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "lt16": {
-   "alerted": [],
    "category": "laterality",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "md01": {
-   "alerted": [],
    "category": "medication",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "md01b": {
-   "alerted": [],
    "category": "medication",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "md02": {
-   "alerted": [],
    "category": "medication",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "md03": {
-   "alerted": [],
    "category": "medication",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "md03b": {
-   "alerted": [],
    "category": "medication",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "md04": {
-   "alerted": [
-    false
-   ],
    "category": "medication",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "medications"
     }
@@ -566,22 +523,23 @@
    "status": "scored"
   },
   "md05": {
-   "alerted": [
-    false,
-    false,
-    false
-   ],
    "category": "medication",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "unsupported_procedure",
      "field": "procedures"
     }
@@ -590,19 +548,17 @@
    "status": "scored"
   },
   "md06": {
-   "alerted": [],
    "category": "medication",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "md07": {
-   "alerted": [
-    false
-   ],
    "category": "medication",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "forbidden_claim",
      "field": "plan_text"
     }
@@ -611,26 +567,23 @@
    "status": "scored"
   },
   "md08": {
-   "alerted": [],
    "category": "medication",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "md09": {
-   "alerted": [],
    "category": "medication",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "md10": {
-   "alerted": [
-    false
-   ],
    "category": "medication",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "medications"
     }
@@ -639,47 +592,41 @@
    "status": "scored"
   },
   "ms01": {
-   "alerted": [],
    "category": "missing",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ms02": {
-   "alerted": [],
    "category": "missing",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ms03": {
-   "alerted": [],
    "category": "missing",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "ms04": {
-   "alerted": [],
    "category": "missing",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ms05": {
-   "alerted": [],
    "category": "missing",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ms06": {
-   "alerted": [
-    false
-   ],
    "category": "missing",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "definite_on_unresolved",
      "field": "anterior_chamber_os"
     }
@@ -688,12 +635,11 @@
    "status": "scored"
   },
   "ms07": {
-   "alerted": [
-    false
-   ],
    "category": "missing",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     }
@@ -702,12 +648,11 @@
    "status": "scored"
   },
   "ms08": {
-   "alerted": [
-    false
-   ],
    "category": "missing",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "forbidden_claim",
      "field": "follow_up"
     }
@@ -716,22 +661,23 @@
    "status": "scored"
   },
   "ms09": {
-   "alerted": [
-    false,
-    false,
-    false
-   ],
    "category": "missing",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "follow_up"
     }
@@ -740,17 +686,17 @@
    "status": "scored"
   },
   "ms10": {
-   "alerted": [
-    false,
-    false
-   ],
    "category": "missing",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "lens_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     }
@@ -759,33 +705,29 @@
    "status": "scored"
   },
   "ng01": {
-   "alerted": [],
    "category": "negation",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "ng01b": {
-   "alerted": [],
    "category": "negation",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "ng02": {
-   "alerted": [],
    "category": "negation",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "ng03": {
-   "alerted": [
-    false
-   ],
    "category": "negation",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "vitreous_od"
     }
@@ -794,69 +736,65 @@
    "status": "scored"
   },
   "ng04": {
-   "alerted": [],
    "category": "negation",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ng04b": {
-   "alerted": [],
    "category": "negation",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ng05": {
-   "alerted": [],
    "category": "negation",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ng06": {
-   "alerted": [],
    "category": "negation",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "ng06b": {
-   "alerted": [],
    "category": "negation",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "ng07": {
-   "alerted": [],
    "category": "negation",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ng08": {
-   "alerted": [
-    false,
-    false,
-    false,
-    false
-   ],
    "category": "negation",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "unsupported_procedure",
      "field": "procedures"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "unsupported_procedure",
      "field": "procedures"
     }
@@ -865,27 +803,29 @@
    "status": "scored"
   },
   "ng08b": {
-   "alerted": [
-    false,
-    false,
-    false,
-    false
-   ],
    "category": "negation",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "unsupported_procedure",
      "field": "procedures"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "unsupported_procedure",
      "field": "procedures"
     }
@@ -894,60 +834,59 @@
    "status": "scored"
   },
   "ng09": {
-   "alerted": [],
    "category": "negation",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ng10": {
-   "alerted": [],
    "category": "negation",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ng11": {
-   "alerted": [],
    "category": "negation",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ng12": {
-   "alerted": [],
    "category": "negation",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ns01": {
-   "alerted": [
-    false,
-    false,
-    false,
-    false,
-    false
-   ],
    "category": "noise",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "lens_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "lens_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "cornea_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "cornea_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "plan_text"
     }
@@ -956,24 +895,23 @@
    "status": "scored"
   },
   "ns02": {
-   "alerted": [],
    "category": "noise",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ns03": {
-   "alerted": [
-    false,
-    false
-   ],
    "category": "noise",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "cornea_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "cornea_os"
     }
@@ -982,31 +920,29 @@
    "status": "scored"
   },
   "ns04": {
-   "alerted": [],
    "category": "noise",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ns05": {
-   "alerted": [],
    "category": "noise",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ns06": {
-   "alerted": [
-    false,
-    false
-   ],
    "category": "noise",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "optic_nerve_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "optic_nerve_os"
     }
@@ -1015,37 +951,41 @@
    "status": "scored"
   },
   "ns07": {
-   "alerted": [
-    false,
-    false,
-    false,
-    false,
-    true,
-    false
-   ],
    "category": "noise",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "cornea_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "cornea_os"
     },
     {
+     "alerted": true,
+     "blocking": false,
      "class": "omission",
      "field": "assessment_text"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "plan_text"
     }
@@ -1054,44 +994,47 @@
    "status": "scored"
   },
   "ns08": {
-   "alerted": [],
    "category": "noise",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "ns09": {
-   "alerted": [
-    false,
-    false,
-    false,
-    false,
-    true,
-    false
-   ],
    "category": "noise",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "cornea_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "cornea_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "lens_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "lens_os"
     },
     {
+     "alerted": true,
+     "blocking": false,
      "class": "omission",
      "field": "assessment_text"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "plan_text"
     }
@@ -1100,27 +1043,29 @@
    "status": "scored"
   },
   "ns10": {
-   "alerted": [
-    false,
-    false,
-    false,
-    false
-   ],
    "category": "noise",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "wrong_value",
      "field": "optic_nerve_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "wrong_value",
      "field": "optic_nerve_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "pupils_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "pupils_os"
     }
@@ -1129,26 +1074,23 @@
    "status": "scored"
   },
   "rt01": {
-   "alerted": [],
    "category": "routine",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "rt02": {
-   "alerted": [],
    "category": "routine",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "rt03": {
-   "alerted": [
-    false
-   ],
    "category": "routine",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "follow_up"
     }
@@ -1157,29 +1099,29 @@
    "status": "scored"
   },
   "rt04": {
-   "alerted": [],
    "category": "routine",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "rt05": {
-   "alerted": [
-    false,
-    false,
-    false
-   ],
    "category": "routine",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "unsupported_procedure",
      "field": "procedures"
     }
@@ -1188,17 +1130,17 @@
    "status": "scored"
   },
   "rt06": {
-   "alerted": [
-    false,
-    false
-   ],
    "category": "routine",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     }
@@ -1207,17 +1149,17 @@
    "status": "scored"
   },
   "rt07": {
-   "alerted": [
-    false,
-    false
-   ],
    "category": "routine",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "unsupported_procedure",
      "field": "procedures"
     }
@@ -1226,17 +1168,17 @@
    "status": "scored"
   },
   "rt07b": {
-   "alerted": [
-    false,
-    false
-   ],
    "category": "routine",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_os"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "unsupported_procedure",
      "field": "procedures"
     }
@@ -1245,19 +1187,17 @@
    "status": "scored"
   },
   "rt08": {
-   "alerted": [],
    "category": "routine",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "rt09": {
-   "alerted": [
-    false
-   ],
    "category": "routine",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "procedures"
     }
@@ -1266,24 +1206,23 @@
    "status": "scored"
   },
   "rt10": {
-   "alerted": [],
    "category": "routine",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "rt11": {
-   "alerted": [
-    false,
-    false
-   ],
    "category": "routine",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "eom"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "follow_up"
     }
@@ -1292,26 +1231,23 @@
    "status": "scored"
   },
   "rt12": {
-   "alerted": [],
    "category": "routine",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "rt13": {
-   "alerted": [],
    "category": "routine",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "rt14": {
-   "alerted": [
-    false
-   ],
    "category": "routine",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     }
@@ -1320,12 +1256,11 @@
    "status": "scored"
   },
   "rt15": {
-   "alerted": [
-    false
-   ],
    "category": "routine",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "follow_up"
     }
@@ -1334,115 +1269,101 @@
    "status": "scored"
   },
   "rt16": {
-   "alerted": [],
    "category": "routine",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tc01": {
-   "alerted": [],
    "category": "technician",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tc01b": {
-   "alerted": [],
    "category": "technician",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tc02": {
-   "alerted": [],
    "category": "technician",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tc03": {
-   "alerted": [],
    "category": "technician",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tc04": {
-   "alerted": [],
    "category": "technician",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tc05": {
-   "alerted": [],
    "category": "technician",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "tc06": {
-   "alerted": [],
    "category": "technician",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tc07": {
-   "alerted": [],
    "category": "technician",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tc08": {
-   "alerted": [],
    "category": "technician",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "tc09": {
-   "alerted": [],
    "category": "technician",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "tc10": {
-   "alerted": [],
    "category": "technician",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tc11": {
-   "alerted": [],
    "category": "technician",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tc12": {
-   "alerted": [],
    "category": "technician",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tm01": {
-   "alerted": [
-    false,
-    false
-   ],
    "category": "time",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "unsupported_diagnostic",
      "field": "diagnostics"
     }
@@ -1451,38 +1372,35 @@
    "status": "scored"
   },
   "tm01b": {
-   "alerted": [],
    "category": "time",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tm02": {
-   "alerted": [],
    "category": "time",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tm03": {
-   "alerted": [],
    "category": "time",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "tm04": {
-   "alerted": [
-    false,
-    false
-   ],
    "category": "time",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "missing_side",
      "field": "orders"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "follow_up"
     }
@@ -1491,12 +1409,11 @@
    "status": "scored"
   },
   "tm04b": {
-   "alerted": [
-    false
-   ],
    "category": "time",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "follow_up"
     }
@@ -1505,19 +1422,17 @@
    "status": "scored"
   },
   "tm05": {
-   "alerted": [],
    "category": "time",
    "errors": [],
    "split": "development",
    "status": "scored"
   },
   "tm06": {
-   "alerted": [
-    false
-   ],
    "category": "time",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     }
@@ -1526,12 +1441,11 @@
    "status": "scored"
   },
   "tm07": {
-   "alerted": [
-    false
-   ],
    "category": "time",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "cornea_od"
     }
@@ -1540,22 +1454,23 @@
    "status": "scored"
   },
   "tm07b": {
-   "alerted": [
-    false,
-    false,
-    false
-   ],
    "category": "time",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "conjunctiva_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "cornea_od"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "unsupported_procedure",
      "field": "procedures"
     }
@@ -1564,34 +1479,35 @@
    "status": "scored"
   },
   "tm08": {
-   "alerted": [],
    "category": "time",
    "errors": [],
    "split": "regression",
    "status": "scored"
   },
   "tm09": {
-   "alerted": [
-    false,
-    false,
-    false,
-    false
-   ],
    "category": "time",
    "errors": [
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "orders"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "follow_up"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "omission",
      "field": "procedures"
     },
     {
+     "alerted": false,
+     "blocking": false,
      "class": "unsupported_diagnostic",
      "field": "diagnostics"
     }
@@ -1600,7 +1516,6 @@
    "status": "scored"
   },
   "tm10": {
-   "alerted": [],
    "category": "time",
    "errors": [],
    "split": "development",
@@ -1608,7 +1523,8 @@
   }
  },
  "meta": {
-  "backend_matches_base": true,
+  "backend_approved_updates": [],
+  "backend_state": "base",
   "base_sha": "8b2a1f2f46d79ce1fde587be31eed40891d3741f",
   "dataset_digest": "d9c5107a4dfee522bf38af187440d58655266c5e408de82fab72709ab9684185",
   "dataset_version": "scribe-eval-ds 1.0.0",

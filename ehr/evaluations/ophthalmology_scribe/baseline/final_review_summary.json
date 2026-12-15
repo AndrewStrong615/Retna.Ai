@@ -22,7 +22,8 @@
   }
  },
  "meta": {
-  "backend_matches_base": true,
+  "backend_approved_updates": [],
+  "backend_state": "base",
   "base_sha": "8b2a1f2f46d79ce1fde587be31eed40891d3741f",
   "dataset_digest": "d9c5107a4dfee522bf38af187440d58655266c5e408de82fab72709ab9684185",
   "dataset_version": "scribe-eval-ds 1.0.0",

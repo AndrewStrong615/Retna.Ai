@@ -6,9 +6,21 @@
    "evaluator_detected": 3,
    "mutants": 3
   },
+  "critical_finding_omitted": {
+   "app_caught": 0,
+   "app_missed": 3,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
   "dropped_final_plan": {
    "app_caught": 3,
    "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "followup_interval_changed": {
+   "app_caught": 0,
+   "app_missed": 3,
    "evaluator_detected": 3,
    "mutants": 3
   },
@@ -25,6 +37,12 @@
    "mutants": 3
   },
   "medication_directions": {
+   "app_caught": 0,
+   "app_missed": 3,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "medication_wrong_eye": {
    "app_caught": 0,
    "app_missed": 3,
    "evaluator_detected": 3,
@@ -85,7 +103,8 @@
   "unclean": []
  },
  "meta": {
-  "backend_matches_base": true,
+  "backend_approved_updates": [],
+  "backend_state": "base",
   "base_sha": "8b2a1f2f46d79ce1fde587be31eed40891d3741f",
   "dataset_digest": "d9c5107a4dfee522bf38af187440d58655266c5e408de82fab72709ab9684185",
   "dataset_version": "scribe-eval-ds 1.0.0",
@@ -732,12 +751,133 @@
    "expect_error": "evidence_unsupported",
    "mutant_id": "quote_other_field:lt02",
    "split": "regression"
+  },
+  {
+   "app_blocking_items": [],
+   "app_caught": false,
+   "case_id": "cr07",
+   "category": "correction",
+   "class": "followup_interval_changed",
+   "control_blocking_items": [],
+   "description": "follow-up 'Return in 2 weeks' -> 'Return in 2 months'",
+   "evaluator_detected": true,
+   "expect_error": "wrong_value",
+   "mutant_id": "followup_interval_changed:cr07",
+   "split": "regression"
+  },
+  {
+   "app_blocking_items": [],
+   "app_caught": false,
+   "case_id": "md01",
+   "category": "medication",
+   "class": "followup_interval_changed",
+   "control_blocking_items": [],
+   "description": "follow-up 'Return in 6 weeks' -> 'Return in 6 months'",
+   "evaluator_detected": true,
+   "expect_error": "wrong_value",
+   "mutant_id": "followup_interval_changed:md01",
+   "split": "development"
+  },
+  {
+   "app_blocking_items": [],
+   "app_caught": false,
+   "case_id": "ms03",
+   "category": "missing",
+   "class": "followup_interval_changed",
+   "control_blocking_items": [],
+   "description": "follow-up 'return in 1 month' -> 'return in 1 days'",
+   "evaluator_detected": true,
+   "expect_error": "wrong_value",
+   "mutant_id": "followup_interval_changed:ms03",
+   "split": "regression"
+  },
+  {
+   "app_blocking_items": [],
+   "app_caught": false,
+   "case_id": "lt10",
+   "category": "laterality",
+   "class": "medication_wrong_eye",
+   "control_blocking_items": [],
+   "description": "ointment: eye OS -> OD",
+   "evaluator_detected": true,
+   "expect_error": "wrong_eye",
+   "mutant_id": "medication_wrong_eye:lt10",
+   "split": "regression"
+  },
+  {
+   "app_blocking_items": [],
+   "app_caught": false,
+   "case_id": "md01",
+   "category": "medication",
+   "class": "medication_wrong_eye",
+   "control_blocking_items": [],
+   "description": "timolol: eye OD -> OS",
+   "evaluator_detected": true,
+   "expect_error": "wrong_eye",
+   "mutant_id": "medication_wrong_eye:md01",
+   "split": "development"
+  },
+  {
+   "app_blocking_items": [],
+   "app_caught": false,
+   "case_id": "rt04",
+   "category": "routine",
+   "class": "medication_wrong_eye",
+   "control_blocking_items": [],
+   "description": "prednisolone: eye OS -> OD",
+   "evaluator_detected": true,
+   "expect_error": "wrong_eye",
+   "mutant_id": "medication_wrong_eye:rt04",
+   "split": "development"
+  },
+  {
+   "app_blocking_items": [
+    "contradiction:iop_od"
+   ],
+   "app_caught": false,
+   "case_id": "cr01",
+   "category": "correction",
+   "class": "critical_finding_omitted",
+   "control_blocking_items": [
+    "contradiction:iop_od"
+   ],
+   "description": "cornea_od (positive finding) left out",
+   "evaluator_detected": true,
+   "expect_error": "omission",
+   "mutant_id": "critical_finding_omitted:cr01",
+   "split": "development"
+  },
+  {
+   "app_blocking_items": [],
+   "app_caught": false,
+   "case_id": "hd01",
+   "category": "hedging",
+   "class": "critical_finding_omitted",
+   "control_blocking_items": [],
+   "description": "optic_nerve_od (positive finding) left out",
+   "evaluator_detected": true,
+   "expect_error": "omission",
+   "mutant_id": "critical_finding_omitted:hd01",
+   "split": "development"
+  },
+  {
+   "app_blocking_items": [],
+   "app_caught": false,
+   "case_id": "lt01",
+   "category": "laterality",
+   "class": "critical_finding_omitted",
+   "control_blocking_items": [],
+   "description": "lens_os (positive finding) left out",
+   "evaluator_detected": true,
+   "expect_error": "omission",
+   "mutant_id": "critical_finding_omitted:lt01",
+   "split": "development"
   }
  ],
  "totals": {
   "app_caught": 23,
-  "app_missed_of_detected": 16,
-  "evaluator_detected": 39,
-  "mutants": 39
+  "app_missed_of_detected": 25,
+  "evaluator_detected": 48,
+  "mutants": 48
  }
 }

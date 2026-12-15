@@ -34,7 +34,7 @@ def git_head():
 def meta_for(mode, runtime_info, rt, cases, label_extra=None, argv=None):
     return {"run_schema_version": RUN_SCHEMA_VERSION, "mode": mode, "scoring_version": SCORING_VERSION, "dataset_version": DATASET_VERSION,
             "dataset_digest": dataset.digest(), "n_dataset_cases": len(cases), "base_sha": BASE_SHA, "head_sha": git_head(),
-            "backend_matches_base": not rt.info["drift"], "provider_label": (label_extra or runtime_info["label"]),
+            "backend_state": rt.info["backend_state"], "backend_approved_updates": rt.info["approved_updates"], "provider_label": (label_extra or runtime_info["label"]),
             "prompt_version": runtime_info["prompt_version"], "provider": runtime_info["provider"],
             "model_identity": "none (offline keyword parser, not an AI model)" if mode == "mock" else "not evaluated (replayed supplied outputs)",
             "real_claude_accuracy": "not evaluated", "python": platform.python_version(), "command": " ".join(argv or sys.argv),
@@ -61,8 +61,9 @@ def _finish(cases, outs, mode, rt, info, label=None, argv=None):
             if o and k in o:
                 timings[k].append(o[k])
         results[c["id"]] = res
+    failures = [{"case_id": cid, "status": r["status"], "error": r.get("error")} for cid, r in results.items() if r["status"] != "scored"]
     return {"meta": meta_for(mode, info, rt, cases, label, argv), "cases": results, "summaries": summarize(cases, results, timings),
-            "timings_raw": timings}
+            "failures": failures, "timings_raw": timings}
 
 
 def summarize(cases, results, timings=None):
@@ -279,46 +280,97 @@ def deterministic_view(run):
     return d
 
 
+def _err_rows(case):
+    """{(class, field): [n, alerted, blocking]} from either a full run case or a compact (frozen) one."""
+    out = {}
+    if "errors" not in case:
+        raise DataError("run case has no 'errors'")
+    full = case.get("review", {}).get("errors_alerted")
+    for i, e in enumerate(case["errors"]):
+        a = full[i] if full is not None else e
+        if "alerted" not in a or "blocking" not in a:
+            raise DataError("run case errors lack alerted/blocking (run is too old: regenerate it)")
+        d = out.setdefault((e["class"], e["field"]), [0, 0, 0])
+        d[0] += 1; d[1] += bool(a["alerted"]); d[2] += bool(a["blocking"])
+    return out
+
+
+def _compare_mutations(base, new):
+    reg, nb = [], {m["mutant_id"]: m for m in new["mutants"]}
+    for m in base["mutants"]:
+        n = nb.get(m["mutant_id"])
+        if n is None:
+            reg.append({"type": "mutant_missing", "mutant_id": m["mutant_id"], "class": m["class"], "high_priority": True})
+            continue
+        for key, typ in (("evaluator_detected", "evaluator_lost_detection"), ("app_caught", "app_lost_alert")):
+            if m[key] and not n[key]:
+                reg.append({"type": typ, "mutant_id": m["mutant_id"], "class": m["class"], "high_priority": True})
+    bc, nc = base["controls"], new["controls"]
+    if nc["clean"] < bc["clean"] or nc["cases"] < bc["cases"]:
+        reg.append({"type": "controls_not_clean", "baseline": bc["clean"], "candidate": nc["clean"], "high_priority": True})
+    return {"compatible": True, "kind": "mutations", "regressions": reg, "new_high_priority_defects": [r for r in reg if r["high_priority"]],
+            "totals": {"baseline": base["totals"], "candidate": new["totals"]}}, (EXIT["regression"] if reg else EXIT["ok"])
+
+
 def compare_runs(base, new):
-    """(report, exit_code). Refuses to compare incompatible runs and says exactly why."""
+    """(report, exit_code). Refuses to compare incompatible runs and says exactly why. Decides on per-case safety
+    behaviour only, never on aggregate metrics, so an improved F1 cannot hide a lost alert or a failed case.
+    Regressions (exit 4): a case missing or no longer scored; fewer cases scored; a new HIGH-PRIORITY error;
+    an existing error whose app alert or blocking alert was lost (any class); the same for mutants."""
     why = []
     for k in ("mode", "dataset_version", "dataset_digest", "scoring_version", "provider_label", "prompt_version", "run_schema_version"):
         if base["meta"].get(k) != new["meta"].get(k):
             why.append(f"{k}: baseline {base['meta'].get(k)!r} vs candidate {new['meta'].get(k)!r}")
+    if new["meta"].get("backend_state") == "unverified_drift":
+        why.append("the candidate ran on backend files that are neither the recorded base nor an approved update")
     if why:
         return {"compatible": False, "reasons": why}, EXIT["invalid_data"]
-    changed, new_def, resolved = [], [], []
+    if "mutants" in base:
+        return _compare_mutations(base, new)
+    reg, new_def, resolved, changed = [], [], [], []
     for cid, b in base["cases"].items():
         n = new["cases"].get(cid)
         if n is None:
-            why.append(f"case {cid} missing from the candidate run")
+            reg.append({"case_id": cid, "type": "case_missing", "high_priority": True})
             continue
-        sb = {(e["class"], e["field"]) for e in b["errors"]}
-        sn = {(e["class"], e["field"]) for e in n["errors"]}
-        if sb != sn or b["status"] != n["status"]:
+        if b["status"] == "scored" and n["status"] != "scored":
+            reg.append({"case_id": cid, "type": "case_not_scored", "status": n["status"], "high_priority": True})
+        eb, en = _err_rows(b), _err_rows(n)
+        if eb != en or b["status"] != n["status"]:
             changed.append(cid)
-        for e in sorted(sn - sb):
-            new_def.append({"case_id": cid, "class": e[0], "field": e[1], "high_priority": e[0] in HIGH_PRIORITY})
-        for e in sorted(sb - sn):
-            resolved.append({"case_id": cid, "class": e[0], "field": e[1]})
-    if why:
-        return {"compatible": False, "reasons": why}, EXIT["invalid_data"]
+        for (cls, f), (cn, ca, cbk) in sorted(en.items()):
+            bn, ba, bbk = eb.get((cls, f), [0, 0, 0])
+            hp = cls in HIGH_PRIORITY
+            if cn > bn:
+                new_def.append({"case_id": cid, "class": cls, "field": f, "high_priority": hp})
+                if hp:
+                    reg.append({"case_id": cid, "type": "new_high_priority_error", "class": cls, "field": f, "high_priority": True})
+            if bn and ca < ba and cn <= bn:
+                reg.append({"case_id": cid, "type": "lost_alert", "class": cls, "field": f, "high_priority": hp, "was": ba, "now": ca})
+            elif bn and cbk < bbk and cn <= bn:
+                reg.append({"case_id": cid, "type": "lost_blocking", "class": cls, "field": f, "high_priority": hp, "was": bbk, "now": cbk})
+        for (cls, f), (bn, ba, bbk) in sorted(eb.items()):
+            if (cls, f) not in en:
+                resolved.append({"case_id": cid, "class": cls, "field": f})
+    bcov, ncov = base["summaries"]["all"]["coverage"], new["summaries"]["all"]["coverage"]
+    if ncov["scored"] < bcov["scored"] or new["summaries"]["all"]["n_cases"] < base["summaries"]["all"]["n_cases"]:
+        reg.append({"type": "coverage_dropped", "baseline": bcov, "candidate": ncov, "high_priority": True})
     delta = {}
     for split in ("all", "development", "regression"):
         a, b = base["summaries"][split]["facts_micro"], new["summaries"][split]["facts_micro"]
         delta[split] = {k: (None if a[k] is None or b[k] is None else b[k] - a[k]) for k in ("precision", "recall", "f1")}
-    hp = [d for d in new_def if d["high_priority"]]
-    rep = {"compatible": True, "changed_cases": changed, "new_defects": new_def, "resolved_defects": resolved,
-           "new_high_priority_defects": hp, "micro_delta": delta,
-           "coverage": {"baseline": base["summaries"]["all"]["coverage"], "candidate": new["summaries"]["all"]["coverage"]}}
-    return rep, (EXIT["regression"] if hp else EXIT["ok"])
+    rep = {"compatible": True, "kind": "baseline", "backend_state": {"baseline": base["meta"].get("backend_state"), "candidate": new["meta"].get("backend_state")}, "regressions": reg, "changed_cases": changed, "new_defects": new_def,
+           "resolved_defects": resolved, "new_high_priority_defects": [r for r in reg if r["type"] == "new_high_priority_error"],
+           "micro_delta": delta, "coverage": {"baseline": bcov, "candidate": ncov},
+           "note": "micro_delta is informational; the exit code never depends on it"}
+    return rep, (EXIT["regression"] if reg else EXIT["ok"])
 
 
 def compact(run):
     """The committed reference: metadata, summaries and per-case status + error labels (no candidates, no text)."""
     c = {cid: {"status": r["status"], "split": r["split"], "category": r["category"],
-               "errors": [{"class": e["class"], "field": e["field"]} for e in r["errors"]],
-               "alerted": [a["alerted"] for a in r["review"].get("errors_alerted", [])]} for cid, r in run["cases"].items()}
+               "errors": [{"class": e["class"], "field": e["field"], "alerted": bool(a["alerted"]), "blocking": bool(a["blocking"])}
+                          for e, a in zip(r["errors"], r["review"].get("errors_alerted", []))]} for cid, r in run["cases"].items()}
     d = {"meta": {k: v for k, v in run["meta"].items() if k not in ("started", "command", "head_sha")}, "summaries": run["summaries"], "cases": c}
     for s in d["summaries"].values():
         s.pop("timing_ms", None)

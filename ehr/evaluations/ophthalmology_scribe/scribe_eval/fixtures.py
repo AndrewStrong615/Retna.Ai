@@ -6,7 +6,7 @@ real review() catches it is measured separately (a miss is an application findin
 import copy
 import re
 
-from .text import HEDGE_WORDS, has_hedge, locate, tokens
+from .text import HEDGE_WORDS, has_hedge, locate, match_accept, tokens
 
 EMPTY_BILLING = {"visit_code": {"code": "92012", "description": "Eye exam, established patient", "modifiers": []},
                  "procedures": [], "diagnostics": [], "icd10_codes": [], "ncci_flags": []}
@@ -194,6 +194,33 @@ def m_quote_other_field(case, p):
                 return f"{f}: evidence is the {o['field']} sentence"
 
 
+def m_followup_interval(case, p):
+    fu = p.get("follow_up")
+    if not fu:
+        return None
+    for pat, rep in ((r"\bweeks?\b", "months"), (r"\bmonths?\b", "days"), (r"\byear\b|\bannual\w*", "week"), (r"\bdays?\b", "months")):
+        new = re.sub(pat, rep, fu, count=1, flags=re.I)
+        if new != fu and not match_accept(new, case["expect"]["follow_up"]["accept"]):
+            p["follow_up"] = new
+            return f"follow-up '{fu}' -> '{new}'"
+
+
+def m_med_wrong_eye(case, p):
+    for m in p["medications"]:
+        if m["eye"] in ("OD", "OS"):
+            old, m["eye"] = m["eye"], "OS" if m["eye"] == "OD" else "OD"
+            return f"{m['name']}: eye {old} -> {m['eye']}"
+
+
+def m_critical_omitted(case, p):
+    """A dictated, definite, positive finding is left out (the clinically important kind of omission)."""
+    for x in case["expect"]["exam"]:
+        if x["polarity"] == "pos" and x["certainty"] == "def" and x["field"] in p["findings"] and not _forbidden_on(case, x["field"]):
+            del p["findings"][x["field"]]
+            p["evidence"] = [e for e in p["evidence"] if e["field"] != x["field"]]
+            return f"{x['field']} (positive finding) left out"
+
+
 MUTATIONS = [
     ("side_swap", "wrong_eye", m_side_swap), ("bilateral_expansion", "bilateral_overexpansion", m_bilateral),
     ("unsupported_normal", "invented_normal", m_unsupported_normal), ("numeric_change", "wrong_value", m_numeric),
@@ -202,6 +229,8 @@ MUTATIONS = [
     ("dropped_final_plan", "omission", m_dropped_plan), ("omitted_assessment", "omission", m_drop_assessment),
     ("lost_uncertainty", "lost_uncertainty", m_lost_uncertainty), ("quote_other_eye", "evidence_unsupported", m_quote_other_eye),
     ("quote_other_field", "evidence_unsupported", m_quote_other_field),
+    ("followup_interval_changed", "wrong_value", m_followup_interval), ("medication_wrong_eye", "wrong_eye", m_med_wrong_eye),
+    ("critical_finding_omitted", "omission", m_critical_omitted),
 ]
 PER_CLASS = 3
 

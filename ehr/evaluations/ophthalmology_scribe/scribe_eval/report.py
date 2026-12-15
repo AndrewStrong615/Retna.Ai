@@ -10,14 +10,43 @@ def prf_row(name, d):
     return f"| {name} | {d['tp']} | {d['fp']} | {d['fn']} | {pct(d['precision'])} | {pct(d['recall'])} | {pct(d['f1'])} |"
 
 
+TOPICS = {
+    "wrong eye": (("wrong_eye", "bilateral_overexpansion", "missing_side", "unsupported_side"), ("side_swap", "bilateral_expansion", "medication_wrong_eye")),
+    "reversed negation": (("incorrect_negation",), ("negation_reversed",)),
+    "medication directions": (("medication_instruction_error", "unsupported_medication"), ("medication_directions", "medication_wrong_eye")),
+    "incorrect measurements": (("wrong_value",), ("numeric_change",)),
+    "unsupported normal": (("invented_normal",), ("unsupported_normal",)),
+    "missing critical findings": (("omission",), ("critical_finding_omitted", "dropped_final_plan", "omitted_assessment")),
+    "follow-up interval": (("unsupported_follow_up",), ("followup_interval_changed",)),
+}
+
+
+def targeted(base, mut):
+    """One row per required safety topic: the baseline's raw/alerted counts for its error classes, and the mutation results."""
+    ec = base["summaries"]["all"]["errors_by_class"]
+    rows = []
+    for topic, (classes, muts) in TOPICS.items():
+        bc = [mut["by_class"][m] for m in muts if m in mut["by_class"]]
+        rows.append({"topic": topic, "raw": sum(ec.get(c, {}).get("raw", 0) for c in classes),
+                     "alerted": sum(ec.get(c, {}).get("alerted", 0) for c in classes),
+                     "mutants": sum(b["mutants"] for b in bc), "evaluator_detected": sum(b["evaluator_detected"] for b in bc),
+                     "app_caught": sum(b["app_caught"] for b in bc)})
+    return rows
+
+
 def render(base, mut, fin, wer, extra_cmds=()):
     m = base["meta"]
     L = ["# Scribe evaluation baseline (offline, synthetic)", "",
-         f"- Source (base) SHA: `{m['base_sha']}`; backend files identical to base: **{m['backend_matches_base']}**",
+         f"- Source (base) SHA: `{m['base_sha']}`; backend state: **{m['backend_state']}**",
          f"- Dataset: `{m['dataset_version']}`, sha256 `{m['dataset_digest'][:16]}...`, {m['n_dataset_cases']} cases; scoring `{SCORING_VERSION}`",
          f"- Provider label: **{m['provider_label']}**; prompt version `{m['prompt_version']}`; model identity: {m['model_identity']}",
          f"- Real Claude accuracy: **{m['real_claude_accuracy']}**. Real Whisper accuracy: **not evaluated**.",
          "- This is a regression and error-analysis baseline for a keyword parser on synthetic, clinician-unreviewed references. It is not AI accuracy and not clinical validation.", ""]
+    fl = base.get("failures", [])
+    L += [f"## Run completeness: {'INCOMPLETE, ' + str(len(fl)) + ' case(s) not scored' if fl else 'every case scored'}", ""]
+    if fl:
+        L += ["| Case | Status | Error |", "|---|---|---|"] + [f"| {f['case_id']} | {f['status']} | {str(f['error'])[:100]} |" for f in fl]
+        L += ["", "Unscored cases count as omissions in the metrics below and are never dropped from coverage.", ""]
     for split in ("all", "development", "regression"):
         s = base["summaries"][split]
         L += [f"## Mock extraction, {split} ({s['n_cases']} cases; scored {s['coverage']['scored']}, failed {s['coverage']['failed']}, missing {s['coverage']['missing']})", "",
@@ -61,6 +90,12 @@ def render(base, mut, fin, wer, extra_cmds=()):
               f"the app's review alerted on {tt['app_caught']}; detected but NOT alerted by the app: {tt['app_missed_of_detected']}.", "",
               "| Class | Mutants | Evaluator detected | App alerted | App missed |", "|---|---|---|---|---|"]
         L += [f"| {k} | {v['mutants']} | {v['evaluator_detected']} | {v['app_caught']} | {v['app_missed']} |" for k, v in mut["by_class"].items()]
+        L.append("")
+    if base and mut:
+        L += ["## Targeted safety topics (error classes in the mock baseline + injected defects)", "",
+              "| Topic | Baseline errors (raw / app alerted) | Injected defects (evaluator detected / app alerted) |", "|---|---|---|"]
+        for t in targeted(base, mut):
+            L.append(f"| {t['topic']} | {t['raw']} / {t['alerted']} | {t['mutants']}: {t['evaluator_detected']} / {t['app_caught']} |")
         L.append("")
     if fin:
         L += ["## Final-review simulation (`signing.review_final`, a subset of /sign)", "", "| Scenario | Cases | Behaved as desired |", "|---|---|---|"]

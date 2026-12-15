@@ -1,5 +1,7 @@
 # Findings from the mock baseline (base SHA 8b2a1f2)
 
+Prioritised version for engineers: `ENGINEERING_REPORT.md`.
+
 The scribe under test is the offline keyword parser plus the real `review()` / `review_final()`. Nothing here says how
 real Claude performs. Labels: **D** confirmed app defect (reproduced on synthetic text), **R** reference ambiguity,
 **S** scorer limitation. Source file is `ehr/backend/app/scribe.py` unless stated. No production code was changed.
@@ -33,9 +35,9 @@ real Claude performs. Labels: **D** confirmed app defect (reproduced on syntheti
 | 18 | md07 | exam sentence appended to plan_text (caught only through a `forbid`) | no | D |
 | 19 | rt15 | false "missing plan" alert because "Follow up annually" was missed | yes (false) | D |
 
-## Mutations (injected defects in clean controls: 39, evaluator detects 39, app alerts 23)
+## Mutations (injected defects in clean controls: 48, evaluator detects 48, app alerts 23; the first 39 classes: 39/39 and 23/39)
 
-The app missed all 3 of: medication_directions, negation_reversed, numeric_change, quote_other_field,
+The app missed all 3 of (since the review round: also followup_interval_changed, medication_wrong_eye, critical_finding_omitted): medication_directions, negation_reversed, numeric_change, quote_other_field,
 wrong_time_context, and 1 of 3 lost_uncertainty. It caught all bilateral_expansion, dropped_final_plan,
 invented_evidence, omitted_assessment, quote_other_eye, side_swap, unsupported_normal. So the review layer verifies
 that quotes exist and sit on the right side, not that the value follows from the quote. Follow-up test: a quote that

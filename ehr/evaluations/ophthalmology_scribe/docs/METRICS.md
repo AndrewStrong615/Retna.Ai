@@ -22,3 +22,6 @@
 - **WER**: Levenshtein over whole words; critical-token changes (laterality, negation, hedge, number, unit, severity) and
   lost final clause are reported next to WER. Corpus WER = total edits / total reference words.
 - **Timing**: mock parse and review calls inside the worker, p50/p95. Not model or speech latency.
+- **Coverage**: every dataset case is always in the denominator. A failed or missing case counts its facts as omissions,
+  is listed under `failures`, and makes the command exit 3. `facts_micro_valid_only` is reported next to it, never instead.
+- **Compare**: decisions use per-error alert and blocking flags, case status and coverage, never aggregate metrics.
