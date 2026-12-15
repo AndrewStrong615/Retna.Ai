@@ -1,0 +1,710 @@
+"""Deterministic clinical cross-checks of a scribe draft against the dictation itself.
+
+Why this file exists: scribe.review() used to check only that a quote exists, that its eye matches the field's
+eye, hedged words, and the first IOP number. A draft whose quote was real but whose VALUE did not follow from it
+(a changed number, a dropped "no", a medication filed under the wrong eye, a history sentence turned into an
+order) passed unseen. The checks below compare every structured fact with the words it claims to come from.
+
+Rules of this module:
+- Pure functions on plain text and plain values: no model call, no network, no database, no clinical thresholds.
+  Same input, same answer, microseconds per note. They work on ANY provider's output (mock or Claude).
+- They never fix anything. Each returns (kind, field, message): the reviewer sees the conflicting words and the
+  physician decides. A check fires only when the dictation gives clear evidence; where the text is merely worded
+  differently it stays silent (a physician is not interrupted for a paraphrase).
+- Kinds are the existing ones, so API schemas do not change: laterality / contradiction / unsupported (blocking,
+  high priority), uncertain (blocking, an open ambiguity), missing (not blocking, something dictated but not filed).
+- Technician values are never replaced: a dictated value that differs becomes a "contradiction" to acknowledge.
+"""
+import re
+
+Item = tuple[str, str | None, str]     # (kind, field, message)
+
+# ---------------------------------------------------------------- words, numbers, sentences
+
+WORDNUM = {w: str(n) for n, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+    "eighteen nineteen twenty".split())}
+WORDNUM.update({"thirty": "30", "forty": "40", "fifty": "50", "twice": "2", "once": "1", "half": "0.5"})
+NUMBER = re.compile(r"(?<![\w.])\d+(?:\.\d+)?|(?<![\w.])\.\d+")
+EYE_WORDS = {"od", "os", "ou", "right", "left", "both", "eye", "eyes", "bilateral", "bilaterally", "each", "ocular"}
+NEG = {"no", "not", "without", "negative", "absent", "denies", "none", "neither", "nor", "free", "never"}
+STOP = set("a an the of in on at is are was were be been with and or to for by from as it its this that there has have "
+           "had shows show showing noted seen some few mild? today uh um hmm i we he she they patient".split()) | EYE_WORDS | NEG
+SEVERITY = {"trace", "mild", "moderate", "severe", "dense", "mature", "advanced", "early", "minimal", "large", "small"}
+
+
+def words(text: str) -> list[str]:
+    """Lower-case tokens; keeps 0.5, 20/40 and 2+ together. Spoken numbers become digits."""
+    t = re.findall(r"[a-z0-9]+(?:[./][a-z0-9]+)*\+?|\+", text.lower())
+    return [WORDNUM.get(w, w) if w in WORDNUM and w not in ("once", "twice", "half") else w for w in t]
+
+
+def numbers(text: str) -> set[float]:
+    out = set()
+    for w in words(text):
+        w = w.rstrip("+")
+        if re.fullmatch(r"\d+(?:\.\d+)?|\.\d+", w):
+            out.add(float(w))
+    return out
+
+
+def content(text: str) -> list[str]:
+    return [w for w in words(text) if w not in STOP and w != "plus"]
+
+
+def sentences(text: str) -> list[tuple[int, int]]:
+    out, start = [], 0
+    for m in re.finditer(r"(?<=[.!?;])\s+|\n+", text):
+        out.append((start, m.start()))
+        start = m.end()
+    out.append((start, len(text)))
+    return [(s, e) for s, e in out if text[s:e].strip()]
+
+
+SIDE = re.compile(r"\b(od|os|ou|right|left|both eyes?|both|bilateral(?:ly)?|each eye|ocular)\b", re.I)
+
+
+def sides(text: str) -> set[str]:
+    out = set()
+    for m in SIDE.finditer(text):
+        w = m.group(1).lower()
+        if w in ("od", "right"):
+            out.add("OD")
+        elif w in ("os", "left"):
+            out.add("OS")
+        elif w != "ocular":
+            out |= {"OD", "OS"}
+    return out
+
+
+CLAUSE_SPLIT = re.compile(r"[,;]|\.(?=\s|$)|\b(?:but|while|whereas|however|except)\b|\band\b(?=[^,;.]*\b(?:od|os|ou|right|left|both)\b)", re.I)
+
+
+def clauses(text: str) -> list[tuple[int, int]]:
+    out, start = [], 0
+    for m in CLAUSE_SPLIT.finditer(text):
+        out.append((start, m.start()))
+        start = m.end()
+    out.append((start, len(text)))
+    return [(s, e) for s, e in out if text[s:e].strip()]
+
+
+def locate(text: str, quote: str) -> tuple[int, int] | None:
+    """Where the quote sits in the dictation (tolerates case and punctuation), or None."""
+    parts = re.findall(r"[A-Za-z0-9/+.%]+", quote)
+    if not parts:
+        return None
+    m = re.search(r"[^A-Za-z0-9]*".join(re.escape(p.strip(".")) if p.strip(".") else re.escape(p) for p in parts), text, re.I)
+    return (m.start(), m.end()) if m else None
+
+
+def _sentence_at(text: str, pos: int) -> tuple[int, int]:
+    for s, e in sentences(text):
+        if s <= pos <= e:
+            return s, e
+    return 0, len(text)
+
+
+# ---------------------------------------------------------------- hedging, history, planning, corrections
+
+HEDGE = re.compile(
+    r"\b(possibl[ey]|maybe|probabl[ey]|likely|questionabl[ey]|i think|i believe|i suspect|suspect(?:ed)?|suspicious|"
+    r"not sure|unclear|r/o|rule out|cannot (?:be )?(?:rule[d]? out|exclude[d]?)|can ?not (?:be )?(?:rule[d]? out|exclude[d]?)|"
+    r"can'?t (?:rule out|exclude|tell)|not excluded|unable to (?:exclude|tell)|appears?|seems?|suggestive|equivocal|"
+    r"borderline|could be|might|may be|question of|versus|vs\.?)\b|\?", re.I)
+HIST = re.compile(
+    r"\b(history of|hx of|h/o|s/p|status post|previously|previous visit|prior|last (?:visit|year|week|month)|"
+    r"\w+ (?:days?|weeks?|months?|years?) ago|(?:days?|weeks?|months?|years?) ago|was (?:done|performed|taken|placed|lasered|"
+    r"treated|stopped)|were (?:stopped|done|taken)|had|resolved|already|earlier)\b", re.I)
+NOW = re.compile(r"\b(today|now|currently|present(?:ly)?|this visit)\b", re.I)
+PLANNED = re.compile(
+    r"\b(will|plan(?:ned|s)?|schedule[d]?|order|repeat|next visit|again|recheck|then|needs?|should|consider|recommend\w*|"
+    r"upcoming|future|overdue|has not|have not|not (?:been )?done|due|after|in (?:\d+|a|an|one|two|three|four|five|six|"
+    r"seven|eight|nine|ten|twelve) (?:day|week|month|year)s?|annual\w*)\b", re.I)
+NEGATED = re.compile(r"\b(no|not|without|declined|deferred|didn'?t|never)\b", re.I)
+CORRECTION = re.compile(
+    r"\b(correction|correct that|actually|scratch that|i meant|i mean|make that|no wait|wait|sorry|let me recheck(?: that)?|"
+    r"recheck that|on second look|rather|that'?s the (?:left|right)|no,)", re.I)
+
+
+def hedged(text: str, quote: str, eye: str | None) -> str | None:
+    """A hedge word that applies to this finding: in the quote or in its dictated sentence, not one aimed at the other eye."""
+    spot = locate(text, quote)
+    s, e = _sentence_at(text, spot[0]) if spot else (0, 0)
+    scope = text[s:e] + " " + quote
+    for m in HEDGE.finditer(scope):
+        c = next(((a, b) for a, b in clauses(scope) if a <= m.start() <= b), (0, len(scope)))
+        cs = sides(scope[c[0]:c[1]])
+        if eye and cs and eye not in cs:
+            continue                          # "... possibly OS 1+": the hedge is about the other eye
+        return m.group(0)
+    return None
+
+
+def superseded_regions(text: str) -> list[tuple[int, int, set]]:
+    """Spans of the dictation the physician took back: the words before "actually/correction/scratch that" in the same
+    sentence, or the whole previous sentence when the correction opens its own sentence. The third item is the eyes the
+    correcting words name (empty if none), so a correction aimed at one eye does not undo the other."""
+    out, spans = [], sentences(text)
+    for m in CORRECTION.finditer(text):
+        for i, (s, e) in enumerate(spans):
+            if s <= m.start() <= e:
+                lead = text[s:m.start()].strip(" ,;")
+                after = sides(text[m.end():e])
+                if len(words(lead)) >= 2:
+                    out.append((s, m.start(), after))
+                elif i > 0:
+                    out.append((*spans[i - 1], after))
+                break
+    return out
+
+
+def _inside(span, regions) -> bool:
+    return any(a <= span[0] and span[1] <= b + 1 for a, b, *_ in regions)
+
+
+# ---------------------------------------------------------------- structures
+
+STRICT = {  # unmistakable names: a quote that holds one of these is about that structure
+    "lids": r"lids?|lashes|eyelids?",
+    "conjunctiva": r"conj(?:unctiva)?|sclera",
+    "cornea": r"cornea|corneal",
+    "anterior_chamber": r"anterior chamber|a/c|ac|cells?|flare",
+    "iris": r"iris",
+    "lens": r"lens|iol|cataract|pseudophak\w*",
+    "vitreous": r"vitreous|pvd|floaters?",
+    "macula": r"macula|macular|fovea\w*",
+    "optic_nerve": r"optic|nerve|discs?|disks?|c/d|cup",
+    "vessels": r"vessels?|arteriol\w*|venous",
+    "periphery": r"periphery|peripheral",
+    "pupils": r"pupils?|perrla|rapd|apd",
+    "visual_fields": r"visual fields?|fields?|cvf",
+}
+BROAD = {  # words that may stand for a structure when the name itself is not repeated
+    "lens": r"nuclear|sclerosis|cortical|psc|capsul\w*|pcio|posterior chamber",
+    "cornea": r"kpd|keratitis|epithel\w*|infiltrate|edema|ulcer|stromal|k",
+    "macula": r"drusen|cme|edema|fluid|subretinal|rpe|retina|retinal",
+    "optic_nerve": r"rnfl|pallor|cupping|ratio",
+    "vitreous": r"hemorrhage|cells?",
+    "periphery": r"retina|retinal|tear|detachment|lattice|holes?",
+    "iris": r"rubeosis|synech\w*|transillumination",
+    "vessels": r"av|nicking|retina|retinal",
+    "conjunctiva": r"injection|injected|pterygium|follicles?|chemosis|erythema|white",
+    "anterior_chamber": r"hyphema|hypopyon|quiet|deep",
+    "lids": r"ptosis|blephar\w*|chalazion",
+    "pupils": r"reactive|round|equal",
+    "visual_fields": r"constricted|defect|scotoma|full",
+}
+STRICT_RE = {k: re.compile(rf"\b(?:{v})\b", re.I) for k, v in STRICT.items()}
+OWN_RE = {k: re.compile(rf"\b(?:{v}{'|' + BROAD[k] if k in BROAD else ''})\b", re.I) for k, v in STRICT.items()}
+
+
+def family(field: str) -> str:
+    return field[:-3] if field[-3:] in ("_od", "_os") else field
+
+
+def eye_of(field: str) -> str | None:
+    return field[-2:].upper() if field[-3:] in ("_od", "_os") else None
+
+
+def _other(eye: str) -> str:
+    return "OS" if eye == "OD" else "OD"
+
+
+# ---------------------------------------------------------------- exam findings against their quotes
+
+def check_finding(field: str, value: str, quotes: list[str], transcript: str) -> list[Item]:
+    """Everything that can be wrong between ONE finding and the words it cites (the quote must already exist)."""
+    out: list[Item] = []
+    fam, eye = family(field), eye_of(field)
+    if fam not in STRICT:
+        return out
+    qtext = " ".join(quotes)
+    vt_all = set(content(value))
+    vt = [w for w in content(value) if w not in ("normal", "clear")]
+    # 1. the quote must be about this structure (a correct quote attached to the wrong field)
+    named = [k for k, rx in STRICT_RE.items() if k != fam and rx.search(qtext)]
+    if named and not OWN_RE[fam].search(qtext):
+        out.append(("unsupported", field, f"{field}: its quote is about {named[0].replace('_', ' ')}, not {fam.replace('_', ' ')}"))
+        return out
+    # 2. numbers: every number in the finding must be in the quote
+    extra = sorted(numbers(value) - numbers(qtext))
+    if extra:
+        shown = ", ".join(f"{n:g}" for n in extra)
+        out.append(("unsupported", field, f"{field}: value has {shown}, but its quote says "
+                    f"{', '.join(f'{n:g}' for n in sorted(numbers(qtext))) or 'no number'}"))
+    # 2b. several quotes for one field, and a measurement in one of them that the value does not carry
+    if len(quotes) > 1:
+        lost = [q for q in quotes if numbers(q) - numbers(value)]
+        if lost and not extra:
+            out.append(("uncertain", field, f"{field}: cites \"{' '.join(lost[0].split())}\" but the value \"{value}\" does not carry its number"))
+    # 3. a severity word that the quote contradicts
+    vs, qs = SEVERITY & set(words(value)), SEVERITY & set(words(qtext))
+    if vs - qs and qs and not extra:
+        out.append(("unsupported", field, f"{field}: value says {sorted(vs - qs)[0]}, quote says {sorted(qs)[0]}"))
+    # 4. negation: the value must say what the quote says, present or absent
+    qw, vw = words(CORRECTION.sub(" ", qtext)), words(value)
+    anchor = next((w for w in vw if w in vt_all and w in qw), None)
+    if anchor and not extra:
+        qi, vi = qw.index(anchor), vw.index(anchor)
+        q_neg = any(w in NEG for w in qw[max(0, qi - 4):qi])
+        v_neg = any(w in NEG for w in vw[max(0, vi - 4):vi])
+        if q_neg != v_neg:
+            out.append(("unsupported", field, f"{field}: value says \"{value}\" but the dictation says "
+                        f"\"{qtext.strip()}\" ({'absent' if q_neg else 'present'})"))
+    # 5. eye: the words that support this value must belong to this eye (several eyes in one quote)
+    if eye and sides(qtext) == {"OD", "OS"} and vt and not CORRECTION.search(qtext):
+        sup = [sides(qtext[a:b]) for a, b in clauses(qtext) if set(vt) & set(words(qtext[a:b]))]
+        if sup and all(s and eye not in s for s in sup):
+            out.append(("laterality", field, f"{field}: the words supporting \"{value}\" are dictated for {_other(eye)}"))
+    return out
+
+
+def check_time(field: str, value: str, quotes: list[str], transcript: str) -> list[Item]:
+    """A finding whose supporting words are all history (not today's exam)."""
+    vt = set(content(value)) - {"normal", "clear"}
+    for q in quotes:
+        spot = locate(transcript, q)
+        if not spot or not vt:
+            continue
+        s, e = _sentence_at(transcript, spot[0])
+        sup = [transcript[s + a:s + b] for a, b in clauses(transcript[s:e]) if vt & set(words(transcript[s + a:s + b]))]
+        if sup and all(HIST.search(c) and not NOW.search(c) for c in sup):
+            return [("uncertain", field, f"{field}: the dictation reads as history (\"{sup[0].strip()}\"), not today's finding")]
+    return []
+
+
+# ---------------------------------------------------------------- measurements
+
+IOP_SENT = re.compile(r"\b(iop|pressures?|intraocular|tension|tonometry)\b", re.I)
+UNIT_AFTER = re.compile(r"^\s*(?:days?|weeks?|wks?|months?|mos?|years?|yrs?|hours?|hrs?|percent|%|times|drops?|mg|minutes)\b", re.I)
+COMPARE = re.compile(r"\b(higher|lower|more|less|than|difference|above|below|greater|compared)\b", re.I)
+
+
+def _near(sent: str, a: int, b: int) -> bool:
+    """At most 3 plain words (no digits, no sentence break) between two positions."""
+    gap = sent[a:b]
+    return not re.search(r"\d|[.;]", gap) and len(re.findall(r"[A-Za-z]+", gap)) <= 3
+
+
+def dictated_iop(transcript: str) -> dict[str, list[float]]:
+    """Every pressure the physician says, per eye, in the order said ({'OD': [18, 16]}). A short sentence right after a
+    pressure sentence ("Correction, OD 16.") is read as more pressure."""
+    got: dict[str, list[float]] = {"OD": [], "OS": []}
+    prev_iop = False
+    for s, e in sentences(transcript):
+        sent = transcript[s:e]
+        lead = len([w for w in content(CORRECTION.sub(" ", sent)) if not re.fullmatch(r"[\d.]+", w)])
+        is_iop = bool(IOP_SENT.search(sent)) or (prev_iop and lead <= 1 and NUMBER.search(sent) is not None)
+        prev_iop = is_iop
+        if not is_iop or COMPARE.search(sent):
+            continue
+        sent = re.sub(r"\b(" + "|".join(k for k in WORDNUM if k not in ("once", "twice", "half")) + r")\b",
+                      lambda m: WORDNUM[m.group(1).lower()], sent, flags=re.I)
+        nums = [m for m in NUMBER.finditer(sent) if not UNIT_AFTER.match(sent[m.end():])
+                and not re.match(r"\s*(?:/|over|slash)\s*\d", sent[m.end():])
+                and not re.search(r"\d\s*(?:/|over|slash)\s*$", sent[:m.start()])]
+        marks = [(m.start(), m.end(), sides(m.group(0))) for m in SIDE.finditer(sent)]
+        claimed, unsided = set(), []
+        prev_end = 0
+        for n in nums:
+            before = [x for x in marks if prev_end <= x[0] and x[1] <= n.start() and x[0] not in claimed and _near(sent, x[1], n.start())]
+            after = [x for x in marks if n.end() <= x[0] and x[0] not in claimed and _near(sent, n.end(), x[0])]
+            pick = before[-1] if before else after[0] if after else None
+            if pick:
+                claimed.add(pick[0])
+                for eye in pick[2]:
+                    got[eye].append(float(n.group()))
+            else:
+                unsided.append(float(n.group()))
+            prev_end = n.end()
+        if len(unsided) >= 2 and not any(got.values()):
+            got.setdefault("?", []).extend(unsided)
+    return got
+
+
+def check_iop(transcript: str, baseline: dict) -> list[Item]:
+    out, said = [], dictated_iop(transcript)
+    for eye in ("OD", "OS"):
+        tech = baseline.get(f"iop_{eye.lower()}")
+        if tech is None:
+            continue
+        mine = said.get(eye)
+        if mine:
+            if abs(mine[-1] - float(tech)) > 1e-9:      # the LAST value said wins (corrections), decimals count
+                extra = f" (said {', '.join(f'{v:g}' for v in mine)})" if len(mine) > 1 else ""
+                out.append(("contradiction", f"iop_{eye.lower()}",
+                            f"IOP {eye}: dictated {mine[-1]:g}{extra}, technician measured {tech}"))
+        elif said.get("?") and float(tech) not in said["?"]:
+            out.append(("contradiction", f"iop_{eye.lower()}",
+                        f"IOP: dictated {' and '.join(f'{v:g}' for v in said['?'])} without saying which eye; technician measured {eye} {tech}"))
+    return out
+
+
+VA_RE = re.compile(r"\b(\d{2,3})\s*(?:/|over|slash)\s*(\d{2,3})\b", re.I)
+VA_CTX = (("sc", re.compile(r"uncorrected|without (?:correction|glasses)|unaided|\bsc\b|naked", re.I)),
+          ("cc", re.compile(r"with (?:correction|glasses)|corrected|\bcc\b", re.I)),
+          ("ph", re.compile(r"pinhole|\bph\b", re.I)))
+
+
+def check_va(transcript: str, baseline: dict) -> list[Item]:
+    out = []
+    for s, e in sentences(transcript):
+        sent = transcript[s:e]
+        for m in VA_RE.finditer(sent):
+            marks = [(p.start(), sides(p.group(0))) for p in SIDE.finditer(sent)]
+            before = [x for x in marks if x[0] < m.start() and m.start() - x[0] < 45]
+            after = [x for x in marks if x[0] >= m.end() and x[0] - m.end() < 30]
+            pick = before[-1] if before else after[0] if after else None
+            ctx = next((k for k, rx in VA_CTX if rx.search(sent)), None)
+            for eye in (pick[1] if pick else ()):
+                keys = [k for k in baseline if re.fullmatch(rf"va_(sc|cc|ph)_{eye.lower()}", k)]
+                key = f"va_{ctx}_{eye.lower()}" if ctx else keys[0] if len(keys) == 1 else None
+                if key and key in baseline:
+                    said = f"{int(m.group(1))}/{int(m.group(2))}"
+                    have = str(baseline[key]).split()[0]
+                    if said != have:
+                        out.append(("contradiction", key, f"VA {eye}: dictated {said}, technician recorded {baseline[key]}"))
+    return out
+
+
+def check_chief_complaint(transcript: str, baseline: dict) -> list[Item]:
+    cc = baseline.get("chief_complaint")
+    if not cc:
+        return []
+    for s, e in sentences(transcript):
+        if re.search(r"\bchief complaint\b", transcript[s:e], re.I):
+            said, tech = sides(transcript[s:e]), sides(str(cc))
+            if said and tech and said != tech:
+                return [("contradiction", "chief_complaint",
+                         f"chief complaint: dictated {'/'.join(sorted(said))}, technician recorded \"{cc}\"")]
+    return []
+
+
+# ---------------------------------------------------------------- medications
+
+FREQ = re.compile(
+    r"(?P<f4>\b(?:four|4) times(?: a| per)? ?(?:day|daily)?|\bqid\b)|(?P<f3>\b(?:three|3) times(?: a| per)? ?(?:day|daily)?|\btid\b)|"
+    r"(?P<f2>\btwice(?: a| per)? ?(?:day|daily)?|\b(?:two|2) times(?: a| per)? ?(?:day|daily)?|\bbid\b)|"
+    r"(?P<q>\bevery (?:(?P<qn>\d+|\w+) )?hours?|\bhourly\b|\bq(?P<qn2>\d+)h\b)|(?P<hs>at bedtime|\bqhs\b|nightly)|"
+    r"(?P<prn>as needed|\bprn\b)|(?P<f1>\bonce(?: a| per)? ?(?:day|daily)?|\bdaily\b|\bqd\b|\bevery day\b|\bonce weekly\b)|"
+    r"(?P<dur>\bfor (?P<dn>\d+|\w+) (?P<du>days?|weeks?|months?))|(?P<dose>\b(?P<don>\d+|one|two|a) drops?\b)", re.I)
+
+
+def sig_tokens(text: str) -> set[str]:
+    out = set()
+    for m in FREQ.finditer(text):
+        g = m.lastgroup
+        if m.group("q"):
+            n = WORDNUM.get((m.group("qn") or "").lower(), m.group("qn") or m.group("qn2") or "1")
+            out.add(f"q{n}h")
+        elif m.group("dur"):
+            n = WORDNUM.get(m.group("dn").lower(), m.group("dn"))
+            out.add(f"for{n}{m.group('du').lower().rstrip('s')}")
+        elif m.group("dose"):
+            n = WORDNUM.get(m.group("don").lower(), "1" if m.group("don").lower() == "a" else m.group("don"))
+            out.add(f"{n}drop")
+        else:
+            out.add(g)
+    return out
+
+
+STOP_MED = re.compile(r"\b(stop(?:ped)?|discontinue[d]?|d/c|hold|held|no longer|no new|off)\b", re.I)
+START_MED = re.compile(r"\b(start|begin|prescribe|continue|rx|add|resume|restart|increase|decrease|taper|switch|change)\b", re.I)
+REPORTED = re.compile(r"\b(taking|using|uses|reports|on|currently|has been|been using|compliant)\b", re.I)
+
+
+def check_medications(meds, transcript: str) -> list[Item]:
+    out: list[Item] = []
+    sents = [transcript[s:e] for s, e in sentences(transcript)]
+    for m in meds:
+        name = [w for w in words(m.name) if len(w) > 3 and w not in ("drop", "drops", "ointment", "tablet", "eye")] or words(m.name)
+        mine = [t for t in sents if any(re.search(rf"\b{re.escape(w)}", t, re.I) for w in name)]
+        if not mine:
+            out.append(("unsupported", "medications", f"{m.name}: not mentioned in the dictation"))
+            continue
+        last = mine[-1]                                   # a later sentence is a correction of an earlier one
+        want = sides(last)
+        if m.eye == "NA" and want:
+            out.append(("laterality", "medications", f"{m.name}: dictated for {'/'.join(sorted(want))}, filed without an eye"))
+        elif m.eye != "NA":
+            have = {"OD"} if m.eye == "OD" else {"OS"} if m.eye == "OS" else {"OD", "OS"}
+            if want and want != have:
+                out.append(("laterality", "medications",
+                            f"{m.name}: dictated \"{last.strip()}\" ({'/'.join(sorted(want))}), filed as {m.eye}"))
+            elif not want and not any(sides(t) for t in mine):
+                out.append(("uncertain", "medications", f"{m.name}: no eye in the dictation, filed as {m.eye}"))
+        said, filed = sig_tokens(" ".join(mine)), sig_tokens(m.sig)
+        if filed - said:
+            out.append(("contradiction", "medications",
+                        f"{m.name}: filed directions \"{m.sig}\" differ from the dictation \"{last.strip()}\""))
+        if STOP_MED.search(last) and not START_MED.search(last):
+            out.append(("contradiction", "medications", f"{m.name}: the dictation stops or holds it (\"{last.strip()}\"), the draft lists it as a medication"))
+        elif REPORTED.search(last) and not START_MED.search(last):
+            out.append(("uncertain", "medications", f"{m.name}: reads as current use, no start/continue instruction dictated"))
+    return out
+
+
+# ---------------------------------------------------------------- orders, procedures, follow-up, plan text
+
+def check_orders(orders, transcript: str) -> list[Item]:
+    out = []
+    spans = [(s, e) for s, e in sentences(transcript)]
+    for o in orders:
+        ot = set(content(o.title)) - {"order", "repeat", "schedule", "obtain", "get", "refer"}
+        best, score = None, 0
+        for s, e in spans:
+            sc = len(ot & set(content(transcript[s:e])))
+            if sc > score:
+                best, score = transcript[s:e], sc
+        if ot and best is None:
+            out.append(("unsupported", "orders", f"order \"{o.title}\": nothing like it in the dictation"))
+            continue
+        if best is None:
+            continue
+        cl = " ".join(best.split())
+        done = re.search(r"earlier today|this morning|\b(?:was|were) (?:done|taken|performed|completed)\b", best, re.I)
+        if (HIST.search(best) and not PLANNED.search(best) and not NOW.search(best)) or (done and not PLANNED.search(best)):
+            out.append(("unsupported", "orders", f"order \"{o.title}\": the dictation says it was already done or is history (\"{cl}\")"))
+        sd = sides(best)
+        if o.eye == "NA" and len(sd) == 1 or (o.eye in ("OD", "OS") and sd and sd != {o.eye}):
+            out.append(("laterality", "orders", f"order \"{o.title}\": dictated for {'/'.join(sorted(sd))}, filed as {o.eye}"))
+    return out
+
+
+PROC_WORDS = {
+    # "conjunctiva injected" is a red eye, not an injection: the verb needs a drug, "intravitreal", "inject today" or "was injected"
+    "67028": re.compile(r"\binject\b|\binjections?\b|intravitreal|avastin|eylea|lucentis|vabysmo|bevacizumab|aflibercept|"
+                        r"ranibizumab|\b(?:was|were|been) injected\b|\binjected (?:with|today)\b", re.I),
+    "92134": re.compile(r"\boct\b", re.I), "92133": re.compile(r"\boct\b", re.I),
+    "92250": re.compile(r"fundus photo", re.I),
+}
+
+
+def check_billed_today(billing, transcript: str) -> list[Item]:
+    """A procedure or test is billed only if some sentence says it was done today (not history, not planned, not refused)."""
+    out = []
+    for kind, lines, field in (("procedure", billing.procedures, "procedures"), ("test", billing.diagnostics, "diagnostics")):
+        for c in lines:
+            rx = PROC_WORDS.get(c.code)
+            if not rx:
+                continue
+            mine = [transcript[s + a:s + b] for s, e in sentences(transcript) for a, b in clauses(transcript[s:e]) if rx.search(transcript[s + a:s + b])]
+            if mine and not any((NOW.search(t) or not (HIST.search(t) or PLANNED.search(t))) and not NEGATED.search(t) for t in mine):
+                out.append(("unsupported", field, f"{c.code} {c.description}: the dictation only mentions it as history, plan or not done (\"{mine[0].strip()}\")"))
+            elif not mine:
+                out.append(("unsupported", field, f"{c.code} {c.description}: not mentioned in the dictation"))
+            else:
+                eye = next((e for m_, e in (("RT", "OD"), ("LT", "OS"), ("50", "OU")) if m_ in c.modifiers), None)
+                said = set().union(*(sides(t) for t in mine))
+                if eye and said and said != ({"OD", "OS"} if eye == "OU" else {eye}):
+                    out.append(("laterality", field, f"{c.code}-{'/'.join(c.modifiers)}: dictated for {'/'.join(sorted(said))}"))
+    return out
+
+
+UNIT = {"day": "day", "days": "day", "week": "week", "weeks": "week", "wk": "week", "wks": "week", "month": "month",
+        "months": "month", "mo": "month", "mos": "month", "year": "year", "years": "year", "yr": "year", "yrs": "year"}
+INTERVAL = re.compile(r"\b(\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(days?|weeks?|wks?|months?|mos?|years?|yrs?)\b|"
+                      r"\b(annual(?:ly)?|yearly)\b", re.I)
+
+
+def intervals(text: str) -> list[tuple[int, tuple[float, str]]]:
+    out = []
+    for m in INTERVAL.finditer(text):
+        if m.group(3):
+            out.append((m.start(), (1.0, "year")))
+        else:
+            n = m.group(1).lower()
+            out.append((m.start(), (float(WORDNUM.get(n, "1" if n in ("a", "an") else n)), UNIT[m.group(2).lower()])))
+    return out
+
+
+def check_follow_up(follow_up: str | None, transcript: str) -> list[Item]:
+    if not follow_up:
+        return []
+    mine = [v for _, v in intervals(follow_up)]
+    if not mine:
+        if re.search(r"tomorrow|next (?:week|month|visit|year)|prn|as needed|few|soon|call|when|morning|afternoon|"
+                     r"weekly|monthly|daily|bedtime|annual|year", follow_up, re.I):
+            return []
+        return [("unsupported", "follow_up", f"follow-up \"{follow_up}\": no return interval in it")]
+    said = intervals(transcript)
+    kinds = {v for _, v in said}
+    for v in mine:
+        if v not in kinds:
+            return [("unsupported", "follow_up", f"follow-up \"{follow_up}\": the dictation never says {v[0]:g} {v[1]}(s)")]
+    cut = [m.start() for m in CORRECTION.finditer(transcript)] + [m.start() for m in re.finditer(r"\bno,", transcript)]
+    late = [v for p, v in said if any(c < p for c in cut)]
+    if late and not any(v in late for v in mine) and any(c for c in cut):
+        return [("contradiction", "follow_up", f"follow-up \"{follow_up}\" was corrected later in the dictation to {late[-1][0]:g} {late[-1][1]}(s)")]
+    return []
+
+
+def check_superseded(field: str, value: str, quotes: list[str], transcript: str) -> list[Item]:
+    """The physician took the words behind this value back ("actually", "correction", "scratch that")."""
+    regions, out = superseded_regions(transcript), []
+    spots = [loc for q in quotes if (loc := locate(transcript, q))]
+    eye, said = eye_of(field), sides(" ".join(quotes))
+    # "Vitreous OU clear. Actually vitreous OS ...": the correction names one eye, so the other eye's finding stands
+    hit = [r for r in regions if any(_inside(sp, [r]) for sp in spots)]
+    aimed_elsewhere = bool(eye) and len(said) > 1 and all(r[2] and eye not in r[2] for r in hit)
+    if regions and spots and all(_inside(sp, regions) for sp in spots) and not aimed_elsewhere:
+        out.append(("contradiction", field, f"{field}: the dictation corrects this afterwards (\"{' '.join(quotes[0].split())}\")"))
+    m = CORRECTION.search(value)
+    if m:
+        out.append(("contradiction", field, f"{field}: the value still contains a self-correction (\"{m.group(0)}\"); keep only the corrected words"))
+    return out
+
+
+def check_text(field: str, text: str | None, transcript: str, evidence=()) -> list[Item]:
+    """Assessment / plan: numbers must be dictated, most content words must come from the dictation, it must not hold
+    an exam finding's sentence, and it must not be words the physician took back."""
+    if not text:
+        return []
+    out = check_superseded(field, text, [text], transcript) if locate(transcript, text) else []
+    for fld, q in evidence:
+        if fld not in ("assessment_text", "plan_text") and len(words(q)) >= 3 and _same(q, text) is False \
+                and " ".join(words(q)) in " ".join(words(text)) and any(r.search(q) for r in STRICT_RE.values()):
+            out.append(("unsupported", field, f"{field}: contains the exam sentence \"{' '.join(q.split())}\" (filed under {fld})"))
+    bad = sorted(numbers(text) - numbers(transcript))
+    if bad:
+        out.append(("unsupported", field, f"{field}: contains {', '.join(f'{n:g}' for n in bad)}, which is not in the dictation"))
+    ct = content(text)
+    known = set(words(transcript))
+    miss = [w for w in ct if w not in known and not any(w[:5] == k[:5] for k in known if len(k) >= 5 and len(w) >= 5)]
+    if len(ct) >= 4 and len(miss) >= 3 and len(miss) / len(ct) >= 0.5:
+        out.append(("unsupported", field, f"{field}: most of it is not in the dictation (new: {', '.join(miss[:4])})"))
+    return out
+
+
+# ---------------------------------------------------------------- facts dictated but not filed
+
+PRIMARY = {k: re.compile(rf"\b(?:{v})\b", re.I) for k, v in STRICT.items() if k not in ("anterior_chamber", "visual_fields")}
+PRIMARY["lens"] = re.compile(r"\blens\b", re.I)         # "cataract surgery" / "IOL" talk is often history or plan
+PRIMARY["anterior_chamber"] = re.compile(r"\b(?:anterior chamber|a/c)\b", re.I)
+PRIMARY["optic_nerve"] = re.compile(r"\b(?:optic nerve|nerve|discs?|disks?|c/d|cup to disc)\b", re.I)
+NOT_EXAM = re.compile(r"^\s*(?:assessment|impression|plan|chief complaint)\b|\b(?:start|begin|prescribe|continue|order|schedule|return|refer)\b|\bpressures?\b|\biop\b", re.I)
+
+
+def check_omissions(findings: dict, evidence: list, transcript: str) -> list[Item]:
+    """A structure dictated for an eye, today, that appears nowhere in the draft. Hedged words make it an open
+    question (uncertain) rather than a plain omission (missing)."""
+    out, seen = [], set()
+    gone = superseded_regions(transcript)
+    cited = [(loc, eye_of(fld)) for fld, q in evidence if (loc := locate(transcript, q))]
+    for s, e in sentences(transcript):
+        sent = transcript[s:e]
+        if NOT_EXAM.search(sent):
+            continue
+        sent_sides = sides(sent)
+        for a, b in clauses(sent):
+            cl = sent[a:b]
+            if (HIST.search(cl) and not NOW.search(cl)) or PLANNED.search(cl) or _inside((s + a, s + b), gone):
+                continue
+            cs = sides(cl) or sent_sides
+            for fam, rx in PRIMARY.items():
+                if not cs or not rx.search(cl):
+                    continue
+                for eye in sorted(cs):
+                    f = f"{fam}_{eye.lower()}"
+                    covered = any(s + a < hi and lo < s + b and (ce in (None, eye)) for (lo, hi), ce in cited)
+                    have = findings.get(f)
+                    if have not in (None, "") and not covered and numbers(cl) - numbers(str(have)) and f not in seen:
+                        seen.add(f)
+                        out.append(("uncertain", f, f"{f}: also dictated \"{' '.join(cl.split())}\", which the note does not show"))
+                        continue
+                    if f in seen or covered or have not in (None, ""):
+                        continue
+                    seen.add(f)
+                    why = "hedged, " if hedged(transcript, cl, eye) else ""
+                    out.append(("uncertain" if why else "missing", f,
+                                f"{f}: {why}dictated (\"{' '.join(cl.split())}\") but not in the note"))
+    return out
+
+
+# ---------------------------------------------------------------- entry points
+
+PRIORITY = {"contradiction": 0, "laterality": 1, "unsupported": 2, "uncertain": 3, "missing": 4}
+
+
+def merge(items: list[Item]) -> list[Item]:
+    """One item per (kind, field), most urgent first; messages about the same issue are joined, never repeated."""
+    by: dict[tuple, list[str]] = {}
+    for k, f, m in items:
+        msgs = by.setdefault((k, f), [])
+        if m not in msgs:
+            msgs.append(m)
+    return [(k, f, " | ".join(ms)) for (k, f), ms in sorted(by.items(), key=lambda kv: PRIORITY[kv[0][0]])]
+
+
+def draft_checks(result, transcript: str, baseline: dict) -> list[Item]:
+    """All checks on a provider's draft (a scribe.ScribeResult). Used by scribe.review()."""
+    f = result.findings.model_dump()
+    quotes: dict[str, list[str]] = {}
+    for e in result.evidence:
+        quotes.setdefault(e.field, []).append(e.quote)
+    items: list[Item] = []
+    ev = [(e.field, e.quote) for e in result.evidence]
+    for field, value in f.items():
+        qs = [q for q in quotes.get(field, []) if locate(transcript, q)]
+        if value is None or field in ("assessment_text", "plan_text") or not qs:
+            continue
+        items += check_finding(field, value, qs, transcript)
+        items += check_superseded(field, value, qs, transcript)
+        items += check_time(field, value, qs, transcript)
+        m = hedged_all(transcript, qs, eye_of(field))
+        if m:
+            items.append(("uncertain", field, f"{field}: dictation is hedged (\"{m}\"); confirm the finding"))
+    items += check_iop(transcript, baseline) + check_va(transcript, baseline) + check_chief_complaint(transcript, baseline)
+    items += check_medications(result.medications, transcript)
+    items += check_orders(result.orders, transcript)
+    items += check_billed_today(result.billing, transcript)
+    items += check_follow_up(result.follow_up, transcript)
+    items += check_text("assessment_text", f.get("assessment_text"), transcript, ev) + check_text("plan_text", f.get("plan_text"), transcript, ev)
+    items += check_omissions(f, ev, transcript)
+    return merge(items)
+
+
+def hedged_all(transcript: str, quotes: list[str], eye: str | None) -> str | None:
+    for q in quotes:
+        h = hedged(transcript, q, eye)
+        if h:
+            return " ".join(q.split())
+    return None
+
+
+def final_note_checks(ai_findings: dict, final: dict, transcript: str, on_file: dict) -> list[Item]:
+    """What the PHYSICIAN's own edits introduced. An edit is allowed to differ from the dictation: these fire only when
+    the edit looks like a slip (finding moved to the other eye, a number nobody said, assessment and plan about different
+    eyes), never for new wording."""
+    out: list[Item] = []
+    known = numbers(transcript) | {float(v) for v in on_file.values() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    for field, fv in final.items():
+        if fv in (None, "") or field in ("assessment_text", "plan_text") or fv == ai_findings.get(field):
+            continue
+        eye, av = eye_of(field), ai_findings.get(field)
+        if eye:
+            opp = f"{family(field)}_{_other(eye).lower()}"
+            named = sides(str(fv))
+            if named and eye not in named:
+                out.append(("laterality", field, f"{field}: the note text names {'/'.join(sorted(named))}"))
+            elif av in (None, "") and ai_findings.get(opp) and _same(str(fv), str(ai_findings[opp])):
+                gone = superseded_regions(transcript)          # a sentence the physician took back is no support
+                said_here = [transcript[s:e] for s, e in sentences(transcript)
+                             if not _inside((s, e), gone) and eye in sides(transcript[s:e]) and OWN_RE.get(family(field), re.compile("$^")).search(transcript[s:e])]
+                if not said_here:
+                    out.append(("laterality", field, f"{field}: \"{fv}\" is the finding dictated for {_other(eye)}; the dictation has nothing for {eye}"))
+        new = numbers(str(fv)) - numbers(str(av or "")) - known
+        if av and new:
+            out.append(("uncertain", field, f"{field}: changed from \"{av}\" to \"{fv}\"; {', '.join(f'{n:g}' for n in sorted(new))} is not in the dictation or the chart"))
+    def clash(src: dict) -> tuple[bool, set, set]:
+        a, p = sides(str(src.get("assessment_text") or "")), sides(str(src.get("plan_text") or ""))
+        return len(a) == 1 and len(p) == 1 and a != p, a, p
+    bad, a, p = clash(final)
+    if bad and not clash(ai_findings)[0]:              # only a clash the EDIT created; the draft's own is not the physician's slip
+        out.append(("uncertain", "plan_text", f"assessment is about {'/'.join(a)} but the plan is about {'/'.join(p)}"))
+    return merge(out)
+
+
+def _same(a: str, b: str) -> bool:
+    return " ".join(words(a)) == " ".join(words(b))

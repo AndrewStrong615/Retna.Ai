@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr, ValidationError
 
-from . import coding, config
+from . import coding, config, scribe_review
 
 PROMPT_VERSION = "scribe-prompt 2026-12-10.2"   # stored with every draft; bump when PROMPT changes
 
@@ -132,8 +132,7 @@ class ScribeResult(BaseModel):
 
 
 BLOCKING = {"uncertain", "contradiction", "unsupported", "laterality"}   # must be resolved before signing
-HEDGE = re.compile(r"\b(possibl[ey]|maybe|probabl[ey]|questionabl[ey]|i think|not sure|unclear|r/o|rule out|"
-                   r"cannot rule out|vs\.?|versus)\b|\?", re.IGNORECASE)
+HEDGE = scribe_review.HEDGE   # one hedge vocabulary for the keyword parser and the reviewer
 
 
 def _norm(t: str) -> str:
@@ -176,15 +175,9 @@ def review(result: ScribeResult, transcript: str, baseline: dict) -> list[Review
         if want and got and not any(g in (want, "OU") for g in got):
             items.append(ReviewItem(kind="laterality", field=field,
                                     message=f"{field}: dictated for {'/'.join(sorted(got))}, filed under {want}"))
-        if any(HEDGE.search(q) for q in qs):
-            items.append(ReviewItem(kind="uncertain", field=field,
-                                    message=f"{field}: dictation is hedged (\"{qs[0]}\"); confirm the finding"))
-    for eye in ("od", "os"):
-        m = re.search(rf"\b(?:iop|pressure)s?\b[^.]*?\b{eye}\b\s*(?:is|of|=|:)?\s*(\d{{1,2}})\b", transcript, re.I)
-        tech = baseline.get(f"iop_{eye}")
-        if m and tech is not None and int(m.group(1)) != int(tech):
-            items.append(ReviewItem(kind="contradiction", field=f"iop_{eye}",
-                                    message=f"IOP {eye.upper()}: dictated {m.group(1)}, technician measured {tech}"))
+    # Content checks against the words each fact cites (numbers, negation, eye, history, medications, orders,
+    # follow-up, omissions, technician IOP/VA): see scribe_review.py. Deterministic; no model call.
+    items += [ReviewItem(kind=k, field=fld, message=m) for k, fld, m in scribe_review.draft_checks(result, transcript, baseline)]
     f = result.findings
     if not f.assessment_text:
         items.append(ReviewItem(kind="missing", field="assessment_text", message="no assessment dictated"))

@@ -1,0 +1,389 @@
+"""Clinical cross-checks of a scribe draft (app/scribe_review.py). No database, no network, no model.
+
+Each test builds a draft by hand (what a provider might return) and a dictation, then asks scribe.review() /
+signing.review_final() what a physician would be told. Names say what must (or must not) happen. Synthetic text only.
+"""
+import pytest
+
+from app import scribe
+
+EMPTY_BILLING = scribe.Billing(visit_code=scribe.Code(code="92012", description="Eye exam", modifiers=[]),
+                               procedures=[], diagnostics=[], icd10_codes=[], ncci_flags=[])
+
+
+def draft(findings=None, quotes=None, meds=(), orders=(), follow_up=None, procs=(), diags=(), assessment="stable", plan="observe"):
+    f = {"assessment_text": assessment, "plan_text": plan, **(findings or {})}
+    ev = [scribe.Evidence(field=k, quote=q) for k, q in (quotes or {}).items()]
+    b = EMPTY_BILLING.model_copy(update={"procedures": list(procs), "diagnostics": list(diags)})
+    return scribe.ScribeResult(findings=scribe.Exam(**f), billing=b, evidence=ev, medications=list(meds),
+                               orders=list(orders), follow_up=follow_up)
+
+
+def items(result, text, baseline=None):
+    return {scribe.item_id(i): i.message for i in scribe.review(result, text, baseline or {})}
+
+
+def has(got, kind, field):
+    return f"{kind}:{field}" in got
+
+
+# ---------------------------------------------------------------- clean notes stay quiet
+
+def test_clean_note_raises_nothing_beyond_the_required_items():
+    text = "Cornea OD clear. Cornea OS trace edema. Lens OU 1 plus nuclear sclerosis. Assessment: cataract. Plan: observe."
+    r = draft({"cornea_od": "clear", "cornea_os": "trace edema", "lens_od": "1 plus nuclear sclerosis",
+               "lens_os": "1 plus nuclear sclerosis"},
+              {"cornea_od": "Cornea OD clear.", "cornea_os": "Cornea OS trace edema.",
+               "lens_od": "Lens OU 1 plus nuclear sclerosis.", "lens_os": "Lens OU 1 plus nuclear sclerosis."},
+              assessment="cataract", plan="observe")
+    assert items(r, text) == {}
+
+
+def test_paraphrased_normal_findings_are_not_interrupted():
+    text = "Right eye cornea is clear. Left eye cornea is clear."
+    r = draft({"cornea_od": "clear", "cornea_os": "clear"},
+              {"cornea_od": "Right eye cornea is clear.", "cornea_os": "Left eye cornea is clear."})
+    assert items(r, text) == {}
+
+
+# ---------------------------------------------------------------- A. laterality
+
+def test_both_eyes_in_one_quote_each_value_must_follow_its_own_eye():
+    text = "Cornea OD clear, lens OS 2 plus nuclear sclerosis."
+    r = draft({"lens_od": "2 plus nuclear sclerosis"}, {"lens_od": text})
+    assert has(items(r, text), "laterality", "lens_od")
+
+
+def test_one_normal_one_abnormal_eye_is_accepted():
+    text = "Macula OD flat. Macula OS subretinal fluid."
+    r = draft({"macula_od": "flat", "macula_os": "subretinal fluid"},
+              {"macula_od": "Macula OD flat.", "macula_os": "Macula OS subretinal fluid."})
+    assert items(r, text) == {}
+
+
+def test_bilateral_finding_with_unilateral_exception():
+    text = "Cornea OU clear except OS trace edema."
+    r = draft({"cornea_od": "clear", "cornea_os": "trace edema"}, {"cornea_od": text, "cornea_os": text})
+    assert items(r, text) == {}
+    swapped = draft({"cornea_od": "trace edema", "cornea_os": "clear"}, {"cornea_od": text, "cornea_os": text})
+    got = items(swapped, text)
+    assert has(got, "laterality", "cornea_od")
+
+
+def test_physician_correction_of_the_eye_retracts_the_first_statement():
+    text = "Cornea clear OD. Actually, correct that, the left eye."
+    r = draft({"cornea_od": "clear"}, {"cornea_od": "Cornea clear OD."})
+    assert has(items(r, text), "contradiction", "cornea_od")
+
+
+def test_correction_aimed_at_one_eye_does_not_undo_the_other():
+    text = "Vitreous OU clear. Actually vitreous OS has a few floaters."
+    r = draft({"vitreous_od": "clear", "vitreous_os": "few floaters"},
+              {"vitreous_od": "Vitreous OU clear.", "vitreous_os": "Actually vitreous OS has a few floaters."})
+    got = items(r, text)
+    assert not has(got, "contradiction", "vitreous_od")
+
+
+# ---------------------------------------------------------------- B. negation and uncertainty
+
+@pytest.mark.parametrize("hedge", ["Possible trace fluid on the left.", "Cannot exclude early edema OS.",
+                                   "I believe there is trace fluid OS.", "Likely early edema OS."])
+def test_hedged_statements_stay_uncertain(hedge):
+    r = draft({"macula_os": "trace fluid"}, {"macula_os": hedge})
+    assert has(items(r, hedge), "uncertain", "macula_os")
+
+
+def test_no_evidence_of_is_not_a_hedge():
+    text = "No evidence of recurrent hemorrhage OD."
+    r = draft({"vitreous_od": "no recurrent hemorrhage"}, {"vitreous_od": text})
+    assert not has(items(r, text), "uncertain", "vitreous_od")
+
+
+def test_hedge_aimed_at_the_other_eye_does_not_flag_this_eye():
+    text = "Lens OD 2 plus nuclear sclerosis, possibly OS 1 plus."
+    r = draft({"lens_od": "2 plus nuclear sclerosis"}, {"lens_od": text})
+    assert not has(items(r, text), "uncertain", "lens_od")
+
+
+def test_present_finding_written_as_absent_is_caught():
+    text = "Cornea OS mild edema."
+    r = draft({"cornea_os": "no mild edema"}, {"cornea_os": text})
+    assert has(items(r, text), "unsupported", "cornea_os")
+
+
+def test_absent_finding_written_as_present_is_caught():
+    text = "Macula OD no fluid."
+    r = draft({"macula_od": "fluid"}, {"macula_od": text})
+    assert has(items(r, text), "unsupported", "macula_od")
+
+
+def test_no_in_a_separate_clause_does_not_negate_the_finding():
+    text = "Cornea OD clear, no cells."
+    r = draft({"cornea_od": "clear, no cells"}, {"cornea_od": text})
+    assert items(r, text) == {}
+
+
+# ---------------------------------------------------------------- C. numbers
+
+def test_number_in_value_must_be_in_its_quote():
+    text = "Optic nerve OD cup to disc 0.4."
+    r = draft({"optic_nerve_od": "cup to disc 0.9"}, {"optic_nerve_od": text})
+    assert has(items(r, text), "unsupported", "optic_nerve_od")
+
+
+def test_severity_word_the_quote_contradicts_is_caught():
+    text = "Lens OS mild cataract."
+    r = draft({"lens_os": "severe cataract"}, {"lens_os": text})
+    assert has(items(r, text), "unsupported", "lens_os")
+
+
+@pytest.mark.parametrize("said,tech,flag", [
+    ("Pressure OD 18. Pressure OS 17.", {"iop_od": 18, "iop_os": 17}, False),
+    ("Pressure OD 16.5. Pressure OS 15.", {"iop_od": 16.0, "iop_os": 15}, True),                 # decimals count
+    ("Pressure OD 18. Correction, OD 16. OS 17.", {"iop_od": 16, "iop_os": 17}, False),         # the corrected value wins
+    ("Pressure OD 18. Correction, OD 16. OS 17.", {"iop_od": 14, "iop_os": 17}, True),
+    ("Intraocular pressure is 14 in the right eye and 15 in the left eye.", {"iop_od": 14, "iop_os": 19}, True),
+    ("IOP 15 OD, 16 OS.", {"iop_od": 15, "iop_os": 16}, False),
+    ("Pressure OD 116. Pressure OS 16.", {"iop_od": 16, "iop_os": 16}, True),
+    ("Pressure OS 0.5 higher than OD. Pressure OD 15.", {"iop_od": 15, "iop_os": 15}, False),    # comparison, not a reading
+    ("Pressure OD 18 millimeters of mercury.", {"iop_od": 18}, False),
+    ("Recheck pressure in 2 weeks. Cornea OD clear.", {"iop_od": 18}, False),                      # a time, not a pressure
+])
+def test_dictated_iop_against_technician(said, tech, flag):
+    r = draft()
+    got = items(r, said, tech)
+    assert any(k.startswith("contradiction:iop_") for k in got) is flag, got
+
+
+def test_unsided_pressures_are_compared_as_a_pair():
+    got = items(draft(), "Pressures twelve and thirteen.", {"iop_od": 21, "iop_os": 13})
+    assert has(got, "contradiction", "iop_od") and not has(got, "contradiction", "iop_os")
+
+
+def test_visual_acuity_conflict_names_the_technician_value():
+    got = items(draft(), "Visual acuity right eye 20 over 40 uncorrected.", {"va_sc_od": "20/20", "va_cc_od": "20/20"})
+    assert "technician recorded 20/20" in got["contradiction:va_sc_od"]
+    assert items(draft(), "Visual acuity with correction 20 slash 25 both eyes.",
+                 {"va_cc_od": "20/25", "va_cc_os": "20/25"}) == {}
+
+
+def test_chief_complaint_eye_conflict():
+    got = items(draft(), "Chief complaint is blurry vision in the left eye.", {"chief_complaint": "blurry vision right eye"})
+    assert has(got, "contradiction", "chief_complaint")
+
+
+# ---------------------------------------------------------------- D. medications
+
+def med(name, eye, sig):
+    return scribe.MedDraft(name=name, eye=eye, sig=sig)
+
+
+def test_medication_matching_the_dictation_is_clean():
+    text = "Start timolol 0.5 percent OD twice daily. Assessment: glaucoma. Return in 6 weeks."
+    r = draft(meds=[med("timolol", "OD", "0.5 percent twice daily")], follow_up="Return in 6 weeks", assessment="glaucoma", plan="x")
+    assert items(r, text) == {}
+
+
+def test_medication_wrong_eye():
+    text = "Start timolol 0.5 percent OD twice daily."
+    assert has(items(draft(meds=[med("timolol", "OS", "twice daily")]), text), "laterality", "medications")
+    assert has(items(draft(meds=[med("timolol", "NA", "twice daily")]), text), "laterality", "medications")
+
+
+def test_medication_frequency_and_duration_must_match():
+    text = "Prescribe moxifloxacin OS four times daily for 7 days."
+    assert has(items(draft(meds=[med("moxifloxacin", "OS", "four times daily for 7 days")]), text), "contradiction", "medications") is False
+    for bad in ("twice daily for 7 days", "four times daily for 7 weeks", "four times daily every hour"):
+        assert has(items(draft(meds=[med("moxifloxacin", "OS", bad)]), text), "contradiction", "medications"), bad
+    # the same schedule in other words is not a conflict
+    assert not has(items(draft(meds=[med("moxifloxacin", "OS", "QID")]), text), "contradiction", "medications")
+
+
+def test_stopped_medication_is_not_a_new_prescription():
+    text = "Stop dorzolamide. Start brimonidine OS three times daily."
+    got = items(draft(meds=[med("dorzolamide", "OS", "as directed"), med("brimonidine", "OS", "three times daily")]), text)
+    assert has(got, "contradiction", "medications") and "dorzolamide" in got["contradiction:medications"]
+
+
+def test_medication_not_in_the_dictation_is_unsupported():
+    assert has(items(draft(meds=[med("atropine", "OD", "daily")]), "Cornea OD clear."), "unsupported", "medications")
+
+
+def test_medication_corrected_later_uses_the_last_eye():
+    text = "Plan: start drops OS. Correction, drops OU. Return in 2 weeks."
+    assert has(items(draft(meds=[med("drops", "OS", "as directed")]), text), "laterality", "medications")
+    assert not has(items(draft(meds=[med("drops", "OU", "as directed")]), text), "laterality", "medications")
+
+
+def test_reported_use_is_not_a_prescription():
+    text = "Patient is currently using latanoprost OU at bedtime."
+    assert has(items(draft(meds=[med("latanoprost", "OU", "at bedtime")]), text), "uncertain", "medications")
+
+
+def test_several_medication_problems_make_one_item_per_kind():
+    text = "Start timolol OD twice daily. Start brimonidine OD three times daily."
+    got = items(draft(meds=[med("timolol", "OS", "twice daily"), med("brimonidine", "OS", "three times daily")]), text)
+    assert [k for k in got if k.startswith("laterality")] == ["laterality:medications"]
+
+
+# ---------------------------------------------------------------- E. time
+
+def test_history_sentence_cannot_become_an_order():
+    text = "OCT was done last visit. Cornea OU clear."
+    o = scribe.Order(kind="imaging", title="OCT was done last visit", eye="NA")
+    assert has(items(draft(orders=[o]), text), "unsupported", "orders")
+
+
+def test_planned_order_is_clean():
+    text = "Order repeat fundus photos in one year. Cornea OD clear."
+    o = scribe.Order(kind="imaging", title="repeat fundus photos in one year", eye="NA")
+    assert not has(items(draft(orders=[o]), text), "unsupported", "orders")
+
+
+def test_order_for_one_eye_filed_without_eye():
+    text = "We will schedule cataract surgery for the left eye."
+    o = scribe.Order(kind="procedure", title="cataract surgery", eye="NA")
+    assert has(items(draft(orders=[o]), text), "laterality", "orders")
+
+
+def test_test_done_last_visit_is_not_billed_today():
+    text = "OCT was done last visit. Repeat next visit."
+    d = scribe.Code(code="92134", description="OCT retina", modifiers=[])
+    assert has(items(draft(diags=[d]), text), "unsupported", "diagnostics")
+    today = "OCT was done today. Macula OU flat."
+    assert not has(items(draft(diags=[d]), today), "unsupported", "diagnostics")
+
+
+def test_red_eye_is_not_an_injection():
+    text = "Conjunctiva OD injected. Cornea OD clear."
+    p = scribe.Code(code="67028", description="Intravitreal injection", modifiers=["RT"])
+    assert has(items(draft(procs=[p]), text), "unsupported", "procedures")
+    real = "Plan: injection OD today."
+    assert not has(items(draft(procs=[p]), real), "unsupported", "procedures")
+    assert has(items(draft(procs=[scribe.Code(code="67028", description="Intravitreal injection", modifiers=["LT"])]), real),
+               "laterality", "procedures")
+
+
+def test_history_is_not_filed_as_todays_finding():
+    text = "Last year he had a corneal ulcer in the right eye. Cornea OD clear today."
+    r = draft({"cornea_od": "ulcer"}, {"cornea_od": "Last year he had a corneal ulcer in the right eye."})
+    assert has(items(r, text), "uncertain", "cornea_od")
+
+
+def test_history_clause_next_to_a_current_finding_is_fine():
+    text = "Conjunctiva OD white, was red last week."
+    r = draft({"conjunctiva_od": "white"}, {"conjunctiva_od": text})
+    assert not has(items(r, text), "uncertain", "conjunctiva_od")
+
+
+# ---------------------------------------------------------------- follow-up, plan text
+
+def test_follow_up_interval_must_be_the_dictated_one():
+    text = "Optic nerve OD cup to disc 0.7. Return in 6 weeks."
+    assert not has(items(draft(follow_up="Return in 6 weeks"), text), "unsupported", "follow_up")
+    assert has(items(draft(follow_up="Return in 6 months"), text), "unsupported", "follow_up")
+
+
+def test_follow_up_corrected_in_the_dictation():
+    text = "Return in 3 months. No, return in 6 weeks. Cornea OU clear."
+    assert has(items(draft(follow_up="Return in 3 months"), text), "contradiction", "follow_up")
+    assert not has(items(draft(follow_up="return in 6 weeks"), text), "contradiction", "follow_up")
+
+
+def test_follow_up_that_is_not_an_interval():
+    assert has(items(draft(follow_up="Let me recheck that, OS 19"), "Pressure OS 21. Let me recheck that, OS 19."),
+               "unsupported", "follow_up")
+
+
+def test_plan_with_a_number_nobody_said():
+    text = "Cornea OD clear. Plan: observe."
+    assert has(items(draft(plan="observe, repeat in 3 months"), text), "unsupported", "plan_text")
+
+
+# ---------------------------------------------------------------- F. evidence and provenance
+
+def test_correct_quote_on_the_wrong_structure():
+    text = "Cornea OD clear. Lens OD 2 plus nuclear sclerosis."
+    r = draft({"lens_od": "2 plus nuclear sclerosis"}, {"lens_od": "Cornea OD clear."})
+    assert has(items(r, text), "unsupported", "lens_od")
+
+
+def test_quote_that_is_not_in_the_dictation():
+    r = draft({"iris_od": "normal"}, {"iris_od": "documented on slit lamp examination"})
+    assert has(items(r, "Cornea OD clear."), "unsupported", "iris_od")
+
+
+def test_dictated_finding_missing_from_the_note():
+    text = "Cornea OD clear. Lens OD 2 plus nuclear sclerosis."
+    r = draft({"cornea_od": "clear"}, {"cornea_od": "Cornea OD clear."})
+    assert has(items(r, text), "missing", "lens_od")
+
+
+def test_hedged_finding_missing_from_the_note_is_an_open_question():
+    text = "I think there is a small hemorrhage near the disc on the right. Optic nerve OS sharp."
+    r = draft({"optic_nerve_os": "sharp"}, {"optic_nerve_os": "Optic nerve OS sharp."})
+    assert has(items(r, text), "uncertain", "optic_nerve_od")
+
+
+def test_cited_elsewhere_is_not_reported_as_missing():
+    text = "Retina OD attached with a small tear."
+    r = draft({"periphery_od": "attached with a small tear"}, {"periphery_od": text})
+    assert not any(k.startswith("missing:") and k != "missing:plan_text" for k in items(r, text))
+
+
+def test_second_measurement_the_note_does_not_show():
+    text = "Optic nerve OS cup to disc 0.7. Optic nerve OD cup to disc 0.5. Discs OU sharp."
+    r = draft({"optic_nerve_os": "sharp", "optic_nerve_od": "sharp"},
+              {"optic_nerve_os": "Discs OU sharp.", "optic_nerve_od": "Discs OU sharp."})
+    got = items(r, text)
+    assert has(got, "uncertain", "optic_nerve_os") and has(got, "uncertain", "optic_nerve_od")
+
+
+def test_self_correction_inside_a_value():
+    text = "Optic nerve OD cup to disc 0.5, no, make that 0.6."
+    r = draft({"optic_nerve_od": "cup to disc 0.5, no, make that 0.6"}, {"optic_nerve_od": text})
+    assert has(items(r, text), "contradiction", "optic_nerve_od")
+
+
+def test_exam_sentence_inside_plan_text():
+    text = "Plan: warm compress. Cornea OD epithelial defect."
+    r = draft({"cornea_od": "epithelial defect"}, {"cornea_od": "Cornea OD epithelial defect."},
+              plan="warm compress. Cornea OD epithelial defect")
+    assert has(items(r, text), "unsupported", "plan_text")
+
+
+def test_provider_items_are_kept_and_not_repeated():
+    text = "Lens OD mild cataract."
+    r = draft({"lens_od": "mild cataract"}, {"lens_od": text})
+    r.review = [scribe.ReviewItem(kind="uncertain", field="lens_od", message="model says unsure")]
+    out = scribe.review(r, text, {})
+    assert [i.message for i in out if i.field == "lens_od"] == ["model says unsure"]
+
+
+# ---------------------------------------------------------------- the keyword parser end to end
+
+@pytest.mark.parametrize("text", [
+    "Cornea OD clear. Cornea OS clear. Lens OU 1 plus nuclear sclerosis. Assessment: early cataract. Plan: observe. Return in 1 year.",
+    "Start timolol 0.5 percent OD twice daily. Optic nerve OD cup to disc 0.7. Assessment: glaucoma right eye. Return in 6 weeks.",
+])
+def test_mock_parser_notes_pass_their_own_review(monkeypatch, text):
+    monkeypatch.setenv("SCRIBE_PROVIDER", "mock")
+    r = scribe.structure(text, {})
+    assert [i for i in scribe.review(r, text, {}) if i.kind in scribe.BLOCKING] == []
+
+
+def test_review_is_fast_enough_to_be_invisible():
+    import time
+    text = " ".join(["Cornea OD clear. Lens OS 2 plus nuclear sclerosis. Pressure OD 15. Start timolol OD twice daily."] * 30)
+    r = draft({"cornea_od": "clear"}, {"cornea_od": "Cornea OD clear."})
+    t0 = time.perf_counter()
+    for _ in range(20):
+        scribe.review(r, text, {"iop_od": 15})
+    assert (time.perf_counter() - t0) / 20 < 0.05      # a 30-paragraph dictation, well under 50 ms
+
+
+def test_value_that_drops_a_measurement_from_one_of_its_quotes():
+    text = "Optic nerve OS C slash D 0.7. Discs OU sharp."
+    r = draft({"optic_nerve_os": "sharp"}, {"optic_nerve_os": "Optic nerve OS C slash D 0.7"})
+    r.evidence.append(scribe.Evidence(field="optic_nerve_os", quote="Discs OU sharp"))
+    assert has(items(r, text), "uncertain", "optic_nerve_os")
