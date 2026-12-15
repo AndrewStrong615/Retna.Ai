@@ -79,9 +79,11 @@ function makeFiles(last, dob) {
   execFileSync('python3', ['-c', `
 import sys; sys.path.insert(0, '.')
 from tests.test_imaging import dcm, png
-open(sys.argv[1], 'wb').write(dcm(image_lat='R', name=sys.argv[3] + '^Iris', dob=sys.argv[4]))
+from pydicom.uid import generate_uid
+u = generate_uid()   # both DICOM files belong to the same DICOM study
+open(sys.argv[1], 'wb').write(dcm(image_lat='R', name=sys.argv[3] + '^Iris', dob=sys.argv[4], study=u))
 open(sys.argv[2], 'wb').write(png(77, 64))
-open(sys.argv[5], 'wb').write(dcm(image_lat='R', name=sys.argv[3] + '^Irene', dob=sys.argv[4]))`,
+open(sys.argv[5], 'wb').write(dcm(image_lat='R', name=sys.argv[3] + '^Irene', dob=sys.argv[4], study=u))`,
   path.join(tmp, 'prior.dcm'), path.join(tmp, 'today.png'), last, dob, path.join(tmp, 'wrong_given.dcm')],
   { cwd: path.join(__dirname, '..', '..', 'backend') });
 }
@@ -188,6 +190,40 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     check(wrong.status === 409 && wj.detail.code === 'identity_mismatch' && JSON.stringify(wj.detail.conflicts) === '["given_name"]'
       && !wrong.text.includes('Irene') && sql(`SELECT 1 FROM imaging_instances WHERE study_id = ${lit(prior.study_id)}`).length === 1,
       'a different given name is an identity mismatch (named, values not echoed); nothing stored');
+
+    // 6b. the provider reads the prior study; then, in the browser, confirms the mismatching file with a reason.
+    // The warning is for THAT file: choosing another file clears it. Storing it makes the earlier read out of date.
+    const rd = await api(`/imaging/${prior.study_id}`, { method: 'PUT', token: prov, body: { interpretation: 'Normal disc and macula (e2e)' } });
+    check(rd.interpretation === 'Normal disc and macula (e2e)', 'the prior study is read');
+    await page.goto(`${WEB}/visit?id=${enc.encounter_id}`);
+    await page.waitForSelector('text=Imaging · this visit and prior');
+    await page.click('button:has-text("Add images")');
+    await page.locator('.imaging .card.inset select').first().selectOption(prior.study_id);
+    await page.setInputFiles('input[type=file]', path.join(tmp, 'wrong_given.dcm'));
+    await page.getByRole('button', { name: 'Upload', exact: true }).click();
+    await page.waitForSelector('text=does not exactly match this chart');
+    const confirmBtn = page.getByRole('button', { name: /I checked: it is this patient's/ });
+    check(await confirmBtn.isDisabled(), 'the confirmation needs a reason');
+    await page.setInputFiles('input[type=file]', path.join(tmp, 'prior.dcm'));
+    check(await page.locator('text=does not exactly match this chart').count() === 0, 'choosing another file clears the identity warning');
+    await page.setInputFiles('input[type=file]', path.join(tmp, 'wrong_given.dcm'));
+    await page.getByRole('button', { name: 'Upload', exact: true }).click();
+    await page.waitForSelector('text=does not exactly match this chart');
+    await page.getByLabel(/Why are you sure this file is this patient's/).fill('Checked with the device operator (e2e)');
+    await confirmBtn.click();
+    await page.waitForSelector('text=Image stored. It is not read until a provider records a read.');
+    const conf = sql(`SELECT i.identity_check, a.detail->>'reason' AS reason FROM imaging_instances i JOIN audit_logs a
+      ON a.record_id = i.instance_id::text AND a.detail ? 'identity_confirmed' WHERE i.study_id = ${lit(prior.study_id)}`);
+    check(conf.length === 1 && conf[0].identity_check === 'mismatch_confirmed' && conf[0].reason === 'Checked with the device operator (e2e)',
+      'stored as mismatch confirmed; the confirmation and its reason are in the audit log');
+    await page.goto(`${WEB}/imaging?id=${prior.study_id}`);
+    await page.waitForSelector('text=read out of date: re-review needed');
+    check((await page.innerText('body')).includes('an image was added after the read'), 'the viewer says the read is out of date, and why');
+    await page.getByLabel('Read', { exact: true }).fill('Normal disc and macula; second image agrees (e2e)');
+    await page.click('button:has-text("Save read")');
+    await page.waitForSelector('text=Read recorded.');
+    const after = await page.innerText('body');
+    check(!after.includes('read out of date') && after.includes('Read history (2)'), 'the re-review is the current read; the first read stays in the history');
 
     // 7. removal: the record keeps the row, the file is deleted from storage and that is confirmed, links stop working
     const todayIid = sql(`SELECT i.instance_id FROM imaging_instances i JOIN imaging_studies s USING (study_id)

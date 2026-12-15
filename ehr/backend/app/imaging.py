@@ -14,13 +14,16 @@ metadata, short-lived signed image links, removal and replacement. Routes:
 Safety rules (also enforced by the database, migration 014): the patient always comes from the study row, never from
 the client; a file's eye is the file's own laterality when it has one, never overridden; an image must fit its study's
 eye; identifiers are unique per clinic, so a DICOM study can never be filed under two patients; a file whose patient
-name or birth date disagrees with the chart is refused unless the uploader confirms; nothing is added to or removed
-from a signed visit's study, and a visit cannot be signed while one of its images is still uploading.
-An upload is not a read: studies stay "not read" until a provider records one.
+name or birth date disagrees with the chart (or only nearly matches) is refused unless the uploader confirms THAT file
+with a reason (a server-signed confirmation bound to file, patient, study, user and finding); nothing is added to or
+removed from a signed visit's study, and a visit cannot be signed while one of its images is still uploading. An image
+has at most one replacement. An upload is not a read: studies stay "not read" until a provider records one, and a read
+goes out of date (re-review needed, signing refused) when the study's images change after it.
 """
 import datetime as dt
 import uuid
 from typing import Literal
+from urllib.parse import unquote
 from uuid import UUID
 
 import jwt
@@ -112,8 +115,23 @@ def studies(conn, where, params):
     by = {}
     for i in inst:
         by.setdefault(i["study_id"], []).append(_public(i))
+    reads = {}
+    for r in conn.execute("SELECT r.*, u.full_name AS reviewed_by_name FROM imaging_reads r LEFT JOIN users u "
+                          "ON u.user_id = r.reviewed_by WHERE r.study_id = ANY(%s) ORDER BY r.recorded_at, r.read_id",
+                          ([r["study_id"] for r in rows],)).fetchall():
+        reads.setdefault(r["study_id"], []).append(r)
+    audit.read(conn, "imaging_reads", [r for v in reads.values() for r in v], "read_id")
     return [{**s, "instances": by.get(s["study_id"], []), "status": _status(by.get(s["study_id"], [])),
-             "read": s["interpretation"] is not None} for s in rows]
+             "read": s["interpretation"] is not None and s["read_outdated_at"] is None,   # a CURRENT read
+             "read_status": read_status(s), "reads": reads.get(s["study_id"], [])} for s in rows]
+
+
+def read_status(s):
+    """'none' (never read), 'current' (the read covers the images stored now), 'outdated' (the images changed after
+    the read: re-review needed; the read stays in the history but is not current)."""
+    if s["interpretation"] is None:
+        return "none"
+    return "outdated" if s["read_outdated_at"] is not None else "current"
 
 
 def _patient(conn, patient_id):
@@ -193,7 +211,38 @@ def _db(step):
     return auth.db_required("imaging " + step)
 
 
-def _upload(user, study_id, ctype, data, eye, confirm_identity, replaces):
+IDENTITY_CONFIRM_SECONDS = 900
+
+
+def _confirmation_token(user, s, sha256, findings):
+    """What a person is asked to confirm, signed by the server: THIS file (checksum), patient, study, user (and their
+    session) and THESE findings. Sent back with the upload as X-Identity-Confirmation; anything that differs (another
+    file, study, user, or a different finding) is refused."""
+    exp = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=IDENTITY_CONFIRM_SECONDS)
+    return jwt.encode({"scope": "identity_confirm", "sub": user["sub"], "sid": user["sid"], "clinic": user["clinic"],
+                       "patient": str(s["patient_id"]), "study": str(s["study_id"]), "sha256": sha256,
+                       "findings": findings, "exp": exp}, auth._secret(), algorithm="HS256")
+
+
+def _confirmation_ok(token, user, s, sha256, findings):
+    try:
+        c = auth.decode(token)
+    except jwt.PyJWTError:
+        return False
+    return (c.get("scope") == "identity_confirm" and c.get("sub") == user["sub"] and c.get("sid") == user["sid"]
+            and c.get("clinic") == user["clinic"] and c.get("patient") == str(s["patient_id"])
+            and c.get("study") == str(s["study_id"]) and c.get("sha256") == sha256 and c.get("findings") == findings)
+
+
+class ReplacedMeanwhile(Exception):
+    pass
+
+
+REPLACED_MEANWHILE = ("the original image was removed or replaced by someone else while this replacement was "
+                      "uploading, so this file was not stored (nothing changed); look at the study again")
+
+
+def _upload(user, study_id, ctype, data, eye, confirmation, replaces):
     """Validate, record as 'uploading' (committed), write to storage, then mark 'stored' (or 'failed')."""
     from psycopg.types.json import Jsonb
     try:
@@ -238,15 +287,23 @@ def _upload(user, study_id, ctype, data, eye, confirm_identity, replaces):
                 raise HTTPException(409, f"a {mod} file does not belong in a {s['kind'].replace('_', ' ')} study")
             ident, ident_detail = dicom.identity(info["identity"], s["first_name"], s["last_name"], s["dob"])
             if ident == "mismatch":
-                words = [dicom.FIELD_WORDS[f] for f in ident_detail["conflict"]]
-                if not confirm_identity:
+                findings = {k: ident_detail[k] for k in ("conflict", "uncertain", "missing")}
+                token, reason = confirmation
+                if not token or not _confirmation_ok(token, user, s, info["sha256"], findings):
+                    words = [dicom.FIELD_WORDS[f] for f in ident_detail["conflict"] + ident_detail["uncertain"]]
                     raise HTTPException(409, {
                         "code": "identity_mismatch", "conflicts": ident_detail["conflict"],
-                        "missing": ident_detail["missing"],
-                        "message": f"The {' and '.join(words)} in this file do{'es' if len(words) == 1 else ''} not "
-                                   "match this chart. Nothing was stored. Check that the file is this patient's; store "
-                                   "it only if you are sure (it will be marked as stored despite a mismatch)."})
+                        "uncertain": ident_detail["uncertain"], "missing": ident_detail["missing"],
+                        "confirmation": _confirmation_token(user, s, info["sha256"], findings),
+                        "message": ("The confirmation given does not apply to this file, study or finding. " if token
+                                    else "") +
+                                   f"The {' and '.join(words)} in this file do{'es' if len(words) == 1 else ''} not "
+                                   "exactly match this chart. Nothing was stored. Check that the file is this "
+                                   "patient's; store it only if you are sure, giving the reason (it will be marked as "
+                                   "stored despite a mismatch)."})
                 ident = "mismatch_confirmed"
+                ident_detail["confirmation"] = {"by": user["sub"], "at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                                                "reason": reason}
             uid = meta["StudyInstanceUID"]
             if s["study_instance_uid"] and s["study_instance_uid"] != uid:
                 raise HTTPException(409, "this file belongs to a different DICOM study than this one")
@@ -297,8 +354,16 @@ def _upload(user, study_id, ctype, data, eye, confirm_identity, replaces):
                  meta.get("SOPClassUID"), info["format"], info["content_type"], info["size"], info["sha256"], lat,
                  source, meta.get("AcquisitionDateTime"), ident, Jsonb(ident_detail) if ident_detail else None, Jsonb(meta), key, pkey, info["preview_note"],
                  replaces, user["sub"]))
-        except psycopg.errors.UniqueViolation:
+        except psycopg.errors.UniqueViolation as exc:
+            if exc.diag.constraint_name == "imaging_instances_one_successor":
+                raise HTTPException(409, "this image is already being replaced (or was replaced) by another upload: "
+                                         "nothing was stored") from None
             raise HTTPException(409, "this image is already stored (same identifier or same file)") from None
+        if ident == "mismatch_confirmed":   # who confirmed, why, for which file and finding: in the audit history
+            audit.event(conn, "CREATE", "imaging_instances", iid, {
+                "identity_confirmed": True, "reason": ident_detail["confirmation"]["reason"], "sha256": info["sha256"],
+                "patient_id": str(s["patient_id"]), "findings": {k: ident_detail[k] for k in ("conflict", "uncertain",
+                                                                                              "missing")}})
     if stale:
         _cleanup_now(user["clinic"], user["sub"])
     try:   # the row is committed as 'uploading' first, so an interruption here leaves a visible, sweepable record
@@ -313,6 +378,12 @@ def _upload(user, study_id, ctype, data, eye, confirm_identity, replaces):
         raise HTTPException(503, f"image storage failed, nothing was stored: {exc}") from None
     try:
         return _finish(user, study_id, iid, replaces)
+    except ReplacedMeanwhile:
+        with _db("failure record"), db.scoped(user["clinic"], user["sub"]) as conn:
+            conn.execute("UPDATE imaging_instances SET status = 'failed', failure = %s, updated_at = now() "
+                         "WHERE instance_id = %s AND status = 'uploading'", (REPLACED_MEANWHILE[:300], iid))
+        _cleanup_now(user["clinic"], user["sub"])
+        raise HTTPException(409, REPLACED_MEANWHILE) from None
     except psycopg.errors.CheckViolation:
         # Backstop only: signing refuses while an image is uploading, so this should not happen. If the visit was
         # signed anyway, the image does NOT join the signed record: it is marked failed (objects queued for deletion)
@@ -330,20 +401,28 @@ SIGNED_DURING_UPLOAD = ("the visit was signed while this image was uploading, so
 
 def _finish(user, study_id, iid, replaces):
     with _db("finish"), db.scoped(user["clinic"], user["sub"]) as conn:
-        if replaces:
-            conn.execute("UPDATE imaging_instances SET status = 'replaced', updated_at = now() "
-                         "WHERE instance_id = %s AND status = 'stored'", (replaces,))
+        if replaces:   # retire the original in the SAME transaction; if it is no longer 'stored', nothing changes
+            if conn.execute("UPDATE imaging_instances SET status = 'replaced', updated_at = now() "
+                            "WHERE instance_id = %s AND status = 'stored'", (replaces,)).rowcount != 1:
+                raise ReplacedMeanwhile()
             audit.event(conn, "UPDATE", "imaging_instances", replaces, {"replaced_by": str(iid)})
         conn.execute("UPDATE imaging_instances SET status = 'stored', updated_at = now() WHERE instance_id = %s", (iid,))
         return studies(conn, "s.study_id = %s", (study_id,))[0]
 
 
 @router.post("/imaging/{study_id}/instances", status_code=201)
-async def upload(study_id: UUID, request: Request, eye: EYES | None = None, confirm_identity: bool = False,
-                 replaces: UUID | None = None, user=Depends(auth.require_role(*UPLOAD))):
+async def upload(study_id: UUID, request: Request, eye: EYES | None = None, replaces: UUID | None = None,
+                 user=Depends(auth.require_role(*UPLOAD))):
     """The file is the raw request body (Content-Type application/dicom, image/jpeg or image/png), at most
-    IMAGING_MAX_BYTES. The client's file name is never used."""
+    IMAGING_MAX_BYTES. The client's file name is never used. A file whose identity does not match the chart is
+    stored only with X-Identity-Confirmation (the token from the 409, bound to this file, patient, study, user and
+    finding) and X-Identity-Confirmation-Reason (percent-encoded, 5-500 characters; in a header, not the URL, so it
+    stays out of access logs)."""
     try:
+        token = request.headers.get("x-identity-confirmation")
+        reason = unquote(request.headers.get("x-identity-confirmation-reason") or "").strip()
+        if token and not 5 <= len(reason) <= 500:
+            raise HTTPException(422, "say why you are sure this file is this patient's (5 to 500 characters)")
         ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
         size = request.headers.get("content-length")
         if size and size.isdigit() and int(size) > config.IMAGING_MAX_BYTES:
@@ -354,7 +433,7 @@ async def upload(study_id: UUID, request: Request, eye: EYES | None = None, conf
             if total > config.IMAGING_MAX_BYTES:
                 raise HTTPException(413, f"file is larger than {config.IMAGING_MAX_BYTES // 1_000_000} MB")
             chunks.append(chunk)
-        return await run_in_threadpool(_upload, user, study_id, ctype, b"".join(chunks), eye, confirm_identity,
+        return await run_in_threadpool(_upload, user, study_id, ctype, b"".join(chunks), eye, (token, reason),
                                        replaces)
     except Exception as exc:
         await run_in_threadpool(audit.failed, user, request, exc, [])

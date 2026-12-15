@@ -78,24 +78,39 @@ def _when(date, time=None):
 
 
 def _norm(s):
-    """Letters only, accents dropped, case folded: 'Müller-Lüdenscheidt ' and 'MULLER LUDENSCHEIDT' compare equal.
-    Non-Latin letters are kept (an ideographic chart name compares with an ideographic file name)."""
-    s = unicodedata.normalize("NFKD", s or "")
-    return "".join(ch for ch in s.casefold() if ch.isalpha() and not unicodedata.combining(ch))
+    """Unicode-aware comparison form: compatibility-normalised (NFKC: full-width letters are the same letters), case
+    folded, keeping every letter, combining mark (Devanagari vowel signs, accents) and digit; only spaces, hyphens,
+    apostrophes and other punctuation are dropped. Nothing meaningful is removed: 'सीता' and 'सती' stay different,
+    and so do 'Müller' and 'Muller' (see _component for how that case is reported)."""
+    s = unicodedata.normalize("NFKC", s or "").casefold()
+    return "".join(ch for ch in unicodedata.normalize("NFC", s) if unicodedata.category(ch)[0] in "LMN")
 
 
 def _words(s):
     return [w for w in (_norm(x) for x in re.split(r"[\s\-.,']+", s or "")) if w]
 
 
-def _latin(s):
-    return s.isascii()
+def _bare(s):
+    """_norm without combining marks. Used ONLY to tell 'differs by accents only' (uncertain) from a different
+    name (conflict); it never makes two names agree."""
+    return "".join(ch for ch in unicodedata.normalize("NFD", _norm(s)) if not unicodedata.combining(ch))
+
+
+def _scripts(s):
+    """The writing systems of a text's letters, from their Unicode names: {'LATIN'}, {'DEVANAGARI'}, {'CJK',
+    'KATAKANA'}... Two name representations are compared only when they are written in the same script."""
+    out = set()
+    for ch in unicodedata.normalize("NFKC", s or ""):
+        if unicodedata.category(ch)[0] == "L":
+            out.add(unicodedata.name(ch, "UNKNOWN").split(" ")[0])
+    return out
 
 
 # The identity fields compared with the chart, in report order. DICOM Patient ID is NOT used: it is the sending
 # system's own number, and this EHR has no documented mapping from any device's IDs to its patients.
 FIELDS = ("family_name", "given_name", "birth_date")
 FIELD_WORDS = {"family_name": "family name", "given_name": "given name", "birth_date": "birth date"}
+RESULTS = ("agree", "conflict", "uncertain", "missing")
 
 
 def person_names(pn):
@@ -123,44 +138,55 @@ def person_names(pn):
     return out
 
 
-def _component(file_values, chart, words_prefix=False):
-    """'agree' | 'conflict' | 'missing' for one name component. Agree: some representation equals the chart's value
-    (for the given name, the file may add middle names after the chart's given name: 'Ada Marie' vs 'Ada').
-    Conflict: a representation in the chart's script (Latin or not) is present and differs, and none agrees.
-    Missing: the file has none, or only representations in another script, which cannot be compared."""
-    want = _norm(chart)
-    vals = [v for v in file_values if v and _norm(v)]
-    if not vals or not want:
+def _component(value, chart, given=False):
+    """One name component of ONE representation vs the chart: 'agree' | 'conflict' | 'uncertain' | 'missing'.
+    Agree only if the letters are the same (case, spacing and punctuation aside). Uncertain: the same letters apart
+    from accents ('Müller' / 'Muller'; Latin script only, where that is a common transcription habit), or a given name
+    with extra words after the chart's ('Ada Marie' / 'Ada': a middle name, or another person). Anything else that is
+    present differs: conflict."""
+    if not value or not _norm(value):
         return "missing"
-    for v in vals:
-        if _norm(v) == want:
-            return "agree"
-        if words_prefix:
-            fw, cw = _words(v), _words(chart)
-            if cw and fw[:len(cw)] == cw:
-                return "agree"
-    return "conflict" if any(_latin(_norm(v)) == _latin(want) for v in vals) else "missing"
+    got, want = _norm(value), _norm(chart)
+    if got == want:
+        return "agree"
+    if given:
+        fw, cw = _words(value), _words(chart)
+        if cw and len(fw) > len(cw) and fw[:len(cw)] == cw:
+            return "uncertain"
+    if _bare(value) == _bare(chart) and _scripts(value) | _scripts(chart) == {"LATIN"}:
+        return "uncertain"
+    return "conflict"
 
 
 def identity(file_ident: dict, first_name: str, last_name: str, dob):
     """Compare a file's patient identity with the chart. Returns (status, detail):
-      'match'        family name, given name AND birth date are all in the file and all agree with the chart;
-      'mismatch'     any available field disagrees (one agreeing field never outweighs a disagreeing one);
+      'match'        family name, given name AND birth date are all in the file and all agree with the chart, the
+                     two names within ONE name representation;
+      'mismatch'     any field disagrees or is uncertain (a near match is never treated as a match; a person must
+                     confirm), or the names agree only across different representations;
       'incomplete'   nothing disagrees, but at least one field is missing or unreadable in the file;
       'not_in_file'  the file has no name and no birth date.
-    detail = {"agree": [...], "conflict": [...], "missing": [...]}: field NAMES only (FIELDS), never the values,
-    so it can be stored and shown. The values themselves are not returned, logged or kept."""
+    Names: each representation (alphabetic, ideographic, phonetic) is compared as a whole, and only representations
+    written in the chart's script(s); the others cannot be compared and are ignored. If any comparable representation
+    disagrees, that is reported even when another agrees.
+    detail = {"agree", "conflict", "uncertain", "missing"}: lists of field NAMES only (FIELDS), never the values, so it
+    can be stored and shown. The values themselves are not returned, logged or kept."""
     names = file_ident.get("names") or []
-    res = {
-        "family_name": _component([f for f, _ in names], last_name),
-        "given_name": _component([g for _, g in names], first_name, words_prefix=True),
-    }
+    chart_scripts = _scripts(first_name) | _scripts(last_name)
+    groups = [(_component(f, last_name), _component(g, first_name, given=True)) for f, g in names
+              if _scripts((f or "") + (g or "")) & chart_scripts]
+    res = {}
+    for k, field in enumerate(("family_name", "given_name")):
+        got = {grp[k] for grp in groups}
+        res[field] = next((r for r in ("conflict", "uncertain", "agree") if r in got), "missing")
+    if res["family_name"] == res["given_name"] == "agree" and ("agree", "agree") not in groups:
+        res["family_name"] = res["given_name"] = "uncertain"   # each agrees, but only in different representations
     if file_ident.get("dob"):
         res["birth_date"] = "agree" if file_ident["dob"] == dob.isoformat() else "conflict"
     else:
         res["birth_date"] = "missing"   # absent, or present but not a valid date
-    detail = {k: [f for f in FIELDS if res[f] == k] for k in ("agree", "conflict", "missing")}
-    if detail["conflict"]:
+    detail = {k: [f for f in FIELDS if res[f] == k] for k in RESULTS}
+    if detail["conflict"] or detail["uncertain"]:
         return "mismatch", detail
     if not names and not file_ident.get("dob_present"):
         return "not_in_file", detail

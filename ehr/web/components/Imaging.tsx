@@ -50,7 +50,7 @@ export function ImageTile({ i, urls, get, big }: { i: any; urls: Record<string, 
       <figcaption>
         <EyeTag eye={i.laterality} /> <span className="src">{SOURCE[i.laterality_source]}</span>
         {i.status === "replaced" && <span className="chip warn">replaced</span>}
-        {i.identity_check === "mismatch_confirmed" && <span className="chip bad" title={`The file's ${fieldList(i.identity_detail?.conflict)} did not match this chart; the uploader confirmed it is this patient`}>identity mismatch: confirmed by uploader</span>}
+        {i.identity_check === "mismatch_confirmed" && <span className="chip bad" title={`The file's ${fieldList([...(i.identity_detail?.conflict ?? []), ...(i.identity_detail?.uncertain ?? [])])} did not exactly match this chart; the uploader confirmed it is this patient${i.identity_detail?.confirmation?.reason ? `: "${i.identity_detail.confirmation.reason}"` : ""}`}>identity mismatch: confirmed by uploader</span>}
         {i.identity_check === "incomplete" && <span className="chip warn" title={`Agreed: ${fieldList(i.identity_detail?.agree) || "nothing"}. Not in the file: ${fieldList(i.identity_detail?.missing)}`}>identity partly checked ({fieldList(i.identity_detail?.missing)} not in file)</span>}
         {i.identity_check === "not_in_file" && <span className="chip warn" title="The file has no patient name or birth date to compare">identity not in file</span>}
         <div className="src">{i.format.toUpperCase()}{i.metadata?.Modality ? ` · ${i.metadata.Modality}` : ""} · acquired {deviceTime(i.acquired_local) ?? "not in the file"}{i.preview_note && l?.view_url ? ` · ${i.preview_note}` : ""}</div>
@@ -113,7 +113,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact }
                 {s.encounter_id && s.encounter_id === encounterId ? <span className="pill ok">this visit</span>
                   : s.encounter_id ? <a className="pill" href={link(`/visit?id=${s.encounter_id}`)}>visit {s.date_of_service}</a> : <span className="pill">no visit</span>}
                 <span className={"pill " + cls}>{st}</span>
-                {s.read ? <span className="pill" title={s.interpretation}>read by {s.reviewed_by_name ?? "provider"}</span> : <span className="pill warn">not read</span>}
+                <ReadPill s={s} />
               </div>
             </div>
             {!compact && <div className="src">{[s.accession_number && `Accession ${s.accession_number}`, s.source_device, s.performing_organization, s.ordering_provider && `ordered by ${s.ordering_provider}`, s.description].filter(Boolean).join(" · ")}</div>}
@@ -151,6 +151,12 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact }
     </div>);
 }
 
+// A read is shown as current only while it covers the images stored now. If they changed after it, the read is
+// out of date (kept in the history, never shown as the current read) and a provider must re-review.
+export const ReadPill = ({ s }: { s: any }) => s.read_status === "current" ? <span className="pill" title={s.interpretation}>read by {s.reviewed_by_name ?? "provider"}</span>
+  : s.read_status === "outdated" ? <span className="pill bad" title={`${s.read_outdated_reason}. The earlier read is kept in the history.`}>read out of date: re-review needed</span>
+    : <span className="pill warn">not read</span>;
+
 function ctypeOf(f: File) {
   if (f.type === "image/jpeg" || f.type === "image/png" || f.type === "application/dicom") return f.type;
   return /\.(dcm|dicom)$/i.test(f.name) || !f.type ? "application/dicom" : f.type;   // the server checks the bytes
@@ -160,14 +166,21 @@ function Upload({ pid, encounterId, studies, form, setForm, done }: { pid: strin
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<any>(null);
+  const [reason, setReason] = useState("");
+  // What an identity confirmation applies to. The server binds it to the file's checksum, patient, study, user and
+  // finding; here, any change of file, study, eye or form clears the warning and the reason, so a confirmation is
+  // never offered for something the user did not just see checked.
+  const key = file ? [pid, file.name, file.size, file.lastModified, form.study, form.kind, form.eye, form.imgEye, form.encounter].join("|") : "";
+  useEffect(() => { setErr(null); setReason(""); }, [key]);
   const set = (k: string, v: any) => setForm({ ...form, [k]: v });
   const type = file ? ctypeOf(file) : "";
   const photo = type === "image/jpeg" || type === "image/png";
   const choosable = studies.filter((s) => !["signed", "billed"].includes(s.encounter_status));
 
-  async function send(confirm = false) {
+  async function send(confirmation?: string) {
     if (!file) return;
     setBusy(true); setErr(null);
+    let sentKey = key;
     try {
       let sid = form.study;
       if (!sid) {
@@ -175,13 +188,15 @@ function Upload({ pid, encounterId, studies, form, setForm, done }: { pid: strin
         const s = await api(`/patients/${pid}/imaging`, { body: { kind: form.kind, eye: form.eye, ...(encounterId && form.encounter === "yes" ? { encounter_id: encounterId } : {}),
           ...(tz ? { study_at: tz } : {}), ...(form.accession ? { accession_number: form.accession } : {}), ...(form.description ? { description: form.description } : {}) } });
         sid = s.study_id; setForm({ ...form, study: sid });   // a retry (e.g. after an identity check) goes to the same study
+        sentKey = [pid, file.name, file.size, file.lastModified, sid, form.kind, form.eye, form.imgEye, form.encounter].join("|");
       }
-      const q = new URLSearchParams({ ...(form.imgEye ? { eye: form.imgEye } : {}), ...(confirm ? { confirm_identity: "true" } : {}) });
-      await api(`/imaging/${sid}/instances?${q}`, { raw: file, type });
+      const q = new URLSearchParams({ ...(form.imgEye ? { eye: form.imgEye } : {}) });
+      await api(`/imaging/${sid}/instances?${q}`, { raw: file, type, headers: confirmation ? {
+        "X-Identity-Confirmation": confirmation, "X-Identity-Confirmation-Reason": encodeURIComponent(reason.trim()) } : {} });
       done("Image stored. It is not read until a provider records a read.");
-    } catch (x: any) { setErr(x); } finally { setBusy(false); }
+    } catch (x: any) { setErr(Object.assign(x, { key: sentKey })); } finally { setBusy(false); }
   }
-  const mismatch = err?.detail?.code === "identity_mismatch";
+  const mismatch = err?.detail?.code === "identity_mismatch" && err.key === key;
   const ready = file && (form.study || (form.kind && form.eye)) && (!photo || form.imgEye);
   return (
     <div className="card inset">
@@ -204,9 +219,11 @@ function Upload({ pid, encounterId, studies, form, setForm, done }: { pid: strin
         {file && <label>{photo ? "Which eye is this photo? (required)" : "Eye, only if the file does not state it"}<select value={form.imgEye ?? ""} onChange={(e) => set("imgEye", e.target.value)}>
           <option value="">{photo ? "Choose eye" : "Use the file's laterality"}</option>{Object.entries(EYE_WORDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
       </div>
-      {err && !mismatch && <p className="bad" role="alert">{errText(err)}</p>}
+      {err && err.key === key && !mismatch && <p className="bad" role="alert">{errText(err)}</p>}
       {mismatch && <div className="alert warn" role="alert">{err.detail.message}
-        <div className="row" style={{ marginTop: 8 }}><button onClick={() => send(true)} disabled={busy}>I checked: it is this patient's, store it</button></div></div>}
+        <label style={{ display: "block", marginTop: 8 }}>Why are you sure this file is this patient's? (required, kept in the audit history)
+          <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="e.g. checked with the device operator: name typed differently" /></label>
+        <div className="row" style={{ marginTop: 8 }}><button onClick={() => send(err.detail.confirmation)} disabled={busy || reason.trim().length < 5}>I checked: it is this patient's, store this file</button></div></div>}
       <p />
       <button className="primary" onClick={() => send()} disabled={!ready || busy}>{busy ? "Uploading..." : "Upload"}</button>
     </div>);

@@ -44,9 +44,9 @@ def ident(name, dob="19570314"):
     ("SYNTHETIC^ADA^^^", "19570314", "match", [], []),                                 # case, empty components
     (" synthetic ^ ada ", "19570314", "match", [], []),                                # spaces
     ("Synthetic, Ada", "19570314", "match", [], []),                                   # "family, given" without ^
-    ("Synthetic^Ada Marie", "19570314", "match", [], []),                              # middle name after given
+    ("Synthetic^Ada Marie", "19570314", "mismatch", [], []),                           # extra given words: uncertain
     ("Synthetic^Ada^Marie^Dr^III", "19570314", "match", [], []),                       # middle, prefix, suffix
-    ("Sÿnthetic^Àda", "19570314", "match", [], []),                                    # accents
+    ("Sÿnthetic^Àda", "19570314", "mismatch", [], []),                                 # accents only: uncertain
     ("Synthetic Ada", "19570314", "mismatch", ["family_name"], ["given_name"]),        # unsplittable: never guessed
     ("Synthetic^Ada=合成^エイダ=ごうせい^えいだ", "19570314", "match", [], []),            # alphabetic + ideographic + phonetic
     ("Synthetic^Zed=合成^エイダ", "19570314", "mismatch", ["given_name"], []),            # alphabetic given disagrees
@@ -70,13 +70,19 @@ def test_identity_through_the_api_is_stored_without_values(env, h, ada):
     from pydicom.uid import generate_uid
     u = generate_uid()
     sid = study(c, h, ada)["study_id"]
-    r = up(c, h, sid, dcm(name="Synthetic^Zed", study=u))
+    f = dcm(name="Synthetic^Zed", study=u)   # the same file is confirmed below (the confirmation is bound to its checksum)
+    r = up(c, h, sid, f)
     body = r.json()["detail"]
     assert r.status_code == 409 and body["code"] == "identity_mismatch" and body["conflicts"] == ["given_name"]
     assert "given name" in body["message"] and "Zed" not in r.text and "Ada" not in r.text
-    ok = up(c, h, sid, dcm(name="Synthetic^Zed", study=u), confirm_identity="true").json()["instances"][0]
+    ok = c.post(f"/imaging/{sid}/instances", content=f, headers={
+        **h["technician"], "Content-Type": "application/dicom", "X-Identity-Confirmation": body["confirmation"],
+        "X-Identity-Confirmation-Reason": "checked%20with%20the%20operator"}).json()["instances"][0]
     assert ok["identity_check"] == "mismatch_confirmed"
-    assert ok["identity_detail"] == {"agree": ["family_name", "birth_date"], "conflict": ["given_name"], "missing": []}
+    conf = ok["identity_detail"].pop("confirmation")
+    assert conf["reason"] == "checked with the operator" and conf["by"] and conf["at"]
+    assert ok["identity_detail"] == {"agree": ["family_name", "birth_date"], "conflict": ["given_name"],
+                                     "uncertain": [], "missing": []}
     part = up(c, h, sid, dcm(name="Synthetic", study=u)).json()["instances"]
     assert "incomplete" in [i["identity_check"] for i in part]                  # stored, flagged, no confirmation
     rows = owner(env, "SELECT identity_detail::text, metadata::text FROM imaging_instances WHERE study_id = %s", (sid,))

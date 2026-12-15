@@ -234,11 +234,15 @@ def test_identity_mismatch_needs_confirmation_and_names_nothing(env, h, ada):
     sid = study(c, h, ada)["study_id"]
     from pydicom.uid import generate_uid
     u = generate_uid()   # every file of one study shares its Study Instance UID
-    r = up(c, h, sid, dcm(name="Otherperson^Zed", study=u))
+    f = dcm(name="Otherperson^Zed", study=u)
+    r = up(c, h, sid, f)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "identity_mismatch"
     assert "Otherperson" not in r.text and "Synthetic" not in r.text
     assert up(c, h, sid, dcm(dob="19990101", study=u)).status_code == 409
-    ok = up(c, h, sid, dcm(name="Otherperson^Zed", study=u), confirm_identity="true")
+    ok = c.post(f"/imaging/{sid}/instances", content=f, headers={
+        **h["technician"], "Content-Type": "application/dicom",
+        "X-Identity-Confirmation": r.json()["detail"]["confirmation"],
+        "X-Identity-Confirmation-Reason": "operator%20checked%20the%20patient"})   # see test_imaging_review2.py
     assert ok.status_code == 201 and ok.json()["instances"][0]["identity_check"] == "mismatch_confirmed"
     none = up(c, h, sid, dcm(name=None, dob=None, study=u)).json()["instances"]
     assert "not_in_file" in [i["identity_check"] for i in none]

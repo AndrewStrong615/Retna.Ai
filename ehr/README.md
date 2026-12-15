@@ -267,13 +267,37 @@ a DICOM file's patient identity is compared with the chart (below); nothing is a
 signed visit's study; an upload never marks a study as read.
 
 Patient identity in DICOM files (`app/dicom.py identity()`): the structured Patient Name is parsed into its components
-(family^given^middle^prefix^suffix) for each representation (alphabetic, ideographic, phonetic), with case, accents,
-spaces and punctuation ignored, and "Family, Given" read as two components; family name, given name (middle names
-after it are allowed) and birth date are compared with the chart. `match` = all three present and agreeing;
-`mismatch` = any present field disagrees (one agreeing field never outweighs it): refused with the conflicting field
-names, stored only if the uploader confirms (`mismatch_confirmed`); `incomplete` = no disagreement but a field missing
-or unreadable (stored, shown as "partly checked"); `not_in_file`. Only field names are stored (`identity_detail`), never
-the values. DICOM Patient ID is not used: there is no documented mapping from a device's IDs to this EHR's patients.
+(family^given^middle^prefix^suffix) for each representation (alphabetic, ideographic, phonetic); "Family, Given" is read
+as two components. Comparison is Unicode-aware: NFKC + case folding, keeping every letter, combining mark (e.g.
+Devanagari vowel signs: सीता and सती differ) and digit; only spaces and punctuation are ignored. Each representation is
+judged as a whole (family AND given in the same one), and only representations in the chart's script are compared.
+Per field: agree; conflict; uncertain (same letters apart from accents in Latin script, e.g. Muller / Müller, or a given
+name with extra words, e.g. "Ada Marie" vs "Ada"); missing. `match` = family, given (in one representation) and birth
+date all agree; `mismatch` = any field conflicts or is uncertain, or the names agree only across different
+representations: refused with the field names, and stored only with a confirmation (`mismatch_confirmed`); `incomplete`
+= no disagreement but a field missing or unreadable (stored, shown as "partly checked"); `not_in_file`. Only field
+names are stored (`identity_detail`), never the values. DICOM Patient ID is not used: there is no documented mapping
+from a device's IDs to this EHR's patients.
+Confirming a mismatch: the 409 carries a server-signed confirmation token bound to the file's SHA-256, the patient, the
+study, the user and session, and the exact findings (15 minutes). The client sends it back as `X-Identity-Confirmation`
+with a reason in `X-Identity-Confirmation-Reason` (percent-encoded, 5-500 characters; a header, so it stays out of URL
+logs). Any other file, study, user or finding is refused. Who confirmed, when and why is stored in
+`identity_detail.confirmation` and in an audit row (`identity_confirmed`, reason, checksum, findings). The browser
+clears the warning and the reason whenever the file, study, eye or form changes.
+
+Replacements: an image has at most one successor (unique index `imaging_instances_one_successor`; a second concurrent
+replacement is refused with 409). The successor becomes 'stored' only in the transaction that turns the original from
+'stored' to 'replaced'; if the original was removed or replaced meanwhile, the new file is marked failed, its objects
+are queued for deletion, the API answers 409 saying so, and no "replaced by" audit row is written (the database also
+refuses to store a replacement whose original is not 'replaced').
+
+Reads (interpretations) and changing images: every read is kept in `imaging_reads` (append-only, with the ids of the
+images stored when it was recorded). When a study's images change after its read (an image stored, replaced or
+removed), the database marks the read out of date (`read_outdated_at`, `read_outdated_reason`), opens a provider task
+"Imaging changed after it was read: re-review", and refuses to sign the visit until the provider records a new read
+(`PUT /imaging/{study_id}`, also on the viewer page). A current read can never be overwritten; the out-of-date one stays in
+the history. The API shows `read_status` none / current / outdated and the history (`reads`); a signed visit's images
+and reads cannot change.
 
 Signing and images: a visit is signed with exactly the images stored at that moment. Signing is refused while an image
 of the visit is still uploading ("wait until it is stored, then sign"); once signed, nothing can be added, finish

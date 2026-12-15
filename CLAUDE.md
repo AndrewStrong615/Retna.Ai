@@ -468,6 +468,14 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   admin `GET/POST /imaging/storage/cleanup[/retry]`); `file_deletion` done/pending reported truthfully. Signing refused
   while an image of the visit is 'uploading' (trigger `encounter_sign_waits_for_images`; image trigger locks the
   encounter FOR SHARE). `tests/test_imaging_safety.py` (identity cases, deletion/retry/restart, 4 real-Postgres races).
+  PR 72 review 2: identity compared Unicode-aware (NFKC + casefold, combining marks kept: सीता != सती), one PN
+  representation at a time in the chart's script; accents-only or extra given words -> `uncertain` (needs confirming,
+  never a match). Confirmation = server-signed token from the 409 (file sha256 + patient + study + user/session +
+  findings) sent back as `X-Identity-Confirmation` + `X-Identity-Confirmation-Reason`; reason in `identity_detail` and
+  an audit row. One successor per image (unique index); `_finish` stores a replacement only if its original went
+  stored -> replaced in the same txn, else failed + cleanup + 409. Reads: `imaging_reads` history; images changing after
+  a read -> `read_outdated_at` + provider task, sign refused until a new read (`read_status` none/current/outdated).
+  `tests/test_imaging_review2.py`.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,

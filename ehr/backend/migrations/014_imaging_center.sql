@@ -139,6 +139,10 @@ CREATE UNIQUE INDEX imaging_instances_sop ON imaging_instances (clinic_id, sop_i
   WHERE sop_instance_uid IS NOT NULL AND status IN ('uploading', 'stored');
 CREATE UNIQUE INDEX imaging_instances_same_file ON imaging_instances (study_id, sha256)
   WHERE status IN ('uploading', 'stored');
+-- One successor per image: two uploads can never both replace the same original (the second is refused when it is
+-- recorded, or waits for the first and is refused if the first commits). A failed attempt does not count.
+CREATE UNIQUE INDEX imaging_instances_one_successor ON imaging_instances (replaces_instance_id)
+  WHERE replaces_instance_id IS NOT NULL AND status <> 'failed';
 CREATE INDEX imaging_instances_study ON imaging_instances (study_id, created_at);
 CREATE INDEX imaging_instances_stale ON imaging_instances (clinic_id, created_at) WHERE status = 'uploading';
 
@@ -181,6 +185,14 @@ BEGIN
     RAISE EXCEPTION 'image status cannot go from % to %', OLD.status, NEW.status
       USING ERRCODE = 'check_violation';
   END IF;
+  -- A replacement becomes the current image only in the same transaction that retires its original (stored ->
+  -- replaced). If the original was removed or replaced by someone else meanwhile, this one cannot be stored.
+  IF OLD.status = 'uploading' AND NEW.status = 'stored' AND NEW.replaces_instance_id IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM imaging_instances WHERE instance_id = NEW.replaces_instance_id
+                     AND status = 'replaced') THEN
+    RAISE EXCEPTION 'a replacement can only be stored once its original image has been replaced (it was removed or '
+      'replaced by another upload)' USING ERRCODE = 'check_violation';
+  END IF;
   RETURN NEW;
 END $$;
 CREATE TRIGGER imaging_instance_rules BEFORE INSERT OR UPDATE ON imaging_instances
@@ -192,6 +204,10 @@ BEGIN
              WHERE s.encounter_id = NEW.encounter_id AND i.status = 'uploading') THEN
     RAISE EXCEPTION 'an image is still uploading to this visit: wait until it is stored (or has failed), then sign'
       USING ERRCODE = 'check_violation';
+  END IF;
+  IF EXISTS (SELECT 1 FROM imaging_studies WHERE encounter_id = NEW.encounter_id AND read_outdated_at IS NOT NULL) THEN
+    RAISE EXCEPTION 'an imaging read of this visit is out of date (its images changed after it was read): the '
+      'provider must re-review and read it again before signing' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
 END $$;
@@ -264,6 +280,91 @@ $$;
 REVOKE ALL ON FUNCTION imaging_cleanup_due(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION imaging_cleanup_due(integer) TO ehr_worker;
 
+-- 3c. reads stay true to the images they covered ------------------------------------------------------------------
+-- A provider's read (imaging_studies.interpretation, 003) describes the images stored when it was written. Every read
+-- is kept in imaging_reads (append-only history, with the ids of those images). If the study's images change after
+-- the read (an image stored, replaced or removed), the read is marked out of date on the study (read_outdated_at /
+-- read_outdated_reason, set by the database itself), a provider task asks for a re-review, and the visit cannot be
+-- signed until the provider reads it again. A current read is never overwritten; an out-of-date one is superseded by
+-- the new read, and stays in the history. A signed visit's images cannot change (above), so its reads stay current.
+ALTER TABLE imaging_studies
+  ADD COLUMN read_outdated_at timestamptz,
+  ADD COLUMN read_outdated_reason text CHECK (length(read_outdated_reason) <= 200),
+  ADD CHECK (read_outdated_at IS NULL OR interpretation IS NOT NULL),
+  ADD CHECK ((read_outdated_at IS NULL) = (read_outdated_reason IS NULL));
+
+CREATE TABLE imaging_reads (
+  read_id        uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  clinic_id      uuid NOT NULL,
+  study_id       uuid NOT NULL,
+  interpretation text NOT NULL,
+  reviewed_by    uuid REFERENCES users,
+  reviewed_at    timestamptz,
+  instance_ids   uuid[],        -- the images stored when the read was recorded; NULL = read recorded before 014
+  recorded_at    timestamptz NOT NULL DEFAULT now(),
+  FOREIGN KEY (study_id, clinic_id) REFERENCES imaging_studies (study_id, clinic_id)
+);
+CREATE INDEX imaging_reads_study ON imaging_reads (study_id, recorded_at);
+INSERT INTO imaging_reads (clinic_id, study_id, interpretation, reviewed_by, reviewed_at, recorded_at)
+  SELECT clinic_id, study_id, interpretation, reviewed_by, reviewed_at, coalesce(reviewed_at, now())
+  FROM imaging_studies WHERE interpretation IS NOT NULL;
+
+CREATE FUNCTION imaging_read_rules() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP = 'INSERT' THEN
+    IF NEW.interpretation IS NOT NULL OR NEW.read_outdated_at IS NOT NULL THEN
+      RAISE EXCEPTION 'a study is read after its images are stored, not when it is created'
+        USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF NEW.interpretation IS NOT DISTINCT FROM OLD.interpretation THEN
+    IF (NEW.reviewed_by, NEW.reviewed_at) IS DISTINCT FROM (OLD.reviewed_by, OLD.reviewed_at)
+       OR (OLD.read_outdated_at IS NOT NULL AND NEW.read_outdated_at IS DISTINCT FROM OLD.read_outdated_at) THEN
+      RAISE EXCEPTION 'who read a study, when, and an out-of-date mark change only with a new read'
+        USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF NEW.interpretation IS NULL OR (OLD.interpretation IS NOT NULL AND OLD.read_outdated_at IS NULL) THEN
+    RAISE EXCEPTION 'this study''s read is current: it cannot be changed or removed (add an amendment to the note)'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  NEW.read_outdated_at := NULL;
+  NEW.read_outdated_reason := NULL;
+  INSERT INTO imaging_reads (clinic_id, study_id, interpretation, reviewed_by, reviewed_at, instance_ids)
+  VALUES (NEW.clinic_id, NEW.study_id, NEW.interpretation, NEW.reviewed_by, NEW.reviewed_at,
+          ARRAY(SELECT instance_id FROM imaging_instances WHERE study_id = NEW.study_id AND status = 'stored'
+                ORDER BY created_at, instance_id));
+  UPDATE tasks SET status = 'done', done_at = now()
+   WHERE status = 'open' AND kind = 'clinical' AND title = 'Imaging changed after it was read: re-review'
+     AND detail LIKE 'study ' || NEW.study_id || ':%';
+  RETURN NEW;
+END $$;
+CREATE TRIGGER imaging_read_rules BEFORE INSERT OR UPDATE ON imaging_studies
+  FOR EACH ROW EXECUTE FUNCTION imaging_read_rules();
+
+CREATE FUNCTION imaging_read_outdated() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE s record; why text;
+BEGIN
+  why := CASE WHEN OLD.status = 'stored' AND NEW.status = 'replaced' THEN 'an image was replaced after the read'
+              WHEN OLD.status = 'stored' THEN 'an image was removed after the read'
+              WHEN NEW.replaces_instance_id IS NOT NULL THEN 'an image was replaced after the read'
+              ELSE 'an image was added after the read' END;
+  UPDATE imaging_studies SET read_outdated_at = now(), read_outdated_reason = why
+   WHERE study_id = NEW.study_id AND interpretation IS NOT NULL AND read_outdated_at IS NULL
+   RETURNING clinic_id, patient_id, encounter_id INTO s;
+  IF FOUND THEN
+    INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, role, detail)
+    VALUES (s.clinic_id, s.patient_id, s.encounter_id, 'clinical', 'Imaging changed after it was read: re-review',
+            'provider', 'study ' || NEW.study_id || ': ' || why || '; read it again (the earlier read is kept)');
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE TRIGGER imaging_read_outdated AFTER UPDATE OF status ON imaging_instances
+  FOR EACH ROW WHEN ((OLD.status = 'stored') IS DISTINCT FROM (NEW.status = 'stored'))
+  EXECUTE FUNCTION imaging_read_outdated();
+
 -- 4./5. audit, tenancy, grants --------------------------------------------------------------------------------------
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON imaging_series
   FOR EACH ROW EXECUTE FUNCTION audit_write('series_id');
@@ -271,14 +372,17 @@ CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON imaging_instances
   FOR EACH ROW EXECUTE FUNCTION audit_write('instance_id');
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON imaging_object_cleanup
   FOR EACH ROW EXECUTE FUNCTION audit_write('cleanup_id');
+CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON imaging_reads
+  FOR EACH ROW EXECUTE FUNCTION audit_write('read_id');
 DO $$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['imaging_series', 'imaging_instances', 'imaging_object_cleanup'] LOOP
+  FOREACH t IN ARRAY ARRAY['imaging_series', 'imaging_instances', 'imaging_object_cleanup', 'imaging_reads'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('CREATE POLICY tenant ON %I USING (clinic_id = current_clinic()) '
                    'WITH CHECK (clinic_id = current_clinic())', t);
   END LOOP;
 END $$;
 GRANT SELECT, INSERT, UPDATE ON imaging_series, imaging_instances TO ehr_app;
+GRANT SELECT, INSERT ON imaging_reads TO ehr_app;   -- reads are history: never updated or deleted
 -- cleanup jobs: written only by the trigger; the API and the worker may record attempts, nothing else (no DELETE)
 GRANT SELECT, UPDATE (status, attempts, next_attempt_at, last_attempt_at, last_error, alerted, done_at)
   ON imaging_object_cleanup TO ehr_app, ehr_worker;

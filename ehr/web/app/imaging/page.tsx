@@ -3,18 +3,24 @@
 // stored fact about the study (missing ones said as missing), and each image with its own eye, date and source.
 // /imaging?id=<study_id> (query string, not a path segment, as the static demo build has no [id] routes).
 import { useEffect, useState } from "react";
-import { api, DEMO, errText, link, qs } from "@/lib/api";
+import { api, DEMO, errText, link, qs, role } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
-import { EyeTag, ImageTile, KINDS, studyDate, useLinks, when } from "@/components/Imaging";
+import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks, when } from "@/components/Imaging";
 
 export default function Viewer() {
   const [s, setS] = useState<any>(null);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [text, setText] = useState("");
   const { urls, get } = useLinks();
+  const load = () => api(`/imaging/${qs("id")}`).then(setS).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => {
     if (DEMO) { setMsg({ text: "Imaging needs the real server; it is not part of this browser demo.", cls: "warn" }); return; }
-    api(`/imaging/${qs("id")}`).then(setS).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+    load();
   }, []);
+  async function saveRead() {
+    try { await api(`/imaging/${s.study_id}`, { method: "PUT", body: { interpretation: text.trim() } }); setText(""); setMsg({ text: "Read recorded.", cls: "ok" }); load(); }
+    catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+  }
   if (!s) return <Shell><Msg m={msg} />{!msg && <p className="muted">Loading...</p>}</Shell>;
   const p = s.patient;
   const nr = (v: any) => (v === null || v === undefined || v === "" ? <span className="muted">not recorded</span> : v);
@@ -24,8 +30,12 @@ export default function Viewer() {
     ["Accession", nr(s.accession_number)], ["Study Instance UID", nr(s.study_instance_uid)], ["Body part", nr(s.body_part)],
     ["Ordering provider", nr(s.ordering_provider)], ["Performing organization", nr(s.performing_organization)], ["Device", nr(s.source_device)],
     ["Description", nr(s.description)], ["Filed by", `${s.created_by_name ?? "unknown"} · ${when(s.created_at)} (${s.provenance?.created_via ?? "unknown"})`],
-    ["Read", s.read ? `${s.interpretation} (${s.reviewed_by_name ?? "provider"}, ${when(s.reviewed_at)})` : <span className="chip warn">not read</span>],
+    ["Read", s.read_status === "current" ? `${s.interpretation} (${s.reviewed_by_name ?? "provider"}, ${when(s.reviewed_at)})`
+      : s.read_status === "outdated" ? <span key="r"><ReadPill s={s} /> {s.read_outdated_reason} ({when(s.read_outdated_at)}). The last read is in the history below and is not current.</span>
+        : <span className="chip warn">not read</span>],
   ];
+  const signed = s.encounter_status === "signed" || s.encounter_status === "billed";
+  const canRead = role() === "provider" && s.read_status !== "current" && !signed && s.instances.some((i: any) => i.status === "stored");
   return (
     <Shell wide>
       <div className="card banner">
@@ -36,7 +46,14 @@ export default function Viewer() {
       <Msg m={msg} />
       {!s.storage.production_ready && <p className="chip warn">Development image storage ({s.storage.backend}): not for real patients</p>}
       <div className="split">
-        <aside className="card"><table><tbody>{rows.map(([k, v]) => <tr key={k}><td className="muted">{k}</td><td>{v}</td></tr>)}</tbody></table></aside>
+        <aside className="card"><table><tbody>{rows.map(([k, v]) => <tr key={k}><td className="muted">{k}</td><td>{v}</td></tr>)}</tbody></table>
+          {canRead && <div><h3>{s.read_status === "outdated" ? "Re-review: record a new read" : "Record the read"}</h3>
+            <p className="muted">Covers the {s.instances.filter((i: any) => i.status === "stored").length} image(s) stored now. A recorded read cannot be edited.</p>
+            <textarea value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} rows={3} aria-label="Read" />
+            <button className="primary" onClick={saveRead} disabled={!text.trim()}>Save read</button></div>}
+          {s.reads?.length > 0 && <details open={s.read_status === "outdated"}><summary className="muted">Read history ({s.reads.length})</summary>
+            <ol>{s.reads.map((r: any) => <li key={r.read_id}>{r.interpretation} <span className="src">({r.reviewed_by_name ?? "provider"}, {when(r.reviewed_at)}; {r.instance_ids ? `${r.instance_ids.length} image(s)` : "images not recorded (before this version)"})</span></li>)}</ol></details>}
+        </aside>
         <div className="card">
           <h2>Images</h2>
           {s.instances.length === 0 && <p className="muted">No images in this study yet.</p>}

@@ -859,6 +859,10 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                     "WHERE s.encounter_id = %s AND i.status = 'uploading'", (encounter_id,)).fetchone():
         raise HTTPException(409, "an image is still uploading to this visit: wait until it is stored (or has failed), "
                                  "then sign")
+    if conn.execute("SELECT 1 FROM imaging_studies WHERE encounter_id = %s AND read_outdated_at IS NOT NULL",
+                    (encounter_id,)).fetchone():
+        raise HTTPException(409, "an imaging read of this visit is out of date (its images changed after it was read): "
+                                 "re-review the images and read the study again, then sign")
     draft = conn.execute("SELECT version, transcript, content FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' "
                          "ORDER BY version DESC LIMIT 1", (encounter_id,)).fetchone()
     if not draft:
@@ -1328,13 +1332,18 @@ class ReadIn(BaseModel):
 
 @app.put("/imaging/{study_id}")
 def interpret_imaging(study_id: UUID, body: ReadIn, user=Depends(auth.require_role("provider")), conn=conn_for):
-    """The provider's read of the study (needed to bill 92134/92133/92250)."""
-    s = conn.execute("SELECT i.interpretation, e.status FROM imaging_studies i LEFT JOIN encounters e "
+    """The provider's read of the study (needed to bill 92134/92133/92250). A current read is never overwritten. If
+    the study's images changed after the read, the read is out of date and this records the re-review as a new read
+    (the earlier one stays in imaging_reads, with the images it covered). The database enforces the same rules."""
+    s = conn.execute("SELECT i.interpretation, i.read_outdated_at, e.status FROM imaging_studies i LEFT JOIN encounters e "
                      "ON e.encounter_id = i.encounter_id WHERE study_id = %s", (study_id,)).fetchone()
     if not s:
         raise HTTPException(404, "study not found")
-    if s["interpretation"] or s["status"] in ("signed", "billed"):   # a read is part of the record: never overwritten
-        raise HTTPException(409, "study already read or visit signed: add an amendment to the note")
+    if s["status"] in ("signed", "billed"):
+        raise HTTPException(409, "visit signed: add an amendment to the note")
+    if s["interpretation"] and s["read_outdated_at"] is None:   # a current read is part of the record
+        raise HTTPException(409, "study already read (and its images have not changed since): add an amendment to the "
+                                 "note")
     return conn.execute("UPDATE imaging_studies SET interpretation = %s, reviewed_by = %s, reviewed_at = now() "
                         "WHERE study_id = %s RETURNING *", (body.interpretation, user["sub"], study_id)).fetchone()
 
