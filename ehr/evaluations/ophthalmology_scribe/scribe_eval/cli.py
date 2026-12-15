@@ -175,9 +175,19 @@ def cmd_transcripts(args):
 
 
 def cmd_compare(args):
-    a, b = json.loads(pathlib.Path(args.baseline).read_text()), json.loads(pathlib.Path(args.candidate).read_text())
-    rep, code = runs.compare_runs(a, b)
+    def load(path, who):
+        try:
+            return json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            raise DataError(f"{who} run file {path} cannot be read as JSON: {e}")
+    a, b = load(args.baseline, "baseline"), load(args.candidate, "candidate")
+    try:
+        rep, code = runs.compare_runs(a, b)
+    except (KeyError, TypeError, AttributeError, IndexError) as e:     # a malformed run must never look like a pass
+        rep, code = {"compatible": False, "semantics": runs.COMPARE_SEMANTICS, "reasons": [f"malformed run data ({type(e).__name__}: {e})"]}, EXIT["invalid_data"]
     print(json.dumps(rep, indent=1)[:4000])
+    if not rep.get("compatible", True):
+        print("INVALID COMPARISON:", "; ".join(rep["reasons"]), file=sys.stderr)
     _dump(_out(args, "compare_report.json"), rep)
     return code
 

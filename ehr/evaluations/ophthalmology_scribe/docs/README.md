@@ -33,9 +33,10 @@ write `baseline/`), `backend-status`, `backend-check` (see `BACKEND_BASELINE.md`
 
 0 ok. 2 invalid data, incompatible runs, unapproved backend drift. 3 execution failure: **any case missing, malformed,
 failed or unscored is exit 3 in every mode**, listed under `failures` in the run file and in `REPORT.md`, and kept in the
-coverage numbers. 4 `compare`: a regression (a lost alert or lost blocking status on an existing error, a new
+coverage numbers. 4 `compare` (rules: `COMPARE_SEMANTICS.md`): a regression (a lost alert or lost blocking status on an existing error, even
+when more errors appeared, a new unalerted error, a new
 high-priority error, a case missing or no longer scored, dropped coverage, a mutant no longer detected or no longer alerted).
-Aggregate F1 never decides. 5 `--strict`: unflagged high-priority errors in a fully scored run.
+Aggregate F1 never decides. Malformed or incompatible run files exit 2 with reasons. 5 `--strict`: unflagged high-priority errors in a fully scored run.
 
 ## Isolation
 
@@ -47,4 +48,4 @@ text and the technician baseline. Exported backend files are re-hashed against t
 
 `authoring/` hand-written cases (`python3 authoring/build_dataset.py` rebuilds `data/cases.jsonl` and the manifest);
 `data/` dataset, transcript pairs, source manifest; `scribe_eval/` code; `tests/`; `baseline/` frozen reference;
-`docs/`. See `SCHEMA.md`, `METRICS.md`, `FINDINGS.md`, `ENGINEERING_REPORT.md`, `BACKEND_BASELINE.md`, `INTEGRATION_PLAN.md`.
+`docs/`. See `SCHEMA.md`, `METRICS.md`, `FINDINGS.md`, `ENGINEERING_REPORT.md`, `COMPARE_SEMANTICS.md`, `BACKEND_BASELINE.md`, `INTEGRATION_PLAN.md`.

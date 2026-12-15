@@ -40,3 +40,17 @@ in `tests/fixtures/`, that it is classified as drift today and that `backend-che
 cases is identical with it. Real regeneration, meaning committing the approval record, is **pending**: do it after PR 72
 merges (its final config.py may still change, and the record must name the merged blob). Until then the suite on the PR 72 branch
 fails `validate` by design; run `backend-status` there.
+
+## Exact sequence after PR 72 merges (nothing here has been done or approved yet)
+
+1. Check out the merged default branch with this suite. `python -B -m scribe_eval validate` fails with "backend differs from
+   the recorded base and has no approved update": expected, the pinned `config.py` changed.
+2. `python -B -m scribe_eval backend-status` and read the diff of `config.py`.
+3. `python -B -m scribe_eval backend-check --out out`. A reviewer independently got blob `a66294a9...` (PR 72's head at the time)
+   behaving identically on every frozen case. That is evidence, not an approval: the merged blob may differ, so run it on the merged file.
+4. Only if it prints "identical ... True": a reviewer adds the printed record to `approved_updates` in `data/source_manifest.json`
+   with the real PR/merge commit, their name and date. The framework never fills those in.
+5. `validate`, `all --out out`, `compare` against `baseline/reference_run.json` and `baseline/mutation_summary.json` must exit 0.
+6. If it printed `False`: backend behaviour changed. Review `out/backend_check.json`, approve with scope
+   `behavior_changing_rebaselined`, and run `freeze --update-baseline` in that same reviewed change.
+7. Comparison semantics version (`scribe-eval-compare-2`) is independent of backend approvals and needs no regeneration.

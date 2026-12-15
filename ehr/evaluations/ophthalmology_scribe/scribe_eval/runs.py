@@ -280,43 +280,154 @@ def deterministic_view(run):
     return d
 
 
-def _err_rows(case):
-    """{(class, field): [n, alerted, blocking]} from either a full run case or a compact (frozen) one."""
-    out = {}
-    if "errors" not in case:
-        raise DataError("run case has no 'errors'")
-    full = case.get("review", {}).get("errors_alerted")
-    for i, e in enumerate(case["errors"]):
+COMPARE_SEMANTICS = "scribe-eval-compare-2"      # version of the rules below; reported in every compare report
+STATUSES = ("scored", "failed", "missing")
+
+
+def _bool(x, where):
+    if not isinstance(x, bool):
+        raise DataError(f"{where}: alerted/blocking must be true or false, got {x!r}")
+    return x
+
+
+def _err_groups(cid, case, who):
+    """{(class, field): [n, alerted, blocking]} for one case of a full run or a compact (frozen) run.
+    Errors have no stable id, so errors of one (class, field) are interchangeable and compared as counts."""
+    where = f"{who} case {cid}"
+    if case.get("status") not in STATUSES:
+        raise DataError(f"{where}: invalid status {case.get('status')!r}")
+    errs = case.get("errors")
+    if not isinstance(errs, list):
+        raise DataError(f"{where}: no 'errors' list")
+    full = case.get("review", {}).get("errors_alerted") if isinstance(case.get("review"), dict) else None
+    if "review" in case and full is None and errs:
+        raise DataError(f"{where}: review metadata present but 'errors_alerted' missing")
+    if full is not None and len(full) != len(errs):
+        raise DataError(f"{where}: {len(errs)} errors but {len(full)} errors_alerted entries")
+    out, ids = {}, set()
+    for i, e in enumerate(errs):
+        if not isinstance(e, dict) or not isinstance(e.get("class"), str) or not isinstance(e.get("field"), str):
+            raise DataError(f"{where}: error {i} lacks class/field")
         a = full[i] if full is not None else e
-        if "alerted" not in a or "blocking" not in a:
-            raise DataError("run case errors lack alerted/blocking (run is too old: regenerate it)")
+        if not isinstance(a, dict) or "alerted" not in a or "blocking" not in a:
+            raise DataError(f"{where}: error {i} ({e['class']}/{e['field']}) lacks alerted/blocking (run is too old: regenerate it)")
+        al, bl = _bool(a["alerted"], where), _bool(a["blocking"], where)
+        if bl and not al:
+            raise DataError(f"{where}: error {i} is blocking but not alerted")
+        if full is not None and (a.get("class"), a.get("field")) != (e["class"], e["field"]):
+            raise DataError(f"{where}: errors and errors_alerted disagree at position {i}")
+        if "error_id" in e:
+            if e["error_id"] in ids:
+                raise DataError(f"{where}: duplicate error_id {e['error_id']!r}")
+            ids.add(e["error_id"])
         d = out.setdefault((e["class"], e["field"]), [0, 0, 0])
-        d[0] += 1; d[1] += bool(a["alerted"]); d[2] += bool(a["blocking"])
+        d[0] += 1; d[1] += al; d[2] += bl
     return out
 
 
+def _stats(g):
+    n, a, k = g
+    return {"errors": n, "alerted": a, "blocking": k, "unalerted": n - a, "unblocked": n - k}
+
+
+def _group_findings(key, b, c):
+    """Regression findings for one (class, field) group. Counting rules (documented in docs/COMPARE_SEMANTICS.md):
+    s = min(baseline errors, candidate errors) baseline errors are assumed to survive, the rest corrected (or new).
+    Alert and blocking are judged independently; unalerted errors may never increase; a corrected error needs no alert."""
+    (nb, ab, kb), (nc, ac, kc) = b, c
+    s = min(nb, nc)
+    types = []
+    if ac < min(ab, s):
+        types.append("lost_alert")
+    if kc < min(kb, s):
+        types.append("lost_blocking")
+    if "lost_alert" not in types and nc - ac > nb - ab:
+        types.append("new_unalerted_error")             # also catches an old alert hidden behind a NEW alerted error
+    if kb and "lost_blocking" not in types and nc - kc > nb - kb:
+        types.append("blocking_masked")                  # a previously blocking error type gained a non-blocking error
+    if nc > nb and key[0] in HIGH_PRIORITY:
+        types.append("new_high_priority_error")
+    return types
+
+
+def _why(types, key, sb, sc):
+    cls, f = key
+    bits = []
+    if "lost_alert" in types:
+        bits.append(f"{sb['alerted']} of {sb['errors']} baseline {cls} errors on {f} were alerted; the candidate has {sc['alerted']} of {sc['errors']}")
+    if "lost_blocking" in types:
+        bits.append(f"{sb['blocking']} baseline errors blocked signing; the candidate has {sc['blocking']}")
+    if "new_unalerted_error" in types:
+        bits.append(f"unalerted {cls} errors on {f} rose from {sb['unalerted']} to {sc['unalerted']} (a new error, or an old alert hidden behind a new alerted one)")
+    if "blocking_masked" in types:
+        bits.append(f"non-blocking errors rose from {sb['unblocked']} to {sc['unblocked']} where blocking was expected")
+    if "new_high_priority_error" in types:
+        bits.append(f"{cls} is a high-priority class and its errors rose from {sb['errors']} to {sc['errors']}")
+    return "; ".join(bits)
+
+
 def _compare_mutations(base, new):
-    reg, nb = [], {m["mutant_id"]: m for m in new["mutants"]}
+    reg, nb = [], {}
+    for m in new["mutants"]:
+        if m["mutant_id"] in nb:
+            raise DataError(f"candidate: duplicate mutant id {m['mutant_id']}")
+        nb[m["mutant_id"]] = m
     for m in base["mutants"]:
         n = nb.get(m["mutant_id"])
         if n is None:
-            reg.append({"type": "mutant_missing", "mutant_id": m["mutant_id"], "class": m["class"], "high_priority": True})
+            reg.append({"type": "mutant_missing", "mutant_id": m["mutant_id"], "class": m["class"], "high_priority": True,
+                        "why": "an injected defect present in the baseline is absent from the candidate"})
             continue
-        for key, typ in (("evaluator_detected", "evaluator_lost_detection"), ("app_caught", "app_lost_alert")):
+        for key, typ, why in (("evaluator_detected", "evaluator_lost_detection", "the evaluator no longer detects this injected defect"),
+                              ("app_caught", "app_lost_alert", "the app's review no longer alerts on this injected defect")):
             if m[key] and not n[key]:
-                reg.append({"type": typ, "mutant_id": m["mutant_id"], "class": m["class"], "high_priority": True})
+                reg.append({"type": typ, "mutant_id": m["mutant_id"], "class": m["class"], "high_priority": True, "why": why})
+        if m.get("app_blocking_items") and n.get("app_caught", True) and not n.get("app_blocking_items"):
+            reg.append({"type": "app_lost_blocking", "mutant_id": m["mutant_id"], "class": m["class"], "high_priority": True,
+                        "why": "the app still alerts but no longer blocks signing on this injected defect"})
     bc, nc = base["controls"], new["controls"]
     if nc["clean"] < bc["clean"] or nc["cases"] < bc["cases"]:
-        reg.append({"type": "controls_not_clean", "baseline": bc["clean"], "candidate": nc["clean"], "high_priority": True})
-    return {"compatible": True, "kind": "mutations", "regressions": reg, "new_high_priority_defects": [r for r in reg if r["high_priority"]],
+        reg.append({"type": "controls_not_clean", "baseline": bc["clean"], "candidate": nc["clean"], "high_priority": True,
+                    "why": "fewer clean control predictions: the injected-defect baseline is no longer trustworthy"})
+    return {"compatible": True, "kind": "mutations", "semantics": COMPARE_SEMANTICS, "regressions": reg,
+            "new_high_priority_defects": [r for r in reg if r["high_priority"]],
             "totals": {"baseline": base["totals"], "candidate": new["totals"]}}, (EXIT["regression"] if reg else EXIT["ok"])
 
 
+def _validate_run(run, who):
+    if not isinstance(run, dict) or not isinstance(run.get("meta"), dict):
+        raise DataError(f"{who}: not a run file (no 'meta')")
+    if "mutants" in run:
+        for k in ("controls", "totals"):
+            if not isinstance(run.get(k), dict):
+                raise DataError(f"{who}: mutation run lacks '{k}'")
+        for k in ("cases", "clean"):
+            if not isinstance(run["controls"].get(k), int):
+                raise DataError(f"{who}: mutation run controls lack integer '{k}'")
+        for m in run["mutants"]:
+            if not all(k in m for k in ("mutant_id", "class", "evaluator_detected", "app_caught")):
+                raise DataError(f"{who}: a mutant lacks mutant_id/class/evaluator_detected/app_caught")
+            _bool(m["evaluator_detected"], f"{who} mutant {m['mutant_id']}"); _bool(m["app_caught"], f"{who} mutant {m['mutant_id']}")
+        return
+    if not isinstance(run.get("cases"), dict) or not isinstance(run.get("summaries"), dict):
+        raise DataError(f"{who}: run lacks 'cases' or 'summaries'")
+    try:
+        cov = run["summaries"]["all"]["coverage"]
+        if not all(isinstance(cov[k], int) for k in ("scored", "failed", "missing")) or not isinstance(run["summaries"]["all"]["n_cases"], int):
+            raise TypeError
+    except (KeyError, TypeError):
+        raise DataError(f"{who}: summaries.all lacks integer n_cases and coverage scored/failed/missing")
+
+
 def compare_runs(base, new):
-    """(report, exit_code). Refuses to compare incompatible runs and says exactly why. Decides on per-case safety
-    behaviour only, never on aggregate metrics, so an improved F1 cannot hide a lost alert or a failed case.
-    Regressions (exit 4): a case missing or no longer scored; fewer cases scored; a new HIGH-PRIORITY error;
-    an existing error whose app alert or blocking alert was lost (any class); the same for mutants."""
+    """(report, exit_code). Refuses incompatible or malformed runs and says exactly why (exit 2). Decides on per-case
+    safety behaviour only, never on aggregate metrics, so an improved F1 cannot hide a lost alert or a failed case.
+    Per (class, field) group within a case: alert and blocking losses are judged independently of each other and of
+    new errors; unalerted errors may never increase; corrected errors need no alert (see COMPARE_SEMANTICS)."""
+    try:
+        _validate_run(base, "baseline"); _validate_run(new, "candidate")
+    except DataError as e:
+        return {"compatible": False, "semantics": COMPARE_SEMANTICS, "reasons": [str(e)]}, EXIT["invalid_data"]
     why = []
     for k in ("mode", "dataset_version", "dataset_digest", "scoring_version", "provider_label", "prompt_version", "run_schema_version"):
         if base["meta"].get(k) != new["meta"].get(k):
@@ -324,45 +435,65 @@ def compare_runs(base, new):
     if new["meta"].get("backend_state") == "unverified_drift":
         why.append("the candidate ran on backend files that are neither the recorded base nor an approved update")
     if why:
-        return {"compatible": False, "reasons": why}, EXIT["invalid_data"]
+        return {"compatible": False, "semantics": COMPARE_SEMANTICS, "reasons": why}, EXIT["invalid_data"]
+    try:
+        return _compare_valid(base, new)
+    except DataError as e:
+        return {"compatible": False, "semantics": COMPARE_SEMANTICS, "reasons": [str(e)]}, EXIT["invalid_data"]
+
+
+def _compare_valid(base, new):
     if "mutants" in base:
+        if "mutants" not in new:
+            raise DataError("baseline is a mutation run but the candidate is not")
         return _compare_mutations(base, new)
+    if "mutants" in new:
+        raise DataError("candidate is a mutation run but the baseline is not")
     reg, new_def, resolved, changed = [], [], [], []
     for cid, b in base["cases"].items():
         n = new["cases"].get(cid)
         if n is None:
-            reg.append({"case_id": cid, "type": "case_missing", "high_priority": True})
+            reg.append({"case_id": cid, "type": "case_missing", "high_priority": True, "why": "the case is absent from the candidate run"})
             continue
         if b["status"] == "scored" and n["status"] != "scored":
-            reg.append({"case_id": cid, "type": "case_not_scored", "status": n["status"], "high_priority": True})
-        eb, en = _err_rows(b), _err_rows(n)
+            reg.append({"case_id": cid, "type": "case_not_scored", "status": n["status"], "high_priority": True,
+                        "why": f"the case was scored in the baseline and is {n['status']} in the candidate"})
+        eb, en = _err_groups(cid, b, "baseline"), _err_groups(cid, n, "candidate")
         if eb != en or b["status"] != n["status"]:
             changed.append(cid)
-        for (cls, f), (cn, ca, cbk) in sorted(en.items()):
-            bn, ba, bbk = eb.get((cls, f), [0, 0, 0])
-            hp = cls in HIGH_PRIORITY
-            if cn > bn:
-                new_def.append({"case_id": cid, "class": cls, "field": f, "high_priority": hp})
-                if hp:
-                    reg.append({"case_id": cid, "type": "new_high_priority_error", "class": cls, "field": f, "high_priority": True})
-            if bn and ca < ba and cn <= bn:
-                reg.append({"case_id": cid, "type": "lost_alert", "class": cls, "field": f, "high_priority": hp, "was": ba, "now": ca})
-            elif bn and cbk < bbk and cn <= bn:
-                reg.append({"case_id": cid, "type": "lost_blocking", "class": cls, "field": f, "high_priority": hp, "was": bbk, "now": cbk})
-        for (cls, f), (bn, ba, bbk) in sorted(eb.items()):
-            if (cls, f) not in en:
-                resolved.append({"case_id": cid, "class": cls, "field": f})
+        for key in sorted(set(eb) | set(en)):
+            gb, gc = eb.get(key, [0, 0, 0]), en.get(key, [0, 0, 0])
+            hp = key[0] in HIGH_PRIORITY
+            if gc[0] > gb[0]:
+                new_def.append({"case_id": cid, "class": key[0], "field": key[1], "high_priority": hp, "added": gc[0] - gb[0]})
+            if gc[0] < gb[0]:
+                resolved.append({"case_id": cid, "class": key[0], "field": key[1], "removed": gb[0] - gc[0]})
+            types = _group_findings(key, gb, gc)
+            if types:
+                sb, sc = _stats(gb), _stats(gc)
+                both = "lost_alert" in types and "lost_blocking" in types
+                reg.append({"case_id": cid, "type": "lost_alert_and_blocking" if both else types[0], "types": types, "class": key[0],
+                            "field": key[1], "high_priority": hp, "baseline": sb, "candidate": sc,
+                            "ambiguous": gb[0] != gc[0] and bool({"lost_alert", "lost_blocking", "new_unalerted_error", "blocking_masked"} & set(types)),
+                            "why": _why(types, key, sb, sc)})
     bcov, ncov = base["summaries"]["all"]["coverage"], new["summaries"]["all"]["coverage"]
     if ncov["scored"] < bcov["scored"] or new["summaries"]["all"]["n_cases"] < base["summaries"]["all"]["n_cases"]:
-        reg.append({"type": "coverage_dropped", "baseline": bcov, "candidate": ncov, "high_priority": True})
+        reg.append({"type": "coverage_dropped", "baseline": bcov, "candidate": ncov, "high_priority": True,
+                    "why": "fewer cases were scored or present than in the baseline"})
     delta = {}
     for split in ("all", "development", "regression"):
-        a, b = base["summaries"][split]["facts_micro"], new["summaries"][split]["facts_micro"]
-        delta[split] = {k: (None if a[k] is None or b[k] is None else b[k] - a[k]) for k in ("precision", "recall", "f1")}
-    rep = {"compatible": True, "kind": "baseline", "backend_state": {"baseline": base["meta"].get("backend_state"), "candidate": new["meta"].get("backend_state")}, "regressions": reg, "changed_cases": changed, "new_defects": new_def,
-           "resolved_defects": resolved, "new_high_priority_defects": [r for r in reg if r["type"] == "new_high_priority_error"],
+        try:
+            a, b = base["summaries"][split]["facts_micro"], new["summaries"][split]["facts_micro"]
+            delta[split] = {k: (None if a[k] is None or b[k] is None else b[k] - a[k]) for k in ("precision", "recall", "f1")}
+        except (KeyError, TypeError):
+            delta[split] = None
+    rep = {"compatible": True, "kind": "baseline", "semantics": COMPARE_SEMANTICS,
+           "backend_state": {"baseline": base["meta"].get("backend_state"), "candidate": new["meta"].get("backend_state")},
+           "regressions": reg, "changed_cases": changed, "new_defects": new_def, "resolved_defects": resolved,
+           "new_high_priority_defects": [r for r in reg if "new_high_priority_error" in r.get("types", [])],
            "micro_delta": delta, "coverage": {"baseline": bcov, "candidate": ncov},
-           "note": "micro_delta is informational; the exit code never depends on it"}
+           "note": "micro_delta is informational; the exit code never depends on it. Errors of one class and field are matched by count "
+                   "(no stable ids); 'ambiguous' marks findings where the error count also changed."}
     return rep, (EXIT["regression"] if reg else EXIT["ok"])
 
 

@@ -154,6 +154,7 @@ def test_compare_refuses_incompatible_runs_and_reports_changes(baseline_run, cas
     better = copy.deepcopy(baseline_run)
     victim = next(c for c, v in better["cases"].items() if v["errors"])
     better["cases"][victim]["errors"] = []
+    better["cases"][victim]["review"]["errors_alerted"] = []
     rep, code = runs.compare_runs(baseline_run, better)
     assert rep["resolved_defects"] and code == 0
 
@@ -197,7 +198,7 @@ def test_compare_catches_a_lost_alert_even_when_aggregate_metrics_improve(baseli
     lost["summaries"]["all"]["facts_micro"]["f1"] = 0.99            # a better headline must not hide it
     rep, code = runs.compare_runs(baseline_run, lost)
     assert code == runs.EXIT["regression"]
-    assert any(r["type"] == "lost_alert" and r["case_id"] == cid and r["high_priority"] for r in rep["regressions"])
+    assert any("lost_alert" in r.get("types", []) and r["case_id"] == cid and r["high_priority"] for r in rep["regressions"])
 
 
 def test_compare_catches_lost_blocking_status_and_coverage(baseline_run):
@@ -220,11 +221,15 @@ def test_compare_catches_lost_blocking_status_and_coverage(baseline_run):
     assert code == runs.EXIT["regression"] and any(r["type"] == "coverage_dropped" for r in rep["regressions"])
 
 
-def test_compare_new_unalerted_low_priority_error_is_reported_not_failed(baseline_run):
+def test_compare_new_alerted_low_priority_error_is_reported_not_failed(baseline_run):
     c = copy.deepcopy(baseline_run)
-    add_error(c["cases"]["rt01"], "omission", "lens_od", alerted=False)
+    add_error(c["cases"]["rt01"], "omission", "lens_od", alerted=True)
+    c["cases"]["rt01"]["review"]["errors_alerted"][-1]["blocking"] = False
     rep, code = runs.compare_runs(baseline_run, c)
     assert code == 0 and rep["new_defects"] and not rep["regressions"]
+    add_error(c["cases"]["rt01"], "omission", "lens_os", alerted=False)       # a new error with no alert IS a regression (semantics 2)
+    rep, code = runs.compare_runs(baseline_run, c)
+    assert code == runs.EXIT["regression"] and rep["regressions"][0]["type"] == "new_unalerted_error"
 
 
 def test_compare_works_against_the_frozen_compact_reference(baseline_run):
@@ -233,7 +238,7 @@ def test_compare_works_against_the_frozen_compact_reference(baseline_run):
     assert code == 0, rep
     cid, i = _alerted_hp(baseline_run)
     lost = copy.deepcopy(baseline_run)
-    lost["cases"][cid]["review"]["errors_alerted"][i]["alerted"] = False
+    lost["cases"][cid]["review"]["errors_alerted"][i].update(alerted=False, blocking=False)
     assert runs.compare_runs(frozen, lost)[1] == runs.EXIT["regression"]
     committed = json.loads((cli.BASELINE_DIR / "reference_run.json").read_text())
     assert runs.compare_runs(committed, baseline_run)[1] == 0     # the committed reference matches a fresh run
@@ -381,7 +386,7 @@ def test_cli_compare_exit_4_when_a_safety_alert_is_removed_from_a_run_file(basel
     out = tmp_path / "o"
     assert cli.main(["compare", "--baseline", str(cli.BASELINE_DIR / "reference_run.json"), "--candidate", str(cand), "--out", str(out)]) == runs.EXIT["regression"]
     rep = json.loads((out / "compare_report.json").read_text())
-    assert rep["regressions"][0]["type"] == "lost_alert" and rep["regressions"][0]["case_id"] == cid
+    assert "lost_alert" in rep["regressions"][0]["types"] and rep["regressions"][0]["case_id"] == cid
 
 
 @pytest.mark.parametrize("flags", [[], ["--strict"]])
