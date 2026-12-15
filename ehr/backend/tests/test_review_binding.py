@@ -241,7 +241,7 @@ def med(name="latanoprost 0.005%", eye="OD", sig="1 drop nightly"):
 
 
 def med_items(r):
-    return [i for i in r.json()["detail"]["review"]["items"] if i["field"] == "medications"]
+    return [i for i in r.json()["detail"]["review"]["items"] if (i["field"] or "").startswith("medications")]
 
 
 @pr75
@@ -263,9 +263,13 @@ def test_confirmed_medication_does_not_cover_another_eye_other_directions_or_ano
     its = med_items(r3)
     assert len({i["item_id"] for i in its}) == 3
     first = [{"item_id": its[0]["item_id"], "fingerprint": its[0]["fingerprint"]}]
+    same_order = sign(c, h, eid, {**body, "medications": two}, acknowledgements=first)
+    assert same_order.status_code == 422 and len(med_items(same_order)) == 2      # the other two lines stay open
+    # reordering same-named lines renumbers them (#1, #2, #3), so the confirmation does not move to another line:
+    # safe by design, the physician is asked again for the lines whose number or values changed
     r4 = sign(c, h, eid, {**body, "medications": list(reversed(two))}, acknowledgements=first)
-    assert r4.status_code == 422 and len(med_items(r4)) == 2
-    allack = [{"item_id": i["item_id"], "fingerprint": i["fingerprint"]} for i in its]
+    assert r4.status_code == 422 and mi["item_id"] not in {i["item_id"] for i in med_items(r4)}
+    allack = [{"item_id": i["item_id"], "fingerprint": i["fingerprint"]} for i in med_items(r4)]
     ok = sign(c, h, eid, {**body, "medications": list(reversed(two))}, acknowledgements=allack)
     assert ok.status_code == 200, ok.text
     assert owner_rows(env, "SELECT count(*) AS n FROM billing_claims WHERE encounter_id = %s", eid)[0]["n"] == 1
@@ -279,10 +283,10 @@ def test_confirming_one_order_does_not_cover_a_different_order(env, h):
     o1 = {"kind": "test", "title": "OCT macula", "eye": "OU"}
     o2 = {"kind": "test", "title": "Visual field", "eye": "OD"}
     r = sign(c, h, eid, {**body, "orders": [o1, o2]})
-    its = [i for i in r.json()["detail"]["review"]["items"] if i["field"] == "orders"]
+    its = [i for i in r.json()["detail"]["review"]["items"] if (i["field"] or "").startswith("orders")]
     assert len(its) == 2
     ack1 = [{"item_id": its[0]["item_id"], "fingerprint": its[0]["fingerprint"]}]
     changed = {**o2, "title": "Visual field extended"}
     r2 = sign(c, h, eid, {**body, "orders": [o1, changed]}, acknowledgements=ack1)
-    open_ = [i for i in r2.json()["detail"]["review"]["items"] if i["field"] == "orders"]
-    assert r2.status_code == 422 and len(open_) == 1 and open_[0]["ref"]["index"] == 1     # o1 stays confirmed
+    open_ = [i for i in r2.json()["detail"]["review"]["items"] if (i["field"] or "").startswith("orders")]
+    assert r2.status_code == 422 and len(open_) == 1 and open_[0]["item_id"] != its[0]["item_id"]   # o1 stays confirmed

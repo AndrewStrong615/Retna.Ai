@@ -78,13 +78,14 @@ attempt, the same one when retrying that attempt. `expected_revision`: the revis
 ```json
 {"item_id": "uncertain:lens_os", "kind": "uncertain", "field": "lens_os", "message": "lens_os: dictation is hedged (...); confirm the finding",
  "blocking": true, "fingerprint": "9f2c41aa07d1b3e5", "source_draft_version": 1, "working_revision": 2,
- "ref": null, "actions": ["confirm", "correct", "remove"]}
+ "category": "finding", "actions": ["confirm", "correct", "remove"]}
 ```
 
-- `item_id`: `kind:field` for findings, follow-up and alerts (`cds:allergy:<drug>`); `kind:medications:<hash>`,
-  `kind:orders:<hash>`, `kind:procedures:<hash>`, `kind:diagnostics:<hash>` for ONE list entry (the hash covers that
-  entry's content, so another eye, other directions or another drug is a different id; identical entries are numbered
-  and interchangeable). `ref: {"list": "medications", "index": 0}` says which row of the submitted list it is now.
+- `item_id`: `kind:field` for findings and alerts (`cds:allergy:<drug>`). For medication, order, procedure and follow-up
+  lines the ids come from the scribe review (`signing.review_submission`, PR 75): `kind:medications[key]#digest`, one per
+  line, the digest covering that line's values, so another eye, other directions or another drug is a different id.
+  Same-named lines are numbered (`#1`, `#2`); reordering them renumbers them and asks again (safe, never migrates).
+  `category` is `finding`, `medication`, `order`, `procedure`, `follow_up` or `alert`.
 - `fingerprint`: computed by the SERVER from the encounter, the source AI draft version, the item id, the item's own
   clinical content, the technician value it is compared with, and the warning text. Never computed or trusted from the
   client. It changes when the confirmed value, eye, directions, technician measurement, dictation (new AI draft) or the
@@ -167,7 +168,7 @@ for the submitted content. Unrelated edits therefore keep their confirmations; a
   "problems": ["resolve before signing: lens_os: changed from \"2+ NS\" to \"3+ NS\"; 3 is not in the dictation or the chart"],
   "review": {"source_draft_version": 1, "working_revision": 2, "legacy_acknowledged_ignored": false,
     "items": [{"item_id": "uncertain:lens_os", "kind": "uncertain", "field": "lens_os", "message": "...", "blocking": true,
-               "fingerprint": "b3c1...", "source_draft_version": 1, "working_revision": 2, "ref": null,
+               "fingerprint": "b3c1...", "source_draft_version": 1, "working_revision": 2, "category": "finding",
                "actions": ["confirm", "correct", "remove"]}],
     "rejected_acknowledgements": [{"item_id": "uncertain:lens_os", "reason": "stale_fingerprint"}]}}}
 ```
