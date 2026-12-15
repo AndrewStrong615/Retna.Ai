@@ -322,7 +322,17 @@ def _fake_repo(tmp_path):
     return fake
 
 
+def _manifest_without_config_approval(monkeypatch):
+    """Test-local manifest: the real one's approved_updates entry for config.py (once a human adds it) must not change
+    what these tests simulate. The real manifest file is never touched."""
+    man = copy.deepcopy(backend.manifest())
+    man.get("approved_updates", {}).pop("ehr/backend/app/config.py", None)
+    monkeypatch.setattr(backend, "manifest", lambda: man)
+    return man
+
+
 def test_pr72_style_config_change_is_unverified_drift_until_a_reviewed_approval(tmp_path, monkeypatch):
+    _manifest_without_config_approval(monkeypatch)
     fake = _fake_repo(tmp_path)
     cfg = fake / "ehr/backend/app/config.py"
     cfg.write_bytes((pathlib.Path(__file__).parent / "fixtures" / "pr72_config.py.txt").read_bytes())   # PR 72's config.py (imaging settings)
@@ -330,7 +340,7 @@ def test_pr72_style_config_change_is_unverified_drift_until_a_reviewed_approval(
     assert rows["ehr/backend/app/config.py"]["state"] == "unverified_drift" and backend.state(fake) == "unverified_drift"
     assert backend.verify(fake)                                        # still a hard error: no blind hash acceptance
     man = copy.deepcopy(backend.manifest())
-    man["approved_updates"] = {"ehr/backend/app/config.py": [{"blob": rows["ehr/backend/app/config.py"]["blob"], "source": "PR 72",
+    man["approved_updates"] = {**man.get("approved_updates", {}), "ehr/backend/app/config.py": [{"blob": rows["ehr/backend/app/config.py"]["blob"], "source": "PR 72",
                                "approved_by": "reviewer", "approved_on": "2026-12-15", "scope": "behavior_neutral_verified",
                                "reason": "imaging settings only", "reference_run_sha256": "abc"}]}
     monkeypatch.setattr(backend, "manifest", lambda: man)
@@ -343,6 +353,7 @@ def test_pr72_style_config_change_is_unverified_drift_until_a_reviewed_approval(
 
 
 def test_backend_check_reports_behaviour_identity_with_the_pr72_config(tmp_path, monkeypatch, capsys):
+    _manifest_without_config_approval(monkeypatch)
     fake = _fake_repo(tmp_path)
     (fake / "ehr/backend/app/config.py").write_bytes((pathlib.Path(__file__).parent / "fixtures" / "pr72_config.py.txt").read_bytes())
     monkeypatch.setattr(backend, "repo_root", lambda: fake)
