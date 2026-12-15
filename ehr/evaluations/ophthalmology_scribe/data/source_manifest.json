@@ -1,0 +1,20 @@
+{
+ "base_sha": "8b2a1f2f46d79ce1fde587be31eed40891d3741f",
+ "imported": {
+  "ehr/backend/app/__init__.py": "ce63194237382ca02ae595e493fd546f6339c49e",
+  "ehr/backend/app/config.py": "b1d4f7e5aba56167c0448545a25a799bb68632c7",
+  "ehr/backend/app/coding.py": "b5a71bfdc6c038c32b0017ea19150247bc8523f5",
+  "ehr/backend/app/deid.py": "58708ef88c6d48473ca78ff2f7e53c7c39e0c880",
+  "ehr/backend/app/scribe.py": "62836966c9add6d2f5c33fa8872f2b937f9ed4de",
+  "ehr/backend/app/signing.py": "b99388a6640d60132798e2c9689825002accd878",
+  "ehr/backend/app/coding_data/demo-2026.json": "36e946edae5612d5c69d3cfafdb98806feaa1635"
+ },
+ "read_only_reviewed": {
+  "ehr/backend/app/main.py": "eb7d5f2c8a6b16f5aa1df1436d2273feac353626",
+  "ehr/backend/tests/test_ai_modes.py": "7702effbb5e70fb53393e28a89f8acd51a23bbf8",
+  "ehr/backend/tests/test_signing.py": "caf739bd33e5e33351331aa98f76cd8b0b4ce76a",
+  "ehr/backend/bench.py": "331e9b35dd60b20a0faf11a5fa16eedfd1d2d51c",
+  "ehr/web/lib/useDictation.ts": "c01777200cc94dd809e3f5a142d879af50c84ea3",
+  "ehr/backend/requirements.txt": "c68f6e530f18fc846d81ecf45199f160944043b0"
+ }
+}
