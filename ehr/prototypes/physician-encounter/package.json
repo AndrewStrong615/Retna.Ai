@@ -1,0 +1,31 @@
+{
+  "name": "aetheris-physician-encounter-preview",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Standalone interactive preview of the Aetheris physician encounter screen (synthetic data only).",
+  "scripts": {
+    "setup": "npm ci",
+    "dev": "vite --host 127.0.0.1 --port 4312 --strictPort",
+    "preview": "vite preview --host 127.0.0.1 --port 4312 --strictPort",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc --noEmit && vite build",
+    "test:e2e": "playwright test --trace off",
+    "shots": "playwright test e2e/responsive.spec.ts e2e/screenshots.spec.ts --trace off",
+    "verify": "npm run typecheck && npm test && npm run build && npm run test:e2e"
+  },
+  "dependencies": {
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^7.0.0",
+    "vitest": "^3.2.0"
+  }
+}
