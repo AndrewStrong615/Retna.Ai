@@ -98,6 +98,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   const page = await uiLogin(browser, 'provider@demo.example', { width: 1568, height: 1003 });
 
   const E1 = await mkE(P.patient_id, 'routine'), E2 = await mkE(P.patient_id, 'hedged'), E3 = await mkE(P.patient_id, 'tabs'), E4 = await mkE(P.patient_id, 'source'), E5 = await mkE(P.patient_id, 'delayed'), E6 = await mkE(P.patient_id, 'exit'), E7 = await mkE(Q.patient_id, 'other'), E8 = await mkE(P.patient_id, 'meds');
+  const E9 = await mkE(P.patient_id, 'defect saved'), E10 = await mkE(P.patient_id, 'defect unsaved'), E11 = await mkE(P.patient_id, 'multi'), E12 = await mkE(P.patient_id, 'classic routine'), E13 = await mkE(P.patient_id, 'classic defect'), E14 = await mkE(P.patient_id, 'bare ack'), E15 = await mkE(P.patient_id, 'rapid');
 
   // A. routine: no warnings, autosaved by itself, signs with the saved revision
   await open(page, E1); await structure(page, ROUTINE);
@@ -257,6 +258,76 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   await page.waitForFunction(() => document.querySelectorAll('[data-testid=review-item][data-open=true]').length === 0, null, { timeout: 20000 });
   await saved(page);
   check(await page.isEnabled('[data-testid=review-sign]') && (await draft(E8, prov)).review.open_items.length === 0, 'P. correcting the eye back clears the warning (server confirms), signing is possible again; nothing was auto-confirmed');
+
+  // ---- round 3: the original signing defect, multiple items, rapid autosave, the classic screen, all against the stricter server ----
+  const DEFECT = 'Lens OS possible 2+ NS. Assessment: cataract OS. Plan: return 6 months.';
+  const lens = (E) => sql(`SELECT content->'findings'->>'lens_os' AS v FROM notes WHERE encounter_id = ${lit(E)} AND kind = 'signed'`)[0]?.v;
+  const sk = (E) => status(E);
+  // Q1. SAVED draft: AI says possible 2+ NS, physician confirms it, then changes it to 4+ NS
+  await open(page, E9); await structure(page, DEFECT);
+  await confirmAll(page); await saved(page);
+  check(await page.isEnabled('[data-testid=review-sign]') && (await draft(E9, prov)).review.open_items.length === 0, 'Q1. (saved draft) 2+ NS confirmed: signing is possible');
+  await page.fill('#f-lens_os', '4+ NS');
+  check(await page.isDisabled('[data-testid=review-sign]'), 'Q1. the moment the value changes, signing is blocked (the confirmation of 2+ NS no longer counts)');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=review-item][data-open=true]').length >= 1, null, { timeout: 20000 });
+  check(await page.isDisabled('[data-testid=review-sign]') && sk(E9).status !== 'signed' && sk(E9).claims == 0, 'Q1. new discrepancy open, nothing signed, no claim');
+  await SHOT(page, '3_new_clinical_discrepancy_open');
+  await confirmAll(page); await saved(page);
+  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=signed-banner]');
+  check(lens(E9) === '4+ NS' && sk(E9).signed_notes == 1 && sk(E9).claims == 1, 'Q1. after the physician\'s explicit confirmation: signed 4+ NS, exactly one signed note, one claim');
+  // Q2. INITIALLY UNSAVED draft: the edit is made before the first autosave could have finished
+  await open(page, E10); await page.fill('#tx', DEFECT); await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=review]');
+  await page.fill('#f-lens_os', '4+ NS');
+  check(await page.isDisabled('[data-testid=review-sign]'), 'Q2. (unsaved draft) edited immediately: signing blocked while saving / re-reviewing');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=review-item][data-open=true]').length >= 1, null, { timeout: 20000 });
+  check(await page.isDisabled('[data-testid=review-sign]') && sk(E10).status !== 'signed', 'Q2. the server\'s review of the edited value is open; nothing signed');
+  await confirmAll(page); await saved(page);
+  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=signed-banner]');
+  check(lens(E10) === '4+ NS' && sk(E10).signed_notes == 1 && sk(E10).claims == 1, 'Q2. signed 4+ NS once, one claim');
+  // Q3. several items; correcting one keeps the unrelated confirmation
+  await open(page, E11); await structure(page, 'Lens OS possible 2+ NS. Cornea OD possible haze. Assessment: cataract OS. Plan: return 6 months.');
+  const n3 = await page.locator('[data-testid=review-item]').count();
+  check(n3 >= 2, `Q3. ${n3} review items at once`);
+  await confirmAll(page); await saved(page);
+  await page.fill('#f-lens_os', '3+ NS');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=review-item][data-open=true]').length >= 1, null, { timeout: 20000 });
+  await saved(page).catch(() => {});
+  const states = await page.locator('[data-testid=review-item]').evaluateAll((els) => els.map((e) => [e.getAttribute('data-item'), e.getAttribute('data-state')]));
+  check(states.some(([i, st]) => /lens_os/.test(i) && st !== 'confirmed') && states.some(([i, st]) => !/lens_os/.test(i) && st === 'confirmed'), 'Q3. correcting the lens reopens only the lens item; the unrelated confirmation stays: ' + JSON.stringify(states));
+  // Q4. rapid edits: one request per pause, the newest text wins, and how long "Saved" takes after the last key
+  await open(page, E15); await structure(page, ROUTINE);
+  let puts = 0; const cnt = (r) => { if (r.method() === 'PUT' && /physician-draft$/.test(r.url())) puts++; }; page.on('request', cnt);
+  const LONG = 'Return in six weeks for pressure check and drops review.';
+  await page.click('#f-plan_text'); await page.fill('#f-plan_text', ''); await page.keyboard.type(LONG, { delay: 25 });
+  const t0 = Date.now(); await page.waitForFunction(() => document.querySelector('[data-testid=save-state]')?.getAttribute('data-s') === 'saved', null, { timeout: 20000 }); const latency = Date.now() - t0;
+  await until(async () => (await draft(E15, prov)).working.content.findings.plan_text === LONG, 'the full text reached the server');
+  page.off('request', cnt);
+  console.log(`MEASURED autosave (automation): ${LONG.length} keystrokes at 25 ms -> ${puts} save request(s); "Saved" shown ${latency} ms after the last key (debounce 1200 ms + request)`);
+  check(puts <= 4, `Q4. rapid typing sent ${puts} save requests, not one per key`);
+  // Q5. the server refuses bare acknowledgements when told to (EHR_LEGACY_UNBOUND_ACK=0)
+  await api(`/encounters/${E14}/process`, { token: prov, body: { transcript: DEFECT } });
+  const d14 = await api(`/encounters/${E14}/process`, { token: prov, body: { transcript: DEFECT } });
+  const bare14 = await api(`/encounters/${E14}/sign`, { token: prov, ok: false, body: { draft_version: d14.draft_version, acknowledged: d14.review.map((i) => `${i.kind}:${i.field}`), findings: d14.findings, billing: d14.billing, medications: d14.medications, orders: d14.orders, follow_up: d14.follow_up } });
+  check(bare14.status >= 400 && sk(E14).status !== 'signed' && sk(E14).claims == 0 && sk(E14).signed_notes == 0, `Q5. a bare-id signature is refused (HTTP ${bare14.status}): no signed note, no claim`);
+  // Q6. CLASSIC screen against the same server: routine, and the original defect
+  const classic = async (E) => { await page.goto(`${WEB}/visit?id=${E}&view=classic`); await page.waitForSelector('textarea[aria-label=Dictation]'); };
+  await classic(E12); await page.fill('textarea[aria-label=Dictation]', ROUTINE); await page.click('button:has-text("Done: structure note")'); await page.waitForSelector('.signbar button:not([disabled])');
+  await page.click('.signbar button'); await page.waitForSelector('text=Signed.');
+  check(sk(E12).status === 'signed' && sk(E12).signed_notes == 1 && sk(E12).claims == 1, 'Q6. classic screen, routine: signs against the stricter server (one note, one claim)');
+  await classic(E13); await page.fill('textarea[aria-label=Dictation]', DEFECT); await page.click('button:has-text("Done: structure note")'); await page.waitForSelector('.alert input[type=checkbox]', { timeout: 15000 });
+  for (const cb of await page.locator('.alert input[type=checkbox]').all()) await cb.check();
+  check(await page.isEnabled('.signbar button'), 'Q6. classic: item ticked, Review & Sign enabled');
+  await page.fill('input[aria-label="Lens OS"]', '4+ NS');
+  check(await page.isDisabled('.signbar button') && (await page.locator('.alert input[type=checkbox]:checked').count()) === 0, 'Q6. classic: changing 2+ NS to 4+ NS drops the confirmation immediately and blocks signing');
+  let rounds = 0;
+  for (; rounds < 4 && sk(E13).status !== 'signed'; rounds++) {
+    for (const cb of await page.locator('.alert input[type=checkbox]:not(:checked)').all()) await cb.check();
+    await page.click('.signbar button');
+    await page.waitForFunction(() => /Signed\.|Not signed/.test(document.body.innerText), null, { timeout: 20000 });
+    if (sk(E13).status !== 'signed') check(sk(E13).signed_notes == 0 && sk(E13).claims == 0 && (await page.inputValue('input[aria-label="Lens OS"]')) === '4+ NS', 'Q6. classic: a refused signature made no note and no claim, and the physician\'s edit is still on screen');
+    await page.waitForTimeout(300);
+  }
+  check(sk(E13).status === 'signed' && lens(E13) === '4+ NS' && sk(E13).signed_notes == 1 && sk(E13).claims == 1, `Q6. classic: signed 4+ NS after explicit re-confirmation (${rounds} attempt(s)), one note, one claim`);
   console.log('ALL OK (combined)');
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

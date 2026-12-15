@@ -6,6 +6,7 @@
 // "Done" makes the real draft. Timing is measured here (active input, dictation, review, idle, background)
 // and sent with the signature; no PHI in it.
 import { useCallback, useEffect, useRef, useState } from "react";
+import * as dr from "@/lib/encounter/drafts";
 import { api, DEMO, errText, go, link, qs, role, type Role } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
 import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
@@ -33,6 +34,19 @@ const BLOCKING = ["uncertain", "contradiction", "unsupported", "laterality"];
 const itemId = (i: Item) => `${i.kind}:${i.field ?? "-"}`;
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const empty = (v: unknown) => v == null || v === "";
+// A tick (confirmation) is bound to the value it was made about: the value is remembered with the tick, and the tick stops counting
+// the moment that value changes (changing 2+ NS to 4+ NS must not keep the confirmation of 2+ NS).
+const scopeOf = (n: Note | null, k: string): string => {
+  if (!n) return "";
+  const field = k.split(":").slice(1).join(":");
+  if (field in n.findings) return String(n.findings[field] ?? "");
+  if (field.startsWith("medications") || k.startsWith("cds:") || k.startsWith("alert")) return JSON.stringify(n.medications);
+  if (field.startsWith("orders")) return JSON.stringify(n.orders);
+  if (field.startsWith("procedures")) return JSON.stringify(n.billing.procedures);
+  if (field.startsWith("diagnostics")) return JSON.stringify(n.billing.diagnostics);
+  if (field.startsWith("follow_up")) return n.follow_up ?? "";
+  return "";
+};
 const IDLE_AFTER_MS = 15000;   // no touch/typing for this long while visible = idle, not active work
 
 export default function Visit() {
@@ -41,7 +55,7 @@ export default function Visit() {
   const [enc, setEnc] = useState<any>(null);
   const [transcript, setTranscript] = useState("");
   const [note, setNote] = useState<Note | null>(null);
-  const [ack, setAck] = useState<Set<string>>(new Set());
+  const [ack, setAck] = useState<Record<string, string>>({});
   const [edits, setEdits] = useState(0);
   const [showAll, setShowAll] = useState(false);
   const [busy, setBusy] = useState("");
@@ -136,7 +150,7 @@ export default function Visit() {
       const n = await api<Note>(`/encounters/${id}/process`, { body: { transcript } });
       tm.current.structMs = Math.round(performance.now() - t0);
       draftFindings.current = { ...n.findings };
-      setNote(n); setProv(null); setAck(new Set()); setMsg(null);
+      setNote(n); setProv(null); setAck({}); setMsg(null);
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     setBusy("");
   }
@@ -145,9 +159,21 @@ export default function Visit() {
     if (!note) return;
     setBusy("Signing...");
     try {
-      // Only what the physician ticked is sent as acknowledged; the server re-derives every item itself.
       const c = tm.current;
-      const r = await api(`/encounters/${id}/sign`, { body: { draft_version: note.draft_version, acknowledged: [...ack],
+      // Only ticks whose value is still the value that was ticked count. Server protocol (physician-draft routes present): the server
+      // reviews the exact note and returns each item with its own fingerprint; confirmations go as {item_id, fingerprint} with the
+      // working revision, never as bare ids. A server without those routes gets the older bare ids (nothing stricter exists there).
+      const ticked = Object.keys(ack).filter((k) => ackList(k));
+      let proto: { acknowledgements: { item_id: string; fingerprint: string }[]; working_revision: number } | null = null;
+      let have: dr.DraftBody | null = null;
+      try { have = await dr.getDraft(id); } catch (x) { if (dr.toError(x).code !== "unavailable") throw x; }
+      if (have) {
+        const content = dr.contentOf(note as any, [...(fulfil ?? [])]);
+        const saved = await dr.putDraft(id, { source_draft_version: note.draft_version!, expected_revision: have.working?.revision ?? 0, request_id: dr.uuid(), content, review_decisions: [] });
+        const items = new Map((saved.review?.items ?? []).map((i) => [i.item_id, i.fingerprint]));
+        proto = { working_revision: saved.working!.revision, acknowledgements: ticked.filter((k) => items.has(k)).map((k) => ({ item_id: k, fingerprint: items.get(k)! })) };
+      }
+      const r = await api(`/encounters/${id}/sign`, { body: { draft_version: note.draft_version, ...(proto ?? { acknowledged: ticked }),
         findings: note.findings, billing: note.billing, orders: note.orders, medications: note.medications, follow_up: note.follow_up,
         fulfilled_recalls: [...(fulfil ?? [])],
         telemetry: { active_seconds: c.active, dictation_seconds: c.dictation, review_seconds: c.review, idle_seconds: c.idle,
@@ -158,7 +184,20 @@ export default function Visit() {
       setNote(null); load();
       // Straight on to the next patient who is ready (no trip back to the list).
       api<any[]>("/encounters").then((rs) => setNext(rs.find((e) => e.encounter_id !== id && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null)).catch(() => {});
-    } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    } catch (x: any) {
+      // Nothing is lost: the note, the edits and the ticks stay on screen. A structured refusal lists what the server still wants resolved.
+      const e = dr.toError(x);
+      if (e.code === "review_required") {
+        const stale = new Set((x?.detail?.review?.rejected_acknowledgements ?? []).map((a: any) => a.item_id));
+        setAck((a) => Object.fromEntries(Object.entries(a).filter(([k]) => !stale.has(k))));
+        // items the screen did not know about (e.g. found because the physician edited a value) get their own tick box
+        setNote((n) => n && { ...n, review: [...n.review, ...(e.review?.items ?? []).filter((i: any) => i.blocking !== false && !n.review.some((r) => itemId(r) === i.item_id))
+          .map((i: any) => ({ kind: i.kind, field: i.field, message: i.message }))] });
+        setMsg({ text: "Not signed. The server still needs you to resolve: " + ((e.review?.items ?? []).map((i: any) => i.message).join("; ") || (e.problems ?? []).join("; ")) + ". Your edits are kept; tick each item again after checking it.", cls: "bad" });
+      } else if (e.code === "revision_conflict" || e.code === "working_revision_stale" || e.code === "source_draft_changed") {
+        setMsg({ text: "Not signed: this visit was changed in another window or a newer draft exists. Your edits are still on this screen; reload to see the saved version before deciding.", cls: "bad" });
+      } else setMsg({ text: errText(x), cls: "bad" });
+    }
     setBusy("");
   }
   async function addAmendment() {
@@ -178,19 +217,20 @@ export default function Visit() {
   // unsupported / wrong-eye / hedged items, because it is no longer documented. Same rule as the server.
   const setField = (k: string, v: string) => { setEdits((n) => n + 1); setNote((n) => n && { ...n, findings: { ...n.findings, [k]: v || null } }); };
   const upd = (fn: (n: Note) => Note) => { setEdits((n) => n + 1); setNote((n) => n && fn(n)); };
-  const toggle = (k: string) => setAck((a) => { const b = new Set(a); b.has(k) ? b.delete(k) : b.add(k); return b; });
+  // A tick made about an older value counts as unticked: clicking confirms the CURRENT value.
+  const toggle = (k: string) => setAck((a) => { const b = { ...a }; if (k in b && b[k] === scopeOf(note, k)) delete b[k]; else b[k] = scopeOf(note, k); return b; });
 
   if (!enc) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
   const f = enc.findings ?? {}, ctx = enc.context;
   const cleared = (i: Item) => i.kind !== "contradiction" && !!i.field && empty(note?.findings[i.field]) && !empty(draftFindings.current[i.field]);
+  const ackList = (k: string) => k in ack && ack[k] === scopeOf(note, k);
   const live = (note?.review ?? []).filter((i) => BLOCKING.includes(i.kind) && !cleared(i));
-  const flagged = new Set(live.filter((i) => !ack.has(itemId(i))).map((i) => i.field));
-  const openItems = note ? [...live.filter((i) => !ack.has(itemId(i))), ...note.alerts.filter((a) => a.severity === "stop" && !ack.has(a.id)),
+  const flagged = new Set(live.filter((i) => !ackList(itemId(i))).map((i) => i.field));
+  const openItems = note ? [...live.filter((i) => !ackList(itemId(i))), ...note.alerts.filter((a) => a.severity === "stop" && !ackList(a.id)),
     ...(empty(note.findings.assessment_text?.trim()) ? [{ message: "an assessment is required" }] : [])] : [];
   const evidence = (k: string) => note?.evidence.filter((e) => e.field === k).map((e) => e.quote).join(" | ");
   const rows = EXAM.filter(([k]) => showAll || note?.findings[`${k}_od`] || note?.findings[`${k}_os`] || flagged.has(`${k}_od`) || flagged.has(`${k}_os`));
   const signedNote = [...(enc.notes ?? [])].reverse().find((n: any) => n.kind === "signed");
-  const ackList = (k: string) => ack.has(k);
 
   return (
     <Shell wide>

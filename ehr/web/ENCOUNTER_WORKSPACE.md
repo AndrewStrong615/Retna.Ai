@@ -61,6 +61,14 @@ Wider centre column (about 52%), larger clinical text, side panels collapsible (
 Imaging shows thumbnails of the two newest studies by default, each labelled eye, date, study type, This visit / Previous, read status, and says when images are pending or unavailable;
 "Compare with prior" opens both images side by side with no automated reading.
 
+## Classic screen and the stricter server (round 3)
+
+`app/visit/legacy.tsx` no longer sends bare ids when the server has the physician-draft routes. Each tick remembers the VALUE it was made about (findings text, medications, orders,
+billing, follow-up); a tick whose value changed counts as unticked at once (Review & Sign disables, the physician ticks again). At sign time it saves the working draft (PUT physician-draft, no
+decisions) to obtain the server's item ids + fingerprints, sends `working_revision` + `acknowledgements [{item_id, fingerprint}]` for the ticked items only. A `review_required` 422 keeps the
+edits, drops the rejected ticks, adds any blocking item the screen did not show (with its own tick box) and says what is still open; revision/stale errors keep the edits too.
+Without the routes (404) it falls back to the old bare ids, so it still works against a backend without PR 76. Nothing is ticked or re-signed automatically.
+
 ## Tests
 
 `e2e/encounter_real.js`: workspace on a real Next.js + FastAPI + PostgreSQL stack (works with and without the PR 76 routes; `E2E_DRAFT_API=1` for a backend that has them):
@@ -71,6 +79,9 @@ signed-out page whether the background check or the sign attempt notices first, 
 a new, resolvable warning; intentional override with explicit confirmation; editing an already-confirmed value reopens it; the server refuses a signature whose value differs from the confirmed
 one; autosave without a button + refresh; resume with saved time; a second login saving first (conflict, nothing overwritten, stale sign refused); newer AI draft replacing the one being edited;
 delayed save answers; save failure + retry; Save & exit; patient switch with a save in flight; sign failure then success; signed = server refuses further draft writes.
+Round 3 additions: the original defect (2+ NS confirmed, edited to 4+ NS) with a SAVED and an UNSAVED draft (confirmation drops at once, new item, explicit confirm, one signed note, one claim);
+two items with one corrected (the unrelated confirmation stays); rapid typing (56 keys at 25 ms = 1 save request, "Saved" ~1.2 s after the last key); bare-id `/sign` refused (422, no note/claim);
+the same defect on the classic screen. Backend default is now strict (`EHR_LEGACY_UNBOUND_ACK` unset = refuse bare ids).
 Run: `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_DRAFT_API=1 E2E_REBUILD=1 E2E_SCRIPTS="encounter_real.js encounter_combined.js" bash e2e/real_stack.sh`.
 Flag off: build WITHOUT the flag and run `E2E_EXPECT=legacy E2E_SCRIPTS=encounter_real.js ...` (alongside the existing scripts).
 Not testable here: real microphone/Whisper (model download blocked), a real Anthropic scribe. Interaction counts (clicks/keys by automation; dictation excluded; NOT physician time):
