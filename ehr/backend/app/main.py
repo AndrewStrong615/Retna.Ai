@@ -742,10 +742,12 @@ class Dictation(BaseModel):
     transcript: str = Field(min_length=1, max_length=20000)
 
 
-def _own_open_encounter(conn, encounter_id, user):
+def _own_open_encounter(conn, encounter_id, user, lock=True):
+    # lock: the encounter row is taken FOR UPDATE first, the same order as physician_drafts.py, so process, sign and
+    # working-draft saves of one visit are serialized (a second signer, or a late save, then sees 'signed').
     e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob FROM encounters e "
-                     "JOIN patients p USING (patient_id, clinic_id) WHERE encounter_id = %s",
-                     (encounter_id,)).fetchone()
+                     "JOIN patients p USING (patient_id, clinic_id) WHERE encounter_id = %s"
+                     + (" FOR UPDATE OF e" if lock else ""), (encounter_id,)).fetchone()
     if not e:
         raise HTTPException(404, "encounter not found")
     if str(e["provider_id"]) != user["sub"]:
@@ -802,7 +804,7 @@ class MedCheck(BaseModel):
 @app.post("/encounters/{encounter_id}/check-meds")
 def check_meds(encounter_id: UUID, body: MedCheck, user=Depends(auth.require_role("provider")), conn=conn_for):
     """Decision support for the medication drafts as the physician edits them (same rules as /sign)."""
-    e = _own_open_encounter(conn, encounter_id, user)
+    e = _own_open_encounter(conn, encounter_id, user, lock=False)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
     return [a for a in cds.alerts(lists["allergies"], lists["problems"], [m.model_dump() for m in body.medications])
             if a["severity"] == "stop"]
@@ -836,6 +838,7 @@ class SignIn(BaseModel):
     orders: list[scribe.Order] = []
     medications: list[scribe.MedDraft] = []
     follow_up: str | None = Field(None, max_length=500)
+    working_revision: int | None = Field(None, ge=1)   # the saved working draft (physician-draft) this signature is based on
     acknowledged: list[str] = Field([], max_length=200)   # review item / alert ids the physician explicitly confirmed
     fulfilled_recalls: list[UUID] = Field([], max_length=20)   # open recalls of this patient that this visit completes
     telemetry: Telemetry | None = None
@@ -871,6 +874,14 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     if body.draft_version != draft["version"]:
         raise HTTPException(409, {"problems": [f"draft {body.draft_version} is not the latest (version "
                                                f"{draft['version']}); review the latest draft"]})
+    # A saved working draft of THIS AI draft must be named: a client that never saw it (legacy, or an old tab) cannot
+    # sign over the physician's saved edits. No working draft (or one made on an older AI draft) -> as before.
+    wd = conn.execute("SELECT revision, source_draft_version, content FROM physician_drafts WHERE encounter_id = %s "
+                      "ORDER BY revision DESC LIMIT 1", (encounter_id,)).fetchone()
+    if wd and wd["source_draft_version"] == draft["version"] and body.working_revision != wd["revision"]:
+        raise HTTPException(409, {"code": "working_revision_stale", "message": "this visit has a saved working draft "
+                                  "you did not review: reload it, then sign", "current_revision": wd["revision"],
+                                  "your_revision": body.working_revision})
     problems = scribe.check(body.billing, dos)
     if problems:
         raise HTTPException(422, {"problems": problems})
@@ -914,6 +925,9 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                                               + body.billing.diagnostics + body.billing.icd10_codes, lambda c: c.code),
                    "medications": signing.list_diff(ai.medications, body.medications, lambda m: f"{m.name} {m.eye}"),
                    "orders": signing.list_diff(ai.orders, body.orders, lambda o: o.title)},
+               "working_revision": body.working_revision if wd and wd["source_draft_version"] == draft["version"] else None,
+               "working_matches_signed": bool(wd and wd["content"] == {
+                   k: v for k, v in body.model_dump(mode="json").items() if k in wd["content"]}),
                "draft_version": draft["version"], "draft_model": draft["content"].get("model"),
                "draft_simulated": draft["content"].get("simulated"),
                "prompt_version": draft["content"].get("prompt_version"), "coding_version": coding.label(res),
@@ -1422,3 +1436,4 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
 
 # Imaging Center (Phase 2A): its routes live in app/imaging.py, which registers them on `app` and uses conn_for above.
 from . import imaging  # noqa: E402,F401
+from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
