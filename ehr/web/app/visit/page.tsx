@@ -11,6 +11,7 @@ import { useDictation } from "@/lib/useDictation";
 import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
+import { ImagingPanel } from "@/components/Imaging";
 
 const EXAM: [string, string, string][] = [
   ["lids", "Lids", "Anterior"], ["conjunctiva", "Conjunctiva", "Anterior"], ["cornea", "Cornea", "Anterior"],
@@ -240,6 +241,8 @@ export default function Visit() {
               {open && me === "provider" && <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={!!fulfil?.has(r.recall_id)}
                 onChange={() => setFulfil((f) => { const g = new Set(f ?? []); g.has(r.recall_id) ? g.delete(r.recall_id) : g.add(r.recall_id); return g; })} />
                 Completed by this visit</label>}</div>)}</>}
+          <div style={{ marginTop: 12 }}><ImagingPanel pid={enc.patient_id} encounterId={enc.encounter_id} compact
+            canUpload={me === "provider" || me === "technician"} canRemove={me === "provider" || me === "admin"} /></div>
           <h3 style={{ marginTop: 12 }}>Insurance</h3>
           {ctx.eligibility ? <div className="item">{ctx.eligibility.active ? "Active" : "Not active"} · {ctx.eligibility.plan_name} <span className="src">checked {day(ctx.eligibility.checked_at)}</span></div> : <p className="muted">Not checked.</p>}
           <p><a href={link(`/patient?id=${enc.patient_id}`)}>Full chart</a></p>

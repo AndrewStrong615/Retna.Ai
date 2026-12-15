@@ -1,4 +1,6 @@
 """Billing worker: signed claim -> X12 837P -> clearinghouse. Run: python -m app.worker
+Each pass also retries the imaging storage cleanup queue (app/imaging_cleanup.py): files of removed images that the
+store has not yet confirmed deleted.
 
 The work list is the database, not Redis (migration 008, a transactional outbox): a claim committed as 'pending' (or
 'queued') IS the job. The worker asks Postgres which claims are due (claim_jobs_due) and works each one under that
@@ -20,7 +22,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from . import clearinghouse, coding, config, db, x12
+from . import clearinghouse, coding, config, db, imaging_cleanup, x12
 
 QUEUE = "claims"                                                 # Redis list used only as a wake-up signal
 PURGE_SECONDS = 3600   # how often the worker deletes old ended sessions (session_purge)
@@ -221,10 +223,14 @@ def run():
                 print("session purge failed, will retry:", type(exc).__name__)
         try:
             done = run_once()
+            files = imaging_cleanup.run_due(_db())   # removed images' files still to delete from storage (migration 014)
         except Exception as exc:   # database unreachable: nothing was lost, try again shortly
             print("database unavailable, retrying:", exc)
             time.sleep(POLL_SECONDS)
             continue
+        if files:
+            print("imaging cleanup:", sum(v == "done" for v in files.values()), "deleted,",
+                  sum(v == "pending" for v in files.values()), "still pending")
         if not any(outcome for _, outcome in done):   # nothing moved: wait instead of spinning
             wait_for_nudge(r)
 

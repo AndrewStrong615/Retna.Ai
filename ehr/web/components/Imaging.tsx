@@ -1,0 +1,231 @@
+"use client";
+// Imaging Center (Phase 2A): a patient's studies, newest first, with their images, upload, and side-by-side review.
+// Used on the chart (full) and on the visit screen (compact, this visit's studies first). Everything comes from the
+// server (GET /patients/{id}/imaging); images load through short-lived signed links (POST .../links), so each view is
+// authorized and audited by the server. Nothing here interprets an image: "not read" stays until a provider reads it.
+import { useEffect, useState } from "react";
+import { api, DEMO, errText, link } from "@/lib/api";
+import { Msg } from "@/components/Shell";
+
+export const KINDS: Record<string, string> = { fundus_photo: "Fundus photo", oct_macula: "OCT macula", oct_nerve: "OCT nerve", visual_field: "Visual field" };
+const EYE_WORDS: Record<string, string> = { OD: "OD · right eye", OS: "OS · left eye", OU: "OU · both eyes", unknown: "Eye unknown", NA: "Eye n/a" };
+const SOURCE: Record<string, string> = { file: "from the file", uploader: "stated at upload", none: "not in the file" };
+const STATUS: Record<string, [string, string]> = { available: ["available", "ok"], processing: ["processing", "warn"], failed: ["upload failed", "bad"], removed: ["images removed", ""], no_images: ["no images yet", ""] };
+
+// Big, unmistakable eye label. Unknown is shown as a warning, never as a blank.
+export const EyeTag = ({ eye, big }: { eye: string; big?: boolean }) => (
+  <span className={"eyetag " + (eye === "OD" || eye === "OS" || eye === "OU" ? eye.toLowerCase() : "unk") + (big ? " big" : "")}>{EYE_WORDS[eye] ?? eye}</span>);
+
+export const when = (s?: string | null) => (s ? new Date(s).toLocaleString([], { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : null);
+// A time from a DICOM file has no time zone: shown as written, marked "device time", never converted.
+export const deviceTime = (s?: string | null) => (s ? `${String(s).slice(0, 16).replace("T", " ")} (device time)` : null);
+export const studyDate = (s: any) => when(s.study_at) ?? deviceTime(s.study_local) ?? <span className="chip warn">study date not recorded</span>;
+export const studyKey = (s: any) => String(s.study_at ?? (s.study_local ? s.study_local + "Z" : null) ?? s.created_at);
+
+// One signed link per image part, fetched when the image is shown (links last ~2 minutes; an expired one is refetched).
+export function useLinks() {
+  const [urls, setUrls] = useState<Record<string, any>>({});
+  const get = async (iid: string) => {
+    try { const l = await api(`/imaging/instances/${iid}/links`, { method: "POST" }); setUrls((u) => ({ ...u, [iid]: l })); }
+    catch (x) { setUrls((u) => ({ ...u, [iid]: { error: errText(x) } })); }
+  };
+  return { urls, get };
+}
+
+const FIELD: Record<string, string> = { family_name: "family name", given_name: "given name", birth_date: "birth date" };
+const fieldList = (xs?: string[]) => (xs ?? []).map((x) => FIELD[x] ?? x).join(", ");
+
+export function ImageTile({ i, urls, get, big }: { i: any; urls: Record<string, any>; get: (iid: string) => void; big?: boolean }) {
+  const l = urls[i.instance_id];
+  useEffect(() => { if (!l && (i.status === "stored" || i.status === "replaced")) get(i.instance_id); }, [i.instance_id]);
+  const fileGone = i.file_deletion === "done" ? "file deleted from storage" : i.file_deletion === "pending" ? "file deletion from storage pending (retried automatically)" : null;
+  if (i.status === "deleted") return <div className="tile gone">Removed {when(i.removed_at)}: {i.removed_reason}{fileGone && <div className={i.file_deletion === "pending" ? "src warn" : "src"}>{fileGone}</div>}</div>;
+  if (i.status === "failed") return <div className="tile gone bad">Upload failed: {i.failure}{i.file_deletion === "pending" && <div className="src warn">{fileGone}</div>}</div>;
+  if (i.status === "uploading") return <div className="tile gone warn">Uploading...</div>;
+  return (
+    <figure className={"tile" + (big ? " big" : "")}>
+      {l?.error ? <p className="bad">{l.error}</p>
+        : l?.view_url ? <img src={"/api" + l.view_url} alt={`${i.laterality} image`} onError={() => get(i.instance_id)} />
+          : l ? <p className="muted">No preview{i.preview_note ? `: ${i.preview_note}` : ""}.</p> : <p className="muted">Loading...</p>}
+      <figcaption>
+        <EyeTag eye={i.laterality} /> <span className="src">{SOURCE[i.laterality_source]}</span>
+        {i.status === "replaced" && <span className="chip warn">replaced</span>}
+        {i.identity_check === "mismatch_confirmed" && <span className="chip bad" title={`The file's ${fieldList([...(i.identity_detail?.conflict ?? []), ...(i.identity_detail?.uncertain ?? [])])} did not exactly match this chart; the uploader confirmed it is this patient${i.identity_detail?.confirmation?.reason ? `: "${i.identity_detail.confirmation.reason}"` : ""}`}>identity mismatch: confirmed by uploader</span>}
+        {i.identity_check === "incomplete" && <span className="chip warn" title={`Agreed: ${fieldList(i.identity_detail?.agree) || "nothing"}. Not in the file: ${fieldList(i.identity_detail?.missing)}`}>identity partly checked ({fieldList(i.identity_detail?.missing)} not in file)</span>}
+        {i.identity_check === "not_in_file" && <span className="chip warn" title="The file has no patient name or birth date to compare">identity not in file</span>}
+        <div className="src">{i.format.toUpperCase()}{i.metadata?.Modality ? ` · ${i.metadata.Modality}` : ""} · acquired {deviceTime(i.acquired_local) ?? "not in the file"}{i.preview_note && l?.view_url ? ` · ${i.preview_note}` : ""}</div>
+        {l?.original_url && <a href={"/api" + l.original_url} target="_blank" rel="noreferrer">{i.format === "dicom" ? "Download DICOM" : "Open original"}</a>}
+      </figcaption>
+    </figure>);
+}
+
+export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact }: { pid: string; encounterId?: string; canUpload: boolean; canRemove?: boolean; compact?: boolean }) {
+  const [d, setD] = useState<any>(null);
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [pick, setPick] = useState<string[]>([]);
+  const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [form, setForm] = useState<any>(null);
+  const { urls, get } = useLinks();
+  const load = () => api(`/patients/${pid}/imaging`).then(setD).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+  useEffect(() => { if (pid && !DEMO) load(); }, [pid]);
+
+  if (DEMO) return <><h3>Imaging</h3><p className="muted">Imaging needs the real server (image storage); it is not part of this browser demo.</p></>;
+  if (!d) return <><h3>Imaging</h3><Msg m={msg} /><p className="muted">Loading...</p></>;
+
+  const all = d.studies.flatMap((s: any) => s.instances.map((i: any) => ({ ...i, study: s })));
+  const picked = pick.map((id) => all.find((x: any) => x.instance_id === id)).filter(Boolean);
+  const toggle = (id: string) => setPick((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  // On the visit screen: this visit's studies first, then the rest newest first (the server's order).
+  const studies = encounterId ? [...d.studies.filter((s: any) => s.encounter_id === encounterId), ...d.studies.filter((s: any) => s.encounter_id !== encounterId)] : d.studies;
+
+  async function remove(iid: string) {
+    const reason = prompt("Why is this image being removed? (e.g. wrong patient, wrong eye, unusable). It stays in the history.");
+    if (!reason) return;
+    try {
+      const r = await api(`/imaging/instances/${iid}/remove`, { body: { reason } });
+      setMsg({ text: r.message, cls: r.file_deletion === "done" ? "ok" : "warn" }); load();
+    }
+    catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+  }
+
+  return (
+    <div className="imaging">
+      <div className="row between">
+        <h3 style={{ margin: 0 }}>Imaging {encounterId ? "· this visit and prior" : ""}</h3>
+        {canUpload && <button onClick={() => setForm(form ? null : { study: "", kind: "", eye: "", encounter: encounterId ? "yes" : "" })}>{form ? "Cancel upload" : "Add images"}</button>}
+      </div>
+      {!d.storage.production_ready && <p className="chip warn">Development image storage ({d.storage.backend}): not for real patients</p>}
+      <Msg m={msg} />
+      {form && <Upload pid={pid} encounterId={encounterId} studies={d.studies} form={form} setForm={setForm}
+        done={(text) => { setForm(null); setMsg({ text, cls: "ok" }); load(); }} />}
+      {studies.length === 0 && <p className="muted">No imaging studies for this patient.</p>}
+      {studies.map((s: any) => {
+        const live = s.instances.filter((i: any) => i.status !== "deleted" && i.status !== "replaced");
+        const [st, cls] = STATUS[s.status];
+        return (
+          <div key={s.study_id} className={"study" + (s.encounter_id && s.encounter_id === encounterId ? " current" : "")}>
+            <div className="row between">
+              <div>
+                <EyeTag eye={s.eye} big /> <b>{KINDS[s.kind] ?? s.kind}</b> {s.modality && <span className="src">{s.modality}</span>}
+                <div className="studydate">{studyDate(s)}</div>
+              </div>
+              <div className="row" style={{ gap: 4 }}>
+                {s.encounter_id && s.encounter_id === encounterId ? <span className="pill ok">this visit</span>
+                  : s.encounter_id ? <a className="pill" href={link(`/visit?id=${s.encounter_id}`)}>visit {s.date_of_service}</a> : <span className="pill">no visit</span>}
+                <span className={"pill " + cls}>{st}</span>
+                <ReadPill s={s} />
+              </div>
+            </div>
+            {!compact && <div className="src">{[s.accession_number && `Accession ${s.accession_number}`, s.source_device, s.performing_organization, s.ordering_provider && `ordered by ${s.ordering_provider}`, s.description].filter(Boolean).join(" · ")}</div>}
+            <div className="row" style={{ gap: 6 }}>
+              {s.instances.length > 0 && <button className="link" onClick={() => setOpen({ ...open, [s.study_id]: !open[s.study_id] })}>{open[s.study_id] ? "Hide" : "Show"} images ({live.length}{live.length < s.instances.length ? `, ${s.instances.length - live.length} removed or replaced` : ""})</button>}
+              <a href={link(`/imaging?id=${s.study_id}`)}>Open viewer</a>
+            </div>
+            {open[s.study_id] && <div className="tiles">
+              {s.instances.filter((i: any) => i.status !== "replaced" || !compact).map((i: any) => (
+                <div key={i.instance_id}>
+                  <ImageTile i={i} urls={urls} get={get} />
+                  {i.status === "stored" && <div className="row" style={{ gap: 4 }}>
+                    <label className="row" style={{ gap: 4 }}><input type="checkbox" checked={pick.includes(i.instance_id)} onChange={() => toggle(i.instance_id)} /> Compare</label>
+                    {canRemove && !(s.encounter_status === "signed" || s.encounter_status === "billed") && <button className="link" onClick={() => remove(i.instance_id)}>Remove</button>}
+                  </div>}
+                </div>))}
+            </div>}
+          </div>);
+      })}
+      {picked.length > 0 && (
+        <div className="compare" role="dialog" aria-label="Side-by-side review">
+          <div className="row between"><b>Side by side: {d.patient.last_name}, {d.patient.first_name} · DOB {d.patient.dob}</b>
+            <button onClick={() => setPick([])}>Close</button></div>
+          <p className="muted">Shown side by side only. There is no automated comparison or interpretation.</p>
+          {picked.length < 2 && <p className="muted">Tick at least one more image to compare.</p>}
+          <div className="cmp">
+            {[...picked].sort((a: any, b: any) => new Date(studyKey(a.study)).getTime() - new Date(studyKey(b.study)).getTime()).map((i: any) => (
+              <div key={i.instance_id}>
+                <div className="cmphead"><EyeTag eye={i.laterality} big /> <b>{studyDate(i.study)}</b> · {KINDS[i.study.kind]}
+                  {i.study.encounter_id === encounterId && encounterId ? <span className="pill ok">this visit</span> : <span className="pill">prior</span>}</div>
+                <ImageTile i={i} urls={urls} get={get} big />
+              </div>))}
+          </div>
+        </div>)}
+    </div>);
+}
+
+// A read is shown as current only while it covers the images stored now. If they changed after it, the read is
+// out of date (kept in the history, never shown as the current read) and a provider must re-review.
+export const ReadPill = ({ s }: { s: any }) => s.read_status === "current" ? <span className="pill" title={s.interpretation}>read by {s.reviewed_by_name ?? "provider"}</span>
+  : s.read_status === "outdated" ? <span className="pill bad" title={`${s.read_outdated_reason}. The earlier read is kept in the history.`}>read out of date: re-review needed</span>
+    : s.read_status === "resolved_no_images" ? <span className="pill" title={s.no_images_reason}>no images left: closed without a read</span>
+      : <span className="pill warn">not read</span>;
+
+function ctypeOf(f: File) {
+  if (f.type === "image/jpeg" || f.type === "image/png" || f.type === "application/dicom") return f.type;
+  return /\.(dcm|dicom)$/i.test(f.name) || !f.type ? "application/dicom" : f.type;   // the server checks the bytes
+}
+
+function Upload({ pid, encounterId, studies, form, setForm, done }: { pid: string; encounterId?: string; studies: any[]; form: any; setForm: (f: any) => void; done: (t: string) => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<any>(null);
+  const [reason, setReason] = useState("");
+  // What an identity confirmation applies to. The server binds it to the file's checksum, patient, study, user and
+  // finding; here, any change of file, study, eye or form clears the warning and the reason, so a confirmation is
+  // never offered for something the user did not just see checked.
+  const key = file ? [pid, file.name, file.size, file.lastModified, form.study, form.kind, form.eye, form.imgEye, form.encounter].join("|") : "";
+  useEffect(() => { setErr(null); setReason(""); }, [key]);
+  const set = (k: string, v: any) => setForm({ ...form, [k]: v });
+  const type = file ? ctypeOf(file) : "";
+  const photo = type === "image/jpeg" || type === "image/png";
+  const choosable = studies.filter((s) => !["signed", "billed"].includes(s.encounter_status));
+
+  async function send(confirmation?: string) {
+    if (!file) return;
+    setBusy(true); setErr(null);
+    let sentKey = key;
+    try {
+      let sid = form.study;
+      if (!sid) {
+        const tz = form.at ? new Date(form.at).toISOString() : undefined;
+        const s = await api(`/patients/${pid}/imaging`, { body: { kind: form.kind, eye: form.eye, ...(encounterId && form.encounter === "yes" ? { encounter_id: encounterId } : {}),
+          ...(tz ? { study_at: tz } : {}), ...(form.accession ? { accession_number: form.accession } : {}), ...(form.description ? { description: form.description } : {}) } });
+        sid = s.study_id; setForm({ ...form, study: sid });   // a retry (e.g. after an identity check) goes to the same study
+        sentKey = [pid, file.name, file.size, file.lastModified, sid, form.kind, form.eye, form.imgEye, form.encounter].join("|");
+      }
+      const q = new URLSearchParams({ ...(form.imgEye ? { eye: form.imgEye } : {}) });
+      await api(`/imaging/${sid}/instances?${q}`, { raw: file, type, headers: confirmation ? {
+        "X-Identity-Confirmation": confirmation, "X-Identity-Confirmation-Reason": encodeURIComponent(reason.trim()) } : {} });
+      done("Image stored. It is not read until a provider records a read.");
+    } catch (x: any) { setErr(Object.assign(x, { key: sentKey })); } finally { setBusy(false); }
+  }
+  const mismatch = err?.detail?.code === "identity_mismatch" && err.key === key;
+  const ready = file && (form.study || (form.kind && form.eye)) && (!photo || form.imgEye);
+  return (
+    <div className="card inset">
+      <div className="grid">
+        <label>Study<select value={form.study} onChange={(e) => set("study", e.target.value)}>
+          <option value="">New study</option>
+          {choosable.map((s) => <option key={s.study_id} value={s.study_id}>{KINDS[s.kind]} {s.eye} · {String(s.study_at ?? s.study_local ?? "date not recorded").slice(0, 10)}</option>)}
+        </select></label>
+        {!form.study && <>
+          <label>Type<select value={form.kind} onChange={(e) => set("kind", e.target.value)} required>
+            <option value="">Choose type</option>{Object.entries(KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          <label>Study eye<select value={form.eye} onChange={(e) => set("eye", e.target.value)} required>
+            <option value="">Choose eye</option>{Object.entries(EYE_WORDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          <label>Study date (optional)<input type="datetime-local" value={form.at ?? ""} onChange={(e) => set("at", e.target.value)} /></label>
+          <label>Accession (optional)<input value={form.accession ?? ""} onChange={(e) => set("accession", e.target.value)} /></label>
+          {encounterId && <label>Visit<select value={form.encounter} onChange={(e) => set("encounter", e.target.value)}>
+            <option value="yes">This visit</option><option value="">Patient only (no visit)</option></select></label>}
+        </>}
+        <label>File (DICOM, JPEG or PNG)<input type="file" accept=".dcm,.dicom,application/dicom,image/jpeg,image/png" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
+        {file && <label>{photo ? "Which eye is this photo? (required)" : "Eye, only if the file does not state it"}<select value={form.imgEye ?? ""} onChange={(e) => set("imgEye", e.target.value)}>
+          <option value="">{photo ? "Choose eye" : "Use the file's laterality"}</option>{Object.entries(EYE_WORDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
+      </div>
+      {err && err.key === key && !mismatch && <p className="bad" role="alert">{errText(err)}</p>}
+      {mismatch && <div className="alert warn" role="alert">{err.detail.message}
+        <label style={{ display: "block", marginTop: 8 }}>Why are you sure this file is this patient's? (required, kept in the audit history)
+          <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="e.g. checked with the device operator: name typed differently" /></label>
+        <div className="row" style={{ marginTop: 8 }}><button onClick={() => send(err.detail.confirmation)} disabled={busy || reason.trim().length < 5}>I checked: it is this patient's, store this file</button></div></div>}
+      <p />
+      <button className="primary" onClick={() => send()} disabled={!ready || busy}>{busy ? "Uploading..." : "Upload"}</button>
+    </div>);
+}

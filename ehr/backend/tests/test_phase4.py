@@ -49,9 +49,9 @@ def test_full_patient_trip(env, tmp_path, monkeypatch):
 
     # 3. technician orders OCT, provider reads it; glasses Rx with validation
     st = c.post(f"/encounters/{eid}/imaging", headers=tech, json={"kind": "oct_macula", "eye": "OS"}).json()
-    assert c.put(f"/imaging/{st['study_id']}", headers=tech, json={"interpretation": "x"}).status_code == 403
+    assert c.put(f"/imaging/{st['study_id']}", headers=tech, json={"interpretation": "x", "image_revision": 0}).status_code == 403
     assert c.put(f"/imaging/{st['study_id']}", headers=doc,
-                 json={"interpretation": "Subretinal fluid OS"}).json()["reviewed_by"]
+                 json={"interpretation": "Subretinal fluid OS", "image_revision": 0}).json()["reviewed_by"]
     bad = {"kind": "glasses", "od": {"sph": -2.25, "cyl": -0.5}, "os": {"sph": -2.0}}
     assert c.post(f"/encounters/{eid}/prescriptions", headers=doc, json=bad).status_code == 422   # cyl without axis
     rx = {"kind": "glasses", "od": {"sph": -2.25, "cyl": -0.5, "axis": 90, "add": 2.0},

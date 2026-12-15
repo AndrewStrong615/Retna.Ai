@@ -239,6 +239,111 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 - **Speech**: the real app transcribes on the device (Whisper in the browser; only the model weights are downloaded).
   The browser's own speech recognition (Chrome sends audio to Google) is used only in the demo build, never with PHI.
 
+## Imaging Center (Phase 2A, migration 014)
+
+Studies belong to a patient and, optionally, to one of that patient's visits (the database refuses a visit of another
+patient). Each holds image files (DICOM, JPEG, PNG) kept in object storage; the database keeps who/when/what, a checksum,
+whitelisted metadata and the status (uploading -> stored | failed; stored -> replaced | deleted). Screens: the chart's
+Imaging card, the visit screen (this visit's studies first, then prior ones), `/imaging?id=<study>` (viewer), and a
+side-by-side review of any images of one patient (oldest first, each labelled with its own eye and date; no automated
+comparison or interpretation exists). Roles: provider/technician upload, provider/technician/admin view, provider/admin
+remove (with a reason; the row stays, the file deletion is queued and confirmed, see below). Front desk and billers see
+no imaging.
+
+| Setting | Meaning |
+|---|---|
+| `IMAGING_STORAGE` | `local` (default; a folder, development and tests only, shown on screen as "not for real patients"; production refuses to start with it) or `s3` |
+| `IMAGING_LOCAL_DIR` | folder for `local` (default `backend/imaging-dev-store/`, git-ignored) |
+| `IMAGING_S3_BUCKET`, `IMAGING_S3_PREFIX`, `IMAGING_S3_REGION`, `IMAGING_S3_ENDPOINT` | the bucket; an endpoint for S3-compatible stores (MinIO etc.). Credentials: the standard AWS chain (env, profile, instance role), never in code |
+| `IMAGING_S3_SSE`, `IMAGING_S3_KMS_KEY_ID` | `aws:kms` (default) or `AES256`; `none` is refused in production |
+| `IMAGING_MAX_BYTES` (64 MiB), `IMAGING_LINK_SECONDS` (120), `IMAGING_STALE_MINUTES` (15) | upload size limit; signed image link lifetime; an upload still "uploading" after this long is marked failed and its object queued for deletion |
+| `IMAGING_CLEANUP_BACKOFF_SECONDS` (30), `IMAGING_CLEANUP_MAX_BACKOFF_SECONDS` (3600), `IMAGING_CLEANUP_ALERT_AFTER` (3) | storage deletion retries: first wait, longest wait, failed attempts before an admin task |
+
+Safety rules (code + database): the patient always comes from the study row, never from the client; a file's eye is the
+file's own DICOM laterality when it states one, and the uploader may not override it; a photo must have its eye stated
+(OD, OS, OU, or explicitly unknown / not applicable, no default); an image must fit its study's eye; Study / Series /
+SOP Instance UIDs and accession numbers are unique per clinic, so a DICOM study can never be filed under two patients;
+a DICOM file's patient identity is compared with the chart (below); nothing is added to, removed from or replaced in a
+signed visit's study; an upload never marks a study as read.
+
+Patient identity in DICOM files (`app/dicom.py identity()`): the structured Patient Name is parsed into its components
+(family^given^middle^prefix^suffix) for each representation (alphabetic, ideographic, phonetic); "Family, Given" is read
+as two components. Comparison is Unicode-aware: NFKC + case folding, keeping every letter, combining mark (e.g.
+Devanagari vowel signs: सीता and सती differ) and digit; only spaces and punctuation are ignored. Each representation is
+judged as a whole (family AND given in the same one), and only representations in the chart's script are compared.
+Per field: agree; conflict; uncertain (same letters apart from accents in Latin script, e.g. Muller / Müller, or a given
+name with extra words, e.g. "Ada Marie" vs "Ada"); missing. `match` = family, given (in one representation) and birth
+date all agree; `mismatch` = any field conflicts or is uncertain, or the names agree only across different
+representations: refused with the field names, and stored only with a confirmation (`mismatch_confirmed`); `incomplete`
+= no disagreement but a field missing or unreadable (stored, shown as "partly checked"); `not_in_file`. Only field
+names are stored (`identity_detail`), never the values. DICOM Patient ID is not used: there is no documented mapping
+from a device's IDs to this EHR's patients.
+Confirming a mismatch: the 409 carries a server-signed confirmation token bound to the file's SHA-256, the patient, the
+study, the user and session, and the exact findings (15 minutes). The client sends it back as `X-Identity-Confirmation`
+with a reason in `X-Identity-Confirmation-Reason` (percent-encoded, 5-500 characters; a header, so it stays out of URL
+logs). Any other file, study, user or finding is refused. Who confirmed, when and why is stored in
+`identity_detail.confirmation` and in an audit row (`identity_confirmed`, reason, checksum, findings). The browser
+clears the warning and the reason whenever the file, study, eye or form changes.
+
+Replacements: an image has at most one successor (unique index `imaging_instances_one_successor`; a second concurrent
+replacement is refused with 409). The successor becomes 'stored' only in the transaction that turns the original from
+'stored' to 'replaced'; if the original was removed or replaced meanwhile, the new file is marked failed, its objects
+are queued for deletion, the API answers 409 saying so, and no "replaced by" audit row is written (the database also
+refuses to store a replacement whose original is not 'replaced').
+
+Reads (interpretations) and changing images: every read is kept in `imaging_reads` (append-only, with the ids of the
+images stored when it was recorded). When a study's images change after its read (an image stored, replaced or
+removed), the database marks the read out of date (`read_outdated_at`, `read_outdated_reason`), opens a provider task
+"Imaging changed after it was read: re-review", and refuses to sign the visit until the provider records a new read
+(`PUT /imaging/{study_id}`, also on the viewer page). A current read can never be overwritten; the out-of-date one stays in
+the history. The API shows `read_status` none / current / outdated and the history (`reads`); a signed visit's images
+and reads cannot change.
+
+Image-set revisions (PR 72 review 3): every change to a study's stored images bumps `image_revision` and is listed in
+`imaging_revisions` (what changed, which image, when). A read is saved only against the revision the viewer showed
+(`{"interpretation": ..., "image_revision": n}`): the study row is locked and the revision compared in the same
+transaction (image changes lock the same row), so a read can never be recorded against images the provider did not
+see; a stale save gets 409 `images_changed` listing the changes, and the viewer keeps the typed text, refreshes the
+images and requires "I have reviewed the images as they are now" before saving again. Each review is its own event in
+`imaging_reads` (one per image revision, with reviewer, time and image ids), so the same words may be recorded again
+for a new image set. When every image of a read study is removed, the provider closes it without a read
+(`POST /imaging/{study_id}/resolve-no-images`, reason 5-500 characters, provider only, audited): `read_status`
+`resolved_no_images`, the earlier read and the removal reasons stay, no read is made up, and only then can the visit
+sign. A study read at the device with nothing ever uploaded (revision 0) can still be read as before.
+
+Required imaging text is never blank (PR 72 final round): a read, a no-image resolution reason (5+ characters), a
+removal reason (3+) and an identity-confirmation reason (5+) are trimmed at both ends (every Unicode whitespace
+character plus zero-width space, word joiner and byte-order mark: `app/textcheck.py`) before their length is checked,
+and the trimmed text is stored; inner line breaks and spacing are kept. The database refuses blank or untrimmed text
+written directly (`imaging_text_ok`, same character list); reads recorded before migration 014 are kept as written.
+
+Signing and images: a visit is signed with exactly the images stored at that moment. Signing is refused while an image
+of the visit is still uploading ("wait until it is stored, then sign"); once signed, nothing can be added, finish
+uploading, be replaced or removed. The database enforces it race-free (the image trigger locks the encounter row FOR
+SHARE, signing updates it, `encounter_sign_waits_for_images` checks for pending uploads). An upload that dies leaves an
+'uploading' row that blocks signing until it is marked failed (`IMAGING_STALE_MINUTES`).
+
+Removing an image is two facts, reported separately. (1) Removal from the record: the row becomes 'deleted' (who, when,
+why kept) and links stop serving it at once. (2) Deletion from storage: the same transaction writes one job per object
+to `imaging_object_cleanup` (a durable outbox); the API tries them right after committing and answers
+`file_deletion: done` only when the store confirmed every delete, else `pending`. The worker (`python -m app.worker`)
+retries pending jobs with back-off until they succeed (deletes are idempotent, so a repeat is harmless); after
+`IMAGING_CLEANUP_ALERT_AFTER` failures an admin task is opened, and admins see the queue (`GET /imaging/storage/cleanup`,
+kinds of error only, no keys) and can retry now (`POST /imaging/storage/cleanup/retry`). Failed uploads' partial
+objects go through the same queue. With a versioned S3 bucket a delete only adds a delete marker: use an unversioned
+bucket or a lifecycle rule that expires noncurrent versions. Images are never given a public or
+presigned URL: the API issues signed links (one image, one part, this session, ~2 minutes), and the content route
+re-checks the session, the clinic (RLS) and the image's status on every use and audits it.
+
+DICOM, what is and is not done: Part 10 files are parsed with pydicom; kept are the Study / Series / SOP Instance UIDs,
+SOP Class, modality (OP, OPT, OPV, OPM, XC, OT, SC; others such as CT or MR are refused), image and series laterality,
+dates, body part, device, series number/description, size and frames; missing items are listed, not filled in. The
+original file is stored byte for byte; a PNG preview (middle frame of a volume, plain min-max scaling, a display aid
+only) is made when the pixels can be decoded (uncompressed and baseline JPEG; otherwise "no preview" with the reason).
+NOT implemented: DICOMweb (QIDO/WADO/STOW), DIMSE (C-STORE / C-FIND / modality worklist), device integration,
+compressed transfer syntaxes other than baseline JPEG for previews, structured reports, a diagnostic viewer
+(windowing, measurements), provider reads of individual images. Full DICOM interoperability is not claimed.
+
 ## Not covered by code (needed before any real patient)
 
 HIPAA compliance is not something code alone gives. Still needed: a signed BAA with every vendor that touches

@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-from app import clearinghouse, coding, config, db, main, scribe, worker
+from app import clearinghouse, coding, config, db, main, scribe, storage, worker
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 from tests.test_phase3 import FakeRedis
 
@@ -202,7 +202,7 @@ def test_signed_visit_cannot_change_through_the_api(env, h):
         ("POST", f"/encounters/{eid}/intake-done", "technician", {}),
         ("POST", f"/encounters/{eid}/prescriptions", "provider", rx),
         ("POST", f"/encounters/{eid}/imaging", "technician", {"kind": "oct_nerve", "eye": "OD"}),
-        ("PUT", f"/imaging/{study['study_id']}", "provider", {"interpretation": "read after signing"}),
+        ("PUT", f"/imaging/{study['study_id']}", "provider", {"interpretation": "read after signing", "image_revision": 0}),
     ]
     before = c.get(f"/encounters/{eid}", headers=h["provider"]).json()
     for method, url, role, b in attempts:
@@ -220,8 +220,8 @@ def test_imaging_read_is_never_overwritten(env, h):
     c = env["client"]
     eid, _, _, _ = new_visit(c, h)
     s = c.post(f"/encounters/{eid}/imaging", headers=h["technician"], json={"kind": "oct_macula", "eye": "OS"}).json()
-    assert c.put(f"/imaging/{s['study_id']}", headers=h["provider"], json={"interpretation": "CME OS"}).status_code == 200
-    r = c.put(f"/imaging/{s['study_id']}", headers=h["provider"], json={"interpretation": "normal"})
+    assert c.put(f"/imaging/{s['study_id']}", headers=h["provider"], json={"interpretation": "CME OS", "image_revision": 0}).status_code == 200
+    r = c.put(f"/imaging/{s['study_id']}", headers=h["provider"], json={"interpretation": "normal", "image_revision": 0})
     assert r.status_code == 409
     got = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["imaging"][0]
     assert got["interpretation"] == "CME OS"
@@ -490,8 +490,10 @@ def test_a_claim_that_cannot_be_built_fails_once(env, h, tmp_path, monkeypatch):
 def ready_for_production(monkeypatch, tmp_path, authoritative=True):
     monkeypatch.setattr(config, "JWT_SECRET", "p" * 48)
     for k, v in {"APP_MODE": "production", "SCRIBE_PROVIDER": "anthropic", "AI_PHI_APPROVED": "1",
-                 "CLEARINGHOUSE": "waystar", "CODING_RESOURCES": "clinic", "TRUSTED_PROXIES": "10.0.0.0/8"}.items():
+                 "CLEARINGHOUSE": "waystar", "CODING_RESOURCES": "clinic", "TRUSTED_PROXIES": "10.0.0.0/8",
+                 "IMAGING_STORAGE": "s3", "IMAGING_S3_BUCKET": "clinic-imaging", "IMAGING_S3_REGION": "us-east-1"}.items():
         monkeypatch.setenv(k, v)
+    monkeypatch.setattr(storage, "_store", None)   # re-read the imaging store settings above
     data = json.loads((pathlib.Path(coding.__file__).parent / "coding_data" / "demo-2026.json").read_text())
     (tmp_path / "clinic-2026.json").write_text(json.dumps({**data, "version": "clinic-2026.1",
                                                            "authoritative": authoritative}))
