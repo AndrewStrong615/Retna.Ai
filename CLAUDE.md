@@ -455,6 +455,36 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   /users/{id}/role` (own clinic, never oneself); `session_purge()` (worker, hourly) deletes sessions ended > 30 days.
   `tests/test_sessions.py`, `tests/test_roles.py`, `tests/test_migrations.py` (upgrade from 011 = fresh schema),
   `ehr/web/e2e/sessions_real.js`, `ehr/web/e2e/refresh_real.js`.
+  Imaging Center (migration 014, Phase 2A): `app/imaging.py` routes (patient/visit studies, raw-body upload, signed
+  image links bound to the session, remove with reason, replace), `app/storage.py` (S3-compatible via boto3, or a local
+  folder refused in production; no fallback), `app/dicom.py` (pydicom metadata, laterality from the file never
+  overridden, patient name/DOB compared with the chart then dropped, PNG preview), web `components/Imaging.tsx` (chart +
+  visit panels, side-by-side review) and `/imaging?id=` viewer. `tests/test_imaging.py` (incl. moto S3, 013 -> 014
+  upgrade), `ehr/web/e2e/imaging_real.js`. No DICOMweb/DIMSE yet.
+  PR 72 review: identity = structured PN (family + given per representation) + DOB, `match` only if all three agree,
+  any conflict -> `mismatch` (409 naming the fields, confirm to store), missing -> `incomplete`; field names only in
+  `identity_detail`; DICOM Patient ID unused. Removal: row 'deleted' + jobs in `imaging_object_cleanup` (same txn, durable
+  outbox), tried after commit, retried by `app.worker` (`app/imaging_cleanup.py`, back-off, admin task after 3 failures,
+  admin `GET/POST /imaging/storage/cleanup[/retry]`); `file_deletion` done/pending reported truthfully. Signing refused
+  while an image of the visit is 'uploading' (trigger `encounter_sign_waits_for_images`; image trigger locks the
+  encounter FOR SHARE). `tests/test_imaging_safety.py` (identity cases, deletion/retry/restart, 4 real-Postgres races).
+  PR 72 review 2: identity compared Unicode-aware (NFKC + casefold, combining marks kept: सीता != सती), one PN
+  representation at a time in the chart's script; accents-only or extra given words -> `uncertain` (needs confirming,
+  never a match). Confirmation = server-signed token from the 409 (file sha256 + patient + study + user/session +
+  findings) sent back as `X-Identity-Confirmation` + `X-Identity-Confirmation-Reason`; reason in `identity_detail` and
+  an audit row. One successor per image (unique index); `_finish` stores a replacement only if its original went
+  stored -> replaced in the same txn, else failed + cleanup + 409. Reads: `imaging_reads` history; images changing after
+  a read -> `read_outdated_at` + provider task, sign refused until a new read (`read_status` none/current/outdated).
+  `tests/test_imaging_review2.py`.
+  PR 72 review 3: `image_revision` per study (bumped only by the image trigger) + `imaging_revisions` (what changed);
+  `PUT /imaging/{id}` needs the `image_revision` the viewer showed (row locked, compared in the same txn; stale ->
+  409 `images_changed` with the changes; viewer keeps the text and needs an explicit re-review box); one review event
+  per revision in `imaging_reads` (`kind` read | no_images), so identical words after a re-review are allowed; all
+  images removed -> `POST /imaging/{id}/resolve-no-images` (provider, reason) = `resolved_no_images`, then signing
+  works. `tests/test_imaging_reads.py`.
+  PR 72 final round: reads / resolution / removal / identity reasons trimmed (Unicode whitespace + zero-width, `app/textcheck.py`)
+  before length checks, stored trimmed; DB `imaging_text_ok` refuses blank or untrimmed new text (pre-014 reads kept).
+  `tests/test_imaging_text.py`.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,

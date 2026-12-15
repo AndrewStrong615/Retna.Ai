@@ -128,17 +128,18 @@ export async function signOut(everywhere = false) {
 
 // background: a request the page makes on its own (a poll). The server does not count it as the person working, so a
 // screen left open does not keep the session alive past the idle timeout.
-export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; auth?: string; background?: boolean } = {}, retried = false): Promise<T> {
+// raw: a file sent as the request body as it is (imaging uploads), with its Content-Type `type`.
+export async function api<T = any>(path: string, opts: { method?: string; body?: unknown; auth?: string; background?: boolean; raw?: Blob; type?: string; headers?: Record<string, string> } = {}, retried = false): Promise<T> {
   const bearer = opts.auth ?? token();
   if (DEMO) return demoApi(path, opts.method ?? (opts.body ? "POST" : "GET"), opts.body, bearer).catch((e) => {
     if (e.message === "not signed in" && location.pathname !== BASE + "/") go("/");
     throw e;
   });
   const res = await fetch("/api" + path, {
-    method: opts.method ?? (opts.body ? "POST" : "GET"),
-    headers: { "Content-Type": "application/json", "X-Requested-With": "aetheris",
-      ...(opts.background ? { "X-Aetheris-Background": "1" } : {}), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
-    body: opts.body ? JSON.stringify(opts.body) : undefined,
+    method: opts.method ?? (opts.body || opts.raw ? "POST" : "GET"),
+    headers: { "Content-Type": opts.raw ? opts.type ?? "application/octet-stream" : "application/json", "X-Requested-With": "aetheris",
+      ...(opts.background ? { "X-Aetheris-Background": "1" } : {}), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...(opts.headers ?? {}) },
+    body: opts.raw ?? (opts.body ? JSON.stringify(opts.body) : undefined),
   });
   if (res.status === 401 && opts.auth === undefined && typeof window !== "undefined" && !onLogin()) {
     const fresh = retried ? false : await refreshSession();
@@ -151,7 +152,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const d = data?.detail;
-    throw Object.assign(new Error(typeof d === "string" ? d : d?.problems?.join("; ") ?? JSON.stringify(d ?? res.statusText)),
+    throw Object.assign(new Error(typeof d === "string" ? d : d?.message ?? d?.problems?.join("; ") ?? JSON.stringify(d ?? res.statusText)),
       { status: res.status, detail: d });
   }
   return data as T;

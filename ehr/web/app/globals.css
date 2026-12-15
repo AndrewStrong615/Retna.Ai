@@ -90,3 +90,21 @@ pre { white-space: pre-wrap; background: var(--bg); padding: 10px; border-radius
 details summary { cursor: pointer; min-height: 40px; display: flex; align-items: center; }
 .timeline .ev { border-left: 3px solid var(--line); padding: 4px 0 12px 14px; position: relative; }
 .timeline .ev::before { content: ""; position: absolute; left: -7px; top: 9px; width: 11px; height: 11px; border-radius: 50%; background: var(--brand); }
+/* Imaging Center (Phase 2A): the eye is the loudest thing on every study and image. */
+.eyetag { display: inline-block; font-weight: 800; font-size: 13px; border-radius: 6px; padding: 1px 7px; border: 2px solid currentColor; white-space: nowrap; }
+.eyetag.big { font-size: 16px; padding: 2px 9px; }
+.eyetag.od { color: #0b5cad; } .eyetag.os { color: #8a3b00; } .eyetag.ou { color: #4b2a8a; } .eyetag.unk { color: var(--warn); border-style: dashed; }
+.study { border-top: 1px solid var(--line); padding: 10px 0; } .study.current { background: #f3f8ff; margin: 0 -8px; padding: 10px 8px; border-radius: 10px; }
+.studydate { font-weight: 700; margin-top: 2px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 8px; }
+.tiles.big { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.tile { margin: 0; border: 1px solid var(--line); border-radius: 10px; padding: 6px; background: #fff; }
+.tile img { width: 100%; height: auto; display: block; border-radius: 6px; background: #000; }
+.tile.gone { color: var(--muted); font-size: 13px; }
+.cmp { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.cmphead { margin-bottom: 6px; font-size: 15px; }
+.imaging input[type=checkbox] { width: 20px; height: 20px; min-height: 0; }
+/* side-by-side review opens over the page, full width, so the images are large even from the narrow visit column */
+.compare { position: fixed; inset: 4vh 4vw; z-index: 60; overflow: auto; background: #fff; border: 1px solid var(--line);
+  border-radius: 14px; padding: 16px; box-shadow: 0 20px 60px rgba(0, 0, 0, .25); }
+.imaging td, .split aside td { overflow-wrap: anywhere; }
