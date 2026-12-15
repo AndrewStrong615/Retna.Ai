@@ -155,7 +155,8 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact }
 // out of date (kept in the history, never shown as the current read) and a provider must re-review.
 export const ReadPill = ({ s }: { s: any }) => s.read_status === "current" ? <span className="pill" title={s.interpretation}>read by {s.reviewed_by_name ?? "provider"}</span>
   : s.read_status === "outdated" ? <span className="pill bad" title={`${s.read_outdated_reason}. The earlier read is kept in the history.`}>read out of date: re-review needed</span>
-    : <span className="pill warn">not read</span>;
+    : s.read_status === "resolved_no_images" ? <span className="pill" title={s.no_images_reason}>no images left: closed without a read</span>
+      : <span className="pill warn">not read</span>;
 
 function ctypeOf(f: File) {
   if (f.type === "image/jpeg" || f.type === "image/png" || f.type === "application/dicom") return f.type;

@@ -83,8 +83,11 @@ from pydicom.uid import generate_uid
 u = generate_uid()   # both DICOM files belong to the same DICOM study
 open(sys.argv[1], 'wb').write(dcm(image_lat='R', name=sys.argv[3] + '^Iris', dob=sys.argv[4], study=u))
 open(sys.argv[2], 'wb').write(png(77, 64))
-open(sys.argv[5], 'wb').write(dcm(image_lat='R', name=sys.argv[3] + '^Irene', dob=sys.argv[4], study=u))`,
-  path.join(tmp, 'prior.dcm'), path.join(tmp, 'today.png'), last, dob, path.join(tmp, 'wrong_given.dcm')],
+open(sys.argv[5], 'wb').write(dcm(image_lat='R', name=sys.argv[3] + '^Irene', dob=sys.argv[4], study=u))
+open(sys.argv[6], 'wb').write(png(78, 64))
+open(sys.argv[7], 'wb').write(png(79, 64))`,
+  path.join(tmp, 'prior.dcm'), path.join(tmp, 'today.png'), last, dob, path.join(tmp, 'wrong_given.dcm'),
+  path.join(tmp, 'late.png'), path.join(tmp, 'gone.png')],
   { cwd: path.join(__dirname, '..', '..', 'backend') });
 }
 const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((x) => x.complete && x.naturalWidth > 0));
@@ -193,7 +196,8 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
 
     // 6b. the provider reads the prior study; then, in the browser, confirms the mismatching file with a reason.
     // The warning is for THAT file: choosing another file clears it. Storing it makes the earlier read out of date.
-    const rd = await api(`/imaging/${prior.study_id}`, { method: 'PUT', token: prov, body: { interpretation: 'Normal disc and macula (e2e)' } });
+    const rev0 = (await api(`/imaging/${prior.study_id}`, { method: 'GET', token: prov })).image_revision;
+    const rd = await api(`/imaging/${prior.study_id}`, { method: 'PUT', token: prov, body: { interpretation: 'Normal disc and macula (e2e)', image_revision: rev0 } });
     check(rd.interpretation === 'Normal disc and macula (e2e)', 'the prior study is read');
     await page.goto(`${WEB}/visit?id=${enc.encounter_id}`);
     await page.waitForSelector('text=Imaging · this visit and prior');
@@ -219,11 +223,43 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     await page.goto(`${WEB}/imaging?id=${prior.study_id}`);
     await page.waitForSelector('text=read out of date: re-review needed');
     check((await page.innerText('body')).includes('an image was added after the read'), 'the viewer says the read is out of date, and why');
-    await page.getByLabel('Read', { exact: true }).fill('Normal disc and macula; second image agrees (e2e)');
+    const typed = 'Normal disc and macula (e2e)';   // the same words as the first read: allowed for a new image set
+    await page.getByLabel('Read', { exact: true }).fill(typed);
+    // 6c. while the provider reads, the technician adds an image: the save is refused, the typed text stays, the
+    // change is named, the images refresh, and saving needs an explicit re-review
+    await api(`/imaging/${prior.study_id}/instances?eye=OD`, { token: tech, raw: fs.readFileSync(path.join(tmp, 'late.png')), type: 'image/png' });
+    await page.click('button:has-text("Save read")');
+    await page.waitForSelector('text=Your review was not saved');
+    const stale = await page.innerText('body');
+    check(stale.includes('Image added') && await page.getByLabel('Read', { exact: true }).inputValue() === typed
+      && await page.locator('.tiles.big > div').count() === 3,
+      'a save against changed images is refused: the change is named, the typed text kept, the new image shown');
+    check(sql(`SELECT count(*) AS n FROM imaging_reads WHERE study_id = ${lit(prior.study_id)}`)[0].n === 1, 'nothing was recorded by the stale save');
+    check(await page.locator('button:has-text("Save read")').isDisabled(), 'saving again needs the explicit re-review box');
+    await page.getByLabel('I have reviewed the images as they are now').check();
     await page.click('button:has-text("Save read")');
     await page.waitForSelector('text=Read recorded.');
     const after = await page.innerText('body');
-    check(!after.includes('read out of date') && after.includes('Read history (2)'), 'the re-review is the current read; the first read stays in the history');
+    const reads = sql(`SELECT interpretation, image_revision FROM imaging_reads WHERE study_id = ${lit(prior.study_id)} ORDER BY image_revision`);
+    check(!after.includes('read out of date') && after.includes('Read history (2)') && reads.length === 2
+      && reads[0].interpretation === typed && reads[1].interpretation === typed && +reads[1].image_revision > +reads[0].image_revision,
+      'the same words recorded again after a real re-review: a separate review of the new image set; the first stays in the history');
+
+    // 6d. every image of a read study removed: the provider closes it without a read, with a reason, and the visit can sign
+    const lone = await api(`/patients/${A.patient_id}/imaging`, { token: tech, body: { kind: 'fundus_photo', eye: 'OS' } });
+    const lst = await api(`/imaging/${lone.study_id}/instances?eye=OS`, { token: tech, raw: fs.readFileSync(path.join(tmp, 'gone.png')), type: 'image/png' });
+    await api(`/imaging/${lone.study_id}`, { method: 'PUT', token: prov, body: { interpretation: 'Normal (e2e)', image_revision: lst.image_revision } });
+    await api(`/imaging/instances/${lst.instances[0].instance_id}/remove`, { token: prov, body: { reason: 'wrong patient (e2e)' } });
+    await page.goto(`${WEB}/imaging?id=${lone.study_id}`);
+    await page.waitForSelector('text=No images left: close without a read');
+    check(await page.locator('button:has-text("Save read")').count() === 0, 'with no image left there is no read form, only the resolution');
+    await page.getByLabel('Reason for closing without a read').fill('Image filed to the wrong patient; none taken (e2e)');
+    await page.click('button:has-text("Close study without a read")');
+    await page.waitForSelector('text=Study closed without a read.');
+    const lr = sql(`SELECT kind, interpretation, reason FROM imaging_reads WHERE study_id = ${lit(lone.study_id)} ORDER BY image_revision`);
+    check(lr.length === 2 && lr[0].interpretation === 'Normal (e2e)' && lr[1].kind === 'no_images' && lr[1].interpretation === null
+      && (await page.innerText('body')).includes('no images left: closed without a read'),
+      'resolution recorded as its own event; the earlier read kept; no read made up');
 
     // 7. removal: the record keeps the row, the file is deleted from storage and that is confirmed, links stop working
     const todayIid = sql(`SELECT i.instance_id FROM imaging_instances i JOIN imaging_studies s USING (study_id)

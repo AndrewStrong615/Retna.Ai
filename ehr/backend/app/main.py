@@ -1328,24 +1328,17 @@ def order_imaging(encounter_id: UUID, body: ImagingIn, user=Depends(auth.current
 
 class ReadIn(BaseModel):
     interpretation: str = Field(min_length=1, max_length=2000)
+    image_revision: int = Field(ge=0)   # the image set the viewer showed (GET /imaging/{id} -> image_revision)
 
 
 @app.put("/imaging/{study_id}")
 def interpret_imaging(study_id: UUID, body: ReadIn, user=Depends(auth.require_role("provider")), conn=conn_for):
-    """The provider's read of the study (needed to bill 92134/92133/92250). A current read is never overwritten. If
-    the study's images changed after the read, the read is out of date and this records the re-review as a new read
-    (the earlier one stays in imaging_reads, with the images it covered). The database enforces the same rules."""
-    s = conn.execute("SELECT i.interpretation, i.read_outdated_at, e.status FROM imaging_studies i LEFT JOIN encounters e "
-                     "ON e.encounter_id = i.encounter_id WHERE study_id = %s", (study_id,)).fetchone()
-    if not s:
-        raise HTTPException(404, "study not found")
-    if s["status"] in ("signed", "billed"):
-        raise HTTPException(409, "visit signed: add an amendment to the note")
-    if s["interpretation"] and s["read_outdated_at"] is None:   # a current read is part of the record
-        raise HTTPException(409, "study already read (and its images have not changed since): add an amendment to the "
-                                 "note")
-    return conn.execute("UPDATE imaging_studies SET interpretation = %s, reviewed_by = %s, reviewed_at = now() "
-                        "WHERE study_id = %s RETURNING *", (body.interpretation, user["sub"], study_id)).fetchone()
+    """The provider's read of the study (needed to bill 92134/92133/92250), recorded against the exact image set the
+    viewer showed: if any image was added, removed or replaced since (another revision), nothing is saved and the 409
+    lists what changed. One review per image set; after a change, a new review (even with the same words) is a new
+    event, and the earlier one stays in imaging_reads. The database enforces the same rules."""
+    from . import imaging
+    return imaging.review(conn, user, study_id, body.image_revision, interpretation=body.interpretation)
 
 
 def _open_encounter(conn, encounter_id):

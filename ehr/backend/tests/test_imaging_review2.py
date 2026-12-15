@@ -191,7 +191,8 @@ def sign_api(c, h, eid):
 
 
 def read(c, h, sid, text):
-    return c.put(f"/imaging/{sid}", headers=h["provider"], json={"interpretation": text})
+    rev = c.get(f"/imaging/{sid}", headers=h["provider"]).json()["image_revision"]   # the set the viewer showed
+    return c.put(f"/imaging/{sid}", headers=h["provider"], json={"interpretation": text, "image_revision": rev})
 
 
 def test_read_goes_out_of_date_and_needs_a_new_read(env, h, ada):
@@ -224,6 +225,9 @@ def test_read_goes_out_of_date_and_needs_a_new_read(env, h, ada):
     assert len(s["reads"][1]["instance_ids"]) == 2
     # the database itself refuses to overwrite a current read, also bypassing the API
     t = Tx(clinic, prov).run(("UPDATE imaging_studies SET interpretation = 'changed' WHERE study_id = %s", (sid,)))
+    assert isinstance(t.finish().error, psycopg.errors.CheckViolation)
+    t = Tx(clinic, prov).run(("UPDATE imaging_studies SET interpretation = 'changed', read_revision = image_revision "
+                              "WHERE study_id = %s", (sid,)))                 # nor as a new review of the same set
     assert isinstance(t.finish().error, psycopg.errors.CheckViolation)
     r = sign_api(c, h, eid)
     assert r.status_code == 200, r.text

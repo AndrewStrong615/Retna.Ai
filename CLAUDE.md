@@ -476,6 +476,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   stored -> replaced in the same txn, else failed + cleanup + 409. Reads: `imaging_reads` history; images changing after
   a read -> `read_outdated_at` + provider task, sign refused until a new read (`read_status` none/current/outdated).
   `tests/test_imaging_review2.py`.
+  PR 72 review 3: `image_revision` per study (bumped only by the image trigger) + `imaging_revisions` (what changed);
+  `PUT /imaging/{id}` needs the `image_revision` the viewer showed (row locked, compared in the same txn; stale ->
+  409 `images_changed` with the changes; viewer keeps the text and needs an explicit re-review box); one review event
+  per revision in `imaging_reads` (`kind` read | no_images), so identical words after a re-review are allowed; all
+  images removed -> `POST /imaging/{id}/resolve-no-images` (provider, reason) = `resolved_no_images`, then signing
+  works. `tests/test_imaging_reads.py`.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,

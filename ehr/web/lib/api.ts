@@ -152,7 +152,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     const d = data?.detail;
-    throw Object.assign(new Error(typeof d === "string" ? d : d?.problems?.join("; ") ?? JSON.stringify(d ?? res.statusText)),
+    throw Object.assign(new Error(typeof d === "string" ? d : d?.message ?? d?.problems?.join("; ") ?? JSON.stringify(d ?? res.statusText)),
       { status: res.status, detail: d });
   }
   return data as T;

@@ -299,6 +299,18 @@ removed), the database marks the read out of date (`read_outdated_at`, `read_out
 the history. The API shows `read_status` none / current / outdated and the history (`reads`); a signed visit's images
 and reads cannot change.
 
+Image-set revisions (PR 72 review 3): every change to a study's stored images bumps `image_revision` and is listed in
+`imaging_revisions` (what changed, which image, when). A read is saved only against the revision the viewer showed
+(`{"interpretation": ..., "image_revision": n}`): the study row is locked and the revision compared in the same
+transaction (image changes lock the same row), so a read can never be recorded against images the provider did not
+see; a stale save gets 409 `images_changed` listing the changes, and the viewer keeps the typed text, refreshes the
+images and requires "I have reviewed the images as they are now" before saving again. Each review is its own event in
+`imaging_reads` (one per image revision, with reviewer, time and image ids), so the same words may be recorded again
+for a new image set. When every image of a read study is removed, the provider closes it without a read
+(`POST /imaging/{study_id}/resolve-no-images`, reason 5-500 characters, provider only, audited): `read_status`
+`resolved_no_images`, the earlier read and the removal reasons stay, no read is made up, and only then can the visit
+sign. A study read at the device with nothing ever uploaded (revision 0) can still be read as before.
+
 Signing and images: a visit is signed with exactly the images stored at that moment. Signing is refused while an image
 of the visit is still uploading ("wait until it is stored, then sign"); once signed, nothing can be added, finish
 uploading, be replaced or removed. The database enforces it race-free (the image trigger locks the encounter row FOR

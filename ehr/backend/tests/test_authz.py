@@ -55,6 +55,7 @@ POLICY = {
     ("POST", "/encounters/{encounter_id}/prescriptions"): {"provider"},
     ("POST", "/encounters/{encounter_id}/imaging"): {"provider", "technician"},
     ("PUT", "/imaging/{study_id}"): {"provider"},
+    ("POST", "/imaging/{study_id}/resolve-no-images"): {"provider"},
     ("GET", "/patients/{patient_id}/imaging"): CLIN,                 # Imaging Center (Phase 2A, app/imaging.py)
     ("POST", "/patients/{patient_id}/imaging"): {"provider", "technician"},
     ("GET", "/imaging/{study_id}"): CLIN,
@@ -202,7 +203,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/prior-auths"): {"cpt_code": "67028"},
         ("POST", "/encounters/{encounter_id}/prescriptions"): {"kind": "glasses", "od": {"sph": 0}, "os": {"sph": 0}},
         ("POST", "/encounters/{encounter_id}/imaging"): {"kind": "oct_macula", "eye": "OD"},
-        ("PUT", "/imaging/{study_id}"): {"interpretation": "x"},
+        ("PUT", "/imaging/{study_id}"): {"interpretation": "x", "image_revision": 0},
+        ("POST", "/imaging/{study_id}/resolve-no-images"): {"reason": "no images left", "image_revision": 0},
         ("POST", "/patients/{patient_id}/imaging"): {"kind": "fundus_photo", "eye": "OD"},
         ("POST", "/imaging/instances/{instance_id}/remove"): {"reason": "entered in error"},
         ("POST", "/recalls/{recall_id}/schedule"): {"starts_at": when},

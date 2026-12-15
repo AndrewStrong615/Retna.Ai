@@ -8,6 +8,8 @@ metadata, short-lived signed image links, removal and replacement. Routes:
   POST /imaging/instances/{id}/links       signed links to view / download one image (IMAGING_LINK_SECONDS)  view roles
   GET  /imaging/content/{token}            the bytes, for a valid link of a still-open session          (the link)
   POST /imaging/instances/{id}/remove      entered in error: row kept, file deletion queued + tried      provider, admin
+  POST /imaging/{study_id}/resolve-no-images   every image of a read study removed: close without a read  provider
+  (PUT /imaging/{study_id}, the read, is in main.py: both go through review() below)
   GET  /imaging/storage/cleanup            files not yet confirmed deleted from storage                 admin
   POST /imaging/storage/cleanup/retry      retry those deletions now                                    admin
 
@@ -18,7 +20,8 @@ name or birth date disagrees with the chart (or only nearly matches) is refused 
 with a reason (a server-signed confirmation bound to file, patient, study, user and finding); nothing is added to or
 removed from a signed visit's study, and a visit cannot be signed while one of its images is still uploading. An image
 has at most one replacement. An upload is not a read: studies stay "not read" until a provider records one, and a read
-goes out of date (re-review needed, signing refused) when the study's images change after it.
+goes out of date (re-review needed, signing refused) when the study's images change after it. A review is saved only
+against the image revision the viewer showed (stale -> 409 naming the changes).
 """
 import datetime as dt
 import uuid
@@ -31,6 +34,7 @@ import psycopg
 from fastapi import Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
+from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import audit, auth, config, db, dicom, imaging_cleanup, storage
@@ -117,21 +121,76 @@ def studies(conn, where, params):
         by.setdefault(i["study_id"], []).append(_public(i))
     reads = {}
     for r in conn.execute("SELECT r.*, u.full_name AS reviewed_by_name FROM imaging_reads r LEFT JOIN users u "
-                          "ON u.user_id = r.reviewed_by WHERE r.study_id = ANY(%s) ORDER BY r.recorded_at, r.read_id",
+                          "ON u.user_id = r.reviewed_by WHERE r.study_id = ANY(%s) ORDER BY r.image_revision, r.read_id",
                           ([r["study_id"] for r in rows],)).fetchall():
         reads.setdefault(r["study_id"], []).append(r)
     audit.read(conn, "imaging_reads", [r for v in reads.values() for r in v], "read_id")
     return [{**s, "instances": by.get(s["study_id"], []), "status": _status(by.get(s["study_id"], [])),
-             "read": s["interpretation"] is not None and s["read_outdated_at"] is None,   # a CURRENT read
+             "read": read_status(s) == "current",   # a CURRENT read
              "read_status": read_status(s), "reads": reads.get(s["study_id"], [])} for s in rows]
 
 
 def read_status(s):
-    """'none' (never read), 'current' (the read covers the images stored now), 'outdated' (the images changed after
-    the read: re-review needed; the read stays in the history but is not current)."""
-    if s["interpretation"] is None:
+    """'none' (never reviewed), 'current' (a read covers the images stored now), 'outdated' (the images changed after
+    the last review: re-review needed; it stays in the history but is not current), 'resolved_no_images' (no image
+    is left and a provider closed the study without a read, with a reason)."""
+    if s["read_revision"] is None:
         return "none"
-    return "outdated" if s["read_outdated_at"] is not None else "current"
+    if s["read_outdated_at"] is not None:
+        return "outdated"
+    return "current" if s["interpretation"] is not None else "resolved_no_images"
+
+
+def review(conn, user, study_id, revision, interpretation=None, reason=None):
+    """Record one review event (a read, or a 'no images' resolution) against image revision `revision`. The study row
+    is locked first; an image change locks the same row, so the revision checked here is the one saved."""
+    s = conn.execute("SELECT s.*, e.status AS encounter_status FROM imaging_studies s LEFT JOIN encounters e "
+                     "ON e.encounter_id = s.encounter_id WHERE s.study_id = %s FOR UPDATE OF s", (study_id,)).fetchone()
+    if not s:
+        raise HTTPException(404, "study not found")
+    if s["encounter_status"] in ("signed", "billed"):
+        raise HTTPException(409, "visit signed: its imaging review cannot change (add an amendment to the note)")
+    if revision != s["image_revision"]:
+        changes = conn.execute("SELECT revision, instance_id, change, changed_at FROM imaging_revisions WHERE "
+                               "study_id = %s AND revision > %s ORDER BY revision", (study_id, revision)).fetchall()
+        words = ", ".join(f"an image {c['change']}" for c in changes) or "the images changed"
+        raise HTTPException(409, {
+            "code": "images_changed", "reviewed_revision": revision, "current_revision": s["image_revision"],
+            "changes": jsonable_encoder(changes),
+            "message": f"The images changed after you opened this study ({words}). Your review was not saved. Review the "
+                       "images as they are now, then save again; your text is kept."})
+    if read_status(s) in ("current", "resolved_no_images"):
+        raise HTTPException(409, {"code": "already_read", "message": "This image set was already reviewed by "
+                                  "another save; nothing was saved. Reload to see the current review."})
+    live = {r["status"] for r in conn.execute("SELECT status FROM imaging_instances WHERE study_id = %s",
+                                              (study_id,)).fetchall()}
+    if interpretation is not None and "stored" not in live and revision > 0:   # revision 0: read at the device
+        raise HTTPException(409, {"code": "no_images", "message": "No image of this study is left to read. If the "
+                                  "study has no valid images, close it without a read, giving the reason."})
+    if reason is not None and live & {"stored", "uploading"}:
+        raise HTTPException(409, {"code": "images_remain", "message": "This study still has images: read them "
+                                  "instead of closing it."})
+    if reason is not None and read_status(s) != "outdated":
+        raise HTTPException(409, {"code": "nothing_to_resolve", "message": "Only a study whose earlier review went "
+                                  "out of date can be closed without a read."})
+    conn.execute("UPDATE imaging_studies SET interpretation = %s, no_images_reason = %s, reviewed_by = %s, "
+                 "reviewed_at = now(), read_revision = image_revision WHERE study_id = %s AND image_revision = %s",
+                 (interpretation, reason, user["sub"], study_id, revision))
+    return studies(conn, "s.study_id = %s", (study_id,))[0]
+
+
+class ResolveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=5, max_length=500)
+    image_revision: int = Field(ge=0)
+
+
+@router.post("/imaging/{study_id}/resolve-no-images")
+def resolve_no_images(study_id: UUID, body: ResolveIn, user=Depends(auth.require_role("provider")), conn=conn_for):
+    """A study whose earlier read went out of date because every image was removed: the provider closes it without a
+    read, giving the reason (recorded as its own review event; the earlier read and the removal reasons stay). No
+    interpretation is made up, and signing stays blocked until this is done."""
+    return review(conn, user, study_id, body.image_revision, reason=body.reason)
 
 
 def _patient(conn, patient_id):

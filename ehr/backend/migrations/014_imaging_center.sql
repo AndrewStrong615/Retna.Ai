@@ -281,59 +281,116 @@ REVOKE ALL ON FUNCTION imaging_cleanup_due(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION imaging_cleanup_due(integer) TO ehr_worker;
 
 -- 3c. reads stay true to the images they covered ------------------------------------------------------------------
--- A provider's read (imaging_studies.interpretation, 003) describes the images stored when it was written. Every read
--- is kept in imaging_reads (append-only history, with the ids of those images). If the study's images change after
--- the read (an image stored, replaced or removed), the read is marked out of date on the study (read_outdated_at /
--- read_outdated_reason, set by the database itself), a provider task asks for a re-review, and the visit cannot be
--- signed until the provider reads it again. A current read is never overwritten; an out-of-date one is superseded by
--- the new read, and stays in the history. A signed visit's images cannot change (above), so its reads stay current.
+-- image_revision counts every change to a study's set of stored images (an image stored, replaced or removed); each
+-- change is listed in imaging_revisions. A review event (imaging_reads, append-only) is recorded against ONE revision:
+-- either a read (the physician's interpretation) or, when no image is left, an explicit "no images" resolution with a
+-- reason (no interpretation is made up). The API saves a review only if the revision the viewer showed is still the
+-- current one (checked under the study row lock; an image change takes the same lock), so a read can never be recorded
+-- against images the physician did not see. One review per revision: a second one for the same revision is refused;
+-- after a change, the same conclusion may be recorded again as a NEW review event. If the images change after a
+-- review, the database marks it out of date (read_outdated_at / read_outdated_reason), opens a provider task, and the
+-- visit cannot be signed until the provider reviews again. A signed visit's images cannot change (above), so its
+-- reviews stay current; the signed-visit lock (006) also freezes the study row.
 ALTER TABLE imaging_studies
+  ADD COLUMN image_revision integer NOT NULL DEFAULT 0,
+  ADD COLUMN read_revision integer,                     -- the revision the current review event covered
+  ADD COLUMN no_images_reason text CHECK (length(no_images_reason) BETWEEN 5 AND 500),
   ADD COLUMN read_outdated_at timestamptz,
   ADD COLUMN read_outdated_reason text CHECK (length(read_outdated_reason) <= 200),
-  ADD CHECK (read_outdated_at IS NULL OR interpretation IS NOT NULL),
-  ADD CHECK ((read_outdated_at IS NULL) = (read_outdated_reason IS NULL));
+  ADD CHECK (read_outdated_at IS NULL OR read_revision IS NOT NULL),
+  ADD CHECK ((read_outdated_at IS NULL) = (read_outdated_reason IS NULL)),
+  ADD CHECK (interpretation IS NULL OR no_images_reason IS NULL),
+  ADD CHECK (read_revision IS NULL OR interpretation IS NOT NULL OR no_images_reason IS NOT NULL);
+
+CREATE TABLE imaging_revisions (
+  clinic_id   uuid NOT NULL,
+  study_id    uuid NOT NULL,
+  revision    integer NOT NULL,
+  instance_id uuid NOT NULL REFERENCES imaging_instances,
+  change      text NOT NULL CHECK (change IN ('added', 'removed', 'replaced', 'added as a replacement')),
+  changed_at  timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (study_id, revision),
+  FOREIGN KEY (study_id, clinic_id) REFERENCES imaging_studies (study_id, clinic_id)
+);
 
 CREATE TABLE imaging_reads (
   read_id        uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   clinic_id      uuid NOT NULL,
   study_id       uuid NOT NULL,
-  interpretation text NOT NULL,
+  kind           text NOT NULL DEFAULT 'read' CHECK (kind IN ('read', 'no_images')),
+  interpretation text,
+  reason         text,
+  image_revision integer NOT NULL,   -- the image set reviewed
   reviewed_by    uuid REFERENCES users,
   reviewed_at    timestamptz,
-  instance_ids   uuid[],        -- the images stored when the read was recorded; NULL = read recorded before 014
+  instance_ids   uuid[],             -- the images stored at that revision; NULL = read recorded before 014
   recorded_at    timestamptz NOT NULL DEFAULT now(),
+  CHECK ((kind = 'read') = (interpretation IS NOT NULL AND reason IS NULL)),
+  CHECK ((kind = 'no_images') = (interpretation IS NULL AND reason IS NOT NULL)),
+  UNIQUE (study_id, image_revision),  -- one review per image set
   FOREIGN KEY (study_id, clinic_id) REFERENCES imaging_studies (study_id, clinic_id)
 );
 CREATE INDEX imaging_reads_study ON imaging_reads (study_id, recorded_at);
-INSERT INTO imaging_reads (clinic_id, study_id, interpretation, reviewed_by, reviewed_at, recorded_at)
-  SELECT clinic_id, study_id, interpretation, reviewed_by, reviewed_at, coalesce(reviewed_at, now())
+
+-- Existing reads (before 014) cover revision 0 (the images then are not known). No trigger or audit for a backfill.
+ALTER TABLE imaging_studies DISABLE TRIGGER encounter_locked;
+ALTER TABLE imaging_studies DISABLE TRIGGER audit;
+UPDATE imaging_studies SET read_revision = 0 WHERE interpretation IS NOT NULL;
+ALTER TABLE imaging_studies ENABLE TRIGGER encounter_locked;
+ALTER TABLE imaging_studies ENABLE TRIGGER audit;
+INSERT INTO imaging_reads (clinic_id, study_id, interpretation, image_revision, reviewed_by, reviewed_at, recorded_at)
+  SELECT clinic_id, study_id, interpretation, 0, reviewed_by, reviewed_at, coalesce(reviewed_at, now())
   FROM imaging_studies WHERE interpretation IS NOT NULL;
 
-CREATE FUNCTION imaging_read_rules() RETURNS trigger LANGUAGE plpgsql AS $$
+-- Owner rights: the history rows are written only here (the API role may read them, never write them).
+CREATE FUNCTION imaging_read_rules() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
   IF TG_OP = 'INSERT' THEN
-    IF NEW.interpretation IS NOT NULL OR NEW.read_outdated_at IS NOT NULL THEN
-      RAISE EXCEPTION 'a study is read after its images are stored, not when it is created'
+    IF NEW.interpretation IS NOT NULL OR NEW.read_revision IS NOT NULL OR NEW.no_images_reason IS NOT NULL
+       OR NEW.read_outdated_at IS NOT NULL OR NEW.image_revision <> 0 THEN
+      RAISE EXCEPTION 'a study is reviewed after its images are stored, not when it is created'
         USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
   END IF;
-  IF NEW.interpretation IS NOT DISTINCT FROM OLD.interpretation THEN
-    IF (NEW.reviewed_by, NEW.reviewed_at) IS DISTINCT FROM (OLD.reviewed_by, OLD.reviewed_at)
+  -- the image revision moves only by one, only from the image trigger below
+  IF NEW.image_revision IS DISTINCT FROM OLD.image_revision
+     AND (NEW.image_revision <> OLD.image_revision + 1 OR pg_trigger_depth() < 2) THEN
+    RAISE EXCEPTION 'a study''s image revision is kept by the database' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.read_revision IS NOT DISTINCT FROM OLD.read_revision THEN   -- not a new review event
+    IF (NEW.interpretation, NEW.no_images_reason, NEW.reviewed_by, NEW.reviewed_at)
+       IS DISTINCT FROM (OLD.interpretation, OLD.no_images_reason, OLD.reviewed_by, OLD.reviewed_at)
        OR (OLD.read_outdated_at IS NOT NULL AND NEW.read_outdated_at IS DISTINCT FROM OLD.read_outdated_at) THEN
-      RAISE EXCEPTION 'who read a study, when, and an out-of-date mark change only with a new read'
-        USING ERRCODE = 'check_violation';
+      RAISE EXCEPTION 'this study''s review is current for its images: it cannot be changed (add an amendment to the '
+        'note)' USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
   END IF;
-  IF NEW.interpretation IS NULL OR (OLD.interpretation IS NOT NULL AND OLD.read_outdated_at IS NULL) THEN
-    RAISE EXCEPTION 'this study''s read is current: it cannot be changed or removed (add an amendment to the note)'
-      USING ERRCODE = 'check_violation';
+  -- a new review event
+  IF OLD.read_revision IS NOT NULL AND OLD.read_outdated_at IS NULL THEN
+    RAISE EXCEPTION 'this study was already reviewed for its current images' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.read_revision IS DISTINCT FROM NEW.image_revision OR NEW.reviewed_by IS NULL OR NEW.reviewed_at IS NULL THEN
+    RAISE EXCEPTION 'a review covers the study''s current images, with who and when' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.interpretation IS NULL THEN
+    IF NEW.no_images_reason IS NULL OR EXISTS (SELECT 1 FROM imaging_instances WHERE study_id = NEW.study_id
+                                                AND status IN ('stored', 'uploading')) THEN
+      RAISE EXCEPTION 'a study may be closed without a read only when no image is left, with a reason'
+        USING ERRCODE = 'check_violation';
+    END IF;
+  ELSIF NEW.no_images_reason IS NOT NULL
+        OR (NEW.image_revision > 0       -- revision 0 = nothing was ever uploaded: read at the device, as before
+            AND NOT EXISTS (SELECT 1 FROM imaging_instances WHERE study_id = NEW.study_id AND status = 'stored')) THEN
+    RAISE EXCEPTION 'a read needs stored images once images were uploaded' USING ERRCODE = 'check_violation';
   END IF;
   NEW.read_outdated_at := NULL;
   NEW.read_outdated_reason := NULL;
-  INSERT INTO imaging_reads (clinic_id, study_id, interpretation, reviewed_by, reviewed_at, instance_ids)
-  VALUES (NEW.clinic_id, NEW.study_id, NEW.interpretation, NEW.reviewed_by, NEW.reviewed_at,
+  INSERT INTO imaging_reads (clinic_id, study_id, kind, interpretation, reason, image_revision, reviewed_by,
+                             reviewed_at, instance_ids)
+  VALUES (NEW.clinic_id, NEW.study_id, CASE WHEN NEW.interpretation IS NULL THEN 'no_images' ELSE 'read' END,
+          NEW.interpretation, NEW.no_images_reason, NEW.read_revision, NEW.reviewed_by, NEW.reviewed_at,
           ARRAY(SELECT instance_id FROM imaging_instances WHERE study_id = NEW.study_id AND status = 'stored'
                 ORDER BY created_at, instance_id));
   UPDATE tasks SET status = 'done', done_at = now()
@@ -344,26 +401,36 @@ END $$;
 CREATE TRIGGER imaging_read_rules BEFORE INSERT OR UPDATE ON imaging_studies
   FOR EACH ROW EXECUTE FUNCTION imaging_read_rules();
 
-CREATE FUNCTION imaging_read_outdated() RETURNS trigger LANGUAGE plpgsql AS $$
-DECLARE s record; why text;
+-- Every change to the stored image set: next revision, what changed, and an out-of-date mark on the review.
+CREATE FUNCTION imaging_set_changed() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE s record; what text; why text; fresh boolean;
 BEGIN
-  why := CASE WHEN OLD.status = 'stored' AND NEW.status = 'replaced' THEN 'an image was replaced after the read'
-              WHEN OLD.status = 'stored' THEN 'an image was removed after the read'
-              WHEN NEW.replaces_instance_id IS NOT NULL THEN 'an image was replaced after the read'
-              ELSE 'an image was added after the read' END;
-  UPDATE imaging_studies SET read_outdated_at = now(), read_outdated_reason = why
-   WHERE study_id = NEW.study_id AND interpretation IS NOT NULL AND read_outdated_at IS NULL
-   RETURNING clinic_id, patient_id, encounter_id INTO s;
-  IF FOUND THEN
+  SELECT read_revision IS NOT NULL AND read_outdated_at IS NULL INTO fresh
+    FROM imaging_studies WHERE study_id = NEW.study_id FOR UPDATE;
+  what := CASE WHEN OLD.status = 'stored' AND NEW.status = 'replaced' THEN 'replaced'
+               WHEN OLD.status = 'stored' THEN 'removed'
+               WHEN NEW.replaces_instance_id IS NOT NULL THEN 'added as a replacement'
+               ELSE 'added' END;
+  why := CASE what WHEN 'removed' THEN 'an image was removed after the read'
+                   WHEN 'added' THEN 'an image was added after the read'
+                   ELSE 'an image was replaced after the read' END;
+  UPDATE imaging_studies SET image_revision = image_revision + 1,
+         read_outdated_at = CASE WHEN fresh THEN now() ELSE read_outdated_at END,
+         read_outdated_reason = CASE WHEN fresh THEN why ELSE read_outdated_reason END
+   WHERE study_id = NEW.study_id
+   RETURNING clinic_id, patient_id, encounter_id, image_revision INTO s;
+  INSERT INTO imaging_revisions (clinic_id, study_id, revision, instance_id, change)
+  VALUES (s.clinic_id, NEW.study_id, s.image_revision, NEW.instance_id, what);
+  IF fresh THEN
     INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, role, detail)
     VALUES (s.clinic_id, s.patient_id, s.encounter_id, 'clinical', 'Imaging changed after it was read: re-review',
-            'provider', 'study ' || NEW.study_id || ': ' || why || '; read it again (the earlier read is kept)');
+            'provider', 'study ' || NEW.study_id || ': ' || why || '; review it again (the earlier review is kept)');
   END IF;
   RETURN NULL;
 END $$;
-CREATE TRIGGER imaging_read_outdated AFTER UPDATE OF status ON imaging_instances
+CREATE TRIGGER imaging_set_changed AFTER UPDATE OF status ON imaging_instances
   FOR EACH ROW WHEN ((OLD.status = 'stored') IS DISTINCT FROM (NEW.status = 'stored'))
-  EXECUTE FUNCTION imaging_read_outdated();
+  EXECUTE FUNCTION imaging_set_changed();
 
 -- 4./5. audit, tenancy, grants --------------------------------------------------------------------------------------
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON imaging_series
@@ -375,14 +442,15 @@ CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON imaging_object_cleanup
 CREATE TRIGGER audit AFTER INSERT OR UPDATE OR DELETE ON imaging_reads
   FOR EACH ROW EXECUTE FUNCTION audit_write('read_id');
 DO $$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['imaging_series', 'imaging_instances', 'imaging_object_cleanup', 'imaging_reads'] LOOP
+  FOREACH t IN ARRAY ARRAY['imaging_series', 'imaging_instances', 'imaging_object_cleanup', 'imaging_reads',
+                         'imaging_revisions'] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('CREATE POLICY tenant ON %I USING (clinic_id = current_clinic()) '
                    'WITH CHECK (clinic_id = current_clinic())', t);
   END LOOP;
 END $$;
 GRANT SELECT, INSERT, UPDATE ON imaging_series, imaging_instances TO ehr_app;
-GRANT SELECT, INSERT ON imaging_reads TO ehr_app;   -- reads are history: never updated or deleted
+GRANT SELECT ON imaging_reads, imaging_revisions TO ehr_app;   -- history, written only by the triggers
 -- cleanup jobs: written only by the trigger; the API and the worker may record attempts, nothing else (no DELETE)
 GRANT SELECT, UPDATE (status, attempts, next_attempt_at, last_attempt_at, last_error, alerted, done_at)
   ON imaging_object_cleanup TO ehr_app, ehr_worker;

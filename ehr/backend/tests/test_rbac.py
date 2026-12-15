@@ -86,7 +86,7 @@ def test_other_clinic_sees_nothing(day):
     eid, pid, cid = day["eid"], day["pid"], day["claim"]
     assert c.get(f"/patients/{pid}", headers=o["provider"]).status_code == 404
     assert c.get(f"/encounters/{eid}", headers=o["provider"]).status_code == 404          # notes, findings, imaging
-    assert c.put(f"/imaging/{day['study']}", headers=o["provider"], json={"interpretation": "x"}).status_code == 404
+    assert c.put(f"/imaging/{day['study']}", headers=o["provider"], json={"interpretation": "x", "image_revision": 0}).status_code == 404
     assert c.post(f"/encounters/{eid}/prescriptions", headers=o["provider"],
                   json={"kind": "glasses", "od": {"sph": 0}, "os": {"sph": 0}}).status_code == 404
     assert c.post(f"/encounters/{eid}/amend", headers=o["provider"], json={"text": "x"}).status_code == 404
