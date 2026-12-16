@@ -24,6 +24,11 @@ DRUG_DISEASE = {
 }
 
 
+def _rid(rec: dict, col: str, fallback) -> str:
+    """Short stable id of the chart record behind an alert (its primary key; no patient data)."""
+    return str(rec.get(col) or fallback or "-").replace("-", "")[:12]
+
+
 def _matches_allergy(drug: str, substance: str) -> bool:
     d, s = drug.lower(), substance.lower().strip()
     if s and s in d:
@@ -36,11 +41,21 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
            today: dt.date | None = None) -> list[dict]:
     """meds: drafts from this visit ({"name": ...}). Returns [{id, severity, message, source}]."""
     out = []
+    seen: dict[str, int] = {}
     for m in meds:
         name = m["name"]
+        # Identity of a medication line = its drug name + its occurrence among same-named lines (#1, #2): two lines of
+        # the same drug are two lines (a reorder renumbers and asks again, never silently moves a confirmation).
+        key = name.lower().strip()[:40]
+        seen[key] = n = seen.get(key, 0) + 1
         for a in allergies:
             if _matches_allergy(name, a["substance"]):
-                out.append({"id": f"cds:allergy:{name.lower()}", "severity": "stop",
+                # Identity of an alert = type + medication line + the SOURCE RECORD (allergy_id), so two allergy
+                # records that hit the same drug are two alerts. `bound` is everything the physician reviewed: the
+                # whole medication line, the allergy record's content and the rule version.
+                out.append({"id": f"cds:allergy:{key}#{n}:{_rid(a, 'allergy_id', a['substance'])}", "severity": "stop",
+                            "bound": {"med": m, "record": {k: a.get(k) for k in ("substance", "reaction", "severity")},
+                                      "rules": RULES_VERSION},
                             "message": f"{name}: documented allergy to {a['substance']}"
                                        + (f" ({a['reaction']})" if a.get("reaction") else ""),
                             "source": f"allergy list, recorded {str(a['recorded_at'])[:10]}; {RULES_VERSION}"})
@@ -48,7 +63,9 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
             if frag in name.lower():
                 for p in problems:
                     if p.get("status", "active") == "active" and str(p.get("code") or "").startswith(prefixes):
-                        out.append({"id": f"cds:disease:{name.lower()}", "severity": "stop",
+                        out.append({"id": f"cds:disease:{key}#{n}:{_rid(p, 'problem_id', p.get('code'))}", "severity": "stop",
+                                    "bound": {"med": m, "record": {k: p.get(k) for k in ("code", "description", "eye", "status")},
+                                              "rules": RULES_VERSION, "why": why},
                                     "message": f"{name} with {p['description']}: {why}",
                                     "source": f"problem list; {RULES_VERSION}"})
     today = today or dt.date.today()

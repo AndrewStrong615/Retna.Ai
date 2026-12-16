@@ -76,7 +76,7 @@ def test_patient_day_end_to_end(env, tmp_path, monkeypatch):
     assert "uncertain:lens_os" in review and "contradiction:iop_od" in review
     assert [d["code"] for d in note["billing"]["icd10_codes"]] == ["H40.1130"]   # hedged cataract not coded
     assert note["medications"][0]["name"] == "timolol 0.5%" and note["orders"][0]["eye"] == "OU"
-    assert any(a["id"] == "cds:disease:timolol 0.5%" for a in note["alerts"])  # timolol + asthma
+    assert any(a["id"].startswith("cds:disease:timolol 0.5%#1:") for a in note["alerts"])  # timolol + asthma
     assert e["findings"]["lens_os"] is None                               # draft did not touch the record
 
     body = {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
@@ -86,14 +86,14 @@ def test_patient_day_end_to_end(env, tmp_path, monkeypatch):
     # 17-18. physician corrects / confirms, swaps to a safer drug, signs
     body["findings"]["lens_os"] = "early nuclear sclerosis"
     body["medications"] = [{"name": "dorzolamide 2%", "eye": "OU", "sig": "tid"}]   # sulfa allergy -> stop
-    body["acknowledged"] = ["uncertain:lens_os", "contradiction:iop_od"]
     live = c.post(f"/encounters/{eid}/check-meds", headers=doc, json={"medications": body["medications"]}).json()
-    assert live[0]["id"] == "cds:allergy:dorzolamide 2%"
+    assert live[0]["id"].startswith("cds:allergy:dorzolamide 2%#1:")
     r = c.post(f"/encounters/{eid}/sign", headers=doc, json=body)
     assert r.status_code == 422 and "sulfa" in r.text
     body["medications"] = [{"name": "latanoprost 0.005%", "eye": "OU", "sig": "1 drop qHS"}]
     body["telemetry"] = {"active_seconds": 48, "edits": 2}
-    s = c.post(f"/encounters/{eid}/sign", headers=doc, json=body).json()
+    from tests.review_util import sign_confirming
+    s = sign_confirming(c, doc, eid, body).json()
     assert s["status"] == "signed" and s["claim"]["clearinghouse_status"] == "pending" and not s["claim_review"]
     assert c.post(f"/encounters/{eid}/sign", headers=doc, json=body).status_code == 409   # double click: no 2nd claim
 

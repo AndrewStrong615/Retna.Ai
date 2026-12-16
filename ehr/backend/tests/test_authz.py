@@ -38,6 +38,8 @@ POLICY = {
     ("PUT", "/encounters/{encounter_id}/findings"): {"provider", "technician"},
     ("POST", "/encounters/{encounter_id}/process"): {"provider"},
     ("POST", "/encounters/{encounter_id}/check-meds"): {"provider"},
+    ("GET", "/encounters/{encounter_id}/physician-draft"): {"provider"},   # tested in test_physician_drafts
+    ("PUT", "/encounters/{encounter_id}/physician-draft"): {"provider"},
     ("POST", "/encounters/{encounter_id}/sign"): {"provider"},
     ("POST", "/encounters/{encounter_id}/amend"): {"provider"},
     ("GET", "/tasks"): ALL,                       # own queue only: tested in test_rbac
@@ -197,6 +199,11 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("PUT", "/encounters/{encounter_id}/findings"): {"iop_od": 12},
         ("POST", "/encounters/{encounter_id}/process"): {"transcript": "Lens OS clear."},
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
+        ("PUT", "/encounters/{encounter_id}/physician-draft"): {
+            "source_draft_version": 1, "expected_revision": 0, "request_id": "00000000-0000-4000-8000-000000000001",
+            "content": {"findings": {"assessment_text": "x"}, "billing": {
+                "visit_code": {"code": "92012", "description": "", "modifiers": []}, "procedures": [],
+                "diagnostics": [], "icd10_codes": [], "ncci_flags": []}}},
         ("POST", "/encounters/{encounter_id}/amend"): {"text": "x"},
         ("POST", "/tasks/{task_id}/done"): {"resolution": "x"},
         ("POST", "/appointments/{appointment_id}/status"): {"status": "cancelled"},

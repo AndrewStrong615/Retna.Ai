@@ -1,0 +1,119 @@
+"""Value-bound review: which review items exist for the EXACT note being saved or signed, and which confirmations
+count. One function (`evaluate`) is used by GET/PUT physician-draft and by /sign, so the three always agree.
+
+Why: an acknowledgment used to be a bare id ("uncertain:lens_os"). The id names a kind of warning on a field, not the
+value the physician looked at, so a confirmation of "3+ NS" also signed "4+ NS". Now every item carries a
+`fingerprint` the SERVER computes from the current state:
+
+    sha256(encounter, source AI draft version, item id, the item's own clinical content, the technician value it
+           is compared with, the warning text)
+
+A confirmation is `{item_id, fingerprint}`. It counts only if the item exists in the note being judged AND the
+fingerprint equals the one the server computes for it now. Change the value, the eye, the directions, the technician
+measurement, the dictation (new AI draft) or the warning itself and the old confirmation silently stops counting
+(it is reported as rejected, without clinical content). Nothing else about the note is in the fingerprint, so an
+unrelated edit leaves other confirmations valid.
+
+Lists: when signing.review_submission exists (PR 75) the final medication, order, procedure and follow-up lines come
+from it, one item per line with an id bound to that line's values (kind:medications[key]#digest), so confirming one
+line can never cover another eye, other directions or another drug. The clinical rules are not here: findings and
+lists come from signing.py, alerts from cds.alerts. This file only identifies, binds and judges them.
+"""
+import hashlib
+import json
+
+from . import scribe, signing
+
+EXAM_FIELDS = set(scribe.Exam.model_fields)
+
+
+def _h(*parts, n=16) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str, separators=(",", ":")).encode()).hexdigest()[:n]
+
+
+def evaluate(*, encounter_id, source_version: int, working_revision: int | None, ai: scribe.ScribeResult, masked: str,
+             on_file: dict, findings: scribe.Exam, billing: scribe.Billing, orders, medications, follow_up,
+             stops: list[dict], acks: list[tuple[str, str]], legacy_ids=()) -> dict:
+    """Review the exact submitted note. acks: [(item_id, fingerprint)] confirmations to judge. legacy_ids: bare ids
+    from the old protocol (only passed when the caller allows them). Returns
+      items      every current item, structured (see `public`)
+      open       the blocking items nothing valid confirms
+      accepted   {item_id: how} confirmations that count
+      rejected   [{item_id, reason}] confirmations that do not (unknown_item | stale_fingerprint | not_confirmable)
+      r          signing.review_final's result for the accepted finding ids (provenance, corrections, ...)
+    """
+    # The clinical review of the submitted note. signing.review_submission (scribe thread, PR 75) also judges the final
+    # medication / order / procedure / follow-up lists, one item per line with an id bound to the line's values; without
+    # it (older branches) only the findings are reviewed, as before. The rules live there; this file only binds.
+    sub = getattr(signing, "review_submission", None)
+    if sub:
+        r0 = sub(ai, findings, masked, on_file, [], medications=medications, orders=orders, billing=billing,
+                 follow_up=follow_up)
+    else:
+        r0 = signing.review_final(ai, findings, masked, on_file, [])
+    fdict = findings.model_dump()
+    raw = []   # (id, kind, field, message, content, category, tech)
+    for i in r0["items"]:
+        field = i["field"]
+        content = i["bound"] if "bound" in i else (fdict.get(field) if field in EXAM_FIELDS else None)
+        raw.append((i.get("id") or f"{i['kind']}:{field or '-'}", i["kind"], field, i["message"], content,
+                    i.get("category", "finding"), on_file.get(field)))
+    for a in stops:
+        raw.append((a["id"], "alert", None, a["message"], a.get("bound", a["message"]), "alert", None))
+    # Fail safe, never collapse: two distinct blocking items must never share an id (a dict keyed by id would let one
+    # confirmation resolve both). Ids are made unique deterministically by their order (~2, ~3 ...); the fingerprint
+    # carries the new id, so a confirmation of one cannot be replayed on the other.
+    used: dict[str, int] = {}
+    uniq = []
+    for row in raw:
+        n = used[row[0]] = used.get(row[0], 0) + 1
+        uniq.append(row if n == 1 else (f"{row[0]}~{n}", *row[1:]))
+    raw = uniq
+    items = []
+    for item_id, kind, field, message, content, category, tech in raw:
+        blocking = kind in scribe.BLOCKING or kind == "alert"
+        items.append({"item_id": item_id, "kind": kind, "field": field, "message": message, "blocking": blocking,
+                      "fingerprint": _h(str(encounter_id), source_version, item_id, content, tech, message),
+                      "source_draft_version": source_version, "working_revision": working_revision, "category": category,
+                      "actions": (["confirm", "correct", "remove"] if kind != "alert" else ["confirm", "remove"])
+                      if blocking else []})
+    if r0["required"]:
+        items.append({"item_id": "required:assessment_text", "kind": "required", "field": "assessment_text",
+                      "message": r0["required"][0], "blocking": True, "fingerprint": _h("required", str(encounter_id)),
+                      "source_draft_version": source_version, "working_revision": working_revision, "category": "finding",
+                      "actions": ["correct"]})
+    by_id = {i["item_id"]: i for i in items}
+    accepted, rejected = {}, []
+    for item_id, fp in acks:
+        it = by_id.get(item_id)
+        if it is None:
+            _reject(rejected, item_id, "unknown_item")
+        elif not it["actions"] or "confirm" not in it["actions"]:
+            _reject(rejected, item_id, "not_confirmable")
+        elif fp != it["fingerprint"]:
+            _reject(rejected, item_id, "stale_fingerprint")
+        else:
+            accepted[item_id] = "value-bound"
+    for lid in legacy_ids:                # old protocol: bare id, covers every current item of that id or kind:field
+        for it in items:
+            if it["blocking"] and "confirm" in it["actions"] and (
+                    it["item_id"] == lid):
+                accepted.setdefault(it["item_id"], "legacy-unbound")
+    rejected = [x for x in rejected if x["item_id"] not in accepted]
+    if sub:
+        r = sub(ai, findings, masked, on_file, list(accepted), medications=medications, orders=orders, billing=billing,
+                follow_up=follow_up)
+    else:
+        r = signing.review_final(ai, findings, masked, on_file, list(accepted))   # ignores ids it has no item for
+    return {"items": items, "open": [i for i in items if i["blocking"] and i["item_id"] not in accepted],
+            "accepted": accepted, "rejected": rejected, "r": r}
+
+
+def _reject(rejected: list, item_id: str, reason: str):
+    if {"item_id": item_id, "reason": reason} not in rejected:
+        rejected.append({"item_id": item_id, "reason": reason})
+
+
+def problems(open_items) -> list[str]:
+    """The old human-readable list, kept so existing clients still show something."""
+    return ["resolve before signing: " + i["message"] for i in open_items]

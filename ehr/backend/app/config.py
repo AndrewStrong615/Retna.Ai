@@ -16,6 +16,11 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "")          # role ehr_app (RLS a
 WORKER_DATABASE_URL = os.environ.get("WORKER_DATABASE_URL", "")  # role ehr_worker: billing worker only (RLS applies)
 OWNER_DATABASE_URL = os.environ.get("OWNER_DATABASE_URL", "")  # migrations + seed only
 JWT_SECRET = os.environ.get("JWT_SECRET", "")
+# Old-protocol review confirmations (bare ids in /sign `acknowledged`) cannot say WHICH value was confirmed, so a
+# confirmation of "2+ NS" also signed "4+ NS". They are REFUSED by default, with or without a working draft. Only for a
+# temporary migration of a client that cannot send `acknowledgements` yet: EHR_LEGACY_UNBOUND_ACK=1 honors them for
+# visits that have no working draft of the current AI draft (the signed note records binding "legacy-unbound").
+LEGACY_UNBOUND_ACK = os.environ.get("EHR_LEGACY_UNBOUND_ACK", "0") == "1"
 ACCESS_MINUTES = 15   # short-lived session token
 PENDING_MINUTES = 5   # token between password and MFA code
 
