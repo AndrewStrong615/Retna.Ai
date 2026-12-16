@@ -74,6 +74,20 @@ the saved version" (a separate click, then a separate sign click). If the first 
 strings (extra server items carry their own id and category), so two alerts about one medication stay two items. Known limit: a classic save sends no review decisions, so decisions a workspace window saved are not carried over.
 Without the routes (404) it falls back to the old bare ids, so it still works against a backend without PR 76. Nothing is ticked or re-signed automatically.
 
+## Round 5: confirmations and revisions on the classic screen
+
+**Confirmation = the server's fingerprint.** With the physician-draft routes the classic screen autosaves its content (debounced, serialized, same request id when an outcome is unknown) and shows the SERVER's review items
+(opaque ids, fingerprints, blocking flag). A tick is stored as that fingerprint plus the on-screen value of the item's subject, and counts only while the server still reports the same fingerprint for that id.
+Ticking is possible only when the server has reviewed exactly what is on screen ("synced"); until then the boxes are disabled and Review & Sign says it is checking. At sign time the note is saved once more and the server's
+CURRENT review is compared with what was confirmed: a changed fingerprint (for example a technician value edited after the confirmation) cancels that confirmation, the item is shown open with its current text, nothing is sent.
+A fresh fingerprint is never attached to an old confirmation. The workspace already did this (decisions carry the fingerprint the physician confirmed; the server's resolved/reopened status decides).
+
+**Revisions are never adopted unseen.** After note generation nothing is fetched: the new draft is saved by the normal autosave against the revision this screen already knows; if another window saved meanwhile the server answers a
+conflict, the screen keeps its own note, shows the field-by-field differences, and the physician chooses (load the saved version, or explicitly replace it); signing is a separate click and is disabled while a conflict is open.
+A saved copy of an OLDER AI draft found at load is shown as a conflict and its revision is not adopted by the classic screen. (The workspace shows such a copy in a banner with its differing fields and then saves the new draft over it; it
+is superseded by the new AI draft, and its differences stay listed.) Known limits: a classic save sends no review decisions, so decisions a workspace window saved are not carried over; confirmations of items that merely
+re-appear after a conflict are asked for again.
+
 ## Tests
 
 `e2e/encounter_real.js`: workspace on a real Next.js + FastAPI + PostgreSQL stack (works with and without the PR 76 routes; `E2E_DRAFT_API=1` for a backend that has them):
@@ -89,6 +103,8 @@ two items with one corrected (the unrelated confirmation stays); rapid typing (5
 the same defect on the classic screen. Backend default is now strict (`EHR_LEGACY_UNBOUND_ACK` unset = refuse bare ids).
 Round 4: R1-R5 (two classic windows; classic + workspace with a changed warned value; explicit keep-mine; newer AI draft; failed first look) and S1-S2 (two alerts about one medication, workspace and classic;
 responses rewritten in the browser because the backend change is not in this tree). `imaging_real.js` 6e: a slow and a failed refresh after saving a read ("Read recorded." only once the page shows the new read/history).
+Round 5: T1 (classic and workspace: a confirmed discrepancy, the technician then changes the finding: no signature, item open again, one note + one claim only after a new explicit confirmation), T2 (classic) and T3 (workspace):
+a real request is held while another window saves; no overwrite, conflict shown, nothing signed, separate sign after resolution. `T_ONLY=2` skips the T1 loop.
 Run: `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_DRAFT_API=1 E2E_REBUILD=1 E2E_SCRIPTS="encounter_real.js encounter_combined.js" bash e2e/real_stack.sh`.
 Flag off: build WITHOUT the flag and run `E2E_EXPECT=legacy E2E_SCRIPTS=encounter_real.js ...` (alongside the existing scripts).
 Not testable here: real microphone/Whisper (model download blocked), a real Anthropic scribe. Interaction counts (clicks/keys by automation; dictation excluded; NOT physician time):
