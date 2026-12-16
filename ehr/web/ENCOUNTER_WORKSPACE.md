@@ -88,6 +88,21 @@ A saved copy of an OLDER AI draft found at load is shown as a conflict and its r
 is superseded by the new AI draft, and its differences stay listed.) Known limits: a classic save sends no review decisions, so decisions a workspace window saved are not carried over; confirmations of items that merely
 re-appear after a conflict are asked for again.
 
+## Round 6: the follow-up choice survives resume; a signature is exactly what was reviewed
+
+- **"Completed by this visit" is part of the working copy.** Both interfaces used the appointment's default (the recall booked for this visit is pre-ticked) on every load and never read the saved
+  `fulfilled_recalls`, so unticking, saving and reloading ticked the box again and the signature closed the recall. Now a working copy that is applied (resume, "Load the saved version", workspace
+  `loadServerVersion`) also sets the follow-up choice from it. An empty saved list is a decision ("completes none"), not "nothing saved": the default is kept only when no working copy exists, and a
+  saved copy of an OLDER AI draft (not applied) changes nothing. The conflict list now also shows a difference in this choice (`diffContent`).
+- **Audit of every saved field** (findings, billing, orders, medications, follow_up, fulfilled_recalls): all but the follow-up choice were already laid over the draft on resume; the choice is the only one that was missing.
+- **Classic: no edits while a signature is on its way.** `sign()` re-saved `noteRef.current` (which could include an edit made after the click) but sent the note it captured at the click, so a note edited
+  while the request waited was signed as it was before the edit while the working copy held the edit. Now (1) the page body is a disabled fieldset while "Signing..." (fields, tick boxes, recall boxes, dictation),
+  and (2) if the content at the moment of sending differs from the content at the click, nothing is sent ("changed after you pressed Review & Sign"), the change stays on screen and is autosaved normally.
+  The workspace already locked its fields during signing (`editable`); its test only checks it.
+- Tests (`encounter_combined.js`, section U; `U_ONLY=2` skips U1/U1b): U1 classic + workspace (pre-ticked, untick -> `[]` stored -> reload still unticked, other interface resumes the same choice, tick B, tick A, conflict
+  resolution keeps the saved choice, sign with none ticked leaves both recalls open), U1b (both ticked survive reload and close both recalls on sign), U2 classic with a held physician-draft PUT and with a held `/sign`
+  POST (the field cannot be edited; signed Lens OS equals the latest working copy; one note, one claim) and the workspace with a held `/sign`.
+
 ## Tests
 
 `e2e/encounter_real.js`: workspace on a real Next.js + FastAPI + PostgreSQL stack (works with and without the PR 76 routes; `E2E_DRAFT_API=1` for a backend that has them):

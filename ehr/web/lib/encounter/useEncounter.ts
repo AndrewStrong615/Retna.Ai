@@ -170,6 +170,9 @@ export function useEncounter(id: string) {
     const n: Note = { ...ai, findings: { ...ai.findings, ...w.content.findings }, billing: w.content.billing, orders: w.content.orders, medications: w.content.medications, follow_up: w.content.follow_up };
     const ds: Decision[] = w.review_decisions.map((d) => ({ item_id: d.item_id, decision: d.decision, fingerprint: d.fingerprint, scope: scopeOf(n, d.item_id) }));
     revisionRef.current = w.revision; setSavedAt(w.updated_at); setReview(body.review); reviewRef.current = body.review;
+    // The follow-ups this visit completes are part of the working copy. An empty saved list is a decision ("completes none"), not "nothing saved":
+    // it replaces the appointment's default. The default stays only when no working copy is applied.
+    if (Array.isArray(w.content.fulfilled_recalls)) { const f = new Set(w.content.fulfilled_recalls); fulfilRef.current = f; setFulfilS(f); }
     return { n, ds };
   };
   const load = useCallback(async (restoreDraft = true) => {
@@ -181,7 +184,8 @@ export function useEncounter(id: string) {
       setEnc(e); setLoadError("");
       const isOpen = ["queued", "in-progress"].includes(e.status);
       openRef.current = isOpen && !signedHereRef.current;
-      setFulfilS((cur) => cur ?? new Set((e.context?.recalls ?? []).filter((r: any) => r.booked_for_this_visit).map((r: any) => r.recall_id)));
+      const dflt: string[] = (e.context?.recalls ?? []).filter((r: any) => r.booked_for_this_visit).map((r: any) => r.recall_id);   // the appointment's own default
+      setFulfilS((cur) => cur ?? new Set(dflt));
       const d = [...(e.notes ?? [])].reverse().find((n: any) => n.kind === "ai_draft");
       if (restoreDraft && d && isOpen && !noteRef.current) {
         let n: Note = { ...d.content, draft_version: d.version, sent_to_llm: d.content.sent_to_llm ?? "" };
@@ -195,7 +199,7 @@ export function useEncounter(id: string) {
             if (body.working && !body.stale_source) { const a = applyWorking(n, body.working, body); n = a.n; ds = a.ds; resumed = true; savedSeqRef.current = seqRef.current; setReviewSeq(seqRef.current); setStatus("saved"); }
             else if (body.working && body.stale_source) {   // saved edits belong to an EARLIER AI draft: shown, never applied
               revisionRef.current = body.working.revision;
-              setStaleSource({ working: body.working, mine: dr.diffContent(body.working.content, dr.contentOf(n, [])) });
+              setStaleSource({ working: body.working, mine: dr.diffContent(body.working.content, dr.contentOf(n, [...(fulfilRef.current ?? dflt)])) });
             }
           } catch (x) {
             const er = dr.toError(x);
@@ -401,7 +405,7 @@ export function useEncounter(id: string) {
       const fromServer = !!(body?.working && !body.stale_source);
       seqRef.current++; setSeq(seqRef.current); savedSeqRef.current = fromServer ? seqRef.current : -1; setReviewSeq(fromServer ? seqRef.current : -1);
       setStatus(modeRef.current !== "on" ? "none" : fromServer ? "saved" : "modified"); setConflict(null); setSign({ status: "idle" }); setRescued(lost);
-      setStaleSource(body?.working && body.stale_source ? { working: body.working, mine: dr.diffContent(body.working.content, dr.contentOf(n, [])) } : null);
+      setStaleSource(body?.working && body.stale_source ? { working: body.working, mine: dr.diffContent(body.working.content, dr.contentOf(n, [...(fulfilRef.current ?? [])])) } : null);
       if (modeRef.current === "on" && !fromServer) { setTimeout(() => saveNow(), 0); }   // a new AI draft: its first working copy
     } catch (x) { setSyncError({ message: dr.toError(x).message, retryable: true }); }
   }, [id, load, saveNow, baseline]);   // eslint-disable-line react-hooks/exhaustive-deps

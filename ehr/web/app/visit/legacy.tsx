@@ -125,18 +125,25 @@ export default function Visit() {
   async function restore(d: any, e: any, force = false): Promise<Note | null> {
     const myId = idRef.current;
     let n: Note = { ...d.content, draft_version: d.version, sent_to_llm: d.content.sent_to_llm ?? "" }, conf: typeof conflict = null, review: dr.ServerReview | null = null;
+    // The follow-ups this visit completes are the physician's decision and part of the working copy: an empty list is a decision too ("completes none"),
+    // so the saved list replaces the appointment's default whenever a working copy is applied. The default stays only when nothing was saved.
+    let savedFulfil: Set<string> | null = null;
     if (role() === "provider") {
       try {
         const b = await dr.getDraft(e.encounter_id ?? myId);
         if (idRef.current !== myId) return null;
         setMode("yes");
-        if (b.working && !b.stale_source) { n = withWorking(n, b.working); rev.current = b.working.revision; review = b.review; }
+        if (b.working && !b.stale_source) {
+          n = withWorking(n, b.working); rev.current = b.working.revision; review = b.review;
+          if (Array.isArray(b.working.content.fulfilled_recalls)) savedFulfil = new Set(b.working.content.fulfilled_recalls);
+        }
         else if (b.working) { rev.current = null; conf = { kind: "older", working: b.working, current: b.working.revision }; }
         else rev.current = 0;
       } catch (x) { rev.current = null; setMode(dr.toError(x).code === "unavailable" ? "no" : "unknown"); }
     }
     if (idRef.current !== myId || (noteRef.current && !force)) return null;   // another encounter, or something else filled the screen meanwhile
     draftFindings.current = d.content.findings;
+    if (savedFulfil) { fulfilRef.current = savedFulfil; setFulfil(savedFulfil); }   // before the key below is computed, in the same tick as the note
     setTranscript((t) => t || d.transcript || ""); setNote(n); noteRef.current = n; pending.current = null;
     setSrv(review ? { items: review.items, assessmentMissing: review.assessment_missing, key: JSON.stringify(dr.contentOf(n as any, [...(fulfilRef.current ?? [])])) } : null);
     setConflict(conf);
@@ -261,6 +268,9 @@ export default function Visit() {
   async function sign() {
     if (!note) return;
     setBusy("Signing...");
+    // Exactly what the physician was looking at when pressing the button. The page is locked while signing; this is the second guard: if the content is
+    // not exactly this when the request is about to go, nothing is sent (see below).
+    const clickKey = JSON.stringify(dr.contentOf(note as any, [...(fulfil ?? [])]));
     try {
       const c = tm.current;
       // Server protocol (physician-draft routes present): the server reviews the exact note and gives each item an id and a fingerprint of the value
@@ -288,6 +298,12 @@ export default function Visit() {
         }
       }
       if (!proto) ticked = Object.keys(ack).filter((k) => ackList(k));
+      // What was saved, reviewed and confirmed must be exactly what is signed: an edit that got in after the click is kept on screen (and saved by the
+      // normal autosave) but never signed unseen; the physician reviews it and presses sign again.
+      if (JSON.stringify(dr.contentOf((noteRef.current ?? note) as any, [...(fulfilRef.current ?? [])])) !== clickKey) {
+        setMsg({ text: "Not signed: the note was changed after you pressed Review & Sign. Your change is kept. Check the note again and press Review & Sign once more. Nothing was sent.", cls: "bad" });
+        setBusy(""); return;
+      }
       const r = await api(`/encounters/${id}/sign`, { body: { draft_version: note.draft_version, ...(proto ?? { acknowledged: ticked }),
         findings: note.findings, billing: note.billing, orders: note.orders, medications: note.medications, follow_up: note.follow_up,
         fulfilled_recalls: [...(fulfil ?? [])],
@@ -439,7 +455,8 @@ export default function Visit() {
       {next && <div className="alert ok row between"><span>Next ready: <b>{next.last_name}, {next.first_name}</b> {next.chief_complaint ?? ""}</span>
         <button className="primary" onClick={() => go("/visit?id=" + next.encounter_id)}>Open next patient</button></div>}
 
-      <div className="split">
+      {/* While a signature is on its way the page is read-only (disabled fieldset): the note that is signed is the one that was reviewed. */}
+      <fieldset className="split" disabled={busy === "Signing..."} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         {/* Prepared context: from the chart, each item with its source and date */}
         <aside className="card">
           <h3>Problems</h3>
@@ -606,7 +623,7 @@ export default function Visit() {
             </section>
           )}
         </div>
-      </div>
+      </fieldset>
 
       {note && open && (
         <div className="signbar">

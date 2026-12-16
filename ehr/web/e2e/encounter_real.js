@@ -163,9 +163,14 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   await shot(page, 'x_processing_failure');
   await page.click('text=Try again'); await page.waitForSelector('[data-testid=review]');
   check(await page.locator('[data-testid=gen-failed]').count() === 0, 'retry makes the draft; the failure banner is gone');
-  await page.waitForFunction(() => /to resolve/.test(document.querySelector('[data-testid=blocked-reason]')?.textContent || ''), null, { timeout: 20000 });   // saved + re-reviewed by the server first
-  const open1 = await page.locator('[data-testid=review-item][data-open=true]').count();
-  check(open1 >= 1 && /to resolve/.test(await page.innerText('[data-testid=blocked-reason]')) && await page.isDisabled('[data-testid=review-sign]'), `the hedged dictation raises ${open1} review item(s); signing blocked, with the count`);
+  // Wait for the settled state and read it in ONE page evaluation: after the save the screen briefly shows "Checking your latest edit with the server..." as the
+  // (also blocking) reason, so separate reads could see that transient text. The assertions themselves are unchanged.
+  const settled = await page.waitForFunction(() => {
+    const r = document.querySelector('[data-testid=blocked-reason]')?.textContent || '', st = document.querySelector('[data-testid=save-state]')?.getAttribute('data-s') ?? null;
+    return /to resolve/.test(r) && [null, 'saved'].includes(st) ? { why: r, dis: document.querySelector('[data-testid=review-sign]')?.disabled === true, open: document.querySelectorAll('[data-testid=review-item][data-open=true]').length } : false;
+  }, null, { timeout: 20000 }).then((h) => h.jsonValue());
+  const open1 = settled.open;
+  check(settled.open >= 1 && /to resolve/.test(settled.why) && settled.dis, `the hedged dictation raises ${settled.open} review item(s); signing blocked, with the count (reason "${settled.why}", sign disabled ${settled.dis})`);
   check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'review', 'state: Awaiting review');
   check((await page.innerText('[data-testid=review]')).includes('possible'), 'the review item shows the dictated words');
   await shot(page, '3_unresolved_clinical_warning');

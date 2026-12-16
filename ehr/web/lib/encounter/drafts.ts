@@ -50,5 +50,8 @@ export function diffContent(mine: Content, theirs: Content): { field: string; mi
   const s = (v: unknown) => (v == null || v === "" ? "" : typeof v === "string" ? v : JSON.stringify(v));
   for (const k of new Set([...Object.keys(mine.findings), ...Object.keys(theirs.findings)])) if (s(mine.findings[k]) !== s(theirs.findings[k])) out.push({ field: k.replace(/_/g, " "), mine: s(mine.findings[k]), theirs: s(theirs.findings[k]) });
   for (const k of ["follow_up", "medications", "orders", "billing"] as const) if (!sameJson(mine[k], theirs[k])) out.push({ field: k.replace(/_/g, " "), mine: s(mine[k]), theirs: s(theirs[k]) });
+  // The follow-ups this visit completes are part of the working copy too: a difference there is a difference the physician must see.
+  const fr = (c: Content) => [...(c.fulfilled_recalls ?? [])].sort();
+  if (JSON.stringify(fr(mine)) !== JSON.stringify(fr(theirs))) out.push({ field: "follow-ups completed by this visit", mine: fr(mine).length ? fr(mine).length + " ticked" : "", theirs: fr(theirs).length ? fr(theirs).length + " ticked" : "" });
   return out;
 }

@@ -500,6 +500,103 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   check(sk(E24).signed_notes == 0 && sk(E24).claims == 0 && d24.working.revision === 1 && d24.working.content.findings.lens_os === '4+ NS', 'T3. workspace: the other window\'s saved draft (revision 1, 4+ NS) was not overwritten; nothing signed');
   check(await winB.isDisabled('[data-testid=review-sign]') && (await winB.locator('[data-testid=conflict]').count()) > 0, 'T3. workspace: conflict shown, signing disabled');
   await winB.unroute(`**/api/encounters/${E24}/physician-draft`);
+  // ===== U. round 6: physician decisions must survive resume, and a signature must be exactly what was reviewed =====
+  // U1. "Completed by this visit": the physician's choice (including "none") is part of the working draft and comes back on resume
+  const recallSetup = async (label) => {
+    const pat = await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Recall', last_name: 'Rc' + crypto.randomBytes(3).toString('hex'), dob: '1958-05-02', insurance_payer_id: 'DEMO1', insurance_member_id: 'M123' } });
+    for (const t of ['Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: return 4 weeks.', 'Lens OD 1+ NS. Cornea OS clear. Assessment: cataract OD. Plan: return 6 months.']) {
+      const e = (await api('/encounters', { token: prov, body: { patient_id: pat.patient_id } })).encounter_id;
+      const n = await api(`/encounters/${e}/process`, { token: prov, body: { transcript: t } });
+      await api(`/encounters/${e}/sign`, { token: prov, body: { draft_version: n.draft_version, findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications, follow_up: n.follow_up } });
+    }
+    const due = sql(`SELECT recall_id FROM recalls WHERE patient_id = ${lit(pat.patient_id)} AND status = 'due' ORDER BY due_on`).map((r) => r.recall_id);
+    const appt = await api(`/recalls/${due[0]}/schedule`, { token: desk, body: { starts_at: new Date(Date.now() + 3600e3).toISOString(), provider_id: JSON.parse(Buffer.from(prov.split('.')[1], 'base64url')).sub } });
+    const E = (await api(`/appointments/${appt.appointment_id}/check-in`, { method: 'POST', token: desk })).encounter.encounter_id;
+    await api(`/encounters/${E}/findings`, { method: 'PUT', token: tech, body: { va_sc_od: '20/20', va_sc_os: '20/25', iop_od: 14, iop_os: 15 } }); await api(`/encounters/${E}/intake-done`, { method: 'POST', token: tech });
+    rdraft[E] = await api(`/encounters/${E}/process`, { token: prov, body: { transcript: ROUTINE } });
+    return { E, A: due[0], B: due[1], label };
+  };
+  const rstat = (id) => sql(`SELECT status FROM recalls WHERE recall_id = ${lit(id)}`)[0].status;
+  const wsRecalls = async (E) => ((await draft(E, prov)).working?.content.fulfilled_recalls ?? null);
+  const boxes = (p) => p.locator('label:has-text("Completed by this visit") input[type=checkbox]');
+  const boxStates = async (p) => Promise.all((await boxes(p).all()).map((b) => b.isChecked()));
+  const sameArr = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+  for (const ui of (process.env.U_ONLY === '2' ? [] : ['classic', 'workspace'])) {
+    const R = await recallSetup(ui), pg = ui === 'classic' ? page : winB;
+    const go = async () => { if (ui === 'classic') { await waitClassic(page, R.E); await page.waitForSelector('text=Follow-ups due'); await page.waitForTimeout(1500); } else { await open(winB, R.E); await saved(winB); } };
+    await go();
+    check(JSON.stringify(await boxStates(pg)) === '[true,false]', `U1 (${ui}). the recall booked for this visit is pre-ticked, the other is not`);
+    await until(async () => (await wsRecalls(R.E)) !== null, 'first working copy saved');
+    await boxes(pg).nth(0).uncheck();
+    await until(async () => sameArr((await wsRecalls(R.E)) ?? ['x'], []), `${ui}: the server stored fulfilled_recalls = []`);
+    await go();
+    check(JSON.stringify(await boxStates(pg)) === '[false,false]', `U1 (${ui}). after reload the unticked box is still unticked (an empty saved choice is a decision, not "use the default")`);
+    // cross-interface resume: the other interface shows the same choice
+    const other = ui === 'classic' ? winB : page;
+    if (ui === 'classic') { await open(winB, R.E); await saved(winB); } else { await waitClassic(page, R.E); await page.waitForSelector('text=Follow-ups due'); await page.waitForTimeout(1500); }
+    check(JSON.stringify(await boxStates(other)) === '[false,false]', `U1 (${ui}). the other interface resumes the same (empty) choice`);
+    await boxes(other).nth(1).check();
+    await until(async () => sameArr((await wsRecalls(R.E)) ?? [], [R.B]), 'the other interface saved [B]');
+    await go();
+    check(JSON.stringify(await boxStates(pg)) === '[false,true]', `U1 (${ui}). reload shows the recall chosen in the other interface`);
+    await boxes(pg).nth(0).check();
+    await until(async () => sameArr((await wsRecalls(R.E)) ?? [], [R.A, R.B]), 'both recalls stored');
+    await go();
+    check(JSON.stringify(await boxStates(pg)) === '[true,true]', `U1 (${ui}). multiple recalls: both ticked choices come back`);
+    await boxes(pg).nth(0).uncheck(); await until(async () => sameArr((await wsRecalls(R.E)) ?? [], [R.B]), 'A unticked again');
+    // conflict resolution: "load the saved version" brings the saved recall choice in, not the appointment default
+    const stale = ui === 'classic' ? winB : page;   // a window opened BEFORE the next change
+    if (ui === 'classic') { await open(winB, R.E); await saved(winB); } else { await waitClassic(page, R.E); await page.waitForSelector('text=Follow-ups due'); await page.waitForTimeout(1500); }
+    await boxes(pg).nth(1).uncheck(); await until(async () => sameArr((await wsRecalls(R.E)) ?? ['x'], []), 'B unticked: saved []');
+    if (ui === 'classic') { await winB.fill('#f-plan_text', 'Return in 2 years.'); await winB.waitForSelector('[data-testid=conflict]', { timeout: 20000 }); await winB.click('[data-testid=conflict] button:has-text("Load")'); await winB.waitForTimeout(1500); }
+    else { await page.fill('input[aria-label="Lens OD"]', '2+ NS'); await page.waitForSelector('[data-testid=classic-conflict]', { timeout: 20000 }); await page.click('button:has-text("Load the saved version")'); await page.waitForTimeout(1500); }
+    check(JSON.stringify(await boxStates(stale)) === '[false,false]', `U1 (${ui}). conflict resolution (load the saved version) keeps the saved recall choice, not the default`);
+    // signing: the recalls closed are exactly the saved choice (here: none), and no recall changes status otherwise
+    if (ui === 'classic') await signLoop(page, R.E); else { await confirmAll(winB); await saved(winB); await winB.click('[data-testid=review-sign]'); await winB.click('[data-testid=confirm-sign]'); await winB.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); }
+    await until(() => sk(R.E).status === 'signed', `${ui}: signed`);
+    check(rstat(R.A) === 'scheduled' && rstat(R.B) === 'due' && sk(R.E).signed_notes == 1 && sk(R.E).claims == 1, `U1 (${ui}). signed with no recall chosen: neither recall was completed (A still scheduled, B still due); one note, one claim`);
+  }
+  // U1b. a ticked choice is signed as ticked
+  if (process.env.U_ONLY !== '2') {
+    const R = await recallSetup('ticked'); await waitClassic(page, R.E); await page.waitForSelector('text=Follow-ups due'); await page.waitForTimeout(1500);
+    await boxes(page).nth(1).check(); await until(async () => sameArr((await wsRecalls(R.E)) ?? [], [R.A, R.B]), 'A and B stored');
+    await waitClassic(page, R.E); await page.waitForSelector('text=Follow-ups due'); await page.waitForTimeout(1500);
+    await signLoop(page, R.E); await until(() => sk(R.E).status === 'signed', 'signed');
+    check(rstat(R.A) === 'done' && rstat(R.B) === 'done' && sk(R.E).signed_notes == 1 && sk(R.E).claims == 1, 'U1b. both ticked recalls were completed by the signature (after a reload)');
+  }
+  // U2. edits while a signature is being sent: the fields are locked, so the signed note is exactly the reviewed note (the working copy equals it)
+  const workingEqualsSigned = (E) => { const w = sql(`SELECT content->'findings'->>'lens_os' AS v FROM physician_drafts WHERE encounter_id = ${lit(E)} ORDER BY revision DESC LIMIT 1`); return w[0]?.v === lens(E); };
+  for (const where of ['put', 'sign']) {
+    const E = await mk(`edit while signing (${where})`, ROUTINE); await waitClassic(page, E); await until(async () => (await wsRev(E)) >= 1, 'saved revision'); await page.waitForTimeout(1500);
+    let holdIt = false, go2; const g2 = new Promise((r) => { go2 = r; });
+    const url = where === 'put' ? `**/api/encounters/${E}/physician-draft` : `**/api/encounters/${E}/sign`;
+    await page.route(url, async (route) => { if (holdIt && (where === 'sign' || route.request().method() === 'PUT')) await g2; await route.continue(); });
+    holdIt = true; await page.click('.signbar button'); await page.waitForTimeout(800);
+    const lensBefore = await page.inputValue('input[aria-label="Lens OS"]');
+    await page.fill('input[aria-label="Lens OS"]', '', { timeout: 2500 }).catch(() => {});   // the physician tries to clear Lens OS while the signature is pending
+    const edited = (await page.inputValue('input[aria-label="Lens OS"]')) !== lensBefore;
+    go2(); await page.waitForTimeout(3000);
+    await page.unroute(url);
+    const sig = sk(E);
+    if (sig.status !== 'signed') await signLoop(page, E);
+    await page.waitForTimeout(1500);
+    check(sk(E).status === 'signed' && sk(E).signed_notes == 1 && sk(E).claims == 1, `U2 (classic, held ${where}). exactly one signed note and one claim`);
+    const wl = sql(`SELECT content->'findings'->>'lens_os' AS v FROM physician_drafts WHERE encounter_id = ${lit(E)} ORDER BY revision DESC LIMIT 1`);
+    check(!edited && lens(E) === '1+ NS' && (wl[0]?.v ?? null) === lens(E), `U2 (classic, held ${where}). the field could not be edited while signing; the signed Lens OS (${lens(E)}) equals the latest working copy (${wl[0]?.v})`);
+  }
+  {   // the workspace: the same, with the signature request held
+    const E = await mk('edit while signing (workspace)', ROUTINE); await open(winB, E); await saved(winB);
+    let holdW = false, goW; const gW = new Promise((r) => { goW = r; });
+    await winB.route(`**/api/encounters/${E}/sign`, async (route) => { if (holdW) await gW; await route.continue(); });
+    holdW = true; await winB.click('[data-testid=review-sign]'); await winB.click('[data-testid=confirm-sign]'); await winB.waitForTimeout(800);
+    const lb = await winB.inputValue('#f-lens_os');
+    await winB.fill('#f-lens_os', '', { timeout: 2500 }).catch(() => {});
+    const ed = (await winB.inputValue('#f-lens_os')) !== lb;
+    goW(); await winB.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 });
+    await winB.unroute(`**/api/encounters/${E}/sign`); await winB.waitForTimeout(1500);
+    const wl2 = sql(`SELECT content->'findings'->>'lens_os' AS v FROM physician_drafts WHERE encounter_id = ${lit(E)} ORDER BY revision DESC LIMIT 1`);
+    check(!ed && lens(E) === '1+ NS' && (wl2[0]?.v ?? null) === lens(E) && sk(E).signed_notes == 1 && sk(E).claims == 1, 'U2 (workspace, held sign). the field is locked while signing; signed note = working copy; one note, one claim');
+  }
   await winB.close();
   console.log('ALL OK (combined)');
   await browser.close();
