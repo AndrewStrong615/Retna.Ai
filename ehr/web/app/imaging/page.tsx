@@ -2,7 +2,7 @@
 // One imaging study, full size: the patient banner first (so the study is never mistaken for another patient's), every
 // stored fact about the study (missing ones said as missing), and each image with its own eye, date and source.
 // /imaging?id=<study_id> (query string, not a path segment, as the static demo build has no [id] routes).
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, link, qs, role } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks, when } from "@/components/Imaging";
@@ -17,7 +17,14 @@ export default function Viewer() {
   const [ack, setAck] = useState(false);
   const [reason, setReason] = useState("");
   const { urls, get } = useLinks();
-  const load = () => api(`/imaging/${qs("id")}`).then(setS).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+  // Every load is numbered: an answer that is not the newest request's is dropped, so a slow old answer can never replace newer state.
+  // Resolves true only when THIS request's answer was shown.
+  const loadSeq = useRef(0), busy = useRef(false);
+  const load = (): Promise<boolean> => {
+    const mine = ++loadSeq.current;
+    return api(`/imaging/${qs("id")}`).then((v) => { if (mine !== loadSeq.current) return false; setS(v); return true; })
+      .catch((x) => { if (mine === loadSeq.current) setMsg({ text: errText(x), cls: "bad" }); return false; });
+  };
   useEffect(() => {
     if (DEMO) { setMsg({ text: "Imaging needs the real server; it is not part of this browser demo.", cls: "warn" }); return; }
     load();
@@ -25,11 +32,19 @@ export default function Viewer() {
   useEffect(() => setAck(false), [s?.image_revision]);   // a new image set needs a new explicit re-review
   async function review(path: string, method: string, body: any, done: string) {
     // image_revision = the image set on screen; the server refuses the save if it is no longer the current one
-    try { await api(path, { method, body: { ...body, image_revision: s.image_revision } }); setText(""); setReason(""); setChanged(null); setMsg({ text: done, cls: "ok" }); load(); }
-    catch (x: any) {
-      if (x?.detail?.code === "images_changed") { setChanged(x.detail); setMsg(null); load(); }   // refresh the images, keep the text
-      else { setMsg({ text: errText(x), cls: "bad" }); if (x?.status === 409) load(); }
-    }
+    if (busy.current) return;   // one save at a time
+    busy.current = true;
+    try {
+      await api(path, { method, body: { ...body, image_revision: s.image_revision } });
+      setText(""); setReason(""); setChanged(null); setMsg(null);
+      // "recorded" is shown only once the page shows what the server now holds (new read, history, image revision). If the refresh fails,
+      // the save is still reported as stored, but the page says it is out of date instead of looking finished.
+      const fresh = await load();
+      setMsg(fresh ? { text: done, cls: "ok" } : { text: done.replace(/\.$/, "") + " on the server, but this page could not refresh. Reload before saving again.", cls: "warn" });
+    } catch (x: any) {
+      if (x?.detail?.code === "images_changed") { setChanged(x.detail); setMsg(null); await load(); }   // refresh the images, keep the text
+      else { setMsg({ text: errText(x), cls: "bad" }); if (x?.status === 409) await load(); }
+    } finally { busy.current = false; }
   }
   const saveRead = () => review(`/imaging/${s.study_id}`, "PUT", { interpretation: text.trim() }, "Read recorded.");
   const resolve = () => review(`/imaging/${s.study_id}/resolve-no-images`, "POST", { reason: reason.trim() }, "Study closed without a read.");

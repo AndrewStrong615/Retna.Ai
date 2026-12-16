@@ -261,6 +261,36 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
       && (await page.innerText('body')).includes('no images left: closed without a read'),
       'resolution recorded as its own event; the earlier read kept; no read made up');
 
+    // 6e. "Read recorded." must not outrun the refresh: a slow refresh must not show a success over old data, and a failed refresh must not
+    // look like a finished one (the page's own state, not only the database, is what the provider reads)
+    for (const mode of ['slow', 'fail']) {
+      const st = await api(`/patients/${A.patient_id}/imaging`, { token: tech, body: { kind: 'fundus_photo', eye: 'OD' } });
+      await api(`/imaging/${st.study_id}/instances?eye=OD`, { token: tech, raw: fs.readFileSync(path.join(tmp, 'gone.png')), type: 'image/png' });
+      await page.goto(`${WEB}/imaging?id=${st.study_id}`);
+      await page.getByLabel('Read', { exact: true }).waitFor();
+      let hold = false;
+      await page.route(`**/api/imaging/${st.study_id}`, async (route) => {
+        if (hold && route.request().method() === 'GET') { if (mode === 'fail') return route.abort(); await new Promise((r) => setTimeout(r, 1500)); }
+        return route.continue();
+      });
+      await page.getByLabel('Read', { exact: true }).fill(`Normal (e2e ${mode})`);
+      hold = true;
+      await page.click('button:has-text("Save read")');
+      if (mode === 'slow') {
+        await page.waitForSelector('text=Read recorded.', { timeout: 15000 });
+        const t = await page.innerText('body');
+        check(t.includes('Read history (1)') && t.includes(`Normal (e2e slow)`),
+          'slow refresh: "Read recorded." appears only together with the refreshed read and history');
+      } else {
+        await page.waitForSelector('text=could not refresh', { timeout: 15000 });
+        const t = await page.innerText('body');
+        check(!t.includes('Read recorded.') && t.includes('Reload before saving again'),
+          'failed refresh: the page says the save is stored but the page is out of date, not a plain success');
+      }
+      check(sql(`SELECT count(*) AS n FROM imaging_reads WHERE study_id = ${lit(st.study_id)}`)[0].n === 1, `${mode} refresh: exactly one read stored`);
+      await page.unroute(`**/api/imaging/${st.study_id}`);
+    }
+
     // 7. removal: the record keeps the row, the file is deleted from storage and that is confirmed, links stop working
     const todayIid = sql(`SELECT i.instance_id FROM imaging_instances i JOIN imaging_studies s USING (study_id)
       WHERE s.encounter_id = ${lit(enc.encounter_id)}`)[0].instance_id;
