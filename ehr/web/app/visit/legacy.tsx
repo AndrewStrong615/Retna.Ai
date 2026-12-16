@@ -22,7 +22,8 @@ const EXAM: [string, string, string][] = [
   ["pupils", "Pupils", "Other"], ["visual_fields", "Visual fields", "Other"],
 ];
 type Code = { code: string; description: string; modifiers: string[] };
-type Item = { kind: string; field: string | null; message: string };
+// sid / cat: the server's own item id (opaque) and category, set on items the server added; the screen never builds or parses those ids.
+type Item = { kind: string; field: string | null; message: string; sid?: string; cat?: string };
 type Alert = { id: string; severity: string; message: string; source: string };
 type Note = {
   sent_to_llm: string; model: string; draft_version: number | null; simulated: boolean; provisional?: boolean; findings: Record<string, string | null>; problems: string[]; total_charges: number;
@@ -31,13 +32,21 @@ type Note = {
   billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
 };
 const BLOCKING = ["uncertain", "contradiction", "unsupported", "laterality"];
-const itemId = (i: Item) => `${i.kind}:${i.field ?? "-"}`;
+// The working copy the server holds (physician-draft) laid over an AI draft.
+const withWorking = (n: Note, w: dr.Working): Note => ({ ...n, findings: { ...n.findings, ...w.content.findings }, billing: w.content.billing, orders: w.content.orders, medications: w.content.medications, follow_up: w.content.follow_up });
+const itemId = (i: Item) => i.sid ?? `${i.kind}:${i.field ?? "-"}`;
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const empty = (v: unknown) => v == null || v === "";
 // A tick (confirmation) is bound to the value it was made about: the value is remembered with the tick, and the tick stops counting
 // the moment that value changes (changing 2+ NS to 4+ NS must not keep the confirmation of 2+ NS).
 const scopeOf = (n: Note | null, k: string): string => {
   if (!n) return "";
+  const it = n.review.find((i) => i.sid === k);   // an item the server named: its category says what it is about
+  if (it?.cat === "medication" || it?.cat === "alert") return JSON.stringify(n.medications);
+  if (it?.cat === "order") return JSON.stringify(n.orders);
+  if (it?.cat === "procedure") return JSON.stringify([n.billing.procedures, n.billing.diagnostics]);
+  if (it?.cat === "follow_up") return n.follow_up ?? "";
+  if (it?.cat === "finding" && it.field) return String(n.findings[it.field] ?? "");
   const field = k.split(":").slice(1).join(":");
   if (field in n.findings) return String(n.findings[field] ?? "");
   if (field.startsWith("medications") || k.startsWith("cds:") || k.startsWith("alert")) return JSON.stringify(n.medications);
@@ -58,6 +67,11 @@ export default function Visit() {
   const [ack, setAck] = useState<Record<string, string>>({});
   const [edits, setEdits] = useState(0);
   const [showAll, setShowAll] = useState(false);
+  // The server's working-draft revision THIS screen has loaded and shown. It only moves when this screen saved, or when the physician chose to load or replace
+  // the newer version. null = the server has no physician-draft routes (or this screen could not find out). Never adopted silently at sign time.
+  const rev = useRef<number | null>(null), routes = useRef<"yes" | "no" | "unknown">("unknown"), noteRef = useRef<Note | null>(null);
+  const [conflict, setConflict] = useState<{ kind: "revision" | "source"; working: dr.Working | null; current: number | null } | null>(null);
+  const [rescued, setRescued] = useState<{ field: string; value: string }[]>([]);
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [amend, setAmend] = useState("");
@@ -81,16 +95,34 @@ export default function Visit() {
     addEventListener("pointerdown", touched); addEventListener("keydown", touched);
     return () => { removeEventListener("pointerdown", touched); removeEventListener("keydown", touched); };
   }, []);
+  // Learn which working-draft revision a screen is showing. A working copy of the CURRENT AI draft is laid over it (so a colleague's saved edits are
+  // what the physician sees); a copy of an older AI draft is not applied (the physician is told). Returns the note to show.
+  async function restore(d: any, e: any, force = false): Promise<Note | null> {
+    let n: Note = { ...d.content, draft_version: d.version, sent_to_llm: d.content.sent_to_llm ?? "" }, told = "";
+    if (role() === "provider") {
+      try {
+        const b = await dr.getDraft(e.encounter_id ?? id);
+        routes.current = "yes"; rev.current = b.working?.revision ?? 0;
+        if (b.working && !b.stale_source) n = withWorking(n, b.working);
+        else if (b.working) told = "A saved draft for an older AI version exists; it was not applied to this newer draft.";
+      } catch (x) { if (dr.toError(x).code === "unavailable") { routes.current = "no"; rev.current = null; } else { routes.current = "unknown"; rev.current = null; } }
+    }
+    if (noteRef.current && !force) return null;   // something else filled the screen meanwhile
+    draftFindings.current = d.content.findings;
+    setTranscript((t) => t || d.transcript || ""); setNote(n); noteRef.current = n;
+    if (told) setMsg({ text: told, cls: "bad" });
+    return n;
+  }
   const load = () => api(`/encounters/${id}`).then((e) => {
     tm.current.contextMs ??= Math.round(performance.now() - tm.current.openedAt);
     setEnc(e);
     setFulfil((cur) => cur ?? new Set((e.context?.recalls ?? []).filter((r: any) => r.booked_for_this_visit).map((r: any) => r.recall_id)));
     // Reload: bring back the latest stored draft and its dictation, so nothing dictated is lost.
     const d = [...(e.notes ?? [])].reverse().find((n: any) => n.kind === "ai_draft");
-    if (d && ["queued", "in-progress"].includes(e.status)) setNote((cur) => cur ?? (draftFindings.current = d.content.findings,
-      setTranscript((t) => t || d.transcript || ""), { ...d.content, draft_version: d.version, sent_to_llm: d.content.sent_to_llm ?? "" }));
+    if (d && ["queued", "in-progress"].includes(e.status) && !noteRef.current) void restore(d, e);
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => void (id && load()), [id]);
+  useEffect(() => { noteRef.current = note; }, [note]);
   const open = enc && ["queued", "in-progress"].includes(enc.status);
 
   const onCommit = useCallback((t: string) => {
@@ -150,7 +182,9 @@ export default function Visit() {
       const n = await api<Note>(`/encounters/${id}/process`, { body: { transcript } });
       tm.current.structMs = Math.round(performance.now() - t0);
       draftFindings.current = { ...n.findings };
-      setNote(n); setProv(null); setAck({}); setMsg(null);
+      setNote(n); noteRef.current = n; setProv(null); setAck({}); setMsg(null); setConflict(null); setRescued([]);
+      if (role() === "provider") await dr.getDraft(id).then((b) => { routes.current = "yes"; rev.current = b.working?.revision ?? 0; })
+        .catch((x) => { const un = dr.toError(x).code === "unavailable"; routes.current = un ? "no" : "unknown"; rev.current = null; });
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     setBusy("");
   }
@@ -165,11 +199,17 @@ export default function Visit() {
       // working revision, never as bare ids. A server without those routes gets the older bare ids (nothing stricter exists there).
       const ticked = Object.keys(ack).filter((k) => ackList(k));
       let proto: { acknowledgements: { item_id: string; fingerprint: string }[]; working_revision: number } | null = null;
-      let have: dr.DraftBody | null = null;
-      try { have = await dr.getDraft(id); } catch (x) { if (dr.toError(x).code !== "unavailable") throw x; }
-      if (have) {
+      // Save what is on THIS screen against the revision THIS screen loaded. The newest revision is never fetched and adopted here: if someone else
+      // saved since, the server answers revision_conflict and the physician decides (see the conflict panel).
+      if (routes.current === "unknown") {   // the first look failed: find out now, but a saved copy found now was never shown, so it is a conflict
+        try { const b = await dr.getDraft(id); routes.current = "yes"; rev.current = 0;
+          if (b.working) { setConflict({ kind: "revision", working: b.working, current: b.working.revision }); setMsg({ text: "Not signed: a saved version of this visit exists that this screen has not shown. Nothing of yours was overwritten.", cls: "bad" }); setBusy(""); return; }
+        } catch (x) { if (dr.toError(x).code !== "unavailable") throw x; routes.current = "no"; }
+      }
+      if (routes.current === "yes" && rev.current != null) {
         const content = dr.contentOf(note as any, [...(fulfil ?? [])]);
-        const saved = await dr.putDraft(id, { source_draft_version: note.draft_version!, expected_revision: have.working?.revision ?? 0, request_id: dr.uuid(), content, review_decisions: [] });
+        const saved = await dr.putDraft(id, { source_draft_version: note.draft_version!, expected_revision: rev.current, request_id: dr.uuid(), content, review_decisions: [] });
+        rev.current = saved.working!.revision;   // this screen wrote it, so this screen knows it
         const items = new Map((saved.review?.items ?? []).map((i) => [i.item_id, i.fingerprint]));
         proto = { working_revision: saved.working!.revision, acknowledgements: ticked.filter((k) => items.has(k)).map((k) => ({ item_id: k, fingerprint: items.get(k)! })) };
       }
@@ -192,10 +232,12 @@ export default function Visit() {
         setAck((a) => Object.fromEntries(Object.entries(a).filter(([k]) => !stale.has(k))));
         // items the screen did not know about (e.g. found because the physician edited a value) get their own tick box
         setNote((n) => n && { ...n, review: [...n.review, ...(e.review?.items ?? []).filter((i: any) => i.blocking !== false && !n.review.some((r) => itemId(r) === i.item_id))
-          .map((i: any) => ({ kind: i.kind, field: i.field, message: i.message }))] });
+          .map((i: any) => ({ kind: i.kind, field: i.field, message: i.message, sid: i.item_id, cat: i.category }))] });
         setMsg({ text: "Not signed. The server still needs you to resolve: " + ((e.review?.items ?? []).map((i: any) => i.message).join("; ") || (e.problems ?? []).join("; ")) + ". Your edits are kept; tick each item again after checking it.", cls: "bad" });
       } else if (e.code === "revision_conflict" || e.code === "working_revision_stale" || e.code === "source_draft_changed") {
-        setMsg({ text: "Not signed: this visit was changed in another window or a newer draft exists. Your edits are still on this screen; reload to see the saved version before deciding.", cls: "bad" });
+        // Nothing was signed and nothing was overwritten. The newer version is shown next to this screen's own entries; the physician chooses.
+        setConflict({ kind: e.code === "source_draft_changed" ? "source" : "revision", working: e.working ?? null, current: e.current_revision ?? e.working?.revision ?? null });
+        setMsg({ text: "Not signed: this visit was changed in another window or a newer draft exists. Your edits are still on this screen. Choose below how to continue.", cls: "bad" });
       } else setMsg({ text: errText(x), cls: "bad" });
     }
     setBusy("");
@@ -220,11 +262,30 @@ export default function Visit() {
   // A tick made about an older value counts as unticked: clicking confirms the CURRENT value.
   const toggle = (k: string) => setAck((a) => { const b = { ...a }; if (k in b && b[k] === scopeOf(note, k)) delete b[k]; else b[k] = scopeOf(note, k); return b; });
 
+  // ---- conflict choices (explicit; nothing here signs) ----
+  const mineVsSaved = () => (conflict?.working && note ? dr.diffContent(dr.contentOf(note as any, [...(fulfil ?? [])]), conflict.working.content) : []);
+  // Show the saved / newer version. This screen's own differing entries are kept in the list below, never merged in silently.
+  // Confirmations stay only where the value they were made about is still what is on screen (ticks are bound to values).
+  async function loadSaved() {
+    const lost = mineVsSaved().filter((d) => d.mine).map((d) => ({ field: d.field, value: d.mine }));
+    try {
+      const e = await api<any>(`/encounters/${id}`);
+      const d = [...(e.notes ?? [])].reverse().find((n: any) => n.kind === "ai_draft");
+      if (!d) return;
+      setEnc(e); setEdits(0);
+      const n = await restore(d, e, true);
+      setConflict(null); setRescued(lost);
+      setMsg({ text: n ? "The saved version is loaded. Confirm again anything that changed, then sign." : "Could not load the saved version.", cls: n ? "ok" : "bad" });
+    } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+  }
+  // The physician looked at the difference and chose to replace the saved version with what is on this screen.
+  const keepMine = () => { if (conflict?.current == null) return; rev.current = conflict.current; setConflict(null); setMsg({ text: "This screen's version will replace the saved one when you press Review & Sign again. Nothing was signed.", cls: "ok" }); };
+
   if (!enc) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
   const f = enc.findings ?? {}, ctx = enc.context;
   const cleared = (i: Item) => i.kind !== "contradiction" && !!i.field && empty(note?.findings[i.field]) && !empty(draftFindings.current[i.field]);
   const ackList = (k: string) => k in ack && ack[k] === scopeOf(note, k);
-  const live = (note?.review ?? []).filter((i) => BLOCKING.includes(i.kind) && !cleared(i));
+  const live = (note?.review ?? []).filter((i) => (BLOCKING.includes(i.kind) || i.sid) && !cleared(i));
   const flagged = new Set(live.filter((i) => !ackList(itemId(i))).map((i) => i.field));
   const openItems = note ? [...live.filter((i) => !ackList(itemId(i))), ...note.alerts.filter((a) => a.severity === "stop" && !ackList(a.id)),
     ...(empty(note.findings.assessment_text?.trim()) ? [{ message: "an assessment is required" }] : [])] : [];
@@ -259,6 +320,19 @@ export default function Visit() {
         </div>
       </div>
       <Msg m={msg} />
+      {conflict && (
+        <div className="alert warn" role="alert" data-testid="classic-conflict">
+          <b>{conflict.kind === "source" ? "A newer AI draft exists for this visit." : "A newer saved version of this visit exists."}</b> Nothing was signed and nothing of yours was overwritten.
+          {mineVsSaved().length > 0 && <ul>{mineVsSaved().map((d) => <li key={d.field}><b>{d.field}</b>: this screen “{d.mine || "empty"}”, saved version “{d.theirs || "empty"}”</li>)}</ul>}
+          <div className="row">
+            <button className="primary" onClick={loadSaved}>{conflict.kind === "source" ? "Load the newer AI draft" : "Load the saved version"}</button>
+            {conflict.kind === "revision" && conflict.current != null && <button onClick={keepMine}>Keep this screen and replace the saved version</button>}
+          </div>
+        </div>)}
+      {rescued.length > 0 && (
+        <div className="alert" data-testid="classic-rescued"><b>Your entries that the loaded version does not contain</b> (not applied; type them again if still needed):
+          <ul>{rescued.map((r) => <li key={r.field}>{r.field}: {r.value}</li>)}</ul>
+          <button className="link" onClick={() => setRescued([])}>Dismiss</button></div>)}
       {next && <div className="alert ok row between"><span>Next ready: <b>{next.last_name}, {next.first_name}</b> {next.chief_complaint ?? ""}</span>
         <button className="primary" onClick={() => go("/visit?id=" + next.encounter_id)}>Open next patient</button></div>}
 
@@ -323,8 +397,8 @@ export default function Visit() {
               <div className="row between"><h2>Draft note <span className="muted">v{note.draft_version}</span></h2>
                 <span className={"pill " + (note.simulated ? "warn" : "")} title="What produced this draft">{note.simulated ? "Simulated draft: keyword parser, not AI" : note.model}</span></div>
               {[...note.review, ...note.alerts.map((a) => ({ kind: a.severity === "stop" ? "alert" : "info", field: a.id, message: a.message }))].map((i) => {
-                const k = i.kind === "alert" || i.kind === "info" ? i.field! : itemId(i as Item);
-                const blocking = (BLOCKING.includes(i.kind) && !cleared(i as Item)) || i.kind === "alert";
+                const k = (i as Item).sid ?? (i.kind === "alert" || i.kind === "info" ? i.field! : itemId(i as Item));
+                const blocking = ((BLOCKING.includes(i.kind) || !!(i as Item).sid) && !cleared(i as Item)) || i.kind === "alert";
                 return (
                   <div key={k} className={"alert " + (blocking && !ackList(k) ? "warn" : "ok")}>
                     <label className="row" style={{ color: "var(--ink)", fontSize: 15 }}>

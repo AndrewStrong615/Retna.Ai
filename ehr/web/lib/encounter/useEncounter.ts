@@ -79,8 +79,17 @@ export function useEncounter(id: string) {
   // ---- what a decision is bound to ----------------------------------------------------------------------------------
   // The current value of the thing a review item is about. A decision made about one value does not stand for another.
   const scopeOf = (n: Note | null, itemId: string): string => {
-    const field = itemId.split(":").slice(1).join(":");
     if (!n) return "";
+    // Item ids are opaque (several distinct alerts may concern one medication): the server's own category + field say what an item is about.
+    const m = reviewRef.current?.items.find((i) => i.item_id === itemId);
+    if (m) {
+      if (m.category === "medication" || m.category === "alert") return JSON.stringify(n.medications);
+      if (m.category === "order") return JSON.stringify(n.orders);
+      if (m.category === "procedure") return JSON.stringify([n.billing.procedures, n.billing.diagnostics]);
+      if (m.category === "follow_up") return n.follow_up ?? "";
+      if (m.category === "finding" && m.field) return String(n.findings[m.field] ?? "");
+    }
+    const field = itemId.split(":").slice(1).join(":");
     if (field in n.findings || FINDING_FIELD.test(field)) return String(n.findings[field] ?? "");
     if (field === "medications") return JSON.stringify(n.medications);
     if (field === "orders") return JSON.stringify(n.orders);

@@ -328,6 +328,110 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
     await page.waitForTimeout(300);
   }
   check(sk(E13).status === 'signed' && lens(E13) === '4+ NS' && sk(E13).signed_notes == 1 && sk(E13).claims == 1, `Q6. classic: signed 4+ NS after explicit re-confirmation (${rounds} attempt(s)), one note, one claim`);
+  // ===== R. stale-edit protection: a screen may only save against the revision it actually loaded =====
+  const rdraft = {};
+  const mk = async (c, text) => { const e = await mkE(P.patient_id, c); rdraft[e] = await api(`/encounters/${e}/process`, { token: prov, body: { transcript: text } }); return e; };
+  // another source (a colleague's window) saves a working draft on top of the AI draft, with one lens value changed
+  const otherSaves = (E, lensOs) => api(`/encounters/${E}/physician-draft`, { method: 'PUT', token: prov, body: { source_draft_version: rdraft[E].draft_version, expected_revision: 0, request_id: crypto.randomUUID(),
+    content: { findings: { ...rdraft[E].findings, lens_os: lensOs }, billing: rdraft[E].billing, orders: rdraft[E].orders, medications: rdraft[E].medications, follow_up: rdraft[E].follow_up, fulfilled_recalls: [] }, review_decisions: [] } });
+  const waitClassic = async (p, E) => { await p.goto(`${WEB}/visit?id=${E}&view=classic`); await p.waitForSelector('input[aria-label="Lens OS"]'); };
+  const wsRev = async (E) => (await draft(E, prov)).working?.revision ?? 0;
+  // sign on a classic screen the way a physician does: tick what the server names (each explicitly), press Review & Sign, repeat until it is signed
+  const signLoop = async (p, E) => { for (let r = 0; r < 4 && sk(E).status !== 'signed'; r++) {
+    for (const cb of await p.locator('.alert input[type=checkbox]:not(:checked)').all()) await cb.check();
+    await p.click('.signbar button'); await p.waitForFunction(() => /Signed\. Your|Not signed/.test(document.body.innerText), null, { timeout: 20000 }); await p.waitForTimeout(300); } };
+  const winB = await uiLogin(browser, 'provider@demo.example', { width: 1366, height: 900 });
+  // R1. two classic windows on one visit: the first to sign wins, the second is refused and keeps its edit
+  const E16 = await mk('two classic', ROUTINE);
+  await waitClassic(page, E16); await waitClassic(winB, E16);
+  await page.fill('input[aria-label="Lens OS"]', '2+ NS'); await winB.fill('input[aria-label="Lens OS"]', '3+ NS');
+  for (let r = 0; r < 4 && sk(E16).status !== 'signed'; r++) {   // the server names the edited value as a new item: tick it (explicit), sign again
+    for (const cb of await winB.locator('.alert input[type=checkbox]:not(:checked)').all()) await cb.check();
+    await winB.click('.signbar button'); await winB.waitForFunction(() => /Signed\. Your|Not signed/.test(document.body.innerText), null, { timeout: 20000 }); await winB.waitForTimeout(300);
+  }
+  await page.click('.signbar button'); await page.waitForFunction(() => /Not signed|already|signed/i.test(document.querySelector('.msg, .bad, [role=alert]')?.textContent ?? document.body.innerText), null, { timeout: 20000 });
+  await page.waitForTimeout(500);
+  check(sk(E16).signed_notes == 1 && sk(E16).claims == 1 && lens(E16) === '3+ NS' && (await page.inputValue('input[aria-label="Lens OS"]')) === '2+ NS',
+    'R1. two classic windows: the first signature stands (3+ NS, one note, one claim); the second signed nothing and still shows its own entry');
+  // R2. classic window opened with NO saved working draft; a workspace window then saves a changed value; the classic window must not overwrite it
+  const E17 = await mk('classic vs workspace', DEFECT);
+  await waitClassic(page, E17); await page.waitForSelector('.alert input[type=checkbox]');
+  for (const cb of await page.locator('.alert input[type=checkbox]').all()) await cb.check();
+  check(await page.isEnabled('.signbar button'), 'R2. classic: the uncertain 2+ NS is confirmed on this screen');
+  await open(winB, E17); await saved(winB); await winB.fill('#f-lens_os', '4+ NS'); await saved(winB);
+  await until(async () => (await draft(E17, prov)).working?.content.findings.lens_os === '4+ NS', 'the workspace window saved 4+ NS');
+  const revBefore = await wsRev(E17);
+  await page.fill('input[aria-label="Lens OD"]', '1+ NS');   // an unrelated entry on the stale screen
+  for (const cb of await page.locator('.alert input[type=checkbox]:not(:checked)').all()) await cb.check();
+  await page.click('.signbar button'); await page.waitForSelector('[data-testid=classic-conflict]', { timeout: 20000 });
+  const panel = await page.innerText('[data-testid=classic-conflict]');
+  check(sk(E17).status !== 'signed' && sk(E17).signed_notes == 0 && sk(E17).claims == 0, 'R2. stale classic signature: no signed note, no claim');
+  check((await wsRev(E17)) === revBefore && (await draft(E17, prov)).working.content.findings.lens_os === '4+ NS', 'R2. the newer saved working draft was NOT overwritten (same revision, 4+ NS)');
+  check(panel.includes('2+ NS') && panel.includes('4+ NS') && (await page.inputValue('input[aria-label="Lens OS"]')).includes('2+ NS') && (await page.inputValue('input[aria-label="Lens OD"]')) === '1+ NS',
+    'R2. conflict panel shows both values; this screen\'s own entries are still on screen');
+  await page.click('button:has-text("Load the saved version")');
+  await page.waitForFunction(() => document.querySelector('input[aria-label="Lens OS"]').value === '4+ NS');
+  check((await page.locator('[data-testid=classic-rescued]').innerText()).includes('1+ NS') && (await page.locator('.alert input[type=checkbox]:checked').count()) === 0 && await page.isDisabled('.signbar button'),
+    'R2. saved version loaded: own differing entry listed (not merged), the confirmation of 2+ NS no longer counts, signing blocked until 4+ NS is confirmed');
+  for (const cb of await page.locator('.alert input[type=checkbox]:not(:checked)').all()) await cb.check();
+  await signLoop(page, E17);
+  check(lens(E17) === '4+ NS' && sk(E17).signed_notes == 1 && sk(E17).claims == 1, 'R2. after fresh confirmation: signed the workspace window\'s 4+ NS, one note, one claim');
+  // R3. explicit "keep this screen": allowed only as its own choice, then signing is a separate click
+  const E18 = await mk('keep mine', ROUTINE);
+  await waitClassic(page, E18);
+  await otherSaves(E18, '3+ NS');
+  await page.fill('input[aria-label="Lens OS"]', '2+ NS'); await page.click('.signbar button');
+  await page.waitForSelector('[data-testid=classic-conflict]', { timeout: 20000 });
+  check(sk(E18).signed_notes == 0 && sk(E18).claims == 0, 'R3. conflict (another source saved after this screen opened): nothing signed');
+  if (await page.locator('button:has-text("Keep this screen and replace the saved version")').count()) {
+    await page.click('button:has-text("Keep this screen and replace the saved version")');
+    check(sk(E18).signed_notes == 0, 'R3. choosing "keep this screen" does not sign by itself');
+    await signLoop(page, E18);
+    check(lens(E18) === '2+ NS' && sk(E18).signed_notes == 1 && sk(E18).claims == 1, 'R3. after the explicit choice and a separate sign click: this screen\'s 2+ NS, one note, one claim');
+  } else await page.click('button:has-text("Load the newer AI draft")');
+  // R4. a newer AI draft appears while the classic screen is being edited
+  const E19 = await mk('newer AI', ROUTINE);
+  await waitClassic(page, E19); await page.fill('input[aria-label="Lens OS"]', '2+ NS');
+  await api(`/encounters/${E19}/process`, { token: prov, body: { transcript: ROUTINE + ' Macula OD drusen.' } });
+  await page.click('.signbar button'); await page.waitForFunction(() => /Not signed|older|changed|newer/i.test(document.body.innerText), null, { timeout: 20000 });
+  check(sk(E19).signed_notes == 0 && sk(E19).claims == 0 && (await page.inputValue('input[aria-label="Lens OS"]')) === '2+ NS', 'R4. newer AI draft during editing: refused, nothing signed, the physician\'s entry is still on screen');
+  // R5. a classic window that could not tell whether a saved draft existed does not adopt one it has not shown
+  const E20 = await mk('unknown first look', ROUTINE);
+  let blockFirst = true;
+  await page.route(`**/api/encounters/${E20}/physician-draft`, (r) => (blockFirst && r.request().method() === 'GET' ? r.abort() : r.continue()));
+  await waitClassic(page, E20);
+  await otherSaves(E20, '3+ NS');
+  blockFirst = false;
+  await page.fill('input[aria-label="Lens OS"]', '2+ NS'); await page.click('.signbar button');
+  await page.waitForSelector('[data-testid=classic-conflict]', { timeout: 20000 });
+  check(sk(E20).signed_notes == 0 && sk(E20).claims == 0, 'R5. first look failed, a saved version exists: shown as a conflict, nothing signed');
+  await page.unroute(`**/api/encounters/${E20}/physician-draft`);
+  // S. server item ids are opaque: two distinct blocking alerts about the SAME medication stay two independent items (responses are rewritten
+  // here because the backend change that produces them is not in this tree; the point is what the screens do with distinct ids)
+  const E21 = await mk('duplicate alerts workspace', ROUTINE);
+  const fake = (n) => ({ item_id: `opaque-${n}-${crypto.randomBytes(3).toString('hex')}`, kind: 'alert', field: null, category: 'alert', message: `Allergy conflict: latanoprost (${n})`, blocking: true, fingerprint: `fp-${n}`, actions: ['confirm'], source_draft_version: 1, working_revision: 1 });
+  const items = [fake('first'), fake('second')];
+  await winB.route(`**/api/encounters/${E21}/physician-draft`, async (route) => {
+    const r = await route.fetch(); const j = await r.json();
+    if (j.review) { j.review.items = [...j.review.items.filter((i) => i.kind !== 'alert'), ...items]; j.review.open_items = [...(j.review.open_items ?? []), ...items.map((i) => ({ kind: i.kind, field: i.field, message: i.message }))]; }
+    await route.fulfill({ response: r, json: j });
+  });
+  await open(winB, E21);
+  await winB.waitForFunction(() => document.querySelectorAll('[data-testid=review-item]').length >= 2);
+  const ids = await winB.locator('[data-testid=review-item]').evaluateAll((els) => els.map((e) => e.getAttribute('data-item')));
+  check(ids.length === 2 && new Set(ids).size === 2 && (await winB.locator('[data-testid=review-item] [data-testid=confirm-item]').count()) === 2,
+    'S1. workspace: two blocking alerts about one medication are two items, each with its own confirm button');
+  check(await winB.isDisabled('[data-testid=review-sign]'), 'S1. workspace: signing stays blocked while either alert is open');
+  await winB.unroute(`**/api/encounters/${E21}/physician-draft`);
+  const E22 = await mk('duplicate alerts classic', ROUTINE);
+  await page.route(`**/api/encounters/${E22}/check-meds`, (route) => route.fulfill({ json: [
+    { id: 'opaque-one', severity: 'stop', message: 'Allergy conflict: latanoprost (first)', source: 'e2e' }, { id: 'opaque-two', severity: 'stop', message: 'Allergy conflict: latanoprost (second)', source: 'e2e' }] }));
+  await waitClassic(page, E22); await page.waitForFunction(() => document.querySelectorAll('.alert input[type=checkbox]').length === 2);
+  check(await page.isDisabled('.signbar button'), 'S2. classic: two alerts about one medication are two tick boxes; signing blocked');
+  await page.locator('.alert input[type=checkbox]').first().check();
+  check(await page.isDisabled('.signbar button') && (await page.locator('.alert input[type=checkbox]:checked').count()) === 1, 'S2. classic: confirming one alert leaves the other open');
+  await page.unroute(`**/api/encounters/${E22}/check-meds`);
+  await winB.close();
   console.log('ALL OK (combined)');
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
