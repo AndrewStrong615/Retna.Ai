@@ -5,7 +5,7 @@ import { day, EYE } from "@/components/Shell";
 import { link } from "@/lib/api";
 import { EyeB } from "./Header";
 
-export function Context({ enc, open, provider, fulfil, setFulfil, confirmLeave }: { enc: any; open: boolean; provider: boolean; fulfil: Set<string> | null; setFulfil: (f: Set<string>) => void; confirmLeave: () => boolean }) {
+export function Context({ enc, open, provider, editable, fulfil, setFulfil, confirmLeave }: { enc: any; open: boolean; provider: boolean; editable: boolean; fulfil: Set<string> | null; setFulfil: (f: Set<string>) => void; confirmLeave: () => boolean }) {
   const ctx = enc.context, last = ctx.previous[0];
   return (
     <aside className="card ctx" aria-label="Patient context" data-testid="context">
@@ -21,7 +21,7 @@ export function Context({ enc, open, provider, fulfil, setFulfil, confirmLeave }
         {ctx.open_tasks.map((t: any) => <div key={t.task_id} className="item">{t.title} <span className="src">{t.role} · {day(t.created_at)}</span></div>)}</div>}
       {ctx.recalls.length > 0 && <div className="sec"><h3>Follow-ups due</h3>
         {ctx.recalls.map((r: any) => <div key={r.recall_id} className="item">{r.reason || "follow-up"} <span className="src">due {day(r.due_on)} · {r.status}</span>
-          {open && provider && <label className="row" style={{ gap: 6, color: "inherit", fontSize: 14 }}><input type="checkbox" style={{ width: 22, minHeight: 22 }} checked={!!fulfil?.has(r.recall_id)}
+          {open && provider && <label className="row" style={{ gap: 6, color: "inherit", fontSize: 14 }}><input type="checkbox" style={{ width: 22, minHeight: 22 }} disabled={!editable} checked={!!fulfil?.has(r.recall_id)}
             onChange={() => { const g = new Set(fulfil ?? []); g.has(r.recall_id) ? g.delete(r.recall_id) : g.add(r.recall_id); setFulfil(g); }} /> Completed by this visit</label>}</div>)}</div>}
       <div className="sec"><h3>Insurance</h3>
         {ctx.eligibility ? <div className="item">{ctx.eligibility.active ? "Active" : "Not active"} · {ctx.eligibility.plan_name} <span className="src">checked {day(ctx.eligibility.checked_at)}</span></div> : <p className="muted">Not checked.</p>}</div>

@@ -77,7 +77,7 @@ function Inner({ id }: { id: string }) {
   const { enc } = w, phase = phaseOf(w, dict, stopping);
   const right = <div className={"rightcol" + (imgFirst ? " imgfirst" : "")}><Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} />
     <EncounterImaging patientId={enc.patient_id} encounterId={enc.encounter_id} /></div>;
-  const ctx = <Context enc={enc} open={w.open} provider={w.provider} fulfil={w.fulfil} setFulfil={w.setFulfil} confirmLeave={confirmLeave} />;
+  const ctx = <Context enc={enc} open={w.open} provider={w.provider} editable={w.editable} fulfil={w.fulfil} setFulfil={w.setFulfil} confirmLeave={confirmLeave} />;
   const center = (
     <div className="col-note">
       {w.notice && <div className="banner2 warn" role="status" data-testid="sync-notice"><span>{w.notice}</span><button onClick={() => w.setNotice("")}>Dismiss</button></div>}

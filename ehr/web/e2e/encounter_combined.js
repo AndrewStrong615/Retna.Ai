@@ -597,6 +597,62 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
     const wl2 = sql(`SELECT content->'findings'->>'lens_os' AS v FROM physician_drafts WHERE encounter_id = ${lit(E)} ORDER BY revision DESC LIMIT 1`);
     check(!ed && lens(E) === '1+ NS' && (wl2[0]?.v ?? null) === lens(E) && sk(E).signed_notes == 1 && sk(E).claims == 1, 'U2 (workspace, held sign). the field is locked while signing; signed note = working copy; one note, one claim');
   }
+  // ===== V. round 7: the follow-up boxes are locked while a signature is on its way (workspace), at three screen sizes =====
+  // The real POST /sign is held; the physician then tries every way to change the boxes. What is shown, the saved working copy, the request that
+  // was sent, the signed record and the real recall status must all be the choice that was on screen when sign was pressed.
+  const showCtx = async (p) => { if (await p.locator('[data-testid=open-context]').isVisible()) await p.click('[data-testid=open-context]'); await p.waitForSelector('label:has-text("Completed by this visit") input'); };
+  const hideCtx = async (p) => { if (await p.locator('[role=dialog][aria-label="Patient context"]').count()) await p.click('[role=dialog][aria-label="Patient context"] >> text=Close'); };
+  const lastWork = (E) => { const r = sql(`SELECT content->'fulfilled_recalls' AS v FROM physician_drafts WHERE encounter_id = ${lit(E)} ORDER BY revision DESC LIMIT 1`)[0]?.v; return typeof r === 'string' ? JSON.parse(r) : r ?? null; };
+  const hammer = async (p) => {   // every way a person or a script could flip the boxes
+    const bs = boxes(p), n = await bs.count();
+    for (let i = 0; i < n; i++) {
+      await bs.nth(i).click({ force: true, timeout: 1500 }).catch(() => {});
+      await bs.nth(i).check({ force: true, timeout: 1500 }).catch(() => {});
+      await bs.nth(i).uncheck({ force: true, timeout: 1500 }).catch(() => {});
+      await bs.nth(i).evaluate((el) => el.click());
+      await bs.nth(i).focus().catch(() => {}); await p.keyboard.press('Space').catch(() => {});
+    }
+  };
+  const heldSign = async (p, E, mode) => {   // mode: 'ok' = held then released; 'fail' = held then answered 503
+    let hold = true, go; const g = new Promise((r) => { go = r; }); const sent = { body: null };
+    await p.route(`**/api/encounters/${E}/sign`, async (route) => { sent.body = JSON.parse(route.request().postData() || '{}'); if (hold) await g; if (mode === 'fail' && hold) { hold = false; return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'down' }) }); } hold = false; return route.continue(); });
+    await p.click('[data-testid=review-sign]'); await p.click('[data-testid=confirm-sign]');
+    await until(() => sent.body, 'the sign request reached the network layer');
+    return { sent, release: () => go() };
+  };
+  const VPS = [['desktop', 1568, 1003], ['tablet landscape', 1194, 834], ['tablet portrait', 834, 1194]];
+  for (const [vname, vw, vh] of VPS) for (const untick of [false, true]) {
+    const tag = `V (${vname}, ${untick ? 'none ticked' : 'booked recall ticked'})`;
+    const R = await recallSetup('v'), p = winB; await p.setViewportSize({ width: vw, height: vh });
+    await open(p, R.E); await saved(p); await until(async () => (await wsRecalls(R.E)) !== null, 'first working copy');
+    await showCtx(p);
+    if (untick) { await boxes(p).nth(0).uncheck(); await until(async () => sameArr((await wsRecalls(R.E)) ?? ['x'], []), `${tag}: [] stored`); await saved(p); }
+    const want = untick ? [] : [R.A], shown = untick ? [false, false] : [true, false];
+    check(JSON.stringify(await boxStates(p)) === JSON.stringify(shown), `${tag}. before signing the boxes show ${JSON.stringify(shown)}`);
+    await hideCtx(p);
+    const h = await heldSign(p, R.E, 'ok');
+    await showCtx(p);
+    const dis = await Promise.all((await boxes(p).all()).map((b) => b.isDisabled()));
+    check(dis.length === 2 && dis.every(Boolean), `${tag}. while the signature is pending both follow-up boxes are disabled`);
+    await hammer(p);
+    check(JSON.stringify(await boxStates(p)) === JSON.stringify(shown), `${tag}. checking, unchecking, clicking and the keyboard changed nothing on screen`);
+    check(sameArr(h.sent.body.fulfilled_recalls, want), `${tag}. the sign request carries the choice that was on screen (${JSON.stringify(want.length)} recall(s))`);
+    h.release(); await p.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); await p.unroute(`**/api/encounters/${R.E}/sign`); await p.waitForTimeout(1200);
+    check(sameArr(h.sent.body.fulfilled_recalls, want) && sameArr(lastWork(R.E) ?? ['x'], want), `${tag}. request and the latest saved working copy agree (${JSON.stringify(lastWork(R.E))})`);
+    check(rstat(R.A) === (untick ? 'scheduled' : 'done') && rstat(R.B) === 'due' && sk(R.E).signed_notes == 1 && sk(R.E).claims == 1, `${tag}. real recall status matches (A ${rstat(R.A)}, B ${rstat(R.B)}); one signed note, one claim`);
+  }
+  {   // a failed signature gives the boxes back, and a later change is saved and signed
+    const R = await recallSetup('v-fail'), p = winB; await p.setViewportSize({ width: 1568, height: 1003 });
+    await open(p, R.E); await saved(p); await until(async () => (await wsRecalls(R.E)) !== null, 'first working copy');
+    const h = await heldSign(p, R.E, 'fail');
+    check((await boxes(p).first().isDisabled()), 'V (failed sign). boxes disabled while the request is held');
+    h.release(); await p.waitForSelector('[data-testid=sign-failed]', { timeout: 20000 });
+    check(!(await boxes(p).first().isDisabled()) && sk(R.E).signed_notes == 0 && sk(R.E).claims == 0 && rstat(R.A) === 'scheduled', 'V (failed sign). after the failed signature the boxes can be changed again; nothing signed, recall untouched');
+    await boxes(p).nth(1).check(); await until(async () => sameArr((await wsRecalls(R.E)) ?? [], [R.A, R.B]), 'V (failed sign): the new choice is saved'); await saved(p);
+    await p.unroute(`**/api/encounters/${R.E}/sign`);
+    await p.click('[data-testid=review-sign]'); await p.click('[data-testid=confirm-sign]'); await p.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); await p.waitForTimeout(1000);
+    check(rstat(R.A) === 'done' && rstat(R.B) === 'done' && sameArr(lastWork(R.E) ?? [], [R.A, R.B]) && sk(R.E).signed_notes == 1 && sk(R.E).claims == 1, 'V (failed sign). the later choice was signed: both recalls done, working copy agrees, one note, one claim');
+  }
   await winB.close();
   console.log('ALL OK (combined)');
   await browser.close();

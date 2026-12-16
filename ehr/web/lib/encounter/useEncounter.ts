@@ -278,10 +278,11 @@ export function useEncounter(id: string) {
 
   // ---- editing ------------------------------------------------------------------------------------------------------------------------
   const editable = open && provider && gen.status !== "processing" && sign.status !== "submitting";
-  const mutate = (fn: (n: Note) => Note) => { if (!editable) return; setEdits((c) => c + 1); const n = noteRef.current && fn(noteRef.current); if (n) { noteRef.current = n; setNote(n); touch(); } };
+  const mutate = (fn: (n: Note) => Note) => { if (!editable || signing.current) return; setEdits((c) => c + 1); const n = noteRef.current && fn(noteRef.current); if (n) { noteRef.current = n; setNote(n); touch(); } };
   const setField = (k: string, v: string) => mutate((n) => ({ ...n, findings: { ...n.findings, [k]: v || null } }));
   const upd = (fn: (n: Note) => Note) => mutate(fn);
-  const setFulfil = (f: Set<string>) => { setFulfilS(f); fulfilRef.current = f; touch(); };
+  // Same lock as every other field: while a signature is on its way (and while a draft is being made) the choice cannot change, so what is signed is what was shown.
+  const setFulfil = (f: Set<string>) => { if (!editable || signing.current) return; setFulfilS(f); fulfilRef.current = f; touch(); };
   const setText = (t: string, manual = true) => { if (manual) tm.current.manual++; setTranscript(t); };
   const flush = () => { if (modeRef.current === "on" && seqRef.current !== savedSeqRef.current) saveNow(); };   // leaving a field saves now
 
@@ -324,7 +325,7 @@ export function useEncounter(id: string) {
   const dirty = open && (mode === "on" ? !!note && (seq !== savedSeqRef.current || status === "failed") : (!!note && (edits > 0 || decisions.length > 0)) || (!note && transcript.trim().length > 0));
 
   const decide = (r: ReviewRow, kind: dr.DecisionKind) => {
-    if (!editable || !note || !r.actions.includes(kind)) return;
+    if (!editable || signing.current || !note || !r.actions.includes(kind)) return;
     if (mode === "on" && !(inSync && r.fingerprint)) return;   // the identity of the value is the server's fingerprint of what it last reviewed
     if (kind === "remove") {   // removal = the value is gone from the note; the decision records that the physician did it on purpose
       if (r.category !== "finding") return;   // an order, prescription or code line is removed in its own list; the server then drops the item
@@ -336,7 +337,7 @@ export function useEncounter(id: string) {
     const ds = [...decRef.current.filter((x) => x.item_id !== r.id), d]; decRef.current = ds; setDecisions(ds); touch();
     if (mode === "on") setTimeout(() => saveNow(), 0);
   };
-  const undecide = (r: ReviewRow) => { if (!editable) return; const ds = decRef.current.filter((x) => x.item_id !== r.id); decRef.current = ds; setDecisions(ds); touch(); if (mode === "on") setTimeout(() => saveNow(), 0); };
+  const undecide = (r: ReviewRow) => { if (!editable || signing.current) return; const ds = decRef.current.filter((x) => x.item_id !== r.id); decRef.current = ds; setDecisions(ds); touch(); if (mode === "on") setTimeout(() => saveNow(), 0); };
   const restore = (field: string) => { if (field in baseline) setField(field, String(baseline[field] ?? "")); };
 
   // ---- signing -------------------------------------------------------------------------------------------------------------------------
@@ -347,6 +348,7 @@ export function useEncounter(id: string) {
     const n0 = noteRef.current;
     if (!n0 || signing.current || !openRef.current) return;
     signing.current = true; setSign({ status: "submitting" });
+    const clickFulfil = JSON.stringify([...(fulfilRef.current ?? [])].sort());   // the follow-up choice on screen at the click
     try {
       let working: number | undefined;
       if (modeRef.current === "on") {
@@ -359,6 +361,7 @@ export function useEncounter(id: string) {
         working = revisionRef.current;
       }
       const n = noteRef.current!, c = tm.current;
+      if (JSON.stringify([...(fulfilRef.current ?? [])].sort()) !== clickFulfil) { setSign({ status: "failed", message: "The follow-up choice changed after you pressed sign, so nothing was signed. Check it and sign again." }); return; }
       const r: any = await srv.sign(id, { draft_version: n.draft_version, ...(working ? { acknowledgements: acknowledgements() } : { acknowledged: acknowledged() }), findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications,
         follow_up: n.follow_up, fulfilled_recalls: [...(fulfilRef.current ?? [])], ...(working ? { working_revision: working } : {}),
         telemetry: { active_seconds: c.active, dictation_seconds: c.dictation, review_seconds: c.review, idle_seconds: c.idle, background_seconds: c.background,

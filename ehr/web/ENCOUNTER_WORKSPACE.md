@@ -103,6 +103,13 @@ re-appear after a conflict are asked for again.
   resolution keeps the saved choice, sign with none ticked leaves both recalls open), U1b (both ticked survive reload and close both recalls on sign), U2 classic with a held physician-draft PUT and with a held `/sign`
   POST (the field cannot be edited; signed Lens OS equals the latest working copy; one note, one claim) and the workspace with a held `/sign`.
 
+## Round 7: the follow-up boxes obey the signing lock (workspace)
+
+- Defect: the workspace passed only `open` and `provider` to `Context`, so "Completed by this visit" stayed clickable while a signature was in flight; the box could show a value the server never received.
+- Fix: `Context` takes `editable` (the same state that locks every note field: open, provider, no draft being made, no signature submitting) and disables the boxes; `setFulfil` itself refuses while not editable or while `signing.current` is set (covers the moment between the click and the re-render); `mutate`, `decide` and `undecide` got the same ref guard; `doSign` aborts without sending if the follow-up choice differs from the one at the click. After a failed signature the lock lifts (sign state leaves "submitting") and edits are possible and saved again.
+- Audit of controls that change signed content: note fields, medications, orders, billing rows, follow-up text, finding confirmations / undo / remove / restore, the recall boxes, structuring (already blocked while signing) and Save & exit (disabled while submitting). The recall boxes were the only one outside the lock. Classic: its whole body is a disabled fieldset while signing (round 6).
+- Test V (`encounter_combined.js`): the real `POST /sign` is held; on desktop, tablet landscape and tablet portrait, with the booked recall ticked and with none ticked, both boxes are disabled, click / check / uncheck / keyboard change nothing, and the displayed choice, the request, the saved working copy and the real recall status agree. Plus a failed (503) signature: the boxes are free again, a new choice is saved and signed.
+
 ## Tests
 
 `e2e/encounter_real.js`: workspace on a real Next.js + FastAPI + PostgreSQL stack (works with and without the PR 76 routes; `E2E_DRAFT_API=1` for a backend that has them):
