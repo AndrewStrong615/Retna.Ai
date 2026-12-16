@@ -1,0 +1,92 @@
+{
+ "topic": "postoperative examination",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-008",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "patient",
+    "text": "It's a little scratchy but I can see better already.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "physician",
+    "text": "Right cornea is clear, the anterior chamber is deep and quiet, and the IOL is well centered.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Start prednisolone one drop four times a day in the right eye.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "Also start ofloxacin four times a day in the right eye for one week.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "Wear the shield at night and don't rub the eye.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "s6",
+    "speaker": "physician",
+    "text": "We'll see you in 1 week.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "findings": {
+   "cornea_od": "clear",
+   "anterior_chamber_od": "deep",
+   "lens_od": "well centered"
+  },
+  "findings_absent": [
+   "cornea_os",
+   "lens_os"
+  ],
+  "facts": [
+   {
+    "category": "symptom",
+    "field": "dryness",
+    "source": "patient_reported"
+   },
+   {
+    "category": "patient_instruction"
+   }
+  ],
+  "medications": [
+   {
+    "name": "prednisolone acetate",
+    "eye": "OD",
+    "sig_contains": "four times a day"
+   },
+   {
+    "name": "ofloxacin",
+    "eye": "OD",
+    "sig_contains": "four times a day"
+   }
+  ],
+  "follow_up_contains": "1 week"
+ }
+}

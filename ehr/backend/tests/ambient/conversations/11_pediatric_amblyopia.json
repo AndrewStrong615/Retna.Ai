@@ -1,0 +1,96 @@
+{
+ "topic": "pediatric ophthalmology",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-011",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "family",
+    "text": "He squints a lot when he watches TV and his left eye drifts sometimes.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "patient",
+    "text": "I can see fine.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "technician",
+    "text": "Vision is 20/20 in the right eye and 20/60 in the left eye with glasses.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "Extraocular movements full, small left esotropia at near.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "He has amblyopia in the left eye.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "s6",
+    "speaker": "physician",
+    "text": "Patch the right eye two hours a day.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   },
+   {
+    "id": "s7",
+    "speaker": "physician",
+    "text": "We'll see him back in 2 months.",
+    "start_ms": 18000,
+    "end_ms": 20500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "facts": [
+   {
+    "category": "symptom",
+    "field": "squinting",
+    "source": "family_reported"
+   },
+   {
+    "category": "symptom",
+    "field": "eye turning",
+    "eye": "OS",
+    "source": "family_reported"
+   },
+   {
+    "category": "measurement",
+    "field": "va_cc_os",
+    "value": "20/60",
+    "source": "technician_reported"
+   },
+   {
+    "category": "assessment",
+    "field": "amblyopia",
+    "eye": "OS"
+   }
+  ],
+  "findings": {
+   "eom": "full"
+  },
+  "follow_up_contains": "2 months"
+ }
+}

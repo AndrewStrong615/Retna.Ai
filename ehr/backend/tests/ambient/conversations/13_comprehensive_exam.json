@@ -1,0 +1,96 @@
+{
+ "topic": "comprehensive eye examination",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-013",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "physician",
+    "text": "So you're here for your yearly exam.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "patient",
+    "text": "Yes, no problems really.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Lids and lashes are normal in both eyes.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "Pupils are equal and reactive with no APD.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "Lenses are clear in both eyes.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "s6",
+    "speaker": "physician",
+    "text": "Both optic nerves are pink with a cup to disc of 0.3.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   },
+   {
+    "id": "s7",
+    "speaker": "physician",
+    "text": "Everything looks healthy. See you in a year.",
+    "start_ms": 18000,
+    "end_ms": 20500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "findings": {
+   "lids_od": "normal",
+   "lids_os": "normal",
+   "pupils_od": "equal and reactive",
+   "lens_os": "clear",
+   "optic_nerve_od": "0.3"
+  },
+  "findings_absent": [
+   "macula_od",
+   "macula_os",
+   "periphery_od",
+   "periphery_os",
+   "cornea_od",
+   "vitreous_od",
+   "visual_fields_od"
+  ],
+  "facts": [
+   {
+    "category": "chief_complaint"
+   }
+  ],
+  "follow_up_contains": "a year",
+  "issues": [
+   {
+    "kind": "missing",
+    "field": "assessment_text"
+   }
+  ]
+ }
+}

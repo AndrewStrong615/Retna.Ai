@@ -1,0 +1,71 @@
+{
+ "topic": "contradictory history between speakers",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-018",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "patient",
+    "text": "My left eye has been painful since yesterday.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "physician",
+    "text": "Okay, let me take a look.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "family",
+    "text": "He told me this morning it was his right eye that hurts.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "Right conjunctiva is mildly injected, left is white and quiet.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "issues": [
+   {
+    "kind": "contradiction",
+    "field": "chief_complaint",
+    "blocking": true
+   }
+  ],
+  "findings": {
+   "conjunctiva_od": "mildly injected",
+   "conjunctiva_os": "white and quiet"
+  },
+  "facts": [
+   {
+    "category": "symptom",
+    "field": "eye pain",
+    "eye": "OS",
+    "source": "patient_reported",
+    "status": "active"
+   },
+   {
+    "category": "symptom",
+    "field": "eye pain",
+    "eye": "OD",
+    "source": "family_reported",
+    "status": "active"
+   }
+  ]
+ }
+}

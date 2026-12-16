@@ -1,0 +1,123 @@
+{
+ "topic": "diabetic retinopathy",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-003",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "technician",
+    "text": "She says she has type 2 diabetes and her last A1c was 8.2.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "patient",
+    "text": "I take metformin but honestly I forget it some days.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Any changes in your vision since last year?",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "patient",
+    "text": "Not really.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "Both maculas are flat without edema.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "s6",
+    "speaker": "physician",
+    "text": "There are scattered dot blot hemorrhages in the periphery of both eyes.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   },
+   {
+    "id": "s7",
+    "speaker": "physician",
+    "text": "You have mild non-proliferative diabetic retinopathy in both eyes.",
+    "start_ms": 18000,
+    "end_ms": 20500,
+    "final": true
+   },
+   {
+    "id": "s8",
+    "speaker": "physician",
+    "text": "We'll get fundus photos at the next visit.",
+    "start_ms": 21000,
+    "end_ms": 23500,
+    "final": true
+   },
+   {
+    "id": "s9",
+    "speaker": "physician",
+    "text": "Follow up in 6 months, and work with your primary doctor on the sugars.",
+    "start_ms": 24000,
+    "end_ms": 26500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "findings": {
+   "macula_od": "flat without edema",
+   "macula_os": "flat without edema",
+   "periphery_od": "hemorrhages",
+   "periphery_os": "hemorrhages"
+  },
+  "facts": [
+   {
+    "category": "medical_history",
+    "field": "type 2 diabetes",
+    "source": "technician_reported"
+   },
+   {
+    "category": "medical_history",
+    "field": "a1c",
+    "value_contains": "8.2"
+   },
+   {
+    "category": "medication",
+    "field": "metformin",
+    "source": "patient_reported",
+    "med_action": "adherence_issue"
+   },
+   {
+    "category": "assessment",
+    "field": "non-proliferative diabetic retinopathy",
+    "eye": "OU"
+   },
+   {
+    "category": "order",
+    "temporality": "planned"
+   }
+  ],
+  "orders": [
+   {
+    "kind": "imaging"
+   }
+  ],
+  "follow_up_contains": "6 months"
+ }
+}

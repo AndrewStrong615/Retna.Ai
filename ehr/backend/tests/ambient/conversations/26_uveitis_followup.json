@@ -1,0 +1,83 @@
+{
+ "topic": "anterior uveitis",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-026",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "patient",
+    "text": "The pain is much better and the light doesn't bother me as much.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "physician",
+    "text": "Right anterior chamber has 1+ cell, down from 3+ last week.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Your iritis in the right eye is improving.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "Taper the prednisolone to twice a day in the right eye.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "You can stop the atropine.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "s6",
+    "speaker": "physician",
+    "text": "Recheck in 1 week.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "findings": {
+   "anterior_chamber_od": "1+ cell"
+  },
+  "facts": [
+   {
+    "category": "prescription",
+    "field": "prednisolone acetate",
+    "med_action": "change",
+    "eye": "OD"
+   },
+   {
+    "category": "medication",
+    "field": "atropine",
+    "med_action": "stop",
+    "source": "physician_statement"
+   },
+   {
+    "category": "assessment",
+    "field": "uveitis",
+    "eye": "OD"
+   }
+  ],
+  "follow_up_contains": "1 week"
+ }
+}

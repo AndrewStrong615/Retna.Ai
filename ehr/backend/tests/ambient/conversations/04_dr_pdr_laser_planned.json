@@ -1,0 +1,100 @@
+{
+ "topic": "diabetic retinopathy / proliferative",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-004",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "patient",
+    "text": "I've been seeing a lot of floaters in my right eye.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "family",
+    "text": "He's also been bumping into things on his right side.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Right eye, there are new vessels on the disc and a small vitreous hemorrhage.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "This is proliferative diabetic retinopathy in the right eye.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "We'll schedule PRP laser for the right eye next week.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "s6",
+    "speaker": "physician",
+    "text": "If the hemorrhage doesn't clear we could consider a vitrectomy.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   },
+   {
+    "id": "s7",
+    "speaker": "physician",
+    "text": "Return in 1 week for the laser.",
+    "start_ms": 18000,
+    "end_ms": 20500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "facts": [
+   {
+    "category": "symptom",
+    "field": "floaters",
+    "eye": "OD",
+    "source": "patient_reported"
+   },
+   {
+    "category": "procedure",
+    "field": "laser photocoagulation",
+    "temporality": "planned",
+    "eye": "OD"
+   },
+   {
+    "category": "assessment",
+    "field": "proliferative diabetic retinopathy",
+    "eye": "OD"
+   }
+  ],
+  "no_facts": [
+   {
+    "category": "procedure",
+    "temporality": "completed"
+   }
+  ],
+  "orders": [
+   {
+    "kind": "procedure",
+    "eye": "OD"
+   }
+  ],
+  "billing_procedures": []
+ }
+}

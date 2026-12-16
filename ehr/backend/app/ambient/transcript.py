@@ -1,0 +1,167 @@
+"""Transcript store: what the speech engine sent, made consistent; then grouped into utterances.
+
+Handles the messy parts of a live stream so the extractors only see clean text:
+- the same segment sent twice (retry) -> ignored as a duplicate;
+- the same id with new text (the engine re-recognised it) -> the newer text replaces the older one;
+- a provisional segment arriving after the final one with the same id (late retry) -> ignored as stale;
+- `corrects: <id>` -> the named segment is hidden (also when the correction arrives first);
+- out-of-order arrival -> ordered by start_ms, then seq, then arrival;
+- a sentence broken by an interruption ("the left lens has some—" ... "—some cortical spokes") -> joined
+  when the same speaker picks it up; a fragment nobody finished is marked incomplete.
+"""
+import hashlib
+from dataclasses import dataclass, field
+
+from .contracts import Ignored, Segment
+
+CONT_END = ("—", "–", "-", "...", "…")
+JOIN_WITHIN_MS = 20000      # a speaker may finish a sentence up to 20 s later, after an interruption
+
+
+@dataclass
+class Piece:
+    segment: Segment
+    start: int                     # offset of this segment's text inside the utterance text
+    end: int
+
+
+@dataclass
+class Utterance:
+    speaker: str
+    text: str
+    pieces: list[Piece]
+    incomplete: bool = False
+    low_confidence: bool = False
+    index: int = 0
+    prev_key: str = ""             # key of the previous utterance (context for providers)
+
+    @property
+    def start_ms(self):
+        return self.pieces[0].segment.start_ms
+
+    @property
+    def end_ms(self):
+        return self.pieces[-1].segment.end_ms
+
+    @property
+    def key(self) -> str:
+        """Content key for the extraction cache: same speaker + same words + same flags = same facts."""
+        h = hashlib.sha256(f"{self.speaker}\x00{self.text}\x00{self.incomplete}\x00{self.low_confidence}".encode())
+        return h.hexdigest()[:24]
+
+
+@dataclass
+class TranscriptStore:
+    segments: dict[str, Segment] = field(default_factory=dict)
+    arrival: dict[str, int] = field(default_factory=dict)
+    hidden: dict[str, str] = field(default_factory=dict)        # segment id -> id of the segment that replaced it
+    ignored: list[Ignored] = field(default_factory=list)
+    revision: int = 0
+    received: int = 0
+    _n: int = 0
+
+    def add(self, seg: Segment) -> str:
+        """Returns what happened: added | replaced | duplicate | stale."""
+        self.received += 1
+        old = self.segments.get(seg.id)
+        if old is not None:
+            if old.model_dump() == seg.model_dump():
+                self.ignored.append(Ignored(segment_id=seg.id, reason="duplicate"))
+                return "duplicate"
+            if old.final and not seg.final:
+                self.ignored.append(Ignored(segment_id=seg.id, reason="stale"))
+                return "stale"
+            self.segments[seg.id] = seg
+            self.revision += 1
+            self._apply_correction(seg)
+            return "replaced"
+        self.segments[seg.id] = seg
+        self.arrival[seg.id] = self._n
+        self._n += 1
+        self.revision += 1
+        self._apply_correction(seg)
+        return "added"
+
+    def _apply_correction(self, seg: Segment):
+        if seg.corrects and seg.corrects != seg.id:
+            self.hidden[seg.corrects] = seg.id
+
+    def clear(self):
+        self.segments.clear(); self.arrival.clear(); self.hidden.clear(); self.ignored.clear()
+        self.revision += 1
+
+    def ordered(self) -> list[Segment]:
+        def k(s: Segment):
+            return (s.start_ms if s.start_ms is not None else float("inf"), s.seq if s.seq is not None else 0, self.arrival[s.id])
+        if all(s.start_ms is None for s in self.segments.values()):
+            return sorted(self.segments.values(), key=lambda s: (s.seq if s.seq is not None else self.arrival[s.id], self.arrival[s.id]))
+        return sorted(self.segments.values(), key=k)
+
+    def usable(self) -> tuple[list[Segment], list[Ignored]]:
+        out, skipped = [], []
+        for s in self.ordered():
+            if s.id in self.hidden:
+                skipped.append(Ignored(segment_id=s.id, reason="replaced"))
+            elif not s.final:
+                skipped.append(Ignored(segment_id=s.id, reason="provisional"))
+            elif s.text.strip():
+                out.append(s)
+        return out, skipped
+
+    def digest(self, segs: list[Segment]) -> str:
+        h = hashlib.sha256()
+        for s in segs:
+            h.update(f"{s.id}\x00{s.speaker}\x00{s.text}\x01".encode())
+        return h.hexdigest()[:16]
+
+
+def _continues(text: str) -> bool:
+    t = text.lstrip()
+    return t.startswith(CONT_END) or (t[:1].islower() and not t.lower().startswith(("i ", "i'")))
+
+
+def utterances(segs: list[Segment], low_conf: float = 0.6) -> list[Utterance]:
+    """Group segments into utterances. A segment that ends in a dash or '...' waits for the same speaker's next
+    segment (within JOIN_WITHIN_MS, even across another speaker's interruption) when that one starts with a dash,
+    '...' or a lower-case word; otherwise it stands alone, marked incomplete."""
+    out: list[Utterance] = []
+    open_frag: dict[str, Utterance] = {}
+    for s in segs:
+        text = s.text.strip()
+        frag = open_frag.get(s.speaker)
+        gap_ok = frag is not None and (s.start_ms is None or frag.end_ms is None or s.start_ms - frag.end_ms <= JOIN_WITHIN_MS)
+        if frag is not None and gap_ok and _continues(text):
+            joined = text.lstrip("—–-.… ")
+            base = frag.text.rstrip("—–-.… ")
+            start = len(base) + 1
+            frag.text = base + " " + joined
+            frag.pieces.append(Piece(s, start, start + len(joined)))
+            frag.low_confidence |= (s.confidence is not None and s.confidence < low_conf)
+            if not text.endswith(CONT_END):
+                frag.incomplete = False
+                del open_frag[s.speaker]
+            continue
+        if frag is not None:            # the old fragment was never finished
+            del open_frag[s.speaker]
+        u = Utterance(speaker=s.speaker, text=text, pieces=[Piece(s, 0, len(text))],
+                      low_confidence=s.confidence is not None and s.confidence < low_conf)
+        if text.endswith(CONT_END):
+            u.incomplete = True
+            open_frag[s.speaker] = u
+        out.append(u)
+    for i, u in enumerate(out):
+        u.index = i
+        u.prev_key = out[i - 1].key if i else ""
+    return out
+
+
+def segment_quote(u: Utterance, a: int, b: int) -> list[tuple[Segment, str]]:
+    """Map a span of the utterance text back to the segments it came from, with each segment's own words."""
+    out = []
+    for p in u.pieces:
+        lo, hi = max(a, p.start), min(b, p.end)
+        if lo < hi:
+            q = u.text[lo:hi].strip()   # joined text strips only dashes, so q is this segment's own words
+            if q:
+                out.append((p.segment, q))
+    return out

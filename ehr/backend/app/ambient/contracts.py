@@ -1,0 +1,175 @@
+"""Versioned JSON contracts of the ambient service (input 1.0, output 1.0).
+
+The authoritative description is CONTRACT.md in this folder; schema/*.json are generated from these models
+(`python -m app.ambient schema`). Rules:
+- Input is an ordered (or not) stream of transcript segments. Nothing else is required.
+- There is no audio field on purpose: raw recordings never enter this service.
+- Segment text is clinical content. Its repr() is redacted so it cannot reach a log line by accident.
+- Output is a DRAFT. It carries no action: nothing in it signs, bills, orders or prescribes.
+"""
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .. import scribe
+
+INPUT_SCHEMA_VERSION = "1.0"
+OUTPUT_SCHEMA_VERSION = "1.0"
+
+Speaker = Literal["physician", "patient", "technician", "family", "interpreter", "other", "unknown"]
+Eye = Literal["OD", "OS", "OU"]
+
+
+class Segment(BaseModel):
+    """One piece of transcript as the speech engine produced it."""
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=128, description="stable id; the same id sent again replaces the earlier text")
+    speaker: Speaker = Field("unknown", description="who spoke, as labelled upstream; 'unknown' when not reliable")
+    text: str = Field(max_length=5000)
+    start_ms: int | None = Field(None, ge=0)
+    end_ms: int | None = Field(None, ge=0)
+    final: bool = Field(True, description="false = provisional (still being recognised); never used for the draft")
+    corrects: str | None = Field(None, max_length=128, description="id of an earlier segment this one replaces")
+    confidence: float | None = Field(None, ge=0, le=1, description="speech-recognition confidence, if the engine gives one")
+    seq: int | None = Field(None, description="sender's order number, used when timestamps are missing")
+
+    def __repr__(self) -> str:   # never print the words
+        return f"Segment(id={self.id!r}, speaker={self.speaker}, chars={len(self.text)}, final={self.final})"
+
+    __str__ = __repr__
+
+
+class EncounterContext(BaseModel):
+    """Optional facts the EHR already holds. Used to compare, never overwritten by the ambient draft."""
+    model_config = ConfigDict(extra="forbid")
+    baseline: dict[str, float | str] = Field(default_factory=dict,
+                                             description="technician values on file, e.g. iop_od, va_cc_os, chief_complaint")
+    physician_entered: dict[str, str] = Field(default_factory=dict,
+                                              description="Exam fields the physician typed; kept as typed")
+    date_of_service: str | None = Field(None, description="ISO date, for the coding rules in force")
+    deid: dict[str, str] = Field(default_factory=dict,
+                                 description="first_name / last_name / dob (ISO) to mask before any provider call")
+
+
+class TranscriptInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["1.0"]
+    encounter_id: str = Field(min_length=1, max_length=128)
+    segments: list[Segment] = Field(default_factory=list, max_length=5000)
+    context: EncounterContext = Field(default_factory=EncounterContext)
+
+
+# ------------------------------------------------------------------ output
+
+Category = Literal["chief_complaint", "symptom", "medical_history", "family_history", "ocular_history", "medication",
+                   "allergy", "exam_finding", "measurement", "imaging_interpretation", "assessment", "order",
+                   "prescription", "procedure", "follow_up", "patient_instruction"]
+Source = Literal["physician_statement", "patient_reported", "technician_reported", "family_reported",
+                 "interpreter_reported", "other_reported", "unattributed"]
+Certainty = Literal["asserted", "negated", "uncertain"]
+Temporality = Literal["current", "historical", "planned", "hypothetical", "completed"]
+
+
+class EvidenceRef(BaseModel):
+    segment_id: str
+    quote: str = Field(description="exact words of that segment (de-identified when a provider produced the fact)")
+    speaker: Speaker
+    start_ms: int | None = None
+    end_ms: int | None = None
+
+
+class MedicationDetail(BaseModel):
+    name: str
+    action: Literal["start", "continue", "stop", "change", "reported_use", "adherence_issue"]
+    sig: str | None = Field(None, description="frequency/dose words exactly as spoken; null when not said")
+
+
+class Fact(BaseModel):
+    id: str
+    category: Category
+    field: str | None = Field(None, description="Exam field (e.g. macula_od) or measurement (iop_od, va_cc_os)")
+    text: str = Field(description="the statement, in the speaker's words")
+    value: str | None = None
+    eye: Eye | None = None
+    source: Source
+    attribution_reliable: bool
+    certainty: Certainty
+    temporality: Temporality
+    status: Literal["active", "superseded", "contradicted"] = "active"
+    superseded_by: str | None = None
+    medication: MedicationDetail | None = None
+    evidence: list[EvidenceRef]
+    notes: list[str] = []
+
+
+class Issue(BaseModel):
+    id: str
+    kind: Literal["uncertain", "contradiction", "missing", "attribution", "laterality", "incomplete",
+                  "low_confidence", "physician_entered_kept"]
+    blocking: bool
+    field: str | None = None
+    fact_ids: list[str] = []
+    message: str
+    evidence: list[EvidenceRef] = []
+
+
+class Sections(BaseModel):
+    """Fact ids per note section, in time order."""
+    chief_complaint: list[str] = []
+    history_of_present_illness: list[str] = []
+    medical_history: list[str] = []
+    ocular_history: list[str] = []
+    pertinent_positives: list[str] = []
+    pertinent_negatives: list[str] = []
+    medications: list[str] = []
+    allergies: list[str] = []
+    examination: list[str] = []
+    measurements: list[str] = []
+    imaging_interpretation: list[str] = []
+    assessment: list[str] = []
+    plan: list[str] = []
+    proposed_orders: list[str] = []
+    proposed_prescriptions: list[str] = []
+    follow_up: list[str] = []
+    patient_instructions: list[str] = []
+
+
+class Ignored(BaseModel):
+    segment_id: str
+    reason: Literal["duplicate", "provisional", "replaced", "no_clinical_content", "stale"]
+
+
+class Processing(BaseModel):
+    provider: str
+    simulated: bool
+    model: str
+    extractor_version: str
+    prompt_version: str | None = None
+    transcript_revision: int
+    transcript_digest: str
+    segments_received: int
+    utterances: int
+    utterances_extracted: int
+    cache_hits: int
+    provider_calls: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    unverified_facts_dropped: int = 0
+    elapsed_ms: float
+
+
+class AmbientDraft(BaseModel):
+    schema_version: Literal["1.0"] = "1.0"
+    encounter_id: str
+    draft_only: Literal[True] = True
+    scribe_result: scribe.ScribeResult = Field(description="compatible with the existing /process draft")
+    problems: list[str] = Field(default_factory=list, description="scribe.check() billing problems")
+    facts: list[Fact]
+    sections: Sections
+    uncertainties: list[Issue]
+    contradictions: list[Issue]
+    omissions: list[Issue]
+    attribution: list[Issue]
+    physician_entered_kept: list[Issue]
+    ignored_segments: list[Ignored]
+    processing: Processing

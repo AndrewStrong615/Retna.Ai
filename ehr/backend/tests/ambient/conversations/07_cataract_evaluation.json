@@ -1,0 +1,114 @@
+{
+ "topic": "cataract",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-007",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "patient",
+    "text": "I get a lot of glare at night and night driving is really hard now.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "patient",
+    "text": "I also take Flomax for my prostate.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Both lenses show 2+ nuclear sclerosis.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "The left lens also has cortical spokes.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "You have visually significant cataracts in both eyes, worse on the left.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "s6",
+    "speaker": "physician",
+    "text": "We'll plan cataract surgery for the left eye first.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   },
+   {
+    "id": "s7",
+    "speaker": "physician",
+    "text": "Let's get biometry for the left eye today.",
+    "start_ms": 18000,
+    "end_ms": 20500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "facts": [
+   {
+    "category": "symptom",
+    "field": "glare or halos",
+    "source": "patient_reported"
+   },
+   {
+    "category": "symptom",
+    "field": "trouble seeing at night"
+   },
+   {
+    "category": "medication",
+    "field": "tamsulosin",
+    "source": "patient_reported"
+   },
+   {
+    "category": "assessment",
+    "field": "cataract"
+   },
+   {
+    "category": "procedure",
+    "field": "cataract surgery",
+    "temporality": "planned",
+    "eye": "OS"
+   }
+  ],
+  "findings": {
+   "lens_od": "2+ nuclear sclerosis",
+   "lens_os": "cortical spokes"
+  },
+  "issues_absent": [
+   {
+    "kind": "contradiction",
+    "field": "lens_os"
+   }
+  ],
+  "orders": [
+   {
+    "kind": "procedure",
+    "eye": "OS"
+   },
+   {
+    "kind": "imaging",
+    "eye": "OS"
+   }
+  ]
+ }
+}

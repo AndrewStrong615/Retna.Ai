@@ -1,0 +1,64 @@
+{
+ "topic": "visual measurements",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-028",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "technician",
+    "text": "Vision with glasses is 20/25 in the right eye and 20/30 in the left eye.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "physician",
+    "text": "Both lenses have trace nuclear sclerosis.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Mild cataracts in both eyes, not ready for surgery. See you in a year.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   }
+  ],
+  "context": {
+   "baseline": {
+    "va_cc_od": "20/25",
+    "va_cc_os": "20/40"
+   }
+  }
+ },
+ "expect": {
+  "facts": [
+   {
+    "category": "measurement",
+    "field": "va_cc_od",
+    "value": "20/25",
+    "status": "active"
+   },
+   {
+    "category": "measurement",
+    "field": "va_cc_os",
+    "value": "20/30",
+    "status": "contradicted"
+   }
+  ],
+  "issues": [
+   {
+    "kind": "contradiction",
+    "field": "va_cc_os"
+   }
+  ],
+  "findings": {
+   "lens_od": "trace nuclear sclerosis"
+  }
+ }
+}

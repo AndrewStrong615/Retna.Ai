@@ -1,0 +1,66 @@
+{
+ "topic": "uncertainty",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-020",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "physician",
+    "text": "There are possibly some early drusen in the left macula.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "physician",
+    "text": "I think this could be early macular degeneration in the left eye.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Let's repeat an OCT of the left eye in 6 months.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "facts": [
+   {
+    "category": "exam_finding",
+    "field": "macula_os",
+    "certainty": "uncertain"
+   },
+   {
+    "category": "assessment",
+    "certainty": "uncertain"
+   }
+  ],
+  "issues": [
+   {
+    "kind": "uncertain",
+    "field": "macula_os",
+    "blocking": true
+   },
+   {
+    "kind": "uncertain",
+    "field": "assessment_text",
+    "blocking": true
+   }
+  ],
+  "icd10": [],
+  "orders": [
+   {
+    "kind": "imaging",
+    "eye": "OS"
+   }
+  ]
+ }
+}
