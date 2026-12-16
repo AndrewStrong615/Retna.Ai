@@ -13,6 +13,7 @@ candidate files says so); `compare_vs_frozen_baseline_scoring_1_0_0.txt` needed 
 | `candidate_scoring_1_1_0/` | the candidate under the proposed scoring 1.1.0 (mutants 48/48, each by an item on its own line) |
 | `PROPOSED_APPROVAL.json` | the approval records a reviewer would commit, with `approved_by` empty (blobs are of the head that produced these files) |
 | `COMBINED_TREE.md` | PR 75 + PR 76 + PR 77 integration findings (local only) and the proposed `config.py` record |
+| `verify_blobs.sh` | read-only: recomputes every blob in `PROPOSED_APPROVAL.json` from the repo (PR 76's `config.py` from the ref you pass) and says ok / MISMATCH |
 | `reproduce.sh` | every command that produced the files, with the exit codes to expect |
 | `with_local_approval.sh` | throw-away LOCAL approval so the live audit tests run; not a review, restores the manifest |
 
@@ -36,7 +37,7 @@ Everything below is for a person; nothing in this PR performs it. Rehearse it fi
 commands (0 regressions) and the **whole test suite (113 passed)** pass with the five blobs approved. Steps:
 1. `backend-status` and `backend-check --out out`; read `ehr/backend/SCRIBE_REVIEW.md`, the diffs and `combined_tree_check.json`.
 2. Copy the records of `PROPOSED_APPROVAL.json` into `approved_updates` of `data/source_manifest.json`, filling `approved_by`, `approved_on`,
-   `source` (merge commit). Compute every blob yourself (`git hash-object <file>` on the merged tree): the blobs are bound to the files, and
+   `source` (merge commit). Compute every blob yourself (`bash proposed/pr75/verify_blobs.sh <the PR 76 ref being merged>`, or `git hash-object <file>` on the merged tree): the blobs are bound to the files, and
    `config.py` depends on whichever PR 76 head is merged (currently `c1ed8a99…`).
 3. `validate`, `all`, `compare` x2, `pytest tests`.
 

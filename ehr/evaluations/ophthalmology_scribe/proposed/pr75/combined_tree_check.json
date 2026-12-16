@@ -1,15 +1,26 @@
 {
  "purpose": "Evidence that PR 76's config.py change does not change anything the scribe suite measures. Nothing here is an approval.",
  "combined_tree": {
-  "description": "local, never pushed",
+  "description": "local, never pushed; rebuilt in round 5 on the then-latest heads",
   "commits": {
-   "pr75": "d1f64f752d7fd5c00bc0b9bc5de2bc870ba841b1",
-   "pr76": "4245754",
-   "pr77": "a52fdee",
+   "pr75": "bf2cb77c5bb8ebbe35b0ac8ea019697dcad29116",
+   "pr76": "7f4e2ce",
+   "pr77": "f559784",
    "default_branch_already_in_pr75": "98aa7f3",
-   "merge_result": "975efd2a197330737d55d8c9461342f515faecf5"
+   "merge_result": "3bd1df10b8ae733a63f168192a8f4742963baa9e"
   },
-  "merge_conflicts": 0
+  "merge_conflicts": 0,
+  "pr76_changes_since_the_round_4_check (4245754 -> 7f4e2ce)": [
+   "app/cds.py",
+   "app/main.py",
+   "app/review_protocol.py",
+   "docs/PHYSICIAN_DRAFT_API.md",
+   "tests (3 files)"
+  ],
+  "registered_files_changed_by_that": "none: all nine imported blobs and the six read-only-reviewed files except main.py are byte-identical; main.py is read-only reviewed, not drift-checked",
+  "backend_pytest": "404 passed",
+  "evaluation_content_identical_to_pr75_alone": true,
+  "web_e2e_encounter_combined": "ALL OK, 73 checks"
  },
  "registered_source_blobs": {
   "ehr/backend/app/config.py": {
@@ -64,5 +75,6 @@
   "changed_cases": 22,
   "identical_to_frozen_reference": false,
   "same_changed_cases_as_pr75_alone": true
- }
+ },
+ "blob_verification": "bash proposed/pr75/verify_blobs.sh [pr76-ref] recomputes every blob in PROPOSED_APPROVAL.json from the repo; run it against the PR 76 head you are about to merge"
 }
