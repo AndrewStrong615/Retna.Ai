@@ -95,3 +95,10 @@ base, but their test-local manifest used to drop only the `config.py` record. On
 `reference_run.json`), `check_approvals` in the test compared those records with the test's own reference hash and failed. The helper now drops
 every record of the real manifest for the test's lifetime; no assertion was changed. Drill (`proposed/pr75/rebaseline_drill.sh`): with all five
 blobs approved on the combined tree, `validate`, `all`, both `compare` commands and all 113 tests pass.
+
+### PR 75 approval committed (2026-12-16)
+Approver andrew (project owner), on the independent Codex review of PRs 75, 76, 77. Five records under `approved_updates`: `scribe.py`, `signing.py`,
+`scribe_review.py`, `scribe_final.py` (scope `behavior_changing_rebaselined`, approved WITHOUT freezing a new baseline) and PR 76's `config.py` `c1ed8a99`
+(scope `behavior_neutral_verified`: neutral for this suite only; it changes signing behaviour, which the suite does not measure). All bound to `reference_run_sha256`
+`c9029645…`, which is still the frozen reference; scoring 1.1.0 is not the default. Drift detection is unchanged: any other blob of these files is unverified drift again.
+After PR 76 merges, add its merge commit to the `source` of the `config.py` record.

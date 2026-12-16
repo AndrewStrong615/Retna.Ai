@@ -1,6 +1,11 @@
-# PR 75: proposed behaviour-changing re-baseline (nothing here is approved)
+# PR 75: approval of the backend files (committed 2026-12-16) and the still-proposed re-baseline
 
-Evidence for a reviewer. `baseline/` and the `approved_updates` of `data/source_manifest.json` are untouched. The text files in this
+**Status 2026-12-16:** the project owner (andrew) approved the five independently reviewed blobs (scribe.py `1b672d9f`, signing.py `76a1f37c`,
+scribe_review.py `4fc244c8`, scribe_final.py `1921f86e`, and PR 76's config.py `c1ed8a99`) after an independent Codex review, and the records are committed under
+`approved_updates` in `data/source_manifest.json` (procedure A below, done). **Not done, still proposed:** procedure B (scoring 1.1.0 as default + new baseline). `baseline/` is
+untouched and the default scoring is still 1.0.0. The `config.py` `c1ed8a99` record only applies where that exact blob exists (the combined tree); its `source`
+still needs the final merge commit after integration. Results with the approval in place: `validate` 0 problems, `all`, both `compare` (0 regressions, 22 cases changed, 0 new defects), 113 tests pass.
+Original text follows. Evidence for a reviewer: `baseline/` is untouched and the `approved_updates` were empty until that approval. The text files in this
 folder were produced with the PR 75 backend while its four changed files were unverified drift (`backend_state` in the
 candidate files says so); `compare_vs_frozen_baseline_scoring_1_0_0.txt` needed a throw-away LOCAL approval to run `compare`
 (its `approved_update` state comes from that, it is not a review).

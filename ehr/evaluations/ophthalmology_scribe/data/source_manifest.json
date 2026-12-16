@@ -29,6 +29,59 @@
     "scope": "behavior_neutral_verified",
     "reason": "PR 72 adds imaging settings and an imaging storage check to config.py; scribe behaviour identical on all 136 cases (this suite's backend-check; an independent Codex review reported by the project owner also found identical behaviour, zero baseline and mutation regressions)",
     "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"
+   },
+   {
+    "blob": "c1ed8a9971e14d08c452d5dc7e92cb0735dba341",
+    "source": "PR 76 head 7f4e2ce (combined tree PR 75 b327fcb + PR 76 7f4e2ce + PR 77 f559784); final merge commit to be added after integration",
+    "approved_by": "andrew (project owner; approved in the PR 75 thread, 2026-12-16, on the independent Codex review of PRs 75, 76, 77)",
+    "approved_on": "2026-12-16",
+    "scope": "behavior_neutral_verified",
+    "reason": "PR 76 config.py: LEGACY_UNBOUND_ACK defaults to OFF. Scribe suite output identical on all 136 cases and 48 mutants (combined_tree_check.json). Neutral for what this suite measures only; NOT neutral for signing, which it does not measure.",
+    "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"
+   }
+  ],
+  "ehr/backend/app/scribe.py": [
+   {
+    "blob": "1b672d9f83d2a8a7becfb2b7c99f0e109e9efdd2",
+    "source": "PR 75 commit 53c5e22 (in PR 75 head b327fcb)",
+    "approved_by": "andrew (project owner; approved in the PR 75 thread, 2026-12-16, on the independent Codex review of PRs 75, 76, 77)",
+    "approved_on": "2026-12-16",
+    "scope": "behavior_changing_rebaselined",
+    "reason": "PR 75 value-bound review of final medications, orders, procedures and follow-up, per-claim draft checks, truncated-dictation check. Approved WITHOUT re-baselining: baseline/ stays frozen, default scoring stays 1.0.0 (1.1.0 not adopted). Evidence: proposed/pr75/{README.md,COMBINED_TREE.md,combined_tree_check.json}; 0 regressions on 136 cases (22 cases changed, none worse); independent Codex review reproduced it.",
+    "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"
+   }
+  ],
+  "ehr/backend/app/signing.py": [
+   {
+    "blob": "76a1f37c24cf571e2f50f229d307337ad738d66a",
+    "source": "PR 75 commit 53c5e22 (in PR 75 head b327fcb)",
+    "approved_by": "andrew (project owner; approved in the PR 75 thread, 2026-12-16, on the independent Codex review of PRs 75, 76, 77)",
+    "approved_on": "2026-12-16",
+    "scope": "behavior_changing_rebaselined",
+    "reason": "PR 75 value-bound review of final medications, orders, procedures and follow-up, per-claim draft checks, truncated-dictation check. Approved WITHOUT re-baselining: baseline/ stays frozen, default scoring stays 1.0.0 (1.1.0 not adopted). Evidence: proposed/pr75/{README.md,COMBINED_TREE.md,combined_tree_check.json}; 0 regressions on 136 cases (22 cases changed, none worse); independent Codex review reproduced it.",
+    "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"
+   }
+  ],
+  "ehr/backend/app/scribe_review.py": [
+   {
+    "blob": "4fc244c873215429b13398325d97008a21abd965",
+    "source": "PR 75 commit 8783d34 (in PR 75 head b327fcb)",
+    "approved_by": "andrew (project owner; approved in the PR 75 thread, 2026-12-16, on the independent Codex review of PRs 75, 76, 77)",
+    "approved_on": "2026-12-16",
+    "scope": "behavior_changing_rebaselined",
+    "reason": "PR 75 value-bound review of final medications, orders, procedures and follow-up, per-claim draft checks, truncated-dictation check. Approved WITHOUT re-baselining: baseline/ stays frozen, default scoring stays 1.0.0 (1.1.0 not adopted). Evidence: proposed/pr75/{README.md,COMBINED_TREE.md,combined_tree_check.json}; 0 regressions on 136 cases (22 cases changed, none worse); independent Codex review reproduced it.",
+    "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"
+   }
+  ],
+  "ehr/backend/app/scribe_final.py": [
+   {
+    "blob": "1921f86e01420b5f5b717f859fa4e007c834928a",
+    "source": "PR 75 commit 53c5e22 (in PR 75 head b327fcb)",
+    "approved_by": "andrew (project owner; approved in the PR 75 thread, 2026-12-16, on the independent Codex review of PRs 75, 76, 77)",
+    "approved_on": "2026-12-16",
+    "scope": "behavior_changing_rebaselined",
+    "reason": "PR 75 value-bound review of final medications, orders, procedures and follow-up, per-claim draft checks, truncated-dictation check. Approved WITHOUT re-baselining: baseline/ stays frozen, default scoring stays 1.0.0 (1.1.0 not adopted). Evidence: proposed/pr75/{README.md,COMBINED_TREE.md,combined_tree_check.json}; 0 regressions on 136 cases (22 cases changed, none worse); independent Codex review reproduced it.",
+    "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"
    }
   ]
  },

@@ -1,5 +1,5 @@
 {
- "status": "PROPOSED, not approved: approved_by / approved_on / source are empty on purpose",
+ "status": "APPROVED by the project owner on 2026-12-16 and COMMITTED to data/source_manifest.json (approved_updates). This file is now only the record of what was proposed; the manifest is authoritative.",
  "approved_updates": {
   "ehr/backend/app/scribe.py": [
    {
