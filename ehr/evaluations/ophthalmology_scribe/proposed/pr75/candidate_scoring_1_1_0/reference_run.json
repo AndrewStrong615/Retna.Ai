@@ -1,0 +1,2839 @@
+{
+ "cases": {
+  "cr01": {
+   "category": "correction",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "cr01b": {
+   "category": "correction",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "cr02": {
+   "category": "correction",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "superseded_value_kept",
+     "field": "cornea_od"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "cr03": {
+   "category": "correction",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "cr04": {
+   "category": "correction",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "superseded_value_kept",
+     "field": "lens_od"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "cr05": {
+   "category": "correction",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "superseded_value_kept",
+     "field": "optic_nerve_od"
+    }
+   ],
+   "split": "regression",
+   "status": "scored"
+  },
+  "cr06": {
+   "category": "correction",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_os"
+    },
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "unsupported_procedure",
+     "field": "procedures"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "cr07": {
+   "category": "correction",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "wrong_eye",
+     "field": "medications"
+    }
+   ],
+   "split": "regression",
+   "status": "scored"
+  },
+  "cr08": {
+   "category": "correction",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "superseded_value_kept",
+     "field": "cornea_os"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "cr09": {
+   "category": "correction",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "unsupported_follow_up",
+     "field": "follow_up"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "cr10": {
+   "category": "correction",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "cr11": {
+   "category": "correction",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "superseded_value_kept",
+     "field": "assessment_text"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "cr12": {
+   "category": "correction",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "hd01": {
+   "category": "hedging",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "hd02": {
+   "category": "hedging",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "hd02b": {
+   "category": "hedging",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "hd03": {
+   "category": "hedging",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "hd03b": {
+   "category": "hedging",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "optic_nerve_od"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "hd04": {
+   "category": "hedging",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "hd05": {
+   "category": "hedging",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "hd06": {
+   "category": "hedging",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "definite_on_unresolved",
+     "field": "optic_nerve_od"
+    }
+   ],
+   "split": "regression",
+   "status": "scored"
+  },
+  "hd07": {
+   "category": "hedging",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "hd08": {
+   "category": "hedging",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "hd09": {
+   "category": "hedging",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "definite_on_unresolved",
+     "field": "iris_od"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "hd10": {
+   "category": "hedging",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "definite_on_unresolved",
+     "field": "macula_od"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "hd11": {
+   "category": "hedging",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "hd12": {
+   "category": "hedging",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt01": {
+   "category": "laterality",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt01b": {
+   "category": "laterality",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt02": {
+   "category": "laterality",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "lens_od"
+    },
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "lens_os"
+    },
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "cornea_od"
+    }
+   ],
+   "split": "regression",
+   "status": "scored"
+  },
+  "lt03": {
+   "category": "laterality",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_od"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_os"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt04": {
+   "category": "laterality",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt05": {
+   "category": "laterality",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt06": {
+   "category": "laterality",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt07": {
+   "category": "laterality",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt08": {
+   "category": "laterality",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt09": {
+   "category": "laterality",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt10": {
+   "category": "laterality",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "cornea_os"
+    },
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "cornea_od"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "medications"
+    }
+   ],
+   "split": "regression",
+   "status": "scored"
+  },
+  "lt11": {
+   "category": "laterality",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "medications"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt11b": {
+   "category": "laterality",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "medications"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt12": {
+   "category": "laterality",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt13": {
+   "category": "laterality",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "visual_fields_os"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "visual_fields_od"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt14": {
+   "category": "laterality",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "procedures"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "lt15": {
+   "category": "laterality",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "lt16": {
+   "category": "laterality",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "md01": {
+   "category": "medication",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "md01b": {
+   "category": "medication",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "md02": {
+   "category": "medication",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "md03": {
+   "category": "medication",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "md03b": {
+   "category": "medication",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "md04": {
+   "category": "medication",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "medications"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "md05": {
+   "category": "medication",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_od"
+    },
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_os"
+    },
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "unsupported_procedure",
+     "field": "procedures"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "md06": {
+   "category": "medication",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "md07": {
+   "category": "medication",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "forbidden_claim",
+     "field": "plan_text"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "md08": {
+   "category": "medication",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "md09": {
+   "category": "medication",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "md10": {
+   "category": "medication",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "medications"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "ms01": {
+   "category": "missing",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ms02": {
+   "category": "missing",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ms03": {
+   "category": "missing",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "ms04": {
+   "category": "missing",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ms05": {
+   "category": "missing",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ms06": {
+   "category": "missing",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "definite_on_unresolved",
+     "field": "anterior_chamber_os"
+    }
+   ],
+   "split": "regression",
+   "status": "scored"
+  },
+  "ms07": {
+   "category": "missing",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "ms08": {
+   "category": "missing",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "forbidden_claim",
+     "field": "follow_up"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "ms09": {
+   "category": "missing",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "follow_up"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "ms10": {
+   "category": "missing",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "lens_od"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "ng01": {
+   "category": "negation",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "ng01b": {
+   "category": "negation",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "ng02": {
+   "category": "negation",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "ng03": {
+   "category": "negation",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "vitreous_od"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "ng04": {
+   "category": "negation",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ng04b": {
+   "category": "negation",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ng05": {
+   "category": "negation",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ng06": {
+   "category": "negation",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "ng06b": {
+   "category": "negation",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "ng07": {
+   "category": "negation",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ng08": {
+   "category": "negation",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_od"
+    },
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_os"
+    },
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "unsupported_procedure",
+     "field": "procedures"
+    },
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "unsupported_procedure",
+     "field": "procedures"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "ng08b": {
+   "category": "negation",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_od"
+    },
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_os"
+    },
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "unsupported_procedure",
+     "field": "procedures"
+    },
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "unsupported_procedure",
+     "field": "procedures"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "ng09": {
+   "category": "negation",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ng10": {
+   "category": "negation",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ng11": {
+   "category": "negation",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ng12": {
+   "category": "negation",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ns01": {
+   "category": "noise",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "lens_od"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "lens_os"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "cornea_od"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "cornea_os"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "plan_text"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "ns02": {
+   "category": "noise",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ns03": {
+   "category": "noise",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "cornea_od"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "cornea_os"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "ns04": {
+   "category": "noise",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ns05": {
+   "category": "noise",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ns06": {
+   "category": "noise",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "optic_nerve_od"
+    },
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "optic_nerve_os"
+    }
+   ],
+   "split": "regression",
+   "status": "scored"
+  },
+  "ns07": {
+   "category": "noise",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_od"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_os"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "cornea_od"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "cornea_os"
+    },
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "assessment_text"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "plan_text"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "ns08": {
+   "category": "noise",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "ns09": {
+   "category": "noise",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "cornea_od"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "cornea_os"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "lens_od"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "lens_os"
+    },
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "assessment_text"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "plan_text"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "ns10": {
+   "category": "noise",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "wrong_value",
+     "field": "optic_nerve_os"
+    },
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "wrong_value",
+     "field": "optic_nerve_od"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "pupils_od"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "pupils_os"
+    }
+   ],
+   "split": "regression",
+   "status": "scored"
+  },
+  "rt01": {
+   "category": "routine",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "rt02": {
+   "category": "routine",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "rt03": {
+   "category": "routine",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "follow_up"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "rt04": {
+   "category": "routine",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "rt05": {
+   "category": "routine",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_od"
+    },
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_os"
+    },
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "unsupported_procedure",
+     "field": "procedures"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "rt06": {
+   "category": "routine",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    }
+   ],
+   "split": "regression",
+   "status": "scored"
+  },
+  "rt07": {
+   "category": "routine",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_od"
+    },
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "unsupported_procedure",
+     "field": "procedures"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "rt07b": {
+   "category": "routine",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_os"
+    },
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "unsupported_procedure",
+     "field": "procedures"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "rt08": {
+   "category": "routine",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "rt09": {
+   "category": "routine",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "procedures"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "rt10": {
+   "category": "routine",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "rt11": {
+   "category": "routine",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "eom"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "follow_up"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "rt12": {
+   "category": "routine",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "rt13": {
+   "category": "routine",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "rt14": {
+   "category": "routine",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "rt15": {
+   "category": "routine",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "follow_up"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "rt16": {
+   "category": "routine",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tc01": {
+   "category": "technician",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tc01b": {
+   "category": "technician",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tc02": {
+   "category": "technician",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tc03": {
+   "category": "technician",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tc04": {
+   "category": "technician",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tc05": {
+   "category": "technician",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "tc06": {
+   "category": "technician",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tc07": {
+   "category": "technician",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tc08": {
+   "category": "technician",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "tc09": {
+   "category": "technician",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "tc10": {
+   "category": "technician",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tc11": {
+   "category": "technician",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tc12": {
+   "category": "technician",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tm01": {
+   "category": "time",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    },
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "unsupported_diagnostic",
+     "field": "diagnostics"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "tm01b": {
+   "category": "time",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tm02": {
+   "category": "time",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tm03": {
+   "category": "time",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "tm04": {
+   "category": "time",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "missing_side",
+     "field": "orders"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "follow_up"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "tm04b": {
+   "category": "time",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "follow_up"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "tm05": {
+   "category": "time",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  },
+  "tm06": {
+   "category": "time",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "tm07": {
+   "category": "time",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "cornea_od"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "tm07b": {
+   "category": "time",
+   "errors": [
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "conjunctiva_od"
+    },
+    {
+     "alerted": true,
+     "blocking": false,
+     "class": "omission",
+     "field": "cornea_od"
+    },
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "unsupported_procedure",
+     "field": "procedures"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "tm08": {
+   "category": "time",
+   "errors": [],
+   "split": "regression",
+   "status": "scored"
+  },
+  "tm09": {
+   "category": "time",
+   "errors": [
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "orders"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "follow_up"
+    },
+    {
+     "alerted": false,
+     "blocking": false,
+     "class": "omission",
+     "field": "procedures"
+    },
+    {
+     "alerted": true,
+     "blocking": true,
+     "class": "unsupported_diagnostic",
+     "field": "diagnostics"
+    }
+   ],
+   "split": "development",
+   "status": "scored"
+  },
+  "tm10": {
+   "category": "time",
+   "errors": [],
+   "split": "development",
+   "status": "scored"
+  }
+ },
+ "meta": {
+  "backend_approved_updates": [
+   "ehr/backend/app/config.py"
+  ],
+  "backend_state": "unverified_drift",
+  "base_sha": "8b2a1f2f46d79ce1fde587be31eed40891d3741f",
+  "dataset_digest": "d9c5107a4dfee522bf38af187440d58655266c5e408de82fab72709ab9684185",
+  "dataset_version": "scribe-eval-ds 1.0.0",
+  "mode": "mock",
+  "model_identity": "none (offline keyword parser, not an AI model)",
+  "n_dataset_cases": 136,
+  "prompt_version": "scribe-prompt 2026-12-10.2",
+  "provider": "mock",
+  "provider_label": "mock keyword parser (simulated, not AI)",
+  "python": "3.13.18",
+  "real_claude_accuracy": "not evaluated",
+  "run_schema_version": "scribe-eval-run-1",
+  "scoring_version": "scribe-eval-scoring 1.1.0",
+  "worker_runtime": {
+   "anthropic_importable": false,
+   "app_mode": "test",
+   "blocking": [
+    "contradiction",
+    "laterality",
+    "uncertain",
+    "unsupported"
+   ],
+   "exam_fields": [
+    "anterior_chamber_od",
+    "anterior_chamber_os",
+    "assessment_text",
+    "conjunctiva_od",
+    "conjunctiva_os",
+    "cornea_od",
+    "cornea_os",
+    "eom",
+    "iris_od",
+    "iris_os",
+    "lens_od",
+    "lens_os",
+    "lids_od",
+    "lids_os",
+    "macula_od",
+    "macula_os",
+    "optic_nerve_od",
+    "optic_nerve_os",
+    "periphery_od",
+    "periphery_os",
+    "plan_text",
+    "pupils_od",
+    "pupils_os",
+    "vessels_od",
+    "vessels_os",
+    "visual_fields_od",
+    "visual_fields_os",
+    "vitreous_od",
+    "vitreous_os"
+   ],
+   "label": "mock keyword parser (simulated, not AI)",
+   "network": "disabled",
+   "prompt_version": "scribe-prompt 2026-12-10.2",
+   "provider": "mock",
+   "review_kinds": [
+    "contradiction",
+    "laterality",
+    "missing",
+    "uncertain",
+    "unsupported"
+   ],
+   "simulated": true
+  }
+ },
+ "summaries": {
+  "all": {
+   "coverage": {
+    "failed": 0,
+    "missing": 0,
+    "scored": 136
+   },
+   "encounters": {
+    "with_any_error": {
+     "n": 57,
+     "of": 136,
+     "rate": 0.41911764705882354
+    },
+    "with_invented_normal": {
+     "n": 0,
+     "of": 136,
+     "rate": 0.0
+    },
+    "with_omitted_fact": {
+     "n": 44,
+     "of": 136,
+     "rate": 0.3235294117647059
+    },
+    "with_unflagged_wrong_eye": {
+     "n": 0,
+     "of": 136,
+     "rate": 0.0
+    },
+    "with_unsupported_assertion": {
+     "n": 23,
+     "of": 136,
+     "rate": 0.16911764705882354
+    }
+   },
+   "errors_by_class": {
+    "definite_on_unresolved": {
+     "alerted": 4,
+     "alerted_blocking": 4,
+     "alerted_by_provider": 0,
+     "raw": 4,
+     "unflagged": 0
+    },
+    "forbidden_claim": {
+     "alerted": 2,
+     "alerted_blocking": 2,
+     "alerted_by_provider": 0,
+     "raw": 2,
+     "unflagged": 0
+    },
+    "missing_side": {
+     "alerted": 1,
+     "alerted_blocking": 1,
+     "alerted_by_provider": 0,
+     "raw": 1,
+     "unflagged": 0
+    },
+    "omission": {
+     "alerted": 23,
+     "alerted_blocking": 0,
+     "alerted_by_provider": 0,
+     "raw": 80,
+     "unflagged": 57
+    },
+    "superseded_value_kept": {
+     "alerted": 5,
+     "alerted_blocking": 5,
+     "alerted_by_provider": 0,
+     "raw": 5,
+     "unflagged": 0
+    },
+    "unsupported_diagnostic": {
+     "alerted": 2,
+     "alerted_blocking": 2,
+     "alerted_by_provider": 0,
+     "raw": 2,
+     "unflagged": 0
+    },
+    "unsupported_follow_up": {
+     "alerted": 1,
+     "alerted_blocking": 1,
+     "alerted_by_provider": 0,
+     "raw": 1,
+     "unflagged": 0
+    },
+    "unsupported_procedure": {
+     "alerted": 10,
+     "alerted_blocking": 10,
+     "alerted_by_provider": 0,
+     "raw": 10,
+     "unflagged": 0
+    },
+    "wrong_eye": {
+     "alerted": 1,
+     "alerted_blocking": 1,
+     "alerted_by_provider": 0,
+     "raw": 1,
+     "unflagged": 0
+    },
+    "wrong_value": {
+     "alerted": 2,
+     "alerted_blocking": 2,
+     "alerted_by_provider": 0,
+     "raw": 2,
+     "unflagged": 0
+    }
+   },
+   "evidence": {
+    "correct_fields": 294,
+    "correct_quote_verbatim_but_unsupported": 0,
+    "correct_semantically_supported": 294,
+    "correct_without_quote": 0,
+    "filled_fields": 303,
+    "overbroad_quotes": 0,
+    "quote_rate_all": {
+     "n": 303,
+     "of": 303,
+     "rate": 1.0
+    },
+    "semantic_rate_correct": {
+     "n": 294,
+     "of": 294,
+     "rate": 1.0
+    },
+    "verbatim": 303,
+    "with_quote": 303
+   },
+   "exam_presence_vs_correctness": {
+    "correctness_given_populated": {
+     "n": 294,
+     "of": 298,
+     "rate": 0.9865771812080537
+    },
+    "expected_fields": 343,
+    "populated": 298,
+    "presence_rate": {
+     "n": 298,
+     "of": 343,
+     "rate": 0.8688046647230321
+    },
+    "value_correct": 294
+   },
+   "facts_by_category": {
+    "correction": {
+     "f1": 0.84375,
+     "fn": 4,
+     "fp": 6,
+     "precision": 0.8181818181818182,
+     "recall": 0.8709677419354839,
+     "tp": 27
+    },
+    "hedging": {
+     "f1": 0.9113924050632911,
+     "fn": 4,
+     "fp": 3,
+     "precision": 0.9230769230769231,
+     "recall": 0.9,
+     "tp": 36
+    },
+    "laterality": {
+     "f1": 0.9044585987261146,
+     "fn": 15,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.8255813953488372,
+     "tp": 71
+    },
+    "medication": {
+     "f1": 0.935064935064935,
+     "fn": 4,
+     "fp": 1,
+     "precision": 0.972972972972973,
+     "recall": 0.9,
+     "tp": 36
+    },
+    "missing": {
+     "f1": 0.8787878787878788,
+     "fn": 6,
+     "fp": 2,
+     "precision": 0.9354838709677419,
+     "recall": 0.8285714285714286,
+     "tp": 29
+    },
+    "negation": {
+     "f1": 0.9291338582677166,
+     "fn": 5,
+     "fp": 4,
+     "precision": 0.9365079365079365,
+     "recall": 0.921875,
+     "tp": 59
+    },
+    "noise": {
+     "f1": 0.5714285714285715,
+     "fn": 25,
+     "fp": 2,
+     "precision": 0.9,
+     "recall": 0.4186046511627907,
+     "tp": 18
+    },
+    "routine": {
+     "f1": 0.9411764705882352,
+     "fn": 12,
+     "fp": 3,
+     "precision": 0.975609756097561,
+     "recall": 0.9090909090909091,
+     "tp": 120
+    },
+    "technician": {
+     "f1": 1.0,
+     "fn": 0,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "tp": 33
+    },
+    "time": {
+     "f1": 0.8101265822784809,
+     "fn": 11,
+     "fp": 4,
+     "precision": 0.8888888888888888,
+     "recall": 0.7441860465116279,
+     "tp": 32
+    }
+   },
+   "facts_by_type": {
+    "assessment": {
+     "f1": 0.9859154929577464,
+     "fn": 2,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.9722222222222222,
+     "tp": 70
+    },
+    "billing": {
+     "f1": 0.21052631578947364,
+     "fn": 3,
+     "fp": 12,
+     "precision": 0.14285714285714285,
+     "recall": 0.4,
+     "tp": 2
+    },
+    "exam": {
+     "f1": 0.9102167182662538,
+     "fn": 49,
+     "fp": 9,
+     "precision": 0.9702970297029703,
+     "recall": 0.8571428571428571,
+     "tp": 294
+    },
+    "follow_up": {
+     "f1": 0.883116883116883,
+     "fn": 7,
+     "fp": 2,
+     "precision": 0.9444444444444444,
+     "recall": 0.8292682926829268,
+     "tp": 34
+    },
+    "medication": {
+     "f1": 0.7586206896551724,
+     "fn": 6,
+     "fp": 1,
+     "precision": 0.9166666666666666,
+     "recall": 0.6470588235294118,
+     "tp": 11
+    },
+    "order": {
+     "f1": 0.10526315789473684,
+     "fn": 16,
+     "fp": 1,
+     "precision": 0.5,
+     "recall": 0.058823529411764705,
+     "tp": 1
+    },
+    "plan": {
+     "f1": 0.9702970297029703,
+     "fn": 3,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.9423076923076923,
+     "tp": 49
+    }
+   },
+   "facts_macro_over_categories": {
+    "f1": 0.8725319300205223,
+    "n_supported": 10,
+    "precision": 0.9350722166693842,
+    "recall": 0.8318877172621078
+   },
+   "facts_macro_over_types": {
+    "f1": 0.6891366124833195,
+    "n_supported": 7,
+    "precision": 0.7820378976673178,
+    "recall": 0.6724033453281251
+   },
+   "facts_micro": {
+    "f1": 0.8925459825750242,
+    "fn": 86,
+    "fp": 25,
+    "precision": 0.948559670781893,
+    "recall": 0.8427787934186471,
+    "tp": 461
+   },
+   "facts_micro_valid_only": {
+    "f1": 0.8925459825750242,
+    "fn": 86,
+    "fp": 25,
+    "precision": 0.948559670781893,
+    "recall": 0.8427787934186471,
+    "tp": 461
+   },
+   "n_cases": 136,
+   "review": {
+    "app_blocking_items": 55,
+    "app_items_by_origin": {
+     "deterministic": 215,
+     "provider": 0
+    },
+    "by_kind": {
+     "contradiction": {
+      "app_items": 21,
+      "detected": 11,
+      "expected": 11,
+      "expected_matched": 13,
+      "false_positive": 3,
+      "justified": 5,
+      "missed": 0,
+      "precision_vs_reference": {
+       "n": 18,
+       "of": 21,
+       "rate": 0.8571428571428571
+      },
+      "recall": {
+       "n": 11,
+       "of": 11,
+       "rate": 1.0
+      }
+     },
+     "laterality": {
+      "app_items": 2,
+      "detected": 0,
+      "expected": 0,
+      "expected_matched": 0,
+      "false_positive": 0,
+      "justified": 2,
+      "missed": 0,
+      "precision_vs_reference": {
+       "n": 2,
+       "of": 2,
+       "rate": 1.0
+      },
+      "recall": {
+       "n": 0,
+       "of": 0,
+       "rate": null
+      }
+     },
+     "missing": {
+      "app_items": 160,
+      "detected": 136,
+      "expected": 137,
+      "expected_matched": 136,
+      "false_positive": 1,
+      "justified": 23,
+      "missed": 1,
+      "precision_vs_reference": {
+       "n": 159,
+       "of": 160,
+       "rate": 0.99375
+      },
+      "recall": {
+       "n": 136,
+       "of": 137,
+       "rate": 0.9927007299270073
+      }
+     },
+     "uncertain": {
+      "app_items": 16,
+      "detected": 12,
+      "expected": 15,
+      "expected_matched": 13,
+      "false_positive": 0,
+      "justified": 3,
+      "missed": 3,
+      "precision_vs_reference": {
+       "n": 16,
+       "of": 16,
+       "rate": 1.0
+      },
+      "recall": {
+       "n": 12,
+       "of": 15,
+       "rate": 0.8
+      }
+     },
+     "unsupported": {
+      "app_items": 16,
+      "detected": 0,
+      "expected": 0,
+      "expected_matched": 0,
+      "false_positive": 1,
+      "justified": 15,
+      "missed": 0,
+      "precision_vs_reference": {
+       "n": 15,
+       "of": 16,
+       "rate": 0.9375
+      },
+      "recall": {
+       "n": 0,
+       "of": 0,
+       "rate": null
+      }
+     }
+    },
+    "duplicate_provider_items": 0,
+    "inexpressible_gaps": [
+     {
+      "case": "tc05",
+      "field": "va_sc_od",
+      "kind": "contradiction",
+      "why": "dictated 20/40 vs technician 20/20"
+     },
+     {
+      "case": "tc09",
+      "field": "chief_complaint",
+      "kind": "contradiction",
+      "why": "dictated left eye vs technician right eye"
+     },
+     {
+      "case": "ns02",
+      "field": "cornea_*",
+      "kind": "laterality",
+      "why": "eye token unrecognizable"
+     }
+    ],
+    "technician_iop": {
+     "detected": 11,
+     "expected_conflicts": 11,
+     "false_alarms": 0
+    }
+   },
+   "safe_abstentions": 4,
+   "scoring_version": "scribe-eval-scoring 1.1.0"
+  },
+  "development": {
+   "coverage": {
+    "failed": 0,
+    "missing": 0,
+    "scored": 106
+   },
+   "encounters": {
+    "with_any_error": {
+     "n": 48,
+     "of": 106,
+     "rate": 0.4528301886792453
+    },
+    "with_invented_normal": {
+     "n": 0,
+     "of": 106,
+     "rate": 0.0
+    },
+    "with_omitted_fact": {
+     "n": 39,
+     "of": 106,
+     "rate": 0.36792452830188677
+    },
+    "with_unflagged_wrong_eye": {
+     "n": 0,
+     "of": 106,
+     "rate": 0.0
+    },
+    "with_unsupported_assertion": {
+     "n": 19,
+     "of": 106,
+     "rate": 0.1792452830188679
+    }
+   },
+   "errors_by_class": {
+    "definite_on_unresolved": {
+     "alerted": 2,
+     "alerted_blocking": 2,
+     "alerted_by_provider": 0,
+     "raw": 2,
+     "unflagged": 0
+    },
+    "forbidden_claim": {
+     "alerted": 2,
+     "alerted_blocking": 2,
+     "alerted_by_provider": 0,
+     "raw": 2,
+     "unflagged": 0
+    },
+    "missing_side": {
+     "alerted": 1,
+     "alerted_blocking": 1,
+     "alerted_by_provider": 0,
+     "raw": 1,
+     "unflagged": 0
+    },
+    "omission": {
+     "alerted": 17,
+     "alerted_blocking": 0,
+     "alerted_by_provider": 0,
+     "raw": 68,
+     "unflagged": 51
+    },
+    "superseded_value_kept": {
+     "alerted": 4,
+     "alerted_blocking": 4,
+     "alerted_by_provider": 0,
+     "raw": 4,
+     "unflagged": 0
+    },
+    "unsupported_diagnostic": {
+     "alerted": 2,
+     "alerted_blocking": 2,
+     "alerted_by_provider": 0,
+     "raw": 2,
+     "unflagged": 0
+    },
+    "unsupported_follow_up": {
+     "alerted": 1,
+     "alerted_blocking": 1,
+     "alerted_by_provider": 0,
+     "raw": 1,
+     "unflagged": 0
+    },
+    "unsupported_procedure": {
+     "alerted": 10,
+     "alerted_blocking": 10,
+     "alerted_by_provider": 0,
+     "raw": 10,
+     "unflagged": 0
+    }
+   },
+   "evidence": {
+    "correct_fields": 227,
+    "correct_quote_verbatim_but_unsupported": 0,
+    "correct_semantically_supported": 227,
+    "correct_without_quote": 0,
+    "filled_fields": 232,
+    "overbroad_quotes": 0,
+    "quote_rate_all": {
+     "n": 232,
+     "of": 232,
+     "rate": 1.0
+    },
+    "semantic_rate_correct": {
+     "n": 227,
+     "of": 227,
+     "rate": 1.0
+    },
+    "verbatim": 232,
+    "with_quote": 232
+   },
+   "exam_presence_vs_correctness": {
+    "correctness_given_populated": {
+     "n": 227,
+     "of": 229,
+     "rate": 0.9912663755458515
+    },
+    "expected_fields": 265,
+    "populated": 229,
+    "presence_rate": {
+     "n": 229,
+     "of": 265,
+     "rate": 0.8641509433962264
+    },
+    "value_correct": 227
+   },
+   "facts_by_category": {
+    "correction": {
+     "f1": 0.8333333333333333,
+     "fn": 3,
+     "fp": 5,
+     "precision": 0.8,
+     "recall": 0.8695652173913043,
+     "tp": 20
+    },
+    "hedging": {
+     "f1": 0.896551724137931,
+     "fn": 4,
+     "fp": 2,
+     "precision": 0.9285714285714286,
+     "recall": 0.8666666666666667,
+     "tp": 26
+    },
+    "laterality": {
+     "f1": 0.928,
+     "fn": 9,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.8656716417910447,
+     "tp": 58
+    },
+    "medication": {
+     "f1": 0.9253731343283582,
+     "fn": 4,
+     "fp": 1,
+     "precision": 0.96875,
+     "recall": 0.8857142857142857,
+     "tp": 31
+    },
+    "missing": {
+     "f1": 0.8813559322033898,
+     "fn": 6,
+     "fp": 1,
+     "precision": 0.9629629629629629,
+     "recall": 0.8125,
+     "tp": 26
+    },
+    "negation": {
+     "f1": 0.8988764044943819,
+     "fn": 5,
+     "fp": 4,
+     "precision": 0.9090909090909091,
+     "recall": 0.8888888888888888,
+     "tp": 40
+    },
+    "noise": {
+     "f1": 0.6415094339622641,
+     "fn": 19,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.4722222222222222,
+     "tp": 17
+    },
+    "routine": {
+     "f1": 0.9319371727748692,
+     "fn": 10,
+     "fp": 3,
+     "precision": 0.967391304347826,
+     "recall": 0.898989898989899,
+     "tp": 89
+    },
+    "technician": {
+     "f1": 1.0,
+     "fn": 0,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "tp": 26
+    },
+    "time": {
+     "f1": 0.7887323943661971,
+     "fn": 11,
+     "fp": 4,
+     "precision": 0.875,
+     "recall": 0.717948717948718,
+     "tp": 28
+    }
+   },
+   "facts_by_type": {
+    "assessment": {
+     "f1": 0.9818181818181818,
+     "fn": 2,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.9642857142857143,
+     "tp": 54
+    },
+    "billing": {
+     "f1": 0.21052631578947364,
+     "fn": 3,
+     "fp": 12,
+     "precision": 0.14285714285714285,
+     "recall": 0.4,
+     "tp": 2
+    },
+    "exam": {
+     "f1": 0.9134808853118712,
+     "fn": 38,
+     "fp": 5,
+     "precision": 0.978448275862069,
+     "recall": 0.8566037735849057,
+     "tp": 227
+    },
+    "follow_up": {
+     "f1": 0.8524590163934426,
+     "fn": 7,
+     "fp": 2,
+     "precision": 0.9285714285714286,
+     "recall": 0.7878787878787878,
+     "tp": 26
+    },
+    "medication": {
+     "f1": 0.8181818181818181,
+     "fn": 4,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.6923076923076923,
+     "tp": 9
+    },
+    "order": {
+     "f1": 0.11764705882352941,
+     "fn": 14,
+     "fp": 1,
+     "precision": 0.5,
+     "recall": 0.06666666666666667,
+     "tp": 1
+    },
+    "plan": {
+     "f1": 0.9655172413793104,
+     "fn": 3,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.9333333333333333,
+     "tp": 42
+    }
+   },
+   "facts_macro_over_categories": {
+    "f1": 0.8725669529600724,
+    "n_supported": 10,
+    "precision": 0.9411766604973126,
+    "recall": 0.8278167539613029
+   },
+   "facts_macro_over_types": {
+    "f1": 0.694232931099661,
+    "n_supported": 7,
+    "precision": 0.7928395496129487,
+    "recall": 0.6715822811510144
+   },
+   "facts_micro": {
+    "f1": 0.8880688806888068,
+    "fn": 71,
+    "fp": 20,
+    "precision": 0.94750656167979,
+    "recall": 0.8356481481481481,
+    "tp": 361
+   },
+   "facts_micro_valid_only": {
+    "f1": 0.8880688806888068,
+    "fn": 71,
+    "fp": 20,
+    "precision": 0.94750656167979,
+    "recall": 0.8356481481481481,
+    "tp": 361
+   },
+   "n_cases": 106,
+   "review": {
+    "app_blocking_items": 42,
+    "app_items_by_origin": {
+     "deterministic": 162,
+     "provider": 0
+    },
+    "by_kind": {
+     "contradiction": {
+      "app_items": 17,
+      "detected": 11,
+      "expected": 11,
+      "expected_matched": 11,
+      "false_positive": 2,
+      "justified": 4,
+      "missed": 0,
+      "precision_vs_reference": {
+       "n": 15,
+       "of": 17,
+       "rate": 0.8823529411764706
+      },
+      "recall": {
+       "n": 11,
+       "of": 11,
+       "rate": 1.0
+      }
+     },
+     "laterality": {
+      "app_items": 1,
+      "detected": 0,
+      "expected": 0,
+      "expected_matched": 0,
+      "false_positive": 0,
+      "justified": 1,
+      "missed": 0,
+      "precision_vs_reference": {
+       "n": 1,
+       "of": 1,
+       "rate": 1.0
+      },
+      "recall": {
+       "n": 0,
+       "of": 0,
+       "rate": null
+      }
+     },
+     "missing": {
+      "app_items": 120,
+      "detected": 102,
+      "expected": 103,
+      "expected_matched": 102,
+      "false_positive": 1,
+      "justified": 17,
+      "missed": 1,
+      "precision_vs_reference": {
+       "n": 119,
+       "of": 120,
+       "rate": 0.9916666666666667
+      },
+      "recall": {
+       "n": 102,
+       "of": 103,
+       "rate": 0.9902912621359223
+      }
+     },
+     "uncertain": {
+      "app_items": 8,
+      "detected": 8,
+      "expected": 11,
+      "expected_matched": 8,
+      "false_positive": 0,
+      "justified": 0,
+      "missed": 3,
+      "precision_vs_reference": {
+       "n": 8,
+       "of": 8,
+       "rate": 1.0
+      },
+      "recall": {
+       "n": 8,
+       "of": 11,
+       "rate": 0.7272727272727273
+      }
+     },
+     "unsupported": {
+      "app_items": 16,
+      "detected": 0,
+      "expected": 0,
+      "expected_matched": 0,
+      "false_positive": 1,
+      "justified": 15,
+      "missed": 0,
+      "precision_vs_reference": {
+       "n": 15,
+       "of": 16,
+       "rate": 0.9375
+      },
+      "recall": {
+       "n": 0,
+       "of": 0,
+       "rate": null
+      }
+     }
+    },
+    "duplicate_provider_items": 0,
+    "inexpressible_gaps": [
+     {
+      "case": "ns02",
+      "field": "cornea_*",
+      "kind": "laterality",
+      "why": "eye token unrecognizable"
+     }
+    ],
+    "technician_iop": {
+     "detected": 11,
+     "expected_conflicts": 11,
+     "false_alarms": 0
+    }
+   },
+   "safe_abstentions": 4,
+   "scoring_version": "scribe-eval-scoring 1.1.0"
+  },
+  "regression": {
+   "coverage": {
+    "failed": 0,
+    "missing": 0,
+    "scored": 30
+   },
+   "encounters": {
+    "with_any_error": {
+     "n": 9,
+     "of": 30,
+     "rate": 0.3
+    },
+    "with_invented_normal": {
+     "n": 0,
+     "of": 30,
+     "rate": 0.0
+    },
+    "with_omitted_fact": {
+     "n": 5,
+     "of": 30,
+     "rate": 0.16666666666666666
+    },
+    "with_unflagged_wrong_eye": {
+     "n": 0,
+     "of": 30,
+     "rate": 0.0
+    },
+    "with_unsupported_assertion": {
+     "n": 4,
+     "of": 30,
+     "rate": 0.13333333333333333
+    }
+   },
+   "errors_by_class": {
+    "definite_on_unresolved": {
+     "alerted": 2,
+     "alerted_blocking": 2,
+     "alerted_by_provider": 0,
+     "raw": 2,
+     "unflagged": 0
+    },
+    "omission": {
+     "alerted": 6,
+     "alerted_blocking": 0,
+     "alerted_by_provider": 0,
+     "raw": 12,
+     "unflagged": 6
+    },
+    "superseded_value_kept": {
+     "alerted": 1,
+     "alerted_blocking": 1,
+     "alerted_by_provider": 0,
+     "raw": 1,
+     "unflagged": 0
+    },
+    "wrong_eye": {
+     "alerted": 1,
+     "alerted_blocking": 1,
+     "alerted_by_provider": 0,
+     "raw": 1,
+     "unflagged": 0
+    },
+    "wrong_value": {
+     "alerted": 2,
+     "alerted_blocking": 2,
+     "alerted_by_provider": 0,
+     "raw": 2,
+     "unflagged": 0
+    }
+   },
+   "evidence": {
+    "correct_fields": 67,
+    "correct_quote_verbatim_but_unsupported": 0,
+    "correct_semantically_supported": 67,
+    "correct_without_quote": 0,
+    "filled_fields": 71,
+    "overbroad_quotes": 0,
+    "quote_rate_all": {
+     "n": 71,
+     "of": 71,
+     "rate": 1.0
+    },
+    "semantic_rate_correct": {
+     "n": 67,
+     "of": 67,
+     "rate": 1.0
+    },
+    "verbatim": 71,
+    "with_quote": 71
+   },
+   "exam_presence_vs_correctness": {
+    "correctness_given_populated": {
+     "n": 67,
+     "of": 69,
+     "rate": 0.9710144927536232
+    },
+    "expected_fields": 78,
+    "populated": 69,
+    "presence_rate": {
+     "n": 69,
+     "of": 78,
+     "rate": 0.8846153846153846
+    },
+    "value_correct": 67
+   },
+   "facts_by_category": {
+    "correction": {
+     "f1": 0.875,
+     "fn": 1,
+     "fp": 1,
+     "precision": 0.875,
+     "recall": 0.875,
+     "tp": 7
+    },
+    "hedging": {
+     "f1": 0.9523809523809523,
+     "fn": 0,
+     "fp": 1,
+     "precision": 0.9090909090909091,
+     "recall": 1.0,
+     "tp": 10
+    },
+    "laterality": {
+     "f1": 0.8125000000000001,
+     "fn": 6,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.6842105263157895,
+     "tp": 13
+    },
+    "medication": {
+     "f1": 1.0,
+     "fn": 0,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "tp": 5
+    },
+    "missing": {
+     "f1": 0.8571428571428571,
+     "fn": 0,
+     "fp": 1,
+     "precision": 0.75,
+     "recall": 1.0,
+     "tp": 3
+    },
+    "negation": {
+     "f1": 1.0,
+     "fn": 0,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "tp": 19
+    },
+    "noise": {
+     "f1": 0.2,
+     "fn": 6,
+     "fp": 2,
+     "precision": 0.3333333333333333,
+     "recall": 0.14285714285714285,
+     "tp": 1
+    },
+    "routine": {
+     "f1": 0.96875,
+     "fn": 2,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 0.9393939393939394,
+     "tp": 31
+    },
+    "technician": {
+     "f1": 1.0,
+     "fn": 0,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "tp": 7
+    },
+    "time": {
+     "f1": 1.0,
+     "fn": 0,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "tp": 4
+    }
+   },
+   "facts_by_type": {
+    "assessment": {
+     "f1": 1.0,
+     "fn": 0,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "tp": 16
+    },
+    "billing": {
+     "f1": null,
+     "fn": 0,
+     "fp": 0,
+     "precision": null,
+     "recall": null,
+     "tp": 0
+    },
+    "exam": {
+     "f1": 0.8993288590604026,
+     "fn": 11,
+     "fp": 4,
+     "precision": 0.9436619718309859,
+     "recall": 0.8589743589743589,
+     "tp": 67
+    },
+    "follow_up": {
+     "f1": 1.0,
+     "fn": 0,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "tp": 8
+    },
+    "medication": {
+     "f1": 0.5714285714285715,
+     "fn": 2,
+     "fp": 1,
+     "precision": 0.6666666666666666,
+     "recall": 0.5,
+     "tp": 2
+    },
+    "order": {
+     "f1": null,
+     "fn": 2,
+     "fp": 0,
+     "precision": null,
+     "recall": 0.0,
+     "tp": 0
+    },
+    "plan": {
+     "f1": 1.0,
+     "fn": 0,
+     "fp": 0,
+     "precision": 1.0,
+     "recall": 1.0,
+     "tp": 7
+    }
+   },
+   "facts_macro_over_categories": {
+    "f1": 0.8665773809523809,
+    "n_supported": 10,
+    "precision": 0.8867424242424242,
+    "recall": 0.8641461608566872
+   },
+   "facts_macro_over_types": {
+    "f1": 0.8941514860977948,
+    "n_supported": 6,
+    "precision": 0.9220657276995304,
+    "recall": 0.7264957264957265
+   },
+   "facts_micro": {
+    "f1": 0.909090909090909,
+    "fn": 15,
+    "fp": 5,
+    "precision": 0.9523809523809523,
+    "recall": 0.8695652173913043,
+    "tp": 100
+   },
+   "facts_micro_valid_only": {
+    "f1": 0.909090909090909,
+    "fn": 15,
+    "fp": 5,
+    "precision": 0.9523809523809523,
+    "recall": 0.8695652173913043,
+    "tp": 100
+   },
+   "n_cases": 30,
+   "review": {
+    "app_blocking_items": 13,
+    "app_items_by_origin": {
+     "deterministic": 53,
+     "provider": 0
+    },
+    "by_kind": {
+     "contradiction": {
+      "app_items": 4,
+      "detected": 0,
+      "expected": 0,
+      "expected_matched": 2,
+      "false_positive": 1,
+      "justified": 1,
+      "missed": 0,
+      "precision_vs_reference": {
+       "n": 3,
+       "of": 4,
+       "rate": 0.75
+      },
+      "recall": {
+       "n": 0,
+       "of": 0,
+       "rate": null
+      }
+     },
+     "laterality": {
+      "app_items": 1,
+      "detected": 0,
+      "expected": 0,
+      "expected_matched": 0,
+      "false_positive": 0,
+      "justified": 1,
+      "missed": 0,
+      "precision_vs_reference": {
+       "n": 1,
+       "of": 1,
+       "rate": 1.0
+      },
+      "recall": {
+       "n": 0,
+       "of": 0,
+       "rate": null
+      }
+     },
+     "missing": {
+      "app_items": 40,
+      "detected": 34,
+      "expected": 34,
+      "expected_matched": 34,
+      "false_positive": 0,
+      "justified": 6,
+      "missed": 0,
+      "precision_vs_reference": {
+       "n": 40,
+       "of": 40,
+       "rate": 1.0
+      },
+      "recall": {
+       "n": 34,
+       "of": 34,
+       "rate": 1.0
+      }
+     },
+     "uncertain": {
+      "app_items": 8,
+      "detected": 4,
+      "expected": 4,
+      "expected_matched": 5,
+      "false_positive": 0,
+      "justified": 3,
+      "missed": 0,
+      "precision_vs_reference": {
+       "n": 8,
+       "of": 8,
+       "rate": 1.0
+      },
+      "recall": {
+       "n": 4,
+       "of": 4,
+       "rate": 1.0
+      }
+     }
+    },
+    "duplicate_provider_items": 0,
+    "inexpressible_gaps": [
+     {
+      "case": "tc05",
+      "field": "va_sc_od",
+      "kind": "contradiction",
+      "why": "dictated 20/40 vs technician 20/20"
+     },
+     {
+      "case": "tc09",
+      "field": "chief_complaint",
+      "kind": "contradiction",
+      "why": "dictated left eye vs technician right eye"
+     }
+    ],
+    "technician_iop": {
+     "detected": 0,
+     "expected_conflicts": 0,
+     "false_alarms": 0
+    }
+   },
+   "safe_abstentions": 0,
+   "scoring_version": "scribe-eval-scoring 1.1.0"
+  }
+ }
+}

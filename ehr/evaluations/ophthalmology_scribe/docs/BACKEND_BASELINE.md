@@ -75,3 +75,30 @@ Record as committed:
 6. If it printed `False`: backend behaviour changed. Review `out/backend_check.json`, approve with scope
    `behavior_changing_rebaselined`, and run `freeze --update-baseline` in that same reviewed change.
 7. Comparison semantics version (`scribe-eval-compare-2`) is independent of backend approvals and needs no regeneration.
+
+## Files added after the base (PR 75: `scribe_review.py`, `scribe_final.py`)
+
+`scribe.py` and `signing.py` now import two new modules. The manifest lists them with a `null` blob ("absent at base"):
+they are exported when present, are `absent_at_base` (fine) when not, and when present are `approved_update` only with an
+approval record naming their exact blob, else `unverified_drift`. So registering them approves nothing.
+
+## Status for PR 75 (behaviour-changing, NOT approved)
+
+The four changed files (`scribe.py`, `signing.py`, `scribe_review.py`, `scribe_final.py`) are unverified drift until a person
+approves them. `proposed/pr75/` holds the evidence and `PROPOSED_APPROVAL.json` (approved_by empty: nothing here is an approval).
+`backend-check` (frozen scoring 1.0.0): not identical to the frozen reference; 0 regressions, 21 cases changed, 30 errors newly
+alerted, 0 lost, extraction (facts, F1 89.3%) unchanged. Steps left for the reviewer are in `proposed/pr75/README.md`.
+
+### Test isolation of the approval-process tests (PR 75, round 4)
+`test_pr72_style_config_change_is_unverified_drift_until_a_reviewed_approval` and its sibling simulate ONE approval at a time from the recorded
+base, but their test-local manifest used to drop only the `config.py` record. Once a person approves the scribe files (each record bound to the real
+`reference_run.json`), `check_approvals` in the test compared those records with the test's own reference hash and failed. The helper now drops
+every record of the real manifest for the test's lifetime; no assertion was changed. Drill (`proposed/pr75/rebaseline_drill.sh`): with all five
+blobs approved on the combined tree, `validate`, `all`, both `compare` commands and all 113 tests pass.
+
+### PR 75 approval committed (2026-12-16)
+Approver andrew (project owner), on the independent Codex review of PRs 75, 76, 77. Five records under `approved_updates`: `scribe.py`, `signing.py`,
+`scribe_review.py`, `scribe_final.py` (scope `behavior_changing_rebaselined`, approved WITHOUT freezing a new baseline) and PR 76's `config.py` `c1ed8a99`
+(scope `behavior_neutral_verified`: neutral for this suite only; it changes signing behaviour, which the suite does not measure). All bound to `reference_run_sha256`
+`c9029645…`, which is still the frozen reference; scoring 1.1.0 is not the default. Drift detection is unchanged: any other blob of these files is unverified drift again.
+After PR 76 merges, add its merge commit to the `source` of the `config.py` record.

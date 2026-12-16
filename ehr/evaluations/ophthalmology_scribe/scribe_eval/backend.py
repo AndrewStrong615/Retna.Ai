@@ -33,14 +33,19 @@ SCOPES = ("behavior_neutral_verified", "behavior_changing_rebaselined")
 
 
 def classify(root: pathlib.Path | None = None) -> list[dict]:
-    """One row per imported file: state is base | approved_update | unverified_drift | missing."""
+    """One row per imported file: state is base | approved_update | unverified_drift | missing | absent_at_base.
+
+    A manifest value of null means "this file did not exist at the recorded base" (a module the scribe imports that a later,
+    reviewed change added: scribe_review.py, scribe_final.py). Such a file is registered so it is exported and verified, but it
+    can never count as the base: when present it is `approved_update` only with an approval record naming its exact blob,
+    otherwise `unverified_drift`. Absent, it is `absent_at_base` (fine: the base scribe does not import it)."""
     root = root or repo_root()
     man = manifest()
     rows = []
     for rel, want in man["imported"].items():
         p = root / rel
         if not p.is_file():
-            rows.append({"path": rel, "state": "missing", "base": want, "blob": None})
+            rows.append({"path": rel, "state": "absent_at_base" if want is None else "missing", "base": want, "blob": None})
             continue
         got = blob_id(p.read_bytes())
         if got == want:
@@ -99,6 +104,8 @@ def export(dest: pathlib.Path, allow_drift: bool = False, root: pathlib.Path | N
     if dest.exists():
         shutil.rmtree(dest)
     for rel in manifest()["imported"]:
+        if not (root / rel).is_file():
+            continue                      # only a file registered as absent at base can be missing here (verify() refuses others)
         sub = pathlib.PurePosixPath(rel).relative_to("ehr/backend")
         out = dest / sub
         out.parent.mkdir(parents=True, exist_ok=True)

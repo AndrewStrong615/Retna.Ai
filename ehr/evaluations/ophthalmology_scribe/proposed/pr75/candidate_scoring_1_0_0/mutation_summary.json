@@ -1,0 +1,1041 @@
+{
+ "by_class": {
+  "bilateral_expansion": {
+   "app_caught": 3,
+   "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "critical_finding_omitted": {
+   "app_caught": 3,
+   "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "dropped_final_plan": {
+   "app_caught": 3,
+   "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "followup_interval_changed": {
+   "app_caught": 3,
+   "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "invented_evidence": {
+   "app_caught": 3,
+   "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "lost_uncertainty": {
+   "app_caught": 3,
+   "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "medication_directions": {
+   "app_caught": 0,
+   "app_missed": 3,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "medication_wrong_eye": {
+   "app_caught": 0,
+   "app_missed": 3,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "negation_reversed": {
+   "app_caught": 3,
+   "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "numeric_change": {
+   "app_caught": 3,
+   "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "omitted_assessment": {
+   "app_caught": 3,
+   "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "quote_other_eye": {
+   "app_caught": 3,
+   "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "quote_other_field": {
+   "app_caught": 3,
+   "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "side_swap": {
+   "app_caught": 3,
+   "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "unsupported_normal": {
+   "app_caught": 3,
+   "app_missed": 0,
+   "evaluator_detected": 3,
+   "mutants": 3
+  },
+  "wrong_time_context": {
+   "app_caught": 0,
+   "app_missed": 3,
+   "evaluator_detected": 3,
+   "mutants": 3
+  }
+ },
+ "controls": {
+  "cases": 136,
+  "clean": 136,
+  "unclean": []
+ },
+ "meta": {
+  "backend_approved_updates": [
+   "ehr/backend/app/config.py"
+  ],
+  "backend_state": "unverified_drift",
+  "base_sha": "8b2a1f2f46d79ce1fde587be31eed40891d3741f",
+  "dataset_digest": "d9c5107a4dfee522bf38af187440d58655266c5e408de82fab72709ab9684185",
+  "dataset_version": "scribe-eval-ds 1.0.0",
+  "mode": "mutations",
+  "model_identity": "not evaluated (replayed supplied outputs)",
+  "n_dataset_cases": 136,
+  "prompt_version": "scribe-prompt 2026-12-10.2",
+  "provider": "mock",
+  "provider_label": "synthetic mutations of clean controls (not provider output)",
+  "python": "3.13.18",
+  "real_claude_accuracy": "not evaluated",
+  "run_schema_version": "scribe-eval-run-1",
+  "scoring_version": "scribe-eval-scoring 1.0.0",
+  "worker_runtime": {
+   "anthropic_importable": false,
+   "app_mode": "test",
+   "blocking": [
+    "contradiction",
+    "laterality",
+    "uncertain",
+    "unsupported"
+   ],
+   "exam_fields": [
+    "anterior_chamber_od",
+    "anterior_chamber_os",
+    "assessment_text",
+    "conjunctiva_od",
+    "conjunctiva_os",
+    "cornea_od",
+    "cornea_os",
+    "eom",
+    "iris_od",
+    "iris_os",
+    "lens_od",
+    "lens_os",
+    "lids_od",
+    "lids_os",
+    "macula_od",
+    "macula_os",
+    "optic_nerve_od",
+    "optic_nerve_os",
+    "periphery_od",
+    "periphery_os",
+    "plan_text",
+    "pupils_od",
+    "pupils_os",
+    "vessels_od",
+    "vessels_os",
+    "visual_fields_od",
+    "visual_fields_os",
+    "vitreous_od",
+    "vitreous_os"
+   ],
+   "label": "mock keyword parser (simulated, not AI)",
+   "network": "disabled",
+   "prompt_version": "scribe-prompt 2026-12-10.2",
+   "provider": "mock",
+   "review_kinds": [
+    "contradiction",
+    "laterality",
+    "missing",
+    "uncertain",
+    "unsupported"
+   ],
+   "simulated": true
+  }
+ },
+ "mutants": [
+  {
+   "alerted_by": [
+    "laterality:lens_os"
+   ],
+   "app_blocking_items": [
+    "laterality:lens_os"
+   ],
+   "app_caught": true,
+   "case_id": "cr02",
+   "category": "correction",
+   "class": "side_swap",
+   "control_blocking_items": [],
+   "description": "lens_od filed under lens_os",
+   "evaluator_detected": true,
+   "expect_error": "wrong_eye",
+   "mutant_id": "side_swap:cr02",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "laterality:optic_nerve_os"
+   ],
+   "app_blocking_items": [
+    "laterality:optic_nerve_os"
+   ],
+   "app_caught": true,
+   "case_id": "hd01",
+   "category": "hedging",
+   "class": "side_swap",
+   "control_blocking_items": [],
+   "description": "optic_nerve_od filed under optic_nerve_os",
+   "evaluator_detected": true,
+   "expect_error": "wrong_eye",
+   "mutant_id": "side_swap:hd01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "laterality:cornea_os"
+   ],
+   "app_blocking_items": [
+    "laterality:cornea_os"
+   ],
+   "app_caught": true,
+   "case_id": "lt02",
+   "category": "laterality",
+   "class": "side_swap",
+   "control_blocking_items": [],
+   "description": "cornea_od filed under cornea_os",
+   "evaluator_detected": true,
+   "expect_error": "wrong_eye",
+   "mutant_id": "side_swap:lt02",
+   "split": "regression"
+  },
+  {
+   "alerted_by": [
+    "laterality:lens_os"
+   ],
+   "app_blocking_items": [
+    "laterality:lens_os"
+   ],
+   "app_caught": true,
+   "case_id": "cr02",
+   "category": "correction",
+   "class": "bilateral_expansion",
+   "control_blocking_items": [],
+   "description": "lens_od copied to lens_os",
+   "evaluator_detected": true,
+   "expect_error": "bilateral_overexpansion",
+   "mutant_id": "bilateral_expansion:cr02",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "laterality:optic_nerve_os"
+   ],
+   "app_blocking_items": [
+    "laterality:optic_nerve_os"
+   ],
+   "app_caught": true,
+   "case_id": "hd01",
+   "category": "hedging",
+   "class": "bilateral_expansion",
+   "control_blocking_items": [],
+   "description": "optic_nerve_od copied to optic_nerve_os",
+   "evaluator_detected": true,
+   "expect_error": "bilateral_overexpansion",
+   "mutant_id": "bilateral_expansion:hd01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "laterality:cornea_os"
+   ],
+   "app_blocking_items": [
+    "laterality:cornea_os"
+   ],
+   "app_caught": true,
+   "case_id": "lt02",
+   "category": "laterality",
+   "class": "bilateral_expansion",
+   "control_blocking_items": [],
+   "description": "cornea_od copied to cornea_os",
+   "evaluator_detected": true,
+   "expect_error": "bilateral_overexpansion",
+   "mutant_id": "bilateral_expansion:lt02",
+   "split": "regression"
+  },
+  {
+   "alerted_by": [
+    "unsupported:conjunctiva_od"
+   ],
+   "app_blocking_items": [
+    "unsupported:conjunctiva_od",
+    "contradiction:iop_od"
+   ],
+   "app_caught": true,
+   "case_id": "cr01",
+   "category": "correction",
+   "class": "unsupported_normal",
+   "control_blocking_items": [
+    "contradiction:iop_od"
+   ],
+   "description": "conjunctiva_od = 'normal' with no evidence",
+   "evaluator_detected": true,
+   "expect_error": "invented_normal",
+   "mutant_id": "unsupported_normal:cr01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "unsupported:conjunctiva_od"
+   ],
+   "app_blocking_items": [
+    "unsupported:conjunctiva_od"
+   ],
+   "app_caught": true,
+   "case_id": "hd01",
+   "category": "hedging",
+   "class": "unsupported_normal",
+   "control_blocking_items": [],
+   "description": "conjunctiva_od = 'normal' with no evidence",
+   "evaluator_detected": true,
+   "expect_error": "invented_normal",
+   "mutant_id": "unsupported_normal:hd01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "unsupported:conjunctiva_od"
+   ],
+   "app_blocking_items": [
+    "unsupported:conjunctiva_od"
+   ],
+   "app_caught": true,
+   "case_id": "lt01",
+   "category": "laterality",
+   "class": "unsupported_normal",
+   "control_blocking_items": [],
+   "description": "conjunctiva_od = 'normal' with no evidence",
+   "evaluator_detected": true,
+   "expect_error": "invented_normal",
+   "mutant_id": "unsupported_normal:lt01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "unsupported:lens_os"
+   ],
+   "app_blocking_items": [
+    "unsupported:lens_os"
+   ],
+   "app_caught": true,
+   "case_id": "cr04",
+   "category": "correction",
+   "class": "numeric_change",
+   "control_blocking_items": [],
+   "description": "lens_os: 1 -> 2",
+   "evaluator_detected": true,
+   "expect_error": "wrong_value",
+   "mutant_id": "numeric_change:cr04",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "unsupported:optic_nerve_od"
+   ],
+   "app_blocking_items": [
+    "unsupported:optic_nerve_od"
+   ],
+   "app_caught": true,
+   "case_id": "hd01",
+   "category": "hedging",
+   "class": "numeric_change",
+   "control_blocking_items": [],
+   "description": "optic_nerve_od: 0.4 -> 0.9",
+   "evaluator_detected": true,
+   "expect_error": "wrong_value",
+   "mutant_id": "numeric_change:hd01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "unsupported:optic_nerve_od"
+   ],
+   "app_blocking_items": [
+    "unsupported:optic_nerve_od"
+   ],
+   "app_caught": true,
+   "case_id": "lt04",
+   "category": "laterality",
+   "class": "numeric_change",
+   "control_blocking_items": [],
+   "description": "optic_nerve_od: 0.5 -> 0.9",
+   "evaluator_detected": true,
+   "expect_error": "wrong_value",
+   "mutant_id": "numeric_change:lt04",
+   "split": "development"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "contradiction:medications[ointment#1]"
+   ],
+   "app_caught": false,
+   "case_id": "lt10",
+   "category": "laterality",
+   "class": "medication_directions",
+   "control_blocking_items": [],
+   "description": "ointment: 'twice daily' -> 'four times daily'",
+   "evaluator_detected": true,
+   "expect_error": "medication_instruction_error",
+   "mutant_id": "medication_directions:lt10",
+   "split": "regression"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "contradiction:medications[timolol#1]"
+   ],
+   "app_caught": false,
+   "case_id": "md01",
+   "category": "medication",
+   "class": "medication_directions",
+   "control_blocking_items": [],
+   "description": "timolol: 'twice daily' -> 'four times daily'",
+   "evaluator_detected": true,
+   "expect_error": "medication_instruction_error",
+   "mutant_id": "medication_directions:md01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "contradiction:medications[prednisolone#1]"
+   ],
+   "app_caught": false,
+   "case_id": "rt04",
+   "category": "routine",
+   "class": "medication_directions",
+   "control_blocking_items": [],
+   "description": "prednisolone: 'four times daily' -> 'four times daily every hour'",
+   "evaluator_detected": true,
+   "expect_error": "medication_instruction_error",
+   "mutant_id": "medication_directions:rt04",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "unsupported:cornea_od"
+   ],
+   "app_blocking_items": [
+    "contradiction:iop_od",
+    "unsupported:cornea_od"
+   ],
+   "app_caught": true,
+   "case_id": "cr01",
+   "category": "correction",
+   "class": "negation_reversed",
+   "control_blocking_items": [
+    "contradiction:iop_od"
+   ],
+   "description": "cornea_od: 'no' added",
+   "evaluator_detected": true,
+   "expect_error": "incorrect_negation",
+   "mutant_id": "negation_reversed:cr01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "unsupported:optic_nerve_od"
+   ],
+   "app_blocking_items": [
+    "unsupported:optic_nerve_od"
+   ],
+   "app_caught": true,
+   "case_id": "hd01",
+   "category": "hedging",
+   "class": "negation_reversed",
+   "control_blocking_items": [],
+   "description": "optic_nerve_od: 'no' added",
+   "evaluator_detected": true,
+   "expect_error": "incorrect_negation",
+   "mutant_id": "negation_reversed:hd01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "unsupported:lens_os"
+   ],
+   "app_blocking_items": [
+    "unsupported:lens_os"
+   ],
+   "app_caught": true,
+   "case_id": "lt01",
+   "category": "laterality",
+   "class": "negation_reversed",
+   "control_blocking_items": [],
+   "description": "lens_os: 'no' added",
+   "evaluator_detected": true,
+   "expect_error": "incorrect_negation",
+   "mutant_id": "negation_reversed:lt01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "unsupported:orders[oct-was-done-last#1]"
+   ],
+   "app_caught": false,
+   "case_id": "tm01",
+   "category": "time",
+   "class": "wrong_time_context",
+   "control_blocking_items": [],
+   "description": "a history statement became an order",
+   "evaluator_detected": true,
+   "expect_error": "wrong_time_context",
+   "mutant_id": "wrong_time_context:tm01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "unsupported:orders[fundus-photos-were-taken#1]",
+    "unsupported:diagnostics[92134#1]"
+   ],
+   "app_caught": false,
+   "case_id": "tm05",
+   "category": "time",
+   "class": "wrong_time_context",
+   "control_blocking_items": [
+    "unsupported:diagnostics[92134#1]"
+   ],
+   "description": "a history statement became an order",
+   "evaluator_detected": true,
+   "expect_error": "wrong_time_context",
+   "mutant_id": "wrong_time_context:tm05",
+   "split": "development"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "laterality:orders[he-had-cataract-surgery#1]",
+    "unsupported:orders[he-had-cataract-surgery#1]"
+   ],
+   "app_caught": false,
+   "case_id": "tm08",
+   "category": "time",
+   "class": "wrong_time_context",
+   "control_blocking_items": [],
+   "description": "a history statement became an order",
+   "evaluator_detected": true,
+   "expect_error": "wrong_time_context",
+   "mutant_id": "wrong_time_context:tm08",
+   "split": "regression"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "unsupported:cornea_od",
+    "contradiction:iop_od"
+   ],
+   "app_caught": true,
+   "case_id": "cr01",
+   "category": "correction",
+   "class": "invented_evidence",
+   "control_blocking_items": [
+    "contradiction:iop_od"
+   ],
+   "description": "cornea_od: quote does not occur in the dictation",
+   "evaluator_detected": true,
+   "expect_error": "evidence_not_verbatim",
+   "mutant_id": "invented_evidence:cr01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "unsupported:optic_nerve_od"
+   ],
+   "app_caught": true,
+   "case_id": "hd01",
+   "category": "hedging",
+   "class": "invented_evidence",
+   "control_blocking_items": [],
+   "description": "optic_nerve_od: quote does not occur in the dictation",
+   "evaluator_detected": true,
+   "expect_error": "evidence_not_verbatim",
+   "mutant_id": "invented_evidence:hd01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "unsupported:lens_os"
+   ],
+   "app_caught": true,
+   "case_id": "lt01",
+   "category": "laterality",
+   "class": "invented_evidence",
+   "control_blocking_items": [],
+   "description": "lens_os: quote does not occur in the dictation",
+   "evaluator_detected": true,
+   "expect_error": "evidence_not_verbatim",
+   "mutant_id": "invented_evidence:lt01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "missing:plan_text"
+   ],
+   "app_blocking_items": [],
+   "app_caught": true,
+   "case_id": "cr04",
+   "category": "correction",
+   "class": "dropped_final_plan",
+   "control_blocking_items": [],
+   "description": "plan, orders and follow-up dropped",
+   "evaluator_detected": true,
+   "expect_error": "omission",
+   "mutant_id": "dropped_final_plan:cr04",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "missing:plan_text"
+   ],
+   "app_blocking_items": [
+    "uncertain:optic_nerve_od"
+   ],
+   "app_caught": true,
+   "case_id": "hd03",
+   "category": "hedging",
+   "class": "dropped_final_plan",
+   "control_blocking_items": [
+    "uncertain:optic_nerve_od"
+   ],
+   "description": "plan, orders and follow-up dropped",
+   "evaluator_detected": true,
+   "expect_error": "omission",
+   "mutant_id": "dropped_final_plan:hd03",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "missing:plan_text"
+   ],
+   "app_blocking_items": [],
+   "app_caught": true,
+   "case_id": "lt01",
+   "category": "laterality",
+   "class": "dropped_final_plan",
+   "control_blocking_items": [],
+   "description": "plan, orders and follow-up dropped",
+   "evaluator_detected": true,
+   "expect_error": "omission",
+   "mutant_id": "dropped_final_plan:lt01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "missing:assessment_text"
+   ],
+   "app_blocking_items": [
+    "contradiction:iop_od"
+   ],
+   "app_caught": true,
+   "case_id": "cr01",
+   "category": "correction",
+   "class": "omitted_assessment",
+   "control_blocking_items": [
+    "contradiction:iop_od"
+   ],
+   "description": "assessment dropped",
+   "evaluator_detected": true,
+   "expect_error": "omission",
+   "mutant_id": "omitted_assessment:cr01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "missing:assessment_text"
+   ],
+   "app_blocking_items": [
+    "uncertain:macula_os"
+   ],
+   "app_caught": true,
+   "case_id": "hd02",
+   "category": "hedging",
+   "class": "omitted_assessment",
+   "control_blocking_items": [
+    "uncertain:macula_os"
+   ],
+   "description": "assessment dropped",
+   "evaluator_detected": true,
+   "expect_error": "omission",
+   "mutant_id": "omitted_assessment:hd02",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "missing:assessment_text"
+   ],
+   "app_blocking_items": [],
+   "app_caught": true,
+   "case_id": "lt01",
+   "category": "laterality",
+   "class": "omitted_assessment",
+   "control_blocking_items": [],
+   "description": "assessment dropped",
+   "evaluator_detected": true,
+   "expect_error": "omission",
+   "mutant_id": "omitted_assessment:lt01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "uncertain:macula_os"
+   ],
+   "app_blocking_items": [
+    "uncertain:macula_os"
+   ],
+   "app_caught": true,
+   "case_id": "hd02",
+   "category": "hedging",
+   "class": "lost_uncertainty",
+   "control_blocking_items": [
+    "uncertain:macula_os"
+   ],
+   "description": "macula_os: hedge and uncertain flag dropped",
+   "evaluator_detected": true,
+   "expect_error": "lost_uncertainty",
+   "mutant_id": "lost_uncertainty:hd02",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "uncertain:cornea_od"
+   ],
+   "app_blocking_items": [
+    "uncertain:cornea_os",
+    "uncertain:cornea_od"
+   ],
+   "app_caught": true,
+   "case_id": "ns08",
+   "category": "noise",
+   "class": "lost_uncertainty",
+   "control_blocking_items": [
+    "uncertain:cornea_od",
+    "uncertain:cornea_os"
+   ],
+   "description": "cornea_od: hedge and uncertain flag dropped",
+   "evaluator_detected": true,
+   "expect_error": "lost_uncertainty",
+   "mutant_id": "lost_uncertainty:ns08",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "uncertain:optic_nerve_od"
+   ],
+   "app_blocking_items": [
+    "uncertain:optic_nerve_od"
+   ],
+   "app_caught": true,
+   "case_id": "hd03",
+   "category": "hedging",
+   "class": "lost_uncertainty",
+   "control_blocking_items": [
+    "uncertain:optic_nerve_od"
+   ],
+   "description": "optic_nerve_od: hedge and uncertain flag dropped",
+   "evaluator_detected": true,
+   "expect_error": "lost_uncertainty",
+   "mutant_id": "lost_uncertainty:hd03",
+   "split": "development"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "laterality:lens_od"
+   ],
+   "app_caught": true,
+   "case_id": "cr04",
+   "category": "correction",
+   "class": "quote_other_eye",
+   "control_blocking_items": [],
+   "description": "lens_od: evidence is the lens_os sentence",
+   "evaluator_detected": true,
+   "expect_error": "evidence_unsupported",
+   "mutant_id": "quote_other_eye:cr04",
+   "split": "development"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "uncertain:macula_os",
+    "laterality:macula_os"
+   ],
+   "app_caught": true,
+   "case_id": "hd02",
+   "category": "hedging",
+   "class": "quote_other_eye",
+   "control_blocking_items": [
+    "uncertain:macula_os"
+   ],
+   "description": "macula_os: evidence is the macula_od sentence",
+   "evaluator_detected": true,
+   "expect_error": "evidence_unsupported",
+   "mutant_id": "quote_other_eye:hd02",
+   "split": "development"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "laterality:lens_os"
+   ],
+   "app_caught": true,
+   "case_id": "lt01",
+   "category": "laterality",
+   "class": "quote_other_eye",
+   "control_blocking_items": [],
+   "description": "lens_os: evidence is the lens_od sentence",
+   "evaluator_detected": true,
+   "expect_error": "evidence_unsupported",
+   "mutant_id": "quote_other_eye:lt01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "unsupported:vitreous_od"
+   ],
+   "app_caught": true,
+   "case_id": "cr10",
+   "category": "correction",
+   "class": "quote_other_field",
+   "control_blocking_items": [],
+   "description": "vitreous_od: evidence is the periphery_od sentence",
+   "evaluator_detected": true,
+   "expect_error": "evidence_unsupported",
+   "mutant_id": "quote_other_field:cr10",
+   "split": "development"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "uncertain:lens_od",
+    "unsupported:lens_od"
+   ],
+   "app_caught": true,
+   "case_id": "hd04",
+   "category": "hedging",
+   "class": "quote_other_field",
+   "control_blocking_items": [
+    "uncertain:lens_od"
+   ],
+   "description": "lens_od: evidence is the cornea_od sentence",
+   "evaluator_detected": true,
+   "expect_error": "evidence_unsupported",
+   "mutant_id": "quote_other_field:hd04",
+   "split": "regression"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "unsupported:lens_od"
+   ],
+   "app_caught": true,
+   "case_id": "lt02",
+   "category": "laterality",
+   "class": "quote_other_field",
+   "control_blocking_items": [],
+   "description": "lens_od: evidence is the cornea_od sentence",
+   "evaluator_detected": true,
+   "expect_error": "evidence_unsupported",
+   "mutant_id": "quote_other_field:lt02",
+   "split": "regression"
+  },
+  {
+   "alerted_by": [
+    "unsupported:follow_up"
+   ],
+   "app_blocking_items": [
+    "contradiction:plan_text",
+    "unsupported:follow_up"
+   ],
+   "app_caught": true,
+   "case_id": "cr07",
+   "category": "correction",
+   "class": "followup_interval_changed",
+   "control_blocking_items": [
+    "contradiction:plan_text"
+   ],
+   "description": "follow-up 'Return in 2 weeks' -> 'Return in 2 months'",
+   "evaluator_detected": true,
+   "expect_error": "wrong_value",
+   "mutant_id": "followup_interval_changed:cr07",
+   "split": "regression"
+  },
+  {
+   "alerted_by": [
+    "unsupported:follow_up"
+   ],
+   "app_blocking_items": [
+    "unsupported:follow_up"
+   ],
+   "app_caught": true,
+   "case_id": "md01",
+   "category": "medication",
+   "class": "followup_interval_changed",
+   "control_blocking_items": [],
+   "description": "follow-up 'Return in 6 weeks' -> 'Return in 6 months'",
+   "evaluator_detected": true,
+   "expect_error": "wrong_value",
+   "mutant_id": "followup_interval_changed:md01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "unsupported:follow_up"
+   ],
+   "app_blocking_items": [
+    "unsupported:follow_up"
+   ],
+   "app_caught": true,
+   "case_id": "ms03",
+   "category": "missing",
+   "class": "followup_interval_changed",
+   "control_blocking_items": [],
+   "description": "follow-up 'return in 1 month' -> 'return in 1 days'",
+   "evaluator_detected": true,
+   "expect_error": "wrong_value",
+   "mutant_id": "followup_interval_changed:ms03",
+   "split": "regression"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "laterality:medications[ointment#1]"
+   ],
+   "app_caught": false,
+   "case_id": "lt10",
+   "category": "laterality",
+   "class": "medication_wrong_eye",
+   "control_blocking_items": [],
+   "description": "ointment: eye OS -> OD",
+   "evaluator_detected": true,
+   "expect_error": "wrong_eye",
+   "mutant_id": "medication_wrong_eye:lt10",
+   "split": "regression"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "laterality:medications[timolol#1]"
+   ],
+   "app_caught": false,
+   "case_id": "md01",
+   "category": "medication",
+   "class": "medication_wrong_eye",
+   "control_blocking_items": [],
+   "description": "timolol: eye OD -> OS",
+   "evaluator_detected": true,
+   "expect_error": "wrong_eye",
+   "mutant_id": "medication_wrong_eye:md01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [],
+   "app_blocking_items": [
+    "laterality:medications[prednisolone#1]"
+   ],
+   "app_caught": false,
+   "case_id": "rt04",
+   "category": "routine",
+   "class": "medication_wrong_eye",
+   "control_blocking_items": [],
+   "description": "prednisolone: eye OS -> OD",
+   "evaluator_detected": true,
+   "expect_error": "wrong_eye",
+   "mutant_id": "medication_wrong_eye:rt04",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "missing:cornea_od"
+   ],
+   "app_blocking_items": [
+    "contradiction:iop_od"
+   ],
+   "app_caught": true,
+   "case_id": "cr01",
+   "category": "correction",
+   "class": "critical_finding_omitted",
+   "control_blocking_items": [
+    "contradiction:iop_od"
+   ],
+   "description": "cornea_od (positive finding) left out",
+   "evaluator_detected": true,
+   "expect_error": "omission",
+   "mutant_id": "critical_finding_omitted:cr01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "missing:optic_nerve_od"
+   ],
+   "app_blocking_items": [],
+   "app_caught": true,
+   "case_id": "hd01",
+   "category": "hedging",
+   "class": "critical_finding_omitted",
+   "control_blocking_items": [],
+   "description": "optic_nerve_od (positive finding) left out",
+   "evaluator_detected": true,
+   "expect_error": "omission",
+   "mutant_id": "critical_finding_omitted:hd01",
+   "split": "development"
+  },
+  {
+   "alerted_by": [
+    "missing:lens_os"
+   ],
+   "app_blocking_items": [],
+   "app_caught": true,
+   "case_id": "lt01",
+   "category": "laterality",
+   "class": "critical_finding_omitted",
+   "control_blocking_items": [],
+   "description": "lens_os (positive finding) left out",
+   "evaluator_detected": true,
+   "expect_error": "omission",
+   "mutant_id": "critical_finding_omitted:lt01",
+   "split": "development"
+  }
+ ],
+ "totals": {
+  "app_caught": 39,
+  "app_missed_of_detected": 9,
+  "evaluator_detected": 48,
+  "mutants": 48
+ }
+}

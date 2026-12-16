@@ -1,0 +1,63 @@
+{
+ "status": "APPROVED by the project owner on 2026-12-16 and COMMITTED to data/source_manifest.json (approved_updates). This file is now only the record of what was proposed; the manifest is authoritative.",
+ "approved_updates": {
+  "ehr/backend/app/scribe.py": [
+   {
+    "blob": "1b672d9f83d2a8a7becfb2b7c99f0e109e9efdd2",
+    "source": "",
+    "approved_by": "",
+    "approved_on": "",
+    "scope": "behavior_changing_rebaselined",
+    "reason": "PR 75: value-bound review of final medications, orders, procedures and follow-up, per-claim checks of the draft; mock extraction unchanged (F1 89.3%), 0 regressions, 30+ more injected-error alerts, 22 changed cases. See proposed/pr75/README.md",
+    "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"
+   }
+  ],
+  "ehr/backend/app/signing.py": [
+   {
+    "blob": "76a1f37c24cf571e2f50f229d307337ad738d66a",
+    "source": "",
+    "approved_by": "",
+    "approved_on": "",
+    "scope": "behavior_changing_rebaselined",
+    "reason": "PR 75: value-bound review of final medications, orders, procedures and follow-up, per-claim checks of the draft; mock extraction unchanged (F1 89.3%), 0 regressions, 30+ more injected-error alerts, 22 changed cases. See proposed/pr75/README.md",
+    "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"
+   }
+  ],
+  "ehr/backend/app/scribe_review.py": [
+   {
+    "blob": "4fc244c873215429b13398325d97008a21abd965",
+    "source": "",
+    "approved_by": "",
+    "approved_on": "",
+    "scope": "behavior_changing_rebaselined",
+    "reason": "PR 75: value-bound review of final medications, orders, procedures and follow-up, per-claim checks of the draft; mock extraction unchanged (F1 89.3%), 0 regressions, 30+ more injected-error alerts, 22 changed cases. See proposed/pr75/README.md",
+    "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"
+   }
+  ],
+  "ehr/backend/app/scribe_final.py": [
+   {
+    "blob": "1921f86e01420b5f5b717f859fa4e007c834928a",
+    "source": "",
+    "approved_by": "",
+    "approved_on": "",
+    "scope": "behavior_changing_rebaselined",
+    "reason": "PR 75: value-bound review of final medications, orders, procedures and follow-up, per-claim checks of the draft; mock extraction unchanged (F1 89.3%), 0 regressions, 30+ more injected-error alerts, 22 changed cases. See proposed/pr75/README.md",
+    "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"
+   }
+  ]
+ },
+ "combined_with_pr76_only_if_pr76_merges": {
+  "note": "Not part of PR 75's tree. Verified on a local tree = PR 75 bf2cb77 + PR 76 7f4e2ce + PR 77 f559784 (config.py is c1ed8a99 at both 4245754 and 7f4e2ce) (see combined_tree_check.json). The blob is bound to that exact PR 76 file: if PR 76 changes config.py again, recompute it (git ls-tree <PR76 head> ehr/backend/app/config.py) and rerun reproduce.sh. This record is added NEXT TO the existing PR 72 record (a66294a9), which is only needed while a tree still has that file.",
+  "ehr/backend/app/config.py": [
+   {
+    "blob": "c1ed8a9971e14d08c452d5dc7e92cb0735dba341",
+    "source": "",
+    "approved_by": "",
+    "approved_on": "",
+    "scope": "behavior_neutral_verified",
+    "reason": "PR 76 (heads 4245754 and 7f4e2ce) config.py: LEGACY_UNBOUND_ACK now defaults to OFF (bare acknowledgements refused). Neutral for the SCRIBE's output on all 136 cases and 48 mutants (identical content hashes, combined_tree_check.json); NOT neutral for signing, which this suite does not measure. Approve it only as 'the scribe suite output is unchanged'.",
+    "reference_run_sha256": "c90296453c59a98d9c5889ddb4919aee792f936211ae30ebb6250d619604ac01"
+   }
+  ]
+ }
+}

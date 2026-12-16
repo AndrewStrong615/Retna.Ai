@@ -1,0 +1,80 @@
+{
+ "purpose": "Evidence that PR 76's config.py change does not change anything the scribe suite measures. Nothing here is an approval.",
+ "combined_tree": {
+  "description": "local, never pushed; rebuilt in round 5 on the then-latest heads",
+  "commits": {
+   "pr75": "bf2cb77c5bb8ebbe35b0ac8ea019697dcad29116",
+   "pr76": "7f4e2ce",
+   "pr77": "f559784",
+   "default_branch_already_in_pr75": "98aa7f3",
+   "merge_result": "3bd1df10b8ae733a63f168192a8f4742963baa9e"
+  },
+  "merge_conflicts": 0,
+  "pr76_changes_since_the_round_4_check (4245754 -> 7f4e2ce)": [
+   "app/cds.py",
+   "app/main.py",
+   "app/review_protocol.py",
+   "docs/PHYSICIAN_DRAFT_API.md",
+   "tests (3 files)"
+  ],
+  "registered_files_changed_by_that": "none: all nine imported blobs and the six read-only-reviewed files except main.py are byte-identical; main.py is read-only reviewed, not drift-checked",
+  "backend_pytest": "404 passed",
+  "evaluation_content_identical_to_pr75_alone": true,
+  "web_e2e_encounter_combined": "ALL OK, 73 checks"
+ },
+ "registered_source_blobs": {
+  "ehr/backend/app/config.py": {
+   "pr75_alone": "a66294a956bf016d0d22d1d95fdcd20313af034e",
+   "combined": "c1ed8a9971e14d08c452d5dc7e92cb0735dba341"
+  },
+  "ehr/backend/app/scribe.py": "1b672d9f83d2a8a7becfb2b7c99f0e109e9efdd2",
+  "ehr/backend/app/signing.py": "76a1f37c24cf571e2f50f229d307337ad738d66a",
+  "ehr/backend/app/scribe_review.py": "4fc244c873215429b13398325d97008a21abd965",
+  "ehr/backend/app/scribe_final.py": "1921f86e01420b5f5b717f859fa4e007c834928a",
+  "unchanged_from_base": [
+   "__init__.py",
+   "coding.py",
+   "deid.py",
+   "coding_data/demo-2026.json"
+  ]
+ },
+ "content_hashes_pr75_alone_vs_combined (per-case reviews, errors and alerts; run meta and timings excluded)": {
+  "1.0.0/baseline_run": {
+   "pr75_alone_sha256": "82b68e5f02c7020bc45b6f4e23e050d8571d17d28713ce2dfedf73c662c2867b",
+   "combined_sha256": "82b68e5f02c7020bc45b6f4e23e050d8571d17d28713ce2dfedf73c662c2867b",
+   "identical": true
+  },
+  "1.0.0/mutation_run": {
+   "pr75_alone_sha256": "c8153b6b03f4c0b195835965a1abdf1dc073db10d2cd40ab10e0090116efb0f5",
+   "combined_sha256": "c8153b6b03f4c0b195835965a1abdf1dc073db10d2cd40ab10e0090116efb0f5",
+   "identical": true
+  },
+  "1.0.0/final_review_run": {
+   "pr75_alone_sha256": "541e648ef89c99714fc3847978bb2b9595cd56ce8dc4ab53232dd832e12f39bd",
+   "combined_sha256": "541e648ef89c99714fc3847978bb2b9595cd56ce8dc4ab53232dd832e12f39bd",
+   "identical": true
+  },
+  "1.1.0/baseline_run": {
+   "pr75_alone_sha256": "c3c73e75eb421345b14e5590214529b37232cd5406dd7d4df8fbc6ef585d0aec",
+   "combined_sha256": "c3c73e75eb421345b14e5590214529b37232cd5406dd7d4df8fbc6ef585d0aec",
+   "identical": true
+  },
+  "1.1.0/mutation_run": {
+   "pr75_alone_sha256": "76cd58bf46be1f4cafd855f73436c2e489475259dfe68c8b132bb54de64b5f30",
+   "combined_sha256": "76cd58bf46be1f4cafd855f73436c2e489475259dfe68c8b132bb54de64b5f30",
+   "identical": true
+  },
+  "1.1.0/final_review_run": {
+   "pr75_alone_sha256": "541e648ef89c99714fc3847978bb2b9595cd56ce8dc4ab53232dd832e12f39bd",
+   "combined_sha256": "541e648ef89c99714fc3847978bb2b9595cd56ce8dc4ab53232dd832e12f39bd",
+   "identical": true
+  }
+ },
+ "backend_check_frozen_scoring": {
+  "regressions": 0,
+  "changed_cases": 22,
+  "identical_to_frozen_reference": false,
+  "same_changed_cases_as_pr75_alone": true
+ },
+ "blob_verification": "bash proposed/pr75/verify_blobs.sh [pr76-ref] recomputes every blob in PROPOSED_APPROVAL.json from the repo; run it against the PR 76 head you are about to merge"
+}

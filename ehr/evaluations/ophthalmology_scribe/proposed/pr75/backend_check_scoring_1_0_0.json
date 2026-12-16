@@ -1,0 +1,70 @@
+{
+ "compare": {
+  "backend_state": {
+   "baseline": "base",
+   "candidate": "base"
+  },
+  "changed_cases": [
+   "cr02",
+   "cr04",
+   "cr05",
+   "cr08",
+   "cr11",
+   "hd03b",
+   "lt02",
+   "lt10",
+   "md05",
+   "md07",
+   "ms06",
+   "ms08",
+   "ms10",
+   "ng03",
+   "ng08",
+   "ng08b",
+   "ns06",
+   "ns10",
+   "rt05",
+   "rt07",
+   "rt07b",
+   "tm07b"
+  ],
+  "compatible": true,
+  "coverage": {
+   "baseline": {
+    "failed": 0,
+    "missing": 0,
+    "scored": 136
+   },
+   "candidate": {
+    "failed": 0,
+    "missing": 0,
+    "scored": 136
+   }
+  },
+  "kind": "baseline",
+  "micro_delta": {
+   "all": {
+    "f1": 0.0,
+    "precision": 0.0,
+    "recall": 0.0
+   },
+   "development": {
+    "f1": 0.0,
+    "precision": 0.0,
+    "recall": 0.0
+   },
+   "regression": {
+    "f1": 0.0,
+    "precision": 0.0,
+    "recall": 0.0
+   }
+  },
+  "new_defects": [],
+  "new_high_priority_defects": [],
+  "note": "micro_delta is informational; the exit code never depends on it. Errors of one class and field are matched by count (no stable ids); 'ambiguous' marks findings where the error count also changed.",
+  "regressions": [],
+  "resolved_defects": [],
+  "semantics": "scribe-eval-compare-2"
+ },
+ "identical_to_reference": false
+}
