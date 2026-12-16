@@ -137,7 +137,7 @@ def test_medications_added_at_signing_meet_the_same_alerts(env, h):
     assert kinds["clinical"] == "technician" and kinds["rx"] == "technician"  # override and unsent Rx: owned
     signed = owner_rows(env, "SELECT content FROM notes WHERE encounter_id = %s AND kind = 'signed'", eid)[0]["content"]
     assert signed["changed_from_draft"]["medications"]["added"] == ["DORZOLAMIDE 2% OU"]
-    assert "cds:allergy:dorzolamide 2%" in {a["id"] for a in signed["acknowledged"]}
+    assert any(a["id"].startswith("cds:allergy:dorzolamide 2%#1:") for a in signed["acknowledged"])
 
 
 def test_orders_and_follow_up_from_the_physician(env, h):

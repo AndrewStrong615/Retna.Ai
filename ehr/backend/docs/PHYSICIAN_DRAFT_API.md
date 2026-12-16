@@ -216,3 +216,23 @@ locks and timestamps are never used.
 - Only the encounter's provider can read or write; no delegate/scribe role, no co-signature.
 - No automatic cleanup of old revisions; no rate limit on saves beyond the global ones.
 - Imaging-vs-sign races are covered by migration 014's existing triggers and tests, not re-tested per save.
+
+## Safety-alert identity and binding (round 4)
+
+Every blocking safety alert (`kind: "alert"`) has its own `item_id`, built by `cds.alerts` from stable facts only:
+
+    cds:allergy:<drug name, lower, <=40 chars>#<n>:<allergy_id, first 12 hex>
+    cds:disease:<drug name, lower, <=40 chars>#<n>:<problem_id, first 12 hex>
+
+`#n` is the occurrence of that drug name among the visit's medication lines (two lines of one drug are two alerts; a
+reorder renumbers and asks again, it never moves a confirmation). The record id is the chart row's primary key, so two
+allergy records that hit one drug are two alerts even when their text is alike. No patient data is in an id.
+
+The `fingerprint` of an alert covers the encounter, the source AI draft version, the id, the alert message and the whole
+reviewed content: the full medication line (name, eye, directions, any other field), the allergy / problem record
+(substance or code, description, reaction, severity, eye, status) and the rule version. Change the line's eye or
+directions, the drug, or the chart record and the old confirmation is rejected as `stale_fingerprint`. An unrelated
+edit leaves it valid. Fail-safe: if two blocking items ever share an id, the later ones get `~2`, `~3` ... (by order), so
+a confirmation can never resolve two items. Clients must treat ids as opaque and always send the `{item_id, fingerprint}`
+pairs from `review.items` (no contract change; only the id strings of alerts are longer, the `cds:allergy:` /
+`cds:disease:` prefixes stay).

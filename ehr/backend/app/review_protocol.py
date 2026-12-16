@@ -59,7 +59,16 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         raw.append((i.get("id") or f"{i['kind']}:{field or '-'}", i["kind"], field, i["message"], content,
                     i.get("category", "finding"), on_file.get(field)))
     for a in stops:
-        raw.append((a["id"], "alert", None, a["message"], a["message"], "alert", None))
+        raw.append((a["id"], "alert", None, a["message"], a.get("bound", a["message"]), "alert", None))
+    # Fail safe, never collapse: two distinct blocking items must never share an id (a dict keyed by id would let one
+    # confirmation resolve both). Ids are made unique deterministically by their order (~2, ~3 ...); the fingerprint
+    # carries the new id, so a confirmation of one cannot be replayed on the other.
+    used: dict[str, int] = {}
+    uniq = []
+    for row in raw:
+        n = used[row[0]] = used.get(row[0], 0) + 1
+        uniq.append(row if n == 1 else (f"{row[0]}~{n}", *row[1:]))
+    raw = uniq
     items = []
     for item_id, kind, field, message, content, category, tech in raw:
         blocking = kind in scribe.BLOCKING or kind == "alert"

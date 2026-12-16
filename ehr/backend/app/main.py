@@ -924,7 +924,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                                              "working_revision": wd["revision"] if live_wd else None,
                                              "items": rv["open"], "rejected_acknowledgements": rv["rejected"],
                                              "legacy_acknowledged_ignored": bool(body.acknowledged) and not legacy}})
-    stop_acked = {a["id"]: a["message"] for a in stops if a["id"] in rv["accepted"]}
+    stop_acked = {i["item_id"]: i["message"] for i in rv["items"] if i["kind"] == "alert" and i["item_id"] in rv["accepted"]}
 
     # Only values that are documented are written; an empty field never erases a technician's measurement.
     data = {k: v for k, v in body.findings.model_dump().items() if v not in (None, "")}
