@@ -15,15 +15,34 @@ def _lines(path):
         return [json.loads(x) for x in fh if x.strip()]
 
 
+def _coverage(lines, rows, label):
+    ids = [x.get("encounter_id") for x in lines]
+    want = {c["encounter_id"] for c, _ in rows}
+    problems = []
+    dup = sorted({i for i in ids if ids.count(i) > 1})
+    if dup:
+        problems.append(f"{label}: {len(dup)} encounter id(s) appear more than once")
+    missing, extra = want - set(ids), set(ids) - want
+    if missing:
+        problems.append(f"{label}: {len(missing)} case(s) of this split have no output")
+    if extra:
+        problems.append(f"{label}: {len(extra)} output(s) for cases not in this split")
+    return problems
+
+
 class PredictionReplayAdapter(Adapter):
     def __init__(self, path, capabilities=None):
         self.name = f"replay of canonical predictions ({path})"
-        self.by_id = {p["encounter_id"]: p for p in _lines(path)}
+        self.lines = _lines(path)
+        self.by_id = {p.get("encounter_id"): p for p in self.lines}
         if capabilities:
             self.capabilities = capabilities
         else:
             self.capabilities = {"categories": ALL_CATEGORIES, "medication_actions": ALL_ACTIONS,
                                  "reports": {"speaker": True, "status": True, "certainty": True, "segments": True}}
+
+    def preflight(self, rows):
+        return {"problems": _coverage(self.lines, rows, "replay file"), "notes": [], "comparable": True, "dependencies": {}}
 
     def predict(self, conv):
         p = self.by_id.get(conv["encounter_id"])
@@ -38,7 +57,11 @@ class ScribeReplayAdapter(Adapter):
 
     def __init__(self, path, label="captured ScribeResult outputs"):
         self.name = f"replay of {label} ({path})"
-        self.by_id = {r["encounter_id"]: r for r in _lines(path)}
+        self.lines = _lines(path)
+        self.by_id = {r.get("encounter_id"): r for r in self.lines}
+
+    def preflight(self, rows):
+        return {"problems": _coverage(self.lines, rows, "replay file"), "notes": [], "comparable": True, "dependencies": {}}
 
     def predict(self, conv):
         r = self.by_id.get(conv["encounter_id"])

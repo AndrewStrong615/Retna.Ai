@@ -76,10 +76,8 @@ class MockScribeAdapter(Adapter):
     def __init__(self, flatten_mode: str = "labeled", allow_drift: bool = False):
         self.mode = flatten_mode
         self.name = f"mock keyword parser (simulated, not AI), flatten={flatten_mode}"
+        self.allow_drift = allow_drift
         self.state = backend_state()
-        if self.state["drift"] and not allow_drift:
-            raise RuntimeError("backend differs from data/backend_manifest.json: " + ", ".join(self.state["drift"]) +
-                               " (re-record it in a reviewed commit, or pass --allow-drift and say so in the report)")
         self.tmp = tempfile.TemporaryDirectory(prefix="ambient_eval_")
         self.export = pathlib.Path(self.tmp.name) / "backend"
         root = repo_root()
@@ -87,8 +85,28 @@ class MockScribeAdapter(Adapter):
             src = root / r["path"]
             dst = self.export / pathlib.PurePosixPath(r["path"]).relative_to("ehr/backend")
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, dst)
+            if src.is_file():
+                shutil.copyfile(src, dst)
         assert not list(self.export.rglob(".env*")), "an env file must never be exported"
+
+    def preflight(self, rows):
+        """The worker runs the EXPORTED copies, so those are hashed (not only the repository files): what was checked is
+        exactly what runs."""
+        problems, notes = [], []
+        exported = {}
+        for r in self.state["files"]:
+            dst = self.export / pathlib.PurePosixPath(r["path"]).relative_to("ehr/backend")
+            exported[r["path"]] = blob_id(dst.read_bytes()) if dst.is_file() else None
+        drift = sorted({r["path"] for r in self.state["files"] if exported[r["path"]] != r["recorded"]} | set(self.state["drift"]))
+        comparable = True
+        if drift and not self.allow_drift:
+            problems.append("backend files differ from data/backend_manifest.json: " + ", ".join(drift) +
+                            " (re-record them in a reviewed commit, or pass --allow-drift for a run marked not comparable)")
+        elif drift:
+            comparable = False
+            notes.append("backend drift allowed by --allow-drift: " + ", ".join(drift))
+        return {"problems": problems, "notes": notes, "comparable": comparable,
+                "dependencies": {"backend_recorded_at": self.state["recorded_at"], "backend_blobs": exported}}
 
     def describe(self):
         d = super().describe()

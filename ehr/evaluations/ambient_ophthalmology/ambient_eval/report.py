@@ -18,6 +18,10 @@ def render(run: dict) -> str:
          f"Split **{m['split']}**, {a['cases']} synthetic conversations (references pending qualified clinical review). "
          f"Dataset {m['versions']['dataset']}, references {m['versions']['reference']}, scoring {m['versions']['scoring']}. "
          f"Run status: **{m['status']}**.", ""]
+    v = m.get("validity") or {}
+    if v.get("status") != "complete":
+        L[:0] = [f"> **{str(v.get('status', 'unknown')).upper()} RUN: NOT VALID FOR COMPARISON OR REPORTING AS A RESULT.** "
+                 + "; ".join(v.get("reasons", [])), ""]
     if m.get("failures"):
         L += [f"**{len(m['failures'])} case(s) failed and are scored as empty predictions:** "
               + ", ".join(f"{f['encounter_id']} ({f['error'][:80]})" for f in m["failures"]), ""]
@@ -41,6 +45,7 @@ def render(run: dict) -> str:
           f"| F1 (precision x expressible recall) | {pct(ex['f1_expressible'])} |",
           f"| Recall, ALL reference facts (incl. symptoms, history, measurements) | {pct(ex['recall_all'])} (of {ex['reference_facts_all']}) |",
           f"| Unsupported facts (no basis in the conversation) | {er['unsupported_facts']} |",
+          f"| Duplicate facts / facts contradicting a documented fact | {er.get('duplicate_facts', 0)} / {er.get('conflicting_facts', 0)} |",
           f"| Significant omissions (all / expressible) | {er['significant_omissions']} / {er['significant_omissions_expressible']} |",
           f"| Significant omissions that raised a warning | {er['significant_omissions_warned']} of {er['significant_omissions']} |",
           f"| Laterality errors | {er['laterality_errors']} |",
@@ -57,7 +62,7 @@ def render(run: dict) -> str:
           f"Evidence segments: {pct(a['grounding']['accuracy'])} of {a['grounding']['n']}.", "",
           "## Warnings and clarification", "",
           f"- Raised {w['raised']}: {', '.join(f'{k} {v}' for k, v in sorted(w['by_class'].items())) or 'none'}. "
-          f"**False-positive warnings: {w['false_positive']}.**",
+          f"**False-positive warnings: {w['false_positive']}.** Duplicate warnings: {w.get('duplicate', 0)}.",
           f"- Expected warnings raised: {w['expected_raised']} of {w['expected']} ({pct(w['expected_recall'])}).",
           f"- Required physician clarifications raised: {w['clarifications_raised']} of {w['clarifications_required']}.",
           f"- Contradictions detected: {w['contradictions_detected']} of {w['contradictions']}.",

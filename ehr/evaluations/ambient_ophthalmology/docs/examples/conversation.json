@@ -1,0 +1,16 @@
+{
+ "schema_version": "1.0",
+ "encounter_id": "example-retina-01",
+ "segments": [
+  {"id": "s1", "speaker": "physician", "text": "Good morning. How has the vision been since the injection last month?", "start_ms": 0, "end_ms": 3800, "final": true},
+  {"id": "s2", "speaker": "patient", "text": "Better in the left. No flashes, no new floaters.", "start_ms": 4000, "end_ms": 7200, "final": true},
+  {"id": "s3", "speaker": "technician", "text": "Pressures were fourteen right and sixteen left.", "start_ms": 7400, "end_ms": 10100, "final": true},
+  {"id": "s4", "speaker": "physician", "text": "There is still fluid in the right macula. Sorry, I mean the left macula; the right macula is dry.", "start_ms": 10300, "end_ms": 16900, "final": true},
+  {"id": "s5", "speaker": "physician", "text": "Let's do the injection in the right", "start_ms": 17000, "end_ms": 18900, "final": false},
+  {"id": "s6", "speaker": "physician", "text": "Let's do the injection in the left eye today.", "start_ms": 17000, "end_ms": 19800, "final": true},
+  {"id": "s7", "speaker": "patient", "text": "I take a blood thinner, I think it's called Eliquis, but I'm not sure.", "start_ms": 20000, "end_ms": 24500, "final": true},
+  {"id": "s8", "speaker": "physician", "text": "We talked about laser for the right eye and you said you'd rather not, so no laser.", "start_ms": 24700, "end_ms": 30100, "final": true},
+  {"id": "s9", "speaker": "patient", "text": "Right, no laser for now.", "start_ms": 30300, "end_ms": 31900, "final": true},
+  {"id": "s10", "speaker": "physician", "text": "Come back in four weeks.", "start_ms": 32100, "end_ms": 33600, "final": true}
+ ]
+}

@@ -254,7 +254,9 @@ HISTORY = PROCEDURES + DIAGNOSES + MEDICATIONS   # a history fact names a past p
 TABLES = {"diagnosis": DIAGNOSES, "medication": MEDICATIONS, "order": PROCEDURES, "procedure_today": PROCEDURES,
           "test_today": PROCEDURES, "declined": PROCEDURES + MEDICATIONS, "symptom": SYMPTOMS, "history": HISTORY}
 
-_COMPILED = {cat: [(k, re.compile(p, re.I)) for k, p in tbl] for cat, tbl in TABLES.items()}
+# 1.1.0: every alias must start at a word boundary. Before, aliases matched inside other words: "acular" (Acular) inside
+# "macular" made "wet macular degeneration" the drug ketorolac, and "oct" inside "doctor" made an order an OCT.
+_COMPILED = {cat: [(k, re.compile(rf"\b(?:{p})", re.I)) for k, p in tbl] for cat, tbl in TABLES.items()}
 KNOWN = {cat: {k for k, _ in tbl} for cat, tbl in TABLES.items()}
 
 

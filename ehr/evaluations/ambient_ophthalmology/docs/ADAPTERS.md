@@ -4,6 +4,10 @@ An adapter turns one conversation into one prediction. It never writes to the ap
 never sees a reference answer. `capabilities` says which fact categories its output format can express, so "cannot
 represent" is reported apart from "got it wrong".
 
+Every adapter goes through the same preflight (docs/INTEGRITY.md): benchmark integrity first, then the adapter's own
+`preflight()` (backend blobs of the exported copies, replay coverage, service command present, valid capabilities),
+all before the first prediction. The exact output contract for a new integration is `docs/INTEGRATION_CONTRACT.md`.
+
 | Adapter | What it runs | Notes |
 |---|---|---|
 | `mock` / `mock-physician-only` | `ehr/backend/app/scribe.py` mock parser, then `scribe.review` | Conversation flattened to text (`Speaker: text` lines, or physician lines only). Backend files are copied to a temp folder only after their git blob ids match `data/backend_manifest.json` (refused on drift unless `--allow-drift`, which is recorded). Worker runs `python -I -B`, environment allow-list, sockets blocked, `anthropic`/`httpx` unimportable, `APP_MODE=test`, `SCRIBE_PROVIDER=mock`. |
@@ -16,7 +20,7 @@ The mock and configured-AI adapters can express: exam findings, diagnoses, medic
 orders, procedures and tests today, follow-up. They cannot express symptoms, history, measurements (IOP, acuity), declined
 items, stopped medications, speaker or certainty.
 
-## Contract for the future ambient service
+## Contract for the future ambient service (summary; full version in INTEGRATION_CONTRACT.md)
 
 The benchmark sends one conversation (schema 1.0, `docs/SCHEMA.md`) and expects one prediction (schema 1.0).
 
@@ -24,9 +28,9 @@ The benchmark sends one conversation (schema 1.0, `docs/SCHEMA.md`) and expects 
 - `service-url`: `POST` the conversation as JSON to a loopback URL, answer 200 with the prediction JSON.
 - Optional on the first reply: `"capabilities": {"categories": [...], "medication_actions": [...],
   "reports": {"speaker": bool, "status": bool, "certainty": bool, "segments": bool}}`. Without it, everything is assumed
-  expressible (strictest).
+  expressible (strictest). Fixed for the whole run: a later reply with different capabilities fails its case.
 - A failure (non-zero exit, HTTP error, invalid JSON, schema error) is recorded as a failed case scored as an empty
-  prediction; the run exits 3. Nothing is guessed in its place.
+  prediction; the run is incomplete, exits 3 and cannot be compared. Nothing is guessed in its place.
 - The service must never receive reference answers or the held-out file; run the held-out split only through this CLI,
   which prints aggregates unless `--reveal-heldout` is given (recorded in run.json).
 

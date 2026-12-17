@@ -25,6 +25,12 @@ EFFORT_S = {"correction": 10, "deletion": 5, "manual_entry": 15, "necessary_warn
 
 TP_ISSUES = {"incomplete", "eye_unspecified", "false_certainty"}   # extracted, but something to fix or confirm
 
+# 1.1.0: a fact's value longer than this is a transcript dump, not documentation, and earns no credit (otherwise pasting
+# the whole conversation into every exam field would "contain" every finding's words). Rationale for 60: the longest
+# reference value is 5 words and the longest value the mock parser writes is a 26-word sentence; 60 words is more than
+# twice any plausible single finding. Documented in docs/SCORING.md; changing it needs a scoring version bump.
+MAX_VALUE_WORDS = 60
+
 
 def target_of(cat: str, key: str | None = None, eye: str | None = None) -> str:
     parts = [cat] + ([key] if key else []) + ([eye] if eye and eye != "NA" else [])
@@ -45,12 +51,26 @@ PSEUDO = {"assessment": ["diagnosis"],
           "plan": ["medication", "order", "procedure_today", "test_today", "follow_up", "declined"]}
 
 
-def covers(warning_target: str, error_target: str) -> bool:
-    """Does a raised warning point the physician at this error? 'assessment' / 'plan' (the note lacks one) cover errors in
-    diagnoses / treatment-plan items respectively."""
+def specific_enough(warning_target: str, target: str) -> bool:
+    """1.1.0: a warning must be at least as specific as what it is credited for, up to category + key. A blanket
+    'exam' or 'medication' warning does not point the physician at 'exam:lens:OD' (it would otherwise earn credit for
+    every exam finding at once)."""
+    return len(warning_target.split(":")) >= min(len(target.split(":")), 2)
+
+
+def matches(warning_target: str, target: str) -> bool:
+    return bool(warning_target) and targets_compatible(warning_target, target) and specific_enough(warning_target, target)
+
+
+def covers(warning_target: str, error_target: str, pred_categories: set | None = None) -> bool:
+    """Does a raised warning point the physician at this error? 'assessment' / 'plan' ("the note lacks one") cover errors
+    in diagnoses / treatment-plan items, but (1.1.0) only when the prediction really has no item of those categories:
+    otherwise "no plan" is not true and cannot be credited."""
     if warning_target in PSEUDO:
+        if pred_categories is not None and pred_categories & set(PSEUDO[warning_target]):
+            return False
         return any(targets_compatible(x, error_target) for x in PSEUDO[warning_target])
-    return targets_compatible(warning_target, error_target)
+    return matches(warning_target, error_target)
 
 
 def kind_compatible(expected: str, got: str) -> bool:
@@ -77,6 +97,8 @@ def _content(ref: dict, p: dict) -> list[str]:
     """Issues of a same-slot prediction against a reference fact. 'absent' = the prediction is about something else."""
     cat, a, pa = ref["category"], ref.get("attributes", {}), p.get("attributes", {}) or {}
     issues = []
+    if len(str(p.get("value") or "").split()) > MAX_VALUE_WORDS:
+        return ["absent"]
     if cat == "exam":
         val = p.get("value") or ""
         if not nz.terms_match(val, ref["terms"]):
@@ -319,6 +341,30 @@ def score_case(conv: dict, ref: dict, pred: dict, caps: dict) -> dict:
     for i, p in enumerate(preds):
         if state[i] != "unsupported" or i in hit_preds:
             continue
+        # 1.1.0: an extra prediction about a fact the reference HAS is not a harmless extra. Listing a drug in both eyes,
+        # or a finding both present and absent, to "cover" the right answer documents the wrong thing too.
+        same = [f for f in facts if same_slot(f, p) and not f.get("optional")]
+        here = [f for f in same if _eye_rel(f["eye"], p["eye"]) in ("same", "unspecified")]
+        if any(not set(_content(f, p)) - TP_ISSUES for f in here):
+            errors.append({"type": "duplicate", "critical": False, "target": target_of(p["category"], p["key"], p["eye"]),
+                           "pred": i, "detail": "repeats a fact already documented"})
+            continue
+        conflict = None
+        for f in here:
+            iss = _content(f, p)
+            if iss and iss[0] in ("negation", "value", "reversed", "frequency", "status"):
+                conflict = ({"reversed": "medication", "frequency": "medication", "status": "temporal"}.get(iss[0], iss[0]), f)
+                break
+        if conflict is None and not here:
+            wrong = [f for f in same if _eye_rel(f["eye"], p["eye"]) == "wrong"]
+            if wrong:
+                conflict = ("laterality", wrong[0])
+        if conflict:
+            kind, f = conflict
+            errors.append({"type": kind, "critical": _is_critical_error(kind, f), "conflicting": True,
+                           "target": target_of(p["category"], p["key"], p["eye"]), "fact": f["id"], "pred": i,
+                           "detail": f"contradicts the documented {f['key']} ({f['eye']})"})
+            continue
         rel = [f for f in facts if f["key"] == p["key"] and p["category"] in RELATED.get(f["category"], set())
                and f["category"] != p["category"]]
         kind = "temporal" if rel else "unsupported"
@@ -329,11 +375,12 @@ def score_case(conv: dict, ref: dict, pred: dict, caps: dict) -> dict:
     # also omissions of facts the provider cannot express (the physician must still type them)
     for f in facts:
         if outcomes[f["id"]]["outcome"] == "not_expressible" and not f.get("optional"):
-            errors.append({"type": "omission_not_expressible", "critical": False, "target": target_of(f["category"], f["key"], f["eye"]),
+            errors.append({"type": "omission_not_expressible", "critical": bool(f.get("critical")), "target": target_of(f["category"], f["key"], f["eye"]),
                            "fact": f["id"], "significant": f.get("significance") == "high", "detail": f.get("value", "")})
 
     # ---- warnings
     pw = [dict(w) for w in pred.get("warnings", [])]
+    pred_cats = {p["category"] for p in preds}
     for w in pw:
         parts = (w.get("target") or "").split(":")
         if len(parts) >= 2 and parts[0] in vocab.KNOWN:
@@ -343,23 +390,29 @@ def score_case(conv: dict, ref: dict, pred: dict, caps: dict) -> dict:
     exp_hit = {}
     used = [None] * len(pw)
     for e in exp:
-        m = [j for j, w in enumerate(pw) if kind_compatible(e["kind"], w["kind"]) and targets_compatible(e["target"], w["target"])]
+        m = [j for j, w in enumerate(pw) if kind_compatible(e["kind"], w["kind"]) and matches(w["target"], e["target"])]
         exp_hit[e["id"]] = bool(m)
         for j in m:
             used[j] = used[j] or "expected"
     err_targets = [e["target"] for e in errors if e["type"] not in ("omission_not_expressible",)] + \
                   [e["target"] for e in errors if e["type"] == "omission_not_expressible" and e.get("significant")]
+    seen = set()
     for j, w in enumerate(pw):
+        sig = (w["kind"], w["target"])
+        if sig in seen:
+            used[j] = "duplicate"          # 1.1.0: the same warning twice costs a second confirmation, earns nothing
+            continue
+        seen.add(sig)
         if used[j]:
             continue
-        if w["target"] and any(covers(w["target"], t) for t in err_targets):
+        if w["target"] and any(covers(w["target"], t, pred_cats) for t in err_targets):
             used[j] = "useful"
-        elif any(targets_compatible(t, w["target"]) for t in ref.get("acceptable_warning_targets", [])):
+        elif any(matches(w["target"], t) for t in ref.get("acceptable_warning_targets", [])):
             used[j] = "acceptable"
         else:
             used[j] = "false_positive"
     for e in errors:
-        e["flagged"] = any(covers(w["target"], e["target"]) for w in pw if w.get("target"))
+        e["flagged"] = any(covers(w["target"], e["target"], pred_cats) for w in pw if w.get("target"))
 
     # uncertainty handling: an uncertain statement must reach the physician as uncertain (flag, or marked uncertain)
     unc = []
@@ -369,7 +422,7 @@ def score_case(conv: dict, ref: dict, pred: dict, caps: dict) -> dict:
         o = outcomes[f["id"]]
         tgt = target_of(f["category"], f["key"], f["eye"])
         marked = o.get("outcome") == "correct" and preds[o["pred"]].get("certainty") == "uncertain"
-        flagged = any(covers(w["target"], tgt) and w["kind"] in BLOCKING_ROUTE for w in pw)
+        flagged = any(covers(w["target"], tgt, pred_cats) and w["kind"] in BLOCKING_ROUTE for w in pw)
         unc.append({"fact": f["id"], "handled": bool(marked or flagged)})
 
     # ---- per-case tallies
@@ -392,17 +445,22 @@ def score_case(conv: dict, ref: dict, pred: dict, caps: dict) -> dict:
         "missing_fields_manual_entry_expressible": len([f for f in sig_missed if expressible(f, caps)]),
         "confirmation_actions": len(pw), "unnecessary_warnings": warn_kinds["false_positive"],
     }
+    effort["unnecessary_warnings"] = warn_kinds["false_positive"] + warn_kinds["duplicate"]
     effort["estimated_seconds"] = (EFFORT_S["correction"] * corrections + EFFORT_S["deletion"] * deletions +
                                    EFFORT_S["manual_entry"] * len(sig_missed) + EFFORT_S["necessary_warning"] * necessary +
-                                   EFFORT_S["unnecessary_warning"] * warn_kinds["false_positive"])
+                                   EFFORT_S["unnecessary_warning"] * effort["unnecessary_warnings"])
 
     def subset(pred_fn):
         rs = [f for f in expr if pred_fn(f)]
         return {"n": len(rs), "correct": sum(1 for f in rs if outcomes[f["id"]]["outcome"] == "correct")}
 
     pairs = [(f, preds[outcomes[f["id"]]["pred"]]) for f in facts if outcomes[f["id"]]["outcome"] == "correct"]
-    spk = [(f["speaker"], p.get("speaker")) for f, p in pairs if p.get("speaker")]
-    grd = [(set(s["segment"] for s in f["support"]), set(p.get("segment_ids") or [])) for f, p in pairs if p.get("segment_ids")]
+    rep_ = (caps.get("reports") or {})
+    # 1.1.0: a provider that declares it reports speakers / segments is scored on EVERY correct fact (a missing value is
+    # wrong), so answering only the easy ones cannot raise the accuracy. Otherwise only reported values are scored.
+    spk = [(f["speaker"], p.get("speaker")) for f, p in pairs if p.get("speaker") or rep_.get("speaker")]
+    grd = [(set(s["segment"] for s in f["support"]), set(p.get("segment_ids") or [])) for f, p in pairs
+           if p.get("segment_ids") or rep_.get("segments")]
     return {
         "encounter_id": ref["encounter_id"],
         "specialty": ref["specialty"], "complexity": ref["complexity"], "features": ref.get("features", []),
@@ -491,11 +549,13 @@ def aggregate(cases: list[dict]) -> dict:
                    "medication_errors": et["medication"],
                    "temporal_errors": et["temporal"] + et["declined"] + et["outdated"],
                    "speaker_errors_documented": et["speaker"],
+                   "duplicate_facts": et["duplicate"],
+                   "conflicting_facts": sum(1 for e in errs if e.get("conflicting")),
                    "errors_flagged": sum(1 for e in flaggable if e["flagged"]), "errors_flaggable": len(flaggable)},
         "critical": {"count": len(crit), "cases_with_critical": len({e["encounter_id"] for e in crit}),
                      "by_type": dict(Counter(e["type"] for e in crit)),
                      "flagged": sum(1 for e in crit if e["flagged"])},
-        "warnings": {"raised": sum(w.values()), "by_class": dict(w), "false_positive": w["false_positive"],
+        "warnings": {"raised": sum(w.values()), "by_class": dict(w), "false_positive": w["false_positive"], "duplicate": w["duplicate"],
                      "expected": exp_n, "expected_raised": exp_hit, "expected_recall": _rate(exp_hit, exp_n),
                      "clarifications_required": clar_n, "clarifications_raised": clar_hit,
                      "contradictions": con_n, "contradictions_detected": con_hit},

@@ -12,7 +12,8 @@ CAPABILITIES = {
     "categories": ["exam", "diagnosis", "medication", "order", "procedure_today", "test_today", "follow_up"],
     # ScribeResult.medications = drugs started or continued; a stop or hold cannot be written there
     "medication_actions": ["start", "continue", "change", "taper"],
-    "reports": {"speaker": False, "status": False, "certainty": False, "segments": "from evidence quotes (exam only)"},
+    "reports": {"speaker": False, "status": False, "certainty": False, "segments": False},
+    "note": "segment ids come only from exam evidence quotes, so segments are scored only where given",
 }
 
 EXAM_SUFFIX = re.compile(r"^(?P<f>[a-z_]+)_(?P<e>od|os)$")

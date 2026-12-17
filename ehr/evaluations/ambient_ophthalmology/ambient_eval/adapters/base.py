@@ -34,6 +34,11 @@ class Adapter:
     def close(self):
         pass
 
+    def preflight(self, rows: list) -> dict:
+        """Checks of this adapter's own dependencies, run after the data checks and BEFORE any prediction. A problem
+        refuses the run; comparable=False lets it run but marks it not comparable (e.g. an explicitly allowed drift)."""
+        return {"problems": [], "dependencies": {}, "comparable": True, "notes": []}
+
 
 def final_segments(conv: dict) -> list[dict]:
     """Interim speech-recognition hypotheses (final = false) are never used: a later final segment replaces them."""

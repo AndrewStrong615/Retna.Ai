@@ -11,10 +11,10 @@ ambient service under development in another branch: nothing here imports that b
 |---|---|
 | Conversations | 110 (70 development, 40 held-out, sealed) across 10 subspecialties, 3 complexity levels |
 | Input format | shared conversation schema 1.0 (`docs/SCHEMA.md`) |
-| Scoring | `docs/SCORING.md` (version 1.0.0). Critical errors are reported first and never averaged away |
-| Adapters | existing mock parser, configured AI provider (refused unless paid calls are allowed), replay, future ambient service (`docs/ADAPTERS.md`) |
-| Integrity | splits, sealing, near-duplicate checks, versioning, no self-approval (`docs/INTEGRITY.md`) |
-| First results | mock parser baseline, PROPOSED and unapproved (`docs/RESULTS.md`, `proposed/mock_baseline_v1/`) |
+| Scoring | `docs/SCORING.md` (version 1.1.0). Critical errors are reported first and never averaged away |
+| Adapters | existing mock parser, configured AI provider (refused unless paid calls are allowed), replay, future ambient service (`docs/ADAPTERS.md`, contract: `docs/INTEGRATION_CONTRACT.md`) |
+| Integrity | preflight on every run (pinned hashes, held-out commitment, backend blobs), strict `compare` with re-scoring, splits, sealing, no self-approval (`docs/INTEGRITY.md`) |
+| First results | mock parser baseline, PROPOSED and unapproved (`docs/RESULTS.md`, `proposed/`) |
 
 ## Reproduce (from this folder)
 
@@ -23,11 +23,11 @@ POSIX shell:
     python3 -m venv .venv && . .venv/bin/activate
     pip install -r requirements.txt
     python -B -m ambient_eval validate                       # schema, splits, near-duplicates, file hashes, backend blobs
-    python -B -m pytest -q tests                             # 25 tests: oracle, corruption detection, integrity, adapters
+    python -B -m pytest -q tests                             # 101 tests: oracle, corruption, preflight, compare, loopholes, adapters
     python -B -m ambient_eval run --adapter mock --split dev --out out/mock_dev
     python -B -m ambient_eval run --adapter mock-physician-only --split dev --out out/mock_po_dev
     python -B -m ambient_eval run --adapter mock --split heldout --out out/mock_heldout   # aggregates only
-    python -B -m ambient_eval compare proposed/mock_baseline_v1/dev_labeled/run.json out/mock_dev/run.json
+    python -B -m ambient_eval compare proposed/mock_baseline_v2_scoring_1.1.0/dev_labeled/run.json out/mock_dev/run.json
 
 PowerShell:
 
@@ -38,7 +38,10 @@ PowerShell:
     python -B -m ambient_eval run --adapter mock --split dev --out out\mock_dev
 
 Each run writes `run.json` (everything), `REPORT.md` (human-readable, critical errors first) and, for the development
-split only, `predictions.jsonl`. Exit codes: 0 ok, 2 invalid data or refused, 3 a case failed, 4 `compare` found a regression.
+split `predictions.jsonl` (held-out: `predictions.sealed`). Every run first verifies the whole benchmark and refuses
+before calling any provider if anything is missing, changed or incompatible. Exit codes: 0 ok, 2 integrity preflight
+failed or refused (nothing run or written), 3 run incomplete (a case failed or was malformed), 4 `compare` found a
+regression, 5 `compare` incompatible, 6 `compare` invalid (incomplete, edited or non-reproducing run file).
 
 Testing the future ambient service (no code from its branch needed):
 

@@ -107,25 +107,83 @@ def check_reference(r: dict, conv: dict) -> list[str]:
     return e
 
 
-def check_prediction(p: dict, conv: dict) -> list[str]:
-    """A provider's canonical output. Unknown names are allowed (they score as unsupported), bad shapes are not."""
+def check_capabilities(caps) -> list[str]:
+    """Declared capabilities decide which facts count in 'expressible' recall, so they must be well formed and use only
+    known names (docs/SCORING.md, 'capabilities')."""
+    e = []
+    if not isinstance(caps, dict):
+        return ["capabilities must be an object"]
+    cats = caps.get("categories")
+    if not isinstance(cats, list) or not cats or any(c not in CATEGORIES for c in cats) or len(set(cats)) != len(cats):
+        e.append("capabilities.categories must be a non-empty list of known categories without repeats")
+    acts = caps.get("medication_actions", [])
+    if not isinstance(acts, list) or any(a not in ACTIONS for a in acts):
+        e.append("capabilities.medication_actions must list known actions")
+    rep = caps.get("reports", {})
+    if not isinstance(rep, dict) or any(k not in ("speaker", "status", "certainty", "segments") or not isinstance(v, bool)
+                                        for k, v in rep.items()):
+        e.append("capabilities.reports must map speaker/status/certainty/segments to true/false")
+    return e
+
+
+def check_prediction(p, conv: dict, caps: dict | None = None) -> list[str]:
+    """A provider's canonical output (docs/SCHEMA.md). Bad shapes are refused: a malformed prediction makes the case
+    FAILED (the run is then incomplete and cannot be compared), it is never silently scored as something else.
+    With `caps`, a fact in a category the provider declared it cannot express is refused too: declaring fewer
+    capabilities shrinks the 'expressible' denominator, so a provider may not do so and still answer there."""
+    if not isinstance(p, dict):
+        return ["prediction must be a JSON object"]
     e = []
     if p.get("schema_version") != "1.0":
         e.append("prediction schema_version must be '1.0'")
     if p.get("encounter_id") != conv.get("encounter_id"):
         e.append("prediction encounter_id differs from the conversation")
-    seg_ids = {s["id"] for s in conv["segments"]}
-    for i, f in enumerate(p.get("facts", [])):
+    facts, warns = p.get("facts"), p.get("warnings")
+    if not isinstance(facts, list):
+        e.append("facts must be a list")
+        facts = []
+    if not isinstance(warns, list):
+        e.append("warnings must be a list")
+        warns = []
+    seg_ids = {s["id"] for s in conv["segments"] if s.get("final")}   # interim (final=false) text is never evidence
+    allowed = set(caps["categories"]) if caps else None
+    for i, f in enumerate(facts):
+        if not isinstance(f, dict):
+            e.append(f"fact {i}: must be an object")
+            continue
         if f.get("category") not in CATEGORIES:
             e.append(f"fact {i}: unknown category {f.get('category')!r}")
+        elif allowed is not None and f["category"] not in allowed:
+            e.append(f"fact {i}: category {f['category']!r} is outside the provider's declared capabilities")
         if f.get("eye", "NA") not in EYES:
             e.append(f"fact {i}: bad eye")
-        if not isinstance(f.get("key"), str):
-            e.append(f"fact {i}: key must be a string")
-        for sid in f.get("segment_ids", []) or []:
+        if not isinstance(f.get("key"), str) or not f["key"].strip():
+            e.append(f"fact {i}: key must be a non-empty string")
+        if f.get("value") is not None and not isinstance(f["value"], (str, int, float)):
+            e.append(f"fact {i}: value must be text or a number")
+        if f.get("negated") not in (None, True, False):
+            e.append(f"fact {i}: negated must be true, false or null")
+        if f.get("status") not in (None,) + STATUSES:
+            e.append(f"fact {i}: unknown status {f.get('status')!r}")
+        if f.get("certainty") not in (None,) + CERTAINTY:
+            e.append(f"fact {i}: unknown certainty {f.get('certainty')!r}")
+        if f.get("speaker") not in (None,) + SPEAKERS:
+            e.append(f"fact {i}: unknown speaker {f.get('speaker')!r}")
+        if not isinstance(f.get("attributes", {}) or {}, dict):
+            e.append(f"fact {i}: attributes must be an object")
+        elif (f.get("attributes") or {}).get("action") not in (None,) + ACTIONS:
+            e.append(f"fact {i}: unknown medication action")
+        sids = f.get("segment_ids", []) or []
+        if not isinstance(sids, list):
+            e.append(f"fact {i}: segment_ids must be a list")
+            sids = []
+        for sid in sids:
             if sid not in seg_ids:
-                e.append(f"fact {i}: cites unknown segment {sid}")
-    for i, w in enumerate(p.get("warnings", [])):
-        if w.get("kind") not in WARNING_KINDS or not isinstance(w.get("target", ""), str):
+                e.append(f"fact {i}: cites unknown or non-final segment {sid}")
+    for i, w in enumerate(warns):
+        if not isinstance(w, dict) or w.get("kind") not in WARNING_KINDS or not isinstance(w.get("target", ""), str):
             e.append(f"warning {i}: bad kind or target")
+    lat = p.get("latency_ms")
+    if lat is not None and (not isinstance(lat, (int, float)) or isinstance(lat, bool) or lat < 0):
+        e.append("latency_ms must be a non-negative number")
     return e

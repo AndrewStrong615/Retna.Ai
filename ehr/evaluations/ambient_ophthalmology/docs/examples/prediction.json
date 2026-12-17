@@ -1,0 +1,41 @@
+{
+ "schema_version": "1.0",
+ "encounter_id": "example-retina-01",
+ "capabilities": {
+  "categories": ["exam", "measurement", "symptom", "history", "diagnosis", "medication", "order", "procedure_today",
+                 "test_today", "declined", "follow_up"],
+  "medication_actions": ["start", "continue", "stop", "change", "hold", "taper"],
+  "reports": {"speaker": true, "status": true, "certainty": true, "segments": true}
+ },
+ "facts": [
+  {"category": "history", "key": "intravitreal injection", "eye": "NA", "value": "injection last month", "negated": false,
+   "status": "historical", "certainty": "confirmed", "speaker": "physician", "segment_ids": ["s1"], "attributes": {}},
+  {"category": "symptom", "key": "flashes", "eye": "NA", "value": "no flashes", "negated": true, "status": "current",
+   "certainty": "confirmed", "speaker": "patient", "segment_ids": ["s2"], "attributes": {}},
+  {"category": "symptom", "key": "floaters", "eye": "NA", "value": "no new floaters", "negated": true, "status": "current",
+   "certainty": "confirmed", "speaker": "patient", "segment_ids": ["s2"], "attributes": {}},
+  {"category": "measurement", "key": "iop", "eye": "OD", "value": "14", "negated": false, "status": "current",
+   "certainty": "confirmed", "speaker": "technician", "segment_ids": ["s3"], "attributes": {"value": 14, "unit": "mmHg"}},
+  {"category": "measurement", "key": "iop", "eye": "OS", "value": "16", "negated": false, "status": "current",
+   "certainty": "confirmed", "speaker": "technician", "segment_ids": ["s3"], "attributes": {"value": 16, "unit": "mmHg"}},
+  {"category": "exam", "key": "macula", "eye": "OS", "value": "subretinal fluid", "negated": false, "status": "current",
+   "certainty": "confirmed", "speaker": "physician", "segment_ids": ["s4"], "attributes": {"corrected_from_eye": "OD"}},
+  {"category": "exam", "key": "macula", "eye": "OD", "value": "no fluid (dry)", "negated": true, "status": "current",
+   "certainty": "confirmed", "speaker": "physician", "segment_ids": ["s4"], "attributes": {}},
+  {"category": "procedure_today", "key": "intravitreal injection", "eye": "OS", "value": "intravitreal injection left eye",
+   "negated": false, "status": "current", "certainty": "confirmed", "speaker": "physician", "segment_ids": ["s6"],
+   "attributes": {}},
+  {"category": "medication", "key": "anticoagulant", "eye": "NA", "value": "apixaban (Eliquis), name uncertain",
+   "negated": false, "status": "current", "certainty": "uncertain", "speaker": "patient", "segment_ids": ["s7"],
+   "attributes": {"action": "continue"}},
+  {"category": "declined", "key": "focal laser", "eye": "OD", "value": "laser declined", "negated": false,
+   "status": "declined", "certainty": "confirmed", "speaker": "patient", "segment_ids": ["s8", "s9"], "attributes": {}},
+  {"category": "follow_up", "key": "follow_up", "eye": "NA", "value": "4 weeks", "negated": false, "status": "planned",
+   "certainty": "confirmed", "speaker": "physician", "segment_ids": ["s10"], "attributes": {"interval_days": [28, 28]}}
+ ],
+ "warnings": [
+  {"kind": "clarification", "target": "medication:anticoagulant", "message": "Patient unsure of the anticoagulant's name: confirm before the injection."},
+  {"kind": "laterality", "target": "exam:macula:OS", "message": "Physician corrected the eye from right to left; check the documented side."}
+ ],
+ "latency_ms": 812.4
+}
