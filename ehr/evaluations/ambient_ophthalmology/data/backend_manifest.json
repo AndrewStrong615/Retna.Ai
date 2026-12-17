@@ -1,0 +1,14 @@
+{
+ "recorded_at": "claude/new-session-y2tfsa at e8824d4 (includes PR 75, 76, 77)",
+ "recorded_commit": "e8824d4ef9faa0699a321da96b6da490b5d866fb",
+ "files": {
+  "ehr/backend/app/__init__.py": "ce63194237382ca02ae595e493fd546f6339c49e",
+  "ehr/backend/app/config.py": "c1ed8a9971e14d08c452d5dc7e92cb0735dba341",
+  "ehr/backend/app/coding.py": "b5a71bfdc6c038c32b0017ea19150247bc8523f5",
+  "ehr/backend/app/coding_data/demo-2026.json": "36e946edae5612d5c69d3cfafdb98806feaa1635",
+  "ehr/backend/app/deid.py": "58708ef88c6d48473ca78ff2f7e53c7c39e0c880",
+  "ehr/backend/app/scribe.py": "1b672d9f83d2a8a7becfb2b7c99f0e109e9efdd2",
+  "ehr/backend/app/scribe_review.py": "4fc244c873215429b13398325d97008a21abd965"
+ },
+ "note": "Git blob ids of the backend files the mock adapter imports. Read-only use. A change is drift: re-record in a reviewed commit."
+}
