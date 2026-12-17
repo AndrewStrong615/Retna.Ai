@@ -1,67 +1,83 @@
 "use client";
-// Persistent action bar. It says what is unsaved, what blocks signing and why, and never shows a save or a signature
-// that the server has not confirmed. "Save & exit" exists but is disabled with its reason until the server can keep a
-// physician's draft (the workspace detects this); it must never look like it saved something it did not.
+// Persistent action bar. It shows the ONE readiness answer (lib/encounter/readiness.ts) that the review panel shows too: what is unsaved,
+// what is left before signing and how to get to it. "Ready to sign" appears only when nothing known blocks signing; the server still
+// re-checks at Sign and its refusal is always shown. It never shows a save or a signature the server has not confirmed.
+// The sign dialog summarizes the material content being signed: diagnoses, assessment, plan, orders, prescriptions, follow-up.
 import { useState } from "react";
 import { Modal } from "./Modal";
+import { EyeB } from "./Header";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 
 type E = ReturnType<typeof useEncounter>;
 
-export function reasonBlocked(w: E): string | null {
-  if (!w.provider) return "Only the provider can sign.";
-  if (!w.note) return "Dictate and press Finish to make a draft to review.";
-  if (w.gen.status === "processing") return "A draft is being made.";
-  if (w.sign.status === "stale") return "A newer draft exists. Load it first.";
-  if (w.conflict) return "A newer saved version exists. Choose which to keep.";
-  if (w.checking) return "Checking your latest edit with the server…";
-  if (w.status === "failed" || w.status === "saving" || w.status === "modified") if (w.mode === "on") return w.status === "failed" ? "Your edits could not be saved. Retry the save." : "Saving your latest edit…";
-  if (w.openCount) return `${w.openCount} item${w.openCount > 1 ? "s" : ""} to resolve before signing.`;
-  return null;
-}
+// Kept for callers that only need the sentence; it is the readiness headline whenever signing is not possible.
+export function reasonBlocked(w: E): string | null { return w.readiness.ready ? null : w.readiness.headline; }
 
 export function SaveState({ w }: { w: E }) {
   if (w.mode !== "on") return w.dirty ? <b className="warn" data-testid="unsaved">Not saved on the server: your edits stay on this screen until you sign.</b> : <span className="muted" data-testid="save-state">No unsaved edits.</span>;
   if (!w.note) return <span className="muted" data-testid="save-state">Nothing to save yet.</span>;
   const t = w.savedAt ? new Date(w.savedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
   if (w.status === "none") return <span data-testid="save-state" data-s="none" role="status">Not saved yet</span>;
-  if (w.status === "saving") return <span data-testid="save-state" data-s="saving" role="status">Saving…</span>;
-  if (w.status === "modified") return <b className="warn" data-testid="save-state" data-s="modified" role="status">Unsaved changes</b>;
+  if (w.status === "saving") return <span className="muted" data-testid="save-state" data-s="saving" role="status">Saving…</span>;
+  if (w.status === "modified") return <span className="warn" data-testid="save-state" data-s="modified" role="status">Unsaved changes</span>;
   if (w.status === "failed") return <b className="bad" data-testid="save-state" data-s="failed" role="alert">Not saved. {w.syncError?.message} {w.syncError?.retryable && <button onClick={w.retrySave} data-testid="retry-save">Retry now</button>}</b>;
   if (w.status === "conflict") return <b className="warn" data-testid="save-state" data-s="conflict">Not saved: a newer version exists</b>;
-  return <span className="ok" data-testid="save-state" data-s="saved" role="status">Saved{t ? ` at ${t}` : ""}</span>;
+  // one line for "saved": the time today, the date too when the working draft was saved on another day (a resumed draft)
+  const sameDay = w.savedAt && new Date(w.savedAt).toDateString() === new Date().toDateString();
+  const when = w.savedAt && !sameDay ? new Date(w.savedAt).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : t;
+  return <span data-testid="resume-line" title="The working draft is kept on the server. It is not a signed note."><span className="ok" data-testid="save-state" data-s="saved" role="status">Saved{when ? ` at ${when}` : ""}</span></span>;
+}
+
+// Moves focus to the first thing left before signing (the review item's button, the field, or the codes).
+function goToFirst(w: E) {
+  const b = w.readiness.blockers.find((x) => x.group !== "state");
+  if (!b) return;
+  const el = b.group === "review" ? document.querySelector<HTMLElement>("[data-testid=review-item][data-open=true] button:not([disabled])")
+    : document.querySelector<HTMLElement>(`[data-testid=requirement][data-fix="${b.fix}"] button:not([disabled])`) ?? document.getElementById("before-signing");
+  el?.scrollIntoView({ block: "center" }); el?.focus();
 }
 
 export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const [dlg, setDlg] = useState(false);
-  const blocked = reasonBlocked(w), submitting = w.sign.status === "submitting";
+  const r = w.readiness, submitting = w.sign.status === "submitting";
   if (!w.enc) return null;
-  const signed = !w.open;
+  const signed = !w.open, n = w.note;
+  const work = r.blockers.filter((b) => b.group !== "state").length;
+  const fu = (w.enc.context?.recalls ?? []).filter((x: any) => w.fulfil?.has(x.recall_id));
   return (
     <div className="actions" role="region" aria-label="Encounter actions" data-testid="actions">
       <div className="why2" aria-live="polite">
         {signed ? <b className="ok" data-testid="action-signed">Signed. This record is read-only.</b>
-          : <>
-            <SaveState w={w} />
-            {" "}{blocked && <span data-testid="blocked-reason">{blocked}</span>}
-            {!blocked && w.note && <span className="ok" data-testid="ready">Ready to sign.</span>}
-          </>}
+          : <><SaveState w={w} /><span className="sep" aria-hidden="true" />
+            {!r.ready && <span className={work ? "warn" : ""} data-testid="blocked-reason">{r.headline}</span>}
+            {r.ready && <span className="ok" data-testid="ready">Ready to sign.</span>}
+            {work > 0 && <button className="link" onClick={() => goToFirst(w)} data-testid="next-blocker">Go to first</button>}</>}
       </div>
       {!signed && <>
         <button disabled={w.mode !== "on" || !w.note || !!w.conflict || submitting || !w.provider} onClick={() => w.saveAndExit()} data-testid="save-exit"
           title={w.mode === "on" ? "" : "The server cannot keep a draft yet. Sign, or leave and unsaved edits are lost (you will be asked)."}>{w.status === "saving" ? "Saving…" : "Save & exit"}</button>
-        <button className="primary" disabled={!!blocked || submitting} onClick={() => setDlg(true)} data-testid="review-sign">{submitting ? "Signing…" : "Review & sign"}</button>
+        <button className="primary" disabled={!r.ready || submitting} onClick={() => setDlg(true)} data-testid="review-sign" aria-describedby={r.ready ? undefined : "sign-why"}>{submitting ? "Signing…" : "Review & sign"}</button>
+        {!r.ready && <span id="sign-why" className="sr">{r.headline}</span>}
       </>}
       {signed && w.next && <button className="primary" onClick={onOpenNext}>Open next patient</button>}
-      {dlg && w.note && (
+      {dlg && n && (
         <Modal label="Review and sign" onClose={() => setDlg(false)} testId="sign-dialog" narrow>
           <h2>Sign this note?</h2>
-          <p><b>Assessment:</b> {w.note.findings.assessment_text}</p>
-          {w.note.findings.plan_text && <p><b>Plan:</b> {w.note.findings.plan_text}</p>}
-          <p className="muted">{w.rows.filter((r) => r.state === "confirmed").length} flagged item(s) confirmed by you · {w.edits} correction{w.edits === 1 ? "" : "s"}. The server checks the note again; if anything is still open it will refuse and tell you.</p>
+          <p className="muted small" style={{ marginTop: 2 }}>{w.enc.last_name}, {w.enc.first_name} · DOB {w.enc.dob} · visit {w.enc.date_of_service}</p>
+          <dl className="signsum">
+            <dt>Diagnoses</dt><dd data-testid="sum-dx">{n.billing.icd10_codes.length ? n.billing.icd10_codes.map((d) => <div key={d.code}><b className="code">{d.code}</b> {d.description} {d.eye && d.eye !== "NA" && <EyeB eye={d.eye} />}</div>) : <span className="bad">none</span>}</dd>
+            <dt>Assessment</dt><dd>{n.findings.assessment_text || <span className="bad">none</span>}</dd>
+            {n.findings.plan_text && <><dt>Plan</dt><dd>{n.findings.plan_text}</dd></>}
+            {n.medications.length > 0 && <><dt>Prescriptions</dt><dd>{n.medications.map((m, i) => <div key={i}>{m.name} {m.eye !== "NA" && <EyeB eye={m.eye} />} {m.sig}</div>)}</dd></>}
+            {n.orders.length > 0 && <><dt>Orders</dt><dd>{n.orders.map((o, i) => <div key={i}>{o.title} {o.eye && o.eye !== "NA" && <EyeB eye={o.eye} />}</div>)}</dd></>}
+            <dt>Follow-up</dt><dd>{n.follow_up || <span className="muted">none set</span>}{fu.length > 0 && <div className="muted small">Completes: {fu.map((x: any) => x.reason || "follow-up").join(", ")}</div>}</dd>
+            <dt>Visit code</dt><dd><b className="code">{n.billing.visit_code.code}</b>{n.billing.procedures.length > 0 && <> · {n.billing.procedures.map((p) => p.code + (p.modifiers.length ? "-" + p.modifiers.join("-") : "")).join(", ")}</>}</dd>
+          </dl>
+          <p className="muted small">{w.rows.filter((x) => x.state === "confirmed").length} flagged item(s) confirmed by you · {w.edits} correction{w.edits === 1 ? "" : "s"}.
+            {r.recheck.length > 0 && ` The server will re-check ${r.recheck.length} earlier problem${r.recheck.length > 1 ? "s" : ""}.`} The server checks the note again; if anything is still open it will refuse and tell you.</p>
           <div className="row" style={{ justifyContent: "flex-end" }}>
             <button onClick={() => setDlg(false)}>Back to note</button>
-            <button className="primary" data-autofocus disabled={submitting} onClick={() => { setDlg(false); w.doSign(); }} data-testid="confirm-sign">Sign</button></div>
+            <button className="primary" data-autofocus disabled={submitting || !r.ready} onClick={() => { setDlg(false); w.doSign(); }} data-testid="confirm-sign">Sign</button></div>
         </Modal>)}
     </div>
   );
