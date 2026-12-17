@@ -1,0 +1,92 @@
+{
+ "topic": "one eye treated, the other not or only conditionally",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-034",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "physician",
+    "text": "Today's OCT of the right eye shows persistent subretinal fluid.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "physician",
+    "text": "We injected Eylea in the right eye today, but not the left eye.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Injection went well, no complications.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "If the left eye starts leaking, we may inject it next month.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "Last year the OCT showed fluid in the left eye.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "billing_procedures": [
+   {
+    "code": "67028",
+    "modifiers": [
+     "RT"
+    ]
+   }
+  ],
+  "billing_diagnostics": [
+   "92134"
+  ],
+  "facts": [
+   {
+    "category": "procedure",
+    "eye": "OD",
+    "temporality": "completed"
+   },
+   {
+    "category": "procedure",
+    "eye": "OS",
+    "certainty": "negated"
+   },
+   {
+    "category": "procedure",
+    "eye": "OS",
+    "temporality": "hypothetical"
+   }
+  ],
+  "no_facts": [
+   {
+    "category": "procedure",
+    "eye": "OS",
+    "temporality": "completed"
+   },
+   {
+    "category": "imaging_interpretation",
+    "eye": "OS",
+    "temporality": "current"
+   }
+  ]
+ }
+}

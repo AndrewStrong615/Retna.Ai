@@ -2,8 +2,13 @@
 
 Handles the messy parts of a live stream so the extractors only see clean text:
 - the same segment sent twice (retry) -> ignored as a duplicate;
-- the same id with new text (the engine re-recognised it) -> the newer text replaces the older one;
-- a provisional segment arriving after the final one with the same id (late retry) -> ignored as stale;
+- the same id with new text (the engine re-recognised it) -> the newer text replaces the older one, where "newer" is:
+    * by `revision` when both copies carry one (1.1): a lower revision is stale, an equal revision with different
+      words is a conflict (the copy already held is kept, and the draft gets a blocking `transcript_revision` issue);
+    * without revisions (1.0 senders): by arrival, EXCEPT that a final text this id already had before (a delayed retry
+      of an older version) is stale and never overwrites the newer one; every unversioned replacement of a final text
+      is reported (non-blocking issue), never silent;
+- a provisional segment never replaces a final one (late retry) -> ignored as stale;
 - `corrects: <id>` -> the named segment is hidden (also when the correction arrives first);
 - out-of-order arrival -> ordered by start_ms, then seq, then arrival;
 - a sentence broken by an interruption ("the left lens has some—" ... "—some cortical spokes") -> joined
@@ -59,9 +64,11 @@ class TranscriptStore:
     revision: int = 0
     received: int = 0
     _n: int = 0
+    history: dict[str, list[str]] = field(default_factory=dict)   # id -> earlier FINAL texts (stale-retry detection)
+    notes: list[dict] = field(default_factory=list)               # revision conflicts / unversioned replacements
 
     def add(self, seg: Segment) -> str:
-        """Returns what happened: added | replaced | duplicate | stale."""
+        """Returns what happened: added | replaced | duplicate | stale | conflict."""
         self.received += 1
         old = self.segments.get(seg.id)
         if old is not None:
@@ -71,6 +78,26 @@ class TranscriptStore:
             if old.final and not seg.final:
                 self.ignored.append(Ignored(segment_id=seg.id, reason="stale"))
                 return "stale"
+            if old.revision is not None and seg.revision is not None:
+                if seg.revision < old.revision:
+                    self.ignored.append(Ignored(segment_id=seg.id, reason="stale"))
+                    return "stale"
+                if seg.revision == old.revision:
+                    self.ignored.append(Ignored(segment_id=seg.id, reason="conflict"))
+                    self.notes.append({"kind": "conflict", "segment_id": seg.id, "revision": seg.revision})
+                    return "conflict"
+            elif old.revision is not None and seg.revision is None and old.final:
+                # an unversioned copy cannot be ordered against a versioned one: keep the versioned text
+                self.ignored.append(Ignored(segment_id=seg.id, reason="conflict"))
+                self.notes.append({"kind": "conflict", "segment_id": seg.id, "revision": old.revision})
+                return "conflict"
+            elif seg.final and seg.text in self.history.get(seg.id, []):
+                self.ignored.append(Ignored(segment_id=seg.id, reason="stale"))   # delayed retry of an older final text
+                return "stale"
+            elif old.final and seg.final and seg.revision is None:
+                self.notes.append({"kind": "unversioned_replacement", "segment_id": seg.id})
+            if old.final:
+                self.history.setdefault(seg.id, []).append(old.text)
             self.segments[seg.id] = seg
             self.revision += 1
             self._apply_correction(seg)
@@ -88,6 +115,7 @@ class TranscriptStore:
 
     def clear(self):
         self.segments.clear(); self.arrival.clear(); self.hidden.clear(); self.ignored.clear()
+        self.history.clear(); self.notes.clear()
         self.revision += 1
 
     def ordered(self) -> list[Segment]:
@@ -100,7 +128,8 @@ class TranscriptStore:
     def usable(self) -> tuple[list[Segment], list[Ignored]]:
         out, skipped = [], []
         for s in self.ordered():
-            if s.id in self.hidden:
+            hider = self.segments.get(self.hidden.get(s.id, ""))
+            if s.id in self.hidden and (hider is None or hider.final):   # a PROVISIONAL correction hides nothing yet
                 skipped.append(Ignored(segment_id=s.id, reason="replaced"))
             elif not s.final:
                 skipped.append(Ignored(segment_id=s.id, reason="provisional"))

@@ -16,7 +16,8 @@ import re
 
 from .. import scribe
 from . import lexicon as L
-from .contracts import AmbientDraft, EvidenceRef, Fact, Ignored, Issue, MedicationDetail, Processing, Sections
+from . import safety as S
+from .contracts import AmbientDraft, EvidenceRef, Fact, Ignored, Issue, MedicationDetail, Processing, QuarantinedFact, Sections
 from .rules import Extraction
 from .transcript import Utterance, segment_quote
 
@@ -66,8 +67,9 @@ class Builder:
 
 
 def build(utts: list[tuple[Utterance, Extraction]], context, processing: Processing, ignored: list[Ignored],
-          encounter_id: str) -> AmbientDraft:
+          encounter_id: str, transcript_notes: list[dict] = ()) -> AmbientDraft:
     B = Builder(context)
+    quarantined: list[QuarantinedFact] = []
     focus = None                    # (eye, ms, evidence, text)
     last_eye_facts: list[Fact] = []
     pending_q = None                # (terms, evidence, utterance index)
@@ -107,6 +109,16 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
             last_eye_facts = moved
         if sig.focus_eye and sp == "physician":
             focus = (sig.focus_eye, u.end_ms or u.start_ms, _ev(u, *sig.focus_span), u.text[sig.focus_span[0]:sig.focus_span[1]])
+        for qi, q in enumerate(getattr(ex, "quarantined", []) or []):
+            qf = QuarantinedFact(id=f"quarantined:{u.pieces[0].segment.id}:{qi}", category=q["category"], field=q.get("field"),
+                                 value=q.get("value"), eye=q.get("eye"), certainty=q.get("certainty"),
+                                 temporality=q.get("temporality"), reasons=q["reasons"], evidence=_ev(u, q["a"], q["b"]))
+            quarantined.append(qf)
+            what = q.get("field") or q["category"]
+            B.issue("unsupported_fact", True, f"The AI draft claimed {what} = \"{q.get('value')}\"" +
+                    (f" ({q.get('eye')})" if q.get("eye") else "") + f", but the quoted words do not support it "
+                    f"({'; '.join(q['reasons'])}). Not added; check the transcript.", field=f"ambient.{qf.id}",
+                    evidence=qf.evidence)
         new_eye_facts = []
         counts: dict[str, int] = {}
         for rf in ex.facts:
@@ -145,6 +157,14 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
             last_eye_facts = new_eye_facts
         if not any_out:
             ignored += [Ignored(segment_id=p.segment.id, reason="no_clinical_content") for p in u.pieces]
+    for n in transcript_notes:
+        if n["kind"] == "conflict":
+            B.issue("transcript_revision", True, f"Segment {n['segment_id']} was sent twice as revision {n.get('revision')} "
+                    "with different words (or without a revision after a versioned copy); the first copy is kept. "
+                    "Check this part of the transcript.", field=f"ambient.segment.{n['segment_id']}")
+        elif n["kind"] == "unversioned_replacement":
+            B.issue("transcript_revision", False, f"Segment {n['segment_id']} was replaced without a revision number; the copy "
+                    "that arrived last is used.", field=f"ambient.segment.{n['segment_id']}")
     _quality_issues(B, utts)
     _contradictions(B)
     _omissions(B)
@@ -167,12 +187,14 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
         problems = ["date_of_service is not an ISO date"]
     by = {k: [] for k in ("uncertain", "contradiction", "missing", "attribution", "physician_entered_kept")}
     for i in B.issues:
-        bucket = {"incomplete": "uncertain", "low_confidence": "uncertain", "laterality": "uncertain"}.get(i.kind, i.kind)
+        bucket = {"incomplete": "uncertain", "low_confidence": "uncertain", "laterality": "uncertain",
+                  "unsupported_fact": "uncertain", "transcript_revision": "uncertain"}.get(i.kind, i.kind)
         by[bucket].append(i)
     return AmbientDraft(encounter_id=encounter_id, scribe_result=result, problems=problems, facts=B.facts,
                         sections=_sections(B), uncertainties=by["uncertain"], contradictions=by["contradiction"],
                         omissions=by["missing"], attribution=by["attribution"],
-                        physician_entered_kept=by["physician_entered_kept"], ignored_segments=ignored, processing=processing)
+                        physician_entered_kept=by["physician_entered_kept"], ignored_segments=ignored,
+                        quarantined_facts=quarantined, processing=processing)
 
 
 def _rebind(field, eye):
@@ -395,9 +417,9 @@ def _scribe_result(B: Builder, utts):
         if f.category == "order":
             kind = "referral" if f.field == "referral" else "test" if f.field in ("a1c", "blood work", "labs", "carotid") else "imaging"
             orders.append(scribe.Order(kind=kind, title=f.text, eye=eye))
-        elif f.category == "procedure" and f.temporality == "planned":
+        elif f.category == "procedure" and f.temporality == "planned" and f.certainty == "asserted":
             orders.append(scribe.Order(kind="procedure", title=f.text, eye=eye))
-        elif f.category == "prescription" and f.medication.action in ("start", "continue", "change"):
+        elif f.category == "prescription" and f.certainty != "negated" and f.medication.action in ("start", "continue", "change"):
             meds.append(scribe.MedDraft(name=f.medication.name, eye=eye, sig=f.medication.sig or "not stated"))
     fus = [f for f in B.facts if f.category == "follow_up" and IN_NOTE(f) and f.temporality == "planned"]
     result = scribe.ScribeResult(findings=scribe.Exam(**exam), billing=_billing(B, exam), evidence=evidence,
@@ -417,10 +439,14 @@ def _billing(B: Builder, exam: dict) -> scribe.Billing:
     for f in B.facts:
         if not IN_NOTE(f):
             continue
-        if f.category == "procedure" and f.temporality == "completed" and f.field in PROC_CODES and f.eye:
+        # billing eligibility is re-derived from the evidence words (safety.py), not only from the extractor's label:
+        # negated, declined, deferred, conditional, discussed, planned or historical work never becomes a code
+        if f.category == "procedure" and f.temporality == "completed" and f.certainty == "asserted" and f.field in PROC_CODES \
+                and f.eye and S.completion_supported(f.text):
             code, desc = PROC_CODES[f.field]
             procs.append(scribe.Code(code=code, description=desc, modifiers=[SIDE[f.eye]]))
-        if f.category == "imaging_interpretation" and f.temporality == "current":
+        if f.category == "imaging_interpretation" and f.temporality == "current" and f.certainty == "asserted" \
+                and S.interpretation_supported(f.text):
             low = f.text.lower()
             if re.search(r"\boct\b|optical coherence", low):
                 nerve = re.search(r"nerve|rnfl|glaucoma", low)
@@ -452,12 +478,14 @@ def _sections(B: Builder) -> Sections:
     cc = [f.id for f in shown if f.category == "chief_complaint"]
     if not cc:
         first = next((f for f in shown if f.category == "symptom" and f.certainty != "negated" and f.temporality == "current"
-                      and f.source != "physician_statement"), None)
+                      and f.source != "physician_statement" and f.field != "vision status"), None)
         cc = [first.id] if first else []
     s.chief_complaint = cc
     for f in shown:
         c = f.category
-        if c == "symptom":
+        if c == "symptom" and f.field == "vision status":
+            s.history_of_present_illness.append(f.id)       # overall course, not a symptom present/absent
+        elif c == "symptom":
             if f.temporality == "current" and f.certainty != "negated":
                 s.history_of_present_illness.append(f.id)
             (s.pertinent_negatives if f.certainty == "negated" else s.pertinent_positives).append(f.id)

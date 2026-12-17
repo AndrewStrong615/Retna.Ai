@@ -14,18 +14,37 @@ State machine (every change is logged with a time, never with words):
   resume an interrupted session (store it encrypted, delete it on discard/withdraw), and discard()/withdraw wipe it.
 - draft() re-extracts only utterances whose words changed since the last draft (cache by utterance key), then
   reconciles everything (cheap, deterministic).
+
+Concurrency (one session may be used from several threads, e.g. FastAPI's thread pool):
+- Every state change and every read of the transcript happens under a short lock. The lock is NEVER held while an
+  extractor (a network call) runs, so withdraw/discard/pause never wait for the provider.
+- discard()/withdraw_consent() bump `generation` and replace the cache. A draft() that started earlier captured the
+  old generation: the extractor is asked between batches whether to stop (no further provider request), and whatever
+  an already-running request returns is thrown away. Nothing from an old generation is ever written to the cache or
+  returned.
+- draft() captures the transcript revision with its snapshot. If the transcript changed while the extractor ran, the
+  draft is rebuilt from a fresh snapshot (unchanged utterances come from the cache), up to MAX_REGENERATIONS times;
+  a returned draft always describes exactly the revision it is labelled with.
 """
 import datetime as dt
+import inspect
+import threading
 import time
 
 from .. import deid
 from . import reconcile
 from .contracts import AmbientDraft, EncounterContext, Processing, Segment, TranscriptInput
-from .extractors import RuleExtractor, Usage
+from .extractors import Cancelled, Usage, default_extractor, ensure_allowed
 from .privacy import AmbientError, ConsentError, log
 from .transcript import TranscriptStore, utterances
 
 STATES = ("awaiting_consent", "recording", "paused", "stopped", "discarded", "withdrawn")
+NO_DRAFT = ("discarded", "withdrawn", "awaiting_consent")
+MAX_REGENERATIONS = 3
+
+
+class DraftInvalidated(ConsentError):
+    """The session was discarded or consent withdrawn while this draft was being made: nothing is returned."""
 
 
 def _now():
@@ -35,8 +54,11 @@ def _now():
 class AmbientSession:
     def __init__(self, encounter_id: str, extractor=None, context: EncounterContext | None = None):
         self.encounter_id = encounter_id
-        self.extractor = extractor or RuleExtractor()
+        # production refuses simulation here too, so no entry point can fall back to it silently
+        self.extractor = ensure_allowed(extractor if extractor is not None else default_extractor())
         self.context = context or EncounterContext()
+        self._lock = threading.RLock()
+        self.generation = 0
         self.state = "awaiting_consent"
         self.consent_log: list[dict] = []
         self.store = TranscriptStore()
@@ -51,6 +73,10 @@ class AmbientSession:
 
     def give_consent(self, given_by: str, method: str):
         """given_by: 'patient' | 'guardian' | 'representative'; method: 'verbal' | 'written' | 'electronic'."""
+        with self._lock:
+            self._give_consent(given_by, method)
+
+    def _give_consent(self, given_by, method):
         if self.state != "awaiting_consent":
             raise ConsentError(f"consent can only be given before recording starts (state {self.state})")
         if given_by not in ("patient", "guardian", "representative") or method not in ("verbal", "written", "electronic"):
@@ -59,28 +85,41 @@ class AmbientSession:
         self._event("consent_given", given_by=given_by, method=method)
 
     def pause(self):
-        self._need("recording"); self.state = "paused"; self._event("paused")
+        with self._lock:
+            self._need("recording"); self.state = "paused"; self._event("paused")
 
     def resume(self):
-        self._need("paused"); self.state = "recording"; self._event("resumed")
+        with self._lock:
+            self._need("paused"); self.state = "recording"; self._event("resumed")
 
     def stop(self):
-        self._need("recording", "paused"); self.state = "stopped"; self._event("stopped")
+        with self._lock:
+            self._need("recording", "paused"); self.state = "stopped"; self._event("stopped")
 
     def discard(self):
-        self._wipe(); self.state = "discarded"; self._event("discarded")
+        with self._lock:
+            self._wipe(); self.state = "discarded"; self._event("discarded")
 
     def withdraw_consent(self):
-        self._wipe(); self.state = "withdrawn"; self._event("consent_withdrawn")
+        with self._lock:
+            self._wipe(); self.state = "withdrawn"; self._event("consent_withdrawn")
 
     def _wipe(self):
-        self.store.clear(); self.cache.clear()
+        # a new generation first: any draft in flight now sees it and stops / discards its results
+        self.generation += 1
+        self.store.clear()
+        self.cache = {}         # a NEW dict: an in-flight draft holding the old one cannot repopulate this one
+        self.usage = Usage()
 
     def _need(self, *states):
         if self.state not in states:
             raise ConsentError(f"not allowed while {self.state}")
 
     def status(self) -> dict:
+        with self._lock:
+            return self._status()
+
+    def _status(self) -> dict:
         return {"encounter_id": self.encounter_id, "state": self.state, "recording": self.state == "recording",
                 "consented": any(e["event"] == "consent_given" for e in self.consent_log) and self.state != "withdrawn",
                 "segments": len(self.store.segments), "transcript_revision": self.store.revision,
@@ -89,9 +128,13 @@ class AmbientSession:
 
     # ------------------------------------------------------------------ transcript
     def ingest(self, segments: list[Segment]) -> dict:
+        with self._lock:
+            return self._ingest(segments)
+
+    def _ingest(self, segments: list[Segment]) -> dict:
         if self.state in ("discarded", "withdrawn", "awaiting_consent"):
             raise ConsentError(f"segments are not accepted while {self.state}")
-        counts = {"added": 0, "replaced": 0, "duplicate": 0, "stale": 0, "rejected": 0}
+        counts = {"added": 0, "replaced": 0, "duplicate": 0, "stale": 0, "conflict": 0, "rejected": 0}
         for s in segments:
             if self.state != "recording":
                 known = s.id in self.store.segments or (s.corrects and s.corrects in self.store.segments)
@@ -105,46 +148,94 @@ class AmbientSession:
 
     # ------------------------------------------------------------------ drafting
     def draft(self) -> AmbientDraft:
-        if self.state in ("discarded", "withdrawn", "awaiting_consent"):
-            raise ConsentError(f"no draft while {self.state}")
         t0 = time.perf_counter()
-        segs, skipped = self.store.usable()
-        if self.extractor.needs_deid:
-            segs = [self._masked(s) for s in segs]
-        utts = utterances(segs)
-        todo = [u for u in utts if u.key not in self.cache]
-        hits = len(utts) - len(todo)
-        if todo:
-            got = self.extractor.extract_many(todo, utts, self.usage)
-            missing = [u for u in todo if u.key not in got]
-            if missing:
-                raise AmbientError("invalid_output", f"extractor returned no result for {len(missing)} utterances", True)
-            self.cache.update(got)
-        pairs = [(u, self.cache[u.key]) for u in utts]
-        proc = Processing(provider=self.extractor.name, simulated=self.extractor.simulated, model=self.extractor.model,
-                          extractor_version=self.extractor.version, prompt_version=self.extractor.prompt_version,
-                          transcript_revision=self.store.revision, transcript_digest=self.store.digest(segs),
-                          segments_received=self.store.received, utterances=len(utts), utterances_extracted=len(todo),
-                          cache_hits=hits, provider_calls=self.usage.calls, input_tokens=self.usage.input_tokens,
-                          output_tokens=self.usage.output_tokens, unverified_facts_dropped=self.usage.dropped, elapsed_ms=0)
-        out = reconcile.build(pairs, self.context, proc, self.store.ignored + skipped, self.encounter_id)
-        out.processing.elapsed_ms = round((time.perf_counter() - t0) * 1000, 3)
-        log("draft", encounter=self.encounter_id, utterances=len(utts), extracted=len(todo), facts=len(out.facts),
-            ms=out.processing.elapsed_ms)
-        return out
+        regenerations = 0
+        while True:
+            with self._lock:                                      # 1. atomic snapshot
+                if self.state in NO_DRAFT:
+                    raise ConsentError(f"no draft while {self.state}")
+                gen, rev = self.generation, self.store.revision
+                raw, skipped = self.store.usable()
+                ignored = list(self.store.ignored) + skipped
+                notes = [dict(n) for n in self.store.notes]
+                received = self.store.received
+                context = self.context.model_copy(deep=True)
+                cache = self.cache
+                known = dict(cache)
+            segs = [self._masked(s, context) for s in raw] if self.extractor.needs_deid else raw
+            utts = utterances(segs)
+            todo = [u for u in utts if u.key not in known]
+            usage = Usage()
+            got = {}
+            if todo:                                              # 2. extraction, no lock held
+                stop = lambda: self.generation != gen or self.state in NO_DRAFT
+                try:
+                    got = self._extract(todo, utts, usage, stop)
+                except Cancelled:
+                    raise DraftInvalidated("draft invalidated: the session was discarded or consent withdrawn") from None
+                missing = [u for u in todo if u.key not in got]
+            with self._lock:                                      # 3. validate, then publish
+                if self.generation != gen or self.state in NO_DRAFT or self.cache is not cache:
+                    log("draft_invalidated", encounter=self.encounter_id)
+                    raise DraftInvalidated("draft invalidated: the session was discarded or consent withdrawn")
+                self.usage.calls += usage.calls
+                self.usage.input_tokens += usage.input_tokens
+                self.usage.output_tokens += usage.output_tokens
+                self.usage.dropped += usage.dropped
+                self.usage.quarantined += usage.quarantined
+                self.usage.eye_removed += usage.eye_removed
+                if todo and missing:
+                    raise AmbientError("invalid_output", f"extractor returned no result for {len(missing)} utterances", True)
+                self.cache.update(got)          # content-keyed: valid for this generation even if the text moved on
+                if self.store.revision != rev:
+                    regenerations += 1
+                    log("draft_regenerate", encounter=self.encounter_id, regenerations=regenerations)
+                    if regenerations > MAX_REGENERATIONS:
+                        raise AmbientError("transcript_changed", "the transcript kept changing while the draft was made; retry", True)
+                    continue
+                pairs = [(u, self.cache[u.key]) for u in utts]
+                proc = Processing(provider=self.extractor.name, simulated=self.extractor.simulated, model=self.extractor.model,
+                                  extractor_version=self.extractor.version, prompt_version=self.extractor.prompt_version,
+                                  transcript_revision=rev, transcript_digest=self.store.digest(segs),
+                                  segments_received=received, utterances=len(utts), utterances_extracted=len(todo),
+                                  cache_hits=len(utts) - len(todo), provider_calls=self.usage.calls,
+                                  input_tokens=self.usage.input_tokens, output_tokens=self.usage.output_tokens,
+                                  unverified_facts_dropped=self.usage.dropped, facts_quarantined=self.usage.quarantined,
+                                  eye_labels_removed=self.usage.eye_removed, regenerations=regenerations, elapsed_ms=0)
+                out = reconcile.build(pairs, context, proc, ignored, self.encounter_id, notes)
+                out.processing.elapsed_ms = round((time.perf_counter() - t0) * 1000, 3)
+                log("draft", encounter=self.encounter_id, utterances=len(utts), extracted=len(todo), facts=len(out.facts),
+                    ms=out.processing.elapsed_ms)
+                return out
 
-    def _masked(self, s: Segment) -> Segment:
-        d = self.context.deid
+    def _extract(self, todo, utts, usage, stop):
+        fn = self.extractor.extract_many
+        try:
+            takes_stop = "should_stop" in inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            takes_stop = False
+        if takes_stop:
+            return fn(todo, utts, usage, should_stop=stop)
+        if stop():                       # an extractor without the hook: at least never start after a withdrawal
+            raise Cancelled()
+        return fn(todo, utts, usage)
+
+    def _masked(self, s: Segment, context: EncounterContext | None = None) -> Segment:
+        d = (context or self.context).deid
         dob = dt.date.fromisoformat(d["dob"]) if d.get("dob") else None
         return s.model_copy(update={"text": deid.mask(s.text, d.get("first_name", ""), d.get("last_name", ""), dob)})
 
     # ------------------------------------------------------------------ interrupted sessions
     def snapshot(self) -> dict:
         """Everything needed to resume (no audio, no cache). Contains transcript text: store it encrypted."""
-        return {"schema_version": "1.0", "encounter_id": self.encounter_id, "state": self.state,
+        with self._lock:
+            return self._snapshot()
+
+    def _snapshot(self) -> dict:
+        return {"schema_version": "1.1", "encounter_id": self.encounter_id, "state": self.state,
                 "consent_log": self.consent_log, "context": self.context.model_dump(), "rejected": self.rejected,
                 "segments": [self.store.segments[k].model_dump() for k in sorted(self.store.segments, key=self.store.arrival.get)],
-                "hidden": dict(self.store.hidden)}
+                "hidden": dict(self.store.hidden), "history": {k: list(v) for k, v in self.store.history.items()}}
 
     @classmethod
     def restore(cls, snap: dict, extractor=None) -> "AmbientSession":
@@ -156,6 +247,7 @@ class AmbientSession:
         for d in snap["segments"]:
             s.store.add(Segment(**d))
         s.store.hidden.update(snap.get("hidden", {}))
+        s.store.history.update({k: list(v) for k, v in snap.get("history", {}).items()})
         s.store.received = len(snap["segments"])
         s.state = "paused" if snap["state"] == "recording" else snap["state"]   # resume needs an explicit resume()
         s._event("restored")

@@ -80,7 +80,7 @@ def test_out_of_order_arrival_gives_the_same_draft():
 def test_retries_are_idempotent():
     s = started()
     x = seg("1", "physician", "Left lens has 2+ nuclear sclerosis.", 0)
-    assert s.ingest([x, x, x]) == {"added": 1, "replaced": 0, "duplicate": 2, "stale": 0, "rejected": 0}
+    assert s.ingest([x, x, x]) == {"added": 1, "replaced": 0, "duplicate": 2, "stale": 0, "conflict": 0, "rejected": 0}
     d = s.draft()
     assert d.scribe_result.findings.lens_os == "2+ nuclear sclerosis"
     assert sum(1 for i in d.ignored_segments if i.reason == "duplicate") == 2

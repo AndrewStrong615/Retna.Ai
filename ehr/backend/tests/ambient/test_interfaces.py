@@ -19,7 +19,7 @@ EXAMPLE = {"schema_version": "1.0", "encounter_id": "synthetic-001", "segments":
 
 
 def test_committed_schemas_match_the_models():
-    for name, model in (("input-1.0.json", TranscriptInput), ("output-1.0.json", AmbientDraft)):
+    for name, model in (("input-1.1.json", TranscriptInput), ("output-1.1.json", AmbientDraft)):
         on_disk = json.loads((HERE / "schema" / name).read_text())
         assert on_disk == json.loads(json.dumps(model.model_json_schema(), sort_keys=True)), f"run python -m app.ambient schema ({name})"
 

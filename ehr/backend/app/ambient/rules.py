@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field as dfield
 
 from . import lexicon as L
+from . import safety as S
 
 VERSION = "ambient-rules 1.0"
 
@@ -47,6 +48,7 @@ class Signals:
 class Extraction:
     facts: list[RawFact]
     signals: Signals
+    quarantined: list[dict] = dfield(default_factory=list)   # provider facts held back (grounding.py)
 
 
 SENT = re.compile(r".+?(?:[.!?;]+(?=\s|$)|$)", re.S)
@@ -103,6 +105,14 @@ def structure_at(text: str) -> tuple[str, re.Match] | None:
     return best
 
 
+def lesion_at(text: str) -> tuple[str, None] | None:
+    """A finding word that names its structure (lexicon.LESIONS). The word stays in the value."""
+    for k, r in L.LESION_RE.items():
+        if r.search(text):
+            return k, None
+    return None
+
+
 def clean_value(piece: str, struct_m: re.Match | None, base: int) -> str:
     t = piece
     cuts = [(m.start(), m.end()) for m in L.EYE_RE.finditer(t)]
@@ -130,6 +140,10 @@ def _exam(text, sa, sb, out, ctx_struct=None, ctx_eye=None, note=None):
             continue
         ptxt = text[pa:pb]
         st = structure_at(ptxt)
+        inferred = False
+        if st is None and struct is None:
+            st = lesion_at(ptxt)
+            inferred = st is not None
         pe = L.one_eye(ptxt)
         new_struct = st[0] if st else None
         if new_struct and new_struct != struct:
@@ -154,7 +168,8 @@ def _exam(text, sa, sb, out, ctx_struct=None, ctx_eye=None, note=None):
             if val:
                 g["vals"].append(val)
         else:
-            groups.append({"struct": struct, "eye": eye, "a": pa, "b": pb, "vals": [val] if val else [], "copied": False})
+            groups.append({"struct": struct, "eye": eye, "a": pa, "b": pb, "vals": [val] if val else [], "copied": False,
+                           "inferred": inferred})
     for g in groups:
         gtxt = text[g["a"]:g["b"]]
         if g["copied"]:
@@ -176,6 +191,8 @@ def _exam(text, sa, sb, out, ctx_struct=None, ctx_eye=None, note=None):
             f.certainty = "negated"
         if g["copied"]:
             f.notes.append("value repeated from the same sentence (\"too\"/\"as well\")")
+        if g.get("inferred"):
+            f.notes.append(f"structure ({g['struct']}) taken from the finding word; no structure was named")
         if note:
             f.notes.append(note)
         if g["struct"] == "eom":
@@ -278,6 +295,22 @@ def _symptoms(text, sa, sb, out, reported=False):
             out.append(f)
 
 
+def _vision_status(text, sa, sb, out, reported=False):
+    """'My vision seems about the same': the patient's overall course, for the HPI. Only when no specific symptom was
+    found in the sentence (those carry the meaning) and never for questions."""
+    sent = text[sa:sb]
+    if sent.rstrip().endswith("?") or L.QUESTION_START.search(sent) or any(o.a == sa and o.category == "symptom" for o in out):
+        return
+    m = L.VISION_STATUS.search(sent)
+    if not m:
+        return
+    word = m.group(1).lower()
+    status = "worse" if "worse" in word else "better" if re.match(r"better|improv", word) else "unchanged"
+    out.append(RawFact("symptom", sa, sb, sent, field="vision status", value=f"vision {status} ({m.group(1)})",
+                       eye=L.one_eye(sent), certainty="uncertain" if L.HEDGE.search(sent) else "asserted",
+                       temporality="current", reported=reported, notes=["overall course of vision, in the patient's words"]))
+
+
 def _history(text, sa, sb, out, speaker):
     sent = text[sa:sb]
     if sent.rstrip().endswith("?"):
@@ -376,21 +409,35 @@ def _medications(text, sa, sb, out, speaker):
 
 
 def _imaging(text, sa, sb, out):
+    """A study's RESULT read today. Conditional ("if the OCT shows fluid"), speculative, planned, negated ("we did not get
+    an OCT") or question clauses are not interpretations (safety.interpretation_supported). The evidence is the clause."""
     sent = text[sa:sb]
-    m = L.IMAGING.search(sent)
-    if not m or not L.INTERPRET.search(sent[m.end():] or sent) or L.ORDER_CUE.search(sent) or sent.rstrip().endswith("?"):
+    if not L.IMAGING.search(sent) or sent.rstrip().endswith("?"):
         return False
-    if re.search(r"\b(next (?:time|visit)|will|we(?:'| wi)ll|going to)\b", sent, re.I):
-        return False
-    hist = bool(re.search(r"\b(last (?:time|visit|year|month)|previous(?:ly)?|prior|before|in (?:january|february|march|april|may|june|july|august|september|october|november|december))\b", sent, re.I)) \
-        and not re.search(r"\b(today|this one|now|compared (?:to|with))\b", sent, re.I)
-    f = RawFact("imaging_interpretation", sa, sb, sent, field=m.group(1).lower(), value=sent.strip(" ."), eye=L.one_eye(sent),
-                temporality="historical" if hist else "current",
-                certainty="uncertain" if L.HEDGE.search(sent) else "asserted")
-    if L.COMPARE.search(sent):
-        f.notes.append("comparison with an earlier study")
-    out.append(f)
-    return True
+    if S.conditional(sent) and not any(L.IMAGING.search(text[a:b]) and not S.conditional(S.clause_context(text, a, b))
+                                       for a, b in S.clauses(text, sa, sb)):
+        return True                     # a conditional sentence about a study: nothing to extract, and not an exam either
+    found = False
+    for ca, cb in S.clauses(text, sa, sb):
+        clause = text[ca:cb]
+        m = L.IMAGING.search(clause)
+        if not m:
+            continue
+        ctx = S.clause_context(text, ca, cb)
+        # the clause holding the study may be short ("The OCT"); a result in the next clause belongs to it
+        if not S.interpretation_supported(ctx):
+            continue
+        hist = bool(re.search(r"\b(last (?:time|visit|year|month)|previous(?:ly)?|prior|before|in (?:january|february|march|april|may|june|july|"
+                              r"august|september|october|november|december))\b", ctx, re.I)) \
+            and not re.search(r"\b(today|this one|now|compared (?:to|with))\b", ctx, re.I)
+        f = RawFact("imaging_interpretation", ca, cb, clause, field=m.group(1).lower(), value=clause.strip(" ."),
+                    eye=L.one_eye(clause) or L.one_eye(sent), temporality="historical" if hist else "current",
+                    certainty="uncertain" if L.HEDGE.search(ctx) else "asserted")
+        if L.COMPARE.search(ctx):
+            f.notes.append("comparison with an earlier study")
+        out.append(f)
+        found = True
+    return found
 
 
 def _assessment(text, sa, sb, out):
@@ -442,29 +489,54 @@ def _orders_procedures(text, sa, sb, out):
         hit = True
     if L.RED_EYE.search(sent):
         return hit
+    hit = _procedures(text, sa, sb, out) or hit
+    return hit
+
+
+def _proc_name(ctx: str):
     for name, r in L.PROC_RE:
-        pm = r.search(sent)
-        if not pm:
+        if r.search(ctx):
+            if name == "punctal plugs" and not re.search(r"punctal|plugs? in", ctx, re.I):
+                continue
+            return name
+    return None
+
+
+def _procedures(text, sa, sb, out):
+    """Procedures clause by clause (safety.py decides completed / not done / conditional / planned / historical).
+    A clause without a procedure word but with an eye and a refusal ("but not the left eye", "deferred the left")
+    is the same procedure, not done, for that eye."""
+    if re.search(r"\b(scars?|marks?|spots?)\b", text[sa:sb], re.I) and not S.TODAY.search(text[sa:sb]):
+        return False
+    sent_eye = L.one_eye(text[sa:sb])
+    last = None
+    hit = False
+    for ca, cb in S.clauses(text, sa, sb):
+        ctx = S.clause_context(text, ca, cb)
+        clause = text[ca:cb]
+        name = _proc_name(clause)
+        eye = L.one_eye(clause) or (loose_eye(clause) if name is None else None)
+        if name is None:
+            if last is None or eye is None or not S.not_done(clause) or L.one_eye(clause) == last[1]:
+                continue
+            name = last[0]
+        st = S.procedure_status(ctx)
+        if st is None:
             continue
-        if name == "punctal plugs" and not re.search(r"punctal|plugs? in", sent, re.I):
-            continue
-        if L.HIST.search(sent) and not re.search(r"\btoday\b", sent, re.I):
-            temporality = "historical"
-        elif L.COMPLETED.search(sent) and not re.search(r"\b(will|we(?:'| wi)ll|going to|gonna)\b", sent, re.I):
-            temporality = "completed"
-        elif hypo and not re.search(r"\b(today|we(?:'| wi)ll do|going to do)\b", sent, re.I):
-            temporality = "hypothetical"
-        elif planned and not re.search(r"\b(scars?|marks?|spots?)\b", sent, re.I):
-            temporality = "planned"
-        else:
-            continue                        # a procedure word with no clear time: say nothing
+        temporality, certainty, reason = st
+        if eye is None and len({e for *_, e in L.eyes_in(text[sa:sb])} - {"OU"}) <= 1:
+            eye = sent_eye                     # one eye named in the sentence: it applies to every clause
         cat = "ocular_history" if temporality == "historical" else "procedure"
-        drug = L.ANTI_VEGF.search(sent)
+        drug = L.ANTI_VEGF.search(clause) or (L.ANTI_VEGF.search(text[sa:sb]) if name == "intravitreal injection" else None)
         value = name + (f" ({drug.group(0)})" if drug and name == "intravitreal injection" else "")
-        out.append(RawFact(cat, sa, sb, sent, field=name, value=value, eye=eye, temporality=temporality,
-                           certainty="uncertain" if L.HEDGE.search(sent) and temporality != "hypothetical" else "asserted"))
+        a, b = S.clause_span(text, ca, cb)      # includes a leading condition clause in the evidence
+        f = RawFact(cat, a, b, text[a:b], field=name, value=value, eye=eye, temporality=temporality,
+                    certainty="uncertain" if certainty == "asserted" and L.HEDGE.search(ctx) and temporality == "completed" else certainty)
+        if reason:
+            f.notes.append(f"procedure {reason}")
+        out.append(f)
+        last = (name, eye)
         hit = True
-        break
     return hit
 
 
@@ -591,6 +663,7 @@ def extract(speaker: str, text: str) -> Extraction:
             _history(text, sa, sb, out, speaker)
         else:   # patient, family, interpreter, other, unknown
             _symptoms(text, sa, sb, out)
+            _vision_status(text, sa, sb, out)
             _history(text, sa, sb, out, speaker)
             _allergies(text, sa, sb, out)
             _medications(text, sa, sb, out, speaker)

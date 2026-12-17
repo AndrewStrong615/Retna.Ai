@@ -1,9 +1,21 @@
-# Ambient interface contract, version 1.0
+# Ambient interface contract, version 1.1 (backward compatible with 1.0)
 
-Machine-readable: `schema/input-1.0.json`, `schema/output-1.0.json` (generated from `contracts.py`; a test fails if
+Machine-readable: `schema/input-1.1.json`, `schema/output-1.1.json` (generated from `contracts.py`; a test fails if
 they drift). Unknown fields are refused (`extra = forbid`) so a client on another version fails loudly.
 
-## Input 1.0 (`TranscriptInput`)
+## What changed in 1.1 (2026-12-17, all additive)
+
+* Input: `schema_version` may be `"1.0"` or `"1.1"`; segments may carry `revision` (integer, per segment id). A 1.0
+  input is processed exactly as before, except that a delayed retry of an older final text no longer overwrites a
+  newer one (see "Revision ordering").
+* Output: `schema_version` is `"1.1"`; new `quarantined_facts`; new issue kinds `unsupported_fact` and
+  `transcript_revision`; new ignored reason `conflict`; new `processing` counters `facts_quarantined`,
+  `eye_labels_removed`, `regenerations`. Every 1.0 field is unchanged.
+* Session: `draft()` may raise `DraftInvalidated` (a `ConsentError`, HTTP 409) when the session is discarded or consent
+  withdrawn while the draft is being made, and a retryable `AmbientError("transcript_changed")` if the transcript keeps
+  changing during processing.
+
+## Input (`TranscriptInput`)
 
 ```json
 {"schema_version": "1.0", "encounter_id": "synthetic-001",
@@ -24,13 +36,29 @@ Segment fields:
 | `corrects` | Optional id of an earlier segment this one replaces (transcriber re-segmentation). Works even if it arrives before the target. |
 | `confidence` | Optional 0–1 transcriber confidence; < 0.6 adds a `low_confidence` issue. |
 | `seq` | Optional tie-breaker for equal `start_ms`. |
+| `revision` | (1.1) Optional version of this segment's text, increasing with each re-recognition. |
 
 `context` (all optional): `baseline` (technician values on file, e.g. `{"iop_od": 18}`, used for contradictions as in
 `scribe.review`), `physician_entered` (fields the physician typed; **never overwritten**, a conflicting transcript value
 becomes a `physician_entered_kept` issue), `date_of_service`, `deid` (`first_name`, `last_name`, `dob`, used to mask
 the transcript before a provider call).
 
-## Output 1.0 (`AmbientDraft`)
+## Revision ordering (same segment id sent again)
+
+| Held copy | New copy | Result |
+|---|---|---|
+| any | identical | `duplicate`, ignored |
+| final | provisional | `stale`, ignored (a provisional text never replaces a final one) |
+| revision r | revision < r | `stale`, ignored |
+| revision r | revision r, different words | `conflict`: held copy kept, blocking `transcript_revision` issue |
+| revision r | no revision, final | `conflict`: held (versioned) copy kept, blocking issue |
+| no revision | no revision, final, words this id had BEFORE | `stale` (delayed retry of an older version) |
+| no revision | no revision, final, new words | replaced by arrival order, non-blocking `transcript_revision` issue (never silent) |
+| any | higher revision / provisional held | replaced |
+
+A `corrects` segment hides its target only once the correction is final.
+
+## Output (`AmbientDraft`)
 
 | Field | Meaning |
 |---|---|
@@ -41,6 +69,7 @@ the transcript before a provider call).
 | `uncertainties[]`, `contradictions[]`, `omissions[]`, `attribution[]`, `physician_entered_kept[]` | `Issue`s: `id`, `kind`, `message`, `fact_ids`, `field`, `blocking`. Blocking issues are also added to `scribe_result.review`. |
 | `problems[]` | Messages from `scribe.check()` (laterality, NCCI, visit code). |
 | `ignored_segments[]` | Segments not used, with the reason: duplicate, provisional, replaced, no_clinical_content, stale. |
+| `quarantined_facts[]` | (1.1) Provider facts whose structured value the quoted words do not support (category, field, value, eye, reasons, evidence). Never in the draft; each has a blocking `unsupported_fact` issue. |
 | `processing` | `provider`, `simulated`, `model`, `extractor_version`, `prompt_version`, `transcript_revision`, `transcript_digest`, counts, `cache_hits`, `provider_calls`, token counts, `unverified_facts_dropped`, `elapsed_ms`. |
 
 ## Streaming semantics
@@ -48,6 +77,12 @@ the transcript before a provider call).
 * `ingest()` may be called with any batch, in any order; the draft always reflects the store's current ordered view.
 * Late corrections, retries, revisions and out-of-order arrivals are idempotent: the same set of final segments gives
   the same draft (`transcript_digest`) whatever the arrival order (tested).
+* Concurrency: `draft()` takes an atomic snapshot (transcript revision, segments, context, cache generation) under a
+  short lock, runs the extractor WITHOUT the lock, then re-checks under the lock. Discard/withdraw bump the generation
+  and replace the cache: the extractor is told to stop before its next batch, a request already running has its result
+  thrown away, and nothing is returned or cached. If the transcript changed meanwhile, the draft is rebuilt from a fresh
+  snapshot (unchanged utterances come from the cache, up to 3 times). A returned draft always describes exactly the
+  revision in `processing.transcript_revision`.
 * Incremental: each utterance is extracted once (cache key = speaker + text + flags); only cross-utterance
   reconciliation reruns on each `draft()`.
 * Corrections: an explicit `corrects` id, a revised segment, a spoken eye correction ("sorry, I meant the left"), an

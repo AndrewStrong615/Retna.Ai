@@ -54,6 +54,24 @@ STRUCT["eom"] = r"eoms?|extraocular (?:movements?|motility)|motility"
 STRUCT["anterior_chamber"] = r"anterior chambers?|a/c|\bac\b|chamber"
 STRUCT_RE = {k: rx(rf"\b(?:{v})\b") for k, v in STRUCT.items()}
 
+# Finding words that name their structure unmistakably. Used only when no structure word is said ("the right eye still
+# has drusen"); the fact carries a note that the structure came from the finding word.
+LESIONS = {
+    "macula": r"drusen|geographic atrophy|subretinal fluid|intraretinal fluid|cystoid macular edema|\bcme\b|epiretinal membrane|"
+              r"macular hole|macular pucker",
+    "optic_nerve": r"disc pallor|optic (?:disc )?pallor|disc edema|disc hemorrhage|cupping",
+    "lens": r"nuclear sclerosis|cortical spokes|posterior subcapsular",
+    "vitreous": r"vitreous hemorrhage|vitreous syneresis",
+    "anterior_chamber": r"hyphema|hypopyon|cell and flare",
+    "conjunctiva": r"pterygium|pinguecula|subconjunctival hemorrhage",
+    "cornea": r"epithelial defect|keratic precipitates|guttae|guttata",
+}
+LESION_RE = {k: rx(rf"\b(?:{v})\b") for k, v in LESIONS.items()}
+
+# Patient's own words about how their vision is doing overall ("seems about the same", "a bit better").
+VISION_STATUS = rx(r"\b(?:vision|sight|eyesight|seeing)\b[^.?!]{0,25}?\b(about the same|the same|unchanged|stable|no different|"
+                   r"no change|not changed|hasn'?t changed|better|improv\w*|worse|getting worse)\b")
+
 # --- language cues ----------------------------------------------------------------------------------------------
 HEDGE = rx(sr.HEDGE.pattern.replace(r"|\?", ""))
 HIST = rx(r"\b(history of|hx of|h/o|s/p|status post|previously|prior|last (?:visit|time|year|week|month)|"

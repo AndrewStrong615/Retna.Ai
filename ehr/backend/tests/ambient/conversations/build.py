@@ -548,6 +548,60 @@ conv("patient_self_correction", "patient correction", [
 })
 
 
+# 32 ----------------------------------------------------------------- review 2026-12-17: natural dry AMD visit
+conv("natural_dry_amd", "dry AMD, natural phrasing (independent review example)", [
+    (PT, "My vision seems about the same."),
+    (P, "The right eye still has those deposits called drusen."),
+    (P, "The left macula looks normal."),
+    (P, "This is dry AMD in the right eye."),
+    (P, "We will order an OCT of the right macula and I want to see you in six months."),
+], {
+    "findings": {"macula_od": "drusen", "macula_os": "normal"},
+    "facts": [{"category": "symptom", "field": "vision status", "source": "patient_reported", "value_contains": "unchanged"},
+              {"category": "exam_finding", "field": "macula_od", "notes_contains": "finding word"},
+              {"category": "assessment", "eye": "OD"},
+              {"category": "order", "field": "oct", "eye": "OD", "temporality": "planned"}],
+    "orders": [{"kind": "imaging", "eye": "OD"}],
+    "billing_procedures": [], "billing_diagnostics": [],
+    "follow_up_contains": "six months",
+})
+
+# 33 ----------------------------------------------------------------- review 2026-12-17: procedures not done
+conv("procedures_not_done", "injection visit where nothing billable happened", [
+    (P, "No injection was performed in the left eye today."),
+    (P, "We did not inject Eylea into the right eye today."),
+    (P, "We may inject Eylea OD today if the OCT is worse."),
+    (P, "If the OCT shows fluid, we should discuss treatment."),
+    (P, "The patient declined the YAG laser today."),
+    (P, "We deferred the left eye injection until next month."),
+], {
+    "billing_procedures": [], "billing_diagnostics": [],
+    "facts": [{"category": "procedure", "eye": "OS", "certainty": "negated"},
+              {"category": "procedure", "eye": "OD", "certainty": "negated"},
+              {"category": "procedure", "eye": "OD", "temporality": "hypothetical"},
+              {"category": "procedure", "field": "YAG capsulotomy", "certainty": "negated", "notes_contains": "declined"},
+              {"category": "procedure", "eye": "OS", "notes_contains": "deferred"}],
+    "no_facts": [{"category": "procedure", "temporality": "completed"}, {"category": "imaging_interpretation"}],
+})
+
+# 34 ----------------------------------------------------------------- review 2026-12-17: mixed eyes, real work kept
+conv("procedures_mixed_eyes", "one eye treated, the other not or only conditionally", [
+    (P, "Today's OCT of the right eye shows persistent subretinal fluid."),
+    (P, "We injected Eylea in the right eye today, but not the left eye."),
+    (P, "Injection went well, no complications."),
+    (P, "If the left eye starts leaking, we may inject it next month."),
+    (P, "Last year the OCT showed fluid in the left eye."),
+], {
+    "billing_procedures": [{"code": "67028", "modifiers": ["RT"]}],
+    "billing_diagnostics": ["92134"],
+    "facts": [{"category": "procedure", "eye": "OD", "temporality": "completed"},
+              {"category": "procedure", "eye": "OS", "certainty": "negated"},
+              {"category": "procedure", "eye": "OS", "temporality": "hypothetical"}],
+    "no_facts": [{"category": "procedure", "eye": "OS", "temporality": "completed"},
+                 {"category": "imaging_interpretation", "eye": "OS", "temporality": "current"}],
+})
+
+
 if __name__ == "__main__":
     for old in HERE.glob("*.json"):
         old.unlink()

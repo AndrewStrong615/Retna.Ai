@@ -15,6 +15,11 @@ Before production use, the router's in-memory `sessions` dict must be replaced (
 to the encounter's clinic and provider: reuse `main._own_open_encounter` (the check `/process` uses: "only the
 encounter's provider can process or sign it") in `start()`, and store `user["sub"]` + clinic with the session.
 
+Extractor interface: `extract_many(todo, all_utterances, usage, should_stop=None)`; an extractor must call
+`should_stop()` before each provider request and raise `extractors.Cancelled` when it returns true. Every session
+passes through `extractors.ensure_allowed()`, so production refuses simulation at construction, restore, `process()`,
+the CLI and the router alike (the router answers 502 `not_authorized`).
+
 ## 2. Getting the draft into the existing review/sign path
 
 `AmbientDraft.scribe_result` is a `scribe.ScribeResult`, already run through `scribe.review()`. Two options:

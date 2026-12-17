@@ -1,4 +1,8 @@
-"""Versioned JSON contracts of the ambient service (input 1.0, output 1.0).
+"""Versioned JSON contracts of the ambient service (input 1.0/1.1, output 1.1).
+
+1.1 is additive (backward compatible): input segments may carry `revision`; output adds `quarantined_facts`,
+issue kinds `unsupported_fact` / `transcript_revision`, ignored reason `conflict`, and Processing counters.
+A 1.0 input is accepted unchanged.
 
 The authoritative description is CONTRACT.md in this folder; schema/*.json are generated from these models
 (`python -m app.ambient schema`). Rules:
@@ -13,8 +17,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import scribe
 
-INPUT_SCHEMA_VERSION = "1.0"
-OUTPUT_SCHEMA_VERSION = "1.0"
+INPUT_SCHEMA_VERSIONS = ("1.0", "1.1")
+INPUT_SCHEMA_VERSION = "1.1"
+OUTPUT_SCHEMA_VERSION = "1.1"
 
 Speaker = Literal["physician", "patient", "technician", "family", "interpreter", "other", "unknown"]
 Eye = Literal["OD", "OS", "OU"]
@@ -32,6 +37,8 @@ class Segment(BaseModel):
     corrects: str | None = Field(None, max_length=128, description="id of an earlier segment this one replaces")
     confidence: float | None = Field(None, ge=0, le=1, description="speech-recognition confidence, if the engine gives one")
     seq: int | None = Field(None, description="sender's order number, used when timestamps are missing")
+    revision: int | None = Field(None, ge=0, description="(1.1) version of THIS segment's text, increasing with each "
+                                 "re-recognition; a lower or equal revision never replaces a higher one")
 
     def __repr__(self) -> str:   # never print the words
         return f"Segment(id={self.id!r}, speaker={self.speaker}, chars={len(self.text)}, final={self.final})"
@@ -53,7 +60,7 @@ class EncounterContext(BaseModel):
 
 class TranscriptInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    schema_version: Literal["1.0"]
+    schema_version: Literal["1.0", "1.1"]
     encounter_id: str = Field(min_length=1, max_length=128)
     segments: list[Segment] = Field(default_factory=list, max_length=5000)
     context: EncounterContext = Field(default_factory=EncounterContext)
@@ -105,7 +112,7 @@ class Fact(BaseModel):
 class Issue(BaseModel):
     id: str
     kind: Literal["uncertain", "contradiction", "missing", "attribution", "laterality", "incomplete",
-                  "low_confidence", "physician_entered_kept"]
+                  "low_confidence", "physician_entered_kept", "unsupported_fact", "transcript_revision"]
     blocking: bool
     field: str | None = None
     fact_ids: list[str] = []
@@ -136,7 +143,21 @@ class Sections(BaseModel):
 
 class Ignored(BaseModel):
     segment_id: str
-    reason: Literal["duplicate", "provisional", "replaced", "no_clinical_content", "stale"]
+    reason: Literal["duplicate", "provisional", "replaced", "no_clinical_content", "stale", "conflict"]
+
+
+class QuarantinedFact(BaseModel):
+    """(1.1) A provider fact whose structured value is NOT supported by its own quoted words. Never used in the draft;
+    shown so the physician can see what the model claimed and why it was held back."""
+    id: str
+    category: str
+    field: str | None = None
+    value: str | None = None
+    eye: Eye | None = None
+    certainty: str | None = None
+    temporality: str | None = None
+    reasons: list[str]
+    evidence: list[EvidenceRef]
 
 
 class Processing(BaseModel):
@@ -155,11 +176,14 @@ class Processing(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
     unverified_facts_dropped: int = 0
+    facts_quarantined: int = 0
+    eye_labels_removed: int = 0
+    regenerations: int = Field(0, description="times the draft was rebuilt because the transcript changed during processing")
     elapsed_ms: float
 
 
 class AmbientDraft(BaseModel):
-    schema_version: Literal["1.0"] = "1.0"
+    schema_version: Literal["1.1"] = "1.1"
     encounter_id: str
     draft_only: Literal[True] = True
     scribe_result: scribe.ScribeResult = Field(description="compatible with the existing /process draft")
@@ -172,4 +196,5 @@ class AmbientDraft(BaseModel):
     attribution: list[Issue]
     physician_entered_kept: list[Issue]
     ignored_segments: list[Ignored]
+    quarantined_facts: list[QuarantinedFact] = Field(default_factory=list)
     processing: Processing

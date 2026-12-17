@@ -714,7 +714,8 @@
             "provisional",
             "replaced",
             "no_clinical_content",
-            "stale"
+            "stale",
+            "conflict"
           ],
           "title": "Reason",
           "type": "string"
@@ -778,7 +779,9 @@
             "laterality",
             "incomplete",
             "low_confidence",
-            "physician_entered_kept"
+            "physician_entered_kept",
+            "unsupported_fact",
+            "transcript_revision"
           ],
           "title": "Kind",
           "type": "string"
@@ -916,6 +919,16 @@
           "title": "Extractor Version",
           "type": "string"
         },
+        "eye_labels_removed": {
+          "default": 0,
+          "title": "Eye Labels Removed",
+          "type": "integer"
+        },
+        "facts_quarantined": {
+          "default": 0,
+          "title": "Facts Quarantined",
+          "type": "integer"
+        },
         "input_tokens": {
           "default": 0,
           "title": "Input Tokens",
@@ -949,6 +962,12 @@
         "provider_calls": {
           "default": 0,
           "title": "Provider Calls",
+          "type": "integer"
+        },
+        "regenerations": {
+          "default": 0,
+          "description": "times the draft was rebuilt because the transcript changed during processing",
+          "title": "Regenerations",
           "type": "integer"
         },
         "segments_received": {
@@ -995,6 +1014,106 @@
         "elapsed_ms"
       ],
       "title": "Processing",
+      "type": "object"
+    },
+    "QuarantinedFact": {
+      "description": "(1.1) A provider fact whose structured value is NOT supported by its own quoted words. Never used in the draft;\nshown so the physician can see what the model claimed and why it was held back.",
+      "properties": {
+        "category": {
+          "title": "Category",
+          "type": "string"
+        },
+        "certainty": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Certainty"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "eye": {
+          "anyOf": [
+            {
+              "enum": [
+                "OD",
+                "OS",
+                "OU"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eye"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "temporality": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Temporality"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "required": [
+        "id",
+        "category",
+        "reasons",
+        "evidence"
+      ],
+      "title": "QuarantinedFact",
       "type": "object"
     },
     "ReviewItem": {
@@ -1314,9 +1433,16 @@
     "processing": {
       "$ref": "#/$defs/Processing"
     },
+    "quarantined_facts": {
+      "items": {
+        "$ref": "#/$defs/QuarantinedFact"
+      },
+      "title": "Quarantined Facts",
+      "type": "array"
+    },
     "schema_version": {
-      "const": "1.0",
-      "default": "1.0",
+      "const": "1.1",
+      "default": "1.1",
       "title": "Schema Version",
       "type": "string"
     },

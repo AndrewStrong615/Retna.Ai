@@ -25,7 +25,7 @@ corrections, contradictions, ScribeResult, review) is shared, deterministic code
 
 From `ehr/backend` (no database needed):
 
-    python -m pytest tests/ambient -q                     # 99 tests
+    python -m pytest tests/ambient -q                     # 180 tests
     python -m app.ambient process tests/ambient/conversations/14_correction_spoken_eye.json
     python -m app.ambient process my_input.json --out draft.json
     python -m app.ambient bench                           # timing (simulated)
@@ -45,13 +45,15 @@ In Python:
 
 | File | Role |
 |---|---|
-| `contracts.py` | Versioned input/output models (schema 1.0). See CONTRACT.md. |
-| `schema/` | JSON Schema of input 1.0 and output 1.0 (a test checks they match the code). |
-| `transcript.py` | Segment store: duplicates, retries, out-of-order, late corrections, provisional text, fragment joining. |
-| `session.py` | Consent state machine (consent, pause, resume, stop, discard, withdraw), incremental drafting, snapshot/restore; `process()` one-shot. |
+| `contracts.py` | Versioned input/output models (input 1.0/1.1, output 1.1). See CONTRACT.md. |
+| `schema/` | JSON Schema of input 1.1 and output 1.1 (a test checks they match the code). |
+| `transcript.py` | Segment store: duplicates, retries, out-of-order, late corrections, segment revision ordering, provisional text, fragment joining. |
+| `session.py` | Consent state machine (consent, pause, resume, stop, discard, withdraw), thread-safe incremental drafting (generation tokens, atomic snapshots, regeneration), snapshot/restore; `process()` one-shot. |
+| `safety.py` | Clause-level rules for "procedure completed" and "study interpreted" (negated, declined, deferred, conditional, discussed, planned, historical never count); used by the extractor, grounding and billing. |
+| `grounding.py` | Checks every provider fact's value, eye, structure, negation, medication details and time against its quoted clause; unsupported facts are quarantined. |
 | `rules.py`, `lexicon.py` | Simulated per-utterance extractor (keyword rules, labelled as such). |
 | `claude.py` | Real provider extractor (Claude structured outputs, quote verification, paid-call guard). |
-| `extractors.py` | Chooses the extractor from `AMBIENT_PROVIDER`. |
+| `extractors.py` | Chooses the extractor from `AMBIENT_PROVIDER`; `ensure_allowed()` refuses simulation in production for every entry point. |
 | `reconcile.py` | Cross-utterance logic: speaker → source, Q&A pairing, eye corrections, spoken corrections, contradictions, omissions, ScribeResult, billing suggestion, review. |
 | `privacy.py` | Errors that never carry transcript text; `log()` that only accepts safe scalars. |
 | `router.py` | Optional FastAPI router (`make_router(auth, extractor_factory)`), **not mounted**. See INTEGRATION.md. |

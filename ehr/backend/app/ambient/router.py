@@ -9,7 +9,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .contracts import AmbientDraft, EncounterContext, Segment, TranscriptInput
+from .contracts import INPUT_SCHEMA_VERSIONS, AmbientDraft, EncounterContext, Segment, TranscriptInput
 from .extractors import default_extractor
 from .privacy import AmbientError, ConsentError
 from .session import AmbientSession, process
@@ -51,7 +51,7 @@ def make_router(auth=_no_auth, extractor_factory=default_extractor) -> APIRouter
 
     @r.post("/sessions")
     def start(body: StartBody, user=Depends(auth)):
-        s = AmbientSession(body.encounter_id, guard(extractor_factory), body.context)
+        s = guard(lambda: AmbientSession(body.encounter_id, extractor_factory(), body.context))
         guard(lambda: s.give_consent(body.consent_given_by, body.consent_method))
         sid = uuid.uuid4().hex
         sessions[sid] = s
@@ -59,8 +59,8 @@ def make_router(auth=_no_auth, extractor_factory=default_extractor) -> APIRouter
 
     @r.post("/sessions/{sid}/segments")
     def segments(sid: str, body: SegmentsBody, user=Depends(auth)):
-        if body.schema_version != "1.0":
-            raise HTTPException(422, "schema_version must be 1.0")
+        if body.schema_version not in INPUT_SCHEMA_VERSIONS:
+            raise HTTPException(422, "schema_version must be 1.0 or 1.1")
         s = get(sid)
         counts = guard(lambda: s.ingest(body.segments))
         return {"counts": counts, **s.status()}
@@ -84,6 +84,6 @@ def make_router(auth=_no_auth, extractor_factory=default_extractor) -> APIRouter
     @r.post("/process", response_model=AmbientDraft)
     def offline(body: TranscriptInput, user=Depends(auth)):
         """One-shot: a complete transcript (the caller asserts consent was given for its recording)."""
-        return guard(lambda: process(body, guard(extractor_factory)))
+        return guard(lambda: process(body, extractor_factory()))
 
     return r

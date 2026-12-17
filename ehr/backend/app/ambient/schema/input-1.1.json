@@ -111,6 +111,20 @@
           "title": "Id",
           "type": "string"
         },
+        "revision": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "(1.1) version of THIS segment's text, increasing with each re-recognition; a lower or equal revision never replaces a higher one",
+          "title": "Revision"
+        },
         "seq": {
           "anyOf": [
             {
@@ -178,7 +192,10 @@
       "type": "string"
     },
     "schema_version": {
-      "const": "1.0",
+      "enum": [
+        "1.0",
+        "1.1"
+      ],
       "title": "Schema Version",
       "type": "string"
     },

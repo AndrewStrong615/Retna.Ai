@@ -11,6 +11,11 @@ simulated extractor. Differences:
   before it as read-only context.
 - Every fact must quote the utterance it cites; a quote that is not in those words is dropped and counted
   (`unverified_facts_dropped`), never repaired.
+- A quote that exists is not enough: grounding.check() verifies the structured value, eye, structure, negation,
+  medication details, time and procedure completion against the quoted clause. Unsupported facts are QUARANTINED
+  (kept out of the draft, shown with a blocking review issue), never accepted.
+- Focus / eye-correction signals are used only when the utterance itself names that eye.
+- Between batches the session may cancel (consent withdrawn, session discarded): no further request is sent.
 """
 import os
 from typing import Literal
@@ -20,7 +25,8 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from .. import scribe
 from . import lexicon as L
 from .contracts import Category, Certainty, Temporality
-from .extractors import Usage
+from . import grounding
+from .extractors import Cancelled, Usage
 from .privacy import AmbientError, log
 from .rules import Extraction, RawFact, Signals
 from .transcript import Utterance
@@ -99,7 +105,7 @@ def render(batch: list[Utterance], context: list[Utterance]) -> str:
 
 
 def to_extraction(u: Utterance, facts: list[PFact], signals: list[PSignal], usage: Usage) -> Extraction:
-    out, sig = [], Signals()
+    out, sig, held = [], Signals(), []
     low = u.text.lower()
     for p in facts:
         q = p.quote.strip()
@@ -110,27 +116,45 @@ def to_extraction(u: Utterance, facts: list[PFact], signals: list[PSignal], usag
         if p.category == "exam_finding" and p.structure not in L.STRUCT:
             usage.dropped += 1
             continue
-        field = p.structure if p.category == "exam_finding" else None
+        a, b = i, i + len(q)
+        adj, reasons = grounding.check(u.text, a, b, p)
+        if reasons:
+            usage.quarantined += 1
+            held.append({"category": p.category, "field": p.structure or p.measure or p.med_name, "value": p.value or p.med_name,
+                         "eye": p.eye, "certainty": p.certainty, "temporality": p.temporality, "reasons": reasons, "a": a, "b": b})
+            continue
+        eye = p.eye
+        notes = []
+        if "eye" in adj:
+            eye = adj["eye"]
+            usage.eye_removed += 1
+            notes.append(adj["note"])
+        if "span" in adj:
+            a, b = adj["span"]
+        field = p.structure if p.category == "exam_finding" else adj.get("procedure")
         if p.category == "measurement" and p.measure:
-            field = p.measure + (f"_{p.eye.lower()}" if p.eye in ("OD", "OS") else "")
+            field = p.measure + (f"_{eye.lower()}" if eye in ("OD", "OS") else "")
         med = {"name": p.med_name, "action": p.med_action, "sig": p.med_sig} if p.med_name and p.med_action else None
         if p.category in ("medication", "prescription") and med is None:
             usage.dropped += 1
             continue
-        out.append(RawFact(p.category, i, i + len(q), u.text[i:i + len(q)], field=field or (p.med_name if med else None),
-                           value=p.value, eye=p.eye, certainty=p.certainty, temporality=p.temporality, med=med,
-                           reported=p.relayed))
+        out.append(RawFact(p.category, a, b, u.text[a:b], field=field or (p.med_name if med else None),
+                           value=p.value, eye=eye, certainty=p.certainty, temporality=p.temporality, med=med,
+                           reported=p.relayed, notes=notes))
     for s in signals:
-        sig.focus_eye = sig.focus_eye or s.focus_eye
-        if s.focus_eye:
+        if s.focus_eye and grounding.signal_eye_ok(u.text, s.focus_eye):
+            sig.focus_eye = sig.focus_eye or s.focus_eye
             sig.focus_span = (0, len(u.text))
-        sig.eye_correction = sig.eye_correction or s.eye_correction
+        if s.eye_correction and grounding.signal_eye_ok(u.text, s.eye_correction):
+            sig.eye_correction = sig.eye_correction or s.eye_correction
         sig.corrects_previous |= s.corrects_previous
-        if s.question_symptoms:
-            sig.question_terms += s.question_symptoms
+        asked = [t for t in s.question_symptoms if grounding.value_supported(t, u.text)[0]]
+        if asked:                                  # only symptoms actually named in the question
+            sig.question_terms += asked
             sig.question_span = (0, len(u.text))
-        sig.answer = sig.answer or s.answer
-    return Extraction(out, sig)
+        if s.answer == "no" and L.ANSWER_NO.match(u.text.strip()) or s.answer == "yes" and L.ANSWER_YES.match(u.text.strip()):
+            sig.answer = sig.answer or s.answer
+    return Extraction(out, sig, held)
 
 
 class ClaudeExtractor:
@@ -152,10 +176,12 @@ class ClaudeExtractor:
             self._client = anthropic.Anthropic(timeout=TIMEOUT_S, max_retries=2)
         return self._client
 
-    def extract_many(self, todo: list[Utterance], all_utts: list[Utterance], usage: Usage) -> dict[str, Extraction]:
+    def extract_many(self, todo: list[Utterance], all_utts: list[Utterance], usage: Usage, should_stop=None) -> dict[str, Extraction]:
         out: dict[str, Extraction] = {}
         todo = sorted(todo, key=lambda u: u.index)
         for i in range(0, len(todo), BATCH):
+            if should_stop is not None and should_stop():
+                raise Cancelled()          # consent withdrawn / session discarded: no further request
             batch = todo[i:i + BATCH]
             first = batch[0].index
             context = all_utts[max(0, first - CONTEXT):first]
