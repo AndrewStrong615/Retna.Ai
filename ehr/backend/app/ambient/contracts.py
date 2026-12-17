@@ -17,11 +17,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import scribe
 
-INPUT_SCHEMA_VERSIONS = ("1.0", "1.1")
-INPUT_SCHEMA_VERSION = "1.1"
-OUTPUT_SCHEMA_VERSION = "1.1"
+INPUT_SCHEMA_VERSIONS = ("1.0", "1.1", "1.2")
+INPUT_SCHEMA_VERSION = "1.2"
+OUTPUT_SCHEMA_VERSION = "1.2"
 
-Speaker = Literal["physician", "patient", "technician", "family", "interpreter", "other", "unknown"]
+Speaker = Literal["physician", "patient", "technician", "nurse", "family", "interpreter", "other", "unknown"]   # nurse: 1.2
 Eye = Literal["OD", "OS", "OU"]
 
 
@@ -60,7 +60,7 @@ class EncounterContext(BaseModel):
 
 class TranscriptInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    schema_version: Literal["1.0", "1.1"]
+    schema_version: Literal["1.0", "1.1", "1.2"]
     encounter_id: str = Field(min_length=1, max_length=128)
     segments: list[Segment] = Field(default_factory=list, max_length=5000)
     context: EncounterContext = Field(default_factory=EncounterContext)
@@ -71,7 +71,7 @@ class TranscriptInput(BaseModel):
 Category = Literal["chief_complaint", "symptom", "medical_history", "family_history", "ocular_history", "medication",
                    "allergy", "exam_finding", "measurement", "imaging_interpretation", "assessment", "order",
                    "prescription", "procedure", "follow_up", "patient_instruction"]
-Source = Literal["physician_statement", "patient_reported", "technician_reported", "family_reported",
+Source = Literal["physician_statement", "patient_reported", "technician_reported", "nurse_reported", "family_reported",
                  "interpreter_reported", "other_reported", "unattributed"]
 Certainty = Literal["asserted", "negated", "uncertain"]
 Temporality = Literal["current", "historical", "planned", "hypothetical", "completed"]
@@ -139,6 +139,9 @@ class Sections(BaseModel):
     proposed_prescriptions: list[str] = []
     follow_up: list[str] = []
     patient_instructions: list[str] = []
+    # (1.2) clinical statements by someone other than the physician (nurse, technician, family...): exam findings,
+    # assessments, orders, procedures, prescriptions. Shown for the physician to confirm; never in the sections above
+    reported_for_confirmation: list[str] = []
 
 
 class Ignored(BaseModel):
@@ -183,7 +186,7 @@ class Processing(BaseModel):
 
 
 class AmbientDraft(BaseModel):
-    schema_version: Literal["1.1"] = "1.1"
+    schema_version: Literal["1.2"] = "1.2"
     encounter_id: str
     draft_only: Literal[True] = True
     scribe_result: scribe.ScribeResult = Field(description="compatible with the existing /process draft")

@@ -1,7 +1,7 @@
 """CLI: python -m app.ambient <command>
 
   process <input.json> [--out draft.json]   offline input 1.0|1.1 -> draft 1.1 (simulated unless AMBIENT_PROVIDER=anthropic)
-  schema                                    rewrite schema/input-1.1.json and schema/output-1.1.json
+  schema                                    rewrite schema/input-1.2.json and schema/output-1.2.json
   bench [--repeat N]                        timing on the synthetic conversations (simulated extractor)
   cost [--model M]                          provider token/cost estimate for the synthetic conversations (no call made)
 """
@@ -20,7 +20,7 @@ HERE = pathlib.Path(__file__).parent
 def write_schema():
     d = HERE / "schema"
     d.mkdir(exist_ok=True)
-    for name, model in (("input-1.1.json", TranscriptInput), ("output-1.1.json", AmbientDraft)):
+    for name, model in (("input-1.2.json", TranscriptInput), ("output-1.2.json", AmbientDraft)):
         (d / name).write_text(json.dumps(model.model_json_schema(), indent=2, sort_keys=True) + "\n")
     return d
 

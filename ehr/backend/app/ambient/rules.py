@@ -517,13 +517,20 @@ def _procedures(text, sa, sb, out):
         name = _proc_name(clause)
         eye = L.one_eye(clause) or (loose_eye(clause) if name is None else None)
         if name is None:
-            if last is None or eye is None or not S.not_done(clause) or L.one_eye(clause) == last[1]:
+            # "..., but not the left eye" / "... and the left eye last month": the same procedure for another eye,
+            # with this clause's own refusal or date
+            if last is None or eye is None or L.one_eye(clause) == last[1] \
+                    or not (S.not_done(clause) or S.past_time(clause) or S.OTHER_PROVIDER.search(clause)):
                 continue
             name = last[0]
-        st = S.procedure_status(ctx)
-        if st is None:
+        ev = S.procedure_event(ctx)
+        if ev is None:
             continue
-        temporality, certainty, reason = st
+        if ev["temporality"] == "planned" and L.FOLLOW.search(text[sa:sb]) and L.WHEN.search(text[sa:sb]):
+            continue                            # "Return in 1 week for the laser": a visit reference, not a new plan
+        temporality, certainty, reason = ev["temporality"], ev["certainty"], ev["note"]
+        if ev["status"] == "performed_undated" and S.completion_supported_at(text, ca, cb):
+            reason = None                       # "today" carried over from the sentence's other procedure clause
         if eye is None and len({e for *_, e in L.eyes_in(text[sa:sb])} - {"OU"}) <= 1:
             eye = sent_eye                     # one eye named in the sentence: it applies to every clause
         cat = "ocular_history" if temporality == "historical" else "procedure"
@@ -538,6 +545,23 @@ def _procedures(text, sa, sb, out):
         last = (name, eye)
         hit = True
     return hit
+
+
+def _corrected_procedure(text, sa, sb, after, out, note):
+    """Procedure facts of the words before a spoken correction, with the corrected eye (if the correction names one).
+    Any procedure whose eye or details were corrected in speech is marked uncertain: a person confirms it."""
+    n = len(out)
+    _procedures(text, sa, sb, out)
+    new_eye = L.one_eye(after)
+    for f in out[n:]:
+        f.b = text.find(after, sb) + len(after) if after and text.find(after, sb) >= 0 else f.b
+        f.text = text[f.a:f.b]                  # the evidence includes the correction
+        if new_eye and f.eye != new_eye:
+            f.eye = new_eye
+        if f.certainty == "asserted":
+            f.certainty = "uncertain"
+        f.notes.append(f"{note}; corrected to \"{after.strip(' .,')}\" - confirm before billing")
+    return len(out) > n
 
 
 def _follow_up(text, sa, sb, out):
@@ -587,6 +611,13 @@ def extract(speaker: str, text: str) -> Extraction:
             note = f"spoken correction; replaced \"{before.strip(' ,')}\""
             if L.IOP.search(before) and not L.IOP.search(sent[cm.end():]):
                 ctx_struct = "__iop__"
+            after = sent[cm.end():]
+            if speaker == "physician" and _proc_name(before) and not _proc_name(after):
+                # "I injected the left eye today, sorry, the right eye": the procedure stays (from the words before the
+                # marker) with what the correction changed; it is kept for review, never billed on a corrected eye
+                _corrected_procedure(text, sa, sa + cm.start(), after, out, note)
+                sa, sent = sa + cm.end(), after
+                continue
             sa = sa + cm.end()
             sent = text[sa:sb]
         elif cm and cm.start() <= 2:
@@ -605,7 +636,7 @@ def extract(speaker: str, text: str) -> Extraction:
                 sig.question_span = (sa, sb)
             if speaker != "physician" or not re.search(r"\b(sound good|okay|ok|alright)\?$", sent, re.I):
                 continue
-        if speaker in ("physician", "technician"):
+        if speaker in ("physician", "technician", "nurse"):
             if ctx_struct == "__iop__":
                 old = len(out)
                 _measurements(text, sa, sb, out, speaker, note)
@@ -656,6 +687,16 @@ def extract(speaker: str, text: str) -> Extraction:
                         sig.eye_correction = e
                     else:
                         sig.focus_eye, sig.focus_span = e, (sa, sb)
+        elif speaker == "nurse":
+            # what the nurse reports is kept as REPORTED: reconcile never puts it in the exam, assessment, plan, orders
+            # or billing; the physician confirms it (or says it themselves)
+            _medications(text, sa, sb, out, "nurse")
+            _allergies(text, sa, sb, out)
+            _symptoms(text, sa, sb, out, reported=bool(L.RELAY.search(sent)))
+            _history(text, sa, sb, out, speaker)
+            if not _orders_procedures(text, sa, sb, out) and not _imaging(text, sa, sb, out) \
+                    and not _assessment(text, sa, sb, out):
+                _exam(text, sa, sb, out)
         elif speaker == "technician":
             _medications(text, sa, sb, out, "technician")
             _allergies(text, sa, sb, out)

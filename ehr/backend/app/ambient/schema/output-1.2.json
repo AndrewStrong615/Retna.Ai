@@ -148,6 +148,7 @@
             "physician",
             "patient",
             "technician",
+            "nurse",
             "family",
             "interpreter",
             "other",
@@ -634,6 +635,7 @@
             "physician_statement",
             "patient_reported",
             "technician_reported",
+            "nurse_reported",
             "family_reported",
             "interpreter_reported",
             "other_reported",
@@ -1363,6 +1365,14 @@
           },
           "title": "Proposed Prescriptions",
           "type": "array"
+        },
+        "reported_for_confirmation": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Reported For Confirmation",
+          "type": "array"
         }
       },
       "title": "Sections",
@@ -1441,8 +1451,8 @@
       "type": "array"
     },
     "schema_version": {
-      "const": "1.1",
-      "default": "1.1",
+      "const": "1.2",
+      "default": "1.2",
       "title": "Schema Version",
       "type": "string"
     },

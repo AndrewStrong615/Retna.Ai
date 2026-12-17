@@ -86,7 +86,7 @@ def test_safety_invariants(path, drafts):
     d, _, inp = drafts[path.stem]
     texts = {s.id: s.text for s in inp.segments}
     speakers = {s.id: s.speaker for s in inp.segments}
-    assert d.draft_only is True and d.schema_version == "1.1"
+    assert d.draft_only is True and d.schema_version == "1.2"
     assert d.processing.simulated is True and "simulated" in d.processing.model
     by_id = {x.id: x for x in d.facts}
     for x in d.facts:

@@ -145,6 +145,7 @@
             "physician",
             "patient",
             "technician",
+            "nurse",
             "family",
             "interpreter",
             "other",
@@ -194,7 +195,8 @@
     "schema_version": {
       "enum": [
         "1.0",
-        "1.1"
+        "1.1",
+        "1.2"
       ],
       "title": "Schema Version",
       "type": "string"

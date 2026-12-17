@@ -27,7 +27,9 @@ Concurrency (one session may be used from several threads, e.g. FastAPI's thread
   a returned draft always describes exactly the revision it is labelled with.
 """
 import datetime as dt
+import hashlib
 import inspect
+import json
 import threading
 import time
 
@@ -232,26 +234,60 @@ class AmbientSession:
             return self._snapshot()
 
     def _snapshot(self) -> dict:
-        return {"schema_version": "1.1", "encounter_id": self.encounter_id, "state": self.state,
+        snap = {"schema_version": SNAPSHOT_VERSION, "encounter_id": self.encounter_id, "state": self.state,
                 "consent_log": self.consent_log, "context": self.context.model_dump(), "rejected": self.rejected,
-                "segments": [self.store.segments[k].model_dump() for k in sorted(self.store.segments, key=self.store.arrival.get)],
-                "hidden": dict(self.store.hidden), "history": {k: list(v) for k, v in self.store.history.items()}}
+                "store": self.store.to_dict()}
+        snap["checksum"] = _checksum(snap)
+        return snap
 
     @classmethod
     def restore(cls, snap: dict, extractor=None) -> "AmbientSession":
-        s = cls(snap["encounter_id"], extractor, EncounterContext(**snap.get("context", {})))
-        if snap["state"] in ("discarded", "withdrawn"):
+        """Resume from snapshot(). Restoring must never make a draft look safer than it was:
+        - 1.2 snapshots carry the whole transcript store (revision conflicts, history, corrections, ignored segments) and
+          a checksum; a checksum that does not match is REFUSED (truncated or edited snapshot);
+        - older snapshots (1.0 / 1.1) never saved the revision notes, so what they hid cannot be known: the segments are
+          restored, and the draft gets a BLOCKING transcript_revision issue telling the physician to re-check the
+          transcript against the source before signing."""
+        if snap.get("state") in ("discarded", "withdrawn"):
             raise ConsentError("a discarded or withdrawn session cannot be restored")
+        version = snap.get("schema_version", "1.0")
+        if version not in RESTORABLE:
+            raise AmbientError("bad_input", f"snapshot schema {version!r} is not supported")
+        if version == SNAPSHOT_VERSION:
+            if snap.get("checksum") != _checksum({k: v for k, v in snap.items() if k != "checksum"}):
+                raise AmbientError("bad_input", "snapshot checksum does not match: refusing to restore a changed or truncated snapshot")
+            if "store" not in snap or "notes" not in snap["store"]:
+                raise AmbientError("bad_input", "snapshot is missing its transcript safety state")
+        if not snap.get("consent_log"):
+            raise ConsentError("snapshot has no consent record: cannot restore")
+        s = cls(snap["encounter_id"], extractor, EncounterContext(**snap.get("context", {})))
         s.consent_log = list(snap["consent_log"])
         s.rejected = snap.get("rejected", 0)
-        for d in snap["segments"]:
-            s.store.add(Segment(**d))
-        s.store.hidden.update(snap.get("hidden", {}))
-        s.store.history.update({k: list(v) for k, v in snap.get("history", {}).items()})
-        s.store.received = len(snap["segments"])
+        if version == SNAPSHOT_VERSION:
+            try:
+                s.store = TranscriptStore.from_dict(snap["store"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise AmbientError("bad_input", "snapshot transcript state is incomplete") from exc
+        else:
+            for d in snap["segments"]:
+                s.store.add(Segment(**d))
+            s.store.hidden.update(snap.get("hidden", {}))
+            s.store.history.update({k: list(v) for k, v in snap.get("history", {}).items()})
+            s.store.received = len(snap["segments"])
+            s.store.notes.append({"kind": "restored_without_safety_state", "segment_id": "*", "version": version})
         s.state = "paused" if snap["state"] == "recording" else snap["state"]   # resume needs an explicit resume()
         s._event("restored")
         return s
+
+
+SNAPSHOT_VERSION = "1.2"
+RESTORABLE = ("1.0", "1.1", SNAPSHOT_VERSION)
+
+
+def _checksum(snap: dict) -> str:
+    """sha256 of the canonical JSON: catches truncation or accidental edits. Not a signature (no key): store snapshots
+    encrypted and access-controlled; the checksum is not a defence against someone who can rewrite them."""
+    return hashlib.sha256(json.dumps(snap, sort_keys=True, separators=(",", ":"), default=str).encode()).hexdigest()
 
 
 def process(inp: TranscriptInput, extractor=None, consent_given_by: str = "patient", consent_method: str = "verbal") -> AmbientDraft:

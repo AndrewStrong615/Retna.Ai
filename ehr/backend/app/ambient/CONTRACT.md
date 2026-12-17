@@ -1,7 +1,57 @@
-# Ambient interface contract, version 1.1 (backward compatible with 1.0)
+# Ambient interface contract, version 1.2 (backward compatible with 1.0 and 1.1)
 
-Machine-readable: `schema/input-1.1.json`, `schema/output-1.1.json` (generated from `contracts.py`; a test fails if
+Machine-readable: `schema/input-1.2.json`, `schema/output-1.2.json` (generated from `contracts.py`; a test fails if
 they drift). Unknown fields are refused (`extra = forbid`) so a client on another version fails loudly.
+
+## What changed in 1.2 (2026-12-17, third review; all additive)
+
+* Input: `schema_version` may be `"1.0"`, `"1.1"` or `"1.2"`; new speaker `nurse`.
+* Output: `schema_version` is `"1.2"`; new source `nurse_reported`; new section `reported_for_confirmation`: clinical
+  statements (exam findings, imaging results, assessments, orders, procedures, prescriptions, follow-up, instructions)
+  made by anyone other than the physician. They are never in `examination`, `assessment`, `plan`, `proposed_orders`,
+  `proposed_prescriptions`, `scribe_result` or billing; a nurse's get a non-blocking `attribution` issue ("not
+  physician-confirmed"). The physician saying it themselves is what puts it in the note.
+* Procedures: "completed" now means completed AT THIS ENCOUNTER, stated in the words (see "Procedure events").
+  A procedure whose eye was corrected in speech ("the left eye, sorry, the right eye") is kept with the corrected eye,
+  marked `uncertain` (blocking review item) and not billed.
+* Session snapshots: `snapshot()` writes version `1.2` with the whole transcript store and a checksum; see
+  "Snapshot / restore".
+
+## Procedure events (1.2)
+
+Every procedure mention is classified from its own clause (`safety.procedure_event`), in this order; the first that
+applies wins. The same function is used by the rule extractor, by the check of provider (AI) facts (`grounding.py`)
+and by the billing gate in `reconcile.py`, which re-reads the evidence words instead of trusting a label.
+
+| Words in the clause | Result | Billed |
+|---|---|---|
+| not done, declined, deferred, canceled, held | `negated` | no |
+| almost, nearly, about to, tried to, attempted, was going to, meant to, could/should have | `negated` (not realized) | no |
+| if / unless / in case | `hypothetical` | no |
+| may, might, consider(ed), discussed, option | `hypothetical` (considered) | no |
+| another doctor, Dr X, at the hospital / another clinic, they injected | `historical` (other provider) | no |
+| a past time (yesterday, last week, in 2022, in March, N ago, previously, already, history of, s/p) and no "today" | `historical` | no |
+| scheduled / recommended / will / next week | `planned` | no |
+| completed words + this visit ("today", "just now", "went well", "all done", "is in") | `completed` | yes, with an eye |
+| completed words without any time | `completed`, note "completion stated without a time; not billed" | no |
+
+"today" counts only for its own clause: in "I injected Eylea OD last week and today we are just checking the pressure"
+the injection clause is historical. A clause without a time may borrow "today" only from another clause of the same
+sentence that names a procedure, and only if that sentence has no past time or other provider.
+
+## Snapshot / restore (1.2)
+
+`snapshot()` = consent log, state, context, and the transcript store exactly (segments in arrival order, revision
+history of earlier final texts, `corrects` links, ignored segments, revision conflicts and unversioned-replacement
+notes, counters), plus a sha256 checksum of the canonical JSON. `restore()`:
+* refuses a snapshot whose checksum does not match, that lacks the store, has no consent record, or is discarded /
+  withdrawn;
+* rebuilds the store as it was (segments are NOT re-judged), so a conflict's blocking issue, a correction and a later
+  stale retry behave exactly as before (tested: every safety-relevant part of the draft is identical);
+* accepts 1.0 / 1.1 snapshots, which never saved revision notes: their drafts get a BLOCKING `transcript_revision`
+  issue ("restored from an older snapshot ... compare the transcript with the source before signing");
+* always comes back paused (an explicit `resume()` is needed).
+The checksum catches truncation and accidental edits; it is not a signature. Store snapshots encrypted.
 
 ## What changed in 1.1 (2026-12-17, all additive)
 
@@ -29,7 +79,7 @@ Segment fields:
 | Field | Meaning |
 |---|---|
 | `id` | Stable id from the transcriber. The same id sent again = a retry (identical) or a revision (new text replaces old). |
-| `speaker` | `physician`, `patient`, `technician`, `family`, `interpreter`, `other`, `unknown` (default). The service never guesses: `unknown`/`other` speech is extracted but kept out of the note, with an `attribution` issue. |
+| `speaker` | `physician`, `patient`, `technician`, `nurse` (1.2), `family`, `interpreter`, `other`, `unknown` (default). The service never guesses: `unknown`/`other` speech is extracted but kept out of the note, with an `attribution` issue. Nurse statements are kept as `nurse_reported`: never physician-confirmed exam findings, diagnoses, orders or completed procedures. |
 | `text` | ≤ 5,000 chars. Never logged. |
 | `start_ms`, `end_ms` | Position in the recording; ordering uses `start_ms`, then `seq`, then arrival. |
 | `final` | `false` = provisional (live caption); ignored for the draft until a final version arrives. |
@@ -64,8 +114,8 @@ A `corrects` segment hides its target only once the correction is final.
 |---|---|
 | `draft_only` | Always `true`. |
 | `scribe_result` | An `app.scribe.ScribeResult` (findings by eye, billing suggestion, evidence, review items, orders, medications, follow-up). Built only from **active, asserted, current physician statements**; history, plans, patient reports and hypotheticals stay in `facts`. |
-| `facts[]` | Every extracted fact: `id`, `category`, `field`, `text`, `value`, `eye` (OD/OS/OU/null), `source` (physician_statement, patient_reported, technician_reported, family_reported, interpreter_reported, other_reported, unattributed), `attribution_reliable`, `certainty` (asserted/negated/uncertain), `temporality` (current/historical/planned/hypothetical/completed), `status` (active/superseded/contradicted), `superseded_by`, `medication` details, `evidence[]` (segment id, quote, speaker, start/end ms). |
-| `sections` | Fact ids per note section: chief_complaint, hpi, medical_history, ocular_history, family_history, symptoms_positive, symptoms_negative, medications, allergies, exam, measurements, imaging, assessment, plan, orders, follow_up, instructions. |
+| `facts[]` | Every extracted fact: `id`, `category`, `field`, `text`, `value`, `eye` (OD/OS/OU/null), `source` (physician_statement, patient_reported, technician_reported, nurse_reported, family_reported, interpreter_reported, other_reported, unattributed), `attribution_reliable`, `certainty` (asserted/negated/uncertain), `temporality` (current/historical/planned/hypothetical/completed), `status` (active/superseded/contradicted), `superseded_by`, `medication` details, `evidence[]` (segment id, quote, speaker, start/end ms). |
+| `sections` | Fact ids per note section: chief_complaint, hpi, medical_history, ocular_history, family_history, symptoms_positive, symptoms_negative, medications, allergies, exam, measurements, imaging, assessment, plan, orders, follow_up, instructions, and (1.2) `reported_for_confirmation` (clinical statements by anyone other than the physician). |
 | `uncertainties[]`, `contradictions[]`, `omissions[]`, `attribution[]`, `physician_entered_kept[]` | `Issue`s: `id`, `kind`, `message`, `fact_ids`, `field`, `blocking`. Blocking issues are also added to `scribe_result.review`. |
 | `problems[]` | Messages from `scribe.check()` (laterality, NCCI, visit code). |
 | `ignored_segments[]` | Segments not used, with the reason: duplicate, provisional, replaced, no_clinical_content, stale. |
@@ -105,4 +155,5 @@ all transcript text and cached extractions.
 | `status()` | State, consent details, counts: what the UI shows as recording status. No transcript text. |
 
 Raw audio is never received by this service (segments are text), and nothing is persisted: `snapshot()` returns
-an in-memory dict for the caller to keep if (and only if) its own policy allows; `restore()` comes back **paused**.
+an in-memory dict for the caller to keep if (and only if) its own policy allows; `restore()` comes back **paused**
+(see "Snapshot / restore").

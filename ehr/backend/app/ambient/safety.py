@@ -20,11 +20,14 @@ import re
 from . import lexicon as L
 
 I = re.I
-CLAUSE_SEP = re.compile(r";\s*|,\s*|\s+(?:but|while|whereas|although|though|however|except)\s+|\s+and\s+(?=(?:then\s+)?(?:we|i|you|he|she|they|if|unless|the|it)\b)", I)
+# "and" separates two events when what follows starts a new subject or a new time ("... last week and today we ...")
+CLAUSE_SEP = re.compile(r";\s*|,\s*|\s+(?:but|while|whereas|although|though|however|except|then)\s+|"
+                        r"\s+and\s+(?=(?:then\s+)?(?:we|i|you|he|she|they|if|unless|the|it|today|now|this|tomorrow|yesterday|"
+                        r"later|last|next|earlier|in\s+(?:19|20)\d\d|on\s+\w+day)\b)", I)
 CONDITION_LEAD = re.compile(r"^\s*(?:and\s+|but\s+|so\s+|then\s+)?(?:if|unless|in case|should (?:the|it|that|there|she|he|you)|"
                             r"whether|depending on|once|when(?:ever)? (?:the|it|she|he|you))\b", I)
 CONDITIONAL = re.compile(r"\b(if|unless|in case|whether|depending on|provided that|assuming|as long as|only when)\b", I)
-SPECULATIVE = re.compile(r"\b(may|might|could|would|should|consider(?:ing)?|possibl[ey]|perhaps|maybe|option|options|potentially|"
+SPECULATIVE = re.compile(r"\b(may|might|could|would|should|consider(?:ing|ed|s)?|contemplat(?:e|ed|ing)|weigh(?:ed|ing)|possibl[ey]|perhaps|maybe|option|options|potentially|"
                          r"we'?ll see|let'?s see|hopefully|talk(?:ed)? about|discuss(?:ed|ing)?|thinking about|think about)\b", I)
 FUTURE = re.compile(r"\b(will|going to|gonna|plan(?:ning)? to|schedule|next (?:time|visit|week|month)|tomorrow|later|"
                     r"we(?:'| wi)ll|i(?:'| wi)ll|let'?s|i'?d like to|we need to|needs? to)\b", I)
@@ -38,7 +41,7 @@ BENIGN_NEG = re.compile(r"\b(?:no|without|not any|didn'?t have any|did not have 
 STUDY_NOT_DONE = re.compile(r"\b(?:no|not|didn'?t|did not|couldn'?t|could not|unable to|declined|refused|deferred|skipped|without|"
                             r"won'?t|wasn'?t)\s+(?:(?:get|got|do|did|obtain|perform|performed|take|have|had|an?|the|any|repeat|new|"
                             r"do an?|be)\s+){0,3}$", I)
-TODAY = re.compile(r"\b(today|this morning|this afternoon|just now|now)\b", I)
+TODAY = re.compile(r"\b(today|this morning|this afternoon|just now|right now)\b", I)
 
 
 def clauses(text: str, a: int = 0, b: int | None = None) -> list[tuple[int, int]]:
@@ -56,7 +59,7 @@ def clauses(text: str, a: int = 0, b: int | None = None) -> list[tuple[int, int]
 def sentence_span(text: str, a: int, b: int) -> tuple[int, int]:
     """The sentence of `text` that holds [a, b)."""
     lo = max(text.rfind(c, 0, a) for c in ".!?;") + 1
-    his = [i for i in (text.find(c, b) for c in ".!?;") if i >= 0]
+    his = [i for i in (text.find(c, max(a, b - 1)) for c in ".!?;") if i >= 0]
     return lo, (min(his) + 1 if his else len(text))
 
 
@@ -89,32 +92,126 @@ def not_done(ctx: str) -> bool:
     return bool(NOT_DONE.search(BENIGN_NEG.sub(" ", ctx)))
 
 
-def procedure_status(ctx: str) -> tuple[str, str, str | None] | None:
-    """(temporality, certainty, note) for a clause that names a procedure, or None when its time is unclear.
-    Order matters: refusal/negation and conditions are checked before any completion word."""
-    if not_done(ctx):
-        m = NOT_DONE.search(BENIGN_NEG.sub(" ", ctx))
-        word = m.group(0).lower()
-        reason = ("deferred" if re.match(r"defer|postpon|reschedul|hold|held", word) else
-                  "declined" if re.match(r"declin|refus", word) else "canceled" if word.startswith("cancel") else "not performed")
-        return "current", "negated", reason
+# --- the procedure EVENT model ----------------------------------------------------------------------------------
+# A procedure mention is classified by four independent questions about its own clause, in this order of precedence:
+#   1. did it happen at all?   negated / declined / canceled / deferred / almost / attempted -> not performed
+#   2. is it real or imagined? conditional / speculative / discussed                          -> hypothetical
+#   3. who did it, and when?   another provider or another encounter or a past time            -> historical
+#                              a future time, scheduled, recommended                           -> planned
+#   4. is completion stated?   a completion verb                                               -> completed
+# and billing additionally needs 5. a CURRENT-ENCOUNTER anchor in the same clause ("today", "just now", "all done",
+# "went well"), so "We injected Eylea OD in 2022" or an undated "we injected the right eye" are never billed.
+# Time words are read per clause: "I injected OD last week and today we are checking the pressure" puts "today" in
+# another clause, so it cannot make the injection current.
+
+MONTHS = r"january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec"
+DAYS = r"monday|tuesday|wednesday|thursday|friday|saturday|sunday"
+PAST_TIME = re.compile(
+    r"\b(yesterday|last (?:week|month|year|visit|time|appointment|night|spring|summer|fall|winter|" + DAYS + r")|"
+    r"(?:a|an|one|two|three|four|five|six|seven|eight|nine|ten|several|few|couple of|\d+)\s+(?:days?|weeks?|months?|years?)\s+ago|ago|"
+    r"in (?:19|20)\d\d|(?:19|20)\d\d|back in|on (?:" + DAYS + r")|in (?:" + MONTHS + r")\b|(?:" + MONTHS + r")\s+\d{1,2}(?:st|nd|rd|th)?|"
+    r"\d{1,2}/\d{1,2}(?:/\d{2,4})?|earlier this (?:year|month|week)|previous(?:ly)?|prior|before|at (?:your|the|her|his) "
+    r"(?:last|previous|prior|first|other) (?:visit|appointment)|last time|a while (?:back|ago)|years back|originally|already|"
+    r"when (?:you|she|he) (?:were|was)|history of|status post|s/p)\b", I)
+CURRENT_TIME = re.compile(r"\b(today|this morning|this afternoon|just now|right now|at this visit|during (?:this|today'?s) visit|"
+                          r"here today|this visit)\b", I)
+IN_VISIT = re.compile(r"\b(just (?:did|gave|injected|finished|placed|performed|completed|treated|removed|lasered)|"
+                      r"went (?:well|fine|smoothly|great)|all done|is in now|we'?re (?:all )?done|that'?s done|finished (?:the|your))\b", I)
+FUTURE_TIME = re.compile(r"\b(tomorrow|next (?:week|month|year|visit|time|appointment|" + DAYS + r")|later (?:today|this week)?|"
+                         r"in (?:a|an|one|two|three|four|six|\d+) (?:days?|weeks?|months?)|soon|upcoming|"
+                         r"at (?:your|the) next (?:visit|appointment))\b", I)
+NOT_REALIZED = re.compile(r"\b(almost|nearly|about to|tried to|try to|attempt(?:ed|ing)?(?: to)?|meant to|wanted to|intended to|"
+                          r"(?:was|were) going to|(?:was|were) supposed to|could have|should have|would have|started to|"
+                          r"aborted|abandoned|stopped (?:the|before)|unable to (?:complete|finish))\b", I)
+RECOMMENDED = re.compile(r"\b(recommend\w*|advis\w*|suggest\w*|you (?:should|need to|would benefit)|i'?d like to|needs? (?:an?|the)|"
+                         r"would benefit)\b", I)
+SCHEDULED = re.compile(r"\b(schedul\w*|book\w*|set (?:you|her|him|them) up|on the calendar|put (?:you|her|him) down for)\b", I)
+OTHER_PROVIDER = re.compile(
+    r"\b((?:dr\.?|doctor)\s+[a-z]+\s+(?:injected|did|gave|performed|treated|lasered|removed|placed)|"
+    r"(?:another|other|outside|previous|prior|old|former|referring|covering) (?:doctor|physician|surgeon|clinic|office|hospital|"
+    r"practice|specialist|provider|retina (?:doctor|specialist))|your (?:other|old|previous|regular|retina) (?:doctor|eye doctor|"
+    r"specialist|surgeon)|(?:at|in) (?:the|an?) (?:er|emergency room|emergency department|hospital|urgent care)|elsewhere|"
+    r"(?:they|he|she) (?:injected|did|gave|performed|treated|lasered|removed|placed))\b", I)
+
+
+def procedure_event(ctx: str) -> dict | None:
+    """Classify one procedure mention from its clause. Returns {status, temporality, certainty, note, this_visit} or None
+    when the words do not say what happened (nothing is assumed)."""
+    clean = BENIGN_NEG.sub(" ", ctx)
+    if NOT_DONE.search(clean):
+        word = NOT_DONE.search(clean).group(0).lower()
+        status = ("deferred" if re.match(r"defer|postpon|reschedul|hold|held", word) else
+                  "declined" if re.match(r"declin|refus", word) else "canceled" if word.startswith("cancel") else "not_performed")
+        return dict(status=status, temporality="current", certainty="negated", note=status.replace("_", " "), this_visit=False)
+    if NOT_REALIZED.search(clean):
+        return dict(status="almost", temporality="current", certainty="negated",
+                    note="not completed (" + NOT_REALIZED.search(clean).group(0).lower() + ")", this_visit=False)
     if conditional(ctx):
-        return "hypothetical", "asserted", "conditional"
-    if HISTORY.search(ctx) and not TODAY.search(ctx):
-        return "historical", "asserted", None
+        return dict(status="conditional", temporality="hypothetical", certainty="asserted", note="conditional", this_visit=False)
     if SPECULATIVE.search(ctx):
-        return "hypothetical", "asserted", "discussed, not decided"
-    if L.COMPLETED.search(ctx) and not FUTURE.search(ctx):
-        return "completed", "asserted", None
-    if FUTURE.search(ctx) or L.PLANNED.search(ctx):
-        return "planned", "asserted", None
+        return dict(status="considered", temporality="hypothetical", certainty="asserted", note="discussed, not decided",
+                    this_visit=False)
+    if OTHER_PROVIDER.search(ctx):
+        return dict(status="other_provider", temporality="historical", certainty="asserted",
+                    note="performed by another provider or elsewhere", this_visit=False)
+    if PAST_TIME.search(ctx) or (HISTORY.search(ctx) and not CURRENT_TIME.search(ctx)):
+        return dict(status="earlier", temporality="historical", certainty="asserted", note="performed at an earlier time",
+                    this_visit=False)
+    if SCHEDULED.search(ctx):
+        return dict(status="scheduled", temporality="planned", certainty="asserted", note="scheduled", this_visit=False)
+    if RECOMMENDED.search(ctx):
+        return dict(status="recommended", temporality="planned", certainty="asserted", note="recommended", this_visit=False)
+    if FUTURE_TIME.search(ctx) or FUTURE.search(ctx):
+        return dict(status="planned", temporality="planned", certainty="asserted", note=None, this_visit=False)
+    if L.COMPLETED.search(ctx) or IN_VISIT.search(ctx):
+        this_visit = bool(CURRENT_TIME.search(ctx) or IN_VISIT.search(ctx))
+        return dict(status="performed_this_visit" if this_visit else "performed_undated", temporality="completed",
+                    certainty="asserted", note=None if this_visit else "completion stated without a time; not billed",
+                    this_visit=this_visit)
+    if L.PLANNED.search(ctx):
+        return dict(status="planned", temporality="planned", certainty="asserted", note=None, this_visit=False)
     return None
 
 
+def procedure_status(ctx: str) -> tuple[str, str, str | None] | None:
+    """(temporality, certainty, note): the event model reduced to the Fact fields."""
+    e = procedure_event(ctx)
+    return None if e is None else (e["temporality"], e["certainty"], e["note"])
+
+
 def completion_supported(ctx: str) -> bool:
-    """Billing gate: the words themselves must say the procedure was done."""
-    st = procedure_status(ctx)
-    return st is not None and st[0] == "completed" and st[1] == "asserted"
+    """Billing gate: the words must say the procedure was done, by us, at THIS encounter."""
+    e = procedure_event(ctx)
+    return e is not None and e["status"] == "performed_this_visit"
+
+
+def completion_supported_at(text: str, a: int, b: int) -> bool:
+    """Billing gate with its context: the procedure mention at text[a:b] must be performed at THIS encounter.
+    A clause with no time of its own may take "today" from another clause of the same sentence only when that clause is
+    also about a procedure and the sentence names no other time or provider ("We did not inject the right eye today, but
+    the left eye was injected"). It never takes it from a clause about something else ("I injected OD last week and today
+    we are just checking the pressure": the injection clause has its own past time)."""
+    ctx = clause_context(text, a, b)
+    e = procedure_event(ctx)
+    if e is None or e["temporality"] != "completed":
+        return False
+    if e["this_visit"]:
+        return True
+    sa, sb = sentence_span(text, a, b)
+    sentence = text[sa:sb]
+    if PAST_TIME.search(sentence) or OTHER_PROVIDER.search(sentence) or FUTURE_TIME.search(ctx) or CURRENT_TIME.search(ctx):
+        return False
+    for ca, cb in clauses(text, sa, sb):
+        other = text[ca:cb]
+        if other in ctx or not CURRENT_TIME.search(other):
+            continue
+        if any(r.search(other) for _, r in L.PROC_RE):
+            return True
+    return False
+
+
+def past_time(ctx: str) -> bool:
+    return bool(PAST_TIME.search(ctx) or OTHER_PROVIDER.search(ctx))
 
 
 def interpretation_supported(ctx: str) -> bool:

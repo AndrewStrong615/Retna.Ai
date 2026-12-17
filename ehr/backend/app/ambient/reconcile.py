@@ -24,12 +24,16 @@ from .transcript import Utterance, segment_quote
 FOCUS_MS = 120000
 ADDITIVE = re.compile(r"\b(also|as well|in addition|additionally|plus)\b", re.I)
 SOURCE = {"physician": "physician_statement", "patient": "patient_reported", "technician": "technician_reported",
+          "nurse": "nurse_reported",
           "family": "family_reported", "interpreter": "interpreter_reported", "other": "other_reported", "unknown": "unattributed"}
 CLINICAL = {"exam_finding", "measurement", "imaging_interpretation", "assessment", "order", "prescription", "procedure",
             "follow_up", "patient_instruction"}
 EYE_BOUND = {"exam_finding", "measurement", "procedure", "prescription", "order", "imaging_interpretation"}
 ORAL = {"doxycycline", "metformin", "insulin", "tamsulosin", "hydroxychloroquine", "prednisone", "fish oil"}
 EXAM_FIELDS = set(scribe.Exam.model_fields)
+# categories that only the physician's own words put in the note; anyone else's become "reported_for_confirmation"
+REPORTED_ONLY = {"exam_finding", "imaging_interpretation", "assessment", "order", "prescription", "procedure",
+                 "follow_up", "patient_instruction"}
 
 
 def _ev(u: Utterance, a: int, b: int) -> list[EvidenceRef]:
@@ -162,6 +166,10 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
             B.issue("transcript_revision", True, f"Segment {n['segment_id']} was sent twice as revision {n.get('revision')} "
                     "with different words (or without a revision after a versioned copy); the first copy is kept. "
                     "Check this part of the transcript.", field=f"ambient.segment.{n['segment_id']}")
+        elif n["kind"] == "restored_without_safety_state":
+            B.issue("transcript_revision", True, f"This session was restored from an older snapshot (schema {n.get('version')}) "
+                    "that did not keep transcript revision conflicts or corrections. Any conflict it held is no longer "
+                    "visible: compare the transcript with the source before signing.", field="ambient.transcript")
         elif n["kind"] == "unversioned_replacement":
             B.issue("transcript_revision", False, f"Segment {n['segment_id']} was replaced without a revision number; the copy "
                     "that arrived last is used.", field=f"ambient.segment.{n['segment_id']}")
@@ -231,6 +239,10 @@ def _quality_issues(B: Builder, utts):
                     field=f.field, facts=[f])
         elif not f.attribution_reliable:
             B.issue("attribution", False, f"Speaker not identified for \"{f.text}\".", field=f.field, facts=[f])
+        elif f.source == "nurse_reported" and f.category in REPORTED_ONLY:
+            done = " It is not billed." if f.category == "procedure" else ""
+            B.issue("attribution", False, f"Said by the nurse: \"{f.text.rstrip('. ')}\". Not physician-confirmed, so it is not in the "
+                    f"exam, assessment or plan.{done} Confirm it if it belongs in the note.", field=f.field, facts=[f])
         if f.category == "exam_finding" and reliable_phys and f.eye is None and f.field != "eom":
             B.issue("laterality", True, f"Eye not stated for \"{f.text}\"; not added to the note.", field=f.field, facts=[f])
         if f.category == "measurement" and f.eye is None and f.temporality == "current":
@@ -442,7 +454,7 @@ def _billing(B: Builder, exam: dict) -> scribe.Billing:
         # billing eligibility is re-derived from the evidence words (safety.py), not only from the extractor's label:
         # negated, declined, deferred, conditional, discussed, planned or historical work never becomes a code
         if f.category == "procedure" and f.temporality == "completed" and f.certainty == "asserted" and f.field in PROC_CODES \
-                and f.eye and S.completion_supported(f.text):
+                and f.eye and _done_this_visit(B, f):
             code, desc = PROC_CODES[f.field]
             procs.append(scribe.Code(code=code, description=desc, modifiers=[SIDE[f.eye]]))
         if f.category == "imaging_interpretation" and f.temporality == "current" and f.certainty == "asserted" \
@@ -472,6 +484,15 @@ def _billing(B: Builder, exam: dict) -> scribe.Billing:
                           procedures=procs, diagnostics=diags, icd10_codes=dx, ncci_flags=[])
 
 
+def _done_this_visit(B: Builder, f: Fact) -> bool:
+    """Re-derive from the utterance words (not the extractor's label) that the procedure was done at this encounter."""
+    u = B.fact_utt.get(f.id)
+    if u is None:
+        return False
+    i = u.text.find(f.text)
+    return i >= 0 and S.completion_supported_at(u.text, i, i + len(f.text))
+
+
 def _sections(B: Builder) -> Sections:
     s = Sections()
     shown = [f for f in B.facts if f.status != "superseded"]
@@ -483,6 +504,9 @@ def _sections(B: Builder) -> Sections:
     s.chief_complaint = cc
     for f in shown:
         c = f.category
+        if c in REPORTED_ONLY and f.source != "physician_statement":
+            s.reported_for_confirmation.append(f.id)        # e.g. the nurse said it: the physician confirms
+            continue
         if c == "symptom" and f.field == "vision status":
             s.history_of_present_illness.append(f.id)       # overall course, not a symptom present/absent
         elif c == "symptom":

@@ -1,11 +1,11 @@
-# Results, cost method and known limitations (2026-12-16, updated 2026-12-17 after the independent review)
+# Results, cost method and known limitations (2026-12-16, updated 2026-12-17 after the second and third reviews)
 
 All numbers come from the **simulated** (rule-based, not AI) extractor on **synthetic** conversations. They measure
 the pipeline (contracts, streaming, reconciliation, safety rules), not clinical accuracy of an AI.
 
 ## Tests
 
-`python -m pytest tests/ambient -q` → **180 passed** (~4 s, no database). 34 synthetic conversations (192 segments)
+`python -m pytest tests/ambient -q` → **229 passed** (~5 s, no database); whole backend with Postgres **633 passed**. 34 synthetic conversations (192 segments)
 covering wet and dry AMD, injections planned vs done, NPDR/PDR, DME, POAG with adherence problems, SLT discussed vs
 done, cataract evaluation, post-op day 1, corneal abrasion, keratoconus referral, dry eye, pediatric amblyopia and
 conjunctivitis, uveitis, comprehensive exam, interpreter and family speakers, unknown speakers, small talk,
@@ -75,6 +75,22 @@ full re-send grows with the square of the length (several dollars). Recommendati
 or ~30 s (cost close to one shot), plus a final pass at Stop; prompt caching of the fixed prompt would cut the
 repeated 1,289 tokens per call further where the model's minimum cacheable length allows.
 
+## Third review (2026-12-17): procedure temporality, restore safety, nurse speaker
+
+`tests/ambient/test_review_round3.py` (49 tests: 30 temporal / procedure scenarios incl. 7 positive controls, 6
+provider checks, 8 restore scenarios, 5 nurse scenarios). Against the previous head 9256569 (only the input version
+string changed to 1.1 so the old code accepts the transcripts): **25 failed, 24 passed** (all positive controls passed
+there too). Against the fixed code: **49 passed**. Every earlier test still passes unchanged except the two that pin the
+schema version / file name (1.1 -> 1.2).
+
+| Problem | Root cause | Fix |
+|---|---|---|
+| "We almost injected...", "injected ... in 2022", "injected ... last week and today we are just checking the pressure" billed as done | Completion = a completion verb plus "today" ANYWHERE in the sentence (or no time at all); there was no notion of a past time, another provider or an act that did not happen, and the sentence was not split where a second event begins ("and today we ...") | `safety.procedure_event`: one event per clause, with an ordered classification (not done, not realized, conditional, considered, other provider, past, scheduled, recommended, planned, completed this visit, completed without a time). Clauses split at "then" and at "and" + a new subject or time. Billing needs `completion_supported_at`: completed AND this visit stated in that clause (or borrowed from a sibling procedure clause of a sentence with no past time). The same functions check provider facts (`grounding.py`): a provider "completed" without that support is quarantined. |
+| A second eye's date lost ("today and the left eye last month") | a clause without a procedure word was only linked to the procedure for refusals | such a clause with its own eye and a past time or other provider becomes the same procedure, historical, for that eye |
+| A spoken eye correction dropped the procedure ("the left eye today, sorry, the right eye") | only the words after the correction marker were read, and they name no procedure | the procedure is read from the words before the marker, takes the corrected eye, the evidence keeps the whole sentence, and it is `uncertain` (blocking review, not billed) |
+| Restore made an unsafe draft look safe (a revision conflict's blocking issue vanished) | the snapshot kept segments, `corrects` links and history but not the conflict notes, ignored segments or counters, and restore re-added segments through `add()` | snapshot 1.2 = the whole store + checksum; restore rebuilds it exactly; edited / truncated / consent-less snapshots refused; 1.0 / 1.1 snapshots restored with a blocking "restored from an older snapshot" issue |
+| No nurse speaker | not in the contract | `nurse` speaker, `nurse_reported` source; nurse clinical statements are extracted but go to `sections.reported_for_confirmation` with an attribution issue, never into the exam, assessment, plan, orders or billing (IN_NOTE requires the physician's own words); measurements are kept as reported, like a technician's |
+
 ## Known limitations
 
 * The safety and grounding rules are wording rules. They err toward "not completed / not supported": legitimate work
@@ -82,7 +98,18 @@ repeated 1,289 tokens per call further where the model's minimum cacheable lengt
   "pigment changes") are quarantined for the physician to confirm. Negations far from the procedure word, or sarcasm,
   are not understood.
 * A procedure stated without an eye ("Injection went well") is kept but never billed; the eye is not inferred from an
-  earlier sentence.
+  earlier sentence. A completion stated without any time ("Eylea was injected OD") is kept with a note and not billed:
+  the physician confirms it.
+* Procedure temporality is still a wording classifier (about 60 cue words and patterns), not language understanding.
+  Untested phrasings can be misread: e.g. a past time far from the verb in a long sentence, "the patient got the shot
+  on Monday" said on a Monday, or relative references ("same as last time"). The order of rules errs toward "not
+  completed". A cross-utterance eye correction of a completed procedure moves the eye but the billing gate does not
+  find the procedure words in the correcting utterance, so it is not billed (conservative, but it is silent: no extra
+  issue says why).
+* Nurse attribution relies on the speaker label from the transcriber. A nurse mislabelled as the physician is treated
+  as the physician. Nurse statements extracted from history-like sentences can appear in ocular history as
+  `nurse_reported` (as patient and technician reports do).
+* The snapshot checksum is not a signature; anyone who can rewrite a snapshot can recompute it.
 * Unversioned (1.0) senders that legitimately re-send an OLD text as the newest version will see it treated as stale;
   senders should use `revision`.
 * Concurrency is per process (a thread lock). Sessions shared across worker processes need the persistence described

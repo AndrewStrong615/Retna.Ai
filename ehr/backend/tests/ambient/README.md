@@ -9,6 +9,11 @@ Run from `ehr/backend`: `python -m pytest tests/ambient -q` (no database, no net
 * `test_review_regressions.py`: one section per defect from the 2026-12-17 independent review (deterministic
   concurrency with threading.Event-controlled fakes, revisions, procedure/imaging billing, adversarial fake-provider
   grounding, production refusal, natural phrasing).
+* `test_review_round3.py`: the third review (2026-12-17): procedure temporality (the three reported statements,
+  other providers, almost / attempted / considered / declined / canceled / scheduled, undated completion, two events
+  and dates in one sentence, mixed eyes, spoken corrections, interruptions) with positive controls, the same checks on
+  the fake provider, restore safety (a draft's blocking issues, review items, findings, billing, quarantined facts and
+  sections compared before and after restore; old and edited snapshots), and the nurse speaker.
 * `test_stream.py`, `test_consent.py`, `test_privacy_safety.py`, `test_provider_path.py`, `test_interfaces.py`.
 
 These tests exercise the simulated (rule-based) extractor and the shared pipeline. They do not measure the accuracy

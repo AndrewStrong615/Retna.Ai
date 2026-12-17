@@ -140,14 +140,18 @@ def check(u_text: str, a: int, b: int, p) -> tuple[dict, list[str]]:
     t = p.temporality
     if t != "hypothetical" and S.conditional(ctx):
         reasons.append(f"{t} but the words are conditional")
-    if t in ("current", "completed") and S.HISTORY.search(ctx) and not S.TODAY.search(ctx) and cat not in (
-            "medical_history", "ocular_history", "family_history"):
-        reasons.append(f"{t} but the words refer to the past")
+    if t in ("current", "completed") and (S.past_time(ctx) or S.HISTORY.search(ctx)) and not S.CURRENT_TIME.search(ctx) \
+            and cat not in ("medical_history", "ocular_history", "family_history"):
+        reasons.append(f"{t} but the words refer to the past or another provider")
     if cat == "procedure":
-        if t == "completed" and not S.completion_supported(ctx):
-            reasons.append("completion of the procedure is not stated")
-        if p.certainty == "asserted" and t in ("completed", "planned") and S.not_done(ctx):
-            reasons.append("the words say it was not done / declined / deferred")
+        ev = S.procedure_event(ctx)
+        if t == "completed" and not S.completion_supported_at(u_text, a, b):
+            why = ev["note"] if ev and ev["note"] else "no completion at this visit"
+            reasons.append(f"completion at this visit is not stated ({why})")
+        if p.certainty == "asserted" and t in ("completed", "planned") and ev and ev["certainty"] == "negated":
+            reasons.append(f"the words say it was not done ({ev['note']})")
+        if t in ("current", "planned") and ev and ev["temporality"] == "historical":
+            reasons.append(f"{t} but the words say it was done before ({ev['note']})")
         adj["span"] = (ctx_a, ctx_b)
     if cat == "imaging_interpretation":
         if t == "current" and not S.interpretation_supported(ctx):

@@ -113,6 +113,31 @@ class TranscriptStore:
         if seg.corrects and seg.corrects != seg.id:
             self.hidden[seg.corrects] = seg.id
 
+    # --- snapshot / restore: the WHOLE state, including what the draft's safety issues are built from
+    def to_dict(self) -> dict:
+        return {"segments": [self.segments[k].model_dump() for k in sorted(self.segments, key=self.arrival.get)],
+                "arrival": dict(self.arrival), "hidden": dict(self.hidden),
+                "ignored": [i.model_dump() for i in self.ignored], "revision": self.revision, "received": self.received,
+                "n": self._n, "history": {k: list(v) for k, v in self.history.items()},
+                "notes": [dict(n) for n in self.notes]}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "TranscriptStore":
+        """Rebuild exactly (no re-adding through add(): that would re-judge segments and could lose a conflict)."""
+        st = cls()
+        for seg in d["segments"]:
+            sg = Segment(**seg)
+            st.segments[sg.id] = sg
+        st.arrival = {k: int(v) for k, v in d["arrival"].items()}
+        if set(st.arrival) != set(st.segments):
+            raise ValueError("snapshot arrival order does not match its segments")
+        st.hidden = dict(d["hidden"])
+        st.ignored = [Ignored(**i) for i in d["ignored"]]
+        st.revision, st.received, st._n = int(d["revision"]), int(d["received"]), int(d["n"])
+        st.history = {k: list(v) for k, v in d["history"].items()}
+        st.notes = [dict(n) for n in d["notes"]]
+        return st
+
     def clear(self):
         self.segments.clear(); self.arrival.clear(); self.hidden.clear(); self.ignored.clear()
         self.history.clear(); self.notes.clear()

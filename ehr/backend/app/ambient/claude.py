@@ -40,7 +40,7 @@ TIMEOUT_S = float(os.environ.get("AMBIENT_TIMEOUT_S", "60"))
 STRUCTURES = sorted(L.STRUCT)
 
 PROMPT = f"""You read part of an ophthalmology visit: a conversation between a physician, the patient, and sometimes a
-technician, family member or interpreter. Each utterance is given as  u<N> [<speaker label>]: <words>.
+technician, nurse, family member or interpreter. Each utterance is given as  u<N> [<speaker label>]: <words>.
 Speaker labels come from the recording system. Never change, guess or infer a speaker. "unknown" stays unknown.
 
 Return the clinically relevant facts stated in the TARGET utterances only (context utterances are for understanding).
@@ -51,8 +51,12 @@ Rules:
 4. certainty: negated for denials/absent findings ("no flashes", "no fluid"); uncertain for hedged words (possibly,
    I think, maybe, likely, can't rule out) or unclear speech; else asserted.
 5. temporality: historical (past events, prior visits, "last year"), current (today's findings/complaints),
-   planned (decided future action), hypothetical (conditional or "we might"), completed (a procedure done today).
-6. Exam findings (category exam_finding) only from physician statements about today's exam; structure must be one of
+   planned (decided future action), hypothetical (conditional or "we might"), completed (a procedure done at THIS
+   visit). A procedure is completed only when the words say it was done at this visit; "almost", "was going to",
+   declined, canceled, scheduled, recommended, done last week / in 2022 / by another doctor or clinic are NOT completed
+   (historical for past procedures). "today" elsewhere in the sentence does not make an earlier event current.
+6. Exam findings (category exam_finding) only from physician statements about today's exam (a nurse's or technician's
+   description is still reported with its own speaker label; the system keeps it out of the note); structure must be one of
    {", ".join(STRUCTURES)}. Measurements: measure iop, va_cc, va_sc or va (type not said); value as spoken in digits.
 7. relayed=true when the speaker repeats what someone else reported ("you said your right eye is blurry").
 8. Medications: med_name, med_action (start, continue, stop, change, reported_use, adherence_issue), med_sig only as spoken.
