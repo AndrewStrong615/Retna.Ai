@@ -1,0 +1,55 @@
+# Encounter workspace: signing readiness and redesign
+
+Companion to `ehr/web/ENCOUNTER_WORKSPACE.md` (kept here so this change stays inside the workspace folders).
+
+**Defect.** The screen could show "Nothing flagged", "Ready to sign" and "Fix before signing: at least one ICD-10 diagnosis is needed to bill" at once, with Review & sign enabled;
+the server then refused (422) and the screen still said Ready. Reproduced before the change on a dry AMD visit (the mock parser codes no diagnosis) and on a routine visit after the
+physician removed the last ICD code (`before/billing_*` screenshots). Cause: three independent sources (server review items, the scribe's `/process` problems, the sign refusal) each
+drove part of the screen, and nothing re-evaluated billing after an edit.
+
+**Fix: one readiness model** (`lib/encounter/readiness.ts`, pure, no imports). Every blocker is a `Req` in one of five groups: `state` (not provider, no draft, draft being made,
+newer draft/version, save in flight or failed), `review` (open server review items), `clinical` (no assessment), `billing` (at least one ICD-10; ICD/CPT/modifier formats; <= 4 modifiers,
+<= 12 diagnoses: the same rules as backend `scribe.check`, re-run on the live note after every edit) and `server` (problems the server reported). `ready` = no blocker; the action bar,
+the review panel title, the sign button and the sign dialog's confirm button all read the same object, so "Ready" and a blocker can no longer be shown together.
+- Server problems are bound to a snapshot of what they were about (billing rows for scribe problems; findings + billing + orders + medications + follow-up + recalls for a sign refusal).
+  While that content is unchanged they block; once it changes they move to "checked again when you sign" (never permanently blocking a corrected draft). A refusal that names nothing
+  the screen can fix offers "Nothing to change here: check again when I sign" (explicit click). Server texts a live rule already covers are not shown twice; unknown texts are never dropped.
+- Direct fixes, never an automatic code: "Restore H25.13" (a code the physician removed), "Use <code> · <problem>" for diagnoses already on the patient's problem list, "Enter a code"
+  (typed ICD-10, format-checked, eye chosen), "Write the assessment", "Go to first" in the action bar. Nothing is inserted until the physician clicks.
+- The server stays the final authority: `/sign` re-checks everything; its 409/422 answer becomes a `server` blocker.
+
+**Layout.** One header (identity, age, DOB, reason, allergies, status, timer) with one measurement strip (VA sc/cc, IOP, pupils, dilation; "not recorded" in amber italics, never blank)
+and one "Since <date>" change line. Left: patient context as plain sections (hideable). Centre: review items and requirements first, then the exam as one OD | OS table (unexamined
+fields hatched and labelled "not examined"; sources behind "Show sources"), then Assessment | Plan, follow-up with "Completed by this visit" next to it, then codes/Rx/orders folded
+(opened automatically when billing needs something). Right: dictation (collapses to a 2-line transcript once a draft exists; "Conversation" shown as not available, no fake ambient
+capture) and imaging grouped by kind + eye, current study first with "Compare with <date>", earlier ones on a timeline; no automated image reading; every image protection kept.
+Removed: the layout bar, duplicate resume/saved lines, the separate sign-rejected banner (now inside the review panel), per-cell source lines. Palette: neutral ink, one teal accent,
+OD blue / OS violet, amber = needs attention, red = stop; no gradients; 40 px controls (44 px on touch).
+
+**Measurements** (`e2e/encounter_ux.js`, same synthetic encounter, before = old build, after = this build; automation, NOT physician time):
+
+| | before | after |
+|---|---|---|
+| Routine visit after dictation | 3 clicks, 0 keys | 3 clicks, 0 keys |
+| Discrepancy + correction | 5 clicks, 5 keys | 5 clicks, 5 keys |
+| Exam values visible without scrolling, 1920 / 1568 / 1366 / 1194 / 834 / 200% zoom | 4 / 2 / 0 / 0 / 0 / 0 | 8 / 8 / 6 / 8 / 8 / 0 |
+| Exam values visible when the draft appears (1568) | 6 | 12 |
+| Exam table top (1568) | 876 px | 401 px |
+| Page height (1568) | 1716 px | 1259 px |
+| Billing defect (both scenarios) | Ready + "Nothing flagged" + sign enabled + 422 | "1 item to resolve: 1 billing requirement", sign disabled, fixes offered |
+| Edit to "Saved" / input to frame / failed save to saved | 1292 / 30 / 136 ms | 1291 / 31 / 124 ms |
+
+Assessment moved down (exam first): 586 -> 773 px at 1568. At 200% zoom the exam is still below the fold.
+
+**Backend capabilities that would remove client mirroring** (not built: backend is out of scope here):
+1. The physician-draft review (`GET/PUT /encounters/{id}/physician-draft`) should return `scribe.check` problems for the saved content, so billing readiness comes from the server
+   instead of rules mirrored in `readiness.ts` (visit code and laterality-by-procedure rules need the coding resource and are only checked at sign).
+2. An ICD-10 search endpoint (description -> codes), so "Enter a code" can suggest beyond the patient's problem list.
+3. The claim code-set check (`claim_warnings`) exposed before sign.
+
+**Remaining limits.** No real microphone or ambient capture here; the visit code is not editable on this screen; a server refusal about unchanged content needs an explicit "check again"
+click; billing rules are mirrored and could drift from `scribe.check` (unit tests pin them); problem-list suggestions may include codes unrelated to today's visit (the physician chooses).
+Tests: `e2e/readiness_unit.mjs` (22, `node e2e/readiness_unit.mjs`), `e2e/encounter_readiness_real.js` (27: dry AMD fixed by a problem-list code and by a typed code; removed code restored;
+server visit-code refusal re-checked after an edit; server recall refusal re-checked by the button; no assessment), `e2e/encounter_a11y.js` (axe WCAG 2.1 A/AA on 4 states + keyboard walk;
+needs axe-core: `AXE_PATH=<path to axe.min.js>`).
+

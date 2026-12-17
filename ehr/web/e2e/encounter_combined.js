@@ -600,7 +600,8 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   // ===== V. round 7: the follow-up boxes are locked while a signature is on its way (workspace), at three screen sizes =====
   // The real POST /sign is held; the physician then tries every way to change the boxes. What is shown, the saved working copy, the request that
   // was sent, the signed record and the real recall status must all be the choice that was on screen when sign was pressed.
-  const showCtx = async (p) => { if (await p.locator('[data-testid=open-context]').isVisible()) await p.click('[data-testid=open-context]'); await p.waitForSelector('label:has-text("Completed by this visit") input'); };
+  // the redesigned workspace keeps the boxes next to the follow-up field in the note, so the drawer is only opened when they are not on the page
+  const showCtx = async (p) => { if (!(await p.locator('label:has-text("Completed by this visit") input').first().isVisible().catch(() => false)) && await p.locator('[data-testid=open-context]').isVisible()) await p.click('[data-testid=open-context]'); await p.waitForSelector('label:has-text("Completed by this visit") input'); };
   const hideCtx = async (p) => { if (await p.locator('[role=dialog][aria-label="Patient context"]').count()) await p.click('[role=dialog][aria-label="Patient context"] >> text=Close'); };
   const lastWork = (E) => { const r = sql(`SELECT content->'fulfilled_recalls' AS v FROM physician_drafts WHERE encounter_id = ${lit(E)} ORDER BY revision DESC LIMIT 1`)[0]?.v; return typeof r === 'string' ? JSON.parse(r) : r ?? null; };
   const hammer = async (p) => {   // every way a person or a script could flip the boxes

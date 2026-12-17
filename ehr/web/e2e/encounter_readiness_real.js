@@ -83,7 +83,7 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
   let s = await screen();
   check(notReady(s), `S1 dry AMD: NOT ready; no "Ready to sign" or "Nothing flagged" anywhere on screen; Review & sign disabled (title "${s.title}")`);
   check(/billing requirement/.test(s.reason) && s.reqs.includes('add_diagnosis'), `S1: the action bar names the billing requirement ("${s.reason}") and the panel offers the fix`);
-  check((s.text.match(/at least one ICD-10 diagnosis/gi) || []).length === 0 && /Add at least one ICD-10 diagnosis/.test(s.text), 'S1: one clear instruction, not the raw server message next to "Ready"');
+  check(!/is needed to bill/.test(s.text) && /Add at least one ICD-10 diagnosis/.test(s.text), 'S1: one clear instruction, not the raw server message next to "Ready"');
   check(await page.$eval('#extras', (d) => d.open) && await page.locator('[data-testid=no-dx]').count() === 1, 'S1: the codes section opened by itself and says no diagnosis code is there');
   await page.screenshot({ path: `${SHOTS}/readiness_1_dry_amd_blocked.png` });
   check(signPosts.length === 0, 'S1: no signature request was sent while a known blocker existed');
@@ -99,7 +99,7 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
   // ---- Scenario 1b: same, the physician types a code instead ------------------------------------------------------------------
   const E1b = await mkE('dry AMD typed'); await open(E1b); await structure(DRY_AMD);
   await page.click('[data-testid=add-dx-open]');
-  check(await page.evaluate(() => document.activeElement?.id) === 'add-dx-code', 'S1b: "Enter a code" puts the cursor in the code box');
+  check(await page.waitForFunction(() => document.activeElement?.id === 'add-dx-code', null, { timeout: 3000 }).then(() => true).catch(() => false), 'S1b: "Enter a code" puts the cursor in the code box');
   await page.keyboard.type('h35.3131'); await page.fill('[data-testid=add-dx-desc]', 'Nonexudative AMD, bilateral, early dry stage');
   await page.click('[data-testid=add-dx]'); await saved(); await ready();
   check((await screen()).ready, 'S1b: a typed code (format checked, upper-cased) clears the requirement');

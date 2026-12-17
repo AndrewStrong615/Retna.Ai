@@ -23,10 +23,9 @@ export function Context({ enc, open, provider, editable, fulfil, setFulfil, conf
       <section aria-labelledby="ctx-med"><h3 id="ctx-med">Medications <span className="n">{ctx.medications.length || ""}</span></h3>
         {ctx.medications.length ? ctx.medications.map((m: any) => <div key={m.med_id} className="item">{m.name} {EYE(m.eye)} <span className="muted">{m.sig}</span><div className="src">{m.source} · {day(m.recorded_at)}</div></div>) : <p className="muted">None recorded.</p>}
       </section>
-      {ctx.recalls.length > 0 && <section aria-labelledby="ctx-fu"><h3 id="ctx-fu">Follow-ups due</h3>
-        {ctx.recalls.map((r: any) => <div key={r.recall_id} className="item">{r.reason || "follow-up"} <div className="src">due {day(r.due_on)} · {r.status}</div>
-          {open && provider && <label className="tick"><input type="checkbox" disabled={!editable} checked={!!fulfil?.has(r.recall_id)}
-            onChange={() => { const g = new Set(fulfil ?? []); g.has(r.recall_id) ? g.delete(r.recall_id) : g.add(r.recall_id); setFulfil(g); }} /> Completed by this visit</label>}</div>)}
+      {/* while the provider documents, "completed by this visit" sits next to the follow-up field in the note (Note.tsx), once */}
+      {ctx.recalls.length > 0 && !(open && provider) && <section aria-labelledby="ctx-fu"><h3 id="ctx-fu">Follow-ups due</h3>
+        {ctx.recalls.map((r: any) => <div key={r.recall_id} className="item">{r.reason || "follow-up"} <div className="src">due {day(r.due_on)} · {r.status}</div></div>)}
       </section>}
       {ctx.open_tasks.length > 0 && <section aria-labelledby="ctx-open"><h3 id="ctx-open">Open items</h3>
         {ctx.open_tasks.map((t: any) => <div key={t.task_id} className="item">{t.title} <div className="src">{t.role} · {day(t.created_at)}</div></div>)}

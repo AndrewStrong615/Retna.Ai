@@ -59,7 +59,7 @@ async function apiLogin(seeded) { const email = own(seeded); const r = await api
   await page.fill('#tx', 'Macula OU drusen. Assessment: dry AMD OU. Plan: return 6 months.'); await page.click('[data-testid=structure]');
   await page.waitForSelector('[data-testid=requirement]', { timeout: 20000 }); await page.waitForTimeout(1000);
   results.push(await scan('billing requirement'));
-  await page.click('[data-testid=add-dx-open]'); await page.keyboard.type('H35.3131'); await page.fill('[data-testid=add-dx-desc]', 'Nonexudative AMD'); await page.click('[data-testid=add-dx]');
+  await page.click('[data-testid=add-dx-open]'); await page.waitForFunction(() => document.activeElement?.id === 'add-dx-code'); await page.keyboard.type('H35.3131'); await page.fill('[data-testid=add-dx-desc]', 'Nonexudative AMD'); await page.click('[data-testid=add-dx]');
   await page.waitForSelector('[data-testid=ready]', { timeout: 20000 }); await page.click('[data-testid=review-sign]'); await page.waitForSelector('[data-testid=sign-dialog]');
   results.push(await scan('sign dialog', '[data-testid=sign-dialog]'));
   // keyboard: the sign dialog takes focus, Escape closes it and focus returns to the button that opened it

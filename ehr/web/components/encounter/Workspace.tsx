@@ -53,7 +53,7 @@ function Inner({ id }: { id: string }) {
   useEffect(() => { const ws = wsRef.current, h = ws?.querySelector<HTMLElement>(".head"); if (!ws || !h) return;
     const ro = new ResizeObserver(() => ws.style.setProperty("--headh", (getComputedStyle(h).position === "sticky" ? h.offsetHeight : 0) + "px")); ro.observe(h); return () => ro.disconnect(); });
   const [sheet, setSheet] = useState<null | "context" | "side">(null);
-  const wide = useMedia("(min-width: 1500px)"), mid = useMedia("(min-width: 1100px)");
+  const wide = useMedia("(min-width: 1440px)"), mid = useMedia("(min-width: 1100px)");
   const listening = dict.status === "listening";
   const { tm, setListening } = w;
 

@@ -11,7 +11,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { EXAM, isEmpty, KIND_WORDS, type Findings, type Note } from "@/lib/encounter/model";
 import { icdFormatOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
-import { EYE } from "@/components/Shell";
+import { day, EYE } from "@/components/Shell";
 import { EyeB } from "./Header";
 
 type E = ReturnType<typeof useEncounter>;
@@ -83,6 +83,11 @@ export function NoteColumn({ w }: { w: E }) {
         </div>
         <div className="fu"><label htmlFor="fu" className="flabel">Follow-up</label>
           <input id="fu" value={note.follow_up ?? ""} placeholder="e.g. return 6 weeks" disabled={!editable} onChange={(e) => upd((n) => ({ ...n, follow_up: e.target.value || null }))} onBlur={w.flush} /></div>
+        {(w.enc?.context?.recalls ?? []).length > 0 && <div className="recalls" role="group" aria-label="Follow-ups due">
+          <span className="flabel">Follow-ups due</span>
+          {w.enc.context.recalls.map((r: any) => <label key={r.recall_id} className="tick"><input type="checkbox" disabled={!editable} checked={!!w.fulfil?.has(r.recall_id)}
+            onChange={() => { const g = new Set(w.fulfil ?? []); g.has(r.recall_id) ? g.delete(r.recall_id) : g.add(r.recall_id); w.setFulfil(g); }} />
+            <span>{r.reason || "follow-up"} <span className="src">due {day(r.due_on)}</span> · Completed by this visit</span></label>)}</div>}
       </section>
 
       <details ref={codesRef} className={"sec extras" + (billingBlocked ? " need" : "")} id="extras" data-testid="codes" open={codesOpen} onToggle={(e) => setCodesOpen((e.target as HTMLDetailsElement).open)}>
@@ -102,7 +107,7 @@ export function NoteColumn({ w }: { w: E }) {
           <div className="rowx"><input id="add-dx-code" data-testid="add-dx-code" value={dx.code} placeholder="ICD-10 code, e.g. H35.3131" aria-label="ICD-10 code" onChange={(e) => setDx({ ...dx, code: e.target.value })} style={{ maxWidth: 210 }}
               aria-invalid={dx.code.trim() !== "" && !icdFormatOk(dx.code.trim().toUpperCase())} />
             <input data-testid="add-dx-desc" value={dx.description} placeholder="Description" aria-label="Diagnosis description" onChange={(e) => setDx({ ...dx, description: e.target.value })} onKeyDown={(e) => e.key === "Enter" && addTyped()} style={{ flex: 1, minWidth: 160 }} />
-            <select value={dx.eye} aria-label="Eye" onChange={(e) => setDx({ ...dx, eye: e.target.value })} style={{ width: 84 }}>{["OD", "OS", "OU", "NA"].map((x) => <option key={x}>{x}</option>)}</select>
+            <select value={dx.eye} aria-label="Diagnosis eye" onChange={(e) => setDx({ ...dx, eye: e.target.value })} style={{ width: 84 }}>{["OD", "OS", "OU", "NA"].map((x) => <option key={x}>{x}</option>)}</select>
             <button onClick={addTyped} disabled={!dxOk} data-testid="add-dx">Add</button></div>
           {dx.code.trim() !== "" && !icdFormatOk(dx.code.trim().toUpperCase()) && <p className="bad small">Not an ICD-10-CM code format (letter, two characters, optional dot and up to four more).</p>}
         </div>}

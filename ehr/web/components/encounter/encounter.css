@@ -3,7 +3,7 @@
    (12 / 13 / 15 / 17 / 20), tabular numbers for measurements, teal only for actions, amber only for "needs you", red only for
    "blocked / allergy / failed". OD is always blue and left (or first); OS always violet and right (or second). */
 .ws {
-  --ink: #0f1b2a; --ink2: #3d4c5c; --muted: #536475; --faint: #6b7a8a; --line: #e2e7ed; --line2: #eef1f4; --canvas: #f5f7f9; --surface: #fff;
+  --ink: #0f1b2a; --ink2: #3d4c5c; --muted: #536475; --faint: #586776; --line: #e2e7ed; --line2: #eef1f4; --canvas: #f5f7f9; --surface: #fff;
   --teal: #0f766e; --teal-dark: #0b5c56; --teal-tint: #e6f4f1;
   --od: #1d4ed8; --od-bg: #e8efff; --os: #6d28d9; --os-bg: #f1eaff; --ou: #0b5c56; --ou-bg: #e6f4f1;
   --amber: #8a4b08; --amber-bg: #fff6e0; --amber-line: #e9be5c; --red: #b42318; --red-bg: #fdeceb; --red-line: #f1a9a3; --green: #0e6b3a; --green-bg: #e6f5ec;
@@ -130,7 +130,7 @@
 .ws table.exam td { padding: 2px 4px; border-bottom: 1px solid var(--line2); vertical-align: top; }
 .ws table.exam input { min-height: 34px; padding: 4px 8px; border-color: transparent; background: transparent; font-size: 15px; width: 100%; }
 .ws table.exam input:hover:not(:disabled) { border-color: var(--line); background: var(--surface); }
-.ws table.exam input::placeholder { color: #9a6a1f; font-style: italic; font-size: 13px; opacity: 1; }
+.ws table.exam input::placeholder { color: #855512; font-style: italic; font-size: 13px; opacity: 1; }
 .ws table.exam td.empty input { background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(233, 190, 92, .10) 6px 7px); }
 .ws table.exam .hot { border-color: var(--amber-line) !important; background: var(--amber-bg) !important; }
 .ws table.exam input.edited, .ws .ap textarea.edited { border-color: rgba(15, 118, 110, .45); background: var(--teal-tint); }
@@ -212,3 +212,6 @@
 /* short screens (laptops at 768 px, 200% zoom): the header scrolls with the page instead of taking a third of the height */
 @media (max-height: 700px) { .ws .head { position: static; } .ws .col { top: 10px; max-height: calc(100vh - 96px); } }
 @media (prefers-reduced-motion: reduce) { .ws *, .ws *::before { transition: none !important; animation: none !important; } }
+.ws .recalls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 10px; }
+.ws .recalls .flabel { margin: 0; } .ws .recalls .tick { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink); min-height: 36px; }
+.ws .recalls .tick input { width: 20px; height: 20px; min-height: 20px; }
