@@ -65,7 +65,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
           <h2>Sign this note?</h2>
           <p className="muted small" style={{ marginTop: 2 }}>{w.enc.last_name}, {w.enc.first_name} · DOB {w.enc.dob} · visit {w.enc.date_of_service}</p>
           <dl className="signsum">
-            <dt>Diagnoses</dt><dd data-testid="sum-dx">{n.billing.icd10_codes.length ? n.billing.icd10_codes.map((d) => <div key={d.code}><b className="code">{d.code}</b> {d.description} {d.eye && d.eye !== "NA" && <EyeB eye={d.eye} />}</div>) : <span className="bad">none</span>}</dd>
+            <dt>Diagnoses</dt><dd data-testid="sum-dx">{n.billing.icd10_codes.length ? n.billing.icd10_codes.map((d) => <div key={d.code}><b className="code">{d.code}</b> {d.description} {d.eye && d.eye !== "NA" && <EyeB eye={d.eye} />}{w.fromHistory.includes(d.code) && <span className="warn small" data-testid="sum-dx-history"> · added by you from the problem list</span>}</div>) : <span className="bad">none</span>}</dd>
             <dt>Assessment</dt><dd>{n.findings.assessment_text || <span className="bad">none</span>}</dd>
             {n.findings.plan_text && <><dt>Plan</dt><dd>{n.findings.plan_text}</dd></>}
             {n.medications.length > 0 && <><dt>Prescriptions</dt><dd>{n.medications.map((m, i) => <div key={i}>{m.name} {m.eye !== "NA" && <EyeB eye={m.eye} />} {m.sig}</div>)}</dd></>}
@@ -75,6 +75,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
           </dl>
           <p className="muted small">{w.rows.filter((x) => x.state === "confirmed").length} flagged item(s) confirmed by you · {w.edits} correction{w.edits === 1 ? "" : "s"}.
             {r.recheck.length > 0 && ` The server will re-check ${r.recheck.length} earlier problem${r.recheck.length > 1 ? "s" : ""}.`} The server checks the note again; if anything is still open it will refuse and tell you.</p>
+          {!r.ready && !submitting && <p className="warn" role="status" data-testid="dialog-blocked">Cannot sign yet: {r.headline}</p>}
           <div className="row" style={{ justifyContent: "flex-end" }}>
             <button onClick={() => setDlg(false)}>Back to note</button>
             <button className="primary" data-autofocus disabled={submitting || !r.ready} onClick={() => { setDlg(false); w.doSign(); }} data-testid="confirm-sign">Sign</button></div>

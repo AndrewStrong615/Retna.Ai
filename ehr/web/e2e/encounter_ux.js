@@ -66,7 +66,7 @@ function png(n, seed) {
   execFileSync('python3', ['-c', `import sys; sys.path.insert(0,'.'); from tests.test_imaging import png; open(sys.argv[1],'wb').write(png(${seed}, 256))`, path.join(tmp, n)], { cwd: path.join(__dirname, '..', '..', 'backend') });
   return fs.readFileSync(path.join(tmp, n));
 }
-const SIZES = [['1920x1080', 1920, 1080, 1], ['1568x1003', 1568, 1003, 1], ['1366x768', 1366, 768, 1], ['1194x834', 1194, 834, 1], ['834x1194', 834, 1194, 1], ['zoom200_1920x1080', 960, 540, 2]];
+const SIZES = [['1920x1080', 1920, 1080, 1], ['1568x1003', 1568, 1003, 1], ['1568x900', 1568, 900, 1], ['1366x768', 1366, 768, 1], ['1194x834', 1194, 834, 1], ['834x1194', 834, 1194, 1], ['834x1112', 834, 1112, 1], ['zoom200_1920x1080', 960, 540, 2]];
 const ROUTINE = 'Lids OU normal. Conjunctiva OU white and quiet. Cornea OU clear. Lens OU 1+ NS. Macula OU flat. Nerve OU cup to disc 0.4. Assessment: cataract OU, not visually significant. Plan: return 1 year.';
 const HEDGED = 'Lens OS possible 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: return 6 months.';
 const DRY_AMD = 'Lids OU normal. Lens OU 1+ NS. Macula OU drusen with RPE changes. Assessment: dry age-related macular degeneration OU, stable. Plan: AREDS2 vitamins, Amsler grid daily, return 6 months.';

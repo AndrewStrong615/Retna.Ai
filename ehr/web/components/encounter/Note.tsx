@@ -28,7 +28,9 @@ function Source({ k, note, baseline, edited }: { k: string; note: Note; baseline
 const FIELD_RX = /^[a-z_]+_(od|os)$|^(eom|assessment_text|plan_text)$/;
 const STATE_WORDS: Record<string, string> = { confirmed: "Confirmed", reopened: "Changed since you confirmed: confirm again", checking: "Checking your latest edit…" };
 const GROUP_WORDS: Record<string, string> = { billing: "Billing", clinical: "Required", server: "Server", review: "Review", state: "" };
-const label = (f: string) => f.replace(/_(od|os)$/, (_, e) => " " + e.toUpperCase()).replace(/_/g, " ");
+// list fields arrive as e.g. "procedures[67028-rt#1]": shown as "procedure 67028-RT"
+const LIST = /^(procedures|diagnostics|medications|orders)\[([^\]#]+)(?:#\d+)?\]$/;
+const label = (f: string) => LIST.test(f) ? f.replace(LIST, (_, k, v) => `${k.replace(/s$/, "")} ${v.toUpperCase()}`) : f.replace(/_(od|os)$/, (_, e) => " " + e.toUpperCase()).replace(/_/g, " ");
 
 export function NoteColumn({ w }: { w: E }) {
   const { note, baseline, setField, upd, editable } = w;
@@ -103,7 +105,7 @@ export function NoteColumn({ w }: { w: E }) {
             <td><button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, icd10_codes: n.billing.icd10_codes.filter((_, j) => j !== i) } }))} data-testid="remove-dx" aria-label={`Remove ${d.code}`}>Remove</button></td></tr>)}
         </tbody></table>
         {editable && <div className="adddx" role="group" aria-label="Add a diagnosis code">
-          {problems.length > 0 && <div className="picks"><span className="muted small">From the problem list:</span> {problems.map((p) => <button key={p.problem_id} className="pick" onClick={() => w.addDiagnosis({ code: p.code, description: p.description, eye: p.eye ?? "NA" })} data-testid="pick-dx">+ {p.code} {p.description}{p.eye && p.eye !== "NA" ? ` ${p.eye}` : ""}</button>)}</div>}
+          {problems.length > 0 && <HistoryPicks problems={problems} w={w} />}
           <div className="rowx"><input id="add-dx-code" data-testid="add-dx-code" value={dx.code} placeholder="ICD-10 code, e.g. H35.3131" aria-label="ICD-10 code" onChange={(e) => setDx({ ...dx, code: e.target.value })} style={{ maxWidth: 210 }}
               aria-invalid={dx.code.trim() !== "" && !icdFormatOk(dx.code.trim().toUpperCase())} />
             <input data-testid="add-dx-desc" value={dx.description} placeholder="Description" aria-label="Diagnosis description" onChange={(e) => setDx({ ...dx, description: e.target.value })} onKeyDown={(e) => e.key === "Enter" && addTyped()} style={{ flex: 1, minWidth: 160 }} />
@@ -116,8 +118,9 @@ export function NoteColumn({ w }: { w: E }) {
         <table className="codes"><tbody>
           <tr><td className="code">{note.billing.visit_code.code}</td><td>{note.billing.visit_code.description}</td><td className="muted">visit</td><td /></tr>
           {note.billing.procedures.map((p, i) => <tr key={"p" + i}><td className="code">{p.code}</td><td>{p.description}</td>
-            <td><select value={p.modifiers[0] ?? ""} aria-label={`Laterality modifier for ${p.code}`} disabled={!editable} onChange={(e) => upd((n) => ({ ...n, billing: { ...n.billing, procedures: n.billing.procedures.map((x, j) => j === i ? { ...x, modifiers: e.target.value ? [e.target.value] : [] } : x) } }))}>
-              <option value="">no modifier</option><option value="RT">-RT</option><option value="LT">-LT</option><option value="50">-50</option></select></td>
+            <td><select id={`proc-side-${i}`} value={sideValue(p.modifiers)} aria-label={`Laterality modifier for ${p.code}, line ${i + 1}`} disabled={!editable} onChange={(e) => upd((n) => ({ ...n, billing: { ...n.billing, procedures: n.billing.procedures.map((x, j) => j === i ? { ...x, modifiers: e.target.value ? [e.target.value] : [] } : x) } }))}>
+              <option value="">no modifier</option><option value="RT">-RT</option><option value="LT">-LT</option><option value="50">-50</option>
+                {sideValue(p.modifiers) === "mixed" && <option value="mixed" disabled>{p.modifiers.map((m) => "-" + m).join(" ")} (choose one)</option>}</select></td>
             <td><button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, procedures: n.billing.procedures.filter((_, j) => j !== i) } }))}>Remove</button></td></tr>)}
           {note.billing.diagnostics.map((d, i) => <tr key={"d" + i}><td className="code">{d.code}</td><td>{d.description}</td><td className="muted">imaging</td>
             <td><button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, diagnostics: n.billing.diagnostics.filter((_, j) => j !== i) } }))}>Remove</button></td></tr>)}
@@ -179,11 +182,12 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
               </>}
             </div>
           </div>); })}
-      {reqs.map((b) => <Requirement key={b.id} b={b} w={w} onCodes={onCodes} problems={problems} missingBase={missingBase} />)}
+      {reqs.filter((b) => !(rejected && b.group === "server")).map((b, i, all) => <Requirement key={b.id} b={b} w={w} onCodes={onCodes} problems={problems} missingBase={missingBase}
+        recheckShown={!!rejected || all.slice(0, i).some((x) => x.fix === "recheck")} />)}
       {rejected && <div className="rejected" role="alert" data-testid="sign-rejected"><b>The server did not sign this note.</b>
         {rejected.code === "review_required" ? <span> {rejected.problems?.length ?? 0} review item{rejected.problems?.length === 1 ? " is" : "s are"} still open (listed above).</span>
           : <ul>{rejected.problems?.map((p) => <li key={p}>{p}</li>)}</ul>}
-        {readiness.blockers.some((b) => b.group === "server") && editable && <button className="link" onClick={w.recheckAtSign} data-testid="recheck">Nothing to change here: check again when I sign</button>}</div>}
+        {readiness.blockers.some((b) => b.fix === "recheck") && editable && <button className="link" onClick={w.recheckAtSign} data-testid="recheck">Nothing to change here: check again when I sign</button>}</div>}
       {readiness.recheck.map((r) => <p key={r.id} className="muted small" data-testid="recheck-item">Reported for an earlier version, checked again when you sign: {r.message}</p>)}
       {mode === "off" && <p className="muted small" style={{ margin: "6px 0 0" }}>The server cannot keep your draft yet, so confirmations are kept on this screen only and the server re-checks everything at Sign.</p>}
       {w.softItems.map((i) => <p key={i.id} className="muted small" style={{ margin: "4px 0 0" }}>Note: {i.message}</p>)}
@@ -191,18 +195,43 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
     </section>);
 }
 
-function Requirement({ b, w, onCodes, problems, missingBase }: { b: Req; w: E; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
+function Requirement({ b, w, onCodes, problems, missingBase, recheckShown }: { b: Req; w: E; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[]; recheckShown: boolean }) {
   const ed = w.editable;
   return (
     <div className="rv req" data-testid="requirement" data-group={b.group} data-fix={b.fix}>
-      <div className="rvbody"><span className={"kind " + b.group}>{GROUP_WORDS[b.group]}</span><div className="msg">{b.message}</div></div>
+      <div className="rvbody"><span className={"kind " + b.group}>{GROUP_WORDS[b.group]}</span><div className="msg">{b.message}</div>
+        {b.fix === "add_diagnosis" && <div className="muted small" data-testid="today-assessment">Today's assessment: {w.note?.findings.assessment_text ? <q>{w.note.findings.assessment_text}</q> : <i>not written yet</i>}</div>}
+        {b.fix === "add_diagnosis" && problems.length > 0 && <HistoryPicks problems={problems} w={w} />}</div>
       <div className="acts">
         {b.fix === "assessment" && <button className="primary" disabled={!ed} onClick={() => { const el = document.getElementById("f-assessment_text"); el?.focus(); el?.scrollIntoView({ block: "center" }); }} data-testid="fix-assessment">Write assessment</button>}
         {b.fix === "add_diagnosis" && <>
-          {missingBase.length > 0 && <button className="primary" disabled={!ed} onClick={w.restoreDiagnoses} data-testid="restore-dx">Restore {missingBase.map((d) => d.code).join(", ")}</button>}
-          {problems.slice(0, 3).map((p) => <button key={p.problem_id} disabled={!ed} onClick={() => w.addDiagnosis({ code: p.code, description: p.description, eye: p.eye ?? "NA" })} data-testid="pick-dx" title="From the chart's problem list">Use {p.code} · {p.description}</button>)}
-          <button disabled={!ed} onClick={() => onCodes("add-dx-code")} data-testid="add-dx-open">Enter a code</button></>}
-        {(b.fix === "codes" || b.fix === "modifier") && <button disabled={!ed} onClick={() => onCodes("extras")} data-testid="open-codes">Open codes</button>}
+          {missingBase.length > 0 && <button className="primary" disabled={!ed} onClick={w.restoreDiagnoses} data-testid="restore-dx" title="Codes the draft made from today's dictation, which you removed">Restore {missingBase.map((d) => d.code).join(", ")} <span className="origin">· today's draft</span></button>}
+          <button className={missingBase.length ? "" : "primary"} disabled={!ed} onClick={() => onCodes("add-dx-code")} data-testid="add-dx-open">Enter a code</button></>}
+        {b.fix === "codes" && <button disabled={!ed} onClick={() => onCodes("extras")} data-testid="open-codes">Open codes</button>}
+        {b.fix === "modifier" && <button disabled={!ed} onClick={() => onCodes(b.field?.startsWith("procedure:") ? "proc-side-" + b.field.slice(10) : "extras")} data-testid="open-codes">{b.field?.startsWith("procedure:") ? "Choose the side" : "Open codes"}</button>}
+        {b.fix === "recheck" && !recheckShown && <button disabled={!ed} onClick={w.recheckAtSign} data-testid="recheck">Dealt with: check again when I sign</button>}
       </div>
+    </div>);
+}
+
+// Diagnoses from the patient's PROBLEM LIST are history (recorded at earlier visits), not today's assessment. They are never
+// ranked or suggested as "the" fix (no clinical matching here); they sit behind one click, each labelled with when it was
+// recorded, and adding one takes a second, deliberate step that says it must apply to TODAY's visit.
+// the select shows the line's real modifiers: one side, none, or a combination that is not a single side (never just the first)
+const sideValue = (mods: string[]) => mods.length === 0 ? "" : mods.length === 1 && ["RT", "LT", "50"].includes(mods[0]) ? mods[0] : "mixed";
+
+function HistoryPicks({ problems, w }: { problems: any[]; w: E }) {
+  const [open, setOpen] = useState(false), [sel, setSel] = useState<any | null>(null);
+  const ed = w.editable;
+  if (!open) return <button className="link small" disabled={!ed} onClick={() => setOpen(true)} data-testid="history-open" aria-expanded={false}>Choose from the problem list ({problems.length}, earlier visits)</button>;
+  return (
+    <div className="history" role="group" aria-label="Problem list diagnoses from earlier visits">
+      <div className="muted small">Problem list · recorded at earlier visits, not today's assessment</div>
+      <ul>{problems.map((p) => <li key={p.problem_id}><button className={"pick" + (sel?.problem_id === p.problem_id ? " on" : "")} aria-pressed={sel?.problem_id === p.problem_id} disabled={!ed}
+        onClick={() => setSel(sel?.problem_id === p.problem_id ? null : p)} data-testid="pick-dx">{p.code} · {p.description}{p.eye && p.eye !== "NA" ? ` ${p.eye}` : ""} <span className="origin">· recorded {String(p.recorded_at ?? "").slice(0, 10) || "earlier"}</span></button></li>)}</ul>
+      {sel && <div className="confirmh" data-testid="history-confirm"><span>Add <b>{sel.code}</b> only if today's assessment supports it.</span>
+        <button className="primary" disabled={!ed} onClick={() => { w.addDiagnosis({ code: sel.code, description: sel.description, eye: sel.eye ?? "NA" }, "history"); setSel(null); setOpen(false); }} data-testid="confirm-history-dx">It applies today: add {sel.code}</button>
+        <button className="link" onClick={() => setSel(null)} data-testid="cancel-history-dx">Cancel</button></div>}
+      {!sel && <button className="link small" onClick={() => setOpen(false)}>Close</button>}
     </div>);
 }

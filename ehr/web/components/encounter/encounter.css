@@ -36,7 +36,7 @@
 .ws :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .ws input:focus, .ws textarea:focus, .ws select:focus { outline: 2px solid var(--focus); outline-offset: 0; border-color: var(--focus); }
 .ws a { color: var(--teal-dark); }
-@media (pointer: coarse) { .ws button, .ws input, .ws select { min-height: 44px; } .ws button.link { min-height: 40px; } }
+@media (pointer: coarse) { .ws button, .ws input, .ws select, .ws table.exam input { min-height: 44px; } .ws button.link { min-height: 40px; } }
 .ws .chip { display: inline-flex; align-items: center; font-size: 13px; padding: 1px 8px; border-radius: 999px; background: var(--canvas); color: var(--ink2); border: 1px solid var(--line); }
 .ws .chip.bad { background: var(--red-bg); color: var(--red); border-color: var(--red-line); font-weight: 600; }
 .ws .chip.warn { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-line); }
@@ -127,8 +127,8 @@
 .ws table.exam thead th:first-child { width: 24%; }
 .ws table.exam th[scope=row] { font-size: 14px; font-weight: 500; color: var(--ink2); padding: 0 6px; border-bottom: 1px solid var(--line2); }
 .ws table.exam tr.seg th { font-size: 11px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--faint); padding: 8px 6px 2px; border-bottom: 0; text-align: left; }
-.ws table.exam td { padding: 2px 4px; border-bottom: 1px solid var(--line2); vertical-align: top; }
-.ws table.exam input { min-height: 34px; padding: 4px 8px; border-color: transparent; background: transparent; font-size: 15px; width: 100%; }
+.ws table.exam td { padding: 1px 4px; border-bottom: 1px solid var(--line2); vertical-align: top; }
+.ws table.exam input { min-height: 32px; padding: 3px 8px; border-color: transparent; background: transparent; font-size: 15px; width: 100%; }
 .ws table.exam input:hover:not(:disabled) { border-color: var(--line); background: var(--surface); }
 .ws table.exam input::placeholder { color: #855512; font-style: italic; font-size: 13px; opacity: 1; }
 .ws table.exam td.empty input { background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(233, 190, 92, .10) 6px 7px); }
@@ -137,7 +137,7 @@
 .ws table.exam input:disabled { color: var(--ink); opacity: 1; }
 .ws .ap { display: grid; grid-template-columns: 1fr; gap: 12px; }
 @container (min-width: 600px) { .ws .ap { grid-template-columns: 1fr 1fr; } }
-.ws .ap textarea { min-height: 88px; max-height: 260px; field-sizing: content; font-size: 15.5px; line-height: 1.45; resize: vertical; }
+.ws .ap textarea { min-height: 64px; max-height: 260px; field-sizing: content; font-size: 15.5px; line-height: 1.45; resize: vertical; }
 .ws .ap textarea.hot { border-color: var(--amber-line); background: var(--amber-bg); }
 .ws .fu { display: flex; align-items: center; gap: 10px; margin-top: 10px; } .ws .fu .flabel { margin: 0; white-space: nowrap; } .ws .fu input { flex: 1; min-width: 160px; }
 
@@ -215,3 +215,10 @@
 .ws .recalls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 10px; }
 .ws .recalls .flabel { margin: 0; } .ws .recalls .tick { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink); min-height: 36px; }
 .ws .recalls .tick input { width: 20px; height: 20px; min-height: 20px; }
+.ws .origin { color: var(--muted); font-weight: 400; }
+.ws button.primary .origin { color: inherit; opacity: .85; }
+.ws .history { margin-top: 8px; border-left: 2px solid var(--line); padding-left: 10px; }
+.ws .history ul { list-style: none; margin: 4px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ws .history .pick { text-align: left; width: 100%; justify-content: flex-start; border-radius: 6px; font-weight: 500; padding: 6px 10px; }
+.ws .history .pick.on { border-color: var(--amber-line); background: var(--amber-bg); }
+.ws .confirmh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; }

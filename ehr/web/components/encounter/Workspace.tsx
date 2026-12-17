@@ -109,7 +109,9 @@ function Inner({ id }: { id: string }) {
               : <div className="col rail"><div className="railbar"><span className="lbl">Patient context</span><button className="link" onClick={() => setHideL(true)} aria-pressed={true} data-testid="toggle-context">Hide</button></div>{ctx}</div>}
             {center}<div className="col rcol">{right}</div></div>
           : mid ? <div className="grid2">{center}<div className="col rcol">{right}</div></div>
-            : <>{w.open && <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} />}{center}</>}
+            : <>{/* one column (tablet portrait, 200% zoom): dictation comes first only until there is a draft; then the exam leads and the transcript follows */}
+              {w.open && !w.note && <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} />}{center}
+              {w.open && w.note && <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} />}</>}
         {wide && <p className="muted small classic"><a href={link(`/visit?id=${id}&view=classic`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Open the classic visit screen</a></p>}
         {sheet && <div className={"sheet" + (!mid ? " bottom" : "")} role="dialog" aria-modal="true" aria-label={sheet === "context" ? "Patient context" : "Imaging"} onKeyDown={(e) => e.key === "Escape" && setSheet(null)}>
           <div><button onClick={() => setSheet(null)} autoFocus style={{ marginBottom: 8 }}>Close</button>{sheet === "context" ? ctx : <EncounterImaging patientId={enc.patient_id} encounterId={enc.encounter_id} />}</div></div>}

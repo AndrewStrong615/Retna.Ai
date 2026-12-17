@@ -11,11 +11,18 @@ drove part of the screen, and nothing re-evaluated billing after an edit.
 newer draft/version, save in flight or failed), `review` (open server review items), `clinical` (no assessment), `billing` (at least one ICD-10; ICD/CPT/modifier formats; <= 4 modifiers,
 <= 12 diagnoses: the same rules as backend `scribe.check`, re-run on the live note after every edit) and `server` (problems the server reported). `ready` = no blocker; the action bar,
 the review panel title, the sign button and the sign dialog's confirm button all read the same object, so "Ready" and a blocker can no longer be shown together.
-- Server problems are bound to a snapshot of what they were about (billing rows for scribe problems; findings + billing + orders + medications + follow-up + recalls for a sign refusal).
-  While that content is unchanged they block; once it changes they move to "checked again when you sign" (never permanently blocking a corrected draft). A refusal that names nothing
-  the screen can fix offers "Nothing to change here: check again when I sign" (explicit click). Server texts a live rule already covers are not shown twice; unknown texts are never dropped.
-- Direct fixes, never an automatic code: "Restore H25.13" (a code the physician removed), "Use <code> · <problem>" for diagnoses already on the patient's problem list, "Enter a code"
-  (typed ICD-10, format-checked, eye chosen), "Write the assessment", "Go to first" in the action bar. Nothing is inserted until the physician clicks.
+- Server problems (review round 2): the side-modifier message ("procedure X needs exactly one of -RT / -LT / -50") marks code X as a lateral procedure for the rest of the visit,
+  and EVERY line with that code is then checked live and on its own (`sideReqs`: {RT, LT, 50} ∩ modifiers must have exactly one element, as `scribe.check`); one blocker per invalid
+  line ("line 2 of 2 with this code"), so a valid 67028-RT never hides an invalid 67028, reordering changes nothing, and a removed line that comes back is checked again. Any other
+  server message keeps blocking until the physician deliberately chooses "check again when I sign" or the server answers again (new draft or new refusal); an unrelated edit never
+  clears it (round 1 cleared it on any edit: that was the gap). Server texts a live rule already covers are not shown twice; unknown texts are never dropped.
+- Direct fixes, never an automatic code: "Restore H25.13 · today's draft" (a code the draft made from TODAY's dictation and the physician removed), "Enter a code" (typed ICD-10,
+  format-checked, eye chosen), "Choose the side" (focuses that procedure line's side), "Write the assessment", "Go to first" in the action bar.
+- Problem-list diagnoses (review round 2) are history, not today's assessment. The missing-code requirement quotes today's assessment and does NOT offer problem-list codes as the fix:
+  they sit behind "Choose from the problem list (n, earlier visits)", unranked (no clinical matching in the browser), each labelled "recorded <date>". Picking one adds nothing; a
+  second step says "Add <code> only if today's assessment supports it" with "It applies today: add <code>" or Cancel. The sign summary marks such codes "added by you from the
+  problem list". The same two-step picker is used in the codes section.
+- The sign dialog shows "Cannot sign yet: <headline>" whenever readiness drops while it is open (its Sign button follows the same `ready`).
 - The server stays the final authority: `/sign` re-checks everything; its 409/422 answer becomes a `server` blocker.
 
 **Layout.** One header (identity, age, DOB, reason, allergies, status, timer) with one measurement strip (VA sc/cc, IOP, pupils, dilation; "not recorded" in amber italics, never blank)
@@ -46,6 +53,16 @@ Assessment moved down (exam first): 586 -> 773 px at 1568. At 200% zoom the exam
    instead of rules mirrored in `readiness.ts` (visit code and laterality-by-procedure rules need the coding resource and are only checked at sign).
 2. An ICD-10 search endpoint (description -> codes), so "Enter a code" can suggest beyond the patient's problem list.
 3. The claim code-set check (`claim_warnings`) exposed before sign.
+
+**Readiness audit (review round 2).** Every path to "Ready to sign" goes through `readinessOf`; tested: refusal then unrelated edit (still blocked: unit + S3), duplicate billing
+lines (unit + S6 on the real server), remove/restore diagnoses (unit + S2), unresolved review items (unit + combined), stale revisions and other windows (combined T/U, S8: a newer
+version saved while the sign dialog is open is refused, nothing signed), failed autosave and delayed answers (combined: sign blocked while unsaved), sign retries and double clicks
+(encounter_real), lost authorization (encounter_real session expiry), server rules the browser cannot know (S6: the first refusal is the server's; the screen then blocks).
+Known gap: problems from a refused signature live in the page only; after a reload they are gone until the server refuses again (the server still refuses: nothing is signed).
+
+**More backend capabilities** (review round 2): (4) the coding set's lateral-procedure list (today the browser learns a code is lateral only from a server message); (5) an
+authoritative "does this diagnosis fit today's assessment / encounter" check, if wanted, belongs in the backend's coding review, not in browser text matching; (6) refusal problems
+stored with the working draft, so they survive a reload.
 
 **Remaining limits.** No real microphone or ambient capture here; the visit code is not editable on this screen; a server refusal about unchanged content needs an explicit "check again"
 click; billing rules are mirrored and could drift from `scribe.check` (unit tests pin them); problem-list suggestions may include codes unrelated to today's visit (the physician chooses).

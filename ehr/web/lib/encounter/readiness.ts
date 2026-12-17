@@ -7,9 +7,10 @@
 //   1. the review: the server's open items (or the draft's, on a server without working drafts) and "assessment missing";
 //   2. billing requirements: a small mirror of the format rules in the backend's scribe.check() that need no coding
 //      table (ICD-10 present, code formats, modifier counts, at most 12 diagnoses), re-evaluated on every edit;
-//   3. problems the server itself reported (the draft's `problems` from /process, or a refused signature), each bound to
-//      the content it was reported about: while that content is unchanged it blocks; once the physician changes it, it is
-//      shown as "re-checked when you sign" and no longer blocks, so a corrected draft is never held back by a stale message.
+//   3. problems the server itself reported (the draft's `problems` from /process, or a refused signature). The side-modifier
+//      rule is re-checked live on every procedure line; any other message blocks until the physician deliberately marks it
+//      "check again when I sign" (one click, never automatic) or the server answers again, so a known blocker never vanishes
+//      because an unrelated field was edited, and a corrected draft is never held back for good.
 // Pure functions, no React, no imports at run time (tested with plain node: e2e/readiness_unit.mjs).
 import type { Note } from "./model";
 
@@ -54,25 +55,47 @@ export const canon = (v: unknown): string => v === undefined ? "null" : v === nu
 export const snapshotOf = (n: Note, scope: "billing" | "content", fulfilled: string[] = []) =>
   scope === "billing" ? canon(n.billing) : canon([n.findings, n.billing, n.orders, n.medications, n.follow_up ?? null, [...fulfilled].sort()]);
 
+// The side rule ("procedure X needs exactly one of -RT / -LT / -50") is about EVERY line with that code, never about "the"
+// line: a note can bill the same procedure twice (both eyes, or a duplicate). The server message names only the code, and
+// it tells us that code is a lateral procedure in the coding set in force; from then on each occurrence is checked on its
+// own, live, exactly as scribe.check does ({RT, LT, 50} ∩ modifiers must have one element). A valid line never hides an
+// invalid one with the same code, reordering changes nothing, and a removed line that comes back is checked again.
+export const sideOk = (mods: string[]) => new Set(mods.filter((m) => m === "RT" || m === "LT" || m === "50")).size === 1;
+export const lateralCodes = (problems: ServerProblem[]) => new Set(problems.map((p) => SIDE.exec(p.text.trim())?.[1]).filter((c): c is string => !!c));
+export function sideReqs(n: Note, lateral: Set<string>): Req[] {
+  const out: Req[] = [];
+  const procs = n.billing.procedures;
+  for (const code of lateral) {
+    const lines = procs.map((p, i) => ({ p, i })).filter((x) => x.p.code === code);
+    lines.forEach(({ p, i }, k) => {
+      if (sideOk(p.modifiers)) return;
+      const which = lines.length > 1 ? ` (line ${k + 1} of ${lines.length} with this code)` : "";
+      const now = p.modifiers.length ? `has ${p.modifiers.map((m) => "-" + m).join(" ")}` : "has no side";
+      out.push({ id: `billing:side:${code}:${k + 1}`, group: "billing", fix: "modifier", code, field: `procedure:${i}`,
+        message: `Procedure ${code}${which} ${now}. It needs exactly one of -RT, -LT or -50.` });
+    });
+  }
+  return out;
+}
+
+// Other server messages cannot be re-derived here, so they keep blocking until the physician deliberately says they have
+// dealt with them ("check again when I sign", which marks them RECHECK) or the server sends a fresh answer (a new draft or
+// a new refusal replaces them). Editing an unrelated field never makes one disappear. The snapshot only tells the screen
+// whether the note changed since the message was reported, so it can say so.
+export const RECHECK = "(re-check at sign)";
 export function serverProblemReqs(n: Note | null, problems: ServerProblem[], fulfilled: string[] = []): { blockers: Req[]; recheck: Req[] } {
   const blockers: Req[] = [], recheck: Req[] = [];
   if (!n) return { blockers, recheck };
+  blockers.push(...sideReqs(n, lateralCodes(problems)));
   const seen = new Set<string>();
   for (const p of problems) {
     const text = p.text.trim();
-    if (!text || seen.has(text) || COVERED.some((r) => r.test(text))) continue;
+    if (!text || seen.has(text) || COVERED.some((r) => r.test(text)) || SIDE.test(text)) continue;
     seen.add(text);
-    const side = SIDE.exec(text);
-    const group: Group = p.from === "draft" || side ? "billing" : "server";
-    if (side) {   // laterality modifier: re-checkable here (the procedure is gone, or has exactly one side modifier now)
-      const proc = n.billing.procedures.find((x) => x.code === side[1]);
-      if (!proc || proc.modifiers.filter((m) => m === "RT" || m === "LT" || m === "50").length === 1) continue;
-      blockers.push({ id: `billing:side:${side[1]}`, group, fix: "modifier", code: side[1], message: `Procedure ${side[1]} needs exactly one of -RT, -LT or -50.` });
-      continue;
-    }
-    const req: Req = { id: `server:${text}`, group, fix: "codes", message: text };
-    if (snapshotOf(n, p.scope, fulfilled) === p.snapshot) blockers.push(req);
-    else recheck.push({ ...req, fix: "recheck", message: text });
+    const group: Group = p.from === "draft" ? "billing" : "server";
+    if (p.snapshot === RECHECK) { recheck.push({ id: `server:${text}`, group, fix: "recheck", message: text }); continue; }
+    const changed = snapshotOf(n, p.scope, fulfilled) !== p.snapshot;
+    blockers.push({ id: `server:${text}`, group, fix: "recheck", message: text + (changed ? " (You have edited the note since. If that fixed it, choose “check again when I sign”.)" : "") });
   }
   return { blockers, recheck };
 }
