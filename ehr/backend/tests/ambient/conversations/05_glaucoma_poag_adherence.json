@@ -1,0 +1,133 @@
+{
+ "topic": "glaucoma",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-005",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "technician",
+    "text": "Pressures 22 right and 19 left.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "patient",
+    "text": "I've been using the latanoprost but I ran out about a week ago.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Right optic nerve cup to disc 0.7 with inferior thinning.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "Left nerve cup to disc 0.6, healthy rim.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "Your visual field test shows an early superior defect in the right eye, stable compared to last year.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "s6",
+    "speaker": "physician",
+    "text": "Your open-angle glaucoma is not controlled in the right eye.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   },
+   {
+    "id": "s7",
+    "speaker": "physician",
+    "text": "Continue latanoprost one drop at bedtime in both eyes.",
+    "start_ms": 18000,
+    "end_ms": 20500,
+    "final": true
+   },
+   {
+    "id": "s8",
+    "speaker": "physician",
+    "text": "Start timolol twice a day in the right eye.",
+    "start_ms": 21000,
+    "end_ms": 23500,
+    "final": true
+   },
+   {
+    "id": "s9",
+    "speaker": "physician",
+    "text": "See you in 3 months.",
+    "start_ms": 24000,
+    "end_ms": 26500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "findings": {
+   "optic_nerve_od": "0.7",
+   "optic_nerve_os": "0.6"
+  },
+  "facts": [
+   {
+    "category": "measurement",
+    "field": "iop_od",
+    "value": "22",
+    "source": "technician_reported"
+   },
+   {
+    "category": "medication",
+    "field": "latanoprost",
+    "source": "patient_reported",
+    "med_action": "adherence_issue"
+   },
+   {
+    "category": "imaging_interpretation",
+    "eye": "OD"
+   },
+   {
+    "category": "prescription",
+    "field": "timolol",
+    "eye": "OD",
+    "med_action": "start"
+   },
+   {
+    "category": "prescription",
+    "field": "latanoprost",
+    "eye": "OU",
+    "med_action": "continue"
+   }
+  ],
+  "medications": [
+   {
+    "name": "latanoprost",
+    "eye": "OU",
+    "sig_contains": "at bedtime"
+   },
+   {
+    "name": "timolol",
+    "eye": "OD",
+    "sig_contains": "twice a day"
+   }
+  ],
+  "billing_diagnostics": [
+   "92083"
+  ]
+ }
+}

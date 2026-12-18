@@ -1,0 +1,90 @@
+{
+ "topic": "historical comparisons",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-022",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "physician",
+    "text": "You had a retinal tear lasered in the right eye two years ago.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "physician",
+    "text": "Today the right periphery is flat with good laser scars.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Last year your pressure was 24 in the right eye.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "technician",
+    "text": "Pressure today is 17 in the right eye.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "Retina is stable after the old tear. Return in 1 year.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   }
+  ],
+  "context": {
+   "baseline": {
+    "iop_od": 17
+   }
+  }
+ },
+ "expect": {
+  "facts": [
+   {
+    "category": "ocular_history",
+    "eye": "OD",
+    "temporality": "historical"
+   },
+   {
+    "category": "measurement",
+    "value": "24",
+    "temporality": "historical"
+   },
+   {
+    "category": "measurement",
+    "field": "iop_od",
+    "value": "17",
+    "temporality": "current"
+   }
+  ],
+  "findings": {
+   "periphery_od": "flat with good laser scars"
+  },
+  "no_facts": [
+   {
+    "category": "procedure",
+    "temporality": "completed"
+   }
+  ],
+  "billing_procedures": [],
+  "issues_absent": [
+   {
+    "kind": "contradiction",
+    "field": "iop_od"
+   }
+  ]
+ }
+}

@@ -1,0 +1,233 @@
+{
+  "$defs": {
+    "EncounterContext": {
+      "additionalProperties": false,
+      "description": "Optional facts the EHR already holds. Used to compare, never overwritten by the ambient draft.",
+      "properties": {
+        "baseline": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "description": "technician values on file, e.g. iop_od, va_cc_os, chief_complaint",
+          "title": "Baseline",
+          "type": "object"
+        },
+        "date_of_service": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "ISO date, for the coding rules in force",
+          "title": "Date Of Service"
+        },
+        "deid": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "first_name / last_name / dob (ISO) to mask before any provider call",
+          "title": "Deid",
+          "type": "object"
+        },
+        "patient_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "opaque id of the patient this encounter belongs to. An identity resolution must name it; a session without one cannot be resolved (fail closed).",
+          "title": "Patient Id"
+        },
+        "physician_entered": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Exam fields the physician typed; kept as typed",
+          "title": "Physician Entered",
+          "type": "object"
+        }
+      },
+      "title": "EncounterContext",
+      "type": "object"
+    },
+    "Segment": {
+      "additionalProperties": false,
+      "description": "One piece of transcript as the speech engine produced it.",
+      "properties": {
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "speech-recognition confidence, if the engine gives one",
+          "title": "Confidence"
+        },
+        "corrects": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "id of an earlier segment this one replaces",
+          "title": "Corrects"
+        },
+        "end_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Ms"
+        },
+        "final": {
+          "default": true,
+          "description": "false = provisional (still being recognised); never used for the draft",
+          "title": "Final",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "stable id; the same id sent again replaces the earlier text",
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "revision": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "(1.1) version of THIS segment's text, increasing with each re-recognition; a lower or equal revision never replaces a higher one",
+          "title": "Revision"
+        },
+        "seq": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "sender's order number, used when timestamps are missing",
+          "title": "Seq"
+        },
+        "speaker": {
+          "default": "unknown",
+          "description": "who spoke, as labelled upstream; 'unknown' when not reliable",
+          "enum": [
+            "physician",
+            "patient",
+            "technician",
+            "nurse",
+            "family",
+            "interpreter",
+            "other",
+            "unknown"
+          ],
+          "title": "Speaker",
+          "type": "string"
+        },
+        "start_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start Ms"
+        },
+        "text": {
+          "maxLength": 5000,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ],
+      "title": "Segment",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "context": {
+      "$ref": "#/$defs/EncounterContext"
+    },
+    "encounter_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Encounter Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "enum": [
+        "1.0",
+        "1.1",
+        "1.2"
+      ],
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "segments": {
+      "items": {
+        "$ref": "#/$defs/Segment"
+      },
+      "maxItems": 5000,
+      "title": "Segments",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "encounter_id"
+  ],
+  "title": "TranscriptInput",
+  "type": "object"
+}

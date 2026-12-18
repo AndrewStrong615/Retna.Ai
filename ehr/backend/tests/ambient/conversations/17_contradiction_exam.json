@@ -1,0 +1,69 @@
+{
+ "topic": "contradictory findings",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-017",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "physician",
+    "text": "Right optic nerve cup is 0.4.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "patient",
+    "text": "Is that normal?",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "It's within the normal range.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "Right nerve cup looks 0.6 on this view.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "Your glaucoma suspect status is stable. See you in 6 months.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "findings_absent": [
+   "optic_nerve_od"
+  ],
+  "issues": [
+   {
+    "kind": "contradiction",
+    "field": "optic_nerve_od",
+    "blocking": true
+   }
+  ],
+  "facts": [
+   {
+    "category": "exam_finding",
+    "field": "optic_nerve_od",
+    "status": "contradicted"
+   }
+  ]
+ }
+}

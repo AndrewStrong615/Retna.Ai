@@ -1,0 +1,92 @@
+{
+ "topic": "pediatric ophthalmology / red eye",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-012",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "family",
+    "text": "She woke up with goopy discharge and both eyes are red.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "physician",
+    "text": "Conjunctiva is injected in both eyes with follicles.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Corneas are clear.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "This looks like conjunctivitis.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "Use Polytrim one drop four times a day in both eyes for 7 days.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "s6",
+    "speaker": "physician",
+    "text": "Make sure everyone washes their hands, and keep her home until the discharge stops.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "facts": [
+   {
+    "category": "symptom",
+    "field": "discharge",
+    "source": "family_reported"
+   },
+   {
+    "category": "assessment",
+    "field": "conjunctivitis"
+   }
+  ],
+  "findings": {
+   "conjunctiva_od": "injected",
+   "conjunctiva_os": "injected"
+  },
+  "no_facts": [
+   {
+    "category": "procedure"
+   }
+  ],
+  "billing_procedures": [],
+  "findings_more": {
+   "cornea_od": "clear",
+   "cornea_os": "clear"
+  },
+  "medications": [
+   {
+    "name": "polymyxin-trimethoprim",
+    "eye": "OU",
+    "sig_contains": "four times a day"
+   }
+  ]
+ }
+}

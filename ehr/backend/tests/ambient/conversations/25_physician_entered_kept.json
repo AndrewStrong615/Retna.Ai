@@ -1,0 +1,41 @@
+{
+ "topic": "physician edits are never overwritten",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-025",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "physician",
+    "text": "Right macula has a few small drusen.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "physician",
+    "text": "Intermediate dry macular degeneration in the right eye. Follow up in 6 months.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   }
+  ],
+  "context": {
+   "physician_entered": {
+    "macula_od": "early drusen typed by MD"
+   }
+  }
+ },
+ "expect": {
+  "findings": {
+   "macula_od": "early drusen typed by MD"
+  },
+  "issues": [
+   {
+    "kind": "physician_entered_kept",
+    "field": "macula_od"
+   }
+  ]
+ }
+}

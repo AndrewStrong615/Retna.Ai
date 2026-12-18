@@ -1,0 +1,84 @@
+{
+ "topic": "macular degeneration / injection visit",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-002",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "physician",
+    "text": "Okay, all done. The Eylea injection in the left eye went well.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "patient",
+    "text": "That wasn't too bad. Will I need another one?",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "If the fluid comes back we might consider switching to Vabysmo down the road.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "Make sure you call us if you have pain or your vision drops.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "Let's see you back in 8 weeks.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "facts": [
+   {
+    "category": "procedure",
+    "temporality": "completed",
+    "eye": "OS",
+    "value_contains": "Eylea"
+   },
+   {
+    "category": "procedure",
+    "temporality": "hypothetical",
+    "value_contains": "Vabysmo"
+   },
+   {
+    "category": "patient_instruction"
+   }
+  ],
+  "no_facts": [
+   {
+    "category": "symptom",
+    "field": "eye pain"
+   }
+  ],
+  "billing_procedures": [
+   {
+    "code": "67028",
+    "modifiers": [
+     "LT"
+    ]
+   }
+  ],
+  "orders": [],
+  "follow_up_contains": "8 weeks"
+ }
+}

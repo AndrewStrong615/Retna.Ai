@@ -1,0 +1,86 @@
+{
+ "topic": "interpreter and family",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-024",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "interpreter",
+    "text": "She says the left eye has been blurry and has floaters for one week.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "family",
+    "text": "She is allergic to penicillin.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Left vitreous has a PVD, and the left periphery is flat with no tears.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "This is a posterior vitreous detachment in the left eye.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "Call us right away if you see a curtain or more flashes.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "s6",
+    "speaker": "physician",
+    "text": "Follow up in 4 weeks.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "facts": [
+   {
+    "category": "symptom",
+    "field": "floaters",
+    "source": "interpreter_reported",
+    "eye": "OS"
+   },
+   {
+    "category": "allergy",
+    "field": "penicillin",
+    "source": "family_reported"
+   },
+   {
+    "category": "patient_instruction"
+   }
+  ],
+  "no_facts": [
+   {
+    "category": "symptom",
+    "field": "curtain or shadow"
+   }
+  ],
+  "findings": {
+   "vitreous_os": "pvd",
+   "periphery_os": "no tears"
+  }
+ }
+}

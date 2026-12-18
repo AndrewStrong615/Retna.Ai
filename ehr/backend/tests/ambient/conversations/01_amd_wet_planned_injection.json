@@ -1,0 +1,165 @@
+{
+ "topic": "macular degeneration / retina follow-up",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-001",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "physician",
+    "text": "Hi Mrs. Example, good to see you again. How was the drive in?",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "patient",
+    "text": "Fine, traffic was bad. My right eye has been blurry for about two weeks.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Any flashes or a curtain over your vision?",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "patient",
+    "text": "No.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "technician",
+    "text": "Pressures were 15 in the right and 16 in the left.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "s6",
+    "speaker": "physician",
+    "text": "Now the right eye. The macula has a few drusen and some subretinal fluid.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   },
+   {
+    "id": "s7",
+    "speaker": "physician",
+    "text": "Left macula is dry with scattered drusen.",
+    "start_ms": 18000,
+    "end_ms": 20500,
+    "final": true
+   },
+   {
+    "id": "s8",
+    "speaker": "physician",
+    "text": "Today's OCT of the right eye shows new subretinal fluid compared to last visit.",
+    "start_ms": 21000,
+    "end_ms": 23500,
+    "final": true
+   },
+   {
+    "id": "s9",
+    "speaker": "physician",
+    "text": "This is wet macular degeneration in the right eye.",
+    "start_ms": 24000,
+    "end_ms": 26500,
+    "final": true
+   },
+   {
+    "id": "s10",
+    "speaker": "physician",
+    "text": "We will do an Eylea injection in the right eye today.",
+    "start_ms": 27000,
+    "end_ms": 29500,
+    "final": true
+   },
+   {
+    "id": "s11",
+    "speaker": "physician",
+    "text": "See you back in 4 weeks.",
+    "start_ms": 30000,
+    "end_ms": 32500,
+    "final": true
+   }
+  ],
+  "context": {
+   "baseline": {
+    "iop_od": 15,
+    "iop_os": 17
+   }
+  }
+ },
+ "expect": {
+  "findings": {
+   "macula_od": "subretinal fluid",
+   "macula_os": "scattered drusen"
+  },
+  "findings_absent": [
+   "lens_od",
+   "optic_nerve_od",
+   "periphery_od"
+  ],
+  "facts": [
+   {
+    "category": "symptom",
+    "field": "blurred vision",
+    "eye": "OD",
+    "source": "patient_reported",
+    "value_contains": "two weeks"
+   },
+   {
+    "category": "symptom",
+    "field": "flashes",
+    "certainty": "negated",
+    "source": "patient_reported"
+   },
+   {
+    "category": "measurement",
+    "field": "iop_os",
+    "value": "16",
+    "source": "technician_reported",
+    "status": "contradicted"
+   },
+   {
+    "category": "imaging_interpretation",
+    "eye": "OD",
+    "temporality": "current",
+    "notes_contains": "comparison"
+   },
+   {
+    "category": "procedure",
+    "temporality": "planned",
+    "eye": "OD",
+    "value_contains": "Eylea"
+   }
+  ],
+  "issues": [
+   {
+    "kind": "contradiction",
+    "field": "iop_os"
+   }
+  ],
+  "orders": [
+   {
+    "kind": "procedure",
+    "eye": "OD"
+   }
+  ],
+  "billing_procedures": [],
+  "icd10": [
+   "H35.3211"
+  ],
+  "follow_up_contains": "4 weeks"
+ }
+}

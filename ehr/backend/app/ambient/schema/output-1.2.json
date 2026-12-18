@@ -1,0 +1,1617 @@
+{
+  "$defs": {
+    "Billing": {
+      "additionalProperties": false,
+      "properties": {
+        "diagnostics": {
+          "items": {
+            "$ref": "#/$defs/Code"
+          },
+          "title": "Diagnostics",
+          "type": "array"
+        },
+        "icd10_codes": {
+          "items": {
+            "$ref": "#/$defs/Diagnosis"
+          },
+          "title": "Icd10 Codes",
+          "type": "array"
+        },
+        "ncci_flags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Ncci Flags",
+          "type": "array"
+        },
+        "procedures": {
+          "items": {
+            "$ref": "#/$defs/Code"
+          },
+          "title": "Procedures",
+          "type": "array"
+        },
+        "visit_code": {
+          "$ref": "#/$defs/Code"
+        }
+      },
+      "required": [
+        "visit_code",
+        "procedures",
+        "diagnostics",
+        "icd10_codes",
+        "ncci_flags"
+      ],
+      "title": "Billing",
+      "type": "object"
+    },
+    "Code": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "modifiers": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Modifiers",
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "description",
+        "modifiers"
+      ],
+      "title": "Code",
+      "type": "object"
+    },
+    "Diagnosis": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "eye": {
+          "enum": [
+            "OD",
+            "OS",
+            "OU",
+            "NA"
+          ],
+          "title": "Eye",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "description",
+        "eye"
+      ],
+      "title": "Diagnosis",
+      "type": "object"
+    },
+    "Evidence": {
+      "properties": {
+        "field": {
+          "title": "Field",
+          "type": "string"
+        },
+        "quote": {
+          "title": "Quote",
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "quote"
+      ],
+      "title": "Evidence",
+      "type": "object"
+    },
+    "EvidenceRef": {
+      "properties": {
+        "end_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "End Ms"
+        },
+        "quote": {
+          "description": "exact words of that segment (de-identified when a provider produced the fact)",
+          "title": "Quote",
+          "type": "string"
+        },
+        "segment_id": {
+          "title": "Segment Id",
+          "type": "string"
+        },
+        "speaker": {
+          "enum": [
+            "physician",
+            "patient",
+            "technician",
+            "nurse",
+            "family",
+            "interpreter",
+            "other",
+            "unknown"
+          ],
+          "title": "Speaker",
+          "type": "string"
+        },
+        "start_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Start Ms"
+        }
+      },
+      "required": [
+        "segment_id",
+        "quote",
+        "speaker"
+      ],
+      "title": "EvidenceRef",
+      "type": "object"
+    },
+    "Exam": {
+      "additionalProperties": false,
+      "properties": {
+        "anterior_chamber_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Anterior Chamber Od"
+        },
+        "anterior_chamber_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Anterior Chamber Os"
+        },
+        "assessment_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Assessment Text"
+        },
+        "conjunctiva_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conjunctiva Od"
+        },
+        "conjunctiva_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Conjunctiva Os"
+        },
+        "cornea_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cornea Od"
+        },
+        "cornea_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cornea Os"
+        },
+        "eom": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eom"
+        },
+        "iris_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Iris Od"
+        },
+        "iris_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Iris Os"
+        },
+        "lens_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lens Od"
+        },
+        "lens_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lens Os"
+        },
+        "lids_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lids Od"
+        },
+        "lids_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lids Os"
+        },
+        "macula_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Macula Od"
+        },
+        "macula_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Macula Os"
+        },
+        "optic_nerve_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Optic Nerve Od"
+        },
+        "optic_nerve_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Optic Nerve Os"
+        },
+        "periphery_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Periphery Od"
+        },
+        "periphery_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Periphery Os"
+        },
+        "plan_text": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Plan Text"
+        },
+        "pupils_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pupils Od"
+        },
+        "pupils_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pupils Os"
+        },
+        "vessels_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vessels Od"
+        },
+        "vessels_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vessels Os"
+        },
+        "visual_fields_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visual Fields Od"
+        },
+        "visual_fields_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visual Fields Os"
+        },
+        "vitreous_od": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vitreous Od"
+        },
+        "vitreous_os": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vitreous Os"
+        }
+      },
+      "title": "Exam",
+      "type": "object"
+    },
+    "Fact": {
+      "properties": {
+        "attribution_reliable": {
+          "title": "Attribution Reliable",
+          "type": "boolean"
+        },
+        "category": {
+          "enum": [
+            "chief_complaint",
+            "symptom",
+            "medical_history",
+            "family_history",
+            "ocular_history",
+            "medication",
+            "allergy",
+            "exam_finding",
+            "measurement",
+            "imaging_interpretation",
+            "assessment",
+            "order",
+            "prescription",
+            "procedure",
+            "follow_up",
+            "patient_instruction"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "certainty": {
+          "enum": [
+            "asserted",
+            "negated",
+            "uncertain"
+          ],
+          "title": "Certainty",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "eye": {
+          "anyOf": [
+            {
+              "enum": [
+                "OD",
+                "OS",
+                "OU"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eye"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Exam field (e.g. macula_od) or measurement (iop_od, va_cc_os)",
+          "title": "Field"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "medication": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MedicationDetail"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "notes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        },
+        "source": {
+          "enum": [
+            "physician_statement",
+            "patient_reported",
+            "technician_reported",
+            "nurse_reported",
+            "family_reported",
+            "interpreter_reported",
+            "other_reported",
+            "unattributed"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "status": {
+          "default": "active",
+          "enum": [
+            "active",
+            "superseded",
+            "contradicted"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "superseded_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Superseded By"
+        },
+        "temporality": {
+          "enum": [
+            "current",
+            "historical",
+            "planned",
+            "hypothetical",
+            "completed"
+          ],
+          "title": "Temporality",
+          "type": "string"
+        },
+        "text": {
+          "description": "the statement, in the speaker's words",
+          "title": "Text",
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "required": [
+        "id",
+        "category",
+        "text",
+        "source",
+        "attribution_reliable",
+        "certainty",
+        "temporality",
+        "evidence"
+      ],
+      "title": "Fact",
+      "type": "object"
+    },
+    "IdentityHold": {
+      "properties": {
+        "explanation": {
+          "title": "Explanation",
+          "type": "string"
+        },
+        "fact_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Fact Ids",
+          "type": "array"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "required_action": {
+          "const": "resolve_identity",
+          "default": "resolve_identity",
+          "title": "Required Action",
+          "type": "string"
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolution"
+        },
+        "resolved_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolved At"
+        },
+        "resolved_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolved By"
+        },
+        "spoken_evidence": {
+          "description": "later spoken statements about identity: evidence only",
+          "items": {
+            "type": "string"
+          },
+          "title": "Spoken Evidence",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "open",
+            "resolved",
+            "wrong_patient_confirmed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "warning_in_transcript": {
+          "default": true,
+          "description": "false: the words that opened this hold were revised or removed since; the hold is kept anyway (it is stored apart from the transcript) and covers the whole visit",
+          "title": "Warning In Transcript",
+          "type": "boolean"
+        },
+        "warning_quote": {
+          "description": "the words that opened it",
+          "title": "Warning Quote",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "warning_quote",
+        "explanation"
+      ],
+      "title": "IdentityHold",
+      "type": "object"
+    },
+    "IdentityState": {
+      "properties": {
+        "holds": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/IdentityHold"
+          },
+          "title": "Holds",
+          "type": "array"
+        },
+        "signing_blocked": {
+          "default": false,
+          "description": "true while any hold is open or confirmed wrong: nothing here may be signed",
+          "title": "Signing Blocked",
+          "type": "boolean"
+        },
+        "version": {
+          "default": 0,
+          "description": "counts every identity decision and every newly registered warning of the session: an action or a draft made against an older version is refused or regenerated",
+          "title": "Version",
+          "type": "integer"
+        }
+      },
+      "title": "IdentityState",
+      "type": "object"
+    },
+    "Ignored": {
+      "properties": {
+        "reason": {
+          "enum": [
+            "duplicate",
+            "provisional",
+            "replaced",
+            "no_clinical_content",
+            "stale",
+            "conflict"
+          ],
+          "title": "Reason",
+          "type": "string"
+        },
+        "segment_id": {
+          "title": "Segment Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "segment_id",
+        "reason"
+      ],
+      "title": "Ignored",
+      "type": "object"
+    },
+    "Issue": {
+      "properties": {
+        "blocking": {
+          "title": "Blocking",
+          "type": "boolean"
+        },
+        "evidence": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "fact_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Fact Ids",
+          "type": "array"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "uncertain",
+            "contradiction",
+            "missing",
+            "attribution",
+            "laterality",
+            "incomplete",
+            "low_confidence",
+            "physician_entered_kept",
+            "unsupported_fact",
+            "transcript_revision"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "blocking",
+        "message"
+      ],
+      "title": "Issue",
+      "type": "object"
+    },
+    "MedDraft": {
+      "additionalProperties": false,
+      "properties": {
+        "eye": {
+          "enum": [
+            "OD",
+            "OS",
+            "OU",
+            "NA"
+          ],
+          "title": "Eye",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "sig": {
+          "title": "Sig",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "eye",
+        "sig"
+      ],
+      "title": "MedDraft",
+      "type": "object"
+    },
+    "MedicationDetail": {
+      "properties": {
+        "action": {
+          "enum": [
+            "start",
+            "continue",
+            "stop",
+            "change",
+            "reported_use",
+            "adherence_issue"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "sig": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "frequency/dose words exactly as spoken; null when not said",
+          "title": "Sig"
+        }
+      },
+      "required": [
+        "name",
+        "action"
+      ],
+      "title": "MedicationDetail",
+      "type": "object"
+    },
+    "Order": {
+      "additionalProperties": false,
+      "properties": {
+        "eye": {
+          "enum": [
+            "OD",
+            "OS",
+            "OU",
+            "NA"
+          ],
+          "title": "Eye",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "imaging",
+            "procedure",
+            "referral",
+            "test"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "eye"
+      ],
+      "title": "Order",
+      "type": "object"
+    },
+    "Processing": {
+      "properties": {
+        "cache_hits": {
+          "title": "Cache Hits",
+          "type": "integer"
+        },
+        "elapsed_ms": {
+          "title": "Elapsed Ms",
+          "type": "number"
+        },
+        "extractor_version": {
+          "title": "Extractor Version",
+          "type": "string"
+        },
+        "eye_labels_removed": {
+          "default": 0,
+          "title": "Eye Labels Removed",
+          "type": "integer"
+        },
+        "facts_quarantined": {
+          "default": 0,
+          "title": "Facts Quarantined",
+          "type": "integer"
+        },
+        "input_tokens": {
+          "default": 0,
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "output_tokens": {
+          "default": 0,
+          "title": "Output Tokens",
+          "type": "integer"
+        },
+        "prompt_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prompt Version"
+        },
+        "provider": {
+          "title": "Provider",
+          "type": "string"
+        },
+        "provider_calls": {
+          "default": 0,
+          "title": "Provider Calls",
+          "type": "integer"
+        },
+        "regenerations": {
+          "default": 0,
+          "description": "times the draft was rebuilt because the transcript changed during processing",
+          "title": "Regenerations",
+          "type": "integer"
+        },
+        "segments_received": {
+          "title": "Segments Received",
+          "type": "integer"
+        },
+        "simulated": {
+          "title": "Simulated",
+          "type": "boolean"
+        },
+        "transcript_digest": {
+          "title": "Transcript Digest",
+          "type": "string"
+        },
+        "transcript_revision": {
+          "title": "Transcript Revision",
+          "type": "integer"
+        },
+        "unverified_facts_dropped": {
+          "default": 0,
+          "title": "Unverified Facts Dropped",
+          "type": "integer"
+        },
+        "utterances": {
+          "title": "Utterances",
+          "type": "integer"
+        },
+        "utterances_extracted": {
+          "title": "Utterances Extracted",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "provider",
+        "simulated",
+        "model",
+        "extractor_version",
+        "transcript_revision",
+        "transcript_digest",
+        "segments_received",
+        "utterances",
+        "utterances_extracted",
+        "cache_hits",
+        "elapsed_ms"
+      ],
+      "title": "Processing",
+      "type": "object"
+    },
+    "QuarantinedFact": {
+      "description": "(1.1) A provider fact whose structured value is NOT supported by its own quoted words. Never used in the draft;\nshown so the physician can see what the model claimed and why it was held back.",
+      "properties": {
+        "category": {
+          "title": "Category",
+          "type": "string"
+        },
+        "certainty": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Certainty"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/EvidenceRef"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "eye": {
+          "anyOf": [
+            {
+              "enum": [
+                "OD",
+                "OS",
+                "OU"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Eye"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        },
+        "temporality": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Temporality"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        }
+      },
+      "required": [
+        "id",
+        "category",
+        "reasons",
+        "evidence"
+      ],
+      "title": "QuarantinedFact",
+      "type": "object"
+    },
+    "ReviewItem": {
+      "properties": {
+        "code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code"
+        },
+        "field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "kind": {
+          "enum": [
+            "uncertain",
+            "missing",
+            "contradiction",
+            "unsupported",
+            "laterality"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "message"
+      ],
+      "title": "ReviewItem",
+      "type": "object"
+    },
+    "ScribeResult": {
+      "properties": {
+        "billing": {
+          "$ref": "#/$defs/Billing"
+        },
+        "evidence": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Evidence"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "findings": {
+          "$ref": "#/$defs/Exam"
+        },
+        "follow_up": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Follow Up"
+        },
+        "medications": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/MedDraft"
+          },
+          "title": "Medications",
+          "type": "array"
+        },
+        "orders": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Order"
+          },
+          "title": "Orders",
+          "type": "array"
+        },
+        "review": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ReviewItem"
+          },
+          "title": "Review",
+          "type": "array"
+        }
+      },
+      "required": [
+        "findings",
+        "billing"
+      ],
+      "title": "ScribeResult",
+      "type": "object"
+    },
+    "Sections": {
+      "description": "Fact ids per note section, in time order.",
+      "properties": {
+        "allergies": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allergies",
+          "type": "array"
+        },
+        "assessment": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Assessment",
+          "type": "array"
+        },
+        "chief_complaint": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Chief Complaint",
+          "type": "array"
+        },
+        "examination": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Examination",
+          "type": "array"
+        },
+        "follow_up": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Follow Up",
+          "type": "array"
+        },
+        "history_of_present_illness": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "History Of Present Illness",
+          "type": "array"
+        },
+        "imaging_interpretation": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Imaging Interpretation",
+          "type": "array"
+        },
+        "measurements": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Measurements",
+          "type": "array"
+        },
+        "medical_history": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Medical History",
+          "type": "array"
+        },
+        "medications": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Medications",
+          "type": "array"
+        },
+        "ocular_history": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Ocular History",
+          "type": "array"
+        },
+        "patient_instructions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Patient Instructions",
+          "type": "array"
+        },
+        "pertinent_negatives": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Pertinent Negatives",
+          "type": "array"
+        },
+        "pertinent_positives": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Pertinent Positives",
+          "type": "array"
+        },
+        "plan": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Plan",
+          "type": "array"
+        },
+        "proposed_orders": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Proposed Orders",
+          "type": "array"
+        },
+        "proposed_prescriptions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Proposed Prescriptions",
+          "type": "array"
+        },
+        "reported_for_confirmation": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Reported For Confirmation",
+          "type": "array"
+        }
+      },
+      "title": "Sections",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "attribution": {
+      "items": {
+        "$ref": "#/$defs/Issue"
+      },
+      "title": "Attribution",
+      "type": "array"
+    },
+    "contradictions": {
+      "items": {
+        "$ref": "#/$defs/Issue"
+      },
+      "title": "Contradictions",
+      "type": "array"
+    },
+    "draft_only": {
+      "const": true,
+      "default": true,
+      "title": "Draft Only",
+      "type": "boolean"
+    },
+    "encounter_id": {
+      "title": "Encounter Id",
+      "type": "string"
+    },
+    "facts": {
+      "items": {
+        "$ref": "#/$defs/Fact"
+      },
+      "title": "Facts",
+      "type": "array"
+    },
+    "identity": {
+      "$ref": "#/$defs/IdentityState",
+      "description": "additive in 1.2: wrong-patient holds and their resolution"
+    },
+    "ignored_segments": {
+      "items": {
+        "$ref": "#/$defs/Ignored"
+      },
+      "title": "Ignored Segments",
+      "type": "array"
+    },
+    "omissions": {
+      "items": {
+        "$ref": "#/$defs/Issue"
+      },
+      "title": "Omissions",
+      "type": "array"
+    },
+    "physician_entered_kept": {
+      "items": {
+        "$ref": "#/$defs/Issue"
+      },
+      "title": "Physician Entered Kept",
+      "type": "array"
+    },
+    "problems": {
+      "description": "scribe.check() billing problems",
+      "items": {
+        "type": "string"
+      },
+      "title": "Problems",
+      "type": "array"
+    },
+    "processing": {
+      "$ref": "#/$defs/Processing"
+    },
+    "quarantined_facts": {
+      "items": {
+        "$ref": "#/$defs/QuarantinedFact"
+      },
+      "title": "Quarantined Facts",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "1.2",
+      "default": "1.2",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "scribe_result": {
+      "$ref": "#/$defs/ScribeResult",
+      "description": "compatible with the existing /process draft"
+    },
+    "sections": {
+      "$ref": "#/$defs/Sections"
+    },
+    "uncertainties": {
+      "items": {
+        "$ref": "#/$defs/Issue"
+      },
+      "title": "Uncertainties",
+      "type": "array"
+    }
+  },
+  "required": [
+    "encounter_id",
+    "scribe_result",
+    "facts",
+    "sections",
+    "uncertainties",
+    "contradictions",
+    "omissions",
+    "attribution",
+    "physician_entered_kept",
+    "ignored_segments",
+    "processing"
+  ],
+  "title": "AmbientDraft",
+  "type": "object"
+}

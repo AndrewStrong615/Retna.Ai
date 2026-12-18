@@ -1,0 +1,77 @@
+{
+ "topic": "corrections within a sentence",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-015",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "physician",
+    "text": "Pressure in the right eye is 18, sorry, 16.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "physician",
+    "text": "Left lens 2+ nuclear sclerosis, I mean 3+ nuclear sclerosis.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Sorry, the left vitreous has a PVD.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "It's an early cataract in the left eye. Return in 1 year.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   }
+  ],
+  "context": {
+   "baseline": {
+    "iop_od": 16
+   }
+  }
+ },
+ "expect": {
+  "facts": [
+   {
+    "category": "measurement",
+    "field": "iop_od",
+    "value": "16"
+   },
+   {
+    "category": "exam_finding",
+    "field": "lens_os",
+    "value": "3+ nuclear sclerosis",
+    "notes_contains": "spoken correction"
+   }
+  ],
+  "no_facts": [
+   {
+    "category": "measurement",
+    "value": "18"
+   }
+  ],
+  "findings": {
+   "lens_os": "3+ nuclear sclerosis",
+   "vitreous_os": "pvd"
+  },
+  "issues_absent": [
+   {
+    "kind": "contradiction",
+    "field": "iop_od"
+   }
+  ]
+ }
+}

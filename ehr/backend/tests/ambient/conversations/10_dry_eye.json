@@ -1,0 +1,112 @@
+{
+ "topic": "dry eye",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-010",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "patient",
+    "text": "Both eyes burn and feel gritty, especially at the computer.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "patient",
+    "text": "I use artificial tears maybe twice a day.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Lids show meibomian gland plugging in both eyes.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "This is dry eye disease with meibomian gland dysfunction in both eyes.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "Start warm compresses every night.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "s6",
+    "speaker": "physician",
+    "text": "Start artificial tears four times a day in both eyes.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   },
+   {
+    "id": "s7",
+    "speaker": "physician",
+    "text": "If the dryness doesn't improve, we might add Xiidra.",
+    "start_ms": 18000,
+    "end_ms": 20500,
+    "final": true
+   },
+   {
+    "id": "s8",
+    "speaker": "physician",
+    "text": "Follow up in 3 months.",
+    "start_ms": 21000,
+    "end_ms": 23500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "facts": [
+   {
+    "category": "symptom",
+    "field": "burning",
+    "eye": "OU"
+   },
+   {
+    "category": "medication",
+    "field": "artificial tears",
+    "source": "patient_reported",
+    "med_action": "reported_use"
+   },
+   {
+    "category": "prescription",
+    "field": "lifitegrast",
+    "temporality": "hypothetical"
+   },
+   {
+    "category": "assessment",
+    "field": "dry eye disease"
+   }
+  ],
+  "findings": {
+   "lids_od": "meibomian gland plugging",
+   "lids_os": "meibomian gland plugging"
+  },
+  "medications": [
+   {
+    "name": "artificial tears",
+    "eye": "OU",
+    "sig_contains": "four times a day"
+   }
+  ],
+  "medications_absent": [
+   "lifitegrast"
+  ]
+ }
+}
