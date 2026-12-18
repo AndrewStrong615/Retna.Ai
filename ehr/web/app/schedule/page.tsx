@@ -2,6 +2,7 @@
 // Front desk: the day's appointments, book (find or register the patient), check in.
 // Check-in runs the insurance check and opens the visit for the technician in one step.
 import { useEffect, useState } from "react";
+import { clock } from "@/lib/time";
 import { api, errText, link } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
 import { PatientPicker, type Patient } from "@/components/PatientPicker";
@@ -73,7 +74,7 @@ export default function Schedule() {
         <tbody>
           {rows.map((a) => (
             <tr key={a.appointment_id} className={a.status === "scheduled" && a === rows.find((x) => x.status === "scheduled") ? "sel" : ""}>
-              <td className="mono muted">{new Date(a.starts_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</td>
+              <td className="mono muted">{clock(a.starts_at)}</td>
               <td><a className="nmlink" href={link(`/patient?id=${a.patient_id}`)}>{a.last_name}, {a.first_name}</a></td>
               <td className="muted">{a.reason}</td>
               <td>{a.insurance_active == null ? <span className="pill">checked at check-in</span> : a.insurance_active ? <span className="pill ok">active</span> : <span className="pill bad">not active</span>}</td>

@@ -14,6 +14,7 @@ import { Dictation, phaseOf } from "./Dictation";
 import { EncounterImaging } from "./Imaging";
 import { ActionBar, SaveState, SaveExit } from "./Actions";
 import { SignedView } from "./Signed";
+import { leaveAgreed, setLeaveGuard } from "@/lib/keys";
 import "./encounter.css";
 
 function useMedia(q: string) {
@@ -71,10 +72,12 @@ function Inner({ id }: { id: string }) {
   // Unsaved work is never dropped silently: the browser asks before the page is left (reload, link, close).
   useEffect(() => {
     if (!w.dirty) return;
-    const f = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    const f = (e: BeforeUnloadEvent) => { if (leaveAgreed()) return; e.preventDefault(); e.returnValue = ""; };
     addEventListener("beforeunload", f); return () => removeEventListener("beforeunload", f);
   }, [w.dirty]);
   const confirmLeave = useCallback(() => !w.dirty || confirm(w.mode === "on" ? "Your latest edits are not saved yet. Leave and lose them?" : "You have edits that are not saved on the server. Leave and lose them?"), [w.dirty, w.mode]);
+  // keyboard navigation (J / K, search results) asks the same question before leaving this visit
+  useEffect(() => { setLeaveGuard(confirmLeave); return () => setLeaveGuard(null); }, [confirmLeave]);
 
   if (!w.enc) return <Shell wide><div className="ws">{w.loadError ? <div className="banner2 bad" role="alert" data-testid="load-error"><span>{w.loadError}</span><button onClick={() => w.load()}>Try again</button></div> : <p className="muted">Loading…</p>}</div></Shell>;
   const { enc } = w, phase = phaseOf(w, dict, stopping);

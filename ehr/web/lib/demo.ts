@@ -12,46 +12,157 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toStr
 
 type Row = Record<string, any>;
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row> };
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[] } };
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
 }));
 const PROVIDER = "u-provider";
 
-function fresh(): Db {
-  const db: Db = { patients: [], encounters: [], appointments: [], eligibility: [], allergies: [], medications: [], problems: [],
-    notes: [], tasks: [], recalls: [], claims: [], findings: {} };
-  const pts = [["Ada", "Synthetic", "1957-03-14", "F"], ["Ben", "Placeholder", "1949-11-02", "M"], ["Cleo", "Mockridge", "1968-06-21", "F"],
-    ["Dev", "Fakeworth", "1975-01-30", "M"], ["Eve", "Testova", "1983-09-09", "F"]];
-  pts.forEach(([f, l, d, s], i) => db.patients.push({ patient_id: "p" + i, first_name: f, last_name: l, dob: d, sex: s,
-    phone: `214-555-01${pad(i)}`, insurance_payer_id: "DEMO-PAYER", insurance_member_id: i === 4 ? null : "M-000-" + f, created_at: now() }));
-  const old = addDays(-91).toISOString(), oldDay = ymd(addDays(-91));
-  // Made-up history, so a visit opens "prepared": allergies, problems, medications, a previous signed visit.
-  db.allergies.push({ allergy_id: uid(), patient_id: "p0", substance: "sulfa", reaction: "rash", severity: "moderate", source: "frontdesk", recorded_at: old });
-  db.problems.push({ problem_id: uid(), patient_id: "p0", code: "H40.1130", description: "Primary open-angle glaucoma, stage unspecified", eye: "OU", status: "active", source: "signed visit", recorded_at: old },
-    { problem_id: uid(), patient_id: "p1", code: "J45.909", description: "Asthma", eye: "NA", status: "active", source: "technician", recorded_at: old },
-    { problem_id: uid(), patient_id: "p1", code: "H35.3221", description: "Exudative AMD with active CNV", eye: "OS", status: "active", source: "signed visit", recorded_at: old });
-  db.medications.push({ med_id: uid(), patient_id: "p0", name: "latanoprost 0.005%", eye: "OU", sig: "1 drop qHS", status: "active", erx_status: "n/a", source: "signed visit", recorded_at: old },
-    { med_id: uid(), patient_id: "p1", name: "Albuterol inhaler", eye: "NA", sig: "as needed", status: "active", erx_status: "n/a", source: "technician", recorded_at: old });
-  const prev = { encounter_id: uid(), patient_id: "p0", provider_id: PROVIDER, date_of_service: oldDay, status: "billed", chief_complaint: "glaucoma follow-up",
-    created_at: old, signed_at: old, intake_done_at: old, physician_seconds: 52, edits: 1, uncertain_count: 0 };
-  db.encounters.push(prev);
-  db.findings[prev.encounter_id] = { iop_od: 19, iop_os: 18, va_sc_od: "20/25", va_sc_os: "20/30", optic_nerve_od: "0.6 cup, intact rim", optic_nerve_os: "0.65 cup, intact rim",
-    assessment_text: "POAG OU, stable", plan_text: "continue latanoprost OU qHS, return 3 months" };
-  db.notes.push({ note_id: uid(), encounter_id: prev.encounter_id, version: 1, kind: "signed", content: { findings: db.findings[prev.encounter_id] }, created_at: old, transcript: null });
-  db.recalls.push({ recall_id: uid(), patient_id: "p0", due_on: ymd(addDays(-1)), reason: "POAG OU, stable", status: "due", created_at: old });
-  // Today: three appointments; Ada is already checked in and through intake, so the physician can start at once.
-  const at = (h: number) => { const d = new Date(); d.setHours(h, 0, 0, 0); return d.toISOString(); };
-  [["p0", 9, "glaucoma follow-up"], ["p1", 10, "wet AMD injection visit"], ["p2", 11, "blurry vision OS"]].forEach(([pid, h, reason]) =>
-    db.appointments.push({ appointment_id: uid(), patient_id: pid, provider_id: PROVIDER, starts_at: at(h as number), reason, status: "scheduled", encounter_id: null }));
-  checkIn(db, db.appointments[0]);
-  const e0 = db.appointments[0].encounter_id;
-  db.findings[e0] = { va_sc_od: "20/25", va_sc_os: "20/40", iop_od: 18, iop_os: 21, pupils_od: "PERRL", pupils_os: "PERRL, no APD" };
-  db.encounters.find((e) => e.encounter_id === e0)!.intake_done_at = now();
-  return db;
+// ---- the made-up clinic ----
+// Every patient, history entry and visit is fictional. Two layers:
+//   1. PATIENTS: the chart of each fictional patient (allergies, medications, problems, earlier signed visits). Added
+//      once per patient id, so a browser that already has the demo keeps everything it created and gains new patients.
+//   2. TODAY: a clinic day for the browser's LOCAL date (arrivals, finished intakes, one signed visit, later bookings).
+//      Added once per date (db.meta.days), so coming back tomorrow (or after a week) opens a full clinic again, while
+//      earlier days' visits, notes and claims stay in each chart. A patient who already has a visit or booking today
+//      (made by hand in this browser) is skipped, so nothing is duplicated or overwritten.
+// Production never runs this file: it is the in-browser backend of NEXT_PUBLIC_DEMO=1 only.
+type Hist = { days: number; reason: string; findings: Row; codes?: [string, string, string][]; secs?: number };
+type Pt = { id: string; first: string; last: string; dob: string; sex: string; insured?: boolean;
+  allergies?: [string, string, string][]; meds?: [string, string, string][]; problems?: [string, string, string][]; history?: Hist[] };
+const PATIENTS: Pt[] = [
+  { id: "p0", first: "Ada", last: "Synthetic", dob: "1957-03-14", sex: "F", allergies: [["sulfa", "rash", "moderate"]],
+    meds: [["latanoprost 0.005%", "OU", "1 drop qHS"]], problems: [["H40.1130", "Primary open-angle glaucoma, stage unspecified", "OU"]],
+    history: [{ days: 91, reason: "glaucoma follow-up", secs: 52, codes: [["H40.1130", "Primary open-angle glaucoma, stage unspecified", "OU"]],
+      findings: { va_sc_od: "20/25", va_sc_os: "20/30", iop_od: 19, iop_os: 18, optic_nerve_od: "0.6 cup, intact rim", optic_nerve_os: "0.65 cup, intact rim",
+        assessment_text: "POAG OU, stable", plan_text: "continue latanoprost OU qHS, return 3 months" } }] },
+  { id: "p1", first: "Ben", last: "Placeholder", dob: "1949-11-02", sex: "M",
+    meds: [["Albuterol inhaler", "NA", "as needed"], ["aflibercept 2 mg intravitreal", "OS", "every 6 weeks in clinic"]],
+    problems: [["J45.909", "Asthma", "NA"], ["H35.3221", "Exudative AMD with active CNV", "OS"]],
+    history: [{ days: 42, reason: "wet AMD injection visit", secs: 58, codes: [["H35.3221", "Exudative AMD with active choroidal neovascularization", "OS"]],
+      findings: { va_sc_od: "20/30", va_sc_os: "20/70", iop_od: 15, iop_os: 17, macula_od: "drusen, no fluid", macula_os: "trace subretinal fluid; OCT CST 312 µm",
+        assessment_text: "Exudative AMD OS, improving; dry AMD OD", plan_text: "aflibercept OS today, return 6 weeks with OCT" } }] },
+  { id: "p2", first: "Cleo", last: "Mockridge", dob: "1968-06-21", sex: "F", allergies: [["penicillin", "hives", "moderate"]],
+    meds: [["metformin 1000 mg", "NA", "twice daily"], ["lisinopril 10 mg", "NA", "daily"]],
+    problems: [["E11.9", "Type 2 diabetes without complications (since 2011)", "NA"]],
+    history: [{ days: 364, reason: "diabetic eye exam", secs: 61, codes: [["E11.9", "Type 2 diabetes without complications", "NA"]],
+      findings: { va_sc_od: "20/20", va_sc_os: "20/25", iop_od: 16, iop_os: 16, macula_od: "flat, no edema", macula_os: "flat, no edema", periphery_od: "few dot hemorrhages", periphery_os: "flat, no hemorrhages",
+        assessment_text: "Mild nonproliferative diabetic retinopathy OD, no macular edema OU; last A1c 7.8%", plan_text: "dilated exam yearly, return 12 months" } }] },
+  { id: "p3", first: "Dev", last: "Fakeworth", dob: "1975-01-30", sex: "M", problems: [["H52.13", "Myopia, high (-6.00 OU)", "OU"]] },
+  { id: "p4", first: "Eve", last: "Testova", dob: "1983-09-09", sex: "F", insured: false, meds: [["preservative-free artificial tears", "OU", "4 times daily"]],
+    problems: [["H04.123", "Dry eye syndrome", "OU"]],
+    history: [{ days: 196, reason: "dry eye", secs: 44, codes: [["H04.123", "Dry eye syndrome", "OU"]],
+      findings: { va_sc_od: "20/20", va_sc_os: "20/20", cornea_od: "inferior punctate staining", cornea_os: "trace punctate staining", assessment_text: "Dry eye OU, TBUT 6 s",
+        plan_text: "preservative-free tears OU qid, warm compresses, return 6 months" } }] },
+  { id: "p5", first: "Gus", last: "Exampleton", dob: "1954-08-03", sex: "M",
+    meds: [["tamsulosin 0.4 mg", "NA", "daily (floppy-iris risk at surgery)"], ["aspirin 81 mg", "NA", "daily"]],
+    problems: [["H25.13", "Age-related nuclear cataract", "OU"]],
+    history: [{ days: 380, reason: "annual eye exam", secs: 50, codes: [["H25.13", "Age-related nuclear cataract", "OU"]],
+      findings: { va_sc_od: "20/40", va_sc_os: "20/25", iop_od: 16, iop_os: 15, lens_od: "2+ nuclear sclerosis", lens_os: "1+ nuclear sclerosis",
+        assessment_text: "Nuclear cataract OU, OD worse", plan_text: "update glasses, return 12 months or sooner if glare worsens" } }] },
+  { id: "p6", first: "Hana", last: "Samplewood", dob: "1960-05-27", sex: "F", allergies: [["codeine", "nausea", "mild"]],
+    meds: [["prednisolone acetate 1%", "OD", "1 drop 4 times daily"], ["moxifloxacin 0.5%", "OD", "1 drop 4 times daily"]],
+    problems: [["Z96.1", "Pseudophakia, cataract surgery yesterday", "OD"], ["H25.12", "Age-related nuclear cataract", "OS"]],
+    history: [{ days: 15, reason: "pre-operative cataract visit", secs: 57, codes: [["H25.11", "Age-related nuclear cataract", "OD"]],
+      findings: { va_sc_od: "20/80", va_sc_os: "20/30", iop_od: 15, iop_os: 15, lens_od: "3+ nuclear sclerosis", lens_os: "1+ nuclear sclerosis",
+        assessment_text: "Visually significant cataract OD", plan_text: "phaco + IOL OD scheduled; post-op day 1 visit" } }] },
+  { id: "p7", first: "Ivy", last: "Mockley", dob: "1945-12-11", sex: "F", meds: [["timolol 0.5%", "OU", "1 drop twice daily"]],
+    problems: [["H40.013", "Open angle with borderline findings, low risk", "OU"]] },
+  { id: "p8", first: "Lena", last: "Sampleton", dob: "1964-02-18", sex: "F" },
+  { id: "p9", first: "Omar", last: "Testwell", dob: "1951-07-07", sex: "M", allergies: [["povidone-iodine", "skin irritation", "mild"]],
+    meds: [["AREDS2 vitamins", "NA", "twice daily"], ["faricimab 6 mg intravitreal", "OD", "every 8 weeks in clinic"], ["apixaban 5 mg", "NA", "twice daily"]],
+    problems: [["H35.3211", "Exudative AMD with active CNV", "OD"], ["H35.3122", "Nonexudative AMD, intermediate dry stage", "OS"], ["I48.91", "Atrial fibrillation", "NA"]],
+    history: [{ days: 56, reason: "wet AMD injection visit OD", secs: 63, codes: [["H35.3211", "Exudative AMD with active choroidal neovascularization", "OD"]],
+      findings: { va_sc_od: "20/60", va_sc_os: "20/25", iop_od: 16, iop_os: 15, macula_od: "intraretinal fluid; OCT CST 344 µm", macula_os: "intermediate drusen, no fluid",
+        assessment_text: "Exudative AMD OD, fluid decreasing; dry AMD OS", plan_text: "faricimab OD today, extend to 8 weeks, return with OCT" } }] },
+];
+// One clinic day. ago = minutes since arrival (intake = minutes since the technician finished; none = still in intake);
+// later = minutes from now for a booking nobody has checked in yet; signed = seen and signed earlier today.
+type Visit = { pid: string; reason: string; ago?: number; intake?: number; later?: number; signed?: boolean; tech?: Row };
+const DAY: Visit[] = [
+  { pid: "p7", reason: "glaucoma suspect, visual field review", ago: 150, intake: 135, signed: true, tech: { va_sc_od: "20/25", va_sc_os: "20/25", iop_od: 20, iop_os: 19 } },
+  { pid: "p0", reason: "glaucoma follow-up", ago: 52, intake: 38, tech: { va_sc_od: "20/25", va_sc_os: "20/40", iop_od: 18, iop_os: 21, pupils_od: "PERRL", pupils_os: "PERRL, no APD" } },
+  { pid: "p9", reason: "wet AMD injection visit OD", ago: 44, intake: 29, tech: { va_sc_od: "20/50", va_sc_os: "20/25", iop_od: 15, iop_os: 16, pupils_od: "PERRL", pupils_os: "PERRL" } },
+  { pid: "p6", reason: "post-op day 1, cataract surgery OD", ago: 36, intake: 22, tech: { va_sc_od: "20/40", va_sc_os: "20/30", iop_od: 24, iop_os: 15 } },
+  { pid: "p2", reason: "diabetic eye exam", ago: 30, intake: 14, tech: { va_sc_od: "20/20", va_sc_os: "20/30", iop_od: 16, iop_os: 17, pupils_od: "PERRL", pupils_os: "PERRL" } },
+  { pid: "p5", reason: "cataract evaluation, glare driving at night", ago: 21, intake: 6, tech: { va_sc_od: "20/60", va_sc_os: "20/30", iop_od: 17, iop_os: 16 } },
+  { pid: "p4", reason: "dry eye, burning OU", ago: 12 },
+  { pid: "p3", reason: "new floaters OD", ago: 4 },
+  { pid: "p1", reason: "wet AMD injection visit", later: 5 },     // at the front desk now: check-in, then intake (the demo's walk-through)
+  { pid: "p8", reason: "new patient: blurry near vision", later: 40 },
+];
+const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); };
+// a moment `min` minutes from now, kept inside today (a demo opened just after midnight still gets today's date)
+const todayAt = (min: number, k: number) => new Date(Math.min(Math.max(Date.now() + min * 60000, startOfToday() + (k + 1) * 60000), startOfToday() + 86340000 - k * 60000)).toISOString();
+
+function addPatient(db: Db, p: Pt) {
+  if (db.patients.some((x) => x.patient_id === p.id)) return;
+  db.patients.push({ patient_id: p.id, first_name: p.first, last_name: p.last, dob: p.dob, sex: p.sex, phone: `214-555-01${p.id.slice(1).padStart(2, "0")}`,
+    insurance_payer_id: "DEMO-PAYER", insurance_member_id: p.insured === false ? null : "M-000-" + p.first, created_at: now() });
+  const old = (d: number) => addDays(-d).toISOString();
+  for (const [substance, reaction, severity] of p.allergies ?? [])
+    db.allergies.push({ allergy_id: uid(), patient_id: p.id, substance, reaction, severity, source: "frontdesk", recorded_at: old(400) });
+  for (const [name, eye, sig] of p.meds ?? [])
+    db.medications.push({ med_id: uid(), patient_id: p.id, name, eye, sig, status: "active", erx_status: "n/a", source: "signed visit", recorded_at: old(120) });
+  for (const [code, description, eye] of p.problems ?? [])
+    db.problems.push({ problem_id: uid(), patient_id: p.id, code, description, eye, status: "active", source: "signed visit", recorded_at: old(400) });
+  for (const h of p.history ?? []) {
+    const at = old(h.days), e = { encounter_id: uid(), patient_id: p.id, provider_id: PROVIDER, date_of_service: ymd(addDays(-h.days)), status: "billed",
+      chief_complaint: h.reason, created_at: at, signed_at: at, intake_done_at: at, physician_seconds: h.secs ?? 55, edits: 1, uncertain_count: 0 };
+    db.encounters.push(e);
+    db.findings[e.encounter_id] = h.findings;
+    db.notes.push({ note_id: uid(), encounter_id: e.encounter_id, version: 1, kind: "signed", content: { findings: h.findings }, created_at: at, transcript: null });
+  }
+  if (p.id === "p0") db.recalls.push({ recall_id: uid(), patient_id: "p0", due_on: ymd(addDays(-1)), reason: "POAG OU, stable", status: "due", created_at: old(91) });
 }
-function load(): Db { try { const d = JSON.parse(localStorage.getItem(KEY) || ""); if (d.appointments) return d; } catch { /* first visit */ } const d = fresh(); save(d); return d; }
+
+function seedToday(db: Db) {
+  db.meta ??= { days: [] };
+  const d = today();
+  if (db.meta.days.includes(d)) return;
+  for (const p of PATIENTS) addPatient(db, p);
+  DAY.forEach((v, k) => {
+    // someone booked or seen today already (in this browser) keeps that visit: no second one
+    if (db.appointments.some((a) => a.patient_id === v.pid && ymd(new Date(a.starts_at)) === d) ||
+      db.encounters.some((e) => e.patient_id === v.pid && e.date_of_service === d)) return;
+    const arrive = v.later != null ? todayAt(v.later, k) : todayAt(-(v.ago ?? 0), k);
+    const slot = new Date(arrive); slot.setMinutes(Math.floor(slot.getMinutes() / 15) * 15, 0, 0);
+    const a = { appointment_id: uid(), patient_id: v.pid, provider_id: PROVIDER, starts_at: slot.toISOString(), reason: v.reason, status: "scheduled", encounter_id: null };
+    db.appointments.push(a);
+    if (v.later != null) return;
+    const { encounter: e } = checkIn(db, a);
+    e.created_at = arrive;
+    if (v.tech) db.findings[e.encounter_id] = { ...v.tech };
+    if (v.intake != null) Object.assign(e, { intake_done_at: todayAt(-v.intake, k), status: "in-progress" });
+    if (v.signed) {
+      const f = Object.assign(db.findings[e.encounter_id], { optic_nerve_od: "0.5 cup, healthy rim", optic_nerve_os: "0.55 cup, healthy rim", visual_fields: "full OU (24-2, reliable)",
+        assessment_text: "Glaucoma suspect OU, low risk; fields full, pressure controlled on timolol", plan_text: "continue timolol OU bid, return 6 months with OCT nerve" });
+      const at = todayAt(-(v.intake! - 10), k), dx = [{ code: "H40.013", description: "Open angle with borderline findings, low risk", eye: "OU" }];
+      const billing = { visit_code: { code: "92014", description: "Eye exam, established patient", modifiers: [] }, procedures: [], diagnostics: [], icd10_codes: dx, ncci_flags: [] };
+      db.notes.push({ note_id: uid(), encounter_id: e.encounter_id, version: 1, kind: "signed", transcript: null, created_at: at,
+        content: { findings: f, billing, orders: [], medications: [], follow_up: "6 months", recalls_fulfilled: [], acknowledged: [], draft_simulated: true } });
+      Object.assign(e, { status: "signed", signed_at: at, physician_seconds: 47, edits: 1, uncertain_count: 0 });
+      db.claims.unshift({ claim_id: uid(), encounter_id: e.encounter_id, total_charges: total(billing).toFixed(2), cpt_codes: [billing.visit_code], clearinghouse_status: "queued",
+        review_reasons: [], clearinghouse_ref: null, status_detail: null, created_at: at, created: Date.now(), environment: "test", coding_version: "demo-2026.1 (demo subset, not authoritative)" });
+    }
+  });
+  db.meta.days.push(d);
+}
+
+function empty(): Db {
+  return { patients: [], encounters: [], appointments: [], eligibility: [], allergies: [], medications: [], problems: [], notes: [], tasks: [], recalls: [], claims: [], findings: {}, meta: { days: [] } };
+}
+// Loaded on every call: adds today's clinic the first time the demo is used on a new local date (idempotent).
+function load(): Db {
+  let d: Db | null = null;
+  try { const x = JSON.parse(localStorage.getItem(KEY) || ""); if (x.appointments) d = x; } catch { /* first visit */ }
+  d ??= empty();
+  const before = d.meta?.days?.length ?? -1;
+  seedToday(d);
+  if ((d.meta?.days.length ?? 0) !== before) save(d);
+  return d;
+}
 function save(db: Db) { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { /* private mode: state lasts this page only */ } }
 
 const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/=+$/, "");

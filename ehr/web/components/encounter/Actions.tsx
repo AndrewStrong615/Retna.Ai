@@ -5,6 +5,7 @@
 // The sign dialog summarizes the material content being signed: diagnoses, assessment, plan, orders, prescriptions, follow-up.
 import { useEffect, useState } from "react";
 import { Modal } from "./Modal";
+import { dialogOpen, setBusy } from "@/lib/keys";
 import { EyeB } from "./Header";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 
@@ -55,9 +56,16 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const r = w.readiness, submitting = w.sign.status === "submitting";
   // Ctrl+Enter (Cmd+Enter on a Mac) opens the sign summary, only when signing is possible (the same rule as the button).
   useEffect(() => {
-    const on = (e: KeyboardEvent) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && w.open && r.ready && !submitting) { e.preventDefault(); setDlg(true); } };
+    // Inside an open dialog (this one or another) it does nothing: Enter on the dialog's own Sign button is the confirmation.
+    const on = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing) return;
+      if (dialogOpen() || submitting) { e.preventDefault(); return; }
+      if (w.open && r.ready) { e.preventDefault(); setDlg(true); }
+    };
     window.addEventListener("keydown", on); return () => window.removeEventListener("keydown", on);
   }, [w.open, r.ready, submitting]);
+  // while a signature is on its way, navigation shortcuts wait (lib/keys.ts)
+  useEffect(() => { setBusy(submitting); return () => setBusy(false); }, [submitting]);
   if (!w.enc) return null;
   const signed = !w.open, n = w.note;
   const work = r.blockers.filter((b) => b.group !== "state").length;
@@ -80,7 +88,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
       </>}
       {signed && w.next && <button className="primary" onClick={onOpenNext}>Open next patient</button>}
       {dlg && n && (
-        <Modal label="Review and sign" onClose={() => setDlg(false)} testId="sign-dialog" narrow>
+        <Modal label="Review and sign" onClose={() => setDlg(false)} testId="sign-dialog" narrow attrs={{ "data-encounter": w.enc.encounter_id, "data-patient": w.enc.patient_id }}>
           <h2>Sign this note?</h2>
           <p className="muted small" style={{ marginTop: 2 }}>{w.enc.last_name}, {w.enc.first_name} · DOB {w.enc.dob} · visit {w.enc.date_of_service}</p>
           <dl className="signsum">
@@ -97,7 +105,11 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
           {!r.ready && !submitting && <p className="warn" role="status" data-testid="dialog-blocked">Cannot sign yet: {r.headline}</p>}
           <div className="row" style={{ justifyContent: "flex-end" }}>
             <button onClick={() => setDlg(false)}>Back to note</button>
-            <button className="primary" data-autofocus disabled={submitting || !r.ready} onClick={() => { setDlg(false); w.doSign(); }} data-testid="confirm-sign">Sign</button></div>
+            <button className="primary" data-autofocus disabled={submitting || !r.ready} onClick={() => {
+              // the visit in the address bar, on screen and in this dialog must be the same one, or nothing is signed
+              if (new URLSearchParams(location.search).get("id") !== w.enc.encounter_id) { setDlg(false); w.setNotice("This window now shows another visit. Nothing was signed."); return; }
+              setDlg(false); w.doSign();
+            }} data-testid="confirm-sign">Sign {w.enc.first_name}&rsquo;s note <span className="kbd" aria-hidden="true">↵</span></button></div>
         </Modal>)}
     </div>
   );

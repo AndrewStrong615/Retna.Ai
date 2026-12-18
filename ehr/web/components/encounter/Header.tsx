@@ -3,13 +3,14 @@
 // compact lines. Everything shown is what the chart holds; a missing value stays visibly missing ("not recorded") and is never
 // replaced by a normal one. OD is always shown before OS, in the same colours as the exam table and the imaging.
 import { ageOn, changesSince, mmss } from "@/lib/encounter/model";
+import { clock } from "@/lib/time";
 import { day } from "@/components/Shell";
 const short = (s?: string | null) => (s ? new Date(String(s).slice(0, 10) + "T12:00:00").toLocaleDateString([], { day: "numeric", month: "short" }) : "");
 
 export const EyeB = ({ eye }: { eye: string }) => <span className={"eyeb " + eye.toLowerCase()} aria-label={eye === "OD" ? "right eye" : eye === "OS" ? "left eye" : "both eyes"}>{eye}</span>;
-const hhmm = (s?: string | null) => (s ? new Date(s).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : null);
+const hhmm = (s?: string | null) => (s ? new Date(s).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : null);
 const missing = (x: unknown) => x == null || x === "";
-const hm = (s?: string | null) => (s ? new Date(s).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "");
+const hm = (s?: string | null) => clock(s);
 
 export function Header({ enc, open, secs, provider }: { enc: any; open: boolean; secs: number; provider: boolean }) {
   const ctx = enc.context, f = enc.findings ?? {};
@@ -36,7 +37,7 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
         <div><h1 data-testid="patient-name">{enc.first_name} {enc.last_name}</h1>
           <span className="meta">{age != null && <span>{age} y</span>}<span title={`DOB ${enc.dob}`}>born {born}</span>
             <span className="reason" title="Reason for visit"><span className="lbl-inline">Reason</span> {enc.chief_complaint ?? <i className="missing">no reason given</i>}</span>
-            {prev && <span>last seen {short(prev.date_of_service)}{prev.assessment_text ? `, ${String(prev.assessment_text).replace(/^.*?,\s*/, "").slice(0, 40)}` : ""}</span>}</span></div>
+            {prev && <span title={prev.assessment_text ?? ""}>last seen {short(prev.date_of_service)}{prev.assessment_text ? `: ${String(prev.assessment_text).slice(0, 48)}${String(prev.assessment_text).length > 48 ? "…" : ""}` : ""}</span>}</span></div>
         <span className="grow" />
         {open && provider && <span className="tmr" title="Your active time on this visit, counted only while this page is visible and in use">{mmss(secs)} active</span>}
       </div>
@@ -44,7 +45,9 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
         <span className="chips">
           {ctx.allergies.length ? ctx.allergies.map((a: any) => <span key={a.allergy_id} className="chip bad">Allergy · {a.substance}{a.reaction ? ` (${a.reaction})` : ""}</span>)
             : <span className="chip warn" title="Nothing is recorded. That is not the same as 'no known allergies'.">Allergies: none recorded</span>}
+          {(ctx.problems ?? []).length > 0 && <span className="clbl" aria-hidden="true">Problems</span>}
           {(ctx.problems ?? []).map((x: any) => <span key={x.problem_id} className="chip" title={x.description}>{shortDx(x.description)}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.code ? ` · ${x.code}` : ""}</span>)}
+          {(ctx.medications ?? []).length > 0 && <span className="clbl" aria-hidden="true">Medications</span>}
           {(ctx.medications ?? []).map((x: any) => <span key={x.med_id} className="chip">{x.name}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.sig ? ` ${x.sig}` : ""}</span>)}
           {ctx.alerts.map((a: any) => <span key={a.id} className={"chip " + (a.severity === "info" ? "" : "warn")} title={a.source}>{a.message}</span>)}
           <span className={"pill " + (open ? (enc.intake_done_at ? "ok" : "warn") : "")} data-testid="status" title={enc.intake_done_at ? `Technician intake completed ${hhmm(enc.intake_done_at)}` : undefined}>{open && enc.intake_done_at ? `Intake done ${hm(enc.intake_done_at)}` : status}</span>
