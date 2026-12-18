@@ -298,6 +298,11 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   an icon per answer; square photo tile; segmented Clear | Unsure | Refer score scale. Behaviour and CSVs unchanged.
   Pins: LCD DC 25 / RST 27 / BL 18 / CE0; LED GPIO12. Wiring: rig/PI_SETUP.md section 7; autostart unit
   rig/aetheris/aetheris-ui.service. `pi_screen.measure_frame(on_prepared=)` shows the processed photo early.
+- `rig/esp32_screens.py` + `rig/esp32/aetheris_screens/` (Alejandro): the handheld's screens played on an ESP32 driving
+  the same ST7789 LCD (landscape, MADCTL 0x60, built-in SPI only). `export` renders every `aetheris_ui.py render` screen
+  at 320x240 and packs them (RGB565, run-length: n < 0x8000 = n copies, else n - 0x8000 literals) into screens.h
+  (generated, gitignored, ~0.8 MB of data); the .ino plays them in a loop. Pictures only: no camera, model or buttons.
+  `check` (also in selftest): lossless packing, colours, header index.
 - `rig/results_web.py` + `src/screenings.html` (rig arm; the page is Alejandro's): the answers live in a browser on the
   home network. `pi_screen.py live --web [PORT]` and `aetheris_ui.py run|demo --web [PORT]` (default 8080) write
   `<session>/web/latest.json` after each step (idle / scanning / the answer with its processed photo) and serve the page

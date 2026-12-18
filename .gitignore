@@ -37,3 +37,6 @@ hardware/out/
 
 # Built per machine (rig/fast_sharpness.py build)
 src/*.so
+
+# Generated (python rig/esp32_screens.py export): the screens packed for the ESP32 sketch, ~2 MB of text
+rig/esp32/aetheris_screens/screens.h

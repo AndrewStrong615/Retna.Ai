@@ -865,6 +865,9 @@ def test_rig():
     import results_web
     for name, ok in results_web.checks().items():
         check(f"rig/results_web.py: {name}", ok)
+    import esp32_screens
+    for name, ok in esp32_screens.checks().items():
+        check(f"rig/esp32_screens.py: {name}", ok)
 
 
 def test_rig_model():
