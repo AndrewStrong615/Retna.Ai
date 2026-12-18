@@ -176,7 +176,9 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
             <div className="acts">
               {done ? <button onClick={() => undecide(r)} disabled={!editable} data-testid="undo-confirm">Undo</button> : <>
                 {r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className="primary" disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{changed ? "Confirm my correction" : "Confirm as dictated"}</button> : null}
-                {(isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => focus(r.field, r.category)} data-testid="edit-item">{isF ? "Edit field" : "Edit below"}</button>}
+                {r.field === "assessment_text" && r.kind === "required"
+                  ? <button className="primary" disabled={!editable} onClick={() => focus("assessment_text", "finding")} data-testid="fix-assessment">Write assessment</button>
+                  : (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => focus(r.field, r.category)} data-testid="edit-item">{isF ? "Edit field" : "Edit below"}</button>}
                 {isF && changed && <button disabled={!editable} onClick={() => restore(r.field!)} data-testid="restore-item">Restore draft value</button>}
                 {r.actions.includes("remove") && r.category === "finding" && !isEmpty(cur) && <button disabled={!canAct} onClick={() => decide(r, "remove")} data-testid="remove-item">Remove this finding</button>}
               </>}

@@ -60,6 +60,15 @@ version saved while the sign dialog is open is refused, nothing signed), failed 
 (encounter_real), lost authorization (encounter_real session expiry), server rules the browser cannot know (S6: the first refusal is the server's; the screen then blocks).
 Known gap: problems from a refused signature live in the page only; after a reload they are gone until the server refuses again (the server still refuses: nothing is signed).
 
+**Missing assessment (review round 3).** Root cause: `useEncounter` removed the server's required assessment item from `openReview` whenever `assessment_missing` was set, and
+suppressed its own `assessmentMissing` whenever a required item existed, so the blocker left BOTH inputs of `readinessOf` (ready = true, 0 blockers, headline "Ready to sign.",
+with billing valid so no other blocker hid it). Fix: `reviewInputs()` in `readiness.ts` is the one place that builds those inputs and drops nothing: the server's item stays an open
+review item; the browser always looks at the text itself (blank or whitespace-only is missing, whatever the server last said); `readinessOf` adds its own clinical requirement only when
+no review item already covers `assessment_text`, so the blocker is counted exactly once. The review row for it has a "Write assessment" button that focuses the field. The blocker
+leaves only when the text is filled and the server's current review no longer lists it (until then: "Checking your latest edit"). Tests: unit 3.1-3.14 (12 cases), real stack S9
+(real server review, billing valid, whitespace, restore, sign) and S10 (synthetic reviews through the real component: flag without item, flag + item, delayed review, requirement
+arriving while the sign dialog is open). The old code fails S9 on the real stack.
+
 **More backend capabilities** (review round 2): (4) the coding set's lateral-procedure list (today the browser learns a code is lateral only from a server message); (5) an
 authoritative "does this diagnosis fit today's assessment / encounter" check, if wanted, belongs in the backend's coding review, not in browser text matching; (6) refusal problems
 stored with the working draft, so they survive a reload.

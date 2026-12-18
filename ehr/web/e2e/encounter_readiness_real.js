@@ -220,6 +220,70 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
   s = await screen();
   check(status(E7).status !== 'signed' && status(E7).signed_notes == 0 && !s.ready, `S8: a newer version saved elsewhere while the dialog was open: nothing signed, NOT ready ("${s.reason}")`);
 
+  // ---- Scenario 9 (review round 3): a missing assessment with otherwise VALID billing can never be "Ready" ---------------------------------
+  // (the earlier missing-assessment test had no code either, so the billing blocker hid a second defect: the assessment blocker was dropped
+  //  from both inputs of readinessOf whenever the server sent its "required" item together with assessment_missing)
+  const surfaces = async (tag, wantReady) => {   // every place that says "ready" or "not ready", read at once
+    const x = await page.evaluate(() => ({ ready: !!document.querySelector('[data-testid=ready]'), reason: document.querySelector('[data-testid=blocked-reason]')?.textContent ?? '',
+      title: document.querySelector('[data-testid=review-title]')?.textContent ?? '', signDisabled: document.querySelector('[data-testid=review-sign]')?.disabled === true,
+      text: document.querySelector('[data-testid=workspace]').innerText, reqs: document.querySelectorAll('[data-testid=requirement],[data-testid=review-item][data-open=true]').length }));
+    if (wantReady) check(x.ready && !x.signDisabled && !/to resolve|Needs your review|Before signing/.test(x.reason + x.title), `${tag}: ready on every surface (action bar, title, button)`);
+    else check(!x.ready && x.signDisabled && !/Ready to sign/.test(x.text) && !/Nothing flagged/.test(x.text) && /to resolve before signing/.test(x.reason) && x.reqs >= 1 && !/^Review complete|Nothing flagged/.test(x.title),
+      `${tag}: NOT ready on every surface: action bar "${x.reason}", title "${x.title}", Review & sign disabled, no "Ready to sign" anywhere`);
+    return x;
+  };
+  const dialogRefused = async (tag) => { const n0 = signPosts.length; await page.click('[data-testid=review-sign]', { force: true, timeout: 1500 }).catch(() => {});
+    check(signPosts.length === n0 && await page.locator('[data-testid=sign-dialog]').count() === 0, `${tag}: the disabled Review & sign opens no dialog and sends nothing`); };
+  const E9 = await mkE('assessment removed'); await open(E9); await structure(ROUTINE); await ready();
+  await surfaces('S9 valid draft', true);
+  check(await page.locator('#f-assessment_text').inputValue() === 'cataract OU', 'S9: the draft has an assessment and the valid code H25.13');
+  await page.fill('#f-assessment_text', ''); await page.locator('#f-assessment_text').blur(); await saved(); await page.waitForTimeout(900);
+  const rv9 = (await api(`/encounters/${E9}/physician-draft`, { token: prov })).review;
+  check(rv9.assessment_missing === true && rv9.open_items.some((i) => i.kind === 'required' && i.field === 'assessment_text'), 'S9: the REAL server review reports assessment_missing AND the required item together (the reviewer\'s case)');
+  check(await page.locator('#extras [data-testid=remove-dx]').count() + await page.locator('[data-testid=no-dx]').count() >= 0 && !/is needed to bill|Add at least one ICD-10/.test(await page.innerText('[data-testid=workspace]')), 'S9: billing is valid (no billing requirement is shown): only the assessment is missing');
+  let x9 = await surfaces('S9 assessment removed, billing valid', false);
+  check(/Write assessment/.test(await page.innerText('[data-testid=review]')) && /1 item to resolve before signing\./.test(x9.reason), `S9: one blocker, with a "Write assessment" action ("${x9.reason}")`);
+  await dialogRefused('S9');
+  await page.click('[data-testid=fix-assessment]');
+  check(await page.evaluate(() => document.activeElement?.id) === 'f-assessment_text', 'S9: "Write assessment" puts the cursor in the assessment field');
+  await page.fill('#f-assessment_text', '  \n  '); await page.locator('#f-assessment_text').blur(); await saved(); await page.waitForTimeout(900);
+  await surfaces('S9 whitespace-only assessment', false);
+  await page.fill('#f-assessment_text', 'cataract OU'); await page.locator('#f-assessment_text').blur(); await saved(); await ready();
+  await surfaces('S9 assessment restored', true);
+  await signNow(); check(status(E9).status === 'signed' && status(E9).signed_notes == 1, 'S9: signed once after the assessment was written back');
+
+  // ---- Scenario 10: synthetic server reviews through the REAL component (what the independent reviewer did), incl. delays ----------------
+  const E10 = await mkE('synthetic reviews'); await open(E10); await structure(ROUTINE); await ready();
+  let mutate = null, hold = null;
+  await page.route(/\/api\/encounters\/[^/]+\/physician-draft$/, async (route) => {
+    if (hold && route.request().method() === 'PUT') await hold;
+    const r = await route.fetch(); const body = await r.json(); if (mutate && body.review) mutate(body.review); await route.fulfill({ response: r, json: body }); });
+  const REQ = { item_id: 'required:assessment_text', kind: 'required', field: 'assessment_text', message: 'an assessment is required before signing', blocking: true, fingerprint: 'x', actions: [], category: 'finding' };
+  // a: the flag WITHOUT any item while the text looks filled (the server is the authority on what it last reviewed)
+  mutate = (rv) => { rv.assessment_missing = true; rv.open_items = rv.open_items.filter((i) => i.field !== 'assessment_text'); };
+  await page.fill('#f-plan_text', 'return 1 year, dilated'); await page.locator('#f-plan_text').blur(); await saved(); await page.waitForTimeout(900);
+  await surfaces('S10a flag without an item', false);
+  check(/Write an assessment|Write assessment/.test(await page.innerText('[data-testid=review]')), 'S10a: a clinical requirement with a "Write assessment" action is shown');
+  // b: flag AND the required item together, text really empty (the reviewer\'s exact response)
+  mutate = null;
+  await page.fill('#f-assessment_text', ''); await page.locator('#f-assessment_text').blur(); await saved(); await page.waitForTimeout(900);
+  await surfaces('S10b flag + required item, text empty', false);
+  // c: delayed server review after the correction: not ready while it is awaited, ready only when the current review arrives
+  let release; hold = new Promise((r) => { release = r; });
+  await page.fill('#f-assessment_text', 'cataract OU'); await page.locator('#f-assessment_text').blur(); await page.waitForTimeout(1800);
+  let r10 = await page.evaluate(() => ({ ready: !!document.querySelector('[data-testid=ready]'), reason: document.querySelector('[data-testid=blocked-reason]')?.textContent ?? '', signDisabled: document.querySelector('[data-testid=review-sign]')?.disabled === true }));
+  check(!r10.ready && r10.signDisabled, `S10c: the correction is typed but the server has not re-reviewed it: NOT ready ("${r10.reason}")`);
+  release(); hold = null; await saved(); await ready(); await surfaces('S10c after the current review arrived', true);
+  // d: a required assessment arrives while the sign dialog is open (another window removed it): nothing can be signed
+  await page.click('[data-testid=review-sign]'); await page.waitForSelector('[data-testid=confirm-sign]');
+  const w10 = (await api(`/encounters/${E10}/physician-draft`, { token: prov })).working;
+  await api(`/encounters/${E10}/physician-draft`, { method: 'PUT', token: prov, body: { source_draft_version: w10.source_draft_version, expected_revision: w10.revision, request_id: crypto.randomUUID(),
+    content: { ...w10.content, findings: { ...w10.content.findings, assessment_text: '' } }, review_decisions: w10.review_decisions.map(({ item_id, decision, fingerprint }) => ({ item_id, decision, fingerprint })) } });
+  const n10 = signPosts.length; await page.click('[data-testid=confirm-sign]'); await page.waitForTimeout(2500);
+  check(status(E10).status !== 'signed' && status(E10).signed_notes == 0, 'S10d: assessment removed elsewhere while the dialog was open: nothing signed');
+  check(!(await page.evaluate(() => !!document.querySelector('[data-testid=ready]'))), 'S10d: and the screen does not say "Ready to sign"');
+  await page.unroute(/\/api\/encounters\/[^/]+\/physician-draft$/);
+
   check(page.errs.length === 0, 'no page errors (' + page.errs.join('; ') + ')');
   await browser.close();
   console.log(`ALL OK (readiness real, ${count} checks)`);

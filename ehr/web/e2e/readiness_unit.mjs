@@ -2,7 +2,7 @@
 //   node e2e/readiness_unit.mjs        (Node 22.18+ strips the TypeScript types by itself)
 // The two scenarios an independent reviewer reproduced are here as permanent regressions, plus the rules that keep a corrected
 // draft from being held back by a stale message.
-import { readinessOf, billingRequirements, serverProblemReqs, snapshotOf, RECHECK } from '../lib/encounter/readiness.ts';
+import { readinessOf, billingRequirements, serverProblemReqs, snapshotOf, RECHECK, reviewInputs } from '../lib/encounter/readiness.ts';
 
 let n = 0;
 const check = (ok, msg) => { if (!ok) { console.error('FAILED: ' + msg); process.exit(1); } n++; console.log('ok  ' + msg); };
@@ -106,4 +106,61 @@ check(billingRequirements(billing(Array.from({ length: 13 }, (_, i) => ({ code: 
 // Unknown server texts are never dropped silently.
 { const n = note(); const r = serverProblemReqs(n, [{ text: 'a brand new rule', scope: 'billing', snapshot: snapshotOf(n, 'billing'), from: 'draft' }]);
   check(r.blockers.length === 1 && r.blockers[0].message === 'a brand new rule', 'an unknown server problem blocks (it is never dropped as a duplicate)'); }
+
+// ===== Review round 3: a missing assessment must ALWAYS block, with or without valid billing (reviewInputs = what the hook feeds readinessOf) =====
+{ const REQ = { item_id: 'required:assessment_text', kind: 'required', field: 'assessment_text', message: 'an assessment is required before signing', blocking: true };
+  const rev = (o = {}) => ({ open_items: [], assessment_missing: false, ...o });
+  // the whole chain the hook runs, for one situation
+  const screen = (n, { inSync = true, review = rev(), rows = [], extra = {} } = {}) => { const ri = reviewInputs(n, inSync, review, rows);
+    const r = readinessOf(base(n, { openReview: ri.openReview, assessmentMissing: ri.assessmentMissing, ...extra })); return { ri, r }; };
+  const none = (t) => note(billing(), [], t);            // valid billing (H25.13, visit code 92014)
+  const noBill = (t) => note(billing([]), [], t);
+  const blocksAssess = (x) => !x.r.ready && x.r.headline !== 'Ready to sign.' && x.r.blockers.some((b) => b.field === 'assessment_text');
+  // 1 missing assessment + valid billing, server says missing AND sends the required item (the reviewer's exact response)
+  let x = screen(none(''), { review: rev({ assessment_missing: true, open_items: [REQ] }) });
+  check(blocksAssess(x) && x.r.counts.review === 1 && x.r.blockers.length === 1 && x.ri.openCount === 1, '3.1 missing assessment + valid billing + server required item: NOT ready, exactly one blocker, count 1');
+  // 2 missing + missing billing
+  x = screen(noBill(''), { review: rev({ assessment_missing: true, open_items: [REQ] }) });
+  check(blocksAssess(x) && x.r.counts.billing === 1 && x.r.blockers.length === 2 && /2 items/.test(x.r.headline), '3.2 missing assessment + missing billing: both blockers, each once');
+  // 3 whitespace-only (the server may still say fine: the browser looks at the text itself)
+  x = screen(none('   \n\t '), { review: rev() });
+  check(blocksAssess(x) && x.r.counts.clinical === 1, '3.3 whitespace-only assessment: NOT ready even if the server review says nothing is missing');
+  // 4 valid assessment + missing billing
+  x = screen(noBill('cataract OU'));
+  check(!x.r.ready && x.r.counts.billing === 1 && !x.r.blockers.some((b) => b.field === 'assessment_text'), '3.4 valid assessment, no billing: blocked by billing only');
+  // 5 valid + valid
+  x = screen(none('cataract OU'));
+  check(x.r.ready && x.r.headline === 'Ready to sign.' && x.ri.openCount === 0, '3.5 valid assessment + valid billing: ready');
+  // 6 removed after a valid draft / 7 restored after removal
+  x = screen(none(''), { review: rev({ assessment_missing: true, open_items: [REQ] }) });
+  check(!x.r.ready, '3.6 assessment removed after a valid draft: NOT ready');
+  x = screen(none('cataract OU'), { review: rev() });
+  check(x.r.ready, '3.7 assessment restored and the server review current: ready again');
+  // 8 flag AND item together: once, not twice; 9 flag without an item: the clinical requirement
+  x = screen(none(''), { review: rev({ assessment_missing: true, open_items: [REQ] }) });
+  check(x.r.blockers.filter((b) => b.field === 'assessment_text').length === 1, '3.8 flag + required item: represented exactly once');
+  x = screen(none('cataract OU'), { review: rev({ assessment_missing: true }) });
+  check(!x.r.ready && x.r.counts.clinical === 1 && x.ri.openCount === 1 && x.r.blockers.length === 1, '3.9 server flag without an item (text looks filled): NOT ready, one clinical requirement, count 1');
+  // the same flag with the text really empty and no item
+  x = screen(none(''), { review: rev({ assessment_missing: true }) });
+  check(x.r.counts.clinical === 1 && x.r.blockers.length === 1 && x.ri.openCount === 1, '3.9b flag without an item, text empty: still exactly one requirement');
+  // 10 the requirement appears while the sign dialog is open: readiness is recomputed from the same inputs, so the dialog's Sign (disabled unless ready) follows
+  const before = screen(none('cataract OU'));  const during = screen(none('cataract OU'), { review: rev({ assessment_missing: true, open_items: [REQ] }) });
+  check(before.r.ready && !during.r.ready && during.r.blockers[0].group === 'review', '3.10 a required assessment appearing later flips ready -> not ready (the dialog reads the same object)');
+  // 11 several at once
+  x = screen(note(billing([]), [], ''), { review: rev({ assessment_missing: true, open_items: [REQ, { kind: 'uncertain', field: 'lens_os', message: 'hedged' }] }), extra: { serverProblems: [{ text: 'a rule only the server knows', scope: 'billing', snapshot: 'x', from: 'draft' }] } });
+  check(x.r.counts.review === 2 && x.r.counts.billing === 2 && x.r.blockers.length === 4 && x.ri.openCount === 2, '3.11 clinical + review + billing + server problem together: every one counted once');
+  // 12 delayed server review after a correction: text now filled, the saved review is not current yet -> not ready (checking); then the current review clears it
+  const filled = none('cataract OU');
+  x = screen(filled, { inSync: false, rows: [{ id: 'required:assessment_text', kind: 'required', field: 'assessment_text', message: 'x', state: 'open' }], extra: { checking: true } });
+  check(!x.r.ready && /Checking/.test(x.r.headline), '3.12a after the correction, before the server re-reviews: NOT ready ("checking your latest edit")');
+  x = screen(filled, { inSync: true, review: rev({ assessment_missing: false, open_items: [] }) });
+  check(x.r.ready, '3.12b the current server review confirms: the blocker is gone');
+  // not in sync, local text empty, no rows: the browser alone still blocks
+  x = screen(none(''), { inSync: false, review: null, rows: [], extra: { checking: true } });
+  check(!x.r.ready && x.r.blockers.some((b) => b.field === 'assessment_text'), '3.13 not in sync and text empty: assessment still a blocker');
+  // old behaviour pinned: both inputs used to drop the required item
+  const ri = reviewInputs(none(''), true, rev({ assessment_missing: true, open_items: [REQ] }), []);
+  check(ri.openReview.length === 1 && ri.openReview[0].field === 'assessment_text' && ri.assessmentMissing, '3.14 the required assessment item is kept in openReview (it used to be filtered out of both inputs)');
+}
 console.log(`ALL OK (readiness unit, ${n} checks)`);

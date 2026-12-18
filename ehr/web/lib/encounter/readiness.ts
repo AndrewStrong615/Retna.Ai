@@ -100,6 +100,21 @@ export function serverProblemReqs(n: Note | null, problems: ServerProblem[], ful
   return { blockers, recheck };
 }
 
+// What the hook feeds readinessOf for review items and the assessment, as ONE pure function (so it is tested directly, with realistic server
+// reviews). Nothing is dropped: a server "required" item for the assessment stays an open review item, the browser's own look at the text always
+// counts (blank / whitespace-only = missing), and `extra` is 1 only when the gap has no review item of its own (so the count is exact).
+export type ReviewRow = { id: string; kind: string; field: string | null; message: string; state: string };
+export type ServerReviewLite = { open_items: { kind: string; field: string | null; message: string }[]; assessment_missing: boolean };
+export function reviewInputs(note: Note | null, inSync: boolean, review: ServerReviewLite | null | undefined, rows: ReviewRow[]) {
+  const noAssessment = !!note && !String(note.findings.assessment_text ?? "").trim();
+  const useServer = inSync && !!review;
+  const assessmentMissing = !!note && (noAssessment || (useServer && review!.assessment_missing));
+  const openReview = useServer ? review!.open_items.map((i) => ({ id: `${i.kind}:${i.field ?? "-"}`, kind: i.kind, field: i.field, message: i.message }))
+    : rows.filter((r) => r.state !== "confirmed").map((r) => ({ id: r.id, kind: r.kind, field: r.field, message: r.message }));
+  const covered = openReview.some((r) => r.field === "assessment_text");
+  return { noAssessment, assessmentMissing, openReview, openCount: openReview.length + (assessmentMissing && !covered ? 1 : 0) };
+}
+
 export type ReadinessInput = {
   note: Note | null; provider: boolean; open: boolean;
   generating: boolean; checking: boolean; conflict: boolean; stale: boolean; submitting: boolean;

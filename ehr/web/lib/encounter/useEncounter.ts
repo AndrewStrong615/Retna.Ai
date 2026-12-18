@@ -16,7 +16,7 @@ import { errText, go, role, type Role } from "@/lib/api";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
 import { BLOCKING, isEmpty, type Findings, type Item, type Note } from "./model";
-import { readinessOf, snapshotOf, RECHECK, lateralCodes, type ServerProblem } from "./readiness";
+import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type ServerProblem } from "./readiness";
 
 export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
 export type SignState = { status: "idle" | "submitting" | "rejected" | "stale" | "failed" | "signed"; problems?: string[]; message?: string; claim?: string; code?: string };
@@ -329,20 +329,16 @@ export function useEncounter(id: string) {
     return { ...it, state, decision: d?.decision };
   });
   const softItems = sourceItems.filter((i) => !i.blocking);
-  const noAssessment = mode !== "on" && !!note && isEmpty(note.findings.assessment_text?.trim());
-  // The authoritative count when the saved review is current; otherwise a provisional one (and signing waits).
-  const openCount = inSync ? review!.open_items.length + (review!.assessment_missing && !review!.open_items.some((i) => i.kind === "required") ? 1 : 0)
-    : rows.filter((r) => r.state !== "confirmed").length + (noAssessment ? 1 : 0);
+  // review items + the assessment gap: one pure function (readiness.ts reviewInputs), never dropping a blocker
+  const ri = reviewInputs(note, inSync, review, rows);
+  const { noAssessment, openCount } = ri;
   const checking = mode === "on" && !!note && !inSync && !conflict;
   const dirty = open && (mode === "on" ? !!note && (seq !== savedSeqRef.current || status === "failed") : (!!note && (edits > 0 || decisions.length > 0)) || (!note && transcript.trim().length > 0));
 
   // ---- signing readiness: the ONE answer the panel, the action bar and the Sign button all show (readiness.ts) ----------------------
   const saveBlocked = mode === "on" && (status === "failed" || status === "saving" || status === "modified") ? (status === "failed" ? "Your edits could not be saved. Retry the save." : "Saving your latest edit…") : null;
-  const assessmentMissing = inSync ? review!.assessment_missing && !review!.open_items.some((i) => i.kind === "required") : noAssessment;
-  const openReview = inSync ? review!.open_items.filter((i) => !(review!.assessment_missing && i.field === "assessment_text" && i.kind === "required")).map((i) => ({ id: `${i.kind}:${i.field ?? "-"}`, kind: i.kind, field: i.field, message: i.message }))
-    : rows.filter((r) => r.state !== "confirmed").map((r) => ({ id: r.id, kind: r.kind, field: r.field, message: r.message }));
   const readiness = readinessOf({ note, provider: me === "provider", open, generating: gen.status === "processing", checking, conflict: !!conflict, stale: sign.status === "stale",
-    submitting: sign.status === "submitting", saveBlocked, openReview, assessmentMissing: !!note && assessmentMissing, serverProblems, fulfilled: [...(fulfil ?? [])] });
+    submitting: sign.status === "submitting", saveBlocked, openReview: ri.openReview, assessmentMissing: ri.assessmentMissing, serverProblems, fulfilled: [...(fulfil ?? [])] });
   // "Check again when I sign": the physician believes a server-reported problem no longer applies (e.g. something outside this note changed).
   // The message stays visible as "re-checked when you sign"; the server decides at Sign.
   const recheckAtSign = () => setServerProblems((cur) => cur.map((p) => ({ ...p, snapshot: RECHECK })));
