@@ -31,14 +31,23 @@ export default function Worklist() {
   useEffect(() => {
     setMe(role());
     api<{ full_name?: string | null }>("/auth/me", { background: true }).then((r) => setName(r.full_name ?? "")).catch(() => {});   // for the greeting only
-    const load = (background = false) => { setLoads((n) => n + 1); return api<any[]>("/encounters", { background }).then((r) => { setRows(r); setErr(""); }).catch((x) => setErr(errText(x))); };
+    // Latest request wins (PR 83 review round 4): the timer, focus and the first load can overlap, and an OLDER answer that
+    // arrives last (data or error) would put back a stale day, e.g. a signed patient as "next" for N to open. Each request
+    // is numbered; an answer is used only if no newer request has been sent since.
+    let sent = 0;
+    const load = (background = false) => {
+      const n = ++sent; setLoads((k) => k + 1);
+      return api<any[]>("/encounters", { background })
+        .then((r) => { if (n === sent) { setRows(r); setErr(""); } })
+        .catch((x) => { if (n === sent) setErr(errText(x)); });
+    };
     load();
     const t = setInterval(() => load(true), 10000);   // picks up check-ins and finished intakes without a reload
     const m = setInterval(() => tick((n) => n + 1), 30000);   // waits keep counting between loads
     // back on this tab or window (another tab may have changed the day): refresh at once instead of waiting for the timer
     const back = () => { if (document.visibilityState === "visible") load(true); };
     window.addEventListener("focus", back); document.addEventListener("visibilitychange", back);
-    return () => { clearInterval(t); clearInterval(m); window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
+    return () => { sent++; clearInterval(t); clearInterval(m); window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
   }, []);
   const tech = me === "technician";
   const order = tech ? ["waiting for intake", "ready for doctor", "signed", "billed"] : ["ready for doctor", "waiting for intake", "signed", "billed"];

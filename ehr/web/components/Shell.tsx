@@ -76,7 +76,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
     return () => removeEventListener("online", retry);
   });
   useEffect(() => {
-    let t: ReturnType<typeof setInterval> | undefined;
+    let t: ReturnType<typeof setInterval> | undefined, back: (() => void) | undefined;
     setHere(location.pathname.replace(BASE, "").replace(/\/$/, ""));
     (async () => {
       const r = await verify();
@@ -87,18 +87,25 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
       // left open does not keep the session alive).
       const has = (h: string) => NAV[r].some(([x]) => x === h);
       const day = new Date().toLocaleDateString("en-CA");   // YYYY-MM-DD, local
-      const load = () => Promise.all([
-        has("/worklist") ? api<any[]>("/encounters", { background: true }).catch(() => []) : Promise.resolve([]),
-        api<any[]>("/tasks", { background: true }).catch(() => []),
-        has("/claims") ? api<any[]>("/claims", { background: true }).catch(() => []) : Promise.resolve([]),
-        has("/schedule") ? api<any[]>(`/appointments?day=${day}`, { background: true }).catch(() => []) : Promise.resolve([]),
-      ]).then(([encs, tasks, claims, appts]) => (setEncs(encs), setCount({
-        "/worklist": encs.filter(r === "technician" ? waiting : ready).length, "/tasks": tasks.length,
-        "/claims": claims.filter((c) => c.clearinghouse_status === "review").length,
-        "/schedule": appts.filter((a) => a.status === "scheduled").length,
-      })));
+      // Latest request wins, per list (PR 83 review round 4): the timer and focus refreshes can overlap, and an older
+      // answer arriving last would put back a stale day (a signed patient as "Up next", J / K over old statuses). A failed
+      // request keeps what is shown (it used to empty the day list and zero the counts).
+      const seen: Record<string, number> = {}, sent: Record<string, number> = {};
+      const one = (k: string, on: boolean, path: string, use: (x: any[]) => void) => {
+        if (!on) return;
+        const n = sent[k] = (sent[k] ?? 0) + 1;
+        api<any[]>(path, { background: true }).then((x) => { if (n === sent[k] && n > (seen[k] ?? 0)) { seen[k] = n; use(x); } }).catch(() => {});
+      };
+      const load = () => {
+        one("enc", has("/worklist"), "/encounters", (x) => { setEncs(x); setCount((c) => ({ ...c, "/worklist": x.filter(r === "technician" ? waiting : ready).length })); });
+        one("tasks", true, "/tasks", (x) => setCount((c) => ({ ...c, "/tasks": x.length })));
+        one("claims", has("/claims"), "/claims", (x) => setCount((c) => ({ ...c, "/claims": x.filter((y) => y.clearinghouse_status === "review").length })));
+        one("appts", has("/schedule"), `/appointments?day=${day}`, (x) => setCount((c) => ({ ...c, "/schedule": x.filter((a) => a.status === "scheduled").length })));
+      };
       load();
       t = setInterval(load, 20000);
+      back = () => { if (document.visibilityState === "visible") load(); };   // back on this tab: refresh at once
+      addEventListener("focus", back); document.addEventListener("visibilitychange", back);
     })();
     // Shortcuts follow lib/keys.ts: nothing fires while typing (except Ctrl/Cmd K), while any dialog is open (the sign
     // confirmation included), or while a signature is being sent; J / K ask first when the page has unsaved edits.
@@ -110,7 +117,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
       else if ((e.key === "j" || e.key === "k") && !shortcutBlocked(e)) { e.preventDefault(); jump.current(e.key === "j" ? 1 : -1); }
     };
     addEventListener("keydown", key);
-    return () => { if (t) clearInterval(t); removeEventListener("keydown", key); };
+    return () => { if (t) clearInterval(t); if (back) { removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); } removeEventListener("keydown", key); };
   }, []);
 
   // Today's visits for the sidebar, in check-in order. A technician opens the intake screen of an unsigned visit.

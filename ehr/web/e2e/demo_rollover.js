@@ -65,12 +65,17 @@ const DAY1 = new Date('2026-12-14T10:00:00'), DAY2 = new Date('2026-12-15T09:30:
   ok(n9 >= 8, `a week later: a clinic again (${n9} visits)`);
 
   // a database from the PR 82 build (no meta) gains today's clinic and keeps its records
-  await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('aetheris-demo-v2')); delete d.meta;
-    d.appointments = d.appointments.filter(a => !a.starts_at.startsWith('2026-12-22')); d.encounters = d.encounters.filter(e => e.date_of_service !== '2026-12-22');
-    localStorage.setItem('aetheris-demo-v2', JSON.stringify(d)); });
-  const kept = (await db()).encounters.length;
+  // The open worklist's own requests (each waits 120 ms like a network call) re-seed the database as soon as they read it,
+  // so the count of kept records is taken in the SAME synchronous step as the write. Reading it in a second evaluate was
+  // the intermittent failure: a request landing in between had already added today's clinic (60 ms was enough).
+  // Today's appointments are matched by LOCAL date, as the app does (not by the UTC prefix of starts_at).
+  const kept = await page.evaluate(() => { const d = JSON.parse(localStorage.getItem('aetheris-demo-v2')); delete d.meta;
+    const ymd = (x) => { const t = new Date(x); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; };
+    d.appointments = d.appointments.filter(a => ymd(a.starts_at) !== '2026-12-22'); d.encounters = d.encounters.filter(e => e.date_of_service !== '2026-12-22');
+    localStorage.setItem('aetheris-demo-v2', JSON.stringify(d)); return d.encounters.length; });
   const nOld = await rows(); const dOld = await db();
-  ok(nOld >= 8 && dOld.encounters.length >= kept + 7, 'an older demo database (no day record) gets today\'s clinic, records kept');
+  ok(nOld >= 8 && dOld.encounters.length >= kept + 7 && dOld.encounters.some(e => e.encounter_id === cleoEnc) && dOld.meta.days.includes('2026-12-22'),
+    `an older demo database (no day record) gets today's clinic, records kept (${kept} kept + ${dOld.encounters.length - kept} new)`);
 
   // reset: asks first, then a fresh clinic for today
   await page.click('.wlfoot button:has-text("Reset demo")');
