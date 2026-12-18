@@ -49,27 +49,32 @@ PATIENT_OK = re.compile(r"\b(?:it|this|that|he|she|they)(?:'s| is| was| are)? (?
                         r"\b(?:right|correct) patient after all\b|\bnot the wrong patient\b", re.I)
 WRONG_PATIENT = re.compile(r"\bwrong (?:patient|chart|person|record|file)\b|\b(?:for|about|on) (?:a |an |the )?(?:different|another|other|wrong) "
                            r"(?:patient|person|chart)\b|\b(?:another|different|other|wrong) patient'?s\b|\bnot (?:this|my|the) (?:patient|chart)\b|\bmix(?:ed|ing)? up (?:the |two )?(?:patients?|charts?)\b", re.I)
-# Who the patient is. Only a plain statement by the physician that it IS the right patient releases a hold; a question,
-# uncertainty, a negation or a sentence that also says "wrong" never does (it holds instead).
-_RIGHT_PT = re.compile(r"\b(?:right|correct)\s+(?:patient|person|chart|record|file)\b", re.I)
-_NOT_WRONG = re.compile(r"\b(?:not|isn'?t|wasn'?t|aren'?t)\s+(?:the\s+|our\s+)?wrong\s+(?:patient|person|chart|record|file)\b", re.I)
-_NEG_RIGHT = re.compile(r"\b(?:not|isn'?t|wasn'?t|aren'?t|never|no longer)\s+(?:\w+\s+){0,2}?(?:right|correct)\s+(?:patient|person|chart|record|file)\b", re.I)
-_QUESTION = re.compile(r"\?|^\W*(?:(?:wait|so|um|uh|hmm|okay|ok|and|but)\b[,.\s]*)*(?:is|are|am|was|were|could|can|would|should|do|does|did|will|might)\b", re.I)
-_HEDGE = re.compile(r"\b(?:not (?:sure|certain)|unsure|uncertain|maybe|perhaps|might|may be|could be|possibly|probably|think|guess|believe|suppose|"
-                    r"wonder|doubt|(?:don'?t|do not|didn'?t) know|seems?|appears?|supposed|confirm)\b", re.I)
+# Who the patient is: FAIL CLOSED. A wrong-patient hold is released by ONE kind of sentence only: a physician sentence that is, in
+# full, a plain affirmation that this IS the right patient (optionally led by "yes", "okay", "no wait"...). Anything else about
+# the patient's identity (a request, a condition, a report of what somebody said, an inability to verify, a question, a hedge,
+# a contradiction, an extra clause) is not a release, and is itself a reason to hold. The topic test below only decides
+# whether a sentence is about identity at all; it never decides that something is safe.
+_FILLER = r"(?:(?:yes|yeah|yep|okay|ok|right|correct|confirmed|no,? wait|wait|actually|sorry|well|so|um|uh)[,.\s]+)*"
+_AFFIRM_CORE = (r"(?:(?:it|this|that|he|she|they)(?:'s| is| was| are)?\s+(?:in fact |indeed |definitely |actually |absolutely )?"
+                r"(?:the |our )?(?:right|correct) patient(?: after all)?|(?:it|this|that)(?:'s| is| was)? not the wrong patient|"
+                r"(?:the )?(?:patient )?identity (?:is )?confirmed)")
+AFFIRMATION = re.compile(r"\W*" + _FILLER + _AFFIRM_CORE + r"[.!]?\W*$", re.I)
+PATIENT_OK = AFFIRMATION                                  # kept name: the only pattern that can release
+_RIGHT_PT = re.compile(r"\b(?:right|correct|same|wrong)\s+(?:patient|person|chart|record|file)\b|\b(?:patient|chart)\s+(?:identity|is wrong)\b", re.I)
+_TOPIC = re.compile(r"\bidentity\b|\bverif\w*\s+(?:the |this |that |their |which )?(?:patient|chart|name|dob)|"
+                    r"\b(?:can'?t|cannot|unable to|haven'?t|not|never)\s+(?:\w+\s+)?(?:verify|confirm|identify)\b[^.?!]*\b(?:patient|chart|person)\b|"
+                    r"\bwhich patient\b|\bwhose chart\b|\bmix\w* up\b|\bsame patient\b", re.I)
 
 
 def identity(text: str) -> str | None:
-    """"wrong" (says or implies another patient / chart), "doubt" (asks or hedges about it), "ok" (plainly says it is the right
-    patient) or None (not about the patient's identity)."""
-    low = _NOT_WRONG.sub("the right patient", text.strip())            # "not the wrong patient" is an affirmation
-    if WRONG_PATIENT.search(low) or _NEG_RIGHT.search(low):
-        return "wrong"                          # also when the same sentence says "right": it contradicts itself
-    if not (PATIENT_OK.search(low) or _RIGHT_PT.search(low)):
-        return None
-    if _QUESTION.search(low) or _HEDGE.search(low):
-        return "doubt"
-    return "ok" if PATIENT_OK.search(low) else "doubt"
+    """"ok" (the one releasing form), "wrong" (says or implies another patient / chart) or "doubt" (any other sentence about
+    who the patient is), or None when the sentence is not about identity."""
+    low = text.strip()
+    if AFFIRMATION.match(low):
+        return "ok"
+    if WRONG_PATIENT.search(low) or re.search(r"\b(?:not|isn'?t|wasn'?t|aren'?t|never|no longer)\s+(?:\w+\s+){0,2}?(?:right|correct)\s+(?:patient|person|chart|record|file)\b", low, re.I):
+        return "wrong"
+    return "doubt" if (_RIGHT_PT.search(low) or _TOPIC.search(low)) else None
 
 
 WITHDRAW = re.compile(
@@ -118,6 +123,7 @@ class Correction:
     hint: tuple[tuple[str, ...], str | None] | None = None      # (categories, field) the sentence names
     explicit: bool = False       # a named event denied (not a pronoun like "that")
     cue: bool = False            # correcting words ("wait", "actually", "sorry"...)
+    clean: bool = True           # the sentence ends plainly (a full stop or the end of the turn), not in "; ..." or a trailing clause
 
 
 def _norm(x):
@@ -162,7 +168,8 @@ def detect(text: str, covered: list[tuple[int, int]] = ()) -> list[Correction]:
         eye = next(iter(pos)) if len(pos) == 1 else None
         who = identity(low)                                     # who the patient is outranks every number in the sentence
         if who == "ok":
-            out.append(Correction("patient_ok", a, b, cue=cue))
+            end = text[b - 1:b]
+            out.append(Correction("patient_ok", a, b, cue=cue, clean=end in (".", "!") or text[b:].strip() == ""))
             continue
         if who:
             out.append(Correction("wrong_patient", a, b, cue=cue))
@@ -325,6 +332,8 @@ def _absorb(B, u, key):
 
 def apply(B, u, speaker: str, corrections: list[Correction]):
     for corr in corrections:
+        if corr.kind == "patient_ok" and (getattr(B, "continued", False) or not corr.clean):
+            corr.kind = "wrong_patient"             # fail closed: the end of a fragment, or a clause with more attached, is no release
         key = _sentence_key(u, corr.a, corr.b)
         cands = _cands(B, u, key, corr)
         kind = "laterality" if corr.kind in ("eye", "flip", "not_eye") else "uncertain"
@@ -612,6 +621,22 @@ def _relation(p, f) -> str:
 
 def eligible(f) -> bool:
     return _eligible_kinds(f)
+
+
+_GATED = ("procedure", "imaging_interpretation", "prescription", "order")
+
+
+def gate(B):
+    """While a patient hold is open, every billable or actionable physician statement made AFTER the warning is held with it: the
+    doubt covers the visit, not just the sentences before it. Released with the hold by an explicit affirmation, never before."""
+    for h in B.holds:
+        if not (h.open and h.kind == "patient"):
+            continue
+        start = h.pos[0]
+        for f in B.facts:
+            if f.status == "active" and f.source == "physician_statement" and f.category in _GATED and B.pos[f.id] >= start \
+                    and not (f.category == "prescription" and f.medication is None):
+                _join(h, f, "the patient is in doubt")
 
 
 def _eligible_kinds(f) -> bool:

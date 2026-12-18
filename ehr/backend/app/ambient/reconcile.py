@@ -59,6 +59,7 @@ class Builder:
         self.pos: dict[str, tuple[int, int]] = {}   # fact id -> (utterance index, start of its sentence): "before / after"
         self.changed: set[str] = set()       # facts whose resolved state no longer matches their quotation (events.display)
         self.disputed: set[str] = set(disputed)
+        self.continued = False                # the previous utterance of this speaker stopped without an ending
         self.holds: list = []                # open disputes about events (events.Hold): they outlive repetition   # segment ids sent twice with different words: nothing from them is billed
 
     def ev(self, u, a, b):
@@ -98,7 +99,10 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
     focus = None                    # (eye, ms, evidence, text)
     pending_q = None                # (terms, evidence, utterance index)
     ignored = list(ignored)
+    prev_open = {}                  # speaker -> the same speaker's last utterance stopped without an ending (a fragment)
     for u, ex in utts:
+        B.continued = prev_open.get(u.speaker, False)
+        prev_open[u.speaker] = u.text.rstrip()[-1:] not in (".", "!", "?", "")
         sp = u.speaker
         sig = ex.signals
         any_out = bool(ex.facts) or any([sig.question_terms, sig.answer, sig.focus_eye, sig.eye_correction])
@@ -185,6 +189,7 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
                     "that arrived last is used.", field=f"ambient.segment.{n['segment_id']}")
     events.reversals(B)
     events.merge_repeats(B)
+    events.gate(B)                       # nothing actionable stays live while the patient is in doubt
     _quality_issues(B, utts)
     _contradictions(B)
     _omissions(B)

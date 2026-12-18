@@ -213,6 +213,21 @@ Tests: `test_review_round8.py`, 209 tests (171 fail on bc22d64, 38 controls): 20
 
 Remaining limits: simulated extraction only (keyword rules and a fake provider), not AI accuracy. Identity detection is a phrase classifier; unusual wording of an identity question can be missed. Dates are recognised in common forms only, and the service has no visit date, so every dated correction asks. Unverified: real physician phrasing.
 
+## Ninth review (2026-12-18): identity reconciliation fails closed
+
+Root cause: round 8 still decided "is this a release?" by looking for doubt words, so every phrasing it did not list ("I can't verify this is the right patient", "please check if...", "if this is the right patient, we can proceed", "the nurse said...", "...but the chart is wrong", "don't assume...") fell through to release. And a hold only covered statements made BEFORE the warning, so procedures, studies, orders and prescriptions said after it stayed live.
+
+Redesign (`events.py`, `reconcile.py`):
+* **Whitelist release.** `AFFIRMATION` is the one pattern that can release a wrong-patient hold: a whole physician sentence that plainly says this IS the right patient (optionally led by yes / okay / no wait / actually / sorry). Any other sentence about identity (`identity()` topic test: "right/correct/wrong/same patient", identity, verify, which patient, whose chart, mixed up) is "wrong" or "doubt" and holds. The topic test only decides whether a sentence is about identity; it never decides that something is safe.
+* **Fragments and clauses.** An affirmation that continues a same-speaker utterance that stopped without an ending, or that is followed by more in the same clause ("...; confirm with the nurse"), is not a release.
+* **Coverage.** `events.gate(B)` holds every active physician procedure, study, order and prescription made after an open patient warning, until an explicit affirmation releases the hold (exam findings stay). Held statements stay out of billing, orders, prescriptions and the plan text.
+
+Before / after (6754210 -> now): the reported sequence and the five other statements restored 67028 RT with no blocking issue; now billing stays empty with a blocking issue in all views. Statements after the warning (same / other-eye injection, OCT result, order, prescription): all were live; now held.
+
+Tests: `test_review_round9.py`, 194 tests (94 fail on 6754210, 100 controls): 46 non-affirmations x views and after a valid release, later actionable statements x doubts, contradictory follow-ups, nurse / patient / unknown speakers, fragmented speech, provisional + final, restore at every point, a delayed segment, provider path, positive controls. Ambient 898, full backend 1302 (one unrelated imaging identity test is time/UID-dependent: failed once in the full run, passed alone three times). Bench: one-shot p50 3.9 ms / p95 7.9, incremental p50 1.2.
+
+Remaining limits: simulated extraction only, not AI accuracy. The identity topic test is a vocabulary: an identity doubt that names neither the patient, chart nor identity ("I can't verify that") is not recognised as one; it just is not a release. Fail-closed means a real affirmation phrased unusually does not release and the physician must say it plainly.
+
 ## Known limitations
 
 * The safety and grounding rules are wording rules. They err toward "not completed / not supported": legitimate work
