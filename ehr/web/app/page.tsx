@@ -46,8 +46,8 @@ export default function Login() {
   }
 
   return (
-    <main style={{ maxWidth: 460 }}>
-      <h1>Aetheris EHR</h1>
+    <main className="signin">
+      <h1><span className="logo" aria-hidden="true" />Aetheris EHR</h1>
       {ended && !pending && <p className="msg warn" role="status">Your session ended (signed out, timed out or ended from another device). Sign in again.</p>}
       {!pending ? (
         <form className="card" onSubmit={signIn}>

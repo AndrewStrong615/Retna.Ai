@@ -3,7 +3,9 @@
 // - left sidebar with the role's areas only, each with a live count (patients ready, open tasks),
 //   so the doctor sees "what is waiting for me" without opening anything; on narrow screens it
 //   becomes a bottom tab bar (iPad portrait / phone);
-// - one search box (Ctrl K or "/" from anywhere): patients by name or DOB, today's visits, pages.
+// - one search box (Ctrl K or "/" from anywhere): patients by name or DOB, today's visits, pages;
+// - 2026-12-18 redesign ("Focus + Paper", from Linear / Notion on Mobbin): under the menu, today's patients as a
+//   timeline (time, name, reason, status dot; the open one dark), J / K jump to the next / previous one.
 import { useEffect, useRef, useState } from "react";
 import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
 
@@ -29,6 +31,7 @@ export function Shell({ title, children, wide }: { title?: string; children: Rea
   const [here, setHere] = useState("");
   const [count, setCount] = useState<Record<string, number>>({});
   const [find, setFind] = useState(false);
+  const [encs, setEncs] = useState<any[]>([]);
   // "checking": asking the server; "down": the server could not say whether the session is valid (outage, network,
   // timeout): no page content is shown and nobody is signed out; "ok": the server confirmed it.
   const [state, setState] = useState<"checking" | "down" | "ok">("checking");
@@ -69,31 +72,62 @@ export function Shell({ title, children, wide }: { title?: string; children: Rea
       const load = () => Promise.all([
         NAV[r].some(([h]) => h === "/worklist") ? api<any[]>("/encounters", { background: true }).catch(() => []) : Promise.resolve([]),
         api<any[]>("/tasks", { background: true }).catch(() => []),
-      ]).then(([encs, tasks]) => setCount({ "/worklist": encs.filter(r === "technician" ? waiting : ready).length, "/tasks": tasks.length }));
+      ]).then(([encs, tasks]) => (setEncs(encs), setCount({ "/worklist": encs.filter(r === "technician" ? waiting : ready).length, "/tasks": tasks.length })));
       load();
       t = setInterval(load, 20000);
     })();
     const key = (e: KeyboardEvent) => {
       const typing = /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName);
       if ((e.key === "k" && (e.ctrlKey || e.metaKey)) || (e.key === "/" && !typing)) { e.preventDefault(); setFind(true); }
+      else if ((e.key === "j" || e.key === "k") && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) jump.current(e.key === "j" ? 1 : -1);
     };
     addEventListener("keydown", key);
     return () => { if (t) clearInterval(t); removeEventListener("keydown", key); };
   }, []);
 
+  // Today's visits for the sidebar, in check-in order. A technician opens the intake screen of an unsigned visit.
+  const tech = me === "technician";
+  const today = [...encs].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  const openId = typeof window === "undefined" ? "" : new URLSearchParams(location.search).get("id") ?? "";
+  const pathOf = (e: any) => (tech && !["signed", "billed"].includes(e.status) ? "/intake?id=" : "/visit?id=") + e.encounter_id;
+  const jump = useRef<(d: number) => void>(() => {});
+  jump.current = (d) => {
+    if (!today.length) return;
+    const n = today.findIndex((e) => e.encounter_id === openId);
+    const k = n < 0 ? (d > 0 ? 0 : today.length - 1) : n + d;
+    if (k >= 0 && k < today.length) go(pathOf(today[k]));
+  };
+  const time = (s: string) => (s ? new Date(s).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "") : "");
+  const dotOf = (e: any) => (["signed", "billed"].includes(e.status) ? "done" : e.intake_done_at ? "ready" : "intake");
+  const stateOf = (e: any) => (["signed", "billed"].includes(e.status) ? "signed" : e.intake_done_at ? "ready for doctor" : "in intake");
+
   return (
     <div className="app">
       <nav className="side" aria-label="Main">
-        <b className="brand">Aetheris</b>
+        <b className="brand"><span className="logo" aria-hidden="true" />Aetheris</b>
         <button className="find" onClick={() => setFind(true)}><Icon d="search" /> <span>Search</span> <kbd>Ctrl K</kbd></button>
         {me && NAV[me].map(([href, label]) => (
           <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
             <Icon d={href} /> <span>{label}</span>{count[href] ? <em aria-label={`${count[href]} waiting`}>{count[href]}</em> : null}
           </a>
         ))}
+        {today.length > 0 && (
+          <div className="day" aria-label="Today's patients">
+            <div className="dayh"><b>{new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}</b>
+              <span>{today.length} visit{today.length === 1 ? "" : "s"}</span><kbd title="next / previous patient">J / K</kbd></div>
+            {today.map((e) => (
+              <a key={e.encounter_id} href={link(pathOf(e))} className={"slot " + (e.encounter_id === openId ? "cur" : dotOf(e) === "done" ? "done" : "")}
+                aria-current={e.encounter_id === openId ? "page" : undefined}>
+                <span className="tm">{time(e.created_at)}</span>
+                <span><b>{e.last_name}, {e.first_name}</b><small>{e.chief_complaint ?? ""}</small></span>
+                <i className={"sdot " + dotOf(e)} title={stateOf(e)} aria-label={stateOf(e)} />
+              </a>
+            ))}
+          </div>
+        )}
         <span className="grow" />
         <div className="who">
-          {me && <span className="muted">Role: {me === "frontdesk" ? "front desk" : me}</span>}
+          {me && <span className="me"><span className="av" aria-hidden="true">{me.slice(0, 2)}</span><span className="muted">Role: {me === "frontdesk" ? "front desk" : me}</span></span>}
           {DEMO && <button className="link demo-reset" onClick={() => confirm("Reset the demo to its starting patients?") && (localStorage.removeItem("aetheris-demo-v2"), location.reload())}>Reset demo</button>}
           {!DEMO && <a href={link("/sessions")} className={here === "/sessions" ? "on" : ""}>Sessions</a>}
           <button className="link" onClick={() => signOut()}>Sign out</button>

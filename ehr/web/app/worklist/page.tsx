@@ -46,6 +46,11 @@ export default function Worklist() {
   return (
     <Shell title={me === "technician" ? "Intake queue" : "Today's encounters"}>
       {err && <p className="bad">{err}</p>}
+      <div className="stats">
+        {[["Ready for doctor", "ready for doctor"], ["Waiting for intake", "waiting for intake"], ["Signed today", "signed"]].map(([l, st]) => (
+          <div className="stat" key={l}><span>{l}</span><b>{sorted.filter((e) => stage(e) === st || (st === "signed" && stage(e) === "billed")).length}</b></div>))}
+        <div className="stat"><span>Next up</span><b style={{ fontSize: 16, lineHeight: "29px" }}>{first ? `${first.last_name}, ${first.first_name}` : "nobody waiting"}</b></div>
+      </div>
       <div className="row between" style={{ marginBottom: 10 }}>
         <div className="tabs" role="tablist">
           {TABS.map(([label, st], n) => (
@@ -59,7 +64,7 @@ export default function Worklist() {
         {shown.length === 0 && <p className="muted">{rows.length === 0 ? "No visits yet today. Patients appear here when the front desk checks them in." : "Nobody in this list right now."}</p>}
         {shown.map((e) => (
           <button key={e.encounter_id} onClick={() => open(e)}>
-            <span><span className="muted" style={{ display: "inline-block", minWidth: 70 }}>{time(e.created_at)}</span> <b>{e.last_name}, {e.first_name}</b> <span className="muted">{e.chief_complaint ?? ""}</span></span>
+            <span><span className="muted tm" style={{ display: "inline-block", minWidth: 80, fontSize: 12.5 }}>{time(e.created_at)}</span> <b>{e.last_name}, {e.first_name}</b> <span className="muted">{e.chief_complaint ?? ""}</span></span>
             <span className={"pill " + CLS[stage(e)]}>{stage(e)}</span>
           </button>
         ))}
