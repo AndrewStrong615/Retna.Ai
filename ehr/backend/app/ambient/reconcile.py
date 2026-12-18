@@ -15,6 +15,7 @@ Cross-utterance work happens here, never inside an extractor:
 import re
 
 from .. import scribe
+from . import events
 from . import lexicon as L
 from . import safety as S
 from .contracts import AmbientDraft, EvidenceRef, Fact, Ignored, Issue, MedicationDetail, Processing, QuarantinedFact, Sections
@@ -46,7 +47,7 @@ def _norm(v: str | None) -> str:
 
 
 class Builder:
-    def __init__(self, context):
+    def __init__(self, context, disputed=()):
         self.ctx = context
         self.facts: list[Fact] = []
         self.issues: list[Issue] = []
@@ -54,6 +55,15 @@ class Builder:
         self.fact_utt: dict[str, Utterance] = {}
         self.blocked: set[str] = set()       # Exam fields not filled because of a contradiction
         self.combined: dict[str, str] = {}   # Exam fields built from a finding plus an "also" addition
+        self.pos: dict[str, tuple[int, int]] = {}   # fact id -> (utterance index, start of its sentence): "before / after"
+        self.changed: set[str] = set()       # facts whose resolved state no longer matches their quotation (events.display)
+        self.disputed: set[str] = set(disputed)   # segment ids sent twice with different words: nothing from them is billed
+
+    def ev(self, u, a, b):
+        return _ev(u, a, b)
+
+    def field_of(self, f):
+        return _scribe_field(f)
 
     def issue(self, kind, blocking, message, field=None, facts=(), evidence=None):
         iid = f"{kind}:{field or '-'}:{'+'.join(f.id for f in facts) or len(self.issues)}"
@@ -65,6 +75,8 @@ class Builder:
         self.facts.append(f)
         self.fact_speaker[f.id] = speaker
         self.fact_utt[f.id] = u
+        i = u.text.find(f.text)
+        self.pos[f.id] = (u.index, S.sentence_span(u.text, i, i + len(f.text))[0] if i >= 0 else 0)
 
     def active(self, cat=None):
         return [f for f in self.facts if f.status != "superseded" and (cat is None or f.category == cat)]
@@ -72,10 +84,9 @@ class Builder:
 
 def build(utts: list[tuple[Utterance, Extraction]], context, processing: Processing, ignored: list[Ignored],
           encounter_id: str, transcript_notes: list[dict] = ()) -> AmbientDraft:
-    B = Builder(context)
+    B = Builder(context, [n["segment_id"] for n in transcript_notes if n["kind"] == "conflict"])
     quarantined: list[QuarantinedFact] = []
     focus = None                    # (eye, ms, evidence, text)
-    last_eye_facts: list[Fact] = []
     pending_q = None                # (terms, evidence, utterance index)
     ignored = list(ignored)
     for u, ex in utts:
@@ -95,22 +106,6 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
             pending_q = None
         if sig.question_terms:
             pending_q = (sig.question_terms, _ev(u, *sig.question_span), u.index)
-        # --- "actually, that was the left eye": move the previous physician statement to that eye
-        if sig.eye_correction and sp == "physician" and last_eye_facts:
-            moved = []
-            for old in last_eye_facts:
-                if old.status == "superseded":
-                    continue
-                new = old.model_copy(deep=True)
-                new.id = old.id + "~eye"
-                new.eye = sig.eye_correction
-                new.field = _rebind(old.field, sig.eye_correction)
-                new.evidence = old.evidence + _ev(u, 0, len(u.text))
-                new.notes = old.notes + [f"eye corrected by \"{u.text.strip()}\""]
-                old.status, old.superseded_by = "superseded", new.id
-                B.add(new, sp, u)
-                moved.append(new)
-            last_eye_facts = moved
         if sig.focus_eye and sp == "physician":
             focus = (sig.focus_eye, u.end_ms or u.start_ms, _ev(u, *sig.focus_span), u.text[sig.focus_span[0]:sig.focus_span[1]])
         for qi, q in enumerate(getattr(ex, "quarantined", []) or []):
@@ -123,7 +118,6 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
                     (f" ({q.get('eye')})" if q.get("eye") else "") + f", but the quoted words do not support it "
                     f"({'; '.join(q['reasons'])}). Not added; check the transcript.", field=f"ambient.{qf.id}",
                     evidence=qf.evidence)
-        new_eye_facts = []
         counts: dict[str, int] = {}
         for rf in ex.facts:
             k = counts.get(rf.category, 0)
@@ -155,10 +149,13 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
                     prev.status, prev.superseded_by = "superseded", f.id
                     f.notes.append(f"replaces the earlier \"{prev.text}\" (spoken correction)")
             B.add(f, sp, u)
-            if f.category in EYE_BOUND and sp == "physician":
-                new_eye_facts.append(f)
-        if new_eye_facts:
-            last_eye_facts = new_eye_facts
+        # corrections and withdrawals ("sorry, the left eye", "that was canceled"): found in the words, applied to the
+        # event they are about (events.py), after this utterance's own facts exist so an earlier sentence can be the target
+        corrs = events.detect(u.text, [(rf.a, rf.b) for rf in ex.facts])
+        if sig.eye_correction and not any(c.kind in ("eye", "flip") for c in corrs):
+            corrs.append(events.Correction("eye", 0, len(u.text), eye=sig.eye_correction, cue=True))     # provider's signal
+        if corrs:
+            events.apply(B, u, sp, corrs)
         if not any_out:
             ignored += [Ignored(segment_id=p.segment.id, reason="no_clinical_content") for p in u.pieces]
     for n in transcript_notes:
@@ -173,7 +170,8 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
         elif n["kind"] == "unversioned_replacement":
             B.issue("transcript_revision", False, f"Segment {n['segment_id']} was replaced without a revision number; the copy "
                     "that arrived last is used.", field=f"ambient.segment.{n['segment_id']}")
-    _reversals(B)
+    events.reversals(B)
+    events.merge_repeats(B)
     _quality_issues(B, utts)
     _contradictions(B)
     _omissions(B)
@@ -206,14 +204,6 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
                         quarantined_facts=quarantined, processing=processing)
 
 
-def _rebind(field, eye):
-    if not field:
-        return field
-    if field[-3:] in ("_od", "_os", "_ou"):
-        return field[:-3] + "_" + eye.lower()
-    return field
-
-
 def _family(f: Fact) -> str:
     fld = f.field or ""
     if f.category in ("exam_finding", "measurement"):
@@ -230,42 +220,6 @@ def _previous_same(B: Builder, f: Fact, sp: str) -> Fact | None:
         if _family(old) == _family(f):
             return old
     return None
-
-
-SAYS_CORRECTION = re.compile(r"\b(wait|scratch that|never ?mind|correction|actually|my mistake|oops|disregard|i misspoke|"
-                             r"let me correct|sorry|i mean|make that|forget that|ignore that)\b", re.I)
-
-
-def _reversals(B: Builder):
-    """A physician-stated completed procedure that the physician LATER says was canceled / not done (same procedure, the
-    same eye or an eye not named) is no longer a completed procedure:
-    - with a spoken correction cue ("Wait, no, the injection was canceled") the earlier statement is superseded;
-    - without one, the two statements disagree: both stay, the earlier one is marked contradicted and a blocking
-      contradiction asks the physician which is true. Either way it can no longer be billed."""
-    later = [f for f in B.facts if f.category == "procedure" and f.status == "active" and f.certainty == "negated"
-             and f.temporality == "current" and f.source == "physician_statement" and not S.past_time(f.text)]
-    for e in B.facts:
-        if not (e.category == "procedure" and e.status == "active" and e.temporality == "completed"
-                and e.source == "physician_statement"):
-            continue
-        order = B.facts.index(e)
-        for n in later:
-            if B.facts.index(n) <= order or n.field != e.field or (n.eye is not None and n.eye != e.eye and "OU" not in (n.eye, e.eye)):
-                continue
-            u = B.fact_utt.get(n.id)
-            i = u.text.find(n.text) if u is not None else -1
-            before = ""
-            if i >= 0:
-                sa, _ = S.sentence_span(u.text, i, i + len(n.text))
-                before = u.text[sa:i + len(n.text)]
-            if SAYS_CORRECTION.search(before):
-                e.status, e.superseded_by = "superseded", n.id
-                n.notes.append(f"replaces the earlier \"{e.text}\" (spoken correction)")
-            else:
-                e.status = "contradicted"
-                B.issue("contradiction", True, f"The {e.field} was said to be done (\"{e.text}\") and later said not to be "
-                        f"(\"{n.text}\"). Confirm which is true; nothing is billed meanwhile.", field=_scribe_field(e), facts=[e, n])
-            break
 
 
 def _quality_issues(B: Builder, utts):
@@ -449,12 +403,12 @@ def _scribe_result(B: Builder, utts):
         evidence = [e for e in evidence if e.field != fld]
     assess = [f for f in B.facts if f.category == "assessment" and IN_NOTE(f) and f.temporality == "current"]
     if assess:
-        exam["assessment_text"] = "; ".join(dict.fromkeys(f.text for f in assess))
+        exam["assessment_text"] = "; ".join(dict.fromkeys(events.display(B, f) for f in assess))
     plan_cats = ("order", "procedure", "prescription", "follow_up", "patient_instruction")
     plan = [f for f in B.facts if IN_NOTE(f) and (f.category in plan_cats or (f.category == "medication" and f.medication
                                                                                and f.medication.action in ("stop", "change")))]
     if plan:
-        exam["plan_text"] = "; ".join(dict.fromkeys(f.text for f in plan))
+        exam["plan_text"] = "; ".join(dict.fromkeys(events.display(B, f) for f in plan))
     for k in ("assessment_text", "plan_text"):
         if k in B.ctx.physician_entered:
             exam[k] = B.ctx.physician_entered[k]
@@ -465,14 +419,14 @@ def _scribe_result(B: Builder, utts):
         eye = f.eye or "NA"
         if f.category == "order":
             kind = "referral" if f.field == "referral" else "test" if f.field in ("a1c", "blood work", "labs", "carotid") else "imaging"
-            orders.append(scribe.Order(kind=kind, title=f.text, eye=eye))
+            orders.append(scribe.Order(kind=kind, title=events.display(B, f), eye=eye))
         elif f.category == "procedure" and f.temporality == "planned" and f.certainty == "asserted":
-            orders.append(scribe.Order(kind="procedure", title=f.text, eye=eye))
+            orders.append(scribe.Order(kind="procedure", title=events.display(B, f), eye=eye))
         elif f.category == "prescription" and f.certainty != "negated" and f.medication.action in ("start", "continue", "change"):
             meds.append(scribe.MedDraft(name=f.medication.name, eye=eye, sig=f.medication.sig or "not stated"))
     fus = [f for f in B.facts if f.category == "follow_up" and IN_NOTE(f) and f.temporality == "planned"]
     result = scribe.ScribeResult(findings=scribe.Exam(**exam), billing=_billing(B, exam), evidence=evidence,
-                                 orders=orders, medications=meds, follow_up=fus[-1].text if fus else None)
+                                 orders=orders, medications=meds, follow_up=events.display(B, fus[-1]) if fus else None)
     return result, transcript
 
 
@@ -553,6 +507,8 @@ def _eligibility(B: Builder, f: Fact) -> bool:
         ctx = S.clause_context(u.text, i, i + len(f.text))
         if S.REPORTED.search(ctx) or S.ELSEWHERE.search(ctx) or S.COUNTERFACTUAL.search(ctx) or S.conditional(ctx):
             why.append("the diagnosis is hearsay, from elsewhere, conditional or counterfactual")
+    if any(e.segment_id in B.disputed for e in f.evidence):
+        why.append("it rests on a transcript segment that was sent twice with different words")
     if any(x.blocking and f.id in x.fact_ids for x in B.issues):
         why.append("an unresolved review item is attached to it")
     if not why:

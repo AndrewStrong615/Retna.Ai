@@ -60,6 +60,26 @@ study; it does NOT make today's result historical (`safety.imaging_event`). Time
 Speaker is not performer: who SAYS something is not who DID it ("The patient thinks I injected" is the patient's belief,
 repeated by the physician).
 
+## Events, corrections and retractions (2026-12-18, fifth review; no schema change)
+
+`events.py` runs inside `reconcile.build` for every extractor, so a fact from the rules and a fact from a provider are
+reconciled the same way:
+* **Corrections** ("Sorry, I meant the left eye", "the other eye", "that was canceled", "that was from last visit", "another doctor's
+  report", "only a possibility", "ignore what I said earlier") are found in the utterance text, per sentence. The target is the latest
+  physician statement before the correction (kind named by the correction narrows it). An eye change moves only that statement's
+  eye-bound facts; an exam finding is never changed by a procedure correction. The old fact stays (superseded) and the new one keeps
+  both quotations as evidence. A correction by a patient, nurse or other speaker is never applied: it raises a blocking conflict.
+* **Held, not guessed**: no target, a target far back, a statement of several kinds, a run of statements that said the same eye, a
+  "the other eye" with no eye named, an unclear scope. The affected facts get status contradicted, a blocking issue (laterality or
+  uncertain) quotes the correction and the originals, and the billable events nearby are withheld from billing.
+* **Withdrawals** of a named study or procedure ("we did not do an OCT today") end the earlier assertion of the same event: superseded
+  with correcting words, otherwise a blocking contradiction. A denial of something never said changes nothing.
+* **Repeats**: same kind, name, eye, time and certainty = one event (later mention kept as evidence, one billing line). "Another",
+  "again", a different drug in the same eye, or both eyes after one eye: the later mention is held for a physician clarification.
+  No code-only dedup: right and left, and different procedures, are kept.
+* **Derived text**: plan / assessment / order titles use the physician's words only while they still describe the resolved fact,
+  else a plain description from the resolved fields. Transcript segments in a revision conflict withhold billing for facts resting on them.
+
 ## Snapshot / restore (1.2)
 
 `snapshot()` = consent log, state, context, and the transcript store exactly (segments in arrival order, revision

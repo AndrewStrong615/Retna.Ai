@@ -110,6 +110,34 @@ Also fixed on the way: "Eylea was injected OD today, patient reports no pain" lo
 down the relay path, which skipped procedures); a provider fact marked negated for "canceled" was quarantined because only
 "no/not" counted as negation.
 
+## Fifth review (2026-12-18): events, corrections and retractions
+
+Root causes (found on 1e65014): a spoken eye correction was a per-utterance signal that moved EVERY eye-bound fact of the
+previous physician utterance (so an exam finding moved with the injection) and kept the old quotation as the plan text;
+there was no event identity, so a repeated or paraphrased mention was a second billing line; retraction handled only
+procedures (a denied study kept its code); plan / assessment / order text was the raw quotation of the fact, so it could
+contradict the resolved fact; billing ignored transcript segments that were in dispute.
+
+Change: one reconciliation layer, `events.py`, shared by the rule extractor and provider output (both end in
+`reconcile.build`): corrections and withdrawals are found in the words, resolved to the clinical event they name (kind,
+position, speaker), applied to the structured fact, and every written representation is derived from the resolved fact.
+Anything that cannot be resolved is held (status contradicted) with a blocking clarification; nothing is guessed. See CONTRACT.md.
+
+| Reproduction (physician) | Before (1e65014) | After |
+|---|---|---|
+| "Right macula has drusen." + "I injected Eylea OD today. Sorry, I meant the left eye." | macula moved to OS; injection stayed RT | macula stays OD; injection LT; plan_text says left eye |
+| same, correction as its own segment | injection LT but billing withheld, plan_text still "OD" | LT billed, plan_text consistent |
+| "We injected Eylea OD today." twice | 67028-RT twice, no warning | one 67028-RT, both mentions kept as evidence |
+| + "I injected Eylea in the right eye today." | 67028-RT twice | one 67028-RT |
+| "Today's OCT shows fluid OD." + "Wait, we did not do an OCT today." | 92134 kept | no code; finding superseded, retraction kept as evidence |
+
+Tests: `test_review_round5.py` 50 tests (rules and fake provider); on 1e65014 41 fail / 9 pass, now 50 pass. Ambient 353, full backend
+see the PR. Processing time (bench, same machine): one-shot p50 2.13 -> 2.25 ms, p95 4.32 -> 4.70; live incremental p50 0.97 -> 1.04
+ms, p95 2.75 -> 2.89 (about +5 to +8%, the cost of one extra pass over each utterance's sentences and over the fact list).
+Simulated results show the mechanics, NOT clinical accuracy. Limits: the correction/withdrawal/repeat wording lists (events.py) are
+English and finite; the nearest-statement rule holds rather than guesses, so a real clinic will see more clarification
+prompts than a perfect reader would; a real model's fact boundaries (what it calls one event) are unmeasured.
+
 ## Known limitations
 
 * The safety and grounding rules are wording rules. They err toward "not completed / not supported": legitimate work
