@@ -1,11 +1,18 @@
 "use client";
-// Centre column: the physician's documentation. Review decisions first (what the server flagged), then Assessment and Plan,
-// then the exam OD/OS. Each entry keeps its source reachable ("Source" shows the dictated words or your edit) without a
-// badge on every row. Editing never resolves a warning: the physician confirms each one, and the server re-checks at Sign.
-import { useState } from "react";
-import { BLOCKING, EXAM, isEmpty, KIND_WORDS, type Findings, type Note } from "@/lib/encounter/model";
+// Centre column: the physician's documentation, in reading order.
+//  1. Before signing: ONE list of what is left (the server's review items, clinical and billing requirements, a refused signature),
+//     each with a direct way to fix it. It reads from the same readiness answer as the action bar, so the two never disagree.
+//  2. Examination OD | OS: dictated fields first; an empty cell says "not examined", never looks like a normal finding.
+//  3. Assessment and plan, follow-up.
+//  4. Codes, orders and prescriptions (a one-line summary; opens by itself when a billing requirement needs it).
+// Each entry keeps its source reachable ("Source": the dictated words or "edited by you") without a badge on every row. Editing never
+// resolves a warning: the physician confirms each one, and the server re-checks at Sign.
+import { Fragment, useEffect, useRef, useState } from "react";
+import { EXAM, isEmpty, KIND_WORDS, type Findings, type Note } from "@/lib/encounter/model";
+import { icdFormatOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
-import { EYE } from "@/components/Shell";
+import { day, EYE } from "@/components/Shell";
+import { EyeB } from "./Header";
 
 type E = ReturnType<typeof useEncounter>;
 
@@ -20,80 +27,107 @@ function Source({ k, note, baseline, edited }: { k: string; note: Note; baseline
 
 const FIELD_RX = /^[a-z_]+_(od|os)$|^(eom|assessment_text|plan_text)$/;
 const STATE_WORDS: Record<string, string> = { confirmed: "Confirmed", reopened: "Changed since you confirmed: confirm again", checking: "Checking your latest edit…" };
+const GROUP_WORDS: Record<string, string> = { billing: "Billing", clinical: "Required", server: "Server", review: "Review", state: "" };
+// list fields arrive as e.g. "procedures[67028-rt#1]": shown as "procedure 67028-RT"
+const LIST = /^(procedures|diagnostics|medications|orders)\[([^\]#]+)(?:#\d+)?\]$/;
+const label = (f: string) => LIST.test(f) ? f.replace(LIST, (_, k, v) => `${k.replace(/s$/, "")} ${v.toUpperCase()}`) : f.replace(/_(od|os)$/, (_, e) => " " + e.toUpperCase()).replace(/_/g, " ");
 
 export function NoteColumn({ w }: { w: E }) {
-  const { note, baseline, setField, upd, editable, rows, noAssessment, openCount, decide, undecide, restore, checking, mode, review } = w;
+  const { note, baseline, setField, upd, editable } = w;
   const [all, setAll] = useState(false);
+  const [sources, setSources] = useState(false);   // "Show sources" in the exam: one line per value, off by default to keep the grid dense
+  const [codesOpen, setCodesOpen] = useState(false);
+  const [dx, setDx] = useState({ code: "", description: "", eye: "OU" });
+  const codesRef = useRef<HTMLDetailsElement>(null);
+  const billingBlocked = w.readiness.counts.billing > 0;
+  useEffect(() => { if (billingBlocked) setCodesOpen(true); }, [billingBlocked]);   // a billing requirement opens the codes by itself (never closes them)
   if (!note) return null;
-  const flagged = new Set(rows.filter((r) => r.state !== "confirmed" && r.field).map((r) => r.field!));
+  const flagged = new Set(w.rows.filter((r) => r.state !== "confirmed" && r.field).map((r) => r.field!));
   const exam = EXAM.filter(([k]) => all || note.findings[`${k}_od`] || note.findings[`${k}_os`] || flagged.has(`${k}_od`) || flagged.has(`${k}_os`));
   const edited = (k: string) => (note.findings[k] ?? null) !== (baseline[k] ?? null);
-  const evidence = (f: string | null) => (f ? note.evidence.filter((e) => e.field === f).map((e) => e.quote).join(" | ") : "");
-  const soft = w.softItems;
-  const focus = (f: string | null, cat?: string) => { if (cat && cat !== "finding" && cat !== "alert") { const d = document.getElementById("extras") as HTMLDetailsElement | null; if (d) { d.open = true; d.scrollIntoView({ block: "center" }); } return; } const el = f ? document.getElementById("f-" + f) : null; if (el) (el as HTMLElement).focus(); };
-  const total = rows.length;
-  const left = openCount;
-  const complete = !checking && left === 0 && mode !== "unknown";
+  // hover text for an exam value: where it came from (the dictated words, or "edited by you")
+  const srcText = (k: string) => edited(k) ? `Edited by you${isEmpty(baseline[k]) ? "; the draft had nothing here" : `; the draft said “${baseline[k]}”`}`
+    : note.evidence.filter((e) => e.field === k).map((e) => `Dictated: “${e.quote}”`).join(" | ") || (isEmpty(note.findings[k]) ? "Not examined (nothing dictated)" : "From the draft");
+  const openCodes = (focus = "add-dx-code") => { setCodesOpen(true); setTimeout(() => { codesRef.current?.scrollIntoView({ block: "center" }); (document.getElementById(focus) as HTMLElement | null)?.focus(); }, 30); };
+  const problems: any[] = (w.enc?.context?.problems ?? []).filter((p: any) => p.code && icdFormatOk(p.code) && !note.billing.icd10_codes.some((c) => c.code === p.code));
+  const missingBase = (w.baseBilling?.icd10_codes ?? []).filter((b) => !note.billing.icd10_codes.some((c) => c.code === b.code));
+  const picks = problems.filter((p) => !missingBase.some((b) => b.code === p.code));
+  const dxOk = icdFormatOk(dx.code.trim().toUpperCase()) && dx.description.trim().length > 0;
+  const addTyped = () => { if (!dxOk) return; w.addDiagnosis({ code: dx.code.trim().toUpperCase(), description: dx.description.trim(), eye: dx.eye }); setDx({ code: "", description: "", eye: dx.eye }); };
+  const codeLine = [note.billing.visit_code?.code, ...note.billing.procedures.map((p) => p.code + (p.modifiers.length ? "-" + p.modifiers.join("-") : "")), ...note.billing.icd10_codes.map((c) => c.code)].filter(Boolean).join(" · ");
   return (
-    <div className="col-note" data-testid="note">
-      <section className={"card " + (left ? "need" : "")} aria-labelledby="rv-h" data-testid="review">
-        <div className="row between"><h2 id="rv-h" data-testid="review-title">{checking ? `Review (checking your latest edit…)` : left ? `Needs your review (${left})` : total ? "Review complete" : "Nothing flagged"}</h2>
-          <span className="src" title="What produced this draft">{note.simulated ? "Simulated draft: keyword parser, not AI" : note.model} · draft v{note.draft_version}</span></div>
-        {rows.map((r) => {
-          const isF = !!r.field && FIELD_RX.test(r.field) && r.category === "finding", cur = r.field ? note.findings[r.field] : undefined, was = r.field ? baseline[r.field] : undefined;
-          const changed = isF && r.field ? edited(r.field) : false;
-          const done = r.state === "confirmed";
-          const canAct = editable && !(mode === "on" && !(w.inSync && r.fingerprint));
-          return (
-          <div key={r.id} className={"rv " + (done ? "done" : "")} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
-            <div><span className="kind">{KIND_WORDS[r.kind] ?? "Review"}</span> {r.field && <span className="src">{r.field.replace(/_/g, " ")}</span>}
-              <div>{r.message}</div>
-              {isF && <div className="muted">{changed ? <>Your entry: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b> · draft said: {isEmpty(was) ? "(nothing)" : String(was)}</> : <>Current: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b></>}</div>}
-              {STATE_WORDS[r.state] && <div className={r.state === "reopened" ? "warn" : "muted"} data-testid="item-state">{STATE_WORDS[r.state]}{done && r.decision ? ` (${r.decision === "remove" ? "removed" : r.decision === "correct" ? "your correction" : "as dictated"})` : ""}</div>}
-              {evidence(r.field) && <details className="why"><summary>Inspect evidence</summary>Dictated: “{evidence(r.field)}”</details>}</div>
-            <div className="acts">
-              {done ? <button onClick={() => undecide(r)} disabled={!editable} data-testid="undo-confirm">Undo</button> : <>
-                {r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className="primary" disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{changed ? "Confirm my correction" : "Confirm as dictated"}</button> : null}
-                {(isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => focus(r.field, r.category)} data-testid="edit-item">{isF ? "Edit field" : "Edit below"}</button>}
-                {isF && changed && <button disabled={!editable} onClick={() => restore(r.field!)} data-testid="restore-item">Restore draft value</button>}
-                {r.actions.includes("remove") && r.category === "finding" && !isEmpty(cur) && <button disabled={!canAct} onClick={() => decide(r, "remove")} data-testid="remove-item">Remove this finding</button>}
-              </>}
-            </div>
-          </div>); })}
-        {noAssessment && <p className="warn" style={{ margin: "6px 0 0" }} data-testid="need-assessment">An assessment is required before signing.</p>}
-        {mode === "off" && <p className="muted" style={{ margin: "6px 0 0", fontSize: 13 }}>The server cannot keep your draft yet, so confirmations are kept on this screen only and the server re-checks everything at Sign.</p>}
-        {soft.map((i) => <p key={i.id} className="muted" style={{ margin: "4px 0 0" }}>{i.message}</p>)}
-        {note.problems.map((p) => <p key={p} className="bad" style={{ margin: "6px 0 0" }}>Fix before signing: {p}</p>)}
-        {complete && <span className="sr" data-testid="review-complete">complete</span>}
-        {review && !checking && mode === "on" && left === 0 && total > 0 && <p className="ok" style={{ margin: "6px 0 0" }}>The server confirms nothing is left open.</p>}
+    <div className="note" data-testid="note">
+      <ReviewPanel w={w} onCodes={openCodes} problems={picks} missingBase={missingBase} />
+
+      <section className="sec" aria-labelledby="ex-h" data-testid="exam">
+        <div className="sechead"><h2 id="ex-h">Examination</h2><span className="tools"><button className="link" aria-pressed={sources} onClick={() => setSources(!sources)} data-testid="toggle-sources">{sources ? "Hide sources" : "Show sources"}</button>
+          <button className="link" aria-pressed={all} onClick={() => setAll(!all)}>{all ? "Dictated fields only" : "Show all exam fields"}</button></span></div>
+        {exam.length === 0 && <p className="muted">No exam findings were dictated.</p>}
+        {exam.length > 0 && <table className="exam"><thead><tr><th scope="col"><span className="sr">Structure</span></th><th scope="col"><EyeB eye="OD" /> Right</th><th scope="col"><EyeB eye="OS" /> Left</th></tr></thead>
+          <tbody>{exam.map(([k, lab, seg], n) => (<Fragment key={k}>
+            {(n === 0 || exam[n - 1][2] !== seg) && <tr className="seg"><th colSpan={3} scope="rowgroup">{seg}</th></tr>}
+            <tr><th scope="row">{lab}</th>
+              {["od", "os"].map((e) => { const key = `${k}_${e}`, empty = isEmpty(note.findings[key]);
+                return <td key={e} className={empty ? "empty" : ""}><input id={"f-" + key} value={note.findings[key] ?? ""} placeholder="not examined" disabled={!editable} aria-label={`${lab} ${e.toUpperCase()}`}
+                  className={flagged.has(key) ? "hot" : edited(key) ? "edited" : ""} onChange={(ev) => setField(key, ev.target.value)} onBlur={w.flush} title={srcText(key)} />
+                  {sources && (edited(key) || note.evidence.some((x) => x.field === key)) && <Source k={key} note={note} baseline={baseline} edited={edited(key)} />}</td>; })}
+            </tr></Fragment>))}</tbody></table>}
+        {note.findings.eom && <p className="small"><b>Motility:</b> {note.findings.eom}</p>}
       </section>
 
-      <section className="card" aria-label="Assessment and plan">
+      <section className="sec" aria-label="Assessment and plan">
         <div className="ap">
           {(["assessment_text", "plan_text"] as const).map((k) => (
-            <div key={k}><label htmlFor={"f-" + k}>{k === "assessment_text" ? "Assessment" : "Plan"}</label>
-              <textarea id={"f-" + k} className={edited(k) ? "edited" : ""} value={note.findings[k] ?? ""} disabled={!editable} onChange={(e) => setField(k, e.target.value)} onBlur={w.flush} />
-              {(edited(k) || evidence(k)) && <Source k={k} note={note} baseline={baseline} edited={edited(k)} />}</div>))}
+            <div key={k}><label htmlFor={"f-" + k} className="flabel">{k === "assessment_text" ? "Assessment" : "Plan"}</label>
+              <textarea id={"f-" + k} className={(edited(k) ? "edited " : "") + (k === "assessment_text" && w.readiness.blockers.some((b) => b.fix === "assessment") ? "hot" : "")} value={note.findings[k] ?? ""}
+                placeholder={k === "assessment_text" ? "No assessment yet" : "No plan yet"} disabled={!editable} onChange={(e) => setField(k, e.target.value)} onBlur={w.flush} />
+              {(edited(k) || note.evidence.some((x) => x.field === k)) && <Source k={k} note={note} baseline={baseline} edited={edited(k)} />}</div>))}
         </div>
-        <div className="rowx" style={{ marginTop: 6 }}><label htmlFor="fu" style={{ margin: 0 }}>Follow-up</label>
-          <input id="fu" style={{ flex: 1, minWidth: 180 }} value={note.follow_up ?? ""} placeholder="e.g. return 6 weeks" disabled={!editable} onChange={(e) => upd((n) => ({ ...n, follow_up: e.target.value || null }))} /></div>
+        <div className="fu"><label htmlFor="fu" className="flabel">Follow-up</label>
+          <input id="fu" value={note.follow_up ?? ""} placeholder="e.g. return 6 weeks" disabled={!editable} onChange={(e) => upd((n) => ({ ...n, follow_up: e.target.value || null }))} onBlur={w.flush} /></div>
+        {(w.enc?.context?.recalls ?? []).length > 0 && <div className="recalls" role="group" aria-label="Follow-ups due">
+          <span className="flabel">Follow-ups due</span>
+          {w.enc.context.recalls.map((r: any) => <label key={r.recall_id} className="tick"><input type="checkbox" disabled={!editable} checked={!!w.fulfil?.has(r.recall_id)}
+            onChange={() => { const g = new Set(w.fulfil ?? []); g.has(r.recall_id) ? g.delete(r.recall_id) : g.add(r.recall_id); w.setFulfil(g); }} />
+            <span>{r.reason || "follow-up"} <span className="src">due {day(r.due_on)}</span> · Completed by this visit</span></label>)}</div>}
       </section>
 
-      <section className="card" aria-label="Examination">
-        <div className="row between"><h2>Examination</h2><button className="link" onClick={() => setAll(!all)}>{all ? "Show dictated fields only" : "Show all exam fields"}</button></div>
-        {exam.length === 0 && <p className="muted">No exam findings were dictated.</p>}
-        <table className="exam"><thead><tr><th /><th><span className="eyeb od">OD</span> right</th><th><span className="eyeb os">OS</span> left</th></tr></thead>
-          <tbody>{exam.map(([k, label, seg], n) => (
-            <tr key={k}><td>{(n === 0 || exam[n - 1][2] !== seg) && <div className="src" style={{ margin: 0 }}>{seg}</div>}{label}</td>
-              {["od", "os"].map((e) => { const key = `${k}_${e}`;
-                return <td key={e}><input id={"f-" + key} value={note.findings[key] ?? ""} placeholder="not examined" disabled={!editable} aria-label={`${label} ${e.toUpperCase()}`}
-                  className={flagged.has(key) ? "hot" : edited(key) ? "edited" : ""} onChange={(ev) => setField(key, ev.target.value)} onBlur={w.flush} />
-                  {(edited(key) || evidence(key)) && <Source k={key} note={note} baseline={baseline} edited={edited(key)} />}</td>; })}
-            </tr>))}</tbody></table>
-        {note.findings.eom && <p><b>Motility:</b> {note.findings.eom}</p>}
-      </section>
+      <details ref={codesRef} className={"sec extras" + (billingBlocked ? " need" : "")} id="extras" data-testid="codes" open={codesOpen} onToggle={(e) => setCodesOpen((e.target as HTMLDetailsElement).open)}>
+        <summary><span className="sumt">Codes, orders and prescriptions</span>
+          <span className="sumv">{codeLine || "no codes"}{note.medications.length ? ` · ${note.medications.length} Rx` : ""}{note.orders.length ? ` · ${note.orders.length} order${note.orders.length > 1 ? "s" : ""}` : ""}</span>
+          {billingBlocked && <span className="chip warn">needs a fix</span>}</summary>
+        <p className="muted small">Prepared from the plan; created when you sign. Codes are suggestions checked by the coding rules; a changed code sends the claim to billing review.</p>
 
-      <details className="card extras" id="extras"><summary>Orders, prescriptions and codes <span className="src">prepared from the plan; created when you sign</span></summary>
+        <h3>Diagnoses (ICD-10)</h3>
+        {note.billing.icd10_codes.length === 0 && <p className="warn" data-testid="no-dx">No diagnosis code. A claim needs at least one.</p>}
+        <table className="codes"><tbody>
+          {note.billing.icd10_codes.map((d, i) => <tr key={"x" + i}><td className="code">{d.code}{!icdFormatOk(d.code) && <span className="chip bad">not ICD-10</span>}</td><td>{d.description}</td><td>{d.eye && d.eye !== "NA" ? <EyeB eye={d.eye} /> : ""}</td>
+            <td><button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, icd10_codes: n.billing.icd10_codes.filter((_, j) => j !== i) } }))} data-testid="remove-dx" aria-label={`Remove ${d.code}`}>Remove</button></td></tr>)}
+        </tbody></table>
+        {editable && <div className="adddx" role="group" aria-label="Add a diagnosis code">
+          {problems.length > 0 && <HistoryPicks problems={problems} w={w} />}
+          <div className="rowx"><input id="add-dx-code" data-testid="add-dx-code" value={dx.code} placeholder="ICD-10 code, e.g. H35.3131" aria-label="ICD-10 code" onChange={(e) => setDx({ ...dx, code: e.target.value })} style={{ maxWidth: 210 }}
+              aria-invalid={dx.code.trim() !== "" && !icdFormatOk(dx.code.trim().toUpperCase())} />
+            <input data-testid="add-dx-desc" value={dx.description} placeholder="Description" aria-label="Diagnosis description" onChange={(e) => setDx({ ...dx, description: e.target.value })} onKeyDown={(e) => e.key === "Enter" && addTyped()} style={{ flex: 1, minWidth: 160 }} />
+            <select value={dx.eye} aria-label="Diagnosis eye" onChange={(e) => setDx({ ...dx, eye: e.target.value })} style={{ width: 84 }}>{["OD", "OS", "OU", "NA"].map((x) => <option key={x}>{x}</option>)}</select>
+            <button onClick={addTyped} disabled={!dxOk} data-testid="add-dx">Add</button></div>
+          {dx.code.trim() !== "" && !icdFormatOk(dx.code.trim().toUpperCase()) && <p className="bad small">Not an ICD-10-CM code format (letter, two characters, optional dot and up to four more).</p>}
+        </div>}
+
+        <h3>Visit and procedures</h3>
+        <table className="codes"><tbody>
+          <tr><td className="code">{note.billing.visit_code.code}</td><td>{note.billing.visit_code.description}</td><td className="muted">visit</td><td /></tr>
+          {note.billing.procedures.map((p, i) => <tr key={"p" + i}><td className="code">{p.code}</td><td>{p.description}</td>
+            <td><select id={`proc-side-${i}`} value={sideValue(p.modifiers)} aria-label={`Laterality modifier for ${p.code}, line ${i + 1}`} disabled={!editable} onChange={(e) => upd((n) => ({ ...n, billing: { ...n.billing, procedures: n.billing.procedures.map((x, j) => j === i ? { ...x, modifiers: e.target.value ? [e.target.value] : [] } : x) } }))}>
+              <option value="">no modifier</option><option value="RT">-RT</option><option value="LT">-LT</option><option value="50">-50</option>
+                {sideValue(p.modifiers) === "mixed" && <option value="mixed" disabled>{p.modifiers.map((m) => "-" + m).join(" ")} (choose one)</option>}</select></td>
+            <td><button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, procedures: n.billing.procedures.filter((_, j) => j !== i) } }))}>Remove</button></td></tr>)}
+          {note.billing.diagnostics.map((d, i) => <tr key={"d" + i}><td className="code">{d.code}</td><td>{d.description}</td><td className="muted">imaging</td>
+            <td><button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, diagnostics: n.billing.diagnostics.filter((_, j) => j !== i) } }))}>Remove</button></td></tr>)}
+        </tbody></table>
+        {note.billing.ncci_flags.map((x) => <p key={x} className="warn small">NCCI: {x} (the claim will go to billing review)</p>)}
+
+        <h3>Prescriptions and orders</h3>
         {note.medications.map((m, i) => (
           <div key={"m" + i} className="rowx"><span className="chip">Rx</span>
             <input style={{ flex: 2, minWidth: 140 }} value={m.name} aria-label="Medication" disabled={!editable} onChange={(e) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, name: e.target.value } : x) }))} />
@@ -102,22 +136,104 @@ export function NoteColumn({ w }: { w: E }) {
             <button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, medications: n.medications.filter((_, j) => j !== i) }))}>Remove</button></div>))}
         {note.orders.map((o, i) => <div key={"o" + i} className="rowx"><span className="chip">{o.kind}</span><span style={{ flex: 1 }}>{o.title}</span>{EYE(o.eye)}
           <button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, orders: n.orders.filter((_, j) => j !== i) }))}>Remove</button></div>)}
-        {!note.medications.length && !note.orders.length && <p className="muted">No orders or prescriptions drafted.</p>}
-        <h3 style={{ marginTop: 10 }}>Codes (suggested; checked by the coding rules)</h3>
-        <table><tbody>
-          <tr><td><b>{note.billing.visit_code.code}</b></td><td>{note.billing.visit_code.description}</td><td>visit</td><td /></tr>
-          {note.billing.procedures.map((p, i) => <tr key={"p" + i}><td><b>{p.code}</b></td><td>{p.description}</td>
-            <td><select value={p.modifiers[0] ?? ""} aria-label="Laterality modifier" disabled={!editable} onChange={(e) => upd((n) => ({ ...n, billing: { ...n.billing, procedures: n.billing.procedures.map((x, j) => j === i ? { ...x, modifiers: e.target.value ? [e.target.value] : [] } : x) } }))}>
-              <option value="">no modifier</option><option value="RT">-RT</option><option value="LT">-LT</option><option value="50">-50</option></select></td>
-            <td><button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, procedures: n.billing.procedures.filter((_, j) => j !== i) } }))}>Remove</button></td></tr>)}
-          {note.billing.diagnostics.map((d, i) => <tr key={"d" + i}><td><b>{d.code}</b></td><td>{d.description}</td><td>imaging</td>
-            <td><button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, diagnostics: n.billing.diagnostics.filter((_, j) => j !== i) } }))}>Remove</button></td></tr>)}
-          {note.billing.icd10_codes.map((d, i) => <tr key={"x" + i}><td><b>{d.code}</b></td><td>{d.description}</td><td>ICD-10 {d.eye}</td>
-            <td><button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, icd10_codes: n.billing.icd10_codes.filter((_, j) => j !== i) } }))}>Remove</button></td></tr>)}
-        </tbody></table>
-        {note.billing.ncci_flags.map((x) => <p key={x} className="warn">NCCI: {x} (the claim will go to billing review)</p>)}
-        <details><summary className="muted">What was sent for structuring (de-identified)</summary><pre style={{ whiteSpace: "pre-wrap" }}>{note.sent_to_llm}</pre></details>
+        {!note.medications.length && !note.orders.length && <p className="muted small">No orders or prescriptions drafted.</p>}
+        <details><summary className="muted small">What was sent for structuring (de-identified)</summary><pre style={{ whiteSpace: "pre-wrap" }}>{note.sent_to_llm}</pre></details>
       </details>
     </div>
   );
+}
+
+// ---- Before signing ------------------------------------------------------------------------------------------------------------
+function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
+  const { note, baseline, rows, decide, undecide, restore, checking, mode, review, editable, readiness } = w;
+  if (!note) return null;
+  const edited = (k: string) => (note.findings[k] ?? null) !== (baseline[k] ?? null);
+  const evidence = (f: string | null) => (f ? note.evidence.filter((e) => e.field === f).map((e) => e.quote).join(" | ") : "");
+  const focus = (f: string | null, cat?: string) => { if (cat && cat !== "finding" && cat !== "alert") { onCodes("extras"); return; } const el = f ? document.getElementById("f-" + f) : null; if (el) { (el as HTMLElement).focus(); el.scrollIntoView({ block: "center" }); } };
+  const left = w.openCount, total = rows.length;
+  const reqs = readiness.blockers.filter((b) => b.group !== "review" && b.group !== "state");
+  const complete = !checking && left === 0 && mode !== "unknown";
+  const rejected = w.sign.status === "rejected" ? w.sign : null;
+  const title = checking ? "Review (checking your latest edit…)" : left ? `Needs your review (${left})` : reqs.length ? `Before signing: ${reqs.length} to fix` : total ? "Review complete" : "Nothing flagged";
+  const calm = !checking && !left && !reqs.length && !rejected && !readiness.recheck.length;
+  return (
+    <section className={"sec review " + (left || reqs.length ? "need" : calm ? "calm" : "")} aria-labelledby="rv-h" data-testid="review" id="before-signing">
+      <div className="sechead"><h2 id="rv-h" data-testid="review-title">{title}</h2>
+        <span className="src" title="What produced this draft">{note.simulated ? "Simulated draft: keyword parser, not AI" : note.model} · draft v{note.draft_version}</span></div>
+      {calm && <p className="muted small" style={{ margin: 0 }}>{total ? "Every flagged item is confirmed." : "The draft raised nothing to confirm."} {review && mode === "on" ? "The server confirms nothing is left open." : ""}</p>}
+      {rows.map((r) => {
+        const isF = !!r.field && FIELD_RX.test(r.field) && r.category === "finding", cur = r.field ? note.findings[r.field] : undefined, was = r.field ? baseline[r.field] : undefined;
+        const changed = isF && r.field ? edited(r.field) : false;
+        const done = r.state === "confirmed";
+        const canAct = editable && !(mode === "on" && !(w.inSync && r.fingerprint));
+        return (
+          <div key={r.id} className={"rv " + (done ? "done" : "")} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
+            <div className="rvbody"><span className="kind">{KIND_WORDS[r.kind] ?? "Review"}</span> {r.field && <span className="fld">{label(r.field)}</span>}
+              <div className="msg">{r.message}</div>
+              {isF && <div className="muted small">{changed ? <>Your entry: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b> · draft said: {isEmpty(was) ? "(nothing)" : String(was)}</> : <>Current: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b></>}</div>}
+              {STATE_WORDS[r.state] && <div className={r.state === "reopened" ? "warn small" : "muted small"} data-testid="item-state">{STATE_WORDS[r.state]}{done && r.decision ? ` (${r.decision === "remove" ? "removed" : r.decision === "correct" ? "your correction" : "as dictated"})` : ""}</div>}
+              {evidence(r.field) && <details className="why"><summary>Inspect evidence</summary>Dictated: “{evidence(r.field)}”</details>}</div>
+            <div className="acts">
+              {done ? <button onClick={() => undecide(r)} disabled={!editable} data-testid="undo-confirm">Undo</button> : <>
+                {r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className="primary" disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{changed ? "Confirm my correction" : "Confirm as dictated"}</button> : null}
+                {r.field === "assessment_text" && r.kind === "required"
+                  ? <button className="primary" disabled={!editable} onClick={() => focus("assessment_text", "finding")} data-testid="fix-assessment">Write assessment</button>
+                  : (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => focus(r.field, r.category)} data-testid="edit-item">{isF ? "Edit field" : "Edit below"}</button>}
+                {isF && changed && <button disabled={!editable} onClick={() => restore(r.field!)} data-testid="restore-item">Restore draft value</button>}
+                {r.actions.includes("remove") && r.category === "finding" && !isEmpty(cur) && <button disabled={!canAct} onClick={() => decide(r, "remove")} data-testid="remove-item">Remove this finding</button>}
+              </>}
+            </div>
+          </div>); })}
+      {reqs.filter((b) => !(rejected && b.group === "server")).map((b, i, all) => <Requirement key={b.id} b={b} w={w} onCodes={onCodes} problems={problems} missingBase={missingBase}
+        recheckShown={!!rejected || all.slice(0, i).some((x) => x.fix === "recheck")} />)}
+      {rejected && <div className="rejected" role="alert" data-testid="sign-rejected"><b>The server did not sign this note.</b>
+        {rejected.code === "review_required" ? <span> {rejected.problems?.length ?? 0} review item{rejected.problems?.length === 1 ? " is" : "s are"} still open (listed above).</span>
+          : <ul>{rejected.problems?.map((p) => <li key={p}>{p}</li>)}</ul>}
+        {readiness.blockers.some((b) => b.fix === "recheck") && editable && <button className="link" onClick={w.recheckAtSign} data-testid="recheck">Nothing to change here: check again when I sign</button>}</div>}
+      {readiness.recheck.map((r) => <p key={r.id} className="muted small" data-testid="recheck-item">Reported for an earlier version, checked again when you sign: {r.message}</p>)}
+      {mode === "off" && <p className="muted small" style={{ margin: "6px 0 0" }}>The server cannot keep your draft yet, so confirmations are kept on this screen only and the server re-checks everything at Sign.</p>}
+      {w.softItems.map((i) => <p key={i.id} className="muted small" style={{ margin: "4px 0 0" }}>Note: {i.message}</p>)}
+      {complete && <span className="sr" data-testid="review-complete">complete</span>}
+    </section>);
+}
+
+function Requirement({ b, w, onCodes, problems, missingBase, recheckShown }: { b: Req; w: E; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[]; recheckShown: boolean }) {
+  const ed = w.editable;
+  return (
+    <div className="rv req" data-testid="requirement" data-group={b.group} data-fix={b.fix}>
+      <div className="rvbody"><span className={"kind " + b.group}>{GROUP_WORDS[b.group]}</span><div className="msg">{b.message}</div>
+        {b.fix === "add_diagnosis" && <div className="muted small" data-testid="today-assessment">Today's assessment: {w.note?.findings.assessment_text ? <q>{w.note.findings.assessment_text}</q> : <i>not written yet</i>}</div>}
+        {b.fix === "add_diagnosis" && problems.length > 0 && <HistoryPicks problems={problems} w={w} />}</div>
+      <div className="acts">
+        {b.fix === "assessment" && <button className="primary" disabled={!ed} onClick={() => { const el = document.getElementById("f-assessment_text"); el?.focus(); el?.scrollIntoView({ block: "center" }); }} data-testid="fix-assessment">Write assessment</button>}
+        {b.fix === "add_diagnosis" && <>
+          {missingBase.length > 0 && <button className="primary" disabled={!ed} onClick={w.restoreDiagnoses} data-testid="restore-dx" title="Codes the draft made from today's dictation, which you removed">Restore {missingBase.map((d) => d.code).join(", ")} <span className="origin">· today's draft</span></button>}
+          <button className={missingBase.length ? "" : "primary"} disabled={!ed} onClick={() => onCodes("add-dx-code")} data-testid="add-dx-open">Enter a code</button></>}
+        {b.fix === "codes" && <button disabled={!ed} onClick={() => onCodes("extras")} data-testid="open-codes">Open codes</button>}
+        {b.fix === "modifier" && <button disabled={!ed} onClick={() => onCodes(b.field?.startsWith("procedure:") ? "proc-side-" + b.field.slice(10) : "extras")} data-testid="open-codes">{b.field?.startsWith("procedure:") ? "Choose the side" : "Open codes"}</button>}
+        {b.fix === "recheck" && !recheckShown && <button disabled={!ed} onClick={w.recheckAtSign} data-testid="recheck">Dealt with: check again when I sign</button>}
+      </div>
+    </div>);
+}
+
+// Diagnoses from the patient's PROBLEM LIST are history (recorded at earlier visits), not today's assessment. They are never
+// ranked or suggested as "the" fix (no clinical matching here); they sit behind one click, each labelled with when it was
+// recorded, and adding one takes a second, deliberate step that says it must apply to TODAY's visit.
+// the select shows the line's real modifiers: one side, none, or a combination that is not a single side (never just the first)
+const sideValue = (mods: string[]) => mods.length === 0 ? "" : mods.length === 1 && ["RT", "LT", "50"].includes(mods[0]) ? mods[0] : "mixed";
+
+function HistoryPicks({ problems, w }: { problems: any[]; w: E }) {
+  const [open, setOpen] = useState(false), [sel, setSel] = useState<any | null>(null);
+  const ed = w.editable;
+  if (!open) return <button className="link small" disabled={!ed} onClick={() => setOpen(true)} data-testid="history-open" aria-expanded={false}>Choose from the problem list ({problems.length}, earlier visits)</button>;
+  return (
+    <div className="history" role="group" aria-label="Problem list diagnoses from earlier visits">
+      <div className="muted small">Problem list · recorded at earlier visits, not today's assessment</div>
+      <ul>{problems.map((p) => <li key={p.problem_id}><button className={"pick" + (sel?.problem_id === p.problem_id ? " on" : "")} aria-pressed={sel?.problem_id === p.problem_id} disabled={!ed}
+        onClick={() => setSel(sel?.problem_id === p.problem_id ? null : p)} data-testid="pick-dx">{p.code} · {p.description}{p.eye && p.eye !== "NA" ? ` ${p.eye}` : ""} <span className="origin">· recorded {String(p.recorded_at ?? "").slice(0, 10) || "earlier"}</span></button></li>)}</ul>
+      {sel && <div className="confirmh" data-testid="history-confirm"><span>Add <b>{sel.code}</b> only if today's assessment supports it.</span>
+        <button className="primary" disabled={!ed} onClick={() => { w.addDiagnosis({ code: sel.code, description: sel.description, eye: sel.eye ?? "NA" }, "history"); setSel(null); setOpen(false); }} data-testid="confirm-history-dx">It applies today: add {sel.code}</button>
+        <button className="link" onClick={() => setSel(null)} data-testid="cancel-history-dx">Cancel</button></div>}
+      {!sel && <button className="link small" onClick={() => setOpen(false)}>Close</button>}
+    </div>);
 }

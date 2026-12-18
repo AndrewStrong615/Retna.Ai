@@ -1,12 +1,16 @@
 "use client";
-// Right column, bottom: this patient's imaging from the Imaging Center (PR 72), through the same signed, audited image
-// links as the full viewer. Eyes are explicit; dates are the study's own (device time is marked as such); undated studies
-// say so. Side-by-side puts images next to each other and nothing more: no automated comparison or reading.
+// This patient's imaging from the Imaging Center (PR 72), through the same signed, audited image links as the full viewer.
+// Grouped the way a retina physician reads it: one row per study type and eye (OD before OS), today's study first with its
+// images, then the earlier studies of the same type and eye as a dated timeline, each with its recorded interpretation and read
+// status. "Compare" puts today's image next to the chosen earlier one, without leaving the encounter. Nothing here reads or
+// compares an image automatically; removal, revision and re-review rules stay in the Imaging Center and its viewer.
 import { useEffect, useRef, useState } from "react";
 import { DEMO, errText, link } from "@/lib/api";
 import { getImaging } from "@/lib/encounter/adapter";
 import { Modal } from "./Modal";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, studyKey, useLinks } from "@/components/Imaging";
+
+const EYE_ORDER: Record<string, number> = { OD: 0, OS: 1, OU: 2 };
 
 export function EncounterImaging({ patientId, encounterId }: { patientId: string; encounterId: string }) {
   const [d, setD] = useState<any>(null);
@@ -22,31 +26,32 @@ export function EncounterImaging({ patientId, encounterId }: { patientId: string
       .catch((x) => mine === seq.current && setErr(errText(x)));
     return () => { seq.current++; };
   }, [patientId]);
-  if (DEMO) return <section className="card"><h2>Imaging</h2><p className="muted">Imaging needs the real server; it is not part of the browser demo.</p></section>;
+  if (DEMO) return <section className="imaging"><h2>Imaging</h2><p className="muted">Imaging needs the real server; it is not part of the browser demo.</p></section>;
   const studies: any[] = (d?.studies ?? []).filter((s: any) => s.status !== "removed" && s.status !== "no_images");
   const imgs = (s: any) => s.instances.filter((i: any) => i.status === "stored");
-  // The most recent earlier study of the same kind and eye that has images, for "Compare with prior".
-  const priorOf = (s: any) => studies.filter((o) => o.study_id !== s.study_id && o.kind === s.kind && o.eye === s.eye && imgs(o).length && new Date(studyKey(o)) < new Date(studyKey(s)))
-    .sort((a, b) => +new Date(studyKey(b)) - +new Date(studyKey(a)))[0];
+  const newest = (a: any, b: any) => +new Date(studyKey(b)) - +new Date(studyKey(a));
+  // series = same study type + same eye, newest first
+  const series = new Map<string, any[]>();
+  for (const s of [...studies].sort(newest)) { const k = `${s.kind}|${s.eye}`; series.set(k, [...(series.get(k) ?? []), s]); }
+  const rows = [...series.values()].sort((a, b) => (EYE_ORDER[a[0].eye] ?? 9) - (EYE_ORDER[b[0].eye] ?? 9) || String(a[0].kind).localeCompare(String(b[0].kind)));
+  const priorWithImages = (list: any[], s: any) => list.find((o) => o.study_id !== s.study_id && imgs(o).length && new Date(studyKey(o)) < new Date(studyKey(s)));
   const compare = (s: any, p: any) => setCmp([{ s: p, i: imgs(p)[0] }, { s, i: imgs(s)[0] }]);
+  const today = studies.filter((s) => s.encounter_id === encounterId).length;
   return (
-    <section className="card" aria-label="Imaging" data-testid="imaging">
-      <h2>Imaging</h2>
+    <section className="imaging" aria-label="Imaging" data-testid="imaging">
+      <div className="sechead"><h2>Imaging</h2><span className="muted small">{d ? `${studies.length} stud${studies.length === 1 ? "y" : "ies"}${today ? ` · ${today} this visit` : ""}` : ""}</span></div>
       {err && <p className="bad" role="alert">{err}</p>}
       {!d && !err && <p className="muted">Loading…</p>}
       {d && studies.length === 0 && <p className="muted" data-testid="no-imaging">No imaging studies on file for this patient.</p>}
-      {studies.map((s, idx) => { const p = imgs(s).length ? priorOf(s) : null; const here = s.encounter_id === encounterId;
+      {rows.map((list) => { const cur = list[0], earlier = list.slice(1), p = imgs(cur).length ? priorWithImages(list, cur) : null;
         return (
-          <div key={s.study_id} className="study2" data-testid="study">
-            <div className="row between" style={{ gap: 6 }}><div><EyeTag eye={s.eye} big /> <b>{KINDS[s.kind] ?? s.kind}</b> <span className={"pill" + (here ? " ok" : "")}>{here ? "This visit" : "Previous"}</span>
-              <div className="studydate">{studyDate(s)}</div></div><ReadPill s={s} /></div>
-            <div className="row" style={{ gap: 4 }}>
-              {imgs(s).length > 0 && <button className="link" onClick={() => setShow({ ...show, [s.study_id]: !(show[s.study_id] ?? idx < 2) })}>{(show[s.study_id] ?? idx < 2) ? "Hide" : "Show"} image{imgs(s).length > 1 ? "s" : ""}</button>}
-              {imgs(s).length === 0 && <span className="muted" data-testid="no-image-state">{s.instances.some((i: any) => i.status === "uploading") ? "Upload in progress: not viewable yet." : s.instances.some((i: any) => i.status === "failed") ? "Image unavailable (upload failed)." : "No stored images."}</span>}
-              {p && <button className="link" onClick={() => compare(s, p)} data-testid="compare">Compare with prior</button>}
-              <a href={link(`/imaging?id=${s.study_id}`)} target="_blank" rel="noreferrer">Open viewer</a>
-            </div>
-            {(show[s.study_id] ?? idx < 2) && <div className="tiles2">{imgs(s).map((i: any) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} />)}</div>}
+          <div key={`${cur.kind}|${cur.eye}`} className="series" data-testid="series">
+            <Study s={cur} here={cur.encounter_id === encounterId} open={show[cur.study_id] ?? true} toggle={() => setShow({ ...show, [cur.study_id]: !(show[cur.study_id] ?? true) })} imgs={imgs(cur)} urls={urls} get={get}
+              action={p && <button className="link" onClick={() => compare(cur, p)} data-testid="compare">Compare with {studyShort(p)}</button>} />
+            {earlier.length > 0 && <ol className="timeline" aria-label={`Earlier ${KINDS[cur.kind] ?? cur.kind} ${cur.eye}`}>
+              {earlier.map((s) => <li key={s.study_id}><Study s={s} here={s.encounter_id === encounterId} small open={!!show[s.study_id]} toggle={() => setShow({ ...show, [s.study_id]: !show[s.study_id] })} imgs={imgs(s)} urls={urls} get={get}
+                action={imgs(cur).length > 0 && imgs(s).length > 0 && s !== p && <button className="link" onClick={() => compare(cur, s)}>Compare</button>} /></li>)}
+            </ol>}
           </div>); })}
       {cmp && (
         <Modal label="Side-by-side imaging" onClose={() => setCmp(null)} testId="compare-dialog">
@@ -54,8 +59,27 @@ export function EncounterImaging({ patientId, encounterId }: { patientId: string
           <p className="muted">Shown side by side only. There is no automated comparison or interpretation.</p>
           <div className="cmp">{cmp.map(({ s, i }) => (
             <div key={i.instance_id}><div className="cmphead"><EyeTag eye={s.eye} big /> <b>{studyDate(s)}</b> · {KINDS[s.kind]} {s.encounter_id === encounterId ? <span className="pill ok">this visit</span> : <span className="pill">prior</span>}</div>
-              <ImageTile i={i} urls={urls} get={get} big /></div>))}</div>
+              <ImageTile i={i} urls={urls} get={get} big />
+              {s.read_status === "current" && s.interpretation && <p className="interp"><span className="lbl-inline">Read</span> {s.interpretation}</p>}</div>))}</div>
         </Modal>)}
     </section>
   );
+}
+
+const studyShort = (s: any) => { const k = studyKey(s); const t = new Date(k); return isNaN(+t) ? "prior" : t.toLocaleDateString([], { month: "short", year: "numeric" }); };
+
+function Study({ s, here, small, open, toggle, imgs, urls, get, action }: { s: any; here: boolean; small?: boolean; open: boolean; toggle: () => void; imgs: any[]; urls: Record<string, any>; get: (iid: string) => void; action?: React.ReactNode }) {
+  return (
+    <div className={"study2" + (small ? " small" : "")} data-testid="study">
+      <div className="shead"><EyeTag eye={s.eye} big={!small} /> <b>{KINDS[s.kind] ?? s.kind}</b> <span className={"pill" + (here ? " ok" : "")}>{here ? "This visit" : "Previous"}</span> <ReadPill s={s} /></div>
+      <div className="studydate">{studyDate(s)}</div>
+      {s.read_status === "current" && s.interpretation && <p className="interp"><span className="lbl-inline">Read</span> {s.interpretation}</p>}
+      <div className="sacts">
+        {imgs.length > 0 && <button className="link" aria-expanded={open} onClick={toggle}>{open ? "Hide" : "Show"} image{imgs.length > 1 ? "s" : ""}</button>}
+        {imgs.length === 0 && <span className="muted" data-testid="no-image-state">{s.instances.some((i: any) => i.status === "uploading") ? "Upload in progress: not viewable yet." : s.instances.some((i: any) => i.status === "failed") ? "Image unavailable (upload failed)." : "No stored images."}</span>}
+        {action}
+        <a href={link(`/imaging?id=${s.study_id}`)} target="_blank" rel="noreferrer">Open viewer</a>
+      </div>
+      {open && imgs.length > 0 && <div className="tiles2">{imgs.map((i: any) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} />)}</div>}
+    </div>);
 }

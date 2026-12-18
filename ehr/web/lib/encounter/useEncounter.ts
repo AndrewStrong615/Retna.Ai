@@ -16,9 +16,10 @@ import { errText, go, role, type Role } from "@/lib/api";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
 import { BLOCKING, isEmpty, type Findings, type Item, type Note } from "./model";
+import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type ServerProblem } from "./readiness";
 
 export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
-export type SignState = { status: "idle" | "submitting" | "rejected" | "stale" | "failed" | "signed"; problems?: string[]; message?: string; claim?: string };
+export type SignState = { status: "idle" | "submitting" | "rejected" | "stale" | "failed" | "signed"; problems?: string[]; message?: string; claim?: string; code?: string };
 export type Mode = "unknown" | "on" | "off";
 export type SyncStatus = "none" | "modified" | "saving" | "saved" | "failed" | "conflict";
 export type Conflict = { kind: "revision" | "source" | "signed" | "stale_sign" | "remote"; working?: dr.Working | null; current?: number; latestSource?: number };
@@ -35,6 +36,9 @@ export function useEncounter(id: string) {
   const [transcript, setTranscript] = useState("");
   const [note, setNote] = useState<Note | null>(null);
   const [baseline, setBaseline] = useState<Findings>({});       // what the AI draft said: "your edit" and "restore" are measured against it
+  const [baseBilling, setBaseBilling] = useState<Note["billing"] | null>(null);   // the AI draft's codes, for "restore the draft's diagnoses"
+  // Problems the SERVER reported (the draft's coding check from /process, a refused signature), each bound to the content it was about (readiness.ts)
+  const [serverProblems, setServerProblems] = useState<ServerProblem[]>([]);
   const [edits, setEdits] = useState(0);
   const [gen, setGen] = useState<Gen>({ status: "idle" });
   const [sign, setSign] = useState<SignState>({ status: "idle" });
@@ -206,7 +210,7 @@ export function useEncounter(id: string) {
             if (er.code === "unavailable") { setMode("off"); modeRef.current = "off"; } else { setSyncError({ message: er.message, retryable: true }); }
           }
         }
-        setBaseline(base); setTranscript((t) => t || d.transcript || ""); setDecisions(ds); decRef.current = ds; noteRef.current = n; setNote(n);
+        setBaseline(base); setBaseBilling(d.content.billing ?? null); setServerProblems(draftProblems(d.content)); setTranscript((t) => t || d.transcript || ""); setDecisions(ds); decRef.current = ds; noteRef.current = n; setNote(n);
         // a draft that has no saved working copy yet is saved at once (unchanged), so the server can review it and give each item its identity
         if (found && modeRef.current === "on" && !resumed) { savedSeqRef.current = -1; touch(); setTimeout(() => { saveNow(); }, 0); }
       }
@@ -214,6 +218,14 @@ export function useEncounter(id: string) {
     } catch (x) { if (alive.current) setLoadError(errText(x)); }
   }, [id]);   // eslint-disable-line react-hooks/exhaustive-deps
   const signedHereRef = useRef(false);
+  // the coding problems /process reported for an AI draft, bound to that draft's own codes
+  // a side-modifier message says the code is a lateral procedure: that stays true for this visit, so a fresh draft that
+  // no longer reports it (because it was fixed) keeps the rule live for every line of that code
+  function withSides(cur: ServerProblem[], next: ServerProblem[]): ServerProblem[] {
+    const have = lateralCodes(next);
+    return [...next, ...cur.filter((p) => { const c = [...lateralCodes([p])][0]; return c && !have.has(c); })];
+  }
+  function draftProblems(c: any): ServerProblem[] { return (c?.problems ?? []).map((t: string) => ({ text: String(t), scope: "billing" as const, snapshot: c.billing ? snapshotOf(c as Note, "billing") : "", from: "draft" as const })); }
   useEffect(() => { if (id) load(); else setLoadError("No encounter selected."); }, [id, load]);
   const open = !!enc && !signedHere && ["queued", "in-progress"].includes(enc.status);
   openRef.current = open;
@@ -266,7 +278,7 @@ export function useEncounter(id: string) {
       const n = await srv.structure(id, text);
       if (!alive.current || mine !== genSeq.current) return;
       tm.current.structMs = Math.round(performance.now() - t0);
-      setBaseline({ ...n.findings }); noteRef.current = n; setNote(n); setDecisions([]); decRef.current = [];  setEdits(0); setRescued([]); setGen({ status: "idle" });
+      setBaseline({ ...n.findings }); setBaseBilling(n.billing); setServerProblems((cur) => withSides(cur, draftProblems(n))); noteRef.current = n; setNote(n); setDecisions([]); decRef.current = [];  setEdits(0); setRescued([]); setGen({ status: "idle" });
       setSign({ status: "idle" }); setReview(null); reviewRef.current = null; setReviewSeq(-1); setStaleSource(null); pending.current = null;
       // a new AI draft: the first copy is saved at once so the server can review it (same counter, new source version)
       seqRef.current++; setSeq(seqRef.current); if (modeRef.current !== "off") { if (modeRef.current === "unknown") { try { await dr.getDraft(id); setMode("on"); modeRef.current = "on"; } catch (x) { if (dr.toError(x).code === "unavailable") { setMode("off"); modeRef.current = "off"; } } } if (modeRef.current === "on") { setStatus("modified"); saveNow(); } }
@@ -317,12 +329,25 @@ export function useEncounter(id: string) {
     return { ...it, state, decision: d?.decision };
   });
   const softItems = sourceItems.filter((i) => !i.blocking);
-  const noAssessment = mode !== "on" && !!note && isEmpty(note.findings.assessment_text?.trim());
-  // The authoritative count when the saved review is current; otherwise a provisional one (and signing waits).
-  const openCount = inSync ? review!.open_items.length + (review!.assessment_missing && !review!.open_items.some((i) => i.kind === "required") ? 1 : 0)
-    : rows.filter((r) => r.state !== "confirmed").length + (noAssessment ? 1 : 0);
+  // review items + the assessment gap: one pure function (readiness.ts reviewInputs), never dropping a blocker
+  const ri = reviewInputs(note, inSync, review, rows);
+  const { noAssessment, openCount } = ri;
   const checking = mode === "on" && !!note && !inSync && !conflict;
   const dirty = open && (mode === "on" ? !!note && (seq !== savedSeqRef.current || status === "failed") : (!!note && (edits > 0 || decisions.length > 0)) || (!note && transcript.trim().length > 0));
+
+  // ---- signing readiness: the ONE answer the panel, the action bar and the Sign button all show (readiness.ts) ----------------------
+  const saveBlocked = mode === "on" && (status === "failed" || status === "saving" || status === "modified") ? (status === "failed" ? "Your edits could not be saved. Retry the save." : "Saving your latest edit…") : null;
+  const readiness = readinessOf({ note, provider: me === "provider", open, generating: gen.status === "processing", checking, conflict: !!conflict, stale: sign.status === "stale",
+    submitting: sign.status === "submitting", saveBlocked, openReview: ri.openReview, assessmentMissing: ri.assessmentMissing, serverProblems, fulfilled: [...(fulfil ?? [])] });
+  // "Check again when I sign": the physician believes a server-reported problem no longer applies (e.g. something outside this note changed).
+  // The message stays visible as "re-checked when you sign"; the server decides at Sign.
+  const recheckAtSign = () => setServerProblems((cur) => cur.map((p) => ({ ...p, snapshot: RECHECK })));
+  // Correction paths for billing requirements. Nothing is added automatically: each is one explicit choice by the physician.
+  // fromHistory: codes the physician added from the patient's PROBLEM LIST (earlier visits) after confirming they apply today;
+  // kept on this screen only, so the sign summary can say where each diagnosis came from
+  const [fromHistory, setFromHistory] = useState<string[]>([]);
+  const addDiagnosis = (d: { code: string; description: string; eye: string }, origin: "typed" | "history" = "typed") => { if (origin === "history") setFromHistory((c) => c.includes(d.code) ? c : [...c, d.code]); mutate((n) => n.billing.icd10_codes.some((x) => x.code === d.code) ? n : ({ ...n, billing: { ...n.billing, icd10_codes: [...n.billing.icd10_codes, d] } })); };
+  const restoreDiagnoses = () => { const base = baseBilling?.icd10_codes ?? []; mutate((n) => ({ ...n, billing: { ...n.billing, icd10_codes: [...n.billing.icd10_codes, ...base.filter((b) => !n.billing.icd10_codes.some((x) => x.code === b.code))] } })); };
 
   const decide = (r: ReviewRow, kind: dr.DecisionKind) => {
     if (!editable || signing.current || !note || !r.actions.includes(kind)) return;
@@ -357,7 +382,7 @@ export function useEncounter(id: string) {
         if (!alive.current) return;
         if (!ok || seqRef.current !== savedSeqRef.current) { setSign({ status: "failed", message: "Your latest edits could not be saved, so nothing was signed. Fix the save problem shown below, then try again." }); return; }
         const rv = reviewRef.current;
-        if (rv && (rv.open_items.length || rv.assessment_missing)) { setSign({ status: "rejected", problems: [...rv.open_items.map((i) => i.message), ...(rv.assessment_missing ? ["An assessment is required."] : [])] }); return; }
+        if (rv && (rv.open_items.length || rv.assessment_missing)) { setSign({ status: "rejected", code: "review_required", problems: [...rv.open_items.map((i) => i.message), ...(rv.assessment_missing ? ["An assessment is required."] : [])] }); return; }
         working = revisionRef.current;
       }
       const n = noteRef.current!, c = tm.current;
@@ -378,7 +403,12 @@ export function useEncounter(id: string) {
       else if (e.code === "already_signed" || (x?.status === 409 && /already|not open|signed/i.test(String(d))) ) { setSign({ status: "failed", message: "This visit is no longer open for signing (it may have been signed elsewhere). Reload to see its current state." }); }
       else if (x?.status === 409 && /not the latest/.test(problems?.join(" ") ?? "")) setSign({ status: "stale", message: problems!.join("; ") });
       else if (x?.status === 409 || x?.status === 422) {
-        setSign({ status: "rejected", problems: problems ?? [errText(x)] });
+        const ps = problems ?? [errText(x)];
+        setSign({ status: "rejected", problems: ps, code: e.code === "review_required" ? "review_required" : undefined });
+        // A refusal for anything but open review items (those come back in the server's review below) blocks signing until the physician fixes what
+        // the screen can check (side modifiers, per line) or deliberately chooses "check again when I sign" (readiness.ts); an unrelated edit never clears it.
+        if (e.code !== "review_required" || modeRef.current !== "on") { const snap = snapshotOf(n0, "content", [...(fulfilRef.current ?? [])]);
+          setServerProblems((cur) => withSides(cur.filter((p) => p.from !== "sign" || lateralCodes([p]).size), [...cur.filter((p) => p.from !== "sign"), ...ps.map((t) => ({ text: String(t), scope: "content" as const, snapshot: snap, from: "sign" as const }))])); }
         // The server may have found something the screen does not show: ask it for its structured review of what is saved.
         if (modeRef.current === "on") dr.getDraft(id).then((b) => { if (alive.current && b.review) { reviewRef.current = b.review; setReview(b.review); setReviewSeq(savedSeqRef.current); } }).catch(() => {});
       } else setSign({ status: "failed", message: errText(x) });
@@ -404,7 +434,7 @@ export function useEncounter(id: string) {
       pending.current = null;
       if (body?.working && !body.stale_source) { const a = applyWorking(n, body.working, body); n = a.n; ds = a.ds; }
       else { setReview(null); reviewRef.current = null; if (body?.working) revisionRef.current = body.working.revision; }
-      setBaseline({ ...d.content.findings }); noteRef.current = n; setNote(n); setDecisions(ds); decRef.current = ds; setEdits(0); 
+      setBaseline({ ...d.content.findings }); setBaseBilling(d.content.billing ?? null); setServerProblems((cur) => withSides(cur, draftProblems(d.content))); noteRef.current = n; setNote(n); setDecisions(ds); decRef.current = ds; setEdits(0); 
       const fromServer = !!(body?.working && !body.stale_source);
       seqRef.current++; setSeq(seqRef.current); savedSeqRef.current = fromServer ? seqRef.current : -1; setReviewSeq(fromServer ? seqRef.current : -1);
       setStatus(modeRef.current !== "on" ? "none" : fromServer ? "saved" : "modified"); setConflict(null); setSign({ status: "idle" }); setRescued(lost);
@@ -422,5 +452,6 @@ export function useEncounter(id: string) {
   return { me, provider, enc, loadError, open, secs, transcript, setText, onCommit, setListening, tm, note, baseline, edits, gen, sign, fulfil, setFulfil,
     rescued, setRescued, next, editable, setField, upd, structure, doSign, reloadLatest, load, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
-    mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign };
+    mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
+    readiness, recheckAtSign, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
 }

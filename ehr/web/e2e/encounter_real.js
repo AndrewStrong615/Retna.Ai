@@ -203,6 +203,9 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   await apiRoute(/\/api\/encounters\/[^/]+\/sign$/, (route) => route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ detail: { problems: ['resolve before signing: example server refusal'] } }) }), 1);
   await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=sign-rejected]');
   check(/example server refusal/.test(await page.innerText('[data-testid=sign-rejected]')) && status(E1).status !== 'signed' && !(await page.locator('[data-testid=signed-banner]').count()), 'server refusal shown with its reason; no success shown; still unsigned');
+  // the refusal keeps the note NOT ready (it used to go back to "Ready to sign"); with nothing to change, the physician asks for a re-check explicitly
+  check(await page.isDisabled('[data-testid=review-sign]') && await page.locator('[data-testid=ready]').count() === 0 && /server problem/.test(await page.innerText('[data-testid=blocked-reason]')), 'after the refusal: not ready, the action bar names the server problem');
+  await page.click('[data-testid=recheck]'); await page.waitForSelector('[data-testid=ready]');
   const before = posts('/sign');
   await page.click('[data-testid=review-sign]');
   await page.dblclick('[data-testid=confirm-sign]');
