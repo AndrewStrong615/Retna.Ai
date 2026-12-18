@@ -13,6 +13,7 @@ import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { ImagingPanel } from "@/components/Imaging";
+import * as keys from "@/lib/keys";
 
 const EXAM: [string, string, string][] = [
   ["lids", "Lids", "Anterior"], ["conjunctiva", "Conjunctiva", "Anterior"], ["cornea", "Cornea", "Anterior"],
@@ -114,6 +115,14 @@ export default function Visit() {
   const [fulfil, setFulfil] = useState<Set<string> | null>(null);
   const fulfilRef = useRef<Set<string> | null>(null);
 
+  // Keyboard navigation (J / K, search) waits while signing or structuring, and asks before leaving a draft the server
+  // does not keep (lib/keys.ts); a dialog-free page, so this is the classic screen's only shortcut guard.
+  useEffect(() => { keys.setBusy(!!busy); return () => keys.setBusy(false); }, [busy]);
+  useEffect(() => {
+    const open = enc && !["signed", "billed"].includes(enc.status);
+    keys.setLeaveGuard(open && note && mode !== "yes" ? () => confirm("This draft is not kept on the server. Leave this visit and lose it?") : null);
+    return () => keys.setLeaveGuard(null);
+  }, [enc, note, mode]);
   useEffect(() => {
     setId(qs("id")); setMe(role()); tm.current.openedAt = tm.current.lastInput = performance.now();
     const touched = () => { tm.current.lastInput = performance.now(); };

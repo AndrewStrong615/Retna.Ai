@@ -1,101 +1,196 @@
 "use client";
 // Today's encounters. Technicians open the intake screen, physicians the one-screen visit.
-// Ready visits come first for the physician; waiting-for-intake first for the technician.
-import { useEffect, useState } from "react";
-import { api, errText, go, role, type Role } from "@/lib/api";
-import { Shell } from "@/components/Shell";
+// 2026-12-18 refinement (Focus + Paper, after PR 82): one place for each fact. The page answers, in this order:
+//   who is next and why (the "Next" card, with intake values, allergies and how long they have waited), then the rest
+//   of the day as one aligned list (arrival time, name and age, reason, one status). Counts live in the title line and
+//   the tabs only; the sidebar keeps the compact day timeline. Patterns: Linear's grouped list with one selected row,
+//   Apple Health / Oura's "one number, one comparison", Airbnb's empty states that offer the next step.
+// The list is the clinic's whole day: GET /encounters has no assigned-provider filter, so nothing here says "my".
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, DEMO, errText, go, role, type Role } from "@/lib/api";
+import { DemoReset, Shell } from "@/components/Shell";
 import { PatientPicker } from "@/components/PatientPicker";
+import { shortcutBlocked } from "@/lib/keys";
+import { ageOf, clock, minsSince, span } from "@/lib/time";
 
-const stage = (e: any) => e.status === "signed" || e.status === "billed" ? e.status
-  : e.intake_done_at ? "ready for doctor" : "waiting for intake";
-const CLS: Record<string, string> = { "ready for doctor": "ok", "waiting for intake": "info", signed: "", billed: "" };
+const done = (e: any) => e.status === "signed" || e.status === "billed";
+const stage = (e: any) => done(e) ? e.status : e.intake_done_at ? "ready for doctor" : "waiting for intake";
+// one status vocabulary everywhere (same words and dots as the sidebar): ready / in intake / signed
+const DOT: Record<string, string> = { "ready for doctor": "ready", "waiting for intake": "intake", signed: "done", billed: "done" };
+const LONG_WAIT = 30;   // minutes: from here a wait is shown in amber
 
 export default function Worklist() {
-  const [rows, setRows] = useState<any[]>([]);
+  const [rows, setRows] = useState<any[] | null>(null);
   const [me, setMe] = useState<Role | null>(null);
   const [name, setName] = useState("");
   const [walkIn, setWalkIn] = useState(false);
   const [tab, setTab] = useState(0);
   const [err, setErr] = useState("");
+  const [, tick] = useState(0);
+  const [loads, setLoads] = useState(0);   // bumped by every list refresh: the Next card re-fetches its details with it
   useEffect(() => {
     setMe(role());
     api<{ full_name?: string | null }>("/auth/me", { background: true }).then((r) => setName(r.full_name ?? "")).catch(() => {});   // for the greeting only
-    const load = (background = false) => api("/encounters", { background }).then(setRows).catch((x) => setErr(errText(x)));
+    // Latest request wins (PR 83 review round 4): the timer, focus and the first load can overlap, and an OLDER answer that
+    // arrives last (data or error) would put back a stale day, e.g. a signed patient as "next" for N to open. Each request
+    // is numbered; an answer is used only if no newer request has been sent since.
+    let sent = 0;
+    const load = (background = false) => {
+      const n = ++sent; setLoads((k) => k + 1);
+      return api<any[]>("/encounters", { background })
+        .then((r) => { if (n === sent) { setRows(r); setErr(""); } })
+        .catch((x) => { if (n === sent) setErr(errText(x)); });
+    };
     load();
     const t = setInterval(() => load(true), 10000);   // picks up check-ins and finished intakes without a reload
-    return () => clearInterval(t);
+    const m = setInterval(() => tick((n) => n + 1), 30000);   // waits keep counting between loads
+    // back on this tab or window (another tab may have changed the day): refresh at once instead of waiting for the timer
+    const back = () => { if (document.visibilityState === "visible") load(true); };
+    window.addEventListener("focus", back); document.addEventListener("visibilitychange", back);
+    return () => { sent++; clearInterval(t); clearInterval(m); window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
   }, []);
-  const order = me === "technician" ? ["waiting for intake", "ready for doctor", "signed", "billed"] : ["ready for doctor", "waiting for intake", "signed", "billed"];
-  const sorted = [...rows].sort((a, b) => order.indexOf(stage(a)) - order.indexOf(stage(b)));
-  const open = (e: any) => go((me === "technician" && !["signed", "billed"].includes(e.status) ? "/intake?id=" : "/visit?id=") + e.encounter_id);
+  const tech = me === "technician";
+  const order = tech ? ["waiting for intake", "ready for doctor", "signed", "billed"] : ["ready for doctor", "waiting for intake", "signed", "billed"];
+  // within a group: who has waited longest first (intake done for the doctor, arrival for intake), signed by time signed
+  const since = (e: any) => (done(e) ? e.signed_at : e.intake_done_at && !tech ? e.intake_done_at : e.created_at) ?? "";
+  const sorted = [...(rows ?? [])].sort((a, b) => order.indexOf(stage(a)) - order.indexOf(stage(b)) || String(since(a)).localeCompare(String(since(b))));
+  const open = (e: any) => go((tech && !done(e) ? "/intake?id=" : "/visit?id=") + e.encounter_id);
 
   async function startWalkIn(pid: string) {
-    try { const e = await api("/encounters", { body: { patient_id: pid } }); go((me === "technician" ? "/intake?id=" : "/visit?id=") + e.encounter_id); }
+    try { const e = await api("/encounters", { body: { patient_id: pid } }); go((tech ? "/intake?id=" : "/visit?id=") + e.encounter_id); }
     catch (x) { setErr(errText(x)); }
   }
 
-  // Tabs with counts (queue pattern from Front / Featurebase). The first tab shows everyone, grouped by where they are.
-  const mine = me === "technician" ? "waiting for intake" : "ready for doctor";
+  const mine = tech ? "waiting for intake" : "ready for doctor";
   const TABS: [string, string[]][] = [
-    [me === "provider" ? "My patients" : "All", order],
-    [me === "technician" ? "Needs intake" : "Ready", [mine]],
-    [me === "technician" ? "Sent to doctor" : "Intake", [me === "technician" ? "ready for doctor" : "waiting for intake"]],
+    ["All today", order],
+    [tech ? "Needs intake" : "Ready", [mine]],
+    [tech ? "Sent to doctor" : "In intake", [tech ? "ready for doctor" : "waiting for intake"]],
     ["Signed", ["signed", "billed"]],
   ];
   const shown = sorted.filter((e) => TABS[tab][1].includes(stage(e)));
-  const first = sorted.find((e) => stage(e) === mine);
-  const time = (s: string) => (s ? new Date(s).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "");
+  const next = me === "provider" || tech ? sorted.find((e) => stage(e) === mine) : undefined;
   const n = (st: string) => sorted.filter((e) => stage(e) === st || (st === "signed" && stage(e) === "billed")).length;
-  const age = (dob?: string) => (dob ? Math.floor((Date.now() - new Date(dob).getTime()) / 3.15576e10) : null);
-  const mins = (s?: string) => (s ? Math.max(0, Math.round((Date.now() - new Date(s).getTime()) / 60000)) : 0);
-  const waitFor = sorted.filter((e) => stage(e) === "ready for doctor").map((e) => mins(e.intake_done_at));
   const hour = new Date().getHours();
-  const title = me === "technician" ? "Intake queue" : me === "provider" ? (hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening") + (name ? `, ${name}` : "") : "Today's encounters";
-  // the group header for each stage: a status dot like the sidebar's, a name and a count
-  const GROUP: Record<string, [string, string]> = { "ready for doctor": [me === "provider" ? "Ready for you" : "Ready for doctor", "ready"], "waiting for intake": ["In intake", "intake"], signed: ["Signed", "done"], billed: ["Billed", "done"] };
+  const title = tech ? "Intake queue" : me === "provider" ? (hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening") + (name ? `, ${name}` : "") : "Today's encounters";
+  const toSee = n("ready for doctor") + n("waiting for intake");
+  const GROUP: Record<string, string> = { "ready for doctor": me === "provider" ? "Ready for you" : "Ready for doctor", "waiting for intake": "In intake", signed: "Signed", billed: "Billed" };
   useEffect(() => {
-    const key = (ev: KeyboardEvent) => { if (ev.key === "n" && !/INPUT|TEXTAREA|SELECT/.test((ev.target as HTMLElement).tagName) && !ev.ctrlKey && !ev.metaKey && first) open(first); };
+    const key = (ev: KeyboardEvent) => { if (ev.key === "n" && next && !shortcutBlocked(ev)) { ev.preventDefault(); open(next); } };
     addEventListener("keydown", key); return () => removeEventListener("keydown", key);
   });
 
+  const loading = rows === null && !err;
   return (
     <Shell crumb={<b>Today</b>} right={<span className="chipl"><i />Live · updates every 10 s</span>}>
       <div className="ph"><div><h1>{title}</h1>
-        <div className="sub">{n("ready for doctor")} ready for {me === "provider" ? "you" : "the doctor"} · {n("waiting for intake")} in intake · {n("signed")} signed</div></div>
+        <div className="sub" data-testid="day-line">{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}
+          {rows && <> · {rows.length} visit{rows.length === 1 ? "" : "s"} · <b>{toSee}</b> still to see · {n("signed")} signed</>}</div></div>
         <div className="r">
           {me === "provider" && <button onClick={() => setWalkIn(!walkIn)} aria-expanded={walkIn}>{walkIn ? "Close" : "+ Walk-in"}</button>}
-          {first && (me === "provider" || me === "technician") &&
-            <button className="primary" onClick={() => open(first)}>{me === "technician" ? "Start next intake" : "See next"}: {first.last_name}, {first.first_name} <kbd>N</kbd></button>}
         </div></div>
       {walkIn && <div className="card"><PatientPicker action="Start visit" onPick={(p) => startWalkIn(p.patient_id)} /></div>}
-      {err && <p className="bad">{err}</p>}
-      <div className="stats">
-        <div className="stat"><span>Ready for {me === "provider" ? "you" : "doctor"}</span><b>{n("ready for doctor")}</b><small>{waitFor.length ? `longest wait ${Math.max(...waitFor)} min` : "nobody waiting"}</small></div>
-        <div className="stat"><span>In intake</span><b>{n("waiting for intake")}</b><small>with the technician</small></div>
-        <div className="stat"><span>Signed today</span><b>{n("signed")}</b><small className={n("ready for doctor") ? "" : "dn"}>{n("ready for doctor") ? `${n("ready for doctor")} still to see` : "all caught up"}</small></div>
-        <div className="stat"><span>Next up</span><b style={{ fontSize: 15, lineHeight: "26.4px" }}>{first ? `${first.last_name}, ${first.first_name}` : "nobody"}</b><small>{first ? first.chief_complaint ?? "" : "the list is clear"}</small></div>
-      </div>
-      <div className="tabs" role="tablist">
-        {TABS.map(([label, st], k) => (
-          <button key={label} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
-            {label}<b>{sorted.filter((e) => st.includes(stage(e))).length}</b></button>))}
-      </div>
-      <div className="qlist">
-        {shown.length === 0 && <p className="empty">{rows.length === 0 ? "No visits yet today. Patients appear here when the front desk checks them in." : "Nobody in this list right now."}</p>}
-        {shown.map((e, k) => {
-          const st = stage(e), a = age(e.dob), head = k === 0 || stage(shown[k - 1]) !== st;
-          return (
-            <div key={e.encounter_id} style={{ display: "contents" }}>
-              {head && <div className="grp"><i className={"sdot " + GROUP[st][1]} aria-hidden="true" />{GROUP[st][0]} <em>{shown.filter((x) => stage(x) === st).length}</em></div>}
-              <button className={"li" + (e === first ? " sel" : "")} onClick={() => open(e)}>
-                <span className="tm">{time(e.created_at)}</span>
-                <span><b>{e.last_name}, {e.first_name}</b> <span className="m">{a != null && `· ${a} y `}· {e.chief_complaint ?? "no reason given"}</span>
-                  <span className="m" style={{ display: "block" }}>{e.intake_done_at ? `checked in ${time(e.created_at)} · intake done ${time(e.intake_done_at)}${st === "ready for doctor" ? ` · waiting ${mins(e.intake_done_at)} min` : ""}` : `checked in ${time(e.created_at)} · intake not finished`}</span></span>
-                <span className="r"><span className={"pill " + CLS[st]}>{st}</span>{e === first && <span className="pill dark">Open ↵</span>}</span>
-              </button>
-            </div>);
-        })}
-      </div>
+      {err && <p className="bad" role="alert">{err}</p>}
+      {loading && <div className="nextcard skel" aria-busy="true"><span /><span /><span /></div>}
+      {next && <NextCard key={next.encounter_id} e={next} tech={tech} refresh={loads} onOpen={() => open(next)} />}
+      {rows && !next && (me === "provider" || tech) && rows.length > 0 && (
+        <div className="nextcard calm" data-testid="caught-up"><div><small>{tech ? "Intake" : "Up next"}</small>
+          <b>{n("waiting for intake") && !tech ? `Nobody ready yet. ${n("waiting for intake")} in intake with the technician.` : "All caught up."}</b>
+          <span className="m">{n("signed")} of {rows.length} visits signed today.</span></div></div>)}
+      {rows && rows.length > 0 && (
+        <div className="tabs" role="tablist" aria-label="Filter today's visits">
+          {TABS.map(([label, st], k) => (
+            <button key={label} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
+              {label}<b>{sorted.filter((e) => st.includes(stage(e))).length}</b></button>))}
+        </div>)}
+      {rows && (
+        <div className="qlist wl" aria-label="Today's visits">
+          {rows.length === 0 && (
+            <div className="empty big" data-testid="empty-day"><b>No patients checked in yet today.</b>
+              <span>{me === "provider" ? "Start a walk-in, or patients appear here as soon as the front desk checks them in." : "Patients appear here as soon as the front desk checks them in."}</span>
+              <span className="row">{me === "provider" && <button className="primary" onClick={() => setWalkIn(true)}>Start a walk-in</button>}
+                {DEMO && <DemoReset className="" />}</span></div>)}
+          {rows.length > 0 && shown.length === 0 && (
+            <div className="empty big"><b>{tab === 1 ? (tech ? "Nobody waiting for intake." : "Nobody ready right now.") : tab === 3 ? "Nothing signed yet today." : "Nobody here right now."}</b>
+              <span className="row"><button onClick={() => setTab(0)}>Show all today</button></span></div>)}
+          {shown.map((e, k) => {
+            const st = stage(e), head = k === 0 || stage(shown[k - 1]) !== st, a = ageOf(e.dob);
+            const w = done(e) ? null : minsSince(tech || !e.intake_done_at ? e.created_at : e.intake_done_at);
+            return (
+              <div key={e.encounter_id} style={{ display: "contents" }}>
+                {head && <div className="grp"><i className={"sdot " + DOT[st]} aria-hidden="true" />{GROUP[st]} <em>{shown.filter((x) => stage(x) === st).length}</em></div>}
+                <button className={"li" + (e === next ? " sel" : "") + (done(e) ? " dim" : "")} onClick={() => open(e)} data-testid="wl-row">
+                  <span className="tm" title="Checked in">{clock(e.created_at)}</span>
+                  <span className="who"><b>{e.last_name}, {e.first_name}</b>{a != null && <span className="m"> {a}</span>}</span>
+                  <span className="why m">{e.chief_complaint || "no reason given"}</span>
+                  <span className="st">
+                    <span className={"pill " + (st === "ready for doctor" ? "ok" : st === "waiting for intake" ? "info" : "")}>{st}</span>
+                    <span className={"w" + (w != null && w >= LONG_WAIT ? " long" : "")}>
+                      {done(e) ? (e.signed_at ? clock(e.signed_at) : "") : w != null ? span(w) : ""}</span>
+                  </span>
+                  <span className="go" aria-hidden="true">{e === next ? <kbd>N</kbd> : "›"}</span>
+                </button>
+              </div>);
+          })}
+        </div>)}
+      {rows && rows.length > 0 && <p className="wlfoot">{(me === "provider" || tech) && <span className="kh"><kbd>N</kbd> opens the next patient · <kbd>J</kbd> <kbd>K</kbd> move between visits</span>}
+        {DEMO && <><span style={{ marginLeft: "auto" }}>Demo data lives only in this browser.</span><DemoReset className="link" /></>}</p>}
     </Shell>
+  );
+}
+
+// The one patient to see (or take to intake) next: identity, reason, wait, intake values and anything that needs care.
+// Values come from the encounter itself (GET /encounters/{id}), the same answer the visit screen opens with.
+// Safety rules (PR 83 review round 3):
+//  - clinical details are BOUND to the encounter id: they are stored with the id they were fetched for, and drawn only when
+//    that id is the visit on the card (the card is also keyed by the id, so a new patient starts empty). No render can show
+//    one patient's VA / IOP / allergies under another patient's name, even for a frame.
+//  - they are re-fetched with every worklist refresh (10 s, and at once when the tab comes back), not only when the patient
+//    changes; each request is numbered and only the newest one's answer is used, so a slow older answer never replaces a
+//    newer one.
+//  - a failed refresh is said on the card: before any details, "Could not load"; after, the last details stay with
+//    "Not updated since <time>", in amber, with Retry.
+function NextCard({ e, tech, refresh, onOpen }: { e: any; tech: boolean; refresh: number; onOpen: () => void }) {
+  const id = e.encounter_id;
+  const [got, setGot] = useState<{ id: string; data: any; at: number } | null>(null);
+  const [fail, setFail] = useState<{ id: string; at: number } | null>(null);
+  const seq = useRef(0);
+  const fetchNow = useCallback(() => {
+    const n = ++seq.current;
+    api<any>("/encounters/" + id, { background: true }).then((r) => {
+      if (n !== seq.current || (r?.encounter_id && r.encounter_id !== id)) return;   // superseded, or not this visit
+      setGot({ id, data: r, at: Date.now() }); setFail(null);
+    }).catch(() => { if (n === seq.current) setFail({ id, at: Date.now() }); });
+  }, [id]);
+  useEffect(() => { fetchNow(); }, [fetchNow, refresh]);
+  useEffect(() => () => { seq.current++; }, []);   // unmounted: any answer still on its way is ignored
+  const d = got && got.id === id ? got.data : null;
+  const failed = fail && fail.id === id ? fail : null;
+  const stale = d && failed && failed.at >= (got?.at ?? 0);
+  const f = d?.findings ?? {}, ctx = d?.context ?? {};
+  const w = minsSince(tech || !e.intake_done_at ? e.created_at : e.intake_done_at), a = ageOf(e.dob);
+  const pair = (od: any, os: any) => (od == null && os == null ? null : <><b>{od ?? "—"}</b><i className="od">OD</i><b>{os ?? "—"}</b><i className="os">OS</i></>);
+  const va = pair(f.va_sc_od ?? f.va_cc_od, f.va_sc_os ?? f.va_cc_os), iop = pair(f.iop_od, f.iop_os);
+  const prev = (ctx.previous ?? [])[0];
+  const stops = (ctx.alerts ?? []).filter((x: any) => x.severity === "stop" || x.severity === "warn");
+  return (
+    <section className="nextcard" aria-label={tech ? "Next for intake" : "Next patient"} data-testid="next-card">
+      <div className="nc-main">
+        <small>{tech ? "Next for intake" : "Next"}{w != null && <> · <span className={w >= LONG_WAIT ? "long" : ""}>{tech ? "arrived" : "ready"} {span(w)} ago</span></>}</small>
+        <h2><button className="nc-name" onClick={onOpen}>{e.last_name}, {e.first_name}</button>{a != null && <span className="m">{a} y</span>}</h2>
+        <p className="nc-why">{e.chief_complaint || "No reason given"}{prev && <span className="m"> · last visit {new Date(String(prev.date_of_service).slice(0, 10) + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}{prev.assessment_text ? `: ${prev.assessment_text}` : ""}</span>}</p>
+        {!tech && <div className="nc-facts" aria-live="polite" data-encounter={d ? id : undefined}>
+          {!d ? (failed ? <span className="fact miss" data-testid="nc-error">Could not load intake details. <button className="link" onClick={fetchNow}>Retry</button></span>
+            : <span className="m">Loading intake…</span>) : <>
+            {va ? <span className="fact"><span className="k">VA</span>{va}</span> : <span className="fact miss">VA not measured</span>}
+            {iop ? <span className="fact"><span className="k">IOP</span>{iop}</span> : <span className="fact miss">IOP not measured</span>}
+            {(ctx.allergies ?? []).length > 0 ? <span className="fact al">Allergy · {(ctx.allergies ?? []).map((x: any) => x.substance).join(", ")}</span> : <span className="fact m">No allergies recorded</span>}
+            {stops.length > 0 && <span className="fact al" title={stops.map((x: any) => x.message).join("\n")}>{stops.length} alert{stops.length > 1 ? "s" : ""}</span>}
+            {stale && <span className="fact miss" data-testid="nc-stale">Not updated since {clock(new Date(got!.at).toISOString())}. <button className="link" onClick={fetchNow}>Retry</button></span>}
+          </>}
+        </div>}
+      </div>
+      <button className="primary big nc-open" onClick={onOpen}>{tech ? "Start intake" : "Open visit"} <kbd>N</kbd></button>
+    </section>
   );
 }

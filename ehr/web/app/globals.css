@@ -130,6 +130,8 @@ details summary { cursor: pointer; min-height: 40px; display: flex; align-items:
 .tile img { width: 100%; height: auto; display: block; border-radius: 6px; background: #000; }
 .tile.gone { color: var(--muted); font-size: 13px; }
 .cmp { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.cmpbar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 60; display: flex; gap: 12px; align-items: center;
+  padding: 8px 14px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(15,23,42,.12); font-size: 13px; }
 .cmphead { margin-bottom: 6px; font-size: 15px; }
 .imaging input[type=checkbox] { width: 20px; height: 20px; min-height: 0; }
 /* side-by-side review opens over the page, full width, so the images are large even from the narrow visit column */
@@ -314,3 +316,57 @@ main.signin { max-width: 420px; padding: 14vh 0 40px; } main.signin .card { padd
 /* one font (Inter) for headings too: a little lighter and tighter than the old serif headings */
 h1, h2, .dayh b { letter-spacing: -.02em; } h1 { font-weight: 650; } h2 { font-weight: 620; }
 body { font-feature-settings: "cv11", "ss01"; }   /* Inter's single-storey a and open digits: easier to scan numbers */
+/* ==== 2026-12-18 refinement after PR 82: worklist, motion, time column ==== */
+/* motion: short and quiet (120-200 ms), never delaying an action; none at all for people who ask for less motion */
+:root { --ease: cubic-bezier(.2, .7, .2, 1); }
+button, .side a, .qlist .li, .tabs button { transition: background-color .14s var(--ease), border-color .14s var(--ease), color .14s var(--ease), box-shadow .14s var(--ease), transform .12s var(--ease); }
+button:active:not(:disabled) { transform: translateY(.5px) scale(.99); }
+button:disabled { cursor: not-allowed; }
+.scrim, .scrim2 { animation: fadein .14s var(--ease); } .palette, .dlg2 { animation: popin .16s var(--ease); }
+@keyframes fadein { from { opacity: 0; } } @keyframes popin { from { opacity: 0; transform: translateY(6px) scale(.985); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; } button:active:not(:disabled) { transform: none; } }
+/* one time format: the sidebar column is wide enough for "10:45 AM" */
+.side .slot .tm { width: 50px; font-size: 10.5px; white-space: nowrap; }
+/* the "Next" card: who, why, how long, intake values, allergies; one button */
+.nextcard { display: flex; align-items: center; gap: 20px; padding: 18px 20px; margin: 0 0 18px; border-radius: 14px; background: #f7f8fb; border: 1px solid #e9ebf0; }
+.nextcard .nc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.nextcard small { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: #8a8f99; }
+.nextcard small .long, .qlist .w.long { color: #a86a00; }
+.nextcard h2 { margin: 0; display: flex; align-items: baseline; gap: 8px; font-size: 20px; } .nextcard h2 .m { font-size: 13px; font-weight: 500; color: var(--muted); }
+.nc-name { all: unset; cursor: pointer; font: inherit; color: var(--ink); border-radius: 6px; } .nc-name:hover { text-decoration: underline; text-underline-offset: 3px; } .nc-name:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.nc-why { margin: 0; font-size: 13.5px; } .nc-why .m, .nextcard .m { color: var(--muted); }
+.nc-facts { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 13px; min-height: 20px; }
+.nc-facts .fact { display: inline-flex; align-items: baseline; gap: 4px; font-variant-numeric: tabular-nums; } .nc-facts .k { color: #8a8f99; font-size: 11.5px; margin-right: 2px; }
+.nc-facts b { font-weight: 600; } .nc-facts i { font-style: normal; font-size: 10.5px; font-weight: 700; margin-right: 6px; }
+.nc-facts .miss { color: var(--warn); font-weight: 500; } .nc-facts .al { color: var(--bad); font-weight: 500; }
+.nc-open { flex: none; }
+.nextcard.calm { background: #fff; border-style: dashed; } .nextcard.calm b { font-size: 15px; } .nextcard.calm > div { display: flex; flex-direction: column; gap: 2px; }
+.nextcard.skel { height: 92px; flex-direction: column; align-items: flex-start; justify-content: center; gap: 8px; }
+.nextcard.skel span { display: block; height: 10px; width: 40%; border-radius: 6px; background: linear-gradient(90deg, #eceef2, #f5f6f8, #eceef2); background-size: 200% 100%; animation: shimmer 1.2s linear infinite; } .nextcard.skel span:nth-child(2) { width: 25%; height: 16px; } .nextcard.skel span:nth-child(3) { width: 55%; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+@media (max-width: 700px) { .nextcard { flex-direction: column; align-items: stretch; gap: 12px; padding: 16px; } .nc-open { width: 100%; } }
+/* worklist rows: one aligned grid (time | name + age | reason | status + wait | key) */
+.qlist.wl button.li { display: grid; grid-template-columns: 74px minmax(150px, 1fr) minmax(0, 1.5fr) 214px 22px; gap: 14px; align-items: center; padding: 11px 16px; }
+.qlist.wl .li .tm { width: auto; font-size: 11.5px; white-space: nowrap; }
+.qlist.wl .who, .qlist.wl .why { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qlist.wl .st { display: flex; align-items: center; gap: 8px; justify-content: flex-end; } .qlist.wl .w { font: 12px var(--mono); color: var(--muted); min-width: 64px; text-align: right; white-space: nowrap; }
+.qlist.wl .go { color: #b8bdc7; text-align: right; } .qlist.wl .go kbd { font-size: 10px; }
+.qlist.wl .li.dim { color: #6b7280; } .qlist.wl .li.dim b { font-weight: 500; }
+.qlist.wl .li.sel { box-shadow: inset 3px 0 var(--ink); }
+.qlist .empty.big { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 28px 22px; } .qlist .empty.big b { color: var(--ink); font-size: 14px; } .qlist .empty .row { display: flex; gap: 8px; margin-top: 6px; }
+@media (max-width: 900px) {
+  .qlist.wl button.li { grid-template-columns: 62px minmax(0, 1fr) auto; grid-template-areas: "tm who st" "tm why st"; row-gap: 2px; }
+  .qlist.wl .tm { grid-area: tm; align-self: start; padding-top: 2px; } .qlist.wl .who { grid-area: who; } .qlist.wl .why { grid-area: why; } .qlist.wl .st { grid-area: st; flex-direction: column; align-items: flex-end; gap: 2px; } .qlist.wl .go { display: none; }
+}
+@media (max-width: 480px) { .qlist.wl .st .pill { display: none; } }
+/* sidebar: items never squeeze when the day is long; the day list scrolls with the sidebar */
+@media (min-width: 901px) { .side > * { flex-shrink: 0; } .side .grow { flex: 1 0 8px; } .side .find .nw { display: none; } }
+.side .slot small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side .slot > span:nth-child(2) { min-width: 0; flex: 1; }
+@media (max-width: 900px) { .side .find .lg { display: none; } .side .who button, .side a span { white-space: nowrap; } }
+/* fields scrolled into view (keyboard, "Go to first") stop clear of the sticky header and the floating sign bar */
+html { scroll-padding-top: 72px; scroll-padding-bottom: 120px; }
+.wlfoot { margin: 14px 2px 0; display: flex; gap: 8px; align-items: center; color: #9aa0ab; font-size: 12px; } .wlfoot button { font-size: 12px; min-height: 28px; }
+@media (pointer: coarse) { .wlfoot .kh { display: none; } }
+/* tablet landscape / small laptop: the demo notice is a thin strip above everything (it used to float over the sidebar) */
+@media (min-width: 901px) and (max-width: 1299px) { .demo { position: static; width: auto; border: 0; border-radius: 0; text-align: center; font-size: 11.5px; padding: 3px 8px; } .side { height: calc(100vh - 22px); } }

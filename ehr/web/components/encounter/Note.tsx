@@ -1,4 +1,5 @@
 "use client";
+import { shortcutBlocked } from "@/lib/keys";
 // Centre column: the physician's documentation, in reading order.
 //  1. Before signing: ONE list of what is left (the server's review items, clinical and billing requirements, a refused signature),
 //     each with a direct way to fix it. It reads from the same readiness answer as the action bar, so the two never disagree.
@@ -167,7 +168,7 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
   // keys 1, 2, 3 press the first, second, third button of the first open review card (the hint is drawn next to each button)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!/^[1-3]$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName)) return;
+      if (!/^[1-3]$/.test(e.key) || shortcutBlocked(e)) return;   // not while typing, in a dialog or while signing
       const b = document.querySelectorAll<HTMLButtonElement>('[data-testid=review] .rv:nth-child(1 of [data-open=true]) .acts button')[Number(e.key) - 1];
       if (b && !b.disabled) { e.preventDefault(); b.click(); }
     };
@@ -223,7 +224,7 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
           : <ul>{rejected.problems?.map((p) => <li key={p}>{p}</li>)}</ul>}
         {readiness.blockers.some((b) => b.fix === "recheck") && editable && <button className="link" onClick={w.recheckAtSign} data-testid="recheck">Nothing to change here: check again when I sign</button>}</div>}
       {readiness.recheck.map((r) => <p key={r.id} className="muted small" data-testid="recheck-item">Reported for an earlier version, checked again when you sign: {r.message}</p>)}
-      {mode === "off" && <p className="muted small" style={{ margin: "6px 0 0" }}>The server cannot keep your draft yet, so confirmations are kept on this screen only and the server re-checks everything at Sign.</p>}
+      {mode === "off" && <p className="muted small" style={{ margin: "6px 0 0" }} title="This server does not keep working drafts yet: confirmations live on this screen and the server re-checks everything at Sign.">Kept on this screen until you sign; the server re-checks at Sign.</p>}
       {w.softItems.map((i) => <p key={i.id} className="muted small" style={{ margin: "4px 0 0" }}>Note: {i.message}</p>)}
       {complete && <span className="sr" data-testid="review-complete">complete</span>}
     </section>);

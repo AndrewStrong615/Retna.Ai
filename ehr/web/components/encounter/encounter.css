@@ -375,3 +375,18 @@
 @media (max-width: 899px) { .ws .actions .codes, .ws .actions .g { display: none; } }
 .ws :is(.margin, .paper) .rv[data-kind=contradiction]:not(.done)::before { background: #d36a4c; }
 .ws :is(.margin, .paper) .rv:is([data-kind=alert], [data-kind=allergy]):not(.done)::before { background: #7f93c9; }
+/* 2026-12-18 refinement: the floating sign bar never sits on top of the bottom tab bar or the last fields */
+@media (max-width: 899px) {
+  .ws .actions { bottom: calc(70px + env(safe-area-inset-bottom, 0px)); padding: 6px 6px 6px 8px; gap: 8px; flex-wrap: nowrap; border-radius: 999px; }
+  .ws .actions .why2 { flex: 1 1 auto; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; min-width: 0; }
+  .ws .actions .why2 [data-testid=blocked-reason] { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .ws .actions .why2 .g, .ws .actions .why2 .dots { display: none; }
+  .ws .actions > button.primary { flex: none; }
+  .ws { padding-bottom: 170px; }
+}
+@media (pointer: coarse) { .ws .actions .kbd, .ws .kbdhint { display: none; } }
+/* OD and OS read as two columns: a hairline between them */
+.ws .paper table.exam td:last-child, .ws .paper table.exam th:last-child { border-left: 1px solid #f0f1f4; padding-left: 10px; }
+@media (pointer: coarse) { .ws [data-testid=review] .rv .acts button::after { content: none !important; } }
+.ws .head .chips .clbl { font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: #9aa0ab; align-self: center; margin: 0 -2px 0 6px; }
+.ws .dlg2:focus { outline: none; }

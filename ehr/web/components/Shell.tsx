@@ -7,7 +7,9 @@
 // - 2026-12-18 redesign ("Focus + Paper", from Linear / Notion on Mobbin): under the menu, today's patients as a
 //   timeline (time, name, reason, status dot; the open one dark), J / K jump to the next / previous one.
 import { useEffect, useRef, useState } from "react";
+import { clock } from "@/lib/time";
 import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
+import { mayLeave, shortcutBlocked } from "@/lib/keys";
 
 // Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
 const ICON: Record<string, string> = {
@@ -23,6 +25,12 @@ export const Icon = ({ d, size = 20 }: { d: string; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICON[d] ?? d} /></svg>
 );
 
+// Mac keyboards say ⌘ where others say Ctrl (the shortcuts accept both everywhere).
+export function useMod() {
+  const [m, setM] = useState("Ctrl ");
+  useEffect(() => { if (/Mac|iPhone|iPad/.test(navigator.platform)) setM("⌘"); }, []);
+  return m;
+}
 const ROLE_NAME: Record<Role, string> = { provider: "Provider", technician: "Technician", frontdesk: "Front desk", biller: "Biller", admin: "Admin" };
 // "Dr. Demo Provider" -> "DP": first letters of the first two words after a title.
 const initials = (n: string) => n.replace(/^(Dr|Mr|Ms|Mrs)\.?\s+/i, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
@@ -32,6 +40,7 @@ const waiting = (e: any) => !["signed", "billed"].includes(e.status) && !e.intak
 // crumb: the grey line above the white sheet (defaults to the page title or the menu name); right: small status at its end.
 export function Shell({ title, children, wide, crumb, right }: { title?: string; children: React.ReactNode; wide?: boolean; crumb?: React.ReactNode; right?: React.ReactNode }) {
   const [me, setMe] = useState<Role | null>(null);
+  const MOD = useMod();
   const [name, setName] = useState("");
   const [here, setHere] = useState("");
   const [count, setCount] = useState<Record<string, number>>({});
@@ -67,7 +76,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
     return () => removeEventListener("online", retry);
   });
   useEffect(() => {
-    let t: ReturnType<typeof setInterval> | undefined;
+    let t: ReturnType<typeof setInterval> | undefined, back: (() => void) | undefined;
     setHere(location.pathname.replace(BASE, "").replace(/\/$/, ""));
     (async () => {
       const r = await verify();
@@ -78,26 +87,37 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
       // left open does not keep the session alive).
       const has = (h: string) => NAV[r].some(([x]) => x === h);
       const day = new Date().toLocaleDateString("en-CA");   // YYYY-MM-DD, local
-      const load = () => Promise.all([
-        has("/worklist") ? api<any[]>("/encounters", { background: true }).catch(() => []) : Promise.resolve([]),
-        api<any[]>("/tasks", { background: true }).catch(() => []),
-        has("/claims") ? api<any[]>("/claims", { background: true }).catch(() => []) : Promise.resolve([]),
-        has("/schedule") ? api<any[]>(`/appointments?day=${day}`, { background: true }).catch(() => []) : Promise.resolve([]),
-      ]).then(([encs, tasks, claims, appts]) => (setEncs(encs), setCount({
-        "/worklist": encs.filter(r === "technician" ? waiting : ready).length, "/tasks": tasks.length,
-        "/claims": claims.filter((c) => c.clearinghouse_status === "review").length,
-        "/schedule": appts.filter((a) => a.status === "scheduled").length,
-      })));
+      // Latest request wins, per list (PR 83 review round 4): the timer and focus refreshes can overlap, and an older
+      // answer arriving last would put back a stale day (a signed patient as "Up next", J / K over old statuses). A failed
+      // request keeps what is shown (it used to empty the day list and zero the counts).
+      const seen: Record<string, number> = {}, sent: Record<string, number> = {};
+      const one = (k: string, on: boolean, path: string, use: (x: any[]) => void) => {
+        if (!on) return;
+        const n = sent[k] = (sent[k] ?? 0) + 1;
+        api<any[]>(path, { background: true }).then((x) => { if (n === sent[k] && n > (seen[k] ?? 0)) { seen[k] = n; use(x); } }).catch(() => {});
+      };
+      const load = () => {
+        one("enc", has("/worklist"), "/encounters", (x) => { setEncs(x); setCount((c) => ({ ...c, "/worklist": x.filter(r === "technician" ? waiting : ready).length })); });
+        one("tasks", true, "/tasks", (x) => setCount((c) => ({ ...c, "/tasks": x.length })));
+        one("claims", has("/claims"), "/claims", (x) => setCount((c) => ({ ...c, "/claims": x.filter((y) => y.clearinghouse_status === "review").length })));
+        one("appts", has("/schedule"), `/appointments?day=${day}`, (x) => setCount((c) => ({ ...c, "/schedule": x.filter((a) => a.status === "scheduled").length })));
+      };
       load();
       t = setInterval(load, 20000);
+      back = () => { if (document.visibilityState === "visible") load(); };   // back on this tab: refresh at once
+      addEventListener("focus", back); document.addEventListener("visibilitychange", back);
     })();
+    // Shortcuts follow lib/keys.ts: nothing fires while typing (except Ctrl/Cmd K), while any dialog is open (the sign
+    // confirmation included), or while a signature is being sent; J / K ask first when the page has unsaved edits.
     const key = (e: KeyboardEvent) => {
-      const typing = /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName);
-      if ((e.key === "k" && (e.ctrlKey || e.metaKey)) || (e.key === "/" && !typing)) { e.preventDefault(); setFind(true); }
-      else if ((e.key === "j" || e.key === "k") && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) jump.current(e.key === "j" ? 1 : -1);
+      if (e.key.toLowerCase() === "k" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+        if (shortcutBlocked(e, { allowTyping: true, allowModifiers: true })) { if (!e.defaultPrevented) e.preventDefault(); return; }
+        e.preventDefault(); setFind(true);
+      } else if (e.key === "/" && !shortcutBlocked(e)) { e.preventDefault(); setFind(true); }
+      else if ((e.key === "j" || e.key === "k") && !shortcutBlocked(e)) { e.preventDefault(); jump.current(e.key === "j" ? 1 : -1); }
     };
     addEventListener("keydown", key);
-    return () => { if (t) clearInterval(t); removeEventListener("keydown", key); };
+    return () => { if (t) clearInterval(t); if (back) { removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); } removeEventListener("keydown", key); };
   }, []);
 
   // Today's visits for the sidebar, in check-in order. A technician opens the intake screen of an unsigned visit.
@@ -110,9 +130,9 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
     if (!today.length) return;
     const n = today.findIndex((e) => e.encounter_id === openId);
     const k = n < 0 ? (d > 0 ? 0 : today.length - 1) : n + d;
-    if (k >= 0 && k < today.length) go(pathOf(today[k]));
+    if (k >= 0 && k < today.length && mayLeave()) go(pathOf(today[k]));
   };
-  const time = (s: string) => (s ? new Date(s).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "") : "");
+  const time = (s: string) => clock(s);
   const dotOf = (e: any) => (["signed", "billed"].includes(e.status) ? "done" : e.intake_done_at ? "ready" : "intake");
   // the red "now" line goes before the first visit checked in after this moment
   const nowAt = today.findIndex((e) => new Date(e.created_at).getTime() > Date.now());
@@ -126,13 +146,13 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
     <div className="app">
       <nav className="side" aria-label="Main">
         <b className="brand"><span className="logo" aria-hidden="true" />Aetheris Eye Clinic</b>
-        <button className="find" onClick={() => setFind(true)}><Icon d="search" size={14} /> <span>Search or jump to…</span> <kbd>Ctrl K</kbd></button>
+        <button className="find" onClick={() => setFind(true)}><Icon d="search" size={14} /> <span className="lg">Search or jump to…</span><span className="nw">Search</span> <kbd>{MOD}K</kbd></button>
         {me && NAV[me].map(([href, label]) => (
           <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
             <Icon d={href} size={16} /> <span>{label}</span>{count[href] ? <em aria-label={`${count[href]} waiting`}>{count[href]}</em> : null}
           </a>
         ))}
-        {next && next.encounter_id !== openId && (
+        {next && next.encounter_id !== openId && here !== "/worklist" && (
           <a className="upnext" href={link(pathOf(next))} data-testid="side-next">
             <small>{tech ? "Next for intake" : "Up next"}{mins(next) != null && ` · waiting ${mins(next)} min`}</small>
             <b>{next.last_name}, {next.first_name}</b><span>{next.chief_complaint || "visit"}</span><i aria-hidden="true">Open →</i>
@@ -148,7 +168,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
                 <a href={link(pathOf(e))} className={"slot " + (e.encounter_id === openId ? "cur" : dotOf(e) === "done" ? "done" : "")}
                   aria-current={e.encounter_id === openId ? "page" : undefined}>
                   <span className="tm">{time(e.created_at)}</span>
-                  <span><b>{e.last_name}, {e.first_name}</b><small>{[e.chief_complaint, stateOf(e)].filter(Boolean).join(" · ")}</small></span>
+                  <span><b>{e.last_name}, {e.first_name}</b><small>{e.chief_complaint || stateOf(e)}</small></span>
                   <i className={"sdot " + dotOf(e)} title={stateOf(e)} aria-label={stateOf(e)} />
                 </a>
               </div>
@@ -156,12 +176,12 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
           </div>
         )}
         <span className="grow" />
-        <p className="keys" aria-label="Keyboard shortcuts"><kbd>Ctrl K</kbd> search{today.length > 0 && <> · <kbd>J</kbd> <kbd>K</kbd> next / previous patient</>}</p>
+        <p className="keys" aria-label="Keyboard shortcuts"><kbd>{MOD}K</kbd> search{today.length > 0 && <> · <kbd>J</kbd> <kbd>K</kbd> next / previous patient</>}</p>
         <div className="who">
           {me && <span className="me" title={ROLE_NAME[me]}><span className="av" aria-hidden="true">{initials(name) || me.slice(0, 2)}</span>
             <span>{name || ROLE_NAME[me]}</span>{name && <span className="sr"> · {ROLE_NAME[me]}</span>}</span>}
           <span className="whoacts">
-            {DEMO && <button className="link demo-reset" onClick={() => confirm("Reset the demo to its starting patients?") && (localStorage.removeItem("aetheris-demo-v2"), location.reload())}>Reset demo</button>}
+            {DEMO && <DemoReset />}
             {!DEMO && <a href={link("/sessions")} className={here === "/sessions" ? "on" : ""}>Sessions</a>}
             <button className="link" onClick={() => signOut()}>Sign out</button>
           </span>
@@ -208,15 +228,16 @@ function Find({ me, close }: { me: Role; close: () => void }) {
     ...pts.slice(0, 8).map((p) => ({ group: "Patients", label: `${p.last_name}, ${p.first_name}`, sub: `DOB ${p.dob}`, path: `/patient?id=${p.patient_id}` })),
     ...NAV[me].filter(([, l]) => !s || l.toLowerCase().includes(s)).map(([h, l]) => ({ group: "Go to", label: l, path: h })),
   ];
-  const pick = (n: number) => items[n] && go(items[n].path);
+  const pick = (n: number) => { if (items[n] && mayLeave()) go(items[n].path); };
   return (
     <div className="scrim" onClick={close}>
-      <div className="palette" role="dialog" aria-label="Search" onClick={(e) => e.stopPropagation()}>
+      <div className="palette" role="dialog" aria-modal="true" aria-label="Search" onClick={(e) => e.stopPropagation()}>
         <div className="row"><Icon d="search" />
           <input ref={box} value={q} placeholder="Patient name, DOB (YYYY-MM-DD) or page" aria-label="Search"
             onChange={(e) => { setQ(e.target.value); setI(0); }}
             onKeyDown={(e) => {
-              if (e.key === "Escape") close();
+              if (e.key === "Escape") { e.preventDefault(); close(); }
+              if (e.key === "Tab") e.preventDefault();   // one field: focus stays in the search box
               if (e.key === "ArrowDown") { e.preventDefault(); setI((i + 1) % Math.max(items.length, 1)); }
               if (e.key === "ArrowUp") { e.preventDefault(); setI((i - 1 + items.length) % Math.max(items.length, 1)); }
               if (e.key === "Enter") pick(i);
@@ -239,6 +260,17 @@ function Find({ me, close }: { me: Role; close: () => void }) {
       </div>
     </div>
   );
+}
+
+// The demo keeps everything in this browser (lib/demo.ts). Reset deletes it after a plain confirmation; a fresh clinic
+// day is then made for today. Shown in the sidebar and under the worklist (the sidebar is a tab bar on small screens).
+export function DemoReset({ className = "link demo-reset" }: { className?: string }) {
+  if (!DEMO) return null;
+  return <button className={className} onClick={() => {
+    if (!confirm("Reset the demo?\n\nThis deletes every patient, visit, note and claim created in this browser and starts a fresh clinic day. It cannot be undone.")) return;
+    try { localStorage.removeItem("aetheris-demo-v2"); } catch { /* nothing stored */ }
+    location.reload();
+  }}>Reset demo…</button>;
 }
 
 export function Msg({ m }: { m: { text: string; cls: string } | null }) {
