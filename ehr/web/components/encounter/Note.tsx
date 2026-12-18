@@ -48,17 +48,13 @@ export function NoteColumn({ w }: { w: E }) {
   // hover text for an exam value: where it came from (the dictated words, or "edited by you")
   const srcText = (k: string) => edited(k) ? `Edited by you${isEmpty(baseline[k]) ? "; the draft had nothing here" : `; the draft said “${baseline[k]}”`}`
     : note.evidence.filter((e) => e.field === k).map((e) => `Dictated: “${e.quote}”`).join(" | ") || (isEmpty(note.findings[k]) ? "Not examined (nothing dictated)" : "From the draft");
-  const openCodes = (focus = "add-dx-code") => { setCodesOpen(true); setTimeout(() => { codesRef.current?.scrollIntoView({ block: "center" }); (document.getElementById(focus) as HTMLElement | null)?.focus(); }, 30); };
   const problems: any[] = (w.enc?.context?.problems ?? []).filter((p: any) => p.code && icdFormatOk(p.code) && !note.billing.icd10_codes.some((c) => c.code === p.code));
   const missingBase = (w.baseBilling?.icd10_codes ?? []).filter((b) => !note.billing.icd10_codes.some((c) => c.code === b.code));
-  const picks = problems.filter((p) => !missingBase.some((b) => b.code === p.code));
   const dxOk = icdFormatOk(dx.code.trim().toUpperCase()) && dx.description.trim().length > 0;
   const addTyped = () => { if (!dxOk) return; w.addDiagnosis({ code: dx.code.trim().toUpperCase(), description: dx.description.trim(), eye: dx.eye }); setDx({ code: "", description: "", eye: dx.eye }); };
   const codeLine = [note.billing.visit_code?.code, ...note.billing.procedures.map((p) => p.code + (p.modifiers.length ? "-" + p.modifiers.join("-") : "")), ...note.billing.icd10_codes.map((c) => c.code)].filter(Boolean).join(" · ");
   return (
     <div className="note" data-testid="note">
-      <ReviewPanel w={w} onCodes={openCodes} problems={picks} missingBase={missingBase} />
-
       <section className="sec" aria-labelledby="ex-h" data-testid="exam">
         <div className="sechead"><h2 id="ex-h">Examination</h2><span className="tools"><button className="link" aria-pressed={sources} onClick={() => setSources(!sources)} data-testid="toggle-sources">{sources ? "Hide sources" : "Show sources"}</button>
           <button className="link" aria-pressed={all} onClick={() => setAll(!all)}>{all ? "Dictated fields only" : "Show all exam fields"}</button></span></div>
@@ -75,7 +71,8 @@ export function NoteColumn({ w }: { w: E }) {
         {note.findings.eom && <p className="small"><b>Motility:</b> {note.findings.eom}</p>}
       </section>
 
-      <section className="sec" aria-label="Assessment and plan">
+      <section className="sec" aria-labelledby="ap-h">
+        <div className="sechead"><h2 id="ap-h">Assessment &amp; plan</h2></div>
         <div className="ap">
           {(["assessment_text", "plan_text"] as const).map((k) => (
             <div key={k}><label htmlFor={"f-" + k} className="flabel">{k === "assessment_text" ? "Assessment" : "Plan"}</label>
@@ -144,6 +141,22 @@ export function NoteColumn({ w }: { w: E }) {
 }
 
 // ---- Before signing ------------------------------------------------------------------------------------------------------------
+// Rendered beside the note (the margin of the paper, 2026-12-18 redesign), so it computes its own inputs and opens the codes section
+// (details#extras, controlled by NoteColumn through onToggle) through the DOM.
+export function NoteReview({ w }: { w: E }) {
+  const { note } = w;
+  if (!note) return null;
+  const problems: any[] = (w.enc?.context?.problems ?? []).filter((p: any) => p.code && icdFormatOk(p.code) && !note.billing.icd10_codes.some((c) => c.code === p.code));
+  const missingBase = (w.baseBilling?.icd10_codes ?? []).filter((b) => !note.billing.icd10_codes.some((c) => c.code === b.code));
+  const picks = problems.filter((p) => !missingBase.some((b) => b.code === p.code));
+  const onCodes = (focus = "add-dx-code") => {
+    const d = document.getElementById("extras") as HTMLDetailsElement | null;
+    if (d && !d.open) d.open = true;
+    setTimeout(() => { d?.scrollIntoView({ block: "center" }); (document.getElementById(focus) as HTMLElement | null)?.focus(); }, 30);
+  };
+  return <ReviewPanel w={w} onCodes={onCodes} problems={picks} missingBase={missingBase} />;
+}
+
 function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
   const { note, baseline, rows, decide, undecide, restore, checking, mode, review, editable, readiness } = w;
   if (!note) return null;

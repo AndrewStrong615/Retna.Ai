@@ -4,6 +4,7 @@
 // replaced by a normal one. OD is always shown before OS, in the same colours as the exam table and the imaging.
 import { ageOn, changesSince, mmss } from "@/lib/encounter/model";
 import { day } from "@/components/Shell";
+const short = (s?: string | null) => (s ? new Date(String(s).slice(0, 10) + "T12:00:00").toLocaleDateString([], { day: "numeric", month: "short" }) : "");
 
 export const EyeB = ({ eye }: { eye: string }) => <span className={"eyeb " + eye.toLowerCase()} aria-label={eye === "OD" ? "right eye" : eye === "OS" ? "left eye" : "both eyes"}>{eye}</span>;
 const hhmm = (s?: string | null) => (s ? new Date(s).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : null);
@@ -22,29 +23,47 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
   const changes = changesSince(f, ctx.previous);
   const since = changes[0]?.since;
   const pupilsSame = !missing(f.pupils_od) && f.pupils_od === f.pupils_os;
+  // the four numbers a physician reads first, as tiles (2026-12-18 redesign); the rest stays on one small line below them
+  const delta = (eye: string, iop: boolean) => changes.find((c) => c.eye === eye && (iop ? c.label.startsWith("IOP") : c.label.startsWith("VA")));
+  const Tile = ({ eye, label, v, unit, iop }: { eye: string; label: string; v: unknown; unit?: string; iop: boolean }) => {
+    const d = delta(eye, iop), up = d?.delta?.startsWith("+");
+    return <div className="tile2" role="group" aria-label={`${label} ${eye}`}><span className="tl"><EyeB eye={eye} /> {label}</span>
+      {missing(v) ? <span className="missing">not recorded</span> : <b className="tv">{String(v)}{unit && <small> {unit}</small>}</b>}
+      {d && <span className={"td " + (iop ? (up ? "up" : d.delta === "no change" ? "" : "dn") : "")}>{iop ? `${d.delta} since ${short(d.since)}` : `was ${d.before}`}</span>}</div>;
+  };
+  const initials = `${enc.first_name?.[0] ?? ""}${enc.last_name?.[0] ?? ""}`;
   return (
     <header className="head" aria-label="Patient" data-testid="patient-header">
+      <div className="who2">
+        <span className="pav" aria-hidden="true">{initials}</span>
+        <div><h1 data-testid="patient-name">{enc.last_name}, {enc.first_name}</h1>
+          <span className="meta">{age != null && <span>{age} y</span>}<span>DOB {enc.dob}</span>
+            <span className="reason" title="Reason for visit"><span className="lbl-inline">Reason</span> {enc.chief_complaint ?? <i className="missing">not given</i>}</span></span></div>
+        <span className="grow" />
+        {open && provider && <span className="tmr" title="Your active time on this visit, counted only while this page is visible and in use">{mmss(secs)} active</span>}
+      </div>
       <div className="id">
-        <h1 data-testid="patient-name">{enc.last_name}, {enc.first_name}</h1>
-        <span className="meta">{age != null && <span>{age} y</span>}<span>DOB {enc.dob}</span>
-          <span className="reason" title="Reason for visit"><span className="lbl-inline">Reason</span> {enc.chief_complaint ?? <i className="missing">not given</i>}</span></span>
         <span className="chips">
           {ctx.allergies.length ? ctx.allergies.map((a: any) => <span key={a.allergy_id} className="chip bad">Allergy: {a.substance}{a.reaction ? ` (${a.reaction})` : ""}</span>)
             : <span className="chip warn" title="Nothing is recorded. That is not the same as 'no known allergies'.">Allergies: none recorded</span>}
           {ctx.alerts.map((a: any) => <span key={a.id} className={"chip " + (a.severity === "info" ? "" : "warn")} title={a.source}>{a.message}</span>)}
+          <span className={"pill " + (open ? (enc.intake_done_at ? "ok" : "warn") : "")} data-testid="status" title={enc.intake_done_at ? `Technician intake completed ${hhmm(enc.intake_done_at)}` : undefined}>{status}</span>
         </span>
-        <span className="grow" />
-        <span className={"pill " + (open ? (enc.intake_done_at ? "ok" : "warn") : "")} data-testid="status" title={enc.intake_done_at ? `Technician intake completed ${hhmm(enc.intake_done_at)}` : undefined}>{status}</span>
-        {open && provider && <span className="tmr" title="Your active time on this visit, counted only while this page is visible and in use">{mmss(secs)} active</span>}
       </div>
       <section className="strip" aria-label="Technician measurements" data-testid="strip">
-        <Pair label="VA sc" od={f.va_sc_od} os={f.va_sc_os} />
-        <Pair label="VA cc" od={f.va_cc_od} os={f.va_cc_os} />
-        <Pair label="IOP" od={f.iop_od} os={f.iop_os} unit=" mmHg" />
-        {pupilsSame ? <div className="m" role="group" aria-label="Pupils"><span className="lbl">Pupils</span><span className="vals"><EyeB eye="OU" /> <b className="txt">{f.pupils_od}</b></span></div>
-          : <Pair label="Pupils" od={f.pupils_od} os={f.pupils_os} />}
-        <div className="m"><span className="lbl">Dilation</span><span className="vals">{f.dilation_time ? <b className="txt">{hhmm(f.dilation_time)}</b> : <span className="missing">not recorded</span>}</span></div>
-        {!enc.intake_done_at && <div className="m"><span className="lbl">Intake</span><span className="vals"><span className="missing" data-testid="intake-missing">Not finished by the technician</span></span></div>}
+        <div className="eyetiles">
+          <Tile eye="OD" label="pressure" v={f.iop_od} unit="mmHg" iop />
+          <Tile eye="OS" label="pressure" v={f.iop_os} unit="mmHg" iop />
+          <Tile eye="OD" label="vision sc" v={f.va_sc_od} iop={false} />
+          <Tile eye="OS" label="vision sc" v={f.va_sc_os} iop={false} />
+        </div>
+        <div className="minor">
+          <Pair label="VA cc" od={f.va_cc_od} os={f.va_cc_os} />
+          {pupilsSame ? <div className="m" role="group" aria-label="Pupils"><span className="lbl">Pupils</span><span className="vals"><EyeB eye="OU" /> <b className="txt">{f.pupils_od}</b></span></div>
+            : <Pair label="Pupils" od={f.pupils_od} os={f.pupils_os} />}
+          <div className="m"><span className="lbl">Dilation</span><span className="vals">{f.dilation_time ? <b className="txt">{hhmm(f.dilation_time)}</b> : <span className="missing">not recorded</span>}</span></div>
+          {!enc.intake_done_at && <div className="m"><span className="lbl">Intake</span><span className="vals"><span className="missing" data-testid="intake-missing">Not finished by the technician</span></span></div>}
+        </div>
         <div className="changes" aria-label="Changes since the last visit">
           {changes.length ? <><span className="lbl">Since {day(since)}</span> {changes.map((c, i) => <span key={i} className="chg"><EyeB eye={c.eye} /> {c.label.replace(" mmHg", "")}: {c.before} → <b>{c.now}</b>{c.delta ? ` (${c.delta})` : ""}{c.since !== since ? ` vs ${day(c.since)}` : ""}</span>)}</>
             : <span className="muted">{ctx.previous.length ? "No comparable earlier value for the eyes measured today." : "No earlier visit on file."}</span>}

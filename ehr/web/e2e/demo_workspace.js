@@ -85,7 +85,7 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok', 
   }
 
   // ---- other roles still reach their pages
-  const roles = { frontdesk: 'text=Book appointment', technician: 'text=Role: technician', biller: 'text=Claims', admin: 'text=Reports' };
+  const roles = { frontdesk: 'text=Book appointment', technician: '.side .me:has-text("Technician")', biller: 'text=Claims', admin: 'text=Reports' };
   const q = await ctxFor({ width: 1366, height: 900 });
   for (const [r, sel] of Object.entries(roles)) {
     await login(q, r);

@@ -23,10 +23,12 @@ export const Icon = ({ d, size = 20 }: { d: string; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICON[d] ?? d} /></svg>
 );
 
+const ROLE_NAME: Record<Role, string> = { provider: "Provider", technician: "Technician", frontdesk: "Front desk", biller: "Biller", admin: "Admin" };
 const ready = (e: any) => !["signed", "billed"].includes(e.status) && !!e.intake_done_at;
 const waiting = (e: any) => !["signed", "billed"].includes(e.status) && !e.intake_done_at;
 
-export function Shell({ title, children, wide }: { title?: string; children: React.ReactNode; wide?: boolean }) {
+// crumb: the grey line above the white sheet (defaults to the page title or the menu name); right: small status at its end.
+export function Shell({ title, children, wide, crumb, right }: { title?: string; children: React.ReactNode; wide?: boolean; crumb?: React.ReactNode; right?: React.ReactNode }) {
   const [me, setMe] = useState<Role | null>(null);
   const [here, setHere] = useState("");
   const [count, setCount] = useState<Record<string, number>>({});
@@ -99,51 +101,61 @@ export function Shell({ title, children, wide }: { title?: string; children: Rea
   };
   const time = (s: string) => (s ? new Date(s).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "") : "");
   const dotOf = (e: any) => (["signed", "billed"].includes(e.status) ? "done" : e.intake_done_at ? "ready" : "intake");
+  // the red "now" line goes before the first visit checked in after this moment
+  const nowAt = today.findIndex((e) => new Date(e.created_at).getTime() > Date.now());
   const stateOf = (e: any) => (["signed", "billed"].includes(e.status) ? "signed" : e.intake_done_at ? "ready for doctor" : "in intake");
 
   return (
     <div className="app">
       <nav className="side" aria-label="Main">
-        <b className="brand"><span className="logo" aria-hidden="true" />Aetheris</b>
-        <button className="find" onClick={() => setFind(true)}><Icon d="search" /> <span>Search</span> <kbd>Ctrl K</kbd></button>
+        <b className="brand"><span className="logo" aria-hidden="true" />Aetheris Eye Clinic</b>
+        <button className="find" onClick={() => setFind(true)}><Icon d="search" size={14} /> <span>Search or jump to…</span> <kbd>Ctrl K</kbd></button>
         {me && NAV[me].map(([href, label]) => (
           <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
-            <Icon d={href} /> <span>{label}</span>{count[href] ? <em aria-label={`${count[href]} waiting`}>{count[href]}</em> : null}
+            <Icon d={href} size={15} /> <span>{label}</span>{count[href] ? <em aria-label={`${count[href]} waiting`}>{count[href]}</em> : null}
           </a>
         ))}
         {today.length > 0 && (
           <div className="day" aria-label="Today's patients">
             <div className="dayh"><b>{new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}</b>
               <span>{today.length} visit{today.length === 1 ? "" : "s"}</span><kbd title="next / previous patient">J / K</kbd></div>
-            {today.map((e) => (
-              <a key={e.encounter_id} href={link(pathOf(e))} className={"slot " + (e.encounter_id === openId ? "cur" : dotOf(e) === "done" ? "done" : "")}
-                aria-current={e.encounter_id === openId ? "page" : undefined}>
-                <span className="tm">{time(e.created_at)}</span>
-                <span><b>{e.last_name}, {e.first_name}</b><small>{e.chief_complaint ?? ""}</small></span>
-                <i className={"sdot " + dotOf(e)} title={stateOf(e)} aria-label={stateOf(e)} />
-              </a>
+            {today.map((e, n) => (
+              <div key={e.encounter_id}>
+                {n === nowAt && <div className="nowline" aria-hidden="true">{time(new Date().toISOString())}</div>}
+                <a href={link(pathOf(e))} className={"slot " + (e.encounter_id === openId ? "cur" : dotOf(e) === "done" ? "done" : "")}
+                  aria-current={e.encounter_id === openId ? "page" : undefined}>
+                  <span className="tm">{time(e.created_at)}</span>
+                  <span><b>{e.last_name}, {e.first_name}</b><small>{[e.chief_complaint, stateOf(e)].filter(Boolean).join(" · ")}</small></span>
+                  <i className={"sdot " + dotOf(e)} title={stateOf(e)} aria-label={stateOf(e)} />
+                </a>
+              </div>
             ))}
           </div>
         )}
         <span className="grow" />
         <div className="who">
-          {me && <span className="me"><span className="av" aria-hidden="true">{me.slice(0, 2)}</span><span className="muted">Role: {me === "frontdesk" ? "front desk" : me}</span></span>}
-          {DEMO && <button className="link demo-reset" onClick={() => confirm("Reset the demo to its starting patients?") && (localStorage.removeItem("aetheris-demo-v2"), location.reload())}>Reset demo</button>}
-          {!DEMO && <a href={link("/sessions")} className={here === "/sessions" ? "on" : ""}>Sessions</a>}
-          <button className="link" onClick={() => signOut()}>Sign out</button>
+          {me && <span className="me"><span className="av" aria-hidden="true">{me.slice(0, 2)}</span><span>{ROLE_NAME[me]}</span></span>}
+          <span className="whoacts">
+            {DEMO && <button className="link demo-reset" onClick={() => confirm("Reset the demo to its starting patients?") && (localStorage.removeItem("aetheris-demo-v2"), location.reload())}>Reset demo</button>}
+            {!DEMO && <a href={link("/sessions")} className={here === "/sessions" ? "on" : ""}>Sessions</a>}
+            <button className="link" onClick={() => signOut()}>Sign out</button>
+          </span>
         </div>
       </nav>
-      <main className={wide ? "wide" : ""}>
-        {state === "ok" ? <>{title && <h1>{title}</h1>}{children}</> : state === "checking" ? (
-          <p className="muted" role="status">Checking your session…</p>
-        ) : (
-          <div className="msg bad" role="alert">
-            <p><b>Cannot reach the server to check your session.</b> You are still signed in; nothing is shown until the
-              session is confirmed. Check the connection and try again.</p>
-            <button onClick={retry} disabled={trying}>{trying ? "Checking…" : "Try again"}</button>
-          </div>
-        )}
-      </main>
+      <div className="pane">
+        <div className="topbar"><span className="crumb">{crumb ?? <b>{title ?? (me && NAV[me].find(([h]) => h === here)?.[1]) ?? ""}</b>}</span>{right && <span className="tr">{right}</span>}</div>
+        <main className={wide ? "wide" : ""}>
+          {state === "ok" ? <>{title && <h1>{title}</h1>}{children}</> : state === "checking" ? (
+            <p className="muted" role="status">Checking your session…</p>
+          ) : (
+            <div className="msg bad" role="alert">
+              <p><b>Cannot reach the server to check your session.</b> You are still signed in; nothing is shown until the
+                session is confirmed. Check the connection and try again.</p>
+              <button onClick={retry} disabled={trying}>{trying ? "Checking…" : "Try again"}</button>
+            </div>
+          )}
+        </main>
+      </div>
       {find && me && <Find me={me} close={() => setFind(false)} />}
     </div>
   );
@@ -183,7 +195,7 @@ function Find({ me, close }: { me: Role; close: () => void }) {
               if (e.key === "ArrowDown") { e.preventDefault(); setI((i + 1) % Math.max(items.length, 1)); }
               if (e.key === "ArrowUp") { e.preventDefault(); setI((i - 1 + items.length) % Math.max(items.length, 1)); }
               if (e.key === "Enter") pick(i);
-            }} />
+            }} /><kbd>esc</kbd>
         </div>
         <div className="results" role="listbox">
           {items.length === 0 && <p className="muted">{s ? "No match. Patients are found by last name, \"last, first\" or date of birth." : "Type to search."}</p>}
@@ -191,12 +203,14 @@ function Find({ me, close }: { me: Role; close: () => void }) {
             <div key={it.group + it.path}>
               {(n === 0 || items[n - 1].group !== it.group) && <h3>{it.group}</h3>}
               <button role="option" aria-selected={n === i} className={n === i ? "on" : ""} onMouseEnter={() => setI(n)} onClick={() => pick(n)}>
-                <span>{it.label}</span> <span className="muted">{it.sub}</span>
+                {it.group !== "Go to" ? <span className="pav sm" aria-hidden="true">{it.label.split(", ").reverse().map((x) => x[0]).join("")}</span> : <span className="muted">→</span>}
+                <span><b>{it.label}</b> {it.sub && <span className="muted sm">· {it.sub}</span>}</span>
+                {n === i && <kbd className="go">↵ open</kbd>}
               </button>
             </div>
           ))}
         </div>
-        <p className="muted hint">↑ ↓ to move · Enter to open · Esc to close</p>
+        <p className="muted hint"><span>↑↓ move</span><span>↵ open</span><span>esc close</span><span style={{ marginLeft: "auto" }}>type a DOB as YYYY-MM-DD</span></p>
       </div>
     </div>
   );

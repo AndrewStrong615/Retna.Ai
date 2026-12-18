@@ -9,7 +9,7 @@ import { useEncounter } from "@/lib/encounter/useEncounter";
 import { Shell } from "@/components/Shell";
 import { Header } from "./Header";
 import { Context } from "./Context";
-import { NoteColumn } from "./Note";
+import { NoteColumn, NoteReview } from "./Note";
 import { Dictation, phaseOf } from "./Dictation";
 import { EncounterImaging } from "./Imaging";
 import { ActionBar } from "./Actions";
@@ -47,13 +47,12 @@ function Inner({ id }: { id: string }) {
   const dict = useDictation(w.onCommit);
   const [stopping, setStopping] = useState(false), [finishing, setFinishing] = useState(false);
   const [recSecs, setRecSecs] = useState(0);
-  const [hideL, setHideL] = useState(false);   // layout choice only; nothing clinical
   // the sticky side columns start below the sticky header, whatever its height on this screen
   const wsRef = useRef<HTMLDivElement>(null);
   useEffect(() => { const ws = wsRef.current, h = ws?.querySelector<HTMLElement>(".head"); if (!ws || !h) return;
     const ro = new ResizeObserver(() => ws.style.setProperty("--headh", (getComputedStyle(h).position === "sticky" ? h.offsetHeight : 0) + "px")); ro.observe(h); return () => ro.disconnect(); });
   const [sheet, setSheet] = useState<null | "context" | "side">(null);
-  const wide = useMedia("(min-width: 1440px)"), mid = useMedia("(min-width: 1100px)");
+  const mid = useMedia("(min-width: 1100px)");
   const listening = dict.status === "listening";
   const { tm, setListening } = w;
 
@@ -79,10 +78,13 @@ function Inner({ id }: { id: string }) {
 
   if (!w.enc) return <Shell wide><div className="ws">{w.loadError ? <div className="banner2 bad" role="alert" data-testid="load-error"><span>{w.loadError}</span><button onClick={() => w.load()}>Try again</button></div> : <p className="muted">Loading…</p>}</div></Shell>;
   const { enc } = w, phase = phaseOf(w, dict, stopping);
-  // right column: the dictation (compact once a draft exists) above the imaging, which gets the remaining height
-  const right = <div className="rightcol"><Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} />
-    <EncounterImaging patientId={enc.patient_id} encounterId={enc.encounter_id} /></div>;
+  // Layout (2026-12-18 redesign, "Focus + Paper"): the note is a sheet of paper (patient, the four key numbers, exam, plan, codes);
+  // beside it, the margin holds what needs the physician (review notes), then the dictation, the patient context and imaging.
   const ctx = <Context enc={enc} open={w.open} provider={w.provider} editable={w.editable} fulfil={w.fulfil} setFulfil={w.setFulfil} confirmLeave={confirmLeave} />;
+  const dictation = <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} />;
+  const margin = <aside className="margin" aria-label="Review and dictation">{w.open && <NoteReview w={w} />}{dictation}
+    <section className="sec ctxbox"><h2 className="lbl">Patient context</h2>{ctx}</section>
+    <EncounterImaging patientId={enc.patient_id} encounterId={enc.encounter_id} /></aside>;
   const center = (
     <div className="col-note">
       {w.notice && <div className="banner2 warn" role="status" data-testid="sync-notice"><span>{w.notice}</span><button onClick={() => w.setNotice("")}>Dismiss</button></div>}
@@ -99,20 +101,15 @@ function Inner({ id }: { id: string }) {
         <NoteColumn w={w} /></> : <SignedView w={w} />}
     </div>);
   return (
-    <Shell wide>
+    <Shell wide crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b><span aria-hidden="true">›</span><span>Visit note</span></>}>
       <div className="ws" ref={wsRef} data-testid="workspace" data-encounter={enc.encounter_id} data-patient={enc.patient_id}>
-        <Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} />
-        {!wide && <div className="drawer-bar"><button onClick={() => setSheet("context")} data-testid="open-context">Patient context</button>{!mid && <button onClick={() => setSheet("side")} data-testid="open-side">Imaging</button>}
-          <span style={{ flex: 1 }} /><a href={link(`/visit?id=${id}&view=classic`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Classic view</a></div>}
-        {wide ? <div className={"grid3" + (hideL ? " nol" : "")}>
-            {hideL ? <div className="rail-closed"><button className="link" onClick={() => setHideL(false)} aria-pressed={false} data-testid="toggle-context">Show patient context</button></div>
-              : <div className="col rail"><div className="railbar"><span className="lbl">Patient context</span><button className="link" onClick={() => setHideL(true)} aria-pressed={true} data-testid="toggle-context">Hide</button></div>{ctx}</div>}
-            {center}<div className="col rcol">{right}</div></div>
-          : mid ? <div className="grid2">{center}<div className="col rcol">{right}</div></div>
-            : <>{/* one column (tablet portrait, 200% zoom): dictation comes first only until there is a draft; then the exam leads and the transcript follows */}
-              {w.open && !w.note && <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} />}{center}
-              {w.open && w.note && <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} />}</>}
-        {wide && <p className="muted small classic"><a href={link(`/visit?id=${id}&view=classic`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Open the classic visit screen</a></p>}
+        {mid ? <div className="paperlay"><div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} />{center}</div>{margin}</div>
+          : <>{/* one column (tablet portrait, 200% zoom): dictation comes first only until there is a draft; then the review and exam lead */}
+            <div className="drawer-bar"><button onClick={() => setSheet("context")} data-testid="open-context">Patient context</button><button onClick={() => setSheet("side")} data-testid="open-side">Imaging</button>
+              <span style={{ flex: 1 }} /><a href={link(`/visit?id=${id}&view=classic`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Classic view</a></div>
+            <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} />
+              {w.open && !w.note && dictation}{w.open && <NoteReview w={w} />}{center}{w.open && w.note && dictation}</div></>}
+        {mid && <p className="muted small classic"><a href={link(`/visit?id=${id}&view=classic`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Open the classic visit screen</a></p>}
         {sheet && <div className={"sheet" + (!mid ? " bottom" : "")} role="dialog" aria-modal="true" aria-label={sheet === "context" ? "Patient context" : "Imaging"} onKeyDown={(e) => e.key === "Escape" && setSheet(null)}>
           <div><button onClick={() => setSheet(null)} autoFocus style={{ marginBottom: 8 }}>Close</button>{sheet === "context" ? ctx : <EncounterImaging patientId={enc.patient_id} encounterId={enc.encounter_id} />}</div></div>}
         <ActionBar w={w} onOpenNext={() => go("/visit?id=" + w.next.encounter_id)} />

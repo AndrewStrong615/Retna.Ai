@@ -41,13 +41,17 @@ export default function Schedule() {
     try { await api(`/appointments/${a.appointment_id}/status`, { body: { status } }); load(); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   }
 
+  const shift = (d: number) => { const x = new Date(date + "T12:00:00"); x.setDate(x.getDate() + d); setDate(local(x).slice(0, 10)); };
+  const dayName = new Date(date + "T12:00:00").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  const notActive = rows.filter((a) => a.insurance_active === false);
+  const ST: Record<string, string> = { "checked-in": "ok", scheduled: "", "no-show": "bad", cancelled: "" };
   return (
-    <Shell title="Schedule">
+    <Shell crumb={<b>Schedule</b>} right={<><button className="mini" onClick={() => shift(-1)} aria-label="Previous day">‹</button>
+      <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="datechip" aria-label="Day" />
+      <button className="mini" onClick={() => shift(1)} aria-label="Next day">›</button></>}>
+      <div className="ph"><div><h1>Schedule</h1><div className="sub">{dayName} · {rows.length} appointment{rows.length === 1 ? "" : "s"} · {rows.filter((a) => a.status === "checked-in").length} arrived</div></div>
+        <div className="r"><button className="primary" onClick={() => setAdding(!adding)}>{adding ? "Close" : "+ Book appointment"}</button></div></div>
       <Msg m={msg} />
-      <div className="row" style={{ marginBottom: 12 }}>
-        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{ width: 200 }} aria-label="Day" />
-        <button className="primary" onClick={() => setAdding(!adding)}>{adding ? "Close" : "Book appointment"}</button>
-      </div>
       {adding && (
         <div className="card">
           {!booking ? <PatientPicker action="Book" onPick={(p) => setBooking({ p, at: local().slice(0, 16), provider: providers[0]?.user_id ?? "", reason: "" })} /> : (
@@ -64,27 +68,26 @@ export default function Schedule() {
           )}
         </div>
       )}
-      <div className="card">
-        <table>
-          <thead><tr><th>Time</th><th>Patient</th><th>Reason</th><th>Insurance</th><th>Status</th><th /></tr></thead>
-          <tbody>
-            {rows.map((a) => (
-              <tr key={a.appointment_id}>
-                <td>{new Date(a.starts_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</td>
-                <td><a href={link(`/patient?id=${a.patient_id}`)}>{a.last_name}, {a.first_name}</a></td>
-                <td>{a.reason}</td>
-                <td>{a.insurance_active == null ? <span className="muted">checked at check-in</span> : a.insurance_active ? <span className="chip ok">active</span> : <span className="chip bad">not active</span>}</td>
-                <td><span className={"pill " + (a.status === "checked-in" ? "ok" : a.status === "scheduled" ? "" : "warn")}>{a.status}</span></td>
-                <td className="row">{a.status === "scheduled" && <>
-                  <button className="primary" onClick={() => checkIn(a)}>Check in</button>
-                  <button className="link" onClick={() => mark(a, "no-show")}>No-show</button>
-                  <button className="link" onClick={() => mark(a, "cancelled")}>Cancel</button></>}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {rows.length === 0 && <p className="muted">No appointments on this day.</p>}
-      </div>
+      <table>
+        <thead><tr><th>Time</th><th>Patient</th><th>Reason</th><th>Insurance</th><th>Status</th><th /></tr></thead>
+        <tbody>
+          {rows.map((a) => (
+            <tr key={a.appointment_id} className={a.status === "scheduled" && a === rows.find((x) => x.status === "scheduled") ? "sel" : ""}>
+              <td className="mono muted">{new Date(a.starts_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}</td>
+              <td><a className="nmlink" href={link(`/patient?id=${a.patient_id}`)}>{a.last_name}, {a.first_name}</a></td>
+              <td className="muted">{a.reason}</td>
+              <td>{a.insurance_active == null ? <span className="pill">checked at check-in</span> : a.insurance_active ? <span className="pill ok">active</span> : <span className="pill bad">not active</span>}</td>
+              <td><span className={"pill " + (ST[a.status] ?? "warn")}>{a.status}</span></td>
+              <td style={{ textAlign: "right" }}>{a.status === "scheduled" ? <span className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
+                <button className="primary mini" onClick={() => checkIn(a)}>Check in</button>
+                <button className="mini" onClick={() => mark(a, "no-show")}>No-show</button>
+                <button className="mini" onClick={() => mark(a, "cancelled")}>Cancel</button></span> : <span className="muted">⋯</span>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {rows.length === 0 && <p className="muted" style={{ padding: "12px 10px" }}>No appointments on this day.</p>}
+      {notActive.map((a) => <div key={a.appointment_id} className="callout r" style={{ marginTop: 18 }}><b>{a.last_name}, {a.first_name}:</b> insurance came back not active at check-in. Ask for a new card or self-pay before the doctor sees them.</div>)}
     </Shell>
   );
 }

@@ -222,3 +222,116 @@
 .ws .history .pick { text-align: left; width: 100%; justify-content: flex-start; border-radius: 6px; font-weight: 500; padding: 6px 10px; }
 .ws .history .pick.on { border-color: var(--amber-line); background: var(--amber-bg); }
 .ws .confirmh { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; }
+
+/* ==== 2026-12-18 hybrid look (d_hybrid mockup): a white paper note with a review margin beside it ==== */
+.ws { --od: #3d6fc4; --os: #8a54c9; }
+.ws .paperlay { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 22px; align-items: start; }
+.ws .paper { background: #fff; border-radius: 10px; box-shadow: 0 1px 0 #e6e8ec, 0 18px 50px rgba(20, 30, 50, .07); padding: 34px 52px 120px; min-width: 0; min-height: calc(100vh - 62px); }
+@media (max-width: 1279px) { .ws .paper { padding: 28px 32px 120px; } }
+@media (max-width: 899px) { .ws .paper { padding: 18px 16px 160px; } }
+.ws .paper .head { position: static; background: none; border: 0; box-shadow: none; padding: 0; margin: 0; }
+.ws .who2 { display: flex; align-items: center; gap: 14px; }
+.ws .pav { flex: none; width: 46px; height: 46px; border-radius: 50%; background: #e3e8f4; color: #3d5a9c; display: grid; place-items: center; font: 700 16px var(--serif); }
+.ws .paper .head h1 { font: 700 27px/1.1 var(--serif); letter-spacing: 0; margin: 0; }
+.ws .paper .head .meta { font-size: 13px; color: var(--muted); gap: 0; }
+.ws .paper .head .meta > span + span::before { content: "·"; margin: 0 5px; }
+.ws .paper .head .reason { color: var(--muted); font-weight: 400; } .ws .paper .head .reason .lbl-inline { display: none; }
+.ws .paper .head .tmr { font-size: 12px; color: #9aa0ab; }
+.ws .paper .head .id { margin: 16px 0 18px; }
+.ws .paper .head .chips { gap: 6px; }
+.ws .paper .chip, .ws .paper .head .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 10px; border-radius: 999px; background: #fff; border: 1px solid #e6e8ec; color: #4b5160; font-weight: 400; }
+.ws .paper .chip.bad { background: #fcf1ed; border-color: #f0cfc6; color: #b0412a; font-weight: 500; }
+.ws .paper .chip.warn { background: #fffbf0; border-color: #f3e2b0; color: #8a5f00; }
+.ws .paper .head .pill.ok::before, .ws .paper .head .pill.warn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #5c9a6b; }
+.ws .paper .head .pill.warn::before { background: #e2b33c; }
+.ws .paper .strip { display: block; border: 0; margin: 0 0 6px; padding: 0; }
+.ws .eyetiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 6px; }
+@media (max-width: 899px) { .ws .eyetiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.ws .tile2 { border: 1px solid #eceef1; border-radius: 11px; padding: 10px 12px; background: #fff; display: flex; flex-direction: column; min-width: 0; }
+.ws .tile2 .tl { font-size: 11px; color: #9aa0ab; font-weight: 500; }
+.ws .tile2 .tl .eyeb { background: none; padding: 0; min-width: 0; font-size: 11px; line-height: inherit; vertical-align: 0; }
+.ws .tile2 .tl .eyeb.od { color: var(--od); } .ws .tile2 .tl .eyeb.os { color: var(--os); }
+.ws .tile2 .tv { font: 600 22px/1.2 "Inter Display", Inter, sans-serif; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.ws .tile2 .tv small { font: 500 11px Inter, sans-serif; color: #9aa0ab; letter-spacing: 0; }
+.ws .tile2 .missing { font-size: 13px; padding: 4px 0 3px; }
+.ws .tile2 .td { font-size: 11px; color: var(--muted); } .ws .tile2 .td.up { color: #b0412a; } .ws .tile2 .td.dn { color: #4f8a5c; }
+.ws .paper .strip .minor { display: flex; flex-wrap: wrap; gap: 2px 20px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.ws .paper .strip .minor .m { flex-direction: row; align-items: baseline; gap: 6px; }
+.ws .paper .strip .minor .lbl { font-size: 11px; color: #9aa0ab; text-transform: none; letter-spacing: 0; font-weight: 500; }
+.ws .paper .strip .minor .vals b { font-size: 12.5px; font-weight: 500; }
+.ws .paper .strip .changes { margin-top: 4px; font-size: 12px; color: var(--muted); }
+.ws .paper .strip .changes .lbl { font-size: 11px; color: #9aa0ab; text-transform: none; letter-spacing: 0; }
+/* the note sits straight on the paper: serif section titles, no boxes */
+.ws .paper .note, .ws .paper .empty-draft { border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; margin: 0; }
+.ws .paper .sec { padding: 0; border-top: 0; }
+.ws .paper .sec h2, .ws .paper .sechead h2 { font: 700 18px/1.25 var(--serif); letter-spacing: 0; text-transform: none; color: var(--ink); margin: 22px 0 6px; }
+.ws .paper .sechead { margin-bottom: 0; align-items: baseline; }
+.ws .paper p { font-size: 14px; line-height: 1.6; }
+.ws .paper table.exam { font-size: 13.5px; }
+.ws .paper table.exam thead th { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: #9aa0ab; font-weight: 600; padding: 6px 6px; }
+.ws .paper table.exam thead th:first-child { width: 160px; }
+.ws .paper table.exam th[scope=row] { font-size: 13.5px; color: var(--muted); font-weight: 400; padding: 0; }
+.ws .paper table.exam td, .ws .paper table.exam th[scope=row] { border-bottom-color: #f0f1f4; }
+.ws .paper table.exam td { padding: 1px 0; }
+.ws .paper table.exam input { font-size: 13.5px; min-height: 32px; padding: 3px 4px; }
+.ws .paper table.exam .hot { background: #fbe8b8 !important; border-color: transparent !important; border-bottom: 2px solid #e2b33c !important; border-radius: 2px; }
+.ws .paper .ap textarea { font-size: 14px; line-height: 1.6; border-color: transparent; padding: 2px 4px; background: transparent; min-height: 44px; }
+.ws .paper .ap textarea:hover:not(:disabled) { border-color: var(--line); }
+.ws .paper .ap textarea.hot { background: #fffbf0; border-color: #f3e2b0; }
+.ws .paper .flabel { font-size: 11px; letter-spacing: .05em; color: #9aa0ab; }
+/* the margin: "Needs you" notes as cards with a coloured left bar, then quiet key-value context */
+.ws .margin { position: sticky; top: 0; max-height: calc(100vh - 62px); overflow: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 11px; padding: 0 2px 120px; font-size: 12.5px; }
+.ws .margin > .sec, .ws .margin .dict, .ws .margin .imaging { background: none; border: 0; border-radius: 0; padding: 0; box-shadow: none; }
+.ws :is(.margin, .paper) .review { background: none !important; box-shadow: none !important; padding: 0; border: 0; }
+.ws :is(.margin, .paper) .review .sechead { margin-bottom: 11px; align-items: center; flex-wrap: nowrap; }
+.ws :is(.margin, .paper) .review .sechead h2 { font: 600 12.5px Inter, sans-serif; margin: 0; text-transform: none; letter-spacing: 0; color: var(--ink); }
+.ws :is(.margin, .paper) .review .sechead .src { font-size: 11.5px; color: #9aa0ab; margin: 0; text-align: right; }
+.ws :is(.margin, .paper) .rv { display: block; background: #fff; border: 1px solid #e6e8ec; border-radius: 12px; padding: 11px 13px; margin-bottom: 11px; position: relative; box-shadow: 0 4px 14px rgba(20, 30, 50, .05); }
+.ws :is(.margin, .paper) .rv::before { content: ""; position: absolute; left: -1px; top: 12px; bottom: 12px; width: 3px; border-radius: 3px; background: #e2b33c; }
+.ws :is(.margin, .paper) .rv:has(.kind.server)::before, .ws :is(.margin, .paper) .rv.req::before { background: #d36a4c; }
+.ws :is(.margin, .paper) .rv:has(.kind.billing)::before { background: #7f93c9; }
+.ws :is(.margin, .paper) .rv.done::before { background: #d5d9df; }
+.ws :is(.margin, .paper) .rv[data-open=true]:first-of-type { box-shadow: 0 0 0 3px rgba(226, 179, 60, .18), 0 4px 14px rgba(20, 30, 50, .06); }
+.ws :is(.margin, .paper) .rv .kind { color: #9aa0ab !important; font: 600 10px Inter, sans-serif; letter-spacing: .06em; }
+.ws :is(.margin, .paper) .rv .fld { font-size: 10px; color: #9aa0ab; }
+.ws :is(.margin, .paper) .rv .msg { font-weight: 600; font-size: 13px; color: var(--ink); margin: 2px 0; }
+.ws :is(.margin, .paper) .rv .small, .ws :is(.margin, .paper) .rv .muted { font-size: 12px; }
+.ws :is(.margin, .paper) .rv .acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; justify-content: flex-start; max-width: none; }
+.ws :is(.margin, .paper) .rv .acts button { border-radius: 999px; min-height: 0; padding: 4px 10px; font-size: 12px; font-weight: 500; }
+.ws :is(.margin, .paper) .rv .acts button.link { padding: 4px 2px; }
+.ws .margin .lbl, .ws .margin h2.lbl, .ws .margin h2, .ws .margin h3 { font: 600 10.5px Inter, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: #9aa0ab; margin: 0 0 6px; }
+.ws .margin .ctxbox, .ws .margin .dict, .ws .margin .imaging { border-top: 1px solid #e6e8ec; padding-top: 12px; margin-top: 4px; }
+.ws .margin .ctx section { border-top: 0; padding: 4px 2px; } .ws .margin .ctx .item { font-size: 12.5px; padding: 3px 0; }
+.ws .margin .ctx .tick { font-size: 12.5px; min-height: 28px; }
+.ws .margin .dict .tx { font-size: 12.5px; }
+.ws .margin button { min-height: 32px; font-size: 12.5px; padding: 0 11px; border-radius: 9px; }
+/* the floating dark dock */
+.ws .actions { left: calc(var(--side, 240px) + (100vw - var(--side, 240px) - 322px) / 2); right: auto; transform: translateX(-50%); width: max-content; max-width: calc(100vw - var(--side, 240px) - 380px);
+  bottom: 20px; background: #1d2025; color: #f5f6f8; border: 0; border-radius: 999px; padding: 7px 7px 7px 18px; gap: 14px; box-shadow: 0 14px 40px rgba(20, 25, 35, .25); backdrop-filter: none; font-size: 13px; }
+.ws .actions .why2 { flex: 0 1 auto; color: #f5f6f8; font-size: 13px; }
+.ws .actions .why2 .ok { color: #8fd4a4; } .ws .actions .why2 .warn { color: #f0c96a; } .ws .actions .why2 .muted { color: #9aa0ab; font-size: 13px; }
+.ws .actions .why2 button.link { color: #f5f6f8; text-decoration-color: rgba(255, 255, 255, .35); min-height: 0; font-size: 13px; }
+.ws .actions .sep { background: #3a3f47; height: 14px; }
+.ws .actions > button { border-radius: 999px; background: transparent; color: #f5f6f8; border-color: rgba(255, 255, 255, .18); min-height: 34px; font-size: 13px; padding: 0 14px; }
+.ws .actions > button:hover:not(:disabled) { background: #2b2f36; }
+.ws .actions > button.primary { background: #f5f6f8; color: #1d2025; border-color: #f5f6f8; font-weight: 600; min-width: 0; }
+.ws .actions > button.primary:hover:not(:disabled) { background: #fff; }
+.ws .actions > button.primary:disabled { background: #474c55; color: #aab0b9; border-color: #474c55; opacity: 1; }
+@media (max-width: 1099px) { .ws .actions { left: calc(var(--side, 240px) + (100vw - var(--side, 240px)) / 2); max-width: calc(100vw - var(--side, 240px) - 48px); } }
+@media (max-width: 899px) { .ws .actions { left: 8px; right: 8px; transform: none; width: auto; max-width: none; border-radius: 18px; bottom: 76px; } }
+.ws .paper table.exam th[scope=row] { text-transform: none; letter-spacing: 0; }
+.ws .paper table.exam thead .eyeb { background: none; padding: 0; min-width: 0; font-size: 11px; }
+.ws .paper table.exam input.hot { width: auto; max-width: 100%; field-sizing: content; }
+.ws .paper .sechead .tools button.link { font-size: 12px; color: var(--muted); text-decoration: none; min-height: 0; font-weight: 500; }
+.ws .paper .sechead .tools button.link:hover { color: var(--ink); }
+.ws .paper .ap { grid-template-columns: 1fr; gap: 2px; }
+.ws .paper .ap textarea { resize: none; }
+.ws .paper .ap .flabel { margin: 6px 0 0 4px; }
+.ws :is(.margin, .paper) .review .sechead h2 { white-space: nowrap; }
+.ws :is(.margin, .paper) .review .sechead .src { flex: 1; }
+.ws .margin .dctl button, .ws .margin .dict.compact .dctl button { min-height: 32px; font-size: 12.5px; }
+.ws .margin .modes { font-size: 11.5px; }
+.ws .margin .rec-state { font-size: 12px; }
+/* under 1400 px the dock centres over the whole page (paper + margin) so it stays on one line */
+@media (min-width: 900px) and (max-width: 1399px) { .ws .actions { left: calc(var(--side, 240px) + (100vw - var(--side, 240px)) / 2); max-width: calc(100vw - var(--side, 240px) - 40px); flex-wrap: nowrap; } .ws .actions .why2 { flex-wrap: nowrap; white-space: nowrap; min-width: 0; overflow: hidden; } }
+.ws .paper .review { margin-top: 18px; } .ws .paper .review .sechead h2 { margin: 0; }

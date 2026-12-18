@@ -10,6 +10,7 @@ const CLS: Record<string, string> = { accepted: "ok", paid: "ok", rejected: "bad
 export default function Claims() {
   const [rows, setRows] = useState<any[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
+  const [tab, setTab] = useState<number | null>(null);
   const load = (background = false) => api("/claims", { background }).then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => { load(); const t = setInterval(() => load(true), 5000); return () => clearInterval(t); }, []);
   const act = async (id: string, what: string) => {
@@ -17,41 +18,42 @@ export default function Claims() {
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   };
   const review = rows.filter((r) => r.clearinghouse_status === "review");
-  const codes = (r: any) => r.cpt_codes.map((c: any) => [c.code, ...c.modifiers].join("-")).join(", ");
+  const codes = (r: any) => r.cpt_codes.map((c: any) => [c.code, ...c.modifiers].join("-")).join(" · ");
+  const GROUPS: [string, (r: any) => boolean][] = [
+    ["Needs review", (r) => r.clearinghouse_status === "review"],
+    ["Sent", (r) => !["review", "paid", "denied", "rejected", "error"].includes(r.clearinghouse_status)],
+    ["Paid", (r) => r.clearinghouse_status === "paid"],
+    ["Denied", (r) => ["denied", "rejected", "error"].includes(r.clearinghouse_status)],
+    ["All", () => true],
+  ];
+  const t = tab ?? (review.length ? 0 : 4);
+  const shown = rows.filter(GROUPS[t][1]);
+  const billed = rows.reduce((n, r) => n + Number(r.total_charges || 0), 0);
   return (
-    <Shell title="Claims">
+    <Shell crumb={<b>Claims</b>} right={<span className="chipl">Test clearinghouse · nothing sent to payers</span>}>
+      <div className="ph"><div><h1>Claims</h1><div className="sub">${billed.toFixed(2)} billed · {review.length} need{review.length === 1 ? "s" : ""} you</div></div></div>
       <Msg m={msg} />
-      <p className="muted">Clearinghouse: test adapter only. Nothing is sent to a payer; acknowledgements and payments are simulated and labelled (stub).</p>
-      {review.length > 0 && (
-        <div className="card"><h2>Needs review ({review.length})</h2>
-          {review.map((r) => (
-            <div key={r.claim_id} className="alert warn">
-              <div className="row between"><b>{r.last_name}, {r.first_name} · {r.date_of_service} · ${r.total_charges}</b>
-                <button className="primary" onClick={() => act(r.claim_id, "approve")}>Approve and submit</button></div>
-              <div>{codes(r)}</div>
-              {r.review_reasons.map((x: string) => <div key={x} className="muted">{x}</div>)}
-              <a href={link(`/visit?id=${r.encounter_id}`)}>Open the signed note</a>
-            </div>))}
-        </div>)}
-      <div className="card">
-        <table>
-          <thead><tr><th>Date</th><th>Patient</th><th>Codes</th><th>Charges</th><th>Status</th><th>Acknowledgements / payment</th><th /></tr></thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.claim_id}>
-                <td>{r.date_of_service}</td><td>{r.last_name}, {r.first_name}</td><td>{codes(r)}</td><td>${r.total_charges}</td>
-                <td><span className={"pill " + (CLS[r.clearinghouse_status] ?? "")}>{r.clearinghouse_status}</span>
-                  {r.environment !== "production" && <div className="muted" title={r.coding_version ?? ""}>TEST claim: not sent to a payer</div>}</td>
-                <td className="muted">{r.ack_999 && <div>999: {r.ack_999}</div>}{r.ack_277ca && <div>277CA: {r.ack_277ca}</div>}
+      <div className="tabs" role="tablist">{GROUPS.map(([l, f], k) => <button key={l} role="tab" aria-selected={t === k} className={t === k ? "on" : ""} onClick={() => setTab(k)}>{l}<b>{rows.filter(f).length}</b></button>)}</div>
+      <table>
+        <thead><tr><th>Date</th><th>Patient</th><th>Codes</th><th>Charge</th><th>Status</th><th>Why / acknowledgements</th><th /></tr></thead>
+        <tbody>
+          {shown.map((r) => (
+            <tr key={r.claim_id} className={r.clearinghouse_status === "review" && r === review[0] ? "sel" : ""}>
+              <td className="muted">{r.date_of_service}</td><td><b>{r.last_name}, {r.first_name}</b></td><td className="mono sm">{codes(r)}</td><td className="mono">${r.total_charges}</td>
+              <td><span className={"pill " + (CLS[r.clearinghouse_status] ?? "")}>{r.clearinghouse_status}</span>
+                {r.environment !== "production" && <div className="muted sm" title={r.coding_version ?? ""}>TEST claim: not sent to a payer</div>}</td>
+              <td className="sm">{r.review_reasons?.map((x: string) => <div key={x}>{x}</div>)}
+                <span className="muted">{r.ack_999 && <div>999: {r.ack_999}</div>}{r.ack_277ca && <div>277CA: {r.ack_277ca}</div>}
                   {r.paid_amount != null && <div>paid ${r.paid_amount}, patient owes ${r.patient_responsibility}</div>}
-                  {r.denial_code && <div className="bad">denied {r.denial_code}</div>}{r.status_detail && <div>{r.status_detail}</div>}</td>
-                <td>{r.clearinghouse_status === "accepted" && <button onClick={() => act(r.claim_id, "remit")}>Post 835</button>}
-                  {["denied", "rejected", "error"].includes(r.clearinghouse_status) && <button onClick={() => act(r.claim_id, "resubmit")}>Resubmit</button>}</td>
-              </tr>))}
-          </tbody>
-        </table>
-        {rows.length === 0 && <p className="muted">No claims yet.</p>}
-      </div>
+                  {r.denial_code && <div className="bad">denied {r.denial_code}</div>}{r.status_detail && <div>{r.status_detail}</div>}</span></td>
+              <td style={{ textAlign: "right" }}><span className="row" style={{ justifyContent: "flex-end", gap: 6, flexWrap: "nowrap" }}>
+                {r.clearinghouse_status === "review" && <><a className="sm" href={link(`/visit?id=${r.encounter_id}`)}>Note</a><button className="primary mini" onClick={() => act(r.claim_id, "approve")}>Approve and submit</button></>}
+                {r.clearinghouse_status === "accepted" && <button className="mini" onClick={() => act(r.claim_id, "remit")}>Post 835</button>}
+                {["denied", "rejected", "error"].includes(r.clearinghouse_status) && <button className="mini" onClick={() => act(r.claim_id, "resubmit")}>Resubmit</button>}</span></td>
+            </tr>))}
+        </tbody>
+      </table>
+      {shown.length === 0 && <p className="muted" style={{ padding: "12px 10px" }}>{rows.length ? "No claims in this list." : "No claims yet."}</p>}
     </Shell>
   );
 }
