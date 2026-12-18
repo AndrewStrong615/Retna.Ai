@@ -133,12 +133,17 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact }
             </div>}
           </div>);
       })}
-      {picked.length > 0 && (
+      {/* One image ticked: a small bar, so the page (and the next Compare box) stays usable. */}
+      {picked.length === 1 && (
+        <div className="cmpbar" role="status">
+          <span>1 image picked. Tick one more to see them side by side.</span>
+          <button className="link" onClick={() => setPick([])}>Clear</button>
+        </div>)}
+      {picked.length > 1 && (
         <div className="compare" role="dialog" aria-label="Side-by-side review">
           <div className="row between"><b>Side by side: {d.patient.last_name}, {d.patient.first_name} · DOB {d.patient.dob}</b>
             <button onClick={() => setPick([])}>Close</button></div>
           <p className="muted">Shown side by side only. There is no automated comparison or interpretation.</p>
-          {picked.length < 2 && <p className="muted">Tick at least one more image to compare.</p>}
           <div className="cmp">
             {[...picked].sort((a: any, b: any) => new Date(studyKey(a.study)).getTime() - new Date(studyKey(b.study)).getTime()).map((i: any) => (
               <div key={i.instance_id}>

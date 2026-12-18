@@ -130,6 +130,8 @@ details summary { cursor: pointer; min-height: 40px; display: flex; align-items:
 .tile img { width: 100%; height: auto; display: block; border-radius: 6px; background: #000; }
 .tile.gone { color: var(--muted); font-size: 13px; }
 .cmp { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.cmpbar { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 60; display: flex; gap: 12px; align-items: center;
+  padding: 8px 14px; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(15,23,42,.12); font-size: 13px; }
 .cmphead { margin-bottom: 6px; font-size: 15px; }
 .imaging input[type=checkbox] { width: 20px; height: 20px; min-height: 0; }
 /* side-by-side review opens over the page, full width, so the images are large even from the narrow visit column */
