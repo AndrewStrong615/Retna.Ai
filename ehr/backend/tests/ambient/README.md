@@ -16,6 +16,7 @@ Run from `ehr/backend`: `python -m pytest tests/ambient -q` (no database, no net
   sections compared before and after restore; old and edited snapshots), and the nurse speaker.
 * `test_review_round6.py`: the sixth review (2026-12-18): negated eyes, historical and wrong-patient corrections, contradictory imaging, conflicting prescriptions, bilateral retractions.
 * `test_review_round7.py`: the seventh review (2026-12-18): conflicts among several statements, prescription reconciliation, wrong patient with numbers, persistent holds, randomized conversations.
+* `test_review_round8.py`: the eighth review (2026-12-18): identity questions and hedges never release, partial prescription corrections, unrelated findings, contextual numbers and dates.
 * `test_review_round5.py`: the fifth review (2026-12-18): wrong-eye corrections, repeated events, retractions, segmentation equivalence (rules + fake provider).
 * `test_review_round4.py`: the fourth review (2026-12-18): billing eligibility for procedures, imaging and diagnoses
   (historical / outside / hearsay / counterfactual / other provider / later cancellation / comparison with an old study),

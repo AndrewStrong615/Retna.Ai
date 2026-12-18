@@ -152,7 +152,10 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
                      temporality=rf.temporality, medication=med, evidence=ev, notes=notes)
             if u.incomplete:
                 f.notes.append("sentence was not finished")
-            if sig.corrects_previous and sp != "unknown" and not (f.certainty == "negated" and f.category in ("procedure", "order", "prescription")):
+            # the legacy "same speaker corrects the one before" shortcut is for findings and symptoms; the events a clinic bills or
+            # prescribes are reconciled as a group by events.merge_repeats (a correction must say WHAT it settles)
+            if sig.corrects_previous and sp != "unknown" and not events.eligible(f) \
+                    and not (f.certainty == "negated" and f.category in ("procedure", "order", "prescription")):
                 prev = _previous_same(B, f, sp)
                 if prev is not None:
                     prev.status, prev.superseded_by = "superseded", f.id

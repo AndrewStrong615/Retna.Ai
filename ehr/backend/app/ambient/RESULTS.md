@@ -193,6 +193,26 @@ Tests: `test_review_round7.py`, 94 tests (65 fail on f3fe38d, 29 pass as control
 
 Remaining limits: simulated extraction only (keyword rules and a fake provider); it says nothing about real AI accuracy. Finding words and strengths are a small vocabulary; an unknown conflicting description of the same finding is held only if its polarity or words differ. Release phrases are a fixed list. Unverified: how physicians actually phrase corrections.
 
+## Eighth review (2026-12-18): what may release a block, what may settle a dispute
+
+Root causes (reproduced on bc22d64, 8 of 8 cases):
+1. `PATIENT_OK` matched any sentence containing "the right patient": a question, a hedge, a negation or "right patient but wrong chart" all released the wrong-patient hold, and none of them was itself treated as a doubt.
+2. The legacy "same speaker corrects the one before" shortcut in `reconcile.build` superseded the previous statement of billable events and prescriptions as soon as a sentence began with "actually", before the group logic ran. A bare "Actually, start latanoprost OD." therefore silently chose a side, and "Actually, ... thinning OD" retired the "no fluid" statement.
+3. The numeric-content skip treated any digit as a measurement, so a room number, age, time or calendar date hid the correction ("not the right eye in room 3", "that injection was on December 3").
+4. A correction made while the patient was in doubt found no target (held statements were not candidates), and releasing the patient doubt revived facts that another open question still held.
+
+Changes (`events.py`, shared by rules and provider paths; one small edit in `reconcile.py`):
+* `identity(text)` classifies a sentence as wrong / doubt / ok. Only a plain statement that it IS the right patient, said by the physician, releases; a question, hedge, negation or a sentence that also says "wrong" holds (and is itself a block). A release never revives a statement another open hold still holds.
+* A spoken correction settles a prescription dispute only if it states every attribute the held statements disagree on (frequency, strength, route, eye coverage...); otherwise it joins the hold. A correction about a different finding of a study is an independent statement and never settles a disagreement about another finding. The legacy shortcut is now only for findings and symptoms.
+* Room / bed / time / age / calendar-date numbers are stripped before the measurement test. A dated correction ("that injection was on December 3") holds the event: the visit date is not known here, so it cannot be told whether that is today.
+* Corrections made during a patient hold apply to the held statements and take effect on release.
+
+Before / after (bc22d64 -> now): the four patient-identity phrasings, the nightly / twice daily / "Actually, start latanoprost OD." case, fluid / no fluid / "Actually ... thinning" and both numeric corrections all kept an injection, prescription or study code active; now each stays held with a blocking issue in every view (one segment, sentence segments, stream, restored stream) and on the simulated provider path.
+
+Tests: `test_review_round8.py`, 209 tests (171 fail on bc22d64, 38 controls): 20 identity phrasings in three roles, speakers, partial prescription corrections (drugs x cues), unrelated findings (findings x cues), contextual numbers and dates, seeded combinations, provider path, positive controls (plain affirmation, complete correction, same-finding correction). Ambient 704, full backend 1108, all pass. Bench: one-shot p50 3.6 ms / p95 7.3, incremental p50 1.8 (round 7: 3.7 / 7.5, 1.6).
+
+Remaining limits: simulated extraction only (keyword rules and a fake provider), not AI accuracy. Identity detection is a phrase classifier; unusual wording of an identity question can be missed. Dates are recognised in common forms only, and the service has no visit date, so every dated correction asks. Unverified: real physician phrasing.
+
 ## Known limitations
 
 * The safety and grounding rules are wording rules. They err toward "not completed / not supported": legitimate work

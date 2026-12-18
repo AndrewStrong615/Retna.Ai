@@ -49,11 +49,51 @@ PATIENT_OK = re.compile(r"\b(?:it|this|that|he|she|they)(?:'s| is| was| are)? (?
                         r"\b(?:right|correct) patient after all\b|\bnot the wrong patient\b", re.I)
 WRONG_PATIENT = re.compile(r"\bwrong (?:patient|chart|person|record|file)\b|\b(?:for|about|on) (?:a |an |the )?(?:different|another|other|wrong) "
                            r"(?:patient|person|chart)\b|\b(?:another|different|other|wrong) patient'?s\b|\bnot (?:this|my|the) (?:patient|chart)\b|\bmix(?:ed|ing)? up (?:the |two )?(?:patients?|charts?)\b", re.I)
+# Who the patient is. Only a plain statement by the physician that it IS the right patient releases a hold; a question,
+# uncertainty, a negation or a sentence that also says "wrong" never does (it holds instead).
+_RIGHT_PT = re.compile(r"\b(?:right|correct)\s+(?:patient|person|chart|record|file)\b", re.I)
+_NOT_WRONG = re.compile(r"\b(?:not|isn'?t|wasn'?t|aren'?t)\s+(?:the\s+|our\s+)?wrong\s+(?:patient|person|chart|record|file)\b", re.I)
+_NEG_RIGHT = re.compile(r"\b(?:not|isn'?t|wasn'?t|aren'?t|never|no longer)\s+(?:\w+\s+){0,2}?(?:right|correct)\s+(?:patient|person|chart|record|file)\b", re.I)
+_QUESTION = re.compile(r"\?|^\W*(?:(?:wait|so|um|uh|hmm|okay|ok|and|but)\b[,.\s]*)*(?:is|are|am|was|were|could|can|would|should|do|does|did|will|might)\b", re.I)
+_HEDGE = re.compile(r"\b(?:not (?:sure|certain)|unsure|uncertain|maybe|perhaps|might|may be|could be|possibly|probably|think|guess|believe|suppose|"
+                    r"wonder|doubt|(?:don'?t|do not|didn'?t) know|seems?|appears?|supposed|confirm)\b", re.I)
+
+
+def identity(text: str) -> str | None:
+    """"wrong" (says or implies another patient / chart), "doubt" (asks or hedges about it), "ok" (plainly says it is the right
+    patient) or None (not about the patient's identity)."""
+    low = _NOT_WRONG.sub("the right patient", text.strip())            # "not the wrong patient" is an affirmation
+    if WRONG_PATIENT.search(low) or _NEG_RIGHT.search(low):
+        return "wrong"                          # also when the same sentence says "right": it contradicts itself
+    if not (PATIENT_OK.search(low) or _RIGHT_PT.search(low)):
+        return None
+    if _QUESTION.search(low) or _HEDGE.search(low):
+        return "doubt"
+    return "ok" if PATIENT_OK.search(low) else "doubt"
+
+
 WITHDRAW = re.compile(
     r"\b(?:ignore|disregard|scratch|strike|forget|never ?mind)\b(?: (?:that|it|this|what i (?:just )?said|my last(?: statement)?|the last one))?|"
     r"\b(?:we|i)\s+(?:did not|didn'?t|never|haven'?t|have not)\s+(?:actually\s+)?(?:do|did|perform|give|inject|order|start|get|take|have)\s+" + _REF + r"\b|"
     r"\b" + _REF + r"\s+(?:was|is|got|has been|had been)\s+(?:canceled|cancelled|called off|aborted|wrong|incorrect|a mistake|not (?:right|true|done|correct))|"
     r"\b(?:we )?decided against\s+" + _REF + r"\b|\bwe(?:'re| are) not (?:doing|going to do)\s+" + _REF + r"\b", re.I)
+# Numbers that say WHERE or WHEN, not how much: a room, a bed, a clock time, an age, a calendar date. They never hide a correction
+# (measurements and doses, the numbers left after removing these, still do).
+_MONTH = (r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|(?-i:May)|june?|july?|aug(?:ust)?|sept?(?:ember)?|(?-i:Oct(?:ober)?)|"
+          r"nov(?:ember)?|dec(?:ember)?)")
+_DATE = (r"\b" + _MONTH + r"\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s*(?:19|20)\d\d)?\b|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTH +
+         r"\b(?:,?\s*(?:19|20)\d\d)?|\b(?:on|from|dated|since)\s+(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01])(?:/\d{2,4})?\b")
+CONTEXT_NUM = re.compile(r"\b(?:room|rm|bed|chair|bay|lane|station|suite|floor|table|pod|cubicle|OR|unit|exam)\s*(?:lane\s*)?#?\s*\d+[A-Za-z]?\b|#\d+\b|"
+                         r"\b\d{1,2}(?::\d\d)?\s*(?:am|pm|a\.m\.|p\.m\.)(?!\w)|\b\d{1,2}\s*o'?clock\b|\b\d{1,2}:\d\d\b|"
+                         r"\b\d{1,3}[- ](?:years?|yrs?)[- ]old\b|\b\d{1,3}\s*(?:yo|y/o)\b|\b(?:patient|he|she|they)(?: is|'s|'re| are)\s+\d{2,3}\b|"
+                         + _DATE, re.I)
+DATED_FIX = re.compile(r"\b" + _REFE + r"\s+(?:was|is)\s+(?:on|from|back on|dated)?\s*(?:the\s+)?(?:" + _DATE.replace(r"\b", "", 1) + r")", re.I)
+
+
+def _context_free(sent: str) -> str:
+    return CONTEXT_NUM.sub(" ", sent)
+
+
 UNCLEAR_SCOPE = re.compile(r"\b(?:earlier|before that|previously|a while ago|from before|at the start|in the beginning)\b", re.I)
 HISTORY_FIX = re.compile(r"\b" + _REFE + r"\s+(?:was|is)\s+(?:from\s+|in\s+|back in\s+)?(?:last (?:visit|time|year|month|week)|the last visit|"
                          r"before|previously|(?:\w+\s+)?(?:days?|weeks?|months?|years?) ago|(?:19|20)\d\d)\b", re.I)
@@ -120,18 +160,21 @@ def detect(text: str, covered: list[tuple[int, int]] = ()) -> list[Correction]:
         hint = _hint(sent)
         pos, neg = L.split_eyes(sent)
         eye = next(iter(pos)) if len(pos) == 1 else None
-        if PATIENT_OK.search(low):                              # who the patient is outranks every number in the sentence
+        who = identity(low)                                     # who the patient is outranks every number in the sentence
+        if who == "ok":
             out.append(Correction("patient_ok", a, b, cue=cue))
             continue
-        if WRONG_PATIENT.search(low):
+        if who:
             out.append(Correction("wrong_patient", a, b, cue=cue))
             continue
-        if re.search(r"\d", sent) and not re.search(r"(?:19|20)\d\d|\d+\s+(?:days?|weeks?|months?|years?)", sent):
+        if re.search(r"\d", _context_free(sent)) and not re.search(r"(?:19|20)\d\d|\d+\s+(?:days?|weeks?|months?|years?)", sent):
             continue                                            # a measurement or dose, not a correction
         if UNCLEAR_SCOPE.search(low) and WITHDRAW.search(low):
             out.append(Correction("unclear", a, b, cue=cue))
         elif HISTORY_FIX.search(low):
             out.append(Correction("to_history", a, b, eye=eye, hint=hint, cue=cue))
+        elif DATED_FIX.search(low):
+            out.append(Correction("dated", a, b, eye=eye, hint=hint, cue=cue))
         elif OTHER_FIX.search(low):
             out.append(Correction("to_other_provider", a, b, eye=eye, hint=hint, cue=cue))
         elif HYPO_FIX.search(low):
@@ -168,11 +211,18 @@ def _sentence_key(u, a: int, b: int) -> tuple[int, int]:
     return u.index, S.sentence_span(u.text, a, b)[0]
 
 
+def _patient_held(B) -> set:
+    """Statements held because the patient is in doubt. A later correction still applies to them (it is kept for when, and if,
+    they are released), and releasing the patient doubt never releases what another open question still holds."""
+    return {f.id for h in B.holds if h.open and h.kind == "patient" for f in h.facts if f.status == "contradicted"}
+
+
 def _cands(B, u, key, corr: Correction):
     """Active physician statements before the correction, restricted by what the correction names (a kind of event, an eye)."""
     out = []
+    pheld = _patient_held(B)
     for f in B.facts:
-        if f.status != "active" or f.source != "physician_statement":
+        if (f.status != "active" and f.id not in pheld) or f.source != "physician_statement":
             continue
         if B.pos.get(f.id, (-1, -1)) >= key:
             continue
@@ -225,7 +275,11 @@ def _derive(B, old, u, key, corr: Correction, **changes):
     new.evidence = old.evidence + B.ev(u, corr.a, corr.b)
     what = "eye corrected" if corr.kind in ("eye", "flip") else corr.kind.replace("_", " ")
     new.notes = old.notes + [f"{what} by \"{_quote(u, corr.a, corr.b)}\""]
+    held = next((h for h in B.holds if h.open and h.kind == "patient" and old in h.facts), None)
     old.status, old.superseded_by = "superseded", new.id
+    if held is not None:                       # the patient is in doubt: the corrected copy stays held with the rest
+        new.status = "contradicted"
+        held.facts.append(new)
     B.facts.append(new)
     B.fact_speaker[new.id] = B.fact_speaker.get(old.id)
     B.fact_utt[new.id] = B.fact_utt.get(old.id)          # the ORIGINAL words (billing re-reads them)
@@ -238,7 +292,8 @@ def _derive(B, old, u, key, corr: Correction, **changes):
 def _at_risk(B, u, facts, window=2 * NEAR_UTTERANCES, cats=("procedure", "imaging_interpretation")):
     """Facts a correction that could not be resolved may have been about: the ones it could reach and any billable event
     (procedure, study) of the last few statements. Exam findings stay: blanking them would lose true findings."""
-    near = [f for f in B.facts if f.status == "active" and f.source == "physician_statement" and f.category in cats
+    pheld = _patient_held(B)
+    near = [f for f in B.facts if (f.status == "active" or f.id in pheld) and f.source == "physician_statement" and f.category in cats
             and (window is None or u.index - B.pos[f.id][0] <= window)]
     return list({f.id: f for f in list(facts) + near}.values())
 
@@ -247,7 +302,7 @@ def _hold(B, facts, kind, message, u, corr: Correction, hold_kind="scope"):
     """Unresolved: keep every candidate untouched in the output, mark it contradicted (out of the note, billing and plan) and
     ask the physician. The correction's words and the original quotations are both attached."""
     for f in facts:
-        if f.status == "active":
+        if f.status in ("active", "contradicted"):
             f.status = "contradicted"
             f.notes.append("held: " + message)
             f.evidence = f.evidence + B.ev(u, corr.a, corr.b)       # the correction stays with what it put in doubt
@@ -278,7 +333,7 @@ def apply(B, u, speaker: str, corrections: list[Correction]):
             # the visit (the scope is unknown), keep the evidence, move nothing anywhere, and ask.
             grp, _ = _group(B, cands, u, key, corr)
             _hold(B, _at_risk(B, u, grp, None, ("procedure", "imaging_interpretation", "prescription", "order")), "uncertain",
-                  f"The {speaker} said this may be the wrong patient. Nothing was moved to another chart; the earlier statements "
+                  f"The {speaker} said or asked something that puts the patient's identity in doubt. Nothing was moved to another chart; the earlier statements "
                   "are held and the whole note needs a check", u, corr, hold_kind="patient")
             continue
         if corr.kind == "patient_ok":
@@ -286,10 +341,19 @@ def apply(B, u, speaker: str, corrections: list[Correction]):
             if speaker == "physician":
                 for h in [h for h in B.holds if h.kind == "patient" and h.open]:
                     for f in h.facts:
-                        if f.status == "contradicted":
+                        if f.status == "contradicted" and not any(o is not h and o.open and f in o.facts for o in B.holds):
                             f.status = "active"
                             f.notes.append("released: the physician said it was the right patient")
                     _close(h, f"the physician said \"{_quote(u, corr.a, corr.b)}\".")
+            continue
+        if corr.kind == "dated" and speaker == "physician":
+            # "that injection was on December 3": this service does not know the visit date, so it cannot tell whether that is
+            # today. The event is held (no billing, not in the note) and the physician is asked; nothing is guessed.
+            grp, _ = _group(B, cands, u, key, corr)
+            if grp:
+                _hold(B, _at_risk(B, u, grp), "uncertain", "A date was given for an earlier event, and the visit date is not known "
+                      "here, so it cannot be told whether it happened today", u, corr)
+                _absorb(B, u, key)
             continue
         if corr.kind == "not_eye":
             # "not the left eye" excludes an eye; it never says which one WAS meant
@@ -546,9 +610,29 @@ def _relation(p, f) -> str:
     return "repeat"
 
 
+def eligible(f) -> bool:
+    return _eligible_kinds(f)
+
+
 def _eligible_kinds(f) -> bool:
     return f.source == "physician_statement" and (f.category in ("procedure", "imaging_interpretation", "order") or (
         f.category in RX and f.medication is not None and f.medication.action in ("start", "continue", "change", "stop")))
+
+
+def _addresses(h: Hold, f) -> bool:
+    """May this spoken correction settle the dispute? Only if it states every attribute the held statements disagree on (a bare
+    "actually, start latanoprost OD" does not say which frequency was meant). An imaging statement that touches the dispute
+    always states its polarity."""
+    if f.category not in RX:
+        return True
+    held = h.facts
+    fa = _rx_attrs(f)
+    for k in fa:
+        if len({_rx_attrs(p)[k] for p in held}) > 1 and not fa[k]:
+            return False
+    if len({p.eye for p in held}) > 1 and f.eye is None:
+        return False
+    return True
 
 
 def _take_evidence(f, others):
@@ -596,7 +680,7 @@ def merge_repeats(B):
         if h is not None:
             if h.kind == "patient":
                 _join(h, f, "the patient may be wrong")
-            elif _cued(B, f):
+            elif _cued(B, f) and _addresses(h, f):
                 _take_evidence(f, h.facts)
                 for p in h.facts:
                     if p.status == "contradicted":
@@ -604,7 +688,7 @@ def merge_repeats(B):
                 f.notes.append("settles the open question (spoken correction)")
                 _close(h, f"the physician corrected it with \"{f.text.strip(' .')}\".")
             else:
-                _join(h, f, "repeating one side does not resolve it")
+                _join(h, f, "repeating one side, or a correction that leaves the disputed detail unsaid, does not resolve it")
             continue
         k = ("rx" if rx else f.category, _ident(f), None if rx else f.temporality, None if rx else f.certainty)
         prior = [p for p in seen.get(k, []) if p.status == "active"]
@@ -653,6 +737,12 @@ def merge_repeats(B):
         p = same or overlap
         distinct = bool(DISTINCT.search(f.text)) or (same is None)
         drug_differs = _drug(p) != _drug(f) and _drug(p) and _drug(f)
+        if drug_differs and _cued(B, f) and f.certainty == "asserted" and not DISTINCT.search(f.text):
+            _take_evidence(f, [p])                  # "actually it was Avastin": a spoken correction of the same event
+            p.status, p.superseded_by = "superseded", f.id
+            f.notes.append(f"replaces the earlier \"{p.text.strip(' .')}\" (spoken correction)")
+            seen.setdefault(k, []).append(f)
+            continue
         if f.certainty != "asserted" or not (distinct or drug_differs):
             p.evidence = p.evidence + [e for e in f.evidence if e not in p.evidence]
             p.notes.append(f"mentioned again: \"{f.text.strip(' .')}\" (same event, one billing line)")
