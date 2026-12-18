@@ -51,7 +51,7 @@ class Extraction:
     quarantined: list[dict] = dfield(default_factory=list)   # provider facts held back (grounding.py)
 
 
-SENT = re.compile(r".+?(?:[.!?;]+(?=\s|$)|$)", re.S)
+SENT = re.compile(r".+?(?:(?:" + S.NOT_ABBREV + r"\.|[!?;])+(?=\s|$)|$)", re.S)   # not after "Dr." (safety.SENT_END)
 SEP = re.compile(r",\s*|;\s*|\s+(?:and|but|while|whereas|although)\s+", re.I)
 FILLER = re.compile(r"^(?:(?:the|a|an|has|have|had|shows?|showing|is|are|was|looks?|looking|appears?|seems?|there'?s|there is|"
                     r"there are|i see|i can see|we see|it'?s|it is|its|um+|uh+|so|okay|ok|and|of|in|on|at|with|eye|eyes|side|"
@@ -425,15 +425,15 @@ def _imaging(text, sa, sb, out):
             continue
         ctx = S.clause_context(text, ca, cb)
         # the clause holding the study may be short ("The OCT"); a result in the next clause belongs to it
-        if not S.interpretation_supported(ctx):
+        ev = S.imaging_event(ctx)               # today / stated / earlier / outside / reported, or None (no result)
+        if ev is None:
             continue
-        hist = bool(re.search(r"\b(last (?:time|visit|year|month)|previous(?:ly)?|prior|before|in (?:january|february|march|april|may|june|july|"
-                              r"august|september|october|november|december))\b", ctx, re.I)) \
-            and not re.search(r"\b(today|this one|now|compared (?:to|with))\b", ctx, re.I)
         f = RawFact("imaging_interpretation", ca, cb, clause, field=m.group(1).lower(), value=clause.strip(" ."),
-                    eye=L.one_eye(clause) or L.one_eye(sent), temporality="historical" if hist else "current",
-                    certainty="uncertain" if L.HEDGE.search(ctx) else "asserted")
-        if L.COMPARE.search(ctx):
+                    eye=L.one_eye(clause) or L.one_eye(sent), temporality=ev["temporality"],
+                    certainty="uncertain" if ev["certainty"] == "uncertain" or L.HEDGE.search(ctx) else "asserted")
+        if ev["note"]:
+            f.notes.append(f"imaging {ev['note']}")
+        if L.COMPARE.search(ctx) or S.CMP_TAIL.search(ctx):
             f.notes.append("comparison with an earlier study")
         out.append(f)
         found = True
@@ -656,6 +656,10 @@ def extract(speaker: str, text: str) -> Extraction:
                 _symptoms(text, sa, sb, out, reported=True)
                 _medications(text, sa, sb, out, speaker)
                 _allergies(text, sa, sb, out)
+                # a procedure or study in the same sentence ("Eylea was injected OD today, patient reports no pain") is
+                # classified like any other; hearsay about it ("you said you had a shot") comes out uncertain
+                if not _procedures(text, sa, sb, out):
+                    _imaging(text, sa, sb, out)
                 continue
             m = L.HERE_FOR.search(sent)
             if m:

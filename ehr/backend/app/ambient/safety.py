@@ -22,7 +22,8 @@ from . import lexicon as L
 I = re.I
 # "and" separates two events when what follows starts a new subject or a new time ("... last week and today we ...")
 CLAUSE_SEP = re.compile(r";\s*|,\s*|\s+(?:but|while|whereas|although|though|however|except|then)\s+|"
-                        r"\s+and\s+(?=(?:then\s+)?(?:we|i|you|he|she|they|if|unless|the|it|today|now|this|tomorrow|yesterday|"
+                        r"\s+and\s+(?=(?:then\s+)?(?:we|i|you|he|she|they|if|unless|the|it|today|now|this|tomorrow|yesterday|did|do|performed|"
+                        r"injected|gave|lasered|treated|removed|placed|applied|also|"
                         r"later|last|next|earlier|in\s+(?:19|20)\d\d|on\s+\w+day)\b)", I)
 CONDITION_LEAD = re.compile(r"^\s*(?:and\s+|but\s+|so\s+|then\s+)?(?:if|unless|in case|should (?:the|it|that|there|she|he|you)|"
                             r"whether|depending on|once|when(?:ever)? (?:the|it|she|he|you))\b", I)
@@ -56,11 +57,19 @@ def clauses(text: str, a: int = 0, b: int | None = None) -> list[tuple[int, int]
     return [(x, y) for x, y in out if text[x:y].strip()]
 
 
+# A sentence ends at . ! ? ; followed by space or the end, but not at the period of an abbreviation ("Dr. Smith"). The
+# same rule splits sentences in rules.py, so the extractor and the safety checks always see the same sentence.
+NOT_ABBREV = r"(?<!\bDr)(?<!\bMr)(?<!\bMrs)(?<!\bMs)(?<!\bSt)(?<!\bProf)(?<!\bSr)(?<!\bJr)(?<!\bvs)(?<!\bapprox)"
+SENT_END = re.compile(r"(?:" + NOT_ABBREV + r"\.|[!?;])(?=\s|$)")
+
+
 def sentence_span(text: str, a: int, b: int) -> tuple[int, int]:
     """The sentence of `text` that holds [a, b)."""
-    lo = max(text.rfind(c, 0, a) for c in ".!?;") + 1
-    his = [i for i in (text.find(c, max(a, b - 1)) for c in ".!?;") if i >= 0]
-    return lo, (min(his) + 1 if his else len(text))
+    lo = 0
+    for m in SENT_END.finditer(text, 0, a):
+        lo = m.end()
+    m = SENT_END.search(text, max(a, b - 1))
+    return lo, (m.end() if m else len(text))
 
 
 def clause_span(text: str, a: int, b: int) -> tuple[int, int]:
@@ -74,7 +83,7 @@ def clause_span(text: str, a: int, b: int) -> tuple[int, int]:
     prev = text[cl[first - 1][0]:cl[first - 1][1]] if first > 0 else ""
     # a bare condition ("If the OCT is worse, we'll inject") governs the clause after it; a condition clause with an
     # action of its own ("if the left eye leaks we may inject it") is self-contained
-    if prev and CONDITION_LEAD.search(prev) and not any(r.search(prev) for _, r in L.PROC_RE):
+    if prev and (CONDITION_LEAD.search(prev) or REPORTED.search(prev)) and not any(r.search(prev) for _, r in L.PROC_RE):
         first -= 1
     return min(cl[first][0], a), max(cl[last][1], b)
 
@@ -134,6 +143,37 @@ OTHER_PROVIDER = re.compile(
     r"(?:they|he|she) (?:injected|did|gave|performed|treated|lasered|removed|placed))\b", I)
 
 
+# Counterfactual ("I wish we had injected"): the words describe the opposite of what happened.
+COUNTERFACTUAL = re.compile(r"\b(wish(?:ed|es)?|if only|had (?:we|i|they|he|she) (?:injected|done|treated|lasered|performed)|"
+                            r"hop(?:e|ed|es|ing)|pretend\w*|imagin\w*|what if|as if|supposing|suppose|dream\w*)\b", I)
+# Hearsay: someone's belief or claim about what was done ("the patient thinks I injected", "you said you had a shot").
+# Repeating a belief does not confirm it, whoever repeats it. The reporting verb must be followed by the agent or the
+# thing ("thinks I injected", "said the injection went well"); "reports no pain after the injection" is not hearsay.
+STRONG_REPORT = (r"(?:thinks?|thought|believes?|believed|says?|said|claims?|claimed|insists?|insisted|remembers?|recalls?|recalled|"
+                 r"heard|assum(?:es|ed|ing)|suspects?|guess(?:es|ed)?|told (?:me|us)|(?:was|were|been) told)")
+WEAK_REPORT = r"(?:mentioned|reports?|reported)"
+REPORTED = re.compile(r"\b" + STRONG_REPORT + r"\s+(?:that\s+)?(?!no\b|not\b|nothing\b|some\b|any\b|that\b|to\b|it (?:hurts|is sore))\w+|"
+                      r"\b" + WEAK_REPORT + r"\s+(?:that\s+)?(?:you|i|we|he|she|they|it|someone|the (?:doctor|nurse|physician|surgeon|"
+                      r"injection|laser|procedure|surgery|treatment|oct|scan|study|test)|her|his|their|your|my|dr\.?\s+\w+)\b|"
+                      r"\b(?:according to|per (?:the )?(?:patient|family|mom|dad|wife|husband|chart|records?|notes?|report)|supposedly|"
+                      r"allegedly|apparently|reportedly|rumou?r\w*)\b|\byou (?:said|mentioned|told me|think|thought|believe|recall|remember)\b", I)
+# Another provider, by place or by name or role. Elsewhere / earlier -> an earlier event; a named colleague or staff member
+# "today" could be this practice, so it is kept for the physician to confirm and is not billed.
+ELSEWHERE = re.compile(
+    r"\b((?:another|other|outside|previous|prior|old|former|referring|covering|different) (?:doctor|physician|surgeon|clinic|office|hospital|"
+    r"practice|specialist|provider|facility|center|centre|eye doctor|retina (?:doctor|specialist))|your (?:other|old|previous|regular|"
+    r"retina) (?:doctor|eye doctor|specialist|surgeon)|(?:at|in) (?:the|an?) (?:er|emergency room|emergency department|hospital|"
+    r"urgent care)|elsewhere|(?:from|at|in) (?:the )?outside|outside (?:report|oct|scan|study|records?|imaging|films?|photos?)|"
+    r"(?:report|records?|images?|films?|scans?|results?|study) (?:sent|came|received|faxed|from (?:the |an? )?(?:outside|referring|other|another))|"
+    r"sent (?:over|by|from)|(?:dr\.?|doctor)\s+[a-z]+(?:'s)?\s+(?:office|clinic|practice|group|hospital)|"
+    r"from\s+(?:dr\.?|doctor)\s+[a-z]+)\b", I)
+STAFF = r"(?:the |our |my |a |an )?(?:nurse|technician|tech|assistant|resident|fellow|medical student|student|scribe|optometrist|colleague|partner|np|pa)"
+PERFORMER_OTHER = re.compile(
+    r"\b((?:dr\.?|doctor|prof\.?)\s+[a-z]+\s+(?:injected|did|gave|performed|treated|lasered|removed|placed|applied)|"
+    r"by (?:dr\.?|doctor|prof\.?)\s+[a-z]+|" + STAFF + r"\s+(?:injected|did|gave|performed|treated|lasered|removed|placed|applied)|"
+    r"by " + STAFF + r"|(?:they|he|she) (?:injected|did|gave|performed|treated|lasered|removed|placed))\b", I)
+
+
 def procedure_event(ctx: str) -> dict | None:
     """Classify one procedure mention from its clause. Returns {status, temporality, certainty, note, this_visit} or None
     when the words do not say what happened (nothing is assumed)."""
@@ -146,12 +186,15 @@ def procedure_event(ctx: str) -> dict | None:
     if NOT_REALIZED.search(clean):
         return dict(status="almost", temporality="current", certainty="negated",
                     note="not completed (" + NOT_REALIZED.search(clean).group(0).lower() + ")", this_visit=False)
+    if COUNTERFACTUAL.search(clean):
+        return dict(status="counterfactual", temporality="current", certainty="negated",
+                    note="not done (" + COUNTERFACTUAL.search(clean).group(0).lower() + ")", this_visit=False)
     if conditional(ctx):
         return dict(status="conditional", temporality="hypothetical", certainty="asserted", note="conditional", this_visit=False)
     if SPECULATIVE.search(ctx):
         return dict(status="considered", temporality="hypothetical", certainty="asserted", note="discussed, not decided",
                     this_visit=False)
-    if OTHER_PROVIDER.search(ctx):
+    if ELSEWHERE.search(ctx) or (PERFORMER_OTHER.search(ctx) and not CURRENT_TIME.search(ctx)):
         return dict(status="other_provider", temporality="historical", certainty="asserted",
                     note="performed by another provider or elsewhere", this_visit=False)
     if PAST_TIME.search(ctx) or (HISTORY.search(ctx) and not CURRENT_TIME.search(ctx)):
@@ -163,6 +206,12 @@ def procedure_event(ctx: str) -> dict | None:
         return dict(status="recommended", temporality="planned", certainty="asserted", note="recommended", this_visit=False)
     if FUTURE_TIME.search(ctx) or FUTURE.search(ctx):
         return dict(status="planned", temporality="planned", certainty="asserted", note=None, this_visit=False)
+    if (L.COMPLETED.search(ctx) or IN_VISIT.search(ctx)) and REPORTED.search(ctx):
+        return dict(status="reported", temporality="completed", certainty="uncertain",
+                    note="reported by someone else, not confirmed by the physician; not billed", this_visit=False)
+    if (L.COMPLETED.search(ctx) or IN_VISIT.search(ctx)) and PERFORMER_OTHER.search(ctx):
+        return dict(status="performer_unclear", temporality="completed", certainty="uncertain",
+                    note="performed by someone other than the physician (named); confirm who did it; not billed", this_visit=False)
     if L.COMPLETED.search(ctx) or IN_VISIT.search(ctx):
         this_visit = bool(CURRENT_TIME.search(ctx) or IN_VISIT.search(ctx))
         return dict(status="performed_this_visit" if this_visit else "performed_undated", temporality="completed",
@@ -199,7 +248,9 @@ def completion_supported_at(text: str, a: int, b: int) -> bool:
         return True
     sa, sb = sentence_span(text, a, b)
     sentence = text[sa:sb]
-    if PAST_TIME.search(sentence) or OTHER_PROVIDER.search(sentence) or FUTURE_TIME.search(ctx) or CURRENT_TIME.search(ctx):
+    if PAST_TIME.search(sentence) or OTHER_PROVIDER.search(sentence) or ELSEWHERE.search(sentence) \
+            or PERFORMER_OTHER.search(sentence) or REPORTED.search(sentence) or COUNTERFACTUAL.search(sentence) \
+            or FUTURE_TIME.search(ctx) or CURRENT_TIME.search(ctx):
         return False
     for ca, cb in clauses(text, sa, sb):
         other = text[ca:cb]
@@ -211,17 +262,54 @@ def completion_supported_at(text: str, a: int, b: int) -> bool:
 
 
 def past_time(ctx: str) -> bool:
-    return bool(PAST_TIME.search(ctx) or OTHER_PROVIDER.search(ctx))
+    return bool(PAST_TIME.search(ctx) or OTHER_PROVIDER.search(ctx) or ELSEWHERE.search(ctx))
+
+
+# --- the imaging EVENT model ----------------------------------------------------------------------------------------
+# Same questions as for procedures, asked of a study's RESULT: is a result stated, is the study today's or an earlier or an
+# outside one, is it someone's say-so. A comparison ("... less fluid than in 2022", "stable compared with last year") talks
+# about the OLD study, so the time words inside the comparison do not make today's study old; the time words that describe
+# the study itself ("The OCT from 2022 shows ...", "Last year the OCT showed ...") do.
+CMP_TAIL = re.compile(r"\b(?:compared (?:to|with)|relative to|versus|vs\.?|than|(?:unchanged|stable|improved|worse|better|new|"
+                      r"progress\w*|changed|different)\s+(?:from|since))\b[^,;]*", I)
+PAST_VERB = {"showed", "demonstrated", "revealed", "looked", "was", "were", "had", "found"}
+
+
+def imaging_event(ctx: str) -> dict | None:
+    """Classify a study's result stated in `ctx`. Returns {status, temporality, certainty, note, billable} or None when
+    there is no stated result of a study that was done (a question, an order, a condition, a study not done)."""
+    m = L.IMAGING.search(ctx)
+    if not m or ctx.rstrip().endswith("?"):
+        return None
+    if conditional(ctx) or SPECULATIVE.search(ctx) or FUTURE.search(ctx) or L.ORDER_CUE.search(ctx) or COUNTERFACTUAL.search(ctx):
+        return None
+    if STUDY_NOT_DONE.search(ctx[:m.start()]) or re.search(r"\b(not|wasn'?t|weren'?t|couldn'?t|could not|unable)\b[^.]{0,25}\b(done|obtained|"
+                                                      r"performed|done today|available|get|take)\b", ctx, I):
+        return None
+    v = L.INTERPRET.search(ctx, m.end())
+    if not v:
+        return None
+    # the words that describe the study (before the result verb) and the result words minus any comparison
+    own = ctx[:v.start()] + " " + CMP_TAIL.sub(" ", ctx[v.start():])
+
+    def ev(status, temporality, certainty, note, billable=False):
+        return dict(status=status, temporality=temporality, certainty=certainty, note=note, billable=billable)
+    if ELSEWHERE.search(own) or PERFORMER_OTHER.search(own):
+        return ev("outside", "historical", "asserted", "result of an outside or another provider's study; not billed")
+    if PAST_TIME.search(own):
+        return ev("earlier", "historical", "asserted", "result of an earlier study; not billed")
+    if REPORTED.search(ctx):
+        return ev("reported", "current", "uncertain", "result reported by someone else, not read by the physician; not billed")
+    if v.group(0).lower() in PAST_VERB and not CURRENT_TIME.search(ctx):
+        return ev("earlier", "historical", "asserted", "past tense with no date, treated as an earlier result; not billed")
+    return ev("today" if CURRENT_TIME.search(ctx) else "stated", "current", "asserted", None, billable=True)
 
 
 def interpretation_supported(ctx: str) -> bool:
-    """Billing gate: a study's result is stated, today, unconditionally, and the study was done."""
-    m = L.IMAGING.search(ctx)
-    if not m or ctx.rstrip().endswith("?"):
-        return False
-    if conditional(ctx) or SPECULATIVE.search(ctx) or FUTURE.search(ctx) or L.ORDER_CUE.search(ctx):
-        return False
-    if STUDY_NOT_DONE.search(ctx[:m.start()]) or re.search(r"\b(not|wasn'?t|weren'?t|couldn'?t|could not|unable)\b[^.]{0,25}\b(done|obtained|"
-                                                      r"performed|done today|available|get|take)\b", ctx, I):
-        return False
-    return bool(L.INTERPRET.search(ctx[m.end():]))
+    """Billing gate: today's (or, in the present tense, the visit's) result is stated by the physician, unconditionally."""
+    e = imaging_event(ctx)
+    return bool(e and e["billable"])
+
+
+def interpretation_supported_at(text: str, a: int, b: int) -> bool:
+    return interpretation_supported(clause_context(text, a, b))

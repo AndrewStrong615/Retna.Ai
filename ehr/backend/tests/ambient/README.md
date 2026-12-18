@@ -14,6 +14,9 @@ Run from `ehr/backend`: `python -m pytest tests/ambient -q` (no database, no net
   and dates in one sentence, mixed eyes, spoken corrections, interruptions) with positive controls, the same checks on
   the fake provider, restore safety (a draft's blocking issues, review items, findings, billing, quarantined facts and
   sections compared before and after restore; old and edited snapshots), and the nurse speaker.
+* `test_review_round4.py`: the fourth review (2026-12-18): billing eligibility for procedures, imaging and diagnoses
+  (historical / outside / hearsay / counterfactual / other provider / later cancellation / comparison with an old study),
+  speaker versus performer, provider-output validation, with positive controls.
 * `test_stream.py`, `test_consent.py`, `test_privacy_safety.py`, `test_provider_path.py`, `test_interfaces.py`.
 
 These tests exercise the simulated (rule-based) extractor and the shared pipeline. They do not measure the accuracy

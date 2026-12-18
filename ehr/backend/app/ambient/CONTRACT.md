@@ -39,6 +39,27 @@ and by the billing gate in `reconcile.py`, which re-reads the evidence words ins
 the injection clause is historical. A clause without a time may borrow "today" only from another clause of the same
 sentence that names a procedure, and only if that sentence has no past time or other provider.
 
+## Billing eligibility policy (2026-12-18; no schema change)
+
+One function (`reconcile._eligibility`) decides every code in `scribe_result.billing` (procedures, imaging, diagnoses).
+A code is suggested only when ALL hold; otherwise the code is withheld, the fact stays in its history / review section, and
+(unless a review item already explains it) a non-blocking `uncertain` issue "Not suggested for billing: ..." says why.
+
+| # | Condition | Evidence required |
+|---|---|---|
+| 1 | It happened | physician statement, `asserted`; not negated, declined, canceled, almost, counterfactual ("I wish we had..."), conditional or discussed |
+| 2 | This encounter | words in the clause place it at this visit ("today", "just now", "went well"); procedures need it. An imaging RESULT in the present tense is read now; a past-tense result with no date, a past time on the study ("from 2022", "last year") or "outside" study is an earlier result |
+| 3 | The right provider | the physician's own statement; "by Dr. X", a named colleague or staff member, "another practice", "at the hospital" are kept for review, not billed (elsewhere/earlier -> history; named person today -> blocking "confirm who did it") |
+| 4 | Not hearsay | "the patient thinks I injected", "you said", "according to", "was told she has" -> kept as `uncertain`, blocking review |
+| 5 | Not reversed | a later "canceled / not done" of the same procedure (same eye, or no eye) supersedes it when a correction cue is spoken ("Wait, no, ..."), otherwise both stay and a blocking `contradiction` is raised; either way no code |
+| 6 | Laterality | procedures need an eye (RT/LT/50); imaging and diagnoses carry no modifier here |
+| 7 | No unresolved contradiction | a blocking issue attached to the fact withholds its code |
+
+Imaging: a comparison with an older study ("less fluid than in 2022", "stable compared with last year") belongs to the old
+study; it does NOT make today's result historical (`safety.imaging_event`). Time words that describe the study itself do.
+Speaker is not performer: who SAYS something is not who DID it ("The patient thinks I injected" is the patient's belief,
+repeated by the physician).
+
 ## Snapshot / restore (1.2)
 
 `snapshot()` = consent log, state, context, and the transcript store exactly (segments in arrival order, revision

@@ -5,7 +5,7 @@ the pipeline (contracts, streaming, reconciliation, safety rules), not clinical 
 
 ## Tests
 
-`python -m pytest tests/ambient -q` → **229 passed** (~5 s, no database); whole backend with Postgres **633 passed**. 34 synthetic conversations (192 segments)
+`python -m pytest tests/ambient -q` → **303 passed** (~4 s, no database); whole backend with Postgres **707 passed**. 34 synthetic conversations (192 segments)
 covering wet and dry AMD, injections planned vs done, NPDR/PDR, DME, POAG with adherence problems, SLT discussed vs
 done, cataract evaluation, post-op day 1, corneal abrasion, keratoconus referral, dry eye, pediatric amblyopia and
 conjunctivitis, uveitis, comprehensive exam, interpreter and family speakers, unknown speakers, small talk,
@@ -91,6 +91,25 @@ schema version / file name (1.1 -> 1.2).
 | Restore made an unsafe draft look safe (a revision conflict's blocking issue vanished) | the snapshot kept segments, `corrects` links and history but not the conflict notes, ignored segments or counters, and restore re-added segments through `add()` | snapshot 1.2 = the whole store + checksum; restore rebuilds it exactly; edited / truncated / consent-less snapshots refused; 1.0 / 1.1 snapshots restored with a blocking "restored from an older snapshot" issue |
 | No nurse speaker | not in the contract | `nurse` speaker, `nurse_reported` source; nurse clinical statements are extracted but go to `sections.reported_for_confirmation` with an attribution issue, never into the exam, assessment, plan, orders or billing (IN_NOTE requires the physician's own words); measurements are kept as reported, like a technician's |
 
+## Fourth review (2026-12-18): conservative billing eligibility
+
+`tests/ambient/test_review_round4.py` (74 tests). Against the previous head 7679197: **40 failed, 34 passed** (the passes
+are positive controls and cases that were already safe). Against the fixed code: **74 passed**; all 229 earlier ambient
+tests unchanged and passing (303 total), whole backend 707 passed.
+
+| Reported case | Root cause | Fix |
+|---|---|---|
+| OCT from 2022 / outside clinic billed 92134 | imaging used its own narrow "historical" regex and billing only asked "is a result stated" | `safety.imaging_event`: same past / elsewhere / hearsay / counterfactual cues as procedures; time words on the study (before the result verb) make it historical, a comparison tail does not |
+| "I wish we had injected..." billed | no counterfactual class | `COUNTERFACTUAL` -> not done |
+| "The patient thinks I injected..." billed | speaker (physician) was treated as the performer | `REPORTED` (belief / claim / "according to" / "was told") -> uncertain, blocking review, not billed |
+| "...today by Dr. Smith at another practice" billed | the period of "Dr." ended the sentence, so "another practice" was a separate sentence | abbreviation-safe sentence ends (rules and safety share one regex); named performer / elsewhere classes |
+| "Injected today. Wait, no, the injection was canceled." kept 67028 | each sentence was judged alone; nothing compared later statements with earlier completed ones | `reconcile._reversals`: a later negation of the same procedure supersedes (with a correction cue) or contradicts (without) |
+| (same cause, found while testing) a diagnosis from hearsay / outside / counterfactual wording | billing for assessments had no wording check | the same `_eligibility` policy for procedures, imaging and diagnoses |
+
+Also fixed on the way: "Eylea was injected OD today, patient reports no pain" lost the injection (the word "reports" sent the sentence
+down the relay path, which skipped procedures); a provider fact marked negated for "canceled" was quarantined because only
+"no/not" counted as negation.
+
 ## Known limitations
 
 * The safety and grounding rules are wording rules. They err toward "not completed / not supported": legitimate work
@@ -109,6 +128,19 @@ schema version / file name (1.1 -> 1.2).
 * Nurse attribution relies on the speaker label from the transcriber. A nurse mislabelled as the physician is treated
   as the physician. Nurse statements extracted from history-like sentences can appear in ocular history as
   `nurse_reported` (as patient and technician reports do).
+* **What needs a real language model.** The eligibility layer is a wording filter with one policy; it is deliberately
+  conservative and not exhaustive. Not understood: who "they" or "we" is across sentences; whether "Dr. Smith" is the
+  speaking physician's colleague or the speaker; sarcasm and rhetorical questions; counterfactuals without a cue word;
+  corrections that change only a detail ("no, the OTHER shot"); a cancellation that refers to a different procedure of
+  the same kind (it is flagged as a contradiction, never silently resolved); comparisons stated without a marker
+  ("fluid is gone since 2022"); dates spoken as relative events ("after the surgery"). The right place for these is the
+  real-model path (`claude.py`) with its grounding checks, scored on the evaluation harness; this layer is the safety
+  net behind it: whatever the model claims, a code needs the policy's evidence in the words.
+* An undated past-tense imaging result ("The OCT showed fluid") is treated as earlier and not billed; an undated
+  present-tense result ("The OCT shows fluid") is billed (the physician reading a study in the visit). A physician who
+  reads an old scan in the present tense without a date ("This OCT shows fluid", meaning last year's) would be billed.
+* A procedure by a named colleague "today" ("Dr. Patel injected ... today") is held for confirmation, not billed, even
+  when Dr. Patel is the speaking physician's partner in the same practice.
 * The snapshot checksum is not a signature; anyone who can rewrite a snapshot can recompute it.
 * Unversioned (1.0) senders that legitimately re-send an OLD text as the newest version will see it treated as stale;
   senders should use `revision`.

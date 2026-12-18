@@ -49,7 +49,7 @@ In Python:
 | `schema/` | JSON Schema of input 1.2 and output 1.2 (a test checks they match the code). |
 | `transcript.py` | Segment store: duplicates, retries, out-of-order, late corrections, segment revision ordering, provisional text, fragment joining. |
 | `session.py` | Consent state machine (consent, pause, resume, stop, discard, withdraw), thread-safe incremental drafting (generation tokens, atomic snapshots, regeneration), snapshot/restore (whole transcript store + checksum; older snapshots get a blocking issue); `process()` one-shot. |
-| `safety.py` | Clause-level procedure events (done this visit / earlier / by another provider / almost / considered / recommended / scheduled / canceled / declined / conditional; `procedure_event`, `completion_supported_at`) and "study interpreted"; used by the extractor, grounding and billing. |
+| `safety.py` | Clause-level procedure events (done this visit / earlier / by another provider / almost / considered / recommended / scheduled / canceled / declined / conditional; `procedure_event`, `completion_supported_at`, `imaging_event`: earlier / outside / hearsay / counterfactual / comparison); used by the extractor, grounding and billing. |
 | `grounding.py` | Checks every provider fact's value, eye, structure, negation, medication details and time against its quoted clause; unsupported facts are quarantined. |
 | `rules.py`, `lexicon.py` | Simulated per-utterance extractor (keyword rules, labelled as such). |
 | `claude.py` | Real provider extractor (Claude structured outputs, quote verification, paid-call guard). |

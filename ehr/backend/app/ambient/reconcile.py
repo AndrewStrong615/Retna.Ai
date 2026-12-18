@@ -173,6 +173,7 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
         elif n["kind"] == "unversioned_replacement":
             B.issue("transcript_revision", False, f"Segment {n['segment_id']} was replaced without a revision number; the copy "
                     "that arrived last is used.", field=f"ambient.segment.{n['segment_id']}")
+    _reversals(B)
     _quality_issues(B, utts)
     _contradictions(B)
     _omissions(B)
@@ -229,6 +230,42 @@ def _previous_same(B: Builder, f: Fact, sp: str) -> Fact | None:
         if _family(old) == _family(f):
             return old
     return None
+
+
+SAYS_CORRECTION = re.compile(r"\b(wait|scratch that|never ?mind|correction|actually|my mistake|oops|disregard|i misspoke|"
+                             r"let me correct|sorry|i mean|make that|forget that|ignore that)\b", re.I)
+
+
+def _reversals(B: Builder):
+    """A physician-stated completed procedure that the physician LATER says was canceled / not done (same procedure, the
+    same eye or an eye not named) is no longer a completed procedure:
+    - with a spoken correction cue ("Wait, no, the injection was canceled") the earlier statement is superseded;
+    - without one, the two statements disagree: both stay, the earlier one is marked contradicted and a blocking
+      contradiction asks the physician which is true. Either way it can no longer be billed."""
+    later = [f for f in B.facts if f.category == "procedure" and f.status == "active" and f.certainty == "negated"
+             and f.temporality == "current" and f.source == "physician_statement" and not S.past_time(f.text)]
+    for e in B.facts:
+        if not (e.category == "procedure" and e.status == "active" and e.temporality == "completed"
+                and e.source == "physician_statement"):
+            continue
+        order = B.facts.index(e)
+        for n in later:
+            if B.facts.index(n) <= order or n.field != e.field or (n.eye is not None and n.eye != e.eye and "OU" not in (n.eye, e.eye)):
+                continue
+            u = B.fact_utt.get(n.id)
+            i = u.text.find(n.text) if u is not None else -1
+            before = ""
+            if i >= 0:
+                sa, _ = S.sentence_span(u.text, i, i + len(n.text))
+                before = u.text[sa:i + len(n.text)]
+            if SAYS_CORRECTION.search(before):
+                e.status, e.superseded_by = "superseded", n.id
+                n.notes.append(f"replaces the earlier \"{e.text}\" (spoken correction)")
+            else:
+                e.status = "contradicted"
+                B.issue("contradiction", True, f"The {e.field} was said to be done (\"{e.text}\") and later said not to be "
+                        f"(\"{n.text}\"). Confirm which is true; nothing is billed meanwhile.", field=_scribe_field(e), facts=[e, n])
+            break
 
 
 def _quality_issues(B: Builder, utts):
@@ -446,19 +483,17 @@ SIDE = {"OD": "RT", "OS": "LT", "OU": "50"}
 
 
 def _billing(B: Builder, exam: dict) -> scribe.Billing:
-    """Coding SUGGESTION from completed, physician-stated work only; scribe.check() and the biller review it."""
+    """Coding SUGGESTION from completed, physician-stated work only; scribe.check() and the biller review it.
+    One policy for procedures, imaging and diagnoses (`_eligibility`): any doubt withholds the code and keeps the fact."""
     procs, diags, dx = [], [], []
     for f in B.facts:
-        if not IN_NOTE(f):
-            continue
-        # billing eligibility is re-derived from the evidence words (safety.py), not only from the extractor's label:
-        # negated, declined, deferred, conditional, discussed, planned or historical work never becomes a code
-        if f.category == "procedure" and f.temporality == "completed" and f.certainty == "asserted" and f.field in PROC_CODES \
-                and f.eye and _done_this_visit(B, f):
-            code, desc = PROC_CODES[f.field]
-            procs.append(scribe.Code(code=code, description=desc, modifiers=[SIDE[f.eye]]))
-        if f.category == "imaging_interpretation" and f.temporality == "current" and f.certainty == "asserted" \
-                and S.interpretation_supported(f.text):
+        if f.category == "procedure" and f.field in PROC_CODES and f.temporality == "completed":
+            if _eligibility(B, f):
+                code, desc = PROC_CODES[f.field]
+                procs.append(scribe.Code(code=code, description=desc, modifiers=[SIDE[f.eye]]))
+        elif f.category == "imaging_interpretation" and f.temporality == "current":
+            if not _eligibility(B, f):
+                continue
             low = f.text.lower()
             if re.search(r"\boct\b|optical coherence", low):
                 nerve = re.search(r"nerve|rnfl|glaucoma", low)
@@ -471,7 +506,9 @@ def _billing(B: Builder, exam: dict) -> scribe.Billing:
                 continue
             if all(d.code != code[0] for d in diags):
                 diags.append(scribe.Code(code=code[0], description=code[1], modifiers=[]))
-        if f.category == "assessment" and f.temporality == "current" and f.certainty == "asserted":
+        elif f.category == "assessment" and f.temporality == "current":
+            if not _eligibility(B, f):
+                continue
             said = f"{f.text} {(f.field or '').replace('age-related macular degeneration', 'amd')}"
             for pat, (codes, desc) in scribe.DX.items():
                 if re.search(pat, said, re.I):
@@ -484,13 +521,46 @@ def _billing(B: Builder, exam: dict) -> scribe.Billing:
                           procedures=procs, diagnostics=diags, icd10_codes=dx, ncci_flags=[])
 
 
-def _done_this_visit(B: Builder, f: Fact) -> bool:
-    """Re-derive from the utterance words (not the extractor's label) that the procedure was done at this encounter."""
+def _eligibility(B: Builder, f: Fact) -> bool:
+    """THE billing policy. A code is suggested only when ALL of these are supported (a failed one is named in a non-blocking
+    "not suggested for billing" issue, and the fact stays where it belongs in the note):
+      1 it happened        - the physician stated it as asserted, not negated / uncertain / hypothetical / counterfactual;
+      2 this encounter     - the evidence words place it at this visit (not an earlier date, another encounter, a plan);
+      3 right provider     - the physician's own statement, not performed by a named other person or elsewhere;
+      4 not hearsay        - not what the patient / someone else thinks or says happened;
+      5 not reversed       - not later canceled or corrected (the reversal pass marks such facts superseded/contradicted);
+      6 laterality         - procedures carry an eye; 7 no unresolved blocking issue is attached to the fact."""
+    why = []
+    if not IN_NOTE(f):
+        return False                              # not an active physician statement: nothing to say about billing
+    if f.certainty != "asserted":
+        why.append("not stated with certainty")
+    if f.category == "procedure" and not f.eye:
+        why.append("the eye is not stated")
     u = B.fact_utt.get(f.id)
-    if u is None:
-        return False
-    i = u.text.find(f.text)
-    return i >= 0 and S.completion_supported_at(u.text, i, i + len(f.text))
+    i = u.text.find(f.text) if u is not None else -1
+    if i < 0:
+        why.append("the evidence words could not be re-read")
+    elif f.category == "procedure":
+        if not S.completion_supported_at(u.text, i, i + len(f.text)):
+            ev = S.procedure_event(S.clause_context(u.text, i, i + len(f.text)))
+            why.append(ev["note"] if ev and ev["note"] else "the words do not say it was done at this visit")
+    elif f.category == "imaging_interpretation":
+        ev = S.imaging_event(S.clause_context(u.text, i, i + len(f.text)))
+        if not (ev and ev["billable"]):
+            why.append(ev["note"] if ev and ev["note"] else "no stated result of a study of this visit")
+    elif f.category == "assessment":
+        ctx = S.clause_context(u.text, i, i + len(f.text))
+        if S.REPORTED.search(ctx) or S.ELSEWHERE.search(ctx) or S.COUNTERFACTUAL.search(ctx) or S.conditional(ctx):
+            why.append("the diagnosis is hearsay, from elsewhere, conditional or counterfactual")
+    if any(x.blocking and f.id in x.fact_ids for x in B.issues):
+        why.append("an unresolved review item is attached to it")
+    if not why:
+        return True
+    if not any(f.id in x.fact_ids for x in B.issues):       # say it once, unless a review item already explains it
+        B.issue("uncertain", False, f"Not suggested for billing: \"{f.text.strip(' .')}\" ({'; '.join(dict.fromkeys(why))}).",
+                field=_scribe_field(f), facts=[f])
+    return False
 
 
 def _sections(B: Builder) -> Sections:

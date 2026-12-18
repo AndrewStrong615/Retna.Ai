@@ -111,7 +111,8 @@ def check(u_text: str, a: int, b: int, p) -> tuple[dict, list[str]]:
             adj["note"] = f"eye {p.eye} from the AI was removed: the words do not say which eye"
 
     # --- negation
-    if p.certainty == "negated" and not NEGATION.search(ctx) and not NEG_VALUE.search(p.value or ""):
+    ev_neg = cat == "procedure" and (S.procedure_event(ctx) or {}).get("certainty") == "negated"   # canceled, declined, almost...
+    if p.certainty == "negated" and not NEGATION.search(ctx) and not NEG_VALUE.search(p.value or "") and not ev_neg:
         reasons.append("marked negated but the words are not negated")
     if p.certainty == "asserted" and cat in ("exam_finding", "symptom", "assessment", "allergy", "imaging_interpretation") \
             and not NEG_VALUE.search(p.value or ""):
@@ -141,7 +142,7 @@ def check(u_text: str, a: int, b: int, p) -> tuple[dict, list[str]]:
     if t != "hypothetical" and S.conditional(ctx):
         reasons.append(f"{t} but the words are conditional")
     if t in ("current", "completed") and (S.past_time(ctx) or S.HISTORY.search(ctx)) and not S.CURRENT_TIME.search(ctx) \
-            and cat not in ("medical_history", "ocular_history", "family_history"):
+            and cat not in ("medical_history", "ocular_history", "family_history", "imaging_interpretation"):
         reasons.append(f"{t} but the words refer to the past or another provider")
     if cat == "procedure":
         ev = S.procedure_event(ctx)
@@ -154,8 +155,14 @@ def check(u_text: str, a: int, b: int, p) -> tuple[dict, list[str]]:
             reasons.append(f"{t} but the words say it was done before ({ev['note']})")
         adj["span"] = (ctx_a, ctx_b)
     if cat == "imaging_interpretation":
-        if t == "current" and not S.interpretation_supported(ctx):
-            reasons.append("no stated result of a study done today")
+        ev = S.imaging_event(ctx)               # the same classification the rule extractor and billing use
+        if t == "current" and not (ev and ev["temporality"] == "current"):
+            reasons.append("current but the words refer to a past, outside or reported study: " + ev["note"] if ev
+                           else "current but no stated result of a study done at this visit")
+        elif t == "current" and p.certainty == "asserted" and ev and ev["certainty"] == "uncertain":
+            reasons.append("asserted but " + ev["note"])
+        elif t == "historical" and ev and ev["temporality"] == "current":
+            reasons.append("marked historical but the words give a result of this visit")
         adj["span"] = (ctx_a, ctx_b)
     return adj, reasons
 
