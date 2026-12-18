@@ -35,6 +35,18 @@ def eyes_in(text: str) -> list[tuple[int, int, str]]:
     return [(m.start(), m.end(), eye_of_match(m)) for m in EYE_RE.finditer(text)]
 
 
+_NEG_EYE = re.compile(r"\b(?:not|no|never|isn'?t|wasn'?t|didn'?t|don'?t|wouldn'?t)\b(?:\s+\w+){0,2}\s*$", re.I)
+
+
+def split_eyes(text: str) -> tuple[set[str], set[str]]:
+    """(eyes named, eyes named only to say they are NOT meant): "not the left eye, the right eye" -> ({OD}, {OS}).
+    A negated eye is never a target: it excludes an eye, it does not say which one was meant."""
+    pos, neg = set(), set()
+    for a, b, eye in eyes_in(text):
+        (neg if _NEG_EYE.search(text[max(0, a - 30):a]) else pos).add(eye)
+    return pos, neg
+
+
 def one_eye(text: str) -> str | None:
     found = {e for *_, e in eyes_in(text)}
     if not found:

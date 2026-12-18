@@ -143,7 +143,7 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
                      temporality=rf.temporality, medication=med, evidence=ev, notes=notes)
             if u.incomplete:
                 f.notes.append("sentence was not finished")
-            if sig.corrects_previous and sp != "unknown":
+            if sig.corrects_previous and sp != "unknown" and not (f.certainty == "negated" and f.category in ("procedure", "order", "prescription")):
                 prev = _previous_same(B, f, sp)
                 if prev is not None:
                     prev.status, prev.superseded_by = "superseded", f.id
@@ -152,7 +152,8 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
         # corrections and withdrawals ("sorry, the left eye", "that was canceled"): found in the words, applied to the
         # event they are about (events.py), after this utterance's own facts exist so an earlier sentence can be the target
         corrs = events.detect(u.text, [(rf.a, rf.b) for rf in ex.facts])
-        if sig.eye_correction and not any(c.kind in ("eye", "flip") for c in corrs):
+        if sig.eye_correction and not any(c.kind in ("eye", "flip", "not_eye") for c in corrs) \
+                and sig.eye_correction not in L.split_eyes(u.text)[1]:
             corrs.append(events.Correction("eye", 0, len(u.text), eye=sig.eye_correction, cue=True))     # provider's signal
         if corrs:
             events.apply(B, u, sp, corrs)
@@ -217,6 +218,9 @@ def _previous_same(B: Builder, f: Fact, sp: str) -> Fact | None:
     for old in reversed(B.facts):
         if old.status == "superseded" or B.fact_speaker.get(old.id) != sp or old.category != f.category:
             continue
+        if f.category in ("procedure", "prescription", "order", "imaging_interpretation", "medication") \
+                and old.eye in ("OD", "OS") and f.eye in ("OD", "OS") and old.eye != f.eye:
+            continue          # a treatment or study in the other eye is another event (a symptom's eye can be self-corrected)
         if _family(old) == _family(f):
             return old
     return None
@@ -317,17 +321,7 @@ def _contradictions(B: Builder):
             f.status = "contradicted"
         B.issue("contradiction", True, "Different follow-up intervals were said: " + "; ".join(f"\"{f.text}\"" for f in fus),
                 field="follow_up", facts=fus)
-    # prescriptions: one drug, different eyes or directions
-    rx: dict[str, list[Fact]] = {}
-    for f in B.active("prescription"):
-        if f.temporality != "hypothetical" and f.source == "physician_statement":
-            rx.setdefault(f.medication.name, []).append(f)
-    for name, fs in rx.items():
-        if len({(f.eye, _norm(f.medication.sig)) for f in fs}) > 1:
-            for f in fs:
-                f.status = "contradicted"
-            B.issue("contradiction", True, f"{name}: said with different eyes or directions: " + "; ".join(f"\"{f.text}\"" for f in fs),
-                    field=f"medications[{name}]", facts=fs)
+    # (prescriptions: one drug said twice with different directions or eyes is decided in events.merge_repeats)
     # symptoms: the same complaint for different eyes, or present and denied
     sy: dict[str, list[Fact]] = {}
     for f in B.active("symptom"):
@@ -405,7 +399,8 @@ def _scribe_result(B: Builder, utts):
     if assess:
         exam["assessment_text"] = "; ".join(dict.fromkeys(events.display(B, f) for f in assess))
     plan_cats = ("order", "procedure", "prescription", "follow_up", "patient_instruction")
-    plan = [f for f in B.facts if IN_NOTE(f) and (f.category in plan_cats or (f.category == "medication" and f.medication
+    plan = [f for f in B.facts if IN_NOTE(f) and not (f.certainty == "negated" and f.category in ("procedure", "order", "prescription"))
+            and (f.category in plan_cats or (f.category == "medication" and f.medication
                                                                                and f.medication.action in ("stop", "change")))]
     if plan:
         exam["plan_text"] = "; ".join(dict.fromkeys(events.display(B, f) for f in plan))

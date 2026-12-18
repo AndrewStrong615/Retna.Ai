@@ -79,6 +79,13 @@ reconciled the same way:
   No code-only dedup: right and left, and different procedures, are kept.
 * **Derived text**: plan / assessment / order titles use the physician's words only while they still describe the resolved fact,
   else a plain description from the resolved fields. Transcript segments in a revision conflict withhold billing for facts resting on them.
+* **Round 6 additions**: a negated eye ("not the left eye") is never a target; it holds the event. "Wrong patient" holds every
+  billable event and prescription of the visit (blocking, evidence kept, nothing moved to another chart). A correction that points
+  back ("that injection was last week", "the right eye injection was last week") is resolved against the original event, and the
+  extractor's own fact of that sentence is dropped. Imaging statements of one eye compare polarity and finding words (repeat /
+  another finding / contradiction: both held). Prescriptions compare action, frequency, dose, duration (repeat / refinement /
+  conflict: both held, no draft; a spoken correction replaces). A retraction covers only the eye it names; a denial that names no
+  eye over two eyes is held.
 
 ## Snapshot / restore (1.2)
 

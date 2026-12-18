@@ -685,7 +685,8 @@ def extract(speaker: str, text: str) -> Extraction:
             n = len(out)
             _exam(text, sa, sb, out, ctx_struct, ctx_eye, note)
             if len(out) == n:
-                e = L.one_eye(sent)
+                pos_eyes, _neg_eyes = L.split_eyes(sent)       # "not the left eye" names no eye to use
+                e = L.one_eye(sent) if len(pos_eyes) == 1 and not _neg_eyes else None
                 if e and len(sent.split()) <= 10 and not structure_at(sent):
                     if cm or sig.corrects_previous or re.search(r"\b(that was|it'?s|i mean|not the)\b", sent, re.I):
                         sig.eye_correction = e

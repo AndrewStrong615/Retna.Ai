@@ -138,6 +138,41 @@ Simulated results show the mechanics, NOT clinical accuracy. Limits: the correct
 English and finite; the nearest-statement rule holds rather than guesses, so a real clinic will see more clarification
 prompts than a perfect reader would; a real model's fact boundaries (what it calls one event) are unmeasured.
 
+## Sixth review (2026-12-18): negated eyes, historical / wrong-patient corrections, contradictions, bilateral retractions
+
+Root causes (3251bbf): `detect()` read "not the left eye" as the eye to use and `_previous_same` replaced a prescription or
+procedure of the OTHER eye; a correction pointing back with a noun ("that injection was last week") was skipped because the
+extractor had already made a fact of the sentence; "wrong patient" had no handler; `merge_repeats` keyed imaging and
+prescriptions on name and eye only, so a contradicting or different-dose second statement was merged as a "repeat" and
+silently dropped; a spoken-correction cue on a negated procedure superseded the latest same-family fact whatever its eye,
+and the retraction then hit the wrong eye.
+
+Change (events.py, reconcile.py, lexicon.split_eyes, rules.py focus guard): negated eyes are never targets (the event is held,
+blocking); references with a noun and eye ("the right eye injection was last week") resolve against the original event and the
+extractor's own fact of the correcting sentence is dropped; wrong patient holds every billable event and prescription of the
+visit, keeps the evidence, moves nothing; imaging results compare polarity and finding words (repeat / another finding / contradiction);
+prescriptions compare action, frequency, dose and duration in canonical tokens ("nightly" = "at bedtime"): repeat, refinement,
+or conflict (both held, no draft) unless the second is a spoken correction; a retraction only covers the eye it names, and an
+unspecific one over two eyes is held. The old per-drug check in `_contradictions` was removed (one mechanism).
+
+| Reproduction | Before (3251bbf) | After |
+|---|---|---|
+| injection OD + "Sorry, not the left eye." | 67028-LT | held, blocking, nothing billed |
+| ... "not the right eye." | 67028-RT, no warning | held, blocking |
+| injection + "Actually, that injection was last week." | billable today | history, not billed |
+| injection + "Sorry, wrong patient." | active, billed | held with the evidence, blocking, not billed |
+| OCT fluid OD + OCT no fluid OD | merged, 92134 | both held, blocking contradiction, no code |
+| latanoprost OD nightly + OD twice daily | second dropped silently | both held, blocking, no draft |
+| OD + OS injection + "did not inject the right eye" | both removed | OS kept (67028-LT) |
+
+Tests: `test_review_round6.py` 48 tests (rules + fake provider, paraphrases, same / separate segment, incremental, restore,
+positive controls); on 3251bbf 35 fail / 13 pass, now all pass. Ambient 401, full backend 805. Bench (same machine): one-shot p50
+2.13 (1e65014) -> 2.25 (3251bbf) -> 2.44 ms, p95 4.32 -> 4.70 -> 5.07; live incremental p50 0.97 -> 1.04 -> 1.12 ms.
+Limits: a negated eye always holds (even when it is consistent with the stated eye: "sorry" + "not the left" is read as doubt);
+wrong patient holds all procedures / studies / prescriptions of the visit because the scope is unknown; exam findings are not
+held by it (the issue asks for a check of the whole note); the sig vocabulary and the finding-word comparison for imaging are
+English and finite, and a real model's wording will need measuring; nothing here shows clinical accuracy.
+
 ## Known limitations
 
 * The safety and grounding rules are wording rules. They err toward "not completed / not supported": legitimate work
