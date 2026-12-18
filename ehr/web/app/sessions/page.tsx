@@ -29,21 +29,25 @@ export default function Sessions() {
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); load(); }   // e.g. already ended elsewhere: show the real list
   };
   return (
-    <Shell title="Sessions">
+    <Shell crumb={<><span>Settings</span><span aria-hidden="true">›</span><b>Sessions</b></>}>
+      <div style={{ maxWidth: 860 }}>
+      <div className="ph"><div><h1>Where you're signed in</h1><div className="sub">A session ends after a period without activity, or at the end time shown, whichever comes first. Ending one signs that device out at once.</div></div>
+        <div className="r"><button onClick={() => { setMsg(null); void load(); }}>Refresh list</button>
+          <button onClick={() => confirm("Sign out of every device, including this one?") && signOut(true)}>Sign out everywhere</button></div></div>
       <Msg m={msg} />
-      <div className="card">
-        <p className="muted">Where you are signed in. A session ends after a period without activity, or at the end time shown, whichever comes first.</p>
-        {rows === null && !msg && <p className="muted">Loading…</p>}
-        {rows?.length === 0 && <p className="muted">No open sessions.</p>}
+      <div className="qlist">
+        {rows === null && !msg && <p className="empty">Loading…</p>}
+        {rows?.length === 0 && <p className="empty">No open sessions.</p>}
         {rows?.map((s) => (
-          <div key={s.session_id} className="row item">
-            <span style={{ flex: 1 }}>{s.user_agent || "Unknown browser"} {s.current && <span className="chip">this device</span>}
-              <div className="muted">Signed in {when(s.created_at)} · last active {when(s.last_activity_at)} · ends by {when(s.absolute_expires_at)}</div></span>
-            <button onClick={() => end(s)}>{s.current ? "Sign out" : "End session"}</button>
+          <div key={s.session_id} className="li">
+            <span className="devico" aria-hidden="true">{/iPad|iPhone|Android|Mobile/.test(s.user_agent ?? "") ? "▯" : "▭"}</span>
+            <div style={{ flex: 1, minWidth: 0 }}><b>{s.user_agent || "Unknown browser"}</b> {s.current && <span className="pill ok">this device</span>}
+              <div className="m">Signed in {when(s.created_at)} · last active {when(s.last_activity_at)} · ends by {when(s.absolute_expires_at)}</div></div>
+            <div className="r"><button className="mini" onClick={() => end(s)}>{s.current ? "Sign out" : "End session"}</button></div>
           </div>))}
       </div>
-      <button onClick={() => { setMsg(null); void load(); }}>Refresh list</button>{" "}
-      <button className="big" onClick={() => confirm("Sign out of every device, including this one?") && signOut(true)}>Sign out everywhere</button>
+      <div className="callout bl" style={{ marginTop: 18 }}>Two-factor sign-in is on for every account. Changing your password or authenticator signs out all your devices.</div>
+      </div>
     </Shell>
   );
 }

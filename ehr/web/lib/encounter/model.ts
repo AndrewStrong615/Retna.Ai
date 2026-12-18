@@ -25,7 +25,7 @@ export const BLOCKING = ["uncertain", "contradiction", "unsupported", "lateralit
 export const itemId = (i: Item) => `${i.kind}:${i.field ?? "-"}`;
 export const isEmpty = (v: unknown) => v == null || v === "";
 export const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-export const KIND_WORDS: Record<string, string> = { uncertain: "Unclear", contradiction: "Contradiction", unsupported: "Not dictated", laterality: "Check eye" };
+export const KIND_WORDS: Record<string, string> = { uncertain: "Unclear", contradiction: "Mismatch", alert: "Safety", allergy: "Safety", unsupported: "Not dictated", laterality: "Check eye" };
 
 export function ageOn(dob: string, on = new Date()): number | null {
   const d = /^(\d{4})-(\d{2})-(\d{2})/.exec(dob ?? "");

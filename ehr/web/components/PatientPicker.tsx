@@ -36,7 +36,7 @@ export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patie
   );
 
   return (
-    <div className="list">
+    <div className="picker">
       <div className="row">
         <input style={{ flex: 1, minWidth: 220 }} placeholder="Search: last name, 'last, first' or YYYY-MM-DD" value={q}
           onChange={(e) => setQ(e.target.value)} aria-label="Search patients" />
@@ -67,12 +67,15 @@ export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patie
           <button className="primary" disabled={!form.first_name || !form.last_name || !form.dob} onClick={() => register()}>Register</button>
         </div>
       )}
-      {rows.map((p) => (
-        <button key={p.patient_id} onClick={() => onPick(p)}>
-          <span>{p.last_name}, {p.first_name} <span className="muted">DOB {p.dob}</span></span><span>{action}</span>
-        </button>
-      ))}
-      {q.trim() && rows.length === 0 && <p className="muted">No match. Use New patient to register.</p>}
+      {rows.length > 0 && <div className="qlist" style={{ marginTop: 12 }}>
+        {rows.map((p) => (
+          <button key={p.patient_id} className="li" onClick={() => onPick(p)}>
+            <span className="pav sm" aria-hidden="true">{p.first_name[0]}{p.last_name[0]}</span>
+            <span><b>{p.last_name}, {p.first_name}</b> <span className="m">· DOB <span className="mono">{p.dob}</span></span></span>
+            <span className="r"><span className="pill dark">{action}</span></span>
+          </button>
+        ))}</div>}
+      {q.trim() && rows.length === 0 && <p className="muted" style={{ marginTop: 10 }}>No match. Use New patient to register.</p>}
     </div>
   );
 }

@@ -3,16 +3,18 @@
 // - left sidebar with the role's areas only, each with a live count (patients ready, open tasks),
 //   so the doctor sees "what is waiting for me" without opening anything; on narrow screens it
 //   becomes a bottom tab bar (iPad portrait / phone);
-// - one search box (Ctrl K or "/" from anywhere): patients by name or DOB, today's visits, pages.
+// - one search box (Ctrl K or "/" from anywhere): patients by name or DOB, today's visits, pages;
+// - 2026-12-18 redesign ("Focus + Paper", from Linear / Notion on Mobbin): under the menu, today's patients as a
+//   timeline (time, name, reason, status dot; the open one dark), J / K jump to the next / previous one.
 import { useEffect, useRef, useState } from "react";
 import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
 
 // Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
 const ICON: Record<string, string> = {
-  "/worklist": "M4 5h16M4 12h16M4 19h10",
-  "/schedule": "M5 4h14v16H5zM5 9h14M9 2v4M15 2v4",
+  "/worklist": "M4 6h16M4 12h16M4 18h10",
+  "/schedule": "M5 5h14v15H5zM5 10h14M9 3v4M15 3v4",
   "/patients": "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6",
-  "/tasks": "M5 12l4 4L19 6",
+  "/tasks": "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2",
   "/claims": "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
   "/reports": "M4 20V10M10 20V4M16 20v-7M22 20H2",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5",
@@ -21,14 +23,20 @@ export const Icon = ({ d, size = 20 }: { d: string; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICON[d] ?? d} /></svg>
 );
 
+const ROLE_NAME: Record<Role, string> = { provider: "Provider", technician: "Technician", frontdesk: "Front desk", biller: "Biller", admin: "Admin" };
+// "Dr. Demo Provider" -> "DP": first letters of the first two words after a title.
+const initials = (n: string) => n.replace(/^(Dr|Mr|Ms|Mrs)\.?\s+/i, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 const ready = (e: any) => !["signed", "billed"].includes(e.status) && !!e.intake_done_at;
 const waiting = (e: any) => !["signed", "billed"].includes(e.status) && !e.intake_done_at;
 
-export function Shell({ title, children, wide }: { title?: string; children: React.ReactNode; wide?: boolean }) {
+// crumb: the grey line above the white sheet (defaults to the page title or the menu name); right: small status at its end.
+export function Shell({ title, children, wide, crumb, right }: { title?: string; children: React.ReactNode; wide?: boolean; crumb?: React.ReactNode; right?: React.ReactNode }) {
   const [me, setMe] = useState<Role | null>(null);
+  const [name, setName] = useState("");
   const [here, setHere] = useState("");
   const [count, setCount] = useState<Record<string, number>>({});
   const [find, setFind] = useState(false);
+  const [encs, setEncs] = useState<any[]>([]);
   // "checking": asking the server; "down": the server could not say whether the session is valid (outage, network,
   // timeout): no page content is shown and nobody is signed out; "ok": the server confirmed it.
   const [state, setState] = useState<"checking" | "down" | "ok">("checking");
@@ -39,7 +47,9 @@ export function Shell({ title, children, wide }: { title?: string; children: Rea
   // (that promise never settles); 503, network failure or no answer throws, which here means "down".
   const verify = async (): Promise<Role | null> => {
     try {
-      return (await api<{ role: Role }>("/auth/me")).role;
+      const r = await api<{ role: Role; full_name?: string | null }>("/auth/me");
+      setName(r.full_name ?? "");
+      return r.role;
     } catch {
       return null;
     }
@@ -66,50 +76,111 @@ export function Shell({ title, children, wide }: { title?: string; children: Rea
       setState("ok");
       // Counts on the sidebar: what is waiting for THIS role. Refreshed every 20 s, as background requests (a screen
       // left open does not keep the session alive).
+      const has = (h: string) => NAV[r].some(([x]) => x === h);
+      const day = new Date().toLocaleDateString("en-CA");   // YYYY-MM-DD, local
       const load = () => Promise.all([
-        NAV[r].some(([h]) => h === "/worklist") ? api<any[]>("/encounters", { background: true }).catch(() => []) : Promise.resolve([]),
+        has("/worklist") ? api<any[]>("/encounters", { background: true }).catch(() => []) : Promise.resolve([]),
         api<any[]>("/tasks", { background: true }).catch(() => []),
-      ]).then(([encs, tasks]) => setCount({ "/worklist": encs.filter(r === "technician" ? waiting : ready).length, "/tasks": tasks.length }));
+        has("/claims") ? api<any[]>("/claims", { background: true }).catch(() => []) : Promise.resolve([]),
+        has("/schedule") ? api<any[]>(`/appointments?day=${day}`, { background: true }).catch(() => []) : Promise.resolve([]),
+      ]).then(([encs, tasks, claims, appts]) => (setEncs(encs), setCount({
+        "/worklist": encs.filter(r === "technician" ? waiting : ready).length, "/tasks": tasks.length,
+        "/claims": claims.filter((c) => c.clearinghouse_status === "review").length,
+        "/schedule": appts.filter((a) => a.status === "scheduled").length,
+      })));
       load();
       t = setInterval(load, 20000);
     })();
     const key = (e: KeyboardEvent) => {
       const typing = /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName);
       if ((e.key === "k" && (e.ctrlKey || e.metaKey)) || (e.key === "/" && !typing)) { e.preventDefault(); setFind(true); }
+      else if ((e.key === "j" || e.key === "k") && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) jump.current(e.key === "j" ? 1 : -1);
     };
     addEventListener("keydown", key);
     return () => { if (t) clearInterval(t); removeEventListener("keydown", key); };
   }, []);
 
+  // Today's visits for the sidebar, in check-in order. A technician opens the intake screen of an unsigned visit.
+  const tech = me === "technician";
+  const today = [...encs].sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  const openId = typeof window === "undefined" ? "" : new URLSearchParams(location.search).get("id") ?? "";
+  const pathOf = (e: any) => (tech && !["signed", "billed"].includes(e.status) ? "/intake?id=" : "/visit?id=") + e.encounter_id;
+  const jump = useRef<(d: number) => void>(() => {});
+  jump.current = (d) => {
+    if (!today.length) return;
+    const n = today.findIndex((e) => e.encounter_id === openId);
+    const k = n < 0 ? (d > 0 ? 0 : today.length - 1) : n + d;
+    if (k >= 0 && k < today.length) go(pathOf(today[k]));
+  };
+  const time = (s: string) => (s ? new Date(s).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "") : "");
+  const dotOf = (e: any) => (["signed", "billed"].includes(e.status) ? "done" : e.intake_done_at ? "ready" : "intake");
+  // the red "now" line goes before the first visit checked in after this moment
+  const nowAt = today.findIndex((e) => new Date(e.created_at).getTime() > Date.now());
+  // the patient waiting for THIS role (provider: intake done; technician: intake not done), longest-checked-in first
+  const next = me === "provider" || me === "technician" ? today.find(tech ? waiting : ready) : undefined;
+  const mins = (e: any) => { const t = tech ? e.created_at : e.intake_done_at; return t ? Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000)) : null; };
+  const seen = today.filter((e) => ["signed", "billed"].includes(e.status)).length;
+  const stateOf = (e: any) => (["signed", "billed"].includes(e.status) ? "signed" : e.intake_done_at ? "ready for doctor" : "in intake");
+
   return (
     <div className="app">
       <nav className="side" aria-label="Main">
-        <b className="brand">Aetheris</b>
-        <button className="find" onClick={() => setFind(true)}><Icon d="search" /> <span>Search</span> <kbd>Ctrl K</kbd></button>
+        <b className="brand"><span className="logo" aria-hidden="true" />Aetheris Eye Clinic</b>
+        <button className="find" onClick={() => setFind(true)}><Icon d="search" size={14} /> <span>Search or jump to…</span> <kbd>Ctrl K</kbd></button>
         {me && NAV[me].map(([href, label]) => (
           <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
-            <Icon d={href} /> <span>{label}</span>{count[href] ? <em aria-label={`${count[href]} waiting`}>{count[href]}</em> : null}
+            <Icon d={href} size={16} /> <span>{label}</span>{count[href] ? <em aria-label={`${count[href]} waiting`}>{count[href]}</em> : null}
           </a>
         ))}
-        <span className="grow" />
-        <div className="who">
-          {me && <span className="muted">Role: {me === "frontdesk" ? "front desk" : me}</span>}
-          {DEMO && <button className="link demo-reset" onClick={() => confirm("Reset the demo to its starting patients?") && (localStorage.removeItem("aetheris-demo-v2"), location.reload())}>Reset demo</button>}
-          {!DEMO && <a href={link("/sessions")} className={here === "/sessions" ? "on" : ""}>Sessions</a>}
-          <button className="link" onClick={() => signOut()}>Sign out</button>
-        </div>
-      </nav>
-      <main className={wide ? "wide" : ""}>
-        {state === "ok" ? <>{title && <h1>{title}</h1>}{children}</> : state === "checking" ? (
-          <p className="muted" role="status">Checking your session…</p>
-        ) : (
-          <div className="msg bad" role="alert">
-            <p><b>Cannot reach the server to check your session.</b> You are still signed in; nothing is shown until the
-              session is confirmed. Check the connection and try again.</p>
-            <button onClick={retry} disabled={trying}>{trying ? "Checking…" : "Try again"}</button>
+        {next && next.encounter_id !== openId && (
+          <a className="upnext" href={link(pathOf(next))} data-testid="side-next">
+            <small>{tech ? "Next for intake" : "Up next"}{mins(next) != null && ` · waiting ${mins(next)} min`}</small>
+            <b>{next.last_name}, {next.first_name}</b><span>{next.chief_complaint || "visit"}</span><i aria-hidden="true">Open →</i>
+          </a>)}
+        {today.length > 0 && (
+          <div className="day" aria-label="Today's patients">
+            <div className="dayh"><b>{new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}</b>
+              <span>{seen} of {today.length} signed</span></div>
+            <div className="dayprog" role="img" aria-label={`${seen} of ${today.length} visits signed`}><i style={{ width: `${(100 * seen) / today.length}%` }} /></div>
+            {today.map((e, n) => (
+              <div key={e.encounter_id}>
+                {n === nowAt && <div className="nowline" aria-hidden="true">{time(new Date().toISOString())}</div>}
+                <a href={link(pathOf(e))} className={"slot " + (e.encounter_id === openId ? "cur" : dotOf(e) === "done" ? "done" : "")}
+                  aria-current={e.encounter_id === openId ? "page" : undefined}>
+                  <span className="tm">{time(e.created_at)}</span>
+                  <span><b>{e.last_name}, {e.first_name}</b><small>{[e.chief_complaint, stateOf(e)].filter(Boolean).join(" · ")}</small></span>
+                  <i className={"sdot " + dotOf(e)} title={stateOf(e)} aria-label={stateOf(e)} />
+                </a>
+              </div>
+            ))}
           </div>
         )}
-      </main>
+        <span className="grow" />
+        <p className="keys" aria-label="Keyboard shortcuts"><kbd>Ctrl K</kbd> search{today.length > 0 && <> · <kbd>J</kbd> <kbd>K</kbd> next / previous patient</>}</p>
+        <div className="who">
+          {me && <span className="me" title={ROLE_NAME[me]}><span className="av" aria-hidden="true">{initials(name) || me.slice(0, 2)}</span>
+            <span>{name || ROLE_NAME[me]}</span>{name && <span className="sr"> · {ROLE_NAME[me]}</span>}</span>}
+          <span className="whoacts">
+            {DEMO && <button className="link demo-reset" onClick={() => confirm("Reset the demo to its starting patients?") && (localStorage.removeItem("aetheris-demo-v2"), location.reload())}>Reset demo</button>}
+            {!DEMO && <a href={link("/sessions")} className={here === "/sessions" ? "on" : ""}>Sessions</a>}
+            <button className="link" onClick={() => signOut()}>Sign out</button>
+          </span>
+        </div>
+      </nav>
+      <div className="pane">
+        <div className="topbar"><span className="crumb">{crumb ?? <b>{title ?? (me && NAV[me].find(([h]) => h === here)?.[1]) ?? ""}</b>}</span>{right && <span className="tr">{right}</span>}</div>
+        <main className={wide ? "wide" : ""}>
+          {state === "ok" ? <>{title && <h1>{title}</h1>}{children}</> : state === "checking" ? (
+            <p className="muted" role="status">Checking your session…</p>
+          ) : (
+            <div className="msg bad" role="alert">
+              <p><b>Cannot reach the server to check your session.</b> You are still signed in; nothing is shown until the
+                session is confirmed. Check the connection and try again.</p>
+              <button onClick={retry} disabled={trying}>{trying ? "Checking…" : "Try again"}</button>
+            </div>
+          )}
+        </main>
+      </div>
       {find && me && <Find me={me} close={() => setFind(false)} />}
     </div>
   );
@@ -149,7 +220,7 @@ function Find({ me, close }: { me: Role; close: () => void }) {
               if (e.key === "ArrowDown") { e.preventDefault(); setI((i + 1) % Math.max(items.length, 1)); }
               if (e.key === "ArrowUp") { e.preventDefault(); setI((i - 1 + items.length) % Math.max(items.length, 1)); }
               if (e.key === "Enter") pick(i);
-            }} />
+            }} /><kbd>esc</kbd>
         </div>
         <div className="results" role="listbox">
           {items.length === 0 && <p className="muted">{s ? "No match. Patients are found by last name, \"last, first\" or date of birth." : "Type to search."}</p>}
@@ -157,12 +228,14 @@ function Find({ me, close }: { me: Role; close: () => void }) {
             <div key={it.group + it.path}>
               {(n === 0 || items[n - 1].group !== it.group) && <h3>{it.group}</h3>}
               <button role="option" aria-selected={n === i} className={n === i ? "on" : ""} onMouseEnter={() => setI(n)} onClick={() => pick(n)}>
-                <span>{it.label}</span> <span className="muted">{it.sub}</span>
+                {it.group !== "Go to" ? <span className="pav sm" aria-hidden="true">{it.label.split(", ").reverse().map((x) => x[0]).join("")}</span> : <span className="muted">→</span>}
+                <span><b>{it.label}</b> {it.sub && <span className="muted sm">· {it.sub}</span>}</span>
+                {n === i && <kbd className="go">↵ open</kbd>}
               </button>
             </div>
           ))}
         </div>
-        <p className="muted hint">↑ ↓ to move · Enter to open · Esc to close</p>
+        <p className="muted hint"><span>↑↓ move</span><span>↵ open</span><span>esc close</span><span style={{ marginLeft: "auto" }}>type a DOB as YYYY-MM-DD</span></p>
       </div>
     </div>
   );

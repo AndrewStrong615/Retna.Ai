@@ -39,9 +39,9 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok', 
   ok(await page.locator('button:has-text("Review & sign")').isDisabled(), 'sign disabled before any note');
   await page.fill('textarea', DICT);
   await page.click('button:has-text("Finish: structure note")');
-  await page.waitForSelector('text=Needs your review');
+  await page.waitForSelector('[data-testid=review-title]:has-text("Needs you")');
   await page.screenshot({ path: `${SHOTS}/desktop_2_review.png` });
-  ok(await page.locator('text=Examination').count() > 0 && await page.locator('text=Optic nerve').count() > 0, 'examination table shown');
+  ok(await page.locator('[data-testid=exam] h2:has-text("Exam")').count() > 0 && await page.locator('text=Optic nerve').count() > 0, 'examination table shown');
   ok(await page.locator('button:has-text("Review & sign")').isDisabled(), 'sign disabled with open review items');
   // editing a flagged field does not clear it
   const before = await page.locator('text=/items? to resolve before signing/').first().innerText();
@@ -77,7 +77,7 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok', 
     await p.locator('button:has-text("Synthetic")').first().click();
     await p.waitForSelector('button:has-text("Finish: structure note")').catch(async e => { await p.screenshot({ path: `${SHOTS}/dbg_${name}.png` }); throw e; });
     await p.fill('textarea', DICT); await p.click('button:has-text("Finish: structure note")');
-    await p.waitForSelector('text=Needs your review');
+    await p.waitForSelector('[data-testid=review-title]:has-text("Needs you")');
     const w = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     ok(w <= 1, name + ': no horizontal overflow');
     await p.screenshot({ path: `${SHOTS}/${name}.png` });
@@ -85,7 +85,7 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok', 
   }
 
   // ---- other roles still reach their pages
-  const roles = { frontdesk: 'text=Book appointment', technician: 'text=Role: technician', biller: 'text=Claims', admin: 'text=Reports' };
+  const roles = { frontdesk: 'text=Book appointment', technician: '.side .me:has-text("Technician")', biller: 'text=Claims', admin: 'text=Reports' };
   const q = await ctxFor({ width: 1366, height: 900 });
   for (const [r, sel] of Object.entries(roles)) {
     await login(q, r);

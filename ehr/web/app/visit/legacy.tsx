@@ -413,7 +413,7 @@ export default function Visit() {
   const signedNote = [...(enc.notes ?? [])].reverse().find((n: any) => n.kind === "signed");
 
   return (
-    <Shell wide>
+    <Shell wide crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b><span aria-hidden="true">›</span><span>Visit note</span></>}>
       {/* A. Patient header: identity, status, allergies, alerts, technician measurements */}
       <div className="card banner">
         <div className="row between">

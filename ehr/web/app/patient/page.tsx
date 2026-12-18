@@ -38,34 +38,57 @@ export default function Chart() {
 
   const F: [string, string][] = [["phone", "Phone"], ["email", "Email"], ["address_line", "Address"], ["city", "City"], ["state", "State"], ["zip", "ZIP"],
     ["emergency_contact", "Emergency contact"], ["insurance_payer_id", "Payer ID"], ["insurance_member_id", "Member ID"]];
+  // eye pressure over time, from the signed notes (each signed note keeps its findings)
+  const iop = p.notes.filter((n: any) => n.kind === "signed" && (n.content?.findings?.iop_od != null || n.content?.findings?.iop_os != null))
+    .map((n: any) => ({ at: String(n.created_at), od: Number(n.content.findings.iop_od), os: Number(n.content.findings.iop_os) }))
+    .sort((a: any, b: any) => a.at.localeCompare(b.at));
+  const age = p.dob ? Math.floor((Date.now() - new Date(p.dob).getTime()) / 3.15576e10) : null;
+  const open = p.tasks.filter((t: any) => t.status === "open");
+  const ins = p.eligibility?.[0];
+  const line = (k: "od" | "os") => {
+    const pts = iop.map((x: any, i: number) => [10 + (580 * i) / Math.max(iop.length - 1, 1), 110 - (Math.min(Math.max(x[k], 5), 35) - 5) * 3.3]).filter(([, y]: number[]) => !isNaN(y));
+    return pts.map((q: number[]) => q.join(",")).join(" ");
+  };
   return (
-    <Shell wide>
-      <div className="card">
-        <div className="row between">
-          <div><h1 style={{ margin: 0 }}>{p.last_name}, {p.first_name}</h1>
-            <span className="muted">DOB {p.dob} · sex {p.sex ?? "U"} · ID {String(p.patient_id).slice(0, 8)}</span></div>
-          <button onClick={() => setEdit(edit ? null : Object.fromEntries(F.map(([k]) => [k, p[k] ?? ""])))}>{edit ? "Cancel" : "Edit details"}</button>
+    <Shell wide crumb={<><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>{p.last_name}, {p.first_name}</b></>}
+      right={<button className="mini" onClick={() => setEdit(edit ? null : Object.fromEntries(F.map(([k]) => [k, p[k] ?? ""])))}>{edit ? "Cancel" : "Edit details"}</button>}>
+      <div className="chartlay"><div style={{ minWidth: 0 }}>
+        <div className="who2p"><span className="pav" aria-hidden="true">{p.first_name?.[0]}{p.last_name?.[0]}</span>
+          <div><h1 className="nm">{p.last_name}, {p.first_name}</h1>
+            <div className="meta">{age != null && `${age} y · `}sex {p.sex ?? "U"} · DOB {p.dob}{p.phone ? ` · ${p.phone}` : ""} · ID {String(p.patient_id).slice(0, 8)}</div></div></div>
+        <div className="tags">
+          {p.allergies.map((x: any) => <span key={x.allergy_id} className="chip bad">Allergy · {x.substance}{x.reaction ? ` (${x.reaction})` : ""}</span>)}
+          {p.problems.filter((x: any) => x.status === "active").map((x: any) => <span key={x.problem_id} className="chip">{x.description}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.code ? ` · ${x.code}` : ""}</span>)}
+          {p.medications.filter((x: any) => x.status === "active").map((x: any) => <span key={x.med_id} className="chip">{x.name}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.sig ? ` ${x.sig}` : ""}</span>)}
         </div>
-        {!edit ? <p className="muted">{F.filter(([k]) => p[k]).map(([k, l]) => `${l}: ${p[k]}`).join(" · ") || "No contact details yet."}</p> : (
-          <><div className="grid" style={{ marginTop: 10 }}>{F.map(([k, l]) => <label key={k}>{l}<input value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></label>)}</div>
-            <p /><button className="primary" onClick={saveDemo}>Save</button></>)}
-      </div>
-      <Msg m={msg} />
-      <div className="split">
-        <aside className="card"><ChartLists pid={id} lists={p} onChange={load} /></aside>
-        <div>
-          {p.tasks.filter((t: any) => t.status === "open").length > 0 && (
-            <div className="card"><h2>Open items</h2>
-              {p.tasks.filter((t: any) => t.status === "open").map((t: any) => <div key={t.task_id} className="item"><span className="chip">{t.kind}</span> {t.title} <span className="src">{t.role}{t.due_on ? ` · due ${t.due_on}` : ""}</span></div>)}</div>)}
-          {p.recalls.length > 0 && <div className="card"><h2>Recalls</h2>
-            {p.recalls.map((r: any) => <div key={r.recall_id} className="item">Due {r.due_on} · {r.reason} <span className="pill">{r.status}</span></div>)}</div>}
-          {p.imaging && <div className="card"><ImagingPanel pid={id} canUpload={["provider", "technician"].includes(role() ?? "")} canRemove={["provider", "admin"].includes(role() ?? "")} /></div>}
-          <div className="card timeline"><h2>Timeline</h2>
-            {ev.length === 0 && <p className="muted">Nothing yet.</p>}
-            {ev.map((e, i) => <div key={i} className="ev"><div className="src" style={{ margin: 0 }}>{day(e.at)} · {e.kind}</div><div>{e.title}</div>{e.detail}</div>)}
-          </div>
+        {edit ? <div className="box" style={{ marginBottom: 16 }}><h3>Contact and insurance details</h3><div className="grid">{F.map(([k, l]) => <label key={k}>{l}<input value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></label>)}</div>
+          <p /><button className="primary" onClick={saveDemo}>Save</button></div>
+          : <p className="muted" style={{ margin: "0 0 16px" }}>{F.filter(([k]) => p[k]).map(([k, l]) => `${l}: ${p[k]}`).join(" · ") || "No contact details yet."}</p>}
+        <Msg m={msg} />
+        <div className="box" style={{ marginBottom: 16 }}><h3>Eye pressure over time <span className="r"><span className="od">OD</span> blue · <span className="os">OS</span> purple · line at 21</span></h3>
+          {iop.length < 2 ? <p className="muted" style={{ margin: 0 }}>{iop.length ? `One signed pressure so far: OD ${iop[0].od} / OS ${iop[0].os} mmHg (${day(iop[0].at)}).` : "No signed pressures yet."} The trend appears after the second signed visit.</p> : <>
+            <svg width="100%" height="120" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label={`Eye pressure: ${iop.map((x: any) => `${day(x.at)} OD ${x.od} OS ${x.os}`).join("; ")}`}>
+              <line x1="0" y1={110 - 16 * 3.3} x2="600" y2={110 - 16 * 3.3} stroke="#d36a4c" strokeDasharray="4 4" opacity=".6" />
+              <polyline points={line("od")} fill="none" stroke="#3d6fc4" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
+              <polyline points={line("os")} fill="none" stroke="#8a54c9" strokeWidth="2.5" vectorEffect="non-scaling-stroke" /></svg>
+            <div className="sm muted" style={{ display: "flex", justifyContent: "space-between" }}>{iop.map((x: any, i: number) => <span key={i}>{day(x.at)} · {x.od}/{x.os}</span>)}</div></>}
+        </div>
+        <h2 style={{ margin: "4px 0 10px" }}>Timeline</h2>
+        <div className="qlist">
+          {ev.length === 0 && <p className="empty">Nothing yet.</p>}
+          {ev.map((e, i) => <div key={i} className="li"><span className="tm" style={{ width: 84 }}>{day(e.at)}</span><div style={{ minWidth: 0 }}><b>{e.kind}</b> <span className="m">·</span> {e.title}{e.detail}</div></div>)}
         </div>
       </div>
+      <aside className="chartside">
+        {open.length > 0 && <div className="box"><h3>Open items</h3>
+          {open.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.kind}</span><span>{t.title}{t.due_on ? ` · due ${t.due_on}` : ""}</span></div>)}</div>}
+        {p.recalls.length > 0 && <div className="box"><h3>Recalls</h3>
+          {p.recalls.map((r: any) => <div key={r.recall_id} className="kv2"><span>{r.reason}</span><span><span className={"pill " + (r.status === "open" ? "warn" : "")}>due {r.due_on} · {r.status}</span></span></div>)}</div>}
+        {ins && <div className="box"><h3>Insurance</h3><div className="kv2"><span>{ins.plan_name ?? "Plan"}</span><span className={"pill " + (ins.active ? "ok" : "bad")}>{ins.active ? "active" : "not active"}</span></div>
+          <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}
+        <div className="box"><ChartLists pid={id} lists={p} onChange={load} /></div>
+        {p.imaging && <div className="box"><ImagingPanel pid={id} canUpload={["provider", "technician"].includes(role() ?? "")} canRemove={["provider", "admin"].includes(role() ?? "")} /></div>}
+      </aside></div>
     </Shell>
   );
 }

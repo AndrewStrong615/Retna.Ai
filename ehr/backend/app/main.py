@@ -270,10 +270,12 @@ def logout_all(request: Request, response: Response, user=Depends(auth.current_u
 
 
 @app.get("/auth/me")
-def me(user=Depends(auth.current_user)):
+def me(user=Depends(auth.current_user), conn=conn_for):
     """Who the server says is signed in: the session is live and the role is the database's (checked by
-    current_user). The web app asks this before it shows any page, rather than trusting the token it holds."""
-    return {"user_id": user["sub"], "role": user["role"], "session_id": user["sid"]}
+    current_user). The web app asks this before it shows any page, rather than trusting the token it holds.
+    full_name is shown at the bottom of the sidebar (the user's own name only)."""
+    row = conn.execute("SELECT full_name FROM users WHERE user_id = %s", (user["sub"],)).fetchone()
+    return {"user_id": user["sub"], "role": user["role"], "session_id": user["sid"], "full_name": row["full_name"] if row else None}
 
 
 @app.get("/auth/sessions")

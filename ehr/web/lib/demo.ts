@@ -252,7 +252,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const me = who(auth);
   if (!me) fail("not signed in", 401);
   const role: string = me.role;
-  if (path === "/auth/me") return { user_id: me.user_id, role, session_id: "demo" };   // Shell asks this on every page
+  if (path === "/auth/me") return { user_id: me.user_id, role, session_id: "demo", full_name: USERS.find((u) => u.role === role)?.full_name };   // Shell asks this on every page
   const pat = (id: string) => db.patients.find((x) => x.patient_id === id) ?? fail("patient not found", 404);
   const enc = (id: string) => withName(db, db.encounters.find((x) => x.encounter_id === id) ?? fail("encounter not found", 404));
   const lists = (pid: string, activeOnly = false) => ({

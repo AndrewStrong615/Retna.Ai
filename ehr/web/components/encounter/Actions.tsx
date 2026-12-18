@@ -3,7 +3,7 @@
 // what is left before signing and how to get to it. "Ready to sign" appears only when nothing known blocks signing; the server still
 // re-checks at Sign and its refusal is always shown. It never shows a save or a signature the server has not confirmed.
 // The sign dialog summarizes the material content being signed: diagnoses, assessment, plan, orders, prescriptions, follow-up.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Modal } from "./Modal";
 import { EyeB } from "./Header";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
@@ -37,9 +37,27 @@ function goToFirst(w: E) {
   el?.scrollIntoView({ block: "center" }); el?.focus();
 }
 
+// "Save & exit": shown at the right end of the top bar (beside the save state), not in the dark sign bar.
+export function SaveExit({ w }: { w: E }) {
+  if (!w.open) return null;
+  return <button className="mini" disabled={w.mode !== "on" || !w.note || !!w.conflict || w.sign.status === "submitting" || !w.provider} onClick={() => w.saveAndExit()} data-testid="save-exit"
+    title={w.mode === "on" ? "" : "The server cannot keep a draft yet. Sign, or leave and unsaved edits are lost (you will be asked)."}>{w.status === "saving" ? "Saving…" : "Save & exit"}</button>;
+}
+
+// One coloured dot per thing left before signing: amber = review questions, blue = billing, red = clinical or server problems.
+const DOT: Record<string, string> = { review: "", billing: "b", clinical: "r", server: "r" };
+// review questions coloured like their card: a mismatch with the technician red, a safety alert blue, the rest amber
+const KIND_DOT: Record<string, string> = { contradiction: "r", alert: "b", allergy: "b" };
+const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
 export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const [dlg, setDlg] = useState(false);
   const r = w.readiness, submitting = w.sign.status === "submitting";
+  // Ctrl+Enter (Cmd+Enter on a Mac) opens the sign summary, only when signing is possible (the same rule as the button).
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && w.open && r.ready && !submitting) { e.preventDefault(); setDlg(true); } };
+    window.addEventListener("keydown", on); return () => window.removeEventListener("keydown", on);
+  }, [w.open, r.ready, submitting]);
   if (!w.enc) return null;
   const signed = !w.open, n = w.note;
   const work = r.blockers.filter((b) => b.group !== "state").length;
@@ -48,15 +66,16 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
     <div className="actions" role="region" aria-label="Encounter actions" data-testid="actions">
       <div className="why2" aria-live="polite">
         {signed ? <b className="ok" data-testid="action-signed">Signed. This record is read-only.</b>
-          : <><SaveState w={w} /><span className="sep" aria-hidden="true" />
+          : <>{w.provider && <button className="mic" onClick={() => { const t = document.querySelector<HTMLButtonElement>("[data-testid=dict-toggle]"); t?.scrollIntoView({ block: "center" }); t?.click(); }}
+                aria-label="Start or stop dictation" title="Start or stop dictation" data-testid="dock-mic" />}
+            {work > 0 && <span className="dots" aria-hidden="true">{r.blockers.filter((b) => b.group !== "state").slice(0, 6).map((b, i) => <i key={i} className={b.group === "review" ? KIND_DOT[w.rows.find((x) => "review:" + x.id === b.id)?.kind ?? ""] ?? "" : DOT[b.group] ?? "r"} />)}</span>}
             {!r.ready && <span className={work ? "warn" : ""} data-testid="blocked-reason">{r.headline}</span>}
             {r.ready && <span className="ok" data-testid="ready">Ready to sign.</span>}
-            {work > 0 && <button className="link" onClick={() => goToFirst(w)} data-testid="next-blocker">Go to first</button>}</>}
+            {work > 0 && <button className="link" onClick={() => goToFirst(w)} data-testid="next-blocker">Go to first</button>}
+            {n && <><span className="g" aria-hidden="true">·</span><span className="g codes" title="Visit code and diagnoses on the claim">{[n.billing.visit_code.code, ...n.billing.icd10_codes.map((d) => d.code)].filter(Boolean).join(" · ")}{!r.blockers.some((b) => b.group === "billing") && " ✓"}</span></>}</>}
       </div>
       {!signed && <>
-        <button disabled={w.mode !== "on" || !w.note || !!w.conflict || submitting || !w.provider} onClick={() => w.saveAndExit()} data-testid="save-exit"
-          title={w.mode === "on" ? "" : "The server cannot keep a draft yet. Sign, or leave and unsaved edits are lost (you will be asked)."}>{w.status === "saving" ? "Saving…" : "Save & exit"}</button>
-        <button className="primary" disabled={!r.ready || submitting} onClick={() => setDlg(true)} data-testid="review-sign" aria-describedby={r.ready ? undefined : "sign-why"}>{submitting ? "Signing…" : "Review & sign"}</button>
+        <button className="primary" disabled={!r.ready || submitting} onClick={() => setDlg(true)} data-testid="review-sign" aria-describedby={r.ready ? undefined : "sign-why"}>{submitting ? "Signing…" : "Review & sign"}<span className="kbd" aria-hidden="true">{MAC ? "⌘↵" : "Ctrl ↵"}</span></button>
         {!r.ready && <span id="sign-why" className="sr">{r.headline}</span>}
       </>}
       {signed && w.next && <button className="primary" onClick={onOpenNext}>Open next patient</button>}

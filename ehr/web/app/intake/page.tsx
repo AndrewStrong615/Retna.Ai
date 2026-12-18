@@ -49,48 +49,45 @@ export default function Intake() {
 
   if (!enc) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
   const locked = ["signed", "billed"].includes(enc.status);
+  const keys = FIELDS.flatMap(([k]) => [`${k}_od`, `${k}_os`]);
+  const filled = keys.filter((k) => (v[k] ?? "").trim()).length;
+  const ini = `${enc.first_name?.[0] ?? ""}${enc.last_name?.[0] ?? ""}`;
+  const age = enc.dob ? Math.floor((Date.now() - new Date(enc.dob).getTime()) / 3.15576e10) : null;
+  const send = async () => { if (await save()) await done(); };
+  // one box per eye, the same four measurements in each (2 x 2), so the technician fills OD then OS without crossing
+  const eyeBox = (e: "od" | "os") => (
+    <div className="box"><h3><span className={e}>{e.toUpperCase()}</span> {e === "od" ? "Right eye" : "Left eye"}</h3>
+      <div className="grid2s">
+        {FIELDS.map(([k, label, ph]) => (
+          <label key={k} className="fld">{label.replace("VA ", "Vision ").replace(" (mmHg)", "")}
+            <span className="inw"><input value={v[`${k}_${e}`] ?? ""} placeholder={ph} disabled={locked} aria-label={`${label} ${e.toUpperCase()}`}
+              inputMode={k === "iop" ? "numeric" : "text"} onChange={(ev) => setV({ ...v, [`${k}_${e}`]: ev.target.value })} />{k === "iop" && <span className="u">mmHg</span>}</span></label>))}
+      </div></div>);
   return (
-    <Shell>
-      <div className="row between">
-        <div><h1 style={{ marginBottom: 0 }}>{enc.last_name}, {enc.first_name}</h1>
-          <span className="muted">DOB {enc.dob} · {enc.chief_complaint ?? "no reason given"}</span></div>
-        {enc.intake_done_at && <span className="pill ok">intake complete</span>}
-      </div>
+    <Shell crumb={<><span>Intake</span><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b></>}
+      right={enc.intake_done_at ? <span className="chipl"><i />intake complete</span> : undefined}>
+      <div className="ph"><div className="who2p"><span className="pav" aria-hidden="true">{ini}</span>
+        <div><h1 className="nm">{enc.last_name}, {enc.first_name}</h1>
+          <div className="meta">{age != null && `${age} y · `}DOB {enc.dob} · {enc.chief_complaint ?? "no reason given"}</div></div></div>
+        <div className="r"><button onClick={() => save()} disabled={locked}>Save</button>
+          <button className="primary" onClick={send} disabled={locked}>Save and send to doctor</button></div></div>
+      <div className="bar" role="progressbar" aria-label="Measurements filled" aria-valuemin={0} aria-valuemax={keys.length} aria-valuenow={filled} style={{ margin: "4px 0 22px" }}><i style={{ width: `${(100 * filled) / keys.length}%` }} /></div>
       <Msg m={msg} />
-      <div className="card">
-        <h2>Measurements</h2>
-        <table>
-          <thead><tr><th /><th>OD (right)</th><th>OS (left)</th></tr></thead>
-          <tbody>
-            {FIELDS.map(([k, label, ph]) => (
-              <tr key={k}><td>{label}</td>
-                {["od", "os"].map((e) => (
-                  <td key={e}><input value={v[`${k}_${e}`] ?? ""} placeholder={ph} disabled={locked} aria-label={`${label} ${e.toUpperCase()}`}
-                    inputMode={k === "iop" ? "numeric" : "text"} onChange={(ev) => setV({ ...v, [`${k}_${e}`]: ev.target.value })} /></td>))}
-              </tr>
-            ))}
-            <tr><td>Motility (EOM)</td><td colSpan={2}><input value={v.eom ?? ""} placeholder="e.g. full OU" disabled={locked} aria-label="EOM"
-              onChange={(ev) => setV({ ...v, eom: ev.target.value })} /></td></tr>
-          </tbody>
-        </table>
-        {conflicts && (
-          <div className="alert warn" role="alert">
-            <b>Different from what is already on file:</b>
-            {Object.entries(conflicts).map(([k, c]) => <div key={k}>{k.replace(/_/g, " ").toUpperCase()}: on file <b>{c.on_file}</b>, you entered <b>{c.new}</b></div>)}
-            <div className="row" style={{ marginTop: 8 }}>
-              <button onClick={() => save(true)}>Replace with my values (both kept in the audit log)</button>
-              <button className="link" onClick={() => { setV({ ...v, ...Object.fromEntries(Object.entries(conflicts).map(([k, c]) => [k, c.on_file])) }); setConflicts(null); }}>Keep what is on file</button>
-            </div>
+      <div className="grid2c">{eyeBox("od")}{eyeBox("os")}</div>
+      <label className="fld" style={{ marginTop: 14 }}>Motility (EOM), both eyes
+        <input value={v.eom ?? ""} placeholder="e.g. full OU" disabled={locked} aria-label="EOM" onChange={(ev) => setV({ ...v, eom: ev.target.value })} /></label>
+      {conflicts && (
+        <div className="callout" role="alert" style={{ marginTop: 16 }}>
+          <b>Different from what is already on file:</b>
+          {Object.entries(conflicts).map(([k, c]) => <div key={k}>{k.replace(/_/g, " ").toUpperCase()}: on file <b>{c.on_file}</b>, you entered <b>{c.new}</b></div>)}
+          <div className="row" style={{ marginTop: 10, gap: 8 }}>
+            <button className="primary mini" onClick={() => { setV({ ...v, ...Object.fromEntries(Object.entries(conflicts).map(([k, c]) => [k, c.on_file])) }); setConflicts(null); }}>Keep what is on file</button>
+            <button className="mini" onClick={() => save(true)}>Replace with my values (both kept in the audit log)</button>
           </div>
-        )}
-        <p />
-        <div className="row">
-          <button onClick={() => save()} disabled={locked}>Save</button>
-          <button className="primary" onClick={async () => { if (await save()) await done(); }} disabled={locked}>Save and send to doctor</button>
         </div>
-      </div>
-      <div className="card">
-        <h2>Reconcile with the patient</h2>
+      )}
+      <div className="box" style={{ marginTop: 16 }}>
+        <h3>Reconcile with the patient <span className="r">allergies, medications, problems</span></h3>
         <ChartLists pid={enc.patient_id} lists={enc.context} onChange={load} />
       </div>
     </Shell>

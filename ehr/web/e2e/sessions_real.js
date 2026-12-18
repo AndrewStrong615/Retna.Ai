@@ -49,7 +49,7 @@ async function signIn(page) {
   await page.fill('input[autocomplete=one-time-code]', await freshCode(SECRET));
   await page.click('button:has-text("Sign in")');
   await page.waitForURL(/\/worklist/);
-  await page.waitForSelector('nav.side a:has-text("Encounters")');
+  await page.waitForSelector('nav.side a:has-text("Today")');
 }
 const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'));
 
@@ -79,7 +79,7 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
     const tab2 = await ctx.newPage();
     tab2.on('dialog', (d) => d.accept());
     await tab2.goto(WEB + '/worklist');
-    await tab2.waitForSelector('nav.side a:has-text("Encounters")');
+    await tab2.waitForSelector('nav.side a:has-text("Today")');
     check(tab2.url().includes('/worklist') && refreshes.length === 1, 'new tab: signed in through one refresh, no sign-in page');
     check(sidOf(await accessToken(tab2)) === sid && live().length === 1, 'same session (rotated, not a new one)');
 
@@ -92,7 +92,7 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
     const on = (r) => { if (r.status() === 401 && r.url().includes('/api/')) r401.push(r.url()); };
     page.on('response', on);
     await page.reload();
-    await page.waitForSelector('nav.side a:has-text("Encounters")');
+    await page.waitForSelector('nav.side a:has-text("Today")');
     await page.waitForSelector('main h1');
     page.off('response', on);
     check(r401.length >= 2, `several requests were refused at once (${r401.length})`);
@@ -104,7 +104,7 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
     refreshes.length = 0;
     await Promise.all([page, tab2].map((p) => p.evaluate(() => { const t = sessionStorage.getItem('token'); sessionStorage.setItem('token', t.slice(0, -6) + 'AAAAAA'); })));
     await Promise.all([page.reload(), tab2.reload()]);
-    await Promise.all([page, tab2].map((p) => p.waitForSelector('nav.side a:has-text("Encounters")')));
+    await Promise.all([page, tab2].map((p) => p.waitForSelector('nav.side a:has-text("Today")')));
     await page.waitForTimeout(500);
     check(refreshes.length === 2 && reason(sid) === null, 'two tabs, two refreshes in turn, session still open');
     check(await page.evaluate(() => fetch('/api/tasks', { headers: { authorization: 'Bearer ' + sessionStorage.getItem('token') } }).then((r) => r.status)) === 200
@@ -118,7 +118,7 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
     const otherSid = sidOf(await accessToken(otherPage));
     await page.goto(WEB + '/sessions');
     await page.waitForSelector('text=this device');
-    check((await page.locator('.row.item').count()) === 2, 'Sessions lists both devices');
+    check((await page.locator('.qlist .li').count()) === 2, 'Sessions lists both devices');
     await page.click('button:has-text("End session")');
     await page.waitForSelector('text=Session ended.');
     check(reason(otherSid) === 'revoked_by_user', 'the other device\'s session ended on the server');

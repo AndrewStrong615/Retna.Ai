@@ -20,14 +20,23 @@ export default function Reports() {
     ["Technician data reused", pct(m.visits_with_technician_data), "VA/IOP entered once, shown to the physician"],
     ["Claims with no manual touch", pct(m.claims_without_manual_touch), "passed every check, clinic policy allows"],
   ];
+  const maxC = Math.max(1, ...m.claims_by_status.map((c: any) => Number(c.n)));
+  const tel = Object.entries(m.telemetry_medians ?? {}) as [string, any][];
+  const maxT = Math.max(1, ...tel.map(([, x]) => Number(x) || 0));
+  const bar = (label: string, val: string, share: number) => (
+    <div key={label} style={{ marginBottom: 10 }}><div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5, marginBottom: 4 }}><span>{label}</span><span className="mono">{val}</span></div>
+      <div className="bar"><i style={{ width: `${Math.round(share * 100)}%` }} /></div></div>);
   return (
-    <Shell title="Reports">
-      <div className="grid">{tiles.map(([k, val, sub]) => <div key={k} className="card"><div className="muted">{k}</div><div style={{ fontSize: 28, fontWeight: 700 }}>{val}</div><div className="src" style={{ margin: 0 }}>{sub}</div></div>)}</div>
-      <div className="card"><h2>Claims by status</h2>
-        {m.claims_by_status.map((c: any) => <div key={c.status} className="item">{c.status}: {c.n}</div>)}</div>
-      {m.telemetry_medians && <div className="card"><h2>Per-visit timing (medians, measured in the browser)</h2>
-        {Object.entries(m.telemetry_medians).map(([k, x]) => <div key={k} className="item">{k.replace(/_/g, " ")}: {x == null ? "not measured" : Math.round(Number(x))}</div>)}</div>}
-      <p className="muted">Durations and counts only; no patient information is used in these numbers. These are measurements from real use,
+    <Shell crumb={<b>Reports</b>} right={<span className="chipl">last {m.days} days</span>}>
+      <div className="ph"><div><h1>How the clinic is running</h1><div className="sub">Measured in the browser and on the server · last {m.days} days</div></div></div>
+      <div className="stats">{tiles.map(([k, val, sub]) => <div key={k} className="stat"><span>{k}</span><b>{val}</b><small>{sub}</small></div>)}</div>
+      <div className="grid2c">
+        <div className="box"><h3>Claims by status <span className="r">count</span></h3>
+          {m.claims_by_status.length ? m.claims_by_status.map((c: any) => bar(c.status, String(c.n), Number(c.n) / maxC)) : <p className="muted" style={{ margin: 0 }}>No claims yet.</p>}</div>
+        <div className="box"><h3>Per-visit timing <span className="r">medians, measured in the browser</span></h3>
+          {tel.length ? tel.map(([k, x]) => bar(k.replace(/_/g, " "), x == null ? "not measured" : String(Math.round(Number(x))), (Number(x) || 0) / maxT)) : <p className="muted" style={{ margin: 0 }}>Not measured yet.</p>}</div>
+      </div>
+      <p className="muted" style={{ marginTop: 18 }}>Durations and counts only; no patient information is used in these numbers. These are measurements from real use,
         not a claim: the under-60-second goal is met only if real visits show it.</p>
     </Shell>
   );

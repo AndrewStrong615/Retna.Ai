@@ -227,7 +227,7 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
     const x = await page.evaluate(() => ({ ready: !!document.querySelector('[data-testid=ready]'), reason: document.querySelector('[data-testid=blocked-reason]')?.textContent ?? '',
       title: document.querySelector('[data-testid=review-title]')?.textContent ?? '', signDisabled: document.querySelector('[data-testid=review-sign]')?.disabled === true,
       text: document.querySelector('[data-testid=workspace]').innerText, reqs: document.querySelectorAll('[data-testid=requirement],[data-testid=review-item][data-open=true]').length }));
-    if (wantReady) check(x.ready && !x.signDisabled && !/to resolve|Needs your review|Before signing/.test(x.reason + x.title), `${tag}: ready on every surface (action bar, title, button)`);
+    if (wantReady) check(x.ready && !x.signDisabled && !/to resolve|Needs you|Before signing/.test(x.reason + x.title), `${tag}: ready on every surface (action bar, title, button)`);
     else check(!x.ready && x.signDisabled && !/Ready to sign/.test(x.text) && !/Nothing flagged/.test(x.text) && /to resolve before signing/.test(x.reason) && x.reqs >= 1 && !/^Review complete|Nothing flagged/.test(x.title),
       `${tag}: NOT ready on every surface: action bar "${x.reason}", title "${x.title}", Review & sign disabled, no "Ready to sign" anywhere`);
     return x;
