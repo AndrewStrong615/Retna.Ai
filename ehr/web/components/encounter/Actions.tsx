@@ -52,19 +52,21 @@ const KIND_DOT: Record<string, string> = { contradiction: "r", alert: "b", aller
 const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 // Signing must be its own deliberate act. A held key auto-repeats (keydown with e.repeat) and a button acts on Enter at
-// keydown, so a held Enter on "Review & sign" used to open the dialog and then press its focused Sign button. Now:
-// the dialog opens with focus on itself (Modal.tsx), repeated Enter / Space never press a signing button, and the
-// Sign button stays disabled for the first SIGN_ARM_MS after the dialog opened (so a double click or double tap on
-// "Review & sign" cannot land on it), and sends at most one signature per dialog.
-const SIGN_ARM_MS = 400;
+// keydown, so a held Enter on "Review & sign" used to open the dialog and then press its focused Sign button.
+// The rules are about the KEY PRESS, never about time, so the same keys always do the same thing (PR 83 review round 3:
+// a 400 ms "Sign disabled" delay made Tab skip Sign early and reach it later, so Tab, Tab, Enter signed or cancelled
+// depending on timing):
+//  - the dialog opens with focus on itself (Modal.tsx); Sign is always the first Tab stop, Back to note the second;
+//  - Enter acts at keydown: a repeated keydown (held key) never presses Review & sign, Sign or Back to note;
+//  - Space acts at keyup: Sign accepts it only if that Space was pressed down on Sign itself (not carried over);
+//  - Ctrl/Cmd/Alt+Enter never confirms; a second click of a double click / double tap (detail > 1) never confirms;
+//  - at most one signature per dialog (and useEncounter.doSign refuses while one is in flight).
 const noRepeat = (e: React.KeyboardEvent) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); };
 
 export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const [dlg, setDlgState] = useState(false);
-  const [armed, setArmed] = useState(false);
-  const sent = useRef(false);
-  const setDlg = (v: boolean) => { if (v) { sent.current = false; setArmed(false); } setDlgState(v); };
-  useEffect(() => { if (!dlg) return; const t = setTimeout(() => setArmed(true), SIGN_ARM_MS); return () => clearTimeout(t); }, [dlg]);
+  const sent = useRef(false), spaceOnSign = useRef(false);
+  const setDlg = (v: boolean) => { if (v) { sent.current = false; spaceOnSign.current = false; } setDlgState(v); };
   const r = w.readiness, submitting = w.sign.status === "submitting";
   // Ctrl+Enter (Cmd+Enter on a Mac) opens the sign summary, only when signing is possible (the same rule as the button).
   useEffect(() => {
@@ -117,8 +119,12 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
           {!r.ready && !submitting && <p className="warn" role="status" data-testid="dialog-blocked">Cannot sign yet: {r.headline}</p>}
           {/* Sign comes first in the Tab order (Tab, then Enter); row-reverse keeps it on the right */}
           <div className="row" style={{ justifyContent: "flex-start", flexDirection: "row-reverse" }}>
-            <button className="primary" disabled={submitting || !r.ready || !armed} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey || e.altKey)) e.preventDefault(); else noRepeat(e); }} onClick={() => {
-              if (sent.current || !armed) return;   // one signature per dialog
+            <button className="primary" disabled={submitting || !r.ready}
+              onKeyDown={(e) => { if (e.key === " " && !e.repeat) spaceOnSign.current = true; if (e.key === "Enter" && (e.ctrlKey || e.metaKey || e.altKey)) e.preventDefault(); else noRepeat(e); }}
+              onKeyUp={(e) => { if (e.key === " ") { if (!spaceOnSign.current) e.preventDefault(); spaceOnSign.current = false; } }}
+              onBlur={() => { spaceOnSign.current = false; }}
+              onClick={(e) => {
+              if (sent.current || e.detail > 1) return;   // one signature per dialog; never the 2nd click of a double click
               // the visit in the address bar, on screen and in this dialog must be the same one, or nothing is signed
               if (new URLSearchParams(location.search).get("id") !== w.enc.encounter_id) { setDlg(false); w.setNotice("This window now shows another visit. Nothing was signed."); return; }
               sent.current = true; setDlg(false); w.doSign();

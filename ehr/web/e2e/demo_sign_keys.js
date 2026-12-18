@@ -59,7 +59,7 @@ async function run(browser, [W, H]) {
   // 2. held Enter, then Tab to Sign while still holding: the repeats that reach Sign do not press it
   await close();
   await page.locator('[data-testid=review-sign]').focus();
-  await page.keyboard.down('Enter'); await page.waitForSelector('[data-testid=sign-dialog]'); await sleep(500);
+  await page.keyboard.down('Enter'); await page.waitForSelector('[data-testid=sign-dialog]'); await sleep(100);
   await page.keyboard.press('Tab');
   ok(await focusIsSign(), `${tag} Tab from the dialog reaches Sign first`);
   for (let i = 0; i < 10; i++) { await page.keyboard.down('Enter'); await sleep(35); } await page.keyboard.up('Enter');
@@ -72,7 +72,7 @@ async function run(browser, [W, H]) {
     ok(await dialog() === 1, `${tag} held ${mod}+Enter opens the dialog once`);
     await unsigned(`held ${mod}+Enter`);
     // the same combination with Sign focused does not confirm
-    await sleep(450); await page.keyboard.press('Tab'); await page.keyboard.press(`${mod}+Enter`);
+    await page.keyboard.press('Tab'); await page.keyboard.press(`${mod}+Enter`);
     await unsigned(`${mod}+Enter with Sign focused`);
   }
   // 4. Space: pressed on Review & sign opens; held Space never signs
@@ -83,6 +83,13 @@ async function run(browser, [W, H]) {
   await unsigned('Space held in the dialog');
   await close(); await holdOn('[data-testid=review-sign]', ' ');
   await unsigned('Space held on Review & sign');
+  // Space pressed down on the dialog, Tab onto Sign while held, released there: not a press of Sign
+  await close(); await page.click('[data-testid=review-sign]'); await page.waitForSelector('[data-testid=sign-dialog]');
+  await page.keyboard.down(' '); await page.keyboard.press('Tab');
+  for (let i = 0; i < 5; i++) { await page.keyboard.down(' '); await sleep(35); }
+  ok(await focusIsSign(), `${tag} (Space still held, focus now on Sign)`);
+  await page.keyboard.up(' ');
+  await unsigned('Space held from before, released on Sign');
   // 5. rapid separate Enter presses, and a double click on Review & sign
   await close();
   await page.locator('[data-testid=review-sign]').focus();
@@ -91,28 +98,42 @@ async function run(browser, [W, H]) {
   await close();
   await page.dblclick('[data-testid=review-sign]');
   await unsigned('double click on Review & sign');   // the second click lands on Sign (disabled) or the backdrop (closes)
-  await close();
-  await page.click('[data-testid=review-sign]');
-  ok(await page.locator('[data-testid=confirm-sign]').isDisabled(), `${tag} Sign is not pressable right after the dialog opens`);
+  // 5b. timing must not change what keys do (review round 3: Tab at 125 ms, Tab 375 ms later, Enter signed, while the same
+  // keys from 500 ms cancelled). Tab, Tab, Enter = Sign, then Back to note = cancel, at every start time.
+  for (const t0 of [0, 60, 125, 250, 375, 500, 900]) {
+    await close();
+    await page.click('[data-testid=review-sign]'); await page.waitForSelector('[data-testid=sign-dialog]');
+    await sleep(t0); await page.keyboard.press('Tab'); await sleep(375); await page.keyboard.press('Tab'); await page.keyboard.press('Enter');
+    await sleep(300);
+    ok(await dialog() === 0, `${tag} Tab at ${t0} ms, Tab, Enter: Back to note closed the dialog`);
+    await unsigned(`Tab at ${t0} ms, Tab 375 ms later, Enter`);
+  }
+  for (const t0 of [0, 125, 500]) {
+    await page.click('[data-testid=review-sign]'); await page.waitForSelector('[data-testid=sign-dialog]');
+    await sleep(t0); await page.keyboard.press('Tab');
+    ok(await focusIsSign(), `${tag} first Tab at ${t0} ms lands on Sign`);
+    await page.keyboard.press('Escape'); await sleep(200);
+  }
+  await unsigned('Tab timing checks');
   // 6. cancellation: Escape and "Back to note" close without signing; the same patient stays on screen
-  await sleep(500); await page.keyboard.press('Escape'); await sleep(250);
+  await page.click('[data-testid=review-sign]'); await page.waitForSelector('[data-testid=sign-dialog]');
+  await page.keyboard.press('Escape'); await sleep(250);
   ok(await dialog() === 0 && page.url().endsWith(id), `${tag} Escape closes the dialog, same visit`);
   await page.click('[data-testid=review-sign]'); await page.click('[data-testid=sign-dialog] button:has-text("Back to note")');
   ok(await dialog() === 0, `${tag} Back to note closes the dialog`);
-  await page.click('[data-testid=review-sign]'); await sleep(500); await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); await page.keyboard.press('Enter');
+  await page.click('[data-testid=review-sign]'); await page.keyboard.press('Tab'); await page.keyboard.press('Tab'); await page.keyboard.press('Enter');
   ok(await dialog() === 0, `${tag} Tab, Tab, Enter = Back to note by keyboard`);
   await unsigned('every cancellation');
   // 7. J / K still never switch patients while the dialog is open
   await page.click('[data-testid=review-sign]'); await page.keyboard.press('k'); await page.keyboard.press('j'); await sleep(300);
   ok(page.url().endsWith(id) && await dialog() === 1, `${tag} J / K with the dialog open: same patient`);
-  // 8. the deliberate confirmation works: keyboard (Tab to Sign, then Enter) on the wide size, a click on the narrow one
-  await sleep(450);
-  if (W >= 1200) { await page.keyboard.press('Tab'); ok(await focusIsSign(), `${tag} Tab reaches Sign`); await page.keyboard.press('Enter'); }
-  else await page.click('[data-testid=confirm-sign]');
+  // 8. the deliberate confirmation works, with no waiting: Tab to Sign, then Enter (wide) or Space (narrow); taps: demo_shortcuts.js
+  await page.keyboard.press('Tab'); ok(await focusIsSign(), `${tag} Tab reaches Sign`);
+  await page.keyboard.press(W >= 1200 ? 'Enter' : ' ');
   await page.waitForSelector('[data-testid=signed-banner], [data-testid=action-signed]');
   await sleep(400);
   const s = await state();
-  ok(s.status === 'signed' && s.signed === 1, `${tag} deliberate ${W >= 1200 ? 'Tab + Enter' : 'click'} signs once (status ${s.status}, signed versions ${s.signed})`);
+  ok(s.status === 'signed' && s.signed === 1, `${tag} deliberate ${W >= 1200 ? 'Tab + Enter' : 'Tab + Space'} signs once (status ${s.status}, signed versions ${s.signed})`);
   ok(page.url().endsWith(id), `${tag} the visit signed is the one on screen`);
   ok(errs.length === 0, `${tag} no page errors ${JSON.stringify(errs)}`);
   await ctx.close();
