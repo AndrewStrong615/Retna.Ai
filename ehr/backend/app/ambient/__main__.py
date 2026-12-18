@@ -10,7 +10,7 @@ import json
 import pathlib
 import sys
 
-from .contracts import AmbientDraft, TranscriptInput
+from .contracts import AmbientDraft, IdentityResolution, TranscriptInput
 from .extractors import default_extractor
 from .session import process
 
@@ -20,7 +20,8 @@ HERE = pathlib.Path(__file__).parent
 def write_schema():
     d = HERE / "schema"
     d.mkdir(exist_ok=True)
-    for name, model in (("input-1.2.json", TranscriptInput), ("output-1.2.json", AmbientDraft)):
+    for name, model in (("input-1.2.json", TranscriptInput), ("output-1.2.json", AmbientDraft),
+                        ("identity-resolution-1.2.json", IdentityResolution)):
         (d / name).write_text(json.dumps(model.model_json_schema(), indent=2, sort_keys=True) + "\n")
     return d
 

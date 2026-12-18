@@ -708,6 +708,118 @@
       "title": "Fact",
       "type": "object"
     },
+    "IdentityHold": {
+      "properties": {
+        "explanation": {
+          "title": "Explanation",
+          "type": "string"
+        },
+        "fact_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Fact Ids",
+          "type": "array"
+        },
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "required_action": {
+          "const": "resolve_identity",
+          "default": "resolve_identity",
+          "title": "Required Action",
+          "type": "string"
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolution"
+        },
+        "resolved_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolved At"
+        },
+        "resolved_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolved By"
+        },
+        "spoken_evidence": {
+          "description": "later spoken statements about identity: evidence only",
+          "items": {
+            "type": "string"
+          },
+          "title": "Spoken Evidence",
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "open",
+            "resolved",
+            "wrong_patient_confirmed"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "warning_quote": {
+          "description": "the words that opened it",
+          "title": "Warning Quote",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "warning_quote",
+        "explanation"
+      ],
+      "title": "IdentityHold",
+      "type": "object"
+    },
+    "IdentityState": {
+      "properties": {
+        "holds": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/IdentityHold"
+          },
+          "title": "Holds",
+          "type": "array"
+        },
+        "signing_blocked": {
+          "default": false,
+          "description": "true while any hold is open or confirmed wrong: nothing here may be signed",
+          "title": "Signing Blocked",
+          "type": "boolean"
+        }
+      },
+      "title": "IdentityState",
+      "type": "object"
+    },
     "Ignored": {
       "properties": {
         "reason": {
@@ -1410,6 +1522,10 @@
       },
       "title": "Facts",
       "type": "array"
+    },
+    "identity": {
+      "$ref": "#/$defs/IdentityState",
+      "description": "additive in 1.2: wrong-patient holds and their resolution"
     },
     "ignored_segments": {
       "items": {

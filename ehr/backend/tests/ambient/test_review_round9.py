@@ -14,6 +14,7 @@ import pytest
 from app.ambient.contracts import Segment
 from app.ambient.session import AmbientSession
 
+from .identity_util import every_view_resolved, resolved
 from .test_review_round3 import S, billed, draft
 from .test_review_round5 import INJ, blocking, meaning, provider, stream
 from .test_review_round6 import INJ_FACT, dx, meds
@@ -103,16 +104,20 @@ def test_nothing_held_appears_in_the_plan_text():
 
 
 @pytest.mark.parametrize("name", list(LATER))
-def test_positive_control_a_plain_affirmation_releases_everything_held(name):
+def test_positive_control_the_physician_action_releases_everything_held(name):
     text, _ = LATER[name]
+    texts = [INJ, WRONG, text, "Yes, it is the right patient."]
+    every_view(texts, held_off)                         # round 10: the spoken "yes" is evidence only
 
     def check(d):
         assert not blocking(d) and ("67028", ["RT"]) in billed(d)
-    every_view([INJ, WRONG, text, "Yes, it is the right patient."], check)
+    every_view_resolved(texts, check)
 
 
 def test_positive_control_statements_after_the_release_are_ordinary():
-    d = draft(*lines(INJ, WRONG, "It is the right patient.", oct_("fluid"), rx("latanoprost", "OD")))
+    texts = [INJ, WRONG, "It is the right patient.", oct_("fluid"), rx("latanoprost", "OD")]
+    held_off(draft(*lines(*texts)))                     # without the physician action everything stays held
+    d = resolved(texts)
     assert billed(d) == [("67028", ["RT"])] and dx(d) == ["92134"] and len(meds(d)) == 1 and not blocking(d)
 
 
@@ -129,15 +134,13 @@ def test_a_new_warning_after_a_release_holds_what_comes_after_it_only():
     [WRONG, "It is the right patient.", "Actually, I can't verify the patient."],
     [WRONG, "It is the right patient.", "Is this the right patient?"],
     [WRONG, "It is the right patient.", "It is not the right patient."],
-    [WRONG, "Is this the right patient?", "It is the right patient."],        # answer to a question releases
+    [WRONG, "Is this the right patient?", "It is the right patient."],        # an answer to a question: still only evidence
     ["It is the right patient.", WRONG],
 ])
-def test_the_last_identity_statement_decides(seq):
-    d = draft(*lines(INJ, *seq))
-    if seq[-1] == "It is the right patient.":
-        assert billed(d) == [("67028", ["RT"])] and not blocking(d)
-    else:
-        held_off(d)
+def test_no_identity_statement_decides_only_the_action_does(seq):
+    held_off(draft(*lines(INJ, *seq)))
+    d = resolved([INJ, *seq])                           # the explicit action for every open hold
+    assert billed(d) == [("67028", ["RT"])] and not blocking(d)
 
 
 def test_the_nurse_cannot_release_by_any_wording():
@@ -209,9 +212,8 @@ def test_restore_at_any_point_keeps_the_hold_closed(restore_at):
     assert dx(restored) == [] and meaning(live) == meaning(restored)
 
 
-def test_restore_then_a_plain_affirmation_releases():
-    d = stream([INJ, WRONG, "Is this the right patient?", "Yes, it is the right patient."], draft_each=True, restore_at=2)
-    assert billed(d) == [("67028", ["RT"])] and not blocking(d)
+def test_restore_then_a_plain_affirmation_still_releases_nothing():
+    held_off(stream([INJ, WRONG, "Is this the right patient?", "Yes, it is the right patient."], draft_each=True, restore_at=2))
 
 
 def test_delayed_segment_after_the_warning_is_held():
@@ -241,8 +243,8 @@ def test_provider_actionable_statements_after_the_warning_are_held():
     assert billed(d) == [] and dx(d) == [] and meds(d) == [] and blocking(d)
 
 
-def test_provider_positive_control_affirmation_releases_everything():
+def test_provider_path_affirmation_releases_nothing():
     oct_fact = (oct_("fluid").rstrip("."), "imaging_interpretation", dict(structure="oct", value="fluid", eye="OD"))
     mapping = {INJ: [INJ_FACT], oct_("fluid"): [oct_fact]}
     d = provider(mapping, INJ, WRONG, oct_("fluid"), "It is the right patient.")
-    assert billed(d) == [("67028", ["RT"])] and dx(d) == ["92134"] and not blocking(d)
+    assert billed(d) == [] and dx(d) == [] and blocking(d)       # (the action on this path: test_review_round10.py)

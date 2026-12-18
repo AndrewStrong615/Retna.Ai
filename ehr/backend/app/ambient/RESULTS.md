@@ -228,6 +228,22 @@ Tests: `test_review_round9.py`, 194 tests (94 fail on 6754210, 100 controls): 46
 
 Remaining limits: simulated extraction only, not AI accuracy. The identity topic test is a vocabulary: an identity doubt that names neither the patient, chart nor identity ("I can't verify that") is not recognised as one; it just is not a release. Fail-closed means a real affirmation phrased unusually does not release and the physician must say it plainly.
 
+## Tenth review (2026-12-18): spoken words never release a wrong-patient hold
+
+Root cause: rounds 8 and 9 kept deciding by regex whether a spoken sentence was a safe "release" ("This is the right patient?", "Identity confirmed?" and "This is the right patient?!" got through). Any regex that authorises identity resolution can be fooled by speech, because speech is not authentication.
+
+Architecture change:
+* A **persistent hold** (stable id from encounter, segment, position and exact words) opens on any sentence about the patient's identity and stays open until an explicit action. Spoken statements, from any speaker, are kept as `spoken_evidence`; the regexes now only decide whether a sentence is about identity (opens a hold) and never authorise anything.
+* **`AmbientSession.resolve_identity(IdentityResolution)`**: an attested physician action bound to the encounter, the patient (`EncounterContext.patient_id`; a session without one cannot be resolved) and the hold, idempotent by `request_id`, stored in the session and the snapshot, sticky for "wrong patient". Contract and refusals: CONTRACT.md "Patient identity holds"; schema `schema/identity-resolution-1.2.json`; `AmbientDraft.identity` (additive).
+* While a hold is open nothing actionable (procedure, study, order, prescription) before or after the warning reaches billing, orders, prescriptions or the plan, and `identity.signing_blocked` is true. The service remains unmounted; authentication is the future router's job (documented).
+* Obsolete expectations updated, not weakened: tests in rounds 7, 8, 9 that expected a spoken affirmation to release now assert the draft stays held and that the explicit action releases (helpers in `tests/ambient/identity_util.py`).
+
+Before / after (00cdbde -> now): the three reported sequences billed 67028 RT with no blocking issue; now billing is empty, a blocking issue is open and `signing_blocked` is true in all views.
+
+Tests: `test_review_round10.py` 57 tests (the whole module needs the new API, so every one fails on 00cdbde): 12 spoken statements x 4 views, every speaker, evidence, the action (views, restore, streaming, later statements), 6 refused roles, wrong encounter / patient / unbound session / unknown or stale hold / closed session, idempotency, forged snapshot, sticky wrong patient, fragments, a delayed segment, provider path, schema, not mounted. Ambient 955, full backend 1359, all pass. Bench: one-shot p50 3.1 ms / p95 6.3, incremental p50 1.5.
+
+Remaining limits: simulated extraction only. Whether a sentence opens a hold still depends on vocabulary: an identity doubt that names no patient / chart / identity is not noticed (it is not a release either). Authentication, authorisation of the physician for THIS patient and the UI are the future router's and frontend's work (not built, not mounted). A resolution releases every held statement of that hold; there is no per-statement release.
+
 ## Known limitations
 
 * The safety and grounding rules are wording rules. They err toward "not completed / not supported": legitimate work

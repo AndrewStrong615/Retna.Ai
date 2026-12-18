@@ -8,7 +8,6 @@ cost():  token and dollar ESTIMATE for the real provider path, computed from the
 """
 import json
 import pathlib
-import statistics
 import time
 
 from . import claude

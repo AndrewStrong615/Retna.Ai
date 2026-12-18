@@ -17,6 +17,7 @@ import pytest
 from .test_review_round3 import billed, draft
 from .test_review_round5 import INJ, blocking, meaning, provider, stream
 from .test_review_round6 import INJ_FACT, dx, meds
+from .identity_util import every_view_resolved
 from .test_review_round7 import P, every_view, issues_of, lines, oct_, rx
 
 WRONG = "Sorry, wrong patient."
@@ -62,19 +63,24 @@ def test_doubt_after_a_release_holds_again(text):
     held_off(d)
 
 
-def test_a_question_then_a_plain_answer_releases():
+def test_a_question_then_a_plain_answer_is_evidence_and_the_action_releases():
+    texts = [INJ, WRONG, "Is this the right patient?", "Yes, it is the right patient."]
+    every_view(texts, held_off)                         # round 10: speech alone never releases
+
     def ok(d):
         assert billed(d) == [("67028", ["RT"])] and not blocking(d)
-    every_view([INJ, WRONG, "Is this the right patient?", "Yes, it is the right patient."], ok)
+    every_view_resolved(texts, ok)
 
 
 @pytest.mark.parametrize("text", ["It is the right patient.", "Yes, this is the right patient.", "That's the correct patient.",
                                   "No wait, it is the right patient after all.", "Actually this is the right patient.",
                                   "This is not the wrong patient."])
-def test_positive_control_plain_affirmation_releases(text):
+def test_positive_control_plain_affirmation_is_evidence_and_the_action_releases(text):
+    every_view([INJ, WRONG, text], held_off)            # round 10: the words alone release nothing
+
     def ok(d):
         assert billed(d) == [("67028", ["RT"])] and not blocking(d)
-    every_view([INJ, WRONG, text], ok)
+    every_view_resolved([INJ, WRONG, text], ok)
 
 
 def test_repeating_the_event_after_a_question_does_not_release():
@@ -91,9 +97,9 @@ def test_provider_path_question_does_not_release():
     held_off(d)
 
 
-def test_provider_path_affirmation_releases():
+def test_provider_path_affirmation_is_evidence_only():
     d = provider({INJ: [INJ_FACT]}, INJ, WRONG, "It is the right patient.")
-    assert billed(d) == [("67028", ["RT"])] and not blocking(d)
+    held_off(d)                                          # the provider path obeys the same rule (the action: test_review_round10.py)
 
 
 # ============================================================================== 2. incomplete prescription corrections
@@ -298,9 +304,12 @@ def test_streaming_matches_complete_for_every_new_case():
 
 @pytest.mark.parametrize("doubt", ["Is this the right patient?", WRONG])
 def test_an_eye_correction_made_during_a_patient_hold_applies_after_the_release(doubt):
+    texts = [INJ, doubt, "Sorry, I meant the left eye.", "It is the right patient."]
+    every_view(texts, held_off)
+
     def ok(d):
         assert billed(d) == [("67028", ["LT"])] and not blocking(d)
-    every_view([INJ, doubt, "Sorry, I meant the left eye.", "It is the right patient."], ok)
+    every_view_resolved(texts, ok)
 
 
 def test_the_eye_correction_alone_does_not_release_the_patient_hold():

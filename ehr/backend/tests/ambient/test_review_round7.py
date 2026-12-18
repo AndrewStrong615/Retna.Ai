@@ -242,8 +242,13 @@ def test_a_cued_restatement_resolves_a_prescription_conflict():
     assert [m.sig for m in meds(d)] == ["nightly"] and not blocking(d)
 
 
-def test_only_an_explicit_patient_confirmation_releases_a_wrong_patient_hold():
-    d = draft(*lines(INJ, "Sorry, wrong patient.", "No, wait, it is the right patient after all."))
+def test_only_an_explicit_physician_action_releases_a_wrong_patient_hold():
+    # round 10: spoken words, however plain, never release; the authenticated action does (see test_review_round10.py)
+    from .identity_util import resolved
+    texts = [INJ, "Sorry, wrong patient.", "No, wait, it is the right patient after all."]
+    held = draft(*lines(*texts))
+    assert billed(held) == [] and blocking(held)
+    d = resolved(texts)
     assert billed(d) == [("67028", ["RT"])] and not blocking(d)
 
 

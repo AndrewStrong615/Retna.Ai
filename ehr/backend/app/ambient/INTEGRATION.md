@@ -34,6 +34,13 @@ the CLI and the router alike (the router answers 502 `not_authorized`).
 `signing.py` re-reviews the final note on the server: keep that. Do **not** let ambient blocking issues be acknowledged
 by anything but the physician's existing value-bound acknowledgement (PR 76 fingerprints).
 
+## 2b. Identity resolution (wrong-patient holds)
+
+The router needs one more route for the resolution action: authenticate the caller, require the physician role, set
+`Actor` from the verified session, take `patient_id` from the encounter record (never from the request body), then call
+`AmbientSession.resolve_identity`. The frontend shows `draft.identity.holds` (warning words, spoken evidence, held statements) and
+must not offer signing while `draft.identity.signing_blocked` is true. See CONTRACT.md "Patient identity holds".
+
 ## 3. Persistence and privacy
 
 * Do not store audio. If transcripts must survive a server restart, store the session `snapshot()` encrypted, with a

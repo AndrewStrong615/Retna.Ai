@@ -56,6 +56,8 @@ class EncounterContext(BaseModel):
     date_of_service: str | None = Field(None, description="ISO date, for the coding rules in force")
     deid: dict[str, str] = Field(default_factory=dict,
                                  description="first_name / last_name / dob (ISO) to mask before any provider call")
+    patient_id: str | None = Field(None, max_length=128, description="opaque id of the patient this encounter belongs to. An identity "
+                                   "resolution must name it; a session without one cannot be resolved (fail closed).")
 
 
 class TranscriptInput(BaseModel):
@@ -185,6 +187,49 @@ class Processing(BaseModel):
     elapsed_ms: float
 
 
+# ------------------------------------------------------------------ identity (wrong-patient) holds
+
+class Actor(BaseModel):
+    """WHO is acting, as established by the caller's authentication (this service has no login of its own and is not mounted).
+    A future router builds it only from a verified session, never from anything in a transcript."""
+    model_config = ConfigDict(extra="forbid")
+    user_id: str = Field(min_length=1, max_length=128)
+    role: Literal["physician", "nurse", "technician", "front_desk", "biller", "admin", "unknown"]
+    auth_session_id: str = Field(min_length=1, max_length=128, description="id of the authenticated session the action came from")
+
+
+class IdentityResolution(BaseModel):
+    """The ONLY way to release a wrong-patient hold: an explicit physician action bound to this encounter, this patient and this
+    hold. Spoken statements are evidence for the physician and never release it."""
+    model_config = ConfigDict(extra="forbid")
+    hold_id: str = Field(min_length=1, max_length=64)
+    action: Literal["confirm_right_patient", "confirm_wrong_patient"]
+    encounter_id: str = Field(min_length=1, max_length=128)
+    patient_id: str = Field(min_length=1, max_length=128)
+    resolved_by: Actor
+    request_id: str = Field(min_length=1, max_length=128, description="idempotency key: a replay changes nothing")
+    attest: Literal[True] = Field(description="the physician attests they checked the patient's identity against the chart")
+    reason: str | None = Field(None, max_length=500)
+
+
+class IdentityHold(BaseModel):
+    id: str
+    status: Literal["open", "resolved", "wrong_patient_confirmed"]
+    warning_quote: str = Field(description="the words that opened it")
+    spoken_evidence: list[str] = Field(default_factory=list, description="later spoken statements about identity: evidence only")
+    fact_ids: list[str] = []
+    required_action: Literal["resolve_identity"] = "resolve_identity"
+    explanation: str
+    resolution: str | None = None
+    resolved_by: str | None = None
+    resolved_at: str | None = None
+
+
+class IdentityState(BaseModel):
+    holds: list[IdentityHold] = []
+    signing_blocked: bool = Field(False, description="true while any hold is open or confirmed wrong: nothing here may be signed")
+
+
 class AmbientDraft(BaseModel):
     schema_version: Literal["1.2"] = "1.2"
     encounter_id: str
@@ -200,4 +245,5 @@ class AmbientDraft(BaseModel):
     physician_entered_kept: list[Issue]
     ignored_segments: list[Ignored]
     quarantined_facts: list[QuarantinedFact] = Field(default_factory=list)
+    identity: IdentityState = Field(default_factory=IdentityState, description="additive in 1.2: wrong-patient holds and their resolution")
     processing: Processing

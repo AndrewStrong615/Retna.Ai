@@ -40,6 +40,20 @@
           "title": "Deid",
           "type": "object"
         },
+        "patient_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "opaque id of the patient this encounter belongs to. An identity resolution must name it; a session without one cannot be resolved (fail closed).",
+          "title": "Patient Id"
+        },
         "physician_entered": {
           "additionalProperties": {
             "type": "string"

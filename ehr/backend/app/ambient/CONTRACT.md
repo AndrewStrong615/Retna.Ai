@@ -87,6 +87,33 @@ reconciled the same way:
   conflict: both held, no draft; a spoken correction replaces). A retraction covers only the eye it names; a denial that names no
   eye over two eyes is held.
 
+## Patient identity holds and the resolution action (2026-12-18, tenth review; additive to 1.2)
+
+A sentence that says or asks anything about who the patient is ("wrong patient", "is this the right patient?", "identity confirmed?",
+"I can't verify...") opens a **hold** on the visit. Spoken words never release it, in any form and from any speaker: a later
+plain "it is the right patient" is attached to the hold as `spoken_evidence` for the physician to see. The only release is an
+explicit action, `AmbientSession.resolve_identity(IdentityResolution)`.
+
+Input (`schema/identity-resolution-1.2.json`): `hold_id`, `action` (`confirm_right_patient` | `confirm_wrong_patient`),
+`encounter_id`, `patient_id`, `resolved_by` (`Actor`: `user_id`, `role`, `auth_session_id`), `request_id` (idempotency key),
+`attest: true`, optional `reason`. The service has no login and is not mounted: the future router MUST build `Actor` from a verified
+authenticated session (never from a transcript) and take `patient_id` from the encounter record, not from the client.
+
+The service refuses (`AmbientError`, the hold stays open) when: the role is not `physician` (`not_authorized`); `encounter_id` is not
+the session's; the session was created without `EncounterContext.patient_id` (it cannot be resolved: fail closed) or the id differs;
+the hold id is not in the current draft (ids are derived from the encounter, segment and exact words of the warning, so a revised
+transcript yields a new open hold and an old resolution matches nothing); the session is discarded / withdrawn; or a hold confirmed
+as the wrong patient is asked to be confirmed right (sticky). A replay with the same `request_id`, or resolving an already resolved
+hold, changes nothing. Resolutions are stored in the session (`snapshot()["identity_resolutions"]`, covered by the checksum),
+survive restore, and are logged by user id and hold id only (no transcript words).
+
+Output (`AmbientDraft.identity`): `holds[]` (`id`, `status` open | resolved | wrong_patient_confirmed, `warning_quote`,
+`spoken_evidence`, `fact_ids`, `required_action: "resolve_identity"`, `explanation`, `resolution`, `resolved_by`, `resolved_at`) and
+`signing_blocked` (true while any hold is open or confirmed wrong). While a hold is open, every procedure, imaging result, order and
+prescription of the visit said BEFORE or AFTER the warning is held (status `contradicted`): not in billing, orders, prescriptions or
+the plan text, and a blocking uncertainty is raised. Exam findings still reach the draft. A frontend must not offer signing while
+`identity.signing_blocked` is true. A new warning after a resolution is a new open hold.
+
 ## Snapshot / restore (1.2)
 
 `snapshot()` = consent log, state, context, and the transcript store exactly (segments in arrival order, revision

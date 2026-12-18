@@ -59,7 +59,8 @@ class Builder:
         self.pos: dict[str, tuple[int, int]] = {}   # fact id -> (utterance index, start of its sentence): "before / after"
         self.changed: set[str] = set()       # facts whose resolved state no longer matches their quotation (events.display)
         self.disputed: set[str] = set(disputed)
-        self.continued = False                # the previous utterance of this speaker stopped without an ending
+        self.encounter_id = ""
+        self.resolutions: list[dict] = []     # explicit identity resolutions made through AmbientSession.resolve_identity
         self.holds: list = []                # open disputes about events (events.Hold): they outlive repetition   # segment ids sent twice with different words: nothing from them is billed
 
     def ev(self, u, a, b):
@@ -93,16 +94,15 @@ class Builder:
 
 
 def build(utts: list[tuple[Utterance, Extraction]], context, processing: Processing, ignored: list[Ignored],
-          encounter_id: str, transcript_notes: list[dict] = ()) -> AmbientDraft:
+          encounter_id: str, transcript_notes: list[dict] = (), resolutions: list[dict] = ()) -> AmbientDraft:
     B = Builder(context, [n["segment_id"] for n in transcript_notes if n["kind"] == "conflict"])
+    B.encounter_id = encounter_id
+    B.resolutions = [dict(r) for r in resolutions]
     quarantined: list[QuarantinedFact] = []
     focus = None                    # (eye, ms, evidence, text)
     pending_q = None                # (terms, evidence, utterance index)
     ignored = list(ignored)
-    prev_open = {}                  # speaker -> the same speaker's last utterance stopped without an ending (a fragment)
     for u, ex in utts:
-        B.continued = prev_open.get(u.speaker, False)
-        prev_open[u.speaker] = u.text.rstrip()[-1:] not in (".", "!", "?", "")
         sp = u.speaker
         sig = ex.signals
         any_out = bool(ex.facts) or any([sig.question_terms, sig.answer, sig.focus_eye, sig.eye_correction])
@@ -190,6 +190,7 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
     events.reversals(B)
     events.merge_repeats(B)
     events.gate(B)                       # nothing actionable stays live while the patient is in doubt
+    events.apply_resolutions(B)          # ...until a physician's explicit action (never spoken words) says otherwise
     _quality_issues(B, utts)
     _contradictions(B)
     _omissions(B)
@@ -219,7 +220,7 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
                         sections=_sections(B), uncertainties=by["uncertain"], contradictions=by["contradiction"],
                         omissions=by["missing"], attribution=by["attribution"],
                         physician_entered_kept=by["physician_entered_kept"], ignored_segments=ignored,
-                        quarantined_facts=quarantined, processing=processing)
+                        quarantined_facts=quarantined, identity=events.identity_state(B), processing=processing)
 
 
 def _family(f: Fact) -> str:

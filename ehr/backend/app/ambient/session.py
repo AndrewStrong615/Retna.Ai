@@ -35,7 +35,7 @@ import time
 
 from .. import deid
 from . import reconcile
-from .contracts import AmbientDraft, EncounterContext, Processing, Segment, TranscriptInput
+from .contracts import AmbientDraft, EncounterContext, IdentityResolution, Processing, Segment, TranscriptInput
 from .extractors import Cancelled, Usage, default_extractor, ensure_allowed
 from .privacy import AmbientError, ConsentError, log
 from .transcript import TranscriptStore, utterances
@@ -67,6 +67,7 @@ class AmbientSession:
         self.cache: dict[str, object] = {}
         self.usage = Usage()
         self.rejected = 0
+        self.identity_resolutions: list[dict] = []     # explicit physician identity actions (never spoken words)
 
     # ------------------------------------------------------------------ consent / recording status
     def _event(self, event, **extra):
@@ -110,6 +111,7 @@ class AmbientSession:
         # a new generation first: any draft in flight now sees it and stops / discards its results
         self.generation += 1
         self.store.clear()
+        self.identity_resolutions = []
         self.cache = {}         # a NEW dict: an in-flight draft holding the old one cannot repopulate this one
         self.usage = Usage()
 
@@ -127,6 +129,44 @@ class AmbientSession:
                 "segments": len(self.store.segments), "transcript_revision": self.store.revision,
                 "rejected_segments": self.rejected, "consent_log": list(self.consent_log),
                 "provider": self.extractor.name, "simulated": self.extractor.simulated}
+
+    # ------------------------------------------------------------------ identity
+    def resolve_identity(self, res: IdentityResolution) -> dict:
+        """Release (or confirm as wrong) a wrong-patient hold. The only way to release one: spoken words never do.
+
+        The caller (a future authenticated router; nothing is mounted) must build `res.resolved_by` from a verified login. This
+        method refuses everything that is not exactly an attested physician action for THIS encounter, THIS patient and a hold
+        that exists in the current draft: wrong role, other encounter, other or unknown patient (a session with no patient bound
+        cannot be resolved), unknown or stale hold (the words changed), a closed session, reversing a confirmed wrong patient.
+        A replay (same request id) or an already resolved hold changes nothing."""
+        d = self.draft()                                           # raises ConsentError for a closed session; holds come from it
+        with self._lock:
+            self._need("recording", "paused", "stopped")
+            if res.resolved_by.role != "physician":
+                raise AmbientError("not_authorized", "only a physician can resolve a patient-identity hold")
+            if res.encounter_id != self.encounter_id:
+                raise AmbientError("bad_input", "the resolution names another encounter")
+            if not self.context.patient_id:
+                raise AmbientError("bad_input", "this session is not bound to a patient, so identity cannot be resolved here")
+            if res.patient_id != self.context.patient_id:
+                raise AmbientError("bad_input", "the resolution names another patient")
+            hold = next((h for h in d.identity.holds if h.id == res.hold_id), None)
+            if hold is None:
+                raise AmbientError("bad_input", "no such identity hold in this draft (its words may have changed): re-read the draft")
+            if any(r["request_id"] == res.request_id for r in self.identity_resolutions):
+                return {"status": "already_resolved", "hold_id": hold.id}
+            if hold.status == "wrong_patient_confirmed":
+                if res.action == "confirm_right_patient":
+                    raise AmbientError("bad_input", "this hold was confirmed as the wrong patient and cannot be reversed here")
+                return {"status": "already_resolved", "hold_id": hold.id}
+            if hold.status == "resolved" and res.action == "confirm_right_patient":
+                return {"status": "already_resolved", "hold_id": hold.id}
+            self.identity_resolutions.append({
+                "hold_id": hold.id, "action": res.action, "user_id": res.resolved_by.user_id, "role": res.resolved_by.role,
+                "auth_session_id": res.resolved_by.auth_session_id, "request_id": res.request_id, "patient_id": res.patient_id,
+                "at": _now(), "reason": res.reason})
+            self._event("identity_resolved", hold_id=hold.id, action=res.action, user_id=res.resolved_by.user_id)
+            return {"status": "released" if res.action == "confirm_right_patient" else "confirmed_wrong", "hold_id": hold.id}
 
     # ------------------------------------------------------------------ transcript
     def ingest(self, segments: list[Segment]) -> dict:
@@ -164,6 +204,7 @@ class AmbientSession:
                 context = self.context.model_copy(deep=True)
                 cache = self.cache
                 known = dict(cache)
+                resolutions = [dict(r) for r in self.identity_resolutions]
             segs = [self._masked(s, context) for s in raw] if self.extractor.needs_deid else raw
             utts = utterances(segs)
             todo = [u for u in utts if u.key not in known]
@@ -204,7 +245,7 @@ class AmbientSession:
                                   input_tokens=self.usage.input_tokens, output_tokens=self.usage.output_tokens,
                                   unverified_facts_dropped=self.usage.dropped, facts_quarantined=self.usage.quarantined,
                                   eye_labels_removed=self.usage.eye_removed, regenerations=regenerations, elapsed_ms=0)
-                out = reconcile.build(pairs, context, proc, ignored, self.encounter_id, notes)
+                out = reconcile.build(pairs, context, proc, ignored, self.encounter_id, notes, resolutions)
                 out.processing.elapsed_ms = round((time.perf_counter() - t0) * 1000, 3)
                 log("draft", encounter=self.encounter_id, utterances=len(utts), extracted=len(todo), facts=len(out.facts),
                     ms=out.processing.elapsed_ms)
@@ -236,7 +277,7 @@ class AmbientSession:
     def _snapshot(self) -> dict:
         snap = {"schema_version": SNAPSHOT_VERSION, "encounter_id": self.encounter_id, "state": self.state,
                 "consent_log": self.consent_log, "context": self.context.model_dump(), "rejected": self.rejected,
-                "store": self.store.to_dict()}
+                "store": self.store.to_dict(), "identity_resolutions": [dict(r) for r in self.identity_resolutions]}
         snap["checksum"] = _checksum(snap)
         return snap
 
@@ -263,6 +304,8 @@ class AmbientSession:
         s = cls(snap["encounter_id"], extractor, EncounterContext(**snap.get("context", {})))
         s.consent_log = list(snap["consent_log"])
         s.rejected = snap.get("rejected", 0)
+        s.identity_resolutions = [dict(r) for r in snap.get("identity_resolutions", [])
+                                  if r.get("action") in ("confirm_right_patient", "confirm_wrong_patient") and r.get("hold_id")]
         if version == SNAPSHOT_VERSION:
             try:
                 s.store = TranscriptStore.from_dict(snap["store"])

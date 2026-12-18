@@ -25,8 +25,9 @@ same code. Three jobs, each with one mechanism:
 Everything stays in the output for audit (status, notes, evidence); the original quotations are never edited. Text for the
 draft's plan / assessment / orders is derived from the RESOLVED fact when the quotation no longer matches it (`display`).
 """
+import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from . import lexicon as L
 from . import safety as S
@@ -49,17 +50,15 @@ PATIENT_OK = re.compile(r"\b(?:it|this|that|he|she|they)(?:'s| is| was| are)? (?
                         r"\b(?:right|correct) patient after all\b|\bnot the wrong patient\b", re.I)
 WRONG_PATIENT = re.compile(r"\bwrong (?:patient|chart|person|record|file)\b|\b(?:for|about|on) (?:a |an |the )?(?:different|another|other|wrong) "
                            r"(?:patient|person|chart)\b|\b(?:another|different|other|wrong) patient'?s\b|\bnot (?:this|my|the) (?:patient|chart)\b|\bmix(?:ed|ing)? up (?:the |two )?(?:patients?|charts?)\b", re.I)
-# Who the patient is: FAIL CLOSED. A wrong-patient hold is released by ONE kind of sentence only: a physician sentence that is, in
-# full, a plain affirmation that this IS the right patient (optionally led by "yes", "okay", "no wait"...). Anything else about
-# the patient's identity (a request, a condition, a report of what somebody said, an inability to verify, a question, a hedge,
-# a contradiction, an extra clause) is not a release, and is itself a reason to hold. The topic test below only decides
-# whether a sentence is about identity at all; it never decides that something is safe.
+# Who the patient is: spoken words NEVER release a wrong-patient hold (round 10). A hold is released only by the explicit,
+# authenticated physician action `AmbientSession.resolve_identity`. The patterns below only decide (a) whether a sentence is
+# about identity at all, so it opens a hold, and (b) whether it reads as a plain affirmation, which is attached to the open
+# hold as EVIDENCE for the physician to see. Neither pattern decides that anything is safe.
 _FILLER = r"(?:(?:yes|yeah|yep|okay|ok|right|correct|confirmed|no,? wait|wait|actually|sorry|well|so|um|uh)[,.\s]+)*"
 _AFFIRM_CORE = (r"(?:(?:it|this|that|he|she|they)(?:'s| is| was| are)?\s+(?:in fact |indeed |definitely |actually |absolutely )?"
                 r"(?:the |our )?(?:right|correct) patient(?: after all)?|(?:it|this|that)(?:'s| is| was)? not the wrong patient|"
                 r"(?:the )?(?:patient )?identity (?:is )?confirmed)")
-AFFIRMATION = re.compile(r"\W*" + _FILLER + _AFFIRM_CORE + r"[.!]?\W*$", re.I)
-PATIENT_OK = AFFIRMATION                                  # kept name: the only pattern that can release
+AFFIRMATION = re.compile(r"\W*" + _FILLER + _AFFIRM_CORE + r"[.!]?\s*$", re.I)       # evidence for the physician; releases NOTHING
 _RIGHT_PT = re.compile(r"\b(?:right|correct|same|wrong)\s+(?:patient|person|chart|record|file)\b|\b(?:patient|chart)\s+(?:identity|is wrong)\b", re.I)
 _TOPIC = re.compile(r"\bidentity\b|\bverif\w*\s+(?:the |this |that |their |which )?(?:patient|chart|name|dob)|"
                     r"\b(?:can'?t|cannot|unable to|haven'?t|not|never)\s+(?:\w+\s+)?(?:verify|confirm|identify)\b[^.?!]*\b(?:patient|chart|person)\b|"
@@ -67,7 +66,7 @@ _TOPIC = re.compile(r"\bidentity\b|\bverif\w*\s+(?:the |this |that |their |which
 
 
 def identity(text: str) -> str | None:
-    """"ok" (the one releasing form), "wrong" (says or implies another patient / chart) or "doubt" (any other sentence about
+    """"ok" (a plain affirmation: evidence only), "wrong" (says or implies another patient / chart) or "doubt" (any other sentence about
     who the patient is), or None when the sentence is not about identity."""
     low = text.strip()
     if AFFIRMATION.match(low):
@@ -123,7 +122,6 @@ class Correction:
     hint: tuple[tuple[str, ...], str | None] | None = None      # (categories, field) the sentence names
     explicit: bool = False       # a named event denied (not a pronoun like "that")
     cue: bool = False            # correcting words ("wait", "actually", "sorry"...)
-    clean: bool = True           # the sentence ends plainly (a full stop or the end of the turn), not in "; ..." or a trailing clause
 
 
 def _norm(x):
@@ -168,8 +166,7 @@ def detect(text: str, covered: list[tuple[int, int]] = ()) -> list[Correction]:
         eye = next(iter(pos)) if len(pos) == 1 else None
         who = identity(low)                                     # who the patient is outranks every number in the sentence
         if who == "ok":
-            end = text[b - 1:b]
-            out.append(Correction("patient_ok", a, b, cue=cue, clean=end in (".", "!") or text[b:].strip() == ""))
+            out.append(Correction("patient_ok", a, b, cue=cue))
             continue
         if who:
             out.append(Correction("wrong_patient", a, b, cue=cue))
@@ -318,7 +315,10 @@ def _hold(B, facts, kind, message, u, corr: Correction, hold_kind="scope"):
     issue = B.issue(kind, True, f"{message} (said: \"{_quote(u, corr.a, corr.b)}\"). {what} Say what was meant.",
                     field=B.field_of(facts[0]) if facts else "ambient.correction", facts=facts,
                     evidence=B.ev(u, corr.a, corr.b) + [e for f in facts for e in f.evidence])
-    B.holds.append(Hold(hold_kind, (_sentence_key(u, corr.a, corr.b), 10 ** 9), list(facts), issue))
+    quote = _quote(u, corr.a, corr.b)
+    hid = ("idh_" + hashlib.sha256(f"{B.encounter_id}|{u.pieces[0].segment.id}|{corr.a}|{quote}".encode()).hexdigest()[:16]) \
+        if hold_kind == "patient" else ""
+    B.holds.append(Hold(hold_kind, (_sentence_key(u, corr.a, corr.b), 10 ** 9), list(facts), issue, id=hid, quote=quote))
 
 
 def _absorb(B, u, key):
@@ -332,8 +332,6 @@ def _absorb(B, u, key):
 
 def apply(B, u, speaker: str, corrections: list[Correction]):
     for corr in corrections:
-        if corr.kind == "patient_ok" and (getattr(B, "continued", False) or not corr.clean):
-            corr.kind = "wrong_patient"             # fail closed: the end of a fragment, or a clause with more attached, is no release
         key = _sentence_key(u, corr.a, corr.b)
         cands = _cands(B, u, key, corr)
         kind = "laterality" if corr.kind in ("eye", "flip", "not_eye") else "uncertain"
@@ -346,14 +344,11 @@ def apply(B, u, speaker: str, corrections: list[Correction]):
                   "are held and the whole note needs a check", u, corr, hold_kind="patient")
             continue
         if corr.kind == "patient_ok":
-            # the physician says it IS the right patient: the one explicit way out of a wrong-patient hold
-            if speaker == "physician":
-                for h in [h for h in B.holds if h.kind == "patient" and h.open]:
-                    for f in h.facts:
-                        if f.status == "contradicted" and not any(o is not h and o.open and f in o.facts for o in B.holds):
-                            f.status = "active"
-                            f.notes.append("released: the physician said it was the right patient")
-                    _close(h, f"the physician said \"{_quote(u, corr.a, corr.b)}\".")
+            # a plain "it is the right patient": shown to the physician next to the open hold, as evidence. It releases nothing:
+            # only AmbientSession.resolve_identity (an authenticated physician action) does.
+            for h in [h for h in B.holds if h.kind == "patient" and h.open]:
+                h.spoken.append(f"{speaker}: \"{_quote(u, corr.a, corr.b)}\"")
+                h.issue.evidence = h.issue.evidence + B.ev(u, corr.a, corr.b)
             continue
         if corr.kind == "dated" and speaker == "physician":
             # "that injection was on December 3": this service does not know the visit date, so it cannot tell whether that is
@@ -507,6 +502,11 @@ class Hold:
     facts: list
     issue: object
     open: bool = True
+    id: str = ""                 # patient holds: stable across re-drafts, restores and extractors (built from the warning's words)
+    quote: str = ""
+    spoken: list = field(default_factory=list)       # later spoken statements about identity: evidence, never a release
+    resolution: dict | None = None
+    wrong_confirmed: bool = False
 
 
 def _grp(f) -> str:
@@ -628,15 +628,68 @@ _GATED = ("procedure", "imaging_interpretation", "prescription", "order")
 
 def gate(B):
     """While a patient hold is open, every billable or actionable physician statement made AFTER the warning is held with it: the
-    doubt covers the visit, not just the sentences before it. Released with the hold by an explicit affirmation, never before."""
-    for h in B.holds:
-        if not (h.open and h.kind == "patient"):
+    doubt covers the visit, not just the sentences before it. It joins EVERY open patient hold, so resolving one of several
+    warnings never frees what another still holds."""
+    open_ = [h for h in B.holds if h.open and h.kind == "patient"]
+    for f in B.facts:
+        if f.source != "physician_statement" or f.category not in _GATED or f.status not in ("active", "contradicted"):
             continue
-        start = h.pos[0]
-        for f in B.facts:
-            if f.status == "active" and f.source == "physician_statement" and f.category in _GATED and B.pos[f.id] >= start \
-                    and not (f.category == "prescription" and f.medication is None):
+        if f.category == "prescription" and f.medication is None:
+            continue
+        mine = [h for h in open_ if B.pos[f.id] >= h.pos[0]]
+        if not mine or (f.status == "contradicted" and all(f in h.facts for h in mine)):
+            continue
+        if f.status == "contradicted" and not any(f in h.facts for h in B.holds if h.open):
+            continue                              # held for another reason (eye, scope...): leave that to its own hold
+        for h in mine:
+            if f in h.facts:
+                continue
+            if f.status == "active":
                 _join(h, f, "the patient is in doubt")
+                f.status = "contradicted"
+            else:
+                h.facts.append(f)
+                h.issue.fact_ids.append(f.id)
+
+
+def apply_resolutions(B):
+    """Apply the explicit physician actions (B.resolutions, validated by AmbientSession.resolve_identity) to the patient holds with
+    the same id. A record whose hold no longer exists (the words changed) matches nothing. "Wrong patient" is sticky."""
+    for h in B.holds:
+        if h.kind != "patient" or not h.open:
+            continue
+        recs = [r for r in B.resolutions if r.get("hold_id") == h.id]
+        if not recs:
+            continue
+        wrong = next((r for r in recs if r["action"] == "confirm_wrong_patient"), None)
+        if wrong is not None:
+            h.wrong_confirmed, h.resolution = True, wrong
+            h.issue.message += f" The physician confirmed this was the wrong patient (user {wrong['user_id']}): nothing here may be used."
+            continue
+        r = recs[0]
+        for f in h.facts:
+            if f.status == "contradicted" and not any(o is not h and o.open and f in o.facts for o in B.holds):
+                f.status = "active"
+                f.notes.append("released by an explicit physician identity resolution")
+        h.resolution = r
+        _close(h, f"the physician (user {r['user_id']}) confirmed the right patient at {r['at']}.")
+
+
+def identity_state(B):
+    from .contracts import IdentityHold, IdentityState
+    holds = []
+    for h in B.holds:
+        if h.kind != "patient":
+            continue
+        st = "wrong_patient_confirmed" if h.wrong_confirmed else ("open" if h.open else "resolved")
+        r = h.resolution or {}
+        holds.append(IdentityHold(
+            id=h.id, status=st, warning_quote=h.quote, spoken_evidence=list(h.spoken), fact_ids=[f.id for f in h.facts],
+            explanation=("Spoken statements about the patient are evidence only and do not release this. A physician must resolve it "
+                         "with an explicit identity action; until then nothing held here is billed, ordered, prescribed or signed.")
+            if st == "open" else ("Confirmed wrong patient: nothing here may be used." if h.wrong_confirmed else "Resolved by a physician."),
+            resolution=r.get("action"), resolved_by=r.get("user_id"), resolved_at=r.get("at")))
+    return IdentityState(holds=holds, signing_blocked=any(x.status != "resolved" for x in holds))
 
 
 def _eligible_kinds(f) -> bool:
