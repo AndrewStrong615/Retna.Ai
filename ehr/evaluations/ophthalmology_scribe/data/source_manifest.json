@@ -32,7 +32,7 @@
    },
    {
     "blob": "c1ed8a9971e14d08c452d5dc7e92cb0735dba341",
-    "source": "PR 76 head 7f4e2ce (combined tree PR 75 b327fcb + PR 76 7f4e2ce + PR 77 f559784); final merge commit to be added after integration",
+    "source": "PR 76 head 7f4e2ce (combined tree PR 75 b327fcb + PR 76 7f4e2ce + PR 77 f559784); final merge commit eaa87c6fc5ebee7a3933ac68be492d74d2f7879c (blob verified unchanged 2026-12-16)",
     "approved_by": "andrew (project owner; approved in the PR 75 thread, 2026-12-16, on the independent Codex review of PRs 75, 76, 77)",
     "approved_on": "2026-12-16",
     "scope": "behavior_neutral_verified",

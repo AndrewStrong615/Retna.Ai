@@ -1,0 +1,6 @@
+{
+ "categories": ["exam", "measurement", "symptom", "history", "diagnosis", "medication", "order", "procedure_today",
+                "test_today", "declined", "follow_up"],
+ "medication_actions": ["start", "continue", "stop", "change", "hold", "taper"],
+ "reports": {"speaker": true, "status": true, "certainty": true, "segments": true}
+}
