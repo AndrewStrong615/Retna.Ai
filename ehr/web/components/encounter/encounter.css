@@ -384,8 +384,9 @@
   .ws .actions > button.primary { flex: none; }
   .ws { padding-bottom: 170px; }
 }
-@media (pointer: coarse) { .ws .actions .kbd { display: none; } }
+@media (pointer: coarse) { .ws .actions .kbd, .ws .kbdhint { display: none; } }
 /* OD and OS read as two columns: a hairline between them */
 .ws .paper table.exam td:last-child, .ws .paper table.exam th:last-child { border-left: 1px solid #f0f1f4; padding-left: 10px; }
 @media (pointer: coarse) { .ws [data-testid=review] .rv .acts button::after { content: none !important; } }
 .ws .head .chips .clbl { font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: #9aa0ab; align-self: center; margin: 0 -2px 0 6px; }
+.ws .dlg2:focus { outline: none; }

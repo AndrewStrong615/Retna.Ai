@@ -67,11 +67,12 @@ const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++
   await page.keyboard.press('k'); await page.waitForTimeout(400);
   ok(page.url() === url0, 'K with unsaved edits asks first and stays when the answer is no');
 
-  // Enter on the dialog's Sign signs THIS visit; the result names the same patient
+  // Tab to the dialog's Sign, then Enter, signs THIS visit (focus starts on the dialog; e2e/demo_sign_keys.js covers held keys)
   await page.keyboard.press('Control+Enter'); await page.waitForSelector('[data-testid=sign-dialog]');
-  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-testid=confirm-sign]:not([disabled])');
+  await page.keyboard.press('Tab'); await page.keyboard.press('Enter');
   await page.waitForSelector('[data-testid=signed-banner], [data-testid=action-signed]');
-  ok(page.url() === url0, 'Enter on Sign signs the visit on screen');
+  ok(page.url() === url0, 'Tab + Enter on Sign signs the visit on screen');
   // during and after signing, J / K still work as navigation only when nothing is open
   await page.locator('.paper').first().click({ position: { x: 5, y: 5 } }).catch(() => {});
   await page.keyboard.press('k'); await page.waitForTimeout(800);   // the walk-in is the day's last check-in: K = the one before

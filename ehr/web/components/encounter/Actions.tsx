@@ -3,7 +3,7 @@
 // what is left before signing and how to get to it. "Ready to sign" appears only when nothing known blocks signing; the server still
 // re-checks at Sign and its refusal is always shown. It never shows a save or a signature the server has not confirmed.
 // The sign dialog summarizes the material content being signed: diagnoses, assessment, plan, orders, prescriptions, follow-up.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal";
 import { dialogOpen, setBusy } from "@/lib/keys";
 import { EyeB } from "./Header";
@@ -51,15 +51,27 @@ const DOT: Record<string, string> = { review: "", billing: "b", clinical: "r", s
 const KIND_DOT: Record<string, string> = { contradiction: "r", alert: "b", allergy: "b" };
 const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
+// Signing must be its own deliberate act. A held key auto-repeats (keydown with e.repeat) and a button acts on Enter at
+// keydown, so a held Enter on "Review & sign" used to open the dialog and then press its focused Sign button. Now:
+// the dialog opens with focus on itself (Modal.tsx), repeated Enter / Space never press a signing button, and the
+// Sign button stays disabled for the first SIGN_ARM_MS after the dialog opened (so a double click or double tap on
+// "Review & sign" cannot land on it), and sends at most one signature per dialog.
+const SIGN_ARM_MS = 400;
+const noRepeat = (e: React.KeyboardEvent) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); };
+
 export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
-  const [dlg, setDlg] = useState(false);
+  const [dlg, setDlgState] = useState(false);
+  const [armed, setArmed] = useState(false);
+  const sent = useRef(false);
+  const setDlg = (v: boolean) => { if (v) { sent.current = false; setArmed(false); } setDlgState(v); };
+  useEffect(() => { if (!dlg) return; const t = setTimeout(() => setArmed(true), SIGN_ARM_MS); return () => clearTimeout(t); }, [dlg]);
   const r = w.readiness, submitting = w.sign.status === "submitting";
   // Ctrl+Enter (Cmd+Enter on a Mac) opens the sign summary, only when signing is possible (the same rule as the button).
   useEffect(() => {
     // Inside an open dialog (this one or another) it does nothing: Enter on the dialog's own Sign button is the confirmation.
     const on = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing) return;
-      if (dialogOpen() || submitting) { e.preventDefault(); return; }
+      if (dialogOpen() || submitting || e.repeat) { e.preventDefault(); return; }
       if (w.open && r.ready) { e.preventDefault(); setDlg(true); }
     };
     window.addEventListener("keydown", on); return () => window.removeEventListener("keydown", on);
@@ -83,7 +95,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
             {n && <><span className="g" aria-hidden="true">·</span><span className="g codes" title="Visit code and diagnoses on the claim">{[n.billing.visit_code.code, ...n.billing.icd10_codes.map((d) => d.code)].filter(Boolean).join(" · ")}{!r.blockers.some((b) => b.group === "billing") && " ✓"}</span></>}</>}
       </div>
       {!signed && <>
-        <button className="primary" disabled={!r.ready || submitting} onClick={() => setDlg(true)} data-testid="review-sign" aria-describedby={r.ready ? undefined : "sign-why"}>{submitting ? "Signing…" : "Review & sign"}<span className="kbd" aria-hidden="true">{MAC ? "⌘↵" : "Ctrl ↵"}</span></button>
+        <button className="primary" disabled={!r.ready || submitting} onClick={() => setDlg(true)} onKeyDown={noRepeat} data-testid="review-sign" aria-describedby={r.ready ? undefined : "sign-why"}>{submitting ? "Signing…" : "Review & sign"}<span className="kbd" aria-hidden="true">{MAC ? "⌘↵" : "Ctrl ↵"}</span></button>
         {!r.ready && <span id="sign-why" className="sr">{r.headline}</span>}
       </>}
       {signed && w.next && <button className="primary" onClick={onOpenNext}>Open next patient</button>}
@@ -103,13 +115,16 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
           <p className="muted small">{w.rows.filter((x) => x.state === "confirmed").length} flagged item(s) confirmed by you · {w.edits} correction{w.edits === 1 ? "" : "s"}.
             {r.recheck.length > 0 && ` The server will re-check ${r.recheck.length} earlier problem${r.recheck.length > 1 ? "s" : ""}.`} The server checks the note again; if anything is still open it will refuse and tell you.</p>
           {!r.ready && !submitting && <p className="warn" role="status" data-testid="dialog-blocked">Cannot sign yet: {r.headline}</p>}
-          <div className="row" style={{ justifyContent: "flex-end" }}>
-            <button onClick={() => setDlg(false)}>Back to note</button>
-            <button className="primary" data-autofocus disabled={submitting || !r.ready} onClick={() => {
+          {/* Sign comes first in the Tab order (Tab, then Enter); row-reverse keeps it on the right */}
+          <div className="row" style={{ justifyContent: "flex-start", flexDirection: "row-reverse" }}>
+            <button className="primary" disabled={submitting || !r.ready || !armed} onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey || e.altKey)) e.preventDefault(); else noRepeat(e); }} onClick={() => {
+              if (sent.current || !armed) return;   // one signature per dialog
               // the visit in the address bar, on screen and in this dialog must be the same one, or nothing is signed
               if (new URLSearchParams(location.search).get("id") !== w.enc.encounter_id) { setDlg(false); w.setNotice("This window now shows another visit. Nothing was signed."); return; }
-              setDlg(false); w.doSign();
-            }} data-testid="confirm-sign">Sign {w.enc.first_name}&rsquo;s note <span className="kbd" aria-hidden="true">↵</span></button></div>
+              sent.current = true; setDlg(false); w.doSign();
+            }} data-testid="confirm-sign">Sign {w.enc.first_name}&rsquo;s note</button>
+            <button onClick={() => setDlg(false)} onKeyDown={noRepeat}>Back to note</button>
+            <span className="muted small kbdhint" style={{ marginRight: "auto" }}>Tab to Sign, then Enter</span></div>
         </Modal>)}
     </div>
   );

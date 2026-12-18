@@ -10,13 +10,15 @@ export function Modal({ label, onClose, children, testId, narrow, attrs }: { lab
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    // the element marked data-autofocus first (the sign dialog: its Sign button, so Enter confirms), else the first button
-    (ref.current?.querySelector<HTMLElement>("[data-autofocus]:not([disabled])") ?? ref.current?.querySelector<HTMLElement>("button"))?.focus();
+    // The element marked data-autofocus, else the dialog itself (never a button by default): a key still held from the
+    // press that opened the dialog repeats onto whatever has focus, so focus must not start on an action. The sign
+    // dialog marks nothing, so Tab is needed to reach its Sign button (a separate, deliberate key press).
+    (ref.current?.querySelector<HTMLElement>("[data-autofocus]:not([disabled])") ?? ref.current)?.focus();
     return () => prev?.focus?.();
   }, []);
   return createPortal(
     <div className="ws"><div className="scrim2" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={ref} className={"dlg2" + (narrow ? " narrow" : "")} role="dialog" aria-modal="true" aria-label={label} data-testid={testId} {...attrs} onKeyDown={(e) => {
+      <div ref={ref} className={"dlg2" + (narrow ? " narrow" : "")} role="dialog" aria-modal="true" aria-label={label} data-testid={testId} tabIndex={-1} {...attrs} onKeyDown={(e) => {
         if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); return; }
         if (e.key !== "Tab" || !ref.current) return;
         const f = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
