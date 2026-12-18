@@ -129,12 +129,12 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
 
   // 1. loads the right patient, with real values; missing values stay missing; changes since last visit; no fabricated normals
   await open(page, E1);
-  check((await page.textContent('[data-testid=patient-name]')).includes(`${last}, Ada`), 'opens the right patient (name from the server)');
-  const strip = await page.innerText('[data-testid=strip]');
+  check((await page.textContent('[data-testid=patient-name]')).includes(`Ada ${last}`), 'opens the right patient (name from the server)');
+  const strip = await page.innerText('[data-testid=strip]') + '\n' + await page.innerText('[data-testid=facts]');   // the four tiles + the facts list beside the note
   check(/20\/25/.test(strip) && /22 mmHg/.test(strip) && /20\/60/.test(strip), 'technician measurements shown with explicit eyes');
   check(/17 → 22 \(\+5\)/.test(strip) && /20\/40 → 20\/60/.test(strip) && !/progress|worse|better|improv/i.test(strip), 'changes since last visit: same eye, dated, numbers only, no interpretation');
   check(/not recorded/.test(strip), 'a value nobody recorded (corrected VA, pupils) says "not recorded", never a normal value');
-  check((await page.innerText('[data-testid=context]')).includes('Primary open-angle glaucoma') && (await page.innerText('.ws .head')).includes('Allergy: sulfa'), 'context: problems, medications; allergy in the header');
+  check((await page.innerText('[data-testid=context]')).includes('Primary open-angle glaucoma') && (await page.innerText('.ws .head')).includes('Allergy · sulfa'), 'context: problems, medications; allergy in the header');
   await page.click('text=More: earlier visits');
   // 2. imaging: this patient's studies, explicit eyes and dates, compare with prior
   await page.waitForSelector('[data-testid=study]');
@@ -222,8 +222,9 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
 
   // 5. missing intake, then rapid switching and late answers
   await open(page, E2);
-  check((await page.innerText('[data-testid=strip]')).includes('Not finished by the technician') && await page.locator('[data-testid=intake-banner]').count() === 1, 'missing intake is visible and says so');
-  check(!/\d\/\d\d/.test(await page.innerText('[data-testid=strip]')) && /not recorded/.test(await page.innerText('[data-testid=strip]')), 'no measurement is invented for the missing intake');
+  const strip2 = async () => await page.innerText('[data-testid=strip]') + '\n' + await page.innerText('[data-testid=facts]');
+  check((await strip2()).includes('Not finished by the technician') && await page.locator('[data-testid=intake-banner]').count() === 1, 'missing intake is visible and says so');
+  check(!/\d\/\d\d/.test(await strip2()) && /not recorded/.test(await strip2()), 'no measurement is invented for the missing intake');
   await page.reload(); await page.waitForSelector('[data-testid=intake-banner]');
   check(sql(`SELECT intake_done_at FROM encounters WHERE encounter_id = ${lit(E2)}`)[0].intake_done_at === null, 'reload does not complete the intake');
   await shot(page, '5_missing_technician_intake');

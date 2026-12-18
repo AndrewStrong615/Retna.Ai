@@ -7,12 +7,12 @@ import { go, link } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
 import { useEncounter } from "@/lib/encounter/useEncounter";
 import { Shell } from "@/components/Shell";
-import { Header } from "./Header";
+import { Header, Facts } from "./Header";
 import { Context } from "./Context";
 import { NoteColumn, NoteReview } from "./Note";
 import { Dictation, phaseOf } from "./Dictation";
 import { EncounterImaging } from "./Imaging";
-import { ActionBar } from "./Actions";
+import { ActionBar, SaveState, SaveExit } from "./Actions";
 import { SignedView } from "./Signed";
 import "./encounter.css";
 
@@ -82,7 +82,8 @@ function Inner({ id }: { id: string }) {
   // beside it, the margin holds what needs the physician (review notes), then the dictation, the patient context and imaging.
   const ctx = <Context enc={enc} open={w.open} provider={w.provider} editable={w.editable} fulfil={w.fulfil} setFulfil={w.setFulfil} confirmLeave={confirmLeave} />;
   const dictation = <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} />;
-  const margin = <aside className="margin" aria-label="Review and dictation">{w.open && <NoteReview w={w} />}{dictation}
+  const facts = <Facts enc={enc} draft={w.note ? { version: w.note.draft_version ?? 1, words: w.transcript.split(/\s+/).filter(Boolean).length } : null} />;
+  const margin = <aside className="margin" aria-label="Review and dictation">{w.open && <NoteReview w={w} />}{facts}{dictation}
     <section className="sec ctxbox"><h2 className="lbl">Patient context</h2>{ctx}</section>
     <EncounterImaging patientId={enc.patient_id} encounterId={enc.encounter_id} /></aside>;
   const center = (
@@ -101,14 +102,14 @@ function Inner({ id }: { id: string }) {
         <NoteColumn w={w} /></> : <SignedView w={w} />}
     </div>);
   return (
-    <Shell wide crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b><span aria-hidden="true">›</span><span>Visit note</span></>}>
+    <Shell wide right={w.open ? <>{w.note?.draft_version != null && <span>Draft v{w.note.draft_version} ·</span>}<SaveState w={w} /><SaveExit w={w} /></> : undefined} crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b><span aria-hidden="true">›</span><span>Visit note</span></>}>
       <div className="ws" ref={wsRef} data-testid="workspace" data-encounter={enc.encounter_id} data-patient={enc.patient_id}>
         {mid ? <div className="paperlay"><div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} />{center}</div>{margin}</div>
           : <>{/* one column (tablet portrait, 200% zoom): dictation comes first only until there is a draft; then the review and exam lead */}
             <div className="drawer-bar"><button onClick={() => setSheet("context")} data-testid="open-context">Patient context</button><button onClick={() => setSheet("side")} data-testid="open-side">Imaging</button>
               <span style={{ flex: 1 }} /><a href={link(`/visit?id=${id}&view=classic`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Classic view</a></div>
             <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} />
-              {w.open && !w.note && dictation}{w.open && <NoteReview w={w} />}{center}{w.open && w.note && dictation}</div></>}
+              {w.open && !w.note && dictation}{w.open && <NoteReview w={w} />}{facts}{center}{w.open && w.note && dictation}</div></>}
         {mid && <p className="muted small classic"><a href={link(`/visit?id=${id}&view=classic`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Open the classic visit screen</a></p>}
         {sheet && <div className={"sheet" + (!mid ? " bottom" : "")} role="dialog" aria-modal="true" aria-label={sheet === "context" ? "Patient context" : "Imaging"} onKeyDown={(e) => e.key === "Escape" && setSheet(null)}>
           <div><button onClick={() => setSheet(null)} autoFocus style={{ marginBottom: 8 }}>Close</button>{sheet === "context" ? ctx : <EncounterImaging patientId={enc.patient_id} encounterId={enc.encounter_id} />}</div></div>}

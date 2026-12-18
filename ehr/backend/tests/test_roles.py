@@ -131,5 +131,6 @@ def test_auth_me_answers_from_the_server(env):
     h, _, _ = sign_in(c, email)
     r = c.get("/auth/me", headers=h)
     assert r.status_code == 200 and r.json()["role"] == "provider" and r.json()["session_id"] == sid(h)
+    assert r.json()["full_name"]   # the sidebar shows the signed-in user's own name
     owner(env, "UPDATE users SET disabled_at = now() WHERE email = %s", email)
     ended(c.get("/auth/me", headers=h))

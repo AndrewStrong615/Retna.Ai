@@ -9,45 +9,45 @@ const short = (s?: string | null) => (s ? new Date(String(s).slice(0, 10) + "T12
 export const EyeB = ({ eye }: { eye: string }) => <span className={"eyeb " + eye.toLowerCase()} aria-label={eye === "OD" ? "right eye" : eye === "OS" ? "left eye" : "both eyes"}>{eye}</span>;
 const hhmm = (s?: string | null) => (s ? new Date(s).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : null);
 const missing = (x: unknown) => x == null || x === "";
-
-function Pair({ label, od, os, unit, testid }: { label: string; od: unknown; os: unknown; unit?: string; testid?: string }) {
-  const v = (x: unknown) => (missing(x) ? <span className="missing">not recorded</span> : <b>{String(x)}{unit && <small>{unit}</small>}</b>);
-  return <div className="m" role="group" aria-label={label} data-testid={testid}><span className="lbl">{label}</span>
-    <span className="vals"><EyeB eye="OD" /> {v(od)} <EyeB eye="OS" /> {v(os)}</span></div>;
-}
+const hm = (s?: string | null) => (s ? new Date(s).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "");
 
 export function Header({ enc, open, secs, provider }: { enc: any; open: boolean; secs: number; provider: boolean }) {
   const ctx = enc.context, f = enc.findings ?? {};
   const age = ageOn(enc.dob);
   const status = !open ? (enc.status === "billed" ? "Signed · billed" : "Signed") : enc.intake_done_at ? "Intake complete" : "Intake not finished";
   const changes = changesSince(f, ctx.previous);
-  const since = changes[0]?.since;
-  const pupilsSame = !missing(f.pupils_od) && f.pupils_od === f.pupils_os;
   // the four numbers a physician reads first, as tiles (2026-12-18 redesign); the rest stays on one small line below them
   const delta = (eye: string, iop: boolean) => changes.find((c) => c.eye === eye && (iop ? c.label.startsWith("IOP") : c.label.startsWith("VA")));
   const Tile = ({ eye, label, v, unit, iop }: { eye: string; label: string; v: unknown; unit?: string; iop: boolean }) => {
     const d = delta(eye, iop), up = d?.delta?.startsWith("+");
     return <div className="tile2" role="group" aria-label={`${label} ${eye}`}><span className="tl"><EyeB eye={eye} /> {label}</span>
       {missing(v) ? <span className="missing">not recorded</span> : <b className="tv">{String(v)}{unit && <small> {unit}</small>}</b>}
-      {d && <span className={"td " + (iop ? (up ? "up" : d.delta === "no change" ? "" : "dn") : "")}>{iop ? `${d.delta} since ${short(d.since)}` : `was ${d.before}`}</span>}</div>;
+      {d ? <span className={"td " + (iop ? (up ? "up" : d.delta === "no change" ? "" : "dn") : "")}>{iop ? `${d.delta} since ${short(d.since)}` : `was ${d.before}`}</span>
+        : !iop && !missing(v) && (ctx.previous ?? []).some((p: any) => !missing(p[`va_sc_${eye.toLowerCase()}`])) ? <span className="td">same</span> : null}</div>;
   };
   const initials = `${enc.first_name?.[0] ?? ""}${enc.last_name?.[0] ?? ""}`;
+  const prev = ctx.previous?.[0];
+  const born = enc.dob ? new Date(enc.dob + "T12:00:00").toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : null;
+  const shortDx = (x: string) => x.split(",")[0];
   return (
     <header className="head" aria-label="Patient" data-testid="patient-header">
       <div className="who2">
         <span className="pav" aria-hidden="true">{initials}</span>
-        <div><h1 data-testid="patient-name">{enc.last_name}, {enc.first_name}</h1>
-          <span className="meta">{age != null && <span>{age} y</span>}<span>DOB {enc.dob}</span>
-            <span className="reason" title="Reason for visit"><span className="lbl-inline">Reason</span> {enc.chief_complaint ?? <i className="missing">not given</i>}</span></span></div>
+        <div><h1 data-testid="patient-name">{enc.first_name} {enc.last_name}</h1>
+          <span className="meta">{age != null && <span>{age} y</span>}<span title={`DOB ${enc.dob}`}>born {born}</span>
+            <span className="reason" title="Reason for visit"><span className="lbl-inline">Reason</span> {enc.chief_complaint ?? <i className="missing">no reason given</i>}</span>
+            {prev && <span>last seen {short(prev.date_of_service)}{prev.assessment_text ? `, ${String(prev.assessment_text).replace(/^.*?,\s*/, "").slice(0, 40)}` : ""}</span>}</span></div>
         <span className="grow" />
         {open && provider && <span className="tmr" title="Your active time on this visit, counted only while this page is visible and in use">{mmss(secs)} active</span>}
       </div>
       <div className="id">
         <span className="chips">
-          {ctx.allergies.length ? ctx.allergies.map((a: any) => <span key={a.allergy_id} className="chip bad">Allergy: {a.substance}{a.reaction ? ` (${a.reaction})` : ""}</span>)
+          {ctx.allergies.length ? ctx.allergies.map((a: any) => <span key={a.allergy_id} className="chip bad">Allergy · {a.substance}{a.reaction ? ` (${a.reaction})` : ""}</span>)
             : <span className="chip warn" title="Nothing is recorded. That is not the same as 'no known allergies'.">Allergies: none recorded</span>}
+          {(ctx.problems ?? []).map((x: any) => <span key={x.problem_id} className="chip" title={x.description}>{shortDx(x.description)}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.code ? ` · ${x.code}` : ""}</span>)}
+          {(ctx.medications ?? []).map((x: any) => <span key={x.med_id} className="chip">{x.name}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.sig ? ` ${x.sig}` : ""}</span>)}
           {ctx.alerts.map((a: any) => <span key={a.id} className={"chip " + (a.severity === "info" ? "" : "warn")} title={a.source}>{a.message}</span>)}
-          <span className={"pill " + (open ? (enc.intake_done_at ? "ok" : "warn") : "")} data-testid="status" title={enc.intake_done_at ? `Technician intake completed ${hhmm(enc.intake_done_at)}` : undefined}>{status}</span>
+          <span className={"pill " + (open ? (enc.intake_done_at ? "ok" : "warn") : "")} data-testid="status" title={enc.intake_done_at ? `Technician intake completed ${hhmm(enc.intake_done_at)}` : undefined}>{open && enc.intake_done_at ? `Intake done ${hm(enc.intake_done_at)}` : status}</span>
         </span>
       </div>
       <section className="strip" aria-label="Technician measurements" data-testid="strip">
@@ -57,18 +57,35 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
           <Tile eye="OD" label="vision sc" v={f.va_sc_od} iop={false} />
           <Tile eye="OS" label="vision sc" v={f.va_sc_os} iop={false} />
         </div>
-        <div className="minor">
-          <Pair label="VA cc" od={f.va_cc_od} os={f.va_cc_os} />
-          {pupilsSame ? <div className="m" role="group" aria-label="Pupils"><span className="lbl">Pupils</span><span className="vals"><EyeB eye="OU" /> <b className="txt">{f.pupils_od}</b></span></div>
-            : <Pair label="Pupils" od={f.pupils_od} os={f.pupils_os} />}
-          <div className="m"><span className="lbl">Dilation</span><span className="vals">{f.dilation_time ? <b className="txt">{hhmm(f.dilation_time)}</b> : <span className="missing">not recorded</span>}</span></div>
-          {!enc.intake_done_at && <div className="m"><span className="lbl">Intake</span><span className="vals"><span className="missing" data-testid="intake-missing">Not finished by the technician</span></span></div>}
-        </div>
-        <div className="changes" aria-label="Changes since the last visit">
-          {changes.length ? <><span className="lbl">Since {day(since)}</span> {changes.map((c, i) => <span key={i} className="chg"><EyeB eye={c.eye} /> {c.label.replace(" mmHg", "")}: {c.before} → <b>{c.now}</b>{c.delta ? ` (${c.delta})` : ""}{c.since !== since ? ` vs ${day(c.since)}` : ""}</span>)}</>
-            : <span className="muted">{ctx.previous.length ? "No comparable earlier value for the eyes measured today." : "No earlier visit on file."}</span>}
-        </div>
       </section>
     </header>
+  );
+}
+
+// The rest of the technician's numbers, what changed since the last visit, insurance and what happened today: a quiet key/value
+// list beside the note (in the margin on wide screens, under the review on narrow ones).
+export function Facts({ enc, draft }: { enc: any; draft?: { version: number; words: number } | null }) {
+  const ctx = enc.context, f = enc.findings ?? {};
+  const changes = changesSince(f, ctx.previous);
+  const since = changes[0]?.since;
+  const pupilsSame = !missing(f.pupils_od) && f.pupils_od === f.pupils_os;
+  const nr = <span className="missing">not recorded</span>;
+  const pair = (od: unknown, os: unknown) => missing(od) && missing(os) ? nr : <><EyeB eye="OD" /> {missing(od) ? nr : String(od)} <EyeB eye="OS" /> {missing(os) ? nr : String(os)}</>;
+  const el = ctx.eligibility;
+  return (
+    <section className="facts" aria-label="Measurements and changes" data-testid="facts">
+      <div className="kv"><span>Vision cc</span><span>{pair(f.va_cc_od, f.va_cc_os)}</span></div>
+      <div className="kv"><span>Pupils</span><span>{pupilsSame ? String(f.pupils_od) : pair(f.pupils_od, f.pupils_os)}</span></div>
+      <div className="kv"><span>Dilation</span><span>{f.dilation_time ? hhmm(f.dilation_time) : nr}</span></div>
+      {!enc.intake_done_at && <div className="kv"><span>Intake</span><span className="missing" data-testid="intake-missing">Not finished by the technician</span></div>}
+      {el && <div className="kv"><span>Insurance</span><span className={el.active ? "" : "bad"}>{el.active ? "Active" : "Not active"} · checked {short(el.checked_at)}</span></div>}
+      <div className="kv chgs" aria-label="Changes since the last visit"><span>{since ? `Since ${short(since)}` : "Since last visit"}</span>
+        <span>{changes.length ? changes.map((c, i) => <span key={i} className="chg"><EyeB eye={c.eye} /> {c.label.replace(" mmHg", "").replace(" (uncorrected)", " sc")}: {c.before} → <b>{c.now}</b>{c.delta ? ` (${c.delta})` : ""}{c.since !== since ? ` vs ${day(c.since)}` : ""}</span>)
+          : <span className="muted">{ctx.previous.length ? "no comparable earlier value" : "no earlier visit on file"}</span>}</span></div>
+      <div className="act">
+        {enc.intake_done_at && <div>{hm(enc.intake_done_at)} Technician finished intake</div>}
+        {draft && <div>Draft v{draft.version} made from dictation ({draft.words} words)</div>}
+      </div>
+    </section>
   );
 }

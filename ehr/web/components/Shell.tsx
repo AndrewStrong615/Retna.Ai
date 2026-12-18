@@ -9,14 +9,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
 
-// Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
+// Small line icon (24 px grid, stroke only), hand-drawn so there is no icon dependency. Menu items use a plain outlined square, as in the mockup.
 const ICON: Record<string, string> = {
-  "/worklist": "M4 5h16M4 12h16M4 19h10",
-  "/schedule": "M5 4h14v16H5zM5 9h14M9 2v4M15 2v4",
-  "/patients": "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6",
-  "/tasks": "M5 12l4 4L19 6",
-  "/claims": "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
-  "/reports": "M4 20V10M10 20V4M16 20v-7M22 20H2",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5",
 };
 export const Icon = ({ d, size = 20 }: { d: string; size?: number }) => (
@@ -24,12 +18,15 @@ export const Icon = ({ d, size = 20 }: { d: string; size?: number }) => (
 );
 
 const ROLE_NAME: Record<Role, string> = { provider: "Provider", technician: "Technician", frontdesk: "Front desk", biller: "Biller", admin: "Admin" };
+// "Dr. Demo Provider" -> "DP": first letters of the first two words after a title.
+const initials = (n: string) => n.replace(/^(Dr|Mr|Ms|Mrs)\.?\s+/i, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 const ready = (e: any) => !["signed", "billed"].includes(e.status) && !!e.intake_done_at;
 const waiting = (e: any) => !["signed", "billed"].includes(e.status) && !e.intake_done_at;
 
 // crumb: the grey line above the white sheet (defaults to the page title or the menu name); right: small status at its end.
 export function Shell({ title, children, wide, crumb, right }: { title?: string; children: React.ReactNode; wide?: boolean; crumb?: React.ReactNode; right?: React.ReactNode }) {
   const [me, setMe] = useState<Role | null>(null);
+  const [name, setName] = useState("");
   const [here, setHere] = useState("");
   const [count, setCount] = useState<Record<string, number>>({});
   const [find, setFind] = useState(false);
@@ -44,7 +41,9 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
   // (that promise never settles); 503, network failure or no answer throws, which here means "down".
   const verify = async (): Promise<Role | null> => {
     try {
-      return (await api<{ role: Role }>("/auth/me")).role;
+      const r = await api<{ role: Role; full_name?: string | null }>("/auth/me");
+      setName(r.full_name ?? "");
+      return r.role;
     } catch {
       return null;
     }
@@ -112,7 +111,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         <button className="find" onClick={() => setFind(true)}><Icon d="search" size={14} /> <span>Search or jump to…</span> <kbd>Ctrl K</kbd></button>
         {me && NAV[me].map(([href, label]) => (
           <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
-            <Icon d={href} size={15} /> <span>{label}</span>{count[href] ? <em aria-label={`${count[href]} waiting`}>{count[href]}</em> : null}
+            <i className="sq" aria-hidden="true" /> <span>{label}</span>{count[href] ? <em aria-label={`${count[href]} waiting`}>{count[href]}</em> : null}
           </a>
         ))}
         {today.length > 0 && (
@@ -134,7 +133,8 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         )}
         <span className="grow" />
         <div className="who">
-          {me && <span className="me"><span className="av" aria-hidden="true">{me.slice(0, 2)}</span><span>{ROLE_NAME[me]}</span></span>}
+          {me && <span className="me" title={ROLE_NAME[me]}><span className="av" aria-hidden="true">{initials(name) || me.slice(0, 2)}</span>
+            <span>{name || ROLE_NAME[me]}</span>{name && <span className="sr"> · {ROLE_NAME[me]}</span>}</span>}
           <span className="whoacts">
             {DEMO && <button className="link demo-reset" onClick={() => confirm("Reset the demo to its starting patients?") && (localStorage.removeItem("aetheris-demo-v2"), location.reload())}>Reset demo</button>}
             {!DEMO && <a href={link("/sessions")} className={here === "/sessions" ? "on" : ""}>Sessions</a>}

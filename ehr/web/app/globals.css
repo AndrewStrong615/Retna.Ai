@@ -286,3 +286,15 @@ main.signin { max-width: 420px; padding: 14vh 0 40px; } main.signin .card { padd
 /* classic visit screen's sign bar: the same centred dark dock as the workspace */
 .signbar { left: calc(var(--side) + (100vw - var(--side)) / 2); right: auto; transform: translateX(-50%); width: max-content; max-width: calc(100vw - var(--side) - 56px); bottom: 20px; }
 @media (max-width: 900px) { .signbar { left: 8px !important; right: 8px !important; transform: none; width: auto; max-width: none; } }
+.side a i.sq { width: 14px; height: 14px; border: 1.6px solid currentColor; border-radius: 4px; opacity: .6; flex: none; box-sizing: border-box; }
+/* the demo / dev notice: a small fixed note at the bottom of the sidebar instead of a strip across the top (desktop only) */
+@media (min-width: 901px) {
+  .demo { position: fixed; left: 12px; bottom: 112px; width: 216px; z-index: 30; text-align: left; font-size: 11px; line-height: 1.35; padding: 6px 9px; border-radius: 8px; border: 1px solid #f0dfb0; pointer-events: none; }
+  .side { height: 100vh; } .app { min-height: 100vh; }
+}
+/* bottom of the sidebar: the user's name on one line, the small account links under it */
+@media (min-width: 901px) {
+  .side .who { flex-direction: column; align-items: stretch; gap: 2px; }
+  .side .who .me { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .side .whoacts { padding-left: 28px; flex-direction: row; flex-wrap: nowrap; }
+}

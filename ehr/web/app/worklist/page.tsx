@@ -13,11 +13,13 @@ const CLS: Record<string, string> = { "ready for doctor": "ok", "waiting for int
 export default function Worklist() {
   const [rows, setRows] = useState<any[]>([]);
   const [me, setMe] = useState<Role | null>(null);
+  const [name, setName] = useState("");
   const [walkIn, setWalkIn] = useState(false);
   const [tab, setTab] = useState(0);
   const [err, setErr] = useState("");
   useEffect(() => {
     setMe(role());
+    api<{ full_name?: string | null }>("/auth/me", { background: true }).then((r) => setName(r.full_name ?? "")).catch(() => {});   // for the greeting only
     const load = (background = false) => api("/encounters", { background }).then(setRows).catch((x) => setErr(errText(x)));
     load();
     const t = setInterval(() => load(true), 10000);   // picks up check-ins and finished intakes without a reload
@@ -48,7 +50,7 @@ export default function Worklist() {
   const mins = (s?: string) => (s ? Math.max(0, Math.round((Date.now() - new Date(s).getTime()) / 60000)) : 0);
   const waitFor = sorted.filter((e) => stage(e) === "ready for doctor").map((e) => mins(e.intake_done_at));
   const hour = new Date().getHours();
-  const title = me === "technician" ? "Intake queue" : me === "provider" ? (hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening") : "Today's encounters";
+  const title = me === "technician" ? "Intake queue" : me === "provider" ? (hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening") + (name ? `, ${name}` : "") : "Today's encounters";
   // the group header for each stage: a status dot like the sidebar's, a name and a count
   const GROUP: Record<string, [string, string]> = { "ready for doctor": [me === "provider" ? "Ready for you" : "Ready for doctor", "ready"], "waiting for intake": ["In intake", "intake"], signed: ["Signed", "done"], billed: ["Billed", "done"] };
   useEffect(() => {

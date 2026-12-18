@@ -53,14 +53,20 @@ export function NoteColumn({ w }: { w: E }) {
   const dxOk = icdFormatOk(dx.code.trim().toUpperCase()) && dx.description.trim().length > 0;
   const addTyped = () => { if (!dxOk) return; w.addDiagnosis({ code: dx.code.trim().toUpperCase(), description: dx.description.trim(), eye: dx.eye }); setDx({ code: "", description: "", eye: dx.eye }); };
   const codeLine = [note.billing.visit_code?.code, ...note.billing.procedures.map((p) => p.code + (p.modifiers.length ? "-" + p.modifiers.join("-") : "")), ...note.billing.icd10_codes.map((c) => c.code)].filter(Boolean).join(" · ");
+  // eye pressure as the technician measured it, first row of the exam; when the dictation said another number, both are shown as a question
+  const tech = w.enc?.findings ?? {};
+  const iopRow = (!isEmpty(tech.iop_od) || !isEmpty(tech.iop_os)) && <tr><th scope="row">Eye pressure</th>{["od", "os"].map((e) => {
+    const t = tech[`iop_${e}`], q = note.evidence.find((x) => x.field === `iop_${e}`)?.quote, said = q?.match(/(\d{1,2})(?!.*\d)/)?.[1] ?? w.rows.find((r) => r.field === `iop_${e}`)?.message.match(/dictated (\d{1,2})/i)?.[1];
+    const ask = flagged.has(`iop_${e}`) && said && String(said) !== String(t);
+    return <td key={e} className="ro">{isEmpty(t) ? <span className="missing">not recorded</span> : ask ? <span className="hl r" title={`Technician measured ${t}; you dictated ${said}`}>{t} or {said}?</span> : `${t} mmHg`}</td>; })}</tr>;
   return (
     <div className="note" data-testid="note">
       <section className="sec" aria-labelledby="ex-h" data-testid="exam">
-        <div className="sechead"><h2 id="ex-h">Examination</h2><span className="tools"><button className="link" aria-pressed={sources} onClick={() => setSources(!sources)} data-testid="toggle-sources">{sources ? "Hide sources" : "Show sources"}</button>
+        <div className="sechead"><h2 id="ex-h">Exam</h2><span className="tools"><button className="link" aria-pressed={sources} onClick={() => setSources(!sources)} data-testid="toggle-sources">{sources ? "Hide sources" : "Show sources"}</button>
           <button className="link" aria-pressed={all} onClick={() => setAll(!all)}>{all ? "Dictated fields only" : "Show all exam fields"}</button></span></div>
         {exam.length === 0 && <p className="muted">No exam findings were dictated.</p>}
-        {exam.length > 0 && <table className="exam"><thead><tr><th scope="col"><span className="sr">Structure</span></th><th scope="col"><EyeB eye="OD" /> Right</th><th scope="col"><EyeB eye="OS" /> Left</th></tr></thead>
-          <tbody>{exam.map(([k, lab, seg], n) => (<Fragment key={k}>
+        {exam.length > 0 && <table className="exam"><thead><tr><th scope="col"><span className="sr">Structure</span></th><th scope="col">Right · <EyeB eye="OD" /></th><th scope="col">Left · <EyeB eye="OS" /></th></tr></thead>
+          <tbody>{iopRow}{exam.map(([k, lab, seg], n) => (<Fragment key={k}>
             {(n === 0 || exam[n - 1][2] !== seg) && <tr className="seg"><th colSpan={3} scope="rowgroup">{seg}</th></tr>}
             <tr><th scope="row">{lab}</th>
               {["od", "os"].map((e) => { const key = `${k}_${e}`, empty = isEmpty(note.findings[key]);
@@ -158,6 +164,15 @@ export function NoteReview({ w }: { w: E }) {
 }
 
 function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
+  // keys 1, 2, 3 press the first, second, third button of the first open review card (the hint is drawn next to each button)
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (!/^[1-3]$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName)) return;
+      const b = document.querySelectorAll<HTMLButtonElement>('[data-testid=review] .rv:nth-child(1 of [data-open=true]) .acts button')[Number(e.key) - 1];
+      if (b && !b.disabled) { e.preventDefault(); b.click(); }
+    };
+    addEventListener("keydown", key); return () => removeEventListener("keydown", key);
+  }, []);
   const { note, baseline, rows, decide, undecide, restore, checking, mode, review, editable, readiness } = w;
   if (!note) return null;
   const edited = (k: string) => (note.findings[k] ?? null) !== (baseline[k] ?? null);
@@ -167,12 +182,12 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
   const reqs = readiness.blockers.filter((b) => b.group !== "review" && b.group !== "state");
   const complete = !checking && left === 0 && mode !== "unknown";
   const rejected = w.sign.status === "rejected" ? w.sign : null;
-  const title = checking ? "Review (checking your latest edit…)" : left ? `Needs your review (${left})` : reqs.length ? `Before signing: ${reqs.length} to fix` : total ? "Review complete" : "Nothing flagged";
+  const title = checking ? "Review (checking your latest edit…)" : left ? <>Needs you <span className="n">{left}</span></> : reqs.length ? `Before signing: ${reqs.length} to fix` : total ? "Review complete" : "Nothing flagged";
   const calm = !checking && !left && !reqs.length && !rejected && !readiness.recheck.length;
   return (
     <section className={"sec review " + (left || reqs.length ? "need" : calm ? "calm" : "")} aria-labelledby="rv-h" data-testid="review" id="before-signing">
       <div className="sechead"><h2 id="rv-h" data-testid="review-title">{title}</h2>
-        <span className="src" title="What produced this draft">{note.simulated ? "Simulated draft: keyword parser, not AI" : note.model} · draft v{note.draft_version}</span></div>
+        <span className="src" title={"What produced this draft: " + (note.simulated ? "a keyword parser, not AI" : note.model)}>{note.simulated ? "Simulated draft · not AI" : "AI draft · from dictation"} · v{note.draft_version}</span></div>
       {calm && <p className="muted small" style={{ margin: 0 }}>{total ? "Every flagged item is confirmed." : "The draft raised nothing to confirm."} {review && mode === "on" ? "The server confirms nothing is left open." : ""}</p>}
       {rows.map((r) => {
         const isF = !!r.field && FIELD_RX.test(r.field) && r.category === "finding", cur = r.field ? note.findings[r.field] : undefined, was = r.field ? baseline[r.field] : undefined;
@@ -180,9 +195,13 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
         const done = r.state === "confirmed";
         const canAct = editable && !(mode === "on" && !(w.inSync && r.fingerprint));
         return (
-          <div key={r.id} className={"rv " + (done ? "done" : "")} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
-            <div className="rvbody"><span className="kind">{KIND_WORDS[r.kind] ?? "Review"}</span> {r.field && <span className="fld">{label(r.field)}</span>}
-              <div className="msg">{r.message}</div>
+          <div key={r.id} className={"rv " + (done ? "done" : "")} data-kind={r.kind} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
+            <div className="rvbody"><span className="kind">{KIND_WORDS[r.kind] ?? "Review"}</span>
+              {(() => { // a short title (what), then the reason in grey: "IOP OS" / "dictated 24, technician measured 21"
+                const k = r.message.indexOf(": "), head = k > 0 && k < 60 ? r.message.slice(0, k) : "", body = head ? r.message.slice(k + 2) : r.message;
+                const title = head && r.field && head.toLowerCase() === r.field.toLowerCase() ? label(r.field) : head || (r.field ? label(r.field) : "");
+                return <>{title && <div className="msg">{title.charAt(0).toUpperCase() + title.slice(1)}</div>}<div className={title ? "body" : "msg"}>{body.charAt(0).toUpperCase() + body.slice(1)}</div></>;
+              })()}
               {isF && <div className="muted small">{changed ? <>Your entry: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b> · draft said: {isEmpty(was) ? "(nothing)" : String(was)}</> : <>Current: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b></>}</div>}
               {STATE_WORDS[r.state] && <div className={r.state === "reopened" ? "warn small" : "muted small"} data-testid="item-state">{STATE_WORDS[r.state]}{done && r.decision ? ` (${r.decision === "remove" ? "removed" : r.decision === "correct" ? "your correction" : "as dictated"})` : ""}</div>}
               {evidence(r.field) && <details className="why"><summary>Inspect evidence</summary>Dictated: “{evidence(r.field)}”</details>}</div>
