@@ -55,9 +55,11 @@ class Builder:
         self.fact_utt: dict[str, Utterance] = {}
         self.blocked: set[str] = set()       # Exam fields not filled because of a contradiction
         self.combined: dict[str, str] = {}   # Exam fields built from a finding plus an "also" addition
+        self.order: dict[str, int] = {}
         self.pos: dict[str, tuple[int, int]] = {}   # fact id -> (utterance index, start of its sentence): "before / after"
         self.changed: set[str] = set()       # facts whose resolved state no longer matches their quotation (events.display)
-        self.disputed: set[str] = set(disputed)   # segment ids sent twice with different words: nothing from them is billed
+        self.disputed: set[str] = set(disputed)
+        self.holds: list = []                # open disputes about events (events.Hold): they outlive repetition   # segment ids sent twice with different words: nothing from them is billed
 
     def ev(self, u, a, b):
         return _ev(u, a, b)
@@ -68,15 +70,22 @@ class Builder:
     def issue(self, kind, blocking, message, field=None, facts=(), evidence=None):
         iid = f"{kind}:{field or '-'}:{'+'.join(f.id for f in facts) or len(self.issues)}"
         ev = evidence if evidence is not None else [e for f in facts for e in f.evidence]
-        self.issues.append(Issue(id=iid, kind=kind, blocking=blocking, field=field, fact_ids=[f.id for f in facts],
-                                 message=message, evidence=ev))
+        issue = Issue(id=iid, kind=kind, blocking=blocking, field=field, fact_ids=[f.id for f in facts], message=message, evidence=ev)
+        self.issues.append(issue)
+        return issue
 
-    def add(self, f: Fact, speaker: str, u: Utterance):
+    def add(self, f: Fact, speaker: str, u: Utterance, span=None):
+        """`span` = where the extractor found the words; without it the first occurrence of the text is used."""
+        self.order[f.id] = len(self.facts)
         self.facts.append(f)
         self.fact_speaker[f.id] = speaker
         self.fact_utt[f.id] = u
-        i = u.text.find(f.text)
-        self.pos[f.id] = (u.index, S.sentence_span(u.text, i, i + len(f.text))[0] if i >= 0 else 0)
+        a, b = span if span else ((i := u.text.find(f.text)), i + len(f.text))
+        self.pos[f.id] = (u.index, S.sentence_span(u.text, a, b)[0] if a >= 0 else 0)
+
+    def rank(self, f: Fact):
+        """Strict order of statements, also for identical words said twice in one sentence-start."""
+        return (self.pos[f.id], self.order[f.id])
 
     def active(self, cat=None):
         return [f for f in self.facts if f.status != "superseded" and (cat is None or f.category == cat)]
@@ -148,7 +157,7 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
                 if prev is not None:
                     prev.status, prev.superseded_by = "superseded", f.id
                     f.notes.append(f"replaces the earlier \"{prev.text}\" (spoken correction)")
-            B.add(f, sp, u)
+            B.add(f, sp, u, span=(rf.a, rf.b))
         # corrections and withdrawals ("sorry, the left eye", "that was canceled"): found in the words, applied to the
         # event they are about (events.py), after this utterance's own facts exist so an earlier sentence can be the target
         corrs = events.detect(u.text, [(rf.a, rf.b) for rf in ex.facts])
@@ -498,6 +507,8 @@ def _eligibility(B: Builder, f: Fact) -> bool:
         ev = S.imaging_event(S.clause_context(u.text, i, i + len(f.text)))
         if not (ev and ev["billable"]):
             why.append(ev["note"] if ev and ev["note"] else "no stated result of a study of this visit")
+        if events.disputed(B, f):
+            why.append("another statement about this study is in dispute")
     elif f.category == "assessment":
         ctx = S.clause_context(u.text, i, i + len(f.text))
         if S.REPORTED.search(ctx) or S.ELSEWHERE.search(ctx) or S.COUNTERFACTUAL.search(ctx) or S.conditional(ctx):

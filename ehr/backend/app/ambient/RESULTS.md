@@ -173,6 +173,26 @@ wrong patient holds all procedures / studies / prescriptions of the visit becaus
 held by it (the issue asks for a check of the whole note); the sig vocabulary and the finding-word comparison for imaging are
 English and finite, and a real model's wording will need measuring; nothing here shows clinical accuracy.
 
+## Seventh review (2026-12-18): persistent conflicts, whole-group comparison, wrong-patient precedence
+
+Root causes (reproduced on f3fe38d, 8 of 8 cases):
+1. `merge_repeats` compared a new statement with only the FIRST matching earlier one (`hit[0]`): "thinning" / "fluid" / "no fluid" about one OCT left all three active and billable.
+2. Prescriptions were compared by a coarse signature that ignored strength, route, condition and eye coverage, and treated "no sig" or OD vs OU as a repeat: the second timolol strength and the OU latanoprost were silently dropped.
+3. `detect()` skipped any sentence with numbers before looking for "wrong patient", so "that was room 2" stayed billable.
+4. A conflict was a one-shot status flip. A later repeat of either side landed as a new active fact: repetition resolved it.
+
+Architecture (one shared layer, `events.py`, used by the rules and the provider path):
+* **Hold registry** (`Hold`: kind conflict | patient | eye | scope, the held facts, its blocking issue). A later statement about the same event joins an open hold instead of resolving it. Only an explicit act resolves one: a cued restatement ("actually / correction / sorry ...") for conflict, eye and scope holds, or "it is the right patient after all" for a patient hold. Statements are ordered by (utterance, sentence, extractor order), so repeats inside ONE segment are ordered too.
+* **Whole-group comparison**: a statement is compared with every earlier statement of the same event, classified repeat / refine / conflict / distinct. Imaging: polarity plus finding words (disjoint findings are distinct, "fluid" vs "no fluid" conflict). Prescriptions: strength, dose, route, frequency, duration, condition, taper and eye coverage; more detail refines, a different value conflicts, a condition, taper or duration that exists on only one side conflicts. A conflict keeps both statements, withholds the prescription (and, for imaging, the study's code) and asks the physician.
+* Wrong-patient and "patient is right" are detected before any numeric-content skip.
+* A resolving fact keeps the evidence of every statement it replaces.
+
+Before / after on the reported cases (f3fe38d -> now): 3-statement OCT: 3 active + 92134 -> held, no code; timolol 0.25% / 0.5%: second dropped -> both kept, prescription withheld, blocking issue; latanoprost OD / OU: eye coverage lost -> held; "wrong patient, room 2/3" -> quarantined, billing withheld; fluid / no fluid / fluid, latanoprost nightly / twice daily / nightly, injection / wrong patient / injection: billing and prescription returned -> stay held in all views (one segment, sentence segments, stream, restored stream).
+
+Tests: `test_review_round7.py`, 94 tests (65 fail on f3fe38d, 29 pass as controls): permutations, gaps with unrelated statements, parametrized prescription differences, wrong-patient phrasings with numbers, different speakers, persistence, seeded random imaging / prescription / wrong-patient conversations, simulated provider output, positive controls. Ambient 495, full backend 899, all pass. Bench: one-shot p50 3.73 ms / p95 7.5 (round 6: 2.44 / 5.07 on a quieter run), incremental p50 1.62.
+
+Remaining limits: simulated extraction only (keyword rules and a fake provider); it says nothing about real AI accuracy. Finding words and strengths are a small vocabulary; an unknown conflicting description of the same finding is held only if its polarity or words differ. Release phrases are a fixed list. Unverified: how physicians actually phrase corrections.
+
 ## Known limitations
 
 * The safety and grounding rules are wording rules. They err toward "not completed / not supported": legitimate work

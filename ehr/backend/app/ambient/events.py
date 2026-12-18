@@ -45,8 +45,10 @@ EYE_FIX = re.compile(r"\b(that was|it was|it'?s|i mean|i meant|make that|should 
 OTHER_EYE = re.compile(r"\b(?:the )?(?:other|opposite|wrong|fellow) (?:eye|one|side)\b", re.I)
 _REF = r"(?:(?:that|this|these|those)(?:\s+\w+){0,2}?|it|them)"      # "that", "that injection", "that Eylea injection"
 _REFE = r"(?:" + _REF[3:-1] + r"|the\s+(?:right|left)(?:\s+eye)?(?:\s+\w+){0,2}?)"        # also "the right eye injection"
+PATIENT_OK = re.compile(r"\b(?:it|this|that|he|she|they)(?:'s| is| was| are)? (?:actually |in fact |indeed )?(?:the |our )?(?:right|correct) patient\b|"
+                        r"\b(?:right|correct) patient after all\b|\bnot the wrong patient\b", re.I)
 WRONG_PATIENT = re.compile(r"\bwrong (?:patient|chart|person|record|file)\b|\b(?:for|about|on) (?:a |an |the )?(?:different|another|other|wrong) "
-                           r"(?:patient|person|chart)\b|\bnot (?:this|my|the) (?:patient|chart)\b|\bmix(?:ed|ing)? up (?:the |two )?(?:patients?|charts?)\b", re.I)
+                           r"(?:patient|person|chart)\b|\b(?:another|different|other|wrong) patient'?s\b|\bnot (?:this|my|the) (?:patient|chart)\b|\bmix(?:ed|ing)? up (?:the |two )?(?:patients?|charts?)\b", re.I)
 WITHDRAW = re.compile(
     r"\b(?:ignore|disregard|scratch|strike|forget|never ?mind)\b(?: (?:that|it|this|what i (?:just )?said|my last(?: statement)?|the last one))?|"
     r"\b(?:we|i)\s+(?:did not|didn'?t|never|haven'?t|have not)\s+(?:actually\s+)?(?:do|did|perform|give|inject|order|start|get|take|have)\s+" + _REF + r"\b|"
@@ -118,11 +120,15 @@ def detect(text: str, covered: list[tuple[int, int]] = ()) -> list[Correction]:
         hint = _hint(sent)
         pos, neg = L.split_eyes(sent)
         eye = next(iter(pos)) if len(pos) == 1 else None
-        if re.search(r"\d", sent) and not re.search(r"(?:19|20)\d\d|\d+\s+(?:days?|weeks?|months?|years?)", sent):
-            continue                                            # a measurement or dose, not a correction
+        if PATIENT_OK.search(low):                              # who the patient is outranks every number in the sentence
+            out.append(Correction("patient_ok", a, b, cue=cue))
+            continue
         if WRONG_PATIENT.search(low):
             out.append(Correction("wrong_patient", a, b, cue=cue))
-        elif UNCLEAR_SCOPE.search(low) and WITHDRAW.search(low):
+            continue
+        if re.search(r"\d", sent) and not re.search(r"(?:19|20)\d\d|\d+\s+(?:days?|weeks?|months?|years?)", sent):
+            continue                                            # a measurement or dose, not a correction
+        if UNCLEAR_SCOPE.search(low) and WITHDRAW.search(low):
             out.append(Correction("unclear", a, b, cue=cue))
         elif HISTORY_FIX.search(low):
             out.append(Correction("to_history", a, b, eye=eye, hint=hint, cue=cue))
@@ -224,6 +230,7 @@ def _derive(B, old, u, key, corr: Correction, **changes):
     B.fact_speaker[new.id] = B.fact_speaker.get(old.id)
     B.fact_utt[new.id] = B.fact_utt.get(old.id)          # the ORIGINAL words (billing re-reads them)
     B.pos[new.id] = key
+    B.order[new.id] = len(B.facts) - 1
     B.changed.add(new.id)
     return new
 
@@ -236,7 +243,7 @@ def _at_risk(B, u, facts, window=2 * NEAR_UTTERANCES, cats=("procedure", "imagin
     return list({f.id: f for f in list(facts) + near}.values())
 
 
-def _hold(B, facts, kind, message, u, corr: Correction):
+def _hold(B, facts, kind, message, u, corr: Correction, hold_kind="scope"):
     """Unresolved: keep every candidate untouched in the output, mark it contradicted (out of the note, billing and plan) and
     ask the physician. The correction's words and the original quotations are both attached."""
     for f in facts:
@@ -246,9 +253,10 @@ def _hold(B, facts, kind, message, u, corr: Correction):
             f.evidence = f.evidence + B.ev(u, corr.a, corr.b)       # the correction stays with what it put in doubt
     what = ("Nothing was changed or billed for: " + "; ".join(f"\"{f.text.strip(' .')}\"" for f in facts[:4]) + ".") if facts \
         else "There is nothing earlier to hold, but the whole note needs a check."
-    B.issue(kind, True, f"{message} (said: \"{_quote(u, corr.a, corr.b)}\"). {what} Say what was meant.",
-            field=B.field_of(facts[0]) if facts else "ambient.correction", facts=facts,
-            evidence=B.ev(u, corr.a, corr.b) + [e for f in facts for e in f.evidence])
+    issue = B.issue(kind, True, f"{message} (said: \"{_quote(u, corr.a, corr.b)}\"). {what} Say what was meant.",
+                    field=B.field_of(facts[0]) if facts else "ambient.correction", facts=facts,
+                    evidence=B.ev(u, corr.a, corr.b) + [e for f in facts for e in f.evidence])
+    B.holds.append(Hold(hold_kind, (_sentence_key(u, corr.a, corr.b), 10 ** 9), list(facts), issue))
 
 
 def _absorb(B, u, key):
@@ -271,7 +279,17 @@ def apply(B, u, speaker: str, corrections: list[Correction]):
             grp, _ = _group(B, cands, u, key, corr)
             _hold(B, _at_risk(B, u, grp, None, ("procedure", "imaging_interpretation", "prescription", "order")), "uncertain",
                   f"The {speaker} said this may be the wrong patient. Nothing was moved to another chart; the earlier statements "
-                  "are held and the whole note needs a check", u, corr)
+                  "are held and the whole note needs a check", u, corr, hold_kind="patient")
+            continue
+        if corr.kind == "patient_ok":
+            # the physician says it IS the right patient: the one explicit way out of a wrong-patient hold
+            if speaker == "physician":
+                for h in [h for h in B.holds if h.kind == "patient" and h.open]:
+                    for f in h.facts:
+                        if f.status == "contradicted":
+                            f.status = "active"
+                            f.notes.append("released: the physician said it was the right patient")
+                    _close(h, f"the physician said \"{_quote(u, corr.a, corr.b)}\".")
             continue
         if corr.kind == "not_eye":
             # "not the left eye" excludes an eye; it never says which one WAS meant
@@ -403,29 +421,86 @@ def _ident(f) -> str:
     return (f.field or "").lower()
 
 
-# --- repeated and conflicting mentions of one event -----------------------------------------------------------------------
+# --- one record of every open dispute ------------------------------------------------------------------------------------
+
+@dataclass
+class Hold:
+    """An unresolved dispute about an event: the statements in doubt (all kept, none used), the blocking issue that tells the
+    physician, and where it began. A later statement about the SAME event joins the hold instead of resolving it: repetition
+    is not an answer. Only an explicit resolution closes it (a spoken correction restating the event; for a wrong-patient
+    hold, a plain "it is the right patient")."""
+    kind: str                    # conflict | patient | eye | scope
+    pos: tuple                   # rank of the statement that opened it: later statements (by rank) can join
+    facts: list
+    issue: object
+    open: bool = True
+
+
+def _grp(f) -> str:
+    return "rx" if f.category in RX else f.category
+
+
+def _same_slot(h: Hold, f) -> bool:
+    return any(_grp(p) == _grp(f) and _ident(p) == _ident(f) and _eye_hit(p.eye, f.eye) for p in h.facts)
+
+
+def _touches(h: Hold, f) -> bool:
+    """Does statement `f` bear on this dispute? Always for a dispute about the patient / the eye; for a conflict only when `f`
+    repeats or contradicts one of the held statements (another finding of the same study is independent)."""
+    if h.kind != "conflict":
+        return _same_slot(h, f)
+    return any(_grp(p) == _grp(f) and _ident(p) == _ident(f) and _eye_hit(p.eye, f.eye) and _relation(p, f) != "distinct"
+               for p in h.facts)
+
+
+def disputed(B, f):
+    """An open dispute that makes a statement of this event unusable (the report of a study in doubt withholds the study's code)."""
+    return next((h for h in B.holds if h.open and _same_slot(h, f)), None)
+
+
+# --- comparing statements of one event ---------------------------------------------------------------------------------------
 
 _SIGS = [("qhs", r"nightly|at bedtime|every (?:night|evening)|each night|at night|qhs|before bed"),
          ("qam", r"every morning|each morning|in the morning|qam"),
          ("bid", r"twice (?:a |per )?(?:day|daily)|two times (?:a |per )?(?:day|daily)|\bbid\b|every (?:12|twelve) hours"),
          ("tid", r"three times (?:a |per )?(?:day|daily)|\btid\b"), ("qid", r"four times (?:a |per )?(?:day|daily)|\bqid\b"),
-         ("qd", r"once (?:a |per )?(?:day|daily)|every day|\bdaily\b|\bqd\b|one time (?:a )?day")]
+         ("qd", r"once (?:a |per )?(?:day|daily)|every day|\bdaily\b|\bqd\b|one time (?:a )?day"),
+         ("qod", r"every other day"), ("weekly", r"\bweekly\b|once a week"), ("prn", r"as needed|\bprn\b")]
+_ATTRS = {
+    "strength": r"\d+(?:\.\d+)?\s*(?:%|mg|mcg|g|ml|iu|units?)(?![a-z])",
+    "dose": r"(?:\d+|one|two|three|a)\s+(?:drops?|tablets?|pills?|capsules?|puffs?|applications?)",
+    "route": r"\b(?:ointment|gel|oral(?:ly)?|by mouth|topical(?:ly)?|intravitreal|subconjunctival|intracameral)\b|\bpo\b|\bdrops\b",
+    "duration": r"for \d+\s+(?:days?|weeks?|months?)|for (?:one|two|three|four|five|six|a) (?:days?|weeks?|months?)|until [a-z]+(?: [a-z]+)?",
+    "condition": r"\bif\b[^.;,]{0,40}|\bwhen\b[^.;,]{0,30}|\bunless\b[^.;,]{0,30}",
+    "taper": r"tapering|taper\w*|then\s+(?:\d|once|twice|every)[^.;]{0,25}|step(?:ping)? down|decreas\w+",
+}
+_NUMWORD = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "a": "1"}
 _IMG_SKIP = set("""a an the in of on at is are was were has have had with and or we i you it this that there here shows show showed see
     seeing seen today todays today's visit current od os ou right left eye eyes both oct scan photo photos optical coherence
     tomography image images of for to also still some any""".split())
 _IMG_NEG = re.compile(r"\b(no|not|without|absent|negative|free of|resolved|clear of|none|nor|zero)\b", re.I)
 
 
-def _sig_key(f) -> frozenset:
-    """Frequency / dose / duration of a prescription in canonical tokens, so "nightly" = "at bedtime" but != "twice daily"."""
-    sig = f"{(f.medication.sig if f.medication else None) or ''} {f.text}".lower()      # the sig field AND the words around it
-    out = {name for name, pat in _SIGS if re.search(pat, sig)}
-    if out & {"qhs", "qam", "bid", "tid", "qid"}:
-        out.discard("qd")                       # "once daily at bedtime" is "nightly"
-    out |= {re.sub(r"\s+", " ", m).replace("one", "1").replace("two", "2") for m in re.findall(r"(?:\d+|one|two|three)\s+drops?", sig)}
-    out |= {m for m in re.findall(r"for \w+ (?:days?|weeks?|months?)", sig)}
-    own = ((f.medication.sig if f.medication else None) or "").strip().lower()
-    return frozenset(out or ({own} if own else set()))
+def _rx_attrs(f) -> dict[str, frozenset]:
+    """What a prescription says, one canonical set per clinically meaningful attribute. An attribute not said is an EMPTY set
+    (unknown), never a default: "timolol" does not become "timolol 0.5%"."""
+    text = f"{(f.medication.sig if f.medication else None) or ''} {f.text}".lower()
+    out = {name: frozenset(re.sub(r"\s+", "", m) if name == "strength" else _canon(m) for m in re.findall(pat, text))
+           for name, pat in _ATTRS.items() if name != "taper" and name != "condition"}
+    out["taper"] = frozenset(m.strip() for m in re.findall(_ATTRS["taper"], text))
+    out["condition"] = frozenset(re.sub(r"\s+", " ", m).strip() for m in re.findall(_ATTRS["condition"], text))
+    freq = {name for name, pat in _SIGS if re.search(pat, text)}
+    if freq & {"qhs", "qam", "bid", "tid", "qid"}:
+        freq.discard("qd")                      # "once daily at bedtime" is "nightly"
+    out["frequency"] = frozenset(freq)
+    return out
+
+
+def _canon(m: str) -> str:
+    m = re.sub(r"\s+", " ", m.strip())
+    for w, n in _NUMWORD.items():
+        m = re.sub(rf"^{w}\b", n, m)
+    return re.sub(r"\bdrops?\b", "drop", re.sub(r"\bby mouth\b|\boral(?:ly)?\b|\bpo\b", "oral", m))
 
 
 def _content(f) -> tuple[bool, frozenset]:
@@ -437,10 +512,12 @@ def _content(f) -> tuple[bool, frozenset]:
 
 
 def _relation(p, f) -> str:
-    """How a later statement `f` relates to an earlier, active one `p` of the same event: repeat | refine | conflict | distinct."""
+    """How statement `f` relates to an earlier one `p` of the same event (same kind, name, overlapping eye):
+    repeat (same claim, or `f` says less), refine (`f` adds detail `p` lacks), conflict (they differ on something they both
+    say, or each adds something the other lacks), distinct (another finding of the same study)."""
     if f.category == "imaging_interpretation":
         (pn, pw), (fn, fw) = _content(p), _content(f)
-        if not (pw & fw) and pw and fw:
+        if pw and fw and not (pw & fw):
             return "distinct"                   # another finding of the same study
         return "repeat" if pn == fn else "conflict"
     if f.category in RX:
@@ -448,69 +525,132 @@ def _relation(p, f) -> str:
         fa = "stop" if f.medication.action == "stop" else "use"
         if pa != fa:
             return "conflict"
-        ps, fs = _sig_key(p), _sig_key(f)
-        if ps == fs:
-            return "repeat"
-        if not fs:
-            return "repeat"
-        return "refine" if not ps else "conflict"
+        pe, fe = p.eye, f.eye
+        if pe != fe and None not in (pe, fe):
+            return "conflict"                   # one eye vs both eyes: the eye coverage differs
+        more_f = more_p = False
+        if pe != fe:
+            more_f, more_p = pe is None, fe is None
+        pa_, fa_ = _rx_attrs(p), _rx_attrs(f)
+        for k in pa_:
+            if pa_[k] and fa_[k]:
+                if pa_[k] != fa_[k]:
+                    return "conflict"
+            elif pa_[k] or fa_[k]:
+                if k in ("condition", "taper", "duration"):
+                    return "conflict"               # whether / when it is taken changes: not "more detail"
+                more_f, more_p = more_f or bool(fa_[k]), more_p or bool(pa_[k])
+        if more_f and more_p:
+            return "conflict"
+        return "refine" if more_f else "repeat"
     return "repeat"
 
 
+def _eligible_kinds(f) -> bool:
+    return f.source == "physician_statement" and (f.category in ("procedure", "imaging_interpretation", "order") or (
+        f.category in RX and f.medication is not None and f.medication.action in ("start", "continue", "change", "stop")))
+
+
+def _take_evidence(f, others):
+    """f keeps the evidence of every statement it replaces (history stays auditable), theirs first."""
+    got = []
+    for p in others:
+        got += [e for e in p.evidence if e not in got]
+    f.evidence = got + [e for e in f.evidence if e not in got]
+
+
+def _join(h: Hold, f, why: str):
+    f.status = "contradicted"
+    f.notes.append(f"held with the open question above: {why}")
+    h.facts.append(f)
+    h.issue.fact_ids.append(f.id)
+    h.issue.evidence = h.issue.evidence + [e for e in f.evidence if e not in h.issue.evidence]
+
+
+def _close(h: Hold, text: str):
+    h.open = False
+    h.issue.blocking = False
+    h.issue.message += " Resolved: " + text
+
+
 def merge_repeats(B):
-    """One event, however often it is mentioned. Same physician, kind, name, eye, time and certainty = the same event:
-    the later mention becomes supporting evidence of the first (status superseded, evidence moved). What it compares:
-    - procedures, orders: a mention that says it is another one ("a second injection", "again"), a different drug in the same
-      eye, or both eyes overlapping one eye, makes the number of events unknown: that mention is held for clarification;
-    - imaging results: same finding said again = repeat; a different finding of the same study = both kept; the same finding
-      with and without "no" = a CONTRADICTION: both held;
-    - prescriptions: same drug, eye, action, frequency / dose = repeat; a detail added later refines the earlier; a different
-      frequency or dose, or start vs stop = a CONFLICT: both held, the prescription is not drafted.
-    A later spoken correction ("actually ...") REPLACES the earlier statement in a conflict instead of holding both."""
+    """One event, however often it is mentioned, and every statement compared with EVERY earlier one of the same event
+    (kind, name, overlapping eye). In position order, for each physician statement of a procedure, order, study result or
+    prescription:
+    1. an open dispute about this event takes it in (status contradicted, evidence attached): repeating one side of a conflict
+       does not settle it. A spoken correction ("actually ...") restating the event is an explicit resolution: the held
+       statements are superseded (kept as history), this one is used, the issue is closed (no longer blocking);
+    2. else it is compared with all earlier statements of the event: a repeat becomes evidence of the first (one billing
+       line); a refinement replaces a less detailed statement; a different finding of one study is kept alongside; a conflict
+       (the same finding with and without "no", a different strength, frequency, route, duration, condition, eye coverage or
+       start vs stop) opens a dispute holding all the statements involved, unless this one is a spoken correction, which
+       replaces the conflicting ones;
+    3. procedures and orders also ask for clarification when a mention says it is another one ("a second injection", "again"),
+       when another drug was given in the same eye, or when both eyes overlap one eye."""
     seen: dict[tuple, list] = {}
-    for f in B.facts:
-        if f.status != "active" or f.source != "physician_statement":
+    for f in list(B.facts):
+        if f.status != "active" or not _eligible_kinds(f):
             continue
         rx = f.category in RX
-        if rx and not (f.medication and f.medication.action in ("start", "continue", "change", "stop")):
-            continue
-        if not rx and f.category not in ("procedure", "imaging_interpretation", "order"):
+        h = next((h for h in B.holds if h.open and B.rank(f) > h.pos and _touches(h, f)), None)
+        if h is not None:
+            if h.kind == "patient":
+                _join(h, f, "the patient may be wrong")
+            elif _cued(B, f):
+                _take_evidence(f, h.facts)
+                for p in h.facts:
+                    if p.status == "contradicted":
+                        p.status, p.superseded_by = "superseded", f.id
+                f.notes.append("settles the open question (spoken correction)")
+                _close(h, f"the physician corrected it with \"{f.text.strip(' .')}\".")
+            else:
+                _join(h, f, "repeating one side does not resolve it")
             continue
         k = ("rx" if rx else f.category, _ident(f), None if rx else f.temporality, None if rx else f.certainty)
         prior = [p for p in seen.get(k, []) if p.status == "active"]
         if rx or f.category == "imaging_interpretation":
-            hit = [p for p in prior if (_eye_hit(p.eye, f.eye) if rx else p.eye == f.eye)]
-            same, overlap = (hit[0] if hit else None), None
-        else:
-            same = next((p for p in prior if p.eye == f.eye), None)
-            overlap = next((p for p in prior if p.eye != f.eye and "OU" in (p.eye, f.eye)), None)
+            hits = [p for p in prior if (_eye_hit(p.eye, f.eye) if rx else p.eye == f.eye)]
+            rels = [(p, _relation(p, f)) for p in hits]
+            conflicts = [p for p, r in rels if r == "conflict"]
+            if conflicts:
+                if _cued(B, f):
+                    _take_evidence(f, conflicts)
+                    for p in conflicts:
+                        p.status, p.superseded_by = "superseded", f.id
+                        f.notes.append(f"replaces the earlier \"{p.text.strip(' .')}\" (spoken correction)")
+                    seen[k].append(f)
+                else:
+                    what = "an imaging result" if f.category == "imaging_interpretation" else "a prescription"
+                    for p in conflicts + [f]:
+                        p.status = "contradicted"
+                    issue = B.issue("contradiction", True, "Statements disagree about " + what + ": " + "; ".join(
+                        f"\"{p.text.strip(' .')}\"" for p in conflicts + [f]) + ". All are kept as evidence; none is used until "
+                        "the physician says which is right (repeating one of them does not settle it).",
+                        field=B.field_of(conflicts[0]), facts=conflicts + [f])
+                    B.holds.append(Hold("conflict", B.rank(f), conflicts + [f], issue))
+                continue
+            repeat = next((p for p, r in rels if r == "repeat"), None)
+            refine = [p for p, r in rels if r == "refine"]
+            if repeat is not None:
+                repeat.evidence = repeat.evidence + [e for e in f.evidence if e not in repeat.evidence]
+                repeat.notes.append(f"mentioned again: \"{f.text.strip(' .')}\" (same event)")
+                f.status, f.superseded_by = "superseded", repeat.id
+                f.notes.append(f"repeat of {repeat.id}: the same event, kept as evidence of it")
+            elif refine:
+                _take_evidence(f, refine)
+                for p in refine:
+                    p.status, p.superseded_by = "superseded", f.id
+                    f.notes.append(f"adds detail to the earlier \"{p.text.strip(' .')}\"")
+                seen.setdefault(k, []).append(f)
+            else:
+                seen.setdefault(k, []).append(f)
+            continue
+        same = next((p for p in prior if p.eye == f.eye), None)
+        overlap = next((p for p in prior if p.eye != f.eye and "OU" in (p.eye, f.eye)), None)
         if same is None and overlap is None:
             seen.setdefault(k, []).append(f)
             continue
         p = same or overlap
-        rel = _relation(p, f) if same is not None else "repeat"
-        if rel == "distinct":
-            seen[k].append(f)
-            continue
-        if rel == "refine":                     # the later one adds detail (a frequency): keep the specific one
-            p.status, p.superseded_by = "superseded", f.id
-            f.evidence = p.evidence + [e for e in f.evidence if e not in p.evidence]
-            f.notes.append(f"adds detail to the earlier \"{p.text.strip(' .')}\"")
-            seen[k].append(f)
-            continue
-        if rel == "conflict":
-            if _cued(B, f):
-                p.status, p.superseded_by = "superseded", f.id
-                f.evidence = p.evidence + [e for e in f.evidence if e not in p.evidence]
-                f.notes.append(f"replaces the earlier \"{p.text.strip(' .')}\" (spoken correction)")
-                seen[k].append(f)
-            else:
-                p.status = f.status = "contradicted"
-                what = "an imaging result" if f.category == "imaging_interpretation" else "a prescription"
-                B.issue("contradiction", True, f"Two statements disagree about {what}: \"{p.text.strip(' .')}\" and \"{f.text.strip(' .')}\". "
-                        "Both are kept as evidence; neither is used until the physician says which is right.",
-                        field=B.field_of(p), facts=[p, f])
-            continue
         distinct = bool(DISTINCT.search(f.text)) or (same is None)
         drug_differs = _drug(p) != _drug(f) and _drug(p) and _drug(f)
         if f.certainty != "asserted" or not (distinct or drug_differs):
