@@ -9,8 +9,14 @@
 import { useEffect, useRef, useState } from "react";
 import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
 
-// Small line icon (24 px grid, stroke only), hand-drawn so there is no icon dependency. Menu items use a plain outlined square, as in the mockup.
+// Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
 const ICON: Record<string, string> = {
+  "/worklist": "M4 6h16M4 12h16M4 18h10",
+  "/schedule": "M5 5h14v15H5zM5 10h14M9 3v4M15 3v4",
+  "/patients": "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6",
+  "/tasks": "M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2",
+  "/claims": "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
+  "/reports": "M4 20V10M10 20V4M16 20v-7M22 20H2",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5",
 };
 export const Icon = ({ d, size = 20 }: { d: string; size?: number }) => (
@@ -70,10 +76,18 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
       setState("ok");
       // Counts on the sidebar: what is waiting for THIS role. Refreshed every 20 s, as background requests (a screen
       // left open does not keep the session alive).
+      const has = (h: string) => NAV[r].some(([x]) => x === h);
+      const day = new Date().toLocaleDateString("en-CA");   // YYYY-MM-DD, local
       const load = () => Promise.all([
-        NAV[r].some(([h]) => h === "/worklist") ? api<any[]>("/encounters", { background: true }).catch(() => []) : Promise.resolve([]),
+        has("/worklist") ? api<any[]>("/encounters", { background: true }).catch(() => []) : Promise.resolve([]),
         api<any[]>("/tasks", { background: true }).catch(() => []),
-      ]).then(([encs, tasks]) => (setEncs(encs), setCount({ "/worklist": encs.filter(r === "technician" ? waiting : ready).length, "/tasks": tasks.length })));
+        has("/claims") ? api<any[]>("/claims", { background: true }).catch(() => []) : Promise.resolve([]),
+        has("/schedule") ? api<any[]>(`/appointments?day=${day}`, { background: true }).catch(() => []) : Promise.resolve([]),
+      ]).then(([encs, tasks, claims, appts]) => (setEncs(encs), setCount({
+        "/worklist": encs.filter(r === "technician" ? waiting : ready).length, "/tasks": tasks.length,
+        "/claims": claims.filter((c) => c.clearinghouse_status === "review").length,
+        "/schedule": appts.filter((a) => a.status === "scheduled").length,
+      })));
       load();
       t = setInterval(load, 20000);
     })();
@@ -102,6 +116,10 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
   const dotOf = (e: any) => (["signed", "billed"].includes(e.status) ? "done" : e.intake_done_at ? "ready" : "intake");
   // the red "now" line goes before the first visit checked in after this moment
   const nowAt = today.findIndex((e) => new Date(e.created_at).getTime() > Date.now());
+  // the patient waiting for THIS role (provider: intake done; technician: intake not done), longest-checked-in first
+  const next = me === "provider" || me === "technician" ? today.find(tech ? waiting : ready) : undefined;
+  const mins = (e: any) => { const t = tech ? e.created_at : e.intake_done_at; return t ? Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000)) : null; };
+  const seen = today.filter((e) => ["signed", "billed"].includes(e.status)).length;
   const stateOf = (e: any) => (["signed", "billed"].includes(e.status) ? "signed" : e.intake_done_at ? "ready for doctor" : "in intake");
 
   return (
@@ -111,13 +129,19 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         <button className="find" onClick={() => setFind(true)}><Icon d="search" size={14} /> <span>Search or jump to…</span> <kbd>Ctrl K</kbd></button>
         {me && NAV[me].map(([href, label]) => (
           <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
-            <i className="sq" aria-hidden="true" /> <span>{label}</span>{count[href] ? <em aria-label={`${count[href]} waiting`}>{count[href]}</em> : null}
+            <Icon d={href} size={16} /> <span>{label}</span>{count[href] ? <em aria-label={`${count[href]} waiting`}>{count[href]}</em> : null}
           </a>
         ))}
+        {next && next.encounter_id !== openId && (
+          <a className="upnext" href={link(pathOf(next))} data-testid="side-next">
+            <small>{tech ? "Next for intake" : "Up next"}{mins(next) != null && ` · waiting ${mins(next)} min`}</small>
+            <b>{next.last_name}, {next.first_name}</b><span>{next.chief_complaint || "visit"}</span><i aria-hidden="true">Open →</i>
+          </a>)}
         {today.length > 0 && (
           <div className="day" aria-label="Today's patients">
             <div className="dayh"><b>{new Date().toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })}</b>
-              <span>{today.length} visit{today.length === 1 ? "" : "s"}</span><kbd title="next / previous patient">J / K</kbd></div>
+              <span>{seen} of {today.length} signed</span></div>
+            <div className="dayprog" role="img" aria-label={`${seen} of ${today.length} visits signed`}><i style={{ width: `${(100 * seen) / today.length}%` }} /></div>
             {today.map((e, n) => (
               <div key={e.encounter_id}>
                 {n === nowAt && <div className="nowline" aria-hidden="true">{time(new Date().toISOString())}</div>}
@@ -132,6 +156,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
           </div>
         )}
         <span className="grow" />
+        <p className="keys" aria-label="Keyboard shortcuts"><kbd>Ctrl K</kbd> search{today.length > 0 && <> · <kbd>J</kbd> <kbd>K</kbd> next / previous patient</>}</p>
         <div className="who">
           {me && <span className="me" title={ROLE_NAME[me]}><span className="av" aria-hidden="true">{initials(name) || me.slice(0, 2)}</span>
             <span>{name || ROLE_NAME[me]}</span>{name && <span className="sr"> · {ROLE_NAME[me]}</span>}</span>}

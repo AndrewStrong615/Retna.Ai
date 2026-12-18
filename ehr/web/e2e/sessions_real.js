@@ -118,7 +118,7 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
     const otherSid = sidOf(await accessToken(otherPage));
     await page.goto(WEB + '/sessions');
     await page.waitForSelector('text=this device');
-    check((await page.locator('.row.item').count()) === 2, 'Sessions lists both devices');
+    check((await page.locator('.qlist .li').count()) === 2, 'Sessions lists both devices');
     await page.click('button:has-text("End session")');
     await page.waitForSelector('text=Session ended.');
     check(reason(otherSid) === 'revoked_by_user', 'the other device\'s session ended on the server');
