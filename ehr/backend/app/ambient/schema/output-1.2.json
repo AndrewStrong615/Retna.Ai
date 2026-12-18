@@ -785,6 +785,12 @@
           "title": "Status",
           "type": "string"
         },
+        "warning_in_transcript": {
+          "default": true,
+          "description": "false: the words that opened this hold were revised or removed since; the hold is kept anyway (it is stored apart from the transcript) and covers the whole visit",
+          "title": "Warning In Transcript",
+          "type": "boolean"
+        },
         "warning_quote": {
           "description": "the words that opened it",
           "title": "Warning Quote",
@@ -815,6 +821,12 @@
           "description": "true while any hold is open or confirmed wrong: nothing here may be signed",
           "title": "Signing Blocked",
           "type": "boolean"
+        },
+        "version": {
+          "default": 0,
+          "description": "counts every identity decision and every newly registered warning of the session: an action or a draft made against an older version is refused or regenerated",
+          "title": "Version",
+          "type": "integer"
         }
       },
       "title": "IdentityState",

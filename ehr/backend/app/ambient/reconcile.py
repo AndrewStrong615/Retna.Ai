@@ -60,6 +60,8 @@ class Builder:
         self.changed: set[str] = set()       # facts whose resolved state no longer matches their quotation (events.display)
         self.disputed: set[str] = set(disputed)
         self.encounter_id = ""
+        self.registry: dict[str, dict] = {}    # identity warnings the session remembers apart from the transcript
+        self.identity_version = 0
         self.resolutions: list[dict] = []     # explicit identity resolutions made through AmbientSession.resolve_identity
         self.holds: list = []                # open disputes about events (events.Hold): they outlive repetition   # segment ids sent twice with different words: nothing from them is billed
 
@@ -94,10 +96,13 @@ class Builder:
 
 
 def build(utts: list[tuple[Utterance, Extraction]], context, processing: Processing, ignored: list[Ignored],
-          encounter_id: str, transcript_notes: list[dict] = (), resolutions: list[dict] = ()) -> AmbientDraft:
+          encounter_id: str, transcript_notes: list[dict] = (), resolutions: list[dict] = (),
+          registry: dict | None = None, identity_version: int = 0) -> AmbientDraft:
     B = Builder(context, [n["segment_id"] for n in transcript_notes if n["kind"] == "conflict"])
     B.encounter_id = encounter_id
     B.resolutions = [dict(r) for r in resolutions]
+    B.registry = {k: dict(v) for k, v in (registry or {}).items()}
+    B.identity_version = identity_version
     quarantined: list[QuarantinedFact] = []
     focus = None                    # (eye, ms, evidence, text)
     pending_q = None                # (terms, evidence, utterance index)
@@ -189,6 +194,7 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
                     "that arrived last is used.", field=f"ambient.segment.{n['segment_id']}")
     events.reversals(B)
     events.merge_repeats(B)
+    events.carry_over(B)                 # warnings the transcript no longer shows stay holds (stored apart from it)
     events.gate(B)                       # nothing actionable stays live while the patient is in doubt
     events.apply_resolutions(B)          # ...until a physician's explicit action (never spoken words) says otherwise
     _quality_issues(B, utts)

@@ -266,6 +266,25 @@ def _group(B, cands, u, key, corr: Correction):
     return grp, None
 
 
+def warning_id(encounter_id: str, segment_id: str, quote: str) -> str:
+    """The id of a patient-identity hold: the visit, the segment that carried the warning and its words. It depends on nothing a
+    later draft can change (offsets, neighbours), so ingest, every re-draft, a restore and a regeneration all derive the same id."""
+    words = " ".join(quote.lower().split())
+    return "idh_" + hashlib.sha256(f"{encounter_id}|{segment_id}|{words}".encode()).hexdigest()[:16]
+
+
+def warnings(encounter_id: str, segment_id: str, text: str) -> list[tuple[str, str]]:
+    """(hold id, words) of every identity warning in one segment's text, by the same detector the draft uses. Called when the
+    segment arrives, so a warning that is revised or removed before any draft is still remembered."""
+    t = text.strip()
+    out = []
+    for c in detect(t):
+        if c.kind == "wrong_patient":
+            q = t[c.a:c.b].strip()
+            out.append((warning_id(encounter_id, segment_id, q), q))
+    return out
+
+
 def _quote(u, a, b) -> str:
     return u.text[a:b].strip()
 
@@ -316,8 +335,7 @@ def _hold(B, facts, kind, message, u, corr: Correction, hold_kind="scope"):
                     field=B.field_of(facts[0]) if facts else "ambient.correction", facts=facts,
                     evidence=B.ev(u, corr.a, corr.b) + [e for f in facts for e in f.evidence])
     quote = _quote(u, corr.a, corr.b)
-    hid = ("idh_" + hashlib.sha256(f"{B.encounter_id}|{u.pieces[0].segment.id}|{corr.a}|{quote}".encode()).hexdigest()[:16]) \
-        if hold_kind == "patient" else ""
+    hid = warning_id(B.encounter_id, u.pieces[0].segment.id, quote) if hold_kind == "patient" else ""
     B.holds.append(Hold(hold_kind, (_sentence_key(u, corr.a, corr.b), 10 ** 9), list(facts), issue, id=hid, quote=quote))
 
 
@@ -507,6 +525,7 @@ class Hold:
     spoken: list = field(default_factory=list)       # later spoken statements about identity: evidence, never a release
     resolution: dict | None = None
     wrong_confirmed: bool = False
+    orphan: bool = False         # its warning is no longer in the transcript (revised / removed): kept from the registry
 
 
 def _grp(f) -> str:
@@ -626,6 +645,21 @@ def eligible(f) -> bool:
 _GATED = ("procedure", "imaging_interpretation", "prescription", "order")
 
 
+def carry_over(B):
+    """Identity warnings are remembered by the session (B.registry: id -> words), apart from the transcript. A warning whose words
+    are no longer derivable (a higher revision replaced them, a correction hid them, the cache was rebuilt) stays a hold, with
+    its recorded decision: it covers the whole visit (its scope is unknown now), so gate() joins everything actionable to it."""
+    have = {h.id for h in B.holds if h.kind == "patient"}
+    for hid, rec in B.registry.items():
+        if hid in have:
+            continue
+        q = rec.get("quote", "")
+        issue = B.issue("uncertain", True, "A statement that put the patient's identity in doubt was in this visit (said: \"" + q + "\"), "
+                        "but those words were revised or removed since. The doubt is kept until a physician resolves it. Nothing actionable "
+                        "of this visit is billed, ordered, prescribed or signed meanwhile.", field="ambient.identity", facts=[], evidence=[])
+        B.holds.append(Hold("patient", ((-1, -1), 10 ** 9), [], issue, id=hid, quote=q, orphan=True))
+
+
 def gate(B):
     """While a patient hold is open, every billable or actionable physician statement made AFTER the warning is held with it: the
     doubt covers the visit, not just the sentences before it. It joins EVERY open patient hold, so resolving one of several
@@ -677,10 +711,11 @@ def apply_resolutions(B):
 
 def identity_state(B):
     from .contracts import IdentityHold, IdentityState
-    holds = []
+    holds, seen = [], set()
     for h in B.holds:
-        if h.kind != "patient":
+        if h.kind != "patient" or h.id in seen:           # the same words twice in one segment are one hold
             continue
+        seen.add(h.id)
         st = "wrong_patient_confirmed" if h.wrong_confirmed else ("open" if h.open else "resolved")
         r = h.resolution or {}
         holds.append(IdentityHold(
@@ -688,8 +723,8 @@ def identity_state(B):
             explanation=("Spoken statements about the patient are evidence only and do not release this. A physician must resolve it "
                          "with an explicit identity action; until then nothing held here is billed, ordered, prescribed or signed.")
             if st == "open" else ("Confirmed wrong patient: nothing here may be used." if h.wrong_confirmed else "Resolved by a physician."),
-            resolution=r.get("action"), resolved_by=r.get("user_id"), resolved_at=r.get("at")))
-    return IdentityState(holds=holds, signing_blocked=any(x.status != "resolved" for x in holds))
+            resolution=r.get("action"), resolved_by=r.get("user_id"), resolved_at=r.get("at"), warning_in_transcript=not h.orphan))
+    return IdentityState(version=getattr(B, "identity_version", 0), holds=holds, signing_blocked=any(x.status != "resolved" for x in holds))
 
 
 def _eligible_kinds(f) -> bool:

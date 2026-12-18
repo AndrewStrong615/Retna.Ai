@@ -87,6 +87,14 @@ reconciled the same way:
   conflict: both held, no draft; a spoken correction replaces). A retraction covers only the eye it names; a denial that names no
   eye over two eyes is held.
 
+## Identity registry and versions (2026-12-18, eleventh review; additive to 1.2)
+
+Identity holds are stored by the session apart from the transcript. `identity.version` (int) rises with every physician decision and
+every newly registered warning; an in-flight draft is regenerated, not returned, if it moved. `IdentityResolution.expected_version`
+(optional) names the version the physician saw: an older one is refused (`conflict`, retryable). `IdentityHold.warning_in_transcript`
+is false when the warning's words were revised or removed; the hold is kept and covers the whole visit. Hold ids are
+`idh_` + sha256(encounter | segment id | normalized words). Snapshot adds `identity_holds`, `identity_version`.
+
 ## Patient identity holds and the resolution action (2026-12-18, tenth review; additive to 1.2)
 
 A sentence that says or asks anything about who the patient is ("wrong patient", "is this the right patient?", "identity confirmed?",

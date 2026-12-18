@@ -181,15 +181,17 @@ def test_an_attestation_is_required():
         resolution("x", resolved_by=Actor(user_id="u", role="physician", auth_session_id=""))
 
 
-def test_a_resolution_for_words_that_changed_no_longer_applies():
+def test_a_resolution_for_words_that_changed_applies_only_to_the_old_hold():
+    # Round 11: the old hold is kept apart from the transcript, so it can be resolved; the NEW warning is a new hold and stays open.
     s = AmbientSession(ENC, context=EncounterContext(patient_id=PATIENT))
     s.give_consent("patient", "verbal")
     s.ingest([S(0, P, INJ), Segment(id="w", speaker=P, text=WRONG, start_ms=4000, final=True, revision=1)])
     hid = open_holds(s.draft())[0].id
     s.ingest([Segment(id="w", speaker=P, text="Sorry, this is another patient's chart.", start_ms=4000, final=True, revision=2)])
-    with pytest.raises(AmbientError):
-        s.resolve_identity(resolution(hid))                     # the hold it named does not exist any more
-    held_off(s.draft())
+    s.resolve_identity(resolution(hid))
+    d = s.draft()
+    held_off(d)                                                 # the replacement warning is still open
+    assert sorted(h.status for h in d.identity.holds) == ["open", "resolved"] and [h.id for h in open_holds(d)] != [hid]
 
 
 @pytest.mark.parametrize("state", ["discarded", "withdrawn"])

@@ -296,3 +296,29 @@ Remaining limits: simulated extraction only. Whether a sentence opens a hold sti
 * Billing in `scribe_result.billing` is a suggestion re-checked by `scribe.check`; procedures are coded only when the
   conversation states they were done today.
 * No audio handling; the service receives text segments only.
+
+## Eleventh review (2026-12-18): identity safety state lives apart from the transcript, and identity decisions are versioned
+
+Found by an independent run (955 old tests passed, new regression tests failed): (1) holds were rebuilt from transcript text on
+every draft, so a higher-revision replacement of the warning segment erased even a physician-confirmed wrong-patient decision;
+(2) a draft that was being made while a physician acted could be returned with the old identity state.
+The reviewer's `test_identity_persistence.py` did not reach this thread, so it has NOT been run; `tests/ambient/test_review_round11.py`
+(22 tests, written first, 16 failed on e3b64f5) covers the same description. Run the reviewer's file next to it when it arrives.
+
+Root cause: the hold existed only as a by-product of the current transcript text; only the decision log was stored.
+Fix: `AmbientSession.identity_holds` (id -> words) is a registry kept apart from the transcript. A warning is registered when its
+final segment ARRIVES (`events.warnings`, same detector, masking and id as a draft) and again when a draft derives one (restored
+older sessions). The id is now `encounter | segment id | normalized words` (no offsets). When a warning's words are no longer in the
+transcript (revised, hidden by a correction, cache rebuilt) the hold stays as a carried-over hold (`events.carry_over`,
+`warning_in_transcript: false`); its scope is unknown, so it covers the whole visit (`gate` joins every actionable fact). A confirmed
+wrong patient therefore survives revisions, deletions, regeneration and restore; a resolved hold is not reopened by later edits; a
+changed warning is a NEW open hold. Stale lower revisions and provisional text register nothing. Withdraw/discard wipe the registry.
+Versioning: `session.identity_version` goes up with every decision and every newly registered warning; `IdentityState.version` carries it.
+`draft()` records it with its snapshot and, before publishing, regenerates if it moved (counts toward MAX_REGENERATIONS), so an
+in-flight draft never returns outdated identity state. `resolve_identity` retries until the draft it checked is current, then checks and
+appends under one lock (simultaneous actions are serialized; wrong patient always wins; right-after-wrong is refused);
+`IdentityResolution.expected_version` refuses an action made against an older read (`AmbientError` kind `conflict`, retryable).
+Snapshots carry `identity_holds` and `identity_version` (schema stays 1.2; older ones restore with none; checksum covers them).
+One older expectation changed: a decision on a hold whose words were since revised now applies to that (kept) hold only and the new
+warning stays open (test_review_round10). Limit: two identical warning sentences in one segment are one hold; a warning split across
+two dash-joined segments is registered by the draft, not at ingest. Counts: ambient 977, full backend 1381. Still disabled and unmounted.

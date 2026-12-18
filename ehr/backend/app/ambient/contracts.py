@@ -210,6 +210,8 @@ class IdentityResolution(BaseModel):
     request_id: str = Field(min_length=1, max_length=128, description="idempotency key: a replay changes nothing")
     attest: Literal[True] = Field(description="the physician attests they checked the patient's identity against the chart")
     reason: str | None = Field(None, max_length=500)
+    expected_version: int | None = Field(None, ge=0, description="the identity version of the draft the physician looked at; a "
+                                         "decision made since then refuses this action (conflict, retry after re-reading the draft)")
 
 
 class IdentityHold(BaseModel):
@@ -223,9 +225,13 @@ class IdentityHold(BaseModel):
     resolution: str | None = None
     resolved_by: str | None = None
     resolved_at: str | None = None
+    warning_in_transcript: bool = Field(True, description="false: the words that opened this hold were revised or removed since; "
+                                        "the hold is kept anyway (it is stored apart from the transcript) and covers the whole visit")
 
 
 class IdentityState(BaseModel):
+    version: int = Field(0, description="counts every identity decision and every newly registered warning of the session: an "
+                         "action or a draft made against an older version is refused or regenerated")
     holds: list[IdentityHold] = []
     signing_blocked: bool = Field(False, description="true while any hold is open or confirmed wrong: nothing here may be signed")
 

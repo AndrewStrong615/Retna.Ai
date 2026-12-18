@@ -63,6 +63,20 @@
       "title": "Encounter Id",
       "type": "string"
     },
+    "expected_version": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "the identity version of the draft the physician looked at; a decision made since then refuses this action (conflict, retry after re-reading the draft)",
+      "title": "Expected Version"
+    },
     "hold_id": {
       "maxLength": 64,
       "minLength": 1,
