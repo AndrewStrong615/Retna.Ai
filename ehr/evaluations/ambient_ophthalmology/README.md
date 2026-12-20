@@ -52,6 +52,13 @@ The configured AI provider (Claude through `ehr/backend/app/scribe.py`) makes pa
 `--adapter configured-ai --allow-paid-api` and `ANTHROPIC_API_KEY` set in the shell, after the project owner agrees.
 It has **not** been run.
 
+## Pipeline evaluation (real Whisper, real Claude when allowed, review system)
+
+`pipeline_eval/` measures the actual pipeline stage by stage (speech recognition, Claude extraction in the production
+ambient service, its review layer, end to end) on a separate, independent synthetic set (`pipeline_data/`: 20 dev +
+12 sealed held-out conversations with synthetic audio). It reuses the frozen scorer unchanged. Real model calls are
+opt-in with a hard cost cap. See `docs/PIPELINE.md`, `docs/PIPELINE_RESULTS.md` and `docs/RELEASE_GATES.md`.
+
 ## Layout
 
     ambient_eval/          scorer, schema, vocabulary, dataset loader, CLI, report, adapters/

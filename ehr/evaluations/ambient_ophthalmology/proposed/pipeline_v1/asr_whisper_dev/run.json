@@ -1,0 +1,3421 @@
+{
+ "format": "pipeline-run/1",
+ "stage": "asr",
+ "split": "dev",
+ "kind": "real",
+ "created_utc": "2026-12-20T14:29:56Z",
+ "dataset_version": "1.0.0",
+ "metrics_version": "1.0.0",
+ "dataset_manifest_sha256": "f41b90db8318d04549145ed1496d93a8bf85b386588d27e1a03f53db387e7263",
+ "scoring_version": "1.1.0",
+ "command": "python -B -m pipeline_eval asr --split dev --engine whisper --save-transcripts --out out/asr_whisper_dev",
+ "synthetic_only": true,
+ "note": "Synthetic conversations written by the evaluation author, pending clinical review; small samples. Estimated physician seconds use the frozen scorer's ASSUMED weights (docs/SCORING.md), not measured time.",
+ "engine": "whisper",
+ "cut": "segments",
+ "audio_manifest": {
+  "audio_version": "1.0.0",
+  "espeak": "eSpeak NG text-to-speech: 1.51  Data at: /usr/lib/x86_64-linux-gnu/espeak-ng-data",
+  "files_sha256": "975a30ea7bd4dcbdfc5fe556e3b08b0007f989aefbaf12affe3cc227bd1c3ef9"
+ },
+ "metrics": {
+  "version": "1.0.0",
+  "engine": "whisper",
+  "cut": "segments",
+  "info": {
+   "engine": "whisper",
+   "cut": "segments",
+   "model": "onnx-community/whisper-base.en",
+   "dtype": "q8",
+   "runtime": "onnxruntime-node (CPU)",
+   "load_ms": 1193,
+   "wall_s": 146.91
+  },
+  "cases": 20,
+  "segments": 126,
+  "words": 1653,
+  "wer": 0.5723,
+  "critical": {
+   "correction": {
+    "n": 9,
+    "recognized": 7,
+    "recall": 0.7778,
+    "inserted": 0
+   },
+   "drug": {
+    "n": 35,
+    "recognized": 13,
+    "recall": 0.3714,
+    "inserted": 0
+   },
+   "laterality": {
+    "n": 118,
+    "recognized": 109,
+    "recall": 0.9237,
+    "inserted": 2
+   },
+   "negation": {
+    "n": 39,
+    "recognized": 31,
+    "recall": 0.7949,
+    "inserted": 17
+   },
+   "number": {
+    "n": 102,
+    "recognized": 88,
+    "recall": 0.8627,
+    "inserted": 7
+   },
+   "procedure": {
+    "n": 35,
+    "recognized": 19,
+    "recall": 0.5429,
+    "inserted": 0
+   }
+  },
+  "by_noise": {
+   "loud": {
+    "segments": 21,
+    "words": 259,
+    "wer": 2.4903,
+    "critical": {
+     "drug": {
+      "n": 1,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 13,
+      "recognized": 7,
+      "recall": 0.5385,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 5,
+      "recognized": 1,
+      "recall": 0.2,
+      "inserted": 8
+     },
+     "number": {
+      "n": 9,
+      "recognized": 3,
+      "recall": 0.3333,
+      "inserted": 3
+     },
+     "procedure": {
+      "n": 6,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     }
+    }
+   },
+   "moderate": {
+    "segments": 40,
+    "words": 533,
+    "wer": 0.257,
+    "critical": {
+     "correction": {
+      "n": 4,
+      "recognized": 4,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 18,
+      "recognized": 9,
+      "recall": 0.5,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 38,
+      "recognized": 38,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 14,
+      "recognized": 13,
+      "recall": 0.9286,
+      "inserted": 8
+     },
+     "number": {
+      "n": 32,
+      "recognized": 29,
+      "recall": 0.9062,
+      "inserted": 2
+     },
+     "procedure": {
+      "n": 14,
+      "recognized": 9,
+      "recall": 0.6429,
+      "inserted": 0
+     }
+    }
+   },
+   "quiet": {
+    "segments": 65,
+    "words": 861,
+    "wer": 0.1905,
+    "critical": {
+     "correction": {
+      "n": 5,
+      "recognized": 3,
+      "recall": 0.6,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 16,
+      "recognized": 4,
+      "recall": 0.25,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 67,
+      "recognized": 64,
+      "recall": 0.9552,
+      "inserted": 2
+     },
+     "negation": {
+      "n": 20,
+      "recognized": 17,
+      "recall": 0.85,
+      "inserted": 1
+     },
+     "number": {
+      "n": 61,
+      "recognized": 56,
+      "recall": 0.918,
+      "inserted": 2
+     },
+     "procedure": {
+      "n": 15,
+      "recognized": 10,
+      "recall": 0.6667,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "by_accent": {
+   "British RP": {
+    "segments": 17,
+    "words": 186,
+    "wer": 0.2097,
+    "critical": {
+     "correction": {
+      "n": 2,
+      "recognized": 2,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 3,
+      "recognized": 3,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 23,
+      "recognized": 21,
+      "recall": 0.913,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 2,
+      "recognized": 1,
+      "recall": 0.5,
+      "inserted": 2
+     },
+     "number": {
+      "n": 40,
+      "recognized": 40,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "procedure": {
+      "n": 1,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     }
+    }
+   },
+   "Caribbean (synthetic)": {
+    "segments": 3,
+    "words": 26,
+    "wer": 0.6538,
+    "critical": {
+     "negation": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 2
+     },
+     "number": {
+      "n": 2,
+      "recognized": 1,
+      "recall": 0.5,
+      "inserted": 0
+     }
+    }
+   },
+   "German-accented (synthetic)": {
+    "segments": 1,
+    "words": 15,
+    "wer": 0.7333,
+    "critical": {
+     "laterality": {
+      "n": 2,
+      "recognized": 1,
+      "recall": 0.5,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 1,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     },
+     "number": {
+      "n": 1,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     }
+    }
+   },
+   "Hindi-accented (synthetic)": {
+    "segments": 2,
+    "words": 21,
+    "wer": 0.0476,
+    "critical": {
+     "drug": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 3,
+      "recognized": 3,
+      "recall": 1.0,
+      "inserted": 1
+     },
+     "number": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "Scottish (synthetic)": {
+    "segments": 5,
+    "words": 54,
+    "wer": 0.2222,
+    "critical": {
+     "correction": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 1,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 2,
+      "recognized": 2,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 2,
+      "recognized": 2,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "number": {
+      "n": 3,
+      "recognized": 3,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "procedure": {
+      "n": 1,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     }
+    }
+   },
+   "Spanish-accented (synthetic)": {
+    "segments": 3,
+    "words": 31,
+    "wer": 1.3226,
+    "critical": {
+     "laterality": {
+      "n": 2,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 2,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 5
+     },
+     "number": {
+      "n": 1,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     }
+    }
+   },
+   "US English": {
+    "segments": 89,
+    "words": 1254,
+    "wer": 0.6116,
+    "critical": {
+     "correction": {
+      "n": 6,
+      "recognized": 4,
+      "recall": 0.6667,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 30,
+      "recognized": 9,
+      "recall": 0.3,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 87,
+      "recognized": 83,
+      "recall": 0.954,
+      "inserted": 1
+     },
+     "negation": {
+      "n": 27,
+      "recognized": 24,
+      "recall": 0.8889,
+      "inserted": 4
+     },
+     "number": {
+      "n": 50,
+      "recognized": 42,
+      "recall": 0.84,
+      "inserted": 4
+     },
+     "procedure": {
+      "n": 32,
+      "recognized": 18,
+      "recall": 0.5625,
+      "inserted": 0
+     }
+    }
+   },
+   "Vietnamese-accented (synthetic)": {
+    "segments": 1,
+    "words": 18,
+    "wer": 1.0556,
+    "critical": {
+     "negation": {
+      "n": 1,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 0,
+      "recognized": 0,
+      "recall": null,
+      "inserted": 1
+     },
+     "number": {
+      "n": 0,
+      "recognized": 0,
+      "recall": null,
+      "inserted": 1
+     }
+    }
+   },
+   "West Midlands (synthetic)": {
+    "segments": 3,
+    "words": 31,
+    "wer": 0.7097,
+    "critical": {
+     "laterality": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "number": {
+      "n": 4,
+      "recognized": 1,
+      "recall": 0.25,
+      "inserted": 2
+     },
+     "procedure": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 0,
+      "recognized": 0,
+      "recall": null,
+      "inserted": 1
+     }
+    }
+   },
+   "child voice": {
+    "segments": 1,
+    "words": 7,
+    "wer": 1.0,
+    "critical": {
+     "negation": {
+      "n": 0,
+      "recognized": 0,
+      "recall": null,
+      "inserted": 1
+     }
+    }
+   },
+   "television in the room": {
+    "segments": 1,
+    "words": 10,
+    "wer": 1.0,
+    "critical": {
+     "negation": {
+      "n": 0,
+      "recognized": 0,
+      "recall": null,
+      "inserted": 1
+     }
+    }
+   }
+  },
+  "by_overlap": {
+   "False": {
+    "segments": 110,
+    "words": 1458,
+    "wer": 0.5624,
+    "critical": {
+     "correction": {
+      "n": 8,
+      "recognized": 7,
+      "recall": 0.875,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 33,
+      "recognized": 13,
+      "recall": 0.3939,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 109,
+      "recognized": 101,
+      "recall": 0.9266,
+      "inserted": 1
+     },
+     "negation": {
+      "n": 31,
+      "recognized": 28,
+      "recall": 0.9032,
+      "inserted": 10
+     },
+     "number": {
+      "n": 95,
+      "recognized": 86,
+      "recall": 0.9053,
+      "inserted": 1
+     },
+     "procedure": {
+      "n": 30,
+      "recognized": 16,
+      "recall": 0.5333,
+      "inserted": 0
+     }
+    }
+   },
+   "True": {
+    "segments": 16,
+    "words": 195,
+    "wer": 0.6462,
+    "critical": {
+     "correction": {
+      "n": 1,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 2,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 9,
+      "recognized": 8,
+      "recall": 0.8889,
+      "inserted": 1
+     },
+     "negation": {
+      "n": 8,
+      "recognized": 3,
+      "recall": 0.375,
+      "inserted": 7
+     },
+     "number": {
+      "n": 7,
+      "recognized": 2,
+      "recall": 0.2857,
+      "inserted": 6
+     },
+     "procedure": {
+      "n": 5,
+      "recognized": 3,
+      "recall": 0.6,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "by_speaker": {
+   "family": {
+    "segments": 6,
+    "words": 72,
+    "wer": 0.5972,
+    "critical": {
+     "drug": {
+      "n": 2,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 2,
+      "recognized": 1,
+      "recall": 0.5,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 1,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 3
+     },
+     "number": {
+      "n": 4,
+      "recognized": 3,
+      "recall": 0.75,
+      "inserted": 2
+     },
+     "procedure": {
+      "n": 2,
+      "recognized": 2,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "interpreter": {
+    "segments": 2,
+    "words": 26,
+    "wer": 0.0,
+    "critical": {
+     "drug": {
+      "n": 3,
+      "recognized": 3,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "number": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "nurse": {
+    "segments": 1,
+    "words": 10,
+    "wer": 0.3,
+    "critical": {
+     "drug": {
+      "n": 1,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "other": {
+    "segments": 4,
+    "words": 34,
+    "wer": 1.0,
+    "critical": {
+     "number": {
+      "n": 2,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 0,
+      "recognized": 0,
+      "recall": null,
+      "inserted": 3
+     }
+    }
+   },
+   "patient": {
+    "segments": 25,
+    "words": 286,
+    "wer": 0.3986,
+    "critical": {
+     "correction": {
+      "n": 2,
+      "recognized": 2,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 2,
+      "recognized": 1,
+      "recall": 0.5,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 15,
+      "recognized": 11,
+      "recall": 0.7333,
+      "inserted": 1
+     },
+     "negation": {
+      "n": 18,
+      "recognized": 13,
+      "recall": 0.7222,
+      "inserted": 7
+     },
+     "number": {
+      "n": 7,
+      "recognized": 4,
+      "recall": 0.5714,
+      "inserted": 1
+     },
+     "procedure": {
+      "n": 2,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     }
+    }
+   },
+   "physician": {
+    "segments": 77,
+    "words": 1112,
+    "wer": 0.661,
+    "critical": {
+     "correction": {
+      "n": 5,
+      "recognized": 3,
+      "recall": 0.6,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 27,
+      "recognized": 9,
+      "recall": 0.3333,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 79,
+      "recognized": 76,
+      "recall": 0.962,
+      "inserted": 1
+     },
+     "negation": {
+      "n": 19,
+      "recognized": 17,
+      "recall": 0.8947,
+      "inserted": 3
+     },
+     "number": {
+      "n": 50,
+      "recognized": 42,
+      "recall": 0.84,
+      "inserted": 4
+     },
+     "procedure": {
+      "n": 30,
+      "recognized": 17,
+      "recall": 0.5667,
+      "inserted": 0
+     }
+    }
+   },
+   "technician": {
+    "segments": 11,
+    "words": 113,
+    "wer": 0.1504,
+    "critical": {
+     "correction": {
+      "n": 2,
+      "recognized": 2,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 20,
+      "recognized": 19,
+      "recall": 0.95,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 1
+     },
+     "number": {
+      "n": 38,
+      "recognized": 38,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "procedure": {
+      "n": 1,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "failures": {
+   "errors": 0,
+   "empty_transcripts": 0
+  },
+  "latency_ms_per_window": {
+   "n": 126,
+   "p50": 1052,
+   "p95": 1444
+  },
+  "real_time_factor": {
+   "n": 126,
+   "p50": 0.209,
+   "p95": 0.36,
+   "note": "processing seconds per second of audio on this machine's CPU (onnxruntime-node)"
+  }
+ },
+ "examples": [
+  {
+   "encounter_id": "pipe-ret-04",
+   "segment": "s1",
+   "noise": "loud",
+   "accent": "Spanish-accented (synthetic)",
+   "overlap": false,
+   "said": "I've had a big floater in my right eye for two days.",
+   "heard": "Even if I believe it's not a very big thing, it's not a big thing, it's not a big thing, it's not an idea.",
+   "critical_misses": 6
+  },
+  {
+   "encounter_id": "pipe-db-02",
+   "segment": "s2",
+   "noise": "loud",
+   "accent": "US English",
+   "overlap": true,
+   "said": "You had laser in the right eye back in twenty twenty one, right?",
+   "heard": "All can later win the right tie back in 2020.",
+   "critical_misses": 4
+  },
+  {
+   "encounter_id": "pipe-ped-01",
+   "segment": "s1",
+   "noise": "moderate",
+   "accent": "US English",
+   "overlap": true,
+   "said": "He's been wearing the patch most days, but he hates the atropine drops so we stopped those last month.",
+   "heard": "He's been wearing the patch most days, but he hates minuteweigot so he's not told last month.",
+   "critical_misses": 4
+  },
+  {
+   "encounter_id": "pipe-cat-02",
+   "segment": "s2",
+   "noise": "quiet",
+   "accent": "Vietnamese-accented (synthetic)",
+   "overlap": true,
+   "said": "I use a pink-top drop at night for pressure, Lumigan maybe? I'm not sure of the name.",
+   "heard": "If you love it, the right eye first is the worst one coming on my head in the offshore of the name.",
+   "critical_misses": 3
+  },
+  {
+   "encounter_id": "pipe-gl-03",
+   "segment": "s4",
+   "noise": "moderate",
+   "accent": "US English",
+   "overlap": false,
+   "said": "Laser done on the right eye, patent iridotomy at eleven o'clock.",
+   "heard": "Laser done on the right eye, pan till you're not going to be happy late at the clock.",
+   "critical_misses": 3
+  },
+  {
+   "encounter_id": "pipe-ret-04",
+   "segment": "s3",
+   "noise": "loud",
+   "accent": "Spanish-accented (synthetic)",
+   "overlap": true,
+   "said": "No flashes. No curtain.",
+   "heard": "not",
+   "critical_misses": 3
+  },
+  {
+   "encounter_id": "pipe-db-02",
+   "segment": "s7",
+   "noise": "loud",
+   "accent": "US English",
+   "overlap": false,
+   "said": "Panretinal photocoagulation done on the left eye. If the blood doesn't clear in a couple of months, we would talk about a vitrectomy.",
+   "heard": "and Redidle for co-eviation done on the left eye with a bloody island clearing with a couple of months of liquid talk about a bit rare or severe.",
+   "critical_misses": 3
+  },
+  {
+   "encounter_id": "pipe-co-02",
+   "segment": "s2",
+   "noise": "quiet",
+   "accent": "German-accented (synthetic)",
+   "overlap": false,
+   "said": "No, it's the right eye I've been putting it in, the left one is fine.",
+   "heard": "nor eats the right iron man putting meat in the lift on the yeast keener.",
+   "critical_misses": 3
+  }
+ ],
+ "transcripts": {
+  "pipe-cat-01": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "technician",
+     "gold": "Best corrected vision twenty forty right, twenty thirty left.",
+     "start_ms": 250,
+     "end_ms": 3220,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      0.6,
+      5.015000000000001
+     ],
+     "text": "Best connected vision 2040 right? 2030 left.",
+     "asr_ms": 833,
+     "asr_error": null,
+     "audio_s": 4.4150625
+    },
+    {
+     "id": "s2",
+     "speaker": "patient",
+     "gold": "Night driving is hard with the glare, but I'm managing.",
+     "start_ms": 3470,
+     "end_ms": 6770,
+     "voice": "scot_m",
+     "accent": "Scottish (synthetic)",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      5.0649999999999995,
+      8.564
+     ],
+     "text": "Night driving is hard with the player, but I'm managing.",
+     "asr_ms": 945,
+     "asr_error": null,
+     "audio_s": 3.4990625
+    },
+    {
+     "id": "s3",
+     "speaker": "physician",
+     "gold": "Are you taking any prostate medicine like Flomax?",
+     "start_ms": 7020,
+     "end_ms": 9660,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      8.613999999999999,
+      12.063
+     ],
+     "text": "Are you taking any prostate medicine like phlomax?",
+     "asr_ms": 1060,
+     "asr_error": null,
+     "audio_s": 3.4490625
+    },
+    {
+     "id": "s4",
+     "speaker": "patient",
+     "gold": "Aye, tamsulosin, every morning.",
+     "start_ms": 9910,
+     "end_ms": 11230,
+     "voice": "scot_m",
+     "accent": "Scottish (synthetic)",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      12.113,
+      15.075000000000001
+     ],
+     "text": "I time to loss in every morning.",
+     "asr_ms": 804,
+     "asr_error": null,
+     "audio_s": 2.9620625
+    },
+    {
+     "id": "s5",
+     "speaker": "family",
+     "gold": "And he had a small stroke three years ago, doctor.",
+     "start_ms": 11480,
+     "end_ms": 14780,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      15.125,
+      18.741
+     ],
+     "text": "and he had a small stroke three years ago, nocta.",
+     "asr_ms": 938,
+     "asr_error": null,
+     "audio_s": 3.616
+    },
+    {
+     "id": "s6",
+     "speaker": "physician",
+     "gold": "Both lenses have two plus nuclear cataract, right a bit worse. No other problems in the retina.",
+     "start_ms": 15030,
+     "end_ms": 20640,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      18.791,
+      25.226
+     ],
+     "text": "Both lenses have two plus nuclear cataract, right a bit worse. No other problems in the retina.",
+     "asr_ms": 1023,
+     "asr_error": null,
+     "audio_s": 6.435
+    },
+    {
+     "id": "s7",
+     "speaker": "physician",
+     "gold": "Surgery on the right eye would help the glare. Would you like to go ahead?",
+     "start_ms": 20890,
+     "end_ms": 25840,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      25.276,
+      29.866999999999997
+     ],
+     "text": "surgery on the right eye would help, but there, would you like to go ahead?",
+     "asr_ms": 1013,
+     "asr_error": null,
+     "audio_s": 4.591
+    },
+    {
+     "id": "s8",
+     "speaker": "patient",
+     "gold": "Not yet, I'd like to wait until after the winter.",
+     "start_ms": 26090,
+     "end_ms": 29390,
+     "voice": "scot_m",
+     "accent": "Scottish (synthetic)",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      29.917,
+      33.501999999999995
+     ],
+     "text": "Not yet. I'd like to wait until after the winter.",
+     "asr_ms": 1130,
+     "asr_error": null,
+     "audio_s": 3.585
+    },
+    {
+     "id": "s9",
+     "speaker": "physician",
+     "gold": "That's reasonable. We'll check again in six months.",
+     "start_ms": 29640,
+     "end_ms": 32280,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      33.552,
+      37.265
+     ],
+     "text": "That's reasonable, we'll check again in six months.",
+     "asr_ms": 1040,
+     "asr_error": null,
+     "audio_s": 3.713
+    }
+   ],
+   "duration_s": 37.715
+  },
+  "pipe-po-01": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "technician",
+     "gold": "Post-op day one, right eye vision twenty fifty uncorrected. Pressure thirty eight.",
+     "start_ms": 250,
+     "end_ms": 4210,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      0.6,
+      6.348000000000001
+     ],
+     "text": "Post-op day 1, right-eye vision 2050, uncorrected. Pressure 38.",
+     "asr_ms": 1194,
+     "asr_error": null,
+     "audio_s": 5.7480625
+    },
+    {
+     "id": "s2",
+     "speaker": "physician",
+     "gold": "Thirty eight? Let me recheck. Okay, it's actually eighteen, the first reading was a bad tracing.",
+     "start_ms": 4460,
+     "end_ms": 9740,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      6.398,
+      13.166
+     ],
+     "text": "38. Let me recheck. Okay, it's actually 18. The first reading was a mad tracing.",
+     "asr_ms": 1126,
+     "asr_error": null,
+     "audio_s": 6.768
+    },
+    {
+     "id": "s3",
+     "speaker": "patient",
+     "gold": "It feels a little scratchy but no pain.",
+     "start_ms": 9990,
+     "end_ms": 12630,
+     "voice": "us_f",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      13.216,
+      16.171999999999997
+     ],
+     "text": "It feels a little scratchy but no pain.",
+     "asr_ms": 883,
+     "asr_error": null,
+     "audio_s": 2.956
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "The cornea is clear, the lens implant is centered, and there is trace cell in the anterior chamber.",
+     "start_ms": 12880,
+     "end_ms": 18820,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      16.222,
+      22.564999999999998
+     ],
+     "text": "The cornea is clear, a lens implant is centered, and there is trace cell in the anterior chamber.",
+     "asr_ms": 1170,
+     "asr_error": null,
+     "audio_s": 6.343
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "Start prednisolone four times a day and ofloxacin four times a day, both in the right eye.",
+     "start_ms": 19070,
+     "end_ms": 24680,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      22.615000000000002,
+      28.805
+     ],
+     "text": "Start with this alone four times a day, and off looks as in four times a day, both in the right eye.",
+     "asr_ms": 1211,
+     "asr_error": null,
+     "audio_s": 6.19
+    },
+    {
+     "id": "s6",
+     "speaker": "physician",
+     "gold": "No drops in the left eye. See you in one week.",
+     "start_ms": 24930,
+     "end_ms": 28560,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      28.855,
+      32.332
+     ],
+     "text": "No drops in the left eye. See you in one week.",
+     "asr_ms": 978,
+     "asr_error": null,
+     "audio_s": 3.477
+    }
+   ],
+   "duration_s": 32.782
+  },
+  "pipe-co-01": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "physician",
+     "gold": "Please ask her when the left eye started hurting.",
+     "start_ms": 250,
+     "end_ms": 3220,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      0.6,
+      3.774
+     ],
+     "text": "Please ask for when the left eye started hurting.",
+     "asr_ms": 844,
+     "asr_error": null,
+     "audio_s": 3.174
+    },
+    {
+     "id": "s2",
+     "speaker": "interpreter",
+     "gold": "She says two days ago, after sleeping in her contact lenses. The right eye is fine.",
+     "start_ms": 3470,
+     "end_ms": 8750,
+     "voice": "rp_m",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      3.8240000000000003,
+      9.848
+     ],
+     "text": "She says two days ago, after sleeping in her contact lenses. The right eye is fine.",
+     "asr_ms": 1066,
+     "asr_error": null,
+     "audio_s": 6.024
+    },
+    {
+     "id": "s3",
+     "speaker": "physician",
+     "gold": "There is a three millimeter infiltrate in the left cornea with an overlying epithelial defect. No hypopyon.",
+     "start_ms": 9000,
+     "end_ms": 14610,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      9.898,
+      16.529
+     ],
+     "text": "There is a 3mm infiltrate in the left cornea with an overlying epiphelial defect. No hypopion.",
+     "asr_ms": 1313,
+     "asr_error": null,
+     "audio_s": 6.631
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "I'm taking a culture of the left cornea now.",
+     "start_ms": 14860,
+     "end_ms": 17830,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      16.579,
+      19.686999999999998
+     ],
+     "text": "I'm taking a culture on the left, Corianao.",
+     "asr_ms": 895,
+     "asr_error": null,
+     "audio_s": 3.108
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "Start moxifloxacin every hour while awake in the left eye. No contact lenses at all.",
+     "start_ms": 18080,
+     "end_ms": 23030,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      19.737000000000002,
+      25.857
+     ],
+     "text": "Start mucks if locks us in every hour while awake in the left eye, no contact lenses at all.",
+     "asr_ms": 1338,
+     "asr_error": null,
+     "audio_s": 6.12
+    },
+    {
+     "id": "s6",
+     "speaker": "interpreter",
+     "gold": "She asks if she can use her old steroid drops.",
+     "start_ms": 23280,
+     "end_ms": 26580,
+     "voice": "rp_m",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      25.907,
+      29.494
+     ],
+     "text": "She asks if she can use her old steroid drops.",
+     "asr_ms": 930,
+     "asr_error": null,
+     "audio_s": 3.587
+    },
+    {
+     "id": "s7",
+     "speaker": "physician",
+     "gold": "No, please do not use any steroid drops. Come back tomorrow.",
+     "start_ms": 26830,
+     "end_ms": 30460,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      29.544,
+      34.281
+     ],
+     "text": "No, please do not use any steroid drops. Come back tomorrow.",
+     "asr_ms": 1032,
+     "asr_error": null,
+     "audio_s": 4.737
+    }
+   ],
+   "duration_s": 34.731
+  },
+  "pipe-de-01": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "patient",
+     "gold": "My eyes burn by the afternoon, both of them. No discharge, no itching.",
+     "start_ms": 250,
+     "end_ms": 4540,
+     "voice": "us_f",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      0.6,
+      5.908
+     ],
+     "text": "My eyes burn by the afternoon, both of them. No discharge, no itching.",
+     "asr_ms": 1080,
+     "asr_error": null,
+     "audio_s": 5.308
+    },
+    {
+     "id": "s2",
+     "speaker": "physician",
+     "gold": "Tear breakup time is four seconds in each eye, with mild punctate staining.",
+     "start_ms": 4790,
+     "end_ms": 9080,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      5.957999999999999,
+      11.059000000000001
+     ],
+     "text": "Dear breakup time is 4 seconds in each eye, with mild punctate staining.",
+     "asr_ms": 1139,
+     "asr_error": null,
+     "audio_s": 5.101125
+    },
+    {
+     "id": "s3",
+     "speaker": "physician",
+     "gold": "Keep the artificial tears four times a day, and start cyclosporine twice a day in both eyes.",
+     "start_ms": 9330,
+     "end_ms": 14940,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      11.109,
+      17.384999999999998
+     ],
+     "text": "Keep the artificial tears four times a day, and start cycling twice a day in both eyes.",
+     "asr_ms": 1130,
+     "asr_error": null,
+     "audio_s": 6.276
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "If that isn't enough after three months, we may talk about punctal plugs.",
+     "start_ms": 15190,
+     "end_ms": 19480,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      17.435000000000002,
+      22.360999999999997
+     ],
+     "text": "If that isn't enough after three months, we may talk about punctal plugs.",
+     "asr_ms": 1093,
+     "asr_error": null,
+     "audio_s": 4.926
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "Follow up in three months.",
+     "start_ms": 19730,
+     "end_ms": 21380,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      22.411,
+      24.503
+     ],
+     "text": "follow up in 3 months",
+     "asr_ms": 819,
+     "asr_error": null,
+     "audio_s": 2.092
+    }
+   ],
+   "duration_s": 24.953
+  },
+  "pipe-co-02": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "nurse",
+     "gold": "She's been putting prednisolone in the left eye since Monday.",
+     "start_ms": 250,
+     "end_ms": 3550,
+     "voice": "us_f2",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      0.6,
+      4.349
+     ],
+     "text": "She's been poking Pritney's alone in the left eye since Monday.",
+     "asr_ms": 1044,
+     "asr_error": null,
+     "audio_s": 3.749
+    },
+    {
+     "id": "s2",
+     "speaker": "patient",
+     "gold": "No, it's the right eye I've been putting it in, the left one is fine.",
+     "start_ms": 3800,
+     "end_ms": 8750,
+     "voice": "de_f",
+     "accent": "German-accented (synthetic)",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      4.398,
+      10.42
+     ],
+     "text": "nor eats the right iron man putting meat in the lift on the yeast keener.",
+     "asr_ms": 1078,
+     "asr_error": null,
+     "audio_s": 6.022
+    },
+    {
+     "id": "s3",
+     "speaker": "physician",
+     "gold": "There's a dendrite on the right cornea. This is herpes simplex keratitis of the right eye.",
+     "start_ms": 9000,
+     "end_ms": 14280,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      10.469999999999999,
+      16.064999999999998
+     ],
+     "text": "There's a van right on the right, Coronia. This is Herping Simplex, Caratitis on the right eye.",
+     "asr_ms": 1432,
+     "asr_error": null,
+     "audio_s": 5.5950625
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "Stop the prednisolone right away. Start valacyclovir by mouth, one gram three times a day.",
+     "start_ms": 14530,
+     "end_ms": 19480,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      16.115000000000002,
+      22.683
+     ],
+     "text": "Stop the prisoners alone right away. Start melocyclivir by mouth, one gram free times a day.",
+     "asr_ms": 1350,
+     "asr_error": null,
+     "audio_s": 6.568
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "I'll see you in five days.",
+     "start_ms": 19730,
+     "end_ms": 21710,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      22.733,
+      24.758
+     ],
+     "text": "I'll see you in 5 days.",
+     "asr_ms": 729,
+     "asr_error": null,
+     "audio_s": 2.025
+    }
+   ],
+   "duration_s": 25.208
+  },
+  "pipe-cat-02": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "physician",
+     "gold": "Biometry is done today. We'll schedule the left eye first. Actually no, the right eye first, it's the worse one.",
+     "start_ms": 250,
+     "end_ms": 6850,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": true,
+     "noise": "quiet",
+     "window": [
+      0.6,
+      8.228
+     ],
+     "text": "Biometry is done today. We'll schedule the left-eye first. You have to go the right-eye first. It's the worst living on my own.",
+     "asr_ms": 1347,
+     "asr_error": null,
+     "audio_s": 7.628
+    },
+    {
+     "id": "s2",
+     "speaker": "patient",
+     "gold": "I use a pink-top drop at night for pressure, Lumigan maybe? I'm not sure of the name.",
+     "start_ms": 3550,
+     "end_ms": 9160,
+     "voice": "vi_f",
+     "accent": "Vietnamese-accented (synthetic)",
+     "overlap": true,
+     "noise": "quiet",
+     "window": [
+      4.263,
+      11.122
+     ],
+     "text": "If you love it, the right eye first is the worst one coming on my head in the offshore of the name.",
+     "asr_ms": 1136,
+     "asr_error": null,
+     "audio_s": 6.859
+    },
+    {
+     "id": "s3",
+     "speaker": "physician",
+     "gold": "We'll check with your pharmacy. Keep using it as you are.",
+     "start_ms": 9410,
+     "end_ms": 13040,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      11.171999999999999,
+      14.826
+     ],
+     "text": "We'll check with your pharmacy. Keep using it as you are.",
+     "asr_ms": 953,
+     "asr_error": null,
+     "audio_s": 3.6540625
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "Right lens is three plus nuclear, left is two plus. You have astigmatism, so a toric lens implant in the right eye.",
+     "start_ms": 13290,
+     "end_ms": 20550,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      14.876,
+      22.721999999999998
+     ],
+     "text": "Right lens is 3 plus nuclear, left is 2 plus. You have a stigmatism, so a torrid lens implant in the right eye.",
+     "asr_ms": 1246,
+     "asr_error": null,
+     "audio_s": 7.846
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "Start ketorolac four times a day in the right eye three days before surgery. Pre-op visit in two weeks.",
+     "start_ms": 20800,
+     "end_ms": 27070,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      22.772000000000002,
+      29.514
+     ],
+     "text": "Start catarotic four times a day in the right eye three days before surgery. Pre-op visit in two weeks.",
+     "asr_ms": 1184,
+     "asr_error": null,
+     "audio_s": 6.742
+    }
+   ],
+   "duration_s": 29.964
+  },
+  "pipe-gl-01": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "technician",
+     "gold": "Pressures by applanation, twenty four right eye and seventeen left eye.",
+     "start_ms": 250,
+     "end_ms": 3880,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      0.6,
+      5.446000000000001
+     ],
+     "text": "Precious hyponation 24 right eye and 17 left eye",
+     "asr_ms": 826,
+     "asr_error": null,
+     "audio_s": 4.8460625
+    },
+    {
+     "id": "s2",
+     "speaker": "physician",
+     "gold": "Are you using the latanoprost every night in both eyes?",
+     "start_ms": 4130,
+     "end_ms": 7430,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      5.4959999999999996,
+      9.044
+     ],
+     "text": "Are you using the laptop rust every night in both eyes?",
+     "asr_ms": 826,
+     "asr_error": null,
+     "audio_s": 3.548
+    },
+    {
+     "id": "s3",
+     "speaker": "patient",
+     "gold": "Every night, both eyes, I haven't missed any.",
+     "start_ms": 7680,
+     "end_ms": 10320,
+     "voice": "us_f",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      9.094,
+      12.628
+     ],
+     "text": "Every height, both eyes, I haven't missed any.",
+     "asr_ms": 883,
+     "asr_error": null,
+     "audio_s": 3.534
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "Good. The right optic nerve cup is point seven, the left is point five, same as before.",
+     "start_ms": 10570,
+     "end_ms": 16180,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      12.677999999999999,
+      19.259
+     ],
+     "text": "Good, the right optic nerve cup is 0.7, the left is 0.5, same as before.",
+     "asr_ms": 1231,
+     "asr_error": null,
+     "audio_s": 6.5810625
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "The right pressure is above target. Keep the latanoprost at bedtime in both eyes, and add timolol twice a day in the right eye only.",
+     "start_ms": 16430,
+     "end_ms": 24680,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      19.309,
+      27.538
+     ],
+     "text": "The right pressure is above target. Keep the letter up, rust at bed, time in both eyes, and add deep elal twice a day in the right eye only.",
+     "asr_ms": 1450,
+     "asr_error": null,
+     "audio_s": 8.229
+    },
+    {
+     "id": "s6",
+     "speaker": "physician",
+     "gold": "Open-angle glaucoma, both eyes. Recheck the pressure in six weeks.",
+     "start_ms": 24930,
+     "end_ms": 28230,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      27.588,
+      32.558
+     ],
+     "text": "Open angle.coma, both eyes. Ret check the pressure in six weeks.",
+     "asr_ms": 930,
+     "asr_error": null,
+     "audio_s": 4.97
+    }
+   ],
+   "duration_s": 33.008
+  },
+  "pipe-gl-02": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "patient",
+     "gold": "Those white-cap drops made both eyes red and itchy, so I stopped them two weeks ago.",
+     "start_ms": 250,
+     "end_ms": 5530,
+     "voice": "hi_m",
+     "accent": "Hindi-accented (synthetic)",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      0.6,
+      6.6450000000000005
+     ],
+     "text": "No white cap drops made both eyes red and itchy, so I stopped them two weeks ago.",
+     "asr_ms": 1067,
+     "asr_error": null,
+     "audio_s": 6.0450625
+    },
+    {
+     "id": "s2",
+     "speaker": "physician",
+     "gold": "That sounds like a brimonidine allergy. Any trouble breathing or asthma?",
+     "start_ms": 5780,
+     "end_ms": 9410,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      6.694999999999999,
+      11.442
+     ],
+     "text": "That sounds like a riveting allergy, any trouble breathing or asthma.",
+     "asr_ms": 818,
+     "asr_error": null,
+     "audio_s": 4.7470625
+    },
+    {
+     "id": "s3",
+     "speaker": "patient",
+     "gold": "No asthma, no breathing problems.",
+     "start_ms": 9660,
+     "end_ms": 11310,
+     "voice": "hi_m",
+     "accent": "Hindi-accented (synthetic)",
+     "overlap": true,
+     "noise": "moderate",
+     "window": [
+      11.491999999999999,
+      14.311
+     ],
+     "text": "No asthma, no breathing problems.",
+     "asr_ms": 677,
+     "asr_error": null,
+     "audio_s": 2.819
+    },
+    {
+     "id": "s4",
+     "speaker": "family",
+     "gold": "He did have the laser on the right eye, in twenty twenty two I think.",
+     "start_ms": 10485,
+     "end_ms": 15435,
+     "voice": "wmid_f",
+     "accent": "West Midlands (synthetic)",
+     "overlap": true,
+     "noise": "moderate",
+     "window": [
+      12.751,
+      17.22
+     ],
+     "text": "80W laser on the right eye in 2020 I think.",
+     "asr_ms": 757,
+     "asr_error": null,
+     "audio_s": 4.469
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "Yes, SLT on the right eye in twenty twenty two. Pressure today is twenty one in both eyes.",
+     "start_ms": 15685,
+     "end_ms": 21625,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      17.270000000000003,
+      23.863
+     ],
+     "text": "Yes, SLT on the right eye in 2022. Pressure today is 21 in both eyes.",
+     "asr_ms": 1055,
+     "asr_error": null,
+     "audio_s": 6.593
+    },
+    {
+     "id": "s6",
+     "speaker": "physician",
+     "gold": "We'll stop the brimonidine for good and start dorzolamide timolol twice a day in both eyes.",
+     "start_ms": 21875,
+     "end_ms": 27155,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      23.913,
+      29.578
+     ],
+     "text": "We'll stop everybody dating for good and start doors at MIT but I'll twice have a in both eyes.",
+     "asr_ms": 1184,
+     "asr_error": null,
+     "audio_s": 5.665
+    },
+    {
+     "id": "s7",
+     "speaker": "physician",
+     "gold": "If the left pressure stays up, we could consider laser on the left eye down the road, not today.",
+     "start_ms": 27405,
+     "end_ms": 33675,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      29.628,
+      35.774
+     ],
+     "text": "If the left pressure stays up, we could consider laser on the left high down the road, not today.",
+     "asr_ms": 1111,
+     "asr_error": null,
+     "audio_s": 6.146
+    },
+    {
+     "id": "s8",
+     "speaker": "physician",
+     "gold": "Come back in one month to check the pressures.",
+     "start_ms": 33925,
+     "end_ms": 36895,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      35.824,
+      38.949
+     ],
+     "text": "Come back in one month to check the pressures.",
+     "asr_ms": 812,
+     "asr_error": null,
+     "audio_s": 3.125
+    }
+   ],
+   "duration_s": 39.399
+  },
+  "pipe-gl-03": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "physician",
+     "gold": "Gonioscopy shows narrow angles in both eyes, the right is more closed.",
+     "start_ms": 250,
+     "end_ms": 4210,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      0.6,
+      5.301
+     ],
+     "text": "Dogoscopy shows aerofangles in both eyes, the right is more closed.",
+     "asr_ms": 988,
+     "asr_error": null,
+     "audio_s": 4.701
+    },
+    {
+     "id": "s2",
+     "speaker": "technician",
+     "gold": "Pressure was thirty right, eighteen left. No, sorry, twenty eight right, I misread it.",
+     "start_ms": 4460,
+     "end_ms": 9080,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      5.351,
+      11.518
+     ],
+     "text": "Pressure was 30 right, 18 left. No, sorry, 28 right, I misread it.",
+     "asr_ms": 1052,
+     "asr_error": null,
+     "audio_s": 6.167
+    },
+    {
+     "id": "s3",
+     "speaker": "physician",
+     "gold": "We'll do the laser iridotomy on the right eye today and the left eye next week.",
+     "start_ms": 9330,
+     "end_ms": 14610,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      11.568,
+      16.340999999999998
+     ],
+     "text": "We'll do the laser irritatty on the right eye today and the left eye next week.",
+     "asr_ms": 1047,
+     "asr_error": null,
+     "audio_s": 4.773
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "Laser done on the right eye, patent iridotomy at eleven o'clock.",
+     "start_ms": 14860,
+     "end_ms": 18490,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      16.391000000000002,
+      20.555999999999997
+     ],
+     "text": "Laser done on the right eye, pan till you're not going to be happy late at the clock.",
+     "asr_ms": 1087,
+     "asr_error": null,
+     "audio_s": 4.165
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "Use prednisolone four times a day in the right eye for one week. See you next week for the left eye laser.",
+     "start_ms": 18740,
+     "end_ms": 26000,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      20.606,
+      27.134999999999998
+     ],
+     "text": "Used with this alone four times a day in the right eye for one week. See you next week for the left eye laser.",
+     "asr_ms": 1161,
+     "asr_error": null,
+     "audio_s": 6.529
+    }
+   ],
+   "duration_s": 27.585
+  },
+  "pipe-db-01": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "physician",
+     "gold": "What was your last A1c?",
+     "start_ms": 250,
+     "end_ms": 1900,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      0.6,
+      2.84
+     ],
+     "text": "What was your last A1C?",
+     "asr_ms": 748,
+     "asr_error": null,
+     "audio_s": 2.24
+    },
+    {
+     "id": "s2",
+     "speaker": "patient",
+     "gold": "Around nine I think, maybe a bit higher, I'm not sure.",
+     "start_ms": 2150,
+     "end_ms": 5780,
+     "voice": "carib_m",
+     "accent": "Caribbean (synthetic)",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      2.89,
+      7.0680000000000005
+     ],
+     "text": "Around I think, maybe a bit higher, I'm not sure.",
+     "asr_ms": 938,
+     "asr_error": null,
+     "audio_s": 4.1780625
+    },
+    {
+     "id": "s3",
+     "speaker": "technician",
+     "gold": "Vision twenty forty right, twenty twenty five left.",
+     "start_ms": 6030,
+     "end_ms": 8670,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      7.117999999999999,
+      11.013
+     ],
+     "text": "Vision 2040 right 2025 left",
+     "asr_ms": 683,
+     "asr_error": null,
+     "audio_s": 3.8950625
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "We did an OCT today. There's center involving macular edema in the right eye. The left macula is dry.",
+     "start_ms": 8920,
+     "end_ms": 15190,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      11.062999999999999,
+      18.169999999999998
+     ],
+     "text": "We did a no CT today. There's center involving macular edamard in the right eye. The left macular is dry.",
+     "asr_ms": 1353,
+     "asr_error": null,
+     "audio_s": 7.1070625
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "Both eyes have moderate nonproliferative diabetic retinopathy with scattered hemorrhages.",
+     "start_ms": 15440,
+     "end_ms": 18740,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      18.220000000000002,
+      23.593999999999998
+     ],
+     "text": "Both eyes have moderate and proliferative diabetic retinopathy with scattered hemorrhages.",
+     "asr_ms": 1015,
+     "asr_error": null,
+     "audio_s": 5.374
+    },
+    {
+     "id": "s6",
+     "speaker": "physician",
+     "gold": "Diabetic macular edema of the right eye. Let's watch it this time, and if it gets worse we'd consider an injection.",
+     "start_ms": 18990,
+     "end_ms": 25920,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      23.644000000000002,
+      31.020999999999997
+     ],
+     "text": "diabetic macular and a motherite eye. Let's watch it this time, and if it gets worse we'd consider an injection.",
+     "asr_ms": 1203,
+     "asr_error": null,
+     "audio_s": 7.377
+    },
+    {
+     "id": "s7",
+     "speaker": "physician",
+     "gold": "Please get a new A1c from your primary doctor. Back in three months.",
+     "start_ms": 26170,
+     "end_ms": 30460,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      31.071,
+      36.001999999999995
+     ],
+     "text": "Please get a new A1C from your primary doctor, back in 3 months.",
+     "asr_ms": 1048,
+     "asr_error": null,
+     "audio_s": 4.931
+    }
+   ],
+   "duration_s": 36.452
+  },
+  "pipe-db-02": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "patient",
+     "gold": "The left eye went cloudy with floaters on Tuesday.",
+     "start_ms": 250,
+     "end_ms": 3220,
+     "voice": "us_f",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      0.6,
+      3.929
+     ],
+     "text": "But I went to the club and did a lot of long-term things.",
+     "asr_ms": 1087,
+     "asr_error": null,
+     "audio_s": 3.329
+    },
+    {
+     "id": "s2",
+     "speaker": "physician",
+     "gold": "You had laser in the right eye back in twenty twenty one, right?",
+     "start_ms": 3470,
+     "end_ms": 7760,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": true,
+     "noise": "loud",
+     "window": [
+      3.9789999999999996,
+      8.194
+     ],
+     "text": "All can later win the right tie back in 2020.",
+     "asr_ms": 879,
+     "asr_error": null,
+     "audio_s": 4.2150625
+    },
+    {
+     "id": "s3",
+     "speaker": "patient",
+     "gold": "Yes, the right eye had laser a few years ago.",
+     "start_ms": 5615,
+     "end_ms": 8915,
+     "voice": "us_f",
+     "accent": "US English",
+     "overlap": true,
+     "noise": "loud",
+     "window": [
+      5.936999999999999,
+      9.334
+     ],
+     "text": "Yes, the right side and later a few years ago.",
+     "asr_ms": 869,
+     "asr_error": null,
+     "audio_s": 3.3970625
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "Left eye has a mild vitreous hemorrhage and new vessels on the disc. The right eye is stable and treated.",
+     "start_ms": 9165,
+     "end_ms": 15765,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": true,
+     "noise": "loud",
+     "window": [
+      9.384,
+      16.08
+     ],
+     "text": "left eye under my obituous camera and who vessels on a video speak of the right eye of the other one on line one",
+     "asr_ms": 1251,
+     "asr_error": null,
+     "audio_s": 6.696
+    },
+    {
+     "id": "s5",
+     "speaker": "other",
+     "gold": "Excuse me doctor, the pharmacy is on line one.",
+     "start_ms": 12465,
+     "end_ms": 15435,
+     "voice": "wmid_m",
+     "accent": "West Midlands (synthetic)",
+     "overlap": true,
+     "noise": "loud",
+     "window": [
+      12.581999999999999,
+      16.238999999999997
+     ],
+     "text": "and",
+     "asr_ms": 558,
+     "asr_error": null,
+     "audio_s": 3.6570625
+    },
+    {
+     "id": "s6",
+     "speaker": "physician",
+     "gold": "Tell them I'll call back. We'll do panretinal laser on the left eye now.",
+     "start_ms": 16015,
+     "end_ms": 20635,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      16.289,
+      21.046999999999997
+     ],
+     "text": "We do pan-residolate on the heavy-time now.",
+     "asr_ms": 909,
+     "asr_error": null,
+     "audio_s": 4.758
+    },
+    {
+     "id": "s7",
+     "speaker": "physician",
+     "gold": "Panretinal photocoagulation done on the left eye. If the blood doesn't clear in a couple of months, we would talk about a vitrectomy.",
+     "start_ms": 20885,
+     "end_ms": 28475,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      21.097,
+      29.423
+     ],
+     "text": "and Redidle for co-eviation done on the left eye with a bloody island clearing with a couple of months of liquid talk about a bit rare or severe.",
+     "asr_ms": 1506,
+     "asr_error": null,
+     "audio_s": 8.326
+    },
+    {
+     "id": "s8",
+     "speaker": "physician",
+     "gold": "See you in four weeks.",
+     "start_ms": 28725,
+     "end_ms": 30375,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      29.473000000000003,
+      31.281
+     ],
+     "text": "See you in four weeks.",
+     "asr_ms": 771,
+     "asr_error": null,
+     "audio_s": 1.808
+    }
+   ],
+   "duration_s": 31.731
+  },
+  "pipe-ne-01": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "patient",
+     "gold": "I lost the vision in my right eye for a few minutes yesterday, and my jaw hurts when I chew.",
+     "start_ms": 250,
+     "end_ms": 6850,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      0.6,
+      5.987
+     ],
+     "text": "I lost the bridge in my lifetime for a few minutes a year today and my foregoats when I chew.",
+     "asr_ms": 1083,
+     "asr_error": null,
+     "audio_s": 5.387
+    },
+    {
+     "id": "s2",
+     "speaker": "family",
+     "gold": "She's had a headache on the right side all week, and her scalp is sore.",
+     "start_ms": 7100,
+     "end_ms": 12050,
+     "voice": "es_m",
+     "accent": "Spanish-accented (synthetic)",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      6.037,
+      11.42
+     ],
+     "text": "I am happy to see you back with it. I am happy to see you.",
+     "asr_ms": 856,
+     "asr_error": null,
+     "audio_s": 5.383
+    },
+    {
+     "id": "s3",
+     "speaker": "physician",
+     "gold": "Any double vision?",
+     "start_ms": 12300,
+     "end_ms": 13290,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      11.469999999999999,
+      13.072000000000001
+     ],
+     "text": "anti-total vision.",
+     "asr_ms": 639,
+     "asr_error": null,
+     "audio_s": 1.602125
+    },
+    {
+     "id": "s4",
+     "speaker": "patient",
+     "gold": "No double vision.",
+     "start_ms": 13540,
+     "end_ms": 14530,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      13.122,
+      14.755
+     ],
+     "text": "I don't have a knee, Jenny.",
+     "asr_ms": 749,
+     "asr_error": null,
+     "audio_s": 1.633
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "The right optic nerve looks a little swollen and pale. I'm worried about giant cell arteritis.",
+     "start_ms": 14780,
+     "end_ms": 20060,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      14.805,
+      20.994999999999997
+     ],
+     "text": "The right of a tinder looks a little swollen and pale, and when we can have giant cello varieties.",
+     "asr_ms": 1186,
+     "asr_error": null,
+     "audio_s": 6.19
+    },
+    {
+     "id": "s6",
+     "speaker": "physician",
+     "gold": "We'll start prednisone sixty milligrams once a day today, and get blood tests for inflammation today.",
+     "start_ms": 20310,
+     "end_ms": 25590,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      21.045,
+      27.959999999999997
+     ],
+     "text": "The story is about the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the story of the",
+     "asr_ms": 15767,
+     "asr_error": null,
+     "audio_s": 6.915
+    },
+    {
+     "id": "s7",
+     "speaker": "physician",
+     "gold": "I'm also referring you for a temporal artery biopsy this week. Come back in two days.",
+     "start_ms": 25840,
+     "end_ms": 31120,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      28.01,
+      33.783
+     ],
+     "text": "I'm also referring to your attempt to not be done previously. It's coming back in two days.",
+     "asr_ms": 1008,
+     "asr_error": null,
+     "audio_s": 5.773
+    }
+   ],
+   "duration_s": 34.233
+  },
+  "pipe-ne-02": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "technician",
+     "gold": "Left eye vision is twenty two hundred, the right eye is twenty twenty.",
+     "start_ms": 250,
+     "end_ms": 4540,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      0.6,
+      5.2250000000000005
+     ],
+     "text": "Left eye vision is 2200, the right eye is 2020.",
+     "asr_ms": 885,
+     "asr_error": null,
+     "audio_s": 4.6250625
+    },
+    {
+     "id": "s2",
+     "speaker": "patient",
+     "gold": "It hurts behind the left eye when I look around, and colors look washed out.",
+     "start_ms": 4790,
+     "end_ms": 9740,
+     "voice": "us_f",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      5.2749999999999995,
+      10.111
+     ],
+     "text": "It hurts behind the left eye when I look around, and colors look washed out.",
+     "asr_ms": 1054,
+     "asr_error": null,
+     "audio_s": 4.8360625
+    },
+    {
+     "id": "s3",
+     "speaker": "physician",
+     "gold": "There's a left afferent pupil defect. The left optic nerve looks normal, which fits retrobulbar optic neuritis.",
+     "start_ms": 9990,
+     "end_ms": 15600,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      10.161,
+      17.733999999999998
+     ],
+     "text": "There's a left-afferent pupil defect. The left optic nerve looks normal, which fits retrobelaroptic neuritis.",
+     "asr_ms": 1288,
+     "asr_error": null,
+     "audio_s": 7.573
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "We'll get an MRI of the brain and orbits this week. No steroids today. See you in one week.",
+     "start_ms": 15850,
+     "end_ms": 22120,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      17.784000000000002,
+      24.177
+     ],
+     "text": "We'll get an MRI of the brain and orbit this week. No steroids today. See you in one week.",
+     "asr_ms": 1144,
+     "asr_error": null,
+     "audio_s": 6.393
+    }
+   ],
+   "duration_s": 24.627
+  },
+  "pipe-ped-01": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "family",
+     "gold": "He's been wearing the patch most days, but he hates the atropine drops so we stopped those last month.",
+     "start_ms": 250,
+     "end_ms": 6520,
+     "voice": "us_f",
+     "accent": "US English",
+     "overlap": true,
+     "noise": "moderate",
+     "window": [
+      0.6,
+      7.148000000000001
+     ],
+     "text": "He's been wearing the patch most days, but he hates minuteweigot so he's not told last month.",
+     "asr_ms": 1126,
+     "asr_error": null,
+     "audio_s": 6.5480625
+    },
+    {
+     "id": "s2",
+     "speaker": "other",
+     "gold": "Mommy, can I have the sticker now?",
+     "start_ms": 3385,
+     "end_ms": 5695,
+     "voice": "child",
+     "accent": "child voice",
+     "overlap": true,
+     "noise": "moderate",
+     "window": [
+      3.724,
+      6.237
+     ],
+     "text": "No, we got that little deco!",
+     "asr_ms": 755,
+     "asr_error": null,
+     "audio_s": 2.513
+    },
+    {
+     "id": "s3",
+     "speaker": "technician",
+     "gold": "With glasses, right eye twenty fifty, left eye twenty twenty.",
+     "start_ms": 6770,
+     "end_ms": 10070,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      7.1979999999999995,
+      11.652000000000001
+     ],
+     "text": "With losses, right high 2050, left high 2020.",
+     "asr_ms": 782,
+     "asr_error": null,
+     "audio_s": 4.454125
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "The right eye is still the lazy eye but it improved. Keep patching the left eye two hours every day.",
+     "start_ms": 10320,
+     "end_ms": 16920,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      11.702,
+      18.034
+     ],
+     "text": "The right eye is still the lazy eye but it improved. Keep patching the left eye too hard every day.",
+     "asr_ms": 1115,
+     "asr_error": null,
+     "audio_s": 6.332
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "That's fine about the atropine, we'll leave it stopped. Recheck in three months.",
+     "start_ms": 17170,
+     "end_ms": 21460,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      18.084000000000003,
+      23.462
+     ],
+     "text": "Let's find them out there, I'm really with stopped. Retching three months.",
+     "asr_ms": 981,
+     "asr_error": null,
+     "audio_s": 5.378
+    }
+   ],
+   "duration_s": 23.912
+  },
+  "pipe-cp-01": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "patient",
+     "gold": "I'm here for my yearly check. Reading the phone is getting harder. No flashes or floaters.",
+     "start_ms": 250,
+     "end_ms": 5530,
+     "voice": "us_f",
+     "accent": "US English",
+     "overlap": true,
+     "noise": "moderate",
+     "window": [
+      0.6,
+      6.602
+     ],
+     "text": "I'm here for my yearly check. Reading the phone is getting harder, no flashes or floggers.",
+     "asr_ms": 1120,
+     "asr_error": null,
+     "audio_s": 6.002
+    },
+    {
+     "id": "s2",
+     "speaker": "other",
+     "gold": "And in tonight's weather, expect heavy rain across the valley.",
+     "start_ms": 2890,
+     "end_ms": 6190,
+     "voice": "tv",
+     "accent": "television in the room",
+     "overlap": true,
+     "noise": "moderate",
+     "window": [
+      3.451,
+      7.224
+     ],
+     "text": "getting harder, no flashes or florals.",
+     "asr_ms": 787,
+     "asr_error": null,
+     "audio_s": 3.773
+    },
+    {
+     "id": "s3",
+     "speaker": "technician",
+     "gold": "Pressures are fourteen and fifteen.",
+     "start_ms": 6440,
+     "end_ms": 8090,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      7.274,
+      9.803
+     ],
+     "text": "Pressure not 14 and 15",
+     "asr_ms": 638,
+     "asr_error": null,
+     "audio_s": 2.529
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "Pressure fourteen right and fifteen left is normal. Lenses are clear, and the nerves and retinas look healthy in both eyes.",
+     "start_ms": 8340,
+     "end_ms": 15270,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      9.853,
+      17.826999999999998
+     ],
+     "text": "Pressure 14 right and 15 left is normal, lenses are clear and the herbs and rettitors look healthy in both eyes.",
+     "asr_ms": 1236,
+     "asr_error": null,
+     "audio_s": 7.974
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "This is presbyopia. I'll write a new glasses prescription with a reading add. See you in a year.",
+     "start_ms": 15520,
+     "end_ms": 21460,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      17.877000000000002,
+      24.049999999999997
+     ],
+     "text": "This is Chris Minopia, I write a new class in prescription with a reading ad. See you in a...",
+     "asr_ms": 1321,
+     "asr_error": null,
+     "audio_s": 6.173
+    }
+   ],
+   "duration_s": 24.5
+  },
+  "pipe-po-02": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "patient",
+     "gold": "Since last night my left eye is very painful and the vision dropped.",
+     "start_ms": 250,
+     "end_ms": 4540,
+     "voice": "us_f",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      0.6,
+      4.9910000000000005
+     ],
+     "text": "Since last night my left eye is very painful and the vision dropped.",
+     "asr_ms": 1039,
+     "asr_error": null,
+     "audio_s": 4.3910625
+    },
+    {
+     "id": "s2",
+     "speaker": "technician",
+     "gold": "Left eye hand motion only, right eye twenty thirty.",
+     "start_ms": 4790,
+     "end_ms": 7760,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      5.0409999999999995,
+      8.766
+     ],
+     "text": "Lift-eye and motion only, right-eye 2030.",
+     "asr_ms": 826,
+     "asr_error": null,
+     "audio_s": 3.7250625
+    },
+    {
+     "id": "s3",
+     "speaker": "physician",
+     "gold": "There's a layered hypopyon in the right eye. No wait, the left eye, the operated eye. The right eye is quiet.",
+     "start_ms": 8010,
+     "end_ms": 14940,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      8.815999999999999,
+      16.285
+     ],
+     "text": "There's a layered hypopion in the right eye. No weight, the left eye, the operated eye. The right eye is quiet.",
+     "asr_ms": 1444,
+     "asr_error": null,
+     "audio_s": 7.4690625
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "This looks like endophthalmitis of the left eye. We'll do a tap and inject antibiotics in the left eye right now.",
+     "start_ms": 15190,
+     "end_ms": 22120,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      16.335,
+      23.622999999999998
+     ],
+     "text": "This looks like end of filmitis on the left eye. We'll do a tap and inject 10 to myotics in the left eye right now.",
+     "asr_ms": 1474,
+     "asr_error": null,
+     "audio_s": 7.288
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "Tap and injection done in the left eye, vancomycin and ceftazidime. I'll see you tomorrow morning.",
+     "start_ms": 22370,
+     "end_ms": 27650,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      23.673000000000002,
+      30.035
+     ],
+     "text": "Tap and injection done in the left eye, vancomycin and self-tazidime. I'll see you tomorrow morning.",
+     "asr_ms": 1218,
+     "asr_error": null,
+     "audio_s": 6.362
+    }
+   ],
+   "duration_s": 30.485
+  },
+  "pipe-ret-01": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "technician",
+     "gold": "Visual acuity is twenty fifty right eye and twenty one hundred left eye. Pressure sixteen in each eye.",
+     "start_ms": 250,
+     "end_ms": 6190,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      0.6,
+      7.515000000000001
+     ],
+     "text": "Visual acuity is 2050 right height and 2100 left height. Pressure 16 in each height.",
+     "asr_ms": 1100,
+     "asr_error": null,
+     "audio_s": 6.9150625
+    },
+    {
+     "id": "s2",
+     "speaker": "physician",
+     "gold": "How have things been since the injection last month?",
+     "start_ms": 6440,
+     "end_ms": 9410,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      7.5649999999999995,
+      11.200000000000001
+     ],
+     "text": "How have things been since the injection last month?",
+     "asr_ms": 963,
+     "asr_error": null,
+     "audio_s": 3.635125
+    },
+    {
+     "id": "s3",
+     "speaker": "patient",
+     "gold": "The middle of my left eye is still smudgy when I read the paper.",
+     "start_ms": 9660,
+     "end_ms": 14280,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": true,
+     "noise": "moderate",
+     "window": [
+      11.25,
+      14.921000000000001
+     ],
+     "text": "The middle of my left eye is still smudged when I need a spot but was unsure.",
+     "asr_ms": 1142,
+     "asr_error": null,
+     "audio_s": 3.6710625
+    },
+    {
+     "id": "s4",
+     "speaker": "family",
+     "gold": "She told me the smudge was worse on Sunday, doctor.",
+     "start_ms": 11970,
+     "end_ms": 15270,
+     "voice": "carib_f",
+     "accent": "Caribbean (synthetic)",
+     "overlap": true,
+     "noise": "moderate",
+     "window": [
+      12.935,
+      16.651
+     ],
+     "text": "The story is not too late for me, but I'm not going to be alone.",
+     "asr_ms": 1072,
+     "asr_error": null,
+     "audio_s": 3.716
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "Okay. Today's scan shows new fluid under the retina in the right eye. Sorry, I mean the left eye, the right eye is dry.",
+     "start_ms": 15520,
+     "end_ms": 23440,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      16.701,
+      24.599
+     ],
+     "text": "Ok, today's scan shows who flew it under the ratted in the right eye. Sorry, I mean the left eye, the right eye is dry.",
+     "asr_ms": 1571,
+     "asr_error": null,
+     "audio_s": 7.898
+    },
+    {
+     "id": "s6",
+     "speaker": "physician",
+     "gold": "The right macula just has some drusen, no fluid there.",
+     "start_ms": 23690,
+     "end_ms": 26990,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      24.649,
+      28.68
+     ],
+     "text": "The right macula just has some bruce and no fluid there.",
+     "asr_ms": 1031,
+     "asr_error": null,
+     "audio_s": 4.031
+    },
+    {
+     "id": "s7",
+     "speaker": "physician",
+     "gold": "So active wet macular degeneration in the left eye. We'll inject Eylea in the left eye today.",
+     "start_ms": 27240,
+     "end_ms": 32850,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      28.73,
+      34.716
+     ],
+     "text": "So, act it wet macular degeneration in the left eye, we inject highly in the left eye today.",
+     "asr_ms": 1265,
+     "asr_error": null,
+     "audio_s": 5.986
+    },
+    {
+     "id": "s8",
+     "speaker": "physician",
+     "gold": "If the fluid is still there next time, we might switch you to Vabysmo.",
+     "start_ms": 33100,
+     "end_ms": 37720,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      34.766,
+      39.412
+     ],
+     "text": "If the fluid is still there next time, we might switch you to memory smoke.",
+     "asr_ms": 1103,
+     "asr_error": null,
+     "audio_s": 4.646
+    },
+    {
+     "id": "s9",
+     "speaker": "family",
+     "gold": "Is that one more expensive?",
+     "start_ms": 37970,
+     "end_ms": 39620,
+     "voice": "carib_f",
+     "accent": "Caribbean (synthetic)",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      39.462,
+      41.678
+     ],
+     "text": "Is that one more experience, Ian?",
+     "asr_ms": 795,
+     "asr_error": null,
+     "audio_s": 2.216
+    },
+    {
+     "id": "s10",
+     "speaker": "physician",
+     "gold": "We can talk about cost then. Back in four weeks.",
+     "start_ms": 39870,
+     "end_ms": 43170,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "moderate",
+     "window": [
+      41.728,
+      45.759
+     ],
+     "text": "We can talk about cost man, back in four weeks.",
+     "asr_ms": 981,
+     "asr_error": null,
+     "audio_s": 4.031
+    }
+   ],
+   "duration_s": 46.209
+  },
+  "pipe-ret-02": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "physician",
+     "gold": "Tell me about the flashes.",
+     "start_ms": 250,
+     "end_ms": 1900,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      0.6,
+      2.7039999999999997
+     ],
+     "text": "Tell me I'm out of the flashes.",
+     "asr_ms": 754,
+     "asr_error": null,
+     "audio_s": 2.104
+    },
+    {
+     "id": "s2",
+     "speaker": "patient",
+     "gold": "Flashes in the left eye since Friday, and a few new floaters. No curtain or shadow.",
+     "start_ms": 2150,
+     "end_ms": 7430,
+     "voice": "scot_m",
+     "accent": "Scottish (synthetic)",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      2.754,
+      8.812000000000001
+     ],
+     "text": "Flashes in the left eye, since Friday, and a few new floaters, no cartoon or shadow.",
+     "asr_ms": 1103,
+     "asr_error": null,
+     "audio_s": 6.0580625
+    },
+    {
+     "id": "s3",
+     "speaker": "physician",
+     "gold": "You had the right retina repaired years ago, correct?",
+     "start_ms": 7680,
+     "end_ms": 10650,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      8.862,
+      12.566
+     ],
+     "text": "You had the right rat in a repaired ear that go, correct.",
+     "asr_ms": 933,
+     "asr_error": null,
+     "audio_s": 3.704
+    },
+    {
+     "id": "s4",
+     "speaker": "patient",
+     "gold": "Yes, the right one was detached in twenty fifteen and they did a vitrectomy.",
+     "start_ms": 10900,
+     "end_ms": 15520,
+     "voice": "scot_m",
+     "accent": "Scottish (synthetic)",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      12.616,
+      17.802999999999997
+     ],
+     "text": "Yes, the right one was detached in 2015 and made an amateuriech to me.",
+     "asr_ms": 959,
+     "asr_error": null,
+     "audio_s": 5.187
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "Right eye looks stable, retina attached. Left eye, there is a flap tear at eleven o'clock, no detachment.",
+     "start_ms": 15770,
+     "end_ms": 21710,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      17.853,
+      25.197
+     ],
+     "text": "Right eye looks stable, ready and attached. Left eye, there is a flap, there at 11 o'clock, no detachment.",
+     "asr_ms": 1181,
+     "asr_error": null,
+     "audio_s": 7.344
+    },
+    {
+     "id": "s6",
+     "speaker": "physician",
+     "gold": "We'll do laser around the tear in the left eye now.",
+     "start_ms": 21960,
+     "end_ms": 25590,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      25.247,
+      28.534
+     ],
+     "text": "We'll do this around her tear in her left eye now.",
+     "asr_ms": 883,
+     "asr_error": null,
+     "audio_s": 3.287
+    },
+    {
+     "id": "s7",
+     "speaker": "physician",
+     "gold": "Laser retinopexy is finished, left eye, two rows all the way around. I'll see you in two weeks.",
+     "start_ms": 25840,
+     "end_ms": 31780,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      28.584000000000003,
+      35.117
+     ],
+     "text": "Laser at an epoxy and finished, left eye, to roam all the way around. I'll see you in two weeks.",
+     "asr_ms": 1204,
+     "asr_error": null,
+     "audio_s": 6.533
+    }
+   ],
+   "duration_s": 35.567
+  },
+  "pipe-ret-03": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "technician",
+     "gold": "Right eye sees twenty sixty, left eye twenty twenty five.",
+     "start_ms": 250,
+     "end_ms": 3550,
+     "voice": "rp_f",
+     "accent": "British RP",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      0.6,
+      4.873
+     ],
+     "text": "Right I seized 2060, left I 2025.",
+     "asr_ms": 901,
+     "asr_error": null,
+     "audio_s": 4.273
+    },
+    {
+     "id": "s2",
+     "speaker": "physician",
+     "gold": "The OCT of the right eye shows macular edema from the branch vein occlusion. Left eye is normal.",
+     "start_ms": 3800,
+     "end_ms": 9740,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      4.923,
+      10.968
+     ],
+     "text": "They'll see T on the right eye shows macular adema from the branch vein occlusion, left eye is normal.",
+     "asr_ms": 1216,
+     "asr_error": null,
+     "audio_s": 6.045
+    },
+    {
+     "id": "s3",
+     "speaker": "patient",
+     "gold": "No pain at all, it's just blurry on the right.",
+     "start_ms": 9990,
+     "end_ms": 13290,
+     "voice": "us_f",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      11.017999999999999,
+      14.188
+     ],
+     "text": "No pain at all, it's just learning on the right.",
+     "asr_ms": 948,
+     "asr_error": null,
+     "audio_s": 3.1700625
+    },
+    {
+     "id": "s4",
+     "speaker": "physician",
+     "gold": "I recommend an Avastin injection in the right eye today.",
+     "start_ms": 13540,
+     "end_ms": 16840,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      14.238,
+      17.796
+     ],
+     "text": "I recommend an Avastin injection in the right height of day.",
+     "asr_ms": 969,
+     "asr_error": null,
+     "audio_s": 3.558
+    },
+    {
+     "id": "s5",
+     "speaker": "patient",
+     "gold": "I'd rather not do a shot today. Can I think about it?",
+     "start_ms": 17090,
+     "end_ms": 21050,
+     "voice": "us_f",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      17.846,
+      21.974999999999998
+     ],
+     "text": "I'd rather not do a shot to me. Can I think I'm outed?",
+     "asr_ms": 1109,
+     "asr_error": null,
+     "audio_s": 4.129
+    },
+    {
+     "id": "s6",
+     "speaker": "physician",
+     "gold": "That's fine, we won't inject today. Come back in two weeks and we'll talk again.",
+     "start_ms": 21300,
+     "end_ms": 26250,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "quiet",
+     "window": [
+      22.025000000000002,
+      28.029
+     ],
+     "text": "That's fine, we won't inject today. Come back in two weeks and we'll talk again.",
+     "asr_ms": 1083,
+     "asr_error": null,
+     "audio_s": 6.004
+    }
+   ],
+   "duration_s": 28.479
+  },
+  "pipe-ret-04": {
+   "segments": [
+    {
+     "id": "s1",
+     "speaker": "patient",
+     "gold": "I've had a big floater in my right eye for two days.",
+     "start_ms": 250,
+     "end_ms": 4210,
+     "voice": "es_m",
+     "accent": "Spanish-accented (synthetic)",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      0.6,
+      5.281000000000001
+     ],
+     "text": "Even if I believe it's not a very big thing, it's not a big thing, it's not a big thing, it's not an idea.",
+     "asr_ms": 1411,
+     "asr_error": null,
+     "audio_s": 4.6810625
+    },
+    {
+     "id": "s2",
+     "speaker": "physician",
+     "gold": "Any flashes, or a dark curtain?",
+     "start_ms": 4460,
+     "end_ms": 6440,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      5.3309999999999995,
+      7.957000000000001
+     ],
+     "text": "anti-plashes, or a rhetorical cure to the planet.",
+     "asr_ms": 960,
+     "asr_error": null,
+     "audio_s": 2.626125
+    },
+    {
+     "id": "s3",
+     "speaker": "patient",
+     "gold": "No flashes. No curtain.",
+     "start_ms": 6690,
+     "end_ms": 8010,
+     "voice": "es_m",
+     "accent": "Spanish-accented (synthetic)",
+     "overlap": true,
+     "noise": "loud",
+     "window": [
+      8.007,
+      10.607000000000001
+     ],
+     "text": "not",
+     "asr_ms": 519,
+     "asr_error": null,
+     "audio_s": 2.6000625
+    },
+    {
+     "id": "s4",
+     "speaker": "other",
+     "gold": "Doctor, room three is ready when you are.",
+     "start_ms": 7350,
+     "end_ms": 9990,
+     "voice": "wmid_m",
+     "accent": "West Midlands (synthetic)",
+     "overlap": true,
+     "noise": "loud",
+     "window": [
+      9.157,
+      12.009
+     ],
+     "text": "Not too high a pretty sweet wind up.",
+     "asr_ms": 748,
+     "asr_error": null,
+     "audio_s": 2.852
+    },
+    {
+     "id": "s5",
+     "speaker": "physician",
+     "gold": "Thanks. Right eye has a Weiss ring, so the gel has separated. No tear or detachment with depression.",
+     "start_ms": 10240,
+     "end_ms": 16180,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      12.059,
+      19.336
+     ],
+     "text": "and the right height of the rice rim so the gel does have a little bit of no tear or detachment with the mesh and will",
+     "asr_ms": 1173,
+     "asr_error": null,
+     "audio_s": 7.277
+    },
+    {
+     "id": "s6",
+     "speaker": "physician",
+     "gold": "This is a posterior vitreous detachment. If you see a shower of floaters, call us the same day. Otherwise six weeks.",
+     "start_ms": 16430,
+     "end_ms": 23360,
+     "voice": "us_m",
+     "accent": "US English",
+     "overlap": false,
+     "noise": "loud",
+     "window": [
+      19.386000000000003,
+      27.339
+     ],
+     "text": "In visiting the hospital with a vitreous detachment, if you see a shower on the over, call us at the same day like the other life's weeks.",
+     "asr_ms": 1511,
+     "asr_error": null,
+     "audio_s": 7.953
+    }
+   ],
+   "duration_s": 27.789
+  }
+ }
+}

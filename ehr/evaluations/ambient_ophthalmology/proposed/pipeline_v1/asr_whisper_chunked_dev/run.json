@@ -1,0 +1,477 @@
+{
+ "format": "pipeline-run/1",
+ "stage": "asr",
+ "split": "dev",
+ "kind": "real",
+ "created_utc": "2026-12-20T14:32:37Z",
+ "dataset_version": "1.0.0",
+ "metrics_version": "1.0.0",
+ "dataset_manifest_sha256": "f41b90db8318d04549145ed1496d93a8bf85b386588d27e1a03f53db387e7263",
+ "scoring_version": "1.1.0",
+ "command": "python -B -m pipeline_eval asr --split dev --engine whisper --cut chunked --out out/asr_whisper_chunked_dev",
+ "synthetic_only": true,
+ "note": "Synthetic conversations written by the evaluation author, pending clinical review; small samples. Estimated physician seconds use the frozen scorer's ASSUMED weights (docs/SCORING.md), not measured time.",
+ "engine": "whisper",
+ "cut": "chunked",
+ "audio_manifest": {
+  "audio_version": "1.0.0",
+  "espeak": "eSpeak NG text-to-speech: 1.51  Data at: /usr/lib/x86_64-linux-gnu/espeak-ng-data",
+  "files_sha256": "975a30ea7bd4dcbdfc5fe556e3b08b0007f989aefbaf12affe3cc227bd1c3ef9"
+ },
+ "metrics": {
+  "version": "1.0.0",
+  "engine": "whisper",
+  "cut": "chunked",
+  "info": {
+   "engine": "whisper",
+   "cut": "chunked",
+   "model": "onnx-community/whisper-base.en",
+   "dtype": "q8",
+   "runtime": "onnxruntime-node (CPU)",
+   "load_ms": 835,
+   "wall_s": 90.66
+  },
+  "cases": 20,
+  "segments": 63,
+  "words": 2241,
+  "wer": 0.4851,
+  "critical": {
+   "correction": {
+    "n": 13,
+    "recognized": 7,
+    "recall": 0.5385,
+    "inserted": 0
+   },
+   "drug": {
+    "n": 51,
+    "recognized": 13,
+    "recall": 0.2549,
+    "inserted": 0
+   },
+   "laterality": {
+    "n": 161,
+    "recognized": 104,
+    "recall": 0.646,
+    "inserted": 1
+   },
+   "negation": {
+    "n": 51,
+    "recognized": 30,
+    "recall": 0.5882,
+    "inserted": 4
+   },
+   "number": {
+    "n": 126,
+    "recognized": 85,
+    "recall": 0.6746,
+    "inserted": 5
+   },
+   "procedure": {
+    "n": 47,
+    "recognized": 16,
+    "recall": 0.3404,
+    "inserted": 0
+   }
+  },
+  "by_noise": {
+   "loud": {
+    "segments": 9,
+    "words": 342,
+    "wer": 0.8187,
+    "critical": {
+     "drug": {
+      "n": 2,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 16,
+      "recognized": 6,
+      "recall": 0.375,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 6,
+      "recognized": 1,
+      "recall": 0.1667,
+      "inserted": 3
+     },
+     "number": {
+      "n": 11,
+      "recognized": 3,
+      "recall": 0.2727,
+      "inserted": 1
+     },
+     "procedure": {
+      "n": 8,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     }
+    }
+   },
+   "moderate": {
+    "segments": 19,
+    "words": 709,
+    "wer": 0.4528,
+    "critical": {
+     "correction": {
+      "n": 6,
+      "recognized": 4,
+      "recall": 0.6667,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 24,
+      "recognized": 8,
+      "recall": 0.3333,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 53,
+      "recognized": 34,
+      "recall": 0.6415,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 18,
+      "recognized": 12,
+      "recall": 0.6667,
+      "inserted": 1
+     },
+     "number": {
+      "n": 39,
+      "recognized": 28,
+      "recall": 0.7179,
+      "inserted": 2
+     },
+     "procedure": {
+      "n": 18,
+      "recognized": 6,
+      "recall": 0.3333,
+      "inserted": 0
+     }
+    }
+   },
+   "quiet": {
+    "segments": 35,
+    "words": 1190,
+    "wer": 0.4084,
+    "critical": {
+     "correction": {
+      "n": 7,
+      "recognized": 3,
+      "recall": 0.4286,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 25,
+      "recognized": 5,
+      "recall": 0.2,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 92,
+      "recognized": 64,
+      "recall": 0.6957,
+      "inserted": 1
+     },
+     "negation": {
+      "n": 27,
+      "recognized": 17,
+      "recall": 0.6296,
+      "inserted": 0
+     },
+     "number": {
+      "n": 76,
+      "recognized": 54,
+      "recall": 0.7105,
+      "inserted": 2
+     },
+     "procedure": {
+      "n": 21,
+      "recognized": 10,
+      "recall": 0.4762,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "by_accent": {
+   "n/a": {
+    "segments": 63,
+    "words": 2241,
+    "wer": 0.4851,
+    "critical": {
+     "correction": {
+      "n": 13,
+      "recognized": 7,
+      "recall": 0.5385,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 51,
+      "recognized": 13,
+      "recall": 0.2549,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 161,
+      "recognized": 104,
+      "recall": 0.646,
+      "inserted": 1
+     },
+     "negation": {
+      "n": 51,
+      "recognized": 30,
+      "recall": 0.5882,
+      "inserted": 4
+     },
+     "number": {
+      "n": 126,
+      "recognized": 85,
+      "recall": 0.6746,
+      "inserted": 5
+     },
+     "procedure": {
+      "n": 47,
+      "recognized": 16,
+      "recall": 0.3404,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "by_overlap": {
+   "False": {
+    "segments": 53,
+    "words": 1784,
+    "wer": 0.4512,
+    "critical": {
+     "correction": {
+      "n": 10,
+      "recognized": 5,
+      "recall": 0.5,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 45,
+      "recognized": 12,
+      "recall": 0.2667,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 130,
+      "recognized": 85,
+      "recall": 0.6538,
+      "inserted": 1
+     },
+     "negation": {
+      "n": 39,
+      "recognized": 26,
+      "recall": 0.6667,
+      "inserted": 1
+     },
+     "number": {
+      "n": 100,
+      "recognized": 66,
+      "recall": 0.66,
+      "inserted": 3
+     },
+     "procedure": {
+      "n": 36,
+      "recognized": 14,
+      "recall": 0.3889,
+      "inserted": 0
+     }
+    }
+   },
+   "True": {
+    "segments": 10,
+    "words": 457,
+    "wer": 0.6171,
+    "critical": {
+     "correction": {
+      "n": 3,
+      "recognized": 2,
+      "recall": 0.6667,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 6,
+      "recognized": 1,
+      "recall": 0.1667,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 31,
+      "recognized": 19,
+      "recall": 0.6129,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 12,
+      "recognized": 4,
+      "recall": 0.3333,
+      "inserted": 3
+     },
+     "number": {
+      "n": 26,
+      "recognized": 19,
+      "recall": 0.7308,
+      "inserted": 2
+     },
+     "procedure": {
+      "n": 11,
+      "recognized": 2,
+      "recall": 0.1818,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "by_speaker": {
+   "unknown": {
+    "segments": 63,
+    "words": 2241,
+    "wer": 0.4851,
+    "critical": {
+     "correction": {
+      "n": 13,
+      "recognized": 7,
+      "recall": 0.5385,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 51,
+      "recognized": 13,
+      "recall": 0.2549,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 161,
+      "recognized": 104,
+      "recall": 0.646,
+      "inserted": 1
+     },
+     "negation": {
+      "n": 51,
+      "recognized": 30,
+      "recall": 0.5882,
+      "inserted": 4
+     },
+     "number": {
+      "n": 126,
+      "recognized": 85,
+      "recall": 0.6746,
+      "inserted": 5
+     },
+     "procedure": {
+      "n": 47,
+      "recognized": 16,
+      "recall": 0.3404,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "failures": {
+   "errors": 0,
+   "empty_transcripts": 0
+  },
+  "latency_ms_per_window": {
+   "n": 63,
+   "p50": 1534,
+   "p95": 1966
+  },
+  "real_time_factor": {
+   "n": 63,
+   "p50": 0.143,
+   "p95": 0.724,
+   "note": "processing seconds per second of audio on this machine's CPU (onnxruntime-node)"
+  }
+ },
+ "examples": [
+  {
+   "encounter_id": "pipe-gl-03",
+   "segment": "c2",
+   "noise": "moderate",
+   "accent": null,
+   "overlap": false,
+   "said": "We'll do the laser iridotomy on the right eye today and the left eye next week. Laser done on the right eye, patent iridotomy at eleven o'clock. Use prednisolone four times a day in the right eye for one week. See you next week for the left eye laser.",
+   "heard": "You've written this a long four times a day in the right eye for one week.",
+   "critical_misses": 11
+  },
+  {
+   "encounter_id": "pipe-db-02",
+   "segment": "c2",
+   "noise": "loud",
+   "accent": null,
+   "overlap": true,
+   "said": "Left eye has a mild vitreous hemorrhage and new vessels on the disc. The right eye is stable and treated. Excuse me doctor, the pharmacy is on line one. Tell them I'll call back. We'll do panretinal laser on the left eye now. Panretinal photocoagulation done on the left eye. If the blood doesn't clear in a couple of months, we would talk about a vitrectomy.",
+   "heard": "The",
+   "critical_misses": 9
+  },
+  {
+   "encounter_id": "pipe-ped-01",
+   "segment": "c1",
+   "noise": "moderate",
+   "accent": null,
+   "overlap": true,
+   "said": "He's been wearing the patch most days, but he hates the atropine drops so we stopped those last month. Mommy, can I have the sticker now? With glasses, right eye twenty fifty, left eye twenty twenty. The right eye is still the lazy eye but it improved. Keep patching the left eye two hours every day.",
+   "heard": "He's been wearing the pet most days, but he hates the night with my gosh so he's tough for last month. With losses, right high 2050, left high 2020.",
+   "critical_misses": 9
+  },
+  {
+   "encounter_id": "pipe-po-01",
+   "segment": "c2",
+   "noise": "quiet",
+   "accent": null,
+   "overlap": false,
+   "said": "Thirty eight? Let me recheck. Okay, it's actually eighteen, the first reading was a bad tracing. It feels a little scratchy but no pain. The cornea is clear, the lens implant is centered, and there is trace cell in the anterior chamber. Start prednisolone four times a day and ofloxacin four times a day, both in the right eye.",
+   "heard": "tracing. It feels a little scratchy but no pain. The cornea is clear, the landing plant is centered, and there is trace cell in the interior chamber. Start with this alone for",
+   "critical_misses": 9
+  },
+  {
+   "encounter_id": "pipe-ret-04",
+   "segment": "c1",
+   "noise": "loud",
+   "accent": null,
+   "overlap": true,
+   "said": "I've had a big floater in my right eye for two days. Any flashes, or a dark curtain? No flashes. No curtain. Doctor, room three is ready when you are.",
+   "heard": "Even I believe it's not a very big thing that can also build a wholly odd idea of any flashes or a dark occurred in the world. It's not like it's not to throw a pretty brilliant way in your heart.",
+   "critical_misses": 8
+  },
+  {
+   "encounter_id": "pipe-co-01",
+   "segment": "c2",
+   "noise": "moderate",
+   "accent": null,
+   "overlap": false,
+   "said": "There is a three millimeter infiltrate in the left cornea with an overlying epithelial defect. No hypopyon. I'm taking a culture of the left cornea now. Start moxifloxacin every hour while awake in the left eye. No contact lenses at all.",
+   "heard": "I'm taking a culture on the left cornea now. Start max if loxas in every hour while awake in the left eye, no cuz I'm not going to die.",
+   "critical_misses": 7
+  },
+  {
+   "encounter_id": "pipe-gl-03",
+   "segment": "c1",
+   "noise": "moderate",
+   "accent": null,
+   "overlap": false,
+   "said": "Gonioscopy shows narrow angles in both eyes, the right is more closed. Pressure was thirty right, eighteen left. No, sorry, twenty eight right, I misread it. We'll do the laser iridotomy on the right eye today and the left eye next week.",
+   "heard": "Dogoscopy shows aerobangles in both eyes, the right is more closed. Pressure 130 right, 18 left. No, sorry, 28 right, I misread it.",
+   "critical_misses": 7
+  },
+  {
+   "encounter_id": "pipe-gl-01",
+   "segment": "c2",
+   "noise": "quiet",
+   "accent": null,
+   "overlap": false,
+   "said": "Every night, both eyes, I haven't missed any. Good. The right optic nerve cup is point seven, the left is point five, same as before. The right pressure is above target. Keep the latanoprost at bedtime in both eyes, and add timolol twice a day in the right eye only.",
+   "heard": "Good, the right optic nerve cup is 0.7, the left is 0.5, same as before. The right pressure is above target. Keep the left upper offset band time in both eyes.",
+   "critical_misses": 7
+  }
+ ]
+}

@@ -1,0 +1,55 @@
+{
+ "suite": "pipeline",
+ "dataset_version": "1.0.0",
+ "synthetic": true,
+ "review_status": "synthetic, pending qualified clinical review",
+ "counts": {
+  "dev": 20,
+  "heldout": 12
+ },
+ "families": {
+  "dev": [
+   "p-cat-declined-tamsulosin",
+   "p-cat-toric-eye-swap",
+   "p-co-hsv-stop-steroid",
+   "p-co-ulcer-interpreter",
+   "p-cp-glasses-tv",
+   "p-db-dme-a1c-unsure",
+   "p-db-pdr-prp",
+   "p-de-cyclosporine-plugs",
+   "p-gl-brimonidine-allergy",
+   "p-gl-lpi-angle",
+   "p-gl-poag-add-timolol",
+   "p-ne-gca-urgent",
+   "p-ne-optic-neuritis",
+   "p-ped-amblyopia-patch",
+   "p-po-day1-iop-correction",
+   "p-po-endophthalmitis",
+   "p-ret-brvo-declined",
+   "p-ret-pvd-noisy",
+   "p-ret-tear-laser",
+   "p-ret-wetamd-switch"
+  ],
+  "heldout": [
+   "ph-cat-anticoag-wife",
+   "ph-co-abrasion-bcl",
+   "ph-db-no-dr-annual",
+   "ph-de-mgd-doxy",
+   "ph-gl-netarsudil-switch",
+   "ph-ne-naion",
+   "ph-ped-esotropia-glasses",
+   "ph-po-day1-high-iop",
+   "ph-ret-crao-urgent",
+   "ph-ret-faricimab-od",
+   "ph-ret-macular-hole",
+   "ph-uv-iritis-cyclo"
+  ]
+ },
+ "files_sha256": {
+  "dev/conversations.jsonl": "f3f7eefcd58912d46617eb6b270b6772476dad8d1c2feb6fdd2afa53db253a4c",
+  "dev/references.jsonl": "1e708d0b8225414b03c43d895ffa82dfe390da3faec8a31cde1373af58b4747b",
+  "dev/audio_plan.jsonl": "5ca829094168f83f93a82e5f7396774860230e3c4fa8faf52c59e57c31bf9052",
+  "heldout.sealed": "e693c6114660250d5e686e17922e49c8078103c179f7e672cd48689f5e96abb1"
+ },
+ "heldout_plaintext_commitment_sha256": "1cffc7b29bcb7de23888b4897c9676c0ad6f61f61c82eb0efd417fade613719b"
+}
