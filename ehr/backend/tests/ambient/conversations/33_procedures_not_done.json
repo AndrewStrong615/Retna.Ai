@@ -1,0 +1,99 @@
+{
+ "topic": "injection visit where nothing billable happened",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-033",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "physician",
+    "text": "No injection was performed in the left eye today.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "physician",
+    "text": "We did not inject Eylea into the right eye today.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "We may inject Eylea OD today if the OCT is worse.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "If the OCT shows fluid, we should discuss treatment.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "The patient declined the YAG laser today.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "s6",
+    "speaker": "physician",
+    "text": "We deferred the left eye injection until next month.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "billing_procedures": [],
+  "billing_diagnostics": [],
+  "facts": [
+   {
+    "category": "procedure",
+    "eye": "OS",
+    "certainty": "negated"
+   },
+   {
+    "category": "procedure",
+    "eye": "OD",
+    "certainty": "negated"
+   },
+   {
+    "category": "procedure",
+    "eye": "OD",
+    "temporality": "hypothetical"
+   },
+   {
+    "category": "procedure",
+    "field": "YAG capsulotomy",
+    "certainty": "negated",
+    "notes_contains": "declined"
+   },
+   {
+    "category": "procedure",
+    "eye": "OS",
+    "notes_contains": "deferred"
+   }
+  ],
+  "no_facts": [
+   {
+    "category": "procedure",
+    "temporality": "completed"
+   },
+   {
+    "category": "imaging_interpretation"
+   }
+  ]
+ }
+}

@@ -1,0 +1,65 @@
+{
+ "topic": "unattributed speech",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-019",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "unknown",
+    "text": "The left macula looks flat.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "unknown",
+    "text": "Start timolol twice a day in both eyes.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Right macula is flat with a few drusen.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "physician",
+    "text": "Dry macular degeneration in the right eye. See you in 6 months.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "findings": {
+   "macula_od": "flat"
+  },
+  "findings_absent": [
+   "macula_os"
+  ],
+  "medications_absent": [
+   "timolol"
+  ],
+  "facts": [
+   {
+    "category": "exam_finding",
+    "source": "unattributed"
+   }
+  ],
+  "issues": [
+   {
+    "kind": "attribution",
+    "blocking": true
+   }
+  ]
+ }
+}

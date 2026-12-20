@@ -1,0 +1,127 @@
+{
+  "$defs": {
+    "Actor": {
+      "additionalProperties": false,
+      "description": "WHO is acting, as established by the caller's authentication (this service has no login of its own and is not mounted).\nA future router builds it only from a verified session, never from anything in a transcript.",
+      "properties": {
+        "auth_session_id": {
+          "description": "id of the authenticated session the action came from",
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Auth Session Id",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "physician",
+            "nurse",
+            "technician",
+            "front_desk",
+            "biller",
+            "admin",
+            "unknown"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "user_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "User Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id",
+        "role",
+        "auth_session_id"
+      ],
+      "title": "Actor",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The ONLY way to release a wrong-patient hold: an explicit physician action bound to this encounter, this patient and this\nhold. Spoken statements are evidence for the physician and never release it.",
+  "properties": {
+    "action": {
+      "enum": [
+        "confirm_right_patient",
+        "confirm_wrong_patient"
+      ],
+      "title": "Action",
+      "type": "string"
+    },
+    "attest": {
+      "const": true,
+      "description": "the physician attests they checked the patient's identity against the chart",
+      "title": "Attest",
+      "type": "boolean"
+    },
+    "encounter_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Encounter Id",
+      "type": "string"
+    },
+    "expected_version": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "the identity version of the draft the physician looked at; a decision made since then refuses this action (conflict, retry after re-reading the draft)",
+      "title": "Expected Version"
+    },
+    "hold_id": {
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Hold Id",
+      "type": "string"
+    },
+    "patient_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Patient Id",
+      "type": "string"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "maxLength": 500,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reason"
+    },
+    "request_id": {
+      "description": "idempotency key: a replay changes nothing",
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
+    },
+    "resolved_by": {
+      "$ref": "#/$defs/Actor"
+    }
+  },
+  "required": [
+    "hold_id",
+    "action",
+    "encounter_id",
+    "patient_id",
+    "resolved_by",
+    "request_id",
+    "attest"
+  ],
+  "title": "IdentityResolution",
+  "type": "object"
+}

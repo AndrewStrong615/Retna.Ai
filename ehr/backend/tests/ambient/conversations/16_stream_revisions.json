@@ -1,0 +1,112 @@
+{
+ "topic": "transcript stream mechanics",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-016",
+  "segments": [
+   {
+    "id": "a1",
+    "speaker": "physician",
+    "text": "Left macula shows a small hemorrhage.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "a2",
+    "speaker": "physician",
+    "text": "Right macula with drusen.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "a1",
+    "speaker": "physician",
+    "text": "Left macula shows a small hemorrhage.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "a2",
+    "speaker": "physician",
+    "text": "Right macula with large drusen.",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "a3",
+    "speaker": "physician",
+    "text": "Left vessels are attenuated.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "a4",
+    "speaker": "physician",
+    "text": "Left macula shows a small",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": false
+   },
+   {
+    "id": "a5",
+    "speaker": "physician",
+    "text": "The right nerve cup is 0.4.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   },
+   {
+    "id": "a6",
+    "speaker": "physician",
+    "text": "The right nerve cup is 0.5.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true,
+    "corrects": "a5"
+   },
+   {
+    "id": "a1",
+    "speaker": "physician",
+    "text": "Left macula shows a small hemorrhage.",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": false
+   },
+   {
+    "id": "a7",
+    "speaker": "physician",
+    "text": "Hemorrhage from the diabetic retinopathy in the left eye. Follow up in 3 months.",
+    "start_ms": 15000,
+    "end_ms": 17500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "findings": {
+   "macula_os": "small hemorrhage",
+   "macula_od": "large drusen",
+   "vessels_os": "attenuated",
+   "optic_nerve_od": "0.5"
+  },
+  "ignored": {
+   "duplicate": 1,
+   "provisional": 1,
+   "replaced": 1,
+   "stale": 1
+  },
+  "order_of_facts": [
+   "a1",
+   "a3",
+   "a2",
+   "a6",
+   "a7"
+  ]
+ }
+}

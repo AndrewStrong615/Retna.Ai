@@ -1,0 +1,58 @@
+{
+ "topic": "irrelevant conversation",
+ "input": {
+  "schema_version": "1.0",
+  "encounter_id": "synthetic-023",
+  "segments": [
+   {
+    "id": "s1",
+    "speaker": "physician",
+    "text": "Did you catch the game last night?",
+    "start_ms": 0,
+    "end_ms": 2500,
+    "final": true
+   },
+   {
+    "id": "s2",
+    "speaker": "patient",
+    "text": "We lost again, can you believe it.",
+    "start_ms": 3000,
+    "end_ms": 5500,
+    "final": true
+   },
+   {
+    "id": "s3",
+    "speaker": "physician",
+    "text": "Next year for sure. How are the grandkids?",
+    "start_ms": 6000,
+    "end_ms": 8500,
+    "final": true
+   },
+   {
+    "id": "s4",
+    "speaker": "patient",
+    "text": "Growing fast. The little one just started school.",
+    "start_ms": 9000,
+    "end_ms": 11500,
+    "final": true
+   },
+   {
+    "id": "s5",
+    "speaker": "physician",
+    "text": "Your eyes look healthy today, see you in a year.",
+    "start_ms": 12000,
+    "end_ms": 14500,
+    "final": true
+   }
+  ],
+  "context": {}
+ },
+ "expect": {
+  "facts_count_max": 2,
+  "ignored_min": {
+   "no_clinical_content": 4
+  },
+  "follow_up_contains": "a year",
+  "findings_all_null": true
+ }
+}
