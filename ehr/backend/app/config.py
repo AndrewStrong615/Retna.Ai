@@ -57,6 +57,21 @@ IMAGING_LINK_SECONDS = int(os.environ.get("IMAGING_LINK_SECONDS", "120"))   # si
 IMAGING_STALE_MINUTES = int(os.environ.get("IMAGING_STALE_MINUTES", "15"))  # 'uploading' this long -> 'failed'
 
 
+# Ambient encounter sessions (app/ambient_ehr.py, migration 016). OFF by default; refused in production (not clinically
+# validated). Read at request time so a test can switch it. The snapshot key encrypts the stored session state (pgcrypto);
+# it has no default and must be at least 32 characters when the feature is on.
+def ambient_enabled() -> bool:
+    return os.environ.get("AMBIENT_ENABLED", "0") == "1"
+
+
+def ambient_snapshot_key() -> str:
+    return os.environ.get("AMBIENT_SNAPSHOT_KEY", "")
+
+
+def ambient_retention_hours() -> int:
+    return int(os.environ.get("AMBIENT_RETENTION_HOURS", "12"))
+
+
 DEV_PASSWORDS = ("ehr_app_dev", "ehr_worker_dev", "ehr_owner_dev")   # created by the migrations; development only
 
 
@@ -103,7 +118,19 @@ def problems() -> list[str]:
         out.append(f"imaging storage: {exc}")
     if not 1 <= IMAGING_LINK_SECONDS <= 900:
         out.append("IMAGING_LINK_SECONDS must be 1-900")
+    if ambient_enabled():
+        if len(ambient_snapshot_key()) < 32:
+            out.append("AMBIENT_ENABLED=1 needs AMBIENT_SNAPSHOT_KEY (at least 32 characters) to encrypt stored sessions")
+        try:
+            if not 1 <= ambient_retention_hours() <= 72:
+                out.append("AMBIENT_RETENTION_HOURS must be 1-72")
+        except ValueError:
+            out.append("AMBIENT_RETENTION_HOURS must be a whole number of hours")
+        if os.environ.get("AMBIENT_PROVIDER", "simulated") not in ("simulated", "anthropic"):
+            out.append("AMBIENT_PROVIDER must be simulated or anthropic")
     if mode() == "production":
+        if ambient_enabled():
+            out.append("production cannot use AMBIENT_ENABLED=1: ambient sessions are not clinically validated")
         if os.environ.get("IMAGING_STORAGE", "local") != "s3" or not storage.describe()["production_ready"]:
             out.append("production needs IMAGING_STORAGE=s3 with server-side encryption (IMAGING_S3_SSE aws:kms or "
                        "AES256): the local folder store is for development only")

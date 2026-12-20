@@ -62,6 +62,9 @@ clinic id or user id from the client. Responses carry `Cache-Control: private, n
 ```
 
 `state`: `recording` | `paused` | `stopped` | `discarded` | `withdrawn` | `closed` (signed visit or retention reached).
+`rejected_segments` is a number only in responses that loaded the session (segments, lifecycle actions, resolution,
+finalize); elsewhere `null`. `expired: true` = past `expires_at` (its routes answer `410`). `identity.signing_blocked` is true
+while a hold is not resolved and the session is live or has produced a draft.
 No transcript words are ever in a `Session` (hold words are only in the draft). `simulated: true` means the keyword rule
 extractor (not AI): the UI must label anything derived from it as simulated.
 
@@ -119,7 +122,7 @@ Body `{}` (optional). `200` -> `Session`. Repeating an action that already took 
   the stored transcript is erased at once, the session can no longer produce a draft, and if an AI draft was already made from
   it (finalize) and the visit is unsigned, that draft's dictation and content are erased too and it can never be signed (make
   a new draft by dictation or a new session). `withdraw-consent` is also accepted after `discard`. After signing, a
-  withdrawal is recorded but the signed note (a legal record) is not changed; amend it.
+  withdrawal is recorded (`"note_changed": false` in the answer) but the signed note (a legal record) is not changed; amend it.
 
 ### `GET /ambient/v1/sessions/{session_id}/draft` - live preview
 
@@ -150,7 +153,7 @@ A replay of the same `request_id` changes nothing. A draft made before the decis
 Stores the session's draft as a new AI draft (`notes`, `kind = 'ai_draft'`, `draft_version` = next), exactly like `/process`:
 same response shape (`findings`, `billing`, `evidence`, `review`, `orders`, `medications`, `follow_up`, `problems`, `alerts`,
 `total_charges`, `model`, `simulated`, `prompt_version`, `draft_version`, `provisional: false`), plus
-`"source": "ambient"`, `"replayed"`, `"session": Session` and `"ambient": {...}` (`session_id`, `transcript_revision`,
+`"source": "ambient"`, `"replayed"`, `"session": Session`, `"finalized_at"` and `"ambient": {...}` (`session_id`, `transcript_revision`,
 `transcript_digest`, `draft`: the AmbientDraft, `review_items`: the blocking ambient issues carried into review). The
 dictation stored with the note is the speaker-labelled transcript. Values the physician typed in the working draft are passed
 as `physician_entered` and are never overwritten. `201` on a new draft; `200` + `replayed: true` for the same `request_id`, or

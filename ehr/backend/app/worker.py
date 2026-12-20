@@ -207,6 +207,12 @@ def wait_for_nudge(r):
         return False
 
 
+def purge_ambient(url=None) -> int:
+    """Erase the stored transcript of every ambient session past its expiry (definer function, worker role only)."""
+    with db.connect(url or _db()) as conn, conn.transaction():
+        return conn.execute("SELECT ambient_purge() AS n").fetchone()["n"]
+
+
 def run():
     _db()   # refuse to start without the worker's own database role
     r = redis_client()
@@ -221,6 +227,10 @@ def run():
                 purged_at = time.time()
             except Exception as exc:
                 print("session purge failed, will retry:", type(exc).__name__)
+            try:   # ambient transcripts past AMBIENT_RETENTION_HOURS (migration 016); the API refuses them already
+                print("ambient purge: erased", purge_ambient(), "expired ambient session transcripts")
+            except Exception as exc:
+                print("ambient purge failed, will retry:", type(exc).__name__)
         try:
             done = run_once()
             files = imaging_cleanup.run_due(_db())   # removed images' files still to delete from storage (migration 014)

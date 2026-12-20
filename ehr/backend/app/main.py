@@ -918,7 +918,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     rv = review_protocol.evaluate(
         encounter_id=encounter_id, source_version=draft["version"], working_revision=wd["revision"] if live_wd else None,
         ai=ai, masked=masked, on_file=on_file, findings=body.findings, billing=body.billing, orders=body.orders,
-        medications=body.medications, follow_up=body.follow_up, stops=stops, acks=acks, legacy_ids=legacy)
+        medications=body.medications, follow_up=body.follow_up, stops=stops, acks=acks, legacy_ids=legacy,
+        carried=review_protocol.carried(draft["content"]))
     r = rv["r"]
     if rv["open"]:
         raise HTTPException(422, {"code": "review_required", "problems": review_protocol.problems(rv["open"]),
@@ -1469,3 +1470,4 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
 # Imaging Center (Phase 2A): its routes live in app/imaging.py, which registers them on `app` and uses conn_for above.
 from . import imaging  # noqa: E402,F401
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
+from . import ambient_ehr  # noqa: E402,F401   # Ambient sessions (migration 016): /ambient/v1/*, 404 unless AMBIENT_ENABLED=1
