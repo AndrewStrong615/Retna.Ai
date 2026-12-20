@@ -15,7 +15,7 @@
 import type { Note } from "./model";
 
 export type Group = "review" | "clinical" | "billing" | "server" | "state";
-export type Fix = "review_item" | "assessment" | "add_diagnosis" | "restore_diagnoses" | "codes" | "modifier" | "recheck" | "none";
+export type Fix = "review_item" | "assessment" | "add_diagnosis" | "restore_diagnoses" | "codes" | "modifier" | "recheck" | "none" | "identity" | "conversation";
 export type Req = { id: string; group: Group; message: string; fix: Fix; field?: string | null; code?: string };
 export type ServerProblem = { text: string; scope: "billing" | "content"; snapshot: string; from: "draft" | "sign" };
 export type Readiness = {
@@ -122,6 +122,9 @@ export type ReadinessInput = {
   openReview: { id: string; message: string; field: string | null; kind: string }[];   // review items still open
   assessmentMissing: boolean;
   serverProblems: ServerProblem[]; fulfilled: string[];
+  // Blockers from the ambient conversation (lib/ambient/useAmbient.ts: open identity hold, recording still live, a draft made before
+  // the latest speech or identity decision). Listed FIRST; an identity hold also becomes the headline. The server enforces the same at /sign.
+  external?: Req[];
 };
 
 export function readinessOf(i: ReadinessInput): Readiness {
@@ -130,6 +133,7 @@ export function readinessOf(i: ReadinessInput): Readiness {
   const add = (r: Req) => { blockers.push(r); counts[r.group]++; };
   const state = (message: string) => add({ id: "state:" + message, group: "state", fix: "none", message });
   if (!i.open) return { ready: false, blockers: [], recheck: [], headline: "Signed. This record is read-only.", counts };
+  for (const r of i.external ?? []) add(r);
   if (!i.provider) state("Only the provider can sign.");
   else if (!i.note) state("Dictate and press Finish to make a draft to review.");
   else if (i.generating) state("A draft is being made.");
@@ -148,6 +152,8 @@ export function readinessOf(i: ReadinessInput): Readiness {
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 function headlineOf(b: Req[], c: Record<Group, number>, ready: boolean): string {
   if (ready) return "Ready to sign.";
+  const id = b.find((x) => x.fix === "identity");
+  if (id) return id.message;
   const st = b.find((x) => x.group === "state");
   if (st) return st.message;
   const parts: string[] = [];

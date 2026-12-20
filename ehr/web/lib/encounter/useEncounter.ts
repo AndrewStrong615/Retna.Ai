@@ -16,7 +16,7 @@ import { errText, go, role, type Role } from "@/lib/api";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
 import { BLOCKING, isEmpty, type Findings, type Item, type Note } from "./model";
-import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type ServerProblem } from "./readiness";
+import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
 
 export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
 export type SignState = { status: "idle" | "submitting" | "rejected" | "stale" | "failed" | "signed"; problems?: string[]; message?: string; claim?: string; code?: string };
@@ -58,6 +58,7 @@ export function useEncounter(id: string) {
   const [seq, setSeq] = useState(0), [reviewSeq, setReviewSeq] = useState(-1);   // local change counter; the change counter the server's review belongs to
   const [staleSource, setStaleSource] = useState<{ working: dr.Working; mine: { field: string; mine: string; theirs: string }[] } | null>(null);
   const [notice, setNotice] = useState("");
+  const [external, setExternal] = useState<Req[]>([]);   // ambient blockers (identity hold, live recording), fed by the workspace
   const alive = useRef(true), genSeq = useRef(0), signing = useRef(false);
   const noteRef = useRef(note); noteRef.current = note;
   const decRef = useRef(decisions); decRef.current = decisions;
@@ -272,15 +273,18 @@ export function useEncounter(id: string) {
   }, []);
 
   // ---- structuring ------------------------------------------------------------------------------------------------------------
-  const structure = useCallback(async () => {
-    const text = transcript;
-    if (!text.trim() || gen.status === "processing" || sign.status === "submitting") return;
+  // `producer` (ambient conversation): the AI draft comes from POST /ambient/v1/sessions/{sid}/finalize instead of /process; every
+  // step after it (review, durable working draft, conflicts, signing) is the same. `textOverride` = the transcript shown with it.
+  const structure = useCallback(async (textOverride?: string, producer?: () => Promise<Note>) => {
+    const text = typeof textOverride === "string" ? textOverride : transcript;
+    if ((!producer && !text.trim()) || gen.status === "processing" || sign.status === "submitting") return;
     const mine = ++genSeq.current;
     setGen({ status: "processing" });
     const t0 = performance.now();
     try {
-      const n = await srv.structure(id, text);
+      const n = await (producer ? producer() : srv.structure(id, text));
       if (!alive.current || mine !== genSeq.current) return;
+      if (producer && text.trim()) setTranscript(text);
       tm.current.structMs = Math.round(performance.now() - t0);
       setBaseline({ ...n.findings }); setBaseBilling(n.billing); setServerProblems((cur) => withSides(cur, draftProblems(n))); noteRef.current = n; setNote(n); setDecisions([]); decRef.current = [];  setEdits(0); setRescued([]); setGen({ status: "idle" });
       setSign({ status: "idle" }); setReview(null); reviewRef.current = null; setReviewSeq(-1); setStaleSource(null); pending.current = null;
@@ -288,7 +292,8 @@ export function useEncounter(id: string) {
       seqRef.current++; setSeq(seqRef.current); if (modeRef.current !== "off") { if (modeRef.current === "unknown") { try { await dr.getDraft(id); setMode("on"); modeRef.current = "on"; } catch (x) { if (dr.toError(x).code === "unavailable") { setMode("off"); modeRef.current = "off"; } } } if (modeRef.current === "on") { setStatus("modified"); saveNow(); } }
     } catch (x: any) {
       if (!alive.current || mine !== genSeq.current) return;
-      setGen({ status: "failed", error: errText(x), retryable: x?.detail?.retryable ?? true });
+      setGen({ status: "failed", error: errText(x), retryable: x?.detail?.retryable ?? x?.retryable ?? true });
+      if (producer) throw x;
     }
   }, [id, transcript, gen.status, sign.status, saveNow]);
 
@@ -342,7 +347,7 @@ export function useEncounter(id: string) {
   // ---- signing readiness: the ONE answer the panel, the action bar and the Sign button all show (readiness.ts) ----------------------
   const saveBlocked = mode === "on" && (status === "failed" || status === "saving" || status === "modified") ? (status === "failed" ? "Your edits could not be saved. Retry the save." : "Saving your latest edit…") : null;
   const readiness = readinessOf({ note, provider: me === "provider", open, generating: gen.status === "processing", checking, conflict: !!conflict, stale: sign.status === "stale",
-    submitting: sign.status === "submitting", saveBlocked, openReview: ri.openReview, assessmentMissing: ri.assessmentMissing, serverProblems, fulfilled: [...(fulfil ?? [])] });
+    submitting: sign.status === "submitting", saveBlocked, openReview: ri.openReview, assessmentMissing: ri.assessmentMissing, serverProblems, fulfilled: [...(fulfil ?? [])], external });
   // "Check again when I sign": the physician believes a server-reported problem no longer applies (e.g. something outside this note changed).
   // The message stays visible as "re-checked when you sign"; the server decides at Sign.
   const recheckAtSign = () => setServerProblems((cur) => cur.map((p) => ({ ...p, snapshot: RECHECK })));
@@ -448,6 +453,12 @@ export function useEncounter(id: string) {
   }, [id, load, saveNow, baseline]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Explicit choice: keep THIS window's content and save it over the newer saved version.
   const overwriteServer = () => { const c = conflictRef.current; if (!c || c.current == null) return; revisionRef.current = c.current; pending.current = null; setConflict(null); conflictRef.current = null; setStatus("modified"); seqRef.current++; setSeq(seqRef.current); setSign({ status: "idle" }); setTimeout(() => saveNow(), 0); };
+  // What an ambient finalize must name: the AI draft on screen and the physician's latest SAVED working revision (edits are saved
+  // first, so values typed by hand reach the server and are passed on as physician_entered, never overwritten).
+  const finalizeBasis = async (): Promise<{ draftVersion: number; workingRevision: number | null } | null> => {
+    if (modeRef.current === "on" && noteRef.current && seqRef.current !== savedSeqRef.current) { const ok = await saveNow(); if (!ok) return null; }
+    return { draftVersion: noteRef.current?.draft_version ?? 0, workingRevision: modeRef.current === "on" && noteRef.current && revisionRef.current > 0 ? revisionRef.current : null };
+  };
   const retrySave = () => { retries.current = 0; saveNow(); };
   const saveAndExit = async () => { const ok = await saveNow(); if (ok && alive.current) go("/worklist"); return ok; };
   const reloadLatest = loadServerVersion;
@@ -457,5 +468,5 @@ export function useEncounter(id: string) {
     rescued, setRescued, next, editable, setField, upd, structure, doSign, reloadLatest, load, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
-    readiness, recheckAtSign, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
+    readiness, recheckAtSign, finalizeBasis, setExternal, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
 }

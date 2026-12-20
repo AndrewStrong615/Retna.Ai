@@ -33,7 +33,9 @@ export function SaveState({ w }: { w: E }) {
 function goToFirst(w: E) {
   const b = w.readiness.blockers.find((x) => x.group !== "state");
   if (!b) return;
-  const el = b.group === "review" ? document.querySelector<HTMLElement>("[data-testid=review-item][data-open=true] button:not([disabled])")
+  const el = b.fix === "identity" ? document.querySelector<HTMLElement>("[data-testid=identity-banner] button:not([disabled])")
+    : b.fix === "conversation" ? document.querySelector<HTMLElement>("[data-testid=ambient] button.primary:not([disabled])")
+    : b.group === "review" ? document.querySelector<HTMLElement>("[data-testid=review-item][data-open=true] button:not([disabled])")
     : document.querySelector<HTMLElement>(`[data-testid=requirement][data-fix="${b.fix}"] button:not([disabled])`) ?? document.getElementById("before-signing");
   el?.scrollIntoView({ block: "center" }); el?.focus();
 }
@@ -88,7 +90,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
     <div className="actions" role="region" aria-label="Encounter actions" data-testid="actions">
       <div className="why2" aria-live="polite">
         {signed ? <b className="ok" data-testid="action-signed">Signed. This record is read-only.</b>
-          : <>{w.provider && <button className="mic" onClick={() => { const t = document.querySelector<HTMLButtonElement>("[data-testid=dict-toggle]"); t?.scrollIntoView({ block: "center" }); t?.click(); }}
+          : <>{w.provider && <button className="mic" onClick={() => { const t = document.querySelector<HTMLButtonElement>("[data-testid=amb-pause],[data-testid=amb-resume],[data-testid=amb-start],[data-testid=dict-toggle]"); t?.scrollIntoView({ block: "center" }); t?.click(); }}
                 aria-label="Start or stop dictation" title="Start or stop dictation" data-testid="dock-mic" />}
             {work > 0 && <span className="dots" aria-hidden="true">{r.blockers.filter((b) => b.group !== "state").slice(0, 6).map((b, i) => <i key={i} className={b.group === "review" ? KIND_DOT[w.rows.find((x) => "review:" + x.id === b.id)?.kind ?? ""] ?? "" : DOT[b.group] ?? "r"} />)}</span>}
             {!r.ready && <span className={work ? "warn" : ""} data-testid="blocked-reason">{r.headline}</span>}

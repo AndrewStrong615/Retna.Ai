@@ -67,7 +67,7 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
 
 // The rest of the technician's numbers, what changed since the last visit, insurance and what happened today: a quiet key/value
 // list beside the note (in the margin on wide screens, under the review on narrow ones).
-export function Facts({ enc, draft }: { enc: any; draft?: { version: number; words: number } | null }) {
+export function Facts({ enc, draft }: { enc: any; draft?: { version: number; words: number; from?: string } | null }) {
   const ctx = enc.context, f = enc.findings ?? {};
   const changes = changesSince(f, ctx.previous);
   const since = changes[0]?.since;
@@ -87,7 +87,7 @@ export function Facts({ enc, draft }: { enc: any; draft?: { version: number; wor
           : <span className="muted">{ctx.previous.length ? "no comparable earlier value" : "no earlier visit on file"}</span>}</span></div>
       <div className="act">
         {enc.intake_done_at && <div>{hm(enc.intake_done_at)} Technician finished intake</div>}
-        {draft && <div>Draft v{draft.version} made from dictation ({draft.words} words)</div>}
+        {draft && <div>Draft v{draft.version} made from {draft.from ?? "dictation"} ({draft.words} words)</div>}
       </div>
     </section>
   );
