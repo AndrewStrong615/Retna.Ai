@@ -41,6 +41,11 @@ The router needs one more route for the resolution action: authenticate the call
 `AmbientSession.resolve_identity`. The frontend shows `draft.identity.holds` (warning words, spoken evidence, held statements) and
 must not offer signing while `draft.identity.signing_blocked` is true. See CONTRACT.md "Patient identity holds".
 
+## 2c. Performance recommendation for a shared file (not made here)
+`app/scribe_review.py::sentences()` is called once per item by `_sentence_at()` / `hedged()` with the whole dictation, so a draft costs
+roughly O(items x text). In a measured 800-segment simulated visit it is ~60% of every draft; memoizing it (e.g. `functools.lru_cache`
+on the text) cut a draft from 258 ms to 107 ms with identical results. Change it in the shared-file PR, with its own tests.
+
 ## 3. Persistence and privacy
 
 * Do not store audio. If transcripts must survive a server restart, store the session `snapshot()` encrypted, with a

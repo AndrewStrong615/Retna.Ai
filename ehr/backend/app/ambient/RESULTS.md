@@ -322,3 +322,28 @@ Snapshots carry `identity_holds` and `identity_version` (schema stays 1.2; older
 One older expectation changed: a decision on a hold whose words were since revised now applies to that (kept) hold only and the new
 warning stays open (test_review_round10). Limit: two identical warning sentences in one segment are one hold; a warning split across
 two dash-joined segments is registered by the draft, not at ingest. Counts: ambient 977, full backend 1381. Still disabled and unmounted.
+
+## Twelfth review (2026-12-19): fragmented identity warnings, long visits, own audit
+
+The reviewer's file (proposed implementation + 24 tests) did not reach this thread, so it was NOT read or run; `tests/ambient/test_review_round12.py`
+(30 tests, written first, 16 failed on 027478c) is written from its description. Run the reviewer's tests next to it.
+
+Defect: a warning spoken in pieces ("...might be the wrong—" / "—patient's chart.") was registered only when a DRAFT joined the pieces, so
+revising or removing a piece before any draft lost it (round 11 registered per segment, where neither piece is a warning).
+Fix: at ingest, the utterances the new segments belong to are re-joined with the same joiner, masking, detector and id as a draft
+(`session._remember_warnings`); only a window around each new segment is read (`TranscriptStore.neighbours`: a bisect in a sorted index
+that is kept up to date one segment at a time, +-120 s or +-8 segments; untimed streams use the 8). Restoring an older snapshot with no
+registry scans the transcript once. Out-of-order pieces, an interrupting nurse, three-piece warnings, provisional or stale pieces, deid
+extractors, restore at every step and racing threads are tested.
+Performance (simulated extractor, one segment then one draft, 800-segment visit): ingest 0.1-0.2 ms and flat (was O(n log n) per
+re-sort); draft after each segment 258 ms -> 199 ms from the detector memo; a draft with nothing new is served from the last one
+(tests: >3x faster; cached copies are never shared). The rest of the cost is in `scribe_review.sentences()` (shared backend file, not
+touched): `_sentence_at` re-splits the whole dictation for every item, ~60% of a draft at 800 segments. Measured, not committed: a memo on
+that function alone gives 258 -> 107 ms. Recommended for the later shared-file PR (INTEGRATION.md).
+Audit, found and fixed here: (1) a "right patient" action recorded for one patient no longer releases a hold if the session's chart
+changes to another patient ("wrong patient" always counts); (2) a flood of distinct warnings is capped (500, then one catch-all hold
+`idh_overflow`, never dropped); (3) untimed segments no longer read the whole transcript per ingest; (4) a junk `identity_version` in a
+snapshot is refused with a proper error; (5) `detect` results are copies (the memo cannot be poisoned).
+Limits: a warning spread over more than ~120 s (or 8 untimed segments) is registered by the draft that joins it, not at ingest;
+two warnings with identical words in different segments are two holds; carried-over holds cover the whole visit (scope unknown); the
+detector is a simulated rule set, so real-model accuracy is unmeasured. Counts: ambient 1007, full backend 1411 (with PostgreSQL).

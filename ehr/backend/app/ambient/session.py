@@ -43,6 +43,8 @@ from .transcript import TranscriptStore, utterances
 STATES = ("awaiting_consent", "recording", "paused", "stopped", "discarded", "withdrawn")
 NO_DRAFT = ("discarded", "withdrawn", "awaiting_consent")
 MAX_REGENERATIONS = 3
+MAX_IDENTITY_HOLDS = 500        # a visit has a handful; past this every further warning joins ONE catch-all hold (never dropped)
+OVERFLOW_ID = "idh_overflow"
 
 
 class DraftInvalidated(ConsentError):
@@ -74,6 +76,7 @@ class AmbientSession:
         # Bumped by every physician decision and every newly registered warning. A draft made against an older value is never
         # published (it is regenerated), and an action that names an older value is refused.
         self.identity_version = 0
+        self._published = None          # (key, draft): the last draft, served again while nothing it depends on has changed
 
     # ------------------------------------------------------------------ consent / recording status
     def _event(self, event, **extra):
@@ -120,6 +123,7 @@ class AmbientSession:
         self.identity_resolutions = []
         self.identity_holds = {}
         self.identity_version = 0
+        self._published = None
         self.cache = {}         # a NEW dict: an in-flight draft holding the old one cannot repopulate this one
         self.usage = Usage()
 
@@ -192,6 +196,7 @@ class AmbientSession:
         if self.state in ("discarded", "withdrawn", "awaiting_consent"):
             raise ConsentError(f"segments are not accepted while {self.state}")
         counts = {"added": 0, "replaced": 0, "duplicate": 0, "stale": 0, "conflict": 0, "rejected": 0}
+        fresh: list[str] = []
         for s in segments:
             if self.state != "recording":
                 known = s.id in self.store.segments or (s.corrects and s.corrects in self.store.segments)
@@ -202,18 +207,51 @@ class AmbientSession:
             what = self.store.add(s)
             counts[what] += 1
             if what in ("added", "replaced") and s.final:
-                self._remember_warnings(s)
+                fresh.append(s.id)
+        self._remember_warnings(fresh)
         log("ingest", encounter=self.encounter_id, **counts)
         return counts
 
-    def _remember_warnings(self, s: Segment):
-        """Register the identity warnings of a final segment the moment it arrives (same text, same masking, same detector and same
-        id as the draft uses). Whatever happens to the words later, the hold stays."""
-        text = self._masked(s).text if self.extractor.needs_deid else s.text
-        for hid, quote in events.warnings(self.encounter_id, s.id, text):
-            self._register(hid, quote, s.id)
+    def _remember_warnings(self, ids: list[str]):
+        """Register the identity warnings in the utterances that the segments just ingested belong to, the moment they arrive: same
+        joining of fragments, same masking, same detector and same id as a draft. A warning split over several segments ("...the
+        wrong—" / "—patient's chart") is therefore remembered as soon as its last piece lands, whatever happens to the pieces later.
+        Only the neighbourhood of each new segment is read (a bisect plus a window), never the whole transcript."""
+        seen: set[str] = set()
+        for sid in ids:
+            seg = self.store.segments.get(sid)
+            if seg is None or not seg.final:
+                continue
+            window = [w for w in self.store.neighbours(sid) if self._counts(w)]
+            if self.extractor.needs_deid:
+                window = [self._masked(w) for w in window]
+            for u in utterances(window):
+                first = u.pieces[0].segment.id
+                if first in seen or not any(p.segment.id == sid for p in u.pieces):
+                    continue
+                seen.add(first)
+                for hid, quote in events.warnings(self.encounter_id, first, u.text):
+                    self._register(hid, quote, first)
+
+    def _counts(self, w: Segment) -> bool:
+        """Would a draft read this segment? (final, not empty, not hidden by a final correction)"""
+        if not w.final or not w.text.strip():
+            return False
+        hider = self.store.segments.get(self.store.hidden.get(w.id, ""))
+        return not (w.id in self.store.hidden and (hider is None or hider.final))
+
+    def _scan_all(self):
+        """Register every warning of the transcript as it stands (a restored snapshot that has no registry yet)."""
+        segs = [w for w in self.store.ordered() if self._counts(w)]
+        if self.extractor.needs_deid:
+            segs = [self._masked(w) for w in segs]
+        for u in utterances(segs):
+            for hid, quote in events.warnings(self.encounter_id, u.pieces[0].segment.id, u.text):
+                self._register(hid, quote, u.pieces[0].segment.id)
 
     def _register(self, hid: str, quote: str, segment_id: str):
+        if hid not in self.identity_holds and len(self.identity_holds) >= MAX_IDENTITY_HOLDS:
+            hid, quote, segment_id = OVERFLOW_ID, "(more identity warnings than this service tracks one by one)", ""
         if hid not in self.identity_holds:
             self.identity_holds[hid] = {"id": hid, "quote": quote, "segment_id": segment_id, "registered_at": _now()}
             self.identity_version += 1
@@ -234,9 +272,18 @@ class AmbientSession:
                 context = self.context.model_copy(deep=True)
                 cache = self.cache
                 known = dict(cache)
-                resolutions = [dict(r) for r in self.identity_resolutions]
+                # "right patient" counts only for the patient the physician named; "wrong patient" is the safe direction and always counts
+                resolutions = [dict(r) for r in self.identity_resolutions
+                               if r["action"] == "confirm_wrong_patient" or r.get("patient_id") == context.patient_id]
                 registry = {k: dict(v) for k, v in self.identity_holds.items()}
                 ident = self.identity_version
+                ckey = (gen, rev, ident, len(resolutions), context.model_dump_json())
+                if self._published is not None and self._published[0] == ckey:
+                    log("draft_cached", encounter=self.encounter_id)
+                    again = self._published[1].model_copy(deep=True)       # nothing changed: no extraction, no rebuild
+                    again.processing.utterances_extracted, again.processing.cache_hits = 0, again.processing.utterances
+                    again.processing.regenerations, again.processing.elapsed_ms = 0, round((time.perf_counter() - t0) * 1000, 3)
+                    return again
             segs = [self._masked(s, context) for s in raw] if self.extractor.needs_deid else raw
             utts = utterances(segs)
             todo = [u for u in utts if u.key not in known]
@@ -282,6 +329,7 @@ class AmbientSession:
                     if h.warning_in_transcript:
                         self._register(h.id, h.warning_quote, "")
                 out.identity.version = self.identity_version
+                self._published = ((gen, rev, self.identity_version, len(resolutions), context.model_dump_json()), out.model_copy(deep=True))
                 out.processing.elapsed_ms = round((time.perf_counter() - t0) * 1000, 3)
                 log("draft", encounter=self.encounter_id, utterances=len(utts), extracted=len(todo), facts=len(out.facts),
                     ms=out.processing.elapsed_ms)
@@ -345,7 +393,10 @@ class AmbientSession:
                                   if r.get("action") in ("confirm_right_patient", "confirm_wrong_patient") and r.get("hold_id")]
         s.identity_holds = {k: dict(v) for k, v in (snap.get("identity_holds") or {}).items()
                             if isinstance(v, dict) and v.get("id") == k and isinstance(v.get("quote"), str)}
-        s.identity_version = max(int(snap.get("identity_version", 0) or 0), 0)
+        try:
+            s.identity_version = max(int(snap.get("identity_version", 0) or 0), 0)
+        except (TypeError, ValueError) as exc:
+            raise AmbientError("bad_input", "snapshot identity version is not a number") from exc
         if version == SNAPSHOT_VERSION:
             try:
                 s.store = TranscriptStore.from_dict(snap["store"])
@@ -358,6 +409,8 @@ class AmbientSession:
             s.store.history.update({k: list(v) for k, v in snap.get("history", {}).items()})
             s.store.received = len(snap["segments"])
             s.store.notes.append({"kind": "restored_without_safety_state", "segment_id": "*", "version": version})
+        if "identity_holds" not in snap:                      # older snapshot: rebuild the registry from the words it holds
+            s._scan_all()
         s.state = "paused" if snap["state"] == "recording" else snap["state"]   # resume needs an explicit resume()
         s._event("restored")
         return s

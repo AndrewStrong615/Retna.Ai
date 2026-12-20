@@ -14,6 +14,7 @@ Handles the messy parts of a live stream so the extractors only see clean text:
 - a sentence broken by an interruption ("the left lens has some—" ... "—some cortical spokes") -> joined
   when the same speaker picks it up; a fragment nobody finished is marked incomplete.
 """
+import bisect
 import hashlib
 from dataclasses import dataclass, field
 
@@ -66,6 +67,10 @@ class TranscriptStore:
     _n: int = 0
     history: dict[str, list[str]] = field(default_factory=dict)   # id -> earlier FINAL texts (stale-retry detection)
     notes: list[dict] = field(default_factory=list)               # revision conflicts / unversioned replacements
+    # Sorted index of the segments (key, id), kept up to date one segment at a time: finding the neighbours of a new segment is a
+    # bisect, not a re-sort of the whole transcript (long visits).
+    _sorted: list = field(default_factory=list)
+    _timed: int = 0                                                # segments that carry start_ms (decides the order key)
 
     def add(self, seg: Segment) -> str:
         """Returns what happened: added | replaced | duplicate | stale | conflict."""
@@ -99,15 +104,56 @@ class TranscriptStore:
             if old.final:
                 self.history.setdefault(seg.id, []).append(old.text)
             self.segments[seg.id] = seg
+            self._reindex(seg, old)
             self.revision += 1
             self._apply_correction(seg)
             return "replaced"
         self.segments[seg.id] = seg
         self.arrival[seg.id] = self._n
         self._n += 1
+        self._reindex(seg, None)
         self.revision += 1
         self._apply_correction(seg)
         return "added"
+
+    def _key(self, s: Segment):
+        if self._timed == 0:       # nobody has a timestamp: the sender's numbers, else arrival
+            return (s.seq if s.seq is not None else self.arrival[s.id], self.arrival[s.id])
+        return (s.start_ms if s.start_ms is not None else float("inf"), s.seq if s.seq is not None else 0, self.arrival[s.id])
+
+    def _rebuild_index(self):
+        self._timed = sum(1 for s in self.segments.values() if s.start_ms is not None)
+        self._sorted = sorted((self._key(s), s.id) for s in self.segments.values())
+
+    def _reindex(self, seg: Segment, old: Segment | None):
+        """Keep the sorted index current: one bisect per change. A change in whether ANY segment is timed changes the key itself, so
+        that (rare) case rebuilds."""
+        was = self._timed > 0
+        oldkey = self._key(old) if old is not None else None
+        self._timed += (seg.start_ms is not None) - (old is not None and old.start_ms is not None)
+        if (self._timed > 0) != was:
+            return self._rebuild_index()
+        if old is not None:
+            i = bisect.bisect_left(self._sorted, (oldkey, seg.id))
+            if i < len(self._sorted) and self._sorted[i][1] == seg.id:
+                del self._sorted[i]
+        bisect.insort(self._sorted, (self._key(seg), seg.id))
+
+    def neighbours(self, seg_id: str, span_ms: int = 120_000, at_least: int = 8) -> list[Segment]:
+        """The segments around one segment in transcript order: everything within `span_ms` of it (the joiner lets one speaker finish a
+        sentence up to 20 s later, so six links), and at least `at_least` on each side. Cost: a bisect plus the window."""
+        seg = self.segments[seg_id]
+        i = bisect.bisect_left(self._sorted, (self._key(seg), seg_id))
+        lo = hi = i
+        t = seg.start_ms
+        def near(j):                                   # without timestamps only the fixed number of neighbours counts
+            u = self.segments[self._sorted[j][1]].start_ms
+            return t is not None and u is not None and abs(u - t) <= span_ms
+        while lo > 0 and (i - lo < at_least or near(lo - 1)):
+            lo -= 1
+        while hi < len(self._sorted) - 1 and (hi - i < at_least or near(hi + 1)):
+            hi += 1
+        return [self.segments[k] for _, k in self._sorted[lo:hi + 1]]
 
     def _apply_correction(self, seg: Segment):
         if seg.corrects and seg.corrects != seg.id:
@@ -136,19 +182,17 @@ class TranscriptStore:
         st.revision, st.received, st._n = int(d["revision"]), int(d["received"]), int(d["n"])
         st.history = {k: list(v) for k, v in d["history"].items()}
         st.notes = [dict(n) for n in d["notes"]]
+        st._rebuild_index()
         return st
 
     def clear(self):
         self.segments.clear(); self.arrival.clear(); self.hidden.clear(); self.ignored.clear()
         self.history.clear(); self.notes.clear()
+        self._sorted.clear(); self._timed = 0
         self.revision += 1
 
     def ordered(self) -> list[Segment]:
-        def k(s: Segment):
-            return (s.start_ms if s.start_ms is not None else float("inf"), s.seq if s.seq is not None else 0, self.arrival[s.id])
-        if all(s.start_ms is None for s in self.segments.values()):
-            return sorted(self.segments.values(), key=lambda s: (s.seq if s.seq is not None else self.arrival[s.id], self.arrival[s.id]))
-        return sorted(self.segments.values(), key=k)
+        return [self.segments[k] for _, k in self._sorted]
 
     def usable(self) -> tuple[list[Segment], list[Ignored]]:
         out, skipped = [], []

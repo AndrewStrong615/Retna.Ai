@@ -25,9 +25,10 @@ same code. Three jobs, each with one mechanism:
 Everything stays in the output for audit (status, notes, evidence); the original quotations are never edited. Text for the
 draft's plan / assessment / orders is derived from the RESOLVED fact when the quotation no longer matches it (`display`).
 """
+import functools
 import hashlib
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from . import lexicon as L
 from . import safety as S
@@ -150,6 +151,18 @@ def _sentences(text: str):
 
 
 def detect(text: str, covered: list[tuple[int, int]] = ()) -> list[Correction]:
+    """Corrections / withdrawals in `text` (see _detect). Pure in (text, covered), so the answer is remembered: every re-draft reads
+    every utterance again, and long visits should not re-run the sentence rules on words that have not changed. Callers get their own
+    copies (apply() reads them, nothing may share state through the memo)."""
+    return [replace(c) for c in _detect(text, tuple(map(tuple, covered)))]
+
+
+@functools.lru_cache(maxsize=8192)
+def _detect(text: str, covered: tuple) -> tuple:
+    return tuple(_detect_uncached(text, covered))
+
+
+def _detect_uncached(text: str, covered) -> list[Correction]:
     """Corrections / withdrawals in `text`. `covered` = spans of sentences the extractor already turned into facts of their
     own (a restatement or a negated procedure). Those are reconciled as facts, not as corrections, EXCEPT sentences that point
     back at an earlier event ("that injection was last week", "that was canceled", "wrong patient"): the extractor may have

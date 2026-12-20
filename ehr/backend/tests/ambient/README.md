@@ -24,6 +24,7 @@ Run from `ehr/backend`: `python -m pytest tests/ambient -q` (no database, no net
   (historical / outside / hearsay / counterfactual / other provider / later cancellation / comparison with an old study),
   speaker versus performer, provider-output validation, with positive controls.
 * `test_review_round11.py`: identity holds kept apart from the transcript (revisions, deletions, regeneration, restore), identity version, in-flight drafts, simultaneous physician actions.
+* `test_review_round12.py`: identity warnings spoken in fragments (arrival-time registration, out of order, restore, races), sorted index, stored draft, flood cap, patient attribution.
 * `test_stream.py`, `test_consent.py`, `test_privacy_safety.py`, `test_provider_path.py`, `test_interfaces.py`.
 
 These tests exercise the simulated (rule-based) extractor and the shared pipeline. They do not measure the accuracy
