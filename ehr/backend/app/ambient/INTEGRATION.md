@@ -1,4 +1,14 @@
-# Integration instructions (for a later PR; nothing here is changed by this PR)
+# Integration instructions
+
+**Done (2026-12-20, migration 016):** the EHR integration lives in `app/ambient_ehr.py` (routes `/ambient/v1/*`, contract
+`docs/AMBIENT_EHR_API.md`), behind `AMBIENT_ENABLED` (off by default, refused in production). It covers sections 1-4 below:
+provider + encounter ownership + RLS, encrypted session snapshots in Postgres, identity holds mirrored in
+`ambient_identity_holds`, finalize into the AI draft pipeline with ambient blocking issues carried into the value-bound
+review (`review_protocol.carried`), a signing guard trigger, retention purge. `router.py` below stays the unauthenticated,
+in-memory harness for local experiments and is NOT mounted. Section 2c (memoizing `scribe_review.sentences`) and section 5
+(frontend) are still open. The notes below are the original plan, kept for history.
+
+(Original text, PR 78:)
 
 This PR only adds `app/ambient/` and `tests/ambient/`. The changes below touch shared files owned by other work and
 are left for a reviewed integration PR.

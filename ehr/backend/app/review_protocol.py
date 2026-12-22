@@ -33,7 +33,7 @@ def _h(*parts, n=16) -> str:
 
 def evaluate(*, encounter_id, source_version: int, working_revision: int | None, ai: scribe.ScribeResult, masked: str,
              on_file: dict, findings: scribe.Exam, billing: scribe.Billing, orders, medications, follow_up,
-             stops: list[dict], acks: list[tuple[str, str]], legacy_ids=()) -> dict:
+             stops: list[dict], acks: list[tuple[str, str]], legacy_ids=(), carried=()) -> dict:
     """Review the exact submitted note. acks: [(item_id, fingerprint)] confirmations to judge. legacy_ids: bare ids
     from the old protocol (only passed when the caller allows them). Returns
       items      every current item, structured (see `public`)
@@ -60,6 +60,15 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
                     i.get("category", "finding"), on_file.get(field)))
     for a in stops:
         raw.append((a["id"], "alert", None, a["message"], a.get("bound", a["message"]), "alert", None))
+    # Ambient drafts (app/ambient_ehr.py): the engine's blocking issues were stored with the AI draft. Unlike the scribe's
+    # items they cannot be recomputed from the dictation here, so they are carried from the stored draft and judged like
+    # any other item (value-bound to this draft version). Identity holds are carried as NOT confirmable: only the
+    # resolution action and a new draft clear them. Empty for every non-ambient draft, so nothing changes there.
+    locked = set()
+    for c in carried:
+        raw.append((c["item_id"], c["kind"], c.get("field"), c["message"], c.get("content"), "ambient", None))
+        if not c.get("confirmable", True):
+            locked.add(c["item_id"])
     # Fail safe, never collapse: two distinct blocking items must never share an id (a dict keyed by id would let one
     # confirmation resolve both). Ids are made unique deterministically by their order (~2, ~3 ...); the fingerprint
     # carries the new id, so a confirmation of one cannot be replayed on the other.
@@ -71,12 +80,14 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
     raw = uniq
     items = []
     for item_id, kind, field, message, content, category, tech in raw:
-        blocking = kind in scribe.BLOCKING or kind == "alert"
+        blocking = kind in scribe.BLOCKING or kind == "alert" or category == "ambient"
+        actions = (["confirm", "correct", "remove"] if kind != "alert" else ["confirm", "remove"]) if blocking else []
+        if category == "ambient":
+            actions = [] if item_id.split("~")[0] in locked else ["confirm"]
         items.append({"item_id": item_id, "kind": kind, "field": field, "message": message, "blocking": blocking,
                       "fingerprint": _h(str(encounter_id), source_version, item_id, content, tech, message),
                       "source_draft_version": source_version, "working_revision": working_revision, "category": category,
-                      "actions": (["confirm", "correct", "remove"] if kind != "alert" else ["confirm", "remove"])
-                      if blocking else []})
+                      "actions": actions})
     if r0["required"]:
         items.append({"item_id": "required:assessment_text", "kind": "required", "field": "assessment_text",
                       "message": r0["required"][0], "blocking": True, "fingerprint": _h("required", str(encounter_id)),
@@ -107,6 +118,12 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         r = signing.review_final(ai, findings, masked, on_file, list(accepted))   # ignores ids it has no item for
     return {"items": items, "open": [i for i in items if i["blocking"] and i["item_id"] not in accepted],
             "accepted": accepted, "rejected": rejected, "r": r}
+
+
+def carried(content: dict | None) -> list[dict]:
+    """The review items an ambient AI draft stored with itself (content["ambient"]["review_items"]); [] otherwise."""
+    amb = (content or {}).get("ambient") or {}
+    return [dict(i) for i in amb.get("review_items") or [] if isinstance(i, dict) and i.get("item_id")]
 
 
 def _reject(rejected: list, item_id: str, reason: str):

@@ -99,7 +99,8 @@ def review_state(conn, e, ai_row, content: dict, decisions: list[dict], working_
         encounter_id=e["encounter_id"], source_version=ai_row["version"], working_revision=working_revision, ai=ai,
         masked=masked, on_file=on_file, findings=c.findings, billing=c.billing, orders=c.orders,
         medications=c.medications, follow_up=c.follow_up, stops=stops,
-        acks=[(d["item_id"], d["fingerprint"]) for d in decisions if d["decision"] in ("confirm", "correct")])
+        acks=[(d["item_id"], d["fingerprint"]) for d in decisions if d["decision"] in ("confirm", "correct")],
+        carried=review_protocol.carried(ai_row["content"]))
     present = {i["item_id"] for i in rv["items"]}
     out = []
     for d in decisions:

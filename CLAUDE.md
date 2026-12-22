@@ -490,6 +490,18 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   PR 72 final round: reads / resolution / removal / identity reasons trimmed (Unicode whitespace + zero-width, `app/textcheck.py`)
   before length checks, stored trimmed; DB `imaging_text_ok` refuses blank or untrimmed new text (pre-014 reads kept).
   `tests/test_imaging_text.py`.
+  Ambient sessions (migration 016, 2026-12-20; `app/ambient_ehr.py`, contract `docs/AMBIENT_EHR_API.md` = `ambient-ehr/1.0`):
+  the PR 78 engine as an encounter workflow under `/ambient/v1`, OFF unless `AMBIENT_ENABLED=1` (plain 404 first; production
+  refuses the flag; `AMBIENT_SNAPSHOT_KEY` >= 32 chars). Provider + own encounter + RLS; session state = engine snapshot
+  pgp_sym_encrypt'ed in `ambient_sessions` (restored per request, so restarts are invisible), holds mirrored forward-only in
+  `ambient_identity_holds`; encounter FOR UPDATE then session row. consent/start, segments, pause/resume/stop, discard /
+  withdraw-consent (erase snapshot + unsigned ambient AI draft via `ambient_redact_draft`), identity-resolutions (actor and
+  patient from login/encounter), finalize -> next `notes` ai_draft (request_id + same-state dedup, needs
+  `expected_draft_version` + `expected_working_revision`, physician edits passed as physician_entered). Engine blocking issues
+  are carried into the value-bound review (`review_protocol.carried`; identity items not confirmable). Trigger
+  `encounter_sign_ambient_guard`: no sign while recording/paused, with an unresolved hold, from a discarded/withdrawn or
+  outdated ambient draft; signing closes sessions. Worker `ambient_purge()` after `AMBIENT_RETENTION_HOURS` (12).
+  `tests/test_ambient_ehr.py` (30, real Postgres).
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,
