@@ -1,15 +1,17 @@
 "use client";
 // Allergies, medications and problems, with their source and date, and quick add (intake reconciliation).
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errText } from "@/lib/api";
 import { day, EYE } from "./Shell";
 
 type Lists = { allergies: any[]; medications: any[]; problems?: any[] };   // problems: absent for the front desk
 
-export function ChartLists({ pid, lists, onChange, edit = true, canStop = true }: { pid: string; lists: Lists; onChange: () => void; edit?: boolean; canStop?: boolean }) {
+export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, onTyping }: { pid: string; lists: Lists; onChange: () => void; edit?: boolean; canStop?: boolean; onTyping?: (unsaved: boolean) => void }) {
   const [add, setAdd] = useState<"" | "allergies" | "medications" | "problems">("");
   const [v, setV] = useState<Record<string, string>>({});
   const [err, setErr] = useState("");
+  const typing = !!add && !!(v.a?.trim() || v.b?.trim());
+  useEffect(() => onTyping?.(typing), [typing]);
   async function save() {
     setErr("");
     const body = add === "allergies" ? { substance: v.a, reaction: v.b || undefined }

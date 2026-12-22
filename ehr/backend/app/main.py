@@ -8,7 +8,7 @@ import datetime as dt
 import logging
 import time
 from contextlib import asynccontextmanager, contextmanager
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 import psycopg
@@ -16,7 +16,7 @@ from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, Header, HTTPExcep
 from fastapi.responses import JSONResponse
 from psycopg import sql
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 import re
 
@@ -570,7 +570,18 @@ class EncounterIn(BaseModel):
     chief_complaint: str | None = None
 
 
-VA = r"^(20/\d{2,3}|CF|HM|LP|NLP)$"
+def _va(v: str) -> str:
+    """Vision as a technician writes it, in one form: "20/25-2" -> "20/25 -2" (letters missed or read beyond the line; the
+    line stays its own word, which is what the review compares with the dictation), "cf @ 3 ft" -> "CF 3 FT"."""
+    m = re.fullmatch(r"(20/\d{2,3})\s*([+-]\s*\d)?|(CF|HM)(?:\s*@?\s*(\d{1,2})\s*('|FT|IN|CM|M))?|(LP|NLP)", v.strip().upper(), re.ASCII)
+    if not m:
+        raise ValueError("write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP")
+    line, letters, low, dist, unit, light = m.groups()
+    return light or " ".join([line or low] + ([letters.replace(" ", "")] if letters else [])
+                             + ([dist, "FT" if unit == "'" else unit] if dist else []))
+
+
+VA = Annotated[str, AfterValidator(_va)]
 VITALS = {"va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "dilation_time",
           "pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os"}
 
@@ -578,10 +589,10 @@ VITALS = {"va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "d
 class FindingsIn(BaseModel):
     """Partial update: only the fields sent are written. null clears a field."""
     model_config = ConfigDict(extra="forbid")
-    va_sc_od: str | None = Field(None, pattern=VA)
-    va_sc_os: str | None = Field(None, pattern=VA)
-    va_cc_od: str | None = Field(None, pattern=VA)
-    va_cc_os: str | None = Field(None, pattern=VA)
+    va_sc_od: VA | None = None
+    va_sc_os: VA | None = None
+    va_cc_od: VA | None = None
+    va_cc_os: VA | None = None
     pupils_od: str | None = None
     pupils_os: str | None = None
     eom: str | None = None

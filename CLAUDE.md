@@ -626,6 +626,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   visit after 6 pm in Chicago got tomorrow's date of service, on the claim too. Tests' demo clinics are UTC (`tests/conftest.py`). `tests/test_clinic_day.py`.
   Late reads (2026-12-22, migration 025): a visit can be signed with unread images; `GET /imaging/unread` then lists them (`signed_visit`) and the DB allows
   exactly one first read after signing (`study_locked`), shown as "after signing" (`read_after_signing`); all else of the signed visit stays frozen.
+  Technician intake (2026-12-22, `app/intake`): what is typed is never lost or silently changed. A reload keeps boxes typed into and not saved
+  (`saved` ref), leaving asks first, an allergy half typed below holds "send to doctor". Values go to the server AS TYPED and it reads or
+  refuses them by name (never `Number()` in the page: NaN became null and erased the pressure). Vision keeps letters missed and distance in one
+  form ("20/25 -2", "CF 3 FT": `main._va`; the line is the first word, which the reviews compare). `ehr/web/e2e/intake_real.js`.
   Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
   /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
   from the visit date, not a late signature. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.

@@ -122,6 +122,18 @@ def test_tech_handoff_and_audit(env):
     assert c.get("/audit", headers=doc).status_code == 403
 
 
+def test_vision_is_kept_as_measured(env):
+    """Letters missed on the line and the distance of counting fingers are part of the measurement (were refused)."""
+    va = lambda v: main.FindingsIn(va_cc_od=v).va_cc_od
+    for typed, kept in {"20/25": "20/25", "20/25-2": "20/25 -2", " 20/40 + 1 ": "20/40 +1", "cf": "CF", "CF 3ft": "CF 3 FT",
+                        "hm @ 2'": "HM 2 FT", "nlp": "NLP"}.items():
+        assert va(typed) == kept and va(kept) == kept
+    assert va(None) is None
+    for bad in ("20/4", "20/25-22", "20/30 ph 20/20", "NLP 3", "CF -2", "", "good"):
+        with pytest.raises(ValueError):
+            va(bad)
+
+
 def test_audit_log_is_append_only(env):
     with psycopg.connect(config.DATABASE_URL) as conn:        # app role: no grant
         with pytest.raises(psycopg.errors.InsufficientPrivilege):

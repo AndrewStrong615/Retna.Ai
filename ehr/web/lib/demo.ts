@@ -511,6 +511,10 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     need(role, "provider", "technician");
     const e = db.encounters.find((x) => x.encounter_id === p[1]);
     if (!e || !["queued", "in-progress"].includes(e.status)) fail("encounter not found, already signed or cancelled", 409);
+    for (const k of ["iop_od", "iop_os"]) if (body[k] != null) {
+      if (!/^\d{1,2}$/.test(body[k]) || Number(body[k]) > 80) fail(`${k}: a whole number from 0 to 80`, 422);
+      body[k] = Number(body[k]);
+    }
     const old = db.findings[p[1]] ?? {}, conflicts: Row = {};
     for (const [k, v] of Object.entries(body)) if (old[k] != null && v != null && String(old[k]) !== String(v)) conflicts[k] = { on_file: String(old[k]), new: String(v) };
     if (Object.keys(conflicts).length && q.get("confirm") !== "true") fail("different from what is on file", 409, { conflicts });
