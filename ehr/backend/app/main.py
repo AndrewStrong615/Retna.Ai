@@ -1201,15 +1201,29 @@ def overlooked_after(t: dict) -> int:
 def overlooked(conn=conn_for):
     """What the staff still have open past its time. Physicians hear of an order, referral or prescription that is put on hold or not
     done (task_done), but nothing would tell them that nobody touched it. Derived, no task rows: an item leaves the list as soon as the
-    staff close it or choose a new date."""
+    staff close it or choose a new date. The return visits a signed plan ordered are on it too (kind 'recall') once nobody booked them for
+    a quarter of the interval past the due date (at most 30 days); one wanted within 3 days counts as urgent, like an order."""
     today = db.today(conn)
     rows = [t for t in conn.execute(
         "SELECT t.task_id, t.patient_id, t.kind, t.title, t.eye, t.role, t.urgent, t.due_on, t.created_at, t.detail, p.first_name, p.last_name, "
         "coalesce(t.due_on, t.created_at::date) AS since FROM tasks t JOIN patients p USING (patient_id, clinic_id) "
         "WHERE t.status = 'open' AND t.role <> 'provider' AND t.kind IN ('order', 'referral', 'rx', 'clinical') AND coalesce(t.due_on, t.created_at::date) < current_date "
         "ORDER BY t.urgent DESC, since, t.created_at").fetchall() if (today - t["since"]).days > overlooked_after(t)]
-    audit.read(conn, "patients", rows, "patient_id")
-    return audit.read(conn, "tasks", rows, "task_id")
+    # booked = an appointment still to come, or a visit that began and is not signed (that one is on GET /encounters/unsigned).
+    # An appointment the patient has for something else does not count, but the physician sees its date.
+    recalls = conn.execute(
+        "SELECT r.recall_id, r.patient_id, 'recall' AS kind, 'Return visit not booked: ' || coalesce(r.reason, 'follow-up') AS title, NULL AS eye, "
+        "'frontdesk' AS role, r.due_on - e.date_of_service <= 3 AS urgent, r.due_on, r.created_at, concat_ws(' · ', p.phone, "
+        "(SELECT 'has an appointment on ' || min(a.starts_at)::date || ', not booked for this' FROM appointments a WHERE a.patient_id = r.patient_id "
+        "AND a.status = 'scheduled' AND a.starts_at::date >= current_date HAVING count(*) > 0)) AS detail, p.first_name, p.last_name, "
+        "r.due_on AS since FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p ON p.patient_id = r.patient_id "
+        "WHERE r.due_on + least(30, greatest(0, r.due_on - e.date_of_service) / 4) < current_date "
+        "AND (r.status = 'due' OR r.status = 'scheduled' AND NOT EXISTS (SELECT 1 FROM appointments a LEFT JOIN encounters v ON v.encounter_id = a.encounter_id "
+        "WHERE a.recall_id = r.recall_id AND (a.status = 'checked-in' AND v.status IN ('queued', 'in-progress') OR a.status = 'scheduled' AND a.starts_at::date >= current_date)))").fetchall()
+    audit.read(conn, "patients", rows + recalls, "patient_id")
+    audit.read(conn, "recalls", recalls, "recall_id")
+    audit.read(conn, "tasks", rows, "task_id")
+    return sorted(rows + recalls, key=lambda t: (not t["urgent"], t["since"], t["created_at"]))
 
 
 WAIT_DAYS, URGENT_WAIT_DAYS = 180, 7   # tasks/page.tsx and demo.ts have the same limits
