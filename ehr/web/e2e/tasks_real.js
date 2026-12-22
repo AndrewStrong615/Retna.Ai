@@ -32,7 +32,7 @@ async function login(email) {   // secret read from the test database: another s
   const last = 'Referral' + crypto.randomBytes(3).toString('hex');
   const p = await api('/patients?confirm_new=true', desk, { first_name: 'Test', last_name: last, dob: '1955-03-04', phone: '214-555-0143', insurance_payer_id: 'DEMO1', insurance_member_id: 'M1' });
   const e = await api('/encounters', prov, { patient_id: p.patient_id });
-  const n = await api(`/encounters/${e.encounter_id}/process`, prov, { transcript: 'Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: return 4 weeks. Refer to retina OD. Refer to cornea OD.' });
+  const n = await api(`/encounters/${e.encounter_id}/process`, prov, { transcript: 'Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: return 4 weeks. Refer to retina OD. Refer to cornea OD today.' });
   await api(`/encounters/${e.encounter_id}/sign`, prov, Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])));
   const state = (what = 'retina') => sql(`SELECT status, due_on, detail, resolution FROM tasks WHERE patient_id = '${p.patient_id}' AND kind = 'referral' AND title ILIKE '%${what}%'`)[0];
 
@@ -50,6 +50,12 @@ async function login(email) {   // secret read from the test database: another s
     await page.waitForURL(/schedule/);
     await page.goto(WEB + '/tasks');
     const row = page.locator('.li', { hasText: last }).filter({ hasText: 'retina' });
+    const refs = page.locator('.li', { hasText: last }).filter({ hasText: 'Refer to' });
+    await refs.nth(1).waitFor();
+    const first = await refs.nth(0).innerText();
+    check(first.includes('cornea') && first.includes('urgent') && !(await refs.nth(1).innerText()).includes('urgent'), 'the referral wanted today comes first, marked urgent');
+    check((await refs.nth(0).boundingBox()).y < (await page.getByTestId('follow-ups').boundingBox()).y, 'and above the follow-ups to book');
+    await page.screenshot({ path: `${SHOTS}/tasks_0_urgent.png` });
     await row.getByRole('button', { name: /^Report is back…/ }).click();
     await row.getByRole('button', { name: 'Report is back', exact: true }).click();
     check(state().status === 'open', 'nothing written: the referral is not closed');

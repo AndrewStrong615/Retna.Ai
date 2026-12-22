@@ -219,6 +219,15 @@ class CloseIn(BaseModel):
     reason: required_text(3, 500)
 
 
+def unanswered(conn, encounter_id):
+    """Replaced versions that reached the payer, or may have, and were never decided: when the last went out, or None.
+    submitted_at too: claims sent before migration 008 have no last_attempt_at."""
+    return conn.execute("SELECT max(submitted_at)::date AS sent, patient_id FROM billing_claims JOIN encounters USING "
+                        "(encounter_id, clinic_id) WHERE encounter_id = %s AND superseded_at IS NOT NULL AND posted_at IS NULL "
+                        "AND coalesce(last_attempt_at, submitted_at) IS NOT NULL AND clearinghouse_status IN ('submitted', "
+                        "'accepted', 'error') GROUP BY patient_id", (encounter_id,)).fetchone()
+
+
 @app.post("/claims/{claim_id}/close")
 def close_claim(claim_id: UUID, body: CloseIn, user=Depends(auth.require_role("biller", "admin")), conn=conn_for):
     """No more billing for this visit. The claim keeps its status, and /correct brings it back as a new claim."""
@@ -228,12 +237,11 @@ def close_claim(claim_id: UUID, body: CloseIn, user=Depends(auth.require_role("b
     if not c:
         raise HTTPException(409, "this claim is already closed or replaced, is paid, or is still on its way; reload the list")
     # sent, and maybe with the payer as well as the earlier one it answered late: that warning still stands
-    close_tasks(conn, user, c["encounter_id"], f"claim closed: {body.reason}", keep=LATE_ANSWER if c["last_attempt_at"] else ())
+    close_tasks(conn, user, c["encounter_id"], f"claim closed: {body.reason}", keep=LATE_ANSWER if c["last_attempt_at"] or c["submitted_at"] else ())
     # an earlier version the payer never answered was only visible through this one
-    old = conn.execute("SELECT max(submitted_at)::date AS sent, patient_id FROM billing_claims JOIN encounters USING "
-                       "(encounter_id, clinic_id) WHERE encounter_id = %s AND superseded_at IS NOT NULL AND posted_at IS NULL "
-                       "AND last_attempt_at IS NOT NULL AND clearinghouse_status IN ('submitted', 'accepted', 'error') GROUP BY patient_id", (c["encounter_id"],)).fetchone()
-    if old and not c["posted_at"]:   # else the payer has decided this visit
+    # (even when the payer decided this one: a replacement denied as a duplicate means it has the first)
+    old = unanswered(conn, c["encounter_id"])
+    if old:
         _task(conn, old["patient_id"], c["encounter_id"], "claim-rejected", ASK_PAYER, None, "biller",
               due=dt.date.today() + dt.timedelta(days=14), detail=f"The visit's last claim was closed ({body.reason}), but an earlier one"
               f"{f', sent {old["sent"]},' if old['sent'] else ''} was never answered. If the payer has it, post the answer from the claim's "
