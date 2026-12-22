@@ -26,7 +26,7 @@ import hashlib
 import json
 import re
 
-from . import diagnoses
+from . import diagnoses, directions
 from . import scribe_review as sr
 
 BLOCKING_KINDS = {"uncertain", "contradiction", "unsupported", "laterality"}
@@ -73,6 +73,21 @@ def _unchanged_keys(final_list, ai_list, label, same) -> set:
     return out
 
 
+def _unchanged_meds(final_list, ai_list) -> set:
+    """The same for medications, but a drug's lines count together: "four times a day" was complete only as long as the second line,
+    "then twice a day", stood below it. Changing, adding or deleting one line of a drug has all its lines judged again."""
+    keep = _unchanged_keys(final_list, ai_list, lambda m: m.name, _same_med)
+    def line(m): return sr.words(m.name), m.eye, sr.words(m.sig)
+    pairs = {}
+    for whole in (final_list, ai_list):
+        taken = {}
+        for m in whole:
+            pairs.setdefault(sr.item_key(m.name, taken), m.name)
+    names = {m.name for m in [*final_list, *ai_list]}
+    moved = [n for n in names if sorted(line(m) for m in final_list if directions.same_drug(m.name, n)) != sorted(line(m) for m in ai_list if directions.same_drug(m.name, n))]
+    return {k for k in keep if not any(directions.same_drug(pairs[k], n) for n in moved)}
+
+
 def _fields_unchanged(issues, keys, family) -> list[dict]:
     return [i for i in issues if i["field"][len(family) + 1:-1] not in keys]
 
@@ -87,7 +102,7 @@ def replaced_fields(ai, *, medications, orders, billing, follow_up) -> set[str]:
             ("orders", ai.orders, orders, lambda o: o.title, _same_order),
             ("procedures", ai.billing.procedures, billing.procedures, lambda c: c.code + " " + "-".join(c.modifiers), _same_line),
             ("diagnostics", ai.billing.diagnostics, billing.diagnostics, lambda c: c.code + " " + "-".join(c.modifiers), _same_line)):
-        keep, taken = _unchanged_keys(final_list, ai_list, label, same), {}
+        keep, taken = _unchanged_meds(final_list, ai_list) if family == "medications" else _unchanged_keys(final_list, ai_list, label, same), {}
         for a in ai_list:
             k = sr.item_key(label(a), taken)
             if k not in keep:
@@ -106,7 +121,7 @@ def review_lists(ai, *, medications, orders, billing, follow_up, transcript: str
     Returns the items (see module doc), most urgent first. Pure and deterministic."""
     out: list[dict] = []
     # medications
-    same = _unchanged_keys(medications, ai.medications, lambda m: m.name, _same_med)
+    same = _unchanged_meds(medications, ai.medications)
     for i in _fields_unchanged(sr.medication_issues(medications, transcript), same, "medications"):
         out.append(_item(i, edited=True))
     # a drafted medication the dictation clearly started that the final list no longer has: information only

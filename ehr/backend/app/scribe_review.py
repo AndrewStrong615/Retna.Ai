@@ -442,14 +442,14 @@ FREQ = re.compile(
     r"(?P<dur>\bfor (?P<dn>\d+|\w+) (?P<du>days?|weeks?|months?))|(?P<dose>\b(?P<don>\d+|one|two|a) drops?\b)", re.I)
 
 
-CONC = re.compile(r"(\d+(?:\.\d+)?)\s*(percent|%|mg/ml|mg|mcg|units?)", re.I)
+CONC = re.compile(r"(\d+(?:\.\d+)?)\s*(percent|%|mg/ml|milligrams?|mg|mcg|units?)", re.I)
 ROUTES = (("drops", re.compile(r"\b(?:drops?|gtts?|eye ?drops?)\b", re.I)), ("ointment", re.compile(r"\b(?:ointment|oint)\b", re.I)),
           ("oral", re.compile(r"\b(?:oral|po|by mouth|tablets?|pills?|capsules?)\b", re.I)),
           ("injection", re.compile(r"\b(?:injection|injected|intravitreal|subconjunctival)\b", re.I)))
 
 
 def concentrations(text: str) -> set[str]:
-    return {f"{float(m.group(1)):g}{'%' if m.group(2).lower() in ('percent', '%') else m.group(2).lower()}" for m in CONC.finditer(text)}
+    return {f"{float(m.group(1)):g}{'%' if m.group(2).lower() in ('percent', '%') else 'mg' if m.group(2).lower().startswith('milli') else m.group(2).lower()}" for m in CONC.finditer(text)}
 
 
 def routes(text: str) -> set[str]:
@@ -515,7 +515,9 @@ def medication_issues(meds, transcript: str) -> list[dict]:
     kind, field ("medications[<key>]"), code (machine name of the discrepancy), message, bound (the values it is about)."""
     out, taken = [], {}
     sents = [transcript[s:e] for s, e in sentences(transcript)]
-    for m in meds:
+    from .directions import lost, only_other_words                      # here, not at the top: directions imports this module
+    gone = lost(meds, transcript)
+    for at, m in enumerate(meds):
         field = f"medications[{item_key(m.name, taken)}]"
         base = {"drug": m.name, "eye": m.eye, "directions": m.sig}
 
@@ -540,12 +542,15 @@ def medication_issues(meds, transcript: str) -> list[dict]:
                 add("uncertain", "eye_not_dictated", f"{m.name}: no eye in the dictation, filed as {m.eye}")
         said_all = " ".join(mine)
         said, filed = sig_tokens(said_all), sig_tokens(m.sig)
-        if filed - said:
+        new = filed - said
+        if new and not (len(new) == 1 and not next(iter(new)).endswith("drop") and only_other_words(m.sig, said_all)):      # "BID" for "every twelve hours"
             add("contradiction", "directions_mismatch",
-                f"{m.name}: filed directions \"{m.sig}\" differ from the dictation \"{quote}\" ({', '.join(sig_phrase(t) for t in sorted(filed - said))} not dictated)",
-                dictated=quote)
+                f"{m.name}: filed directions \"{m.sig}\" differ from the dictation \"{quote}\" ({', '.join(sig_phrase(t) for t in sorted(new))} not dictated)"
+                + (f". Also, {gone[at]['message']}" if at in gone else ""), dictated=quote, **({"lines": gone[at]["lines"], "lost": gone[at]["message"]} if at in gone else {}))
+        elif at in gone:
+            add("contradiction", "directions_lost", f"{m.name}: {gone[at]['message']}", dictated=gone[at]["quote"], lines=gone[at]["lines"])
         fc, dc = concentrations(f"{m.name} {m.sig}"), concentrations(said_all)
-        if fc - dc:
+        if fc - dc and not only_other_words(" ; ".join(x[0] for x in CONC.finditer(f"{m.name} {m.sig}")), said_all):               # "1000 mg" for "one gram"
             add("contradiction", "concentration_mismatch",
                 f"{m.name}: filed strength {', '.join(sorted(fc))}, dictation says {', '.join(sorted(dc)) or 'no strength'}", dictated=quote)
         fr, dr = routes(f"{m.name} {m.sig}"), routes(said_all)

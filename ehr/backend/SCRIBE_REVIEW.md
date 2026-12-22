@@ -144,7 +144,7 @@ Behaviour that matters for the signing transaction:
 
 | List | Discrepancy codes (`issue`) |
 |---|---|
-| medication | `not_in_dictation`, `eye_mismatch` (OD/OS/OU against the sentence naming it), `eye_missing`, `eye_not_dictated`, `directions_mismatch` (frequency/duration words not dictated; directions copied from another drug), `concentration_mismatch`, `route_mismatch` (drops/ointment/oral...), `stopped_in_dictation`, `instruction_reversed`, `reported_use` |
+| medication | `not_in_dictation`, `eye_mismatch` (OD/OS/OU against the sentence naming it), `eye_missing`, `eye_not_dictated`, `directions_mismatch` (frequency/duration words not dictated; directions copied from another drug), `directions_lost` (dictated schedule, length, taper or strength missing from the line, `directions.py`), `concentration_mismatch`, `route_mismatch` (drops/ointment/oral...), `stopped_in_dictation`, `instruction_reversed`, `reported_use` |
 | order | `not_in_dictation`, `already_done` (history or done earlier today), `eye_mismatch` (also OU against one dictated eye) |
 | procedure / test billed | `not_done_today` (history, plan, refused), `not_in_dictation`, `eye_mismatch` (RT/LT/50 against the dictated side); "mild/conjunctival injection" is redness, not 67028 |
 | follow-up | interval not dictated, or corrected later in the dictation (only when the physician changed it) |
