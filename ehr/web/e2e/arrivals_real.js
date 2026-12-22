@@ -93,6 +93,30 @@ async function apiLogin(seeded) {
   await qr.locator('text=seen, ready for checkout').waitFor();
   check((await api('/encounters', { token: tech })).filter((x) => x.patient_id === Q.patient_id).length === 1, 'a patient seen before check-in gets no second chart');
 
+  // an interpreter asked for at registration is named wherever someone meets or books the patient
+  const chip = (pg, at) => pg.locator(at).locator('[data-testid=language]:has-text("Interpreter needed: Spanish")').first().waitFor();
+  await fd.click('button:has-text("+ Book appointment")'); await fd.click('button:has-text("New patient")');
+  await fd.getByLabel('Last name').fill(last + 'z'); await fd.getByLabel('Date of birth').fill('1960-01-01');
+  await fd.getByLabel('Preferred language').fill('Spanish'); await fd.getByLabel('Interpreter').selectOption('true');
+  await fd.getByLabel('First name').fill('Luz');
+  await fd.click('button:text-is("Register")'); await chip(fd, '.card h2');
+  await fd.fill('input[type=datetime-local]', ymd(0) + 'T23:25'); await fd.click('.card button.primary:text-is("Book")');
+  // registered a second time by mistake: the chart on file is offered with its interpreter
+  await fd.click('button:has-text("+ Book appointment")'); await fd.click('button:has-text("New patient")');
+  await fd.getByLabel('First name').fill('Luz'); await fd.getByLabel('Last name').fill(last + 'z'); await fd.getByLabel('Date of birth').fill('1960-01-01');
+  await fd.click('button:text-is("Register")'); await chip(fd, '.alert.warn'); await fd.click('button:text-is("Use this chart")'); await chip(fd, '.card h2'); await fd.click('.ph button:text-is("Close")');
+  const zr = fd.locator('tr', { hasText: last + 'z' }); await chip(fd, `tr:has-text("${last}z")`);
+  await zr.locator('button:has-text("Check in")').click(); await fd.waitForSelector('text=Sent to the technician');
+  const z = (await api('/encounters', { token: tech })).find((x) => x.last_name === last + 'z');
+  await doc.goto(WEB + '/worklist'); await chip(doc, `[data-testid=wl-row]:has-text("${last}z")`);
+  await doc.goto(WEB + '/visit?id=' + z.encounter_id); await chip(doc, 'body');
+  const tp = await signIn('technician@demo.example'); await tp.goto(WEB + '/intake?id=' + z.encounter_id); await chip(tp, '.who2p');
+  if (process.env.E2E_SHOTS) for (const [k, pg] of [['schedule', fd], ['intake', tp], ['visit', doc]]) await pg.screenshot({ path: `${process.env.E2E_SHOTS}/language-${k}.png` });
+  await tp.goto(WEB + '/patient?id=' + z.patient_id); await chip(tp, '.tags'); await tp.click('button:has-text("Edit details")');
+  check(await tp.getByLabel('Preferred language').inputValue() === 'Spanish', 'the interpreter is named on the schedule, worklist, visit, intake and chart');
+  await tp.getByLabel('Interpreter').selectOption('false'); await tp.click('.box button.primary:text-is("Save")'); await tp.waitForSelector('text=Language: Spanish, no interpreter needed');
+  check((await api(`/patients/${z.patient_id}`, { token: desk })).needs_interpreter === false, 'the technician can correct it on the chart');
+
   // the other way round: checked in already, then the doctor searches the patient under Walk-in
   const me = await doc.evaluate(async () => (await (await fetch('/api/auth/me', { headers: { authorization: 'Bearer ' + sessionStorage.getItem('token') } })).json()).user_id);
   const b = await api('/appointments?confirm_second=true', { token: desk, body: { patient_id: P.patient_id, provider_id: me, starts_at: ymd(0) + 'T23:40:00Z', reason: 'second doctor' } });

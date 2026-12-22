@@ -29,7 +29,7 @@ const PROVIDER = "u-provider";
 //      (made by hand in this browser) is skipped, so nothing is duplicated or overwritten.
 // Production never runs this file: it is the in-browser backend of NEXT_PUBLIC_DEMO=1 only.
 type Hist = { days: number; reason: string; findings: Row; codes?: [string, string, string][]; secs?: number };
-type Pt = { id: string; first: string; last: string; dob: string; sex: string; insured?: boolean;
+type Pt = { id: string; first: string; last: string; dob: string; sex: string; insured?: boolean; language?: string; needs_interpreter?: boolean;
   allergies?: [string, string, string][]; meds?: [string, string, string][]; problems?: [string, string, string][]; history?: Hist[] };
 const PATIENTS: Pt[] = [
   { id: "p0", first: "Ada", last: "Synthetic", dob: "1957-03-14", sex: "F", allergies: [["sulfa", "rash", "moderate"]],
@@ -69,7 +69,7 @@ const PATIENTS: Pt[] = [
         assessment_text: "Visually significant cataract OD", plan_text: "phaco + IOL OD scheduled; post-op day 1 visit" } }] },
   { id: "p7", first: "Ivy", last: "Mockley", dob: "1945-12-11", sex: "F", meds: [["timolol 0.5%", "OU", "1 drop twice daily"]],
     problems: [["H40.013", "Open angle with borderline findings, low risk", "OU"]] },
-  { id: "p8", first: "Lena", last: "Sampleton", dob: "1964-02-18", sex: "F" },
+  { id: "p8", first: "Lena", last: "Sampleton", dob: "1964-02-18", sex: "F", language: "Spanish", needs_interpreter: true },
   { id: "p9", first: "Omar", last: "Testwell", dob: "1951-07-07", sex: "M", allergies: [["povidone-iodine", "skin irritation", "mild"]],
     meds: [["AREDS2 vitamins", "NA", "twice daily"], ["faricimab 6 mg intravitreal", "OD", "every 8 weeks in clinic"], ["apixaban 5 mg", "NA", "twice daily"]],
     problems: [["H35.3211", "Exudative AMD with active CNV", "OD"], ["H35.3122", "Nonexudative AMD, intermediate dry stage", "OS"], ["I48.91", "Atrial fibrillation", "NA"]],
@@ -98,7 +98,7 @@ const todayAt = (min: number, k: number) => new Date(Math.min(Math.max(Date.now(
 
 function addPatient(db: Db, p: Pt) {
   if (db.patients.some((x) => x.patient_id === p.id)) return;
-  db.patients.push({ patient_id: p.id, first_name: p.first, last_name: p.last, dob: p.dob, sex: p.sex, phone: `214-555-01${p.id.slice(1).padStart(2, "0")}`,
+  db.patients.push({ patient_id: p.id, first_name: p.first, last_name: p.last, dob: p.dob, sex: p.sex, language: p.language ?? null, needs_interpreter: p.needs_interpreter ?? null, phone: `214-555-01${p.id.slice(1).padStart(2, "0")}`,
     insurance_payer_id: "DEMO-PAYER", insurance_member_id: p.insured === false ? null : "M-000-" + p.first, created_at: now() });
   const old = (d: number) => addDays(-d).toISOString();
   for (const [substance, reaction, severity] of p.allergies ?? [])
@@ -366,7 +366,7 @@ const task = (db: Db, pid: string, eid: string | null, kind: string, title: stri
   db.tasks.push({ task_id: uid(), patient_id: pid, encounter_id: eid, kind, title, eye, role, due_on: due, status: "open", created_at: now(), detail, urgent });
 // an appointment that carries no open follow-up yet
 const free = (db: Db, a: Row) => !db.recalls.some((r) => r.recall_id === a.recall_id && ["due", "scheduled"].includes(r.status));
-const withName = (db: Db, r: Row): Row => { const p = db.patients.find((x) => x.patient_id === r.patient_id)!; return { ...r, first_name: p.first_name, last_name: p.last_name, dob: p.dob }; };
+const withName = (db: Db, r: Row): Row => { const p = db.patients.find((x) => x.patient_id === r.patient_id)!; return { ...r, first_name: p.first_name, last_name: p.last_name, dob: p.dob, language: p.language ?? null, needs_interpreter: p.needs_interpreter ?? null }; };
 
 // as LATE_AFTER in backend/app/main.py: [days between the visit and the return, the last day it can wait]
 const waits = (db: Db, r: Row): [number, string] => {
@@ -425,6 +425,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const [last, first = ""] = s.split(",").map((x) => x.trim());
     return db.patients.filter((x) => x.last_name.toLowerCase().startsWith(last) && x.first_name.toLowerCase().startsWith(first));
   }
+  if (p[0] === "patients" && body?.language != null && !(body.language = String(body.language).trim())) fail("language: is empty or only whitespace", 422);
+  if (p[0] === "patients" && body?.needs_interpreter != null) body.needs_interpreter = String(body.needs_interpreter) === "true";   // a form sends text
   if (p[0] === "patients" && p.length === 1 && method === "POST") {
     need(role, "frontdesk", "provider", "technician", "admin");
     const same = db.patients.filter((x) => x.last_name.toLowerCase() === String(body.last_name).toLowerCase() && x.dob === body.dob);
@@ -443,7 +445,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       tasks: db.tasks.filter((t) => t.patient_id === p[1]), claims: db.claims.filter((c) => ids.has(c.encounter_id)) };
   }
   if (p[0] === "balances" || p[2] === "account" || p[2] === "payments" || p[0] === "payments") need(role, "frontdesk", "biller", "admin");
-  if (p[0] === "balances") return db.patients.map((x) => ({ ...account(db, x.patient_id), first_name: x.first_name, last_name: x.last_name, phone: x.phone }))
+  if (p[0] === "balances") return db.patients.map((x) => ({ ...account(db, x.patient_id), first_name: x.first_name, last_name: x.last_name, phone: x.phone, language: x.language, needs_interpreter: x.needs_interpreter }))
     .filter((x) => Number(x.balance)).sort((a, b) => String(a.owed_since).localeCompare(String(b.owed_since)));
   if (p[0] === "patients" && p[2] === "account") { pat(p[1]); return account(db, p[1]); }
   if ((p[0] === "patients" && p[2] === "payments") || (p[0] === "payments" && p[2] === "void")) {

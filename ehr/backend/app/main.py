@@ -368,6 +368,8 @@ class Demographics(BaseModel):
     state: str | None = Field(None, max_length=2)
     zip: str | None = Field(None, max_length=10)
     emergency_contact: str | None = Field(None, max_length=200)
+    language: required_text(1, 60) | None = None   # preferred language; None = not asked
+    needs_interpreter: bool | None = None
     insurance_payer_id: str | None = None
     insurance_member_id: str | None = None
 
@@ -383,7 +385,7 @@ def create_patient(body: PatientIn, confirm_new: bool = False, conn=conn_for):
     """Register. Same last name + date of birth already on file -> 409 with the possible matches,
     so the front desk picks the existing chart instead of making a duplicate (confirm_new=true overrides)."""
     if not confirm_new:
-        same = conn.execute("SELECT patient_id, first_name, last_name, dob FROM patients "
+        same = conn.execute("SELECT patient_id, first_name, last_name, dob, language, needs_interpreter FROM patients "
                             "WHERE lower(last_name) = lower(%s) AND dob = %s", (body.last_name, body.dob)).fetchall()
         if same:
             audit.read(conn, "patients", same, "patient_id")
@@ -755,7 +757,7 @@ PATIENT_LEFT = (f"({LEFT_UNSEEN} AND e.intake_done_at IS NULL AND NOT EXISTS (SE
 def list_encounters(day: dt.date | None = None, conn=conn_for):
     """Worklist: one day's encounters (default today) with patient names. Cancelled ones, and empty ones of
     patients who left unseen, are in the chart only."""
-    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, {LEFT_UNSEEN} AS left_unseen FROM encounters e "
+    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, {LEFT_UNSEEN} AS left_unseen FROM encounters e "
                         "JOIN patients p USING (patient_id, clinic_id) "
                         "WHERE e.date_of_service = coalesce(%s, current_date) AND e.status <> 'cancelled' "
                         f"AND NOT {PATIENT_LEFT} ORDER BY e.created_at",
@@ -772,7 +774,7 @@ def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_f
     """The physician's own visits from earlier days that were never signed, oldest first. The worklist above is one day
     only, so without this a visit left open overnight is on nobody's screen. Visits of a physician who can no longer sign
     (account closed, or another role now) are shown to every physician, with that name (`physician_gone`)."""
-    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, {LEFT_UNSEEN} AS left_unseen, "
+    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, {LEFT_UNSEEN} AS left_unseen, "
                         "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) AS note_started, "
                         f"CASE WHEN {GONE} THEN u.full_name END AS physician_gone "
                         "FROM encounters e JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id "
@@ -785,7 +787,7 @@ def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_f
 
 @app.get("/encounters/{encounter_id}", dependencies=[Depends(auth.require_role(*CLINICAL))])
 def get_encounter(encounter_id: UUID, conn=conn_for):
-    e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob, u.full_name AS cancelled_by_name FROM encounters e "
+    e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, u.full_name AS cancelled_by_name FROM encounters e "
                      "JOIN patients p USING (patient_id, clinic_id) LEFT JOIN users u ON u.user_id = e.cancelled_by "
                      "WHERE encounter_id = %s",
                      (encounter_id,)).fetchone()
@@ -1303,7 +1305,7 @@ def list_tasks(role: str | None = None, status: Literal["open", "done", "cancell
     another role's queue (e.g. to rebalance work)."""
     if role and role != user["role"] and user["role"] != "admin":
         raise HTTPException(403, "you can only see your own role's queue")
-    rows = conn.execute("SELECT t.*, p.first_name, p.last_name FROM tasks t LEFT JOIN patients p USING (patient_id, clinic_id) "
+    rows = conn.execute("SELECT t.*, p.first_name, p.last_name, p.language, p.needs_interpreter FROM tasks t LEFT JOIN patients p USING (patient_id, clinic_id) "
                         "WHERE t.role = %s AND t.status = %s ORDER BY t.urgent DESC, coalesce(t.due_on, t.created_at::date), t.created_at",
                         (role or user["role"], status)).fetchall()
     audit.read(conn, "patients", [r for r in rows if r["patient_id"]], "patient_id")
@@ -1348,7 +1350,7 @@ def overlooked(conn=conn_for):
     a quarter of the interval past the due date (at most 30 days); one wanted within 3 days counts as urgent, like an order."""
     today = db.today(conn)
     rows = [t for t in conn.execute(
-        "SELECT t.task_id, t.patient_id, t.kind, t.title, t.eye, t.role, t.urgent, t.due_on, t.created_at, t.detail, p.first_name, p.last_name, "
+        "SELECT t.task_id, t.patient_id, t.kind, t.title, t.eye, t.role, t.urgent, t.due_on, t.created_at, t.detail, p.first_name, p.last_name, p.language, p.needs_interpreter, "
         "coalesce(t.due_on, t.created_at::date) AS since FROM tasks t JOIN patients p USING (patient_id, clinic_id) "
         "WHERE t.status = 'open' AND t.role <> 'provider' AND t.kind IN ('order', 'referral', 'rx', 'clinical') AND coalesce(t.due_on, t.created_at::date) < current_date "
         "ORDER BY t.urgent DESC, since, t.created_at").fetchall() if (today - t["since"]).days > overlooked_after(t)]
@@ -1358,7 +1360,7 @@ def overlooked(conn=conn_for):
         "SELECT r.recall_id, r.patient_id, 'recall' AS kind, 'Return visit not booked: ' || coalesce(r.reason, 'follow-up') AS title, NULL AS eye, "
         "'frontdesk' AS role, r.due_on - e.date_of_service <= 3 AS urgent, r.due_on, r.created_at, concat_ws(' · ', p.phone, "
         "(SELECT 'has an appointment on ' || min(a.starts_at)::date || ', not booked for this' FROM appointments a WHERE a.patient_id = r.patient_id "
-        "AND a.status = 'scheduled' AND a.starts_at::date >= current_date HAVING count(*) > 0)) AS detail, p.first_name, p.last_name, "
+        "AND a.status = 'scheduled' AND a.starts_at::date >= current_date HAVING count(*) > 0)) AS detail, p.first_name, p.last_name, p.language, p.needs_interpreter, "
         "r.due_on AS since FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p ON p.patient_id = r.patient_id "
         f"WHERE {LATE_AFTER} < current_date "
         "AND (r.status = 'due' OR r.status = 'scheduled' AND NOT EXISTS (SELECT 1 FROM appointments a LEFT JOIN encounters v ON v.encounter_id = a.encounter_id "
@@ -1740,7 +1742,7 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, conn
     doctor has to finish it). 12 hours old, so no time zone calls today past."""
     rows = conn.execute(
         "SELECT a.*, a.starts_at::date - current_date AS days_away, "   # the clinic's day, not the browser's
-        "p.first_name, p.last_name, p.dob, el.active AS insurance_active, el.copay, "
+        "p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, el.active AS insurance_active, el.copay, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
         "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id) AS note_started "
         "FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
@@ -1969,7 +1971,7 @@ def list_recalls(status: Literal["due", "scheduled", "done", "closed"] = "due", 
     With what is needed to act: phone, the last booking and what became of it, and an upcoming appointment of the same
     patient that was booked without naming this follow-up."""
     rows = conn.execute(
-        f"SELECT r.*, CASE WHEN e.encounter_id IS NOT NULL THEN {LATE_AFTER} END AS late_after, p.first_name, p.last_name, p.phone, last.status AS last_status, last.starts_at AS last_starts_at, "
+        f"SELECT r.*, CASE WHEN e.encounter_id IS NOT NULL THEN {LATE_AFTER} END AS late_after, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter, last.status AS last_status, last.starts_at AS last_starts_at, "
         "(SELECT user_id FROM users u WHERE u.role = 'provider' AND u.disabled_at IS NULL AND u.user_id IN "
         "  (last.provider_id, e.provider_id) ORDER BY u.user_id = last.provider_id DESC LIMIT 1) AS provider_id, nxt.appointment_id AS other_appointment_id, "
         "nxt.starts_at AS other_starts_at, nxt.reason AS other_reason "

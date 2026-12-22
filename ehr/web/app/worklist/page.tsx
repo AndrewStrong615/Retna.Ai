@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, role, type Role } from "@/lib/api";
 import { DemoReset, Shell } from "@/components/Shell";
 import { saidNone } from "@/components/ChartLists";
+import { LanguageChip } from "@/components/Language";
 import { PatientPicker } from "@/components/PatientPicker";
 import { shortcutBlocked } from "@/lib/keys";
 import { ageOf, clock, minsSince, span } from "@/lib/time";
@@ -110,7 +111,7 @@ export default function Worklist() {
             <button key={e.encounter_id} className="li" onClick={() => open(e)} data-testid="unsigned-row">
               <span className="tm" title="Visit date">{new Date(String(e.date_of_service).slice(0, 10) + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric" })}</span>
               <span className="who"><b>{e.last_name}, {e.first_name}</b>{ageOf(e.dob) != null && <span className="m"> {ageOf(e.dob)}</span>}</span>
-              <span className="why m">{e.physician_gone && <span className="warn" data-testid="physician-gone">{e.physician_gone} can no longer sign: you can only cancel it · </span>}{e.chief_complaint || "no reason given"}</span>
+              <span className="why m"><LanguageChip p={e} /> {e.physician_gone && <span className="warn" data-testid="physician-gone">{e.physician_gone} can no longer sign: you can only cancel it · </span>}{e.chief_complaint || "no reason given"}</span>
               <span className="st"><span className="pill info">{e.note_started ? "note not signed" : e.left_unseen ? "left before being seen" : "no note yet"}</span></span>
               <span className="go" aria-hidden="true">›</span>
             </button>))}
@@ -146,7 +147,7 @@ export default function Worklist() {
                 <button className={"li" + (e === next ? " sel" : "") + (done(e) ? " dim" : "")} onClick={() => open(e)} data-testid="wl-row">
                   <span className="tm" title="Checked in">{clock(e.created_at)}</span>
                   <span className="who"><b>{e.last_name}, {e.first_name}</b>{a != null && <span className="m"> {a}</span>}</span>
-                  <span className="why m">{e.chief_complaint || "no reason given"}</span>
+                  <span className="why m"><LanguageChip p={e} /> {e.chief_complaint || "no reason given"}</span>
                   <span className="st">
                     <span className={"pill " + (st === "ready for doctor" ? "ok" : st === "waiting for intake" ? "info" : "")}>{st}</span>
                     <span className={"w" + (w != null && w >= LONG_WAIT ? " long" : "")}>
@@ -202,7 +203,7 @@ function NextCard({ e, tech, refresh, onOpen }: { e: any; tech: boolean; refresh
       <div className="nc-main">
         <small>{tech ? "Next for intake" : "Next"}{w != null && <> · <span className={w >= LONG_WAIT ? "long" : ""}>{tech ? "arrived" : "ready"} {span(w)} ago</span></>}</small>
         <h2><button className="nc-name" onClick={onOpen}>{e.last_name}, {e.first_name}</button>{a != null && <span className="m">{a} y</span>}</h2>
-        <p className="nc-why">{e.chief_complaint || "No reason given"}{prev && <span className="m"> · last visit {new Date(String(prev.date_of_service).slice(0, 10) + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}{prev.assessment_text ? `: ${prev.assessment_text}` : ""}</span>}</p>
+        <p className="nc-why"><LanguageChip p={e} /> {e.chief_complaint || "No reason given"}{prev && <span className="m"> · last visit {new Date(String(prev.date_of_service).slice(0, 10) + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}{prev.assessment_text ? `: ${prev.assessment_text}` : ""}</span>}</p>
         {!tech && <div className="nc-facts" aria-live="polite" data-encounter={d ? id : undefined}>
           {!d ? (failed ? <span className="fact miss" data-testid="nc-error">Could not load intake details. <button className="link" onClick={fetchNow}>Retry</button></span>
             : <span className="m">Loading intake…</span>) : <>

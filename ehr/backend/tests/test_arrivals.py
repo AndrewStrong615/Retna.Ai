@@ -158,3 +158,26 @@ def test_moving_keeps_the_reason_and_the_follow_up(env, h, pid):
     # a missed day is never moved away: it has to be answered first
     old = book(c, h, pid, -3)
     assert move(f"/appointments/{old['appointment_id']}", 3).status_code == 409
+
+
+def test_language_and_interpreter_reach_everyone_who_meets_the_patient(env, h):
+    c = env["client"]
+    reg = lambda **b: c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Luz", "last_name": "Idioma", "dob": "1960-01-01", **b})
+    assert reg().json()["needs_interpreter"] is None                                   # not asked is not "no"
+    assert reg(language="  ").status_code == 422 and reg(language="x" * 61).status_code == 422
+    p = reg(language=" Spanish ", needs_interpreter=True).json()
+    has = lambda row: (row["language"], row["needs_interpreter"]) == ("Spanish", True)
+    assert has(p)
+    mine = lambda rows: next(r for r in rows if r["patient_id"] == p["patient_id"])
+    a = c.post("/appointments", headers=h["frontdesk"], json={"patient_id": p["patient_id"], "provider_id": c.get("/providers", headers=h["frontdesk"]).json()[0]["user_id"],
+                                                              "starts_at": dt.datetime.now(dt.timezone.utc).isoformat()}).json()
+    assert has(mine(c.get("/appointments", headers=h["frontdesk"]).json()))
+    eid = c.post(f"/appointments/{a['appointment_id']}/check-in", headers=h["frontdesk"]).json()["encounter"]["encounter_id"]
+    assert has(mine(c.get("/encounters", headers=h["technician"]).json())) and has(c.get(f"/encounters/{eid}", headers=h["provider"]).json())
+    c.post(f"/appointments/{a['appointment_id']}/status", headers=h["frontdesk"], json={"status": "left"})
+    assert has(mine(c.get("/recalls", headers=h["frontdesk"]).json()))                 # whoever phones them knows first
+    assert c.patch(f"/patients/{p['patient_id']}", headers=h["technician"], json={"needs_interpreter": False}).json()["language"] == "Spanish"
+    dup = c.post("/patients", headers=h["frontdesk"], json={"first_name": "Luz", "last_name": "Idioma", "dob": "1960-01-01"}).json()["detail"]["possible_duplicates"]
+    assert "Spanish" in [d["language"] for d in dup]
+    gone = c.patch(f"/patients/{p['patient_id']}", headers=h["technician"], json={"language": None, "needs_interpreter": None}).json()
+    assert gone["language"] is None and gone["needs_interpreter"] is None              # back to "not asked"

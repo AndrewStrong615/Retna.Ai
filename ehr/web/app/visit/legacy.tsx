@@ -15,6 +15,7 @@ import { useReturn } from "@/lib/useReturn";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { MEASURED, newerChart } from "@/lib/encounter/model";
+import { LanguageChip } from "@/components/Language";
 import { saidNone } from "@/components/ChartLists";
 import { ImagingPanel } from "@/components/Imaging";
 import { CancelledView, CancelVisit, CLOSED } from "@/components/CancelVisit";
@@ -451,7 +452,7 @@ export default function Visit() {
           <div>
             <h1 style={{ margin: 0 }}>{enc.last_name}, {enc.first_name}</h1>
             <span className="muted">DOB {enc.dob} · ID {String(enc.patient_id).slice(0, 8)} · {enc.date_of_service} · {enc.chief_complaint ?? "no reason given"} </span>
-            <span className={"pill " + (open ? (enc.intake_done_at ? "ok" : "warn") : "")}>{open ? (enc.intake_done_at ? "intake complete" : "intake not finished") : enc.status}</span>
+            <span className={"pill " + (open ? (enc.intake_done_at ? "ok" : "warn") : "")}>{open ? (enc.intake_done_at ? "intake complete" : "intake not finished") : enc.status}</span> <LanguageChip p={enc} />
           </div>
           {open && me === "provider" && <div className={"timer " + (secs < 60 ? "ok" : "warn")} title="Your time on this visit (only while the page is visible)">{mmss(secs)}</div>}
         </div>
