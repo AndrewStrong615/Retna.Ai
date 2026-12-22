@@ -169,6 +169,22 @@ const FAKE_EARS = () => {
     await page.waitForSelector('[data-testid=amb-ended]'); await page.click('[data-testid=amb-dictate]');
     await page.waitForFunction((t) => document.querySelector('#tx').value === t, extra, { timeout: 8000 });
     check(!/dry eye/.test(await item.innerText()), 'the recording discarded: its words leave the page, only the typed ones stay');
+
+    // ---- 6. a running microphone keeps its Stop button; a conversation that replaces a dictated note keeps the dictated words; the session ends: the chart goes
+    const K = await visit();
+    await page.goto(`${WEB}/visit?id=${K}`); await page.click('[data-testid=amb-dictate]'); await page.click('[data-testid=dict-toggle]');
+    await page.waitForFunction(() => /^Stop/.test(document.querySelector('[data-testid=dict-toggle]').textContent));
+    check(await page.locator('[data-testid=amb-back]').isDisabled(), 'while dictating the page does not change to conversation mode, which has no Stop for this microphone');
+    await page.click('[data-testid=dict-toggle]'); await page.waitForSelector('[data-testid=amb-back]:not([disabled])');
+    await page.fill('#tx', 'Lens clear OU. Assessment: dry eye syndrome OU. Plan: start timolol twice a day in the left eye.'); await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=note]');
+    await page.waitForTimeout(1500); await page.click('[data-testid=amb-back]'); await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
+    await page.click('[data-testid=amb-speaker] button:has-text("Me")'); await page.evaluate(() => { window.__say = 'Cornea clear OU. Assessment: dry eye. Follow up in 3 months.'; }); await page.waitForTimeout(1300);
+    await page.click('[data-testid=amb-stop]'); await page.waitForSelector('[data-testid=amb-drafted]', { timeout: 20000 });
+    await item.waitFor(); check(/timolol/.test(await item.innerText()) && await page.locator('[data-testid=review-sign]').isDisabled(), 'the dictated note was replaced by one from a conversation: its words are asked about, not gone');
+    const L = await visit();
+    await page.goto(`${WEB}/visit?id=${L}`); await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
+    await api('/auth/logout-all', { method: 'POST', token: prov }); await page.waitForURL('**/?ended=1**', { timeout: 9000 });
+    check(!/Stack/.test(await page.innerText('body')), 'the session ended during a recording: the chart leaves the screen at once');
   } catch (x) {
     if (page) await page.screenshot({ path: SHOTS + '/ambient-stack-failed.png', fullPage: true }).catch(() => {});
     throw x;

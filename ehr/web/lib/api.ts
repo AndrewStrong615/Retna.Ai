@@ -15,6 +15,7 @@ export const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 // The static demo is built with trailing slashes (visit/index.html), so /visit?id=1 becomes /visit/?id=1.
 export const link = (path: string) => BASE + (DEMO ? path.replace(/^([^?]*[^/?])(\?|$)/, "$1/$2") : path);
 export const go = (path: string) => (location.href = link(path));
+export const leaveTo = (path: string) => { if (askLeave()) go(path); };   // a button that leads off a page where something may be unsaved
 
 export type Role = "provider" | "technician" | "frontdesk" | "biller" | "admin";
 
@@ -112,6 +113,16 @@ export function refreshSession(): Promise<boolean | null> {
   return refreshing!;
 }
 
+// Nobody is signed in any more: the chart leaves the screen at once, whatever is unsaved, and the sign-in page says so when something was.
+export function sessionEnded(): Promise<never> {
+  sessionStorage.removeItem("token");
+  const lost = wouldLose() ? "&lost=1" : "";
+  document.documentElement.dataset.covered = "Your session ended.";
+  leaveAnyway();
+  go("/?ended=1" + lost);
+  return new Promise(() => {});   // leaving the page
+}
+
 // Ask the server to end this session (or all of the user's sessions), then leave. The server removes the cookie.
 // What is on the page and not saved is asked about first, while "no" still keeps everything.
 export async function signOut(everywhere = false) {
@@ -153,13 +164,7 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     const fresh = retried ? false : newer || await refreshSession();
     if (fresh) return api<T>(path, opts, !newer);   // one retry after a refresh; asking again with a newer token does not use it up
     if (fresh === null) throw Object.assign(new Error("The server could not be reached. Try again shortly."), { status: 503 });
-    sessionStorage.removeItem("token");
-    // Nobody is signed in any more: the chart leaves the screen at once, whatever is unsaved. The sign-in page says so when something was.
-    const lost = wouldLose() ? "&lost=1" : "";
-    document.documentElement.dataset.covered = "Your session ended.";
-    leaveAnyway();
-    go("/?ended=1" + lost);
-    return new Promise<T>(() => {});   // leaving the page
+    return sessionEnded();
   }
   const data = await res.json().catch(() => null);
   if (!res.ok) {

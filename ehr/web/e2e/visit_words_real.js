@@ -161,9 +161,29 @@ async function apiLogin(seeded) {
     // "Make the note again" while dictating waits for the last words, however long they take
     await mic.click(); await page.waitForFunction(() => window.__micOn()); await page.waitForTimeout(1500); v = drafts(); await make.click(); await page.waitForTimeout(2500);
     check(drafts() === v && !await micOn(), '"make the note again" while dictating: it stops and waits for the last words');
+    check(await assessment.isDisabled(), 'meanwhile nothing can be typed into the note that is about to be replaced');
     last = await page.evaluate(() => window.__posts.at(-1)); await page.evaluate((id) => window.__hear(id, 'Start brimonidine OD twice daily.'), last);
     for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);
     check(/brimonidine/.test(psql(`SELECT transcript FROM notes WHERE encounter_id = '${E}' AND kind = 'ai_draft' ORDER BY version DESC LIMIT 1`)), 'and they are in the note');
+    // one short word right before Stop is sent too; silence is not (the model invents words for silence)
+    await page.waitForTimeout(1500); await fresh();
+    await page.evaluate(() => { window.AudioContext = class { sampleRate = 16000; destination = {}; createScriptProcessor() { return (window.__node = { connect() {}, disconnect() {} }); } createMediaStreamSource() { return { connect() {} }; } close() {} };
+      window.__sound = (level) => window.__node.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(4800).fill(level) } }); });
+    await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(0)); await mic.click(); await signable();
+    check(await posts() === 0, 'a third of a second of silence: nothing to write down');
+    await page.evaluate(() => { window.__node = null; }); await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(0.3)); await mic.click(); await page.waitForTimeout(200);
+    check(await posts() === 1 && await sign.isDisabled(), 'a third of a second of speech right before Stop is written down as well');
+    // a draft that failed: trying again asks about what was corrected meanwhile
+    if (isNew) {
+      leave = true; await fresh(); await page.route('**/process', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"synthetic failure"}' }));
+      await make.click(); await page.getByTestId('gen-failed').waitFor(); await page.unroute('**/process'); await assessment.fill('typed after the failure');
+      await page.getByTestId('gen-failed').locator('button').click(); await page.locator('[role=alertdialog]').waitFor();
+      check(await assessment.inputValue() === 'typed after the failure', '"Try again" after a failed draft asks before it replaces what was typed since');
+      await page.click('button:has-text("Keep my draft")'); await assessment.fill(before); await box.fill(await box.inputValue() + ' Uses a cane.'); await more.waitFor();
+      leave = false; asked.length = 0; await page.click('[data-testid=save-exit]'); await page.waitForTimeout(1500);
+      check(asked.join() === 'confirm' && page.url().includes(E), '"Save & exit" with words that no note holds asks, on an iPad too');
+      await out.click();
+    }
     leave = true; await page.waitForTimeout(1500);
     await page.clock.install(); await fresh(); await mic.click(); await page.waitForFunction(() => window.__micOn()); await page.evaluate(() => window.__ready()); await page.waitForTimeout(1500); await mic.click();
     check(await sign.isDisabled(), 'a speech engine that does not answer holds the signature');
@@ -200,7 +220,7 @@ async function apiLogin(seeded) {
     await blur(); asked.length = 0; await page.keyboard.press('k'); await page.waitForTimeout(400);
     check(asked.length === 1 && await page.inputValue('input[aria-label="Amendment"]') === 'half an amendment', 'so does K');
     // ---- the session ends while something is unsaved: the chart goes at once, without a question, and the sign-in page says what happened
-    await open(E).catch(() => {}); leave = true; await open(E); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note'); await box.fill(await box.inputValue() + ' One more word.'); await more.waitFor();
+    leave = true; await open(E); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note'); await box.fill(await box.inputValue() + ' One more word.'); await more.waitFor();
     leave = false; asked.length = 0; await api('/auth/logout-all', { method: 'POST', token: prov });
     await page.evaluate(() => window.dispatchEvent(new Event('focus'))); if (isNew) await page.fill('#f-plan_text', 'typed after the session ended'); else await page.locator('label:has-text("Plan") textarea').fill('typed after the session ended');
     await page.waitForURL('**/?ended=1**');

@@ -9,6 +9,14 @@ export function saidSince(transcript: string, made: string): string {
 }
 /** true: the dictation the note was made from was itself changed (not only added to). */
 export const changedSince = (transcript: string, made: string) => !!made.trim() && !!transcript.trim() && saidSince(transcript, made) === transcript.replace(/\s+/g, " ").trim();
+/** The words of the changed dictation from the first difference to the last: what the note does not hold ("" = words were only taken out). */
+export function reworded(transcript: string, made: string): string {
+  const now = transcript.trim().split(/\s+/), was = made.trim().split(/\s+/);
+  let a = 0, z = 0;
+  while (a < now.length && now[a] === was[a]) a++;
+  while (z < Math.min(now.length, was.length) - a && now[now.length - 1 - z] === was[was.length - 1 - z]) z++;
+  return now.slice(a, now.length - z).join(" ");
+}
 /** The dictation box when the note on screen is replaced by one the server made from `now`: words that are in no note yet stay, after the server's.
  *  now = "" with a note before: that dictation was erased on the server (a recording discarded, consent withdrawn), so only words added to it stay. */
 export function carry(transcript: string, made: string, now: string): string {

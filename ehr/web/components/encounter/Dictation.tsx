@@ -50,7 +50,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, recSecs }
       {confirm && <div className="banner2 warn" role="alertdialog" aria-label="Replace corrections?"><span>This makes a new draft and <b>replaces your {w.corrections} correction{w.corrections > 1 ? "s" : ""}</b>. Confirmations are cleared too.</span>
         <button className="primary" onClick={run} data-testid="confirm-restructure">Replace draft</button><button onClick={() => setConfirm(false)}>Keep my draft</button></div>}
       {w.gen.status === "failed" && <div className="banner2 bad" role="alert" data-testid="gen-failed"><span><b>The draft could not be made.</b> {w.gen.error} Your dictation is kept; nothing was saved.</span>
-        {w.gen.retryable !== false && <button className="primary" onClick={() => w.structure()}>Try again</button>}</div>}
+        {w.gen.retryable !== false && <button className="primary" onClick={run}>Try again</button>}</div>}
       {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Start again, or type below.</p>}
       {loading && <p className="muted small">First use downloads the speech model (about 80 MB), then it is cached. Audio is kept while it loads.</p>}
       <label htmlFor="tx" className="sr">Dictation text</label>

@@ -9,13 +9,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { DoneToday, SignedTreatments, TreatmentHistory } from "@/components/Treatments";
 import { afterLostAnswer, LOST, lostAnswer, signedText } from "@/lib/encounter/adapter";
 import * as dr from "@/lib/encounter/drafts";
-import { api, DEMO, errText, go, link, qs, role, type Role } from "@/lib/api";
+import { api, DEMO, errText, go, leaveTo, link, qs, role, type Role } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
 import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
 import { useReturn } from "@/lib/useReturn";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
-import { carry, changedSince, dropDiagnosis, MEASURED, newerChart, saidSince } from "@/lib/encounter/model";
+import { carry, changedSince, dropDiagnosis, reworded, MEASURED, newerChart, saidSince } from "@/lib/encounter/model";
 import { editProcedure } from "@/lib/encounter/treatments";
 import { LanguageChip } from "@/components/Language";
 import { saidNone } from "@/components/ChartLists";
@@ -502,10 +502,11 @@ export default function Visit() {
           <ul>{rescued.map((r) => <li key={r.field}>{r.field}: {r.value}</li>)}</ul>
           <button className="link" onClick={() => setRescued([])}>Dismiss</button></div>)}
       {next && <div className="alert ok row between"><span>Next ready: <b>{next.last_name}, {next.first_name}</b> {next.chief_complaint ?? ""}</span>
-        <button className="primary" onClick={() => go("/visit?id=" + next.encounter_id)}>Open next patient</button></div>}
+        <button className="primary" onClick={() => leaveTo("/visit?id=" + next.encounter_id)}>Open next patient</button></div>}
 
-      {/* While a signature is on its way the page is read-only (disabled fieldset): the note that is signed is the one that was reviewed. */}
-      <fieldset className="split" disabled={busy === "Signing..."} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      {/* While a signature is on its way the page is read-only (disabled fieldset): the note that is signed is the one that was reviewed.
+          So it is while a new draft is being made (or waits for the last dictated words): it would replace what is typed into this one meanwhile. */}
+      <fieldset className="split" disabled={!!busy || finishing} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         {/* Prepared context: from the chart, each item with its source and date */}
         <aside className="card">
           <h3>Problems</h3>
@@ -551,7 +552,7 @@ export default function Visit() {
               {dict.status === "loading" && <p className="muted">First use downloads the speech model (~80 MB), then it is cached. Keep talking; audio is kept while it loads.</p>}
               <textarea value={transcript} onChange={(e) => { if (!listening) tm.current.manual++; setTranscript(e.target.value); }} aria-label="Dictation"
                 placeholder="Speak naturally, e.g. Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
-              {more && !busy && <div className="alert warn" role="status" data-testid="more">{changedSince(transcript, made) ? <b>The dictation was changed after this note was made.</b> : <><b>Not in this note yet:</b> “{more}”</>} Press Re-structure to make the note again, or <button className="link" onClick={() => setTranscript(made)} data-testid="more-out">{changedSince(transcript, made) ? "keep the note as it is" : "leave these words out"}</button></div>}
+              {more && !busy && <div className="alert warn" role="status" data-testid="more">{changedSince(transcript, made) ? <><b>The dictation was changed after this note was made{reworded(transcript, made) ? ":" : "."}</b>{reworded(transcript, made) && ` “${reworded(transcript, made)}”`}</> : <><b>Not in this note yet:</b> “{more}”</>} Press Re-structure to make the note again, or <button className="link" onClick={() => setTranscript(made)} data-testid="more-out">{changedSince(transcript, made) ? "keep the note as it is" : "leave these words out"}</button></div>}
               {dict.partial && <p className="partial">{dict.partial}</p>}
               {busy && <p className="muted">{busy}</p>}
               {prov && !note && (

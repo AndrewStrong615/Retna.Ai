@@ -57,7 +57,7 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
     <section className="imaging" id="scans" aria-label="Imaging" data-testid="imaging">
       <div className="sechead"><h2>Imaging</h2><span className="muted small">{d ? `${studies.length} stud${studies.length === 1 ? "y" : "ies"}${today ? ` · ${today} this visit` : ""}` : ""}
         {/* taking pictures is the technician's page; the physician who has no technician opens the same one, in a tab of its own, so nothing here is lost */}
-        {open && <> · <a href={link(`/intake?id=${encounterId}#images`)} target="_blank" rel="noreferrer" data-testid="add-scans">Add scans</a></>}</span></div>
+        {open && role() === "provider" && <> · <a href={link(`/intake?id=${encounterId}#images`)} target="_blank" rel="noreferrer" data-testid="add-scans">Add scans</a></>}</span></div>
       {err && <p className="bad" role="alert">{err}</p>}
       {werr && <p className="bad" role="alert">Your dictated words could not be loaded for the scans: {werr} <button onClick={() => void loadWords()}>Try again</button></p>}
       {d && w && <ScanReads words={w} studies={d.studies} encounterId={encounterId} live={editable && note ? note.findings : undefined} treated={treated} reload={reload}

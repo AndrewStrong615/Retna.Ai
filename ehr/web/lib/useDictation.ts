@@ -94,8 +94,11 @@ export function useDictation(onCommit: (text: string) => void) {
   };
 
   const send = (commit: boolean) => {
-    const samples = flatten();
-    if (samples.length < RATE / 2) return;
+    let samples = flatten();
+    if (samples.length < RATE / 2) {   // too short to be heard as speech; a last word is lengthened with silence, but silence alone is not sent (the model invents words for it)
+      if (!commit || !samples.some((x) => Math.abs(x) > 0.02)) return;
+      const long = new Float32Array(RATE / 2); long.set(samples); samples = long;
+    }
     const id = ++seq.current;
     if (commit) {
       due.current.set(id, null); setWaiting(due.current.size); alarm();
@@ -125,7 +128,7 @@ export function useDictation(onCommit: (text: string) => void) {
       }, 1000);
     } catch (err: any) {
       if (mine !== run.current) return;
-      setError(err?.name === "NotAllowedError" ? "Microphone permission was denied." : "Microphone not available.");
+      setError(err?.name === "NotAllowedError" ? "microphone permission was denied" : "microphone not available");
       setStatus("error");
     }
   }, [getWorker]);

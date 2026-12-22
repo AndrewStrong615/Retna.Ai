@@ -4,7 +4,7 @@
 // scans, then the note with the scans under it. Beside it (below it on an upright tablet) the dictation, then what needs an answer.
 // Nothing is behind a drawer. All server decisions stay on the server (review items, laterality, coding, signing); this file only arranges what it returns.
 import { useEffect, useRef, useState } from "react";
-import { go, link } from "@/lib/api";
+import { leaveTo, link } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
 import { useEncounter } from "@/lib/encounter/useEncounter";
 import { Shell } from "@/components/Shell";
@@ -58,18 +58,21 @@ function Inner({ id }: { id: string }) {
   const listening = dict.status === "listening", live = listening || dict.status === "loading";
   useEffect(() => { w.setExternal([...amb.blockers, ...(dict.pending && w.note ? [{ id: "state:dictating", group: "state" as const, fix: "none" as const, message: live ? "You are dictating. Stop, then sign." : "Your last words are still being written down." }] : [])]); }, [blockKey, dict.pending, live, !!w.note]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [dictateInstead, setDictateInstead] = useState(false);
-  const ambientOn = amb.phase !== "off" && amb.phase !== "checking" && w.open && w.provider && !dictateInstead;
+  // a running microphone keeps its panel (and its Stop button) on the page: the conversation panel only takes over when nothing is being dictated
+  useEffect(() => { if (dict.pending) setDictateInstead(true); }, [dict.pending]);
+  const ambientOn = amb.phase !== "off" && amb.phase !== "checking" && w.open && w.provider && !dictateInstead && !dict.pending;
   const [recSecs, setRecSecs] = useState(0);
   const mid = useMedia("(min-width: 1100px)");
   const { tm, setListening } = w;
 
   useEffect(() => { setListening(listening); if (listening) { const c = tm.current; if (c.startAt && c.startMs == null) c.startMs = Math.round(performance.now() - c.startAt); const t = setInterval(() => setRecSecs((s) => s + 1), 1000); return () => clearInterval(t); } }, [listening]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const c = tm.current; if (dict.partial && c.startAt && c.partialMs == null) c.partialMs = Math.round(performance.now() - c.startAt); }, [dict.partial]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const start = () => { Object.assign(tm.current, { startAt: performance.now(), startMs: null, partialMs: null, stopAt: 0, finalMs: null }); dict.start(); };
+  const start = () => { Object.assign(tm.current, { startAt: performance.now(), startMs: null, partialMs: null, stopAt: 0, finalMs: null }); setFinishing(false); dict.start(); };
   const stop = () => { tm.current.stopAt = performance.now(); dict.stop(); };
   useEffect(() => { if (!w.open && live) dict.stop(); }, [w.open, live]);   // signed or cancelled elsewhere: nobody is dictating any more   // eslint-disable-line react-hooks/exhaustive-deps
   // "Finish" while recording: stop, let the last words arrive, then structure. When they cannot arrive, the panel says so and the physician decides.
   const finish = () => { stop(); setFinishing(true); };
+  useEffect(() => w.setHold(finishing), [finishing]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!finishing || dict.pending) return;
     setFinishing(false); if (dict.status !== "error") void w.structure();
@@ -96,7 +99,7 @@ function Inner({ id }: { id: string }) {
     : !ambientOn || ["idle", "discarded", "withdrawn"].includes(amb.phase) ? "" : amb.openHolds.length ? "The conversation may be about another patient, so its words are not used here."
     : amb.phase !== "stopped" || (amb.fromThis ? amb.changedSince : (amb.session?.transcript_revision ?? 0) > 0) ? "What was said in the conversation appears here once the note is made from it." : "";
   const dictation = ambientOn ? <AmbientPanel a={amb} onDictate={() => setDictateInstead(true)} />
-    : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} data-testid="amb-back">Back to conversation recording</button></p>}
+    : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} disabled={dict.pending} data-testid="amb-back">Back to conversation recording</button></p>}
       <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} /></>;
   const side = w.open && (w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;
@@ -110,7 +113,7 @@ function Inner({ id }: { id: string }) {
       {w.conflict && w.open && <ConflictBanner w={w} />}
       {w.staleSource && w.open && <div className="banner2 warn" role="status" data-testid="stale-source"><span><b>An earlier saved draft exists for an older AI version.</b> It was not applied to this newer draft. {w.staleSource.mine.length ? "It differed in: " + w.staleSource.mine.map((d) => `${d.field.replace(/_/g, " ")} (“${d.mine || "empty"}”)`).join("; ") + "." : ""}</span></div>}
       {w.sign.status === "signed" && <div className="banner2 ok" role="status" data-testid="signed-banner"><span><b>Signed.</b> {w.sign.claim} Your active time on this visit: {Math.floor(w.secs / 60)}:{String(w.secs % 60).padStart(2, "0")}.</span>
-        {w.next && <button className="primary" onClick={() => go("/visit?id=" + w.next.encounter_id)}>Open next: {w.next.last_name}</button>}</div>}
+        {w.next && <button className="primary" onClick={() => leaveTo("/visit?id=" + w.next.encounter_id)}>Open next: {w.next.last_name}</button>}</div>}
       {w.sign.status === "rejected" && !w.note && <div className="banner2 bad" role="alert" data-testid="sign-rejected"><span><b>The server did not sign this note.</b><ul style={{ margin: "4px 0 0" }}>{w.sign.problems?.map((p) => <li key={p}>{p}</li>)}</ul></span></div>}
       {w.sign.status === "stale" && <div className="banner2 warn" role="alert" data-testid="sign-stale"><span><b>This draft is no longer the latest.</b> {w.sign.message} Your corrections are not merged: loading the latest draft lists them so you can re-enter them.</span><button className="primary" onClick={w.reloadLatest} data-testid="load-latest">Load latest draft</button></div>}
       {w.sign.status === "failed" && <div className="banner2 bad" role="alert" data-testid="sign-failed"><span>{w.sign.code !== "open" && <b>Not signed.</b>} {w.sign.message}</span></div>}
@@ -137,7 +140,7 @@ function Inner({ id }: { id: string }) {
             {!mid && w.open && w.note && !ambientOn && dictation}{footer}</div>
           {mid && side && <aside className="margin" aria-label="Dictation and review">{dictation}<NoteReview w={w} />{evidence}{draft && <section className="sec ctxbox">{before}</section>}</aside>}
         </div>
-        <ActionBar w={w} onOpenNext={() => go("/visit?id=" + w.next.encounter_id)} />
+        <ActionBar w={w} onOpenNext={() => leaveTo("/visit?id=" + w.next.encounter_id)} />
       </div>
     </Shell>
   );
