@@ -531,6 +531,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   `encounter_sign_ambient_guard`: no sign while recording/paused, with an unresolved hold, from a discarded/withdrawn or
   outdated ambient draft; signing closes sessions. Worker `ambient_purge()` after `AMBIENT_RETENTION_HOURS` (12).
   `tests/test_ambient_ehr.py` (30, real Postgres).
+  Claim corrections (migration 017, 2026-12-22; audit C-2): `app/claims.py` `GET /claims/{id}` (all versions) and `POST
+  /claims/{id}/correct` = a NEW claim row (`replaces_claim_id`, reason, always 'review'); the old row gets `superseded_at`
+  and is frozen by trigger; one LIVE claim per encounter (partial unique index). Payer processed the old one -> CLM05-3 7 +
+  REF*F8, else original; REF*G1 prior auth. Codes/sides beyond the first (signed) claim need the physician's yes before
+  approval (`unsigned_codes`; provider task -> `POST /claims/{id}/answer` = amendment whose `billing_codes` are ALL of that claim's codes; the last yes replaces the signed set; free text never counts). `/resubmit` = unchanged resend, rejected/error only.
+  `tests/test_claim_corrections.py`, `ehr/web/e2e/claims_real.js`.
   Omission check (2026-12-21, `app/coverage.py`): the other direction of review. Every prescription, order, referral, procedure,
   return visit and abnormal finding in the PHYSICIAN's words that the draft lost becomes a blocking item (code `not_in_draft`,
   kind `uncertain`), whatever made the draft; "Add to note" files the words, "Leave it out" confirms; `signing.review_submission`

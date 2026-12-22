@@ -199,7 +199,7 @@ def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str
 
 # ---------- deterministic checks (applied to every provider's output) ----------
 
-def check(billing: Billing, dos: dt.date | None = None) -> list[str]:
+def check(billing: Billing, dos: dt.date | None = None, visit_required: bool = True) -> list[str]:
     """Problems that must be fixed before signing; also fills in NCCI flags the model missed.
     Rules come from the coding resource in force on the date of service (coding.py), never from the model."""
     try:
@@ -217,7 +217,7 @@ def check(billing: Billing, dos: dt.date | None = None) -> list[str]:
         problems.append(f"{len(billing.icd10_codes)} diagnoses: a claim holds at most 12")
     if not billing.icd10_codes:
         problems.append("at least one ICD-10 diagnosis is needed to bill (dictate an assessment)")
-    if billing.visit_code.code not in r["visit_codes"]:
+    if visit_required and billing.visit_code.code not in r["visit_codes"]:
         problems.append(f"visit code {billing.visit_code.code} is not an eye (920xx) or E/M (992xx) code in {r['version']}")
     for p in billing.procedures:
         side = {"RT", "LT", "50"} & set(p.modifiers)

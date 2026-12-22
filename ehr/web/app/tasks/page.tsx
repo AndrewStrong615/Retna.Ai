@@ -5,6 +5,8 @@ import { api, errText, go, link, role } from "@/lib/api";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { FollowUps } from "@/components/FollowUps";
 
+// Answered on the Claims page, which closes the task. The title is ASK in backend/app/claims.py.
+const toClaims = (t: any) => t.kind === "claim-review" || t.title === "Confirm codes for a corrected claim";
 type How = "done" | "waiting" | "not-done";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
 const ASKED = ["order", "referral", "rx", "clinical"];   // a physician must hear if it was not done
@@ -49,7 +51,7 @@ export default function Tasks() {
             <div className="r">
               <span className="pill">{t.kind}</span>
               {t.kind === "follow-up" && <button className="mini" onClick={() => go("/schedule")}>Book</button>}
-              {t.kind === "claim-review" ? <button className="primary mini" onClick={() => go("/claims")}>Review</button> : <>
+              {toClaims(t) ? <button className="primary mini" onClick={() => go("/claims")}>{t.kind === "claim-review" ? "Review" : "Answer"}</button> : <>
                 {ASKED.includes(t.kind) && <button className="mini" aria-label={`Not done… ${t.title}`} aria-expanded={open?.id === t.task_id && open!.how === "not-done"} onClick={() => start(t.task_id, "not-done")}>Not done…</button>}
                 <button className="mini" aria-label={`Waiting… ${t.title}`} aria-expanded={open?.id === t.task_id && open!.how === "waiting"} onClick={() => start(t.task_id, "waiting")}>Waiting…</button>
                 <button className="primary mini" aria-label={`Done… ${t.title}`} aria-expanded={open?.id === t.task_id && open!.how === "done"} onClick={() => start(t.task_id, "done")}>Done…</button></>}

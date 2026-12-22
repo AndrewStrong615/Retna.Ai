@@ -42,6 +42,7 @@ class Remittance:             # one claim's line in an 835: paid, or denied with
     patient_responsibility: float = 0.0
     adjustment: float = 0.0
     denial_code: str | None = None
+    payer_claim_number: str | None = None   # CLP07: how the payer knows this claim (a correction must name it)
     detail: str = ""
 
 
@@ -80,13 +81,15 @@ class StubClearinghouse:
         """Pretend 835: injections (67028) without an approved prior auth are denied CO-197
         (precertification absent); everything else pays 80% of charges minus the copay."""
         codes = {c["code"] for c in claim["cpt_codes"]}
+        number = f"STUB-PCN-{str(claim['claim_id'])[:8].upper()}"
         if "67028" in codes and "67028" not in claim["authorized_cpts"]:
-            return Remittance("denied", denial_code="CO-197",
+            return Remittance("denied", denial_code="CO-197", payer_claim_number=number,
                               detail="stub 835: precertification/authorization absent for 67028")
         total = float(claim["total_charges"])
         pr = min(float(claim.get("copay") or 0), total)
         paid = round(total * 0.8 - pr, 2) if total * 0.8 > pr else 0.0
-        return Remittance("paid", paid, pr, round(total - paid - pr, 2), detail="stub 835: not a real payment")
+        return Remittance("paid", paid, pr, round(total - paid - pr, 2), payer_claim_number=number,
+                          detail="stub 835: not a real payment")
 
 
 class WaystarClient:
