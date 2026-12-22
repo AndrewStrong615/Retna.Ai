@@ -11,7 +11,7 @@ from tests.test_phase1 import env, pytestmark  # noqa: F401
     ([("H52.4", "OU")], ("H52.4", "OD"), (False, [])), ([("H25.12", None)], ("H25.12", "OS"), (False, [])), ([], ("H25.12", "OS"), (True, [])),
     ([("H40.1131", "OU")], ("H40.1132", "OU"), (True, [0])), ([("H40.1111", "OD")], ("H40.1122", "OS"), (True, [])), ([("H40.1111", "OD"), ("H40.1121", "OS")], ("H40.1132", "OU"), (True, [0, 1])),
     ([("H40.1131", "OU")], ("H40.1112", "OD"), (True, [])),                       # the left eye still has only this line
-    ([("H40.1131", "OU"), ("H40.1112", "OD")], ("H40.1121", "OS"), (True, [0])),  # now both eyes have their own
+    ([("H40.1131", "OU"), ("H40.1112", "OD")], ("H40.1121", "OS"), (True, [])),   # and it stays until a code for both eyes, or the physician, ends it: either half may be a mistake
     ([("H40.1132", "OU")], ("H40.1130", "OU"), (False, [])),                      # "stage unspecified" never replaces a stage
     ([("H40.1130", "OU")], ("H40.1132", "OU"), (True, [0])), ([("H40.1131", "OU")], ("H40.2231", "OU"), (True, [])), ([("H40.013", "OU")], ("H40.1131", "OU"), (True, [])),
     ([("E11.3211", "OD")], ("E11.3311", "OD"), (True, [0])), ([("E11.3291", "OD")], ("E11.3211", "OD"), (True, [0])), ([("E11.3292", "OS")], ("E11.3311", "OD"), (True, [])),
@@ -22,7 +22,8 @@ from tests.test_phase1 import env, pytestmark  # noqa: F401
     ([("H40.1113", "OD")], ("H40.1114", "OD"), (True, [])), ([("H40.1113", "OD")], ("H40.1111", "OD"), (True, [])), ([("H35.3114", "OD")], ("H35.3111", "OD"), (True, [])),
     ([("H40.1114", "OD")], ("H40.1111", "OD"), (True, [0])), ([("H40.1112", "OD")], ("H40.1113", "OD"), (True, [0])), ([("H35.3212", "OD")], ("H35.3211", "OD"), (True, [0])),
     ([("H40.1132", "OU"), ("H40.1113", "OD")], ("H40.1121", "OS"), (True, [])),   # the left eye would be lowered
-    ([("H40.10X1", "OU"), ("H40.10X2", "OD")], ("H40.10X2", "OS"), (True, [0])), ([("H40.33X1", "OU"), ("H40.31X2", "OD")], ("H40.32X2", "OS"), (True, [0])),
+    ([("H40.10X1", "OU"), ("H40.10X2", "OD")], ("H40.10X2", "OU"), (True, [1, 0])), ([("H40.31X1", "OD")], ("H40.33X2", "OU"), (True, [0])),
+    ([("H35.3213", "OD")], ("H35.3211", "OD"), (True, [])), ([("H35.3212", "OD")], ("H35.3213", "OD"), (True, [0])),   # a scar stays
     ([("H40.1113", "OD")], ("H40.1113", "OS"), (False, []))])                      # the code itself names the right eye
 def test_what_a_signed_diagnosis_does_to_the_list(on, new, want):
     rows = [{"problem_id": i, "code": c, "eye": e} for i, (c, e) in enumerate(on)]
@@ -63,6 +64,7 @@ def test_a_stage_signed_by_mistake_gives_the_old_one_back(env, h):
     assert r.status_code == 200, r.text
     now = problems(env, h, pid)
     assert {k: p["status"] for k, p in now.items()} == {"H40.1112": "replaced", "H40.1113": "active", "H40.1114": "active", "H25.12": "active"}
+    assert pl.confirms([{"code": "H40.1132", "eye": "OU"}], "H40.1110", "OD") and not pl.confirms([{"code": "H40.1112", "eye": "OD"}], "H40.1130", "OU")
     end = lambda code, role: c.post(f"/problems/{now[code]['problem_id']}/end", headers=h[role], json={"outcome": "mistake", "reason": "wrong stage"})
     assert end("H25.12", "technician").status_code == 403                          # the physician signed what the technician had typed
     assert [p["code"] for p in end("H40.1113", "provider").json()["back_on_list"]] == ["H40.1112"]

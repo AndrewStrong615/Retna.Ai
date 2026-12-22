@@ -25,8 +25,8 @@ def _outdates(disease: str, new: str, old: str) -> bool:
     if disease[0] == "E":                                      # retinopathy can get better, but not once it was proliferative
         return old[0] != "5"
     known = lambda s: s != "0" and not (disease[:3] == "H40" and s == "4")   # 0 stage unspecified, glaucoma 4 stage cannot be determined
-    if disease == "H3532":                                     # wet: active, inactive, scar; a treated eye can become active again
-        return known(new)
+    if disease == "H3532":                                     # wet: 1 active, 2 inactive, 3 scar; a treated eye can become active again, a scar stays
+        return known(new) and (old != "3" or new == "3")
     return known(new) and (not known(old) or new >= old)
 
 
@@ -36,25 +36,25 @@ def _covers(a: str | None, b: str | None) -> bool:
 
 
 def confirms(active: list[dict], code: str, eye: str) -> dict | None:
-    """The line that already says exactly this diagnosis."""
+    """The line that already says this diagnosis: the same code, or for a "stage unspecified" the line that has the stage."""
     new = _stage(code, eye)
-    return next((p for p in active if p["code"] == code and _covers(*((_stage(code, p["eye"])[1], new[1]) if new else (p["eye"], eye)))), None)
+    for p in active:
+        was = _stage(p["code"], p["eye"])
+        if p["code"] == code and _covers(*((was[1], new[1]) if new else (p["eye"], eye))):
+            return p
+        if new and was and was[0] == new[0] and new[0][0] == "H" and new[2] == "0" != was[2] and "NA" not in (new[1], was[1]) and _covers(was[1], new[1]):
+            return p
+    return None
 
 
 def step(active: list[dict], code: str, eye: str) -> tuple[bool, list[dict]]:
-    """(does this signed diagnosis need a line of its own, the lines it replaces). One eye of a line for both is replaced only once the other eye
-    has its own stage too; until then the line for both stays. A code without an eye replaces nothing."""
+    """(does this signed diagnosis need a line of its own, the lines it replaces). A line for both eyes is replaced only by a code for both eyes,
+    and a code without an eye replaces nothing."""
     if confirms(active, code, eye):
         return False, []
-    old, new = [p for p in active if p["code"] == code and eye == "OU"], _stage(code, eye)
-    if not new or new[1] == "NA":
-        return True, old
-    disease, side, stage = new
-    same = [(p, was) for p in active if (was := _stage(p["code"], p["eye"])) and was[0] == disease and was[1] != "NA" and p not in old]
-    if disease[0] == "H" and stage == "0" and any(was[2] != "0" and _covers(was[1], side) for _, was in same):   # "unspecified" says less than the stage on the list
-        return False, []
-    for p, was in same:
-        newer = {e for _, e, s in [new, *(w for _, w in same)] if e in ("OD", "OS") and _outdates(disease, s, was[2])}
-        if _outdates(disease, stage, was[2]) and side in ("OU", was[1]) or was[1] == "OU" and newer == {"OD", "OS"}:
+    new, old = _stage(code, eye), [p for p in active if p["code"] == code and eye == "OU"]
+    for p in active:
+        was = _stage(p["code"], p["eye"])
+        if new and was and p not in old and was[0] == new[0] and "NA" not in (new[1], was[1]) and new[1] in ("OU", was[1]) and _outdates(new[0], new[2], was[2]):
             old.append(p)
     return True, old
