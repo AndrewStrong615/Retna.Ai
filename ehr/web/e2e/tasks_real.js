@@ -41,7 +41,7 @@ async function login(email) {   // secret read from the test database: another s
   await api(`/encounters/${e.encounter_id}/sign`, prov, Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])));
   const state = (what = 'retina') => sql(`SELECT status, due_on, detail, resolution FROM tasks WHERE patient_id = '${p.patient_id}' AND kind = 'referral' AND title ILIKE '%${what}%'`)[0];
 
-  const overdue = async () => (await api('/tasks/overlooked', prov)).filter((t) => t.patient_id === p.patient_id).map((t) => t.title);
+  const overdue = async () => (await api('/tasks/overlooked', prov)).filter((t) => t.patient_id === p.patient_id && t.kind !== 'recall').map((t) => t.title);
   check((await overdue()).length === 0, 'what is wanted today is not overdue yet');
   const browser = await chromium.launch();
   const page = await (await browser.newContext({ viewport: { width: 1366, height: 900 } })).newPage();
@@ -112,10 +112,12 @@ async function login(email) {   // secret read from the test database: another s
     await doc.fill('input[autocomplete=one-time-code]', await freshCode(provSecret));
     await doc.click('button:has-text("Sign in")');
     await doc.waitForFunction(() => location.pathname !== '/');
-    execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `UPDATE tasks SET due_on = current_date - 1 WHERE patient_id = '${p.patient_id}' AND status = 'open' AND kind = 'order'`]);
+    execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `UPDATE tasks SET due_on = current_date - 1 WHERE patient_id = '${p.patient_id}' AND status = 'open' AND kind = 'order'; UPDATE recalls SET due_on = current_date - 1 WHERE patient_id = '${p.patient_id}'`]);
     await doc.goto(WEB + '/tasks');
-    const silent = doc.getByTestId('overlooked').locator('.li', { hasText: last });
+    const silent = doc.getByTestId('overlooked').locator('.li', { hasText: last }).filter({ hasText: 'ESR' });
     await silent.waitFor();
+    const unbooked = doc.getByTestId('overlooked').locator('.li', { hasText: last }).filter({ hasText: 'Return visit not booked' });
+    check((await unbooked.innerText()).includes('front desk') && (await unbooked.innerText()).includes('214-555-0143'), 'so is the return visit nobody booked, with the phone number');
     check((await silent.innerText()).includes('ESR') && (await silent.innerText()).includes('technician') && (await silent.innerText()).includes('urgent'), 'an urgent blood test nobody touched since yesterday is on the physician\'s page, with who has it');
     const item = doc.getByTestId('unread-images').locator('.li', { hasText: last });
     await item.waitFor();
