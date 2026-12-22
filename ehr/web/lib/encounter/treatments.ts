@@ -25,13 +25,14 @@ export const doneToday = (n: Src): Done[] => lines(n).map(({ at: _, ...r }) => r
 // another eye or another line.
 export function editProcedure<T extends Src>(n: T, i: number, modifiers: string[] | null): T {
   const p = n.billing.procedures[i], keep = modifiers ? eyesOf({ ...p, modifiers }) : [];
-  return { ...n, treatments: details(lines(n).filter((r) => r.at !== i || keep.includes(r.eye))),
+  const old = lines(n).map((r) => (r.at === i && r.eye === "NA" && keep.length === 1 ? { ...r, eye: keep[0] } : r));   // no eye was named before: what was typed stays
+  return { ...n, treatments: details(old.filter((r) => r.at !== i || keep.includes(r.eye))),
     billing: { ...n.billing, procedures: n.billing.procedures.flatMap((x, j) => (j !== i ? [x] : modifiers ? [{ ...x, modifiers }] : [])) } };
 }
 export const details = (rows: Done[]): Detail[] => rows.map(({ code, eye, drug, lot }) => ({ code, eye, drug: drug || null, lot: lot || null }));
 
-// typed names count too ("Avastin injection"); an injection beside or behind the eye is another matter
-export const isInjection = (t: { name: string }) => /inject|implant/i.test(t.name) && !/subconj|sub-?\s?tenon|retrobulbar|peribulbar|periocular|lid|botox/i.test(t.name);
+// Typed names count too ("Avastin injection"). An injection beside or behind the eye is another matter, and so are a lens implant and a stent.
+export const isInjection = (t: { name: string }) => /inject|(intravitreal|ozurdex|iluvien|yutiq|susvimo|dexamethasone|fluocinolone).*implant/i.test(t.name) && !/subconj|sub-?\s?tenon|retrobulbar|peribulbar|periocular|lid|botox/i.test(t.name);
 export const drugMissing = (t: { name: string; code?: string | null; drug: string | null }) => !t.drug && (NEEDS_DRUG.includes(t.code ?? "") || /inject/i.test(t.name));
 export const what = (t: Pick<Given, "name" | "code" | "drug">) => (t.drug ? (/^intravitreal injection$/i.test(t.name) ? t.drug : `${t.name}, ${t.drug}`) : drugMissing(t) ? `${t.name}, drug not recorded` : t.name);
 const at = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));

@@ -93,6 +93,11 @@ def test_history_and_todays_injection_are_one_injection(env, h):
     assert r.status_code == 422 and "listed twice for the right eye" in r.text and rows(env, pid) == []
 
 
+@pytest.mark.parametrize("typed", ["unknown.", "Not sure", "(unknown)", "n.a.", "N/A", "TBD", "don't know", "?", " "])
+def test_not_knowing_is_no_drug(typed):
+    assert t.Detail(code="67028", eye="OD", drug=typed).drug is None and t.Detail(code="67028", eye="OD", drug="Nacl 1%").drug == "Nacl 1%"
+
+
 def test_a_drug_is_offered_and_never_filled_in(env, h):
     c = env["client"]
     _, _, note, _ = new_visit(c, h, "She was given Avastin OD. Fluid is worse. Injected Vabysmo OD today. Assessment: wet AMD OD. Plan: return 6 weeks.")
@@ -195,6 +200,12 @@ def test_earlier_treatments_are_typed_in_and_taken_off_with_a_reason(env, h):
     assert add(c, h, pid, done_on=str(dt.date.today() + dt.timedelta(days=1))).status_code == 422
     assert add(c, h, pid, done_on="0026-12-01").status_code == 422                     # a half-typed year
     assert add(c, h, pid, drug="aflibercept").status_code == 409                      # Save pressed twice
+    left = add(c, h, pid, eye="OU", drug="aflibercept", name="Avastin injection", done_on="2025-05-02") and add(c, h, pid, eye="OS", name="Focal laser", done_on="2025-05-03")
+    assert left.status_code == 201 and "already on the list for that day: the left eye" in add(c, h, pid, eye="OU", name="Focal laser", done_on="2025-05-03").text
+    assert "add the drug there" in add(c, h, pid, eye="OS", name="Focal laser", done_on="2025-05-03", drug="x1").text
+    for r in rows(env, pid):
+        if str(r["done_on"]) in ("2025-05-02", "2025-05-03"):
+            assert c.post(f"/treatments/{r['treatment_id']}/remove", headers=h["technician"], json={"reason": "test"}).status_code == 200
     assert add(c, h, pid, name=" ").status_code == 422 and add(c, h, pid, eye="right").status_code == 422
     assert add(c, h, pid, role="frontdesk").status_code == 403
     mine = next(r for r in rows(env, pid) if r["source"] == "signed visit")
@@ -204,7 +215,7 @@ def test_earlier_treatments_are_typed_in_and_taken_off_with_a_reason(env, h):
     assert off(made.json()[1]["treatment_id"], "technician").status_code == 409
     assert off(mine["treatment_id"], "provider").status_code == 200
     chart = c.get(f"/patients/{pid}", headers=h["provider"]).json()["treatments"]
-    assert len(chart) == 3 and sum(r["removed_at"] is not None for r in chart) == 2  # taken off, still readable
+    assert len(chart) == 6 and sum(r["removed_at"] is not None for r in chart) == 5  # taken off, still readable
     nxt = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
     assert [r["drug"] for r in c.get(f"/encounters/{nxt}", headers=h["provider"]).json()["context"]["treatments"]] == ["aflibercept"]
 

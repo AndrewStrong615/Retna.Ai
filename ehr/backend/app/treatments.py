@@ -14,7 +14,8 @@ from . import audit
 from .textcheck import trim
 
 NAMES = {"67028": "Intravitreal injection", "67210": "Focal laser", "67228": "Panretinal laser (PRP)", "66821": "YAG capsulotomy", "66761": "Laser iridotomy",
-         "65855": "Laser trabeculoplasty (SLT)", "68200": "Subconjunctival injection", "67500": "Retrobulbar injection", "67027": "Intravitreal implant", "67515": "Sub-Tenon injection"}
+         "65855": "Laser trabeculoplasty (SLT)", "68200": "Subconjunctival injection", "67500": "Retrobulbar injection", "67027": "Intravitreal implant", "67515": "Sub-Tenon injection",
+         "66984": "Cataract surgery", "66982": "Cataract surgery, complex"}
 NEEDS_DRUG = {"67028", "68200", "67515", "67500", "67027", "0465T"}
 SURGERY = re.compile(r"6[5-8]\d{3}|0253T|0449T|0465T|0671T")          # CPT's eye surgery section, eye implants: a gonioscopy or an ultrasound billed as a procedure is no treatment
 EYES = {"RT": ["OD"], "LT": ["OS"], "50": ["OD", "OS"], "E1": ["OS"], "E2": ["OS"], "E3": ["OD"], "E4": ["OD"]}       # E1-E4: the lids
@@ -66,7 +67,7 @@ def _said(v):
     if v and "\0" in v:
         raise ValueError("contains a character that cannot be stored")
     v = trim(v or "")
-    return None if re.fullmatch(r"unknown|not (?:known|recorded|said)|none|n/?a|[\W_]*", v, re.I) else v
+    return None if re.fullmatch(r"\W*(?:unknown(?: drug)?|not (?:known|recorded|said|sure)|unsure|don'?t know|none(?: given)?|no drug|nil|tbd|n[/.]?a)?[\W_]*", v, re.I) else v
 
 
 Said = AfterValidator(_said)       # trimmed; blank or "unknown" = nobody said

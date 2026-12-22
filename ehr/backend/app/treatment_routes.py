@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import auth, db
 from .main import CLINICAL, app, conn_for
 from .textcheck import required_text
-from .treatments import Said, ask_title
+from .treatments import EYE, Said, ask_title
 
 
 class TreatmentIn(BaseModel):
@@ -33,9 +33,11 @@ def add_treatment(patient_id: UUID, body: TreatmentIn, user=Depends(auth.require
     if body.done_on < (born["dob"] or dt.date(1900, 1, 1)):
         raise HTTPException(422, f"the date {body.done_on} is before the patient was born: check the year")
     eyes = ["OD", "OS"] if body.eye == "OU" else [body.eye]
-    if conn.execute("SELECT 1 FROM treatments WHERE patient_id = %s AND done_on = %s AND eye = ANY(%s) AND lower(name) = lower(%s) AND drug IS NOT DISTINCT FROM %s AND removed_at IS NULL",
-                    (patient_id, body.done_on, eyes, body.name, body.drug)).fetchone():
-        raise HTTPException(409, "this treatment is already on the list")
+    same = conn.execute("SELECT eye, drug FROM treatments WHERE patient_id = %s AND done_on = %s AND eye = ANY(%s) AND lower(name) = lower(%s) AND (drug IS NULL OR drug = coalesce(%s, drug)) "
+                        "AND removed_at IS NULL ORDER BY eye", (patient_id, body.done_on, eyes, body.name, body.drug)).fetchall()
+    if same:
+        which = " and the ".join(dict.fromkeys(EYE.get(r["eye"], "one without an eye") for r in same))
+        raise HTTPException(409, f"already on the list for that day: the {which}" + (". It has no drug yet: add the drug there" if body.drug and any(r["drug"] is None for r in same) else ""))
     return [conn.execute("INSERT INTO treatments (clinic_id, patient_id, name, eye, drug, lot, done_on, note, source, recorded_by) "
                          "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
                          (patient_id, body.name, eye, body.drug, body.lot, body.done_on, body.note, user["role"], user["sub"])).fetchone()

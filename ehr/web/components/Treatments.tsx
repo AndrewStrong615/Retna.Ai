@@ -57,8 +57,10 @@ export const DoneAt = ({ rows, encounterId }: { rows: Given[] | undefined; encou
 
 // The signed note's own list: as signed, with what happened to it since.
 export function SignedTreatments({ list, rows, encounterId }: { list: { code: string; name: string; eye: string; drug: string | null; lot: string | null }[] | undefined; rows: Given[] | undefined; encounterId: string }) {
-  return <>{(list ?? []).map((s, i) => {
-    const now = (rows ?? []).find((t) => t.encounter_id === encounterId && t.name === s.name && t.eye === s.eye);
+  const left = (rows ?? []).filter((t) => t.encounter_id === encounterId);
+  return <>{(list ?? []).map((s, i) => {   // two alike: each takes its own row, the one with its drug first
+    const mine = left.filter((t) => t.name === s.name && t.eye === s.eye), now = mine.find((t) => t.drug === s.drug) ?? mine.find((t) => !s.drug && t.filled_at);
+    if (now) left.splice(left.indexOf(now), 1);
     return <div key={i} className="item" data-testid="signed-treatment">Done: {s.name} {EYE(s.eye)} {s.drug ?? (now?.drug ? `${now.drug} (added after signing)` : drugMissing(s) ? <span className="warn">drug not recorded</span> : "")}
       {(s.lot ?? now?.lot) && <span className="muted"> lot {s.lot ?? now?.lot}</span>}{!now && <b> · taken off the chart afterwards</b>}</div>; })}</>;
 }
