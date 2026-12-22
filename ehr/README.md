@@ -259,7 +259,11 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   with the payer's number. The earlier payment stands until the payer answers; then the patient owes nothing for the visit, the
   biller is told if the patient has paid too much, and billing the visit again starts a new original claim. If the payer had
   paid the visit twice, the other payment still stands and is taken back on its own.
-  Not built: billing the patient for a closed claim, appeals, payer-specific correction rules (Medicare Part B, for one, does not
+  Each claim remembers the insurer and member ID it was sent to (migration 028). A correction, resend or take-back stays with that
+  insurer; if the chart names another one by then, the biller must say which one covered the visit, and the other insurer gets a new
+  original claim, refused while the first one's payment stands. A claim not sent yet follows the chart. Claims sent before 028 do not
+  know their insurer and still follow the chart.
+  Not built: a second insurance (secondary claims), billing the patient for a closed claim, appeals, payer-specific correction rules (Medicare Part B, for one, does not
   take frequency 7), adjustments between an old payment and its replacement. A signed claim whose diagnostic test
   lacks its eye (RT/LT) must be given one when it is corrected: the correction checks every line as a procedure.
 - **Roles**: `/tasks` shows the caller's own queue (only an admin may ask for another role's). Billers and the front

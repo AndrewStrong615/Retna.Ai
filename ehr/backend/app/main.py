@@ -1800,6 +1800,10 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
              conn=conn_for):
     """Send the same claim again after fixing something outside it (e.g. the member ID). Only for a claim the payer never
     took. One it denied is replaced instead (/correct), so the denial stays on file and the payer sees a replacement."""
+    c = conn.execute("SELECT b.*, e.patient_id FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) WHERE claim_id = %s", (claim_id,)).fetchone()
+    now = c and claims_mod.insurer_changed(conn, c, c["patient_id"])
+    if now:
+        raise HTTPException(409, f"this claim went to {c['payer_id']}, but the patient's insurer is now {now}: correct the claim and choose which one it goes to")
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', "
                      "attempts = 0, next_attempt_at = now(), last_error = NULL "   # a person's resubmit: full retries again
                      "WHERE claim_id = %s AND clearinghouse_status IN ('rejected', 'error') AND superseded_at IS NULL AND closed_at IS NULL "

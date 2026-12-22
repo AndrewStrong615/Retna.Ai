@@ -33,12 +33,16 @@ BACKOFF_SECONDS = float(os.environ.get("CLAIM_BACKOFF_SECONDS", "30"))  # 30 s, 
 
 CLAIM_SQL = """
 SELECT b.*, b.next_attempt_at <= now() AS due, b.lease_until < now() AS lease_over,
-       e.date_of_service, e.patient_id, p.first_name, p.last_name, p.dob, p.sex, p.insurance_payer_id,
-       p.insurance_member_id, c.name AS clinic_name, c.npi AS clinic_npi, c.tax_id, c.address_line,
+       e.date_of_service, e.patient_id, p.first_name, p.last_name, p.dob, p.sex,
+       -- the insurer this claim belongs to; the chart's while it is the same one (its member ID may have been fixed) or none is set yet
+       CASE WHEN chart THEN payer_key(p.insurance_payer_id) ELSE b.payer_id END AS insurance_payer_id,
+       CASE WHEN chart THEN p.insurance_member_id ELSE b.member_id END AS insurance_member_id, c.name AS clinic_name, c.npi AS clinic_npi, c.tax_id, c.address_line,
        c.city, c.state, c.zip, u.full_name AS provider_name, u.npi AS provider_npi
 FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id)
 JOIN patients p USING (patient_id, clinic_id) JOIN clinics c ON c.clinic_id = b.clinic_id
-JOIN users u ON u.user_id = e.provider_id WHERE b.claim_id = %s FOR UPDATE OF b"""
+JOIN users u ON u.user_id = e.provider_id
+CROSS JOIN LATERAL (SELECT b.payer_id IS NULL OR b.payer_id IS NOT DISTINCT FROM payer_key(p.insurance_payer_id) AS chart) i
+WHERE b.claim_id = %s FOR UPDATE OF b"""
 
 
 def _db():
@@ -133,8 +137,8 @@ def process(clinic_id, claim_id, house=None):
             _fail(conn, c, attempt, f"Claim could not be built: {str(exc)[:400]}", "build")
             return "error"
         conn.execute("UPDATE billing_claims SET clearinghouse_status = 'submitting', attempts = %s, "
-                     "last_attempt_at = now(), lease_until = now() + make_interval(secs => %s) WHERE claim_id = %s",
-                     (attempt, LEASE_SECONDS, claim_id))
+                     "last_attempt_at = now(), lease_until = now() + make_interval(secs => %s), payer_id = %s, member_id = %s WHERE claim_id = %s",
+                     (attempt, LEASE_SECONDS, c["insurance_payer_id"], c["insurance_member_id"], claim_id))
         _event(conn, claim_id, c["clearinghouse_status"], "submitting", attempt)
 
     # 2. send (nothing locked, no transaction open)
