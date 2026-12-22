@@ -93,6 +93,10 @@ POLICY = {
     ("GET", "/patients/{patient_id}/account"): {"frontdesk", "biller", "admin"},
     ("POST", "/patients/{patient_id}/payments"): {"frontdesk", "biller", "admin"},
     ("POST", "/payments/{payment_id}/void"): {"frontdesk", "biller", "admin"},
+    ("POST", "/patients/{patient_id}/write-offs"): {"biller", "admin"},      # these four: test_writeoffs_self_pay
+    ("POST", "/claims/{claim_id}/bill-patient"): {"biller", "admin"},
+    ("GET", "/clinic/billing-rules"): {"frontdesk", "biller", "admin"},
+    ("PUT", "/clinic/billing-rules"): {"admin"},
     ("POST", "/users/{user_id}/unlock"): {"admin"},
     ("POST", "/users/{user_id}/disabled"): {"admin"},
     ("POST", "/users/{user_id}/role"): {"admin"},                 # own clinic, never oneself: tested in test_roles
@@ -257,6 +261,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/problems/{problem_id}/end"): {"outcome": "mistake", "reason": "entered in error"},
         ("POST", "/recalls/{recall_id}/close"): {"reason": "moved away"},
         ("POST", "/patients/{patient_id}/payments"): {"payment_id": "00000000-0000-4000-8000-000000000002", "amount": 5, "method": "cash"},
+        ("POST", "/patients/{patient_id}/write-offs"): {"payment_id": "00000000-0000-4000-8000-000000000004", "amount": 5, "reason": "not mine", "claim_id": "00000000-0000-4000-8000-000000000005"},
+        ("POST", "/claims/{claim_id}/bill-patient"): {"reason": "no insurance", "amount": 100, "not_insured": True},
         ("POST", "/payments/{payment_id}/void"): {"payment_id": "00000000-0000-4000-8000-000000000003", "reason": "not mine"},
     }
     sign = c.post(f"/encounters/{other['encounter_id']}/process", headers=heads["provider@other"],
