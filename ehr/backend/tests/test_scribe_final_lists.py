@@ -279,3 +279,31 @@ def test_follow_up_changed_by_the_physician_replaces_the_draft_warning():
     ai = draft(follow_up="Return in 6 months", assessment="glaucoma", plan="x")
     assert _open_fields(_submit(ai, text)) == ["follow_up"]
     assert _open_fields(_submit(ai, text, follow_up="Return in 6 weeks")) == []
+
+
+def test_a_test_named_under_plan_is_wanted_not_done():
+    """Clinic-day finding: "Plan: intravitreal Avastin OD. OCT retina." was billed as an OCT done today, without a question."""
+    from app import scribe_review as sr
+    oct_ = scribe.Code(code="92134", description="OCT retina", modifiers=[])
+    ask = lambda t: [i["code"] for i in sr.procedure_issues(EMPTY_BILLING.model_copy(update={"diagnostics": [oct_]}), t)]
+    head = "Macula OD fluid. Assessment: wet AMD OD. "
+    for t in ("Plan: intravitreal Avastin OD. OCT retina.", "Assessment and plan: wet AMD. OCT retina.", "Plan. Continue drops. OCT macula both eyes. Return in 4 weeks.",
+              "A/P: wet AMD OD. OCT retina.", "Assessment/Plan: wet AMD. OCT retina.", "Treatment plan: drops. OCT retina."):
+        assert ask(head + t) == ["not_done_today"], t
+    for t in ("OCT retina: fluid OD. Assessment: wet AMD OD. Plan: Avastin OD.",             # said before the plan
+              "Plan: Avastin OD. OCT performed, shows fluid.", "Plan: Avastin OD. OCT retina today.", "A/P: DME. OCT retina taken.",
+              "Plan: Avastin OD. Imaging: OCT retina with fluid.", "Plan: Avastin OD. Procedure. OCT retina with fluid.", "The plan was explained. OCT retina with fluid OD."):
+        assert ask("Macula OD fluid. " + t) == [], t
+
+
+def test_wrong_side_is_asked_next_to_not_done_today():
+    from app import scribe_review as sr
+    inj = scribe.Code(code="67028", description="Intravitreal injection", modifiers=["RT"])
+    items = sr.procedure_issues(EMPTY_BILLING.model_copy(update={"procedures": [inj]}), "Macula OD dry. Plan: drops. Vabysmo OS if approved.")
+    assert [i["code"] for i in items] == ["not_done_today", "eye_mismatch"]
+
+
+def test_the_clinic_day_sentence_blocks_signing():
+    text = "Macula OD fluid. Assessment: wet AMD OD. Plan: intravitreal Avastin OD. OCT retina."
+    items = scribe.review(scribe._mock(text), text, {})
+    assert any(i.code == "not_done_today" and i.field.startswith("diagnostics[92134") for i in items)

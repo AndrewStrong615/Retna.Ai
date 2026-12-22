@@ -1,7 +1,7 @@
 "use client";
 // The signed record, read-only, exactly as the server holds it (re-read after Sign), with amendments.
 import { useState } from "react";
-import { EXAM } from "@/lib/encounter/model";
+import { EXAM, MEASURED } from "@/lib/encounter/model";
 import { EYE } from "@/components/Shell";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 
@@ -12,7 +12,7 @@ export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
   return (
     <section className="card" aria-label="Signed note" data-testid="signed-note">
       <h2>Signed note {note && <span className="muted">version {note.version} · {new Date(note.created_at).toLocaleString()}</span>}</h2>
-      <table><tbody>{EXAM.map(([k, label]) => (f[`${k}_od`] || f[`${k}_os`]) && <tr key={k}><td>{label}</td><td>{f[`${k}_od`] ?? ""}</td><td>{f[`${k}_os`] ?? ""}</td></tr>)}</tbody></table>
+      <table><tbody>{[...MEASURED, ...EXAM].map(([k, label]) => ((f[`${k}_od`] ?? "") !== "" || (f[`${k}_os`] ?? "") !== "") && <tr key={k}><td>{label}</td><td>{f[`${k}_od`] ?? ""}</td><td>{f[`${k}_os`] ?? ""}</td></tr>)}</tbody></table>
       {f.assessment_text && <p><b>Assessment:</b> {f.assessment_text}</p>}
       {f.plan_text && <p><b>Plan:</b> {f.plan_text}</p>}
       {note?.content?.medications?.map((m: any, i: number) => <div key={i} className="item">Rx: {m.name} {EYE(m.eye)} {m.sig}</div>)}

@@ -13,6 +13,7 @@ import { useDictation } from "@/lib/useDictation";
 import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
+import { MEASURED } from "@/lib/encounter/model";
 import { saidNone } from "@/components/ChartLists";
 import { ImagingPanel } from "@/components/Imaging";
 import { CancelledView, CancelVisit, CLOSED } from "@/components/CancelVisit";
@@ -633,7 +634,7 @@ export default function Visit() {
             <section className="card">
               <h2>Signed note {signedNote && <span className="muted">version {signedNote.version} · {new Date(signedNote.created_at).toLocaleString()}</span>}</h2>
               <table><tbody>
-                {EXAM.map(([k, label]) => (f[`${k}_od`] || f[`${k}_os`]) && (
+                {[...MEASURED, ...EXAM].map(([k, label]) => ((f[`${k}_od`] ?? "") !== "" || (f[`${k}_os`] ?? "") !== "") && (
                   <tr key={k}><td>{label}</td><td>{f[`${k}_od`] ?? ""}</td><td>{f[`${k}_os`] ?? ""}</td></tr>))}
               </tbody></table>
               {f.assessment_text && <p><b>Assessment:</b> {f.assessment_text}</p>}

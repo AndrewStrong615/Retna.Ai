@@ -20,6 +20,8 @@ export const EXAM: [string, string, string][] = [
   ["vessels", "Vessels", "Posterior"], ["periphery", "Periphery", "Posterior"],
   ["pupils", "Pupils", "Other"], ["visual_fields", "Visual fields", "Other"],
 ];
+// The technician's numbers, shown above the exam while the note is open and in the signed note.
+export const MEASURED: [string, string][] = [["va_sc", "Vision without correction"], ["va_cc", "Vision with correction"], ["iop", "Eye pressure"]];
 // The review kinds that block signing (the server re-derives and enforces them; this only mirrors them for the screen).
 export const BLOCKING = ["uncertain", "contradiction", "unsupported", "laterality"];
 // "Dictated but not in the draft" (code not_in_draft): the physician's one-click answer. The dictated words go where the item
@@ -75,22 +77,24 @@ export function ageOn(dob: string, on = new Date()): number | null {
 // Visual acuity is shown as two values, never as a calculated change (lines of acuity are not a subtraction), and nothing
 // here says "worse", "progression" or "stable": those are the physician's call.
 export type Change = { label: string; eye: "OD" | "OS"; now: string; before: string; since: string; delta?: string };
-type Prev = { date_of_service: string; iop_od?: number | null; iop_os?: number | null; va_sc_od?: string | null; va_sc_os?: string | null };
+type Prev = { date_of_service: string; iop_od?: number | null; iop_os?: number | null; va_sc_od?: string | null; va_sc_os?: string | null; va_cc_od?: string | null; va_cc_os?: string | null };
 export function changesSince(f: Findings | null | undefined, previous: Prev[] | undefined): Change[] {
   const out: Change[] = [];
   const cur = f ?? {};
   for (const eye of ["OD", "OS"] as const) {
     const e = eye.toLowerCase();
-    const iop = cur[`iop_${e}`], va = cur[`va_sc_${e}`];
+    const iop = cur[`iop_${e}`];
     // newest earlier visit that has this value (the list is newest first)
     const pIop = (previous ?? []).find((p) => (p as any)[`iop_${e}`] != null);
-    const pVa = (previous ?? []).find((p) => !isEmpty((p as any)[`va_sc_${e}`]));
     if (!isEmpty(iop) && pIop && Number.isFinite(Number(iop))) {
       const d = Number(iop) - Number((pIop as any)[`iop_${e}`]);
       out.push({ label: "IOP mmHg", eye, now: String(iop), before: String((pIop as any)[`iop_${e}`]), since: pIop.date_of_service, delta: d === 0 ? "no change" : (d > 0 ? "+" : "") + d });
     }
-    if (!isEmpty(va) && pVa && String(va) !== String((pVa as any)[`va_sc_${e}`]))
-      out.push({ label: "VA (uncorrected)", eye, now: String(va), before: String((pVa as any)[`va_sc_${e}`]), since: pVa.date_of_service });
+    for (const [k, label] of [["va_sc", "VA (uncorrected)"], ["va_cc", "VA (corrected)"]]) {   // each only against its own kind
+      const va = cur[`${k}_${e}`], was = (previous ?? []).find((p) => !isEmpty((p as any)[`${k}_${e}`]));
+      if (!isEmpty(va) && was && String(va) !== String((was as any)[`${k}_${e}`]))
+        out.push({ label, eye, now: String(va), before: String((was as any)[`${k}_${e}`]), since: was.date_of_service });
+    }
   }
   return out;
 }

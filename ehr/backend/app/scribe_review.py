@@ -706,6 +706,17 @@ RED_EYE = re.compile(r"\b(?:(?:mild|mildly|moderate|trace|slight|severe|diffuse|
                      r"|injection (?:of|in) the (?:conjunctiva|sclera))\b", re.I)
 
 
+PLAN_LABEL = re.compile(r"(?:^|[.;\n])\s*((?:(?:assessment|impression|a)\s*(?:and|&|/)\s*|treatment )?plan(?: for today)?|a\s*[/&]\s*p)\s*(?:is\b|[:.\n-])", re.I)
+OTHER_LABEL = re.compile(r"(?:^|[.;\n])\s*(?:exam\w*|(?:in[- ]office )?procedures?(?: note)?|findings|imaging|tests?|testing|diagnostics|results|interpretation|assessment|impression|hpi|history)\s*[:.\n]", re.I)
+DONE = re.compile(r"\b(did|taken|captured|acquired|performed|done|completed|given|injected|administered|obtained|reviewed|show(?:s|ed|ing)?|reveal(?:s|ed)|demonstrate[sd]|tolerated)\b", re.I)
+
+
+def in_plan(text: str, at: int) -> bool:
+    """Is this place (the end of a clause) under a dictated "Plan:" heading? There, "OCT retina." is something wanted, not something done."""
+    start = max((m.start(1) for m in PLAN_LABEL.finditer(text) if m.start(1) <= at), default=None)
+    return start is not None and not any(start < m.end() <= at for m in OTHER_LABEL.finditer(text))
+
+
 def procedure_issues(billing, transcript: str) -> list[dict]:
     """A procedure or test is billed only if some sentence says it was done today (not history, not planned, not refused)."""
     out = []
@@ -723,14 +734,16 @@ def procedure_issues(billing, transcript: str) -> list[dict]:
                 if not dw:
                     continue
                 rx = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in dw) + r")", re.I)
-            mine = [transcript[s + a:s + b] for s, e in sentences(transcript) for a, b in clauses(transcript[s:e])
-                    if rx.search(RED_EYE.sub(" ", transcript[s + a:s + b]))]
-            if mine and not any((NOW.search(t) or not (HIST.search(t) or PLANNED.search(t))) and not NEGATED.search(t) for t in mine):
+            spots = [(s + a, s + b) for s, e in sentences(transcript) for a, b in clauses(transcript[s:e])
+                     if rx.search(RED_EYE.sub(" ", transcript[s + a:s + b]))]
+            mine = [transcript[a:b] for a, b in spots]
+            if mine and not any((NOW.search(t) or not (HIST.search(t) or PLANNED.search(t) or in_plan(transcript, z) and not DONE.search(t)))
+                                and not NEGATED.search(t) for t, (_, z) in zip(mine, spots)):
                 add("unsupported", "not_done_today", f"{c.code} {c.description}: the dictation only mentions it as history, plan or not done (\"{mine[0].strip()}\")",
                     dictated=mine[0].strip())
             elif not mine:
                 add("unsupported", "not_in_dictation", f"{c.code} {c.description}: not mentioned in the dictation")
-            else:
+            if mine:                        # also next to "not done today": confirming that one must not hide a wrong side
                 eye = next((e for m_, e in (("RT", "OD"), ("LT", "OS"), ("50", "OU")) if m_ in c.modifiers), None)
                 said = set().union(*(sides(t) for t in mine))
                 if eye and said and said != ({"OD", "OS"} if eye == "OU" else {eye}):

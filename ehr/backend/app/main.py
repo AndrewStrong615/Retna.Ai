@@ -811,7 +811,7 @@ def context(conn, e) -> dict:
     lists = chart_lists(conn, pid, active_only=True)
     prev = conn.execute(
         "SELECT e.encounter_id, e.date_of_service, u.full_name AS provider, f.assessment_text, f.plan_text, "
-        "f.iop_od, f.iop_os, f.va_sc_od, f.va_sc_os FROM encounters e JOIN users u ON u.user_id = e.provider_id "
+        "f.iop_od, f.iop_os, f.va_sc_od, f.va_sc_os, f.va_cc_od, f.va_cc_os FROM encounters e JOIN users u ON u.user_id = e.provider_id "
         "LEFT JOIN clinical_findings f ON f.encounter_id = e.encounter_id WHERE e.patient_id = %s "
         "AND e.encounter_id <> %s AND e.status IN ('signed', 'billed') ORDER BY e.date_of_service DESC, "
         "e.signed_at DESC NULLS LAST LIMIT 3", (pid, e["encounter_id"])).fetchall()
