@@ -66,6 +66,10 @@ ORDER_RX = [(n, re.compile(rf"\b(?:{p})", I)) for n, p in ORDERS]
 SEEN = re.compile(r"\b(?:did|had|reviewed|let me (?:see|pull|look)\b.*) (?:\w+ ){0,3}$", I)
 SHOWED = re.compile(r"^\w*\s+(?:(?:of|from) (?:\w+ ){1,4}|\w+ )?(?:(?P<said>showed|shows)|looks?|came back|(?:is|are|was|were) (?:back|stable|normal|fine|done)|done)\b", I)
 ON_SCREEN = re.compile(r"\blet me\b.*\bon the screen\b", I)
+# "Plan: A1c is nine, message to her primary care doctor.": the whole sentence is a result and who hears of it, nothing is asked for
+A1C_RESULT = re.compile(r"\W*(?:(?:the )?plan\W+)?(?:(?:her|his|the|last|latest) )*(?:hemoglobin )?a1c (?:is|was|of) (?:\d+(?:\.\d+)?|(?:five|six|seven|eight|nine|ten|eleven|twelve)(?: point [a-z]+)?)(?: percent|%)?"
+                        r"(?:, (?:(?:a )?(?:message|letter|note) to|we'?ll let) (?:the |her |his |their )?(?:primary(?: care)?|pcp|family)(?: (?:doctor|physician|provider))?(?: know)?)?\W*", I)
+A1C_AGAIN = re.compile(r"\b(?:it|one|another|again|repeat|re-?check|new|order|check|over-?due|due|a1c|labs?|blood ?work|update)\b", I)
 REFERRAL = re.compile(L.REFERRAL.pattern + rf"|\breferring (?:you|her|him|them)\b|{sr.ASK_CONSULT}", I)
 
 RETURN = re.compile(r"\b(follow[- ]?up|come back|back (?:in|tomorrow|next)|see (?:me|us|you|her|him|them|patient)|return|re-?check|check (?:\w+ ){0,3}again|rtc|"
@@ -387,6 +391,9 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             hit = next((c for c in live if rx.search(c) and not PAST.search(c) and not REFUSED.search(c)
                         and (any(not reported(c, m) for m in rx.finditer(c))
                              or next((x for x in live[live.index(c) + 1:] if AGAIN.search(x) and not any(o.search(x) for _, o in ORDER_RX)), None))), None)
+            if n == "a1c" and A1C_RESULT.fullmatch(sent) and not A1C_AGAIN.search(" ".join(spans[i + 1:])) \
+                    and ("," not in sent or re.search(r"\b(?:message|letter|note|know)\b", filed["plan"], I)):      # the message itself must be in the note
+                hit = None
             if hit and (ORDER_CUE.search(main) or AGAIN.search(main)):
                 # a test done today does not stand for the one to repeat later
                 where = filed["next"] if _later(hit) or _later(main) and any(reported(hit, m) for m in rx.finditer(hit)) else filed["orders"]

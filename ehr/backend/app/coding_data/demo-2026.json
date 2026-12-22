@@ -4,7 +4,7 @@
   "source": "Hand-written DEMO subset for synthetic testing. NOT the CMS NCCI tables, NOT the AMA CPT data file, NOT the CDC ICD-10-CM release, NOT a fee schedule. A clinic deployment must load licensed, current resources (CPT needs an AMA license) and set CODING_RESOURCES accordingly.",
   "effective_from": "2026-01-01",
   "effective_to": "2027-12-31",
-  "visit_codes": ["92002", "92004", "92012", "92014", "99202", "99203", "99204", "99205", "99212", "99213", "99214", "99215"],
+  "visit_codes": ["92002", "92004", "92012", "92014", "99202", "99203", "99204", "99205", "99212", "99213", "99214", "99215", "99024"],
   "lateral_procedures": ["67028", "67210", "67228", "66821", "65855", "68200"],
   "ncci_pairs": [
     {"codes": ["92134", "92250"], "message": "92134 (OCT retina) + 92250 (fundus photo) same day: NCCI pair, usually only one is paid"},
@@ -12,7 +12,7 @@
   ],
   "fees": {"92002": 120, "92004": 210, "92012": 110, "92014": 165, "99202": 75, "99203": 115, "99204": 170, "99205": 225,
            "99212": 60, "99213": 95, "99214": 135, "99215": 185, "67028": 110, "67210": 520, "67228": 560, "66821": 310,
-           "92134": 45, "92133": 42, "92250": 60},
+           "92134": 45, "92133": 42, "92250": 60, "99024": 0},
   "icd10": {
     "H25.11": "Age-related nuclear cataract, right eye", "H25.12": "Age-related nuclear cataract, left eye",
     "H25.13": "Age-related nuclear cataract, bilateral",
