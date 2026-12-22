@@ -167,3 +167,60 @@ def test_a_refused_take_back_is_followed_by_the_paid_claims_number(env, h, tmp_p
     assert now["payer_number"] == now["voidable"]["payer_number"] == v["original_ref"] != "REFUSAL-1"
     c = correct(env, h, v["claim_id"], **body_of(a)).json()
     assert c["original_ref"] == v["original_ref"] and not [x for x in c["review_reasons"] if "last answer" in x]
+
+
+def test_the_first_claim_is_cancelled_through_a_number_typed_in(env, h, tmp_path, paid):
+    """A paid; B, which replaced it, failed on the way and its number was typed in; C replaced B, was paid and is taken back."""
+    pid, a = paid
+    b = correct(env, h, a["claim_id"], **body_of(a)).json()
+    put(env, b["claim_id"], "clearinghouse_status = 'error', last_attempt_at = now()")
+    c = correct(env, h, b["claim_id"], **body_of(a, payer_claim_number="B-1")).json()
+    assert c["original_ref"] == "B-1"
+    send(env, h, c, tmp_path)
+    assert remit(env, h, c["claim_id"]).status_code == 200
+    v = void(env, h, c["claim_id"]).json()
+    send(env, h, v, tmp_path)
+    assert remit(env, h, v["claim_id"]).status_code == 200
+    assert detail(env, h, v["claim_id"])["voidable"] is None and not account(env, h, pid)["visits"]
+    assert correct(env, h, v["claim_id"], **body_of(a)).json()["frequency_code"] == "1"
+
+
+def test_a_payment_that_crosses_a_take_back_is_named_by_its_own_number(env, h, tmp_path, paid):
+    _, a = paid
+    b = correct(env, h, a["claim_id"], **body_of(a)).json()
+    send(env, h, b, tmp_path)
+    put(env, b["claim_id"], "submitted_at = now() - interval '40 days'")
+    c = correct(env, h, b["claim_id"], **body_of(a, not_on_file=True)).json()
+    v = void(env, h, c["claim_id"]).json()
+    assert remit(env, h, b["claim_id"]).status_code == 200
+    assert approve(env, h, v["claim_id"]).status_code == 409
+    assert detail(env, h, v["claim_id"])["payer_number"] == detail(env, h, b["claim_id"])["payer_claim_number"]
+
+
+def test_a_second_payment_without_a_number_still_stands(env, h, tmp_path, monkeypatch):
+    from app import clearinghouse
+    real = clearinghouse.StubClearinghouse.remit
+    def remittance(self, c):   # the late answer (to a replaced claim) comes without the payer's number
+        r = real(self, c)
+        r.payer_claim_number = None if c["superseded_at"] else r.payer_claim_number
+        return r
+    monkeypatch.setattr(clearinghouse.StubClearinghouse, "remit", remittance)
+    pid, a, b = twice_paid(env, h, tmp_path)
+    v = void(env, h, b["claim_id"]).json()
+    send(env, h, v, tmp_path)
+    assert remit(env, h, v["claim_id"]).status_code == 200
+    assert detail(env, h, v["claim_id"])["voidable"] == {"payer_number": None, "paid_amount": detail(env, h, a["claim_id"])["paid_amount"]}
+
+
+def test_a_late_refusal_says_the_payment_stands(env, h, tmp_path, paid, monkeypatch):
+    from app import clearinghouse
+    _, a = paid
+    v = void(env, h, a["claim_id"]).json()
+    send(env, h, v, tmp_path)
+    put(env, v["claim_id"], "submitted_at = now() - interval '40 days'")
+    c = correct(env, h, v["claim_id"], **body_of(a, not_on_file=True)).json()
+    monkeypatch.setattr(clearinghouse.StubClearinghouse, "remit", lambda self, c: clearinghouse.Remittance("denied", payer_claim_number="REFUSAL-1"))
+    assert remit(env, h, v["claim_id"]).status_code == 200
+    [t] = [t for t in env["client"].get("/tasks", headers=h["biller"]).json() if t["encounter_id"] == a["encounter_id"] and t["title"].startswith("Late answer")]
+    assert v["original_ref"] in t["detail"] and "REFUSAL-1" not in t["detail"]
+    assert detail(env, h, c["claim_id"])["payer_number"] == v["original_ref"]

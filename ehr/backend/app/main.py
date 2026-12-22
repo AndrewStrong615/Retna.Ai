@@ -1767,6 +1767,9 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
               detail=(f"The payer took back claim {c['original_ref']} after all. If the visit's newer claim was not sent yet, it will not be: "
                       "correct it to bill the visit as a new claim, or close it. If it was sent, ask the payer whether it will be paid."
                       if what == "taken back" else
+                      f"The payer refused to take back claim {c['original_ref']}: its payment still stands. If the visit's newer claim was not sent yet, "
+                      f"it will not be: correct it, keeping the number {c['original_ref']}, or close it."
+                      if c["frequency_code"] == "8" else
                       f"The payer has {r.status} the earlier claim ({r.payer_claim_number or 'no number given'}). If its replacement was not "
                       "sent yet, it will not be: correct it so that it names that number, or close it. If it was sent, tell the payer, or the visit may be paid twice."))
     elif r.status == "denied" and c["frequency_code"] == "8":

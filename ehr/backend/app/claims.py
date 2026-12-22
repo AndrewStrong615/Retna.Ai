@@ -91,9 +91,8 @@ def _payer_number(conn, claim) -> str | None:
     versions = _versions(conn, claim["encounter_id"])
     me = next(v for v in versions if v["claim_id"] == claim["claim_id"])
     named = None if me["cancelled"] else claim["original_ref"]   # never the number of a claim that was taken back
-    if claim["frequency_code"] == "8" and named:
-        return named   # a void not (yet) processed: the claim it names still stands
-    if claim["payer_claim_number"] and not me["cancelled"]:
+    # the number a void got in a refusal is not the number of a bill
+    if claim["payer_claim_number"] and claim["frequency_code"] != "8" and not me["cancelled"]:
         return claim["payer_claim_number"]
     last = max((v for v in _standing(versions) if v["payer_claim_number"]), default=None,
                key=lambda v: (v["posted_at"] is not None, v["posted_at"] or v["created_at"]))

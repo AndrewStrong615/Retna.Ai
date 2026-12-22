@@ -14,10 +14,14 @@ CREATE FUNCTION claim_cancelled(c billing_claims) RETURNS boolean LANGUAGE sql S
     SELECT v.original_ref, v.created_at FROM billing_claims v
       WHERE v.encounter_id = c.encounter_id AND v.frequency_code = '8' AND v.clearinghouse_status = 'paid'
     UNION SELECT v.original_ref, g.asked FROM billing_claims v JOIN gone g ON v.payer_claim_number = g.num
+        -- or its number was only typed in, when the claim that replaced it was made
+        OR (v.payer_claim_number IS NULL AND EXISTS (SELECT 1 FROM billing_claims n WHERE n.replaces_claim_id = v.claim_id
+            AND n.encounter_id = v.encounter_id AND n.original_ref = g.num))
       WHERE v.encounter_id = c.encounter_id AND v.original_ref IS NOT NULL)
   SELECT EXISTS (SELECT 1 FROM gone WHERE c.payer_claim_number = num OR (c.original_ref = num AND (c.clearinghouse_status <> 'paid' OR c.frequency_code = '8'))
                  -- paid, and its number was typed in for the take-back
-                 OR (c.payer_claim_number IS NULL AND c.clearinghouse_status = 'paid' AND c.created_at < asked))
+                 OR (c.payer_claim_number IS NULL AND c.clearinghouse_status = 'paid' AND c.created_at < asked
+                     AND NOT EXISTS (SELECT 1 FROM billing_claims k WHERE k.encounter_id = c.encounter_id AND k.payer_claim_number = num)))
 $$;
 CREATE INDEX voids_by_encounter ON billing_claims (encounter_id) WHERE frequency_code = '8';
 
