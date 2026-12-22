@@ -56,7 +56,8 @@ def _record(conn, patient_id, payment_id, kind, amount, method, note, voids=None
     # The same save again (double click, retry after a lost answer) is already recorded, once. Asked after a refusal too:
     # the money rules run first, so a repeated refund or void looks like a second one to them.
     same = conn.execute("SELECT * FROM patient_payments WHERE payment_id = %s AND patient_id = %s AND kind = %s AND amount = %s "
-                        "AND method = %s AND voids IS NOT DISTINCT FROM %s", (payment_id, patient_id, kind, amount, method, voids)).fetchall()
+                        "AND method = %s AND voids IS NOT DISTINCT FROM %s AND note IS NOT DISTINCT FROM %s",
+                        (payment_id, patient_id, kind, amount, method, voids, note)).fetchall()
     if not same:
         raise HTTPException(409, refused)
     return audit.read(conn, "patient_payments", same, "payment_id")[0]

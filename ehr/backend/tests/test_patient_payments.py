@@ -67,6 +67,7 @@ def test_the_same_save_twice_is_one_payment(env, h, owing):
     ts = [threading.Thread(target=lambda: out.append(post(body))) for _ in range(4)]
     [t.start() for t in ts], [t.join() for t in ts]
     assert [r.status_code for r in out] == [201] * 4 and float(account(env, h, pid)["received"]) == 10
+    assert post({**body, "note": "copay"}).status_code == 409                            # a changed form is never reported as saved
     assert post({**body, "amount": 11}).status_code == 409                               # another payment under a used number
 
 

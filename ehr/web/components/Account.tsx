@@ -30,11 +30,14 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
     // Look again before anyone can start another payment: the old balance would invite recording it twice, and a save whose
     // answer was lost may be on file already.
     const now = await load();
-    if (!failed || now?.payments.some((p: any) => p.payment_id === saveId.current)) { setF(null); setVoiding(null); if (!now) setA(null); }
+    if (!failed || now?.payments.some((p: any) => p.payment_id === saveId.current)) {
+      setF(null); setVoiding(null); if (!now) setA(null);
+      if (failed?.status === 409) setErr("This form was already saved earlier, with other details. Check what is on file above and void it if it is wrong.");
+    }
     else setErr(errText(failed));
     setBusy(false);
   };
-  const cancel = () => { setF(null); setA(null); setErr(""); load(); };   // after a lost answer the old balance may be wrong
+  const cancel = () => { setF(null); setVoiding(null); setA(null); setErr(""); load(); };   // after a lost answer the old balance may be wrong
   if (!a) return err ? <p className="alert bad" role="alert">{err}</p> : <p className="muted">Loading...</p>;
   return (
     <div data-testid="account">
@@ -44,13 +47,13 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
         <div key={p.payment_id} className="kv2"><span>{day(p.taken_at)}</span>
           <span>{p.voided ? <s>{p.kind} {usd(p.amount)}</s> : <>{p.kind} {usd(p.amount)}</>} · {p.method}{p.voided && " · voided"}
             <span className="muted sm" style={{ display: "block" }}>{p.taken_by_name}{p.note && `: ${p.note}`}</span>
-            {!p.voided && p.kind !== "void" && voiding?.id !== p.payment_id && <button className="mini" onClick={() => startVoid(p.payment_id)}>Entered by mistake</button>}
+            {!p.voided && p.kind !== "void" && voiding?.id !== p.payment_id && <button className="mini" disabled={busy || !!f || !!voiding} onClick={() => startVoid(p.payment_id)}>Entered by mistake</button>}
             {voiding?.id === p.payment_id && <form onSubmit={(e) => { e.preventDefault(); send(`/payments/${p.payment_id}/void`, { reason: voiding!.reason }); }}>
               <label>What was wrong<input autoFocus required minLength={3} maxLength={300} value={voiding!.reason} onChange={(e) => setVoiding({ ...voiding!, reason: e.target.value })} /></label>
-              <div className="row" style={{ marginTop: 6 }}><button className="primary mini" disabled={busy}>Void it</button><button type="button" className="mini" disabled={busy} onClick={() => { setVoiding(null); load(); }}>Keep it</button></div></form>}
+              <div className="row" style={{ marginTop: 6 }}><button className="primary mini" disabled={busy}>Void it</button><button type="button" className="mini" disabled={busy} onClick={cancel}>Keep it</button></div></form>}
           </span></div>))}
-      {!f ? <div className="row" style={{ marginTop: 10 }}><button className="primary mini" onClick={() => start("payment")}>Record payment</button>
-        {Number(a.received) > 0 && <button className="mini" onClick={() => start("refund")}>Record refund</button>}</div> : (
+      {!f ? <div className="row" style={{ marginTop: 10 }}><button className="primary mini" disabled={busy || !!voiding} onClick={() => start("payment")}>Record payment</button>
+        {Number(a.received) > 0 && <button className="mini" disabled={busy || !!voiding} onClick={() => start("refund")}>Record refund</button>}</div> : (
         <form data-testid="payment-form" style={{ display: "grid", gap: 8, marginTop: 10 }}
           onSubmit={(e) => { e.preventDefault(); send(`/patients/${pid}/payments`, { kind: f.kind, amount: f.amount, method: f.method, note: f.note.trim() || null }); }}>
           <label>{f.kind === "payment" ? "Amount received ($)" : "Amount given back ($)"}<input autoFocus required type="number" min="0.01" max="100000" step="0.01" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></label>

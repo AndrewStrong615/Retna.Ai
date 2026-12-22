@@ -105,6 +105,22 @@ async function apiLogin(email) {
     await form.locator('button:has-text("Save")').click();
     await balance.locator('text=nothing owed').waitFor();
     check(await form.count() === 0 && payments().length === 4 && lost === 3, 'a payment whose answer was lost is found on file');
+    // a form changed after its first save went through must say so, not look saved
+    offline = true; lost = 2;
+    await box.locator('button:has-text("Record payment")').click();
+    await form.getByLabel('Amount received').fill('5');
+    await form.locator('button:has-text("Save")').click();
+    await box.locator('[role=alert]').waitFor();
+    check(await box.locator('button:has-text("Entered by mistake")').first().isDisabled(), 'nothing else can be started while a save is unanswered');
+    offline = false; lost = 1;
+    await form.getByLabel('Amount received').fill('7');
+    await form.locator('button:has-text("Save")').click();
+    await box.locator('text=already saved earlier, with other details').waitFor();
+    check(payments().length === 5 && Number(payments()[4].amount) === 5, 'a changed form is not reported as saved');
+    await box.locator('button:has-text("Entered by mistake")').first().click();
+    await box.getByLabel('What was wrong').fill('Not received');
+    await box.locator('button:has-text("Void it")').click();
+    await balance.locator('text=nothing owed').waitFor();
     await page.screenshot({ path: `${SHOTS}/payments_4_paid.png`, fullPage: true });
     await page.goto(WEB + '/balances');
     await page.waitForSelector('text=owed by patients');
