@@ -1,5 +1,5 @@
-// Real-stack check of the Tasks page: a referral from a signed plan is sent, waited for, and in the end not done; the
-// physicians are told and the chart shows it. Reads PostgreSQL after each step. Run with e2e/real_stack.sh. Synthetic only.
+// Real-stack check of the Tasks page: a referral from a signed plan is sent and waited for until its report is back, a
+// second one gets no report; the physicians are told both times and the chart shows it. Reads PostgreSQL after each step. Run with e2e/real_stack.sh. Synthetic only.
 const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
@@ -32,9 +32,9 @@ async function login(email) {   // secret read from the test database: another s
   const last = 'Referral' + crypto.randomBytes(3).toString('hex');
   const p = await api('/patients?confirm_new=true', desk, { first_name: 'Test', last_name: last, dob: '1955-03-04', phone: '214-555-0143', insurance_payer_id: 'DEMO1', insurance_member_id: 'M1' });
   const e = await api('/encounters', prov, { patient_id: p.patient_id });
-  const n = await api(`/encounters/${e.encounter_id}/process`, prov, { transcript: 'Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: return 4 weeks. Refer to retina OD.' });
+  const n = await api(`/encounters/${e.encounter_id}/process`, prov, { transcript: 'Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: return 4 weeks. Refer to retina OD. Refer to cornea OD.' });
   await api(`/encounters/${e.encounter_id}/sign`, prov, Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])));
-  const state = () => sql(`SELECT status, due_on, detail, resolution FROM tasks WHERE patient_id = '${p.patient_id}' AND kind = 'referral'`)[0];
+  const state = (what = 'retina') => sql(`SELECT status, due_on, detail, resolution FROM tasks WHERE patient_id = '${p.patient_id}' AND kind = 'referral' AND title ILIKE '%${what}%'`)[0];
 
   const browser = await chromium.launch();
   const page = await (await browser.newContext({ viewport: { width: 1366, height: 900 } })).newPage();
@@ -50,8 +50,8 @@ async function login(email) {   // secret read from the test database: another s
     await page.waitForURL(/schedule/);
     await page.goto(WEB + '/tasks');
     const row = page.locator('.li', { hasText: last }).filter({ hasText: 'retina' });
-    await row.getByRole('button', { name: /^Done…/ }).click();
-    await row.getByRole('button', { name: 'Mark done' }).click();
+    await row.getByRole('button', { name: /^Report is back…/ }).click();
+    await row.getByRole('button', { name: 'Report is back', exact: true }).click();
     check(state().status === 'open', 'nothing written: the referral is not closed');
 
     await row.getByRole('button', { name: /^Waiting…/ }).click();
@@ -66,12 +66,19 @@ async function login(email) {   // secret read from the test database: another s
     check(state().status === 'open' && state().due_on && state().detail.includes('Faxed to Dr. Lee'), 'sent: still open, with a date to check again');
 
     check((await api('/patients/' + p.patient_id, prov)).tasks.some((t) => t.detail?.includes('Faxed to Dr. Lee')), "the wait is in the physicians' chart");
-    await row.getByRole('button', { name: /^Not done…/ }).click();
-    await row.getByLabel('Why was it not done?').fill('Patient declined');
-    await row.getByRole('button', { name: 'Mark not done' }).click();
+    await row.getByRole('button', { name: /^Report is back…/ }).click();
+    await row.getByLabel('Who sent the report, and where is it?').fill('Dr. Lee, in the scan folder');
+    await row.getByRole('button', { name: 'Report is back', exact: true }).click();
     await row.waitFor({ state: 'detached' });
-    check(state().status === 'cancelled' && state().resolution === 'Patient declined', 'closed as not done, with the reason');
-    check((await api('/tasks', prov)).some((t) => t.patient_id === p.patient_id && t.title.startsWith('Not done') && t.detail.includes('Patient declined')), 'the physicians have a task saying so');
+    check(state().status === 'done', 'the report is back: the referral is closed');
+    const other = page.locator('.li', { hasText: last }).filter({ hasText: 'cornea' });
+    await other.getByRole('button', { name: /^No report…/ }).click();
+    await other.getByLabel('Why will no report come?').fill('Patient declined');
+    await other.getByRole('button', { name: 'Close without a report' }).click();
+    await other.waitFor({ state: 'detached' });
+    check(state('cornea').status === 'cancelled' && state('cornea').resolution === 'Patient declined', 'closed without a report, with the reason');
+    const told = (await api('/tasks', prov)).filter((t) => t.patient_id === p.patient_id);
+    check(told.some((t) => t.title.startsWith('Read the report') && t.detail.includes('scan folder')) && told.some((t) => t.title.startsWith('No report') && t.detail.includes('Patient declined')), 'the physicians have a task for each');
 
     await page.goto(WEB + '/patient?id=' + p.patient_id);
     await page.getByText('Patient declined').waitFor();

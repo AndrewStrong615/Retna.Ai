@@ -66,6 +66,34 @@ def test_upload_during_interpretation(env, h, ada):
     assert len(get(c, h, sid)["reads"][0]["instance_ids"]) == 2
 
 
+def test_an_image_filed_outside_a_visit_is_listed_until_it_is_read(env, h, ada):
+    c = env["client"]
+    listed = lambda sid: sid in {s["study_id"] for s in c.get("/imaging/unread", headers=h["provider"]).json()}
+    empty = study(c, h, ada)["study_id"]
+    assert not listed(empty)                                    # no image: nothing to read
+    gone, iid = one_image_study(c, h, ada, 514)
+    c.post(f"/imaging/instances/{iid}/remove", headers=h["provider"], json={"reason": "wrong eye"})
+    assert not listed(gone)                                     # its only image was removed before any read
+    sid, _ = one_image_study(c, h, ada, 515)
+    assert listed(sid)
+    assert save(c, h, sid, "Macula flat", get(c, h, sid)["image_revision"]).status_code == 200
+    assert not listed(sid)
+    stored(c, h, sid, 516)                                      # the read no longer covers the images
+    assert listed(sid)
+    for i in get(c, h, sid)["instances"]:                       # still a physician's to close, with no image left
+        c.post(f"/imaging/instances/{i['instance_id']}/remove", headers=h["provider"], json={"reason": "wrong eye"})
+    assert listed(sid)
+    assert resolve(c, h, sid, "all images were of the other eye", get(c, h, sid)["image_revision"]).status_code == 200
+    assert not listed(sid)
+
+
+def test_a_visits_own_images_are_not_on_the_list(env, h, ada):
+    c = env["client"]
+    eid, _, _ = visit(env, c, h, ada)
+    sid, _ = one_image_study(c, h, ada, 517, encounter_id=eid)
+    assert sid not in {s["study_id"] for s in c.get("/imaging/unread", headers=h["provider"]).json()}
+
+
 def test_replacement_during_interpretation(env, h, ada):
     c = env["client"]
     sid, old = one_image_study(c, h, ada, 521)

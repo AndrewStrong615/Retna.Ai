@@ -63,6 +63,7 @@ POLICY = {
     ("GET", "/patients/{patient_id}/imaging"): CLIN,                 # Imaging Center (Phase 2A, app/imaging.py)
     ("POST", "/patients/{patient_id}/imaging"): {"provider", "technician"},
     ("GET", "/imaging/{study_id}"): CLIN,
+    ("GET", "/imaging/unread"): {"provider"},
     ("POST", "/imaging/{study_id}/instances"): {"provider", "technician"},
     ("POST", "/imaging/instances/{instance_id}/links"): CLIN,
     ("POST", "/imaging/instances/{instance_id}/remove"): {"provider", "admin"},
