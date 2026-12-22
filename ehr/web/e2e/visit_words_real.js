@@ -163,6 +163,7 @@ async function apiLogin(seeded) {
     check(drafts() === v && !await micOn(), '"make the note again" while dictating: it stops and waits for the last words');
     check(await assessment.isDisabled(), 'meanwhile nothing can be typed into the note that is about to be replaced');
     await page.click('[data-testid=no-wait]');
+    for (let i = 0; i < 40 && await assessment.isDisabled(); i++) await page.waitForTimeout(50);   // the page draws once more
     check(await assessment.isEnabled() && await sign.isDisabled() && drafts() === v, '"Keep this note for now": the note can be used again, nothing was replaced, and it cannot be signed while words are due');
     await make.click();
     last = await page.evaluate(() => window.__posts.at(-1)); await page.evaluate((id) => window.__hear(id, 'Start brimonidine OD twice daily.'), last);
