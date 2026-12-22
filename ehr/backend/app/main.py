@@ -1192,6 +1192,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     rows = {m["med_id"]: m for m in active}
     if set(answers) - set(rows):
         raise HTTPException(422, {"problems": ["an answer names a medication that is not on this patient's list"]})
+    if any(a.stop and a.eye and rows[k]["eye"] not in ("OU", a.eye) for k, a in answers.items()):
+        raise HTTPException(422, {"problems": ["an answer names an eye that medication is not for"]})
     stopped = [(rows[k], a.eye if rows[k]["eye"] == "OU" else None) for k, a in answers.items() if a.stop]
     unanswered = [q for q in asked_meds if q["row"]["med_id"] not in answers]
     unclear = [] if body.medication_list and body.medication_list.unclear_settled else med_list.unclear(active, _plan_words(body.findings))

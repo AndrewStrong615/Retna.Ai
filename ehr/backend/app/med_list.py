@@ -9,6 +9,7 @@ dialog (POST /encounters/{id}/medication-list); what nobody answered becomes a t
 Pure functions, used by the preview and by /sign alike, so the dialog shows exactly what signing does.
 """
 import re
+from functools import lru_cache
 
 from . import cds
 from . import scribe_review as sr
@@ -29,7 +30,7 @@ _RELATED = {**cds.BRANDS, "pred mild": "prednisolone", "omnipred": "prednisolone
             "pataday": "olopatadine", "patanol": "olopatadine", "pazeo": "olopatadine", "zaditor": "ketotifen", "alaway": "ketotifen", "lastacaft": "alcaftadine", "eylea": "aflibercept",
             "lucentis": "ranibizumab", "avastin": "bevacizumab", "vabysmo": "faricimab", "valtrex": "valacyclovir", "zovirax": "acyclovir", "zirgan": "ganciclovir", "viroptic": "trifluridine"}
 _VAGUE = {"as", "directed", "stated", "continue", "continued", "continuing", "unchanged", "same", "current", "change", "prescribed", "directions", "dose", "regimen", "at", "drop", "drops", "in",
-          "to", "the", "each", "eye", "eyes", "instill", "use", "take", "per", "and", "of", "a", "day"}
+          "to", "the", "each", "eye", "eyes", "instill", "use", "take", "and", "of", "a"}
 _EYES = {"od": "OD", "right": "OD", "os": "OS", "left": "OS", "ou": "OU", "both": "OU"}
 
 
@@ -40,11 +41,13 @@ def _words(name: str, brands: dict) -> frozenset:
     return frozenset(w for w in re.findall(r"[a-z0-9']+", re.sub(r"\b\d+(?:\.\d+)?(?:mg|mcg|ml)?\b|(?<!\w)\.\d+", " ", n)) if w not in _FILLER)
 
 
+@lru_cache(4096)
 def product(name: str) -> frozenset:
     """Drug and form, whatever it is called: "Xalatan", "latanoprost 0.005%" and "Latanoprost drops" are one; an ointment is another."""
     return _words(name, {b: g for b, g in cds.BRANDS.items() if b in _SAME_PRODUCT}) or frozenset([name.lower().strip()])
 
 
+@lru_cache(4096)
 def drugs(name: str) -> frozenset:
     """What it contains, forms left out: enough to ask about, never enough to act on."""
     return _words(name, _RELATED) - _FORM or frozenset([name.lower().strip()])
@@ -57,6 +60,7 @@ def _numbers(text: str | None) -> set[float]:
 def _directions(sig: str | None, eye: str = "NA") -> tuple:
     """What the directions say, in order ("qid for 1 week, then bid" is not "bid for 1 week, then qid"). An eye other than the line's own counts."""
     out, at, s = [], 0, re.sub(r"\bnot stated\b|\bno changes?\b|\bas before\b", " ", (sig or "").lower())
+    s = re.sub(r"\b(?:a|per|each|in the) day\b", "daily", s)        # "one drop a day" is a frequency
     def words(text):
         for w in re.findall(r"[a-z0-9.]*[a-z0-9]", text):
             w = _EYES.get(w, w)
@@ -169,14 +173,18 @@ _ALONE = re.compile(r"\s*(?:$|[,:.)(-]|(?:it|this|that|them|these|both|now|today
                     r"completely|then|needed|required|necessary|tolerated|working)\b)", re.I)
 _IT = re.compile(rf"\b{_FIRM}\s*(?:$|[,:]|(?:it|this|that|them|these|both(?! eyes?)|now|today|tomorrow|immediately|and|for now|the (?:drop|med\w*|drug))\b)", re.I)
 _ALL = re.compile(r"\s*(?:(?:the|her|his|their|both|these|those|using|taking)\s+)*(?:drops|medications?|meds|drugs)\b|[^,;]*?\b(?:(?:all|every|both)(?:\s+[\w-]+){0,3}?\s+(?:drops?|medications?|meds|drugs?)\b"
-                  r"|everything|all\s*$)", re.I)
+                  r"|everything|all\s*(?:$|(?=\b(?:but|except|other than|apart from)\b)))", re.I)
 # Kinds of drug a line is not called by. And what is stopped every day and is no drug: a whitelist, it silences a question.
+_DRUG_WORDS = {w for x in _RELATED.items() for w in " ".join(x).split() if len(w) > 3} - _FORM
 _CLASS = re.compile(r"\b(?:antibiotics?|steroids?|(?:beta|alpha)[ -]?\w*|prostaglandins?|nsaids?|antivirals?|post-?op\w*|lubricants?|tears|glaucoma|other|others|ointment)\b", re.I)
 _NO_DRUG = re.compile(r"\s*(?:(?:the|her|his|all|any|wearing|using|with|off|on|of)\s+)*(?:smok\w+|tobacco|vaping|alcohol|contacts?(?! dermatitis)|(?:soft |rigid )?(?:contact )?lens(?:es)?|cl\b|(?:eye )?rubbing|"
-                      r"(?:the )?(?:patch\w*|shield|tape)|work|driving|make-?up|mascara|exercise|swimming|surgery|laser|injections?|testing)\b", re.I)
+                      r"(?:the )?(?:patch\w*|shield|tape)|work|driving|make-?up|mascara|exercise|swimming|surgery|laser|injections?|testing|glasses|progressives?)\b", re.I)
 _EXCEPT = re.compile(r"\b(?:except|but|other than|apart from|besides|aside from)\b", re.I)
 _TO = re.compile(r"\b(?:to|with|for|by|over)\b", re.I)
 _SENTENCE = re.compile(r"[;\n]|\.(?!\d)")
+
+
+_TO_DO = re.compile(r"re\w+|obs\w*|monitor\w*|follow\w*|rtc|call\w*|see|check\w*|use|warm|consider\w*|order\w*|schedul\w*|discuss\w*|oct|hvf|glasses|photos?|labs?|tears", re.I)
 
 
 def _pattern(names) -> re.Pattern:
@@ -184,10 +192,11 @@ def _pattern(names) -> re.Pattern:
                       r")(?!\w|[/-](?!(?:maleate|acetate|hcl|xe|pf)\b)[a-z])", re.I)
 
 
-def _spoken(row: dict) -> tuple[re.Pattern, re.Pattern]:
+@lru_cache(4096)
+def _spoken(name: str) -> tuple[re.Pattern, re.Pattern]:
     """(the ways this line is called, any single word of it)."""
-    has, plain = drugs(row["name"]), " ".join(w for w in re.findall(r"[a-z']+", row["name"].lower()) if w not in _FILLER | _FORM)
-    names = {plain or row["name"].lower(), *(b for b in _RELATED if drugs(b) == has), *(g for g in _RELATED.values() if frozenset(g.split()) == has), *(has if len(has) == 1 else ())}
+    has, plain = drugs(name), " ".join(w for w in re.findall(r"[a-z']+", name.lower()) if w not in _FILLER | _FORM)
+    names = {plain or name.lower(), *(b for b in _RELATED if drugs(b) == has), *(g for g in _RELATED.values() if frozenset(g.split()) == has), *(has if len(has) == 1 else ())}
     return _pattern(names), _pattern({w for w in has | set(plain.split()) if len(w) > 3} or names)
 
 
@@ -219,10 +228,21 @@ def _sentences(text: str | None) -> tuple[list[str], list[str]]:
     return [_NOT_ON.sub(" off ", _NEVER.sub(" continue ", x)) for x in _SENTENCE.split(text) if x.strip()], [" ".join(x.split()) for x in _SENTENCE.split(text) if x.strip()]
 
 
+def _unknown_beside(s: str, start: int, end: int, named: list) -> bool:
+    """"Stop moxi and ketorolac": a word in the enumeration that no line is called by."""
+    first, at = min(named)[0], start
+    for part in [*re.split(r"(\s*(?:,|&|\+|/|\band\b|\bplus\b)\s*)", re.split(r"[(:]|\b(?:because|due|for|until|if|when|since|given|as|after|before|at|to|with|from|by|but)\b", s[start:end])[0])]:
+        words = [w for w in re.findall(r"[a-z]{3,}", part.lower()) if w not in _FILLER | _FORM | _VAGUE | _EYES.keys() | {"both", "her", "his", "their", "all", "now", "today", "also", "using", "taking", "then", "following"}]
+        if words and not any(at <= a < at + len(part) for a, _ in named) and (at < first or len(words) == 1 and not _TO_DO.match(words[0])):
+            return True
+        at += len(part)
+    return False
+
+
 def _read(active: list[dict], text: str | None) -> tuple[list[dict], list[str]]:
     """(lines the plan may stop: [{"row", "quote"}], sentences that stop something no line was found for). Asks too often rather than too seldom."""
     out, lost, before = [], [], ("", set())
-    rows = [(r, *_spoken(r)) for r in active]
+    rows = [(r, *_spoken(r["name"])) for r in active]
     for s, sentence in zip(*_sentences(text)):
         spans = {r["med_id"]: [m.span() for m in rx.finditer(s)] for r, rx, _ in rows}
         taken = [x for v in spans.values() for x in v]
@@ -231,6 +251,11 @@ def _read(active: list[dict], text: str | None) -> tuple[list[dict], list[str]]:
         hit, quote, every = {k for k, v in spans.items() if any(_stopped(s, *x) for x in v)}, sentence, False
         verbs = [*_VERB.finditer(s)]
         for v, nxt in zip(verbs, [*verbs[1:], None]):
+            if v["swap"] and not hit and (to := _TO.match(s, v.end() + 1)) and not _NO_DRUG.match(s, to.end()) and (   # "IOP high on Lumigan. Switch to Rocklatan."
+                    set(re.findall(r"[a-z]+", s[to.end():].lower())) & _DRUG_WORDS or re.match("switch|swap|transition|convert", v.group(), re.I) and _new_drug(s[to.end():])):
+                hit, quote = before[1] - {k for k, w in spans.items() if w}, f"{before[0]}. {sentence}".lstrip(". ")
+                if not hit:
+                    lost.append(sentence[:300])
             if not v["stop"]:
                 continue
             what = s[v.end():nxt.start() if nxt else len(s)]     # what this verb is about
@@ -245,7 +270,7 @@ def _read(active: list[dict], text: str | None) -> tuple[list[dict], list[str]]:
                 continue
             if not hit and before[1] and _IT.match(s, v.start()):   # "Not controlled on timolol. Stop it."
                 hit, quote = before[1], f"{before[0]}. {sentence}"
-            elif _CLASS.search(plain) or not named and not hit:
+            elif _CLASS.search(plain) or not named and not hit or named and _unknown_beside(s, v.end(), v.end() + len(what), named):
                 lost.append(sentence[:300])
         if any(spans.values()):
             before = (sentence, {k for k, v in spans.items() if v})
@@ -305,7 +330,7 @@ def stop(conn, user, med_id, reason, encounter=None, replaced_by=None):
     mine = (m["patient_id"], m["encounter_id"], [rx_title(m), rx_title(m, failed=True)])
     # never put on hold = nobody has called it in; on hold (it has a date) = it may be at the pharmacy already
     unsent = conn.execute("UPDATE tasks SET status = 'cancelled', done_at = now(), done_by = %s, resolution = %s " + where + "AND due_on IS NULL RETURNING 1",
-                          (user["sub"], f"not needed any more: {reason}"[:500], *mine)).fetchall()
+                          (user["sub"], f"not needed any more: {reason}"[:400] + " If it was already called in, cancel it at the pharmacy.", *mine)).fetchall()
     held = conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, concat(current_date, ' NO LONGER WANTED (', %s::text, '): do not send it; if the pharmacy has it, cancel it there.')) "
                         + where + "RETURNING 1", (reason, *mine)).fetchall()
     return {**m, "unsent": bool(unsent), "held": bool(held)}

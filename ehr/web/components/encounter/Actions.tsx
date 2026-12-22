@@ -80,6 +80,19 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
     medList(w.enc.encounter_id, w.note).then((x) => { if (on) { setMl(x); setMlErr(false); } }).catch(() => on && setMlErr(true)).finally(() => clearTimeout(slow));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const signNow = () => {
+    if (sent.current) return;   // one signature per dialog
+    // the visit in the address bar, on screen and in this dialog must be the same one, or nothing is signed
+    if (new URLSearchParams(location.search).get("id") !== w.enc.encounter_id) { setDlg(false); w.setNotice("This window now shows another visit. Nothing was signed."); return; }
+    sent.current = true; setDlg(false); w.doSign(ml ? { shown: ml.shown, unclear_settled: settled, answers: [...ml.questions, ...(ml.unclear.length ? ml.others : [])].filter((q) => q.med_id in ans).map((q) => {
+      const a = ans[q.med_id]; return { med_id: q.med_id, stop: a !== "stays", eye: a === "OD" || a === "OS" ? a : null }; }) } : undefined);
+  };
+  // Sign pressed before the list was here: it signs if the list has nothing to show, else the physician sees it first and presses again.
+  const pressed = useRef(false);
+  useEffect(() => {
+    if (dlg && ml && pressed.current && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length)) signNow();
+    pressed.current = false;
+  }, [ml, mlErr, dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   // pressed again, an answer is taken back
   const medButtons = (q: { med_id: string; eye: string }, stays: boolean) => MED_ANSWERS.filter(([a]) => a === "stays" ? stays : q.eye === "OU" || a === "all").map(([a, t]) =>
     <button key={a} className="mini" aria-pressed={ans[q.med_id] === a} style={ans[q.med_id] === a ? { outline: "2px solid currentColor" } : undefined}
@@ -156,11 +169,8 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
               onKeyUp={(e) => { if (e.key === " ") { if (!spaceOnSign.current) e.preventDefault(); spaceOnSign.current = false; } }}
               onBlur={() => { spaceOnSign.current = false; }}
               onClick={(e) => {
-              if (sent.current || e.detail > 1 || !(ml || mlErr)) return;   // one signature per dialog; never the 2nd click of a double click
-              // the visit in the address bar, on screen and in this dialog must be the same one, or nothing is signed
-              if (new URLSearchParams(location.search).get("id") !== w.enc.encounter_id) { setDlg(false); w.setNotice("This window now shows another visit. Nothing was signed."); return; }
-              sent.current = true; setDlg(false); w.doSign(ml ? { shown: ml.shown, unclear_settled: settled, answers: [...ml.questions, ...(ml.unclear.length ? ml.others : [])].filter((q) => q.med_id in ans).map((q) => {
-                const a = ans[q.med_id]; return { med_id: q.med_id, stop: a !== "stays", eye: a === "OD" || a === "OS" ? a : null }; }) } : undefined);
+              if (e.detail > 1) return;   // never the 2nd click of a double click
+              if (ml || mlErr) signNow(); else pressed.current = true;
             }} data-testid="confirm-sign" aria-disabled={!(ml || mlErr)}>{ml || mlErr ? <>Sign {w.enc.first_name}&rsquo;s note</> : "Checking the medication list…"}</button>
             <button onClick={() => setDlg(false)} onKeyDown={noRepeat}>Back to note</button>
             <span className="muted small kbdhint" style={{ marginRight: "auto" }}>Tab to Sign, then Enter</span></div>

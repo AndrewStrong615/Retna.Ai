@@ -27,7 +27,7 @@ def did(active, *meds):
     (("latanoprost 0.005%", "OU", "1 drop qHS"), ("Latanoprost", "OU", "as directed")), (("latanoprost 0.005%", "OU", "1 drop qHS"), ("Xalatan", "OU", "at bedtime")),
     (("latanoprost", "OU", "nightly"), ("latanoprost", "OU", "one drop at bedtime")), (("Cosopt", "OU", "bid"), ("dorzolamide-timolol", "OU", "twice a day")),
     (("timolol 0.5%", "OU", "1 drop BID"), ("timolol maleate 0.5% ophthalmic solution", "OU", "continue")), (("timolol", "OU", "bid"), ("timolol", "NA", "twice daily")),
-    (("albuterol inhaler", "NA", None), ("Albuterol inhaler", "NA", "as directed")), (("Eylea 2 mg", "OD", "once"), ("Eylea 2 mg", "OD", "once"))])
+    (("albuterol inhaler", "NA", None), ("Albuterol inhaler", "NA", "as directed")), (("timolol", "OU", "once daily"), ("timolol", "OU", "1 drop in each eye per day")), (("Eylea 2 mg", "OD", "once"), ("Eylea 2 mg", "OD", "once"))])
 def test_a_drug_that_continues_changes_nothing(old, new):
     assert did([row(*old)], M(*new)) == ([], [])
 
@@ -35,6 +35,7 @@ def test_a_drug_that_continues_changes_nothing(old, new):
 @pytest.mark.parametrize("old,new,line", [
     (("timolol 0.5%", "OU", "1 drop once daily"), ("timolol", "OU", "twice a day"), "timolol 0.5% OU twice a day"),     # the strength is the list's
     (("prednisolone", "OD", "tid for 2 weeks"), ("prednisolone", "OD", "tid"), "prednisolone OD tid"),
+    (("timolol 0.5%", "OU", "1 drop BID"), ("timolol 0.5%", "OU", "one drop a day"), "timolol 0.5% OU one drop a day"), (("timolol", "OU", "daily"), ("timolol", "OU", "5 times a day"), "timolol OU 5 times a day"),
     (("acetazolamide 250 mg", "NA", "bid"), ("acetazolamide 500 mg", "NA", "bid"), "acetazolamide 500 mg bid")])
 def test_new_directions_of_the_one_line_of_a_drug_replace_it(old, new, line):
     assert did([row(*old)], M(*new)) == ([(line, ml.label(row(*old)))], [])
@@ -125,19 +126,21 @@ def test_what_the_plan_may_stop(plan, want):
     ("She does not need timolol anymore.", ["timolol"]), ("Continue latanoprost but not timolol.", ["timolol"]), ("Timolol is no longer needed.", ["timolol"]), ("Switch to Lumigan from latanoprost.", ["latanoprost"]),
     ("Move from latanoprost to Rocklatan.", ["latanoprost"]), ("Exchange timolol for brimonidine.", ["timolol"]), ("Asthma flare on timolol. Discontinue today.", ["timolol"]), ("Drop timolol.", ["timolol"]),
     ("IOP low on timolol. RTC 3 mo. Stop it.", ["timolol"]), ("Stop timolol-maleate drops.", ["timolol"]), ("Stop the following:\ntimolol\nlatanoprost", ["timolol", "latanoprost"]),
-    ("Stop timolol, continue all other drops.", ["timolol"]), ("Stop everything except latanoprost OS.", ["timolol", "Cosopt", "prednisolone"])])
+    ("Stop timolol, continue all other drops.", ["timolol"]), ("IOP above target on latanoprost. Switch to Rocklatan.", ["latanoprost"]), ("New asthma, on timolol. Switch to dorzolamide.", ["timolol"]),
+    ("Discontinue all but latanoprost.", ["timolol", "Cosopt", "prednisolone"]), ("Stop timolol, recheck in 1 month.", ["timolol"]), ("Stop timolol and latanoprost OU because of redness.", ["timolol", "latanoprost"]),
+    ("Stop timolol and return in 2 weeks.", ["timolol"]), ("Stop everything except latanoprost OS.", ["timolol", "Cosopt", "prednisolone"])])
 def test_more_ways_to_say_it(plan, want):
     assert ([q["row"]["name"].split()[0] for q in ml.stops(LIST, plan)], ml.unclear(LIST, plan)) == (want, [])
 
 
 @pytest.mark.parametrize("plan", ["Stop the antibiotic drop, continue prednisolone.", "Discontinue antibiotic.", "Stop the steroid.", "Stop the beta blocker.", "Stop post-op drops.", "Stop glaucoma drops.",
-                                  "Stop moxi.", "Stop Pataday.", "Stop timolol and the antibiotic drop."])
+                                  "Stop moxi.", "Stop Pataday.", "Stop moxi and timolol.", "Stop timolol, moxi.", "IOP above target. Switch to Rocklatan.", "Stop timolol and the antibiotic drop."])
 def test_a_stop_without_a_line_is_never_silent(plan):
-    assert ml.unclear(LIST, plan) == [plan.rstrip(".")] and ml.unclear([], plan) == []
+    assert ml.unclear(LIST, plan) == [plan.split('. ')[-1].rstrip(".")] and ml.unclear([], plan) == []
 
 
 @pytest.mark.parametrize("plan", ["Stop smoking, continue all drops.", "Hold contact lenses until all staining resolved.", "Finished all testing today, continue timolol.", "Continue timolol. Return 3 months.",
-                                  "Don't stop timolol.", "Stop contact lens wear.", "Continue latanoprost, hold off on laser."])
+                                  "Don't stop timolol.", "Stop contact lens wear.", "Change timolol to bid.", "Change follow up to 3 months.", "IOP high on timolol. Change to bid.", "Switch to progressive glasses.", "Continue latanoprost, hold off on laser."])
 def test_what_is_no_drug_asks_nothing(plan):
     assert (ml.stops(LIST, plan), ml.unclear(LIST, plan)) == ([], [])
 

@@ -328,7 +328,7 @@ function alerts(pid: string, db: Db, meds: Row[]) {
 // Shorter than the server's, never bolder: only the one line of the same name, strength and eye is replaced; every other prescription is added and older lines are asked about.
 const MED_BRAND: Record<string, string> = { xalatan: "latanoprost", trusopt: "dorzolamide", azopt: "brinzolamide", cosopt: "dorzolamide timolol", combigan: "brimonidine timolol", simbrinza: "brinzolamide brimonidine" };
 const MED_FORM = /^(ointment|gel|xe|tablets?|drops?|eye|ophthalmic|solution|maleate|acetate|and|forte|mild|mg|mcg|ml|artificial)$/;
-const medWords = (n: string): string[] => n.toLowerCase().replace(/[a-z]+/g, (w) => MED_BRAND[w] ?? w).match(/[a-z]{2,}/g) ?? [];
+const medWords = (n: string): string[] => n.toLowerCase().replace(/[a-z]+/g, (w) => MED_BRAND[w] ?? w).match(/[a-z]+/g) ?? [];
 const medDrugs = (n: string) => medWords(n).filter((w) => !MED_FORM.test(w) && w.length > 2);
 const medName = (n: string) => medWords(n).filter((w) => !/^(drops?|eye|ophthalmic|solution|maleate|acetate|and)$/.test(w)).sort().join(" ");
 const medNumber = (n: string) => n.toLowerCase().match(/\d*\.?\d+ ?(%|mg|mcg)?/g)?.join(" ").replace(/ /g, "") ?? "";
