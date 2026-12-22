@@ -47,15 +47,19 @@ def _conn(request: Request, user=Depends(auth.current_user)):
     # A failed request's transaction is rolled back with its READ rows, although the data was read (and may have
     # gone into the error, or to the AI service): those reads and the failure are written again, in their own
     # transaction (audit.failed).
-    reads = []
+    tracked = audit.Request(user["sid"], getattr(request.scope.get("route"), "path", ""), request.headers.get(auth.BACKGROUND_HEADER) == "1")
     try:
         with db.scoped(user["clinic"], user["sub"]) as conn:
-            audit.track(conn, reads)
+            audit.track(conn, tracked)
             conn._after = None   # pooled connection: never carry the last request's callback
-            yield conn
+            try:
+                yield conn
+            finally:
+                audit.track(conn, None)
     except Exception as exc:
-        audit.failed(user, request, exc, reads)
+        audit.failed(user, request, exc, tracked)
         raise
+    tracked.committed()
     after = getattr(conn, "_after", None)   # imaging: queued storage deletions, tried once the change is committed
     if after:
         after()
@@ -1539,6 +1543,16 @@ def audit_log(limit: int = Query(200, ge=1, le=1000), conn=conn_for):
     audit.event(conn, "ADMIN", "audit_logs", "list", {"limit": limit})   # who looked at the audit trail
     return conn.execute("SELECT * FROM audit_logs ORDER BY log_id DESC LIMIT %s",
                         (min(limit, 1000),)).fetchall()
+
+
+@app.get("/patients/{patient_id}/access", dependencies=[Depends(auth.require_role("admin"))])
+def chart_access(patient_id: UUID, days: int = Query(90, ge=1, le=3650), conn=conn_for):
+    """Who opened or changed this patient's chart (a patient asks, or something looks wrong). Looking is logged too."""
+    if not conn.execute("SELECT 1 FROM patients WHERE patient_id = %s", (patient_id,)).fetchone():
+        raise HTTPException(404, "patient not found")
+    rows = audit.chart_access(conn, patient_id, days)
+    audit.event(conn, "ADMIN", "audit_logs", patient_id, {"report": "chart access", "days": days})
+    return rows
 
 
 # A claim a person must act on: decide, fix, ask the payer, or find out why it was not sent for a day (worker down?).

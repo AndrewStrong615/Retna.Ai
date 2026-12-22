@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { api, errText, link, qs, role } from "@/lib/api";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { Account } from "@/components/Account";
+import { ChartAccess } from "@/components/ChartAccess";
 import { ChartLists, saidNone } from "@/components/ChartLists";
 import { ImagingPanel, KINDS } from "@/components/Imaging";
 import { LanguageChip, LanguageFields } from "@/components/Language";
@@ -101,6 +102,7 @@ export default function Chart() {
           <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}
         {p.allergies && <div className="box"><ChartLists pid={id} lists={p} canStop={!p.sections} onChange={load} /></div>}
         {p.imaging && <div className="box"><ImagingPanel pid={id} changed={load} canUpload={["provider", "technician"].includes(role() ?? "")} canRemove={["provider", "admin"].includes(role() ?? "")} /></div>}
+        {role() === "admin" && <div className="box"><ChartAccess pid={id} /></div>}
       </aside></div>
     </Shell>
   );
