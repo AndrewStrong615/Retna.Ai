@@ -199,6 +199,7 @@ const DX: [RegExp, Record<string, string>, string][] = [
   [/diabet/i, { NA: "E11.9", OD: "E11.9", OS: "E11.9", OU: "E11.9" }, "Type 2 diabetes without complications"],
 ];
 const MED = /\b(?:start|begin|prescribe|continue|rx)\s+([^,;]+?)\s+\b(OD|OS|OU)\b\s*([^,;]*)/i;
+const NAMES_A_TIME = /\b(?:in|after|before|at|next|every|each|within|by|on|until|when|if|then|again|repeat|days?|weeks?|months?|years?|today|tomorrow)\b/i;
 const ORDER = /\b(?:order|schedule|get|obtain|refer)\b/i;
 const FOLLOW = /\b(?:return|follow[- ]?up|rtc|recheck|see (?:her|him|them|back))\b/i;
 const HEDGE = /\b(possibl[ey]|maybe|probabl[ey]|questionabl[ey]|i think|not sure|unclear|r\/o|rule out|cannot rule out|vs\.?|versus)\b|\?/i;
@@ -588,17 +589,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
         "Electronic prescribing is not live. Print it for the physician's signature or call it in; close with the pharmacy and how it was sent.");
     }
     for (const o of body.orders ?? []) {
-      const kind = o.kind === "referral" ? "referral" : "order", plain = (s: string) => s.toLowerCase().replace(/[ .]+$/, "");
-      // ordered again while the first one is still open: one task, which keeps what the staff wrote and any urgency
-      const old = db.tasks.filter((t) => t.status === "open" && t.patient_id === pid && t.kind === kind && t.eye === o.eye && plain(t.title) === plain(o.title) && t.encounter_id !== p[1]);
-      for (const t of old) {
-        Object.assign(t, { status: "cancelled", done_at: now(), done_by: me.sub, resolution: `ordered again on ${today()}` });
-        db.tasks.filter((x) => x.status === "open" && x.role === "provider" && x.title === `Still waiting: ${t.title}` && x.patient_id === pid && x.encounter_id === t.encounter_id && x.eye === t.eye)
-          .forEach((x) => Object.assign(x, { status: "done", done_at: now(), done_by: me.sub, resolution: "out of date: ordered again" }));
-      }
-      const due = [...(isUrgent(o.title) ? [enc(p[1]).date_of_service] : []), ...old.filter((t) => t.urgent && t.due_on).map((t) => t.due_on)].sort()[0] ?? null;
-      task(db, pid, p[1], kind, o.title, o.eye, kind === "referral" ? "frontdesk" : "technician", due, old.flatMap((t) => [t.detail,
-        `Already ordered on ${ymd(new Date(t.created_at))}, still open when ordered again${t.due_on ? ` (was due ${t.due_on})` : ""}.`]).filter(Boolean).join("\n") || null, isUrgent(o.title) || old.some((t) => t.urgent));
+      const kind = o.kind === "referral" ? "referral" : "order", plain = (s: string) => s.toLowerCase().replace(/[ .]+$/, ""), soon = isUrgent(o.title) ? enc(p[1]).date_of_service : null;
+      // ordered again while the first one is still open: that task stays; a title that names a time can be a second, later order (as in the API)
+      const old = NAMES_A_TIME.test(o.title) ? [] : db.tasks.filter((t) => t.status === "open" && t.patient_id === pid && t.kind === kind && t.eye === o.eye && plain(t.title) === plain(o.title) && t.encounter_id !== p[1]);
+      for (const t of old) Object.assign(t, { detail: [t.detail, `Ordered again on ${today()}.`].filter(Boolean).join("\n"), urgent: t.urgent || !!soon, due_on: soon && (!t.due_on || soon < t.due_on) ? soon : t.due_on });
+      if (!old.length) task(db, pid, p[1], kind, o.title, o.eye, kind === "referral" ? "frontdesk" : "technician", soon, null, !!soon);
     }
     const due = recallDue(body.follow_up, enc(p[1]).date_of_service) ?? recallDue(body.findings.plan_text, enc(p[1]).date_of_service);
     if (due) {

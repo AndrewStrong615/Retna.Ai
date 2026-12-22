@@ -12,7 +12,7 @@ const LAST: Record<string, string> = { "no-show": "Missed", cancelled: "Cancelle
 
 const TOLD = " It is later than the doctor asked, so the physicians were told.";
 const taken = (rows: any[], at: string, provider: string) => rows.filter((a) => a.provider_id === provider && !["cancelled", "no-show"].includes(a.status)
-  && Math.abs(new Date(a.starts_at).getTime() - new Date(at).getTime()) < 10 * 6e4);
+  && Math.abs(new Date(a.starts_at).getTime() - new Date(at).getTime()) < 20 * 6e4);
 // shortcut: 20-minute steps from 9:00 to 16:40; use the clinic's real hours and visit lengths once it can enter them
 const freeTime = (rows: any[], day: string, provider: string) => {
   const times = Array.from({ length: 24 }, (_, i) => `${day}T${String(9 + Math.floor(i / 3)).padStart(2, "0")}:${String((i % 3) * 20).padStart(2, "0")}`);
@@ -58,8 +58,8 @@ export function FollowUps() {
     const friday = new Date(`${day}T12:00`);
     friday.setDate(friday.getDate() - ({ 6: 1, 0: 2 }[friday.getDay()] ?? 0));   // due on a weekend: the Friday before, never later
     if (ymd(friday) >= next) day = ymd(friday);
-    setBooked(null);
-    setOpen({ id: r.recall_id, how, at: `${day}T09:00`, provider: r.provider_id ?? providers[0]?.user_id ?? "", reason: "", auto: true });
+    const provider = r.provider_id ?? providers[0]?.user_id ?? "";
+    setOpen({ id: r.recall_id, how, at: booked?.day === day ? freeTime(booked!.rows, day, provider) : `${day}T09:00`, provider, reason: "", auto: true });
   };
   const today = ymd(new Date()), who = (r: any) => <a className="nmlink" href={link(`/patient?id=${r.patient_id}`)}>{r.last_name}, {r.first_name}</a>;
   const late = (r: any, at: string) => r.late_after && at.slice(0, 10) > r.late_after;   // later than the plan can wait: the server tells the physicians
@@ -99,7 +99,7 @@ export function FollowUps() {
                 <label>When<input type="datetime-local" autoFocus required value={open!.at} min={`${today}T00:00`} onChange={(e) => setOpen({ ...open!, at: e.target.value, auto: false })} /></label>
                 <label>Provider<select value={open!.provider} onChange={(e) => setOpen({ ...open!, provider: e.target.value, ...(open!.auto && booked?.day === date && { at: freeTime(booked!.rows, date, e.target.value) }) })}>
                   {providers.map((p) => <option key={p.user_id} value={p.user_id}>{p.full_name}</option>)}</select></label>
-                {booked?.day === date && <BookedThen rows={booked!.rows} at={open!.at} provider={open!.provider} />}
+                {booked?.day === date && open!.provider && <BookedThen rows={booked!.rows} at={open!.at} provider={open!.provider} />}
                 {late(r, open!.at) && <p className="sm warn" role="status" style={{ flexBasis: "100%", margin: 0 }}>The doctor wanted this visit by {r.due_on}. If no earlier day is possible, book it: the physicians will be told.</p>}
                 <button className="primary mini" disabled={busy}>Book it</button></> : <>
                 <label style={{ flex: 1 }}>Why is no visit needed?<input autoFocus required minLength={3} maxLength={300} value={open!.reason} placeholder="e.g. moved away, declined" onChange={(e) => setOpen({ ...open!, reason: e.target.value })} /></label>

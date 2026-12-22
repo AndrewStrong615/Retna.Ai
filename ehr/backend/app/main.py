@@ -1041,21 +1041,19 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                   + ("(sending failed) " if erx_status == "failed" else "") + " ".join(x for x in (m.name, m.eye, m.sig) if x and x != "NA"), m.eye, "technician",
                   detail="Electronic prescribing is not live. Print it for the physician's signature or call it in "
                          "under the physician's authority; close with the pharmacy and how it was sent.")
-    for o in body.orders:
+    for o in sorted(body.orders, key=lambda o: (o.kind, o.title)):   # sorted: two signings at once lock the same tasks in the same order
         soon = order_due(o.title, body.findings.plan_text, dos)
         kind = "referral" if o.kind == "referral" else "order"
-        # Ordered again while the first one is still open: one task, not two. The new one keeps what the staff wrote and any urgency.
-        old = conn.execute(
-            "UPDATE tasks SET status = 'cancelled', done_at = now(), done_by = %s, resolution = 'ordered again on ' || current_date "
-            "WHERE patient_id = %s AND kind = %s AND eye IS NOT DISTINCT FROM %s AND rtrim(lower(title), ' .') = rtrim(lower(%s), ' .') "
-            "AND status = 'open' AND report_study_id IS NULL AND encounter_id IS DISTINCT FROM %s RETURNING *, created_at::date AS day",
-            (user["sub"], pid, kind, o.eye, o.title[:300], encounter_id)).fetchall()
-        for t in old:
-            _not_waiting(conn, user, t, "ordered again")
-        held = [t["due_on"] for t in old if t["urgent"] and t["due_on"]]
-        _task(conn, pid, encounter_id, kind, o.title, o.eye, "frontdesk" if kind == "referral" else "technician",
-              due=min(held + ([soon] if soon else []), default=None), urgent=soon is not None or any(t["urgent"] for t in old),
-              detail="\n".join(x for t in old for x in (t["detail"], f"Already ordered on {t['day']}, still open when ordered again" + (f" (was due {t['due_on']})." if t["due_on"] else ".")) if x) or None)
+        # Ordered again while the first one is still open: that task stays, with its age (overlooked) and what the staff wrote. A title
+        # that names a time ("in 6 months") can be a second, later order, and one with a report filed is about to end: a new task.
+        if not _NAMES_A_TIME.search(o.title) and conn.execute(
+                "UPDATE tasks SET detail = concat_ws(E'\n', detail, 'Ordered again on ' || current_date || '.'), urgent = urgent OR %s, "
+                "due_on = CASE WHEN %s THEN least(due_on, %s) ELSE due_on END WHERE patient_id = %s AND kind = %s "
+                "AND eye IS NOT DISTINCT FROM %s AND rtrim(lower(title), ' .') = rtrim(lower(%s), ' .') "
+                "AND status = 'open' AND report_study_id IS NULL AND encounter_id IS DISTINCT FROM %s RETURNING 1",
+                (soon is not None, soon is not None, soon, pid, kind, o.eye, o.title[:300], encounter_id)).fetchall():
+            continue
+        _task(conn, pid, encounter_id, kind, o.title, o.eye, "frontdesk" if kind == "referral" else "technician", due=soon, urgent=soon is not None)
     said = f"{body.follow_up or ''}\n{body.findings.plan_text or ''}"
     due = (recall_due(spoken_interval(body.follow_up), dos) or recall_due(body.findings.plan_text, dos)   # from the visit, not a late signature
            or recall_due(next_unit(said), dos))
@@ -1118,14 +1116,6 @@ def _task(conn, pid, eid, kind, title, eye, role, due=None, detail=None, urgent=
     conn.execute("INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, eye, role, due_on, detail, urgent) "
                  "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s)",
                  (pid, eid, kind, title[:300], eye, role, due, detail, urgent))
-
-
-def _not_waiting(conn, user, t, why):
-    """The physicians' "Still waiting" note about task t is out of date."""
-    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE status = 'open' AND role = 'provider' "
-                 "AND kind = 'clinical' AND title = %s AND patient_id = %s AND encounter_id IS NOT DISTINCT FROM %s AND eye IS NOT DISTINCT FROM %s",
-                 (user["sub"], f"out of date: {why}", f"Still waiting: {t['title']}"[:300],   # as _task cuts it
-                  t["patient_id"], t["encounter_id"], t["eye"]))
 
 
 class AmendIn(BaseModel):
@@ -1203,6 +1193,7 @@ _N = r"(\d{1,2}|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twel
 _WITHIN = re.compile(rf"\bwithin (?:the next )?{_N}(?: ?(?:-|to|or) ?{_N})?[ -]?(day|week)s?\b|\bthis (week)\b|\bby (?:mon|tues|wednes|thurs|fri|satur|sun)(day)\b", re.IGNORECASE)
 # The whole title is one order for one later time: no comma, no return visit, nothing after the time. Anything else could be a symptom or a history.
 _LATER_ORDER = re.compile(rf"^(?!.*\b(?:return|rtc|see me|back|follow|last|past|none|not?|since|worse)\b)[^,;:.]* in {_N}(?: ?(?:-|to|or) ?{_N})?[ -]?(day|week|wk|month|mo|year|yr)s?\.?$", re.IGNORECASE)
+_NAMES_A_TIME = re.compile(r"\b(?:in|after|before|at|next|every|each|within|by|on|until|when|if|then|again|repeat|days?|weeks?|months?|years?|today|tomorrow)\b", re.IGNORECASE)
 _UNIT_DAYS = {"day": 1, "week": 7, "wk": 7, "month": 30, "mo": 30, "year": 365, "yr": 365}
 
 
@@ -1308,7 +1299,10 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     if waiting and t["urgent"] and (body.check_on - db.today(conn)).days > URGENT_WAIT_DAYS:
         raise HTTPException(422, f"this is urgent: look again within {URGENT_WAIT_DAYS} days")   # rolls the update back
     # an earlier "Still waiting" is out of date now: only the latest news stays in the physicians' queue
-    _not_waiting(conn, user, t, "put on hold again" if waiting else "the task was closed")
+    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE status = 'open' AND role = 'provider' "
+                 "AND kind = 'clinical' AND title = %s AND patient_id = %s AND encounter_id IS NOT DISTINCT FROM %s AND eye IS NOT DISTINCT FROM %s",
+                 (user["sub"], f"out of date: {'put on hold again' if waiting else 'the task was closed'}", f"Still waiting: {t['title']}"[:300],   # as _task cuts it
+                  t["patient_id"], t["encounter_id"], t["eye"]))
     long = waiting and dt.datetime.now(dt.timezone.utc) - t["created_at"] > dt.timedelta(days=LONG_WAIT_DAYS)
     held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical")
     title = "Still waiting" if held else ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
