@@ -1,6 +1,7 @@
 """PR 72 review, round 3: a read is saved only against the exact image set the physician reviewed (image_revision),
 studies left with no images get an explicit, audited resolution, and an unchanged conclusion may be recorded again
 for a new image set. Real PostgreSQL; synthetic files and patients only. Written first: these failed on 88e23a4."""
+import time
 import threading
 
 import psycopg
@@ -519,6 +520,40 @@ def test_a_misfiled_scan_that_was_replaced_can_be_removed_and_refiled(env, h, ad
     assert withdraw(c, h, old).json()["status"] == "deleted"        # a replaced picture can still be opened, so it can be removed too
     assert c.post(f"/imaging/instances/{old}/links", headers=h["provider"]).status_code == 409
     assert up(c, h, right, f).status_code == 201
+
+
+def test_a_misfiled_scan_leaves_although_the_patients_own_photo_stays(env, h, ada):
+    c = env["client"]
+    f = dcm(study="1.2.826.5.1", series="1.2.826.5.2", sop="1.2.826.5.3")
+    sid, right = (study(c, h, ada)["study_id"] for _ in range(2))
+    scan = up(c, h, sid, f).json()["instances"][0]["instance_id"]
+    photo = [i["instance_id"] for i in up(c, h, sid, png(691), "image/png", eye="OD").json()["instances"] if i["instance_id"] != scan][0]
+    assert withdraw(c, h, photo).status_code == 200 and up(c, h, right, f).status_code == 409     # a photo leaving does not free the scan
+    assert up(c, h, sid, png(692), "image/png", eye="OD").status_code == 201
+    assert withdraw(c, h, scan).status_code == 200
+    assert up(c, h, right, f).status_code == 201
+    assert [i["status"] for i in get(c, h, sid)["instances"] if i["format"] == "png"] == ["deleted", "stored"]
+
+
+def test_replacing_and_removing_one_image_at_once(env, h, ada):
+    from concurrent.futures import ThreadPoolExecutor
+    c = env["client"]
+    for n in range(30):
+        sid, iid = one_image_study(c, h, ada, 700 + n)
+        with ThreadPoolExecutor(2) as pool:
+            new = pool.submit(up, c, h, sid, png(800 + n), "image/png", eye="OD", replaces=iid)
+            time.sleep((n % 10) * .003)
+            gone = pool.submit(withdraw, c, h, iid)
+        assert new.result().status_code in (201, 409) and gone.result().status_code in (200, 409), (new.result().text, gone.result().text)
+
+
+def test_the_chart_says_when_an_unread_study_has_no_images_left(env, h, ada):
+    c = env["client"]
+    sid, iid = one_image_study(c, h, ada, 695)
+    left = lambda: [i["no_images_left"] for i in c.get(f"/patients/{ada}", headers=h["provider"]).json()["imaging"] if i["study_id"] == sid]
+    assert left() == [False]
+    withdraw(c, h, iid)
+    assert left() == [True]
 
 
 def test_a_failed_upload_keeps_the_studys_accession_number(env, h, ada, store, monkeypatch):

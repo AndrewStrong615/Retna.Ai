@@ -342,7 +342,7 @@ An image filed in error and found after signing (migration 029): a provider with
 reason required). `withdrawn` is final: no link serves it, the file is kept (the signed note may rest on it), the signed note
 does not change, and a provider task asks to check the note. A read made on it goes out of date and the study returns to the
 list of images to read: the images left are read again, or the study is closed without a read. Once a
-study's last image is removed or withdrawn, the study no longer holds its DICOM and accession numbers (`released`, migration
+study's last image, or the last image of its scan, is removed or withdrawn, the study no longer holds its DICOM and accession numbers (`released`, migration
 030), so the same file can be uploaded to the right patient, with the usual name and birth date check.
 
 Reads (interpretations) and changing images: every read is kept in `imaging_reads` (append-only, with the ids of the

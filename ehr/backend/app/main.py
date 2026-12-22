@@ -463,7 +463,9 @@ def _chart(conn, patient_id, queue_role=None):
                 "SELECT r.* FROM prescriptions r JOIN encounters e USING (encounter_id, clinic_id) "
                 "WHERE e.patient_id = %s AND e.status <> 'cancelled' ORDER BY r.created_at DESC"), "rx_id"),   # those are void
             "imaging": lambda: audit.read(conn, "imaging_studies", q(
-                "SELECT s.*, coalesce(s.reviewed_at > e.signed_at, false) AS read_after_signing FROM imaging_studies s "
+                "SELECT s.*, coalesce(s.reviewed_at > e.signed_at, false) AS read_after_signing, "
+                "(SELECT bool_or(i.status IN ('deleted', 'withdrawn')) AND bool_and(i.status IN ('deleted', 'withdrawn', 'replaced')) "
+                "FROM imaging_instances i WHERE i.study_id = s.study_id) IS TRUE AS no_images_left FROM imaging_studies s "
                 "LEFT JOIN encounters e USING (encounter_id, clinic_id) WHERE s.patient_id = %s "
                 "ORDER BY coalesce(s.study_at, s.study_local AT TIME ZONE 'UTC', s.created_at) DESC"), "study_id"),
             "recalls": lambda: audit.read(conn, "recalls", q(

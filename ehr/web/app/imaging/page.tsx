@@ -61,7 +61,7 @@ export default function Viewer() {
     ["Read", s.read_status === "current" ? `${s.interpretation} (${s.reviewed_by_name ?? "provider"}, ${when(s.reviewed_at)})`
       : s.read_status === "outdated" ? <span key="r"><ReadPill s={s} /> {s.read_outdated_reason} ({when(s.read_outdated_at)}). The last read is in the history below and is not current.</span>
         : s.read_status === "resolved_no_images" ? <span key="r"><ReadPill s={s} /> {s.no_images_reason} ({s.reviewed_by_name ?? "provider"}, {when(s.reviewed_at)})</span>
-          : <span className="chip warn">not read</span>],
+          : <ReadPill s={s} />],
   ];
   const signed = CLOSED.includes(s.encounter_status);
   const stored = s.instances.filter((i: any) => i.status === "stored").length;

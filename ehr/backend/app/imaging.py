@@ -412,7 +412,7 @@ def _upload(user, study_id, ctype, data, eye, confirmation, replaces):
             uid = meta["StudyInstanceUID"]
             if s["study_instance_uid"] and s["study_instance_uid"] != uid:
                 raise HTTPException(409, "this file belongs to a different DICOM study than this one")
-            # a study all of whose images were removed or withdrawn no longer holds its identifiers (released, migration 030)
+            # a study whose images, or whose scan's images, were all removed or withdrawn no longer holds its identifiers (released, migration 030)
             if conn.execute("SELECT 1 FROM imaging_studies WHERE study_instance_uid = %s AND study_id <> %s AND NOT released",
                             (uid, study_id)).fetchone():
                 raise HTTPException(409, "this file's DICOM study is already filed as another study (if that was a mistake, its "
@@ -695,8 +695,8 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
             signed = bool(visit) and visit["status"] in ("signed", "billed")
             if signed and user["role"] != "provider":
                 raise HTTPException(403, "this visit is signed: only a provider can withdraw its images")
-            i = conn.execute("SELECT status, study_id FROM imaging_instances WHERE instance_id = %s FOR UPDATE",
-                             (instance_id,)).fetchone()
+            i = conn.execute("SELECT status, study_id FROM imaging_instances WHERE instance_id = %s FOR NO KEY UPDATE",
+                             (instance_id,)).fetchone()   # not FOR UPDATE: a replacement being uploaded refers to this row while it holds the study
             if not i:
                 raise HTTPException(404, "image not found")
             if i["status"] not in ("stored", "replaced"):

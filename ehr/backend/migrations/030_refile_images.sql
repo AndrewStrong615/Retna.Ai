@@ -1,16 +1,21 @@
 -- The same scan file, filed again where it belongs. A DICOM study, its series and its accession number may sit in one place per clinic (014),
 -- and kept sitting there after the images were removed or withdrawn as another patient's, so the right patient's chart refused the file.
 -- An identifier now holds its place only while its study still has an image (uploading, stored, or replaced and still viewable). When the
--- last one was removed or withdrawn the study is 'released': it keeps its identifiers as history, and the file can be filed elsewhere, checked against that
+-- last one, or the last one of the scan (photos of the study's own patient may stay), was removed or withdrawn the study is 'released': it keeps its identifiers as history, and the file can be filed elsewhere, checked against that
 -- patient's name and birth date like any upload. A released study that gets an image again takes its place back, unless it is taken.
 ALTER TABLE imaging_studies ADD COLUMN released boolean NOT NULL DEFAULT false;
 ALTER TABLE imaging_series ADD COLUMN released boolean NOT NULL DEFAULT false;
 
+-- Failed uploads alone release nothing: the study is still waiting for its image.
+CREATE FUNCTION imaging_scan_gone(study uuid) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT coalesce((bool_or(gone) AND NOT bool_or(here)) OR (bool_or(gone AND scan) AND NOT bool_or(here AND scan)), false)
+  FROM (SELECT status IN ('deleted', 'withdrawn') AS gone, status IN ('uploading', 'stored', 'replaced') AS here, format = 'dicom' AS scan
+        FROM public.imaging_instances WHERE study_id = study) i
+$$;
+
 ALTER TABLE imaging_studies DISABLE TRIGGER USER;   -- a schema change, not a change of anyone's record
 ALTER TABLE imaging_series DISABLE TRIGGER USER;
-UPDATE imaging_studies s SET released = true
- WHERE EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id AND i.status IN ('deleted', 'withdrawn'))
-   AND NOT EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id AND i.status IN ('uploading', 'stored', 'replaced'));
+UPDATE imaging_studies SET released = true WHERE imaging_scan_gone(study_id);
 UPDATE imaging_series se SET released = true FROM imaging_studies s WHERE s.study_id = se.study_id AND s.released;
 ALTER TABLE imaging_studies ENABLE TRIGGER USER;
 ALTER TABLE imaging_series ENABLE TRIGGER USER;
@@ -39,9 +44,7 @@ CREATE FUNCTION imaging_release() RETURNS trigger LANGUAGE plpgsql SECURITY DEFI
 DECLARE gone boolean;
 BEGIN
   PERFORM 1 FROM imaging_studies WHERE study_id = NEW.study_id FOR UPDATE;   -- two images leaving at once: the second sees the first gone
-  -- failed uploads alone release nothing: the study is still waiting for its image
-  SELECT count(*) FILTER (WHERE status IN ('deleted', 'withdrawn')) > 0 AND count(*) FILTER (WHERE status IN ('uploading', 'stored', 'replaced')) = 0
-    INTO gone FROM imaging_instances WHERE study_id = NEW.study_id;
+  gone := imaging_scan_gone(NEW.study_id);
   UPDATE imaging_studies SET released = gone WHERE study_id = NEW.study_id AND released <> gone;
   UPDATE imaging_series SET released = gone WHERE study_id = NEW.study_id AND released <> gone;
   RETURN NULL;
