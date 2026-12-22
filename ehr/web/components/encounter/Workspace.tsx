@@ -3,7 +3,7 @@
 // The middle of the page always holds what the physician reads next: before there is a note the last visit, the treatments and the
 // scans, then the note with the scans under it. Beside it (below it on an upright tablet) the dictation, then what needs an answer.
 // Nothing is behind a drawer. All server decisions stay on the server (review items, laterality, coding, signing); this file only arranges what it returns.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { go, link } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
 import { useEncounter } from "@/lib/encounter/useEncounter";
@@ -85,6 +85,10 @@ function Inner({ id }: { id: string }) {
   // keyboard navigation (J / K, search results) asks the same question before leaving this visit
   useEffect(() => { setLeaveGuard(confirmLeave); return () => setLeaveGuard(null); }, [confirmLeave]);
 
+  // the note was made from the conversation: the text of it as it is here then. The server joins its sentences a little differently, so the two are
+  // not compared; editing it in the dictation box, or a newer note, ends that.
+  const conv = useRef<{ note: number; text: string } | null>(null);
+  if (w.note?.draft_version && conv.current?.note !== w.note.draft_version) conv.current = amb.fromThis ? { note: w.note.draft_version, text: w.transcript } : null;
   if (!w.enc) return <Shell wide><div className="ws">{w.loadError ? <div className="banner2 bad" role="alert" data-testid="load-error"><span>{w.loadError}</span><button onClick={() => w.load()}>Try again</button></div> : <p className="muted">Loading…</p>}</div></Shell>;
   const { enc } = w, phase = phaseOf(w, dict, stopping);
   // Layout: the page is a sheet of paper (patient, today's measurements, then `center`); beside it the margin with the dictation, the
@@ -120,7 +124,7 @@ function Inner({ id }: { id: string }) {
       {!draft && enc.status !== "cancelled" && w.open && before}
       {w.open && <NoteColumn w={w} />}
       {/* always the same place in the tree, so making the note or signing it never loads the scans again */}
-      <EncounterImaging key="scans" patientId={enc.patient_id} encounterId={enc.encounter_id} note={w.note} editable={w.editable} transcript={ambientOn && amb.fromThis ? null : w.transcript} wait={scanWait} amended={w.enc.notes?.length} />
+      <EncounterImaging key="scans" patientId={enc.patient_id} encounterId={enc.encounter_id} note={w.note} editable={w.editable} transcript={conv.current?.text === w.transcript ? null : w.transcript} wait={scanWait} again={`${w.enc.notes?.length}|${amb.openHolds.length}|${amb.phase === "discarded"}`} />
       {(draft ? !mid : !w.open) && before}
     </div>);
   return (

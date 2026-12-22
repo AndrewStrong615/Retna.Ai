@@ -22,6 +22,7 @@ from fastapi import Depends, HTTPException
 
 from . import audit, auth, coverage, scribe_review as sr, treatments
 from .main import app, conn_for
+from .textcheck import trim
 
 I = re.I
 _set = lambda s: frozenset(s.split())
@@ -444,10 +445,9 @@ def _visit(conn, e, user) -> dict:
     audit.read(conn, "imaging_studies", studies, "study_id")
     by = {n["kind"]: n for n in notes if not (n["content"] or {}).get("redacted")}  # words of a recording the patient took back are never offered
     draft = by.get("ai_draft")
-    # a conversation that may be about another patient: none of its words
-    if draft and conn.execute("SELECT 1 FROM ambient_identity_holds h JOIN ambient_sessions s USING (session_id) WHERE h.encounter_id = %s AND h.status <> 'resolved' AND (s.state IN "
-                              "('recording', 'paused', 'stopped') OR EXISTS (SELECT 1 FROM ambient_finalizations f WHERE f.session_id = s.session_id AND f.encounter_id = h.encounter_id AND "
-                              "f.note_version = %s)) LIMIT 1", (encounter_id, draft["version"])).fetchone():
+    # the draft came from a conversation that may be about another patient: none of its words
+    if draft and conn.execute("SELECT 1 FROM ambient_finalizations f JOIN ambient_identity_holds h USING (session_id) WHERE f.encounter_id = %s AND f.note_version = %s AND "
+                              "h.status <> 'resolved' LIMIT 1", (encounter_id, draft["version"])).fetchone():
         draft = {**draft, "transcript": "", "content": {}}
         by.pop("signed", None)
     now: dict = {}
@@ -463,25 +463,28 @@ def _visit(conn, e, user) -> dict:
     said = offers(studies, (draft or {}).get("transcript") or "", now, (draft or {}).get("content") or {}, mine)
     code = ((by.get("signed") or draft or {}).get("content") or {}).get("billing") or {}
     treated = {eye for p in code.get("procedures") or [] for m in p.get("modifiers") or [] for eye in {"RT": ["OD"], "LT": ["OS"], "50": ["OD", "OS"]}.get(m, [])}
-    return {"transcript": (draft or {}).get("transcript") or "", "treated": sorted(treated),
+    return {"transcript": (draft or {}).get("transcript") or "", "note": max((n["version"] for n in notes if n["kind"] in ("ai_draft", "amendment")), default=0), "treated": sorted(treated),
             "studies": [{**o, "kind": s["kind"], "eye": s["eye"], "read": s["read_revision"] is not None} for s, o in zip(studies, said)]}
 
 
 ENCOUNTER = "SELECT encounter_id, patient_id, provider_id, status, date_of_service FROM encounters WHERE encounter_id = "
 
 
-def still_said(conn, user, study_id, text: str, by_itself: bool) -> bool:
+def still_said(conn, user, study_id, text: str, by_itself: bool, note: int, exam: list) -> bool:
     """Dictated words are only recorded while the note still offers them for this scan: another window may have made it again or corrected a
-    finding since. by_itself = they stood in the box without a press, which also needs an unchanged exam finding. The visit is locked first (the
+    finding since. note, exam = the note and the exam findings of this scan that were on the screen when the words were chosen: any other now, and they
+    have to be chosen again. by_itself = they stood in the box without a press, which also needs an exam finding nobody changed. The visit is locked first (the
     order of process, save and sign), so nothing changes between this answer and the read."""
     e = conn.execute(ENCOUNTER + "(SELECT encounter_id FROM imaging_studies WHERE study_id = %s) FOR SHARE", (study_id,)).fetchone()
-    o = e and next((o for o in _visit(conn, e, user)["studies"] if o["study_id"] == study_id), None)
-    if not o:
+    v = e and _visit(conn, e, user)
+    o = e and next((o for o in v["studies"] if o["study_id"] == study_id), None)
+    plain = lambda x: trim(x or "").lower()  # noqa: E731
+    if not o or v["note"] != note or [plain(x["text"]) for x in o["exam"]] != [plain(x) for x in exam]:
         return False
-    said, plain = ". ".join(o["said"]), lambda x: (x or "").strip().lower()
+    said, changed = ". ".join(o["said"]), {x["field"] for x in o["exam"] if plain(x["text"]) != plain(x["drafted"])}
     if by_itself:
-        return o["pick"] == "said" and text == said and all(plain(x["text"]) == plain(x["drafted"]) for x in o["exam"])
-    return text in [said, *o["maybe"], *(f"{x['label']}: {x['text']}".strip() for x in o["exam"] if x["text"])]
+        return o["pick"] == "said" and text == trim(said) and not changed
+    return text in [trim(t) for t in (said, *o["maybe"], *(f"{x['label']}: {x['text']}" for x in o["exam"] if x["text"] and (not x["held"] or x["field"] in changed)))]
 
 
 @app.get("/encounters/{encounter_id}/scan-words")

@@ -16,7 +16,7 @@ import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, studyKey, useLinks } fro
 
 const EYE_ORDER: Record<string, number> = { OD: 0, OS: 1, OU: 2 };
 
-export function EncounterImaging({ patientId, encounterId, note, editable, transcript = "", wait = "", amended }: { patientId: string; encounterId: string; note?: Note | null; editable?: boolean; transcript?: string | null; wait?: string; amended?: number }) {
+export function EncounterImaging({ patientId, encounterId, note, editable, transcript = "", wait = "", again }: { patientId: string; encounterId: string; note?: Note | null; editable?: boolean; transcript?: string | null; wait?: string; again?: string }) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState("");
   const [cmp, setCmp] = useState<any[] | null>(null);
@@ -33,7 +33,7 @@ export function EncounterImaging({ patientId, encounterId, note, editable, trans
     setD(null); setErr(""); void load();
     return () => { seq.current++; };
   }, [patientId]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const { w, err: werr, load: loadWords, ready } = useScanWords(encounterId, !DEMO && role() === "provider", `${note?.draft_version ?? ""}${editable}${amended}`);
+  const { w, err: werr, load: loadWords, ready } = useScanWords(encounterId, !DEMO && role() === "provider", `${note?.draft_version ?? ""}${editable}${again}`);
   const stale = notCurrent(w, ready, werr, transcript, !!w && !["signed", "billed", "cancelled"].includes(w.status), wait);
   const reload = () => Promise.all([load(), loadWords()]);
   useReturn(() => { if (!DEMO) void reload(); });   // the technician may have added a scan meanwhile

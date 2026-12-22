@@ -13,7 +13,7 @@ import { useReturn } from "@/lib/useReturn";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks } from "@/components/Imaging";
 import "./scans.css";
 
-export type Scans = { encounter_id: string; transcript: string; mine: boolean; status: string; patient_id: string; date_of_service: string; treated: string[]; studies: ScanWords[] };
+export type Scans = { encounter_id: string; transcript: string; note: number; mine: boolean; status: string; patient_id: string; date_of_service: string; treated: string[]; studies: ScanWords[] };
 export const SCANS_CHANGED = "aetheris:scans";   // unreadScans has a new count: heard by components/encounter/ScanHint.tsx
 /** p, or an error marked `late` after ms: a request nobody answers must not lock the page. */
 const within = (ms: number, p: Promise<any>): Promise<any> => Promise.race([p, new Promise((_, no) => setTimeout(() => no(Object.assign(new Error("no answer"), { late: true })), ms))]);
@@ -26,8 +26,9 @@ const kind = (k: string) => KINDS[k] ?? k;
 // forget it. Gone with the page (every page of this app is its own load, sign-out included).
 //   text = typed or picked (undefined: the offered words stand there); from = picked with a button, not edited since
 //   revision = the set of pictures the words in the box were first shown for; old = the set the server said has changed since
+//   beside = the note and the exam findings the words were picked beside: when these change, the words are chosen again
 //   was = what was typed before a button replaced it: stays as a button; sent = the words of a save that was refused, typed or not; visit = the visit they belong to
-type Kept = { text?: string; from?: string; revision?: number; old?: number; refused?: string; sent?: string; name?: string; visit?: string; was?: string };
+type Kept = { text?: string; from?: string; revision?: number; old?: number; refused?: string; sent?: string; name?: string; visit?: string; was?: string; beside?: string };
 const kept = new Map<string, Kept>();
 const done = new Map<string, number>();          // saved here, for this set of pictures: gone from the list even when the list cannot be fetched again
 let saving = false;
@@ -78,11 +79,12 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
   const rows = inOrder(words.studies.map((w) => ({ ...w, study: studies.find((s) => s.study_id === w.study_id) })).filter((r) => r.study && r.study.read_status === "none" && stored(r.study).length && done.get(r.study_id) !== r.study.image_revision), treated ?? words.treated)
     .map((r) => {
       const o = stale ? { text: "", from: "", chips: [], note: "" } : offer(r, live, words.mine), k = kept.get(r.study_id) ?? {}, chips = [...(o.text ? [{ from: o.from, text: o.text }] : []), ...o.chips, ...(k.was ? [{ from: "You typed", text: k.was }] : [])], imgs = stored(r.study);
-      // a picked button whose words are no longer offered (the finding was corrected since): the box goes back to what is offered now
-      const gone = k.from !== undefined && k.text !== o.text && !chips.some((c) => c.text === k.text);
+      // a picked button whose words are no longer offered, or whose finding or note was corrected since: the box goes back to what is offered now
+      const beside = JSON.stringify([words.note, r.exam.map((x) => (live ? live[x.field] || null : x.text))]);
+      const gone = k.from !== undefined && (k.beside !== beside || k.text !== o.text && !chips.some((c) => c.text === k.text));
       const text = gone ? o.text : k.text ?? o.text;
       const eyes = [...new Set<string>(imgs.map((i: any) => i.laterality))].sort();
-      return { ...r, chips, key: r.study_id, name: `${kind(r.kind)} ${r.eye}`, o, k, imgs, gone, text, now: r.study.image_revision,
+      return { ...r, beside, chips, key: r.study_id, name: `${kind(r.kind)} ${r.eye}`, o, k, imgs, gone, text, now: r.study.image_revision,
         pairs: eyes.map((eye) => ({ eye, imgs: imgs.filter((i: any) => i.laterality === eye), prior: lastTime<any>(studies, r.study, eye, words.date_of_service) })),
         more: ["failed", "uploading"].map((st) => [st, r.study.instances.filter((i: any) => i.status === st).length] as const).filter(([, n]) => n),
         viewer: imgs.some((i: any) => urls[i.instance_id] && !urls[i.instance_id].error && !urls[i.instance_id].view_url),
@@ -96,7 +98,7 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
   const empty = rows.filter((r) => r.viewer || !r.text.trim()).length;
   // typed or refused, and no longer in the list (someone else read it, its picture was taken away, the visit changed): said below, with the words, which would vanish with the box
   const lost = words.studies.length || studies.length ? [...kept.entries()].filter(([id, k]) => (k.refused || own(k)) && k.visit === encounterId && !rows.some((r) => r.key === id)).map(([id, k]) => ({ id, k, words: own(k) ?? k.text ?? k.sent ?? "", s: studies.find((s) => s.study_id === id) })) : [];
-  const landed = lost.filter((x) => x.s?.read_status === "current" && [x.words, x.k.text, x.k.sent].some((t) => t?.trim() === x.s.interpretation));      // the answer was lost, but the read on file is exactly these words
+  const landed = lost.filter((x) => x.s?.read_status === "current" && (typed(x.k) ? [x.k.text] : [x.k.text, x.k.sent]).some((t) => t?.trim() === x.s.interpretation));      // the answer was lost, but the read on file is exactly these words
   useEffect(() => { for (const x of landed) kept.delete(x.id); if (landed.length) redraw(); });
   const Lost = lost.filter((x) => !landed.includes(x)).map(({ id, k, words, s }) => <p key={id} className="bad sm" role="alert" data-testid="scan-lost">{k.name}: {s && ["current", "outdated"].includes(s.read_status) ? "Not saved: a read was recorded meanwhile." : s && s.encounter_id === encounterId && !stored(s).length ? "Not saved: this scan has no picture any more." : k.refused || "Not saved: this scan is no longer on this visit."} Your words were: “{words}” <button onClick={() => { kept.delete(id); redraw(); }}>OK</button></p>);
   if (!rows.length) return msg || lost.length ? <div className="scans">{msg && <p className="ok sm" role="status" data-testid="scan-msg">{msg}</p>}{Lost}</div> : null;
@@ -109,7 +111,7 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
     // one request per scan, each for exactly the pictures and the words on the screen when the button was pressed
     for (const r of ready) {
       const text = r.text.trim();
-      try { await within(20000, api(`/imaging/${r.key}`, { method: "PUT", body: { interpretation: text, image_revision: r.now, words: typed(r.k) ? null : r.k.text === undefined || r.gone ? "filled" : "picked" } })); ok(r); }
+      try { await within(20000, api(`/imaging/${r.key}`, { method: "PUT", body: { interpretation: text, image_revision: r.now, ...(typed(r.k) ? {} : { words: r.k.text === undefined || r.gone ? "filled" : "picked", note: JSON.parse(r.beside)[0], exam: JSON.parse(r.beside)[1] }) } })); ok(r); }
       catch (x: any) {
         // no answer, or a server fault: the read may have been saved all the same, so the server is asked before anything is said
         let refused = x?.detail?.code === "words_changed" ? "Not saved: the note says something else about this scan now, or your last change is not on file yet. Check the words, then save again." : `Not saved: ${errText(x)}`;
@@ -148,9 +150,9 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
           {r.viewer ? <p className="sm">Not every file of this scan can be shown here. <a href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer">Open it to read it</a>{r.k.text?.trim() ? <> Your words: “{r.k.text}”</> : ""}</p> : <>
             <label className="sm">Your read{r.o.from && r.text === r.o.text ? <span className="from"> · {r.o.from}</span> : ""}
               <textarea rows={1} maxLength={2000} value={r.text} disabled={busy} aria-label={`Your read: ${r.name}`} onChange={(e) => put(r.key, { text: e.target.value, from: undefined, refused: "", name: r.name })} placeholder="Say it in your dictation, or type it here" data-testid="scan-text" /></label>
-            {r.gone && !stale && <p className="warn sm">The words you picked are no longer in the note. Choose again.</p>}
+            {r.gone && !stale && <p className="warn sm">The note was changed after you picked these words. Choose again.</p>}
             {r.o.note && r.text === r.o.text && <p className="warn sm">{r.o.note}</p>}
-            {r.chips.filter((c) => c.text !== r.text).map((c) => <button key={c.from + c.text} className="offer" disabled={busy} onClick={() => put(r.key, { text: c.text, from: c.from === "You typed" ? undefined : c.from, was: typed(r.k) ? r.k.text : r.k.was, refused: "", name: r.name })}><span className="from">{c.from}</span> {c.text}</button>)}</>}
+            {r.chips.filter((c) => c.text !== r.text).map((c) => <button key={c.from + c.text} className="offer" disabled={busy} onClick={() => put(r.key, { text: c.text, from: c.from === "You typed" ? undefined : c.from, beside: r.beside, was: typed(r.k) ? r.k.text : r.k.was, refused: "", name: r.name })}><span className="from">{c.from}</span> {c.text}</button>)}</>}
           {r.moved && <p className="bad sm" role="alert">{r.k.revision === -1 ? "Not saved: the" : "The"} pictures of this scan changed while you were reading. {r.k.old === r.now ? <>The new ones could not be loaded. <button onClick={() => void reload()} disabled={busy}>Try again</button></>
             : <>These are the new ones. {r.shown && <button onClick={() => put(r.key, { revision: r.now })} disabled={busy}>I looked at the new pictures</button>}</>}</p>}
           {r.k.refused && <p className="bad sm" role="alert">{r.k.refused}</p>}

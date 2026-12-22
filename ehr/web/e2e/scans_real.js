@@ -227,6 +227,21 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await back(page); await page.getByTestId('scan-lost').waitFor();
   check(/my own typed read/.test(await page.getByTestId('scan-lost').innerText()), 'read elsewhere: the typed words that a button had replaced are still shown');
   await page.getByTestId('scan-lost').getByRole('button').click();
+  // words picked with a button, and then the finding is corrected on this page: they are chosen again
+  const E13 = await visit(), pL = await scan('oct_macula', 'OS', E13);
+  await page.goto(`${WEB}/visit?id=${E13}`); await pictures(page, pL);
+  await dictate(page, 'Macula OS trace fluid. OCT macula left eye trace fluid, quite jumpy. Assessment: wet AMD OS.');
+  await card(page, pL).locator('button.offer', { hasText: 'quite jumpy' }).click(); check(/quite jumpy/.test(await box(page, pL).inputValue()), 'words the server is not sure about: one press puts them in the box');
+  await page.fill('#f-macula_os', 'dry, no fluid'); await card(page, pL).getByText('was changed after you picked').waitFor();
+  check(await box(page, pL).inputValue() === '' && await save(page).isDisabled(), 'the finding corrected after that press: the words are gone from the box and it says why');
+  // the read is saved, the connection drops before any answer, and then the physician types more: those words are never dropped
+  await box(page, pL).fill('first words');
+  const down = /\/api\/(imaging\/|patients\/[^/]+\/imaging|encounters\/[^/]+\/scan-words)/, drop = async (x) => { if (x.request().method() === 'PUT') await x.fetch(); await x.abort(); };
+  await page.route(down, drop); await save(page).click(); await card(page, pL).getByText('not known whether this read was saved').waitFor(); await page.unroute(down, drop);
+  await page.waitForFunction((x) => !document.querySelector(`[data-study="${x}"] textarea`).disabled, pL);
+  await box(page, pL).fill('first words, and a new small PED'); await back(page); await page.getByTestId('scan-lost').waitFor();
+  check(reads([pL])[pL] === 'first words' && /new small PED/.test(await page.getByTestId('scan-lost').innerText()), 'typed after a lost answer: the read on file is the first one, and the later words are shown as not saved');
+  await page.getByTestId('scan-lost').getByRole('button').click();
   // a server that never answers must not lock the boxes for good: started here, looked at below
   const E12 = await visit(), hL = await scan('oct_macula', 'OS', E12), slow = await page.context().newPage(); slow.setDefaultTimeout(45000);
   await slow.goto(`${WEB}/visit?id=${E12}`); await pictures(slow, hL); await box(slow, hL).fill('typed read');
@@ -298,7 +313,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await card(slow, hL).getByText('not known whether this read was saved').waitFor();
   await slow.waitForFunction(() => !document.querySelector('[data-testid=save-reads]').disabled);
   check(await box(slow, hL).inputValue() === 'typed read', 'no answer at all: the page says so, the words stay and it can be pressed again');
-  check(oldR && sql(`SELECT count(*) AS n FROM imaging_reads r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = ${lit(P)}`)[0].n === 11, 'reads recorded in all: 3 + 2 + 2 + 1 + 2 + 1, none by itself');
+  check(oldR && sql(`SELECT count(*) AS n FROM imaging_reads r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = ${lit(P)}`)[0].n === 12, 'reads recorded in all: 3 + 2 + 2 + 1 + 2 + 1 + 1, none by itself');
   console.log(`\n${count} checks passed`);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

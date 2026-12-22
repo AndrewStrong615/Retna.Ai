@@ -191,6 +191,11 @@ def test_route_offers_the_words_saves_nothing_and_drops_what_is_read(env, h, ada
     assert ids["OS"] not in {s["study_id"] for s in r}                                 # an open visit's scans are not a task yet
 
 
+def beside(w, study_id):
+    """What the page sends with dictated words: the note and the exam findings they stood beside."""
+    return {"note": w["note"], "exam": [x["text"] for s in w["studies"] if s["study_id"] == study_id for x in s["exam"]]}
+
+
 def test_dictated_words_of_an_older_note_are_refused(env, h, ada):
     """Two windows: this one still shows "trace fluid" while the other one made the note again with "dry"."""
     c, eid, ids, _ = day(env, h, ada, "OCT macula left eye trace fluid. Assessment: wet AMD OS.")
@@ -199,27 +204,43 @@ def test_dictated_words_of_an_older_note_are_refused(env, h, ada):
     assert c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "OCT macula left eye dry. Assessment: wet AMD OS."}).status_code == 200
     rev = c.get(f"/imaging/{ids['OS']}", headers=h["provider"]).json()["image_revision"]
     put = lambda **b: c.put(f"/imaging/{ids['OS']}", headers=h["provider"], json={"image_revision": rev, **b})
-    r = put(interpretation="OCT macula left eye trace fluid", words="filled")
+    r = put(interpretation="OCT macula left eye trace fluid", words="filled", **beside(old, ids["OS"]))
     assert r.status_code == 409 and r.json()["detail"]["code"] == "words_changed"
     new, got = words(c, h, eid)
     assert got[ids["OS"]]["said"] == ["OCT macula left eye dry"]
-    assert put(interpretation="OCT macula left eye dry", words="filled").status_code == 200
+    assert put(interpretation="OCT macula left eye dry", words="filled", **beside(new, ids["OS"])).status_code == 200
     assert put(interpretation="typed").status_code == 409                     # already read: not about the words
 
 
 def test_words_are_refused_once_the_finding_was_corrected(env, h, ada):
     """The other window corrected the exam finding (saved, not signed): the words that stood there by themselves are out of date; a press on what is offered counts."""
     c, eid, ids, note = day(env, h, ada, "Macula OS trace fluid. OCT macula left eye trace fluid. Assessment: wet AMD OS.")
+    old = words(c, h, eid)[0]
     content = {k: note[k] for k in ("findings", "billing", "orders", "medications", "follow_up")}
     content["findings"] = {**content["findings"], "macula_os": "dry, no fluid"}
     r = c.put(f"/encounters/{eid}/physician-draft", headers=h["provider"], json={"source_draft_version": note["draft_version"], "expected_revision": 0, "request_id": str(uuid.uuid4()), "content": content})
     assert r.status_code in (200, 201), r.text
     rev = c.get(f"/imaging/{ids['OS']}", headers=h["provider"]).json()["image_revision"]
-    put = lambda text, how: c.put(f"/imaging/{ids['OS']}", headers=h["provider"], json={"image_revision": rev, "interpretation": text, "words": how}).status_code
-    assert put("OCT macula left eye trace fluid", "filled") == 409
-    assert put("Macula: trace fluid", "picked") == 409                                            # the exam finding as it was
-    assert put("OCT macula right eye trace fluid", "picked") == 409                               # never said
-    assert put("Macula: dry, no fluid", "picked") == 200
+    new = words(c, h, eid)[0]
+    put = lambda text, how, w: c.put(f"/imaging/{ids['OS']}", headers=h["provider"], json={"image_revision": rev, "interpretation": text, "words": how, **beside(w, ids["OS"])}).status_code
+    assert put("OCT macula left eye trace fluid", "filled", old) == 409
+    assert put("OCT macula left eye trace fluid", "filled", new) == 409
+    assert put("OCT macula left eye trace fluid", "picked", old) == 409                           # picked before the correction
+    assert put("Macula: trace fluid", "picked", new) == 409                                       # the exam finding as it was
+    assert put("OCT macula right eye trace fluid", "picked", new) == 409                          # never said
+    assert put("Macula: dry, no fluid", "picked", new) == 200
+
+
+def test_words_picked_before_an_amendment_are_refused(env, h, ada):
+    c, eid, ids, note = day(env, h, ada, "OCT macula left eye trace fluid, quite jumpy. Assessment: wet AMD OS.")
+    assert sign_confirming(c, h["provider"], eid, {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}).status_code == 200
+    old = words(c, h, eid)
+    text = [*old[1][ids["OS"]]["said"], *old[1][ids["OS"]]["maybe"]][0]
+    assert c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "Correction: the two eyes were mixed up, the left macula is dry."}).status_code in (200, 201)
+    rev = c.get(f"/imaging/{ids['OS']}", headers=h["provider"]).json()["image_revision"]
+    put = lambda w: c.put(f"/imaging/{ids['OS']}", headers=h["provider"], json={"image_revision": rev, "interpretation": text, "words": "picked", **beside(w, ids["OS"])}).status_code
+    assert put(old[0]) == 409
+    assert put(words(c, h, eid)[0]) == 200                                                        # chosen again, with the amendment on file
 
 
 def test_words_of_a_conversation_about_another_patient(env, h, ada):
@@ -230,13 +251,16 @@ def test_words_of_a_conversation_about_another_patient(env, h, ada):
         sid = db.execute("INSERT INTO ambient_sessions (clinic_id, encounter_id, patient_id, provider_id, state, consent_given_by, consent_method, consent_recorded_by, request_id, "
                          "provider_kind, expires_at) SELECT clinic_id, encounter_id, patient_id, provider_id, 'recording', 'patient', 'verbal', provider_id, gen_random_uuid(), 'simulated', "
                          "now() + interval '1 hour' FROM encounters WHERE encounter_id = %s RETURNING session_id", (eid,)).fetchone()["session_id"]
+        assert words(c, h, eid)[1][ids["OS"]]["pick"] == "said"                                    # a recording this draft did not come from
+        db.execute("INSERT INTO ambient_finalizations (clinic_id, encounter_id, note_version, session_id, request_id, transcript_revision, identity_version, transcript_digest, created_by) "
+                   "SELECT clinic_id, encounter_id, %s, session_id, gen_random_uuid(), 0, 0, 'x', provider_id FROM ambient_sessions WHERE session_id = %s", (note["draft_version"], sid))
         db.execute("INSERT INTO ambient_identity_holds (clinic_id, session_id, encounter_id, hold_id, status) SELECT clinic_id, session_id, encounter_id, 'idh_1', 'open' "
                    "FROM ambient_sessions WHERE session_id = %s", (sid,))
     got = words(c, h, eid)
     assert got[0]["transcript"] == "" and got[1][ids["OS"]]["pick"] is None and not got[1][ids["OS"]]["said"] and not any(x["text"] for x in got[1][ids["OS"]]["exam"])
     rev = c.get(f"/imaging/{ids['OS']}", headers=h["provider"]).json()["image_revision"]
     body = {"image_revision": rev, "interpretation": "OCT macula left eye trace fluid"}
-    assert c.put(f"/imaging/{ids['OS']}", headers=h["provider"], json={**body, "words": "filled"}).status_code == 409
+    assert c.put(f"/imaging/{ids['OS']}", headers=h["provider"], json={**body, "words": "filled", **beside(got[0], ids["OS"])}).status_code == 409
     assert c.put(f"/imaging/{ids['OS']}", headers=h["provider"], json=body).status_code == 200     # typed by the physician: their own words
 
 

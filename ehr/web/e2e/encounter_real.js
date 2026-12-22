@@ -65,7 +65,8 @@ async function confirmAll(p) {
     const o = p.locator('[data-testid=review-item][data-open=true]');
     if (!(await o.count())) return;
     const b = o.first().locator('[data-testid=confirm-item]');
-    if (await b.count()) { if (await b.isEnabled()) await b.click(); } else await o.first().locator('input').check();
+    if (await b.count()) { if (await b.isEnabled({ timeout: 1000 }).catch(() => false)) await b.click({ timeout: 1000 }).catch(() => {}); }      // the server's answer may take the item away between two looks: look again
+    else await o.first().locator('input').check();
     await p.waitForTimeout(120);
   }
   throw new Error('review items did not settle: ' + (await p.innerText('[data-testid=review]').catch(() => '')) + ' | save state ' + (await p.locator('[data-testid=save-state]').first().getAttribute('data-s').catch(() => '')));
