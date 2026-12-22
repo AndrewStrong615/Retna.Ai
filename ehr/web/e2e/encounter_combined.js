@@ -83,7 +83,8 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
 const SHOT = (p, n) => shot(p, n);
 const draft = (E, token) => api(`/encounters/${E}/physician-draft`, { token });
 const until = async (fn, msg, ms = 20000) => { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) throw new Error('FAILED (timeout): ' + msg); await new Promise((r) => setTimeout(r, 250)); } };
-const saved = (p) => p.waitForSelector('[data-testid=save-state][data-s=saved]', { timeout: 20000 });
+const saved = (p) => p.waitForSelector('[data-testid=save-state][data-s=saved]', { timeout: 20000 }).catch(async (e) => {   // say what the page showed instead
+  console.error('not saved:', p.url(), await p.locator('[data-testid=save-state],[role=alert]').allInnerTexts(), (await p.innerText('body')).replace(/\s+/g, ' ').slice(0, 600)); throw e; });
 const structure = async (p, text) => { await p.fill('#tx', text); await p.click('[data-testid=structure]'); await p.waitForSelector('[data-testid=review]'); await saved(p); };
 const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
 

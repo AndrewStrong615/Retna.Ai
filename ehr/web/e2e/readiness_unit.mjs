@@ -3,6 +3,8 @@
 // The two scenarios an independent reviewer reproduced are here as permanent regressions, plus the rules that keep a corrected
 // draft from being held back by a stale message.
 import { readinessOf, billingRequirements, serverProblemReqs, snapshotOf, RECHECK, reviewInputs } from '../lib/encounter/readiness.ts';
+import { doneToday, drugsOpen, drugOffers, drugSaid } from '../lib/encounter/treatments.ts';
+import { claimCodes } from '../lib/encounter/model.ts';
 
 let n = 0;
 const check = (ok, msg) => { if (!ok) { console.error('FAILED: ' + msg); process.exit(1); } n++; console.log('ok  ' + msg); };
@@ -162,5 +164,19 @@ check(billingRequirements(billing(Array.from({ length: 13 }, (_, i) => ({ code: 
   // old behaviour pinned: both inputs used to drop the required item
   const ri = reviewInputs(none(''), true, rev({ assessment_missing: true, open_items: [REQ] }), []);
   check(ri.openReview.length === 1 && ri.openReview[0].field === 'assessment_text' && ri.assessmentMissing, '3.14 the required assessment item is kept in openReview (it used to be filtered out of both inputs)');
+}
+// The signing window: which drugs are asked for, what is offered, which codes are shown
+{ const inj = (mods, desc = 'Intravitreal injection') => ({ code: '67028', description: desc, modifiers: mods }), { modifiers: _, ...exam } = billing().visit_code;
+  const b = { ...billing(undefined, [inj(['50']), { code: '66984', description: 'Cataract surgery', modifiers: ['RT'] }]), diagnostics: [{ code: '92134', description: 'OCT', modifiers: [] }] };
+  const rows = doneToday({ billing: b, treatments: [{ code: '67028', eye: 'OS', drug: 'aflibercept (Eylea)', lot: null }] });
+  check(JSON.stringify(drugsOpen(rows)) === '[0]' && rows[0].eye === 'OD', 'only the injected eye without a drug is asked about, never a cataract operation');
+  check(JSON.stringify(claimCodes(b)) === '["92014","67028-50","66984-RT","92134"]', 'every code billed is shown, scans included');
+  check(JSON.stringify(claimCodes({ ...b, visit_code: { ...exam, code: '' }, procedures: [], diagnostics: [] })) === '[]', 'no code, nothing shown');
+  const past = [{ eye: 'OS', drug: 'faricimab (Vabysmo)', name: 'Intravitreal injection', done_on: '2026-11-01' }, { eye: 'OD', drug: 'sulfur gas', name: 'Vitrectomy', done_on: '2026-10-01' }, { eye: 'OD', drug: 'bevacizumab (Avastin)', name: 'Intravitreal injection', done_on: '2026-09-01' }];
+  check(JSON.stringify(drugOffers(rows[0], ['aflibercept (Eylea)'], past)) === JSON.stringify([{ drug: 'aflibercept (Eylea)' }, { drug: 'bevacizumab (Avastin)', last: '2026-09-01' }]), 'offered: what was dictated, then what THIS eye got last, with its date');
+  check(drugOffers(rows[0], ['bevacizumab (Avastin)'], past).length === 1, 'the same drug is offered once');
+  check(['', ' ', 'unknown', 'Not sure.', 'n/a', "don't know", '--', 'don’t know', 'Can’t recall', 'not given', 'unclear?', 'same'].every((v) => drugSaid(v) === null), '"not sure" is no answer: the drug stays asked about, as the server sees it');
+  check(drugSaid(' Eylea ') === 'Eylea' && drugSaid('nonesuch') === 'nonesuch' && drugSaid('アイリーア') === 'アイリーア', 'any name is an answer, in any script');
+  check(drugOffers(rows[0], undefined, undefined).length === 0, 'nothing known: nothing offered');
 }
 console.log(`ALL OK (readiness unit, ${n} checks)`);
