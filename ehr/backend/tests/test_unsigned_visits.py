@@ -123,3 +123,33 @@ def test_my_own_visit_has_no_such_mark(env, h):
     eid, *_ = new_visit(c, h)
     backdate(env, eid, 1)
     assert unsigned(c, h)[eid]["physician_gone"] is None
+
+
+def test_the_technician_writes_the_reason(env, h):
+    """A walk-in has no reason until someone asks; the physician used to open it as "no reason given"."""
+    c = env["client"]
+    p = c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Walk", "last_name": "Reason", "dob": "1960-01-01"}).json()
+    eid = c.post("/encounters", headers=h["provider"], json={"patient_id": p["patient_id"]}).json()["encounter_id"]
+    put = lambda who="technician", **b: c.put(f"/encounters/{eid}/findings", headers=h[who], json=b)
+    seen = lambda: c.get(f"/encounters/{eid}", headers=h["provider"]).json()
+    assert put(chief_complaint="  Flashes OS ").status_code == 200
+    assert seen()["chief_complaint"] == "Flashes OS" and not seen()["findings"]                        # nothing measured by that
+    r = put(chief_complaint="Floaters", iop_od=15)
+    assert r.status_code == 409 and r.json()["detail"]["conflicts"]["chief_complaint"]["on_file"] == "Flashes OS" and not seen()["findings"]
+    assert put(chief_complaint="Floaters", iop_od=15, replaces={"chief_complaint": "Flashes OS"}).status_code == 200
+    assert seen()["chief_complaint"] == "Floaters" and seen()["findings"]["iop_od"] == 15
+    assert put(chief_complaint=" ").status_code == 422 and put(chief_complaint="x" * 301).status_code == 422
+    assert put("frontdesk", chief_complaint="x").status_code == 403
+    assert put(dilation_time="2026-12-22T15:07:22.123Z").status_code == 200
+    assert put(dilation_time="2026-12-22T09:07:22.123-06:00").status_code == 200                       # the same moment is no conflict
+    assert put(dilation_time="2026-12-22T09:08:22.123-06:00").status_code == 409
+
+
+def test_check_in_does_not_show_the_desk_the_clinical_reason(env, h):
+    c = env["client"]
+    p = c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Desk", "last_name": "Reason", "dob": "1960-01-01"}).json()
+    e = c.post("/encounters", headers=h["provider"], json={"patient_id": p["patient_id"], "chief_complaint": "told to the doctor"}).json()
+    a = c.post("/appointments", headers=h["frontdesk"], json={"patient_id": p["patient_id"], "provider_id": e["provider_id"], "reason": " follow-up ",
+                                                              "starts_at": dt.datetime.now(dt.timezone.utc).isoformat()}).json()
+    r = c.post(f"/appointments/{a['appointment_id']}/check-in", headers=h["frontdesk"]).json()
+    assert r["joined"] and "told to the doctor" not in str(r)

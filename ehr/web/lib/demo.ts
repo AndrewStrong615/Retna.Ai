@@ -578,10 +578,14 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       if (!m) fail(`${k}: write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP`, 422);
       body[k] = m![5] ?? (m![1] ? m![1] + (m![2] ? " " + m![2].replace(/\s/g, "") : "") : m![3] + (m![4] ? ` ${m![4]} FT` : ""));
     }
-    const old = db.findings[p[1]] ?? {}, conflicts: Row = {}, replaces: Row = body.replaces ?? {}; delete body.replaces;
+    if (body.chief_complaint != null) body.chief_complaint = String(body.chief_complaint).trim() || null;
+    const old: Row = { ...db.findings[p[1]], chief_complaint: e!.chief_complaint }, conflicts: Row = {}, replaces: Row = body.replaces ?? {}; delete body.replaces;
     for (const [k, v] of Object.entries(body)) if (old[k] != null && String(old[k]) !== String(v) && replaces[k] !== String(old[k])) conflicts[k] = { on_file: String(old[k]), new: v == null ? "" : String(v) };
     if (Object.keys(conflicts).length && q.get("confirm") !== "true") fail("different from what is on file", 409, { conflicts });
     e!.status = "in-progress";
+    if ("chief_complaint" in body) e!.chief_complaint = body.chief_complaint;
+    delete old.chief_complaint; delete body.chief_complaint;
+    if (!Object.keys(body).length) return done({ chief_complaint: e!.chief_complaint });
     db.findings[p[1]] = { ...old, ...body }; return done(db.findings[p[1]]);
   }
   if (p[2] === "intake-done") {

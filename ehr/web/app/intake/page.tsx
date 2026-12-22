@@ -11,10 +11,14 @@ import { ImagingPanel } from "@/components/Imaging";
 const FIELDS: [string, string, string][] = [
   ["va_sc", "VA uncorrected", "20/25-2, CF 3 ft, HM, LP"], ["va_cc", "VA corrected", "20/20-1 ..."],
   ["iop", "IOP (mmHg)", "e.g. 16"], ["pupils", "Pupils", "e.g. PERRL, no APD"],
+  ["visual_fields", "Fields (confrontation)", "e.g. full"],
 ];
 const KEYS = FIELDS.flatMap(([k]) => [`${k}_od`, `${k}_os`]);
 const UNKNOWN = "\0";   // never equal to what a box holds
-const labelOf = (k: string) => { const f = FIELDS.find(([n]) => k.startsWith(n)); return f ? `${f[1]} ${k.slice(-2).toUpperCase()}` : k.toUpperCase(); };
+const EXTRA = ["eom", "chief_complaint", "dilation_time"];
+const clock = (s: string) => new Date(s.replace(" ", "T")).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const shown = (k: string, x: string) => (x && k === "dilation_time" ? clock(x) : x);
+const labelOf = (k: string) => { if (k === "chief_complaint") return "Reason for visit"; if (k === "dilation_time") return "Dilating drops"; const f = FIELDS.find(([n]) => k.startsWith(n)); return f ? `${f[1]} ${k.slice(-2).toUpperCase()}` : k.toUpperCase(); };
 
 export default function Intake() {
   const [id, setId] = useState("");
@@ -27,11 +31,14 @@ export default function Intake() {
   // a reload (after a save, or after an allergy was added below) never touches it.
   const saved = useRef<Record<string, string>>({});
   const sent = useRef(0);   // only the newest answer counts: an older one arriving late would blank what was just saved
+  const vNow = useRef(v); vNow.current = v;
+  const reasonSeen = useRef("");   // the reason on file as this box last showed it; one set by someone else since was never seen
   const load = (n = ++sent.current) => api(`/encounters/${id}`).then((e) => {
     if (n !== sent.current) return;
     const was = saved.current;
-    const now = Object.fromEntries([...KEYS, "eom"].map((k) => [k, e.findings?.[k]?.toString() ?? ""]));
+    const now = Object.fromEntries([...KEYS, ...EXTRA].map((k) => [k, (k === "chief_complaint" ? e : e.findings)?.[k]?.toString() ?? ""]));
     saved.current = Object.fromEntries(Object.entries(now).map(([k, x]) => [k, was[k] === UNKNOWN ? UNKNOWN : x]));   // only a save settles those
+    if ((vNow.current.chief_complaint ?? "") === (was.chief_complaint ?? "")) reasonSeen.current = now.chief_complaint;   // the box takes it below
     setEnc(e);
     setV((cur) => Object.fromEntries(Object.entries(now).map(([k, x]) => [k, (cur[k] ?? "") === (was[k] ?? "") ? x : cur[k]])));
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
@@ -60,7 +67,9 @@ export default function Intake() {
     }
     if (!Object.keys(body).length) return true;
     try {
-      await api(`/encounters/${id}/findings`, { method: "PUT", body });
+      // the reason is edited knowing the old one, which stood in the box: asked only if someone else changed it meanwhile
+      const was = reasonSeen.current;
+      await api(`/encounters/${id}/findings`, { method: "PUT", body: "chief_complaint" in body && was ? { ...body, replaces: { chief_complaint: was } } : body });
       for (const k in body) saved.current[k] = v0[k];   // these boxes are saved; one typed into meanwhile is not
       setMsg({ text: "Saved", cls: "ok" }); await load();
       return true;
@@ -123,7 +132,7 @@ export default function Intake() {
       right={enc.intake_done_at ? <span className="chipl"><i />intake complete</span> : undefined}>
       <div className="ph"><div className="who2p"><span className="pav" aria-hidden="true">{ini}</span>
         <div><h1 className="nm">{enc.last_name}, {enc.first_name}</h1>
-          <div className="meta">{age != null && `${age} y · `}DOB {enc.dob} · {enc.chief_complaint ?? "no reason given"}</div></div></div>
+          <div className="meta">{age != null && `${age} y · `}DOB {enc.dob}</div></div></div>
         <div className="r"><button onClick={() => lock(() => save())} disabled={locked || busy}>Save</button>
           <button className="primary" onClick={() => lock(send)} disabled={locked || busy}>Save and send to doctor</button></div></div>
       <div className="bar" role="progressbar" aria-label="Measurements filled" aria-valuemin={0} aria-valuemax={KEYS.length} aria-valuenow={filled} style={{ margin: "4px 0 22px" }}><i style={{ width: `${(100 * filled) / KEYS.length}%` }} /></div>
@@ -135,13 +144,19 @@ export default function Intake() {
           <a href={link("/tasks")}>Mark it done on the Tasks page</a>
         </div>)}
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      <label className="fld" style={{ marginBottom: 14 }}>Reason for visit
+        <input value={v.chief_complaint ?? ""} maxLength={300} placeholder="Ask the patient: what brings you in today?" disabled={locked} aria-label="Reason for visit" onChange={(ev) => type("chief_complaint", ev.target.value)} /></label>
       <div className="grid2c">{eyeBox("od")}{eyeBox("os")}</div>
       <label className="fld" style={{ marginTop: 14 }}>Motility (EOM), both eyes
         <input value={v.eom ?? ""} placeholder="e.g. full OU" disabled={locked} aria-label="EOM" onChange={(ev) => type("eom", ev.target.value)} /></label>
+      <div className="row" style={{ marginTop: 14, gap: 8 }}>
+        {v.dilation_time ? <><span role="status">Dilating drops given <b>{clock(v.dilation_time)}</b></span>
+          {!locked && <button className="link" aria-label="Dilating drops not given" onClick={() => type("dilation_time", "")}>Not given</button>}</>
+          : !locked && <button className="mini" onClick={() => type("dilation_time", new Date().toISOString())}>Dilating drops given now</button>}</div>
       {conflicts && (
         <div className="callout" role="alert" style={{ marginTop: 16 }}>
           <b>Different from what is already on file:</b>
-          {Object.entries(conflicts).map(([k, c]) => <div key={k}>{k.replace(/_/g, " ").toUpperCase()}: on file <b>{c.on_file}</b>, you entered <b>{c.new || "nothing (emptied)"}</b></div>)}
+          {Object.entries(conflicts).map(([k, c]) => <div key={k}>{labelOf(k)}: on file <b>{shown(k, c.on_file)}</b>, you entered <b>{shown(k, c.new) || "nothing (emptied)"}</b></div>)}
           <div className="row" style={{ marginTop: 10, gap: 8 }}>
             <button className="primary mini" disabled={busy} onClick={() => lock(() => answer(false))}>Keep what is on file</button>
             <button className="mini" disabled={busy} onClick={() => lock(() => answer(true))}>Replace with my values (both kept in the audit log)</button>
