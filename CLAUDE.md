@@ -537,6 +537,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   REF*F8, else original; REF*G1 prior auth. Codes/sides beyond the first (signed) claim need the physician's yes before
   approval (`unsigned_codes`; provider task -> `POST /claims/{id}/answer` = amendment whose `billing_codes` are ALL of that claim's codes; the last yes replaces the signed set; free text never counts). `/resubmit` = unchanged resend, rejected/error only.
   `tests/test_claim_corrections.py`, `ehr/web/e2e/claims_real.js`.
+  Unanswered claims (migration 020, 2026-12-22): `GET /claims` = EVERY unpaid live claim + the 200 paid last (before: the 200 newest
+  of any status, so older unpaid ones vanished); `?attention=true` = the sidebar count. `claim_overdue()` (SQL, used by the API and
+  the trigger): sent and no answer for 30 days, or since `check_on`. Then `POST /claims/{id}/still-waiting` (note + date, <= 60
+  days) or `/correct` (payer has no such claim, or its number); the first sending stays on file. `tests/test_unanswered_claims.py`.
   Omission check (2026-12-21, `app/coverage.py`): the other direction of review. Every prescription, order, referral, procedure,
   return visit and abnormal finding in the PHYSICIAN's words that the draft lost becomes a blocking item (code `not_in_draft`,
   kind `uncertain`), whatever made the draft; "Add to note" files the words, "Leave it out" confirms; `signing.review_submission`

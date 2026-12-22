@@ -592,7 +592,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       task(db, t.patient_id, t.encounter_id, "clinical", `Not done: ${t.title}`, t.eye, "provider", null, `${what}\nDecide whether the patient needs something else.`);
     return done(t);
   }
-  if (path === "/claims") {
+  if (url.pathname === "/claims") {   // no demo claim is old enough to be overdue
     // The "billing worker" + pretend clearinghouse: a queued claim gets its 999 + 277CA a few seconds later.
     for (const c of db.claims) if (["queued", "pending"].includes(c.clearinghouse_status) && Date.now() - c.created > 4000) {
       const e = db.encounters.find((x) => x.encounter_id === c.encounter_id)!, pt = pat(e.patient_id);
@@ -602,7 +602,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       if (ok) e.status = "billed";
     }
     save(db);
-    return db.claims.filter((c) => !c.superseded_at).map((c) => { const e = enc(c.encounter_id); return { ...c, waiting_for_confirmation: unsigned(c), can_answer: role === "provider" && e.provider_id === me.sub && unsigned(c).length > 0, provider_name: "the physician", first_name: e.first_name, last_name: e.last_name, date_of_service: e.date_of_service }; });
+    return db.claims.filter((c) => !c.superseded_at && (!q.get("attention") || ["review", "rejected", "error", "denied"].includes(c.clearinghouse_status))).map((c) => { const e = enc(c.encounter_id); return { ...c, waiting_for_confirmation: unsigned(c), can_answer: role === "provider" && e.provider_id === me.sub && unsigned(c).length > 0, provider_name: "the physician", first_name: e.first_name, last_name: e.last_name, date_of_service: e.date_of_service }; });
   }
   if (p[0] === "claims") {
     need(role, ...(p.length === 2 ? ["biller", "admin", "provider"] : p[2] === "answer" ? ["provider"] : ["biller", "admin"]));

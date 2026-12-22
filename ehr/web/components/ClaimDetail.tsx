@@ -28,9 +28,30 @@ export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: b
               : `From the signed visit, ${new Date(v.created_at).toLocaleString()}`}{v.prior_auth_number && ` · prior auth ${v.prior_auth_number}`}</div>
           </li>))}
       </ol>
-      {edit && !c.superseded_at && CORRECTABLE.includes(c.clearinghouse_status) && billing() && <Form c={c} onDone={onDone} />}
+      {edit && !c.superseded_at && (c.overdue || CORRECTABLE.includes(c.clearinghouse_status)) && billing() && <Form c={c} onDone={onDone} />}
       {edit && role() === "provider" && c.waiting_for_confirmation.length > 0 && <Answer c={c} onDone={onDone} />}
     </div>
+  );
+}
+
+export function StillWaiting({ id, onDone }: { id: string; onDone: (text: string) => void }) {
+  const ahead = (days: number) => new Date(Date.now() + days * 864e5).toLocaleDateString("en-CA");   // YYYY-MM-DD, local
+  const [note, setNote] = useState("");
+  const [on, setOn] = useState(ahead(14));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr("");
+    try { await api(`/claims/${id}/still-waiting`, { body: { note, check_on: on } }); onDone(`Back on this list on ${on}, unless the payer answers first.`); }
+    catch (x) { setErr(errText(x)); setBusy(false); }
+  };
+  return (
+    <form className="row" onSubmit={save} data-testid="waiting-form" style={{ marginBottom: 12 }}>
+      <label style={{ flex: "1 1 240px" }}>What the payer said<input autoFocus required minLength={3} maxLength={500} value={note} placeholder="e.g. received, still in process" onChange={(e) => setNote(e.target.value)} /></label>
+      <label>Ask again on<input type="date" required min={ahead(1)} max={ahead(60)} value={on} onChange={(e) => setOn(e.target.value)} /></label>
+      <button className="primary mini" disabled={busy}>Keep waiting</button>
+      {err && <div className="alert bad" role="alert">{err}</div>}
+    </form>
   );
 }
 
@@ -72,7 +93,8 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   const [err, setErr] = useState("");
   const processed = c.payer_processed;
   // The server asks for this too: the failed claim itself may be on file, or a payer number is being taken back.
-  const mustCheck = c.clearinghouse_status === "error" ? [c.original_ref ?? "", ""].includes(payer.trim()) : !!c.original_ref && !processed && !payer.trim();
+  const failed = c.clearinghouse_status === "error", unsure = failed || c.overdue;
+  const mustCheck = unsure ? [c.original_ref ?? "", ""].includes(payer.trim()) : !!c.original_ref && !processed && !payer.trim();
   const put = (set: any, k: number, patch: any) => set((xs: any[]) => xs.map((x, i) => (i === k ? { ...x, ...patch } : x)));
   const drop = (set: any, k: number) => set((xs: any[]) => xs.filter((_, i) => i !== k));
   const save = async (e: React.FormEvent) => {
@@ -108,11 +130,11 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
       </div>
       <div className="grid2c">
         <label>Prior authorization number<input value={auth} maxLength={50} onChange={(e) => setAuth(e.target.value)} /></label>
-        {(processed || c.clearinghouse_status === "error" || c.original_ref) &&
+        {(processed || unsure || c.original_ref) &&
           <label>Payer&apos;s claim number (on the remittance)<input value={payer} maxLength={50} required={processed} onChange={(e) => setPayer(e.target.value)} /></label>}
       </div>
       {mustCheck &&
-        <label className="row"><input type="checkbox" checked={notOnFile} onChange={(e) => setNotOnFile(e.target.checked)} /> I checked: {c.clearinghouse_status === "error" ? "the clearinghouse does not have the failed claim" : "the payer has no claim with that number"}</label>}
+        <label className="row"><input type="checkbox" checked={notOnFile} onChange={(e) => setNotOnFile(e.target.checked)} /> I checked: {failed ? "the clearinghouse does not have the failed claim" : c.overdue ? "the payer does not have this claim" : "the payer has no claim with that number"}</label>}
       {err && <div className="alert bad" role="alert">{err}</div>}
       <div className="row"><button className="primary" disabled={busy || !lines.length || !dx.length}>Save corrected claim</button>
         <span className="muted">The signed note and this version stay as they are. Nothing is sent until the new claim is approved.</span></div>

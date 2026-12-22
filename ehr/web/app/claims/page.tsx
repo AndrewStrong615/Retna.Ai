@@ -3,7 +3,7 @@
 // (test) clearinghouse: 999 and 277CA acknowledgements, 835 payment or denial, correction (a new claim that replaces the old one) or resending.
 import { Fragment, useEffect, useState } from "react";
 import { api, errText, link, role } from "@/lib/api";
-import { billing, ClaimDetail, CORRECTABLE } from "@/components/ClaimDetail";
+import { billing, ClaimDetail, CORRECTABLE, StillWaiting } from "@/components/ClaimDetail";
 import { Msg, Shell } from "@/components/Shell";
 
 const CLS: Record<string, string> = { accepted: "ok", paid: "ok", rejected: "bad", denied: "bad", error: "bad", review: "warn", pending: "warn", queued: "warn", submitting: "warn" };
@@ -12,29 +12,35 @@ export default function Claims() {
   const [rows, setRows] = useState<any[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [tab, setTab] = useState<number | null>(null);
-  const [open, setOpen] = useState<{ id: string; edit: boolean } | null>(null);
+  const [open, setOpen] = useState<{ id: string; edit: boolean; wait?: boolean } | null>(null);
   const load = (background = false) => api("/claims", { background }).then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
-  useEffect(() => { load(); const t = setInterval(() => load(true), 5000); return () => clearInterval(t); }, []);
+  // Every 5 s while a claim is on its way out, else once a minute: the list holds every unpaid claim, and each read is audited.
+  const moving = rows.some((r) => ["pending", "queued", "submitting"].includes(r.clearinghouse_status));
+  useEffect(() => void load(), []);
+  useEffect(() => { const t = setInterval(() => load(true), moving ? 5000 : 60000); return () => clearInterval(t); }, [moving]);
   const act = async (id: string, what: string) => {
     try { await api(`/claims/${id}/${what}`, { method: "POST" }); setMsg({ text: `Claim ${id.slice(0, 8)}: ${what} done`, cls: "ok" }); load(); }
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   };
-  const show = (id: string, edit: boolean) => { setTab(t); setOpen({ id, edit }); };   // stay on this tab: a poll must not close a half-filled form
+  const show = (id: string, edit: boolean, wait = false) => { setTab(t); setOpen({ id, edit, wait }); };   // stay on this tab: a poll must not close a half-filled form
   const review = rows.filter((r) => r.clearinghouse_status === "review");
   const codes = (r: any) => r.cpt_codes.map((c: any) => [c.code, ...c.modifiers].join("-")).join(" · ");
   const GROUPS: [string, (r: any) => boolean][] = [
     ["Needs review", (r) => r.clearinghouse_status === "review"],
-    ["Sent", (r) => !["review", "paid", "denied", "rejected", "error"].includes(r.clearinghouse_status)],
+    ["No answer", (r) => r.overdue],
+    ["Sent", (r) => !r.overdue && !["review", "paid", "denied", "rejected", "error"].includes(r.clearinghouse_status)],
     ["Paid", (r) => r.clearinghouse_status === "paid"],
     ["Denied", (r) => ["denied", "rejected", "error"].includes(r.clearinghouse_status)],
     ["All", () => true],
   ];
-  const t = tab ?? (review.length ? 0 : 4);
+  const t = tab ?? (review.length ? 0 : GROUPS.length - 1);
   const shown = rows.filter(GROUPS[t][1]);
-  const billed = rows.reduce((n, r) => n + Number(r.total_charges || 0), 0);
+  if (["No answer", "Denied"].includes(GROUPS[t][0])) shown.reverse();   // oldest first: payers stop accepting late claims
+  const unpaid = rows.filter((r) => r.clearinghouse_status !== "paid").reduce((n, r) => n + Number(r.total_charges || 0), 0);
+  const mine = rows.filter((r) => r.overdue || ["review", "rejected", "error", "denied"].includes(r.clearinghouse_status)).length;
   return (
     <Shell crumb={<b>Claims</b>} right={<span className="chipl">Test clearinghouse · nothing sent to payers</span>}>
-      <div className="ph"><div><h1>Claims</h1><div className="sub">${billed.toFixed(2)} billed · {review.length} need{review.length === 1 ? "s" : ""} you</div></div></div>
+      <div className="ph"><div><h1>Claims</h1><div className="sub">${unpaid.toFixed(2)} not paid yet · {mine} need{mine === 1 ? "s" : ""} you</div></div></div>
       <Msg m={msg} />
       <div className="tabs" role="tablist">{GROUPS.map(([l, f], k) => <button key={l} role="tab" aria-selected={t === k} className={t === k ? "on" : ""} onClick={() => setTab(k)}>{l}<b>{rows.filter(f).length}</b></button>)}</div>
       <table>
@@ -47,19 +53,22 @@ export default function Claims() {
                 {r.environment !== "production" && <div className="muted sm" title={r.coding_version ?? ""}>TEST claim: not sent to a payer</div>}</td>
               <td className="sm">{r.correction_reason && <div><b>Corrected:</b> {r.correction_reason}</div>}
                 {r.waiting_for_confirmation?.length > 0 && <div className="warn">Waiting for {r.provider_name} to confirm: {r.waiting_for_confirmation.join(", ")}</div>}
+                {r.overdue && <div className="warn">No answer from the payer{r.submitted_at && ` since ${r.submitted_at.slice(0, 10)}`}: ask them</div>}
+                {!r.overdue && r.check_on && r.clearinghouse_status === "accepted" && <div>Ask the payer again on {r.check_on}</div>}
                 {r.review_reasons?.map((x: string) => <div key={x}>{x}</div>)}
                 <span className="muted">{r.ack_999 && <div>999: {r.ack_999}</div>}{r.ack_277ca && <div>277CA: {r.ack_277ca}</div>}
                   {r.paid_amount != null && <div>paid ${r.paid_amount}, patient owes ${r.patient_responsibility}</div>}
-                  {r.denial_code && <div className="bad">denied {r.denial_code}</div>}{r.status_detail && <div>{r.status_detail}</div>}</span></td>
+                  {r.denial_code && <div className="bad">denied {r.denial_code}</div>}{r.status_detail && <div style={{ whiteSpace: "pre-line" }}>{r.status_detail}</div>}</span></td>
               <td style={{ textAlign: "right" }}><span className="row" style={{ justifyContent: "flex-end", gap: 6, flexWrap: "nowrap" }}>
                 {r.clearinghouse_status === "review" && billing() && <>{role() !== "biller" && <a className="sm" href={link(`/visit?id=${r.encounter_id}`)}>Note</a>}<button className="primary mini" disabled={r.waiting_for_confirmation?.length > 0} onClick={() => act(r.claim_id, "approve")}>Approve and submit</button></>}
                 {r.clearinghouse_status === "accepted" && billing() && <button className="mini" onClick={() => act(r.claim_id, "remit")}>Post 835</button>}
                 {["rejected", "error"].includes(r.clearinghouse_status) && r.paid_amount == null && billing() && <button className="mini" title="Send the same claim again, after fixing something outside it such as the member ID" onClick={() => act(r.claim_id, "resubmit")}>Resend</button>}
-                {CORRECTABLE.includes(r.clearinghouse_status) && billing() && <button className="mini" onClick={() => show(r.claim_id, true)}>Correct</button>}
+                {r.overdue && billing() && <button className="mini" onClick={() => show(r.claim_id, false, true)}>Still waiting…</button>}
+                {(r.overdue || CORRECTABLE.includes(r.clearinghouse_status)) && billing() && <button className="mini" onClick={() => show(r.claim_id, true)}>Correct</button>}
                 {r.can_answer && <button className="primary mini" onClick={() => show(r.claim_id, true)}>Answer</button>}
                 <button className="mini" onClick={() => show(r.claim_id, false)}>History</button></span></td>
             </tr>
-            {open?.id === r.claim_id && <tr><td colSpan={7}><ClaimDetail key={r.claim_id + open!.edit} id={r.claim_id} edit={open!.edit} onClose={() => setOpen(null)}
+            {open?.id === r.claim_id && <tr><td colSpan={7}>{open!.wait && <StillWaiting id={r.claim_id} onDone={(text) => { setOpen(null); setMsg({ text, cls: "ok" }); load(); }} />}<ClaimDetail key={r.claim_id + open!.edit} id={r.claim_id} edit={open!.edit} onClose={() => setOpen(null)}
               onDone={(text) => { setOpen(null); setMsg({ text, cls: "ok" }); setTab(0); load(); }} /></td></tr>}</Fragment>))}
         </tbody>
       </table>

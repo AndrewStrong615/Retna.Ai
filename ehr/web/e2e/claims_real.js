@@ -128,6 +128,24 @@ async function apiLogin(email) {
     await page.waitForSelector('text=approve done');
     check(['pending', 'queued'].includes(claims()[2].clearinghouse_status), 'after the physician confirms, the biller can approve it');
     check(notes() === signedNote, 'the signed note is unchanged');
+
+    // the payer never answers: 40 days later (moved in the test database) the claim is on the biller's list
+    work();
+    const age = (set) => execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `UPDATE billing_claims SET ${set} WHERE claim_id = ${lit(claims()[2].claim_id)}`]);
+    age("submitted_at = now() - interval '40 days'");
+    await page.reload(); await page.click('[role=tab]:has-text("No answer")');
+    await row.locator('text=No answer from the payer since').waitFor();
+    await row.locator('button:has-text("Still waiting")').click();
+    await page.getByLabel('What the payer said').fill('Received, in process');
+    await page.screenshot({ path: `${SHOTS}/claims_5_no_answer.png`, fullPage: true });
+    await page.click('button:has-text("Keep waiting")'); await page.waitForSelector('text=Back on this list on');
+    check(await row.count() === 0 && claims()[2].check_on !== null, 'after asking the payer it is off the list until the chosen day');
+    age('check_on = current_date');
+    await page.reload(); await page.click('[role=tab]:has-text("No answer")'); await row.locator('button:has-text("Correct")').click();
+    await form.getByLabel('What was wrong').fill('Payer has no record of it');
+    await form.getByLabel('the payer does not have this claim').check();
+    await form.locator('button:has-text("Save corrected claim")').click(); await page.waitForSelector('text=Corrected claim saved');
+    check(claims().length === 4 && claims()[2].submitted_at && claims()[2].superseded_at, 'sent again as a new claim; the first sending stays on file');
     check(errs.length === 0, 'no page errors: ' + errs.join(' | '));
     console.log('PASS claims_real');
   } catch (x) {

@@ -102,7 +102,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         // the front desk's follow-ups to book are on its Tasks page too (components/FollowUps.tsx)
         one("recalls", r === "frontdesk" || r === "admin", "/recalls", (x) => setCount((c) => ({ ...c, recalls: x.length })));
         one("past", r === "frontdesk" || r === "admin", "/appointments?unresolved=true", (x) => setCount((c) => ({ ...c, past: x.length })));
-        one("claims", has("/claims"), "/claims", (x) => setCount((c) => ({ ...c, "/claims": x.filter((y) => y.clearinghouse_status === "review").length })));
+        one("claims", has("/claims"), "/claims?attention=true", (x) => setCount((c) => ({ ...c, "/claims": x.length })));
         one("appts", has("/schedule"), `/appointments?day=${day}`, (x) => setCount((c) => ({ ...c, "/schedule": x.filter((a) => a.status === "scheduled").length })));
       };
       load();

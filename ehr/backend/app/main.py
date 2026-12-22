@@ -1231,18 +1231,23 @@ def audit_log(limit: int = Query(200, ge=1, le=1000), conn=conn_for):
 
 
 @app.get("/claims", dependencies=[Depends(auth.require_role("biller", "admin", "provider"))])
-def claims(user=Depends(auth.current_user), conn=conn_for):
-    """Billing worklist: recent live claims (a replaced one is in its successor's history, GET /claims/{id})."""
+def claims(attention: bool = False, user=Depends(auth.current_user), conn=conn_for):
+    """Billing worklist: EVERY live claim that is not paid, however old, and the 200 paid last (a replaced one is in its
+    successor's history, GET /claims/{id}). attention = only those a person must act on."""
     rows = conn.execute("SELECT b.claim_id, b.encounter_id, b.cpt_codes, b.total_charges, b.clearinghouse_status, "
                         "b.clearinghouse_ref, b.status_detail, b.submitted_at, b.paid_amount, "
                         "b.patient_responsibility, b.adjustment, b.denial_code, b.posted_at, b.review_reasons, b.ack_999, b.ack_277ca, "
                         "b.environment, b.coding_version, b.approved_by, "
                         "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, b.icd10_codes, "
-                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, "
+                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, claim_overdue(b) AS overdue, "
                         "e.date_of_service, e.provider_id, coalesce(u.full_name, 'the physician') AS provider_name, "
                         "p.first_name, p.last_name FROM billing_claims b "
                         "JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
-                        "LEFT JOIN users u ON u.user_id = e.provider_id WHERE b.superseded_at IS NULL ORDER BY b.created_at DESC LIMIT 200").fetchall()
+                        "LEFT JOIN users u ON u.user_id = e.provider_id WHERE b.superseded_at IS NULL AND "
+                        + ("(b.clearinghouse_status IN ('review', 'rejected', 'error', 'denied') OR claim_overdue(b)) " if attention else
+                           "(b.clearinghouse_status <> 'paid' OR b.claim_id IN (SELECT claim_id FROM billing_claims WHERE "
+                           "clearinghouse_status = 'paid' AND superseded_at IS NULL ORDER BY posted_at DESC NULLS LAST LIMIT 200)) ")
+                        + "ORDER BY b.created_at DESC").fetchall()
     for r in rows:
         r["waiting_for_confirmation"] = claims_mod.unsigned_codes(conn, r) if r["clearinghouse_status"] == "review" else []
         r["can_answer"] = user["role"] == "provider" and bool(r["waiting_for_confirmation"]) and str(r["provider_id"]) == user["sub"]
