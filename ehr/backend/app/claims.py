@@ -1,7 +1,8 @@
 """Correcting a claim after signing (migration 017).
 
   GET  /claims/{id}          one claim with every version of it, for the biller
-  POST /claims/{id}/correct  replace a claim that is in review, rejected, failed, denied or paid with a corrected one
+  POST /claims/{id}/correct  replace a claim that is in review, rejected, failed, denied, paid or long unanswered with a corrected one
+  POST /claims/{id}/still-waiting  the payer was asked and has not decided: ask again on a chosen day
   POST /claims/{id}/answer   the physician says whether the visit supports codes they never signed
 
 A correction never edits: it creates a new claim row (status 'review', approved like any other) and freezes the old one.
@@ -10,6 +11,7 @@ eye of a code, that the physician never signed must be confirmed by them, in an 
 approved (unsigned_codes): billers cannot read the note, so they cannot vouch for what it documents. The amendment stores
 all codes of the claim they said yes to, as data; its text is never searched ("do not bill 67028-RT" names the code too).
 """
+import datetime as dt
 from collections import Counter
 from uuid import UUID
 
@@ -52,6 +54,17 @@ def unsigned_codes(conn, claim) -> list[str]:
     return sorted((_keys(claim) - _vouched(conn, claim)).elements()) if claim["replaces_claim_id"] else []
 
 
+def _payer_number(conn, claim) -> str | None:
+    """The number by which the payer knows what a correction of this claim replaces: its own; else that of an earlier claim
+    decided after this one was made; else the one this claim named; else that of any decided claim of the visit."""
+    if claim["payer_claim_number"]:
+        return claim["payer_claim_number"]
+    r = conn.execute("SELECT payer_claim_number AS n, posted_at > %s AS later FROM billing_claims WHERE encounter_id = %s AND "
+                     "payer_claim_number IS NOT NULL ORDER BY posted_at DESC NULLS LAST LIMIT 1",
+                     (claim["created_at"], claim["encounter_id"])).fetchone()
+    return r["n"] if r and (r["later"] or not claim["original_ref"]) else claim["original_ref"]
+
+
 def auth_on_file(conn, patient_id, dos, lines) -> str | None:
     """The newest approved prior authorization covering one of these lines (same code, not another eye) on that date."""
     for a in conn.execute("SELECT cpt_code, eye, auth_number FROM prior_auths WHERE patient_id = %s AND status = 'approved' "
@@ -71,7 +84,7 @@ def close_tasks(conn, user, encounter_id, resolution):
 @app.get("/claims/{claim_id}", dependencies=[Depends(auth.require_role("biller", "admin", "provider"))])
 def get_claim(claim_id: UUID, conn=conn_for):
     """The claim, every version of it (oldest first), and the prior authorization on file for its codes."""
-    c = conn.execute("SELECT b.*, e.patient_id, e.date_of_service FROM billing_claims b JOIN encounters e "
+    c = conn.execute("SELECT b.*, claim_late(b) AS late, e.patient_id, e.date_of_service FROM billing_claims b JOIN encounters e "
                      "USING (encounter_id, clinic_id) WHERE claim_id = %s", (claim_id,)).fetchone()
     if not c:
         raise HTTPException(404, "claim not found")
@@ -79,7 +92,7 @@ def get_claim(claim_id: UUID, conn=conn_for):
                             "ON u.user_id = b.corrected_by WHERE encounter_id = %s ORDER BY b.created_at, "
                             "b.superseded_at NULLS LAST", (c["encounter_id"],)).fetchall()
     audit.read(conn, "billing_claims", versions, "claim_id")
-    return {**c, "versions": versions, "payer_processed": any(map(_processed, versions)),
+    return {**c, "versions": versions, "payer_number": _payer_number(conn, c), "payer_processed": any(map(_processed, versions)),
             "waiting_for_confirmation": unsigned_codes(conn, c), "confirmed_codes": sorted(_vouched(conn, c).elements()),
             "claim_codes": sorted(_keys(c).elements()),
             "auth_on_file": auth_on_file(conn, c["patient_id"], c["date_of_service"], c["cpt_codes"])}
@@ -97,24 +110,31 @@ class CorrectIn(BaseModel):
 
 @app.post("/claims/{claim_id}/correct", status_code=201)
 def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_role("biller", "admin")), conn=conn_for):
-    old = conn.execute("SELECT b.*, e.patient_id, e.date_of_service AS dos, coalesce(u.full_name, 'the physician') AS provider_name FROM "
+    old = conn.execute("SELECT b.*, claim_late(b) AS late, e.patient_id, e.date_of_service AS dos, coalesce(u.full_name, 'the physician') AS provider_name FROM "
                        "billing_claims b JOIN encounters e USING (encounter_id, clinic_id) LEFT JOIN users u ON u.user_id = e.provider_id WHERE claim_id = %s FOR UPDATE OF b", (claim_id,)).fetchone()
     if not old:
         raise HTTPException(404, "claim not found")
     if old["superseded_at"]:
         raise HTTPException(409, "this claim was already replaced by a corrected one; reload the list")
     status = old["clearinghouse_status"]
-    if status not in CORRECTABLE:
+    if status not in CORRECTABLE and not old["late"]:
         raise HTTPException(409, f"a claim that is {status} cannot be corrected yet: wait for the clearinghouse or payer to answer")
 
     # Did the payer take the earlier claim? Then this one must replace it by the payer's number, or it is a duplicate.
-    if status == "error" and not body.not_on_file and body.payer_claim_number in (None, old["original_ref"]):
-        raise HTTPException(422, "the failed claim may have been received: check the clearinghouse first, then give the "
-                                 "payer's claim number for it or confirm it is not on file")
-    processed = any(map(_processed, conn.execute("SELECT clearinghouse_status, paid_amount FROM billing_claims WHERE "
-                                                 "encounter_id = %s", (old["encounter_id"],))))
+    versions = conn.execute("SELECT clearinghouse_status, paid_amount, payer_claim_number FROM billing_claims WHERE encounter_id = %s",
+                            (old["encounter_id"],)).fetchall()
+    numbers = {v["payer_claim_number"] for v in versions}
+    unsure = status == "error" or old["late"]
+    # the number of an EARLIER version says nothing about whether this one arrived
+    if unsure and not body.not_on_file and body.payer_claim_number in {None, old["original_ref"], *numbers}:
+        raise HTTPException(422, ("the payer has not answered this claim: ask them first" if old["late"] else
+                                  "the failed claim may have been received: check the clearinghouse first") +
+                            ", then give the payer's claim number for it or confirm it is not on file")
+    processed = any(map(_processed, versions))
     # A replacement that was rejected on the way still replaces the claim the payer processed before it.
-    ref = body.payer_claim_number or old["payer_claim_number"] or (old["original_ref"] if processed else None)
+    # So does one that never arrived: "not on file" is about the claim that failed or was not answered, not about the one before.
+    known = _payer_number(conn, old)
+    ref = body.payer_claim_number or (known if processed or unsure else None)
     if processed and not ref:
         raise HTTPException(422, "the payer's claim number (on the remittance) is needed to replace a claim it has processed")
     if old["original_ref"] and not ref and not body.not_on_file:
@@ -139,6 +159,8 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     lines = [c.model_dump() for c in body.cpt_codes]
     reasons = ["corrected claim: approve before it is sent"] + b.ncci_flags + \
         list(dict.fromkeys(scribe.claim_warnings(b, old["dos"])))
+    if ref and known in numbers - {None, ref}:
+        reasons.append(f"replaces payer claim {ref}, but the payer's last answer has the number {known}")
     if body.prior_auth_number and body.prior_auth_number != auth_on_file(conn, old["patient_id"], old["dos"], lines):
         reasons.append(f"prior authorization {body.prior_auth_number} is not the one on file for these codes and eye")
 
@@ -165,6 +187,27 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     audit.event(conn, "AMEND", "billing_claims", new["claim_id"],
                 {"replaces": str(claim_id), "from": status, "frequency": new["frequency_code"], "unsigned_codes": len(waiting)})
     return {**new, "waiting_for_confirmation": waiting}
+
+
+class StillWaitingIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    note: required_text(3, 500)
+    check_on: dt.date
+
+
+@app.post("/claims/{claim_id}/still-waiting")
+def still_waiting(claim_id: UUID, body: StillWaitingIn, user=Depends(auth.require_role("biller", "admin")), conn=conn_for):
+    """The biller asked the payer about a late claim and it is still being decided: off the list until check_on."""
+    # filing and appeal deadlines are often 90 days, so an unanswered claim cannot be put off for longer than 60
+    if not 0 < (body.check_on - dt.date.today()).days <= 60:
+        raise HTTPException(422, "check_on must be from tomorrow to 60 days ahead")
+    c = conn.execute("UPDATE billing_claims b SET check_on = %s, status_detail = concat_ws(E'\n', status_detail, concat(current_date, "
+                     "' ', (SELECT full_name FROM users WHERE user_id = %s), ': ', %s::text)) WHERE claim_id = %s AND "
+                     "claim_late(b) RETURNING *", (body.check_on, user["sub"], " ".join(body.note.split()), claim_id)).fetchone()
+    if not c:
+        raise HTTPException(409, "only a claim the payer is late to answer can be put off; reload the list")
+    audit.event(conn, "AMEND", "billing_claims", claim_id, {"check_on": str(body.check_on)})
+    return c
 
 
 class AnswerIn(BaseModel):

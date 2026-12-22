@@ -50,6 +50,7 @@ POLICY = {
     ("GET", "/reports/metrics"): {"admin"},
     ("GET", "/audit"): {"admin"},
     ("GET", "/claims"): {"biller", "admin", "provider"},
+    ("GET", "/claims/count"): {"biller", "admin"},
     ("POST", "/patients/{patient_id}/eligibility"): FRONT | {"biller"},
     ("POST", "/appointments"): FRONT,
     ("GET", "/appointments"): FRONT,
@@ -77,6 +78,7 @@ POLICY = {
     ("GET", "/claims/{claim_id}"): {"biller", "admin", "provider"},   # corrections (app/claims.py): test_claim_corrections
     ("POST", "/claims/{claim_id}/correct"): {"biller", "admin"},
     ("POST", "/claims/{claim_id}/answer"): {"provider"},
+    ("POST", "/claims/{claim_id}/still-waiting"): {"biller", "admin"},
     ("POST", "/users/{user_id}/unlock"): {"admin"},
     ("POST", "/users/{user_id}/disabled"): {"admin"},
     ("POST", "/users/{user_id}/role"): {"admin"},                 # own clinic, never oneself: tested in test_roles
@@ -223,6 +225,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/imaging"): {"kind": "fundus_photo", "eye": "OD"},
         ("POST", "/imaging/instances/{instance_id}/remove"): {"reason": "entered in error"},
         ("POST", "/recalls/{recall_id}/schedule"): {"starts_at": when},
+        ("POST", "/claims/{claim_id}/still-waiting"): {"note": "in process", "check_on": str(dt.date.today() + dt.timedelta(days=5))},
         ("POST", "/claims/{claim_id}/answer"): {"supported": True, "codes": ["67028-RT"], "text": "yes"},
         ("POST", "/claims/{claim_id}/correct"): {"reason": "wrong code", "icd10_codes": [{"code": "H25.12", "description": "", "eye": "OS"}],
                                                  "cpt_codes": [{"code": "92012", "description": "", "modifiers": []}]},
