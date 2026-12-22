@@ -340,7 +340,8 @@ async function expectEnded(tab, log, since, label) {
       const replay = await fetch(WEB + '/api/auth/refresh', { method: 'POST', headers: { 'X-Requested-With': 'aetheris', Cookie: `aetheris_refresh=${before}` } });
       check(replay.status === 401 && reason(s) === 'refresh_reuse', `${kind}: an old refresh token presented again is refused and ends the session`);
       const since = Date.now();
-      await tabs3[1].reload();
+      // its own poll may already be taking it to sign-in, which Chrome answers with an error here; expectEnded decides either way
+      await tabs3[1].reload().catch((e) => { if (!/Not attached to an active page|ERR_ABORTED|interrupted/.test(e.message)) throw e; });
       await expectEnded(tabs3[1], clog, since, `${kind}: after the replay, the other tabs`);
       await c.close();
     }

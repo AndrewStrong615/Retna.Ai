@@ -10,7 +10,7 @@ const when = (s: string) => `${new Date(s).toLocaleDateString([], { month: "shor
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
 const LAST: Record<string, string> = { "no-show": "Missed", cancelled: "Cancelled", "checked-in": "Seen, follow-up left open,", left: "Left without being seen" };
 
-const TOLD = " It is later than the doctor asked, so the physicians were told.";
+export const TOLD = " It is later than the doctor asked, so the physicians were told.";
 const LABEL: Record<string, string> = { "no-show": "No-show", cancelled: "Cancelled", left: "Left without being seen" };
 
 export function FollowUps() {

@@ -342,11 +342,14 @@ function checkIn(db: Db, a: Row) {
   const elig = { check_id: uid(), patient_id: p.patient_id, active, plan_name: active ? "DEMO PPO (stub)" : null, copay: active ? 40 : null,
     deductible_remaining: active ? 250 : null, detail: active ? "stub 271: not a real payer response" : "stub 271: no active coverage found for this member ID", checked_at: now() };
   db.eligibility.push(elig);
-  const e = { encounter_id: uid(), patient_id: a.patient_id, provider_id: a.provider_id, date_of_service: today(), status: "queued",
+  const own = db.encounters.find((x) => x.patient_id === a.patient_id && x.provider_id === a.provider_id && x.date_of_service === today()
+    && ["queued", "in-progress"].includes(x.status) &&   // (the API also joins one signed meanwhile)
+    !db.appointments.some((y) => y.encounter_id === x.encounter_id));
+  const e: Row = own ?? { encounter_id: uid(), patient_id: a.patient_id, provider_id: a.provider_id, date_of_service: today(), status: "queued",
     chief_complaint: a.reason, created_at: now(), intake_done_at: null };
-  db.encounters.push(e);
+  if (own) own.chief_complaint ??= a.reason; else db.encounters.push(e);
   Object.assign(a, { status: "checked-in", encounter_id: e.encounter_id });
-  return { encounter: e, eligibility: elig };
+  return { encounter: e, eligibility: elig, joined: !!own };
 }
 const recallDue = (plan: string | null | undefined, visit: string) => {   // counted from the visit date, as the API (which books both when a plan names a next-day and a later return)
   if (/\b(return|follow[- ]?up|f\/?u|rtc|re-?check|come back|see (me|us|you))\b[^.;,\n\d]{0,60}?\btomorrow\b/i.test(plan ?? "")) return ymd(new Date(new Date(visit + "T12:00:00").getTime() + 864e5));
@@ -392,6 +395,12 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const pat = (id: string) => db.patients.find((x) => x.patient_id === id) ?? fail("patient not found", 404);
   const lateOver = (r: Row) => db.tasks.filter((t) => t.status === "open" && t.role === "provider" && t.encounter_id === r.encounter_id && t.title.startsWith(`${LATE}${r.due_on})`))
     .forEach((t) => Object.assign(t, { status: "done", done_at: now(), done_by: me.sub, resolution: "out of date: that booking has ended" }));
+  const bookedLate = (r: Row, a: Row) => {   // true when the physicians were told
+    const day = ymd(new Date(a.starts_at)), late = !!r.encounter_id && role !== "provider" && day > waits(db, r)[1];
+    if (late) task(db, r.patient_id, r.encounter_id, "clinical", `${LATE}${r.due_on}): ${r.reason ?? "follow-up"}`, null, "provider", null,
+      `Booked for ${day}. Decide whether the patient can wait until then; if not, ask the front desk for an earlier day.`, waits(db, r)[0] <= 3);
+    return late;
+  };
   const enc = (id: string) => withName(db, db.encounters.find((x) => x.encounter_id === id) ?? fail("encounter not found", 404));
   const lists = (pid: string, activeOnly = false) => ({
     allergies: db.allergies.filter((a) => a.patient_id === pid),
@@ -460,13 +469,25 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const d = q.get("day") ?? today(), late = new Date(Date.now() - 12 * 36e5).toISOString();
     return db.appointments.filter((a) => (q.get("unresolved") === "true" ? (a.status === "scheduled" || (a.status === "checked-in" && !["signed", "billed"].includes(db.encounters.find((e) => e.encounter_id === a.encounter_id)!.status))) && a.starts_at < late : ymd(new Date(a.starts_at)) === d)).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((a) => {
       const el = [...db.eligibility].reverse().find((x) => x.patient_id === a.patient_id && x.checked_at.slice(0, 10) === today());
-      return { ...withName(db, a), note_started: db.notes.some((n) => n.encounter_id === a.encounter_id), insurance_active: el?.active ?? null, copay: el?.copay ?? null, balance: account(db, a.patient_id).balance };
+      return { ...withName(db, a), days_away: Math.round((Date.parse(ymd(new Date(a.starts_at))) - Date.parse(today())) / 864e5), note_started: db.notes.some((n) => n.encounter_id === a.encounter_id), insurance_active: el?.active ?? null, copay: el?.copay ?? null, balance: account(db, a.patient_id).balance };
     });
   }
   if (p[0] === "appointments" && p.length === 1) {
     pat(body.patient_id);
+    const same = db.appointments.filter((x) => x.patient_id === body.patient_id && ["scheduled", "checked-in"].includes(x.status) && ymd(new Date(x.starts_at)) === ymd(new Date(body.starts_at)));
+    if (same.length && q.get("confirm_second") !== "true") fail("This patient already has an appointment that day.", 409, { already_booked: same.map((x) => ({ ...x, provider: "Dr. Demo Provider" })) });
     const a = { appointment_id: uid(), patient_id: body.patient_id, provider_id: body.provider_id ?? PROVIDER, starts_at: body.starts_at, reason: body.reason ?? null, status: "scheduled", encounter_id: null };
     db.appointments.push(a); return done(a);
+  }
+  if (p[0] === "appointments" && p[2] === "move") {
+    const a = db.appointments.find((x) => x.appointment_id === p[1]) ?? fail("appointment not found", 404);
+    if (a.status !== "scheduled") fail(`appointment is ${a.status}`, 409);
+    if (ymd(new Date(a.starts_at)) < today()) fail("that day is over: first say what became of the appointment (no-show or cancelled), then book the follow-up", 409);
+    if (ymd(new Date(body.starts_at)) < today()) fail("choose today or a later day", 422);
+    const r = ymd(new Date(body.starts_at)) !== ymd(new Date(a.starts_at)) && db.recalls.find((x) => x.recall_id === a.recall_id);
+    Object.assign(a, { starts_at: body.starts_at, provider_id: body.provider_id ?? a.provider_id });
+    if (r) lateOver(r);
+    return done({ ...a, late: r ? bookedLate(r, a) : false });
   }
   if (p[0] === "appointments" && p[2] === "check-in") {
     const a = db.appointments.find((x) => x.appointment_id === p[1]) ?? fail("appointment not found", 404);
@@ -814,10 +835,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       : { appointment_id: uid(), patient_id: r.patient_id, provider_id: body.provider_id ?? PROVIDER, starts_at: body.starts_at, reason: r.reason, status: "scheduled", encounter_id: null };
     if (!body.appointment_id) db.appointments.push(a);
     r.status = "scheduled"; a.recall_id = r.recall_id;
-    const day = ymd(new Date(a.starts_at)), late = !!r.encounter_id && role !== "provider" && day > waits(db, r)[1];
-    if (late) task(db, r.patient_id, r.encounter_id, "clinical", `${LATE}${r.due_on}): ${r.reason ?? "follow-up"}`, null, "provider", null,
-      `Booked for ${day}. Decide whether the patient can wait until then; if not, ask the front desk for an earlier day.`, waits(db, r)[0] <= 3);
-    return done({ ...a, late });
+    return done({ ...a, late: bookedLate(r, a) });
   }
   fail("not in the demo", 404);
 }
