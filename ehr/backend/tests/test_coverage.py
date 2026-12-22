@@ -374,3 +374,60 @@ def test_a_referral_for_one_eye_does_not_stand_for_the_other():
     assert "orders[referral]" in fields("Refer to retina for the right eye, sorry, left eye.", orders=[order("Refer to retina", "OD", "referral")])
     assert "orders[referral]" not in fields("Refer to retina for the right eye, sorry, left eye.", orders=[order("Refer to retina", "OS", "referral")])
     assert "orders[referral]" not in fields("Refer to retina for the tear OD, cornea is fine OS.", orders=[order("Refer to retina", "OD", "referral")])
+
+
+def lost_as(text, drug):
+    """What the question calls the lost drug: "a prescription" is filed on the medication list by one click, the rest as plan words."""
+    ai = scribe.structure("x.", {})
+    return next((m.split(": ", 1)[1].split(" was dictated")[0] for _, f, m in coverage.unfiled(ai, text) if f == f"medications[{drug}]"), None)
+
+
+@pytest.mark.parametrize("text", [
+    "Start timolol twice a day in the left eye.", "Plan: we'll start timolol 0.5% one drop twice a day in both eyes.", "Continue timolol.",
+    "Please start her on timolol in the right eye every morning for two weeks.", "Macula flat OU. Start timolol OU BID. Return in 3 months.",
+])
+def test_a_plain_instruction_is_a_prescription(text):
+    assert lost_as(text, "timolol") == "a prescription"
+
+
+@pytest.mark.parametrize("text", [
+    "Avoid timolol, start latanoprost at bedtime.", "Timolol caused bradycardia so we will use latanoprost at bedtime.",
+    "Quit the timolol, use latanoprost at bedtime.", "She refused timolol, start latanoprost nightly.", "Continue holding timolol.",
+    "Start brimonidine twice a day in the right eye, timolol is stopped.", "Start timolol twice a day in the right eye. Actually, left eye.",
+    "Left eye pressure is fine, start timolol twice a day in the other eye.", "Stop both timolol and latanoprost, start brimonidine twice a day.",
+    "Start timolol twice a day, the patient has the drops left over.", "Start timolol twice a day if the pressure is above 25.",
+    "When the pressure goes up we will add timolol twice a day.", "Switch timolol to brimonidine twice a day.", "Start timolol in two months.",
+    "Start timolol twice a day in the right eye. Not the left.", "Start timolol twice a day OD. Never mind.", "Don't start timolol.",
+    "Start timolol twice a day in the right eye. Start timolol once a day in the left eye.", "Start timolol OD. She had asthma on timolol.",
+    "Start timolol twice a day in the right eye. Also the left eye.", "Start timolol twice a day. If the pressure stays high.",
+    "Start timolol twice a day in the right eye. Hold off on that.", "Start timolol twice a day in the right eye. She has asthma. So we will skip it.",
+    "Start timolol twice a day in the right eye. Replace that with brimonidine.", "Start timolol twice a day OD. Pressure is 24. Actually, left eye.",
+    "Start timolol twice a day in the right eye. Oops, left eye.", "Start timolol OD. That should be left.", "Start timolol OD. Hold it for now.",
+    "Start timolol twice a day OD. Wrong eye. It is the left.", "Start timolol twice a day OD. Use it in the left eye.",
+])
+def test_any_other_wording_is_never_filed_as_a_prescription(text):
+    assert lost_as(text, "timolol") != "a prescription"
+    for other in ("latanoprost", "brimonidine"):
+        assert lost_as(text, other) != "a prescription"
+
+
+def test_a_tablet_is_not_offered_as_the_eye_ointment():
+    assert lost_as("Start erythromycin 500 mg twice a day.", "erythromycin ointment") == "a medication"
+    assert lost_as("Start prednisolone 5 mg tablet once a day.", "prednisolone acetate") == "a medication"
+    assert lost_as("Start erythromycin ointment at bedtime in the left eye.", "erythromycin ointment") == "a prescription"
+
+
+@pytest.mark.parametrize("text", ["Continue twice a day.", "Continue both drops twice a day.", "Continue current drops twice a day.", "Start Zyxadrine twice a day OS."])
+def test_only_a_known_drug_is_offered_as_a_prescription(text):
+    ai = scribe.structure("x.", {})
+    assert not [m for *_, m in coverage.unfiled(ai, text) if "a prescription was dictated" in m]
+
+
+@pytest.mark.parametrize("drug,substance,hit", [
+    ("Diamox 250 mg", "Sulfa", True), ("moxifloxacin", "Vigamox", True), ("Vigamox", "moxifloxacin", True), ("Cosopt", "timolol", True),
+    ("timolol", "Cosopt", True), ("Xalatan", "latanoprost", True), ("latanoprost", "Vigamox", False), ("Lumigan", "sulfa", False), ("timolol", "", False),
+    ("Diamox", "sulfonamides", True), ("Betimol", "beta-blockers", True), ("Diamox", "sulfites", False), ("fish oil", "-", False), ("Diamox", "sulfonylurea", False),
+])
+def test_allergies_meet_brand_and_generic_names(drug, substance, hit):
+    from app import cds
+    assert cds._matches_allergy(drug, substance) is hit

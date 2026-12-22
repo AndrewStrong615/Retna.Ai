@@ -123,6 +123,19 @@ const FAKE_EARS = () => {
     check(+sql(`SELECT count(*) FROM recalls WHERE patient_id=(SELECT patient_id FROM encounters WHERE encounter_id='${E}')`) === 1, 'the return visit is one recall');
     check(+sql(`SELECT count(*) FROM billing_claims WHERE encounter_id='${E}'`) === 1, 'one claim');
 
+    // ---- 3b. a lost prescription: the button says what it files, and it reaches the chart and the staff
+    const G = await visit();
+    await api(`/encounters/${G}/process`, { token: prov, body: { transcript: 'Lens clear OU. Assessment: dry eye syndrome OU. Start timolol twice a day in the left eye. Follow up in 6 months.' } });
+    await page.goto(`${WEB}/visit?id=${G}`);
+    await waitOpen(1);
+    check(await page.locator('[data-testid=add-dictated]').innerText() === 'Prescribe timolol, left eye', 'the button names the drug and the eye');
+    await page.click('[data-testid=add-dictated]'); await waitOpen(0);
+    await page.waitForSelector('[data-testid=review-sign]:not([disabled])', { timeout: 15000 });
+    await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]');
+    await page.waitForSelector('[data-testid=signed-note]', { timeout: 15000 });
+    check(sql(`SELECT name || ' ' || eye || ' ' || sig FROM medications WHERE encounter_id='${G}'`) === 'timolol OS Start timolol twice a day in the left eye.', 'the chart holds the prescription');
+    check(+sql(`SELECT count(*) FROM tasks WHERE encounter_id='${G}' AND kind='rx' AND title ILIKE '%timolol%'`) === 1, 'someone has the task to send it');
+
     // ---- 4. a retry after a failed "make draft" never replaces edits made since
     const F = await visit();
     await api(`/encounters/${F}/process`, { token: prov, body: { transcript: 'Lens clear OU. Assessment: glaucoma suspect. Follow up in 6 months.' } });

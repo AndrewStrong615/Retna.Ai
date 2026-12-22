@@ -4,7 +4,7 @@
 // 2. lib/encounter/model.ts addDictated: an eye is filled in only when the words name exactly one.
 import assert from "node:assert/strict";
 import { WhisperTranscriber } from "../lib/ambient/transcriber.ts";
-import { addDictated } from "../lib/encounter/model.ts";
+import { addDictated, addLabel } from "../lib/encounter/model.ts";
 
 let mic, tick, worker, answer = () => "";
 globalThis.window = { setInterval: (f) => { tick = f; return 1; } };
@@ -72,6 +72,22 @@ const tests = {
       message: 'Oct: an order for the left eye was dictated ("Order OCT OD. Also OS.") but is not in the draft' }).orders;
     assert.deepEqual(missing.map((o) => [o.title, o.eye]), [["Order OCT OD. Also OS.", "OS"]]);
     assert.deepEqual(two.map((o) => [o.title, o.eye]), [["OCT of the right eye.", "OD"], ["OCT of the left eye.", "OS"]]);
+  },
+  "a lost prescription becomes a prescription line; a stopped or switched one stays words in the plan"() {
+    const item = (said, what = "a prescription") => [{ findings: { plan_text: "Observe." }, orders: [], medications: [], follow_up: null },
+      { kind: "uncertain", field: "medications[timolol]", code: "not_in_draft", message: `Timolol: ${what} was dictated (${said}) but is not in the draft` }];
+    const add = (...a) => addDictated(...item(...a)), label = (...a) => addLabel(...item(...a));
+    assert.equal(label('"Start timolol twice a day in the left eye."'), "Prescribe timolol, left eye");
+    assert.equal(label('"Start timolol twice a day."'), "Prescribe timolol, no eye given");
+    assert.equal(label('"Stop timolol."', "a stopped medication"), "Add to plan text only");
+    assert.equal(label('"Switch timolol to brimonidine twice a day."', "a medication"), "Add to plan text only");
+    let n = add('"Start timolol twice a day in the left eye."');
+    assert.deepEqual(n.medications, [{ name: "timolol", eye: "OS", sig: "Start timolol twice a day in the left eye." }]);
+    assert.equal(n.findings.plan_text, "Observe.");
+    assert.equal(add('"Start timolol twice a day."').medications[0].eye, "NA");
+    for (const x of [add('"Stop timolol."', "a stopped medication"), add('"Switch timolol to brimonidine twice a day."', "a medication")]) {
+      assert.equal(x.medications.length, 0); assert.match(x.findings.plan_text, /^Observe; .*timolol/);
+    }
   },
 };
 let bad = 0;

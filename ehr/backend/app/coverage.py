@@ -107,6 +107,30 @@ def _med_rx(word: str):
     return word.lower(), re.compile(rf"\b{re.escape(word)}\b", I)
 
 
+# When the screen may offer "Prescribe timolol, left eye" for a lost drug: a known drug, and every word of its sentence is one of
+# these, the drug or its strength. Anything else ("avoid", "holding", "if", "the other eye", a second drug) is only offered as plan
+# words. Text alone cannot prove the instruction stood until the end of the visit: the button names drug and eye, the physician decides.
+RX_VERB = re.compile(r"\b(?:start|begin|prescribe|continue|resume|restart)\b", I)
+RX_WORDS = set("""plan please let's lets we'll i'll we i will go ahead and to you her him them on the your his their with
+    start begin prescribe continue resume restart drop drops ointment gel tablet tablets acetate one two three four once twice time times
+    a an per day daily every hour hours at bedtime night nightly morning evening in left right both each eye eyes od os ou as needed
+    1 2 3 4 today bid tid qid qhs prn percent""".split())
+
+
+TAKES_BACK = re.compile(r"\b(?:hold|skip|cancel|change|oops|apolog\w*|should be|let'?s use|declin\w*|refus\w*|stop|instead|replace|wrong|second thought|allerg\w*|asthma|(?:use|put|do|make|start) (?:it|that)|not)\b", I)
+
+
+def _plain_rx(name: str, rx, sent: str, after: str, text: str) -> bool:
+    if rx not in [r for _, r in L.MED_RE] or re.search(r"ointment|acetate", name) and re.search(r"\b(?:tablets?|mg)\b", sent, I):      # "erythromycin 500 mg" is not the ointment
+        return False
+    near = text[text.find(sent) + len(sent):]
+    near = near[:next((e for _, e in list(sr.sentences(near))[1:2]), len(near))]      # the next two sentences
+    left = re.sub(r"\b\d+(?:\.\d+)?\s?(?:%|mg\b)|\bfor \w+ (?:days?|weeks?|months?)\b", " ", rx.sub(" ", sent), flags=I)
+    return (len(rx.findall(text)) == 1 and bool(RX_VERB.search(sent)) and set(re.findall(r"[a-z0-9']+", left.lower())) <= RX_WORDS
+            and not sr.CORRECTION.search(sent) and not sr.TAKEN_BACK.search(text) and not sr.CORRECTION.search(near) and not TAKES_BACK.search(near)
+            and not ONLY_EYES.search(after) and not re.match(r"\W*(?:no|but|only|unless|if|when|once)\b", after, I))
+
+
 def parts(sentence: str) -> list[str]:
     """Clauses, also cut at "so" / "because": a "not" or "previous" in one of them says nothing about the others."""
     return [p for a, b in sr.clauses(sentence) for p in BECAUSE.split(sentence[a:b]) if p.strip()]
@@ -304,7 +328,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             stop_here = bool(STOPS.search(cues[-1])) and not KEEP_ON.search(clause)
             where = filed["meds"] + (" ; " + filed["plan"] if stop_here else "")
             have = rx.search(where) or n in where.lower()          # a brand name may be filed under its generic name
-            heard(f"medications[{n}]", not have and not rx.search(asked), "a stopped medication" if stop_here else "a medication", sent)
+            heard(f"medications[{n}]", not have and not rx.search(asked), "a stopped medication" if stop_here else "a prescription" if _plain_rx(n, rx, sent, after, text) else "a medication", sent)
         # --- orders and referrals
         for n, rx in ORDER_RX:
             hit = next((c for c in live if rx.search(c) and not PAST.search(c) and not REFUSED.search(c)
