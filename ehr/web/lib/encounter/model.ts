@@ -29,15 +29,19 @@ export const NOT_IN_DRAFT = "not_in_draft";
 export function addDictated(n: Note, i: Item): Note | null {
   const kind = i.field?.replace(/\[.*$/, ""), name = i.field?.match(/\[(.*)\]$/)?.[1] ?? "", said = i.message.match(/ was dictated \("(.*)"\) but is not in the draft/)?.[1];
   if (i.code !== NOT_IN_DRAFT || !said) return null;
-  const join = (a: string | null | undefined, sep: string) => (a?.trim() ? a.trim().replace(/[.;]$/, "") + sep + said : said);
+  const each = said.split('" and "'), all = each.join(" ");   // one item can show two sentences (one per eye): each becomes its own order
+  const join = (a: string | null | undefined, sep: string) => (a?.trim() ? a.trim().replace(/[.;]$/, "") + sep + all : all);
   if (kind === "follow_up") return { ...n, follow_up: join(n.follow_up, "; ") };
   if (kind === "medications") return { ...n, findings: { ...n.findings, plan_text: join(n.findings.plan_text, "; ") } };
   if (kind !== "orders" && kind !== "procedures") return null;
   // An eye is filled in only when the words name exactly one ("right away" is not an eye). Two eyes in one sentence can be a spoken
   // correction or two different things: the eye stays open and the physician picks it.
-  const r = /\b(right(?! (away|now|after|before|here|there))|od)\b/i.test(said), l = /\b(left|os)\b/i.test(said), both = /\b(both|ou|bilateral|each eye)\b/i.test(said);
+  const eye = (w: string) => {
+    const r = /\b((?<=the )right|right(?! (away|now|after|before)\b)|od)\b/i.test(w), l = /\b(left|os)\b/i.test(w), both = /\b(both|ou|bilateral|each eye)\b/i.test(w);
+    return (r && l) || (both && (r || l)) ? "NA" : both ? "OU" : r ? "OD" : l ? "OS" : "NA";
+  };
   const type = kind === "procedures" ? "procedure" : name === "referral" ? "referral" : /a1c|blood|carotid|mri|ct scan|biopsy/.test(name) ? "test" : "imaging";
-  return { ...n, orders: [...n.orders, { kind: type, title: said, eye: (r && l) || (both && (r || l)) ? "NA" : both ? "OU" : r ? "OD" : l ? "OS" : "NA" }] };
+  return { ...n, orders: [...n.orders, ...each.map((title) => ({ kind: type, title, eye: eye(title) }))] };
 }
 export const itemId = (i: Item) => `${i.kind}:${i.field ?? "-"}`;
 export const isEmpty = (v: unknown) => v == null || v === "";

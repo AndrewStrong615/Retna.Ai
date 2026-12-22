@@ -46,6 +46,37 @@ def order(title, eye="OS", kind="imaging"):
     ("Follow up in three months. Wait, let me grab your drops.", "follow_up"),
     ("Follow up in a couple of weeks.", "follow_up"),
     ("The retina is detached in the left eye.", "findings[detachment]"),
+    # second review: words about someone else, the past, risks or today's visit in ONE clause must not silence another clause
+    ("Patient still has pain, start prednisolone four times a day.", "medications[prednisolone acetate]"),
+    ("You are still at 24, so start dorzolamide twice a day.", "medications[dorzolamide]"),
+    ("Patient is already on latanoprost, start timolol twice a day.", "medications[timolol]"),
+    ("The pressure is still high and you are already on latanoprost, add timolol twice a day.", "medications[timolol]"),
+    ("She is allergic to brimonidine, so start timolol twice a day.", "medications[timolol]"),
+    ("You already know the routine, continue latanoprost every night.", "medications[latanoprost]"),
+    ("The other doctor stopped timolol, we will restart timolol twice a day.", "medications[timolol]"),
+    ("You were told to stop but continue the prednisolone twice a day.", "medications[prednisolone acetate]"),
+    ("Your wife is here, start timolol twice a day.", "medications[timolol]"),
+    ("Your mother has glaucoma, so start latanoprost every night.", "medications[latanoprost]"),
+    ("No refills today and start timolol twice a day.", "medications[timolol]"),
+    ("Start timolol twice a day. Actually, no refills needed.", "medications[timolol]"),
+    ("I want to refer you to retina, Doctor Patel has openings next week.", "orders[referral]"),
+    ("Risks and benefits discussed, Eylea injected in the left eye.", "procedures[intravitreal injection]"),
+    ("Risks reviewed and we performed SLT in the right eye today.", "procedures[selective laser trabeculoplasty]"),
+    ("There is a risk of bleeding but we will inject Avastin in the left eye today.", "procedures[intravitreal injection]"),
+    ("High-risk PDR with vitreous hemorrhage in the right eye.", "findings[hemorrhage]"),
+    ("Watch for flashes, there is a horseshoe tear in the left eye.", "findings[retinal tear]"),
+    ("There is a retinal tear, I will laser it today, precautions given.", "findings[retinal tear]"),
+    ("Two years ago, she had laser, now there is a hemorrhage in the left eye.", "findings[hemorrhage]"),
+    ("Last month, you had an injection, and we will inject Eylea in the left eye today.", "procedures[intravitreal injection]"),
+    ("You are still using the latanoprost, keep taking it every night.", "medications[latanoprost]"),
+    ("Start the prednisolone your other doctor stopped, four times a day.", "medications[prednisolone acetate]"),
+    ("Refer to Doctor Smith who said he can see you for a retina consult.", "orders[referral]"),
+    ("Today's plan is to come back in two weeks.", "follow_up"),
+    ("This is the first visit and I want to see you in 4 weeks.", "follow_up"),
+    ("This is the plan: follow up in 3 months.", "follow_up"),
+    ("Do not miss your drops and come back in 2 weeks.", "follow_up"),
+    ("Let me get an OCT of the left macula.", "orders[oct]"), ("Let me get you an MRI.", "orders[mri]"),
+    ("The OCT looks worse, repeat the OCT in four weeks.", "orders[oct]"),
 ])
 def test_a_lost_instruction_or_finding_is_a_blocking_item_with_the_words(text, field):
     got = coverage.unfiled(draft(assessment="x"), text)
@@ -68,6 +99,7 @@ def test_a_lost_instruction_or_finding_is_a_blocking_item_with_the_words(text, f
     # false alarms found by the independent review
     "The periphery is negative for detachment.", "We ruled out retinal detachment.", "Patient denies hemorrhage.", "The edema has resolved.",
     "Return precautions for retinal detachment were reviewed.", "Risks of injection including detachment and hemorrhage were discussed today.",
+    "Watch for flashes, floaters, or a detachment.", "Two years ago, we had you use timolol twice a day.",
     "Here for her six month follow up.", "This is your 6 month follow up.", "You came back in 4 weeks as I asked.",
     "She was told to start timolol by her other doctor.", "You told me you take metformin twice a day.",
     "Your brother needs to start insulin twice a day.", "Patient continues to use latanoprost.", "Allergic to erythromycin, use caution.",
@@ -120,7 +152,8 @@ def test_a_test_done_today_does_not_stand_for_the_one_to_repeat():
     ai = draft(assessment="x")
     ai.billing.diagnostics = [scribe.Code(code="92134", description="OCT retina", modifiers=[])]
     assert fields("OCT done today.", ai) == set()
-    assert "orders[oct]" in fields("Repeat the OCT in four weeks.", ai)
+    for text in ("Repeat the OCT in four weeks.", "Repeat the OCT in six months. Let's get an OCT today.", "We'll repeat the OCT next visit."):
+        assert "orders[oct]" in fields(text, ai), text
 
 
 def test_the_same_words_added_to_the_plan_clear_the_item():
@@ -134,6 +167,17 @@ def test_right_away_is_not_an_eye():
     from app import scribe_review as sr
     assert sr.sides("Get an OCT of the left macula right away") == {"OS"} and sr.sides("start it right now") == set()
     assert sr.sides("the right eye") == {"OD"}
+
+
+@pytest.mark.parametrize("text,findings", [
+    ("On the right there is macular edema, and the left macula is flat.", {"macula_os": "edema"}),
+    ("On the right there is macular edema, on the left it is flat.", {"macula_os": "edema"}),
+    ("On the right there is a corneal ulcer, the left cornea is clear.", {"cornea_os": "ulcer"}),
+    ("Left macula is flat, on the right there is edema.", {"macula_os": "edema"}),
+])
+def test_a_finding_filed_in_the_wrong_eye_is_still_caught(text, findings):
+    ai = draft(findings, quotes={k: text for k in findings})
+    assert any(i.kind == "laterality" for i in scribe.review(ai, text, {}))
 
 
 def test_words_taken_back_are_not_missing():
@@ -193,7 +237,12 @@ def test_the_claude_path_files_what_a_provider_labels_as_current():
     ("This is your 6 month follow up.", "6 month follow up"), ("You came back in 4 weeks as I asked.", "back in 4 weeks"),
 ])
 def test_a_quote_cut_out_of_a_refusal_or_question_never_becomes_an_instruction(sentence, quote):
+    from types import SimpleNamespace as NS
+    from app.ambient.claude import PFact, _as_instruction
     assert not coverage.instructs(sentence, quote)
+    kind = dict(category="medication", med_name="timolol", med_action="start") if "timolol" in quote else dict(category="follow_up")
+    f = PFact(**{**{k: None for k in PFact.model_fields}, "ref": "u0", "certainty": "asserted", "relayed": False, "temporality": "current", "quote": quote, **kind})
+    assert _as_instruction(NS(speaker="physician", text=f"The lens is clear. {sentence} Thank you."), f) == f          # the label stays
     assert coverage.instructs("No other changes, " + quote if "start" in quote else "Come back in 4 weeks.", quote if "start" in quote else "Come back in 4 weeks")
 
 

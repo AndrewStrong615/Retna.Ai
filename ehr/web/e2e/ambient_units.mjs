@@ -63,8 +63,12 @@ const tests = {
       { kind: "uncertain", field, code: "not_in_draft", message: `Oct: an order was dictated ("${said}") but is not in the draft` }).orders[0].eye;
     for (const [said, want] of [["Get an OCT of the left macula.", "OS"], ["OCT of the right eye today.", "OD"], ["OCT both eyes.", "OU"], ["Let's get an OCT right away.", "NA"],
       ["Get an OCT of the left macula right away.", "OS"], ["Order the OCT of the right eye, sorry, left eye.", "NA"],
-      ["Start timolol in the right eye and get an OCT of the left macula.", "NA"], ["We will schedule laser right after your left eye heals.", "OS"]])
+      ["Start timolol in the right eye and get an OCT of the left macula.", "NA"], ["We will schedule laser right after your left eye heals.", "OS"],
+      ["Laser on the right before the left.", "NA"], ["On the right there is a tear, laser it.", "OD"]])
       assert.equal(eye(said), want, said);
+    const two = addDictated({ findings: {}, orders: [], follow_up: null }, { kind: "uncertain", field: "orders[oct]", code: "not_in_draft",
+      message: 'Oct: an order was dictated ("OCT of the right eye." and "OCT of the left eye.") but is not in the draft' }).orders;
+    assert.deepEqual(two.map((o) => [o.title, o.eye]), [["OCT of the right eye.", "OD"], ["OCT of the left eye.", "OS"]]);
   },
 };
 let bad = 0;

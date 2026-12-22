@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import re
 
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, db, deid, erx, scribe, scribe_review, signing, storage, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, scribe, scribe_review, signing, storage, worker, x12
 from .textcheck import required_text
 
 
@@ -1188,10 +1188,15 @@ def claims(conn=conn_for):
 # schedule -> check-in (eligibility) -> visit (+ Rx, imaging) -> prior auth -> claim -> 835 payment/denial -> recall
 
 def spoken_interval(follow_up: str | None) -> str:
-    """'See you in six weeks' -> 'See you in 6 weeks', 'in a month' -> 'in 1 month': the return-visit field can hold spoken words.
-    Only that field: in the plan, 'drops for two weeks' is not a return visit."""
-    t = re.sub(r"\bin an? (?=(?:week|month|year)\b)", "in 1 ", follow_up or "", flags=re.IGNORECASE)
-    return re.sub(r"\b(?!half\b)([a-z]+)(?=[ -](?:day|week|month|year)s?\b)", lambda m: scribe_review.WORDNUM.get(m[1].lower(), m[1]), t, flags=re.IGNORECASE)
+    """The part of the return-visit field that names the return visit, with spoken numbers as digits: 'Use the drops for two weeks
+    and come back in three months' -> 'come back in 3 months'. Only for that field: in the plan, 'drops for two weeks' is no visit."""
+    t = re.sub(r"\b(twenty|thirty|forty|fifty)[ -](one|two|three|four|five|six|seven|eight|nine)\b",
+               lambda m: str(int(scribe_review.WORDNUM[m[1].lower()]) + int(scribe_review.WORDNUM[m[2].lower()])), follow_up or "", flags=re.IGNORECASE)
+    t = re.sub(r"\bin an? (?=(?:week|month|year)\b)", "in 1 ", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b(?!half\b)([a-z]+)(?=[ -](?:day|week|month|year)s?\b)", lambda m: scribe_review.WORDNUM.get(m[1].lower(), m[1]), t, flags=re.IGNORECASE)
+    t = re.sub(r"(\d)-(?=(?:day|week|month|year))", r"\1 ", t, flags=re.IGNORECASE)
+    visits = [p for p in re.split(r"[.;,]|\b(?:and|then|but)\b", t, flags=re.IGNORECASE) if coverage.RETURN.search(p) and recall_due(p)]
+    return visits[0] if visits else t
 
 
 def recall_due(plan: str | None, today: dt.date | None = None) -> dt.date | None:
