@@ -464,7 +464,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     (db as any)[p[2]].push(row); return done(row);
   }
   if (p[0] === "allergies" && p[2] === "remove") {
-    need(role, "provider", "technician");
+    need(role, "provider", "technician", "admin");
     const a = db.allergies.find((x) => x.allergy_id === p[1]) ?? fail("allergy not found or already taken off the list", 409);
     if (String(body.reason).trim().length < 3) fail("give a reason", 422);
     db.allergies = db.allergies.filter((x) => x !== a);   // shortcut: the real server keeps the row, the reason and who

@@ -30,7 +30,7 @@ POLICY = {
     ("POST", "/patients/{patient_id}/allergies"): FRONT,
     ("POST", "/patients/{patient_id}/medications"): FRONT,
     ("POST", "/patients/{patient_id}/asked"): FRONT,
-    ("POST", "/allergies/{allergy_id}/remove"): {"provider", "technician"},
+    ("POST", "/allergies/{allergy_id}/remove"): CLIN,
     ("POST", "/medications/{med_id}/stop"): CLIN,
     ("POST", "/patients/{patient_id}/problems"): CLIN,
     ("POST", "/encounters"): CLIN,

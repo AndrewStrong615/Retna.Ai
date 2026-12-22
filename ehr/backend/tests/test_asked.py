@@ -54,7 +54,7 @@ def test_an_allergy_only_dictated_ends_none(env, h, pid):
     for words in ("", "No known drug allergies.", "Denies allergies to drugs.", "Not allergic to anything.", "NKDA."):
         assert after(words), words
     for words in ("Patient is allergic to sulfa.", "She has a sulfa allergy.", "Allergies: penicillin.", "No pain, allergic to latex.",
-                  "No known drug allergies except penicillin.", "No allergies, other than sulfa.", "Denies allergies to drugs but penicillin gives hives."):
+                  "No known drug allergies except penicillin.", "No allergies, other than sulfa.", "No known drug allergies. Except penicillin.", "No known allergies; but sulfa.", "No drug allergies. Sulfa gives her a rash.", "Denies allergies to drugs but penicillin gives hives."):
         assert not after(words), words
         assert say()["known_none"]                                               # asked again after the note was written
 

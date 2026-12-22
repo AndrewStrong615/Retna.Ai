@@ -514,7 +514,7 @@ def asked(conn, patient_id) -> dict:
         "ELSE EXISTS (SELECT 1 FROM medications m WHERE m.patient_id = r.patient_id "
         "AND greatest(m.recorded_at, m.stopped_at) > r.reviewed_at) END AS holds, r.list = 'allergies' AND EXISTS (SELECT 1 FROM notes n JOIN encounters e USING (encounter_id, clinic_id) "
         "WHERE e.patient_id = r.patient_id AND n.created_at > r.reviewed_at AND "   # any allergy word but a plain "no known allergies." (nothing after it: "... except sulfa") or a JSON key; one too many only means asking again
-        "regexp_replace(concat_ws(' ', n.transcript, n.content), '\"[a-z_]*allerg[a-z_]*\":|\\m(no|not|denies|without)( any| known| current| drug| food| medication| history of)* allerg\\w*( to (any )?(drugs?|medications?|meds|foods?|anything))?(?=[.;\"\\\\]|\\s*$)', '', 'gi') ~* 'allerg') AS mentioned, "
+        "(regexp_replace(concat_ws(' ', n.transcript, n.content), '\"[a-z_]*allerg[a-z_]*\":|\\m(no|not|denies|without)( any| known| current| drug| food| medication| history of)* allerg\\w*( to (any )?(drugs?|medications?|meds|foods?|anything))?(?=[.;\"\\\\]|\\s*$)', '', 'gi') ~* 'allerg' OR concat_ws(' ', n.transcript, n.content) ~* 'allerg[^.;]*[.;]\\s*(except|but|other than|apart from|besides|only|just)\\M|\\m(hives|rash|anaphyla\\w*|reacts? to|reactions? to)\\M')) AS mentioned, "
         "r.none AND NOT CASE r.list "
         "WHEN 'allergies' THEN EXISTS (SELECT 1 FROM allergies a WHERE a.patient_id = r.patient_id AND a.removed_at IS NULL) "
         "ELSE EXISTS (SELECT 1 FROM medications m WHERE m.patient_id = r.patient_id AND m.status = 'active') END AS known_none "
@@ -586,7 +586,7 @@ class RemoveAllergy(BaseModel):
 
 
 @app.post("/allergies/{allergy_id}/remove")
-def remove_allergy(allergy_id: UUID, body: RemoveAllergy, user=Depends(auth.require_role("provider", "technician")), conn=conn_for):
+def remove_allergy(allergy_id: UUID, body: RemoveAllergy, user=Depends(auth.require_role("provider", "technician", "admin")), conn=conn_for):
     """Entered by mistake: off the list and out of the prescription checks, for good; row, person and reason stay on file.
     Taken off by a technician, the physicians are told."""
     a = conn.execute("UPDATE allergies SET removed_at = now(), removed_by = %s, removed_reason = %s WHERE allergy_id = %s AND removed_at IS NULL "
