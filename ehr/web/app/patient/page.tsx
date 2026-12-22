@@ -83,7 +83,7 @@ export default function Chart() {
         {open.length > 0 && <div className="box"><h3>Open items</h3>
           {open.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.kind}</span><span>{t.title}{t.due_on ? ` · due ${t.due_on}` : ""}</span></div>)}</div>}
         {p.recalls.length > 0 && <div className="box"><h3>Recalls</h3>
-          {p.recalls.map((r: any) => <div key={r.recall_id} className="kv2"><span>{r.reason}</span><span><span className={"pill " + (r.status === "open" ? "warn" : "")}>due {r.due_on} · {r.status}</span></span></div>)}</div>}
+          {p.recalls.map((r: any) => <div key={r.recall_id} className="kv2"><span>{r.reason}</span><span><span className={"pill " + (r.status === "due" ? "warn" : "")}>due {r.due_on} · {r.status === "due" ? "to book" : r.status}</span>{r.closed_reason && ` ${r.closed_reason}`}</span></div>)}</div>}
         {ins && <div className="box"><h3>Insurance</h3><div className="kv2"><span>{ins.plan_name ?? "Plan"}</span><span className={"pill " + (ins.active ? "ok" : "bad")}>{ins.active ? "active" : "not active"}</span></div>
           <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}
         <div className="box"><ChartLists pid={id} lists={p} onChange={load} /></div>

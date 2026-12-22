@@ -1,7 +1,7 @@
 """A visit left unsigned overnight stays on its physician's worklist until it is signed (GET /encounters/unsigned)."""
 import datetime as dt
 
-from tests.test_integrity import h, new_visit, owner_rows, queue, sign  # noqa: F401
+from tests.test_integrity import TEXT, h, new_visit, owner_rows, queue, sign  # noqa: F401
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 
 
@@ -56,3 +56,20 @@ def test_only_the_physicians_own_visits(env, h):
     assert eid not in unsigned(c, h)
     for role in ("technician", "frontdesk", "biller", "admin"):
         assert c.get("/encounters/unsigned", headers=h[role]).status_code == 403, role
+
+
+def test_left_without_being_seen_is_hidden_only_while_there_is_no_note(env, h):
+    c = env["client"]
+    provider = owner_rows(env, "SELECT user_id FROM users WHERE email = 'provider@demo.example'")[0]["user_id"]
+    p = c.post("/patients?confirm_new=true", headers=h["frontdesk"],
+               json={"first_name": "Left", "last_name": "Early", "dob": "1960-01-01"}).json()
+    a = c.post("/appointments", headers=h["frontdesk"], json={
+        "patient_id": p["patient_id"], "provider_id": str(provider), "starts_at": dt.datetime.now().isoformat()}).json()
+    path = f"/appointments/{a['appointment_id']}"
+    assert c.post(path + "/check-in", headers=h["frontdesk"]).status_code == 200
+    assert c.post(path + "/status", headers=h["frontdesk"], json={"status": "left"}).status_code == 200
+    eid = str(owner_rows(env, "SELECT encounter_id FROM appointments WHERE appointment_id = %s", a["appointment_id"])[0]["encounter_id"])
+    backdate(env, eid, 1)
+    assert eid not in unsigned(c, h)
+    assert c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": TEXT}).status_code == 200   # came back
+    assert eid in unsigned(c, h)
