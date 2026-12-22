@@ -26,20 +26,32 @@ export const BLOCKING = ["uncertain", "contradiction", "unsupported", "lateralit
 // says they belong, unchanged and visible for editing; the server then reviews the result like any other edit. A lost finding is
 // not copied (the words may hold a spoken correction): the physician writes it.
 export const NOT_IN_DRAFT = "not_in_draft";
+// "a prescription": the server found one plain instruction for one known drug (coverage._plain_rx). Every other wording (stopped,
+// switched, avoided, conditional, two drugs in one sentence) goes to the plan as words.
+const isRx = (i: Item) => /^medications/.test(i.field ?? "") && / a prescription was dictated \("/.test(i.message) && !i.message.includes('" and "');
+// The button says exactly what the click files, so the decision to prescribe is the physician's, not the text matching's.
+export function addLabel(n: Note, i: Item): string {
+  if (!/^medications/.test(i.field ?? "")) return "Add to note";
+  const m = isRx(i) ? addDictated(n, i)?.medications.at(-1) : null;
+  return m ? `Prescribe ${m.name}, ${{ OD: "right eye", OS: "left eye", OU: "both eyes" }[m.eye] ?? "no eye given"}` : "Add to plan text only";
+}
 export function addDictated(n: Note, i: Item): Note | null {
   const kind = i.field?.replace(/\[.*$/, ""), name = i.field?.match(/\[(.*)\]$/)?.[1] ?? "", said = i.message.match(/ was dictated \("(.*)"\) but is not in the draft/)?.[1];
   if (i.code !== NOT_IN_DRAFT || !said) return null;
   const each = said.split('" and "'), all = each.join(" ");   // one item can show two sentences (one per eye): each becomes its own order
   const join = (a: string | null | undefined, sep: string) => (a?.trim() ? a.trim().replace(/[.;]$/, "") + sep + all : all);
   if (kind === "follow_up") return { ...n, follow_up: join(n.follow_up, "; ") };
-  if (kind === "medications") return { ...n, findings: { ...n.findings, plan_text: join(n.findings.plan_text, "; ") } };
-  if (kind !== "orders" && kind !== "procedures") return null;
+  const rx = isRx(i);
+  if (kind === "medications" && !rx) return { ...n, findings: { ...n.findings, plan_text: join(n.findings.plan_text, "; ") } };
+  if (!rx && kind !== "orders" && kind !== "procedures") return null;
   // An eye is filled in only when the words name exactly one ("right away" is not an eye). Two eyes in one sentence can be a spoken
   // correction or two different things: the eye stays open and the physician picks it.
   const eye = (w: string) => {
     const r = /\b((?<=\b(the|on|in|of) )right|right(?! (away|now|after|before)\b)|od)\b/i.test(w), l = /\b(left|os)\b/i.test(w), both = /\b(both|ou|bilateral|each eye)\b/i.test(w);
     return (r && l) || (both && (r || l)) ? "NA" : both ? "OU" : r ? "OD" : l ? "OS" : "NA";
   };
+  // A prescription line, not plan text: only the list gets the allergy check, the chart entry and the pharmacy task.
+  if (rx) return { ...n, medications: [...n.medications, ...each.map((sig) => ({ name, eye: eye(sig), sig }))] };
   // "an order for the left eye was dictated": the draft has the other eye already and the item names the one that is missing.
   const missing = each.length === 1 ? i.message.match(/ for the (left|right) eye was dictated \("/)?.[1] : undefined;
   const type = kind === "procedures" ? "procedure" : name === "referral" ? "referral" : /a1c|blood|carotid|mri|ct scan|biopsy/.test(name) ? "test" : "imaging";

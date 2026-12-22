@@ -555,6 +555,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   screen: words keep the speaker they were said under when the label changes (`WhisperTranscriber.cut`), a retry never replaces
   edits. `tests/test_coverage.py`, `ehr/web/e2e/ambient_stack_real.js` (real screen + API + DB, consent to signature, in CI; a fake
   Worker stands in for Whisper and the extractor is the simulated one).
+  Lost prescriptions (2026-12-22): for one plain instruction about a KNOWN drug (`coverage._plain_rx`, a word whitelist) the button reads
+  "Prescribe timolol, left eye" and files a medication line (allergy check, chart, pharmacy task); every other wording is "Add to plan text
+  only". Text cannot prove an instruction stood, so the label must always say exactly what the click files. `cds.BRANDS` joins brand and generic.
   Orders and eyes (2026-12-22, `scribe_review.order_issues`): when several sentences fit an order ("Cornea clear OD. Refer to cornea OS."),
   the eye warning is dropped only if a completely plain request (`PLAIN` words only) names that eye and every other sentence is accounted
   for; any unknown word keeps the warning. After "sorry, ..." the last one counts. A "consult" is a referral (`CONSULT`), and a dropped one is asked about. An order or referral dictated for both eyes but

@@ -7,14 +7,26 @@ with a licensed, updated source (e.g. a drug-interaction database) and record th
 """
 import datetime as dt
 
-RULES_VERSION = "aetheris-demo-cds 2026-12-10"
+RULES_VERSION = "aetheris-demo-cds 2026-12-22"
 
 # Allergy class -> drug name fragments that belong to it (lower case).
 ALLERGY_CLASSES = {
-    "sulfa": ["sulfa", "acetazolamide", "methazolamide", "dorzolamide", "brinzolamide", "sulfacetamide"],
+    "sulfa": ["sulfa", "bactrim", "acetazolamide", "methazolamide", "dorzolamide", "brinzolamide", "sulfacetamide"],
     "penicillin": ["penicillin", "amoxicillin", "ampicillin", "dicloxacillin"],
     "fluoroquinolone": ["moxifloxacin", "ofloxacin", "ciprofloxacin", "gatifloxacin", "besifloxacin"],
     "beta blocker": ["timolol", "betaxolol", "levobunolol", "carteolol"],
+}
+# Brand -> generic ingredients, so "Diamox" meets a sulfa allergy and "moxifloxacin" meets an allergy recorded as "Vigamox".
+BRANDS = {
+    "diamox": "acetazolamide", "neptazane": "methazolamide", "trusopt": "dorzolamide", "azopt": "brinzolamide", "cosopt": "dorzolamide timolol",
+    "simbrinza": "brinzolamide brimonidine", "bleph": "sulfacetamide", "timoptic": "timolol", "betimol": "timolol", "istalol": "timolol",
+    "combigan": "brimonidine timolol", "alphagan": "brimonidine", "betoptic": "betaxolol", "betagan": "levobunolol", "vigamox": "moxifloxacin",
+    "moxeza": "moxifloxacin", "ocuflox": "ofloxacin", "ciloxan": "ciprofloxacin", "zymar": "gatifloxacin", "zymaxid": "gatifloxacin",
+    "besivance": "besifloxacin", "augmentin": "amoxicillin", "xalatan": "latanoprost", "lumigan": "bimatoprost", "travatan": "travoprost",
+    "rhopressa": "netarsudil", "pred forte": "prednisolone", "durezol": "difluprednate", "lotemax": "loteprednol",
+    "tobradex": "tobramycin dexamethasone", "polytrim": "polymyxin trimethoprim", "rocklatan": "netarsudil latanoprost", "vyzulta": "latanoprost",
+    "maxitrol": "neomycin polymyxin dexamethasone", "zylet": "loteprednol tobramycin", "levaquin": "levofloxacin", "ocupress": "carteolol",
+    "restasis": "cyclosporine", "cequa": "cyclosporine", "xiidra": "lifitegrast",
 }
 # Drug fragment -> (ICD-10 prefixes of problems it is risky with, reason).
 DRUG_DISEASE = {
@@ -29,11 +41,16 @@ def _rid(rec: dict, col: str, fallback) -> str:
     return str(rec.get(col) or fallback or "-").replace("-", "")[:12]
 
 
+def _with_generic(drug: str) -> str:
+    d = drug.lower().replace("-", " ")
+    return " ".join([d, *(g for b, g in BRANDS.items() if b in d)])
+
+
 def _matches_allergy(drug: str, substance: str) -> bool:
-    d, s = drug.lower(), substance.lower().strip()
-    if s and s in d:
+    d, s = _with_generic(drug), substance.lower().replace("-", " ").strip()
+    if s and s in d or any(g in d for b, gs in BRANDS.items() if b in s for g in gs.split()):
         return True
-    return any(s.startswith(cls) or cls in s for cls, frags in ALLERGY_CLASSES.items()
+    return any(cls in s or cls == "sulfa" and "sulfonamide" in s for cls, frags in ALLERGY_CLASSES.items()
                if any(f in d for f in frags))
 
 
@@ -60,7 +77,7 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
                                        + (f" ({a['reaction']})" if a.get("reaction") else ""),
                             "source": f"allergy list, recorded {str(a['recorded_at'])[:10]}; {RULES_VERSION}"})
         for frag, (prefixes, why) in DRUG_DISEASE.items():
-            if frag in name.lower():
+            if frag in _with_generic(name):
                 for p in problems:
                     if p.get("status", "active") == "active" and str(p.get("code") or "").startswith(prefixes):
                         out.append({"id": f"cds:disease:{key}#{n}:{_rid(p, 'problem_id', p.get('code'))}", "severity": "stop",
