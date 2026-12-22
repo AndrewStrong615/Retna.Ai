@@ -1041,13 +1041,17 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         soon = order_due(o.title, body.findings.plan_text, dos)
         _task(conn, pid, encounter_id, "referral" if o.kind == "referral" else "order", o.title, o.eye,
               "frontdesk" if o.kind == "referral" else "technician", due=soon, urgent=soon is not None)
-    due = recall_due(spoken_interval(body.follow_up), dos) or recall_due(body.findings.plan_text, dos)   # from the visit, not a late signature
-    if due:
-        reason = (body.findings.assessment_text or "follow-up")[:200]
+    said = f"{body.follow_up or ''}\n{body.findings.plan_text or ''}"
+    due = (recall_due(spoken_interval(body.follow_up), dos) or recall_due(body.findings.plan_text, dos)   # from the visit, not a late signature
+           or recall_due(next_unit(said), dos))
+    soon = next_day_return(said, dos)
+    reason = (body.findings.assessment_text or "follow-up")[:200]
+    for day in sorted({due, soon} - {None}):   # "back tomorrow, then in 4 weeks" is two visits
         # the recall itself is the front desk's work item (GET /recalls) until it is booked, completed or closed
         conn.execute("INSERT INTO recalls (clinic_id, patient_id, encounter_id, due_on, reason) "
-                     "VALUES (current_clinic(), %s, %s, %s, %s)", (pid, encounter_id, due, reason))
-    else:
+                     "VALUES (current_clinic(), %s, %s, %s, %s)", (pid, encounter_id, day, reason))
+    due = soon or due
+    if not due:
         _task(conn, pid, encounter_id, "follow-up", "No return interval in the signed plan", None, "frontdesk",
               detail="The signed note names no follow-up interval. Check the plan text; if a return visit is expected, "
                      "book it, otherwise close with 'none needed per plan'.")
@@ -1320,6 +1324,9 @@ def claims(user=Depends(auth.current_user), conn=conn_for):
 _COURSE_BEFORE = re.compile(r"\b(?:(?:for|over)(?: the)?(?: next| last| past)?|drops?)\s*$", re.IGNORECASE)
 _COURSE_AFTER = re.compile(r"\s*(?:ago\b|(?:of |on )?(?:\w+ )?(?:drops?|course)\b(?!\s+(?:check|visit|recheck)))", re.IGNORECASE)
 
+_RETURN = (r"\b(?:return(?:ing)?|come in|be seen|(?:check|repeat) (?:iop|pressure)|follow[- ]?up|f/?u|rtc|re-?check(?:ed)?|(?<!call )(?<!call us )(?<!call you )(?<!cut )back|"
+           r"see (?:me|us|you|her|him|them|(?:the )?patient|pt))\b")
+
 
 def spoken_interval(follow_up: str | None) -> str:
     """The return-visit field from the first interval that is a visit, with spoken numbers as digits: 'Use the drops for two weeks and
@@ -1334,6 +1341,28 @@ def spoken_interval(follow_up: str | None) -> str:
         if not _COURSE_BEFORE.search(t[:m.start()]) and not _COURSE_AFTER.match(t[m.end():]):
             return t[m.start():]
     return t
+
+
+def next_unit(text: str) -> str:
+    """'See you next month' -> '1 month'. Only when the note names no number: 'Return in 6 months. Recheck refraction next year' is 6 months."""
+    m = re.search(_RETURN + r"[^.;,\n\d]{0,40}?\bnext (week|month|year)\b", text, re.IGNORECASE)
+    return f"1 {m[1]}" if m else ""
+
+
+# the words between the return and "tomorrow" may not hold another interval or a condition: "return in 6 months, sooner if flashes last 24 hours"
+_NEXT_DAY = re.compile(
+    _RETURN + r"(?! to (?:work|school|driving|contacts?|glasses|regular|normal)\b)"
+    r"(?:(?!\b(?:if|sooner|call|after|by|and|on|lasting|(?:\w+[ -]|\d+)(?:day|week|wk|month|mo|year|yr)s?)\b)[^.;,\n]){0,60}?"
+    r"\b(tomorrow|next day|in the morning|(?:24|48|twenty[- ]four|forty[- ]eight)[- ]?(?:hours?|hrs?|h))\b"
+    r"|\A(tomorrow|(?:24|48) ?(?:hours?|hrs?|h))\b"   # the follow-up field itself: "Tomorrow, then 4 weeks"
+    r"|\b(?:pressure|iop|post-?op) (?:check|visit) (?:od |os |ou )?(tomorrow|the next day)\b", re.IGNORECASE)
+
+
+def next_day_return(text: str, today: dt.date) -> dt.date | None:
+    """'Come back tomorrow for a pressure check', 'RTC 24 hours' -> the next day (48 hours: two days). Such a return is easily said
+    without a number of days, and it is the one that cannot wait for somebody to read the plan."""
+    days = [2 if re.match("48|forty", m[1] or m[2] or "", re.IGNORECASE) else 1 for m in _NEXT_DAY.finditer(text)]
+    return today + dt.timedelta(days=min(days)) if days else None
 
 
 def recall_due(plan: str | None, today: dt.date | None = None) -> dt.date | None:

@@ -336,7 +336,8 @@ function checkIn(db: Db, a: Row) {
   Object.assign(a, { status: "checked-in", encounter_id: e.encounter_id });
   return { encounter: e, eligibility: elig };
 }
-const recallDue = (plan: string | null | undefined, visit: string) => {   // counted from the visit date, as the API
+const recallDue = (plan: string | null | undefined, visit: string) => {   // counted from the visit date, as the API (which books both when a plan names a next-day and a later return)
+  if (/\b(return|follow[- ]?up|f\/?u|rtc|re-?check|come back|see (me|us|you))\b[^.;,\n\d]{0,60}?\btomorrow\b/i.test(plan ?? "")) return ymd(new Date(new Date(visit + "T12:00:00").getTime() + 864e5));
   const m = (plan ?? "").match(/(\d+)\s*(day|week|wk|month|mo|year|yr)s?\b/i);
   if (!m) return null;
   const days = Number(m[1]) * ({ day: 1, week: 7, wk: 7, month: 30, mo: 30, year: 365, yr: 365 } as Record<string, number>)[m[2].toLowerCase()];
