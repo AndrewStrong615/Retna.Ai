@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import coding, config, coverage, scribe_review
+from . import coding, config, coverage, diagnoses, scribe_review
 
 PROMPT_VERSION = "scribe-prompt 2026-12-10.2"   # stored with every draft; bump when PROMPT changes
 
@@ -188,6 +188,9 @@ def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str
     codes = scribe_review.list_codes(result, transcript)
     items += [ReviewItem(kind=k, field=fld, message=m, code=codes.get((k, fld)))
               for k, fld, m in scribe_review.draft_checks(result, transcript, baseline)]
+    # Every ICD-10 code against the physician's own words: possible, absent, never said, other eye (diagnoses.py).
+    items += [ReviewItem(kind=i["kind"], field=i["field"], message=i["message"], code=i["code"])
+              for i in diagnoses.issues(result.billing.icd10_codes, transcript if spoken is None else spoken)]
     # The other direction: what was said and is NOT in the draft (coverage.py).
     asked = [*flagged, *(i.message for i in result.review if i.kind in BLOCKING and i.code != coverage.CODE)]
     lost = [ReviewItem(kind=k, field=fld, message=m, code=coverage.CODE)

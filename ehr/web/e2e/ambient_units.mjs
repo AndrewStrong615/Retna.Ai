@@ -4,7 +4,7 @@
 // 2. lib/encounter/model.ts addDictated: an eye is filled in only when the words name exactly one.
 import assert from "node:assert/strict";
 import { WhisperTranscriber } from "../lib/ambient/transcriber.ts";
-import { addDictated, addLabel, newerChart } from "../lib/encounter/model.ts";
+import { addDictated, addLabel, dropDiagnosis, newerChart } from "../lib/encounter/model.ts";
 
 let mic, tick, worker, answer = () => "";
 globalThis.window = { setInterval: (f) => { tick = f; return 1; } };
@@ -57,6 +57,13 @@ const tests = {
     answer = () => "one sentence"; const r = await begin("physician");
     say(3); r.label("physician"); say(3); await r.t.flush();
     assert.equal(r.finals().length, 1);
+  },
+  "\"Remove\" on a diagnosis question takes off exactly the code it names"() {
+    const n = { billing: { icd10_codes: [{ code: "H25.12", eye: "OS" }, { code: "H40.1120", eye: "OS" }, { code: "E11.9", eye: "NA" }] } };
+    const left = (field) => dropDiagnosis(n, { field })?.note.billing.icd10_codes.map((d) => d.code);
+    assert.deepEqual(left("diagnoses[h40.1120-os#1]"), ["H25.12", "E11.9"]);
+    assert.deepEqual(left("diagnoses[e11.9-na#1]"), ["H25.12", "H40.1120"]);
+    for (const f of ["diagnoses[h40.1120-od#1]", "diagnoses[h40.1120-os#2]", "lens_os", null]) assert.equal(left(f), undefined);
   },
   "an eye is filled in only when the words name exactly one"() {
     const eye = (said, field = "orders[oct]") => addDictated({ findings: {}, orders: [], follow_up: null },

@@ -26,10 +26,12 @@ import hashlib
 import json
 import re
 
+from . import diagnoses
 from . import scribe_review as sr
 
 BLOCKING_KINDS = {"uncertain", "contradiction", "unsupported", "laterality"}
-CATEGORY = {"medications": "medication", "orders": "order", "procedures": "procedure", "diagnostics": "procedure", "follow_up": "follow_up"}
+CATEGORY = {"medications": "medication", "orders": "order", "procedures": "procedure", "diagnostics": "procedure", "follow_up": "follow_up",
+            "diagnoses": "diagnosis"}
 
 
 def item_id(kind: str, field: str, issue: str, bound: dict) -> str:
@@ -90,6 +92,9 @@ def replaced_fields(ai, *, medications, orders, billing, follow_up) -> set[str]:
             k = sr.item_key(label(a), taken)
             if k not in keep:
                 gone.add(f"{family}[{k}]")
+    # A diagnosis the physician took off. (The same code with another eye is judged again by review_lists.)
+    keep, taken = {(d.code, d.eye) for d in billing.icd10_codes}, {}
+    gone |= {f"diagnoses[{k}]" for d in ai.billing.icd10_codes for k in [diagnoses.key(d, taken)] if (d.code, d.eye) not in keep}
     if (follow_up or None) != (ai.follow_up or None):
         gone.add("follow_up")
     return gone
@@ -122,6 +127,10 @@ def review_lists(ai, *, medications, orders, billing, follow_up, transcript: str
         same = _unchanged_keys(final_lines, ai_lines, lambda c: c.code + " " + "-".join(c.modifiers), _same_line)
         for i in _fields_unchanged([x for x in sr.procedure_issues(billing, transcript) if x["field"].startswith(name + "[")], same, name):
             out.append(_item(i, edited=True))
+    # A drafted diagnosis whose eye was changed. A code the draft did not have is the physician's own: not compared with the dictation.
+    drafted, same = {d.code for d in ai.billing.icd10_codes}, {(d.code, d.eye) for d in ai.billing.icd10_codes}
+    for i in diagnoses.issues([d for d in billing.icd10_codes if d.code in drafted and (d.code, d.eye) not in same], transcript):
+        out.append(_item(i, edited=True))
     # follow-up: only when the physician changed or added it
     if (follow_up or None) != (ai.follow_up or None) and follow_up:
         for kind, field, msg in sr.check_follow_up(follow_up, transcript):

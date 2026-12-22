@@ -634,6 +634,11 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Lost answer to `/sign` (2026-12-22): no answer or a 5xx = the screen asks the server (`adapter.afterLostAnswer`) and says signed, still open, or "not known
   yet"; never "not signed" on its own guess. Both visit pages; `ehr/web/e2e/lost_answer_real.js`. An imaging order filed without an eye is asked about
   whenever its words name any eye ("right eye, sorry, left eye" too).
+  Diagnoses (2026-12-22, `app/diagnoses.py`): every drafted ICD-10 code is compared with the physician's words before it can reach the claim and the
+  problem list ("No glaucoma OS" was coded as glaucoma before). Asked about when the words are only possible / denied (the last time it is named) / a relative's /
+  over, never said, or for another eye; judged per thing the code says (proliferative, macular edema). The question has "Remove <code>" (`model.dropDiagnosis`).
+  A code the physician adds is theirs. `CONCEPTS` = how physicians say each disease: a common disease asked about for nothing needs a row there. Known gap: the
+  wrong subtype (neovascular glaucoma coded as open-angle) passes. `tests/test_diagnoses.py`; compare any change with it plus fresh notes.
   Under "Plan" (2026-12-22): a test or injection named only under a dictated "Plan:" heading, without a word that it was done, asks before it is billed
   (`scribe_review.in_plan`; it only adds questions). Order titles keep the heading on purpose: `order_issues` finds the sentence by it. `model.MEASURED` = the
   technician's numbers (vision without / with correction, pressure) shown above the exam and in the signed note.
