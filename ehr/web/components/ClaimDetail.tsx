@@ -101,7 +101,7 @@ function BillPatient({ c, onDone }: { c: any; onDone: (text: string) => void }) 
   return (
     <form onSubmit={save} data-testid="self-pay-form" style={{ display: "grid", gap: 8, marginTop: 20 }}>
       <h2 style={{ margin: 0 }}>Or bill the patient: no insurance covers this visit</h2>
-      {s.no_fee.length > 0 ? <p className="warn" style={{ margin: 0 }}>The clinic&apos;s fee list has no price for {s.no_fee.join(", ")}.</p> : <>
+      {s.no_fee.length > 0 ? <p className="warn" style={{ margin: 0 }}>The clinic&apos;s fee list has no price for {s.no_fee.join(", ")}.</p> : !Number(s.amount) ? <p style={{ margin: 0 }}>There is nothing to charge for this visit. Close the claim instead.</p> : <>
         <p style={{ margin: 0 }}>The patient will owe <b>{usd(s.amount)}</b>{s.discount > 0 && ` (${usd(s.charges)} less the clinic's ${s.discount}% self-pay discount)`}. Nothing is sent to an insurer. If insurance turns up later, correct the claim: the patient&apos;s charge then ends.</p>
         {s.insurer && <label className="row"><input type="checkbox" required checked={sure} onChange={(e) => setSure(e.target.checked)} /> The chart names an insurer ({s.insurer}). It does not cover this visit, or the patient asked not to use it.</label>}
         {s.unsure && <label className="row"><input type="checkbox" required checked={asked} onChange={(e) => setAsked(e.target.checked)} /> A claim for this visit may have been received. I asked: neither the clearinghouse nor an insurer has it.</label>}

@@ -261,7 +261,7 @@ def check(billing: Billing, dos: dt.date | None = None, visit_required: bool = T
     if not billing.icd10_codes:
         problems.append("at least one ICD-10 diagnosis is needed to bill (dictate an assessment)")
     if visit_required and billing.visit_code.code not in r["visit_codes"]:
-        problems.append(f"visit code {billing.visit_code.code} is not an eye (920xx) or E/M (992xx) code in {r['version']}")
+        problems.append(f"visit code {billing.visit_code.code} is not an eye (920xx), E/M (992xx) or postoperative (99024) code in {r['version']}")
     for p in billing.procedures:
         side = {"RT", "LT", "50"} & set(p.modifiers)
         if p.code in r["lateral_procedures"] and len(side) != 1:
@@ -295,6 +295,18 @@ def claim_warnings(billing: Billing, dos: dt.date | None = None) -> list[str]:
     out += [f"{d.code} is a code for {e}, but {d.eye} is picked next to it" for d, e in of
             if d.code in r["icd10"] and "NA" not in (e, d.eye) and e != d.eye]
     return out + side
+
+
+POST_OP = re.compile(r"\bpost-?\s?op(?:erative)?\b|\b(?:days?|weeks?|months?) (?:after|out from|status post|s/p) (?:\w+ ){0,4}?surgery\b", re.I)
+
+
+def postop_warning(billing: Billing, assessment: str | None) -> list[str]:
+    """A visit after surgery is usually inside the surgeon's global fee: the biller decides, nothing is changed here."""
+    if billing.visit_code.code == "99024":
+        return ["99024 is a postoperative visit inside the surgery's fee: nothing to charge for the visit. Close the claim if nothing else was done"]
+    if POST_OP.search(assessment or ""):
+        return [f"the assessment reads as a visit after surgery, billed as {billing.visit_code.code}: check that the surgery's global period is over"]
+    return []
 
 
 def total_charges(billing: Billing, dos: dt.date | None = None) -> float:

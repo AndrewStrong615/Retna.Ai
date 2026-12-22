@@ -214,7 +214,7 @@ def _self_pay(conn, claim, versions) -> dict | None:
     off = conn.execute("SELECT self_pay_discount AS x FROM clinics WHERE clinic_id = current_clinic()").fetchone()["x"]
     # may have arrived, and nobody decided it: a person must ask first, or the insurer pays as well
     unsure = any(v["clearinghouse_status"] in ("error", "submitted", "accepted") and (v["last_attempt_at"] or v["submitted_at"]) for v in versions)
-    return {"unsure": unsure, "charges": claim["total_charges"], "discount": off, "no_fee": [c["code"] for c in claim["cpt_codes"] if not fees.get(c["code"])],
+    return {"unsure": unsure, "charges": claim["total_charges"], "discount": off, "no_fee": [c["code"] for c in claim["cpt_codes"] if fees.get(c["code"]) is None],
             "amount": ((claim["total_charges"] or Decimal(0)) * (100 - off) / 100).quantize(Decimal("0.01"), ROUND_HALF_UP),
             "insurer": conn.execute("SELECT coalesce(payer_key(insurance_payer_id), 'member ' || nullif(btrim(insurance_member_id), '')) AS x FROM patients WHERE patient_id = %s", (claim["patient_id"],)).fetchone()["x"]}
 
@@ -304,7 +304,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         raise HTTPException(422, {"problems": list(dict.fromkeys(problems))})
     lines = [c.model_dump() for c in body.cpt_codes]
     reasons = ["corrected claim: approve before it is sent"] + b.ncci_flags + \
-        list(dict.fromkeys(scribe.claim_warnings(b, old["dos"])))
+        list(dict.fromkeys(scribe.claim_warnings(b, old["dos"]) + (scribe.postop_warning(b, None) if visits else [])))
     if no_insurer(conn, {**old, "payer_id": payer}):
         reasons.append(NO_INSURER)
     if moved:
@@ -406,8 +406,10 @@ def bill_patient(claim_id: UUID, body: BillPatientIn, user=Depends(auth.require_
     waiting = unsigned_codes(conn, c)
     if waiting:
         raise HTTPException(409, f"waiting for the physician: {', '.join(waiting)} goes beyond what they signed or confirmed")
-    if bill["no_fee"] or not bill["amount"]:
-        raise HTTPException(409, f"the clinic's fee list has no price for {', '.join(bill['no_fee']) or 'this visit'}")
+    if bill["no_fee"]:
+        raise HTTPException(409, f"the clinic's fee list has no price for {', '.join(bill['no_fee'])}")
+    if not bill["amount"]:   # e.g. only 99024, a visit inside a surgery's fee
+        raise HTTPException(409, "there is nothing to charge for this visit: close the claim instead")
     if bill["insurer"] and not body.not_insured:
         raise HTTPException(409, f"the patient's chart names an insurer ({bill['insurer']}): confirm that it does not cover this visit, or that the patient asked not to use it")
     if bill["unsure"] and not body.not_on_file:

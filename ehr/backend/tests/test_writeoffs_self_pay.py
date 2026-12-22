@@ -272,3 +272,21 @@ def test_a_second_payment_is_still_warned_about(env, h, uninsured, monkeypatch):
     assert [remit(env, h, x["claim_id"]).status_code for x in (claim, second)] == [200, 200]
     text = str(owner_rows(env, "SELECT title, detail FROM tasks WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open'", eid))
     assert text.count("that charge has ended") == 1 and "paid twice" in text
+
+
+@pytest.mark.parametrize("scan, owed", [(True, 45), (False, 0)])
+def test_a_postoperative_visit_is_free_but_a_scan_done_there_is_not(env, h, scan, owed):
+    """99024 has a price, and it is 0: it must not block billing the patient for the rest of the visit."""
+    c = env["client"]
+    eid, pid, _, body = new_visit(c, h, "Cornea OS clear. OCT macula OS done, no fluid. Assessment: post-op day one after cataract surgery left eye. Plan: return in 1 week.")
+    assert c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"insurance_payer_id": "", "insurance_member_id": ""}).status_code == 200
+    body["billing"].update(visit_code={"code": "99024", "description": "visit", "modifiers": []}, procedures=[],
+                           icd10_codes=[{"code": "Z96.1", "description": "Presence of intraocular lens", "eye": "OS"}],
+                           diagnostics=[{"code": "92134", "description": "OCT macula", "modifiers": ["LT"]}] if scan else [])
+    r = sign(c, h, eid, body)
+    assert r.status_code == 200, r.text
+    r = bill(env, h, r.json()["claim"]["claim_id"], owed)
+    if scan:
+        assert r.status_code == 200 and r.json()["self_pay_amount"] == owed, r.text
+    else:
+        assert r.status_code == 409 and "nothing to charge" in r.text, r.text

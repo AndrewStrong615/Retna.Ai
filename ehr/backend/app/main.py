@@ -1364,7 +1364,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                          "ORDER BY checked_at DESC LIMIT 1", (pid,)).fetchone()
     insured = conn.execute("SELECT payer_key(insurance_payer_id) AS x FROM patients WHERE patient_id = %s", (pid,)).fetchone()["x"]
     changed = content["changed_from_draft"]["codes"]
-    reasons = list(b.ncci_flags) + scribe.claim_warnings(b, dos) + \
+    reasons = list(b.ncci_flags) + scribe.claim_warnings(b, dos) + scribe.postop_warning(b, body.findings.assessment_text) + \
         ([f"codes changed at signing from the reviewed draft (added {', '.join(changed['added']) or 'none'}; removed "
           f"{', '.join(changed['removed']) or 'none'}): ask the physician if they look wrong"]
          if changed["added"] or changed["removed"] else []) + \
