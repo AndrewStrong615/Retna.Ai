@@ -43,6 +43,13 @@ adds two files and changes nothing else (model.onnx, bundle.json, gate.npz and e
   It refuses a bundle that already has heatmap.json, and stops (exit 1, nothing written) if a check fails.
 Copy both files into the bundle folder on the Pi (every copy of that bundle: 1-view and 8-view folders alike).
 
+Both eyes (analyze.py --both-eyes on the device) for an EXISTING bundle:
+  python rig/pi_bundle.py both-eyes --bundle bundles\rig1_8view --val runs\rig1_tta
+writes a `both_eyes` block into bundle.json: the fellow-eye weight w, the 90%-sensitivity cutoff and the conformal
+tier cutoffs of the BLENDED score, chosen on the same validation scores as the bundle's own cutoff (any other folder
+is refused), plus the validation gain and a check that pi_screen.pair_up gives analyze.py's blended score on every
+validation eye. model.onnx and gate.npz stay as they are (no new rig set-up). No PyTorch model is loaded.
+
 Then copy the bundle folder to the Pi (USB stick or scp) and run rig/pi_screen.py setup there.
 """
 
@@ -65,7 +72,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, HERE)
 import pi_screen  # noqa: E402
 from adapt_site import eval_size_of, load_model  # noqa: E402
-from analyze import validation_choices  # noqa: E402
+from analyze import auc, bootstrap_weights, validation_choices  # noqa: E402
 from data import make_transforms  # noqa: E402
 from screening import conformal_cutoffs  # noqa: E402
 import heat_overlay  # noqa: E402
@@ -369,6 +376,89 @@ def check_heatmap(bundle, cam_path, model, ckpt, val, args, scale):
             "grid": list(grid), "tolerance_score": args.tol, "passed": bool(passed)}
 
 
+def add_both_eyes(args):
+    """
+    `both-eyes`: write the fellow-eye blend's numbers into an EXISTING bundle's bundle.json (block `both_eyes`).
+
+    Everything is chosen on the validation scores the bundle's own cutoffs came from (`--val`: the run folder for
+    a 1-view bundle, its tta.py folder for an 8-view one), exactly as `analyze.py --both-eyes` does:
+    the weight w (best validation AUC on the grid 0..0.5), the 90%-sensitivity cutoff of the BLENDED score and the
+    conformal tier cutoffs of the blended score (a blended score has another spread, so the single-photo cutoffs
+    do not fit it). model.onnx and gate.npz are not touched, so a rig that is set up needs no new set-up.
+    Then the Pi's own code (pi_screen.pair_up) blends every validation pair and must give analyze.py's scores.
+    """
+    path = os.path.join(args.bundle, "bundle.json")
+    with open(path) as f:
+        bundle = json.load(f)
+    if bundle.get("both_eyes") and not args.redo:
+        raise SystemExit(f"{args.bundle} already has a both_eyes block (--redo to write it again).")
+    # The folder must be the one the bundle's cutoff came from: a cutoff chosen on 1-view scores does not fit
+    # 8-view scores (and the other way round), and the same holds for the blend.
+    alone = validation_choices([args.val], False, False, bundle["target_sensitivity"])
+    (mean, sd), = alone["stats"]
+    if not np.allclose([mean, sd, alone["cut"]], bundle["scale"] + [bundle["cutoff"]], atol=1e-6):
+        raise SystemExit(f"{args.val} is not the validation folder this bundle's cutoff came from (bundle: scale "
+                         f"{bundle['scale']}, cutoff {bundle['cutoff']:+.4f}; this folder: {[mean, sd]}, "
+                         f"{alone['cut']:+.4f}). Bundle says: {bundle.get('choices_from')}.")
+    both = validation_choices([args.val], False, True, bundle["target_sensitivity"], verbose=True)
+    val, sick = both["val"], both["val"]["sick"].to_numpy()
+    if not both["w"]:
+        raise SystemExit("The best weight on validation is 0: the fellow eye does not help this run. Nothing written.")
+    tr = bundle["tiers"]
+    t_sick, t_healthy = conformal_cutoffs(both["combined"], sick, tr["alpha_sick"], tr["alpha_healthy"])
+    diffs = np.array([auc(sick, both["combined"], wt) - auc(sick, alone["combined"], wt)
+                      for wt in bootstrap_weights(val["patient"], args.n_boot, args.seed)])
+    spec = lambda score, cut: float((score[~sick.astype(bool)] < cut).mean())            # noqa: E731
+    block = {
+        "w": both["w"], "cutoff": float(both["cut"]),
+        "tiers": {"t_sick": float(t_sick), "t_healthy": float(t_healthy), "alpha_sick": tr["alpha_sick"],
+                  "alpha_healthy": tr["alpha_healthy"]},
+        "chosen_on": os.path.abspath(args.val), "views": bundle["views"],
+        "validation": {"eyes": int(len(val)), "auc_alone": float(auc(sick, alone["combined"])),
+                       "auc_both": float(auc(sick, both["combined"])),
+                       "auc_gain_95_range": [float(np.percentile(diffs, 2.5)), float(np.percentile(diffs, 97.5))],
+                       "specificity_alone": spec(alone["combined"], alone["cut"]),
+                       "specificity_both": spec(both["combined"], both["cut"]),
+                       "note": "w is picked on these eyes, so the gain is a little optimistic; clean EyePACS "
+                               "photos, not rig photos"},
+        "made": datetime.datetime.now().isoformat(timespec="seconds"),
+    }
+    # The Pi's own blend on every validation eye (one "view" each: the folder holds the mean score per eye).
+    std = (val["score_0"].to_numpy() - mean) / sd
+    rows = []
+    for name, patient in zip(val["image"], val["patient"]):
+        person, eye = pi_screen.person_eye(str(name))
+        rows.append(dict({c: "" for c in pi_screen.PAIR_COLUMNS}, frame=str(name), person=str(patient), eye=eye,
+                         answer="clear"))
+    pairs = pi_screen.pair_up(rows, {r["frame"]: np.array([v]) for r, v in zip(rows, std)}, block)
+    paired = np.array([r["pair_with"] != "" for r in rows])
+    pi_score = np.array([r["pair_score"] if r["pair_with"] else np.nan for r in rows], dtype=float)
+    diff = float(np.nanmax(np.abs(pi_score - both["combined"]))) if paired.any() else float("nan")
+    # Same side of the cutoff, leaving out eyes that sit ON it: the rows hold scores rounded to 5 decimals (as
+    # answers.csv does), and the cutoff is itself one validation eye's score.
+    judged = paired & (np.abs(both["combined"] - block["cutoff"]) > 1e-5)
+    same_side = int(((pi_score >= block["cutoff"]) == (both["combined"] >= block["cutoff"]))[judged].sum())
+    block["check"] = {"pairs": len(pairs), "eyes_paired": int(paired.sum()), "max_abs_score_diff": diff,
+                      "same_side_of_cutoff": f"{same_side}/{int(judged.sum())}",
+                      "passed": bool(paired.any() and diff <= 1e-5 and same_side == int(judged.sum()))}
+    v = block["validation"]
+    print(f"Both eyes for {args.bundle} ({bundle['views']}-view scores, {v['eyes']} validation eyes): w = "
+          f"{block['w']:.2f}, AUC {v['auc_alone']:.4f} -> {v['auc_both']:.4f} (gain 95% range "
+          f"{v['auc_gain_95_range'][0]:+.4f} to {v['auc_gain_95_range'][1]:+.4f}), specificity at "
+          f"{bundle['target_sensitivity']:.0%} sensitivity {v['specificity_alone']:.1%} -> {v['specificity_both']:.1%}.")
+    print(f"Blended cutoff {block['cutoff']:+.4f}, tiers clear < {t_sick:+.4f} / refer > {t_healthy:+.4f}. Pi blend "
+          f"= analyze.py on {block['check']['eyes_paired']} eyes of {len(pairs)} pairs: largest difference "
+          f"{diff:.1e}, same side of the cutoff {block['check']['same_side_of_cutoff']}.")
+    if not block["check"]["passed"]:
+        print("FAILED: the Pi's blend does not reproduce analyze.py --both-eyes. Nothing written.")
+        sys.exit(1)
+    bundle["both_eyes"] = block
+    with open(path, "w") as f:
+        json.dump(bundle, f, indent=2)
+    print(f"Wrote the both_eyes block into {path} (model.onnx and gate.npz unchanged: no new rig set-up needed).")
+    return block
+
+
 def checks():
     """CPU self-check: a random network + a fitted toy gate, bundled and compared with the PyTorch tools."""
     import tempfile
@@ -486,6 +576,45 @@ def checks():
             check("heatmap: refuses a bundle that already has one", False)
         except SystemExit:
             check("heatmap: refuses a bundle that already has one", True)
+        # Both eyes: needs only bundle.json and validation scores, so this check makes its own: 300 people whose
+        # disease is shared by both eyes (as DR mostly is), each eye's score = the person's level + its own noise.
+        ev, eb = os.path.join(tmp, "eyes_val"), os.path.join(tmp, "eyes_bundle")
+        os.makedirs(ev), os.makedirs(eb)
+        level = rng.normal(0, 1, 300)
+        t = pd.DataFrame({"image": [f"{k}_{side}" for k in range(300) for side in ("left", "right")],
+                          "patient": np.repeat(np.arange(300), 2), "level": np.repeat(np.where(level > 0.8, 2, 0), 2),
+                          "score": np.repeat(level, 2) + rng.normal(0, 1, 600)})
+        t.assign(referred=t["score"] > 0).to_csv(os.path.join(ev, "val_predictions.csv"), index=False)
+        alone = validation_choices([ev], False, False, 0.9)
+        for name in ("model.onnx", "gate.npz"):
+            with open(os.path.join(eb, name), "wb") as fh:
+                fh.write(name.encode())
+        with open(os.path.join(eb, "bundle.json"), "w") as fh:
+            json.dump({"views": 1, "scale": [float(v) for v in alone["stats"][0]], "cutoff": float(alone["cut"]),
+                       "tiers": {"alpha_sick": 0.05, "alpha_healthy": 0.05}, "target_sensitivity": 0.9}, fh)
+        bns = argparse.Namespace(bundle=eb, val=ev, n_boot=50, seed=0, redo=False)
+        before = [pi_screen.sha256(os.path.join(eb, name)) for name in ("model.onnx", "gate.npz")]
+        with redirect_stdout(StringIO()):
+            blk = add_both_eyes(bns)
+        c, v = blk["check"], blk["validation"]
+        with open(os.path.join(eb, "bundle.json")) as fh:
+            saved = json.load(fh)["both_eyes"]
+        check(f"both-eyes: w = {blk['w']:.2f}, AUC {v['auc_alone']:.3f} -> {v['auc_both']:.3f}; the Pi's blend = "
+              f"analyze.py --both-eyes on {c['eyes_paired']} eyes ({c['max_abs_score_diff']:.1e}); model and gate "
+              f"files unchanged", c["passed"] and c["pairs"] == 300 and 0 < blk["w"] <= 0.5
+              and v["auc_both"] > v["auc_alone"] and saved["cutoff"] == blk["cutoff"]
+              and before == [pi_screen.sha256(os.path.join(eb, name)) for name in ("model.onnx", "gate.npz")])
+        other = os.path.join(tmp, "other_val")             # the same eyes with other scores = another run's folder
+        os.makedirs(other)
+        t.assign(score=t["score"] * 2 + 1, referred=True).to_csv(os.path.join(other, "val_predictions.csv"), index=False)
+        for name, kw in (("a bundle that already has the block", {}),
+                         ("a validation folder the bundle's cutoff did not come from", {"redo": True, "val": other})):
+            try:
+                with redirect_stdout(StringIO()):
+                    add_both_eyes(argparse.Namespace(**dict(vars(bns), **kw)))
+                check(f"both-eyes refuses {name}", False)
+            except SystemExit:
+                check(f"both-eyes refuses {name}", True)
         os.remove(os.path.join(run, "quality_ref.pt"))
         try:
             with redirect_stdout(StringIO()):
@@ -526,8 +655,15 @@ def main():
     h.add_argument("--seed", type=int, default=0)
     h.add_argument("--tol", type=float, default=1e-3, help="largest allowed score difference vs model.onnx")
     h.add_argument("--opset", type=int, default=17)
+    e = sub.add_parser("both-eyes", help="add the fellow-eye blend's numbers (w, cutoffs) to an existing bundle")
+    e.add_argument("--bundle", required=True, help="bundle folder made by `build`")
+    e.add_argument("--val", required=True, help="the validation folder the bundle's cutoff came from: the run "
+                                                "(1-view bundle) or its tta.py folder (8-view bundle)")
+    e.add_argument("--n-boot", type=int, default=2000, help="patient resamples for the gain's 95%% range")
+    e.add_argument("--seed", type=int, default=0)
+    e.add_argument("--redo", action="store_true", help="write the block again over an existing one")
     args = ap.parse_args()
-    (add_heatmap if args.cmd == "heatmap" else build)(args)
+    {"heatmap": add_heatmap, "both-eyes": add_both_eyes, "build": build}[args.cmd](args)
 
 
 if __name__ == "__main__":

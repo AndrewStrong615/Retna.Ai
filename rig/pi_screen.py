@@ -35,7 +35,14 @@ Commands (the same on the Pi and on the laptop; on the laptop `--fake <folder>` 
   live    take a photo and answer at once, print after print (type a print id, Enter = shoot, empty line = stop)
       python rig/pi_screen.py live --site sites/rig_site1 --settings rig_settings.json --out results/live1
       python rig/pi_screen.py live ... --fake frames_saved         (laptop, no camera)
+  bench   median seconds of each step of one photo on this computer (run it on the Pi); writes nothing
+      python rig/pi_screen.py bench --site sites/rig_site1 --frames frames/setup
   check   CPU checks without PyTorch and without a model file (a pretend model; also run by selftest.py)
+
+Both eyes (when the bundle has a `both_eyes` block, `rig/pi_bundle.py both-eyes`): a readable photo of each eye of
+one person in a session (print ids 21_left / 21_right or P012-L / P012-R, or the eye picked on the results page)
+also gets a PAIR answer from the blended score (60% own eye, 40% the other; +0.0155 AUC for rig1 on EyePACS
+validation). The single-photo answer is unchanged; the pair answer fills the last columns of answers.csv.
 
 Heat maps (optional; `rig/pi_bundle.py heatmap` adds model_cam.onnx + heatmap.json to a bundle): `screen
 --heatmaps` writes <out>/heatmaps/<frame>.png, and rig/aetheris shows the map on the result screen. The heat-map
@@ -95,6 +102,10 @@ MESSAGES = {
 ANSWER_COLUMNS = ["frame", "print_id", "answer", "message", "reason", "score", "views_agree", "low_quality",
                   "unfamiliar", "unusual_eye_area", "low_detail", "quality_logit", "class_distance", "eye_area",
                   "detail", "seconds", "views_same_side", "eye"]
+# Both-eyes columns (2026-12-22, at the END again; empty unless the bundle has a `both_eyes` block AND a readable
+# photo of the person's other eye exists): see pair_up below.
+PAIR_COLUMNS = ["person", "pair_with", "pair_score", "pair_answer", "pair_fellow_answer"]
+ANSWER_COLUMNS += PAIR_COLUMNS
 # views_same_side: how many of the views fall on the majority side of the 90%-sensitivity cutoff ("8/8" = all
 # agree, "5/8" = they disagree, "1/1" with a 1-view bundle). eye: left / right when picked on the web results page
 # (rig/results_web.py), else empty. Both added 2026-12-07 at the END, so older answers.csv readers are unaffected.
@@ -104,9 +115,10 @@ ANSWER_COLUMNS = ["frame", "print_id", "answer", "message", "reason", "score", "
 # 1. Photo prep: frame -> the photo the model was trained on
 # ---------------------------------------------------------------------------------------------------------
 
-def prepare(frame, calib, prep):
+def prepare(frame, calib, prep, timing=None):
     """
     One raw rig frame (PIL) -> (the processed photo as the model reads it, its JPEG bytes).
+    `timing`, if given, is a dict that receives the seconds of each step (crop, preprocess, jpeg): `bench`.
 
     Exactly the laptop chain `rig/crop.py crop` -> `preprocess.py` -> reading the .jpg back, in memory:
     crop.py saves its crop as PNG (lossless, so keeping it in memory changes nothing), preprocess.py saves a JPEG at
@@ -117,12 +129,18 @@ def prepare(frame, calib, prep):
         # Another frame size = another camera mode: the calibrated circle would be in the wrong place.
         raise ValueError(f"frame is {frame.size[0]}x{frame.size[1]}, the calibration was made on "
                          f"{calib['frame_size'][0]}x{calib['frame_size'][1]}")
+    t0 = time.perf_counter()
     cropped = crop_circle(frame, calib["center"], calib["radius"], calib["margin"], calib["rotate180"])
+    t1 = time.perf_counter()
     img = preprocess_image(cropped, prep["size"], prep["enhance"], prep["tight_mask"], prep["mask_margin"] or 0.02)
+    t2 = time.perf_counter()
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=95)          # = preprocess.py's img.save(dst_path, quality=95)
     data = buf.getvalue()
-    return Image.open(io.BytesIO(data)).convert("RGB"), data
+    out = Image.open(io.BytesIO(data)).convert("RGB")
+    if timing is not None:
+        timing.update(crop=t1 - t0, preprocess=t2 - t1, jpeg=time.perf_counter() - t2)
+    return out, data
 
 
 def to_input(img, size):
@@ -376,22 +394,29 @@ def measure_frame(path, model, bundle, calib, keep_dir=None, on_prepared=None):
     on_prepared(img), if given, is called with the processed photo before the model runs (the device screen
     shows it while the model works: rig/aetheris)."""
     t0 = time.perf_counter()
+    timing = {}                                        # seconds per step, for `bench` (the answers do not use it)
     name = os.path.splitext(os.path.basename(path))[0]
-    img, jpeg = prepare(Image.open(path), calib, bundle["prep"])
+    frame = Image.open(path)
+    frame.load()                                       # read and decode the file now, so it is timed on its own
+    timing["load"] = time.perf_counter() - t0
+    img, jpeg = prepare(frame, calib, bundle["prep"], timing)
     if keep_dir:
         with open(os.path.join(keep_dir, name + ".jpg"), "wb") as f:
             f.write(jpeg)
     if on_prepared is not None:
         on_prepared(img)
     cam = None
+    t1 = time.perf_counter()
     if getattr(model, "cam", False):                   # heat-map model: the map comes out of the same pass
         views, feats, cam = score_photo_cam(model, to_input(img, bundle["size"]), bundle["views"])
     else:
         views, feats = score_photo(model, to_input(img, bundle["size"]), bundle["views"])
+    t2 = time.perf_counter()
     mean, sd = bundle["scale"]
     area, detail = picture_measures_array(np.asarray(img, dtype=np.float32))
+    timing.update(model=t2 - t1, picture_checks=time.perf_counter() - t2)
     out = {"frame": name, "views": (views - mean) / sd, "features": feats, "eye_area": area, "detail": detail,
-           "seconds": time.perf_counter() - t0}
+           "seconds": time.perf_counter() - t0, "timing": timing}
     if cam is not None:
         out["cam"] = cam
     return out
@@ -408,6 +433,7 @@ def answer_rows(measured, bundle, site, eye=""):
     rows = []
     for i, r in enumerate(measured):
         a = str(answer[i])
+        person, side = person_eye(print_id(r["frame"]), eye)
         rows.append({"frame": r["frame"], "print_id": print_id(r["frame"]), "answer": a, "message": MESSAGES[a],
                      "reason": "" if fl["ok"][i] else str(fl["reason"][i]), "score": round(float(score[i]), 5),
                      "views_agree": bool(agree[i]), "low_quality": bool(fl["low_quality"][i]),
@@ -417,8 +443,75 @@ def answer_rows(measured, bundle, site, eye=""):
                      "class_distance": round(float(m["class_distance"][i]), 3),
                      "eye_area": round(r["eye_area"], 4), "detail": round(r["detail"], 3),
                      "seconds": round(r["seconds"], 2), "views_same_side": views_same_side(r["views"], site),
-                     "eye": eye or ""})
+                     "eye": side, "person": person, "pair_with": "", "pair_score": "", "pair_answer": "",
+                     "pair_fellow_answer": ""})
     return rows
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Both eyes (analyze.py --both-eyes, on the device)
+# ---------------------------------------------------------------------------------------------------------
+# A person's two eyes usually have the same disease stage, so the other eye's score is evidence about this one.
+# analyze.py --both-eyes blends them: score = (1 - w) * own + w * other eye, with w (0.40 on every model so far) and
+# then a NEW cutoff and new tier cutoffs chosen on EyePACS validation for the blended score. On validation this
+# is the largest gain of any trick in the project (+0.015 to +0.021 AUC; rig1: +0.0155 with 8 views).
+# `rig/pi_bundle.py both-eyes` writes those numbers into bundle.json as `both_eyes`; nothing else in the bundle
+# changes, so a rig that is already set up needs no new set-up. Without that block nothing here does anything.
+#
+# Which photos belong together: the same `person` and the eyes "left" and "right". The eye comes from the web
+# results page's eye picker (live: shoot the same print id twice, once per eye), or from the print id's ending:
+# 21_left / 21_right (EyePACS names) or P012-L / P012-R.
+
+SIDE_ENDINGS = (("_left", "left"), ("_right", "right"), ("-l", "left"), ("-r", "right"))
+
+
+def person_eye(pid, eye=""):
+    """Print id (+ the eye picked on the page, if any) -> (person, eye). '21_left' -> ('21', 'left');
+    'P012-R' -> ('P012', 'right'); 'S017' -> ('S017', '') or ('S017', 'left') with the page's pick."""
+    low = pid.lower()
+    for ending, side in SIDE_ENDINGS:
+        if low.endswith(ending) and len(pid) > len(ending):
+            return pid[:-len(ending)], eye or side
+    return pid, eye or ""
+
+
+def pair_up(rows, views, both):
+    """
+    Fill the both-eyes columns of answer rows, in place. `views`: frame -> its standardized view scores (the
+    `views` of measure_frame); `both`: the bundle's `both_eyes` block (None = do nothing).
+
+    For every person with a READABLE photo of each eye (the last readable shot per eye; a "retake" photo has no
+    score worth blending), each eye's view scores are blended with the other eye's mean score and judged with the
+    blended cutoffs by the same rule as a single photo (decide). Each of the two rows gets: pair_with (the other
+    eye's frame), pair_score, pair_answer (this eye, using both) and pair_fellow_answer (the other eye, using
+    both). The single-photo columns (answer, score, ...) are never changed. Returns [(person, left, right)].
+    """
+    if not both:
+        return []
+    last = {}
+    for r in rows:
+        if r.get("eye") in ("left", "right") and r["answer"] != "retake" and r["frame"] in views:
+            last[(r["person"], r["eye"])] = r
+    w, rule, pairs = float(both["w"]), {"cutoff": both["cutoff"], "tiers": both["tiers"]}, []
+    for (person, side), left in last.items():
+        right = last.get((person, "right"))
+        if side != "left" or right is None:
+            continue
+        vl, vr = np.atleast_1d(views[left["frame"]]), np.atleast_1d(views[right["frame"]])
+        blended = np.stack([(1 - w) * vl + w * vr.mean(), (1 - w) * vr + w * vl.mean()], axis=1)
+        answer, score, _ = decide(blended, [True, True], rule)
+        for i, (row, other) in enumerate(((left, right), (right, left))):
+            row.update(pair_with=other["frame"], pair_score=round(float(score[i]), 5), pair_answer=str(answer[i]),
+                       pair_fellow_answer=str(answer[1 - i]))
+        pairs.append((person, left, right))
+    return pairs
+
+
+def pair_line(person, left, right):
+    """One printed line for a person whose two eyes were read together."""
+    return (f"  {person} BOTH EYES: left {left['pair_answer'].upper()} ({left['pair_score']:+.2f}), right "
+            f"{right['pair_answer'].upper()} ({right['pair_score']:+.2f})  [alone: {left['answer']}, "
+            f"{right['answer']}]")
 
 
 def views_same_side(view_std, site):
@@ -577,12 +670,54 @@ def cmd_screen(args):
             failed.append(f"{f}: {e}")
             print(f"  FAILED {f}: {e}")
     rows = answer_rows(measured, bundle, site)
+    pairs = pair_up(rows, {r["frame"]: r["views"] for r in measured}, bundle.get("both_eyes"))
     finish(rows, args.out, args.site)
     print(summary(rows) + (f"; {len(failed)} files could not be read" if failed else ""))
+    for pair in pairs:
+        print(pair_line(*pair))
     retake = [f"{r['frame']} ({r['reason']})" for r in rows if r["answer"] == "retake"]
     if retake:
         print("Photograph again: " + ", ".join(retake))
     print(f"Wrote {os.path.join(args.out, 'answers.csv')}.")
+
+
+BENCH_STEPS = ["load", "crop", "preprocess", "jpeg", "model", "picture_checks", "gate_answer"]
+BENCH_WORDS = {"load": "read + decode the frame file", "crop": "cut the calibrated circle (rig/crop.py)",
+               "preprocess": "resize, enhance, tight mask (preprocess.py)", "jpeg": "JPEG quality 95 and back",
+               "model": "the network (ONNX Runtime)", "picture_checks": "eye area + detail",
+               "gate_answer": "quality gate + the answer"}
+
+
+def cmd_bench(args):
+    """
+    Where the seconds of one photo go on THIS computer (run it on the Pi): the median time of each step over
+    `--n` saved frames, after one warm-up frame (the first model run is slower). Writes nothing. The steps are
+    measure_frame's own (the same code `screen` and `live` run), so the total is what a photo really costs,
+    minus the camera's shot. Returns {step: median seconds}.
+    """
+    site, bundle = load_site(args.site)
+    model = open_model(bundle, args.threads)
+    files = list_images(args.frames)[:args.n + 1]
+    if len(files) < 2:
+        raise SystemExit(f"{args.frames}: bench needs at least 2 frames (the first is a warm-up).")
+    times = {k: [] for k in BENCH_STEPS}
+    for i, f in enumerate(files):
+        m = measure_frame(os.path.join(args.frames, f), model, bundle, site["calib"])
+        t0 = time.perf_counter()
+        answer_rows([m], bundle, site)
+        if i:                                              # frame 0 = warm-up
+            for k in BENCH_STEPS[:-1]:
+                times[k].append(m["timing"][k])
+            times["gate_answer"].append(time.perf_counter() - t0)
+    med = {k: float(np.median(v)) for k, v in times.items()}
+    total = sum(med.values())
+    w, h = Image.open(os.path.join(args.frames, files[0])).size
+    print(f"{len(files) - 1} frames of {w}x{h}, {bundle['views']}-view model at {bundle['size']} px, median seconds "
+          f"per photo:")
+    for k in BENCH_STEPS:
+        print(f"  {k:<15}{med[k]:7.3f} s  {med[k] / total:5.0%}  {BENCH_WORDS[k]}")
+    print(f"  {'total':<15}{total:7.3f} s         (the camera's shot and the screen are not in this)")
+    return med
 
 
 def next_free(frames_dir, pid):
@@ -617,7 +752,7 @@ def cmd_live(args):
             return ""
 
     def session(cam, lights):
-        done = []
+        done, views = [], {}                                 # views: frame -> view scores, for the both-eyes blend
         while True:
             pid = ask()
             if not pid:
@@ -635,18 +770,23 @@ def cmd_live(args):
                 continue
             show = (lambda img: web.scanning(pid, img, name)) if web else None
             try:
-                rows = answer_rows([measure_frame(path, model, bundle, site["calib"], keep, on_prepared=show)],
-                                   bundle, site, eye)
+                measured = measure_frame(path, model, bundle, site["calib"], keep, on_prepared=show)
+                rows = answer_rows([measured], bundle, site, eye)
             except Exception as e:                           # e.g. a frame of another size: say so, keep going
                 print(f"  could not read {name}: {e}")
                 if web:
                     web.result("retake", pid, name, reason=f"could not read the frame: {e}")
                 continue
             r = rows[0]
+            views[name] = measured["views"]
+            # The other eye of this person, if it was photographed earlier in this session: both read together.
+            pairs = [p for p in pair_up(done + rows, views, bundle.get("both_eyes")) if r in p]
             if web:
                 web.result_row(r, os.path.join(keep, name + ".jpg"))
             print(f"  {name}: {r['answer'].upper()}  {r['message']}" + (f" [{r['reason']}]" if r["reason"] else "")
                   + f"  (score {r['score']:+.2f}, {r['seconds']:.1f} s)", flush=True)
+            for pair in pairs:
+                print(pair_line(*pair), flush=True)
             finish(rows, args.out, args.site)
             done += rows
         print(summary(done))
@@ -776,6 +916,29 @@ def _checks():
         results["decision: clear / refer / unsure / views disagree -> unsure_refer / gate -> retake"] = (
             list(ans) == ["clear", "refer", "unsure_refer", "unsure_refer", "retake"] and list(agree)[3] is np.False_)
 
+        # (d2) Both eyes on hand-made numbers: the blend, the last readable shot per eye, retakes left out.
+        results["both eyes: person and eye from the print id (21_left, P012-R) or the page's pick"] = (
+            person_eye("21_left") == ("21", "left") and person_eye("P012-R") == ("P012", "right")
+            and person_eye("S017") == ("S017", "") and person_eye("S017", "right") == ("S017", "right")
+            and person_eye("_left") == ("_left", ""))
+        both = {"w": 0.4, "cutoff": 0.0, "tiers": {"t_sick": -1.0, "t_healthy": 1.0}}
+
+        def row(frame, person, eye_, answer):
+            return dict({c: "" for c in PAIR_COLUMNS}, frame=frame, person=person, eye=eye_, answer=answer)
+
+        prs = [row("a_left_1", "a", "left", "refer"), row("a_left_2", "a", "left", "refer"),
+               row("a_right_1", "a", "right", "clear"), row("b_left_1", "b", "left", "clear"),
+               row("b_right_1", "b", "right", "retake"), row("c_1", "c", "", "clear")]
+        pv = {"a_left_1": np.array([9.0, 9.0]), "a_left_2": np.array([4.0, 4.0]), "a_right_1": np.array([-2.0, -2.0]),
+              "b_left_1": np.array([-2.0]), "b_right_1": np.array([5.0]), "c_1": np.array([-2.0])}
+        found = pair_up(prs, pv, both)
+        results["both eyes: score = 0.6 own + 0.4 other eye, last readable shot per eye, retake / lone eye left alone"] = (
+            len(found) == 1 and found[0][0] == "a" and prs[1]["pair_with"] == "a_right_1"
+            and np.isclose(prs[1]["pair_score"], 0.6 * 4 + 0.4 * -2) and prs[1]["pair_answer"] == "refer"
+            and np.isclose(prs[2]["pair_score"], 0.6 * -2 + 0.4 * 4) and prs[2]["pair_answer"] == "unsure_refer"
+            and prs[2]["pair_fellow_answer"] == "refer" and prs[0]["pair_with"] == ""
+            and all(prs[i]["pair_with"] == "" for i in (3, 4, 5)) and pair_up(prs, pv, None) == [])
+
         # (e) End to end with a pretend model: setup, screen, live with the fake camera.
         import capture
         bdir, frames = os.path.join(tmp, "bundle"), os.path.join(tmp, "setup_frames")
@@ -889,7 +1052,7 @@ def _checks():
             # An older log without the new columns: rewritten once with them, old rows kept.
             old_log = os.path.join(tmp, "old_log.csv")
             with open(old_log, "w", newline="") as fh:
-                w = csv.DictWriter(fh, fieldnames=["time"] + ANSWER_COLUMNS[:-2])
+                w = csv.DictWriter(fh, fieldnames=["time"] + ANSWER_COLUMNS[:ANSWER_COLUMNS.index("views_same_side")])
                 w.writeheader()
                 w.writerow({"time": "old", "frame": "A_1", "answer": "clear"})
             write_rows(old_log, web_rows[:1], {"time": "new"})
@@ -897,6 +1060,43 @@ def _checks():
                 merged = list(csv.DictReader(fh))
             results["an older rig_log.csv gets the new columns (eye) without losing rows"] = (
                 [r["time"] for r in merged] == ["old", "new"] and merged[0]["eye"] == "" and merged[1]["eye"] == "right")
+
+            # (f) Both eyes, end to end. The block goes into the bundle AFTER set-up (as rig/pi_bundle.py both-eyes
+            # does): the rig needs no new set-up. Pretend cutoffs; w = 0.4.
+            with open(os.path.join(bdir, "bundle.json")) as fh:
+                bj = json.load(fh)
+            bj["both_eyes"] = {"w": 0.4, "cutoff": 0.0, "tiers": {"t_sick": -0.5, "t_healthy": 0.5}}
+            with open(os.path.join(bdir, "bundle.json"), "w") as fh:
+                json.dump(bj, fh)
+            pair_frames = os.path.join(tmp, "pair_frames")
+            os.makedirs(pair_frames)
+            for k, nm in enumerate(["P1_left_1", "P1_right_1", "P2-L_1", "S050_1"]):
+                rig_crop.synthetic_frame(seed=20 + k, **small).save(os.path.join(pair_frames, nm + ".png"))
+            pair_out = os.path.join(tmp, "pair_session")
+            with redirect_stdout(io.StringIO()) as said:
+                cmd_screen(argparse.Namespace(site=ns.out, frames=pair_frames, out=pair_out, calib=None, threads=None))
+            with open(os.path.join(pair_out, "answers.csv")) as fh:
+                pr = {r["frame"]: r for r in csv.DictReader(fh)}
+            l_, r_ = pr["P1_left_1"], pr["P1_right_1"]
+            both_read = l_["answer"] != "retake" and r_["answer"] != "retake"
+            results["screen, both eyes: P1's two eyes are read together, a lone eye and a plain print are not"] = (
+                both_read and l_["pair_with"] == "P1_right_1" and r_["pair_with"] == "P1_left_1"
+                and np.isclose(float(l_["pair_score"]), 0.6 * float(l_["score"]) + 0.4 * float(r_["score"]), atol=1e-4)
+                and l_["pair_answer"] == r_["pair_fellow_answer"] and "P1 BOTH EYES" in said.getvalue()
+                and pr["P2-L_1"]["pair_with"] == "" and pr["P2-L_1"]["eye"] == "left" and pr["P2-L_1"]["person"] == "P2"
+                and pr["S050_1"]["pair_with"] == "" and pr["S050_1"]["eye"] == "")
+            with redirect_stdout(io.StringIO()):
+                done = cmd_live(argparse.Namespace(site=ns.out, settings=settings, out=os.path.join(tmp, "live_pair"),
+                                                   fake=frames, names=["P7_left", "P7_right"], threads=None,
+                                                   white_pin=12, ir_pin=None))
+            results["live, both eyes: the second eye's row names the first and carries both pair answers"] = (
+                done[1]["pair_with"] == "P7_left_1" and done[1]["pair_answer"] in MESSAGES
+                and done[1]["pair_fellow_answer"] in MESSAGES)
+            # (g) bench: every step timed, nothing written.
+            with redirect_stdout(io.StringIO()):
+                tb = cmd_bench(argparse.Namespace(site=ns.out, frames=frames, n=3, threads=None))
+            results["bench: seconds per step (load, crop, preprocess, jpeg, model, picture checks, gate + answer)"] = (
+                list(tb) == BENCH_STEPS and all(v >= 0 for v in tb.values()) and tb["preprocess"] > 0)
         finally:
             open_model = real_open
     return results
@@ -946,11 +1146,16 @@ def main():
     lv.add_argument("--web", type=int, nargs="?", const=8080, default=None, metavar="PORT",
                     help="show each answer on the results page (src/screenings.html) at http://<Pi>:PORT/ "
                          "(default port 8080; rig/results_web.py)")
-    for p in (s, c, lv):
+    bn = sub.add_parser("bench", help="seconds per step of one photo on this computer (run it on the Pi)")
+    bn.add_argument("--site", required=True)
+    bn.add_argument("--frames", required=True, help="saved frames, e.g. the set-up frames")
+    bn.add_argument("--n", type=int, default=10, help="frames to time, after one warm-up frame")
+    for p in (s, c, lv, bn):
         p.add_argument("--threads", type=int, default=None, help="ONNX Runtime threads (default: all cores)")
     sub.add_parser("check", help="CPU checks without PyTorch or a model file")
     args = ap.parse_args()
-    {"setup": cmd_setup, "screen": cmd_screen, "live": cmd_live, "check": cmd_check}[args.cmd](args)
+    {"setup": cmd_setup, "screen": cmd_screen, "live": cmd_live, "check": cmd_check,
+     "bench": cmd_bench}[args.cmd](args)
 
 
 if __name__ == "__main__":

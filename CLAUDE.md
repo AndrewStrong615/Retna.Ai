@@ -352,10 +352,21 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   `screen --site --frames --out`, `live --site --settings rig_settings.json --out` (shoot with capture.py and answer at
   once; `--fake` on the laptop). Answers retake / clear / refer / unsure_refer, answers.csv + processed photos per
   session, running `<site>/rig_log.csv`. `check` (no torch, pretend model; also in selftest).
+  Both eyes (2026-12-22; only when bundle.json has a `both_eyes` block): a readable photo of each eye of one person in a
+  session (print ids `21_left`/`21_right` or `P012-L`/`P012-R`, or the eye picked on the results page) also gets a pair
+  answer, `pair_up`: view scores blended 60% own / 40% other eye's mean, judged by `decide` with the blended cutoffs;
+  last readable shot per eye, a retake photo never blended. Single-photo columns unchanged; answers.csv/rig_log.csv end
+  with `person`, `pair_with`, `pair_score`, `pair_answer`, `pair_fellow_answer`. Not on the Aetheris screen yet.
+  `bench --site --frames`: median seconds per step of one photo (load, crop, preprocess, jpeg, model, picture checks,
+  gate + answer; `measure_frame` now returns `timing`), writes nothing; run it on the Pi.
 - `rig/compare_answers.py --answers <answers.csv> --grades <scored_grades.csv>` (rig arm, Pi or laptop, csv module only):
   answers per true class (referable = level >= 2), referable prints sent on / told clear, not-referable prints
   cleared, retake by class, seconds per photo. `check` (also in selftest).
-- `rig/pi_bundle.py` (rig arm, laptop/cloud, needs PyTorch): `heatmap --bundle B --run R --images <EyePACS val
+- `rig/pi_bundle.py` (rig arm, laptop/cloud, needs PyTorch): `both-eyes --bundle B --val <the run, or its _tta folder
+  for an 8-view bundle>` (2026-12-22) writes a `both_eyes` block into an EXISTING bundle.json: w, the 90%-sensitivity
+  cutoff and conformal tiers of the blended score, chosen as `analyze.py --both-eyes` does on the validation scores the
+  bundle's own cutoff came from (another folder is refused); model.onnx and gate.npz untouched (no new rig setup);
+  check: pi_screen.pair_up = analyze.py's blended score on every validation eye. `heatmap --bundle B --run R --images <EyePACS val
   processed>` adds model_cam.onnx (model.onnx + a third output `cam`, heatmap.analytic_cam, same pass) + heatmap.json
   (colour floor/scale from R's validation eyes) to an EXISTING bundle without changing it (no new rig setup); checks
   on 32 photos: score/features = model.onnx's, maps = PyTorch Grad-CAM (1 and 8 views). rig1 (2026-12-07, cloud):
@@ -1271,6 +1282,26 @@ Good, 0% of Usable and 25% of Reject photos; 3.4% of the 2,000-photo validation 
 33.1%). Bundle rebuilt: model.onnx and gate.npz byte-identical, only bundle.json's limits change; Pi path vs PyTorch on
 200 validation photos: same gate decision and answer 200/200; at the EyePACS limits 8 of them "retake" (old gate: 66). pi_bundle.py now
 warns about a gate fitted under the old rule. Files: `/mnt/project-files/rig1_pi_bundle_q05_2026-12-06/`.
+
+Both eyes on the device (2026-12-22; cloud, EyePACS validation scores only, no test set; first step of the device-model
+plan, a separate arm outside PREREG.md). The both-eyes blend that every frozen system used (w = 0.40) had never reached
+the Pi, which judged each photo alone. `analyze.py runs\rig1_tta --both-eyes` (5,268 validation eyes, 2,634 patients):
+
+| rig1 on EyePACS validation | AUC alone | AUC both eyes | Gain [95% range, patient bootstrap] | Spec at 90% sens |
+|---|---|---|---|---|
+| 8 views (rig1_tta) | 0.9185 | **0.9340** | +0.0155 [+0.011, +0.020], 100% of resamples | 73.8% -> 80.1% |
+| 1 view | 0.9155 | 0.9327 | +0.0172 [+0.013, +0.022] | 70.8% -> 77.0% |
+
+w = 0.40 again (flat peak 0.35-0.45). No seed noise enters (the same weights), so check 1 alone applies, as for TTA.
+`pi_bundle.py both-eyes` on rig1's two bundles: blended cutoff -0.0869 (8 views; tiers clear < -0.3604 / refer >
++0.4189) and -0.1320 (1 view; -0.3514 / +0.4018); the Pi's blend = analyze.py's on 5,268 eyes (largest difference
+5e-06, rounding), same side of the cutoff 5,267/5,267 (one eye sits on it). Files: `/mnt/project-files/rig1_both_eyes_2026-12-22/`.
+Caveats: measured on CLEAN EyePACS photos; whether the gain holds on rig photos needs prints of both eyes (the first
+print sheets are one eye per person). w is picked on the same eyes, so expect a little less on new ones (earlier
+systems lost 0.003-0.008 AUC from validation to test). The 40 JSIEC test frames give the same single-photo answers as
+before (12 of 20 healthy clear, 0 sick clear, 3 retake). `pi_screen.py bench`, cloud CPU (4 cores), 4608x2592 frames,
+8 views: 0.50 s per photo = network 0.28 s (57%), crop 0.10 s (21%), preprocess 0.05 s, file read 0.04 s; on ONE core
+the network takes 1.02 s (83%). The Pi 4 is not measured yet (1.8 s per photo with 1 view on 2026-12-07).
 
 Laptop steps for the rig tools (after steps 1 above):
 - `python tta.py --run runs\rig1 --images $env:USERPROFILE\retina-data\processed_512_enhanced_tight` (validation only)
