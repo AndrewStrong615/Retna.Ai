@@ -9,10 +9,11 @@ import { saidNone } from "@/components/ChartLists";
 
 export const EyeB = ({ eye }: { eye: string }) => <span className={"eyeb " + eye.toLowerCase()} aria-label={eye === "OD" ? "right eye" : eye === "OS" ? "left eye" : "both eyes"}>{eye}</span>;
 const missing = (x: unknown) => x == null || x === "";
+const many = (l?: any[]) => (l?.length ?? 0) > 5 ? "many" : undefined;   // a long list: one per line, so none is read past
 const NR = <span className="missing">not recorded</span>;
 const SAID: Record<string, RegExp> = { OD: /\bright\b|\bOD\b/i, OS: /\bleft\b|\bOS\b/i, OU: /\bboth\b|bilateral|\bOU\b/i };
-// the eye after a name, unless the name says it already ("Exudative AMD left eye")
-const eyeOf = (x: any, text: string) => x.eye && x.eye !== "NA" && !SAID[x.eye]?.test(text) ? <> <EyeB eye={x.eye} /></> : null;
+// the eye after a name, unless the name says exactly that eye already ("Exudative AMD left eye"; "right greater than left" keeps its mark)
+const eyeOf = (x: any, text: string) => x.eye && x.eye !== "NA" && Object.keys(SAID).filter((e) => SAID[e].test(text)).join() !== x.eye ? <> <EyeB eye={x.eye} /></> : null;
 
 export function Header({ enc, open, secs, provider }: { enc: any; open: boolean; secs: number; provider: boolean }) {
   const ctx = enc.context, age = ageOn(enc.dob), none = saidNone(ctx, "allergies"), noMeds = saidNone(ctx, "medications");
@@ -30,15 +31,16 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
       </div>
       <div className={"allergy " + (ctx.allergies.length ? "bad" : none ? "calm" : "warn")} data-testid="allergies">
         {ctx.allergies.length ? ctx.allergies.map((a: any) => <b key={a.allergy_id}>Allergy · {a.substance}{a.reaction ? ` (${a.reaction})` : ""}</b>)
-          : none ? <span title={`Asked by ${none.by}`}>No known allergies · asked {none.asked_on}</span>
+          : none ? <span title={`Asked by ${none.by}`}>No known allergies · asked {dateWords(none.asked_on)}</span>
           : <span title="Nothing is recorded. That is not the same as 'no known allergies'.">Allergies: none recorded</span>}
       </div>
       <LanguageChip p={enc} />
-      {(ctx.alerts ?? []).filter((a: any) => !a.id.startsWith("cds:recall:")).map((a: any) => <p key={a.id} className={"chartalert" + (a.severity === "info" ? "" : " warn")} title={a.source}>{a.message}</p>)}
+      {/* a missed follow-up is marked under "Follow-ups" (Context.tsx), the insurance in the line under the measurements: each once */}
+      {(ctx.alerts ?? []).filter((a: any) => !a.id.startsWith("cds:recall:") && a.id !== "elig").map((a: any) => <p key={a.id} className={"chartalert" + (a.severity === "info" ? "" : " warn")} title={a.source}>{a.message}</p>)}
       <dl className="known">
-        <dt>Problems</dt><dd>{(ctx.problems ?? []).length ? ctx.problems.map((x: any) => <span key={x.problem_id} title={x.code ?? undefined}>{x.description}{eyeOf(x, x.description)}</span>) : <i>none recorded</i>}</dd>
-        <dt>Medications</dt><dd>{(ctx.medications ?? []).length ? ctx.medications.map((x: any) => <span key={x.med_id} title={x.source}>{x.name}{eyeOf(x, x.name)}{x.sig ? ` ${x.sig}` : ""}</span>)
-          : <i>{noMeds ? `none: patient asked ${noMeds.asked_on}` : "none recorded"}</i>}</dd>
+        <dt>Problems</dt><dd className={many(ctx.problems)}>{(ctx.problems ?? []).length ? ctx.problems.map((x: any) => <span key={x.problem_id} title={x.code ?? undefined}>{x.description}{eyeOf(x, x.description)}</span>) : <i>none recorded</i>}</dd>
+        <dt>Medications</dt><dd className={many(ctx.medications)}>{(ctx.medications ?? []).length ? ctx.medications.map((x: any) => <span key={x.med_id} title={x.source}>{x.name}{eyeOf(x, x.name)}{x.sig ? ` ${x.sig}` : ""}</span>)
+          : <i>{noMeds ? `none: patient asked ${dateWords(noMeds.asked_on)}` : "none recorded"}</i>}</dd>
       </dl>
       <Measurements enc={enc} />
     </header>
@@ -47,14 +49,19 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
 
 // Per eye: the numbers a physician reads first, each with its change since the newest earlier visit that has the same measurement.
 // Differences are plain numbers: nothing is coloured or called better or worse, that is the physician's to say.
+// "20/25 -2": the line large, the letters missed (or the distance of "CF 3 FT") small beside it, never apart from it
+const Value = ({ v, unit }: { v: string; unit: string }) => { const at = v.indexOf(" ");
+  return <b><span className="v">{at < 0 ? v : v.slice(0, at)}{at >= 0 && <i>{v.slice(at)}</i>}</span>{unit && <i> {unit}</i>}</b>; };
 const KINDS: [string, string][] = [["va_sc", "vision sc"], ["va_cc", "vision cc"], ["iop", "pressure"]];
 function Measurements({ enc }: { enc: any }) {
   const f = enc.findings ?? {}, prev: any[] = enc.context.previous ?? [], el = enc.context.eligibility;
   const has = (k: string) => !missing(f[k + "_od"]) || !missing(f[k + "_os"]);
   const shown = KINDS.filter(([k]) => k === "iop" || has(k) || (k === "va_sc" && !has("va_cc")));   // vision that nobody measured is asked for once
-  const base = prev[0]?.date_of_service;
+  const earlier = (key: string) => missing(f[key]) ? null : prev.find((x) => !missing(x[key]));   // the visit a number is compared with
+  // most numbers share one comparison date: it is said once below, and only a number compared with another visit carries its own
+  const base = shown.flatMap(([k]) => [k + "_od", k + "_os"]).map((k) => earlier(k)?.date_of_service).filter(Boolean).sort().pop();
   const change = (key: string, now: unknown) => {
-    const p = missing(now) ? null : prev.find((x) => !missing(x[key])), was = p?.[key];
+    const p = earlier(key), was = p?.[key];
     if (!p) return null;
     const d = Number(now) - Number(was), same = key.startsWith("iop") ? d === 0 : String(now) === String(was);
     return <small className={same ? "" : "chg"}>{same ? "same" : key.startsWith("iop") && Number.isFinite(d) ? `${d > 0 ? "+" : ""}${d} from ${was}` : `was ${was}`}{p.date_of_service !== base && ` · ${dateWords(p.date_of_service)}`}</small>;
@@ -66,7 +73,7 @@ function Measurements({ enc }: { enc: any }) {
       {["OD", "OS"].map((eye) => <div key={eye} className="eyecard" role="group" aria-label={eye === "OD" ? "Right eye" : "Left eye"}>
         <h2><EyeB eye={eye} /> {eye === "OD" ? "Right eye" : "Left eye"}</h2>
         <div className="vals" style={{ "--n": shown.length } as React.CSSProperties}>{shown.map(([k, label]) => { const key = `${k}_${eye.toLowerCase()}`, v = f[key];
-          return <div key={k}><span className="k">{label}</span>{missing(v) ? NR : <b>{String(v)}{k === "iop" && <i> mmHg</i>}</b>}{change(key, v)}</div>; })}</div></div>)}
+          return <div key={k}><span className="k">{label}</span>{missing(v) ? NR : <Value v={String(v)} unit={k === "iop" ? "mmHg" : ""} />}{change(key, v)}</div>; })}</div></div>)}
     </section>
     <p className="facts" data-testid="facts">
       {base && <span>Compared with {dateWords(base)}</span>}

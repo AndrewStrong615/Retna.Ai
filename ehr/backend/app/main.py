@@ -893,8 +893,10 @@ def context(conn, e) -> dict:
         "SELECT e.encounter_id, e.date_of_service, u.full_name AS provider, f.assessment_text, f.plan_text, "
         "f.iop_od, f.iop_os, f.va_sc_od, f.va_sc_os, f.va_cc_od, f.va_cc_os FROM encounters e JOIN users u ON u.user_id = e.provider_id "
         "LEFT JOIN clinical_findings f ON f.encounter_id = e.encounter_id WHERE e.patient_id = %s "
-        "AND e.encounter_id <> %s AND e.status IN ('signed', 'billed') ORDER BY e.date_of_service DESC, "
-        "e.signed_at DESC NULLS LAST LIMIT 3", (pid, e["encounter_id"])).fetchall()
+        "AND e.encounter_id <> %s AND e.status IN ('signed', 'billed') "
+        # only visits BEFORE this one: a visit left unsigned for days, or opened again later, is never compared with a newer one
+        "AND (e.date_of_service < %s OR (e.date_of_service = %s AND e.signed_at < coalesce(%s, now()))) ORDER BY e.date_of_service DESC, "
+        "e.signed_at DESC NULLS LAST LIMIT 3", (pid, e["encounter_id"], e["date_of_service"], e["date_of_service"], e["signed_at"])).fetchall()
     # what a physician corrected after signing belongs to that visit's note: without it the next visit repeats the error
     amended = audit.read(conn, "notes", conn.execute("SELECT note_id, encounter_id, content, created_at FROM notes WHERE kind = 'amendment' AND encounter_id = ANY(%s) ORDER BY version",
                                                      ([p["encounter_id"] for p in prev],)).fetchall(), "note_id")

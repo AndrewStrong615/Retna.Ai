@@ -153,11 +153,14 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
 
   // 3. dictation states, structuring failure + retry, draft, review warnings, correction
   check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'ready' && await page.locator('[data-testid=structure]').count() === 0, 'dictation: ready, "Make the note" is not offered with nothing dictated');
-  check(await page.isDisabled('[data-testid=review-sign]') && /press “Make the note”/.test(await page.textContent('[data-testid=blocked-reason]')), 'Review & sign disabled, with the reason');
+  const size0 = page.viewportSize(); check(!(await page.isVisible('[data-testid=review-sign]')), 'desktop, before a note: nothing to sign is offered');
+  await page.setViewportSize({ width: 1000, height: 900 }); await page.waitForSelector('[data-testid=blocked-reason]');   // where the bar stands before a note
+  check(await page.isDisabled('[data-testid=review-sign]') && /press “Make the note”/.test(await page.innerText('[data-testid=blocked-reason]')), 'Review & sign disabled, with the reason');
+  await page.setViewportSize(size0);
   if (!DRAFTS) check(await page.locator('[data-testid=save-exit]:not([disabled])').count() === 0, 'Save & exit is not offered (the server cannot keep a physician draft) rather than pretending to save');
   await page.fill('#tx', HEDGED);
   check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'paused', 'dictation: text present, not recording = Paused');
-  if (!DRAFTS) check(/Not saved on the server/.test(await page.innerText('[data-testid=unsaved]')), 'unsaved dictation is announced as not saved');
+  check(/Not saved on the server/.test(await page.innerText('[data-testid=unsaved]')), 'unsaved dictation is announced as not saved');
   let n = 0; await apiRoute(/\/api\/encounters\/[^/]+\/process$/, async (route) => { n++; if (n === 1) return route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: { scribe_error: 'overloaded', message: 'The structuring service is busy.', retryable: true } }) }); return route.continue(); });
   await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=gen-failed]');
   check((await page.inputValue('#tx')) === HEDGED && (await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'failed', 'structuring failed: dictation kept, state Failed, nothing signed');
@@ -292,6 +295,31 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   console.log(`MEASURED interaction counts (not physician time): routine visit, nothing flagged = ${routine.clicks} clicks, ${routine.keys} keys; visit with one flagged item and one typed correction = ${exception.clicks} clicks, ${exception.keys} keys`);
   check(routine.clicks === 3 && routine.keys === 0, 'routine flow: Finish, Review & sign, Sign = 3 clicks, 0 keys (dictation excluded)');
   await pc.close();
+
+  // 7c. ordinary but long values ("20/100 -2") never touch the next number, at any size; turning the tablet rebuilds nothing; a missed
+  // follow-up looks missed; the visits before the last one are one click away
+  const prov2 = await apiLogin('provider@demo.example'), G = await mk('Greta'); let Gx;   // step 6 ended every session of this physician
+  for (const [day, od] of [['2026-03-02', 14], ['2026-06-01', 17], [undefined, 21]]) {
+    const v = await api('/encounters', { token: prov2, body: { patient_id: G.patient_id, date_of_service: day, chief_complaint: 'glaucoma check' } }); Gx = v.encounter_id;
+    await intake(Gx, { va_sc_od: '20/100 -2', va_sc_os: '20/400 +1', va_cc_od: '20/100 -2', va_cc_os: 'CF 3 FT', iop_od: od, iop_os: 31 });
+    if (day) { const n = await api(`/encounters/${Gx}/process`, { token: prov2, body: { transcript: ROUTINE.replace('1 year', '2 months') } }); await api(`/encounters/${Gx}/sign`, { token: prov2, body: { draft_version: n.draft_version, findings: n.findings, billing: n.billing, medications: n.medications, follow_up: n.follow_up } }); }
+  }
+  const pg = await uiLogin(browser, 'provider@demo.example'); await open(pg, Gx); await pg.fill('#tx', 'words not yet a note');
+  await pg.evaluate(() => { for (const q of ['[data-testid=imaging]', '[data-testid=patient-header]', '[data-testid=context]']) document.querySelector(q).__same = true; });
+  for (const [width, height] of [[1440, 900], [1280, 800], [1180, 820], [1100, 700], [820, 1180], [390, 844]]) {
+    await pg.setViewportSize({ width, height }); await pg.waitForTimeout(150);
+    const bad = await pg.evaluate(() => { const out = [];   // every value against its own cell and its card, and any two values against each other
+      const R = [...document.querySelectorAll('.eyecard b, .eyecard .missing')].map((b) => { const g = document.createRange(); g.selectNodeContents(b); const t = g.getBoundingClientRect(), c = b.closest('.eyecard').getBoundingClientRect(); if (t.right > c.right + 1) out.push(b.textContent + ' leaves its card'); return [b.textContent, t]; });
+      R.forEach(([x, a], i) => R.slice(i + 1).forEach(([y, b]) => { if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) out.push(`${x} touches ${y}`); }));
+      if (document.documentElement.scrollWidth > innerWidth + 1) out.push('page scrolls sideways'); return [R.length, out]; });
+    check(bad[0] === 6 && !bad[1].length, `${width} px: vision and pressure of both eyes stand apart` + (bad[1].length ? ': ' + bad[1].join('; ') : ''));
+  }
+  check(await pg.evaluate(() => ['[data-testid=imaging]', '[data-testid=patient-header]', '[data-testid=context]'].every((q) => document.querySelector(q)?.__same)) && (await pg.inputValue('#tx')) === 'words not yet a note', 'turning the tablet keeps the same page: scans not loaded again, dictated words kept');
+  await pg.setViewportSize({ width: 1440, height: 900 });
+  check(/^was due /.test(await pg.innerText('[data-testid=context] .late >> nth=0')), 'a follow-up nobody booked and that has passed says "was due"');
+  check(/\+4 from 17/.test(await pg.innerText('[data-testid=strip]')) && /Compared with Jun 1/.test(await pg.innerText('[data-testid=facts]')), 'numbers are compared with the visit just before');
+  await pg.click('[data-testid=context] summary:has-text("Earlier visits")'); check(/Mar 2/.test(await pg.innerText('[data-testid=context] details')), 'the visits before the last one open from the same place');
+  await shot(pg, '7c_long_values'); await pg.close();
 
   // 8. responsive layouts (no horizontal scrolling, key controls reachable) + screenshots
   for (const [name, vp] of [['desktop_1568x1003', [1568, 1003]], ['desktop_1366x768', [1366, 768]], ['ipad_landscape_1194x834', [1194, 834]], ['ipad_portrait_834x1194', [834, 1194]], ['zoom200_720x500', [720, 500]]]) {

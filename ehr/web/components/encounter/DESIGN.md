@@ -36,7 +36,8 @@ OD blue / OS violet, amber = needs attention, red = stop; no gradients; 40 px co
 **What the physician needs, up front (2026-12-22, replaces the layout above where they differ).** The middle of the page always holds what is read next: who and why, the
 allergies on a line of their own, one card per eye with today's numbers and the change since the last visit, then the last visit, the treatments and the scans; once there is a note it
 takes that place, the scans follow it and the last visit moves beside it (below it on an upright tablet). Every fact is on the page once and nothing is behind a drawer. The scans panel keeps
-one place in the React tree, so making the note or signing it never loads it again. Gone: the "Conversation · not available" control, the empty "Draft" box, activity lines, version
+one place in the React tree, so making the note, signing it or turning the tablet never loads it again (one tree for both widths). A value is never broken and never touches the next one,
+at any size (tested with "20/100 -2"); a follow-up nobody booked says "was due"; numbers are compared only with visits before this one. Gone: the "Conversation · not available" control, the empty "Draft" box, activity lines, version
 number, the intake banner (the pill and one line say it). The dark bar is hidden beside the dictation card until there is a note, and the bottom menu has one fixed height (`--navh`).
 
 **Measurements** (`e2e/encounter_ux.js`, same synthetic encounter, before = old build, after = this build; automation, NOT physician time):

@@ -185,7 +185,8 @@ h1 { font-size: 26px; margin: 0; }
 .app .pane > main { flex: 1; margin: 0 28px 24px; max-width: none; background: #fff; border-radius: 12px; box-shadow: 0 1px 0 #e6e8ec, 0 18px 50px rgba(20, 30, 50, .06); padding: 30px 40px 100px; min-width: 0; }
 .app .pane > main > * { max-width: none; }
 /* the visit screen brings its own paper and margin */
-.app .pane > main:has(.paperlay), .app .pane > main:has(.ws > .paper) { background: none; box-shadow: none; padding: 0; margin: 0 22px 0 28px; border-radius: 0; }
+.app .pane > main:has(.paperlay), .app .pane > main:has(.onecol) { background: none; box-shadow: none; padding: 0; margin: 0 22px 0 28px; border-radius: 0; }
+@media (max-width: 620px) { .app .pane > main:has(.onecol) { margin: 0 8px; } }   /* a phone has no room for a margin around the paper */
 /* page header: serif title, one grey line under it, actions on the right */
 .ph { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
 .ph h1 { font: 700 26px/1.1 var(--serif); margin: 0; } .ph .sub { margin: 4px 0 0; } .ph .r { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }

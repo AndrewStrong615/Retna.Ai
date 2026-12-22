@@ -89,7 +89,7 @@ function Inner({ id }: { id: string }) {
   const { enc } = w, phase = phaseOf(w, dict, stopping);
   // Layout: the page is a sheet of paper (patient, today's measurements, then `center`); beside it the margin with the dictation, the
   // questions about the draft and, once the middle belongs to the note, what came before. Everything is on the page exactly once.
-  const draft = w.open && !!w.note, before = <Context enc={enc} wide={!draft} recalls={w.open && !w.note} confirmLeave={confirmLeave} />;
+  const draft = w.open && !!w.note, before = <Context enc={enc} wide={!draft} recalls={!draft} confirmLeave={confirmLeave} />;
   const dictation = ambientOn ? <AmbientPanel a={amb} onDictate={() => setDictateInstead(true)} />
     : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} data-testid="amb-back">Back to conversation recording</button></p>}
       <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} /></>;
@@ -120,13 +120,18 @@ function Inner({ id }: { id: string }) {
       {(draft ? !mid : !w.open) && before}
     </div>);
   return (
-    <Shell wide right={draft ? <><SaveState w={w} /><SaveExit w={w} /></> : undefined} crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b></>}>
+    <Shell wide right={draft ? <><SaveState w={w} /><SaveExit w={w} /></>
+      : w.open && w.dirty ? <b className="warn" role="status" data-testid="unsaved">Not saved on the server until you make the note.</b> : undefined} crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b></>}>
       <div className="ws" data-testid="workspace" data-encounter={enc.encounter_id} data-patient={enc.patient_id} data-stage={!w.open ? "closed" : draft ? "note" : "before"}>
-        {mid ? <div className={"paperlay" + (side ? "" : " closed")}><div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} />{center}{footer}</div>
-            {side && <aside className="margin" aria-label="Dictation and review">{dictation}<NoteReview w={w} />{evidence}{draft && <section className="sec ctxbox">{before}</section>}</aside>}</div>
-          : /* one column (tablet portrait, 200% zoom): dictation comes first only until there is a draft; then the review and exam lead */
-            <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} />
-              {w.open && (!w.note || ambientOn) && dictation}{w.open && <NoteReview w={w} />}{evidence}{center}{w.open && w.note && !ambientOn && dictation}{footer}</div>}
+        {/* One tree for both widths, so turning the tablet never rebuilds the header, the note or the scans. In one column (upright tablet,
+            200% zoom) the dictation comes first only until there is a draft; then the review and the exam lead. */}
+        <div className={mid ? "paperlay" + (side ? "" : " closed") : "onecol"}>
+          <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} />
+            {!mid && w.open && (!w.note || ambientOn) && dictation}{!mid && w.open && <NoteReview w={w} />}{!mid && evidence}
+            {center}
+            {!mid && w.open && w.note && !ambientOn && dictation}{footer}</div>
+          {mid && side && <aside className="margin" aria-label="Dictation and review">{dictation}<NoteReview w={w} />{evidence}{draft && <section className="sec ctxbox">{before}</section>}</aside>}
+        </div>
         <ActionBar w={w} onOpenNext={() => go("/visit?id=" + w.next.encounter_id)} />
       </div>
     </Shell>

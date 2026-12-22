@@ -15,9 +15,13 @@ export function Context({ enc, wide, recalls, confirmLeave }: { enc: any; wide?:
   const ago = last && daysBetween(last.date_of_service, enc.date_of_service);
   // the last pressure stands beside today's in the header; only when today's was not measured is it needed here
   const then = last && ["od", "os"].some((e) => last[`iop_${e}`] != null && (f[`iop_${e}`] ?? "") === "");
-  // one line per reason with its dates: the same follow-up missed twice reads as one thing
-  const due = new Map<string, Set<string>>();
-  for (const r of ctx.recalls) { const why = r.reason || "Follow-up"; due.set(why, (due.get(why) ?? new Set()).add(dateWords(r.due_on))); }
+  // one line per reason with its dates (the same follow-up missed twice reads as one thing). Which one is overdue is the server's to say
+  // (its alert "cds:recall:…", by the clinic's own day): an overdue one nobody has booked must look missed, not like a date to come
+  const due = new Map<string, Map<string, boolean>>();
+  for (const r of ctx.recalls) {
+    const why = r.reason || "Follow-up", late = (ctx.alerts ?? []).some((a: any) => a.id === "cds:recall:" + r.recall_id);
+    due.set(why, (due.get(why) ?? new Map()).set(`${late ? "was due" : "due"} ${dateWords(r.due_on)}${r.booked_for_this_visit ? ", this visit" : r.status === "scheduled" ? ", booked" : ""}`, late));
+  }
   const tasks = ctx.open_tasks.filter((t: any) => t.role !== "biller");   // claims are the biller's work, nothing to decide in the room
   return (
     <section className={"ctx" + (wide ? " wide" : "")} aria-label="Before this visit" data-testid="context">
@@ -31,7 +35,7 @@ export function Context({ enc, wide, recalls, confirmLeave }: { enc: any; wide?:
       {treated && <section aria-labelledby="ctx-tr" data-testid="ctx-treatments"><h3 id="ctx-tr">Treatments</h3><TreatmentHistory rows={ctx.treatments} visit={enc} /></section>}
       {/* once there is a note, "completed by this visit" sits next to its follow-up field (Note.tsx) */}
       {recalls && ctx.recalls.length > 0 && <section aria-labelledby="ctx-fu" className="line"><h3 id="ctx-fu">Follow-ups</h3>
-        {[...due].map(([why, days]) => <div key={why} className="item">{why} <b>{[...days].join(", ")}</b></div>)}
+        {[...due].map(([why, days]) => <div key={why} className="item">{why} {[...days].map(([say, late]) => <b key={say} className={late ? "late" : undefined}>{say}</b>)}</div>)}
       </section>}
       {tasks.length > 0 && <section aria-labelledby="ctx-open" className="line"><h3 id="ctx-open">Still open</h3>
         {tasks.map((t: any) => <div key={t.task_id} className="item">{t.title} <span className="src">{t.role} · since {dateWords(t.created_at)}</span></div>)}
@@ -40,7 +44,7 @@ export function Context({ enc, wide, recalls, confirmLeave }: { enc: any; wide?:
         {stopped.map((m: any) => <div key={m.med_id} className="item" data-testid="ctx-stopped"><s>{m.name}</s> {EYE(m.eye)} stopped {dateWords(m.stopped_at)} <span className="src">{[m.stopped_reason, m.stopped_by_name].filter(Boolean).join(" · ")}</span></div>)}
       </section>}
       <div className="rest">
-        {!last && <span className="muted">First visit here.</span>}
+        {!last && <span className="muted">No signed visit before this one.</span>}
         {ctx.previous.length > 1 && <details><summary>Earlier visits</summary>
           {ctx.previous.slice(1).map((p: any) => <div key={p.encounter_id} className="item"><b>{dateWords(p.date_of_service)}</b> {p.assessment_text} <span className="src">{p.provider}</span></div>)}</details>}
         <a href={link(`/patient?id=${enc.patient_id}`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Open full chart</a></div>
