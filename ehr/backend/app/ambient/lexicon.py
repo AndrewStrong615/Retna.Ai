@@ -206,7 +206,7 @@ OCULAR_HX = rx(r"\b(cataract surgery|lens implant|lasik|\bprk\b|laser|slt|yag|pr
 MEDS = [
     ("latanoprost", r"latanoprost|xalatan"), ("bimatoprost", r"bimatoprost|lumigan"), ("travoprost", r"travoprost|travatan"),
     ("timolol", r"timolol"), ("dorzolamide-timolol", r"cosopt"), ("dorzolamide", r"dorzolamide|trusopt"),
-    ("brimonidine", r"brimonidine|alphagan"), ("netarsudil", r"netarsudil|rhopressa"),
+    ("brimonidine-timolol", r"combigan"), ("brimonidine", r"brimonidine|alphagan"), ("netarsudil", r"netarsudil|rhopressa"),
     ("prednisolone acetate", r"prednisolone|pred forte"), ("difluprednate", r"difluprednate|durezol"),
     ("loteprednol", r"loteprednol|lotemax"), ("ofloxacin", r"ofloxacin"), ("moxifloxacin", r"moxifloxacin|vigamox"),
     ("tobramycin-dexamethasone", r"tobradex"), ("polymyxin-trimethoprim", r"polytrim"), ("erythromycin ointment", r"erythromycin"),

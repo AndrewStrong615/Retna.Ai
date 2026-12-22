@@ -143,12 +143,8 @@ def _norm(t: str) -> str:
 
 
 def _side(quote: str) -> str | None:
-    q = " " + _norm(quote) + " "
-    right = bool(re.search(r" (od|right) ", q)); left = bool(re.search(r" (os|left) ", q))
-    both = bool(re.search(r" (ou|both) ", q))
-    if both or (right and left):
-        return "OU"
-    return "OD" if right else "OS" if left else None
+    named = scribe_review.sides(quote)       # one reading of "right" everywhere: "stable right now" is not a right eye
+    return "OU" if len(named) == 2 else next(iter(named), None)
 
 
 def item_id(i: ReviewItem) -> str:

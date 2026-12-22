@@ -71,6 +71,35 @@ def order(title, eye="OS", kind="imaging"):
     ("You are still using the latanoprost, keep taking it every night.", "medications[latanoprost]"),
     ("Start the prednisolone your other doctor stopped, four times a day.", "medications[prednisolone acetate]"),
     ("Refer to Doctor Smith who said he can see you for a retina consult.", "orders[referral]"),
+    # fourth review
+    ("The OCT looks stable, repeat it in six months.", "orders[oct]"),
+    ("OCT is normal, repeat in one year.", "orders[oct]"),
+    ("OCT is stable, repeat next year.", "orders[oct]"),
+    ("Visual field looks stable, we will repeat it in a year.", "orders[visual field]"),
+    ("Reviewed the OCT with the patient, repeat in six months.", "orders[oct]"),
+    ("Your visual field came back abnormal, I want to repeat it in a month.", "orders[visual field]"),
+    ("Your fundus photos look good, we will repeat them next year.", "orders[fundus photo]"),
+    ("She is currently on latanoprost and timolol, continue both.", "medications[latanoprost]"),
+    ("She is currently on latanoprost and timolol, continue both.", "medications[timolol]"),
+    ("Patient is currently using latanoprost and timolol, continue current drops.", "medications[timolol]"),
+    ("She is still on latanoprost at bedtime and timolol twice a day, continue them.", "medications[latanoprost]"),
+    ("He is currently on prednisolone and ofloxacin, stop both.", "medications[ofloxacin]"),
+    ("He is currently on prednisolone four times a day and ofloxacin, taper to twice a day.", "medications[prednisolone acetate]"),
+    ("There is a high risk of vision loss with this macular hole.", "findings[macular hole]"),
+    ("Patient is at high risk of progression with macular edema in the left eye.", "findings[edema]"),
+    ("There is a risk of permanent vision loss from this corneal ulcer in the right eye.", "findings[ulcer]"),
+    ("Watch for worsening of the macular edema in the right eye.", "findings[edema]"),
+    ("I explained the risk of blindness from the retinal detachment in the right eye.", "findings[detachment]"),
+    ("Risks of Avastin injection in the right eye were discussed and we will proceed today.", "procedures[intravitreal injection]"),
+    ("Discussed the risks of SLT, we will do it in the left eye today.", "procedures[selective laser trabeculoplasty]"),
+    ("Risks of the Eylea injection reviewed and given in the left eye.", "procedures[intravitreal injection]"),
+    ("Risks and benefits of cataract surgery discussed, she wants to proceed, schedule the left eye.", "procedures[cataract surgery]"),
+    ("Watch for pain or redness after the Eylea injection in the left eye today.", "procedures[intravitreal injection]"),
+    ("Don't forget to use the latanoprost every night.", "medications[latanoprost]"),
+    ("Do not skip the timolol, use it twice a day.", "medications[timolol]"),
+    ("We will not change the timolol, continue twice a day.", "medications[timolol]"),
+    ("Doctor Lee started you on Combigan, continue that twice a day.", "medications[brimonidine-timolol]"),
+    ("Last visit, we started timolol, continue it twice a day.", "medications[timolol]"),
     ("Today's plan is to come back in two weeks.", "follow_up"),
     ("This is the first visit and I want to see you in 4 weeks.", "follow_up"),
     ("This is the plan: follow up in 3 months.", "follow_up"),
@@ -180,6 +209,10 @@ def test_a_finding_filed_in_the_wrong_eye_is_still_caught(text, findings):
     assert any(i.kind == "laterality" for i in scribe.review(ai, text, {}))
 
 
+def test_a_corrected_drug_is_the_one_asked_about():
+    assert fields("Start timolol twice a day. Sorry, brimonidine twice a day.") == {"medications[brimonidine]"}
+
+
 def test_words_taken_back_are_not_missing():
     assert "medications[timolol]" not in fields("Start timolol twice a day. Actually, do not start timolol.")
 
@@ -278,3 +311,21 @@ def test_nothing_once_caught_becomes_silent():
 ])
 def test_a_clipped_right_is_still_an_eye(text, field):
     assert any(i.kind == "laterality" for i in scribe.review(draft({field: "edema"}, quotes={field: text}), text, {}))
+
+
+@pytest.mark.parametrize("text,field", [
+    ("Dense cataract left eye, no surgery right now.", "lens_od"), ("Lens left eye 2+ nuclear sclerosis, not bothering her right now.", "lens_od"),
+    ("Drusen in the left macula, stable right now.", "macula_od"), ("Left cornea has guttata, no treatment right now.", "cornea_od"),
+    ("Left optic nerve cupping 0.8, stable right now.", "optic_nerve_od"), ("Left cornea abrasion, healed right after treatment.", "cornea_od"),
+    ("Left lid ptosis, not bothersome right now.", "lids_od"), ("Macular edema left eye, worse right now.", "macula_od"),
+])
+def test_right_now_does_not_hide_a_finding_filed_in_the_wrong_eye(text, field):
+    assert any(i.kind == "laterality" for i in scribe.review(draft({field: "x"}, quotes={field: text}), text, {}))
+
+
+@pytest.mark.parametrize("text", ["Start latanoprost twice a day in the right eye. She used Xalatan in the left eye.",
+                                  "Start latanoprost twice a day in the right eye. Xalatan is the brand name."])
+def test_a_brand_name_elsewhere_does_not_change_the_eye(text):
+    from app import scribe_review as sr
+    assert sr.medication_issues([med("latanoprost", "OD", "twice a day")], text) == []
+    assert "eye_mismatch" in {i["code"] for i in sr.medication_issues([med("latanoprost", "OS", "twice a day")], text)}

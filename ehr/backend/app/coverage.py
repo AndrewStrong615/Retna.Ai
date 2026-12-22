@@ -37,8 +37,10 @@ NOT_MINE = re.compile(r"\b(?:(?:was|were|been) told|told (?:me|us)|(?:other|anot
                       r"(?:your|her|his|their) (?:brother|sister|mother|father|mom|dad|wife|husband|son|daughter|aunt|uncle|friend)\s+(?:needs?|uses|takes|starts|started|is|has|was)|"
                       r"(?:patient|she|he|they|you) (?:is |are )?(?:still|already|currently|continues to)(?! (?:need|should|must|have to)))\b", I)
 ALLERGIC_TO = re.compile(r"\b(?:allerg(?:y|ic|ies)(?: reaction)?|intoleran(?:t|ce)) (?:to|of) (?:the )?$", I)      # right before the drug
-THE_SAME = re.compile(r"\b(it|them|that|those)\b", I)
-KEEP_ON = re.compile(r"\b(?:don'?t|do not|never) (?:stop|discontinue)\b", I)      # "don't stop the latanoprost" asks for it
+THE_SAME = re.compile(r"\b(it|them|that|those|both)\b", I)
+AGAIN = re.compile(r"\b(repeat|redo|order|schedule|get (?:it|them|one|another)|do (?:it|them) again)\b", I)      # "the OCT looks stable, repeat it in a year"
+GO_AHEAD = re.compile(r"\b(proceed|go ahead|scheduled?|performed|injected|given|do (?:it|this|that)|did (?:it|this|that)|wants? (?:it|to))\b", I)      # consent talk, then the act
+KEEP_ON = re.compile(r"\b(?:don'?t|do not|never|not) (?:stop|discontinue|forget|skip|miss|change)\b", I)      # "don't stop the latanoprost" asks for it
 TAKEN_BACK = re.compile(r"\b(scratch that|never mind|forget (?:that|it))\b", I)
 BECAUSE = re.compile(r"\b(?:so|because|therefore|and (?=(?:will|we|i|i'll|we'll|you|there|it|she|he|start|continue|resume|restart|add|come|follow|see)\b))", I)      # "the pressure is not controlled so start timolol": the "not" is not about timolol
 
@@ -46,7 +48,7 @@ DIRECTIVE = re.compile(r"\b(start|begin|prescribe|continue|resume|restart|add|in
                        r"keep(?: (?:using|taking|on|up))?|use|take|stop|discontinue)\b\s+"
                        r"(?:(?:the|your|his|her|their|with|using|taking|on|oral|topical|some|a|an)\s+)*(?P<what>[a-z][a-z-]{3,})", I)
 STOPS = re.compile(r"\b(stop|discontinue|hold|come off)\b", I)
-MED_CUE = re.compile(r"\b(put (?:you|her|him|them) on|give (?:you|her|him|them)|go with|hold|start|begin|prescrib\w*|continue|resume|restart|add|increase|decrease|taper|switch|change|stay on|keep|use|take|stop|discontinue)\b", I)
+MED_CUE = re.compile(r"\b(put (?:you|her|him|them) on|give (?:you|her|him|them)|go with|hold|start|begin|prescrib\w*|continue|resume|restart|add|increase|decrease|taper|switch|change|stay on|keep|use|take|stop|discontinue|go (?:up |down |back )?to (?=once|twice|three|four|every))\b", I)
 
 PLAN_HEAD = re.compile(r"^\s*(?:the )?plan\b\s*(?:is|:|,)", I)
 NO_DRUG = re.compile(r"(patch|warm|lid|wear|that|this|them|these|those|drops?$|using|taking|time$|amsler|care$|caution)", I)
@@ -60,7 +62,7 @@ ORDER_RX = [(n, re.compile(rf"\b(?:{p})", I)) for n, p in ORDERS]
 # The test is talked about, not asked for: words right before it, or right after it.
 SEEN = re.compile(r"\b(?:did|had|reviewed|let me (?:see|pull|look)\b.*) (?:\w+ ){0,3}$", I)
 SHOWED = re.compile(r"^\w*\s+(?:(?:of|from) (?:\w+ ){1,4}|\w+ )?(?:(?P<said>showed|shows)|looks?|came back|(?:is|are|was|were) (?:back|stable|normal|fine|done)|done)\b", I)
-ON_SCREEN = re.compile(r"\b(?:up )?on the screen\b", I)
+ON_SCREEN = re.compile(r"\blet me\b.*\bon the screen\b", I)
 REFERRAL = re.compile(L.REFERRAL.pattern + r"|\breferring (?:you|her|him|them)\b", I)
 
 RETURN = re.compile(r"\b(follow[- ]?up|come back|back (?:in|tomorrow|next)|see (?:me|us|you|her|him|them|patient)|return|re-?check|check (?:\w+ ){0,3}again|rtc|"
@@ -77,8 +79,10 @@ ABSENT_BEFORE = re.compile(r"\b(?:negative for|rul(?:ed|es|ing) out|den(?:y|ies|
 ABSENT_AFTER = re.compile(r"^\s*(?:has |have |is |are |was |were )?(?:now |all |completely |fully )?(?:resolved|gone)\W*$", I)
 STILL_THERE = re.compile(r"\b(?:not|never) (?:\w+ )?(?:resolved|gone|cleared|improved)\b", I)
 # Teaching about what could happen: silences what comes after it in the clause, up to a verb that says something was done or is there.
+# It ends where the sentence turns to what is there: "risk of vision loss WITH this macular hole", "risk of blindness from THE detachment".
 COUNSEL = re.compile(r"\b(?:risks?(?:(?: and|,)? benefits)? (?:of|for|including|such as)|(?:return )?precautions? (?:for|including)|warning signs? (?:of|for)|"
-                     r"(?:watch|look)(?: out)? for)\b(?!.*\b(?:injected|performed|did|there is|there are|has|have)\b)", I)
+                     r"(?:watch|look)(?: out)? for)\b(?!.*\b(?:injected|performed|did|there is|there are|has|have|with|from|after|(?:of|in) (?:the|this|your))\b)", I)
+COMPLICATIONS = {"detachment", "hemorrhage"}      # what consent talk names; "precautions for the hyphema" is about a hyphema that is there
 SPEAKS = re.compile(r"\b(injected|performed|done|od|os|ou|eyes?|is|are|was|has|have|shows?|we|i|there|will|today)\b", I)      # a clause of its own, not one more word of a list
 LESION_RX = [(n, re.compile(rf"\b(?:{p})\b", I)) for n, p in LESIONS]
 
@@ -220,7 +224,8 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             continue
         # --- medications: a known drug under an instruction, or an instruction with a dosing frequency ("... twice a day")
         names = {}
-        if MED_CUE.search(main) or PLAN_HEAD.search(main) and sr.FREQ.search(main):
+        opens = sr.CORRECTION.search(main)              # "Sorry, brimonidine twice a day.": the new drug, with no verb of its own
+        if MED_CUE.search(main) or (PLAN_HEAD.search(main) or opens and not sr.words(main[:opens.start()])) and sr.FREQ.search(main):
             names = {n: rx for n, rx in L.MED_RE if rx.search(main)}
             m = DIRECTIVE.search(main)
             if m and not names and sr.FREQ.search(main) and not NO_DRUG.match(m["what"]):
@@ -232,10 +237,10 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             mine = [live[k] for k, m in says if k not in allergy and not PAST.search(live[k]) and (not NOT_MINE.search(live[k][:m.end()])
                     or MED_CUE.search(live[k][m.end():]) and THE_SAME.search(live[k][m.end():]))]          # "... already using X will continue it"
             mine += [live[k] for k, m in says if k in allergy and not ALLERGIC_TO.search(live[k][:m.start()])]      # "... allergy to X stop X"
-            if not mine and len(names) == 1:               # "you are still using the latanoprost, keep taking it every night"
+            if not mine:                                   # "you are still using the latanoprost, keep taking it"; "... X and Y, continue both"
                 # after an allergy only "stop using it" is about the drug; "allergic to erythromycin, use caution" is not
-                at = says[0][0] if says else len(live)
-                mine = [c for c in live[at + 1:] if MED_CUE.search(c) and not re.search(r"\bcaution\b", c, I) and (not allergy or THE_SAME.search(c))][:1]
+                at = says[0][0] if says else -1
+                mine = [c for c in live[at + 1:] if MED_CUE.search(c) and not any(d.search(c) for _, d in L.MED_RE) and not re.search(r"\bcaution\b", c, I) and (not allergy or THE_SAME.search(c))][:1]
             told = [c for c in mine if not REFUSED.search(c) or KEEP_ON.search(c)]
             if mine and not told:
                 refused(f"medications[{n}]", mine[0])
@@ -252,13 +257,13 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
         # --- orders and referrals
         for n, rx in ORDER_RX:
             hit = next((c for c in live if rx.search(c) and not PAST.search(c) and not REFUSED.search(c)
-                        and any(not reported(c, m) for m in rx.finditer(c))), None)
-            if hit and ORDER_CUE.search(main):
+                        and (any(not reported(c, m) for m in rx.finditer(c))
+                             or next((x for x in live[live.index(c) + 1:] if AGAIN.search(x) and not any(o.search(x) for _, o in ORDER_RX)), None))), None)
+            if hit and (ORDER_CUE.search(main) or AGAIN.search(main)):
                 # a test done today does not stand for the one to repeat later
-                where = filed["next"] if _later(hit) else filed["orders"]
+                where = filed["next"] if _later(hit) or _later(main) and any(reported(hit, m) for m in rx.finditer(hit)) else filed["orders"]
                 heard(f"orders[{n}]", not rx.search(where) and not rx.search(asked), "an order", sent)
-        send = next((c for c in live if REFERRAL.search(c)), None)
-        if send and not PAST.search(send) and not REFUSED.search(send) and not NOT_MINE.search(send[:REFERRAL.search(send).start()]):
+        if any((m := REFERRAL.search(c)) and not PAST.search(c) and not REFUSED.search(c) and not NOT_MINE.search(c[:m.start()]) for c in live):
             heard("orders[referral]", not re.search(r"refer|send|biopsy|see (?:a|the)", filed["orders"], I) and "referral" not in asked, "a referral", sent)
         # --- procedures, done today or planned
         for k, clause in enumerate(live):
@@ -268,10 +273,10 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
                     if rx.search(c):
                         refused(f"procedures[{n}]", clause)
             if PAST.search(clause) or REFUSED.search(clause) or L.RED_EYE.search(clause) \
-                    or not (L.COMPLETED.search(main) or L.PLANNED.search(main) or re.search(r"\b(now|today)\b", main, I)):
+                    or not (L.COMPLETED.search(main) or L.PLANNED.search(main) or GO_AHEAD.search(main) or re.search(r"\b(now|today)\b", main, I)):
                 continue
             for n, rx in L.PROC_RE:
-                said = [m for m in rx.finditer(c) if not taught(live, k, clause.find(m.group(0))) and not re.match(r"\s*scars?\b", c[m.end():], I)]
+                said = [m for m in rx.finditer(c) if (not taught(live, k, clause.find(m.group(0))) or GO_AHEAD.search(sent)) and not re.match(r"\s*scars?\b", c[m.end():], I)]
                 if said and not (n == "punctal plugs" and "punctal" not in c.lower()):
                     heard(f"procedures[{n}]", not rx.search(filed["orders"]) and not rx.search(asked), "a procedure", sent)
                     break
@@ -291,7 +296,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
                     or sr.PLANNED.search(clause) and not sr.NOW.search(clause):
                 continue
             for n, rx in LESION_RX:
-                said = [m for m in rx.finditer(clause) if not taught(live, k, m.start()) and not ABSENT_BEFORE.search(clause[:m.start()])
+                said = [m for m in rx.finditer(clause) if not (n in COMPLICATIONS and taught(live, k, m.start())) and not ABSENT_BEFORE.search(clause[:m.start()])
                         and not ABSENT_AFTER.match(clause[m.end():])]
                 if said and not rx.search(asked) and not _finding_filed(rx, sr.sides(clause) or sr.sides(sent), findings):
                     heard(f"findings[{n}]", True, "a finding", sent)

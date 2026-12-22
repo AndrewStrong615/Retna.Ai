@@ -16,7 +16,11 @@ def test_recall_due_parses_plans():
     for said, days in (("See you in six weeks.", 42), ("Come back in a month", 30), ("Return in twelve months", 360), ("see you in 2 weeks", 14),
                        ("Use the drops for two weeks and come back in three months", 90), ("Finish the taper over ten days, then see me in six weeks", 42),
                        ("Use the drops for two weeks before you come back in three months", 90), ("Surgery was one week ago, come back in two months.", 60), ("Come back in twenty four weeks", 168),
-                       ("See you in twenty-four months", 720), ("in thirty six weeks", 252), ("six-month follow up", 180)):
+                       ("See you in twenty-four months", 720), ("in thirty six weeks", 252), ("six-month follow up", 180),
+                       # a near visit named first stays the next one, and "if ..." is not a visit
+                       ("1 week, then follow up in 6 months", 7), ("2 weeks, then return in 3 months", 14), ("1 week, 1 month follow up", 7),
+                       ("1 day, 1 week and 1 month follow up", 1), ("6 months. Recheck in 1 week if pain", 180), ("3 months; return in 2 days if worse", 90),
+                       ("1 year, sooner return in 2 weeks if flashes", 365), ("Drops for 1 week; RTC 3 months", 90), ("Use drops 2 weeks, return 6 weeks", 42)):
         assert main.recall_due(main.spoken_interval(said), d) == d + dt.timedelta(days=days)
     assert main.recall_due(main.spoken_interval("use the drops four times a day"), d) is None
 

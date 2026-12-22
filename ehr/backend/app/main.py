@@ -1195,7 +1195,11 @@ def spoken_interval(follow_up: str | None) -> str:
     t = re.sub(r"\bin an? (?=(?:week|month|year)\b)", "in 1 ", t, flags=re.IGNORECASE)
     t = re.sub(r"\b(?!half\b)([a-z]+)(?=[ -](?:day|week|month|year)s?\b)", lambda m: scribe_review.WORDNUM.get(m[1].lower(), m[1]), t, flags=re.IGNORECASE)
     t = re.sub(r"(\d)-(?=(?:day|week|month|year))", r"\1 ", t, flags=re.IGNORECASE)
-    visits = [p for p in re.split(r"[.;,]|\b(?:and|then|but)\b", t, flags=re.IGNORECASE) if coverage.RETURN.search(p) and recall_due(p)]
+    pieces = [p for p in re.split(r"[.;,]|\b(?:and|then|but)\b", t, flags=re.IGNORECASE) if not re.search(r"\bif\b", p, re.IGNORECASE)]
+    # "1 week, then follow up in 6 months": a list of visits that starts with the nearest one; "2 weeks of drops" is not a visit
+    if pieces and re.match(r"\s*\d+ (?:day|week|wk|month|mo|year|yr)s?\b(?!\s+(?:of|on|ago)\b)", pieces[0], re.IGNORECASE):
+        return pieces[0]
+    visits = [p for p in pieces if coverage.RETURN.search(p) and recall_due(p)]
     if not visits:
         return t
     after = visits[0][coverage.RETURN.search(visits[0]).start():]      # "drops for 2 weeks before you come back in 3 months"
