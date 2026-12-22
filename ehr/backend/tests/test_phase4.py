@@ -31,7 +31,24 @@ def test_recall_due_parses_plans():
                        ("Continue timolol for 2 weeks, return in 3 months", 90), ("Continue timolol for 1 month and follow up at 3 months", 90),
                        ("Your last visit was 6 months ago, return in 12 months", 360), ("Follow up on your 2 week drops in 3 months", 90),
                        ("Continue the drops and follow up in 4 weeks", 28), ("follow up for a pressure check in 1 week", 7),
-                       ("1 month IOP check, 6 months follow up with visual field", 30), ("3 weeks then recheck in 6 months", 21)):
+                       ("1 month IOP check, 6 months follow up with visual field", 30), ("3 weeks then recheck in 6 months", 21),
+                       ("Pressure check for the left eye in 1 week, return in 4 months", 7),
+                       ("IOP check for steroid response 1 week, return 3 months", 7),
+                       ("Post-op check for cataract surgery in 1 day, 1 week, 1 month", 1),
+                       ("Check for infection in 2 days, return in 1 month", 2),
+                       ("Eylea injection for wet AMD in 4 weeks, OCT in 8 weeks", 28),
+                       ("Schedule for cataract surgery in 1 week, post op 1 day", 7),
+                       ("Visual field for glaucoma in 6 months, sees me in 12 months", 180),
+                       ("Start latanoprost with pressure check in 1 month, return in 6 months", 30),
+                       ("Start latanoprost and see in 1 month, then 4 months", 30),
+                       ("Continue drops and pressure check in 2 weeks, return in 3 months", 14),
+                       ("Taper prednisolone and check in 2 weeks, follow up in 3 months", 14),
+                       ("Suture removal over at the surgery center in 2 weeks, return in 3 months", 14),
+                       ("Return in 2 weeks for drops check, then 6 months", 14),
+                       ("2 weeks drops check, 3 months return", 14),
+                       ("Doxycycline for 1 month, return in 3 months", 90),
+                       ("Taper prednisolone over 4 weeks, return in 3 months", 90),
+                       ("2 weeks of drops, return in 3 months", 90)):
         assert main.recall_due(main.spoken_interval(said), d) == d + dt.timedelta(days=days)
     assert main.recall_due(main.spoken_interval("use the drops four times a day"), d) is None
 

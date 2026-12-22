@@ -1187,7 +1187,10 @@ def claims(conn=conn_for):
 # ---------- phase 4: the rest of the patient's trip ----------
 # schedule -> check-in (eligibility) -> visit (+ Rx, imaging) -> prior auth -> claim -> 835 payment/denial -> recall
 
-_NOT_A_VISIT = re.compile(r"\b(use|using|take|taking|taper\w*|continue|start|finish|drops?|over|for)\b", re.IGNORECASE)
+# Words that make an interval a drug course or the past: only right before the number or right after the unit, never elsewhere in the
+# sentence ("pressure check FOR the left eye in 1 week" is a visit).
+_COURSE_BEFORE = re.compile(r"\b(?:(?:for|over)(?: the)?(?: next| last| past)?|drops?)\s*$", re.IGNORECASE)
+_COURSE_AFTER = re.compile(r"\s*(?:ago\b|(?:of |on )?(?:\w+ )?(?:drops?|course)\b(?!\s+(?:check|visit|recheck)))", re.IGNORECASE)
 
 
 def spoken_interval(follow_up: str | None) -> str:
@@ -1199,13 +1202,9 @@ def spoken_interval(follow_up: str | None) -> str:
     t = re.sub(r"\bin an? (?=(?:week|month|year)\b)", "in 1 ", t, flags=re.IGNORECASE)
     t = re.sub(r"\b(?!half\b)([a-z]+)(?=[ -](?:day|week|month|year)s?\b)", lambda m: scribe_review.WORDNUM.get(m[1].lower(), m[1]), t, flags=re.IGNORECASE)
     t = re.sub(r"(\d)-(?=(?:day|week|month|year))", r"\1 ", t, flags=re.IGNORECASE)
-    at = 0
     for m in re.finditer(r"\d+\s*(?:day|week|wk|month|mo|year|yr)s?\b", t, re.IGNORECASE):
-        lead = re.split(r"[.;,]|\b(?:then|but)\b", t[at:m.start()], flags=re.IGNORECASE)[-1]
-        after = re.match(r"\s*(?:ago\b|(?:of |on )?(?:\w+ )?(?:drops?|course)\b)", t[m.end():], re.IGNORECASE)
-        if not after and (coverage.RETURN.search(lead) or not _NOT_A_VISIT.search(lead)):
+        if not _COURSE_BEFORE.search(t[:m.start()]) and not _COURSE_AFTER.match(t[m.end():]):
             return t[m.start():]
-        at = m.end()
     return t
 
 
