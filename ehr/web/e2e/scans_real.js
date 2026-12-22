@@ -158,8 +158,8 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   // the J / K keys ask before typed words are lost
   await page.locator('h1').first().click();
   const keyAsked = new Promise((ok) => page.once('dialog', (x) => { ok(x.message()); void x.dismiss(); }));
-  await page.keyboard.press('j');
-  check(/not saved/.test(await Promise.race([keyAsked, page.waitForTimeout(3000).then(() => 'nothing asked')])) && page.url().includes(E3), 'J to the next patient asks first');
+  await page.keyboard.press('k');
+  check(/not saved/.test(await Promise.race([keyAsked, page.waitForTimeout(3000).then(() => 'nothing asked')])) && page.url().includes(E3), 'K to the previous patient asks first');
   for (const b of await page.getByTestId('scan-lost').getByRole('button', { name: 'OK' }).all()) await page.getByTestId('scan-lost').getByRole('button', { name: 'OK' }).first().click();
 
   // ---- 3d. dictated again with the opposite result: the first words can never be saved
@@ -227,10 +227,10 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   check(await row.count() === 0, 'and the row is gone');
 
   // ---- 5. the classic visit screen leads to the same page
-  await page.goto(`${WEB}/visit?id=${E3}&view=classic`);
+  await page.goto(`${WEB}/visit?id=${E6}&view=classic`);
   const [tab] = await Promise.all([page.context().waitForEvent('page'), page.click("text=Read today's scan beside the last one")]);
-  await pictures(tab, qL);
-  check(tab.url().includes(`visit=${E3}`) && await card(tab, qL).locator('img').count() === 2, 'the classic screen opens it too');
+  await pictures(tab, both);
+  check(tab.url().includes(`visit=${E6}`) && await card(tab, both).locator('img').count() === 4, 'the classic screen opens it too');
   check(oldR && sql(`SELECT count(*) AS n FROM imaging_reads r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = ${lit(P)}`)[0].n === 10, 'reads recorded in all: 3 + 2 + 2 + 1 + 2, none by itself');
   console.log(`\n${count} checks passed`);
   await browser.close();
