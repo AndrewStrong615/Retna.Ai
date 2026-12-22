@@ -6,15 +6,23 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 read -ra URLS <<<"${EHR_TEST_ADMIN_URLS:-${EHR_TEST_ADMIN_URL:?a Postgres superuser URL}}"
+[ "${#URLS[@]}" -gt 0 ] || { echo "no Postgres server given"; exit 1; }
 LOGS=$(mktemp -d); export APP_MODE=test PYTHONPATH=. PYTHONUNBUFFERED=1
 # longest files first, dealt out like cards: the groups end up about equally long
 find tests -name 'test_*.py' -print0 | xargs -0 wc -l | awk '$2 != "total"' | sort -k1,1nr -k2 | awk '{print $2}' >"$LOGS/files"
-# a test that times the code runs alone, once the groups are done: beside them it would time how busy the machine is
-TIMED=tests/test_scribe_review.py::test_review_is_fast_enough_to_be_invisible
+# the tests that time the code run alone, once the groups are done: beside them they would time how busy the machine is
+TIMED=(tests/test_scribe_review.py::test_review_is_fast_enough_to_be_invisible
+  tests/test_agreement.py::test_a_very_long_assessment_is_judged_quickly
+  tests/test_said_risks.py::test_a_long_dictation_is_read_quickly
+  tests/test_directions.py::test_long_dictation_without_punctuation_stays_fast
+  tests/test_exam_details.py::test_long_and_odd_input_is_quick
+  tests/ambient/test_review_round12.py::test_ingest_cost_does_not_grow_with_the_length_of_the_visit
+  tests/ambient/test_review_round12.py::test_a_draft_with_nothing_new_is_served_from_the_last_one
+  tests/ambient/test_review_round12.py::test_untimed_segments_are_joined_and_ingest_stays_cheap)
 pids=()
 for i in "${!URLS[@]}"; do
   mapfile -t files < <(awk -v n="${#URLS[@]}" -v i="$i" 'NR % n == i' "$LOGS/files")
-  EHR_TEST_ADMIN_URL=${URLS[$i]} python -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120 --deselect "$TIMED" "${files[@]}" >"$LOGS/$i.log" 2>&1 &
+  EHR_TEST_ADMIN_URL=${URLS[$i]} python -m pytest -v -p no:cacheprovider -o faulthandler_timeout=120 "${TIMED[@]/#/--deselect=}" "${files[@]}" >"$LOGS/$i.log" 2>&1 &
   pids+=($!)
 done
 bad=0
@@ -22,7 +30,8 @@ for i in "${!pids[@]}"; do
   wait "${pids[$i]}" || bad=1
   echo "::group::tests, group $((i + 1))"; cat "$LOGS/$i.log"; echo "::endgroup::"
 done
-python -m pytest -q -p no:cacheprovider "$TIMED" || bad=1
+python -m pytest -v -p no:cacheprovider "${TIMED[@]}" >"$LOGS/timed.log" 2>&1 || bad=1
+cat "$LOGS/timed.log"
 grep -hE '^(FAILED|ERROR) ' "$LOGS"/*.log
-tail -qn 1 "$LOGS"/[0-9]*.log
+tail -qn 1 "$LOGS"/*.log
 exit $bad

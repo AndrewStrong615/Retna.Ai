@@ -115,8 +115,7 @@ jobs:
         with: { name: demo-site, path: /tmp/sites }
       - name: Browser end-to-end (the demo build from the web job)
         run: |
-          npm i --prefix /tmp/pw playwright@1.63.0     # only Playwright: the site is already built
-          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+          bash e2e/install_browser.sh     # only Playwright: the site is already built
           mkdir -p /tmp/site && ln -s /tmp/sites/demo /tmp/site/Retna.Ai
           (cd /tmp/site && python3 -m http.server 8765 &) && sleep 1
           E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo.js
@@ -174,9 +173,7 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: ehr/web/package-lock.json }
       - run: npm ci
       - name: Browser (and axe-core for the accessibility check)
-        run: |
-          npm i --prefix /tmp/pw playwright@1.63.0 axe-core@4.14.1
-          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+        run: bash e2e/install_browser.sh axe-core@4.14.1
       - name: Real web app + FastAPI + Postgres
         run: >-
           AXE_PATH=/tmp/pw/node_modules/axe-core/axe.min.js E2E_SHOTS=/tmp/shots-real E2E_LOGS=/tmp/e2e-real-logs
@@ -191,7 +188,7 @@ jobs:
   realstack-all:
     name: EHR real-stack e2e
     needs: [changes, realstack]
-    if: always() && needs.changes.outputs.ehr == 'true'
+    if: always() && (needs.changes.outputs.ehr == 'true' || needs.changes.result != 'success')   # not knowing what changed is a failure, not a pass
     runs-on: ubuntu-latest
     steps:
       - run: test "${{ needs.realstack.result }}" = success
