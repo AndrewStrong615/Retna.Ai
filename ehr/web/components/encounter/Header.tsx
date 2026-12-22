@@ -35,7 +35,8 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
           : <span title="Nothing is recorded. That is not the same as 'no known allergies'.">Allergies: none recorded</span>}
       </div>
       <LanguageChip p={enc} />
-      {/* a missed follow-up is marked under "Follow-ups" (Context.tsx), the insurance in the line under the measurements: each once */}
+      {open && ctx.newer_visit && <p className="chartalert warn" data-testid="newer-visit">A newer visit was signed on {dateWords(ctx.newer_visit)}. This one is compared only with the visits before it.</p>}
+      {/* a missed follow-up is marked under "Follow-ups" (Context.tsx) or beside its tick box (Note.tsx), the insurance under the measurements: each once */}
       {(ctx.alerts ?? []).filter((a: any) => !a.id.startsWith("cds:recall:") && a.id !== "elig").map((a: any) => <p key={a.id} className={"chartalert" + (a.severity === "info" ? "" : " warn")} title={a.source}>{a.message}</p>)}
       <dl className="known">
         <dt>Problems</dt><dd className={many(ctx.problems)}>{(ctx.problems ?? []).length ? ctx.problems.map((x: any) => <span key={x.problem_id} title={x.code ?? undefined}>{x.description}{eyeOf(x, x.description)}</span>) : <i>none recorded</i>}</dd>

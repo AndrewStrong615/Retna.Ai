@@ -319,7 +319,13 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   check(/^was due /.test(await pg.innerText('[data-testid=context] .late >> nth=0')), 'a follow-up nobody booked and that has passed says "was due"');
   check(/\+4 from 17/.test(await pg.innerText('[data-testid=strip]')) && /Compared with Jun 1/.test(await pg.innerText('[data-testid=facts]')), 'numbers are compared with the visit just before');
   await pg.click('[data-testid=context] summary:has-text("Earlier visits")'); check(/Mar 2/.test(await pg.innerText('[data-testid=context] details')), 'the visits before the last one open from the same place');
-  await shot(pg, '7c_long_values'); await pg.close();
+  await shot(pg, '7c_long_values');
+  await pg.click('[data-testid=structure]'); await pg.waitForSelector('[data-testid=review]');
+  check(await pg.locator('.recalls .late').count() >= 1 && /^was due /.test(await pg.innerText('.recalls .late >> nth=0')), 'with the note the missed follow-up still says "was due", beside its tick box');
+  const mid = await api('/encounters', { token: prov2, body: { patient_id: G.patient_id, date_of_service: '2026-04-15', chief_complaint: 'left unsigned' } });
+  await open(pg, mid.encounter_id);
+  check(/newer visit was signed on Jun 1/.test(await pg.innerText('[data-testid=newer-visit]')) && /Mar 2/.test(await pg.innerText('[data-testid=context] .last')), 'a visit left unsigned is compared with the one before it and says that a newer one was signed');
+  await pg.close();
 
   // 8. responsive layouts (no horizontal scrolling, key controls reachable) + screenshots
   for (const [name, vp] of [['desktop_1568x1003', [1568, 1003]], ['desktop_1366x768', [1366, 768]], ['ipad_landscape_1194x834', [1194, 834]], ['ipad_portrait_834x1194', [834, 1194]], ['zoom200_720x500', [720, 500]]]) {

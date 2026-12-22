@@ -4,7 +4,7 @@
 // Problems, medications and allergies are in the header, once. The whole record is one link away.
 import { EYE } from "@/components/Shell";
 import { link } from "@/lib/api";
-import { dateWords } from "@/lib/time";
+import { dateWords, dueWords } from "@/lib/time";
 import { byEye, daysBetween, span } from "@/lib/encounter/treatments";
 import { TreatmentHistory } from "@/components/Treatments";
 import { EyeB } from "./Header";
@@ -15,13 +15,9 @@ export function Context({ enc, wide, recalls, confirmLeave }: { enc: any; wide?:
   const ago = last && daysBetween(last.date_of_service, enc.date_of_service);
   // the last pressure stands beside today's in the header; only when today's was not measured is it needed here
   const then = last && ["od", "os"].some((e) => last[`iop_${e}`] != null && (f[`iop_${e}`] ?? "") === "");
-  // one line per reason with its dates (the same follow-up missed twice reads as one thing). Which one is overdue is the server's to say
-  // (its alert "cds:recall:…", by the clinic's own day): an overdue one nobody has booked must look missed, not like a date to come
+  // one line per reason with its dates: the same follow-up missed twice reads as one thing
   const due = new Map<string, Map<string, boolean>>();
-  for (const r of ctx.recalls) {
-    const why = r.reason || "Follow-up", late = (ctx.alerts ?? []).some((a: any) => a.id === "cds:recall:" + r.recall_id);
-    due.set(why, (due.get(why) ?? new Map()).set(`${late ? "was due" : "due"} ${dateWords(r.due_on)}${r.booked_for_this_visit ? ", this visit" : r.status === "scheduled" ? ", booked" : ""}`, late));
-  }
+  for (const r of ctx.recalls) { const why = r.reason || "Follow-up", d = dueWords(r, ctx.alerts); due.set(why, (due.get(why) ?? new Map()).set(d.say, d.late)); }
   const tasks = ctx.open_tasks.filter((t: any) => t.role !== "biller");   // claims are the biller's work, nothing to decide in the room
   return (
     <section className={"ctx" + (wide ? " wide" : "")} aria-label="Before this visit" data-testid="context">

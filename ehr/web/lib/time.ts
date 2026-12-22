@@ -18,3 +18,9 @@ export const dateWords = (s?: string | null) => {
   const d = new Date(String(s).slice(0, 10) + "T12:00:00");
   return isNaN(+d) ? String(s) : d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
 };
+// An open follow-up in words, and whether it was missed. Overdue is the server's to say (its alert "cds:recall:…", by the clinic's own
+// day), and only one with a live appointment is "booked": after a visit is signed without ticking it, it is due again, not "this visit".
+export const dueWords = (r: { recall_id: string; due_on: string; status: string; booked_for_this_visit?: boolean }, alerts?: { id: string }[]) => {
+  const late = (alerts ?? []).some((a) => a.id === "cds:recall:" + r.recall_id);
+  return { late, say: `${late ? "was due" : "due"} ${dateWords(r.due_on)}${r.status !== "scheduled" ? "" : r.booked_for_this_visit ? ", this visit" : ", booked"}` };
+};

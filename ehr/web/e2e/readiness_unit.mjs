@@ -2,6 +2,7 @@
 //   node e2e/readiness_unit.mjs        (Node 22.18+ strips the TypeScript types by itself)
 // The two scenarios an independent reviewer reproduced are here as permanent regressions, plus the rules that keep a corrected
 // draft from being held back by a stale message.
+import { dueWords } from '../lib/time.ts';
 import { readinessOf, billingRequirements, serverProblemReqs, snapshotOf, RECHECK, reviewInputs } from '../lib/encounter/readiness.ts';
 
 let n = 0;
@@ -163,4 +164,10 @@ check(billingRequirements(billing(Array.from({ length: 13 }, (_, i) => ({ code: 
   const ri = reviewInputs(none(''), true, rev({ assessment_missing: true, open_items: [REQ] }), []);
   check(ri.openReview.length === 1 && ri.openReview[0].field === 'assessment_text' && ri.assessmentMissing, '3.14 the required assessment item is kept in openReview (it used to be filtered out of both inputs)');
 }
+// The words of an open follow-up (lib/time.ts): missed, booked, today's visit; signed without ticking it = due again, never "this visit".
+{ const r = (status, booked_for_this_visit) => ({ recall_id: 'r1', due_on: '2020-10-03', status, booked_for_this_visit }), missed = [{ id: 'cds:recall:r1' }];
+  const w = (...a) => { const d = dueWords(...a); return [d.late, d.say.replace(/ [A-Z].*2020/, '')].join('|'); };
+  check(w(r('due', false), missed) === 'true|was due' && w(r('due', true), missed) === 'true|was due', 'a missed follow-up says "was due", also after a visit that did not cover it');
+  check(w(r('scheduled', true), []) === 'false|due, this visit' && w(r('scheduled', false), []) === 'false|due, booked' && w(r('due', false), []) === 'false|due', 'a booked one says so, one to come is only "due"'); }
+
 console.log(`ALL OK (readiness unit, ${n} checks)`);

@@ -35,3 +35,9 @@ def test_a_visit_is_never_compared_with_a_later_one(env, h):
     assert seen(waiting) == [first]
     assert seen(first) == []
     assert seen(newer) == [first]      # the waiting one is not signed, so it is no "last visit" yet
+    # the waiting visit says that a newer one was signed; the newest has nothing newer
+    later = lambda eid: c.get(f"/encounters/{eid}", headers=h["provider"]).json()["context"]["newer_visit"]  # noqa: E731
+    assert (later(first), later(waiting), later(newer)) == ("2026-08-03", "2026-08-03", None)
+    # two signed on one day: the second is compared with the first, the first not with the second
+    second = visit("2026-08-03", 28)
+    assert seen(second)[0] == newer and seen(newer) == [first]

@@ -121,9 +121,9 @@ function Inner({ id }: { id: string }) {
     </div>);
   return (
     <Shell wide right={draft ? <><SaveState w={w} /><SaveExit w={w} /></>
-      : w.open && w.dirty ? <b className="warn" role="status" data-testid="unsaved">Not saved on the server until you make the note.</b> : undefined} crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b></>}>
+      : w.open && w.dirty ? <span className="warn" role="status" data-testid="unsaved">Not saved on the server until you make the note.</span> : undefined} crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b></>}>
       <div className="ws" data-testid="workspace" data-encounter={enc.encounter_id} data-patient={enc.patient_id} data-stage={!w.open ? "closed" : draft ? "note" : "before"}>
-        {/* One tree for both widths, so turning the tablet never rebuilds the header, the note or the scans. In one column (upright tablet,
+        {/* One tree for both widths, so turning the tablet never rebuilds the header, the note or the scans (the dictation and the questions move, their words are kept). In one column (upright tablet,
             200% zoom) the dictation comes first only until there is a draft; then the review and the exam lead. */}
         <div className={mid ? "paperlay" + (side ? "" : " closed") : "onecol"}>
           <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} />

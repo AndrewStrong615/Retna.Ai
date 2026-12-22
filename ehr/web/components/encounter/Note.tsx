@@ -12,7 +12,8 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { addDictated, dropDiagnosis, addLabel, NOT_IN_DRAFT, EXAM, isEmpty, KIND_WORDS, MEASURED, type Findings, type Note } from "@/lib/encounter/model";
 import { icdFormatOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
-import { day, EYE } from "@/components/Shell";
+import { EYE } from "@/components/Shell";
+import { dueWords } from "@/lib/time";
 import { DoneToday } from "@/components/Treatments";
 import { editProcedure } from "@/lib/encounter/treatments";
 import { EyeB } from "./Header";
@@ -99,7 +100,7 @@ export function NoteColumn({ w }: { w: E }) {
           <span className="flabel">Follow-ups due</span>
           {w.enc.context.recalls.map((r: any) => <label key={r.recall_id} className="tick"><input type="checkbox" disabled={!editable} checked={!!w.fulfil?.has(r.recall_id)}
             onChange={() => { const g = new Set(w.fulfil ?? []); g.has(r.recall_id) ? g.delete(r.recall_id) : g.add(r.recall_id); w.setFulfil(g); }} />
-            <span>{r.reason || "follow-up"} <span className="src">due {day(r.due_on)}</span> · Completed by this visit</span></label>)}</div>}
+            <span>{r.reason || "follow-up"} <span className={"src" + (dueWords(r, w.enc.context.alerts).late ? " late" : "")}>{dueWords(r, w.enc.context.alerts).say}</span> · Completed by this visit</span></label>)}</div>}
       </section>
 
       <DoneToday note={note} upd={upd} editable={editable} past={w.enc?.context?.treatments} />
