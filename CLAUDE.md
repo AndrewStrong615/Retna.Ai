@@ -696,7 +696,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   once. `EncounterImaging` keeps ONE place in the tree (never remounted by a draft or by signing). Problem names are shown whole (cutting at the comma lost the eye and the stage).
   Trend lines (2026-12-22, `web/lib/encounter/trend.ts`, `components/encounter/Trend.tsx`, no migration): under each number at the door a tiny line of that eye's last signed visits (`context()["trend"]`,
   numbers of the last 8, audited; the notes stay the last 3) up to this visit, a hairline where that eye was treated. At least 3 values, else no line; not measured = a gap, never joined; vision with and without
-  correction never mixed (one line, with correction first); a full height is at least 10 mmHg / 5 lines of letters, so +1 looks small; a peak in between gets its number; note amended later = hollow dot. It judges
+  correction never mixed (one line: with correction, unless only the other was measured today); a full height is at least 10 mmHg / 5 lines of letters, so +1 looks small; the highest and lowest get their number unless the card already
+  prints it (this visit's, the one it is compared with, or "last 45 · Nov 22" when today is blank); note amended later = hollow dot and a star. It judges
   nothing (no target, no colour for "bad"). The chart page keeps its own drawing. `ehr/web/e2e/trend_unit.mjs`, `trends_real.js`.
   Clinic day (2026-12-22, migration 024): `clinics.time_zone` (Area/City, required for a new clinic; existing ones stay UTC until set). `db.scoped` sets the
   transaction's TimeZone from it, so SQL `current_date` / `::date` are the clinic's day; in Python use `db.today(conn)`, never `dt.date.today()`. Before, a

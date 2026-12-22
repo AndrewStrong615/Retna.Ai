@@ -42,7 +42,8 @@ export function Context({ enc, wide, recalls, confirmLeave }: { enc: any; wide?:
       <div className="rest">
         {!last && <span className="muted">No signed visit before this one.</span>}
         {ctx.previous.length > 1 && <details><summary>Earlier visits</summary>
-          {ctx.previous.slice(1).map((p: any) => <div key={p.encounter_id} className="item"><b>{dateWords(p.date_of_service)}</b> {p.assessment_text} <span className="src">{p.provider}</span></div>)}</details>}
+          {ctx.previous.slice(1).map((p: any) => <div key={p.encounter_id} className="item"><b>{dateWords(p.date_of_service)}</b> {p.assessment_text} <span className="src">{p.provider}</span>
+            {(p.amendments ?? []).map((a: any) => <div key={a.at}><b>Amended {dateWords(a.at)}:</b> {a.text}</div>)}</div>)}</details>}
         <a href={link(`/patient?id=${enc.patient_id}`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Open full chart</a></div>
     </section>
   );

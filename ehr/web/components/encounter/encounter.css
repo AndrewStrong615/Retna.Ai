@@ -398,17 +398,18 @@
 .ws .facts .missing { font-size: 13px; }
 
 /* the direction under a number: this eye's last visits, a hairline where it was treated. Left of it the first value; the air above and below is for a number that went past the others */
-.ws .trend { margin-top: auto; padding: 9px 5px 6px 20px; } .ws .trend:has(.far.up) { padding-top: 16px; } .ws .trend:has(.far.down) { padding-bottom: 15px; } .ws .trend.va { padding-left: 44px; } .ws .trend > div { position: relative; height: 26px; }
+.ws .eyecard .vals > div { grid-row: 1; } .ws .eyecard .vals > .trend { grid-row: 2; display: block; } .ws .trend.va { grid-column: 1 / -2; } .ws .trend:not(.va) { grid-column: -2 / -1; }
+.ws .trend { padding: 2px 5px 6px 20px; } .ws .trend.va { padding-left: 46px; } .ws .trend.named { padding-left: 62px; } .ws .trend:has(.far.up) { padding-top: 12px; } .ws .trend:has(.far.down) { padding-bottom: 15px; } .ws .trend > div { position: relative; height: 26px; }
 .ws .trend svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; } .ws .trend :is(line, polyline) { fill: none; stroke: var(--od); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .ws .trend.os :is(line, polyline) { stroke: var(--os); } .ws .trend line.pt { stroke-width: 5; } .ws .trend line.pt.now { stroke-width: 8; } .ws .trend line.pt.open { stroke: #fff; stroke-width: 2.5; }
-.ws .trend line.given { stroke: #a9afba; stroke-width: 1; stroke-linecap: butt; } .ws .facts i.given { display: inline-block; width: 1px; height: 12px; background: #8b92a0; margin: 0 3px; vertical-align: -1px; }
+.ws .trend line.given { stroke: #8088a0; stroke-width: 1; stroke-linecap: butt; } .ws .facts i.given { display: inline-block; width: 1px; height: 12px; background: #8088a0; margin: 0 3px; vertical-align: -1px; }
 .ws .trend span { position: absolute; font: 500 11px/12px var(--sans); color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ws .trend .first { transform: translate(calc(-100% - 6px), -50%); } .ws .trend .far { background: #fff; padding: 0 1px; transform: translate(-50%, calc(-100% - 4px)); } .ws .trend .far.down { transform: translate(-50%, 4px); }
+.ws .trend .first { transform: translate(calc(-100% - 6px), -50%); } .ws .trend .first i { font-style: normal; color: var(--muted); } .ws .trend .far { background: #fff; padding: 0 1px; transform: translate(-50%, calc(-100% - 4px)); } .ws .trend .far.down { transform: translate(-50%, 4px); }
 
 @container (max-width: 290px) { .ws .eyecard b { font-size: 19px; line-height: 1.35; } .ws .eyecard b i { font-size: 11px; } .ws .eyecard small { font-size: 12px; } }
 /* a value is never broken and never runs into the next one: its column is at least as wide as it is, and in a narrow card the pressure goes below */
 .ws .eyecard .v { white-space: nowrap; } .ws .eyecard .missing { overflow-wrap: normal; }
-@container (max-width: 225px) { .ws .eyecard .vals { grid-template-columns: repeat(2, minmax(min-content, 1fr)); } }
+@container (max-width: 225px) { .ws .eyecard .vals { grid-template-columns: repeat(2, minmax(min-content, 1fr)); } .ws .eyecard .vals > div, .ws .eyecard .vals > .trend { grid-row: auto; } .ws .trend.va { grid-column: 1 / -1; } }
 @container (max-width: 165px) { .ws .eyecard .vals { gap: 6px; } .ws .eyecard b { font-size: 16px; } }
 
 /* the exam table: section names flush left, measured numbers in line with the typed findings */

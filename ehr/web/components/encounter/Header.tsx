@@ -72,7 +72,7 @@ function Measurements({ enc }: { enc: any }) {
   };
   // the direction over the last visits, once there are three values (lib/encounter/trend.ts)
   const past = byEye(enc.context.treatments, enc), given = (key: string) => past.find((g) => g.eye === key.slice(-2).toUpperCase())?.rows ?? [];
-  const lines = trends(shown.flatMap(([k]) => [k + "_od", k + "_os"]), enc.context.trend ?? [], { ...f, encounter_id: enc.encounter_id, date_of_service: enc.date_of_service }, given), drawn = Object.entries(lines?.lines ?? {});
+  const lines = trends(shown.flatMap(([k]) => [k + "_od", k + "_os"]), enc.context.trend ?? [], { ...f, encounter_id: enc.encounter_id, date_of_service: enc.date_of_service, amended: (enc.notes ?? []).some((n: any) => n.kind === "amendment") }, given), drawn = Object.entries(lines?.lines ?? {});
   const pupils = missing(f.pupils_od) && missing(f.pupils_os) ? NR : f.pupils_od === f.pupils_os ? String(f.pupils_od)
     : <><EyeB eye="OD" /> {missing(f.pupils_od) ? NR : f.pupils_od} <EyeB eye="OS" /> {missing(f.pupils_os) ? NR : f.pupils_os}</>;
   return <>
@@ -80,12 +80,14 @@ function Measurements({ enc }: { enc: any }) {
       {["OD", "OS"].map((eye) => <div key={eye} className="eyecard" role="group" aria-label={eye === "OD" ? "Right eye" : "Left eye"}>
         <h2><EyeB eye={eye} /> {eye === "OD" ? "Right eye" : "Left eye"}</h2>
         <div className="vals" style={{ "--n": shown.length } as React.CSSProperties}>{shown.map(([k, label]) => { const key = `${k}_${eye.toLowerCase()}`, v = f[key];
-          return <div key={k}><span className="k">{label}</span>{missing(v) ? NR : <Value v={String(v)} unit={k === "iop" ? "mmHg" : ""} />}{change(key, v)}
-            {lines?.lines[key] && <Trend line={lines.lines[key]} eye={key.slice(-2) as "od" | "os"} label={label} treatments={given(key).filter((t) => t.done_on >= lines.since).reverse().map((t) => `${what(t)} (${dateWords(t.done_on)})`)} />}</div>; })}</div></div>)}
+          return <div key={k}><span className="k">{label}</span>{missing(v) ? NR : <Value v={String(v)} unit={k === "iop" ? "mmHg" : ""} />}{change(key, v)}{missing(v) && lines?.lines[key]?.last && <small className="chg">last {lines.lines[key].last.v} · {dateWords(lines.lines[key].last.date)}</small>}</div>; })}
+          {shown.map(([k, label]) => { const key = `${k}_${eye.toLowerCase()}`, line = lines?.lines[key];
+            return line && <Trend key={key} line={line} eye={eye.toLowerCase() as "od" | "os"} label={label} kind={shown.length > 2 && k !== "iop" ? label.slice(-2) : undefined}
+              treatments={given(key).filter((t) => t.done_on >= line.first.date).reverse().map((t) => `${what(t)} (${dateWords(t.done_on)})`)} />; })}</div></div>)}
     </section>
     <p className="facts" data-testid="facts">
       {base && <span>Compared with {dateWords(base)}</span>}
-      {lines && <span data-testid="trend-key">Lines since {dateWords(lines.since)}{drawn.some(([, l]) => l.marks.length) && <> · <i className="given" aria-hidden="true" /> treatment</>}{drawn.some(([k]) => k.startsWith("va")) && " · vision: up is better"}{drawn.some(([, l]) => l.runs.flat().some((p) => p.amended)) && " · hollow dot: note amended later"}</span>}
+      {lines && <span data-testid="trend-key">Lines since {dateWords(lines.since)}{drawn.some(([, l]) => l.marks.length) && <> · <i className="given" aria-hidden="true" /> treatment</>}{drawn.some(([k]) => k.startsWith("va")) && " · vision: up is better"}{drawn.some(([, l]) => l.runs.length > 1 || l.last) && " · gap: not measured"}{drawn.some(([, l]) => l.runs.flat().some((p) => p.amended)) && " · hollow dot, *: note amended later"}</span>}
       <span>Pupils: {pupils}</span><span>Dilated: {f.dilation_time ? clock(f.dilation_time) : NR}</span>
       {!enc.intake_done_at && <span className="missing" data-testid="intake-missing">Not finished by the technician: blank means not measured, never normal.</span>}
       {el && !el.active && <span className="bad">Insurance not active, checked {dateWords(el.checked_at)}</span>}

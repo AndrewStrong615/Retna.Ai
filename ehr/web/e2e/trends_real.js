@@ -68,9 +68,9 @@ async function signIn(browser, seeded) {
   const open = async (id) => { await doc.goto(`${WEB}/visit?id=${id}`); await doc.waitForSelector('[data-testid=strip]'); };
   // it reaches the physician at every size: nothing cut off, nothing on top of something else
   const everySize = async (who) => {
-  for (const [name, w, h] of [['desktop', 1440, 900], ['ipad_landscape', 1180, 820], ['ipad_upright', 820, 1180], ['narrow', 700, 900]]) {
+  for (const [name, w, h] of [['desktop', 1440, 900], ['ipad_landscape', 1180, 820], ['ipad_upright', 820, 1180], ['narrow', 700, 900], ['phone', 390, 844]]) {
     await doc.setViewportSize({ width: w, height: h }); await doc.waitForTimeout(200);
-    const bad = await doc.locator('.eyecard').evaluateAll((cards) => cards.flatMap((c) => { const box = c.getBoundingClientRect(), t = [...c.querySelectorAll('.v, small, .trend span')].filter((e) => e.textContent).map((e) => [e.textContent, e.getBoundingClientRect()]);
+    const bad = await doc.locator('.eyecard').evaluateAll((cards) => cards.flatMap((c) => { const box = c.getBoundingClientRect(), t = [...c.querySelectorAll('.k, .v, small, .trend span')].filter((e) => e.textContent).map((e) => [e.textContent, e.getBoundingClientRect()]);
       return [...t.filter(([, r]) => r.left < box.left || r.right > box.right + 0.5 || r.bottom > box.bottom).map(([x]) => 'outside: ' + x),
         ...t.flatMap(([x, a], i) => t.slice(i + 1).filter(([, b]) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 2 && b.top < a.bottom - 2).map(([y]) => `${x} on ${y}`))]; }));
     check(bad.length === 0, `${who} ${name}: no number is cut off or covered ${bad.join('; ')}`);
@@ -100,7 +100,7 @@ async function signIn(browser, seeded) {
   await open(now);
   check(/20 \(.*, note amended later\)/.test(await say('pressure', 'od')) && await n(line('pressure', 'od'), '.pt.open') === 1 && /hollow dot/.test(await doc.locator('[data-testid=trend-key]').innerText()), 'a visit amended later is a hollow dot');
   // ---- the earlier visit, opened again, knows nothing of the later ones; two values are no line
-  await open(amended); check(await n(doc, '.trend') === 3 && await n(line('pressure', 'os'), '.pt') === 0 && /, 20 \(this visit\)/.test(await say('pressure', 'od')), 'an earlier visit is drawn as it stood then');
+  await open(amended); check(await n(doc, '.trend') === 3 && await n(line('pressure', 'os'), '.pt') === 0 && /, 20 \(this visit, note amended later\)/.test(await say('pressure', 'od')), 'an earlier visit is drawn as it stood then');
 
   // ---- wet AMD: vision falls and comes back, injections marked at their visits, long values
   const A = await patient('Amos'), a = (days, va, iop, done) => visit(A, days, { va_sc_od: '20/100 -2', va_sc_os: va, va_cc_os: va, iop_od: 15, iop_os: iop }, done);
@@ -108,8 +108,18 @@ async function signIn(browser, seeded) {
     await a(d, va, iop); await api(`/patients/${A}/treatments`, { token: tech, body: { name: 'Intravitreal injection', drug: 'aflibercept (Eylea)', eye: 'OS', done_on: ago(d) } }); }
   await open(await a(0, 'CF 3 FT', 16, false));
   check(await n(line('pressure', 'os'), '.given') === 7 && await line('pressure', 'os').locator('.far').innerText() === '38', 'seven injections marked, and the peak of 38 has its number');
-  check(/CF 3 FT \(this visit\)/.test(await say('vision-cc', 'os')) && await n(line('vision-sc', 'os'), 'svg') === 0 && await line('vision-sc', 'od').locator('.first').innerText() === '20/100', 'one line for vision: with correction where it was measured, otherwise without');
-  await everySize('amd');
+  check(/CF 3 FT \(this visit\)/.test(await say('vision-cc', 'os')) && await n(line('vision-sc', 'os'), 'svg') === 0 && await line('vision-sc', 'od').locator('.first').innerText() === 'sc 20/100', 'one line for vision: with correction where it was measured, otherwise without');
+  await everySize('amd'); await doc.setViewportSize({ width: 1440, height: 900 });
+
+  // ---- what a reviewer found (2026-12-22): a dangerous last value must be named when today is blank; a slip of the finger draws nothing; a corrected number carries its star
+  const B = await patient('Bela'), b = (days, od, va, done) => visit(B, days, { ...(od != null && { iop_od: od }), iop_os: 15, va_sc_od: va }, done);
+  const typo = await b(150, 61, '20/20'); await b(120, 16, '20/00'); await b(90, 17, '20/40'); await b(60, 16, '20/40'); await b(30, 45, 'HM');
+  await api(`/encounters/${typo}/amend`, { token: prov, body: { text: 'Pressure OD was 16, typing error.' } });
+  await open(await visit(B, 0, { iop_os: 15 }, false));
+  const strip = await doc.locator('[data-testid=strip]').innerText();
+  check(/last 45 · /.test(strip) && /61\*/.test(strip) && /gap: not measured.*\*: note amended later/.test(await doc.locator('[data-testid=trend-key]').innerText()), 'not measured today: the last pressure is named, a number amended later has its star');
+  check(!/NaN/.test(await doc.locator('[data-testid=strip]').innerHTML()) && await n(line('vision-sc', 'od'), '.pt:not(.open)') === 4 && /20\/00/.test(await say('vision-sc', 'od')) && /last HM · /.test(strip), 'an impossible vision is a gap, said in words');
+  await everySize('today_blank'); await doc.setViewportSize({ width: 1440, height: 900 });
 
   // ---- a first visit has no line and no word about lines
   await open(await visit(await patient('Nora'), 0, { iop_od: 15, iop_os: 15 }, false));
