@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { DEMO, errText, link, role } from "@/lib/api";
 import { getImaging } from "@/lib/encounter/adapter";
 import { Modal } from "./Modal";
-import { ScanReads, SCANS_CHANGED, useScanWords } from "@/components/ScanReads";
+import { ScanReads, useScanWords } from "@/components/ScanReads";
 import type { Note } from "@/lib/encounter/model";
 import { useReturn } from "@/lib/useReturn";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, studyKey, useLinks } from "@/components/Imaging";
@@ -35,7 +35,7 @@ export function EncounterImaging({ patientId, encounterId, note, editable }: { p
   }, [patientId]);   // eslint-disable-line react-hooks/exhaustive-deps
   const { w, err: werr, load: loadWords } = useScanWords(encounterId, !DEMO && role() === "provider", `${note?.draft_version ?? ""}${editable}`);
   const reload = () => Promise.all([load(), loadWords()]);
-  useReturn(() => { if (!DEMO) void reload().then(() => window.dispatchEvent(new Event(SCANS_CHANGED))); });   // the technician may have added a scan meanwhile
+  useReturn(() => { if (!DEMO) void reload(); });   // the technician may have added a scan meanwhile
   if (DEMO) return <section className="imaging"><h2>Imaging</h2><p className="muted">Imaging needs the real server; it is not part of the browser demo.</p></section>;
   const unread = new Set((w?.studies ?? []).map((s) => s.study_id));      // shown on top, so not a second time in the list
   const treated = editable && note ? [...new Set(note.billing.procedures.flatMap((p) => (p.modifiers ?? []).flatMap((m) => ({ RT: ["OD"], LT: ["OS"], "50": ["OD", "OS"] } as Record<string, string[]>)[m] ?? [])))] : undefined;

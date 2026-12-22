@@ -12,6 +12,7 @@ import { doneToday, drugsOpen } from "@/lib/encounter/treatments";
 import { claimCodes } from "@/lib/encounter/model";
 import { DrugQuestion, setTreatment } from "@/components/Treatments";
 import { EyeB } from "./Header";
+import { ScanHint } from "./ScanHint";
 import "./signing.css";
 import { medList, type MedList } from "@/lib/encounter/adapter";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
@@ -177,6 +178,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
             <dt>Follow-up</dt><dd>{n.follow_up || <span className="muted">none set</span>}{fu.length > 0 && <div className="muted small">Completes: {fu.map((x: any) => x.reason || "follow-up").join(", ")}</div>}</dd>
             <dt>Codes</dt><dd data-testid="sum-codes"><b className="code">{claimCodes(n.billing).join(" · ")}</b></dd>
           </dl>
+          <ScanHint encounterId={w.enc.encounter_id} onGo={() => setDlg(false)} />
           <div className="again" data-tablast><button className="link" aria-expanded={words} onClick={() => setWords(!words)} data-testid="sum-words">{words ? "Hide" : "Show"} assessment and plan</button>
             {words && <><p><b>Assessment:</b> {n.findings.assessment_text}</p><p><b>Plan:</b> {n.findings.plan_text || "none"}</p></>}</div>
           {r.recheck.length > 0 && <p className="muted small">The server will re-check {r.recheck.length} earlier problem{r.recheck.length > 1 ? "s" : ""}.</p>}

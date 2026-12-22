@@ -14,7 +14,7 @@ import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks } from "@/compo
 import "./scans.css";
 
 export type Scans = { encounter_id: string; draft_version: number | null; mine: boolean; status: string; patient_id: string; date_of_service: string; treated: string[]; studies: ScanWords[] };
-export const SCANS_CHANGED = "aetheris:scans";   // told to components/encounter/ScanHint.tsx
+export const SCANS_CHANGED = "aetheris:scans";   // unreadScans has a new count: heard by components/encounter/ScanHint.tsx
 export const getScanWords = (encounterId: string) => api<Scans>(`/encounters/${encounterId}/scan-words`);
 const stored = (s: any) => s.instances.filter((i: any) => i.status === "stored");
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -28,9 +28,10 @@ type Kept = { text?: string; from?: string; revision?: number; old?: number; ref
 const kept = new Map<string, Kept>();
 const done = new Map<string, number>();          // saved here, for this set of pictures: gone from the list even when the list cannot be fetched again
 let saving = false;
+export const unreadScans = new Map<string, number>();       // visit -> its scans nobody has read, for the signing window
 // Typed words that are not saved, or a save still on its way: every way off the page asks first, also while the panel is closed.
 const typed = (k: Kept) => k.text !== undefined && k.from === undefined && !!k.text.trim();
-const unsaved = () => saving || [...kept.values()].some(typed);
+export const unsaved = () => saving || [...kept.values()].some(typed);
 if (typeof window !== "undefined") {
   addEventListener("beforeunload", (e) => { if (unsaved() && !leaveAgreed()) e.preventDefault(); });
   askBeforeLeaving(() => !unsaved() || confirm(saving ? "Your reads are still being saved. Leave anyway?" : "A read you typed for a scan is not saved. Leave without saving it?"));
@@ -42,7 +43,7 @@ export function useScanWords(encounterId: string, on: boolean, again?: unknown) 
   const load = async () => {
     if (!on) return;
     const mine = ++seq.current;
-    try { const x = await getScanWords(encounterId); if (mine === seq.current) { setW(x); setErr(""); } }
+    try { const x = await getScanWords(encounterId); if (mine === seq.current) { setW(x); setErr(""); unreadScans.set(encounterId, x.studies.length); window.dispatchEvent(new Event(SCANS_CHANGED)); } }
     catch (x) { if (mine === seq.current) setErr(errText(x)); }
   };
   useEffect(() => { void load(); return () => { seq.current++; }; }, [encounterId, on, again]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -106,7 +107,6 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
     setMsg(n ? `${plural(n, "read")} saved.` : "");
     await reload();
     setBusy(false); saving = false;
-    window.dispatchEvent(new Event(SCANS_CHANGED));
   }
   return (
     <div className="scans" data-testid="scan-reads">

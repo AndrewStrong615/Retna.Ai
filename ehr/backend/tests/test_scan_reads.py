@@ -29,8 +29,6 @@ def boxes(text, studies=ALL, findings=None, **draft):
     for o in scan_reads.offers(studies, text, f, {"findings": f, **draft}):
         if o["pick"] == "said":
             out[o["study_id"]] = ". ".join(o["said"])
-        elif o["pick"] == "exam":
-            out[o["study_id"]] = "exam: " + ", ".join(x["text"] for x in o["exam"])
     return out
 
 
@@ -95,14 +93,44 @@ def test_missing_pieces_of_a_draft_are_no_error():
     assert all(o["pick"] is None for o in scan_reads.offers(ALL, None, None, {"findings": None, "evidence": [{"field": "macula_od", "quote": None}], "review": None}))
 
 
-def test_an_exam_that_is_no_scan_result_or_was_followed_by_more_is_not_filled_in():
-    f = {"macula_os": "no view through dense cataract"}
-    assert boxes("OCT macula done OS.", S("mL"), f) == {}
-    f = {"macula_os": "flat"}
-    for t in ("OCT macula OS done, not read yet.", "OCT macula done OS. Poor signal on the scan.", "OCT macula OS done. The scan is of the wrong eye.", "Risks of OCT macula discussed.",
-              "OCT macula done today, see report.", "OCT macula done today both eyes. Results pending.", "OCT macula done today. Not quite right on the left.", "OCT macula OS done. Dense cataract, limited view.",
-              "OCT macula done today. Assessment: macular edema left eye.", "OCT macula done today. Assessment: edema seen on today's scan.", "OCT macula OS done. Subretinal fluid nasally."):
-        assert boxes(t, S("mL"), f) == {}, t
+def test_an_exam_finding_is_a_button_and_never_stands_in_the_box():
+    """The third reviewer: "Macula flat OU. OCT macula done today. Assessment: DME left eye." put "flat" under the scan that shows the edema."""
+    f = {"macula_od": "flat", "macula_os": "flat"}
+    for t in ("Macula flat OU. OCT macula done today both eyes.", "Macula flat OU. OCT macula done today. Assessment: DME left eye. Plan: Avastin left eye.", "The scan shows new fluid in the left eye. Macula flat OU. OCT macula done today OU."):
+        got = scan_reads.offers(S("mR", "mL"), t, f, {"findings": f})
+        assert all(o["pick"] is None and o["exam"][0]["text"] == "flat" for o in got), t
+
+
+@pytest.mark.parametrize("text", [
+    # an adjective of the second eye must not end the first one's words
+    "OCT macula right eye dry and worsening left eye edema.", "OCT macula OD normal and decreased OS edema.", "OCT macula right eye normal and subretinal left eye fluid.", "HVF OD full and worsening OS arcuate defect.",
+    "OCT nerve right eye normal and inferior left eye thinning.",
+    # the field test at the chair is not the machine's
+    "Pupils equal, no APD. Visual field: full both eyes. Motility full.", "Pressure 14. Visual field: OD full, OS full. Pupils normal.", "Visual field today full both eyes. Pupils equal.", "Visual field: loss temporally OS.",
+    # an earlier scan told in the present tense
+    "At presentation vision was 20/200 in the left eye. OCT macula left eye subretinal fluid. Vision today is 20/40. Pressure 14.", "She went to the emergency room on Sunday. OCT macula OS subretinal fluid. Vision here 20/50.",
+    "Report from Wills Eye reviewed. OCT macula OS dry. Vision 20/40.", "Dr. Lee found a macular hole. OCT macula OS full thickness hole. Vision here is 20/80.", "OCT macula OS subretinal fluid. Vision then 20/80. Vision now 20/30. Lens clear.",
+    "At diagnosis pressure was 32. OCT nerve OD inferior thinning. Pressure today 14.",
+    # corrected after the assessment
+    *(f"OCT macula OS dry. Lens clear. Assessment: wet AMD OS. Plan: Eylea OS. {x}" for x in ("Change dry to trace fluid.", "Switch OD and OS.", "Eyes are reversed.", "The left macula has fluid.", "Left macula was not dry.",
+      "There is trace fluid temporally on the left.", "Add trace fluid temporally on the left.", "Addendum, trace fluid left eye.", "Amend the left eye to trace fluid.", "Replace dry with wet.", "That should have been the right.")),
+    # the result stands in a sentence about something else, or in a plan
+    "OCT macula OS dry. Vision 20/60, new subretinal fluid temporally.", "OCT macula OD dry. Lens clear, fluid is left eye.", "OCT macula OS stable. Vitreous pulling, new traction OS.", "OCT macula OS dry. Observe the new pocket temporally.",
+    "OCT macula OS dry. Repeat the scan today, she blinked.", "OCT macula OS dry. Dense cataract degrades quality.",
+    # an order or a billing line with its reason; a question
+    "I ordered some testing. OCT macula both eyes, edema. Vision 20/40.", "Billing for today. OCT macula both eyes, macular edema. Eylea left eye.", "Assessment: diabetes. OCT macula today both eyes, edema.",
+    "OCT macula OS any fluid.", "OCT macula OS is there fluid.", "OCT macula OS dry, or fluid."])
+def test_what_the_third_reviewer_still_got_in(text):
+    assert boxes(text) == {}
+
+
+@pytest.mark.parametrize("text, want", [
+    ("OCT macula left eye dry. Six weeks.", {"mL": "OCT macula left eye dry"}), ("OCT macula left eye dry. Risks and benefits discussed. She agrees. Return in 5 weeks.", {"mL": "OCT macula left eye dry"}),
+    ("OCT macula was done today and shows drusen without fluid in both eyes.", {"mR": "OCT macula was done today and shows drusen without fluid in both eyes", "mL": "OCT macula was done today and shows drusen without fluid in both eyes"}),
+    ("Visual field OD superior arcuate defect.", {"fR": "Visual field OD superior arcuate defect"}), ("OCT macula OD hole closed, much improved.", {"mR": "OCT macula OD hole closed, much improved"}),
+    ("OCT macula OS trace fluid. Assessment: wet AMD OS with trace fluid. Dry AMD OD. Plan: Eylea OS. 4 weeks.", {"mL": "OCT macula OS trace fluid"})])
+def test_ordinary_wordings_that_gave_nothing_before(text, want):
+    assert boxes(text) == want
 
 
 def test_words_that_cannot_be_placed_are_a_button_and_never_for_the_eye_they_do_not_name():
@@ -124,19 +152,7 @@ def test_two_scans_of_one_kind_and_eye_are_not_guessed():
     assert boxes("OCT macula shows no fluid.", S("mB")) == {"mB": "OCT macula shows no fluid"}
 
 
-EXAM = {"macula_od": "dry, few drusen", "macula_os": "trace subretinal fluid, less than last time"}
-VISIT = "Macula OS trace subretinal fluid, less than last time. Macula OD dry, few drusen. OCT macula done today both eyes. Inject Eylea left eye today. Assessment: wet AMD OS."
-
-
-def test_the_exam_of_the_same_part_and_eye_stands_in_when_the_scan_was_only_said_to_be_done():
-    assert boxes(VISIT, findings=EXAM) == {"mR": "exam: dry, few drusen", "mL": "exam: trace subretinal fluid, less than last time"}
-    assert boxes("OCT macula right eye done.", findings=EXAM) == {"mR": "exam: dry, few drusen"}
-    assert boxes("OCT macula both eyes in 4 weeks.", findings=EXAM) == {}
-    assert boxes("OCT macula was dry in the right eye in March. OCT macula done today.", findings=EXAM) == {}      # a result was said that was not understood
-    assert boxes("OCT nerve done today both eyes.", findings={"optic_nerve_od": "0.3", "optic_nerve_os": "0.3"}) == {}
-    held = [{"kind": "laterality", "field": "macula_os", "message": "which eye?"}]
-    assert boxes(VISIT, findings=EXAM, review=held) == {"mR": "exam: dry, few drusen"}
-    assert boxes(VISIT, findings=EXAM, evidence=[{"field": "macula_os", "quote": "Macula OD dry"}]) == {"mR": "exam: dry, few drusen"}
+VISIT = "OCT macula right eye dry, few drusen. OCT macula left eye trace subretinal fluid, less than last time. Inject Eylea left eye today. Assessment: wet AMD OS."
 
 
 # ---------- the route ----------
@@ -172,9 +188,9 @@ def test_route_offers_the_words_saves_nothing_and_drops_what_is_read(env, h, ada
 
 
 def test_route_follows_the_physicians_own_corrections(env, h, ada):
-    c, eid, ids, note = day(env, h, ada)
+    c, eid, ids, note = day(env, h, ada, "Macula OS trace subretinal fluid. OCT macula done today both eyes. Assessment: wet AMD OS.")
     _, got = words(c, h, eid)
-    assert got[ids["OS"]]["pick"] == "exam" and "subretinal" in got[ids["OS"]]["exam"][0]["text"]
+    assert got[ids["OS"]]["pick"] is None and "subretinal" in got[ids["OS"]]["exam"][0]["text"]
     body = {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
     body["findings"] = {**body["findings"], "macula_os": "large subretinal hemorrhage"}
     r = sign_confirming(c, h["provider"], eid, body)                                              # confirms the review's questions: this test is about the words
