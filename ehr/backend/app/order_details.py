@@ -217,6 +217,8 @@ def _hush(text: str) -> str:
 
 def issues(orders, transcript: str, plan: str) -> list[dict]:
     """plan: the note's plan and follow-up."""
+    if not orders:
+        return []
     out, taken = [], {}
     whole = transcript
     for a, b, _ in sr.superseded_regions(_hush(transcript)):      # "Refer to cornea. Sorry, I meant retina.": what was taken back was not asked for

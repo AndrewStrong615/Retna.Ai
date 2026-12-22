@@ -390,6 +390,12 @@ def test_review_is_fast_enough_to_be_invisible():
     for _ in range(20):
         scribe.review(r, text, {"iop_od": 15})
     assert (time.perf_counter() - t0) / 20 < 0.05      # a 30-paragraph dictation, well under 50 ms
+    full = draft({"cornea_od": "clear"}, {"cornea_od": "Cornea OD clear."}, meds=[scribe.MedDraft(name="timolol", eye="OD", sig="twice daily")],
+                 orders=[scribe.Order(kind="imaging", title="OCT macula", eye="OD")])
+    t0 = time.perf_counter()
+    for _ in range(20):
+        scribe.review(full, text, {"iop_od": 15})
+    assert (time.perf_counter() - t0) / 20 < 0.1       # with a medicine and an order the checks of their lists run too (65 ms on GitHub, 30 on a laptop)
 
 
 def test_value_that_drops_a_measurement_from_one_of_its_quotes():

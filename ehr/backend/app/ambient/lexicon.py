@@ -218,6 +218,7 @@ MEDS = [
     ("hydroxychloroquine", r"hydroxychloroquine|plaquenil"), ("prednisone", r"prednisone"), ("fish oil", r"fish oil|omega[- ]?3"),
 ]
 MED_RE = [(n, rx(rf"\b(?:{p})\b")) for n, p in MEDS]
+ANY_MED = rx("|".join(r.pattern for _, r in MED_RE))      # finds something exactly when one of them does: one search instead of eighty
 STOP_MED = rx(r"\b(stop(?:ped|ping)?|discontinue[d]?|d/c|hold (?:off|the)|no longer|quit|come off)\b")
 CONTINUE_MED = rx(r"\b(continue|keep (?:using|taking|on)|stay on|still (?:use|using|take|taking))\b")
 START_MED = rx(r"\b(start|begin|prescrib\w*|rx|add|try|use|put|i'?m (?:going to|gonna) (?:give|have)|we(?:'| wi)ll (?:start|try|put|use))\b")

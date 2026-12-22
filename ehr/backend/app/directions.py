@@ -308,6 +308,8 @@ def _missing(said: list[tuple], filed_text: str, seg: str, shared: bool, lines: 
 
 
 def _lost(meds, transcript: str) -> list[dict]:
+    if not meds:
+        return []
     from . import coverage                        # here, not at the top: coverage imports scribe_review, which calls this
     from .ambient.lexicon import MED_RE
     text = coverage.physician_words(transcript)
