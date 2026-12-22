@@ -755,8 +755,14 @@ DONE = re.compile(r"\b(did|taken|captured|acquired|performed|done|completed|give
 
 def in_plan(text: str, at: int) -> bool:
     """Is this place (the end of a clause) under a dictated "Plan:" heading? There, "OCT retina." is something wanted, not something done."""
-    start = max((m.start(1) for m in PLAN_LABEL.finditer(text) if m.start(1) <= at), default=None)
-    return start is not None and not any(start < m.end() <= at for m in OTHER_LABEL.finditer(text))
+    plans, others = _headings(text)
+    start = max((s for s in plans if s <= at), default=None)
+    return start is not None and not any(start < e <= at for e in others)
+
+
+@lru_cache(8)      # asked once per clause of the same dictation
+def _headings(text: str) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    return tuple(m.start(1) for m in PLAN_LABEL.finditer(text)), tuple(m.end() for m in OTHER_LABEL.finditer(text))
 
 
 # "performed without complication" is done; "can be done without pain" is not
