@@ -1044,11 +1044,11 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     for o in sorted(body.orders, key=lambda o: (o.kind, o.title)):   # sorted: two signings at once lock the same tasks in the same order
         soon = order_due(o.title, body.findings.plan_text, dos)
         kind = "referral" if o.kind == "referral" else "order"
-        # Ordered again while the first one is still open: that task stays, with its age (overlooked) and what the staff wrote. A title
+        # Ordered again while the first one is still open: that task stays, with its age (overlooked) and what the staff wrote, and a hold on it ends. A title
         # that names a time ("in 6 months") can be a second, later order, and one with a report filed is about to end: a new task.
         if not _NAMES_A_TIME.search(o.title) and conn.execute(
                 "UPDATE tasks SET detail = concat_ws(E'\n', detail, 'Ordered again on ' || current_date || '.'), urgent = urgent OR %s, "
-                "due_on = CASE WHEN %s THEN least(due_on, %s) ELSE due_on END WHERE patient_id = %s AND kind = %s "
+                "due_on = CASE WHEN %s THEN least(due_on, %s) WHEN due_on IS NOT NULL THEN least(due_on, current_date) END WHERE patient_id = %s AND kind = %s "
                 "AND eye IS NOT DISTINCT FROM %s AND rtrim(lower(title), ' .') = rtrim(lower(%s), ' .') "
                 "AND status = 'open' AND report_study_id IS NULL AND encounter_id IS DISTINCT FROM %s RETURNING 1",
                 (soon is not None, soon is not None, soon, pid, kind, o.eye, o.title[:300], encounter_id)).fetchall():
@@ -1193,7 +1193,7 @@ _N = r"(\d{1,2}|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twel
 _WITHIN = re.compile(rf"\bwithin (?:the next )?{_N}(?: ?(?:-|to|or) ?{_N})?[ -]?(day|week)s?\b|\bthis (week)\b|\bby (?:mon|tues|wednes|thurs|fri|satur|sun)(day)\b", re.IGNORECASE)
 # The whole title is one order for one later time: no comma, no return visit, nothing after the time. Anything else could be a symptom or a history.
 _LATER_ORDER = re.compile(rf"^(?!.*\b(?:return|rtc|see me|back|follow|last|past|none|not?|since|worse)\b)[^,;:.]* in {_N}(?: ?(?:-|to|or) ?{_N})?[ -]?(day|week|wk|month|mo|year|yr)s?\.?$", re.IGNORECASE)
-_NAMES_A_TIME = re.compile(r"\b(?:in|after|before|at|next|every|each|within|by|on|until|when|if|then|again|repeat|days?|weeks?|months?|years?|today|tomorrow)\b", re.IGNORECASE)
+_NAMES_A_TIME = re.compile(r"\b(?:in|after|before|at|next|every|each|within|by|on|until|when|if|then|again|repeat|days?|weeks?|months?|years?|today|tomorrow|q ?\d+ ?\w*|\d+ ?(?:d|w|m|y)|(?:\d+ ?)?(?:mo|wk|yr)s?|annual(?:ly)?|yearly|monthly|weekly|daily|pre|post|preop|postop|prior|following|later)\b", re.IGNORECASE)
 _UNIT_DAYS = {"day": 1, "week": 7, "wk": 7, "month": 30, "mo": 30, "year": 365, "yr": 365}
 
 

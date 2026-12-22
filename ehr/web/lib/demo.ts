@@ -199,7 +199,7 @@ const DX: [RegExp, Record<string, string>, string][] = [
   [/diabet/i, { NA: "E11.9", OD: "E11.9", OS: "E11.9", OU: "E11.9" }, "Type 2 diabetes without complications"],
 ];
 const MED = /\b(?:start|begin|prescribe|continue|rx)\s+([^,;]+?)\s+\b(OD|OS|OU)\b\s*([^,;]*)/i;
-const NAMES_A_TIME = /\b(?:in|after|before|at|next|every|each|within|by|on|until|when|if|then|again|repeat|days?|weeks?|months?|years?|today|tomorrow)\b/i;
+const NAMES_A_TIME = /\b(?:in|after|before|at|next|every|each|within|by|on|until|when|if|then|again|repeat|days?|weeks?|months?|years?|today|tomorrow|q ?\d+ ?\w*|\d+ ?(?:d|w|m|y)|(?:\d+ ?)?(?:mo|wk|yr)s?|annual(?:ly)?|yearly|monthly|weekly|daily|pre|post|preop|postop|prior|following|later)\b/i;
 const ORDER = /\b(?:order|schedule|get|obtain|refer)\b/i;
 const FOLLOW = /\b(?:return|follow[- ]?up|rtc|recheck|see (?:her|him|them|back))\b/i;
 const HEDGE = /\b(possibl[ey]|maybe|probabl[ey]|questionabl[ey]|i think|not sure|unclear|r\/o|rule out|cannot rule out|vs\.?|versus)\b|\?/i;
@@ -592,7 +592,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       const kind = o.kind === "referral" ? "referral" : "order", plain = (s: string) => s.toLowerCase().replace(/[ .]+$/, ""), soon = isUrgent(o.title) ? enc(p[1]).date_of_service : null;
       // ordered again while the first one is still open: that task stays; a title that names a time can be a second, later order (as in the API)
       const old = NAMES_A_TIME.test(o.title) ? [] : db.tasks.filter((t) => t.status === "open" && t.patient_id === pid && t.kind === kind && t.eye === o.eye && plain(t.title) === plain(o.title) && t.encounter_id !== p[1]);
-      for (const t of old) Object.assign(t, { detail: [t.detail, `Ordered again on ${today()}.`].filter(Boolean).join("\n"), urgent: t.urgent || !!soon, due_on: soon && (!t.due_on || soon < t.due_on) ? soon : t.due_on });
+      for (const t of old) Object.assign(t, { detail: [t.detail, `Ordered again on ${today()}.`].filter(Boolean).join("\n"), urgent: t.urgent || !!soon, due_on: t.due_on ? [t.due_on, soon ?? today()].sort()[0] : soon });
       if (!old.length) task(db, pid, p[1], kind, o.title, o.eye, kind === "referral" ? "frontdesk" : "technician", soon, null, !!soon);
     }
     const due = recallDue(body.follow_up, enc(p[1]).date_of_service) ?? recallDue(body.findings.plan_text, enc(p[1]).date_of_service);

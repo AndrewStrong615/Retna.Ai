@@ -1,6 +1,9 @@
 """What a full clinic day showed (2026-12-22): work one signed visit pushes onto the next person."""
 import datetime as dt
 
+import pytest
+
+from app import main
 from tests.test_integrity import h, new_visit, owner_rows, sign  # noqa: F401
 from tests.test_phase1 import env, pytestmark  # noqa: F401
 from tests.test_task_outcomes import close, open_tasks
@@ -39,7 +42,7 @@ def test_an_order_repeated_while_open_stays_one_task_with_its_age_and_story(env,
     aged(env, ref, 200)
     again(env, h, pid)
     now = open_tasks(env, h, "technician", pid, "order")   # exactly one is open
-    assert now["task_id"] == old["task_id"] and now["due_on"] == day and not now["urgent"]
+    assert now["task_id"] == old["task_id"] and now["due_on"] == str(dt.date.today()) and not now["urgent"]   # the hold ends
     assert "machine down" in now["detail"] and now["detail"].endswith(f"Ordered again on {dt.date.today()}.")
     late = env["client"].get("/tasks/overlooked", headers=h["provider"]).json()   # ordering it again does not hide that nobody did it
     assert [t["task_id"] for t in late if t["patient_id"] == pid] == [ref["task_id"]]
@@ -85,3 +88,10 @@ def test_a_claim_with_inactive_insurance_waits_for_the_biller(env, h):
     # checked again, active now: the next claim goes on by itself
     env["client"].post(f"/patients/{pid}/eligibility", headers=h["frontdesk"])
     assert not any("insurance" in x for x in again(env, h, pid)["claim_review"])
+
+
+@pytest.mark.parametrize("title,time", [("OCT macula OU", False), ("HVF 24-2 OU", False), ("Refer to cornea OD", False), ("OCT macula OU 6 mo", True),
+                                        ("OCT macula OU q6mo", True), ("OCT macula OU post-op", True), ("Visual field OU annually", True),
+                                        ("OCT macula OU 3 months", True), ("OCT OU 6m", True)])
+def test_which_titles_name_a_time(title, time):
+    assert bool(main._NAMES_A_TIME.search(title)) == time
