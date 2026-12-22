@@ -78,7 +78,7 @@ export default function Tasks() {
         <p className="muted sm">Taken, sent or filed outside a visit, or left unread when their visit was signed. Each stays here until a physician records a read.</p>
         <div className="qlist">{some.map((s) => (
           <div key={s.study_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{KINDS[s.kind] ?? s.kind}</b> {EYE(s.eye)}
-            <div className="m"><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${s.patient_id}`)}>{s.last_name}, {s.first_name}</a> · {s.signed_visit ? `visit of ${day(s.signed_visit)}, signed without a read` : `filed ${day(s.created_at)}`}{s.read_outdated_at ? " · images changed after the read" : ""}{s.description ? ` · ${s.description}` : ""}{s.note ? `: ${s.note}` : ""}</div></div>
+            <div className="m"><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${s.patient_id}`)}>{s.last_name}, {s.first_name}</a> · {s.signed_visit ? `visit of ${day(s.signed_visit)}${s.read_outdated_at ? "" : ", signed without a read"}` : `filed ${day(s.created_at)}`}{s.read_outdated_at ? " · images changed after the read" : ""}{s.description ? ` · ${s.description}` : ""}{s.note ? `: ${s.note}` : ""}</div></div>
             <div className="r">{s.urgent && <span className="pill bad">urgent</span>}<button className="primary mini" aria-label={`Read ${KINDS[s.kind] ?? s.kind} ${s.eye} of ${s.last_name}, ${s.first_name}`} onClick={() => go(`/imaging?id=${s.study_id}`)}>Read</button></div></div>))}</div>
       </section>;
   const silent = (some: any[], title: string) => some.length > 0 && <section aria-label={title} data-testid="overlooked" style={{ marginBottom: 26 }}>

@@ -627,6 +627,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   visit after 6 pm in Chicago got tomorrow's date of service, on the claim too. Tests' demo clinics are UTC (`tests/conftest.py`). `tests/test_clinic_day.py`.
   Late reads (2026-12-22, migration 025): a visit can be signed with unread images; `GET /imaging/unread` then lists them (`signed_visit`) and the DB allows
   exactly one first read after signing (`study_locked`), shown as "after signing" (`read_after_signing`); all else of the signed visit stays frozen.
+  Withdrawn images (2026-12-22, migration 029): `/imaging/instances/{id}/remove` on a signed visit (provider only) sets `withdrawn`: final, no link serves it,
+  file kept, note untouched, provider task; a read made on it goes out of date and is redone (or the study closed without a read) after signing.
+  `released` (migration 030): a study whose last image is gone no longer holds its DICOM/accession numbers, so the file can be filed for the right patient.
   Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
   /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
   from the visit date, not a late signature. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.

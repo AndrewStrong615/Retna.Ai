@@ -224,7 +224,8 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   value that differs from the technician's is a contradiction; an assessment is required. The signed note stores each
   finding's source (dictation with its quote, chart, or physician) and every correction. In the database (triggers, migrations 005-006),
   nothing of a signed visit changes: findings, glasses/contact Rx, imaging studies and their reads (no insert, update
-  or delete; one exception, migration 025: the first read of images nobody had read), the encounter row (only signed -> billed), and its notes (only amendments). A claim's codes and charges
+  or delete; two exceptions: the first read of images nobody had read, migration 025, and an image filed in error may be
+  withdrawn, migration 029), the encounter row (only signed -> billed), and its notes (only amendments). A claim's codes and charges
   are fixed when it is created. A physician's code changes from the reviewed draft, malformed codes and an eye
   procedure without a diagnosis for that eye go to the biller (or are refused); unknown fields are refused.
 - **Billing worker**: the claim row is locked while it is submitted, so a job queued twice is sent once; only a
@@ -344,6 +345,13 @@ replacement is refused with 409). The successor becomes 'stored' only in the tra
 'stored' to 'replaced'; if the original was removed or replaced meanwhile, the new file is marked failed, its objects
 are queued for deletion, the API answers 409 saying so, and no "replaced by" audit row is written (the database also
 refuses to store a replacement whose original is not 'replaced').
+
+An image filed in error and found after signing (migration 029): a provider withdraws it (`POST /imaging/instances/{id}/remove`,
+reason required). `withdrawn` is final: no link serves it, the file is kept (the signed note may rest on it), the signed note
+does not change, and a provider task asks to check the note. A read made on it goes out of date and the study returns to the
+list of images to read: the images left are read again, or the study is closed without a read. Once a
+study's last image, or the last image of its scan, is removed or withdrawn, the study no longer holds its DICOM and accession numbers (`released`, migration
+030), so the same file can be uploaded to the right patient, with the usual name and birth date check.
 
 Reads (interpretations) and changing images: every read is kept in `imaging_reads` (append-only, with the ids of the
 images stored when it was recorded). When a study's images change after its read (an image stored, replaced or

@@ -361,8 +361,9 @@ def test_signed_visit_images_are_locked(env, h, ada):
     owner(env, "UPDATE encounters SET status = 'signed', signed_at = now() WHERE encounter_id = %s", (eid,))
     notes_before = owner(env, "SELECT count(*), coalesce(max(version), 0) FROM notes WHERE encounter_id = %s", (eid,))
     assert up(c, h, s["study_id"], png(42), "image/png", eye="OD").status_code == 409
-    assert c.post(f"/imaging/instances/{i['instance_id']}/remove", headers=h["provider"],
-                  json={"reason": "entered in error"}).status_code == 409
+    with pytest.raises(psycopg.errors.CheckViolation):      # never deleted (only withdrawn: test_imaging_reads.py)
+        owner(env, "UPDATE imaging_instances SET status = 'deleted', removed_reason = 'entered in error', removed_at = now(), "
+                   "removed_by = created_by WHERE instance_id = %s", (i["instance_id"],))
     assert up(c, h, s["study_id"], png(43), "image/png", eye="OD", replaces=i["instance_id"]).status_code == 409
     assert c.post(f"/patients/{ada}/imaging", headers=h["technician"],
                   json={"kind": "fundus_photo", "eye": "OD", "encounter_id": eid}).status_code == 409
@@ -518,7 +519,7 @@ def test_s3_backend_with_moto(env, h, ada):
             assert client.list_objects_v2(Bucket="aetheris-imaging-test").get("KeyCount") == 0
             # an unreachable store: 503, never a silent local copy
             client.delete_bucket(Bucket="aetheris-imaging-test")
-            r = up(c, h, sid, png(71), "image/png", eye="OD")
+            r = up(c, h, study(c, h, ada)["study_id"], png(71), "image/png", eye="OD")
             assert r.status_code == 503
         finally:
             storage.use(old)

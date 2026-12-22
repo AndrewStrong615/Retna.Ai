@@ -4,7 +4,7 @@
 // server (GET /patients/{id}/imaging); images load through short-lived signed links (POST .../links), so each view is
 // authorized and audited by the server. Nothing here interprets an image: "not read" stays until a provider reads it.
 import { useEffect, useState } from "react";
-import { api, DEMO, errText, link } from "@/lib/api";
+import { api, DEMO, errText, link, role } from "@/lib/api";
 import { Msg } from "@/components/Shell";
 import { CLOSED } from "@/components/CancelVisit";
 
@@ -48,6 +48,7 @@ export function ImageTile({ i, urls, get, big }: { i: any; urls: Record<string, 
   useEffect(() => { if (!l && (i.status === "stored" || i.status === "replaced")) get(i.instance_id); }, [i.instance_id]);
   const fileGone = i.file_deletion === "done" ? "file deleted from storage" : i.file_deletion === "pending" ? "file deletion from storage pending (retried automatically)" : null;
   if (i.status === "deleted") return <div className="tile gone">Removed {when(i.removed_at)}: {i.removed_reason}{fileGone && <div className={i.file_deletion === "pending" ? "src warn" : "src"}>{fileGone}</div>}</div>;
+  if (i.status === "withdrawn") return <div className="tile gone">Withdrawn {when(i.removed_at)}: {i.removed_reason}<div className="src">Filed in error on a signed visit. Nobody can open it; the file is kept with the visit.</div></div>;
   if (i.status === "failed") return <div className="tile gone bad">Upload failed: {i.failure}{i.file_deletion === "pending" && <div className="src warn">{fileGone}</div>}</div>;
   if (i.status === "uploading") return <div className="tile gone warn">Uploading...</div>;
   return (
@@ -67,14 +68,14 @@ export function ImageTile({ i, urls, get, big }: { i: any; urls: Record<string, 
     </figure>);
 }
 
-export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact }: { pid: string; encounterId?: string; canUpload: boolean; canRemove?: boolean; compact?: boolean }) {
+export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, changed }: { pid: string; encounterId?: string; changed?: () => void; canUpload: boolean; canRemove?: boolean; compact?: boolean }) {
   const [d, setD] = useState<any>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [pick, setPick] = useState<string[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [form, setForm] = useState<any>(null);
   const { urls, get } = useLinks();
-  const load = () => api(`/patients/${pid}/imaging`).then(setD).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+  const load = () => api(`/patients/${pid}/imaging`).then((x) => { setD(x); return true; }).catch((x) => { setMsg({ text: errText(x), cls: "bad" }); return false; });
   useEffect(() => { if (pid && !DEMO) load(); }, [pid]);
 
   if (DEMO) return <><h3>Imaging</h3><p className="muted">Imaging needs the real server (image storage); it is not part of this browser demo.</p></>;
@@ -86,12 +87,14 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact }
   // On the visit screen: this visit's studies first, then the rest newest first (the server's order).
   const studies = encounterId ? [...d.studies.filter((s: any) => s.encounter_id === encounterId), ...d.studies.filter((s: any) => s.encounter_id !== encounterId)] : d.studies;
 
-  async function remove(iid: string) {
-    const reason = prompt("Why is this image being removed? (e.g. wrong patient, wrong eye, unusable). It stays in the history.");
+  async function remove(iid: string, signed: boolean) {
+    const reason = prompt(signed ? "This visit is signed. Withdrawing hides the image from everyone for good; the file and your reason are kept, and the signed note does not change. Why is it being withdrawn? (e.g. wrong patient, wrong eye)" : "Why is this image being removed? (e.g. wrong patient, wrong eye, unusable). It stays in the history.");
     if (!reason) return;
     try {
       const r = await api(`/imaging/instances/${iid}/remove`, { body: { reason } });
-      setMsg({ text: r.message, cls: r.file_deletion === "done" ? "ok" : "warn" }); load();
+      changed?.();   // the page around this panel shows reads too
+      const fresh = await load();   // first the list without the picture, then the message that it is gone
+      setMsg(fresh ? { text: r.message, cls: r.file_deletion === "pending" ? "warn" : "ok" } : { text: `${r.message} This page could not refresh: reload it.`, cls: "warn" });
     }
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   }
@@ -108,7 +111,8 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact }
         done={(text) => { setForm(null); setMsg({ text, cls: "ok" }); load(); }} />}
       {studies.length === 0 && <p className="muted">No imaging studies for this patient.</p>}
       {studies.map((s: any) => {
-        const live = s.instances.filter((i: any) => i.status !== "deleted" && i.status !== "replaced");
+        const live = s.instances.filter((i: any) => !["deleted", "replaced", "withdrawn"].includes(i.status));
+        const signed = ["signed", "billed"].includes(s.encounter_status), canWithdraw = signed && role() === "provider";
         const [st, cls] = STATUS[s.status];
         return (
           <div key={s.study_id} className={"study" + (s.encounter_id && s.encounter_id === encounterId ? " current" : "")}>
@@ -133,9 +137,10 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact }
               {s.instances.filter((i: any) => i.status !== "replaced" || !compact).map((i: any) => (
                 <div key={i.instance_id}>
                   <ImageTile i={i} urls={urls} get={get} />
-                  {i.status === "stored" && <div className="row" style={{ gap: 4 }}>
-                    <label className="row" style={{ gap: 4 }}><input type="checkbox" checked={pick.includes(i.instance_id)} onChange={() => toggle(i.instance_id)} /> Compare</label>
-                    {canRemove && !CLOSED.includes(s.encounter_status) && <button className="link" onClick={() => remove(i.instance_id)}>Remove</button>}
+                  {(i.status === "stored" || i.status === "replaced") && <div className="row" style={{ gap: 4 }}>
+                    {i.status === "stored" && <label className="row" style={{ gap: 4 }}><input type="checkbox" checked={pick.includes(i.instance_id)} onChange={() => toggle(i.instance_id)} /> Compare</label>}
+                    {canRemove && !CLOSED.includes(s.encounter_status) && <button className="link" onClick={() => remove(i.instance_id, false)}>Remove</button>}
+                    {canRemove && canWithdraw && <button className="link" onClick={() => remove(i.instance_id, true)}>Withdraw: filed in error</button>}
                   </div>}
                 </div>))}
             </div>}
@@ -169,7 +174,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact }
 export const ReadPill = ({ s }: { s: any }) => s.read_status === "current" ? <span className="pill" title={s.interpretation}>read by {s.reviewed_by_name ?? "provider"}{s.read_after_signing && ` after signing, ${when(s.reviewed_at)}`}</span>
   : s.read_status === "outdated" ? <span className="pill bad" title={`${s.read_outdated_reason}. The earlier read is kept in the history.`}>read out of date: re-review needed</span>
     : s.read_status === "resolved_no_images" ? <span className="pill" title={s.no_images_reason}>no images left: closed without a read</span>
-      : <span className="pill warn">not read</span>;
+      : s.status === "removed" ? <span className="pill">no images left, never read</span> : <span className="pill warn">not read</span>;
 
 function ctypeOf(f: File) {
   if (f.type === "image/jpeg" || f.type === "image/png" || f.type === "application/dicom" || f.type === "application/pdf") return f.type;

@@ -63,7 +63,7 @@ async function apiLogin(seeded) {
 async function uiLogin(browser, seeded) {
   const email = own(seeded);
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 } })).newPage();
-  page.on('dialog', (d) => d.accept());
+  page.on('dialog', (d) => d.accept(d.type() === 'prompt' ? 'wrong patient (e2e)' : undefined));
   await page.goto(WEB + '/');
   await page.fill('input[autocomplete=username]', email);
   await page.fill('input[type=password]', PASSWORD);
@@ -230,6 +230,7 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     await api(`/imaging/${prior.study_id}/instances?eye=OD`, { token: tech, raw: fs.readFileSync(path.join(tmp, 'late.png')), type: 'image/png' });
     await page.click('button:has-text("Save read")');
     await page.waitForSelector('text=Your review was not saved');
+    await page.locator('.tiles.big > div').nth(2).waitFor();   // the page names the change first, then reloads the images
     const stale = await page.innerText('body');
     check(stale.includes('Image added') && await page.getByLabel('Read', { exact: true }).inputValue() === typed
       && await page.locator('.tiles.big > div').count() === 3,
@@ -324,6 +325,30 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     await page.goto(`${WEB}/patient?id=${A.patient_id}`);
     await page.waitForSelector('text=/read after signing, .*Drusen, no fluid/');
     console.log('ok  the chart says the read came after signing');
+
+    // 6g. that image turns out to be another patient's: the physician withdraws it from the signed visit
+    const unIid = sql(`SELECT instance_id FROM imaging_instances WHERE study_id = ${lit(un.study_id)}`)[0].instance_id;
+    const unl = await api(`/imaging/instances/${unIid}/links`, { method: 'POST', token: prov });
+    const card = page.locator('.imaging .study').filter({ has: page.locator(`a[href*="${un.study_id}"]`) });
+    await card.locator('button:has-text("Show images")').click();
+    await card.getByRole('button', { name: 'Withdraw: filed in error' }).click();
+    await page.waitForSelector('text=nobody can open this image any more');
+    check((await card.innerText()).includes('wrong patient (e2e)') && await card.locator('img').count() === 0, 'withdrawn: the reason is shown, the picture is not');
+    check((await fetch(WEB + '/api' + unl.view_url)).status === 404, "a withdrawn image's existing link no longer serves it");
+    await page.screenshot({ path: `${SHOTS}/imaging_withdrawn.png` });
+    await page.locator('text=Drusen, no fluid').waitFor({ state: 'detached' });   // the timeline beside it, without a reload
+    await page.goto(`${WEB}/patient?id=${A.patient_id}`);
+    await page.waitForSelector('text=read out of date: re-review needed');
+    check(!(await page.innerText('body')).includes('Drusen, no fluid'), "the chart no longer shows the wrong patient's read as this patient's");
+    await page.goto(`${WEB}/imaging?id=${un.study_id}`);
+    await page.waitForSelector('text=No images left: close without a read');
+    await page.screenshot({ path: `${SHOTS}/imaging_withdrawn_viewer.png` });
+    await page.getByLabel('Reason for closing without a read').fill("the only image was another patient's");
+    await page.click('button:has-text("Close study without a read")');
+    await page.waitForSelector('text=Study closed without a read.');
+    await page.goto(`${WEB}/tasks`);
+    await page.waitForSelector('text=Image withdrawn from a signed visit: check the note');
+    console.log('ok  the physicians get a task to check the signed note');
 
     // 7. removal: the record keeps the row, the file is deleted from storage and that is confirmed, links stop working
     const todayIid = sql(`SELECT i.instance_id FROM imaging_instances i JOIN imaging_studies s USING (study_id)
