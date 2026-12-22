@@ -2041,6 +2041,7 @@ def order_imaging(encounter_id: UUID, body: ImagingIn, user=Depends(auth.current
 class ReadIn(BaseModel):
     interpretation: required_text(1, 2000)   # trimmed, then checked: never blank (textcheck.py)
     image_revision: int = Field(ge=0)   # the image set the viewer showed (GET /imaging/{id} -> image_revision)
+    words_version: int | None = Field(None, ge=0)   # dictated words, not typed ones: the note they were taken from (GET .../scan-words)
 
 
 @app.put("/imaging/{study_id}")
@@ -2049,7 +2050,9 @@ def interpret_imaging(study_id: UUID, body: ReadIn, user=Depends(auth.require_ro
     viewer showed: if any image was added, removed or replaced since (another revision), nothing is saved and the 409
     lists what changed. One review per image set; after a change, a new review (even with the same words) is a new
     event, and the earlier one stays in imaging_reads. The database enforces the same rules."""
-    from . import imaging
+    from . import imaging, scan_reads
+    if body.words_version is not None and body.words_version != scan_reads.words_version(conn, study_id):
+        raise HTTPException(409, {"code": "words_changed", "message": "the note was made again or corrected since these words were taken from it"})
     return imaging.review(conn, user, study_id, body.image_revision, interpretation=body.interpretation)
 
 

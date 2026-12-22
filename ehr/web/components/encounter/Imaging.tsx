@@ -9,14 +9,14 @@ import { useEffect, useRef, useState } from "react";
 import { DEMO, errText, link, role } from "@/lib/api";
 import { getImaging } from "@/lib/encounter/adapter";
 import { Modal } from "./Modal";
-import { ScanReads, useScanWords } from "@/components/ScanReads";
+import { notCurrent, ScanReads, useScanWords } from "@/components/ScanReads";
 import type { Note } from "@/lib/encounter/model";
 import { useReturn } from "@/lib/useReturn";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, studyKey, useLinks } from "@/components/Imaging";
 
 const EYE_ORDER: Record<string, number> = { OD: 0, OS: 1, OU: 2 };
 
-export function EncounterImaging({ patientId, encounterId, note, editable, transcript = "", amended }: { patientId: string; encounterId: string; note?: Note | null; editable?: boolean; transcript?: string; amended?: number }) {
+export function EncounterImaging({ patientId, encounterId, note, editable, transcript = "", speaking, amended }: { patientId: string; encounterId: string; note?: Note | null; editable?: boolean; transcript?: string; speaking?: boolean; amended?: number }) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState("");
   const [cmp, setCmp] = useState<any[] | null>(null);
@@ -33,13 +33,8 @@ export function EncounterImaging({ patientId, encounterId, note, editable, trans
     setD(null); setErr(""); void load();
     return () => { seq.current++; };
   }, [patientId]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const { w, err: werr, load: loadWords } = useScanWords(encounterId, !DEMO && role() === "provider", `${note?.draft_version ?? ""}${editable}${amended}`);
-  // the dictation the note on the screen was made from: once it says something else (dictated more, or making the note again failed), the old words are not offered
-  const from = useRef({ version: undefined as unknown, text: "" });
-  if (note && from.current.version !== note.draft_version) from.current = { version: note.draft_version, text: transcript };
-  const stale = !note || !w || ["signed", "billed", "cancelled"].includes(w.status) ? "" : !editable ? "The note is being made or signed; the words about these scans come back with it."
-    : transcript.trim() !== from.current.text.trim() ? "The dictation has changed since the note was made. Make the note again to use its words here, or type them."
-    : (note.draft_version ?? null) !== w.draft_version ? werr ? "The words about these scans could not be loaded. Try again, or type them." : "Loading the words about these scans." : "";
+  const { w, err: werr, load: loadWords, ready } = useScanWords(encounterId, !DEMO && role() === "provider", `${note?.draft_version ?? ""}${editable}${amended}`);
+  const stale = notCurrent(w, ready, werr, transcript, !!w && !["signed", "billed", "cancelled"].includes(w.status), !!speaking);
   const reload = () => Promise.all([load(), loadWords()]);
   useReturn(() => { if (!DEMO) void reload(); });   // the technician may have added a scan meanwhile
   if (DEMO) return <section className="imaging"><h2>Imaging</h2><p className="muted">Imaging needs the real server; it is not part of the browser demo.</p></section>;

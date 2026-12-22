@@ -13,8 +13,10 @@ import { useReturn } from "@/lib/useReturn";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks } from "@/components/Imaging";
 import "./scans.css";
 
-export type Scans = { encounter_id: string; draft_version: number | null; mine: boolean; status: string; patient_id: string; date_of_service: string; treated: string[]; studies: ScanWords[] };
+export type Scans = { encounter_id: string; transcript: string; words_version: number | null; mine: boolean; status: string; patient_id: string; date_of_service: string; treated: string[]; studies: ScanWords[] };
 export const SCANS_CHANGED = "aetheris:scans";   // unreadScans has a new count: heard by components/encounter/ScanHint.tsx
+/** p, or an error marked `late` after ms: a request nobody answers must not lock the page. */
+const within = (ms: number, p: Promise<unknown>) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(Object.assign(new Error("no answer"), { late: true })), ms))]);
 export const getScanWords = (encounterId: string) => api<Scans>(`/encounters/${encounterId}/scan-words`);
 const stored = (s: any) => s.instances.filter((i: any) => i.status === "stored");
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -24,8 +26,8 @@ const kind = (k: string) => KINDS[k] ?? k;
 // forget it. Gone with the page (every page of this app is its own load, sign-out included).
 //   text = typed or picked (undefined: the offered words stand there); from = picked with a button, not edited since
 //   revision = the set of pictures the words in the box were first shown for; old = the set the server said has changed since
-//   sent = the words of a save that was refused, typed or not; visit = the visit they belong to
-type Kept = { text?: string; from?: string; revision?: number; old?: number; refused?: string; sent?: string; name?: string; visit?: string };
+//   was = what was typed before a button replaced it: stays as a button; sent = the words of a save that was refused, typed or not; visit = the visit they belong to
+type Kept = { text?: string; from?: string; revision?: number; old?: number; refused?: string; sent?: string; name?: string; visit?: string; was?: string };
 const kept = new Map<string, Kept>();
 const done = new Map<string, number>();          // saved here, for this set of pictures: gone from the list even when the list cannot be fetched again
 let saving = false;
@@ -38,17 +40,28 @@ if (typeof window !== "undefined") {
   askBeforeLeaving(() => !unsaved() || confirm(saving ? "Your reads are still being saved. Leave anyway?" : "A read you typed for a scan is not saved. Leave without saving it?"));
 }
 
+const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
+/** Why the words of `w` are not what the physician said last ("" = they are). They count only while the dictation on the screen is, word for word,
+ *  the one they were taken from: that one comparison also covers a note being made, a note that could not be made, and another window. */
+export function notCurrent(w: Scans | null, ready: boolean, err: string, dictation: string, open: boolean, speaking: boolean): string {
+  if (!w || (!w.transcript && !dictation.trim())) return "";
+  if (speaking) return "What you say now appears here once the note is made.";
+  if (dictation.trim() ? !same(dictation, w.transcript) : open) return dictation.trim() ? "The dictation on this page is not the one the note was made from. Make the note to use its words here, or type them." : "What you said about these scans appears here with the note.";
+  return err ? "What you said about these scans could not be loaded. Try again, or type it." : ready ? "" : "Loading what you said about these scans.";
+}
+
 /** words + the reload for the visit's unread scans; `again` = anything that should fetch them anew (a new draft). */
 export function useScanWords(encounterId: string, on: boolean, again?: unknown) {
-  const [w, setW] = useState<Scans | null>(null), [err, setErr] = useState(""), seq = useRef(0);
+  const [w, setW] = useState<Scans | null>(null), [err, setErr] = useState(""), [got, setGot] = useState<unknown>(null), seq = useRef(0), key = useRef(again);
+  key.current = again;
   const load = async () => {
     if (!on) return;
-    const mine = ++seq.current;
-    try { const x = await getScanWords(encounterId); if (mine === seq.current) { setW(x); setErr(""); unreadScans.set(encounterId, x.studies.length); window.dispatchEvent(new Event(SCANS_CHANGED)); } }
+    const mine = ++seq.current, at = key.current;
+    try { const x = await getScanWords(encounterId); if (mine === seq.current) { setW(x); setGot(at); setErr(""); unreadScans.set(encounterId, x.studies.length); window.dispatchEvent(new Event(SCANS_CHANGED)); } }
     catch (x) { if (mine === seq.current) setErr(errText(x)); }
   };
   useEffect(() => { void load(); return () => { seq.current++; }; }, [encounterId, on, again]);   // eslint-disable-line react-hooks/exhaustive-deps
-  return { w: w?.encounter_id === encounterId ? w : null, err, load };
+  return { w: w?.encounter_id === encounterId ? w : null, err, load, ready: got === again };
 }
 
 /** stale = why the dictated words are not those of the note on the screen right now ("" = they are): then only what the physician typed may be saved. */
@@ -61,7 +74,7 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
   const put = (id: string, x: Partial<Kept>) => { kept.set(id, { ...kept.get(id), visit: encounterId, ...x }); redraw(); };
   const rows = inOrder(words.studies.map((w) => ({ ...w, study: studies.find((s) => s.study_id === w.study_id) })).filter((r) => r.study && r.study.read_status === "none" && stored(r.study).length && done.get(r.study_id) !== r.study.image_revision), treated ?? words.treated)
     .map((r) => {
-      const o = stale ? { text: "", from: "", chips: [], note: "" } : offer(r, live, words.mine), chips = [...(o.text ? [{ from: o.from, text: o.text }] : []), ...o.chips], k = kept.get(r.study_id) ?? {}, imgs = stored(r.study);
+      const o = stale ? { text: "", from: "", chips: [], note: "" } : offer(r, live, words.mine), k = kept.get(r.study_id) ?? {}, chips = [...(o.text ? [{ from: o.from, text: o.text }] : []), ...o.chips, ...(k.was ? [{ from: "You typed", text: k.was }] : [])], imgs = stored(r.study);
       // a picked button whose words are no longer offered (the finding was corrected since): the box goes back to what is offered now
       const gone = k.from !== undefined && k.text !== o.text && !chips.some((c) => c.text === k.text);
       const text = gone ? o.text : k.text ?? o.text;
@@ -82,7 +95,7 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
   const lost = words.studies.length || studies.length ? [...kept.entries()].filter(([id, k]) => (k.refused || typed(k)) && k.visit === encounterId && !rows.some((r) => r.key === id)).map(([id, k]) => ({ id, k, words: k.text ?? k.sent ?? "", s: studies.find((s) => s.study_id === id) })) : [];
   const landed = lost.filter((x) => x.s?.read_status === "current" && x.s.interpretation === x.words.trim());      // the answer was lost, but the read on file is exactly these words
   useEffect(() => { for (const x of landed) kept.delete(x.id); if (landed.length) redraw(); });
-  const Lost = lost.filter((x) => !landed.includes(x)).map(({ id, k, words, s }) => <p key={id} className="bad sm" role="alert" data-testid="scan-lost">{k.name}: {s?.read_status === "current" ? "Not saved: a read was recorded meanwhile." : s && s.encounter_id === encounterId && !stored(s).length ? "Not saved: this scan has no picture any more." : k.refused || "Not saved: this scan is no longer on this visit."} Your words were: “{words}” <button onClick={() => { kept.delete(id); redraw(); }}>OK</button></p>);
+  const Lost = lost.filter((x) => !landed.includes(x)).map(({ id, k, words, s }) => <p key={id} className="bad sm" role="alert" data-testid="scan-lost">{k.name}: {s && ["current", "outdated"].includes(s.read_status) ? "Not saved: a read was recorded meanwhile." : s && s.encounter_id === encounterId && !stored(s).length ? "Not saved: this scan has no picture any more." : k.refused || "Not saved: this scan is no longer on this visit."} Your words were: “{words}” <button onClick={() => { kept.delete(id); redraw(); }}>OK</button></p>);
   if (!rows.length) return msg || lost.length ? <div className="scans">{msg && <p className="ok sm" role="status" data-testid="scan-msg">{msg}</p>}{Lost}</div> : null;
 
   async function save() {
@@ -93,15 +106,15 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
     // one request per scan, each for exactly the pictures and the words on the screen when the button was pressed
     for (const r of ready) {
       const text = r.text.trim();
-      try { await api(`/imaging/${r.key}`, { method: "PUT", body: { interpretation: text, image_revision: r.now } }); ok(r); }
+      try { await within(20000, api(`/imaging/${r.key}`, { method: "PUT", body: { interpretation: text, image_revision: r.now, ...(typed(r.k) ? {} : { words_version: words.words_version }) } })); ok(r); }
       catch (x: any) {
         // no answer, or a server fault: the read may have been saved all the same, so the server is asked before anything is said
-        let refused = `Not saved: ${errText(x)}`;
+        let refused = x?.detail?.code === "words_changed" ? "Not saved: the note was made again or corrected since. Check what stands here now." : `Not saved: ${errText(x)}`;
         const changed = x?.detail?.code === "images_changed", fault = !x?.status || x.status >= 500;
         if (!changed) {
           const now = await api(`/imaging/${r.key}`).catch(() => null);
           if (now?.read_status === "current" && now.interpretation === text) { ok(r); continue; }
-          if (fault) refused = now ? "Not saved: the server had a problem. Press save again." : "No answer from the server, so it is not known whether this read was saved. Press save again: it is never saved twice.";
+          if (fault) refused = now && !x?.late ? "Not saved: the server had a problem. Press save again." : "No answer from the server, so it is not known whether this read was saved. Press save again: it is never saved twice.";
         }
         // the words stay in the box; the pictures that changed are looked at again (revision: the one these words were chosen for)
         // dictated words nobody typed stay dictated words: a newer dictation replaces them
@@ -133,7 +146,7 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
               <textarea rows={1} maxLength={2000} value={r.text} disabled={busy} aria-label={`Your read: ${r.name}`} onChange={(e) => put(r.key, { text: e.target.value, from: undefined, refused: "", name: r.name })} placeholder="Say it in your dictation, or type it here" data-testid="scan-text" /></label>
             {r.gone && <p className="warn sm">The words you picked are no longer in the note. Choose again.</p>}
             {r.o.note && r.text === r.o.text && <p className="warn sm">{r.o.note}</p>}
-            {r.chips.filter((c) => c.text !== r.text).map((c) => <button key={c.from + c.text} className="offer" disabled={busy} onClick={() => put(r.key, { text: c.text, from: c.from, refused: "", name: r.name })}><span className="from">{c.from}</span> {c.text}</button>)}</>}
+            {r.chips.filter((c) => c.text !== r.text).map((c) => <button key={c.from + c.text} className="offer" disabled={busy} onClick={() => put(r.key, { text: c.text, from: c.from === "You typed" ? undefined : c.from, was: typed(r.k) ? r.k.text : r.k.was, refused: "", name: r.name })}><span className="from">{c.from}</span> {c.text}</button>)}</>}
           {r.moved && <p className="bad sm" role="alert">{r.k.revision === -1 ? "Not saved: the" : "The"} pictures of this scan changed while you were reading. {r.k.old === r.now ? <>The new ones could not be loaded. <button onClick={() => void reload()} disabled={busy}>Try again</button></>
             : <>These are the new ones. {r.shown && <button onClick={() => put(r.key, { revision: r.now })} disabled={busy}>I looked at the new pictures</button>}</>}</p>}
           {r.k.refused && <p className="bad sm" role="alert">{r.k.refused}</p>}
@@ -151,7 +164,7 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
 /** /imaging?visit=<encounter id>: every unread scan of one visit on one page. */
 export function VisitScans({ encounterId, onPatient }: { encounterId: string; onPatient: (p: any, s: Scans) => void }) {
   const [d, setD] = useState<any>(null), [err, setErr] = useState("");
-  const { w, err: werr, load } = useScanWords(encounterId, true);
+  const { w, err: werr, load, ready } = useScanWords(encounterId, true);
   const pid = w?.patient_id;
   const images = async () => { if (!pid) return; try { const x = await api(`/patients/${pid}/imaging`); setD(x); setErr(""); if (w) onPatient(x.patient, w); } catch (x) { setErr(errText(x)); } };
   useEffect(() => { void images(); }, [pid]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -165,7 +178,7 @@ export function VisitScans({ encounterId, onPatient }: { encounterId: string; on
   const read = here.length > 0 && here.every((s: any) => ["current", "resolved_no_images"].includes(s.read_status));
   return <>
     {Err}
-    <ScanReads words={w} studies={d.studies} encounterId={encounterId} reload={reload} late={["signed", "billed"].includes(w.status)} />
+    <ScanReads words={w} studies={d.studies} encounterId={encounterId} reload={reload} late={["signed", "billed"].includes(w.status)} stale={notCurrent(w, ready, werr, "", false, false)} />
     {other.map((s: any) => <p key={s.study_id} data-testid="scan-other"><EyeTag eye={s.eye} /> <b>{kind(s.kind)}</b> <ReadPill s={s} /> <a href={link(`/imaging?id=${s.study_id}`)}>{s.read_status === "outdated" ? "Read it again" : "Open it"}</a>{stored(s).length ? "" : " (no picture yet)"}</p>)}
     {!w.studies.length && <p data-testid="scans-done">{w.status === "cancelled" ? "This visit was cancelled. Its scans are on the patient's chart." : read ? "Every scan of this visit is read." : here.length ? "Nothing more to read on this page." : "This visit has no scans."} <a href={link("/tasks")}>Back to Tasks</a></p>}
   </>;

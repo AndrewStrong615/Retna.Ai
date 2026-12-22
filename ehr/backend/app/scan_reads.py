@@ -434,6 +434,11 @@ def offers(studies: list[dict], transcript: str, now: dict, draft: dict, mine: b
     return out
 
 
+def words_version(conn, study_id):
+    """The newest draft or amendment of the visit this scan belongs to: words offered from an older one may have been corrected since."""
+    return conn.execute("SELECT max(n.version) AS v FROM notes n JOIN imaging_studies s USING (encounter_id) WHERE s.study_id = %s AND n.kind IN ('ai_draft', 'amendment')", (study_id,)).fetchone()["v"]
+
+
 @app.get("/encounters/{encounter_id}/scan-words")
 def scan_words(encounter_id: UUID, user=Depends(auth.require_role("provider")), conn=conn_for):
     """This visit's scans that nobody has read, each with the words the physician already said about it. Reads nothing into the record."""
@@ -461,5 +466,6 @@ def scan_words(encounter_id: UUID, user=Depends(auth.require_role("provider")), 
     said = offers(studies, (draft or {}).get("transcript") or "", now, (draft or {}).get("content") or {}, mine)
     code = ((by.get("signed") or draft or {}).get("content") or {}).get("billing") or {}
     treated = {eye for p in code.get("procedures") or [] for m in p.get("modifiers") or [] for eye in {"RT": ["OD"], "LT": ["OS"], "50": ["OD", "OS"]}.get(m, [])}
-    return {"encounter_id": encounter_id, "mine": str(e["provider_id"]) == user["sub"], "patient_id": e["patient_id"], "status": e["status"], "date_of_service": e["date_of_service"], "draft_version": draft and draft["version"],
+    return {"encounter_id": encounter_id, "mine": str(e["provider_id"]) == user["sub"], "patient_id": e["patient_id"], "status": e["status"], "date_of_service": e["date_of_service"], "transcript": (draft or {}).get("transcript") or "",
+            "words_version": max((n["version"] for k, n in by.items() if k in ("ai_draft", "amendment")), default=None),
             "treated": sorted(treated), "studies": [{**o, "kind": s["kind"], "eye": s["eye"]} for s, o in zip(studies, said) if s["read_revision"] is None]}

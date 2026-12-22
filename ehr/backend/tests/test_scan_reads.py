@@ -187,6 +187,22 @@ def test_route_offers_the_words_saves_nothing_and_drops_what_is_read(env, h, ada
     assert ids["OS"] not in {s["study_id"] for s in r}                                 # an open visit's scans are not a task yet
 
 
+def test_dictated_words_of_an_older_note_are_refused(env, h, ada):
+    """Two windows: this one still shows "trace fluid" while the other one made the note again with "dry"."""
+    c, eid, ids, _ = day(env, h, ada, "OCT macula left eye trace fluid. Assessment: wet AMD OS.")
+    old, _ = words(c, h, eid)
+    assert old["transcript"].startswith("OCT macula left eye trace") and old["words_version"] is not None
+    assert c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "OCT macula left eye dry. Assessment: wet AMD OS."}).status_code == 200
+    rev = c.get(f"/imaging/{ids['OS']}", headers=h["provider"]).json()["image_revision"]
+    put = lambda **b: c.put(f"/imaging/{ids['OS']}", headers=h["provider"], json={"image_revision": rev, **b})
+    r = put(interpretation="OCT macula left eye trace fluid", words_version=old["words_version"])
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "words_changed"
+    new, got = words(c, h, eid)
+    assert got[ids["OS"]]["said"] == ["OCT macula left eye dry"]
+    assert put(interpretation="OCT macula left eye dry", words_version=new["words_version"]).status_code == 200
+    assert put(interpretation="typed", words_version=None).status_code == 409                     # already read: not about the words
+
+
 def test_route_follows_the_physicians_own_corrections(env, h, ada):
     c, eid, ids, note = day(env, h, ada, "Macula OS trace subretinal fluid. OCT macula done today both eyes. Assessment: wet AMD OS.")
     _, got = words(c, h, eid)

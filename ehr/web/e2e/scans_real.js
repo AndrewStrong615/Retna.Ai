@@ -185,14 +185,22 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   check(true, 'a failed save, then dictated again: the new words stand in the box');
   await page.route('**/process', (x) => x.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"down"}' }));
   await again('OCT macula left eye dry. Assessment: wet AMD OS.');
-  await page.getByText('The dictation has changed since the note was made').waitFor();
+  await page.getByText('is not the one the note was made from').waitFor();
   check(await box(page, zL).inputValue() === '' && await save(page).isDisabled(), 'the note could not be made again: the old words cannot be saved');
   await page.unroute('**/process');
+  await t2.fill('OCT macula left eye trace edema. Assessment: wet AMD OS.');
+  await page.waitForFunction((x) => /trace edema/.test(document.querySelector(`[data-study="${x}"] textarea`)?.value ?? ''), zL);
+  check(true, 'and they are back once the dictation is the one of the note again');
+  // another window made the note again: this window's words are refused by the server
+  await api(`/encounters/${E7}/process`, { token: prov, body: { transcript: 'OCT macula left eye cystoid edema. Assessment: wet AMD OS.' } });
+  await save(page).click(); await card(page, zL).getByText('made again or corrected since').waitFor();
+  check(!reads([zL])[zL] && await box(page, zL).inputValue() === '', 'made again in another window: refused, nothing recorded, and the old words are gone');
   await box(page, zL).fill('typed');
   await again('OCT macula left eye dry. Assessment: wet AMD OS.');
   await card(page, zL).locator('button.offer', { hasText: 'dry' }).waitFor();
   check(await box(page, zL).inputValue() === 'typed', 'typed words stay, and what was dictated is offered beside them');
   await card(page, zL).locator('button.offer', { hasText: 'OCT macula left eye dry' }).click();
+  check(await card(page, zL).locator('button.offer', { hasText: 'You typed' }).count() === 1, 'pressing it keeps the typed words as a button');
   // the server saves, and its answer is lost on the way
   await page.route(`**/api/imaging/${zL}`, async (x) => { if (x.request().method() !== 'PUT') return x.continue(); await x.fetch(); await x.abort(); });
   await save(page).click(); await page.getByText('1 read saved.').waitFor();
@@ -200,6 +208,16 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await page.unroute(`**/api/imaging/${zL}`);
 
   // ---- 3e. the signing window says what is not read, and leads there
+  // the first note is on the server, but its answer never came, and the dictation was corrected since
+  const E10 = await visit(), lL = await scan('oct_macula', 'OS', E10);
+  await page.goto(`${WEB}/visit?id=${E10}`); await pictures(page, lL);
+  await page.route('**/process', async (x) => { await x.fetch(); await x.abort(); });
+  await page.locator('[data-testid=dictation] textarea').fill('OCT macula left eye trace fluid.'); await page.click('[data-testid=structure]');
+  await page.locator('[data-testid=dictation] textarea').fill('OCT macula left eye dry.');
+  await back(page); await page.waitForTimeout(800);
+  check(await box(page, lL).inputValue() === '' && await save(page).isDisabled(), 'a note this page never got: its words are not offered against the corrected dictation');
+  await page.unroute('**/process');
+  await page.locator('[data-testid=dictation] textarea').fill('');
   const E9 = await visit(), cL = await scan('oct_macula', 'OS', E9);
   await page.goto(`${WEB}/visit?id=${E9}`); await pictures(page, cL);
   await box(page, cL).fill('typed'); await page.getByTestId('cancel-open').click();
