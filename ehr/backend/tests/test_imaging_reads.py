@@ -91,7 +91,41 @@ def test_a_visits_own_images_are_not_on_the_list(env, h, ada):
     c = env["client"]
     eid, _, _ = visit(env, c, h, ada)
     sid, _ = one_image_study(c, h, ada, 517, encounter_id=eid)
-    assert sid not in {s["study_id"] for s in c.get("/imaging/unread", headers=h["provider"]).json()}
+    listed = lambda: {s["study_id"]: s for s in c.get("/imaging/unread", headers=h["provider"]).json()}.get(sid)
+    assert listed() is None
+    # signed without a read: no visit brings it up any more, so the list does, until its one late read
+    assert sign_api(c, h, eid).status_code == 200
+    assert listed()["signed_visit"]
+    note = owner(env, "SELECT count(*), max(version) FROM notes WHERE encounter_id = %s", (eid,))
+    rev = get(c, h, sid)["image_revision"]
+    assert save(c, h, sid, "Drusen OD", rev, role="technician").status_code == 403
+    assert resolve(c, h, sid, "no images remain", rev).status_code == 409
+    assert up(c, h, sid, png(518), "image/png", eye="OD").status_code == 409          # the images themselves stay as signed
+    assert save(c, h, sid, "Drusen OD", rev).status_code == 200
+    assert listed() is None
+    s = get(c, h, sid)
+    assert s["read_status"] == "current" and len(s["reads"]) == 1 and s["reads"][0]["reviewed_by_name"] and s["read_after_signing"]
+    assert save(c, h, sid, "Something else", rev).status_code == 409                  # final
+    assert owner(env, "SELECT count(*), max(version) FROM notes WHERE encounter_id = %s", (eid,)) == note
+
+
+def test_a_late_read_changes_nothing_else_of_a_signed_visit(env, h, ada):
+    """The database allows exactly the read, whatever the API does."""
+    c = env["client"]
+    eid, clinic, prov = visit(env, c, h, ada)
+    sid, _ = one_image_study(c, h, ada, 519, encounter_id=eid)
+    device = study(c, h, ada, encounter_id=eid)["study_id"]                           # ordered, no image ever stored
+    assert sign_api(c, h, eid).status_code == 200
+    assert save(c, h, device, "Read at the device", 0).status_code == 409
+    read = "interpretation = 'x', read_revision = image_revision, reviewed_at = now(), reviewed_by = current_app_user()"
+    for bad in ("description = 'x'", f"{read}, description = 'x'", f"{read}, encounter_id = NULL", "read_revision = image_revision",
+                f"{read}, provenance = '{{}}'"):
+        t = Tx(clinic, prov).run((f"UPDATE imaging_studies SET {bad} WHERE study_id = %s", (sid,))).finish()
+        assert isinstance(t.error, psycopg.errors.CheckViolation), bad
+    t = Tx(clinic, prov).run((f"UPDATE imaging_studies SET {read} WHERE study_id = %s", (device,))).finish()
+    assert isinstance(t.error, psycopg.errors.CheckViolation)
+    t = Tx(clinic, prov).run((f"UPDATE imaging_studies SET {read} WHERE study_id = %s", (sid,))).finish()
+    assert t.error is None
 
 
 def test_replacement_during_interpretation(env, h, ada):
