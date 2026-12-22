@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { clock } from "@/lib/time";
 import { api, errText, link } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
+import { usd } from "@/components/Account";
 import { PatientPicker, type Patient } from "@/components/PatientPicker";
 
 const local = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString();
@@ -77,7 +78,8 @@ export default function Schedule() {
               <td className="mono muted">{clock(a.starts_at)}</td>
               <td><a className="nmlink" href={link(`/patient?id=${a.patient_id}`)}>{a.last_name}, {a.first_name}</a></td>
               <td className="muted">{a.reason}</td>
-              <td>{a.insurance_active == null ? <span className="pill">checked at check-in</span> : a.insurance_active ? <span className="pill ok">active</span> : <span className="pill bad">not active</span>}</td>
+              <td>{a.insurance_active == null ? <span className="pill">checked at check-in</span> : a.insurance_active ? <span className="pill ok">active{Number(a.copay) > 0 && `, copay ${usd(a.copay)}`}</span> : <span className="pill bad">not active</span>}
+                {Number(a.balance) > 0 && <> <a className="pill warn" href={link(`/patient?id=${a.patient_id}`)}>owes {usd(a.balance)}</a></>}</td>
               <td><span className={"pill " + (ST[a.status] ?? "warn")}>{a.status}</span></td>
               <td style={{ textAlign: "right" }}>{a.status === "scheduled" ? <span className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
                 <button className="primary mini" onClick={() => checkIn(a)}>Check in</button>

@@ -230,6 +230,13 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 - **Billing worker**: the claim row is locked while it is submitted, so a job queued twice is sent once; only a
   rejection or an error makes a biller task ('submitted' is not a rejection); an error is never retried by itself (the
   clearinghouse may have the file): the biller resubmits it.
+- **What patients owe** (`app/payments.py`, migration 023): the payer's answer leaves a share to the patient. The front desk and
+  billers see it on the schedule, in the chart ("Account") and under "Balances" (oldest first), and record what the patient
+  paid by card, cash or check. The EHR only records it: no card is charged. A payment is never edited: a mistake is voided
+  with a reason and both rows stay; a refund needs a reason and cannot exceed what came in; saving twice records it once. A
+  copay taken before the payer answers shows as "paid ahead" and counts when it does. If a claim is corrected, the first
+  claim's share stands until the payer answers the new one. Not built: statements to patients, writing off a balance, payment
+  plans, self-pay charges (a visit without insurance has no patient share), receipts.
 - **Claim corrections** (`app/claims.py`, migration 017): a claim in review, rejected, failed, denied or paid is corrected on
   the Claims page ("Correct"). The correction is a new claim row with a reason; the old row (codes, denial, payment) is
   frozen and stays in "History", and the signed note does not change. The new claim always waits for approval. If the
@@ -246,6 +253,7 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   replacement that was not sent yet must then be corrected so that it names the payer's number.
   A claim that will not be paid (denial accepted, or the correction is no longer needed) is closed with a reason
   (`POST /claims/{id}/close`): off the work lists, history kept, and correcting it bills it again.
+  Each service line points at the diagnoses of its own eye (the code's official name decides which eye, not the pick).
   Not built: voiding a claim (frequency 8), billing the patient for a closed claim, appeals, payer-specific correction rules (Medicare Part B, for one, does not
   take frequency 7), adjustments between an old payment and its replacement. A signed claim whose diagnostic test
   lacks its eye (RT/LT) must be given one when it is corrected: the correction checks every line as a procedure.

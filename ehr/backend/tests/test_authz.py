@@ -80,6 +80,10 @@ POLICY = {
     ("POST", "/claims/{claim_id}/answer"): {"provider"},
     ("POST", "/claims/{claim_id}/still-waiting"): {"biller", "admin"},
     ("POST", "/claims/{claim_id}/close"): {"biller", "admin"},
+    ("GET", "/balances"): {"frontdesk", "biller", "admin"},          # tested in test_patient_payments
+    ("GET", "/patients/{patient_id}/account"): {"frontdesk", "biller", "admin"},
+    ("POST", "/patients/{patient_id}/payments"): {"frontdesk", "biller", "admin"},
+    ("POST", "/payments/{payment_id}/void"): {"frontdesk", "biller", "admin"},
     ("POST", "/users/{user_id}/unlock"): {"admin"},
     ("POST", "/users/{user_id}/disabled"): {"admin"},
     ("POST", "/users/{user_id}/role"): {"admin"},                 # own clinic, never oneself: tested in test_roles
@@ -108,7 +112,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "user_id", "session_id", "instance_id")})
+                           "study_id", "recall_id", "user_id", "session_id", "instance_id", "payment_id")})
 
 
 @pytest.fixture(scope="module")
@@ -162,6 +166,8 @@ def other(env, heads):
     body = {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
     s = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json=body)
     assert s.status_code == 200, s.text
+    payment = c.post(f"/patients/{pid}/payments", headers=h["biller"],
+                     json={"payment_id": str(uuid.uuid4()), "amount": 5, "method": "cash"}).json()
     open_eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
     appt = c.post("/appointments", headers=h["provider"], json={
         "patient_id": pid, "starts_at": (dt.datetime.now() + dt.timedelta(days=1)).isoformat()}).json()
@@ -172,7 +178,8 @@ def other(env, heads):
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
-            "session_id": jwt_claims(h["provider"])["sid"], "instance_id": img["instance_id"]}
+            "session_id": jwt_claims(h["provider"])["sid"], "instance_id": img["instance_id"],
+            "payment_id": payment["payment_id"]}
 
 
 def jwt_claims(heads):
@@ -232,6 +239,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/claims/{claim_id}/correct"): {"reason": "wrong code", "icd10_codes": [{"code": "H25.12", "description": "", "eye": "OS"}],
                                                  "cpt_codes": [{"code": "92012", "description": "", "modifiers": []}]},
         ("POST", "/recalls/{recall_id}/close"): {"reason": "moved away"},
+        ("POST", "/patients/{patient_id}/payments"): {"payment_id": "00000000-0000-4000-8000-000000000002", "amount": 5, "method": "cash"},
+        ("POST", "/payments/{payment_id}/void"): {"payment_id": "00000000-0000-4000-8000-000000000003", "reason": "not mine"},
     }
     sign = c.post(f"/encounters/{other['encounter_id']}/process", headers=heads["provider@other"],
                   json={"transcript": "x"})   # their encounter is signed: 409 even for them
@@ -263,7 +272,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
     assert tried > 60
     # list endpoints never show them either
     for role, path in (("admin", "/encounters"), ("frontdesk", "/appointments"), ("frontdesk", "/recalls"),
-                       ("biller", "/claims"), ("biller", "/patients")):
+                       ("biller", "/claims"), ("biller", "/patients"), ("biller", "/balances")):
         text = c.get(path, headers=heads[f"{role}@demo"]).text
         assert not any(str(other[k]) in text for k in ("patient_id", "encounter_id", "claim_id", "appointment_id",
                                                        "recall_id")), path
