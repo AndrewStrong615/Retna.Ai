@@ -292,6 +292,13 @@ def test_moving_a_return_visit_too_late_tells_the_physicians(env, h):
     assert not move(60) and told() == first                          # the same day: nothing new to decide
     assert move(70) and len(told()) == 1 and told() != first         # one question, about the day it is booked for now
     assert not move(30) and told() == []
+    # done at a walk-in meanwhile: the leftover appointment is no return visit any more
+    eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
+    n = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "Lens OS 2+ NS. Assessment: cataract OS. Plan: observe."}).json()
+    body = {k: n[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
+    assert sign(c, h, eid, {**body, "fulfilled_recalls": [r["recall_id"]]}).status_code == 200
+    before = told()
+    assert not move(200) and told() == before
 
 
 def test_a_physician_who_books_late_is_not_told_so(env, h):

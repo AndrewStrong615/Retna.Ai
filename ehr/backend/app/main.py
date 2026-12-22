@@ -1906,10 +1906,10 @@ def _late_booking_over(conn, user, *recall_ids):
 def _booked_late(conn, user, a):
     """True when the physicians were told."""
     r = conn.execute(f"SELECT r.*, e.date_of_service, a.starts_at::date AS day, a.starts_at::date > {LATE_AFTER} AS late FROM appointments a "
-                     "JOIN recalls r USING (recall_id, clinic_id) JOIN encounters e ON e.encounter_id = r.encounter_id WHERE a.appointment_id = %s",
-                     (a["appointment_id"],)).fetchone()
+                     "JOIN recalls r USING (recall_id, clinic_id) JOIN encounters e ON e.encounter_id = r.encounter_id WHERE a.appointment_id = %s "
+                     "AND r.status = 'scheduled' FOR UPDATE OF r", (a["appointment_id"],)).fetchone()
     if not r or not r["late"] or user["role"] == "provider":
-        return False   # not ordered by a physician, in time, or a physician chose the day
+        return False   # not ordered by a physician, already done at another visit, in time, or a physician chose the day
     _task(conn, r["patient_id"], r["encounter_id"], "clinical", f"{LATE}{r['due_on']}): {r['reason'] or 'follow-up'}", None, "provider",
           urgent=(r["due_on"] - r["date_of_service"]).days <= 3,
           detail=f"Booked for {r['day']}. Decide whether the patient can wait until then; if not, ask the front desk for an earlier day.")

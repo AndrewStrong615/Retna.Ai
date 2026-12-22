@@ -396,7 +396,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const lateOver = (r: Row) => db.tasks.filter((t) => t.status === "open" && t.role === "provider" && t.encounter_id === r.encounter_id && t.title.startsWith(`${LATE}${r.due_on})`))
     .forEach((t) => Object.assign(t, { status: "done", done_at: now(), done_by: me.sub, resolution: "out of date: that booking has ended" }));
   const bookedLate = (r: Row, a: Row) => {   // true when the physicians were told
-    const day = ymd(new Date(a.starts_at)), late = !!r.encounter_id && role !== "provider" && day > waits(db, r)[1];
+    const day = ymd(new Date(a.starts_at)), late = !!r.encounter_id && r.status === "scheduled" && role !== "provider" && day > waits(db, r)[1];
     if (late) task(db, r.patient_id, r.encounter_id, "clinical", `${LATE}${r.due_on}): ${r.reason ?? "follow-up"}`, null, "provider", null,
       `Booked for ${day}. Decide whether the patient can wait until then; if not, ask the front desk for an earlier day.`, waits(db, r)[0] <= 3);
     return late;
