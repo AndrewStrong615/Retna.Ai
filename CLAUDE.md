@@ -590,6 +590,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Closing (migration 022, 2026-12-22): `POST /claims/{id}/close` (reason) ends a claim in review, rejected, error, denied or late: status and
   history stay, `closed_at` takes it off every work list, it can never be sent again (trigger), `/correct` bills it as a new claim, a late
   835 is still posted. If an earlier version was never answered, closing makes a biller task to ask the payer in 14 days. `tests/test_close_claims.py`.
+  Patient payments (migration 023, 2026-12-22): `app/payments.py` `GET /balances`, `/patients/{id}/account`, `POST /patients/{id}/payments`
+  (payment or refund; the client's `payment_id` makes a repeated save one row), `/payments/{id}/void`; front desk, biller, admin. Append-only
+  `patient_payments`; never more back than came in (trigger, patient row locked). Balance = SQL views `visit_shares` (per visit the
+  newest claim version the payer PAID) minus payments; negative = paid ahead. Recording only, no card processing. `components/Account.tsx`,
+  `/balances`, `tests/test_patient_payments.py`, `ehr/web/e2e/payments_real.js`.
+  837P pointers (2026-12-22): a one-eye service line points at its own eye's diagnoses; `coding.eye` reads the eye from the code's official name.
   Omission check (2026-12-21, `app/coverage.py`): the other direction of review. Every prescription, order, referral, procedure,
   return visit and abnormal finding in the PHYSICIAN's words that the draft lost becomes a blocking item (code `not_in_draft`,
   kind `uncertain`), whatever made the draft; "Add to note" files the words, "Leave it out" confirms; `signing.review_submission`
@@ -612,6 +618,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Clinic day (2026-12-22, migration 024): `clinics.time_zone` (Area/City, required for a new clinic; existing ones stay UTC until set). `db.scoped` sets the
   transaction's TimeZone from it, so SQL `current_date` / `::date` are the clinic's day; in Python use `db.today(conn)`, never `dt.date.today()`. Before, a
   visit after 6 pm in Chicago got tomorrow's date of service, on the claim too. Tests' demo clinics are UTC (`tests/conftest.py`). `tests/test_clinic_day.py`.
+  Late reads (2026-12-22, migration 025): a visit can be signed with unread images; `GET /imaging/unread` then lists them (`signed_visit`) and the DB allows
+  exactly one first read after signing (`study_locked`), shown as "after signing" (`read_after_signing`); all else of the signed visit stays frozen.
   Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
   /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
   from the visit date, not a late signature. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.

@@ -65,7 +65,8 @@ export default function Viewer() {
   ];
   const signed = CLOSED.includes(s.encounter_status);
   const stored = s.instances.filter((i: any) => i.status === "stored").length;
-  const open = role() === "provider" && !signed && (s.read_status === "none" || s.read_status === "outdated");
+  const late = ["signed", "billed"].includes(s.encounter_status) && s.read_status === "none";   // the server allows one first read after signing
+  const open = role() === "provider" && (!signed || late) && (s.read_status === "none" || s.read_status === "outdated");
   const canRead = open && stored > 0;
   // every image of a study that was read has been removed: the old read cannot be re-reviewed, so the provider closes
   // the study without a read, giving the reason (kept with the earlier reads and the removal reasons)
@@ -98,7 +99,7 @@ export default function Viewer() {
           <ul>{changed.changes.map((c: any) => <li key={c.revision}>Image {c.change} ({when(c.changed_at)})</li>)}</ul>
           <p className="muted" style={{ margin: 0 }}>The images on the left are now the current set.</p></div>}
         {canRead && <div className="box"><h3>{s.read_status === "outdated" ? "Re-review: record a new read" : "Your read"} <span className="r">{s.read_status === "outdated" ? "out of date" : "not read"}</span></h3>
-          <p className="muted sm" style={{ marginTop: 0 }}>Covers the {stored} image(s) shown now. A recorded read cannot be edited; the same words may be recorded again for a new image set.</p>
+          <p className="muted sm" style={{ marginTop: 0 }}>Covers the {stored} image(s) shown now. A recorded read cannot be edited; the same words may be recorded again for a new image set.{late && " The visit is already signed: this read gets today's date and does not change the signed note."}</p>
           <textarea value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} rows={4} aria-label="Read" />
           {changed && <label className="row sm" style={{ margin: "10px 0" }}><input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} /> I have reviewed the images as they are now</label>}
           <button className="primary" style={{ width: "100%", marginTop: 10 }} onClick={saveRead} disabled={!text.trim() || (changed && !ack)}>Save read</button></div>}

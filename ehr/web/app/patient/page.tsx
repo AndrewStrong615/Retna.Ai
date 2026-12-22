@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, errText, link, qs, role } from "@/lib/api";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
+import { Account } from "@/components/Account";
 import { ChartLists } from "@/components/ChartLists";
 import { ImagingPanel, KINDS } from "@/components/Imaging";
 
@@ -34,7 +35,7 @@ export default function Chart() {
       title: <>{p.sections ? <>Visit {e.date_of_service}</> : <a href={link(`/visit?id=${e.encounter_id}`)}>Visit {e.date_of_service}</a>} <span className="pill">{e.status}</span></>,
       detail: notesBy(e.encounter_id).map((n: any) => <div key={n.note_id} className="muted">{n.kind} v{n.version} · {new Date(n.created_at).toLocaleString()}
         {n.kind === "signed" && n.content.findings?.assessment_text ? ` · ${n.content.findings.assessment_text}` : ""}{n.kind === "amendment" ? ` · ${n.content.text}${n.content.billing_codes ? ` (confirmed for billing: ${n.content.billing_codes.join(", ")})` : ""}` : ""}</div>) })),
-    ...(p.imaging ?? []).map((i: any) => ({ at: i.study_at ?? i.created_at, kind: "imaging", title: <><a href={link(`/imaging?id=${i.study_id}`)}>{KINDS[i.kind] ?? i.kind}</a> {EYE(i.eye === "unknown" ? "eye unknown" : i.eye)} {i.kind === "outside_report" && i.description ? `${i.description} ` : ""}{i.read_outdated_at ? <span className="chip bad">read out of date: re-review needed</span> : i.interpretation ? `· read: ${i.interpretation}` : i.no_images_reason ? <span className="chip">no images left: closed without a read</span> : <span className="chip warn">not read</span>}</> })),
+    ...(p.imaging ?? []).map((i: any) => ({ at: i.study_at ?? i.created_at, kind: "imaging", title: <><a href={link(`/imaging?id=${i.study_id}`)}>{KINDS[i.kind] ?? i.kind}</a> {EYE(i.eye === "unknown" ? "eye unknown" : i.eye)} {i.kind === "outside_report" && i.description ? `${i.description} ` : ""}{i.read_outdated_at ? <span className="chip bad">read out of date: re-review needed</span> : i.interpretation ? `· read${i.read_after_signing ? ` after signing, ${new Date(i.reviewed_at).toLocaleDateString()}` : ""}: ${i.interpretation}` : i.no_images_reason ? <span className="chip">no images left: closed without a read</span> : <span className="chip warn">not read</span>}</> })),
     ...(p.prescriptions ?? []).map((r: any) => ({ at: r.created_at, kind: "glasses Rx", title: <>{r.kind} Rx, expires {r.expires_on}</> })),
     ...(p.claims ?? []).map((c: any) => ({ at: c.created_at ?? "", kind: "claim", title: <>Claim ${c.total_charges} <span className="pill">{c.clearinghouse_status}</span> {c.denial_code ?? ""}{c.superseded_at ? " (replaced by a corrected claim)" : c.closed_at ? " (closed)" : ""}</> })),
   ].filter((x) => x.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -85,6 +86,7 @@ export default function Chart() {
         </div>
       </div>
       <aside className="chartside">
+        {["frontdesk", "biller", "admin"].includes(role() ?? "") && <div className="box"><Account pid={id} copay={ins?.active && day(ins.checked_at) === day(new Date().toISOString()) ? ins.copay : null} /></div>}
         {open.length > 0 && <div className="box"><h3>Open items</h3>
           {open.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.kind}</span><span>{t.urgent && <span className="pill bad">urgent</span>} {t.title}{t.due_on ? ` · due ${t.due_on}` : ""}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
         {asked.length > 0 && <div className="box"><h3>Orders, referrals and questions, closed</h3>

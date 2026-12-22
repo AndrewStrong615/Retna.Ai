@@ -22,9 +22,9 @@ export const HOME: Record<Role, string> = { provider: "/worklist", technician: "
 export const NAV: Record<Role, [string, string][]> = {
   provider: [["/worklist", "Today"], ["/patients", "Patients"], ["/tasks", "Tasks"]],
   technician: [["/worklist", "Intake"], ["/patients", "Patients"], ["/tasks", "Tasks"]],
-  frontdesk: [["/schedule", "Schedule"], ["/patients", "Patients"], ["/tasks", "Tasks"]],
-  biller: [["/claims", "Claims"], ["/tasks", "Tasks"], ["/patients", "Patients"]],
-  admin: [["/schedule", "Schedule"], ["/worklist", "Today"], ["/patients", "Patients"], ["/tasks", "Tasks"], ["/claims", "Claims"], ["/reports", "Reports"]],
+  frontdesk: [["/schedule", "Schedule"], ["/patients", "Patients"], ["/tasks", "Tasks"], ["/balances", "Balances"]],
+  biller: [["/claims", "Claims"], ["/balances", "Balances"], ["/tasks", "Tasks"], ["/patients", "Patients"]],
+  admin: [["/schedule", "Schedule"], ["/worklist", "Today"], ["/patients", "Patients"], ["/tasks", "Tasks"], ["/claims", "Claims"], ["/balances", "Balances"], ["/reports", "Reports"]],
 };
 export const errText = (x: any) => (x instanceof Error ? x.message : String(x));
 export const qs = (k: string) => (typeof window === "undefined" ? "" : new URLSearchParams(location.search).get(k) ?? "");

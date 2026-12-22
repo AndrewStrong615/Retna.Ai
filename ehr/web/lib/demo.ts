@@ -12,7 +12,7 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toStr
 
 type Row = Record<string, any>;
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
-  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[] } };
+  "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[] }; payments?: Row[] };
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
   user_id: "u-" + r, email: `${r}@demo.example`, role: r,
   full_name: { provider: "Dr. Demo Provider", technician: "Tia Technician", frontdesk: "Fran Frontdesk", biller: "Bo Biller", admin: "Ann Admin" }[r]!,
@@ -324,6 +324,18 @@ function alerts(pid: string, db: Db, meds: Row[]) {
 }
 
 // ---- workflow helpers ----
+function account(db: Db, pid: string) {   // as the views of migration 023: each visit's newest paid claim, less what came in
+  const visits = db.encounters.filter((e) => e.patient_id === pid).flatMap((e) => {
+    const c = db.claims.find((x) => x.encounter_id === e.encounter_id && x.clearinghouse_status === "paid");   // newest first
+    return c ? [{ encounter_id: e.encounter_id, claim_id: c.claim_id, date_of_service: e.date_of_service, share: c.patient_responsibility ?? 0, posted_at: c.posted_at ?? c.created_at }] : [];
+  });
+  const payments = (db.payments ?? []).filter((x) => x.patient_id === pid).reverse().map((x): Row => ({ ...x, voided: db.payments!.some((v) => v.voids === x.payment_id) }));
+  const cents = (xs: any[]) => xs.reduce((n, x) => n + Math.round(Number(x) * 100), 0);
+  const owed = cents(visits.map((v) => v.share)), received = cents(payments.map((x) => x.amount));
+  let sum = 0, since: string | null = null;
+  for (const v of [...visits].sort((a, b) => a.posted_at.localeCompare(b.posted_at))) if ((sum += cents([v.share])) > received) { since = v.posted_at.slice(0, 10); break; }
+  return { patient_id: pid, balance: ((owed - received) / 100).toFixed(2), owed: (owed / 100).toFixed(2), received: (received / 100).toFixed(2), owed_since: since, visits, payments };
+}
 function checkIn(db: Db, a: Row) {
   const p = db.patients.find((x) => x.patient_id === a.patient_id)!;
   const active = !!p.insurance_member_id && !String(p.insurance_member_id).toUpperCase().startsWith("X");
@@ -409,6 +421,20 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       notes: db.notes.filter((n) => ids.has(n.encounter_id) && n.kind !== "ai_draft").reverse(),
       tasks: db.tasks.filter((t) => t.patient_id === p[1]), claims: db.claims.filter((c) => ids.has(c.encounter_id)) };
   }
+  if (p[0] === "balances" || p[2] === "account" || p[2] === "payments" || p[0] === "payments") need(role, "frontdesk", "biller", "admin");
+  if (p[0] === "balances") return db.patients.map((x) => ({ ...account(db, x.patient_id), first_name: x.first_name, last_name: x.last_name, phone: x.phone }))
+    .filter((x) => Number(x.balance)).sort((a, b) => String(a.owed_since).localeCompare(String(b.owed_since)));
+  if (p[0] === "patients" && p[2] === "account") { pat(p[1]); return account(db, p[1]); }
+  if ((p[0] === "patients" && p[2] === "payments") || (p[0] === "payments" && p[2] === "void")) {
+    const all = (db.payments ??= []), old = p[2] === "void" ? all.find((x) => x.payment_id === p[1]) ?? fail("payment not found", 404) : null;
+    const pid = old ? old.patient_id : pat(p[1]).patient_id, amount = old ? -Number(old.amount) : (body.kind === "refund" ? -1 : 1) * Number(body.amount);
+    if (all.some((x) => x.payment_id === body.payment_id)) return done(all.find((x) => x.payment_id === body.payment_id)!);
+    if (old && all.some((x) => x.voids === old.payment_id)) fail("this payment was already voided", 409);
+    if (Number(account(db, pid).received) + amount < 0) fail("more would go back than the patient has paid", 409);
+    const row = { payment_id: body.payment_id, patient_id: pid, kind: old ? "void" : body.kind, amount: amount.toFixed(2), method: old?.method ?? body.method, note: body.reason ?? body.note,
+      voids: old?.payment_id ?? null, taken_by_name: USERS.find((u) => u.role === role)!.full_name, taken_at: now() };
+    all.push(row); return done(row);
+  }
   if (p[0] === "patients" && ["allergies", "medications", "problems"].includes(p[2])) {
     pat(p[1]);
     const row = { patient_id: p[1], source: role, recorded_at: now(), ...body,
@@ -425,7 +451,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const d = q.get("day") ?? today(), late = new Date(Date.now() - 12 * 36e5).toISOString();
     return db.appointments.filter((a) => (q.get("unresolved") === "true" ? (a.status === "scheduled" || (a.status === "checked-in" && !["signed", "billed"].includes(db.encounters.find((e) => e.encounter_id === a.encounter_id)!.status))) && a.starts_at < late : ymd(new Date(a.starts_at)) === d)).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((a) => {
       const el = [...db.eligibility].reverse().find((x) => x.patient_id === a.patient_id && x.checked_at.slice(0, 10) === today());
-      return { ...withName(db, a), note_started: db.notes.some((n) => n.encounter_id === a.encounter_id), insurance_active: el?.active ?? null, copay: el?.copay ?? null };
+      return { ...withName(db, a), note_started: db.notes.some((n) => n.encounter_id === a.encounter_id), insurance_active: el?.active ?? null, copay: el?.copay ?? null, balance: account(db, a.patient_id).balance };
     });
   }
   if (p[0] === "appointments" && p.length === 1) {
@@ -679,7 +705,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     } else if (p[2] === "remit") {
       if (c.clearinghouse_status !== "accepted") fail("only an accepted claim can be paid or denied", 409);
       const t = Number(c.total_charges), pr = Math.min(40, t), paid = Math.max(0, Math.round((t * 0.8 - pr) * 100) / 100);
-      Object.assign(c, { clearinghouse_status: "paid", paid_amount: paid.toFixed(2), patient_responsibility: pr.toFixed(2), payer_claim_number: "DEMO-PCN-" + c.claim_id.slice(0, 8).toUpperCase(), status_detail: "stub 835: not a real payment" });
+      Object.assign(c, { clearinghouse_status: "paid", paid_amount: paid.toFixed(2), patient_responsibility: pr.toFixed(2), posted_at: now(), payer_claim_number: "DEMO-PCN-" + c.claim_id.slice(0, 8).toUpperCase(), status_detail: "stub 835: not a real payment" });
     } else if (p[2] === "resubmit") {
       if (!["rejected", "error"].includes(c.clearinghouse_status)) fail("only a rejected or failed (error) claim can be resubmitted as it is; correct a denied one", 409);
       Object.assign(c, { clearinghouse_status: "queued", created: Date.now(), next_attempt_at: now() });

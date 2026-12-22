@@ -102,7 +102,8 @@ def _deletion(jobs):
 
 def studies(conn, where, params):
     rows = conn.execute(
-        "SELECT s.*, e.date_of_service, e.status AS encounter_status, u.full_name AS ordering_provider, "
+        "SELECT s.*, e.date_of_service, e.status AS encounter_status, "
+        "coalesce(s.reviewed_at > e.signed_at, false) AS read_after_signing, u.full_name AS ordering_provider, "
         "c.full_name AS created_by_name, r.full_name AS reviewed_by_name FROM imaging_studies s "
         "LEFT JOIN encounters e ON e.encounter_id = s.encounter_id "
         "LEFT JOIN users u ON u.user_id = s.ordering_provider_id LEFT JOIN users c ON c.user_id = s.created_by "
@@ -150,8 +151,10 @@ def review(conn, user, study_id, revision, interpretation=None, reason=None):
                      "ON e.encounter_id = s.encounter_id WHERE s.study_id = %s FOR UPDATE OF s", (study_id,)).fetchone()
     if not s:
         raise HTTPException(404, "study not found")
-    if s["encounter_status"] in ("signed", "billed"):
-        raise HTTPException(409, "visit signed: its imaging review cannot change (add an amendment to the note)")
+    # after signing only the first read of stored images may still be added (migration 025); it changes nothing that was signed
+    if s["encounter_status"] in ("signed", "billed") and (read_status(s) != "none" or interpretation is None or not s["image_revision"]):
+        raise HTTPException(409, "visit signed and this study already reviewed or without images: its review cannot change (reload "
+                                 "to see it; add an amendment to the note)")
     if s["encounter_status"] == "cancelled":
         raise HTTPException(409, "visit was cancelled: its imaging review cannot change")
     if revision != s["image_revision"]:
@@ -266,13 +269,16 @@ def create_study(patient_id: UUID, body: StudyIn, user=Depends(auth.require_role
 
 @router.get("/imaging/unread", dependencies=[Depends(auth.require_role("provider"))])
 def unread(conn=conn_for):
-    """Images no visit will bring up: studies filed under the patient (taken after the visit was signed, or sent from outside)
-    that have an image and no read, or whose read went out of date. What came back for an urgent task first, then oldest first; a study leaves only when a provider
-    reviews it. Images of a visit are reviewed in that visit."""
+    """Images no open visit will bring up: studies filed under the patient (taken after the visit was signed, or sent from
+    outside) or of a visit that was signed without reading them, that have an image and no read, or whose read went out of
+    date. What came back for an urgent task first, then oldest first; a study leaves only when a provider reviews it.
+    Images of an open visit are reviewed in that visit."""
     rows = conn.execute(
         "SELECT s.study_id, s.patient_id, s.kind, s.eye, s.created_at, s.read_outdated_at, s.description, p.first_name, p.last_name, "
-        "t.resolution AS note, coalesce(t.urgent, false) AS urgent FROM imaging_studies s JOIN patients p USING (patient_id, clinic_id) "
-        "LEFT JOIN tasks t ON t.report_study_id = s.study_id WHERE s.encounter_id IS NULL AND "
+        "t.resolution AS note, coalesce(t.urgent, false) AS urgent, e.date_of_service AS signed_visit "
+        "FROM imaging_studies s JOIN patients p USING (patient_id, clinic_id) "
+        "LEFT JOIN tasks t ON t.report_study_id = s.study_id LEFT JOIN encounters e ON e.encounter_id = s.encounter_id "
+        "WHERE (s.encounter_id IS NULL OR e.status IN ('signed', 'billed')) AND "
         "(s.read_outdated_at IS NOT NULL OR (s.read_revision IS NULL AND EXISTS (SELECT 1 FROM imaging_instances i "
         "WHERE i.study_id = s.study_id AND i.status = 'stored'))) ORDER BY urgent DESC, s.created_at").fetchall()
     audit.read(conn, "patients", rows, "patient_id")
