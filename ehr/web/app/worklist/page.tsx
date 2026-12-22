@@ -6,6 +6,7 @@
 //   the tabs only; the sidebar keeps the compact day timeline. Patterns: Linear's grouped list with one selected row,
 //   Apple Health / Oura's "one number, one comparison", Airbnb's empty states that offer the next step.
 // The list is the clinic's whole day: GET /encounters has no assigned-provider filter, so nothing here says "my".
+// Above it, for a physician only: their own visits from earlier days that were never signed (GET /encounters/unsigned).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, role, type Role } from "@/lib/api";
 import { DemoReset, Shell } from "@/components/Shell";
@@ -26,6 +27,8 @@ export default function Worklist() {
   const [walkIn, setWalkIn] = useState(false);
   const [tab, setTab] = useState(0);
   const [err, setErr] = useState("");
+  const [late, setLate] = useState<any[]>([]);   // earlier days' visits still to sign
+  const [lateErr, setLateErr] = useState(false);
   const [, tick] = useState(0);
   const [loads, setLoads] = useState(0);   // bumped by every list refresh: the Next card re-fetches its details with it
   useEffect(() => {
@@ -37,6 +40,9 @@ export default function Worklist() {
     let sent = 0;
     const load = (background = false) => {
       const n = ++sent; setLoads((k) => k + 1);
+      if (role() === "provider") api<any[]>("/encounters/unsigned", { background })
+        .then((r) => { if (n === sent) { setLate(r); setLateErr(false); } })
+        .catch(() => { if (n === sent) setLateErr(true); });
       return api<any[]>("/encounters", { background })
         .then((r) => { if (n === sent) { setRows(r); setErr(""); } })
         .catch((x) => { if (n === sent) setErr(errText(x)); });
@@ -91,11 +97,24 @@ export default function Worklist() {
         </div></div>
       {walkIn && <div className="card"><PatientPicker action="Start visit" onPick={(p) => startWalkIn(p.patient_id)} /></div>}
       {err && <p className="bad" role="alert">{err}</p>}
+      {lateErr && <p className="bad" role="alert">Could not check for unsigned visits from earlier days. Trying again.</p>}
+      {late.length > 0 && (
+        <div className="qlist wl" aria-label="Unsigned visits from earlier days" data-testid="unsigned-earlier" style={{ marginBottom: 16 }}>
+          <div className="grp"><i className="sdot intake" aria-hidden="true" />Not signed, from earlier days <em>{late.length}</em></div>
+          {late.map((e) => (
+            <button key={e.encounter_id} className="li" onClick={() => open(e)} data-testid="unsigned-row">
+              <span className="tm" title="Visit date">{new Date(String(e.date_of_service).slice(0, 10) + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric" })}</span>
+              <span className="who"><b>{e.last_name}, {e.first_name}</b>{ageOf(e.dob) != null && <span className="m"> {ageOf(e.dob)}</span>}</span>
+              <span className="why m">{e.chief_complaint || "no reason given"}</span>
+              <span className="st"><span className="pill info">{e.note_started ? "note not signed" : "no note yet"}</span></span>
+              <span className="go" aria-hidden="true">›</span>
+            </button>))}
+        </div>)}
       {loading && <div className="nextcard skel" aria-busy="true"><span /><span /><span /></div>}
       {next && <NextCard key={next.encounter_id} e={next} tech={tech} refresh={loads} onOpen={() => open(next)} />}
       {rows && !next && (me === "provider" || tech) && rows.length > 0 && (
         <div className="nextcard calm" data-testid="caught-up"><div><small>{tech ? "Intake" : "Up next"}</small>
-          <b>{n("waiting for intake") && !tech ? `Nobody ready yet. ${n("waiting for intake")} in intake with the technician.` : "All caught up."}</b>
+          <b>{n("waiting for intake") && !tech ? `Nobody ready yet. ${n("waiting for intake")} in intake with the technician.` : late.length ? "Nobody left to see today." : "All caught up."}</b>
           <span className="m">{n("signed")} of {rows.length} visits signed today.</span></div></div>)}
       {rows && rows.length > 0 && (
         <div className="tabs" role="tablist" aria-label="Filter today's visits">

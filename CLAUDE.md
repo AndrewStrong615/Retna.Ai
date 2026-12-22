@@ -521,6 +521,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   screen: words keep the speaker they were said under when the label changes (`WhisperTranscriber.cut`), a retry never replaces
   edits. `tests/test_coverage.py`, `ehr/web/e2e/ambient_stack_real.js` (real screen + API + DB, consent to signature, in CI; a fake
   Worker stands in for Whisper and the extractor is the simulated one).
+  Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
+  /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
+  from the visit date, not a late signature. No way yet to discard a visit opened by mistake. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,

@@ -1,0 +1,58 @@
+"""A visit left unsigned overnight stays on its physician's worklist until it is signed (GET /encounters/unsigned)."""
+import datetime as dt
+
+from tests.test_integrity import h, new_visit, owner_rows, queue, sign  # noqa: F401
+from tests.test_phase1 import env, login, pytestmark  # noqa: F401
+
+
+def backdate(env, eid, days):
+    return owner_rows(env, "UPDATE encounters SET date_of_service = current_date - %s WHERE encounter_id = %s "
+                           "RETURNING date_of_service", days, eid)[0]["date_of_service"]
+
+
+def unsigned(c, h):
+    r = c.get("/encounters/unsigned", headers=h["provider"])
+    assert r.status_code == 200, r.text
+    return {e["encounter_id"]: e for e in r.json()}
+
+
+def test_a_visit_left_open_overnight_stays_listed_until_signed(env, h):
+    c = env["client"]
+    eid, pid, _, body = new_visit(c, h)
+    assert eid not in unsigned(c, h)                       # today's visit is on today's list only
+    dos = backdate(env, eid, 2)
+    assert eid not in {e["encounter_id"] for e in c.get("/encounters", headers=h["provider"]).json()}   # the gap
+    row = unsigned(c, h)[eid]
+    assert row["patient_id"] == pid and row["note_started"] is True and row["last_name"]
+    # the names shown are in the audit trail, like every other list
+    assert owner_rows(env, "SELECT 1 FROM audit_logs WHERE table_name = 'encounters' AND action = 'READ' AND record_id = %s", eid)
+    r = sign(c, h, eid, body)
+    assert r.status_code == 200, r.text
+    assert eid not in unsigned(c, h)
+    # "return 1 year" counts from the visit, not from the late signature
+    assert r.json()["recall_due"] == str(dos + dt.timedelta(days=365))
+
+
+def test_a_walk_in_without_a_note_is_listed_oldest_first(env, h):
+    c = env["client"]
+    made = []
+    for days in (3, 9):
+        p = c.post("/patients?confirm_new=true", headers=h["frontdesk"],
+                   json={"first_name": "Walk", "last_name": f"In{days}", "dob": "1960-01-01"}).json()
+        made.append(c.post("/encounters", headers=h["provider"], json={"patient_id": p["patient_id"]}).json()["encounter_id"])
+        backdate(env, made[-1], days)
+    got = unsigned(c, h)
+    assert [e for e in got if e in made] == made[::-1] and not any(got[e]["note_started"] for e in made)
+
+
+def test_only_the_physicians_own_visits(env, h):
+    c = env["client"]
+    eid, *_ = new_visit(c, h)
+    backdate(env, eid, 1)
+    other = owner_rows(env, "INSERT INTO users (clinic_id, email, full_name, role, password_hash) SELECT clinic_id, "
+                            "'other-' || gen_random_uuid(), 'Dr. Other', 'provider', 'x' FROM users "
+                            "WHERE email = 'provider@demo.example' RETURNING user_id")[0]["user_id"]
+    owner_rows(env, "UPDATE encounters SET provider_id = %s WHERE encounter_id = %s RETURNING 1", other, eid)
+    assert eid not in unsigned(c, h)
+    for role in ("technician", "frontdesk", "biller", "admin"):
+        assert c.get("/encounters/unsigned", headers=h[role]).status_code == 403, role

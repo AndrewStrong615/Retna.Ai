@@ -444,6 +444,9 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     db.encounters.push(e); return done(e);
   }
   if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === today()).map((e) => enc(e.encounter_id));
+  if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && !["signed", "billed"].includes(e.status) && e.date_of_service < today()
+    && !db.appointments.some((a) => a.encounter_id === e.encounter_id && a.status === "left"))
+    .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   if (p[0] === "encounters" && p.length === 2) {
     const e = enc(p[1]), pid = e.patient_id, l = lists(pid, true);
     const previous = db.encounters.filter((x) => x.patient_id === pid && x.encounter_id !== e.encounter_id && ["signed", "billed"].includes(x.status))
