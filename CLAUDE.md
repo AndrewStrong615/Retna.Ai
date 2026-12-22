@@ -584,7 +584,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   `patient_payments`; never more back than came in (trigger, patient row locked). Balance = SQL views `visit_shares` (per visit the
   newest claim version the payer PAID) minus payments; negative = paid ahead. Recording only, no card processing. `components/Account.tsx`,
   `/balances`, `tests/test_patient_payments.py`, `ehr/web/e2e/payments_real.js`.
-  Taking back a paid claim (migration 024, 2026-12-22): `POST /claims/{id}/void` = a new row, frequency 8, codes of the paid version, 'review' first;
+  Taking back a paid claim (migration 025, 2026-12-22): `POST /claims/{id}/void` = a new row, frequency 8, codes of the paid version, 'review' first;
   processed = 'paid' with $0 (`_taken_back`). SQL `claim_cancelled` = the claim it named + what that had replaced (by payer number); other paid versions stand (`_standing`). `tests/test_void_claims.py`.
   837P pointers (2026-12-22): a one-eye service line points at its own eye's diagnoses; `coding.eye` reads the eye from the code's official name.
   Omission check (2026-12-21, `app/coverage.py`): the other direction of review. Every prescription, order, referral, procedure,

@@ -255,7 +255,7 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   A claim that will not be paid (denial accepted, or the correction is no longer needed) is closed with a reason
   (`POST /claims/{id}/close`): off the work lists, history kept, and correcting it bills it again.
   Each service line points at the diagnoses of its own eye (the code's official name decides which eye, not the pick).
-  A paid claim that should never have been billed is taken back (`POST /claims/{id}/void`, migration 024): the 837 says CLM05-3 = 8
+  A paid claim that should never have been billed is taken back (`POST /claims/{id}/void`, migration 025): the 837 says CLM05-3 = 8
   with the payer's number. The earlier payment stands until the payer answers; then the patient owes nothing for the visit, the
   biller is told if the patient has paid too much, and billing the visit again starts a new original claim. If the payer had
   paid the visit twice, the other payment still stands and is taken back on its own.

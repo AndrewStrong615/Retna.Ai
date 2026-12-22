@@ -4,7 +4,7 @@
   POST /claims/{id}/correct  replace a claim that is in review, rejected, failed, denied, paid or long unanswered with a corrected one
   POST /claims/{id}/still-waiting  the payer was asked and has not decided: ask again on a chosen day
   POST /claims/{id}/close    nothing more will be billed (denial accepted, or not needed): off the list, with a reason (migration 022)
-  POST /claims/{id}/void     the payer paid a claim that should never have been billed: ask it to take the claim back (migration 024)
+  POST /claims/{id}/void     the payer paid a claim that should never have been billed: ask it to take the claim back (migration 025)
   POST /claims/{id}/answer   the physician says whether the visit supports codes they never signed
 
 A correction never edits: it creates a new claim row (status 'review', approved like any other) and freezes the old one.

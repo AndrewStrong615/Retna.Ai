@@ -1,4 +1,4 @@
-"""Taking back a paid claim that should never have been billed (migration 024): approved like a correction, names the payer's
+"""Taking back a paid claim that should never have been billed (migration 025): approved like a correction, names the payer's
 number, changes the money only once the payer answers. Synthetic patients, stub clearinghouse, real PostgreSQL."""
 import pytest
 
