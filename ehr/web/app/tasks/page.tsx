@@ -85,7 +85,7 @@ export default function Tasks() {
         <h2>{title}</h2>
         <p className="muted sm">Still open with your staff after the day it was wanted or put off to. Ask them, or call the patient. Each leaves this list when they close it, book it or choose a new day.</p>
         <div className="qlist">{some.map((t) => (
-          <div key={t.task_id ?? t.recall_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{t.title}</b> {EYE(t.eye)}
+          <div key={t.task_id ?? t.recall_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{t.title}</b> {EYE(t.eye, t.title)}
             <div className="m" style={{ whiteSpace: "pre-line" }}><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> · {t.role === "frontdesk" ? "front desk" : t.role} · {t.due_on ? `overdue since ${t.due_on}` : `open since ${day(t.created_at)}`}{t.detail && t.kind !== "rx" ? ` · ${t.detail}` : ""}</div></div>
             <div className="r">{t.urgent && <span className="pill bad">urgent</span>}<span className="pill">{t.kind}</span></div></div>))}</div>
       </section>;
@@ -102,11 +102,12 @@ export default function Tasks() {
         {rows.map((t) => (
           <div key={t.task_id} className="li" style={{ flexWrap: "wrap" }}>
             <i className="sdot ready" style={{ margin: "5px 0 0" }} aria-hidden="true" />
-            <div style={{ flex: "1 1 260px", minWidth: 0 }}><b>{t.title}</b> {EYE(t.eye)}
+            <div style={{ flex: "1 1 260px", minWidth: 0 }}><b>{t.title}</b> {EYE(t.eye, t.title)}
               <div className="m" style={{ whiteSpace: "pre-line" }}>{t.patient_id ? <a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> : "System"} · {t.due_on ? `${t.due_on < today ? "overdue since" : "due"} ${t.due_on}` : `since ${day(t.created_at)}`}{t.detail ? ` · ${t.detail}` : ""}</div></div>
             <div className="r">
               {t.urgent && <span className="pill bad">urgent</span>}<span className="pill">{t.kind}</span>
               {t.kind === "follow-up" && <button className="mini" onClick={() => go("/schedule")}>Book</button>}
+              {t.kind === "claim-rejected" && <button className="mini" onClick={() => go("/claims")}>Claims</button>}
               {toClaims(t) ? <button className="primary mini" onClick={() => go("/claims")}>{t.kind === "claim-review" ? "Review" : "Answer"}</button> : <>
                 {(["not-done", "waiting", "done"] as How[]).filter((h) => h !== "not-done" || ASKED.includes(t.kind)).map((h) => (
                   <button key={h} className={(h === "done" ? "primary " : "") + "mini"} aria-label={`${words(t.kind).button[h]}… ${t.title}`} aria-expanded={open?.id === t.task_id && open!.how === h} onClick={() => start(t, h)}>{words(t.kind).button[h]}…</button>))}</>}

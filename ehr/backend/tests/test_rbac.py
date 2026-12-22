@@ -108,7 +108,7 @@ def test_database_isolation_per_table(day, env):
     tables = {"patients": f"patient_id = '{day['pid']}'", "encounters": f"encounter_id = '{day['eid']}'",
               "clinical_findings": f"encounter_id = '{day['eid']}'", "notes": f"encounter_id = '{day['eid']}'",
               "imaging_studies": f"study_id = '{day['study']}'", "prescriptions": f"rx_id = '{day['rx']}'",
-              "billing_claims": f"claim_id = '{day['claim']}'", "tasks": f"encounter_id = '{day['eid']}'",
+              "billing_claims": f"claim_id = '{day['claim']}'", "tasks": f"patient_id = '{day['pid']}'",
               "audit_logs": f"record_id = '{day['eid']}'"}
     with psycopg.connect(config.DATABASE_URL) as conn, conn.transaction():
         conn.execute("SELECT set_config('app.clinic_id', %s, true)", (str(other),))

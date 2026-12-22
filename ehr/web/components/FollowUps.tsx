@@ -11,16 +11,35 @@ const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
 const LAST: Record<string, string> = { "no-show": "Missed", cancelled: "Cancelled", "checked-in": "Seen, follow-up left open,", left: "Left without being seen" };
 
 export const TOLD = " It is later than the doctor asked, so the physicians were told.";
+const taken = (rows: any[], at: string, provider: string) => rows.filter((a) => a.provider_id === provider && !["cancelled", "no-show"].includes(a.status)
+  && Math.abs(new Date(a.starts_at).getTime() - new Date(at).getTime()) < 20 * 6e4);
+// shortcut: 20-minute steps from 9:00 to 16:40; use the clinic's real hours and visit lengths once it can enter them
+const freeTime = (rows: any[], day: string, provider: string) => {
+  const times = Array.from({ length: 24 }, (_, i) => `${day}T${String(9 + Math.floor(i / 3)).padStart(2, "0")}:${String((i % 3) * 20).padStart(2, "0")}`);
+  return times.find((t) => !taken(rows, t, provider).length) ?? times[0];
+};
 const LABEL: Record<string, string> = { "no-show": "No-show", cancelled: "Cancelled", left: "Left without being seen" };
 
 export function FollowUps() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [past, setPast] = useState<any[]>([]);
   const [providers, setProviders] = useState<{ user_id: string; full_name: string }[]>([]);
-  const [open, setOpen] = useState<{ id: string; how: "book" | "close"; at: string; provider: string; reason: string } | null>(null);
+  const [open, setOpen] = useState<{ id: string; how: "book" | "close"; at: string; provider: string; reason: string; auto?: boolean } | null>(null);   // auto: the time is still ours, not typed
+  const [booked, setBooked] = useState<{ day: string; rows: any[] } | null>(null);   // that day's appointments
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const load = () => Promise.all([api("/recalls"), api("/appointments?unresolved=true")]).then(([r, a]) => { setRows(r); setPast(a); });
+  const date = open?.how === "book" ? open.at.slice(0, 10) : "";
+  useEffect(() => {
+    if (!/^20\d\d-/.test(date)) return;   // a year still being typed
+    let gone = false;
+    api(`/appointments?day=${date}`).then((x) => {
+      if (gone) return;
+      setBooked({ day: date, rows: x });
+      setOpen((o) => (o?.auto && o.at.startsWith(date) ? { ...o, at: freeTime(x, date, o.provider) } : o));
+    }).catch(() => {});   // without the list the form works as before, only without the hint
+    return () => { gone = true; };
+  }, [open?.id, date]);
   useEffect(() => {
     load().catch((x) => setMsg({ text: errText(x), cls: "bad" }));
     api("/providers").then(setProviders).catch(() => {});
@@ -35,7 +54,12 @@ export function FollowUps() {
   };
   const start = (r: any, how: "book" | "close") => {
     const next = ymd(new Date(Date.now() + 864e5));
-    setOpen({ id: r.recall_id, how, at: `${r.due_on > next ? r.due_on : next}T09:00`, provider: r.provider_id ?? providers[0]?.user_id ?? "", reason: "" });
+    let day = r.due_on > next ? r.due_on : next;
+    const friday = new Date(`${day}T12:00`);
+    friday.setDate(friday.getDate() - ({ 6: 1, 0: 2 }[friday.getDay()] ?? 0));   // due on a weekend: the Friday before, never later
+    if (ymd(friday) >= next) day = ymd(friday);
+    const provider = r.provider_id ?? providers[0]?.user_id ?? "";
+    setOpen({ id: r.recall_id, how, at: booked?.day === day ? freeTime(booked!.rows, day, provider) : `${day}T09:00`, provider, reason: "", auto: true });
   };
   const today = ymd(new Date()), who = (r: any) => <a className="nmlink" href={link(`/patient?id=${r.patient_id}`)}>{r.last_name}, {r.first_name}</a>;
   const late = (r: any, at: string) => r.late_after && at.slice(0, 10) > r.late_after;   // later than the plan can wait: the server tells the physicians
@@ -72,9 +96,10 @@ export function FollowUps() {
               ? act(`/recalls/${r.recall_id}/schedule`, { starts_at: new Date(open!.at).toISOString(), provider_id: open!.provider || undefined }, `Booked ${name(r)}, ${when(open!.at)}.`)
               : act(`/recalls/${r.recall_id}/close`, { reason: open!.reason }, `${name(r)}: follow-up closed.` + (r.encounter_id ? " The physicians were told." : "")); }}>
               {open!.how === "book" ? <>
-                <label>When<input type="datetime-local" autoFocus required value={open!.at} min={`${today}T00:00`} onChange={(e) => setOpen({ ...open!, at: e.target.value })} /></label>
-                <label>Provider<select value={open!.provider} onChange={(e) => setOpen({ ...open!, provider: e.target.value })}>
+                <label>When<input type="datetime-local" autoFocus required value={open!.at} min={`${today}T00:00`} onChange={(e) => setOpen({ ...open!, at: e.target.value, auto: false })} /></label>
+                <label>Provider<select value={open!.provider} onChange={(e) => setOpen({ ...open!, provider: e.target.value, ...(open!.auto && booked?.day === date && { at: freeTime(booked!.rows, date, e.target.value) }) })}>
                   {providers.map((p) => <option key={p.user_id} value={p.user_id}>{p.full_name}</option>)}</select></label>
+                {booked?.day === date && open!.provider && <BookedThen rows={booked!.rows} at={open!.at} provider={open!.provider} />}
                 {late(r, open!.at) && <p className="sm warn" role="status" style={{ flexBasis: "100%", margin: 0 }}>The doctor wanted this visit by {r.due_on}. If no earlier day is possible, book it: the physicians will be told.</p>}
                 <button className="primary mini" disabled={busy}>Book it</button></> : <>
                 <label style={{ flex: 1 }}>Why is no visit needed?<input autoFocus required minLength={3} maxLength={300} value={open!.reason} placeholder="e.g. moved away, declined" onChange={(e) => setOpen({ ...open!, reason: e.target.value })} /></label>
@@ -85,4 +110,14 @@ export function FollowUps() {
       </div>
     </section>
   );
+}
+
+// What that day already holds. A warning, never a refusal: clinics do put two patients in one place on purpose.
+function BookedThen({ rows, at, provider }: { rows: any[]; at: string; provider: string }) {
+  const d = new Date(at), same = taken(rows, at, provider);
+  if (isNaN(d.getTime())) return null;
+  const n = rows.filter((a) => a.provider_id === provider && !["cancelled", "no-show"].includes(a.status)).length;
+  return <p className={"sm " + (same.length || [0, 6].includes(d.getDay()) ? "warn" : "muted")} role="status" data-testid="booked-then" style={{ flexBasis: "100%", margin: 0 }}>
+    {d.toLocaleDateString([], { weekday: "long" })}, {n === 0 ? "nothing else booked" : `${n} already booked`} with this provider.
+    {same.length > 0 && ` ${same.map((a) => `${a.first_name} ${a.last_name} has ${clock(a.starts_at)}`).join(", ")}.`}</p>;
 }

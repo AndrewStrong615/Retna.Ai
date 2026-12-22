@@ -284,5 +284,6 @@ export function Msg({ m }: { m: { text: string; cls: string } | null }) {
   return m ? <p className={"msg " + m.cls} role={m.cls === "bad" ? "alert" : "status"}>{m.text}</p> : null;
 }
 
-export const EYE = (e?: string | null) => (e && e !== "NA" ? <span className="eye">{e}</span> : null);
+// said: the text beside it, which often names the eye already ("Refer to cornea OD")
+export const EYE = (e?: string | null, said = "") => (e && e !== "NA" && !new RegExp(`\\b${e}\\b`).test(said) ? <span className="eye">{e}</span> : null);
 export const day = (s?: string | null) => (s ? String(s).slice(0, 10) : "");
