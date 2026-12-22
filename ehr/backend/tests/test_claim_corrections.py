@@ -335,7 +335,7 @@ def test_migration_017_keeps_existing_claims(env, h, tmp_path, monkeypatch):
     url = fresh_db("ehr_017_upgrade")
     real = migrate.DIR
     for f in real.glob("*.sql"):
-        if not f.name.startswith(("017", "020", "022")):   # 020 and 022 build on 017
+        if not f.name.startswith(("017", "020", "022", "024")):   # 020, 022 and 024 build on 017
             shutil.copy(f, tmp_path / f.name)
     monkeypatch.setattr(migrate, "DIR", tmp_path)
     migrate.migrate(url)

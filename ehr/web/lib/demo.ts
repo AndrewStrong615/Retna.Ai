@@ -653,12 +653,15 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     need(role, ...(p.length === 2 ? ["biller", "admin", "provider"] : p[2] === "answer" ? ["provider"] : ["biller", "admin"]));
     const c = db.claims.find((x) => x.claim_id === p[1]) ?? fail("claim not found", 404);
     const closeTasks = () => db.tasks.filter((t) => t.encounter_id === c.encounter_id && t.status === "open" && (t.kind === "claim-review" || t.title === ASK)).forEach((t) => Object.assign(t, { status: "done", done_at: now() }));
-    // as _standing and _voidable in backend/app/claims.py; db.claims is newest first
+    // as claim_cancelled, _standing and _voidable in backend/app/claims.py; db.claims is newest first
     const all = db.claims.filter((x) => x.encounter_id === c.encounter_id), back = (x: Row) => x.frequency_code === "8" && x.clearinghouse_status === "paid";
-    const cut = all.findIndex(back), standing = cut < 0 ? all : all.slice(0, cut), live = all.find((x) => !x.superseded_at)!;
+    const gone = new Set<string>(all.filter(back).map((x) => x.original_ref));
+    for (const x of all) if (gone.has(x.payer_claim_number) && x.original_ref) gone.add(x.original_ref);   // what it had replaced
+    const cancelled = (x: Row) => gone.has(x.payer_claim_number) || (gone.has(x.original_ref) && (x.clearinghouse_status !== "paid" || x.frequency_code === "8"));
+    const standing = all.filter((x) => !cancelled(x) && x.frequency_code !== "8"), live = all.find((x) => !x.superseded_at)!;
     const paidOne = ["review", "rejected", "denied", "paid"].includes(live.clearinghouse_status) && !(live.frequency_code === "8" && live.clearinghouse_status === "review" && !live.closed_at)
       ? standing.find((x) => x.clearinghouse_status === "paid") : undefined;
-    if (p.length === 2) return { ...c, voidable: paidOne ? { payer_number: paidOne.payer_claim_number, paid_amount: paidOne.paid_amount } : null, waiting_for_confirmation: unsigned(c), confirmed_codes: vouched(c), claim_codes: keys(c), payer_number: back(c) ? null : c.payer_claim_number ?? c.original_ref, payer_processed: standing.some((x) => x.paid_amount != null), auth_on_file: null, versions: db.claims.filter((x) => x.encounter_id === c.encounter_id).reverse() };
+    if (p.length === 2) return { ...c, voidable: paidOne ? { payer_number: paidOne.payer_claim_number, paid_amount: paidOne.paid_amount } : null, waiting_for_confirmation: unsigned(c), confirmed_codes: vouched(c), claim_codes: keys(c), payer_number: cancelled(c) ? null : c.payer_claim_number ?? c.original_ref, cancelled: cancelled(c), payer_processed: standing.some((x) => x.paid_amount != null), auth_on_file: null, versions: all.map((x) => ({ ...x, cancelled: cancelled(x) })).reverse() };
     if (c.superseded_at) fail("this claim was already replaced by a corrected one; reload the list", 409);
     if (p[2] === "answer") {
       const pid = enc(c.encounter_id).patient_id, codes = unsigned(c);
@@ -675,7 +678,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       const problems = check({ visit_code: body.cpt_codes[0], procedures: body.cpt_codes, diagnostics: [], icd10_codes: body.icd10_codes, ncci_flags: [] });
       problems.push(...body.cpt_codes.filter((l: Row) => !(l.code in FEES)).map((l: Row) => `${l.code} is not in the demo code set`));
       if (problems.length) fail(problems.join("; "), 422);
-      const ref = body.payer_claim_number ?? (back(c) ? null : c.payer_claim_number ?? c.original_ref) ?? null;
+      const ref = body.payer_claim_number ?? (cancelled(c) ? null : c.payer_claim_number ?? c.original_ref) ?? null;
       const n: Row = { claim_id: uid(), encounter_id: c.encounter_id, cpt_codes: body.cpt_codes, icd10_codes: body.icd10_codes,
         total_charges: body.cpt_codes.reduce((s: number, l: Row) => s + (FEES[l.code] ?? 0), 0).toFixed(2), clearinghouse_status: "review",
         review_reasons: ["corrected claim: approve before it is sent"], correction_reason: body.reason, replaces_claim_id: c.claim_id, corrected_by_name: "demo biller",

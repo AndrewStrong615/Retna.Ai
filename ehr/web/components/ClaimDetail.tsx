@@ -24,10 +24,10 @@ export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: b
         {c.versions.map((v: any) => (
           <li key={v.claim_id} style={{ marginBottom: 6 }}>
             <span className="mono">{codeText(v)}</span> · <span className="mono">{dxText(v)}</span> · ${v.total_charges} · <b>{v.clearinghouse_status}</b>
-            {takenBack(v) && ": the payer took the claim back"}{v.superseded_at && " (replaced)"}{v.denial_code && ` · denied ${v.denial_code}`}{v.paid_amount != null && ` · paid $${v.paid_amount}`}
+            {takenBack(v) && ": the payer took the claim back"}{!takenBack(v) && v.cancelled && " (taken back)"}{v.superseded_at && " (replaced)"}{v.denial_code && ` · denied ${v.denial_code}`}{v.paid_amount != null && ` · paid $${v.paid_amount}`}
             {v.ack_277ca && ` · 277CA ${v.ack_277ca}`}{v.payer_claim_number && ` · payer's number ${v.payer_claim_number}`}
             <div className="muted">{v.replaces_claim_id
-              ? `${v.frequency_code === "8" ? "Taken back" : "Corrected"} ${new Date(v.created_at).toLocaleString()} by ${v.corrected_by_name ?? "billing"}: ${v.correction_reason}${v.original_ref ? ` · replaces payer claim ${v.original_ref}` : ""}`
+              ? `${v.frequency_code === "8" ? "Take-back requested" : "Corrected"} ${new Date(v.created_at).toLocaleString()} by ${v.corrected_by_name ?? "billing"}: ${v.correction_reason}${v.original_ref ? ` · ${v.frequency_code === "8" ? "of" : "replaces"} payer claim ${v.original_ref}` : ""}`
               : `From the signed visit, ${new Date(v.created_at).toLocaleString()}`}{v.prior_auth_number && ` · prior auth ${v.prior_auth_number}`}</div>
             {v.submitted_at && <div className="muted">Sent {new Date(v.submitted_at).toLocaleString()}, clearinghouse reference {v.clearinghouse_ref ?? "none"}</div>}
             {v.closed_at && <div>Closed {new Date(v.closed_at).toLocaleString()} by {v.closed_by_name ?? "billing"}: {v.closed_reason}</div>}
@@ -146,7 +146,7 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   const processed = c.payer_processed;
   // The server asks for this too: the failed claim itself may be on file, or a payer number is being taken back.
   const failed = c.clearinghouse_status === "error", unsure = failed || c.late;
-  const mustCheck = unsure ? ["", c.original_ref, ...c.versions.map((v: any) => v.payer_claim_number)].includes(payer.trim()) : !!c.original_ref && !processed && !payer.trim() && !takenBack(c);
+  const mustCheck = unsure ? ["", c.original_ref, ...c.versions.map((v: any) => v.payer_claim_number)].includes(payer.trim()) : !!c.original_ref && !processed && !payer.trim() && !c.cancelled;
   const put = (set: any, k: number, patch: any) => set((xs: any[]) => xs.map((x, i) => (i === k ? { ...x, ...patch } : x)));
   const drop = (set: any, k: number) => set((xs: any[]) => xs.filter((_, i) => i !== k));
   const save = async (e: React.FormEvent) => {
@@ -162,7 +162,7 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   };
   return (
     <form onSubmit={save} data-testid="correct-form" style={{ display: "grid", gap: 12 }}>
-      <h2 style={{ margin: 0 }}>{takenBack(c) ? "Bill this visit again" : "Correct this claim"}</h2>
+      <h2 style={{ margin: 0 }}>{c.cancelled && !c.payer_processed ? "Bill this visit again" : "Correct this claim"}</h2>
       {c.status_detail && <div className="callout">{c.status_detail}</div>}
       <label>What was wrong<input autoFocus required minLength={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
       <div className="grid2c">

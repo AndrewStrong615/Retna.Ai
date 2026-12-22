@@ -257,7 +257,8 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   Each service line points at the diagnoses of its own eye (the code's official name decides which eye, not the pick).
   A paid claim that should never have been billed is taken back (`POST /claims/{id}/void`, migration 024): the 837 says CLM05-3 = 8
   with the payer's number. The earlier payment stands until the payer answers; then the patient owes nothing for the visit, the
-  biller is told if the patient has paid too much, and billing the visit again starts a new original claim.
+  biller is told if the patient has paid too much, and billing the visit again starts a new original claim. If the payer had
+  paid the visit twice, the other payment still stands and is taken back on its own.
   Not built: billing the patient for a closed claim, appeals, payer-specific correction rules (Medicare Part B, for one, does not
   take frequency 7), adjustments between an old payment and its replacement. A signed claim whose diagnostic test
   lacks its eye (RT/LT) must be given one when it is corrected: the correction checks every line as a procedure.
