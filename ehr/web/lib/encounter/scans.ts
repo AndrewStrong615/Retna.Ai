@@ -1,7 +1,7 @@
 // What stands in the read box of a scan nobody has read. The words come from the server (GET /encounters/{id}/scan-words,
 // backend/app/scan_reads.py); this file only follows what the physician changed on the open note since. Pure, tested in e2e/scans_unit.mjs.
 export type ExamWords = { field: string; label: string; text: string | null; drafted: string | null; held: boolean };
-export type ScanWords = { study_id: string; kind: string; eye: string; said: string[]; maybe: string[]; exam: ExamWords[]; pick: "said" | "exam" | null };
+export type ScanWords = { study_id: string; kind: string; eye: string; said: string[]; maybe: string[]; exam: ExamWords[]; pick: "said" | null };
 export type Chip = { from: string; text: string };
 
 const same = (a?: string | null, b?: string | null) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
@@ -21,9 +21,24 @@ export function offer(w: ScanWords, live?: Record<string, any>, own = true): { t
   if (w.pick === "said" && said) {
     if (changed.length) note = `The ${changed[0].label.toLowerCase()} finding was changed after dictating. Choose the words that are right.`;
     else pick = chips[0];
-  } else if (w.pick === "exam" && mine.length === exam.length && mine.length) pick = { from: mine.length > 1 ? own ? "From your exam" : "From the exam" : mine[0].from, text: mine.map((m) => m.text).join(". ") };
+  }
   const text = pick?.text ?? "";
-  return { text, from: pick?.from ?? "", chips: chips.filter((c) => c.text !== text && !(pick && w.pick === "exam" && mine.includes(c))), note };
+  return { text, from: pick?.from ?? "", chips: chips.filter((c) => c.text !== text), note };
+}
+
+type Pic = { status: string; laterality: string }; type Study = { study_id: string; kind: string; encounter_id: string | null; study_at: string | null; study_local: string | null; created_at: string; instances: Pic[] };
+const day = (s: Study) => String(s.study_at ?? s.study_local ?? s.created_at).slice(0, 10), dated = (s: Study) => !!(s.study_at ?? s.study_local);
+/** The pictures of the last day before this visit with a scan of the same kind and eye: by the eye of each PICTURE, so an earlier study filed for
+ *  both eyes counts too. A scan with a recorded date goes before one without. `visitDay` and not the camera's date of today's scan, which may be
+ *  wrong. null when the eye is not recorded: a picture of the other eye must never stand beside it. */
+export function lastTime<S extends Study>(studies: S[], today: S, eye: string, visitDay: string): { s: S; imgs: S["instances"] } | null {
+  if (!EYES.includes(eye)) return null;
+  const fits = (i: Pic) => i.status === "stored" && (i.laterality === eye || (eye === "OU" ? EYES.includes(i.laterality) : i.laterality === "OU"));
+  const all = studies.filter((s) => s.kind === today.kind && s.study_id !== today.study_id && s.encounter_id !== (today.encounter_id ?? "") && day(s) < visitDay && s.instances.some(fits))
+    .sort((a, b) => +dated(b) - +dated(a) || day(b).localeCompare(day(a)));
+  const same = all.filter((s) => dated(s) === dated(all[0]) && day(s) === day(all[0]));      // right and left eye are often two studies of one day
+  const exact = same.filter((s) => s.instances.some((i) => i.status === "stored" && i.laterality === eye)), use = exact.length ? exact : same;
+  return use.length ? { s: use[0], imgs: use.flatMap((s) => s.instances.filter(fits)) } : null;
 }
 
 const KIND_ORDER = ["oct_macula", "oct_nerve", "visual_field", "fundus_photo"], EYES = ["OD", "OS", "OU"];

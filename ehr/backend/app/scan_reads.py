@@ -4,9 +4,8 @@ A dictated "OCT macula left eye trace subretinal fluid" used to come back as an 
 module finds the words; the physician looks at the scan beside the last one and presses once. Nothing here saves a read.
 
 Words may STAND in the box of a scan (`pick`) only when the whole dictation about that kind of scan was understood:
-- `said`: a sentence that names the test, in which every single word is known (VOCABULARY below), with the eye in a plain place. One word that
+- a sentence names the test, in which every single word is known (VOCABULARY below), with the eye in a plain place. One word that
   is not known ("baseline", "her twin", "the treated eye", "except") and the sentence is only a button.
-- `exam`: nothing was said about the scan but that it was done ("OCT macula done today"); then the macula finding of the note, for the same eye.
 - and every sentence after it, up to the assessment, is surely about something else (`_other_topic`: "Lens clear", "Inject Eylea OS") or is
   itself an understood statement about a scan. "Left eye slightly worse", "Poor signal", "My bad, left eye" are none of these.
 - and what was said just before does not make it an old scan, an order or somebody else's (`_setting`).
@@ -28,15 +27,15 @@ I = re.I
 _set = lambda s: frozenset(s.split())
 
 # ---------- the known words ----------
-LINK = _set("or but / the a an of in on at to is are and with shows show showing demonstrates reveals has there both also okay ok so now looking reviewed confirms confirming her his today today's this visit scan scans")
+LINK = _set("it done or but / the a an of in on at to is are and with shows show showing demonstrates reveals has there both also okay ok so now looking reviewed confirms confirming her his today today's this visit scan scans")
 AMOUNT = _set("no not without trace small tiny large mild moderate severe minimal slight slightly few some more less only very mostly mildly markedly significant significantly definite new residual "
               "persistent recurrent chronic good early advanced evidence any superior inferior nasal temporal superiorly inferiorly nasally temporally superotemporal inferotemporal superonasal inferonasal "
-              "central centrally peripheral remains still continued continues looks appears completely nearly almost average quality signal two three four gone pocket pockets amount degree shallow focal subtle early dense scattered intermediate involving minus")
-RESULT = _set("wnl unremarkable normal abnormal stable unchanged change changes improved improving improvement better worse worsened worsening increased increasing decreased decreasing reduced resolved resolving negative limits")
+              "central centrally peripheral remains still continued continues looks appears completely nearly almost average quality signal two three four gone pocket pockets amount degree shallow focal subtle much diffuse dense scattered intermediate involving minus")
+RESULT = _set("wnl unremarkable normal abnormal stable unchanged change changes improved improving improvement better worse worsened worsening progressed increased increasing decreased decreasing reduced resolved resolving negative limits")
 FINDINGS = {
     "oct_macula": _set("dry wet flat fluid srf irf edema oedema cystoid cystic cyst cysts drusen erm membrane traction vma vmt vitreomacular adhesion hole holes pseudohole lamellar ped detachment atrophy atrophic "
-                       "thick thickened thickening thin thinned thinning microns exudate exudates exudation cnv shrm schisis scar disruption cme dme wrinkling"),
-    "oct_nerve": _set("thin thinned thinner thinning thick thickened thickening borderline swelling swollen edema microns progression loss defect defects"),
+                       "thick thickened thickening thin thinned thinning microns exudate exudates exudation cnv shrm schisis scar disruption cme dme wrinkling closed intact attached microaneurysms neovascularization loss"),
+    "oct_nerve": _set("thin thinned thinner thinning thick thickened thickening borderline swelling swollen edema microns progression loss defect defects full intact"),
     "visual_field": _set("full arcuate step scotoma scotomas defect defects depression depressed constriction constricted loss progression nonspecific clear reliable unreliable"),
     "fundus_photo": _set("nevus drusen hemorrhage hemorrhages haemorrhage haemorrhages microaneurysm microaneurysms exudate exudates atrophy scar scars pallor cupping retinopathy flat clear holes tears hole tear membrane"),
 }
@@ -56,7 +55,7 @@ OCT = re.compile(r"\b(?:oct|optical coherence tomography)\b", I)
 MACULA = re.compile(r"\b(?:macul\w*|mac|fove\w*|subfoveal|subretinal|intraretinal|epiretinal|srf|irf|erm|ped|cme|dme|cnv|drusen|vmt|vma|fluid|cyst\w*|hole|pseudohole|subfield|cst)\b", I)
 NERVE = re.compile(r"\b(?:nerves?|rnfl|nfl|discs?|gcc|gcl|ganglion)\b", I)
 FORMAL_FIELD = re.compile(r"\b(?:hvf|humphrey|perimetry|(?:24|30)\s?-\s?2|field tests?)\b(?:[ ,]*(?:hvf|visual fields?|fields?|(?:24|30|10)\s?-\s?2)\b)*", I)
-FIELD_TODAY = re.compile(r"\bvisual field(?: test)?,? (?:today|shows|done)\b|\bvisual fields? shows?\b|\bvisual field:", I)      # one test on a machine; "visual fields full" is said of the exam at the chair
+FIELD_TODAY = re.compile(r"\bvisual field(?: test)?,? (?:today|shows|done|od|os|ou|(?:right|left|both) eyes?)\b|\bvisual fields show\b", I)
 FIELD = re.compile(FORMAL_FIELD.pattern + r"|\bvisual fields?\b", I)
 FUNDUS_PHOTO = re.compile(r"\b(?:(?:color )?(?:fundus|disc|optos|retinal) (?:photos?|photographs?|photography)|optos)\b", I)
 PHOTO = re.compile(r"\b(?:photos?|photographs?|photography|optos)\b", I)
@@ -89,9 +88,9 @@ NOT_DONE = re.compile(r"\b(?:\w+n't|not (?:yet |been )?(?:done|taken|obtained|pe
 PERSON = re.compile(r"\b(?:mother|mom|father|dad|sister|brother|son|daughter|wife|husband|partner|aunt|uncle|niece|nephew|cousin|twin|friend|family|told|says?|said|they|patient|pt|per|specialist|dr|doctor|resident|hospital|clinic|complains|notes|risks?)\b", I)
 
 # ---------- what is said afterwards ----------
-TAKEN_BACK = re.compile(sr.CORRECTION.pattern + r"|\b(?:other way|revers(?:e|ed) (?:that|those|the)|swap\w*|flip(?:ped)?|backwards|(?:scratch|strike|cancel|forget|delete|ignore|disregard|change|check|take) that|disregard|never ?mind|undo that|remove that|take out the|start over|redo|my bad|pardon|apolog\w+|whoops|nope|error,|(?:switch|swap|replace|move|put) (?:the eyes|that|this|those|them|right|left)|belongs? to|appl(?:y|ies) to|mislabel\w*|incorrect|confused|should read|not (?:her|his) \w+|different chart|under the (?:left|right)|mix(?:ed)? (?:up|them)|"
+TAKEN_BACK = re.compile(sr.CORRECTION.pattern + r"|\b(?:other way|revers(?:e|ed) (?:that|those|the)|swap\w*|flip(?:ped)?|backwards|(?:scratch|strike|cancel|forget|delete|ignore|disregard|change|check|take) that|disregard|never ?mind|undo that|remove that|take out the|start over|redo|my bad|pardon|apolog\w+|whoops|nope|error,|(?:switch|swap|replace|move|put) (?:the eyes|that|this|those|them|right|left)|belongs? to|appl(?:y|ies) to|mislabel\w*|addendum|restate|eyes are|(?:switch|swap) (?:od|os|right|left)|should have been|revers\w+|incorrect|confused|should read|not (?:her|his) \w+|different chart|under the (?:left|right)|mix(?:ed)? (?:up|them)|"
                         r"mis(?:spoke|read|said|take\w*)|oops|excuse me|hold on|wrong|i (?:said|meant)|i should say|edit|correction|corrected|typo|i had the|i disagree|should be (?:the )?(?:left|right|od|os)|(?:that|this|it)(?: i|'?)s (?:the )?(?:left|right|od|os)|"
-                        r"that was|not (?:the )?(?:left|right|od|os)|closer look|second look|(?:left|right) eye that is)\b|^\W*no\b(?:\W*$|[.,]? (?:the )?(?:left|right|od|os)\b)", I)
+                        r"that was|not (?:the )?(?:left|right|od|os)|closer look|second look|(?:left|right) eye that is)\b|^\W*(?:please )?(?:change|amend|add|replace)\b|^\W*no\b(?:\W*$|[.,]? (?:the )?(?:left|right|od|os)\b)", I)
 JUST_AN_EYE = re.compile(r"^\W*(?:(?:yes|yeah|no|the|on|in|of|for|oh|uh|um|okay|well|make|it|its|it's|that|that's|this|say|is|was|be|should|all|just|only|both|rather|mean|sorry|and|also|same)\W+)*(?:right|left|od|os|ou|both)(?: eyes?| side)?\W*$", I)
 STRUCTURE = re.compile(r"\b(?:lids?|cornea\w*|conj\w*|chamber|iris|lens|cataracts?|vitre\w*|macula\w*|retina|nerves?|discs?|vessels?|periphery|pupils?|vision|acuity|pressures?|iop|exam)\b", I)
 GOES_ON = re.compile(r"^\W*(?:that|this|these|those|it|its|it's|there|there's|but|except|however|though|although|also|still|now|on (?:the|closer)|images?)\b", I)
@@ -99,6 +98,10 @@ SPECIFIC = {"oct_macula": re.compile(r"\b(?:fluid|srf|irf|o?edema|cyst\w*|erm|tr
             "oct_nerve": re.compile(r"\b(?:thin\w*|rnfl|swelling|borderline)\b", I),
             "visual_field": re.compile(r"\b(?:arcuate|step|scotomas?|defects?|depression|constrict\w*|full)\b", I),
             "fundus_photo": re.compile(r"\b(?:h[ae]*morrhages?|nevus|exudates?|microaneurysms?)\b", I)}
+HARD = {"oct_macula": re.compile(r"\b(?:fluid|srf|irf|subretinal|intraretinal|cyst\w*|traction|erm|cnv|cme|dme|pockets?|macular? (?:o?edema|swelling))\b", I),
+        "oct_nerve": re.compile(r"\b(?:rnfl|thin\w*|swelling)\b", I), "visual_field": re.compile(r"\b(?:arcuate|step|scotomas?|defects?|depress\w+|constrict\w*|loss)\b", I),
+        "fundus_photo": re.compile(r"\b(?:h[ae]*morrhages?|nevus|exudates?|microaneurysms?|drusen)\b", I)}
+DIAGNOSIS = re.compile(r"\b(?:amd|armd|macular degeneration|dme|cme|macular? o?edema|\w*retinopathy|n?pdr|glaucoma\w*|suspect|ocular hypertension|epiretinal membrane|erm|macular hole|central serous|csc|csr|occlusion|[bc]rvo|diabet\w*|uveitis|detachment|nevus)\b", I)
 SCAN_WORD = re.compile(r"\b(?:scans?|images?|imaging|photos?|oct|signal|artifacts?|it|read|above)\b", I)
 
 
@@ -197,6 +200,8 @@ def _place(s: str, kind: str, header: bool = False) -> dict[str, str] | None:
         joined = re.search(r"(?:[,;:.]|\b(?:and|but|while|whereas))\s*$", gap, I)
         if not joined and (re.search(r"[,;]", gap) or _eyes(s) is None) or not _whole(one, kind):
             return None
+        if not re.search(r"[,;:.]", gap[-3:]) and re.search(r"\b(?:and|but)\s+(?:(?!and\b|but\b|the\b|in\b|on\b)\w+\s+){1,2}$", one, I):      # "right eye dry and worsening left eye edema"
+            return None
         same = [sorted(w for w in _words(_bare(x, kind)) if w in FINDINGS[kind]) for x in (one, two)]
         if same[0] == same[1] and len(sr.clauses(two)) > 1 and len(sr.clauses(one)) == 1:      # "right eye fluid, left eye fluid, improved": which of them, or both?
             return None
@@ -248,10 +253,10 @@ def _offerable(s: str) -> bool:
 
 def _plain(s: str, whole: str, kind: str) -> bool:
     """Is the test named so that it can only be today's test on the machine?"""
-    if not NAMES[kind].search(s) or NOT_DONE.search(s) or OTHER_EYE.search(s) or s.endswith("?"):
+    if not NAMES[kind].search(s) or NOT_DONE.search(s) or OTHER_EYE.search(s) or s.endswith("?") or re.search(r"\bor\b", s, I) and not NEGATION.search(s) or re.search(r"(?<!without )(?<!no )\bany\b|\bis there\b", s, I):
         return False
     if kind == "visual_field":
-        return bool(FORMAL_FIELD.search(s) or FIELD_TODAY.search(s))
+        return bool(FORMAL_FIELD.search(s) or FIELD_TODAY.search(s) and re.search(r"\b(?:arcuate|step|scotomas?|depress\w+|constrict\w*)\b", s, I))      # "visual field right eye full" may be the test at the chair
     return not ("oct" in _names(whole) and OTHER_OCT[kind].search(s))
 
 
@@ -272,6 +277,12 @@ ELSEWHERE = {k: re.compile(r"\b(?:" + "|".join(v for x, v in STRUCTURES.items() 
 ITS_OWN = {k: re.compile(r"\b(?:" + "|".join([*(STRUCTURES[x] for x in own), "retina", "retinal"]) + r")\b", I) for k, own in OWN.items()}
 
 
+# how a visit ends: "Six weeks.", "She agrees.", "Risks reviewed."
+CLOSING = re.compile(r"^\W*(?:(?:return|back|see (?:you|her|him|them)|rtc|in|about|another|again|and|one|two|three|four|five|six|seven|eight|nine|ten|twelve|a|\d+|to|-) *)*(?:days?|weeks?|months?|years?)\W*$"
+                     r"|^\W*(?:(?:he|she|they|patient|we|i|all|the|her|his|their|risks?|benefits?|alternatives?|consent|questions?|options?|discussed|reviewed|explained|answered|agrees?|understands?|understood|signed|obtained|happy|comfortable|"
+                     r"wishes|wants|to|proceed|and|with|is|are|were|was|plan|thank you|thanks|call|us|if|problems?|worse|sooner|or|new|symptoms?|precautions?|given|as|needed)\W+)+$", I)
+
+
 def _other_topic(t: str, kind: str) -> bool:
     """Is this sentence surely about something else than this scan? Named by what it IS about, never by what it lacks: "Hard to be sure." and
     "Slightly worse on the left." name nothing, so they may be about the scan."""
@@ -279,16 +290,20 @@ def _other_topic(t: str, kind: str) -> bool:
         return False
     named = _names(t)
     result = any(w in FINDINGS[kind] or w in RESULT for w in _words(t))
+    if CLOSING.match(t):
+        return True
+    if HARD[kind].search(t) and not (named and not named & {kind, "oct"}):
+        return False
     if PLANNED.match(t) or TREATMENT.search(t):                       # a plan or a treatment, as long as it states no result
-        return not result and not (SCAN_WORD.search(t) and not PLANNED.match(t))
+        return not result and not (SCAN_WORD.search(t) and (not PLANNED.match(t) or re.search(r"\btoday\b", t, I)))
     if named:
         return not named & {kind, "oct"}
     return bool(ELSEWHERE[kind].search(t)) and not ITS_OWN[kind].search(t) and not SCAN_WORD.search(t)
 
 
-DOUBT = re.compile(r"\b(?:before|after|since) the\b|\bat that time\b|\b(?:probabl\w*|maybe|perhaps|likely|possib\w*|limit\w*|view|taped|tests?|artifacts?|due|because|from the|\w*reliable|hard|partial\w*|poor|pending|later)\b", I)
+DOUBT = re.compile(r"\b(?:before|after|since) the\b|\bat that time\b|\b(?:probabl\w*|maybe|perhaps|likely|possib\w*|limit\w*|view|taped|tests?|artifacts?|due|because|from the|\w*reliable|hard|partial\w*|poor|pending|later|then|at the er|here|at onset|initially|post-?treatment|(?:that|another|left|right) one|one again|moved|leak\w*|spot|notch|degrad\w*|blocks?|opacity|during|ptosis|as well)\b", I)
 INTERVAL = re.compile(r"\blast (?:\w+ ){0,5}?(?:\w+ (?:days?|weeks?|months?|years?) ago)|\b20/\d+", I)
-NOT_TODAY = re.compile(EARLIER.pattern + r"|\b(?:orders?|please|next|outside|optometrist|referr\w*|saw|seen by|chart|example|when|want|tests|mother|mom|father|dad|sister|brother|son|daughter|wife|husband|twin|friend)\b", I)
+NOT_TODAY = re.compile(EARLIER.pattern + r"|\b(?:order(?:s|ed)?|please|next|outside|optometrist|referr\w*|saw|seen by|present\w*|original\w*|initially|found|first|transferr?\w*|(?:pre|post)-?treatment|started|technician|procedures?|codes?|seen|sent|onset|emergency|er|note|report|dr|diagnosed|at diagnosis|then|testing|scans to|billing|chart|example|when|want|tests|mother|mom|father|dad|sister|brother|son|daughter|wife|husband|twin|friend)\b", I)
 
 
 def _setting(spans: list[str], n: int) -> bool:
@@ -306,10 +321,10 @@ def _setting(spans: list[str], n: int) -> bool:
 
 
 def dictated(transcript: str, kinds: set[str]) -> dict[str, dict]:
-    """For each kind of scan on file: {said: [{eye: words}], maybe: [sentence], done: eyes it was said to be done for, unclear: bool}."""
+    """For each kind of scan on file: {said: [{eye: words}], maybe: [sentence], unclear: bool}."""
     text = re.sub(r"\bo\.\s?([ds])\.(?=\s*([a-z,;:])?)", lambda m: "O" + m[1].upper() + ("" if m[2] else "."), coverage.physician_words(transcript or ""), flags=re.A)
     spans = [text[a:b].strip() for a, b in sr.sentences(text)]
-    out = {k: {"said": [], "maybe": [], "done": set(), "assessed": set(), "unclear": False} for k in kinds}
+    out = {k: {"said": [], "maybe": [], "unclear": False} for k in kinds}
     if not kinds or not any(_names(t) for t in spans):
         return out
     if any(len(t) > 1500 for t in spans):                               # nobody speaks such a sentence: speech to text went wrong
@@ -338,10 +353,8 @@ def dictated(transcript: str, kinds: set[str]) -> dict[str, dict]:
             if done or got:
                 heard[n] = kind
                 first.setdefault(kind, n)
-                o["unclear"] |= _setting(spans, n) or n > end and not re.search(r"\btoday\b|\bshow", whole, I)      # under the assessment "OCT macula OS, edema" is an order with its reason
-                if done:
-                    o["done"] |= {e for e, _, _ in eyes} or {""}
-                else:
+                o["unclear"] |= _setting(spans, n) or n > end and not re.search(r"\bshow", whole, I)      # under the assessment "OCT macula OS, edema" is an order with its reason
+                if not done:
                     o["said"].append(got)
                 taken = {"OD", "OS"} if not eyes or "OU" in {e for e, _, _ in eyes} else {e for e, _, _ in eyes}
                 seen, m = set(got or ()), n + 1                                               # and then "Right eye dry. Left eye trace fluid."
@@ -358,13 +371,12 @@ def dictated(transcript: str, kinds: set[str]) -> dict[str, dict]:
             out[k]["unclear"] = True
             if _offerable(whole) and _finds(whole, k):
                 out[k]["maybe"].append(whole)
-    for o in out.values():                                               # what the assessment says is there; an exam without it is not what this scan showed
-        o["assessed"] = {(w[0].lower(), e) for t in spans[end:] if not PLANNED.match(t) for e in sr.sides(t) or {"OD", "OS"} for w in re.finditer(r"\b(?:fluid|o?edema|hole|traction|detachment|h[ae]*morrhage)\b", t, I)}
     late = any(re.search(r"\b(?:scans?|images?|imaging)\b", t, I) and not PLANNED.match(t) for t in spans[end:])     # "Assessment: edema seen on today's scan"
     for k, n in first.items():
         o = out[k]
         loose = [t for m, t in enumerate(spans[n + 1:end], n + 1) if heard.get(m) is None and not _other_topic(t, k)]
-        o["unclear"] |= bool(loose) or late or any(b > n for b in back)
+        added = any(m > n and SPECIFIC[k].search(t) and not CONCLUSION.match(t) and not DIAGNOSIS.search(t) and m not in heard for m, t in enumerate(spans[end:], end))      # "Add trace fluid on the left."
+        o["unclear"] |= bool(loose) or added or late or any(b > n for b in back)
         o["maybe"] += [t for t in loose[:2] if _finds(t, k) and _offerable(t) and not _names(t) and not STRUCTURE.search(t)]
         if any(b > n and (sr.SIDE.search(spans[b]) or SPECIFIC[k].search(spans[b]) or SCAN_WORD.search(spans[b])) for b in back):
             o["said"], o["maybe"] = [], []
@@ -396,13 +408,13 @@ def _exam(kind: str, eye: str, now: dict, draft: dict) -> list[dict]:
 
 
 def offers(studies: list[dict], transcript: str, now: dict, draft: dict, mine: bool = True) -> list[dict]:
-    """For each scan of the visit: {study_id, said: [words], maybe: [words], exam: [...], pick: 'said' | 'exam' | None}."""
+    """For each scan of the visit: {study_id, said: [words], maybe: [words], exam: [...], pick: 'said' | None}."""
     kinds = {s["kind"] for s in studies} & set(FINDINGS)
     heard = dictated(transcript, kinds)
     out = []
     for s in studies:
         eye, kind = s["eye"], s["kind"]
-        h = heard.get(kind) or {"said": [], "maybe": [], "done": set(), "assessed": set(), "unclear": True}
+        h = heard.get(kind) or {"said": [], "maybe": [], "unclear": True}
         said, maybe = [], []
         for got in h["said"]:
             if eye == "OU" and ("" in got or set(got) == {"OD", "OS"}):
@@ -417,12 +429,7 @@ def offers(studies: list[dict], transcript: str, now: dict, draft: dict, mine: b
         said, maybe = list(dict.fromkeys(said)), list(dict.fromkeys(maybe))
         exam = _exam(kind, eye, now, draft)
         alone = sum(o["kind"] == kind and (o["eye"] == eye or "OU" in (o["eye"], eye)) for o in studies) == 1
-        pick = None
-        if mine and alone and eye in ("OD", "OS", "OU") and not h["unclear"] and not maybe:
-            if len(said) == 1:
-                pick = "said"
-            elif not h["said"] and kind == "oct_macula" and (h["done"] & {eye, "OU", ""} or eye == "OU" and h["done"]) and exam and all(x["text"] and _known(_bare(x["text"], kind), kind) and _finds(x["text"], kind) and (not x["held"] or x["text"] != x["drafted"]) for x in exam) and not any(w not in x["text"].lower() and x["field"].endswith(e.lower()) for w, e in h["assessed"] for x in exam):
-                pick = "exam"                                # "OCT macula done today": what was described of the macula is what the scan was read for
+        pick = "said" if mine and alone and eye in ("OD", "OS", "OU") and not h["unclear"] and not maybe and len(said) == 1 else None
         out.append({"study_id": s["study_id"], "said": said, "maybe": maybe, "exam": exam, "pick": pick})
     return out
 

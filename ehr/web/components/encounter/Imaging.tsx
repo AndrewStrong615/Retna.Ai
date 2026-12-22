@@ -54,7 +54,8 @@ export function EncounterImaging({ patientId, encounterId, note, editable }: { p
       <div className="sechead"><h2>Imaging</h2><span className="muted small">{d ? `${studies.length} stud${studies.length === 1 ? "y" : "ies"}${today ? ` · ${today} this visit` : ""}` : ""}</span></div>
       {err && <p className="bad" role="alert">{err}</p>}
       {werr && <p className="bad" role="alert">Your dictated words could not be loaded for the scans: {werr}</p>}
-      {d && w && <ScanReads words={w} studies={d.studies} encounterId={encounterId} live={editable && note ? note.findings : undefined} treated={treated} reload={reload} late={["signed", "billed"].includes(w.status)} />}
+      {d && w && <ScanReads words={w} studies={d.studies} encounterId={encounterId} live={editable && note ? note.findings : undefined} treated={treated} reload={reload}
+        stale={!!note && !["signed", "billed", "cancelled"].includes(w.status) && (!editable || (note.draft_version ?? null) !== w.draft_version)} late={["signed", "billed"].includes(w.status)} />}
       {!d && !err && <p className="muted">Loading…</p>}
       {d && studies.length === 0 && <p className="muted" data-testid="no-imaging">No imaging studies on file for this patient.</p>}
       {rows.map((list) => { const cur = list[0], earlier = list.slice(1), p = imgs(cur).length ? priorWithImages(list, cur) : null;

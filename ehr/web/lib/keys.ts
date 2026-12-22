@@ -36,12 +36,15 @@ let leaveGuard: (() => boolean) | null = null;
 export const setLeaveGuard = (g: (() => boolean) | null) => { leaveGuard = g; };
 // Once the user agreed to leave, the page's own "leave site?" prompt is skipped (one question, not two).
 let agreed = false;
+// A part of the page that holds unsaved words of its own (the reads of today's scans): asked after the page itself. Returns true = OK to leave.
+const alsoAsk = new Set<() => boolean>();
+export const askBeforeLeaving = (g: () => boolean) => { alsoAsk.add(g); };
 export const leaveAgreed = () => agreed;
 export const leaveAnyway = () => { agreed = true; };   // the visit was cancelled: nothing on the page can be kept
 export function mayLeave(): boolean {
   if (busy) return false;
-  if (!leaveGuard) return true;
-  const ok = leaveGuard();
+  if (!leaveGuard && !alsoAsk.size) return true;
+  const ok = (!leaveGuard || leaveGuard()) && [...alsoAsk].every((g) => g());
   agreed = ok;
   return ok;
 }
