@@ -125,6 +125,19 @@ async function confirmAll(p) {
   if (process.env.E2E_SHOTS) await doc.screenshot({ path: process.env.E2E_SHOTS + '/chart_unclear.png' });
   await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
   check(JSON.stringify(await list()) === JSON.stringify(['aspirin NA daily']) && !(await api('/tasks', { token: tech })).some((x) => x.patient_id === P && /which medication/.test(x.title)), 'a stop that names no line is answered in the dialog');
+  // ---- several drops stopped at once: one press takes off what the plan plainly stops, by name; a line for both eyes and one that stops later stay questions of their own
+  await med('moxifloxacin', 'OD', 'qid'); await med('ketorolac', 'OD', 'qid'); await med('prednisolone acetate', 'OD', 'qid'); await med('brimonidine', 'OU', 'tid');
+  const E5 = await visit('Lens OS 2+ NS. Assessment: cataract OS. Plan: Stop moxifloxacin. Stop ketorolac. Stop brimonidine. Stop prednisolone in 3 days. Return 1 year.');
+  await doc.goto(`${WEB}/visit?id=${E5}`); await doc.waitForSelector('[data-testid=workspace]'); await confirmAll(doc);
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); const allOff = doc.getByTestId('take-all'); await allOff.waitFor();
+  check(await allOff.innerText() === 'Take moxifloxacin OD and ketorolac OD off the list' && await asks.locator('[aria-pressed=true]').count() === 0, 'one press names exactly what the plan stops today, and nothing is pressed yet');
+  await allOff.dblclick(); check(await asks.locator('[data-testid=med-question] [aria-pressed=true]').count() === 2 && /2 without an answer/.test(await asks.innerText()), 'it answers those two and leaves the others open');
+  await allOff.click(); check(await asks.locator('[aria-pressed=true]').count() === 0, 'pressed again, both answers are taken back');
+  await allOff.click(); await q('ketorolac').locator('button', { hasText: 'It stays' }).click();
+  check(await allOff.getAttribute('aria-pressed') === 'false', 'one of them answered otherwise: the button no longer says all');
+  if (process.env.E2E_SHOTS) await doc.screenshot({ path: process.env.E2E_SHOTS + '/chart_take_all.png' });
+  await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  check(JSON.stringify(await list()) === JSON.stringify(['aspirin NA daily', 'brimonidine OU tid', 'ketorolac OD qid', 'prednisolone acetate OD qid']), 'only what was answered is taken off');
   // ---- the chart over time: an eye that was not measured is a gap, an amendment is seen at the next visit, a problem ends with a reason
   const measured = async (vitals) => {
     const E = await visit('Lens OS 2+ NS. Assessment: cataract OS. Plan: Return 1 year.');

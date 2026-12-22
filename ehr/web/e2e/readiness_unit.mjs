@@ -184,6 +184,10 @@ check(billingRequirements(billing(Array.from({ length: 13 }, (_, i) => ({ code: 
   check(drugOffers(rows[0], ['bevacizumab (Avastin)'], past).length === 1, 'the same drug is offered once');
   check(['', ' ', 'unknown', 'Not sure.', 'n/a', "don't know", '--', 'don’t know', 'Can’t recall', 'not given', 'unclear?', 'same'].every((v) => drugSaid(v) === null), '"not sure" is no answer: the drug stays asked about, as the server sees it');
   check(drugSaid(' Eylea ') === 'Eylea' && drugSaid('nonesuch') === 'nonesuch' && drugSaid('アイリーア') === 'アイリーア', 'any name is an answer, in any script');
+  { const Q = (text, ...drugs) => ({ text, drugs: drugs.map(([drug, eyes, was]) => ({ drug, eyes, past: !!was })) }), names = (eye, heard, q) => drugOffers({ ...rows[0], eye }, heard, [], q).map((o) => o.drug).join();
+    const switched = [Q('Switched the right eye from Avastin to Vabysmo.', ['Avastin', ['OD'], true], ['Vabysmo', ['OD']]), Q('Eylea given left eye today.', ['Eylea', ['OS']])], heard = ['Avastin', 'Vabysmo', 'Eylea'];
+    check(names('OD', heard, switched) === 'Vabysmo,Eylea,Avastin' && names('OS', heard, switched) === 'Eylea,Vabysmo,Avastin', 'the drug that was stopped is never the first button, and the one for the other eye comes later; none is left out');
+    check(names('OD', heard, []) === 'Avastin,Vabysmo,Eylea', 'without the sentences: in the order they were named'); }
   check(drugOffers(rows[0], undefined, undefined).length === 0, 'nothing known: nothing offered');
 }
 console.log(`ALL OK (readiness unit, ${n} checks)`);

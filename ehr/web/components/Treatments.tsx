@@ -3,7 +3,7 @@
 import { dateWords } from "@/lib/time";
 import { useId, useState } from "react";
 import { api, errText } from "@/lib/api";
-import { byEye, daysBetween, details, doneToday, drugMissing, drugOffers, drugSaid, EYE_WORDS, isInjection, NEEDS_DRUG, span, what, type Done, type Given } from "@/lib/encounter/treatments";
+import { byEye, daysBetween, details, doneToday, drugMissing, drugOffers, drugSaid, EYE_WORDS, isInjection, NEEDS_DRUG, span, what, type Done, type Given, type Quote } from "@/lib/encounter/treatments";
 import type { Note } from "@/lib/encounter/model";
 import { day, EYE } from "./Shell";
 
@@ -14,8 +14,8 @@ const NAMES = ["Intravitreal injection", "Panretinal laser (PRP)", "Focal laser"
 export const setTreatment = (n: Note, i: number, v: Partial<Done>): Note => ({ ...n, treatments: details(doneToday(n).map((r, j) => (j === i ? { ...r, ...v } : r))) });
 
 // The signing window's question for one injection: a button per drug that was named, or any other one typed in. Pressed again, the answer is taken back.
-export function DrugQuestion({ row, heard, past, onDrug, onDone }: { row: Done; heard?: string[]; past?: Given[]; onDrug: (drug: string | null) => void; onDone: () => void }) {
-  const list = useId(), [offers] = useState(() => drugOffers(row, heard, past)),   // as it was when the question appeared: the chart may be read again behind it, and a button never changes under a finger
+export function DrugQuestion({ row, heard, quotes, past, onDrug, onDone }: { row: Done; heard?: string[]; quotes?: Quote[]; past?: Given[]; onDrug: (drug: string | null) => void; onDone: () => void }) {
+  const list = useId(), [offers] = useState(() => drugOffers(row, heard, past, quotes)),   // as it was when the question appeared: the chart may be read again behind it, and a button never changes under a finger
     [typing, setTyping] = useState(!offers.length), [text, setText] = useState("");
   // A typed name counts when the field is left (pressing Sign leaves it) or at Enter: half a name is never kept, also when the browser itself is left for a moment.
   const typed = () => { if (!document.hasFocus()) return; const d = drugSaid(text); if (d !== row.drug) { onDrug(d); onDone(); } };
@@ -42,7 +42,7 @@ export function DoneToday({ note, upd, editable, past }: { note: Note; upd: (fn:
       <div className="sechead"><h2>Done today</h2></div>
       <datalist id={list}>{DRUGS.map((d) => <option key={d} value={d} />)}</datalist>
       {rows.map((r, i) => {
-        const needs = NEEDS_DRUG.includes(r.code), offers = drugOffers(r, note.drugs_heard, past);
+        const needs = NEEDS_DRUG.includes(r.code), offers = drugOffers(r, note.drugs_heard, past, note.drug_quotes);
         return <div key={`${r.code}${r.eye}${i}`} className="rowx"><span style={{ minWidth: 150 }}><b>{r.name}</b> {EYE(r.eye)}</span>
           {needs && <><input list={list} value={r.drug ?? ""} placeholder="Which drug was it?" className={r.drug ? "" : "hot"} aria-label={`Drug, ${r.name} ${r.eye}`} disabled={!editable} maxLength={120}
               onChange={(e) => set(i, { drug: e.target.value || null })} style={{ flex: 2, minWidth: 190 }} data-testid={`drug-${r.eye}`} />

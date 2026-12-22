@@ -672,6 +672,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   keeps the directions). Sign may be pressed while a drug answered there is still being saved (`savingAnswer`; `doSign` saves and has the server review first); any other edit still blocks.
   All questions appear at once, with the answer about the list (or after 5 s without it, then never late): when they came one by one, a press meant for a drug stopped a medication. A typed drug counts at Enter or when the field is left. One-line fields of the note are
   `Note.Line` (grow, never cut text off; Enter does nothing).
+  Signing window, scans and stops (2026-12-22, no migration, `components/encounter/SignScans.tsx`): today's unread scans stand IN the signing window (picture, words, their source) and one press,
+  "These are my reads", takes them all; same list and same save as the page (`useReads`, handed over through `openReads`). It takes only words that stand there in full beside a loaded picture. The one exam
+  finding of a scan counts without a press of its own only when the server says `silent` (`scan_reads._mentioned`: nothing at all was said about that kind of scan, only that it was taken); several
+  findings, or words of unsure eye, are buttons. The list is frozen at opening: words or pictures that change meanwhile are not taken. Sign waits while reads are being saved. Above the drug buttons stands the
+  sentence that names the drug (`treatments.drug_quotes`); its `eyes` / `past` only SORT the buttons (a stopped drug last), never hide or choose. "Take ... off the list" answers all lines the plan
+  stops today in one press, by name (`med_list.stops_today`: not a line for both eyes, not "once empty", not one a new drug may replace). A due follow-up nobody ticked is one line with one button.
   Allergies said today (2026-12-22, `app/said_risks.py`): the drug checks read the chart only, so "Allergic to sulfa. Start acetazolamide" raised nothing. An allergy, asthma or COPD
   anyone names at the visit and the chart lacks now counts in every drug check (draft, check-meds, working draft, sign, ambient); the chart is not changed, signing makes a technician task to record
   the allergy. Call `said_risks.alerts(lists, masked transcript, meds)`, not `cds.alerts`, wherever a visit's drugs are checked. Known substances only (`KNOWN`). `tests/test_said_risks.py`.

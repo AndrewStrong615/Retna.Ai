@@ -11,6 +11,7 @@ from typing import Annotated
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from . import audit
+from . import scribe_review as sr
 from .textcheck import trim
 
 NAMES = {"67028": "Intravitreal injection", "67210": "Focal laser", "67228": "Panretinal laser (PRP)", "66821": "YAG capsulotomy", "66761": "Laser iridotomy",
@@ -35,15 +36,42 @@ DRUGS = [(re.compile(rf"\b(?:{said})\b", re.I), label) for said, label in [
     (r"vancomycin", "vancomycin"), (r"ceftazidime", "ceftazidime"), (r"ganciclovir", "ganciclovir"), (r"foscarnet", "foscarnet"), (r"methotrexate", "methotrexate")]]
 
 
-def heard(text: str) -> list[str]:
-    """Every drug the words name, in order: the one-click answers to "which one was it?"."""
-    at, taken = [], []
+def _mentions(text: str) -> list[tuple[int, int, str]]:
+    """Every place a drug is named: (start, end, button), in order."""
+    at = []
     for rx, label in DRUGS:
         for m in rx.finditer(text):
-            if not any(m.start() < e and s < m.end() for s, e in taken):
-                taken.append(m.span())
-                at.append((m.start(), label))
-    return list(dict.fromkeys(label for _, label in sorted(at)))
+            if not any(m.start() < e and s < m.end() for s, e, _ in at):
+                at.append((*m.span(), label))
+    return sorted(at)
+
+
+def heard(text: str) -> list[str]:
+    """Every drug the words name, in order: the one-click answers to "which one was it?"."""
+    return list(dict.fromkeys(label for *_, label in _mentions(text)))
+
+
+# Words around a drug's name that speak of another day's drug. They only decide which button stands LAST: nothing is hidden, nothing is chosen.
+_BEFORE_IT = re.compile(r"\b(?:from|instead of|in place of|rather than|(?:stop|discontinu|fail)\w*|off|last|previous\w*|prior|after|since|history of|was on|not|never|declin\w*|refus\w*)\W+(?:(?:the|her|his|their|on|of|with|to)\W+)*$", re.I)
+_SWAPPED = re.compile(r"\b(?:switch|chang|replac|swap)\w*\W+(?:(?!(?:to|with|for|by)\b)\w+\W+){0,4}$", re.I)
+_AFTER_IT = re.compile(r"^\W*(?:\w+\W+){0,5}?(?:ago|fail(?:ed|ing)|(?:was |were |is )?(?:stopped|discontinued)|did(?: not|n'?t) (?:work|help)|last (?:visit|time|week|month|year)|in (?:19|20)\d\d|before|previously)\b", re.I)
+
+
+def drug_quotes(text: str) -> list[dict]:
+    """The sentences that name a drug, shown above the buttons, with how each name stands in them: {"text", "drugs": [{"drug", "eyes", "past"}]}.
+    `eyes` and `past` only sort the buttons (web/lib/encounter/treatments.ts drugOffers), so that the drug just stopped is not the first one offered."""
+    out, named = [], _mentions(text)
+    for a, b in sr.sentences(text):
+        here, drugs = [m for m in named if a <= m[0] < b], []
+        parts = [(a + x, a + y) for x, y in sr.clauses(text[a:b])]
+        for n, (s, e, label) in enumerate(here):
+            before, after = text[here[n - 1][1] if n else a:s], text[e:here[n + 1][0] if n + 1 < len(here) else b]
+            part = next((text[x:y] for x, y in parts if x <= s < y), text[a:b])
+            past = _BEFORE_IT.search(before) or _AFTER_IT.match(after) or _SWAPPED.search(before) and re.match(r"\W*(?:(?:od|os|ou|the|in|right|left|both|eyes?)\W+)*(?:to|with|for|by)\b", after, re.I)
+            drugs.append({"drug": label, "eyes": sorted(sr.sides(part) or sr.sides(text[a:b])), "past": bool(past)})
+        if drugs:
+            out.append({"text": text[a:b].strip()[:400], "drugs": drugs})
+    return out
 
 
 def done(procedures) -> list[dict]:

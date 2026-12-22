@@ -393,6 +393,25 @@ PARTS = {"oct_macula": ["macula"], "oct_nerve": ["optic_nerve"], "visual_field":
 WORDS = {"macula": "Macula", "optic_nerve": "Optic nerve", "vessels": "Vessels", "periphery": "Periphery", "visual_fields": "Visual fields"}
 
 
+# "Both scans look worse", "testing reviewed": something was said about a test, though not about which
+ANY_TEST = re.compile(r"\b(?:scans?|scanned|images?|imaging|pictures?|tests?|testing|studies|diagnostics?|tomogra\w*|octs|hvfs?|photos|photographs?)\b", I)
+
+# "OCT macula done today, both eyes": the test was taken, and nothing is said about what it shows. Every word must be one of these.
+ONLY_TAKEN = re.compile(r"\W*(?:(?:the|an?|of|and|also|we|i|in|on|for|was|were|is|are|both|each|right|left|eyes?|od|os|ou|today|done|taken|performed|obtained|completed|did|got"
+                        r"|octs?|macula\w*|optic|nerves?|discs?|rnfl|fundus|photos?|photographs?|visual|fields?|humphrey|hvfs?|scans?|images?|imaging|tests?|testing|2?[134]0?-2)\b\W*)+", I)
+
+
+def _mentioned(transcript: str) -> set[str]:
+    """Every kind of scan the physician says something about, except that it was taken or is to be done later. A word for tests in general stands for every kind."""
+    text, out = coverage.physician_words(transcript or ""), set()
+    for a, b in sr.sentences(text):
+        t = text[a:b]
+        if not PLANNED.match(t) and not ONLY_TAKEN.fullmatch(t):
+            names = _names(t)
+            out |= set(FINDINGS) if ANY_TEST.search(t) else names | ({"oct_macula", "oct_nerve"} if "oct" in names else set())
+    return out
+
+
 def _exam(kind: str, eye: str, now: dict, draft: dict) -> list[dict]:
     """The note's findings for the part this scan shows. `held`: not offered before the physician has changed it, because the review still asks
     about its eye or its words."""
@@ -409,9 +428,9 @@ def _exam(kind: str, eye: str, now: dict, draft: dict) -> list[dict]:
 
 
 def offers(studies: list[dict], transcript: str, now: dict, draft: dict, mine: bool = True) -> list[dict]:
-    """For each scan of the visit: {study_id, said: [words], maybe: [words], exam: [...], pick: 'said' | None}."""
+    """For each scan of the visit: {study_id, said: [words], maybe: [words], exam: [...], pick: 'said' | None, silent}."""
     kinds = {s["kind"] for s in studies} & set(FINDINGS)
-    heard = dictated(transcript, kinds)
+    heard, named = dictated(transcript, kinds), _mentioned(transcript)
     out = []
     for s in studies:
         eye, kind = s["eye"], s["kind"]
@@ -431,7 +450,9 @@ def offers(studies: list[dict], transcript: str, now: dict, draft: dict, mine: b
         exam = _exam(kind, eye, now, draft)
         alone = sum(o["kind"] == kind and (o["eye"] == eye or "OU" in (o["eye"], eye)) for o in studies) == 1
         pick = "said" if mine and alone and eye in ("OD", "OS", "OU") and not h["unclear"] and not maybe and len(said) == 1 else None
-        out.append({"study_id": s["study_id"], "said": said, "maybe": maybe, "exam": exam, "pick": pick})
+        # the dictation says nothing at all about this kind of scan, for either eye: the one exam finding may then be read with the signing window's single press
+        silent = mine and kind not in named and not (h["said"] or h["maybe"] or h["unclear"])
+        out.append({"study_id": s["study_id"], "said": said, "maybe": maybe, "exam": exam, "pick": pick, "silent": silent})
     return out
 
 

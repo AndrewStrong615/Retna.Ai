@@ -56,6 +56,17 @@ def test_words_about_this_scan_stand_in_its_box(text, want):
     assert boxes(text) == want
 
 
+@pytest.mark.parametrize("text, silent", [
+    ("Macula OD dry.", "mp"), ("Macula OD dry. OCT macula done today both eyes.", "mp"), ("Macula OD dry. Plan: repeat OCT macula in 4 weeks.", "mp"), ("Macula OD dry. Return in 4 weeks with OCT.", "mp"),
+    ("Macula OD dry. OCT macula left eye worse.", "p"), ("Macula OD dry. OCTs look worse.", ""), ("Macula OD dry. OCT reviewed.", "p"), ("Macula OD dry. OCT not done today.", "p"),
+    ("Macula OD dry. Both scans are worse.", ""), ("Macula OD dry. Imaging shows new fluid.", ""), ("Macula OD dry. I went over the pictures, some change.", ""), ("Macula OD dry. Fundus photo shows a new hemorrhage.", "m")])
+def test_silent_only_when_nothing_was_said_about_this_kind_of_scan(text, silent):
+    """Then alone may the one exam finding be read with the signing window's single press (web/lib/encounter/scans.ts quick)."""
+    got = {o["study_id"]: o["silent"] for o in scan_reads.offers(S("mR", "pR"), text, {}, {})}
+    assert got == {"mR": "m" in silent, "pR": "p" in silent}
+    assert not any(o["silent"] for o in scan_reads.offers(S("mR", "pR"), text, {}, {}, mine=False))
+
+
 @pytest.mark.parametrize("text", [
     "Last OCT macula showed fluid in the left eye.", "In March OCT macula was dry OD.", "The OCT from the optometrist shows macular fluid OS.",
     "Repeat OCT macula both eyes in 4 weeks to check the fluid.", "Ordered OCT macula both eyes, follow the fluid.", "If the OCT macula shows fluid in the left eye we inject.",

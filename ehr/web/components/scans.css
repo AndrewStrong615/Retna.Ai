@@ -6,11 +6,12 @@
 .scan .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; margin-bottom: 10px; }
 .scan .cap { font-size: 12.5px; color: var(--muted); margin-bottom: 4px; font-variant-numeric: tabular-nums; } .scan .cap.now { color: var(--ink); font-weight: 600; }
 .scan .tile { border: 0; padding: 0; margin: 0 0 6px; background: none; } .scan .tile img { width: 100%; max-height: 56vh; object-fit: contain; border-radius: 8px; background: #000; }
-.scan .nopic { display: grid; place-items: center; min-height: 120px; height: 100%; border: 1px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: 13px; text-align: center; padding: 10px; }
+.scan .pair.alone { grid-template-columns: 1fr; gap: 4px; }        /* no earlier picture: one line says so, and today's takes the width */
+.scan .nopic { color: var(--muted); font-size: 13px; }
 .scan .then { margin: 0; font-size: 13px; color: var(--muted); }
 .scan label { display: block; } .scan .from { color: var(--muted); font-size: 12px; font-weight: 400; }
 .scan textarea { width: 100%; min-height: 42px; field-sizing: content; margin-top: 4px; font-size: 15px; }
 .scan .offer { display: block; width: 100%; text-align: left; margin-top: 6px; min-height: 40px; font-weight: 400; white-space: normal; border-style: dashed; } .scan .offer .from { display: block; }
 .scan p.sm { margin: 6px 0 0; }
 .scans .savebar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; border-top: 1px solid var(--line); padding-top: 12px; } .scans .savebar span { flex: 1 1 260px; }
-@container (max-width: 420px) { .scan .pair { grid-template-columns: 1fr; } .scan .nopic { min-height: 0; } }
+@container (max-width: 420px) { .scan .pair { grid-template-columns: 1fr; } }

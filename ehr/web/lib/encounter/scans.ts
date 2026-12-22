@@ -1,7 +1,7 @@
 // What stands in the read box of a scan nobody has read. The words come from the server (GET /encounters/{id}/scan-words,
 // backend/app/scan_reads.py); this file only follows what the physician changed on the open note since. Pure, tested in e2e/scans_unit.mjs.
 export type ExamWords = { field: string; label: string; text: string | null; drafted: string | null; held: boolean };
-export type ScanWords = { study_id: string; kind: string; eye: string; said: string[]; maybe: string[]; exam: ExamWords[]; pick: "said" | null };
+export type ScanWords = { study_id: string; kind: string; eye: string; said: string[]; maybe: string[]; exam: ExamWords[]; pick: "said" | null; silent?: boolean };
 export type Chip = { from: string; text: string };
 
 const same = (a?: string | null, b?: string | null) => (a ?? "").trim().toLowerCase() === (b ?? "").trim().toLowerCase();
@@ -25,6 +25,11 @@ export function offer(w: ScanWords, live?: Record<string, any>, own = true): { t
   const text = pick?.text ?? "";
   return { text, from: pick?.from ?? "", chips: chips.filter((c) => c.text !== text), note };
 }
+
+/** The words the signing window's one press "These are my reads" takes for a scan: those that stand in its box, or, when the dictation said nothing at all
+ *  about this kind of scan (silent), its one exam finding. Several findings, or words the server could not place, need a press of their own. */
+export const quick = (w: ScanWords, o: ReturnType<typeof offer>): Chip | null =>
+  o.text ? { from: o.from, text: o.text } : w.silent && o.chips.length === 1 && w.exam.filter((x) => x.text || x.drafted).length === 1 ? o.chips[0] : null;
 
 type Pic = { status: string; laterality: string }; type Study = { study_id: string; kind: string; encounter_id: string | null; study_at: string | null; study_local: string | null; created_at: string; instances: Pic[] };
 const day = (s: Study) => String(s.study_at ?? s.study_local ?? s.created_at).slice(0, 10), dated = (s: Study) => !!(s.study_at ?? s.study_local);

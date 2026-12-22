@@ -321,6 +321,19 @@ def questions(active: list[dict], changed: list[dict], text: str | None, meds: l
     return list(out.values())
 
 
+# A stop that does not happen today, or not for certain: "then twice a day, then stop", "stop it once the bottle is empty"
+_LATER = re.compile(r"\d|\b(?:then|after\w*|until|till|once|when\w*|if|unless|finish\w*|taper\w*|wean\w*|complet\w*|hours?|days?|weeks?|months?|tomorrow|tonight|next|later|soon|in|at|by|before|except|but|only|may|might|can|could|consider\w*|empty|runs?|gone)\b", re.I)
+
+
+def stops_today(q: dict, meds: list) -> bool:
+    """May this question be answered with the others in one press ("take all of these off the list")? Only for a plain stop in the plan, or when the
+    same drug is prescribed anew in this note, so that its schedule stays on the list. Any other one is answered on its own."""
+    if "ask" in q:
+        return False
+    named = drugs(q["row"]["name"])
+    return not _LATER.search(re.sub(r"\b[\d.]+\s?%", "", q["why"].removeprefix("The plan: "))) or any(named & drugs(_get(m, "name")) and _same_eye(q["row"]["eye"], _get(m, "eye")) for m in meds)
+
+
 def rx_title(line, failed=False) -> str:
     return ("Prescription not sent electronically: " + ("(sending failed) " if failed else "") + label(line))[:300]
 

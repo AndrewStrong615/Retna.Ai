@@ -243,6 +243,17 @@ def test_the_window_asks_in_one_line_and_the_task_keeps_the_directions(env, h):
     assert any("Newly prescribed: dorzolamide-timolol OD twice a day" in t["detail"] for t in tasks(env, pid, "clinical"))
 
 
+@pytest.mark.parametrize("plan, med, together", [
+    ("Stop moxifloxacin.", None, True), ("Stop the moxifloxacin drops right eye.", None, True), ("Stop moxifloxacin 0.5%.", None, True),
+    ("Stop moxifloxacin once this bottle is empty.", None, False), ("Stop moxifloxacin in 3 days.", None, False), ("Moxifloxacin twice a day, then stop.", None, False),
+    ("Taper moxifloxacin, then stop.", M("moxifloxacin", "OD", "twice a day for a week, then stop"), True),
+    ("Start ofloxacin right eye.", M("ofloxacin", "OD", "four times a day"), None)])
+def test_only_a_stop_that_holds_today_joins_the_one_press_for_all(plan, med, together):
+    old, meds = [row("moxifloxacin 0.5%", "OD", "qid")], [med] if med else []
+    got = [ml.stops_today(q, meds) for q in ml.questions(old, ml.changes(old, meds, plan), plan, meds)]
+    assert got == ([] if together is None else [together])
+
+
 def test_a_line_prescribed_again_and_asked_about_is_still_shown(env, h):
     eid, pid, body = visit(env, h, "Start timolol 0.5% OU once daily. Stop timolol if short of breath.", {"name": "timolol 0.5%", "eye": "OU", "sig": "once daily"})
     put(env, h, pid, name="timolol 0.5%", eye="OU", sig="once daily")
