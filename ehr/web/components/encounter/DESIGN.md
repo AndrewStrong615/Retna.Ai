@@ -40,6 +40,10 @@ one place in the React tree, so making the note, signing it or turning the table
 at any size (tested with "20/100 -2"); a follow-up nobody booked says "was due"; numbers are compared only with visits before this one. Gone: the "Conversation · not available" control, the empty "Draft" box, activity lines, version
 number, the intake banner (the pill and one line say it). The dark bar is hidden beside the dictation card until there is a note, and the bottom menu has one fixed height (`--navh`).
 
+**The direction (2026-12-22).** One earlier number hid a pressure that went 17, 20, 24. Under each number stands a small line of that eye's last visits (`Trend.tsx`, rules in `lib/encounter/trend.ts`):
+the first value named, this visit the large dot, a hairline for a treatment, a gap for a visit without the measurement. Nothing to press, no colour that judges, no line with fewer than three values, and one line of
+words under the cards that says how to read it. The same in words for a screen reader and on hover.
+
 **Measurements** (`e2e/encounter_ux.js`, same synthetic encounter, before = old build, after = this build; automation, NOT physician time):
 
 | | before | after |

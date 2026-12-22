@@ -6,6 +6,9 @@ import { ageOn, mmss } from "@/lib/encounter/model";
 import { clock, dateWords } from "@/lib/time";
 import { LanguageChip } from "@/components/Language";
 import { saidNone } from "@/components/ChartLists";
+import { byEye, what } from "@/lib/encounter/treatments";
+import { trends } from "@/lib/encounter/trend";
+import { Trend } from "./Trend";
 
 export const EyeB = ({ eye }: { eye: string }) => <span className={"eyeb " + eye.toLowerCase()} aria-label={eye === "OD" ? "right eye" : eye === "OS" ? "left eye" : "both eyes"}>{eye}</span>;
 const missing = (x: unknown) => x == null || x === "";
@@ -67,6 +70,9 @@ function Measurements({ enc }: { enc: any }) {
     const d = Number(now) - Number(was), same = key.startsWith("iop") ? d === 0 : String(now) === String(was);
     return <small className={same ? "" : "chg"}>{same ? "same" : key.startsWith("iop") && Number.isFinite(d) ? `${d > 0 ? "+" : ""}${d} from ${was}` : `was ${was}`}{p.date_of_service !== base && ` · ${dateWords(p.date_of_service)}`}</small>;
   };
+  // the direction over the last visits, once there are three values (lib/encounter/trend.ts)
+  const past = byEye(enc.context.treatments, enc), given = (key: string) => past.find((g) => g.eye === key.slice(-2).toUpperCase())?.rows ?? [];
+  const lines = trends(shown.flatMap(([k]) => [k + "_od", k + "_os"]), enc.context.trend ?? [], { ...f, encounter_id: enc.encounter_id, date_of_service: enc.date_of_service }, given), drawn = Object.entries(lines?.lines ?? {});
   const pupils = missing(f.pupils_od) && missing(f.pupils_os) ? NR : f.pupils_od === f.pupils_os ? String(f.pupils_od)
     : <><EyeB eye="OD" /> {missing(f.pupils_od) ? NR : f.pupils_od} <EyeB eye="OS" /> {missing(f.pupils_os) ? NR : f.pupils_os}</>;
   return <>
@@ -74,10 +80,12 @@ function Measurements({ enc }: { enc: any }) {
       {["OD", "OS"].map((eye) => <div key={eye} className="eyecard" role="group" aria-label={eye === "OD" ? "Right eye" : "Left eye"}>
         <h2><EyeB eye={eye} /> {eye === "OD" ? "Right eye" : "Left eye"}</h2>
         <div className="vals" style={{ "--n": shown.length } as React.CSSProperties}>{shown.map(([k, label]) => { const key = `${k}_${eye.toLowerCase()}`, v = f[key];
-          return <div key={k}><span className="k">{label}</span>{missing(v) ? NR : <Value v={String(v)} unit={k === "iop" ? "mmHg" : ""} />}{change(key, v)}</div>; })}</div></div>)}
+          return <div key={k}><span className="k">{label}</span>{missing(v) ? NR : <Value v={String(v)} unit={k === "iop" ? "mmHg" : ""} />}{change(key, v)}
+            {lines?.lines[key] && <Trend line={lines.lines[key]} eye={key.slice(-2) as "od" | "os"} label={label} treatments={given(key).filter((t) => t.done_on >= lines.since).reverse().map((t) => `${what(t)} (${dateWords(t.done_on)})`)} />}</div>; })}</div></div>)}
     </section>
     <p className="facts" data-testid="facts">
       {base && <span>Compared with {dateWords(base)}</span>}
+      {lines && <span data-testid="trend-key">Lines since {dateWords(lines.since)}{drawn.some(([, l]) => l.marks.length) && <> · <i className="given" aria-hidden="true" /> treatment</>}{drawn.some(([k]) => k.startsWith("va")) && " · vision: up is better"}{drawn.some(([, l]) => l.runs.flat().some((p) => p.amended)) && " · hollow dot: note amended later"}</span>}
       <span>Pupils: {pupils}</span><span>Dilated: {f.dilation_time ? clock(f.dilation_time) : NR}</span>
       {!enc.intake_done_at && <span className="missing" data-testid="intake-missing">Not finished by the technician: blank means not measured, never normal.</span>}
       {el && !el.active && <span className="bad">Insurance not active, checked {dateWords(el.checked_at)}</span>}

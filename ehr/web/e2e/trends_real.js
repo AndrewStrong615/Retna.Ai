@@ -1,0 +1,119 @@
+// The small line under each number at the door (lib/encounter/trend.ts), on the REAL stack, workspace flag ON (run by the flagged step of ehr-ci.yml):
+// the direction of pressure and vision per eye from the signed visits, treatments marked, gaps left open, nothing to press.
+//   NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_REBUILD=1 E2E_SCRIPTS=trends_real.js bash e2e/real_stack.sh
+const { chromium } = require('playwright');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const { freshCode } = require('./totp');
+
+const WEB = process.env.E2E_WEB || 'http://localhost:3000';
+const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
+const PASSWORD = 'demo-password-1234';
+let count = 0;
+const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); count++; console.log('ok  ' + msg); };
+const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const secrets = {}, users = {};
+function own(seeded) {   // a fresh copy of a seeded account with a known TOTP secret (as encounter_readiness_real.js)
+  if (!users[seeded]) {
+    const email = `nc-${crypto.randomBytes(3).toString('hex')}-${seeded}`;
+    const secret = Array.from(crypto.randomBytes(16), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('');
+    execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `INSERT INTO users (clinic_id, email, full_name, role, password_hash, mfa_secret, mfa_enabled)
+      SELECT clinic_id, ${lit(email)}, full_name, role, password_hash, ${lit(secret)}, true FROM users WHERE email = ${lit(seeded)}`]);
+    users[seeded] = email; secrets[email] = secret;
+  }
+  return users[seeded];
+}
+async function api(p, { method, body, token } = {}) {
+  const r = await fetch(WEB + '/api' + p, { method: method || (body ? 'POST' : 'GET'), headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const text = await r.text();
+  if (!r.ok) throw new Error(`${p} -> ${r.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+async function apiLogin(seeded) {
+  const email = own(seeded);
+  const r = await api('/auth/login', { body: { email, password: PASSWORD } });
+  return (await api('/auth/mfa/verify', { body: { code: await freshCode(secrets[email]) }, token: r.pending_token })).access_token;
+}
+
+async function signIn(browser, seeded) {
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, timezoneId: 'UTC' })).newPage(); page.setDefaultTimeout(15000);
+  page.on('pageerror', (e) => { throw e; });
+  const email = own(seeded);
+  await page.goto(WEB + '/');
+  await page.fill('input[autocomplete=username]', email); await page.fill('input[type=password]', PASSWORD);
+  await page.click('button:has-text("Continue")');
+  await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email]));
+  await page.click('button:has-text("Sign in")');
+  await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
+  return page;
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const prov = await apiLogin('provider@demo.example'), tech = await apiLogin('technician@demo.example');
+  const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
+  const patient = async (first) => (await api('/patients?confirm_new=true', { token: prov, body: { first_name: first, last_name: 'Trend' + crypto.randomBytes(3).toString('hex'), dob: '1944-02-02' } })).patient_id;
+  const visit = async (pid, days, findings, done = true) => {
+    const id = (await api('/encounters', { token: prov, body: { patient_id: pid, date_of_service: ago(days) } })).encounter_id;
+    await api(`/encounters/${id}/findings`, { method: 'PUT', token: tech, body: findings });
+    if (done) {
+      const n = await api(`/encounters/${id}/process`, { token: prov, body: { transcript: 'Cornea clear OU. Assessment: dry eye OU. Plan: tears.' } });
+      await api(`/encounters/${id}/sign`, { token: prov, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])) });
+    }
+    return id;
+  };
+  const shot = async (p, name) => { if (process.env.E2E_SHOTS) { require('fs').mkdirSync(process.env.E2E_SHOTS, { recursive: true }); await p.screenshot({ path: `${process.env.E2E_SHOTS}/${name}.png` }); } };
+  const doc = await signIn(browser, 'provider@demo.example');
+  const open = async (id) => { await doc.goto(`${WEB}/visit?id=${id}`); await doc.waitForSelector('[data-testid=strip]'); };
+  // it reaches the physician at every size: nothing cut off, nothing on top of something else
+  const everySize = async (who) => {
+  for (const [name, w, h] of [['desktop', 1440, 900], ['ipad_landscape', 1180, 820], ['ipad_upright', 820, 1180], ['narrow', 700, 900]]) {
+    await doc.setViewportSize({ width: w, height: h }); await doc.waitForTimeout(200);
+    const bad = await doc.locator('.eyecard').evaluateAll((cards) => cards.flatMap((c) => { const box = c.getBoundingClientRect(), t = [...c.querySelectorAll('.v, small, .trend span')].filter((e) => e.textContent).map((e) => [e.textContent, e.getBoundingClientRect()]);
+      return [...t.filter(([, r]) => r.left < box.left || r.right > box.right + 0.5 || r.bottom > box.bottom).map(([x]) => 'outside: ' + x),
+        ...t.flatMap(([x, a], i) => t.slice(i + 1).filter(([, b]) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 2 && b.top < a.bottom - 2).map(([y]) => `${x} on ${y}`))]; }));
+    check(bad.length === 0, `${who} ${name}: no number is cut off or covered ${bad.join('; ')}`);
+    await shot(doc, `trend_${who}_${name}`);
+  }
+  await doc.setViewportSize({ width: 1440, height: 900 });
+  };
+  const line = (what, eye) => doc.locator(`[data-testid=trend-${what}-${eye}]`), say = (what, eye) => line(what, eye).getAttribute('aria-label'), n = (l, sel) => l.locator(sel).count();
+
+  // ---- glaucoma: 17, 20, 24 in the right eye, the left one steady; a laser between two visits; one visit without the left eye
+  const G = await patient('Gloria'), g = (days, od, os, va, done) => visit(G, days, { iop_od: od, ...(os && { iop_os: os }), va_cc_od: '20/25', ...(va && { va_cc_os: va }) }, done);
+  await g(270, 17, 16, '20/30'); await g(180, 17, null, '20/30'); const amended = await g(90, 20, 16, '20/40 -2'); const now = await g(0, 24, 17, '20/50', false);
+  await api(`/patients/${G}/treatments`, { token: tech, body: { name: 'Laser trabeculoplasty (SLT)', eye: 'OD', done_on: ago(120) } });
+  await open(now);
+  check(/^pressure, right eye: 17 \(.*\), 17 \(.*\), 20 \(.*\), 24 \(this visit\)\. Treatments: Laser trabeculoplasty \(SLT\) \(/.test(await say('pressure', 'od')), 'the right eye says 17, 17, 20, 24 and the laser');
+  check(await n(line('pressure', 'od'), 'polyline') === 1 && await n(line('pressure', 'od'), '.given') === 1 && await n(line('pressure', 'os'), '.given') === 0, 'one line, the laser marked in the eye that had it only');
+  check(/not measured/.test(await say('pressure', 'os')) && await n(line('pressure', 'os'), 'polyline') === 2 && await n(line('pressure', 'os'), '.pt') === 3, 'the visit without a left pressure is a gap');
+  const ys = await line('pressure', 'od').locator('.pt').evaluateAll((all) => all.map((x) => x.getBoundingClientRect().top)), os = await line('pressure', 'os').locator('.pt').evaluateAll((all) => all.map((x) => x.getBoundingClientRect().top));
+  check(ys[0] - ys[3] > 8 && Math.abs(os[0] - os[2]) < 4, 'up by 7 looks like a rise, up by 1 does not');
+  check(/20\/30 .*20\/40 -2 .*20\/50 \(this visit\)/.test(await say('vision-cc', 'os')), 'vision has its own line, letters included');
+  check(/Lines since .*treatment.*up is better/.test(await doc.locator('[data-testid=trend-key]').innerText()), 'one line of words explains them');
+  check(!/hollow/.test(await doc.locator('[data-testid=trend-key]').innerText()), 'and only what is there');
+  check(/\+4 from 20/.test(await doc.locator('[data-testid=strip]').innerText()), 'the change since the last visit still stands under the number');
+  await everySize('glaucoma');
+  // ---- a note amended after signing: its value is marked, not hidden
+  await api(`/encounters/${amended}/amend`, { token: prov, body: { text: 'Pressure OD was 26, not 20.' } });
+  await open(now);
+  check(/20 \(.*, note amended later\)/.test(await say('pressure', 'od')) && await n(line('pressure', 'od'), '.pt.open') === 1 && /hollow dot/.test(await doc.locator('[data-testid=trend-key]').innerText()), 'a visit amended later is a hollow dot');
+  // ---- the earlier visit, opened again, knows nothing of the later ones; two values are no line
+  await open(amended); check(await n(doc, '.trend') === 3 && await n(line('pressure', 'os'), '.pt') === 0 && /, 20 \(this visit\)/.test(await say('pressure', 'od')), 'an earlier visit is drawn as it stood then');
+
+  // ---- wet AMD: vision falls and comes back, injections marked at their visits, long values
+  const A = await patient('Amos'), a = (days, va, iop, done) => visit(A, days, { va_sc_od: '20/100 -2', va_sc_os: va, va_cc_os: va, iop_od: 15, iop_os: iop }, done);
+  for (const [d, va, iop] of [[196, '20/60', 15], [168, '20/400', 16], [140, '20/200', 38], [112, '20/100', 17], [84, '20/80 -2', 15], [56, '20/70', 16], [28, '20/60 +1', 15]]) {
+    await a(d, va, iop); await api(`/patients/${A}/treatments`, { token: tech, body: { name: 'Intravitreal injection', drug: 'aflibercept (Eylea)', eye: 'OS', done_on: ago(d) } }); }
+  await open(await a(0, 'CF 3 FT', 16, false));
+  check(await n(line('pressure', 'os'), '.given') === 7 && await line('pressure', 'os').locator('.far').innerText() === '38', 'seven injections marked, and the peak of 38 has its number');
+  check(/CF 3 FT \(this visit\)/.test(await say('vision-cc', 'os')) && await n(line('vision-sc', 'os'), 'svg') === 0 && await line('vision-sc', 'od').locator('.first').innerText() === '20/100', 'one line for vision: with correction where it was measured, otherwise without');
+  await everySize('amd');
+
+  // ---- a first visit has no line and no word about lines
+  await open(await visit(await patient('Nora'), 0, { iop_od: 15, iop_os: 15 }, false));
+  check(await n(doc, '.trend') === 0 && await n(doc, '[data-testid=trend-key]') === 0, 'a new patient sees no empty drawing');
+  await browser.close();
+  console.log(`${count} checks passed`);
+})().catch((e) => { console.error(e); process.exit(1); });

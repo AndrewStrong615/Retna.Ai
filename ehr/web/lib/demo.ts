@@ -37,7 +37,9 @@ const PATIENTS: Pt[] = [
     meds: [["latanoprost 0.005%", "OU", "1 drop qHS"]], problems: [["H40.1130", "Primary open-angle glaucoma, stage unspecified", "OU"]],
     history: [{ days: 91, reason: "glaucoma follow-up", secs: 52, codes: [["H40.1130", "Primary open-angle glaucoma, stage unspecified", "OU"]],
       findings: { va_sc_od: "20/25", va_sc_os: "20/30", iop_od: 19, iop_os: 18, optic_nerve_od: "0.6 cup, intact rim", optic_nerve_os: "0.65 cup, intact rim",
-        assessment_text: "POAG OU, stable", plan_text: "continue latanoprost OU qHS, return 3 months" } }] },
+        assessment_text: "POAG OU, stable", plan_text: "continue latanoprost OU qHS, return 3 months" } },
+      ...([[182, 17, 17], [274, 18, 15]] as const).map(([days, iop_od, iop_os]) => ({ days, reason: "glaucoma follow-up", secs: 50, findings: { va_sc_od: "20/25", va_sc_os: "20/30", iop_od, iop_os,
+        assessment_text: "POAG OU, stable", plan_text: "continue latanoprost OU qHS, return 3 months" } }))] },
   { id: "p1", first: "Ben", last: "Placeholder", dob: "1949-11-02", sex: "M",
     meds: [["Albuterol inhaler", "NA", "as needed"], ["aflibercept 2 mg intravitreal", "OS", "every 6 weeks in clinic"]],
     problems: [["J45.909", "Asthma", "NA"], ["H35.3221", "Exudative AMD with active CNV", "OS"]],
@@ -671,16 +673,17 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   if (p[0] === "encounters" && p.length === 2) {
     const e = enc(p[1]), pid = e.patient_id, l = lists(pid, true);
-    const previous = db.encounters.filter((x) => x.patient_id === pid && x.encounter_id !== e.encounter_id && ["signed", "billed"].includes(x.status) && x.date_of_service <= e.date_of_service)
-      .sort((a, b) => b.date_of_service.localeCompare(a.date_of_service)).slice(0, 3)
+    const earlier = db.encounters.filter((x) => x.patient_id === pid && x.encounter_id !== e.encounter_id && ["signed", "billed"].includes(x.status) && x.date_of_service <= e.date_of_service)
+      .sort((a, b) => b.date_of_service.localeCompare(a.date_of_service)).slice(0, 8)
       .map((x) => ({ ...x, provider: "Dr. Demo Provider", ...(db.findings[x.encounter_id] ?? {}),
-        amendments: db.notes.filter((n) => n.encounter_id === x.encounter_id && n.kind === "amendment").map((n) => ({ text: n.content.text, at: n.created_at })) }));
+        amendments: db.notes.filter((n) => n.encounter_id === x.encounter_id && n.kind === "amendment").map((n) => ({ text: n.content.text, at: n.created_at })) })) as Row[];
+    const previous = earlier.slice(0, 3), trend = earlier.map((x) => ({ ...x, amended: x.amendments.length > 0 }));
     const el = [...db.eligibility].reverse().find((x) => x.patient_id === pid) ?? null;
     const al = [...alerts(pid, db, []), ...alerts(pid, { ...db, recalls: [] }, l.medications).map((a) => ({ ...a, id: `chart:${a.id}`, severity: "warn", message: `On the medication list: ${a.message}` }))];
     const stopped = db.medications.filter((m) => m.patient_id === pid && m.status === "stopped" && !m.replaced_by && (!previous.length || m.stopped_at.slice(0, 10) >= (previous[0] as Row).date_of_service));
     if (el && !el.active) al.push({ id: "elig", severity: "warn", message: "insurance not active at last check", source: `eligibility ${el.checked_at.slice(0, 10)}` });
     return { ...e, findings: db.findings[p[1]] ?? null, prescriptions: [], imaging: [], notes: db.notes.filter((n) => n.encounter_id === p[1]).sort((a, b) => a.version - b.version),
-      context: { ...l, treatments: treated(pid).filter((t) => !t.removed_at), previous, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
+      context: { ...l, treatments: treated(pid).filter((t) => !t.removed_at), previous, trend, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
         open_tasks: db.tasks.filter((t) => t.patient_id === pid && t.status === "open"), eligibility: el, alerts: al, rules_version: RULES } };
   }
   if (p[2] === "cancel") {

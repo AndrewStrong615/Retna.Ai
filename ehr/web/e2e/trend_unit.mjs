@@ -1,0 +1,46 @@
+// Unit checks of the small lines in the eye cards (lib/encounter/trend.ts), no browser, no server:
+//   node --experimental-transform-types e2e/trend_unit.mjs
+import { height, trends } from '../lib/encounter/trend.ts';
+
+let n = 0;
+const check = (ok, msg) => { if (!ok) { console.error('FAILED: ' + msg); process.exit(1); } n++; console.log('ok  ' + msg); };
+const v = (date, more = {}) => ({ encounter_id: date, date_of_service: date, ...more });
+const run = (past, now, k = 'iop_od', treated = []) => trends([k], [...past].reverse(), v('2026-12-22', now), () => treated);
+const line = (...a) => run(...a)?.lines[a[2] ?? 'iop_od'];
+const near = (a, b) => Math.abs(a - b) < 1e-6;
+const od = (...xs) => xs.map(([d, iop_od, more]) => v(d, { iop_od, ...more }));
+
+{ const l = line(od(['2026-06-22', 17], ['2026-09-22', 20]), { iop_od: 24 }), p = l.runs[0];
+  check(p.map((x) => x.v).join() === '17,20,24' && p[0].y > p[1].y && p[1].y > p[2].y && p[2].now && !p[1].now, '17, 20, 24 is one line that goes up and ends at this visit');
+  check(p[0].x === 0 && near(p[2].x, 1) && p[1].x > 0.5 && p[1].x < 0.51, 'visits stand where their dates are');
+  check(l.first.v === '17' && l.far === null, 'the first value is named, nothing lies outside the numbers shown'); }
+check(run(od(['2026-09-22', 20]), { iop_od: 24 }) === null, 'two values are no line');
+check(run(od(['2026-03-22', null], ['2026-06-22', ''], ['2026-09-22', 20]), { iop_od: 24 }) === null, 'a visit without the measurement is no value');
+{ const l = line(od(['2026-01-22', 15], ['2026-04-22', null], ['2026-07-22', 16], ['2026-10-22', 17]), { iop_od: 16 });
+  check(l.runs.length === 2 && l.runs[0].length === 1 && l.runs[1].length === 3 && l.all[1].v === null, 'not measured is a gap: the line is not joined over it, and it is said'); }
+check(line(od(['2026-01-22', 0], ['2026-04-22', 16]), { iop_od: 16 }).runs[0].length === 3, 'a measured zero is a value');
+{ const l = line(od(['2026-06-22', 16], ['2026-09-22', 16]), { iop_od: 17 }), p = l.runs[0];
+  check(near(p[1].y - p[2].y, 0.1), '+1 mmHg takes a tenth of the height, never all of it'); }
+{ const l = line(od(['2026-03-22', 16], ['2026-06-22', 38], ['2026-09-22', 18]), { iop_od: 17 }); check(l.far?.v === '38', 'a peak in between gets its number'); }
+{ const l = line(od(['2026-03-22', 16], ['2026-06-22', 4], ['2026-09-22', 18]), { iop_od: 17 }); check(l.far?.v === '4' && l.far.y > l.first.y, 'so does a pressure that was far too low'); }
+check(line(od(['2026-03-22', 16], ['2026-06-22', 20], ['2026-09-22', 18]), { iop_od: 17 }).far === null, 'two mmHg beyond the others is not worth a number');
+{ const l = line(od(['2026-01-22', 16], ['2026-04-22', 30], ['2026-07-22', 18]), {}); check(!l.runs.flat().some((p) => p.now) && l.runs.flat().at(-1).x < 0.7 && l.far.v === '30', 'not measured today: the line stops before today'); }
+{ const l = line(od(['2024-12-20', 16], ['2026-12-01', 17], ['2026-12-02', 38]), { iop_od: 18 }), x = l.runs[0].map((p) => p.x);
+  check(x[2] - x[1] > 0.07 && x[1] > 0.7, 'one day after surgery stays a point of its own beside a two-year gap'); }
+{ const same = [v('2026-06-22', { iop_od: 16, encounter_id: 'a' }), v('2026-06-22', { iop_od: 30, encounter_id: 'b' })];
+  check(line(same, { iop_od: 18 }).runs[0].map((p) => p.v).join() === '16,30,18', 'two visits on one day are two points, in their order'); }
+check(line(od(['2026-06-22', 17], ['2026-09-22', 20, { amended: true }]), { iop_od: 24 }).runs[0][1].amended, 'a visit whose note was amended is marked');
+// treatments
+{ const past = od(['2026-06-22', 17], ['2026-08-22', 20]), t = (done_on, encounter_id = null) => ({ done_on, encounter_id });
+  const m = line(past, { iop_od: 24 }, 'iop_od', [t('2026-08-22', '2026-08-22'), t('2026-08-22'), t('2026-07-22'), t('2020-01-01'), t('2026-11-01')]).marks, x = line(past, { iop_od: 24 }).runs[0][1].x;
+  check(m.length === 3 && near(m[0], x) && m[1] > 0 && m[1] < x && m[2] > x && m[2] < 1, 'a treatment stands at its visit or between two; the same day once; one before the line is left out'); }
+// vision
+check(height('va_cc_od', '20/20') > height('va_cc_od', '20/20 -2') && height('va_cc_od', '20/20 -2') > height('va_cc_od', '20/25') && height('va_cc_od', '20/25 +2') > height('va_cc_od', '20/25'), 'letters missed or read beyond the line count');
+{ const order = ['20/15', '20/20', '20/40', '20/200', '20/800', 'CF 3 FT', 'HM', 'LP', 'NLP'].map((x) => height('va_sc_os', x)); check(order.every((h, i) => h !== null && (!i || h < order[i - 1])), 'down to no light perception in the right order'); }
+check([null, undefined, '', 'unable', '20/', 'NI'].every((x) => height('va_sc_os', x) === null) && height('iop_od', 'soft') === null, 'what cannot be read as a value is never drawn as one');
+{ const l = line([v('2026-06-22', { va_cc_od: '20/20' }), v('2026-09-22', { va_sc_od: '20/200' })], { va_cc_od: '20/20' }, 'va_cc_od'); check(l === undefined, 'vision with and without correction are never one line'); }
+{ const both = { va_sc_od: '20/60', va_cc_od: '20/20' }, keys = ['va_sc_od', 'va_cc_od'], r = (more) => Object.keys(trends(keys, [v('2026-09-22', both), v('2026-06-22', { ...both, ...more })], v('2026-12-22', both), () => []).lines).join();
+  check(r({}) === 'va_cc_od' && r({ va_cc_od: null }) === 'va_sc_od', 'vision has one line: with correction where there is one, otherwise without'); }
+{ const past = [v('2026-01-22', { iop_od: 15 }), v('2026-06-22', { iop_od: 15, iop_os: 15 }), v('2026-09-22', { iop_od: 15, iop_os: 16 })].reverse();
+  const r = trends(['iop_od', 'iop_os'], past, v('2026-12-22', { iop_od: 15, iop_os: 17 }), () => []); check(r.since === '2026-01-22' && r.lines.iop_os.first.x > 0.4 && r.lines.iop_od.first.x === 0, 'both eyes share one time axis'); }
+console.log(`${n} checks passed`);
