@@ -15,6 +15,7 @@ export interface Transcriber {
   // Commit the current chunk (its final version is emitted before this resolves) and stop taking audio.
   flush(): Promise<void>;
   resume(stream: MediaStream): void;
+  cut?(): void;   // the speaker label changed: what was said so far belongs to the previous speaker, what follows to the new one
   close(): void;
   progress?: () => number;   // model download, 0-100
 }
@@ -33,8 +34,10 @@ export class WhisperTranscriber implements Transcriber {
   private chunk: Float32Array[] = []; private chunkStart = 0; private total = 0;   // samples
   private n = 0; private rev = 0; private msg = 0;
   private waiting = new Map<number, (t: string | null) => void>();
+  private heard = "";   // the growing chunk's last provisional words
   private busy = false; private timer: number | null = null; private loaded = 0;
   private emit: (s: Segment) => void = () => {}; private fail: (m: string) => void = () => {}; private offset = 0;
+  private who: Speaker = "unknown";   // who the CURRENT chunk belongs to: fixed when it starts, never read again when its text arrives
   constructor(private prefix: string, private speaker: () => Speaker) {}
   progress = () => this.loaded;
 
@@ -58,22 +61,23 @@ export class WhisperTranscriber implements Transcriber {
     return new Promise((res) => { this.waiting.set(id, res); this.worker!.postMessage({ id, audio: samples }, [samples.buffer]); });
   }
   private flat() { const out = new Float32Array(this.chunk.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of this.chunk) { out.set(p, o); o += p.length; } return out; }
-  private seg(n: number, rev: number, text: string, final: boolean, startSamples: number, endSamples: number): Segment {
-    return { id: `${this.prefix}-${n}`, speaker: this.speaker(), text, start_ms: this.offset + Math.round((startSamples / RATE) * 1000), end_ms: this.offset + Math.round((endSamples / RATE) * 1000), final, revision: rev, seq: n };
+  private seg(who: Speaker, n: number, rev: number, text: string, final: boolean, startSamples: number, endSamples: number): Segment {
+    return { id: `${this.prefix}-${n}`, speaker: who, text, start_ms: this.offset + Math.round((startSamples / RATE) * 1000), end_ms: this.offset + Math.round((endSamples / RATE) * 1000), final, revision: rev, seq: n };
   }
   private async tick(commit: boolean) {
-    const samples = this.flat(), start = this.chunkStart, end = start + samples.length, n = this.n;
+    const samples = this.flat(), start = this.chunkStart, end = start + samples.length, n = this.n, who = this.who;
     if (!commit) {   // a provisional version of the growing chunk (skipped while the worker is busy)
       if (samples.length < RATE / 2 || this.busy) return;
       const t = await this.recognise(samples);
-      if (t && n === this.n) this.emit(this.seg(n, ++this.rev, t, false, start, end));
+      if (t && n === this.n) { this.heard = t; this.emit(this.seg(who, n, ++this.rev, t, false, start, end)); }
       return;
     }
     // commit: the next chunk starts now; this one gets its final version under the same id with the next revision
-    this.chunk = []; this.chunkStart = this.total; this.n++; const rev = ++this.rev; this.rev = 0;
+    this.chunk = []; this.chunkStart = this.total; this.n++; this.who = this.speaker(); const rev = ++this.rev, heard = this.heard; this.rev = 0; this.heard = "";
     if (samples.length < RATE / 2) return;
-    const t = await this.recognise(samples);
-    if (t) this.emit(this.seg(n, rev, t, true, start, end));
+    // the draft reads final words only: if the last pass fails or comes back empty, the words already shown are kept, not dropped
+    const t = (await this.recognise(samples)) || heard;
+    if (t) this.emit(this.seg(who, n, rev, t, true, start, end));
   }
   private attach(stream: MediaStream) {
     const ctx = new AudioContext(), node = ctx.createScriptProcessor(4096, 1, 1);
@@ -86,8 +90,16 @@ export class WhisperTranscriber implements Transcriber {
     if (this.timer) clearInterval(this.timer); this.timer = null;
     this.audio?.node.disconnect(); this.audio?.stream.getTracks().forEach((t) => t.stop()); void this.audio?.ctx.close(); this.audio = null;
   }
-  async start(stream: MediaStream, emit: (s: Segment) => void, fail: (m: string) => void, offsetMs = 0) { this.emit = emit; this.fail = fail; this.offset = offsetMs; this.ensureWorker(); this.attach(stream); }
+  async start(stream: MediaStream, emit: (s: Segment) => void, fail: (m: string) => void, offsetMs = 0) { this.emit = emit; this.fail = fail; this.offset = offsetMs; this.who = this.speaker(); this.ensureWorker(); this.attach(stream); }
   async flush() { this.detach(); if (this.worker) await this.tick(true); }
-  resume(stream: MediaStream) { this.ensureWorker(); this.chunkStart = this.total; this.attach(stream); }
+  cut() {
+    const n = this.chunk.reduce((a, p) => a + p.length, 0), now = this.speaker();
+    if (!this.audio || !n) { this.who = now; return; }
+    // under half a second is too short to transcribe alone, so it stays with the next words. Not labelled yet (the label was set right
+    // after Record): the new label counts. From one person to another: unknown, and the physician confirms who spoke.
+    if (n < RATE / 2) { if (this.who !== now) this.who = this.who === "unknown" ? now : "unknown"; return; }
+    void this.tick(true);
+  }
+  resume(stream: MediaStream) { this.ensureWorker(); this.who = this.speaker(); this.chunkStart = this.total; this.attach(stream); }
   close() { this.detach(); this.worker?.terminate(); this.worker = null; }
 }

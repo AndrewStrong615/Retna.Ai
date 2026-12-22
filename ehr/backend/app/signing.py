@@ -14,7 +14,7 @@ Rules (each one is tested in tests/test_signing.py):
 - A final value that differs from a technician measurement is a contradiction to acknowledge.
 - An assessment is required; it cannot be acknowledged away.
 """
-from . import scribe, scribe_final, scribe_review
+from . import coverage, scribe, scribe_final, scribe_review
 
 TECH_FIELDS = {"pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os"}   # Exam fields a tech can enter
 
@@ -81,8 +81,13 @@ def review_submission(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, 
       stale      confirmations that name content no longer submitted
     Confirmations (`acknowledged`) are ids: legacy "kind:field" for findings, "kind:field#digest" for list items."""
     rep = review_final(ai, final, masked, on_file, acknowledged)
+    # Something dictated that the draft had lost stops being open once the submitted note holds it (never by any other edit).
+    still = {f for _, f, _ in coverage.unfiled(ai, masked, medications=medications, orders=orders, billing=billing,
+                                               follow_up=follow_up, findings=final)}
+    found = {i["field"] for i in rep["items"] if i.get("code") == coverage.CODE} - still
+    rep["items"] = [i for i in rep["items"] if not (i.get("code") == coverage.CODE and i["field"] in found)]
     gone = scribe_final.replaced_fields(ai, medications=medications, orders=orders, billing=billing, follow_up=follow_up)
-    if gone:       # draft items about AI lines the physician changed or removed are judged again below, on the submitted line
+    if gone or found:       # draft items about AI lines the physician changed or removed are judged again below, on the submitted line
         rep["items"] = [i for i in rep["items"] if i["field"] not in gone]
         blocking = [i for i in rep["items"] if i["kind"] in scribe.BLOCKING]
         valid = {f"{i['kind']}:{i['field'] or '-'}": i["message"] for i in blocking}
