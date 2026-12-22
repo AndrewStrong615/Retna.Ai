@@ -33,9 +33,11 @@ export function addDictated(n: Note, i: Item): Note | null {
   if (kind === "follow_up") return { ...n, follow_up: join(n.follow_up, "; ") };
   if (kind === "medications") return { ...n, findings: { ...n.findings, plan_text: join(n.findings.plan_text, "; ") } };
   if (kind !== "orders" && kind !== "procedures") return null;
-  const r = /\b(right|od)\b/i.test(said), l = /\b(left|os)\b/i.test(said), both = /\b(both|ou|bilateral|each eye)\b/i.test(said) || (r && l);
+  // An eye is filled in only when the words name exactly one ("right away" is not an eye). Two eyes in one sentence can be a spoken
+  // correction or two different things: the eye stays open and the physician picks it.
+  const r = /\b(right(?! (away|now|after|before|here|there))|od)\b/i.test(said), l = /\b(left|os)\b/i.test(said), both = /\b(both|ou|bilateral|each eye)\b/i.test(said);
   const type = kind === "procedures" ? "procedure" : name === "referral" ? "referral" : /a1c|blood|carotid|mri|ct scan|biopsy/.test(name) ? "test" : "imaging";
-  return { ...n, orders: [...n.orders, { kind: type, title: said, eye: both ? "OU" : r ? "OD" : l ? "OS" : "NA" }] };
+  return { ...n, orders: [...n.orders, { kind: type, title: said, eye: (r && l) || (both && (r || l)) ? "NA" : both ? "OU" : r ? "OD" : l ? "OS" : "NA" }] };
 }
 export const itemId = (i: Item) => `${i.kind}:${i.field ?? "-"}`;
 export const isEmpty = (v: unknown) => v == null || v === "";

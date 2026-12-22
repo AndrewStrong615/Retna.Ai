@@ -61,7 +61,7 @@ def sentences(text: str) -> list[tuple[int, int]]:
     return [(s, e) for s, e in out if text[s:e].strip()]
 
 
-SIDE = re.compile(r"\b(od|os|ou|right|left|both eyes?|both|bilateral(?:ly)?|each eye|ocular)\b", re.I)
+SIDE = re.compile(r"\b(od|os|ou|right(?! (?:away|now|after|before|here|there))|left|both eyes?|both|bilateral(?:ly)?|each eye|ocular)\b", re.I)
 
 
 def sides(text: str) -> set[str]:

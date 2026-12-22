@@ -23,7 +23,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from .. import scribe
+from .. import coverage, scribe
+from ..scribe_review import sentences
 from . import lexicon as L
 from .contracts import Category, Certainty, Temporality
 from . import grounding
@@ -114,10 +115,19 @@ KEEP = re.compile(r"\bkeep\b", re.I)
 _USES_NOW = re.compile(r"\byou(?:'re|'ve| are| have)?\s+(?:still |been |already )*(?:on|use|using|take|taking)\b", re.I)
 
 
+def _around(text: str, quote: str) -> str:
+    """The sentence(s) of the utterance that hold the quote."""
+    at = text.lower().find(quote.strip().lower())
+    return " ".join(text[s:e] for s, e in sentences(text) if s < at + len(quote.strip()) and at < e) if at >= 0 else quote
+
+
 def _as_instruction(u: Utterance, p: "PFact") -> "PFact":
     """A provider may label "come back in 4 weeks" as current, or "start timolol twice a day" as a medication the patient is on.
     The draft files only a planned follow-up and only category prescription, so those labels used to lose the return visit and
-    the prescription without a word. Same words, same facts; only the label is brought to the one the draft files under."""
+    the prescription without a word. Same words, same facts; only the label is brought to the one the draft files under, and only
+    when the whole sentence (not just the quoted part) is an instruction: "do not start ..." and "did he start ...?" are left alone."""
+    if not coverage.instructs(_around(u.text, p.quote), p.quote):
+        return p
     if p.category == "follow_up" and p.temporality == "current":
         return p.model_copy(update={"temporality": "planned"})
     if p.category == "medication" and u.speaker == "physician" and not p.relayed and p.certainty == "asserted" \

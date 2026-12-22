@@ -505,7 +505,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Omission check (2026-12-21, `app/coverage.py`): the other direction of review. Every prescription, order, referral, procedure,
   return visit and abnormal finding in the PHYSICIAN's words that the draft lost becomes a blocking item (code `not_in_draft`,
   kind `uncertain`), whatever made the draft; "Add to note" files the words, "Leave it out" confirms; `signing.review_submission`
-  clears it only when the submitted note holds it. Pattern matching: silence is not proof. The Claude path now files a return visit
+  clears it only when the submitted note holds it. Pattern matching: silence is not proof. Known gaps: two different return visits (only the later one is checked), a referral to one service hides another. `web/e2e/ambient_units.mjs` (CI, no browser): speaker cuts, lost last words, eyes. Return visits spoken in words ("six weeks") book the recall. The Claude path now files a return visit
   labelled "current" and a prescription labelled "medication" (`claude._as_instruction`; both were dropped silently). Ambient
   screen: words keep the speaker they were said under when the label changes (`WhisperTranscriber.cut`), a retry never replaces
   edits. `tests/test_coverage.py`, `ehr/web/e2e/ambient_stack_real.js` (real screen + API + DB, consent to signature, in CI; a fake

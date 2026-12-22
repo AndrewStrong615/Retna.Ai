@@ -13,6 +13,9 @@ def test_recall_due_parses_plans():
     assert main.recall_due("RTC 6 months for DFE", d) == d + dt.timedelta(days=180)
     assert main.recall_due("follow up 1 year", d) == dt.date(2027, 1, 1)
     assert main.recall_due("as needed", d) is None
+    for said, days in (("See you in six weeks.", 42), ("Come back in a month", 30), ("Return in twelve months", 360), ("see you in 2 weeks", 14)):
+        assert main.recall_due(main.spoken_interval(said), d) == d + dt.timedelta(days=days)
+    assert main.recall_due(main.spoken_interval("use the drops four times a day"), d) is None
 
 
 def test_270_segments():

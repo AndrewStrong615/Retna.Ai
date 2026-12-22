@@ -26,12 +26,32 @@ def order(title, eye="OS", kind="imaging"):
     ("Come back in one month, sooner if it hurts.", "follow_up"),
     ("The macula shows edema in the right eye, sorry, left eye.", "findings[edema]"),
     ("Left eye, there is a flap tear at eleven o'clock.", "findings[retinal tear]"),
+    # found by the independent review of this check: common wording that used to stay silent
+    ("Plan: artificial tears four times a day in both eyes.", "medications[artificial tears]"),
+    ("Pressure is not controlled so start timolol twice a day.", "medications[timolol]"),
+    ("Prior dose was too low so increase timolol to twice a day.", "medications[timolol]"),
+    ("Status post cataract surgery, continue prednisolone twice a day.", "medications[prednisolone acetate]"),
+    ("Don't stop the latanoprost, continue it every night.", "medications[latanoprost]"),
+    ("Hold the latanoprost for now.", "medications[latanoprost]"),
+    ("Put her on Lumigan at bedtime.", "medications[bimatoprost]"),
+    ("I'm going to give you brimonidine twice a day.", "medications[brimonidine]"),
+    ("We'll go with doxycycline twice a day.", "medications[doxycycline]"),
+    ("Start timolol twice a day, okay?", "medications[timolol]"),
+    ("Start ofloxacin four times a day. Sorry, let me move the chair.", "medications[ofloxacin]"),
+    ("Start ofloxacin four times a day. Actually, make that six times a day.", "medications[ofloxacin]"),
+    ("Start timolol twice a day in the right eye. Do not use timolol in the left eye.", "medications[timolol]"),
+    ("I'll see you in six weeks, okay?", "follow_up"),
+    ("No changes to your drops, and I'll see you in six months.", "follow_up"),
+    ("Pressure is not great, so come back in two weeks.", "follow_up"),
+    ("Follow up in three months. Wait, let me grab your drops.", "follow_up"),
+    ("Follow up in a couple of weeks.", "follow_up"),
+    ("The retina is detached in the left eye.", "findings[detachment]"),
 ])
 def test_a_lost_instruction_or_finding_is_a_blocking_item_with_the_words(text, field):
     got = coverage.unfiled(draft(assessment="x"), text)
     assert field in {f for _, f, _ in got}
     kind, _, msg = next(x for x in got if x[1] == field)
-    assert kind in scribe.BLOCKING and text in msg
+    assert kind in scribe.BLOCKING and text.split(". ")[0] in msg          # the words themselves (the first sentence, if two)
 
 
 @pytest.mark.parametrize("text", [
@@ -45,6 +65,14 @@ def test_a_lost_instruction_or_finding_is_a_blocking_item_with_the_words(text, f
     "The conjunctiva has mild injection today.",                                           # a red eye, not a procedure
     "I recommend an Avastin injection in the right eye today. That's fine, we won't inject today.",
     "The lens is clear. Follow the light, please.",
+    # false alarms found by the independent review
+    "The periphery is negative for detachment.", "We ruled out retinal detachment.", "Patient denies hemorrhage.", "The edema has resolved.",
+    "Return precautions for retinal detachment were reviewed.", "Risks of injection including detachment and hemorrhage were discussed today.",
+    "Here for her six month follow up.", "This is your 6 month follow up.", "You came back in 4 weeks as I asked.",
+    "She was told to start timolol by her other doctor.", "You told me you take metformin twice a day.",
+    "Your brother needs to start insulin twice a day.", "Patient continues to use latanoprost.", "Allergic to erythromycin, use caution.",
+    "Take your time, we do this twice a day.", "Use the Amsler grid twice a day.", "Let me get the OCT up on the screen.",
+    "Today the laser scars look stable.", "Plan is unchanged, blood work came back fine.",
 ])
 def test_talk_that_is_not_an_instruction_stays_silent(text):
     assert fields(text) == set()
@@ -77,6 +105,35 @@ def test_one_fact_kept_does_not_hide_the_other_in_the_same_sentence():
     text = "Start prednisolone four times a day and ofloxacin four times a day, both in the right eye."
     ai = draft(meds=[med("prednisolone acetate", "OD", "four times a day")], assessment="x", plan=text)
     assert fields(text, ai) == {"medications[ofloxacin]"}
+
+
+def test_one_eye_filed_does_not_hide_the_other():
+    ai = draft({"macula_od": "no edema", "cornea_od": "edema"})
+    assert "findings[edema]" in fields("The left macula shows edema.", ai)
+    assert fields("The left macula shows edema.", draft({"macula_os": "edema"})) == set()
+    both = "Start prednisolone four times a day in the right eye. Start prednisolone twice a day in the left eye."
+    (_, _, msg), = coverage.unfiled(draft(assessment="x"), both)
+    assert "right eye" in msg and "left eye" in msg          # one answer covers both, so both are shown
+
+
+def test_a_test_done_today_does_not_stand_for_the_one_to_repeat():
+    ai = draft(assessment="x")
+    ai.billing.diagnostics = [scribe.Code(code="92134", description="OCT retina", modifiers=[])]
+    assert fields("OCT done today.", ai) == set()
+    assert "orders[oct]" in fields("Repeat the OCT in four weeks.", ai)
+
+
+def test_the_same_words_added_to_the_plan_clear_the_item():
+    text = "Continue Zyxadrine drops twice a day in both eyes."
+    ai = draft(assessment="x", plan=text)
+    for added in (text, text.rstrip(".")):
+        assert fields(text, ai, findings=ai.findings.model_copy(update={"plan_text": f"{text.rstrip('.')}; {added}"})) == set()
+
+
+def test_right_away_is_not_an_eye():
+    from app import scribe_review as sr
+    assert sr.sides("Get an OCT of the left macula right away") == {"OS"} and sr.sides("start it right now") == set()
+    assert sr.sides("the right eye") == {"OD"}
 
 
 def test_words_taken_back_are_not_missing():
@@ -117,7 +174,7 @@ def test_the_claude_path_files_what_a_provider_labels_as_current():
 
     def fact(**kw):
         return PFact(**{**{k: None for k in PFact.model_fields}, "ref": "u0", "certainty": "asserted", "relayed": False, **kw})
-    doc, pat = NS(speaker="physician"), NS(speaker="patient")
+    doc, pat = NS(speaker="physician", text=""), NS(speaker="patient", text="")
     assert _as_instruction(doc, fact(category="follow_up", quote="Come back in 4 weeks", temporality="current")).temporality == "planned"
     assert _as_instruction(doc, fact(category="follow_up", quote="Come back if it hurts", temporality="hypothetical")).temporality == "hypothetical"
     start = dict(category="medication", quote="start timolol twice a day", temporality="current", med_name="timolol", med_action="start")
@@ -125,6 +182,19 @@ def test_the_claude_path_files_what_a_provider_labels_as_current():
     for who, change in ((pat, {}), (doc, {"relayed": True}), (doc, {"temporality": "historical"}), (doc, {"certainty": "negated"}),
                         (doc, {"med_action": "stop"}), (doc, {"quote": "you're still using timolol", "med_action": "continue"})):
         assert _as_instruction(who, fact(**{**start, **change})).category == "medication"
+
+
+@pytest.mark.parametrize("sentence,quote", [
+    ("Do not start timolol twice a day in the left eye.", "start timolol twice a day"),
+    ("Did Doctor Smith start timolol twice a day in the left eye?", "start timolol twice a day"),
+    ("Doctor Smith wanted you to start timolol twice a day in the left eye.", "start timolol twice a day"),
+    ("We could start timolol twice a day in the left eye.", "start timolol twice a day"),
+    ("So you still use timolol twice a day in the left eye.", "use timolol twice a day"),
+    ("This is your 6 month follow up.", "6 month follow up"), ("You came back in 4 weeks as I asked.", "back in 4 weeks"),
+])
+def test_a_quote_cut_out_of_a_refusal_or_question_never_becomes_an_instruction(sentence, quote):
+    assert not coverage.instructs(sentence, quote)
+    assert coverage.instructs("No other changes, " + quote if "start" in quote else "Come back in 4 weeks.", quote if "start" in quote else "Come back in 4 weeks")
 
 
 def test_ambient_plan_heading_is_an_order_and_never_an_exam_finding():
