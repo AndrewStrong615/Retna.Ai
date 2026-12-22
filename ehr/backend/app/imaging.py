@@ -5,6 +5,7 @@ metadata, short-lived signed image links, removal and replacement. Routes:
   POST /patients/{patient_id}/imaging      new study (optionally for one of this patient's visits)     provider, technician
   GET  /imaging/{study_id}                 one study + the patient banner (viewer)                      view roles
   POST /imaging/{study_id}/instances       upload one file (raw body: DICOM, JPEG or PNG)               provider, technician
+  POST /tasks/{task_id}/report             a referral's report (raw body: PDF, JPEG or PNG), a page or file at a time  frontdesk, admin
   POST /imaging/instances/{id}/links       signed links to view / download one image (IMAGING_LINK_SECONDS)  view roles
   GET  /imaging/content/{token}            the bytes, for a valid link of a still-open session          (the link)
   POST /imaging/instances/{id}/remove      entered in error: row kept, file deletion queued + tried      provider, admin
@@ -45,7 +46,7 @@ VIEW = ("provider", "technician", "admin")
 UPLOAD = ("provider", "technician")
 REMOVE = ("provider", "admin")
 EYES = Literal["OD", "OS", "OU", "unknown", "NA"]
-KINDS = Literal["oct_macula", "oct_nerve", "fundus_photo", "visual_field"]
+KINDS = Literal["oct_macula", "oct_nerve", "fundus_photo", "visual_field", "outside_report"]
 FITS = {"OD": {"OD"}, "OS": {"OS"}, "OU": {"OD", "OS", "OU"}}   # study eye -> image eyes allowed; unknown/NA: any
 LINK_INVALID = "image link is invalid or has expired"
 INTERNAL = ("object_key", "preview_key")
@@ -234,6 +235,8 @@ def create_study(patient_id: UUID, body: StudyIn, user=Depends(auth.require_role
         raise HTTPException(422, "study date/time needs a time zone")
     if body.study_at and body.study_at > dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1):
         raise HTTPException(422, "study date/time is in the future")
+    if body.encounter_id and body.kind == "outside_report":   # signing would close it unread: it belongs on the unread list
+        raise HTTPException(422, "an outside report is filed under the patient, not under a visit")
     if body.encounter_id:
         e = conn.execute("SELECT status FROM encounters WHERE encounter_id = %s AND patient_id = %s",
                          (body.encounter_id, patient_id)).fetchone()
@@ -267,8 +270,8 @@ def unread(conn=conn_for):
     that have an image and no read, or whose read went out of date. Oldest first; a study leaves only when a provider
     reviews it. Images of a visit are reviewed in that visit."""
     rows = conn.execute(
-        "SELECT s.study_id, s.patient_id, s.kind, s.eye, s.created_at, s.read_outdated_at, p.first_name, p.last_name "
-        "FROM imaging_studies s JOIN patients p USING (patient_id, clinic_id) WHERE s.encounter_id IS NULL AND "
+        "SELECT s.study_id, s.patient_id, s.kind, s.eye, s.created_at, s.read_outdated_at, s.description, p.first_name, p.last_name, "
+        "(SELECT t.resolution FROM tasks t WHERE t.report_study_id = s.study_id LIMIT 1) AS note FROM imaging_studies s JOIN patients p USING (patient_id, clinic_id) WHERE s.encounter_id IS NULL AND "
         "(s.read_outdated_at IS NOT NULL OR (s.read_revision IS NULL AND EXISTS (SELECT 1 FROM imaging_instances i "
         "WHERE i.study_id = s.study_id AND i.status = 'stored'))) ORDER BY s.created_at").fetchall()
     audit.read(conn, "patients", rows, "patient_id")
@@ -351,6 +354,11 @@ def _upload(user, study_id, ctype, data, eye, confirmation, replaces):
                                      "(file a new study under the patient)")
         # The eye. A file that states its laterality decides it; the uploader may only fill in a file that does not.
         file_eye = info["laterality"]
+        report = s["kind"] == "outside_report"
+        if info["format"] == "pdf" and not report:
+            raise HTTPException(409, "a PDF can only be filed as an outside report")
+        if report and eye is None:
+            eye = s["eye"]   # a letter is not a picture of an eye: it goes with the study's
         if info["format"] != "dicom":
             if eye is None:
                 raise HTTPException(422, "state which eye this photo shows (OD, OS, OU, unknown or NA)")
@@ -507,17 +515,67 @@ async def upload(study_id: UUID, request: Request, eye: EYES | None = None, repl
         if token and not 5 <= len(reason) <= 500:
             raise HTTPException(422, "say why you are sure this file is this patient's (5 to 500 characters)")
         ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
-        size = request.headers.get("content-length")
-        if size and size.isdigit() and int(size) > config.IMAGING_MAX_BYTES:
-            raise HTTPException(413, f"file is larger than {config.IMAGING_MAX_BYTES // 1_000_000} MB")
-        chunks, total = [], 0
-        async for chunk in request.stream():
-            total += len(chunk)
-            if total > config.IMAGING_MAX_BYTES:
-                raise HTTPException(413, f"file is larger than {config.IMAGING_MAX_BYTES // 1_000_000} MB")
-            chunks.append(chunk)
-        return await run_in_threadpool(_upload, user, study_id, ctype, b"".join(chunks), eye, (token, reason),
+        return await run_in_threadpool(_upload, user, study_id, ctype, await _body(request), eye, (token, reason),
                                        replaces)
+    except Exception as exc:
+        await run_in_threadpool(audit.failed, user, request, exc, [])
+        raise
+
+
+async def _body(request):
+    size = request.headers.get("content-length")
+    if size and size.isdigit() and int(size) > config.IMAGING_MAX_BYTES:
+        raise HTTPException(413, f"file is larger than {config.IMAGING_MAX_BYTES // 1_000_000} MB")
+    chunks, total = [], 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > config.IMAGING_MAX_BYTES:
+            raise HTTPException(413, f"file is larger than {config.IMAGING_MAX_BYTES // 1_000_000} MB")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+STILL_STORING = "a page of this report is still being stored: try again in a few minutes"
+
+
+def _report(user, task_id, ctype, data):
+    try:
+        info = dicom.inspect(data, ctype)   # before the study is made: a refused file leaves nothing behind
+    except dicom.Refused as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    if info["format"] == "dicom":
+        raise HTTPException(415, "a report is a PDF, or JPEG or PNG photos of its pages")
+    from psycopg.types.json import Jsonb
+    with _db("report"), db.scoped(user["clinic"], user["sub"]) as conn:
+        sweep(conn)
+        t = conn.execute("SELECT * FROM tasks WHERE task_id = %s AND kind = 'referral' AND status = 'open' FOR UPDATE", (task_id,)).fetchone()
+        if not t:
+            raise HTTPException(409, "referral not found, or already closed")
+        sid = t["report_study_id"]
+        if not sid:
+            sid = conn.execute("INSERT INTO imaging_studies (clinic_id, patient_id, kind, eye, description, provenance, created_by) VALUES "
+                               "(current_clinic(), %s, 'outside_report', %s, %s, %s, %s) RETURNING study_id",
+                               (t["patient_id"], t["eye"] or "NA", t["title"], Jsonb({"created_via": "referral", "task_id": str(task_id),
+                                "entered_by_role": user["role"]}), user["sub"])).fetchone()["study_id"]
+            conn.execute("UPDATE tasks SET report_study_id = %s WHERE task_id = %s", (sid, task_id))
+        else:
+            same = conn.execute("SELECT status FROM imaging_instances WHERE study_id = %s AND sha256 = %s AND status IN ('stored', 'uploading')",
+                                (sid, info["sha256"])).fetchone()
+            if same and same["status"] == "uploading":
+                raise HTTPException(409, STILL_STORING)
+            if same:
+                return {"study_id": sid, "stored": "already"}   # sent again after a later page or the closing failed
+    _upload(user, sid, ctype, data, None, (None, ""), None)
+    return {"study_id": sid, "stored": "now"}
+
+
+@router.post("/tasks/{task_id}/report", status_code=201)
+async def file_report(task_id: UUID, request: Request, user=Depends(auth.require_role("frontdesk", "admin"))):
+    """The report that came back for a referral, filed under its patient. The front desk may send it in but not open the
+    chart's images. It is on the physicians' unread list from now on; the referral itself is closed with /done."""
+    try:
+        ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        return await run_in_threadpool(_report, user, task_id, ctype, await _body(request))
     except Exception as exc:
         await run_in_threadpool(audit.failed, user, request, exc, [])
         raise
@@ -578,7 +636,7 @@ def content(token: str):
     except storage.StorageError as exc:
         raise HTTPException(503, f"image storage unavailable: {exc}") from None
     ctype = "image/png" if c["part"] == "preview" else i["content_type"]
-    ext = {"application/dicom": "dcm", "image/jpeg": "jpg", "image/png": "png"}[ctype]
+    ext = {"application/dicom": "dcm", "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf"}[ctype]
     disp = "attachment" if ctype == "application/dicom" else "inline"
     return Response(data, media_type=ctype, headers={
         "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
@@ -600,10 +658,12 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
        no link serves the image (the content route only serves stored/replaced images).
     2. deletion from storage: tried right after the commit; file_deletion is 'done' only if the store confirmed
        every object, else 'pending' (retried by the worker until it succeeds; admins see the queue).
-    A signed visit's images cannot be removed (the database refuses, also when signing races with this)."""
+    A signed visit's images cannot be removed (the database refuses, also when signing races with this).
+    When the last page of a referral's report is removed (filed for the wrong patient, unreadable), the referral opens again:
+    its report is still missing."""
     try:
         with _db("remove"), db.scoped(user["clinic"], user["sub"]) as conn:
-            i = conn.execute("SELECT status FROM imaging_instances WHERE instance_id = %s FOR UPDATE",
+            i = conn.execute("SELECT status, study_id FROM imaging_instances WHERE instance_id = %s FOR UPDATE",
                              (instance_id,)).fetchone()
             if not i:
                 raise HTTPException(404, "image not found")
@@ -612,6 +672,11 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
             conn.execute("UPDATE imaging_instances SET status = 'deleted', removed_reason = %s, removed_by = %s, "
                          "removed_at = now(), updated_at = now() WHERE instance_id = %s",
                          (body.reason, user["sub"], instance_id))
+            conn.execute("UPDATE tasks SET status = 'open', done_at = NULL, done_by = NULL, resolution = NULL, due_on = current_date, "
+                         "detail = concat_ws(E'\n', detail, concat(current_date, ' closed with: ', resolution), concat(current_date, "
+                         "' the report was removed from the chart, get it again: ', %s::text)) WHERE report_study_id = %s AND status = 'done' "
+                         "AND NOT EXISTS (SELECT 1 FROM imaging_instances WHERE study_id = %s AND status = 'stored')",
+                         (" ".join(body.reason.split()), i["study_id"], i["study_id"]))
             jobs = [r["cleanup_id"] for r in conn.execute(
                 "SELECT cleanup_id FROM imaging_object_cleanup WHERE instance_id = %s", (instance_id,)).fetchall()]
             audit.event(conn, "DELETE", "imaging_instances", instance_id,
