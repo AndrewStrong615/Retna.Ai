@@ -86,7 +86,7 @@ _NOT_INSTRUCTED = re.compile(r"\b(?:was|were|had|has been|have been|used to|did|
                              r"stop(?:ped)?|discontinue\w*|hold|declin\w*|refus\w*|allerg\w*|avoid|don't|do not|never)\b", I)
 _CONDITION = re.compile(r"\b(?:if|unless|in case)\b(?! needed)", I)
 # From here on the sentence is about something else ("... and use cold compresses twice a day", "... and check pressure every day")
-_ELSE = re.compile(r"\b(?:compress\w*|scrubs?|shields?|wear|re-?check\w*|check\w*|return|follow[- ]?up|see (?:me|you|us)|repeat|massage|hygiene|glasses|refills?|call)\b", I)
+_ELSE = re.compile(r"\b(?:compress\w*|scrubs?|shields?|wear|re-?check\w*|check\w*|return|follow[- ]?up|see (?:me|you|us)|repeat|massage|hygiene|glasses|refills?|call|amsler)\b", I)
 _THEN = re.compile(r"\b(?:then|after that|next|follow(?:ed)? by|afterwards?)\b", I)
 # A sentence without a drug that only goes on with the schedule: every word before its first schedule word is one of these.
 _ON = set("""and then after that sorry actually correction no wait make it use them this take that's so please drop drops of the a she he you they will you'll she'll he'll
@@ -232,6 +232,9 @@ def _said_about(rx, others: list, text: str, spans: list) -> tuple[str, bool]:
             i = bisect_left(starts, m.end())
             prior = others[i - 1][1] if i and others[i - 1][1] > s else s
             lead = text[max(prior, m.start() - 300):m.start()]
+            if other := next(reversed(list(_ELSE.finditer(lead))), None):      # "lid scrubs twice daily, erythromycin at bedtime": the scrubs' own schedule
+                cut = re.search(r"[,;]|\band\b", lead[other.end():], I)
+                lead = lead[other.end() + cut.end():] if cut else ""
             if _CONDITION.search(lead) or re.search(r"\b(?:stop|hold|discontinue|avoid)\b[^,;]*$", lead, I) or _NOT_INSTRUCTED.search(lead) and not _INSTRUCTS.search(lead):
                 continue
             end, at, shared = min(e, m.end() + 700), m.end(), False

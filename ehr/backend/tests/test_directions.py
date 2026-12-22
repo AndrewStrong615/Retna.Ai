@@ -177,3 +177,11 @@ def test_long_dictation_without_punctuation_stays_fast():
     t0 = time.perf_counter()
     lost(talk * 140, ("prednisolone", "OD", "QID"), ("timolol", "OS", "BID"))
     assert time.perf_counter() - t0 < 1
+
+
+@pytest.mark.parametrize("said,name,sig", [
+    ("Plan: continue AREDS vitamins, Amsler grid daily, return in 6 months.", "AREDS vitamins", "continue"),
+    ("Plan: lid scrubs twice daily, erythromycin ointment at bedtime both eyes for two weeks.", "erythromycin ointment", "at bedtime for two weeks"),
+])
+def test_the_schedule_of_a_grid_or_scrubs_is_not_the_drugs(said, name, sig):
+    assert not directions.lost([scribe.MedDraft(name=name, eye="OU", sig=sig)], said)
