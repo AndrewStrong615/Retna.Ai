@@ -142,6 +142,13 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   631 grade 0, 46% referable; each photo its own patient (eye side only). Fresh clinic: E1-E3.
 - `kaggle_e0.ipynb`: E0 without the laptop: on a Kaggle GPU from any browser, preprocess (512, enhance, tight
   mask), train the exp8 recipe as `kexp8` (~4.5 h), then `site_sim.py` (PREREG.md amendment 1). Save & Run All.
+- `kaggle_student1.ipynb` (device plan, phase 4; "Student v1 plan" below): the first real challengers for the
+  device model on a Kaggle GPU from any browser. Inputs: the EyePACS dataset + a private dataset with exp15 and rig1
+  (`aetheris_student1_inputs.zip`). Links only training- and validation-patient photos (no test photo can be
+  opened), preprocesses, rehearses on 64 photos, simulates the rig (training photos; validation eyes typical +
+  harsh), trains `rig2a` (plain teacher) and `rig2b` (8 views + both eyes), validates, evaluates against rig1 and
+  exp15, applies the written rule and packs `student1_results.zip`. ~6-7 h. The `S1_*` environment variables only
+  serve a dry run on made-up photos (done on CPU, end to end).
 - `PREREG.md`: the registered hypotheses and rules of the clinic set-up study, committed before each run.
 - `convert_airogs.py` (glaucoma arm, `GLAUCOMA_PLAN.md`; separate from the DR paper): the JustRAIGS/AIROGS
   training set (Zenodo 10035093, 101,423 EyePACS eyes, 3,270 referable glaucoma; CC BY-NC-ND 4.0) -> labels CSV +
@@ -283,6 +290,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   paired patient bootstrap (OTHER - BASE; rig cost per model); refuses a finished folder. `validate --run R --labels
   runs\exp15\val_predictions.csv --images <EyePACS processed>`: EyePACS validation only, picks the cutoff there and
   writes val_predictions.csv so analyze.py / tta.py / screen.py work. `check` (also in selftest).
+  A stronger teacher (2026-12-22, both off by default = the old targets): `--teacher-views 8` (the target is the
+  teacher's 8-view average) and `--teacher-both-eyes W` (target = (1 - W) x own + W x the same person's other eye,
+  names `<patient>_left/_right`; `blend_fellow`). Fixed the same day: training with `--labels` crashed on its first
+  step (the grade loss was handed a column of scores); no check had run that path, one does now.
 - `rig/aetheris_ui.py` + `rig/aetheris/` (rig arm, handheld "Aetheris"): the device screen UI on top of rig/pi_screen.py.
   A 2-inch 240x320 ST7789 SPI LCD mounted landscape (UI drawn 320x240, 2x supersampled with Pillow, turned for the
   panel; hand-written SPI driver: spidev + gpiozero) and two buttons (TRIGGER GPIO5 = shoot / next print, FOCUS GPIO6
@@ -1490,6 +1501,29 @@ refused; the sealed report ran once (14 graded sealed prints) and refused a seco
 lacks is a challenger: the first real one is plan phase 4 (student v1, needs a GPU) or a `rig2` fine-tune, and its
 training prints must come from TRAINING patients (the 440 planned prints are validation eyes = gate set only).
 Files: `/mnt/project-files/loop_dryrun_2026-12-22/`.
+
+Student v1 plan (2026-12-22; device plan phase 4; fixed BEFORE any run; device arm, outside PREREG.md).
+Why: rig1 learned the rig from 1,130 photos without grades and lost 0.014 AUC on clean EyePACS photos. The first
+real challengers use what the project already knows helps: all ~24,600 EyePACS TRAINING-split photos with their
+grades (the `rig2` recipe above), and a stronger teacher. Two students in one Kaggle session
+(`kaggle_student1.ipynb`), identical except for the teacher's targets: `rig2a` = exp15's plain view of the clean
+photo; `rig2b` = exp15's 8-view average blended with the fellow eye (w = 0.40, the weight every both-eyes system
+chose). Both: a copy of exp15, clean + one simulated rig view per photo (`rig_sim.py make --variants 1 --seed 0`,
+random strength), grade loss on the rig view, 3 epochs, batch 24 pairs (smaller only if the GPU's memory forces
+it), lr 1e-4, seed 0, last epoch kept. Checks on EyePACS VALIDATION eyes only (5,268; plain view): clean, and seen
+through the simulated rig (`typical` seed 1000, `harsh` seed 2000, as rig1's check). No test-patient photo is
+opened; no clinic-study photo is used.
+Rule: (1) which teacher: rig2b is taken over rig2a only if its paired AUC gain on `typical` rig views has a 95%
+range above 0 AND on clean photos it is not worse (lower end above -0.007); otherwise rig2a, the simpler one.
+(2) the chosen student is the challenger CANDIDATE only if, against rig1, it is not worse on clean photos (lower
+end above -0.007) and better on `typical` rig views (range above 0); otherwise rig1 stays. `harsh` views, exp15's
+numbers and sens/spec are report only. Expectation stated now: both students beat rig1 on clean photos (they see
+EyePACS itself) and on rig views; whether the stronger targets add anything is open, since the student sees one
+view of one eye. A candidate changes nothing on the device: it still needs its own gate and bundle
+(`quality_check.py fit`, `pi_bundle.py build`, lesion head retrained on it) and every gate of
+`rig/improve_loop.py challenge` on real gate prints. Caveats: the rig views in training and checking come from the
+same simulator (other photos and draws); one seed per student, so differences under ~0.007 are noise; the
+validation eyes are the ones exp15's epoch and cutoff were chosen on.
 
 Laptop steps for the rig tools (after steps 1 above):
 - `python tta.py --run runs\rig1 --images $env:USERPROFILE\retina-data\processed_512_enhanced_tight` (validation only)
