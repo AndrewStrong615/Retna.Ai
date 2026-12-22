@@ -18,14 +18,17 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
   const status = enc.status === "cancelled" ? "Cancelled" : !open ? (enc.status === "billed" ? "Signed · billed" : "Signed") : enc.intake_done_at ? "Intake complete" : "Intake not finished";
   const changes = changesSince(f, ctx.previous);
   // the four numbers a physician reads first, as tiles (2026-12-18 redesign); the rest stays on one small line below them
-  const delta = (eye: string, iop: boolean) => changes.find((c) => c.eye === eye && (iop ? c.label.startsWith("IOP") : c.label.startsWith("VA")));
-  const Tile = ({ eye, label, v, unit, iop }: { eye: string; label: string; v: unknown; unit?: string; iop: boolean }) => {
-    const d = delta(eye, iop), up = d?.delta?.startsWith("+");
+  const delta = (eye: string, k: string) => changes.find((c) => c.eye === eye && c.label === ({ iop: "IOP mmHg", va_sc: "VA (uncorrected)", va_cc: "VA (corrected)" } as any)[k]);
+  const Tile = ({ eye, k }: { eye: string; k: "iop" | "va_sc" | "va_cc" }) => {
+    const v = f[`${k}_${eye.toLowerCase()}`], iop = k === "iop", unit = iop ? "mmHg" : null, label = { iop: "pressure", va_sc: "vision sc", va_cc: "vision cc" }[k];
+    const d = delta(eye, k), up = d?.delta?.startsWith("+");
     return <div className="tile2" role="group" aria-label={`${label} ${eye}`}><span className="tl"><EyeB eye={eye} /> {label}</span>
       {missing(v) ? <span className="missing">not recorded</span> : <b className="tv">{String(v)}{unit && <small> {unit}</small>}</b>}
       {d ? <span className={"td " + (iop ? (up ? "up" : d.delta === "no change" ? "" : "dn") : "")}>{iop ? `${d.delta} since ${short(d.since)}` : `was ${d.before}`}</span>
-        : !iop && !missing(v) && (ctx.previous ?? []).some((p: any) => !missing(p[`va_sc_${eye.toLowerCase()}`])) ? <span className="td">same</span> : null}</div>;
+        : !iop && !missing(v) && (ctx.previous ?? []).some((p: any) => !missing(p[`${k}_${eye.toLowerCase()}`])) ? <span className="td">same</span> : null}</div>;
   };
+  // measured only with glasses on: that number, under its own name, instead of "not recorded" (both kinds: "Vision cc" is in Facts)
+  const va = (e: string) => (missing(f[`va_sc_${e}`]) && !missing(f[`va_cc_${e}`]) ? "va_cc" : "va_sc");
   const initials = `${enc.first_name?.[0] ?? ""}${enc.last_name?.[0] ?? ""}`;
   const prev = ctx.previous?.[0];
   const born = enc.dob ? new Date(enc.dob + "T12:00:00").toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : null;
@@ -55,10 +58,8 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
       </div>
       <section className="strip" aria-label="Technician measurements" data-testid="strip">
         <div className="eyetiles">
-          <Tile eye="OD" label="pressure" v={f.iop_od} unit="mmHg" iop />
-          <Tile eye="OS" label="pressure" v={f.iop_os} unit="mmHg" iop />
-          <Tile eye="OD" label="vision sc" v={f.va_sc_od} iop={false} />
-          <Tile eye="OS" label="vision sc" v={f.va_sc_os} iop={false} />
+          <Tile eye="OD" k="iop" /><Tile eye="OS" k="iop" />
+          <Tile eye="OD" k={va("od")} /><Tile eye="OS" k={va("os")} />
         </div>
       </section>
     </header>
@@ -83,7 +84,7 @@ export function Facts({ enc, draft }: { enc: any; draft?: { version: number; wor
       {!enc.intake_done_at && <div className="kv"><span>Intake</span><span className="missing" data-testid="intake-missing">Not finished by the technician</span></div>}
       {el && <div className="kv"><span>Insurance</span><span className={el.active ? "" : "bad"}>{el.active ? "Active" : "Not active"} · checked {short(el.checked_at)}</span></div>}
       <div className="kv chgs" aria-label="Changes since the last visit"><span>{since ? `Since ${short(since)}` : "Since last visit"}</span>
-        <span>{changes.length ? changes.map((c, i) => <span key={i} className="chg"><EyeB eye={c.eye} /> {c.label.replace(" mmHg", "").replace(" (uncorrected)", " sc")}: {c.before} → <b>{c.now}</b>{c.delta ? ` (${c.delta})` : ""}{c.since !== since ? ` vs ${day(c.since)}` : ""}</span>)
+        <span>{changes.length ? changes.map((c, i) => <span key={i} className="chg"><EyeB eye={c.eye} /> {c.label.replace(" mmHg", "").replace(" (uncorrected)", " sc").replace(" (corrected)", " cc")}: {c.before} → <b>{c.now}</b>{c.delta ? ` (${c.delta})` : ""}{c.since !== since ? ` vs ${day(c.since)}` : ""}</span>)
           : <span className="muted">{ctx.previous.length ? "no comparable earlier value" : "no earlier visit on file"}</span>}</span></div>
       <div className="act">
         {enc.intake_done_at && <div>{hm(enc.intake_done_at)} Technician finished intake</div>}

@@ -43,6 +43,7 @@ async function apiLogin(seeded) {
   const P = await api('/patients?confirm_new=true', { token: prov, body: { first_name: 'Ada', last_name: last, dob: '1950-02-02' } });
   const visit = async () => {
     const E = (await api('/encounters', { token: prov, body: { patient_id: P.patient_id, chief_complaint: 'check' } })).encounter_id;
+    await api(`/encounters/${E}/findings`, { method: 'PUT', token: prov, body: { va_cc_od: '20/25', va_cc_os: '20/30', iop_od: 14, iop_os: 15 } });
     await api(`/encounters/${E}/process`, { token: prov, body: { transcript: 'Lens OU 1+ NS. Assessment: cataract OU. Plan: return 1 year.' } });
     return E;
   };
@@ -71,12 +72,14 @@ async function apiLogin(seeded) {
   // 1. stored on the server, the answer never arrives
   const A = await visit(); await open(A);
   await page.route(`**/api/encounters/${A}/sign`, async (r) => { await r.fetch(); await r.abort(); });
+  if (await page.locator('[data-testid=strip]').count()) check(/vision cc\s*20\/25/i.test(await page.innerText('[data-testid=strip]')), 'vision measured with glasses only is in the header, under its own name');
   await sign();
   await says(/Signed\. The connection dropped before the answer/, 'signed, answer lost: the screen finds out that it is signed');
   if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT });
   await page.waitForTimeout(6000);
   check(!/Not signed|not saved|another window/i.test(await text()), 'and nothing on it says otherwise, also later');
   check(await status(A) !== 'in-progress' && claims(A) === 1, 'one signature, one claim');
+  check(/Vision with correction\s+20\/25\s+20\/30/.test(await text()) && /Eye pressure\s+14\s+15/.test(await text()), 'the signed note shows vision and pressure');
 
   // 2. the request never reached the server
   const B = await visit(); await open(B);
