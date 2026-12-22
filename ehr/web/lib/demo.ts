@@ -316,7 +316,7 @@ function alerts(pid: string, db: Db, meds: Row[]) {
         out.push({ id: `cds:allergy:${d}`, severity: "stop", message: `${m.name}: documented allergy to ${a.substance}${a.reaction ? ` (${a.reaction})` : ""}`, source: `allergy list; ${RULES}` });
     }
     if (/timolol|levobunolol|carteolol/.test(d))
-      for (const p of pr) if (/^J4[45]/.test(p.code ?? ""))
+      for (const p of pr) if (p.code ? /^J4[345]/.test(p.code) : /\b(asthma|copd|emphysema)/i.test(p.description))
         out.push({ id: `cds:disease:${d}`, severity: "stop", message: `${m.name} with ${p.description}: non-selective beta blocker drops can cause bronchospasm in asthma/COPD`, source: `problem list; ${RULES}` });
   }
   for (const r of db.recalls) if (r.patient_id === pid && r.status === "due" && r.due_on < today())

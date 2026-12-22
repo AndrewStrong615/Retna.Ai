@@ -22,7 +22,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 import re
 
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, logsafe, med_list, problem_list, scribe, scribe_review, signing, storage, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, logsafe, med_list, problem_list, said_risks, scribe, scribe_review, signing, storage, worker, x12
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text
 
@@ -606,9 +606,19 @@ def _patient_exists(conn, patient_id):
 @app.post("/patients/{patient_id}/allergies", status_code=201, dependencies=[Depends(auth.require_role(*FRONT))])
 def add_allergy(patient_id: UUID, body: AllergyIn, user=Depends(auth.current_user), conn=conn_for):
     _patient_exists(conn, patient_id)
-    return conn.execute("INSERT INTO allergies (clinic_id, patient_id, substance, reaction, severity, source) "
-                        "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
-                        (patient_id, body.substance, body.reaction, body.severity, user["role"])).fetchone()
+    a = conn.execute("INSERT INTO allergies (clinic_id, patient_id, substance, reaction, severity, source) "
+                     "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
+                     (patient_id, body.substance, body.reaction, body.severity, user["role"])).fetchone()
+    _reminders_met(conn, user, patient_id)
+    return a
+
+
+def _reminders_met(conn, user, pid):
+    """An allergy or asthma said at a visit is on the chart now: the reminder to record it (said_risks) is done."""
+    lists = chart_lists(conn, pid, active_only=True)
+    met = [t["task_id"] for t in conn.execute("SELECT task_id, title FROM tasks WHERE patient_id = %s AND status = 'open' AND role = 'technician' AND kind = 'clinical'", (pid,)).fetchall()
+           if said_risks.recorded(t["title"], lists)]
+    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'recorded on the chart' WHERE task_id = ANY(%s) AND status = 'open'", (user["sub"], met))
 
 
 class RemoveAllergy(BaseModel):
@@ -670,9 +680,11 @@ def stop_medication(med_id: UUID, body: StopMedication | None = None, user=Depen
 @app.post("/patients/{patient_id}/problems", status_code=201, dependencies=[Depends(auth.require_role(*CLINICAL))])
 def add_problem(patient_id: UUID, body: ProblemIn, user=Depends(auth.current_user), conn=conn_for):
     _patient_exists(conn, patient_id)
-    return conn.execute("INSERT INTO problems (clinic_id, patient_id, code, description, eye, source) "
-                        "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
-                        (patient_id, body.code, body.description, body.eye, user["role"])).fetchone()
+    p = conn.execute("INSERT INTO problems (clinic_id, patient_id, code, description, eye, source) "
+                     "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
+                     (patient_id, body.code, body.description, body.eye, user["role"])).fetchone()
+    _reminders_met(conn, user, patient_id)
+    return p
 
 
 class EndProblem(BaseModel):
@@ -1003,7 +1015,7 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     result.review = scribe.review(result, masked, baseline)
     problems = scribe.check(result.billing, e["date_of_service"])
     lists = chart_lists(conn, e["patient_id"], active_only=True)
-    alerts = cds.alerts(lists["allergies"], lists["problems"], [m.model_dump() for m in result.medications])
+    alerts = said_risks.alerts(lists, masked, [m.model_dump() for m in result.medications])
     meta = {"model": scribe.label(), "served_by": result._served_by, "simulated": scribe.simulated(),
             "prompt_version": scribe.PROMPT_VERSION, "structuring_ms": ms}
     out = {**result.model_dump(), "problems": problems, "alerts": alerts,
@@ -1031,7 +1043,9 @@ def check_meds(encounter_id: UUID, body: MedCheck, user=Depends(auth.require_rol
     """Decision support for the medication drafts as the physician edits them (same rules as /sign)."""
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
-    return [a for a in cds.alerts(lists["allergies"], lists["problems"], [m.model_dump() for m in body.medications])
+    said = conn.execute("SELECT transcript FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version DESC LIMIT 1", (encounter_id,)).fetchone()
+    masked = deid.mask(said["transcript"], e["first_name"], e["last_name"], e["dob"]) if said else ""      # the same words /sign reads
+    return [a for a in said_risks.alerts(lists, masked, [m.model_dump() for m in body.medications])
             if a["severity"] == "stop"]
 
 
@@ -1183,7 +1197,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     active = lists["medications"]
     if body.medication_list and body.medication_list.shown != {m["med_id"] for m in active}:
         raise HTTPException(409, {"code": "medication_list_changed", "message": MED_LIST_CHANGED})
-    stops = [a for a in cds.alerts(lists["allergies"], lists["problems"], [m.model_dump() for m in body.medications])
+    stops = [a for a in said_risks.alerts(lists, masked, [m.model_dump() for m in body.medications])
              if a["severity"] == "stop"]
     # Review of the EXACT submitted note (review_protocol.py): a confirmation counts only for the value it was made
     # about. Saved confirmations of the current working draft count too, but only where their fingerprint still equals
@@ -1295,6 +1309,14 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     left_open = conn.execute("UPDATE recalls SET status = 'due' WHERE status = 'scheduled' AND recall_id IN (SELECT recall_id FROM "
                              "appointments WHERE encounter_id = %s AND status = 'checked-in') RETURNING recall_id", (encounter_id,)).fetchall()
     _late_booking_over(conn, user, *fulfilled, *(r["recall_id"] for r in left_open))
+    _reminders_met(conn, user, pid)                                           # a diagnosis signed just now may be what one asks for
+    new_allergies, new_problems = said_risks.not_on_chart({**lists, "problems": on_list}, masked)      # the next visit's drug check reads only the chart
+    for title, said, ask in [*((said_risks.ALLERGY_TASK + a["substance"], a["said"], "record it on the chart (with the reaction)") for a in new_allergies),
+                             *((said_risks.LUNG_TASK + p["description"], p["said"], "add it to the problem list (it matters for beta blocker drops)") for p in new_problems)]:
+        # said again while the first reminder is open: that one stays, with its age
+        if not conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, 'Said again on ' || current_date || ': \u201c' || %s || '\u201d') WHERE patient_id = %s AND kind = 'clinical' "
+                            "AND role = 'technician' AND title = %s AND status = 'open' RETURNING 1", (said, pid, title)).fetchone():
+            _task(conn, pid, encounter_id, "clinical", title, None, "technician", detail=f"Said at the visit: \u201c{said}\u201d Ask the patient and {ask}; close with what was found.")
     for a_id, msg in stop_acked.items():   # an overridden allergy/drug alert: clinical staff confirm before dispensing
         _task(conn, pid, encounter_id, "clinical", "Alert overridden at signing: " + msg, None, "technician",
               detail="The physician acknowledged this decision-support alert and kept the medication. Confirm with "

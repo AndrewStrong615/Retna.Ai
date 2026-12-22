@@ -652,6 +652,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   next visit", a line under "Plan:" with no verb, "performed without complication"). Kept apart from `coverage.py` on purpose: they can only ADD a question about something it did not ask about,
   never answer or take one back (two reviews found lost questions when they were mixed in). New wordings go there, as a whole clause opening. A replaced drug is "to be replaced", never "stopped".
   `diagnoses.py`: E11.9 "without complications" beside a dictated diabetic eye disease is asked about. `tests/test_silent_losses.py`.
+  Allergies said today (2026-12-22, `app/said_risks.py`): the drug checks read the chart only, so "Allergic to sulfa. Start acetazolamide" raised nothing. An allergy, asthma or COPD
+  anyone names at the visit and the chart lacks now counts in every drug check (draft, check-meds, working draft, sign, ambient); the chart is not changed, signing makes a technician task to record
+  the allergy. Call `said_risks.alerts(lists, masked transcript, meds)`, not `cds.alerts`, wherever a visit's drugs are checked. Known substances only (`KNOWN`). `tests/test_said_risks.py`.
   Under "Plan" (2026-12-22): a test or injection named only under a dictated "Plan:" heading, without a word that it was done, asks before it is billed
   (`scribe_review.in_plan`; it only adds questions). Order titles keep the heading on purpose: `order_issues` finds the sentence by it. `model.MEASURED` = the
   technician's numbers (vision without / with correction, pressure) shown above the exam and in the signed note.
@@ -723,7 +726,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   retinopathy E1x.32-35) replaces the old line (kept, `replaced_by`), except when that would lower what does not heal, "unspecified" / "indeterminate", or a code without an eye:
   then both stay (`_outdates`). A stage ended as a mistake gives back the line it replaced. `POST /problems/{id}/end` (resolved | mistake, reason) is final; a diagnosis signed at a
   visit only by a provider, others leave a provider task. Trends on the patient page come from signed notes, dated by the VISIT; an eye not measured is a gap, never 0; amended visits are marked and
-  `context()["previous"][].amendments` shows the correction at the next visit. `tests/test_problem_list.py`.
+  `context()["previous"][].amendments` shows the correction at the next visit. `tests/test_problem_list.py`. A problem typed without a code counts in the drug checks by its words (`cds.has`); recording what `said_risks` asked for closes its reminder (`_reminders_met`).
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's

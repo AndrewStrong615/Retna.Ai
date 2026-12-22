@@ -6,14 +6,17 @@ ophthalmic teaching points, not a maintained clinical knowledge base; a clinic d
 with a licensed, updated source (e.g. a drug-interaction database) and record that source's version here.
 """
 import datetime as dt
+import re
 
-RULES_VERSION = "aetheris-demo-cds 2026-12-22"
+RULES_VERSION = "aetheris-demo-cds 2026-12-22c"
 
 # Allergy class -> drug name fragments that belong to it (lower case).
 ALLERGY_CLASSES = {
-    "sulfa": ["sulfa", "bactrim", "acetazolamide", "methazolamide", "dorzolamide", "brinzolamide", "sulfacetamide"],
+    "sulfa": ["sulfa", "bactrim", "septra", "acetazolamide", "methazolamide", "dorzolamide", "brinzolamide", "sulfacetamide"],
     "penicillin": ["penicillin", "amoxicillin", "ampicillin", "dicloxacillin"],
     "fluoroquinolone": ["moxifloxacin", "ofloxacin", "ciprofloxacin", "gatifloxacin", "besifloxacin"],
+    "cephalosporin": ["cephalexin", "cefazolin", "cefuroxime", "ceftriaxone", "ceftazidime", "cefdinir"],
+    "nsaid": ["ketorolac", "bromfenac", "nepafenac", "diclofenac", "ibuprofen", "naproxen"],
     "beta blocker": ["timolol", "betaxolol", "levobunolol", "carteolol"],
 }
 # Brand -> generic ingredients, so "Diamox" meets a sulfa allergy and "moxifloxacin" meets an allergy recorded as "Vigamox".
@@ -26,13 +29,17 @@ BRANDS = {
     "rhopressa": "netarsudil", "pred forte": "prednisolone", "durezol": "difluprednate", "lotemax": "loteprednol",
     "tobradex": "tobramycin dexamethasone", "polytrim": "polymyxin trimethoprim", "rocklatan": "netarsudil latanoprost", "vyzulta": "latanoprost",
     "maxitrol": "neomycin polymyxin dexamethasone", "zylet": "loteprednol tobramycin", "levaquin": "levofloxacin", "ocupress": "carteolol",
+    "keflex": "cephalexin", "advil": "ibuprofen", "motrin": "ibuprofen", "aleve": "naproxen", "acular": "ketorolac", "prolensa": "bromfenac", "ilevro": "nepafenac",
     "restasis": "cyclosporine", "cequa": "cyclosporine", "xiidra": "lifitegrast",
 }
+LUNG = ("J45", "J44", "J43")   # asthma, COPD, emphysema
+_LUNG_WORDS = re.compile(r"\b(?:ast?h?ma\w*|copd|emphysema|chronic (?:obstructive|bronchitis)|reactive airway\w*)\b", re.I)
+_NOT_THEIRS = re.compile(r"\b(?:no|not|denie[sd]|never|without|ruled out|family|mother|father|sister|brother|son|daughter|parents?)\b", re.I)
 # Drug fragment -> (ICD-10 prefixes of problems it is risky with, reason).
 DRUG_DISEASE = {
-    "timolol": (("J45", "J44"), "non-selective beta blocker drops can cause bronchospasm in asthma/COPD"),
-    "levobunolol": (("J45", "J44"), "non-selective beta blocker drops can cause bronchospasm in asthma/COPD"),
-    "carteolol": (("J45", "J44"), "non-selective beta blocker drops can cause bronchospasm in asthma/COPD"),
+    "timolol": (LUNG, "non-selective beta blocker drops can cause bronchospasm in asthma/COPD"),
+    "levobunolol": (LUNG, "non-selective beta blocker drops can cause bronchospasm in asthma/COPD"),
+    "carteolol": (LUNG, "non-selective beta blocker drops can cause bronchospasm in asthma/COPD"),
 }
 
 
@@ -43,12 +50,22 @@ def _rid(rec: dict, col: str, fallback) -> str:
 
 def _with_generic(drug: str) -> str:
     d = drug.lower().replace("-", " ")
-    return " ".join([d, *(g for b, g in BRANDS.items() if b in d)])
+    return " ".join([d, *(g for b, g in BRANDS.items() if re.search(rf"\b{b}", d))])
+
+
+def has(p: dict, prefixes: tuple) -> bool:
+    """Is this active problem one of these diseases? The code is optional when staff type a problem, so without one the words count."""
+    if p.get("status", "active") != "active":
+        return False
+    if p.get("code"):
+        return p["code"].startswith(prefixes)
+    m = _LUNG_WORDS.search(p.get("description") or "") if prefixes == LUNG else None
+    return bool(m) and not _NOT_THEIRS.search(p["description"][:m.start()])
 
 
 def _matches_allergy(drug: str, substance: str) -> bool:
     d, s = _with_generic(drug), substance.lower().replace("-", " ").strip()
-    if s and s in d or any(g in d for b, gs in BRANDS.items() if b in s for g in gs.split()):
+    if s and s in d or any(g in d for b, gs in BRANDS.items() if re.search(rf"\b{b}", s) for g in gs.split()):
         return True
     return any(cls in s or cls == "sulfa" and "sulfonamide" in s for cls, frags in ALLERGY_CLASSES.items()
                if any(f in d for f in frags))
@@ -72,26 +89,31 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
         # the same drug are two lines (a reorder renumbers and asks again, never silently moves a confirmation).
         key = name.lower().strip()[:40]
         seen[key] = n = seen.get(key, 0) + 1
+        stopping = re.match(r"\W*(?:stop|discontinue|hold)\b", str(m.get("sig") or ""), re.I)
         for a in allergies:
             if _matches_allergy(name, a["substance"]):
+                if a.get("said") and stopping:
+                    continue                      # "a rash from brimonidine, stop it": nothing to warn about
                 # Identity of an alert = type + medication line + the SOURCE RECORD (allergy_id), so two allergy
                 # records that hit the same drug are two alerts. `bound` is everything the physician reviewed: the
                 # whole medication line, the allergy record's content and the rule version.
                 out.append({"id": f"cds:allergy:{key}#{n}:{_rid(a, 'allergy_id', a['substance'])}", "severity": "stop",
                             "bound": {"med": m, "record": {k: a.get(k) for k in ("substance", "reaction", "severity")},
                                       "rules": RULES_VERSION},
-                            "message": f"{name}: documented allergy to {a['substance']}"
-                                       + (f" ({a['reaction']})" if a.get("reaction") else ""),
-                            "source": f"allergy list, recorded {str(a['recorded_at'])[:10]}; {RULES_VERSION}"})
+                            "message": f"{name}: allergy to {a['substance']} said today, not on the chart (\u201c{a['said']}\u201d)" if a.get("said") else
+                                       f"{name}: documented allergy to {a['substance']}" + (f" ({a['reaction']})" if a.get("reaction") else ""),
+                            "source": f"today's dictation; {RULES_VERSION}" if a.get("said") else f"allergy list, recorded {str(a['recorded_at'])[:10]}; {RULES_VERSION}"})
         for frag, (prefixes, why) in DRUG_DISEASE.items():
             if frag in _with_generic(name):
                 for p in problems:
-                    if p.get("status", "active") == "active" and str(p.get("code") or "").startswith(prefixes):
+                    if p.get("said") and stopping:
+                        continue
+                    if has(p, prefixes):
                         out.append({"id": f"cds:disease:{key}#{n}:{_rid(p, 'problem_id', p.get('code'))}", "severity": "stop",
                                     "bound": {"med": m, "record": {k: p.get(k) for k in ("code", "description", "eye", "status")},
                                               "rules": RULES_VERSION, "why": why},
-                                    "message": f"{name} with {p['description']}: {why}",
-                                    "source": f"problem list; {RULES_VERSION}"})
+                                    "message": f"{name} with {p['description']}: {why}" + (f" (said today: \u201c{p['said']}\u201d; not on the problem list)" if p.get("said") else ""),
+                                    "source": f"today's dictation; {RULES_VERSION}" if p.get("said") else f"problem list; {RULES_VERSION}"})
     today = today or dt.date.today()
     for r in recalls or []:
         if r["status"] == "due" and r["due_on"] < today:

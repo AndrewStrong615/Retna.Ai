@@ -38,7 +38,7 @@ from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, config, deid, scribe
+from . import audit, auth, config, deid, said_risks, scribe
 from .ambient import extractors
 from .ambient.contracts import INPUT_SCHEMA_VERSIONS, Actor, EncounterContext, IdentityResolution, Segment
 from .ambient.privacy import AmbientError, ConsentError
@@ -564,7 +564,7 @@ def finalize(session_id: UUID, body: FinalizeBody, response: Response, user=Depe
     result = d.scribe_result
     lists = chart_lists(conn, e["patient_id"], active_only=True)
     out = {**result.model_dump(), "problems": scribe.check(result.billing, e["date_of_service"]),
-           "alerts": cds.alerts(lists["allergies"], lists["problems"], [m.model_dump() for m in result.medications]),
+           "alerts": said_risks.alerts(lists, deid.mask(_render(s), e["first_name"], e["last_name"], e["dob"]), [m.model_dump() for m in result.medications]),
            "total_charges": scribe.total_charges(result.billing, e["date_of_service"]),
            "model": s.extractor.model, "served_by": s.extractor.name, "simulated": s.extractor.simulated,
            "prompt_version": s.extractor.prompt_version, "structuring_ms": ms, "source": "ambient",
