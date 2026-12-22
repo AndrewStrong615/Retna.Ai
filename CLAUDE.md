@@ -669,7 +669,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Signing window (2026-12-22, `web/components/encounter/Actions.tsx`, `signing.css`): open questions first, one line and one press each (`sign-asks`: the drug of each injection that has none, what may
   leave the medication list), never answered in advance; left open = staff are asked, and the window says so. Below them only what signing DOES (diagnoses, treatments, prescriptions, orders, follow-up, every code:
   `model.claimCodes`); assessment and plan are one press away, not repeated. A dictated stop is quoted in full ("once this bottle is empty"); only the replacement question is shortened (`ask` in `med_list.questions`; the staff task
-  keeps the directions). Sign may be pressed while a drug answered there is still being saved (`savingAnswer`; `doSign` saves and has the server review first); any other edit still blocks. One-line fields of the note are
+  keeps the directions). Sign may be pressed while a drug answered there is still being saved (`savingAnswer`; `doSign` saves and has the server review first); any other edit still blocks.
+  All questions appear at once, with the answer about the list (or after 5 s without it, then never late): when they came one by one, a press meant for a drug stopped a medication. A typed drug counts at Enter or when the field is left. One-line fields of the note are
   `Note.Line` (grow, never cut text off; Enter does nothing).
   Allergies said today (2026-12-22, `app/said_risks.py`): the drug checks read the chart only, so "Allergic to sulfa. Start acetazolamide" raised nothing. An allergy, asthma or COPD
   anyone names at the visit and the chart lacks now counts in every drug check (draft, check-meds, working draft, sign, ambient); the chart is not changed, signing makes a technician task to record

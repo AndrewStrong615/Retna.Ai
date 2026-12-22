@@ -3,7 +3,7 @@
 // The two scenarios an independent reviewer reproduced are here as permanent regressions, plus the rules that keep a corrected
 // draft from being held back by a stale message.
 import { readinessOf, billingRequirements, serverProblemReqs, snapshotOf, RECHECK, reviewInputs } from '../lib/encounter/readiness.ts';
-import { doneToday, drugsOpen, drugOffers } from '../lib/encounter/treatments.ts';
+import { doneToday, drugsOpen, drugOffers, drugSaid } from '../lib/encounter/treatments.ts';
 import { claimCodes } from '../lib/encounter/model.ts';
 
 let n = 0;
@@ -175,6 +175,8 @@ check(billingRequirements(billing(Array.from({ length: 13 }, (_, i) => ({ code: 
   const past = [{ eye: 'OS', drug: 'faricimab (Vabysmo)', name: 'Intravitreal injection', done_on: '2026-11-01' }, { eye: 'OD', drug: 'sulfur gas', name: 'Vitrectomy', done_on: '2026-10-01' }, { eye: 'OD', drug: 'bevacizumab (Avastin)', name: 'Intravitreal injection', done_on: '2026-09-01' }];
   check(JSON.stringify(drugOffers(rows[0], ['aflibercept (Eylea)'], past)) === JSON.stringify([{ drug: 'aflibercept (Eylea)' }, { drug: 'bevacizumab (Avastin)', last: '2026-09-01' }]), 'offered: what was dictated, then what THIS eye got last, with its date');
   check(drugOffers(rows[0], ['bevacizumab (Avastin)'], past).length === 1, 'the same drug is offered once');
+  check(['', ' ', 'unknown', 'Not sure.', 'n/a', "don't know", '--'].every((v) => drugSaid(v) === null), '"not sure" is no answer: the drug stays asked about, as the server sees it');
+  check(drugSaid(' Eylea ') === 'Eylea' && drugSaid('nonesuch') === 'nonesuch' && drugSaid('アイリーア') === 'アイリーア', 'any name is an answer, in any script');
   check(drugOffers(rows[0], undefined, undefined).length === 0, 'nothing known: nothing offered');
 }
 console.log(`ALL OK (readiness unit, ${n} checks)`);

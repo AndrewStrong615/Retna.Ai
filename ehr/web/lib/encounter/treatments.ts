@@ -33,6 +33,8 @@ export const details = (rows: Done[]): Detail[] => rows.map(({ code, eye, drug, 
 
 // Which procedures (by position) still need their drug, and the answers to offer: every drug the dictation named, then the one this eye got last time.
 // Offered only, never chosen: "she was given Avastin before" names a drug that was not given today.
+// What counts as naming a drug (the server's rule, backend/app/treatments.py _said): "unknown" or "not sure" is no answer.
+export const drugSaid = (v: string): string | null => /^[^\p{L}\p{N}]*(unknown( drug)?|not (known|recorded|said|sure)|unsure|don'?t know|none( given)?|no drug|nil|tbd|n[/.]?a)?[^\p{L}\p{N}]*$/iu.test(v) ? null : v.trim();
 export const drugsOpen = (rows: Done[]): number[] => rows.flatMap((r, i) => (NEEDS_DRUG.includes(r.code) && !r.drug ? [i] : []));
 export function drugOffers(r: Done, heard: string[] | undefined, past: Given[] | undefined): { drug: string; last?: string }[] {
   const said = heard ?? [], last = past?.find((t) => t.eye === r.eye && t.drug && isInjection(t));

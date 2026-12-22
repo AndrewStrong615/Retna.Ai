@@ -741,7 +741,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const on = lists(openEnc(p[1]).patient_id, true).medications, text = `${body.assessment_text ?? ""}\n${body.plan_text ?? ""}`, meds: Row[] = body.medications ?? [];
     const plan = medChanges(on, meds, text), asked = medAsk(on, plan, text, meds), rest = on.filter((r) => !asked.some((q) => q.row === r) && !plan.some((c) => c.old === r));
     return { shown: on.map((m) => m.med_id), changes: plan.map((c) => ({ from: c.old && medLabel(c.old), to: medLabel(c.line) })),
-      questions: asked.map((q) => ({ med_id: q.row.med_id, label: medLabel(q.row), eye: q.row.eye, why: q.why })), same: rest.filter((r) => meds.some((m) => continues(r, m))).map(medLabel),
+      questions: asked.map((q) => ({ med_id: q.row.med_id, label: medLabel(q.row), eye: q.row.eye, why: q.why })), same: on.filter((r) => !plan.some((c) => c.old === r) && meds.some((m) => continues(r, m))).map(medLabel),
       unclear: medRead(on, text).unclear, others: rest.map((r) => ({ med_id: r.med_id, label: medLabel(r), eye: r.eye })) };
   }
   if (p[2] === "sign") {

@@ -2,7 +2,7 @@
 // Treatments given (injections, lasers): what this note will record, what the physician needs at the door, and the chart's own list.
 import { useId, useState } from "react";
 import { api, errText } from "@/lib/api";
-import { byEye, daysBetween, details, doneToday, drugMissing, drugOffers, EYE_WORDS, isInjection, NEEDS_DRUG, span, what, type Done, type Given } from "@/lib/encounter/treatments";
+import { byEye, daysBetween, details, doneToday, drugMissing, drugOffers, drugSaid, EYE_WORDS, isInjection, NEEDS_DRUG, span, what, type Done, type Given } from "@/lib/encounter/treatments";
 import type { Note } from "@/lib/encounter/model";
 import { day, EYE } from "./Shell";
 
@@ -14,15 +14,18 @@ export const setTreatment = (n: Note, i: number, v: Partial<Done>): Note => ({ .
 
 // The signing window's question for one injection: a button per drug that was named, or any other one typed in. Pressed again, the answer is taken back.
 export function DrugQuestion({ row, heard, past, onDrug, onDone }: { row: Done; heard?: string[]; past?: Given[]; onDrug: (drug: string | null) => void; onDone: () => void }) {
-  const list = useId(), offers = drugOffers(row, heard, past), [typing, setTyping] = useState(!offers.length);
+  const list = useId(), offers = drugOffers(row, heard, past), [typing, setTyping] = useState(!offers.length), [text, setText] = useState("");
+  // A typed name counts when the field is left (pressing Sign leaves it) or at Enter: half a name is never kept.
+  const typed = () => { const d = drugSaid(text); if (d !== row.drug) { onDrug(d); onDone(); } };
   return (
     <div className="ask" role="group" aria-label={`Which drug: ${row.name}, ${EYE_WORDS[row.eye]}`} data-testid={`ask-drug-${row.eye}`}>
       <span className="q"><b>{row.name}</b> {EYE(row.eye)} Which drug?</span>
       <span className="answers">
         {offers.map(({ drug, last }) => <button key={drug} aria-pressed={!typing && row.drug === drug} onClick={(e) => { if (e.detail > 1) return; setTyping(false); onDrug(!typing && row.drug === drug ? null : drug); onDone(); }}>{drug}{last && <span className="small"> · as on {day(last)}</span>}</button>)}
         {typing ? <><datalist id={list}>{DRUGS.map((d) => <option key={d} value={d} />)}</datalist>
-          <input list={list} value={row.drug ?? ""} placeholder="Name of the drug" aria-label={`Drug, ${row.name} ${row.eye}`} maxLength={120} onChange={(e) => onDrug(e.target.value || null)} onBlur={onDone} autoFocus={offers.length > 0} /></>
-          : <button onClick={() => { setTyping(true); onDrug(null); }}>Another…</button>}
+          <input list={list} value={text} placeholder="Name of the drug" aria-label={`Drug, ${row.name} ${row.eye}`} maxLength={120} onChange={(e) => setText(e.target.value)} onBlur={typed}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) typed(); }} autoFocus={offers.length > 0} /></>
+          : <button onClick={() => { setTyping(true); setText(""); onDrug(null); }}>Another…</button>}
       </span>
     </div>);
 }
@@ -45,7 +48,7 @@ export function DoneToday({ note, upd, editable, past }: { note: Note; upd: (fn:
             {!r.drug && editable && <span className="small">{offers.some((o) => !o.last) && <span className="muted">Named in the dictation: </span>}
               {offers.map((o) => <button key={o.drug} className="link" onClick={() => set(i, { drug: o.drug })}>{o.last ? `Same as ${day(o.last)}: ` : ""}{o.drug}</button>)}</span>}</>}
         </div>; })}
-      <p className="muted small">Goes on the treatment history when you sign.{rows.some((r) => NEEDS_DRUG.includes(r.code) && !r.drug) ? " You are asked for the drug when you sign." : ""} To change the procedure or the eye, use the codes below.</p>
+      <p className="muted small">Goes on the treatment history when you sign.{rows.some((r) => NEEDS_DRUG.includes(r.code) && !r.drug) ? " Without the drug, a technician is asked to add it." : ""} To change the procedure or the eye, use the codes below.</p>
     </section>);
 }
 

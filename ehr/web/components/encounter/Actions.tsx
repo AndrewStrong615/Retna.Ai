@@ -84,8 +84,9 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
     setMl(null); setMlErr(false); setAns({}); setSettled(false);
     if (!dlg || !w.note || !w.enc) return;
     let on = true;
-    const slow = setTimeout(() => on && setMlErr(true), 5000);   // signing waits for the list, not for a server that does not answer
-    medList(w.enc.encounter_id, w.note).then((x) => { if (on) { setMl(x); setMlErr(false); } }).catch(() => on && setMlErr(true)).finally(() => clearTimeout(slow));
+    // Signing waits for the list, not for a server that does not answer. A list that comes later is not shown any more: nothing may move under a finger.
+    const slow = setTimeout(() => { if (on) { on = false; setMlErr(true); } }, 5000);
+    medList(w.enc.encounter_id, w.note).then((x) => { if (on) { setMl(x); } }).catch(() => on && setMlErr(true)).finally(() => clearTimeout(slow));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   const signNow = () => {
@@ -95,10 +96,10 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
     sent.current = true; setDlg(false); w.doSign(ml ? { shown: ml.shown, unclear_settled: settled, answers: [...ml.questions, ...(ml.unclear.length ? ml.others : [])].filter((q) => q.med_id in ans).map((q) => {
       const a = ans[q.med_id]; return { med_id: q.med_id, stop: a !== "stays", eye: a === "OD" || a === "OS" ? a : null }; }) } : undefined);
   };
-  // Sign pressed before the list was here: it signs if the list has nothing to show, else the physician sees it first and presses again.
+  // Sign pressed before the list was here: it signs if there is nothing to ask and the list has nothing to show, else the physician sees it first and presses again.
   const pressed = useRef(false);
   useEffect(() => {
-    if (dlg && ml && pressed.current && canSign && !submitting && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length)) signNow();
+    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length)) signNow();
     pressed.current = false;
   }, [ml, mlErr, dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   // pressed again, an answer is taken back
@@ -109,7 +110,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const setDlg = (v: boolean) => { if (v) { sent.current = false; spaceOnSign.current = false; setDrugAsks(w.note ? drugsOpen(doneToday(w.note)) : []); setDrugSaid(false); setWords(false); } setDlgState(v); };
   const r = w.readiness, submitting = w.sign.status === "submitting";
   // A drug answered here is being saved: Sign may be pressed meanwhile. doSign saves first and signs only what the server has reviewed (useEncounter).
-  const savingAnswer = drugSaid && w.checking && !submitting && ["modified", "saving"].includes(w.status) && r.blockers.every((b) => b.group === "state");
+  const savingAnswer = drugSaid && w.checking && !submitting && ["modified", "saving"].includes(w.status) && r.blockers.every((b) => b.group === "state" || w.rows.some((x) => "review:" + x.id === b.id && x.state === "checking"));   // a confirmed item is "checking" during any save
   const canSign = r.ready || savingAnswer;
   // Ctrl+Enter (Cmd+Enter on a Mac) opens the sign summary, only when signing is possible (the same rule as the button).
   useEffect(() => {
@@ -127,7 +128,8 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const signed = !w.open, n = w.note;
   const work = r.blockers.filter((b) => b.group !== "state").length;
   const rows = n ? doneToday(n) : [], drugs = drugAsks.filter((i) => rows[i]);
-  const asks = drugs.length + (ml ? ml.questions.length + (ml.unclear.length ? 1 : 0) : 0);
+  // The questions appear all at once, with the answer about the list: if they came one after the other, a press meant for a drug could stop a medication.
+  const asks = !ml && !mlErr ? 0 : drugs.length + (ml ? ml.questions.length + (ml.unclear.length ? 1 : 0) : 0);
   const left = drugs.filter((i) => !rows[i].drug).length + (ml ? ml.questions.filter((q) => !(q.med_id in ans)).length + (ml.unclear.length && !settled ? 1 : 0) : 0);
   const fu = (w.enc.context?.recalls ?? []).filter((x: any) => w.fulfil?.has(x.recall_id));
   return (
@@ -151,7 +153,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
         <Modal label="Review and sign" onClose={() => setDlg(false)} testId="sign-dialog" narrow attrs={{ "data-encounter": w.enc.encounter_id, "data-patient": w.enc.patient_id }}>
           <h2>Sign this note?</h2>
           <p className="muted small" style={{ marginTop: 2 }}>{w.enc.last_name}, {w.enc.first_name} · DOB {w.enc.dob} · visit {w.enc.date_of_service}</p>
-          {asks > 0 && <section className="asks" aria-label="Questions before signing" data-testid="sign-asks" data-tablast>
+          {asks > 0 && <section className="asks" aria-label="Questions before signing" data-testid="sign-asks" data-tablast onKeyDown={noRepeat}>
             {drugs.map((i) => <DrugQuestion key={`d${i}`} row={rows[i]} heard={n.drugs_heard} past={w.enc.context?.treatments} onDrug={(drug) => { setDrugSaid(true); w.upd((x) => setTreatment(x, i, { drug })); }} onDone={w.flush} />)}
             {ml?.questions.map((q) => <div key={q.med_id} className="ask" role="group" aria-label={`${q.label}: does it stay on the list?`} data-testid="med-question">
               <span className="q"><b>{q.label}</b> <span className="why">{q.why}</span></span>
@@ -160,27 +162,27 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
               <span className="q"><b>Which medication is meant?</b> <span className="why">{ml.unclear.map((x) => `“${x}”`).join(" ")}</span></span>
               {ml.others.map((q) => <div key={q.med_id} className="row"><span>{q.label}</span><span className="answers">{medButtons(q, false)}</span></div>)}
               <span className="answers"><button aria-pressed={settled} onClick={(e) => { if (e.detail < 2) setSettled(!settled); }}>{ml.others.some((q) => q.med_id in ans) ? "That is all it means" : "None on this list"}</button></span></div>}
-            {left > 0 && <p className="muted small" data-testid="asks-left">{left === asks ? "No answer" : `${left} without an answer`}: staff will ask you later.</p>}
+            <p className="muted small" data-testid="asks-left">{!left ? "All answered." : `${left === asks ? "No answer" : `${left} without an answer`}: staff will ask you later.`}</p>
           </section>}
           <dl className="signsum">
             <dt>Diagnoses</dt><dd data-testid="sum-dx">{n.billing.icd10_codes.length ? n.billing.icd10_codes.map((d) => <div key={d.code}><b className="code">{d.code}</b> {d.description} {d.eye && d.eye !== "NA" && <EyeB eye={d.eye} />}{w.fromHistory.includes(d.code) && <span className="warn small" data-testid="sum-dx-history"> · added by you from the problem list</span>}</div>) : <span className="bad">none</span>}</dd>
-            {rows.length > drugs.length && <><dt>Done today</dt><dd data-testid="sum-done">{rows.map((t, i) => !drugs.includes(i) && <div key={i}>{t.name} {t.eye !== "NA" && <EyeB eye={t.eye} />} {t.drug && <b>{t.drug}</b>}</div>)}</dd></>}
+            {rows.length > (asks ? drugs.length : 0) && <><dt>Done today</dt><dd data-testid="sum-done">{rows.map((t, i) => !(asks && drugs.includes(i)) && <div key={i}>{t.name} {t.eye !== "NA" && <EyeB eye={t.eye} />} {t.drug && <b>{t.drug}</b>}</div>)}</dd></>}
             {(n.medications.length > 0 || mlErr || ml && ml.changes.length + ml.same.length > 0) && <><dt>Medications</dt><dd data-testid="sum-meds">
               {!ml && n.medications.map((m, i) => <div key={i}>{m.name} {m.eye !== "NA" && <EyeB eye={m.eye} />} {m.sig}</div>)}
               {mlErr && <span className="warn">The medication list could not be checked. The prescriptions are added to it; staff will be asked about lines they may replace and about anything the plan stops.</span>}
               {ml?.changes.map((c, i) => <div key={i}>{c.from ? <><s>{c.from}</s> → <b>{c.to}</b></> : <>New: <b>{c.to}</b></>}</div>)}
-              {ml && ml.same.length > 0 && <div className="muted" data-testid="med-same">No change, nothing sent to the pharmacy: {ml.same.join("; ")}</div>}
+              {ml && ml.same.length > 0 && <div className="muted" data-testid="med-same">Already on the list, nothing sent to the pharmacy: {ml.same.join("; ")}</div>}
             </dd></>}
             {n.orders.length > 0 && <><dt>Orders</dt><dd>{n.orders.map((o, i) => <div key={i}>{o.title} {o.eye && o.eye !== "NA" && <EyeB eye={o.eye} />}</div>)}</dd></>}
             <dt>Follow-up</dt><dd>{n.follow_up || <span className="muted">none set</span>}{fu.length > 0 && <div className="muted small">Completes: {fu.map((x: any) => x.reason || "follow-up").join(", ")}</div>}</dd>
-            <dt>Codes</dt><dd data-testid="sum-codes">{claimCodes(n.billing).map((c, i) => <b key={i} className="code cl">{c}</b>)}</dd>
+            <dt>Codes</dt><dd data-testid="sum-codes"><b className="code">{claimCodes(n.billing).join(" · ")}</b></dd>
           </dl>
           <div className="again" data-tablast><button className="link" aria-expanded={words} onClick={() => setWords(!words)} data-testid="sum-words">{words ? "Hide" : "Show"} assessment and plan</button>
             {words && <><p><b>Assessment:</b> {n.findings.assessment_text}</p><p><b>Plan:</b> {n.findings.plan_text || "none"}</p></>}</div>
           {r.recheck.length > 0 && <p className="muted small">The server will re-check {r.recheck.length} earlier problem{r.recheck.length > 1 ? "s" : ""}.</p>}
-          {!canSign && !submitting && <p className="warn" role="status" data-testid="dialog-blocked">Cannot sign yet: {r.headline}</p>}
+          {!canSign && !submitting && <p className="warn" role="status" data-testid="dialog-blocked">Cannot sign yet: {r.headline}{w.status === "failed" && <> <button className="link" onClick={() => w.flush()}>Try again</button></>}</p>}
           {/* Sign comes first in the Tab order (Tab, then Enter); row-reverse keeps it on the right */}
-          <div className="row" style={{ justifyContent: "flex-start", flexDirection: "row-reverse" }}>
+          <div className="row signrow">
             <button className="primary" disabled={submitting || !canSign}
               onKeyDown={(e) => { if (e.key === " " && !e.repeat) spaceOnSign.current = true; if (e.key === "Enter" && (e.ctrlKey || e.metaKey || e.altKey)) e.preventDefault(); else noRepeat(e); }}
               onKeyUp={(e) => { if (e.key === " ") { if (!spaceOnSign.current) e.preventDefault(); spaceOnSign.current = false; } }}

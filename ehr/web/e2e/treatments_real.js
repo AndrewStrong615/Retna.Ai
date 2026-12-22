@@ -138,6 +138,47 @@ async function confirmAll(p) {
   check(/aflibercept/.test(await doc.locator('[data-testid=signed-treatment]').innerText()) && /^OD aflibercept/.test((await chart())[0]) && await asked() === 0, 'the last answer is signed and on the chart, and nobody is asked again');
   check(/67028/.test(await doc.locator('[data-testid=signed-codes]').innerText()), 'the signed note shows every code billed');
 
+  // ---- a slow medication list: an early press on Sign never fires while the questions are being answered, and nothing moves under a finger
+  const slowOne = async (words, ms) => {
+    const E = await visit(words); await doc.route('**/medication-list', async (r) => { await new Promise((f) => setTimeout(f, ms)); await r.continue().catch(() => {}); });
+    await doc.goto(`${WEB}/visit?id=${E}`); await doc.waitForSelector('[data-testid=done-today]'); await confirmAll(doc); await doc.locator('[data-testid=review-sign]:not([disabled])').click(); return E; };
+  const drugsOf = async (E) => (await api(`/patients/${P}`, { token: prov })).treatments.filter((x) => x.encounter_id === E).map((x) => `${x.eye} ${x.drug}`).sort();
+  const asksBox = doc.locator('[data-testid=sign-asks]'), dialog = doc.locator('[data-testid=sign-dialog]');
+  const E5 = await slowOne('Macula subretinal fluid OU. Assessment: wet AMD OU. Injected Eylea OU today. Plan: return in 6 weeks.', 1500);
+  await doc.locator('[data-testid=confirm-sign]').click({ force: true });   /* aria-disabled: Playwright would wait for the list */ check(await asksBox.count() === 0, 'no question is shown before all of them are there');
+  await asksBox.waitFor(); await doc.waitForTimeout(500);
+  check(await dialog.count() === 1 && (await api(`/encounters/${E5}`, { token: prov })).status !== 'signed', 'Sign pressed too early signs nothing while a question is open');
+  await doc.unroute('**/medication-list');
+  // half a name is never kept; "not sure" is no answer; a held key gives one answer
+  await ask.locator('button', { hasText: 'Another' }).click(); await ask.locator('input').pressSequentially('ran'); await doc.keyboard.press('Escape');
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor();
+  check(await doc.inputValue('[data-testid=drug-OD]') === '' && /No answer/.test(await asksBox.innerText()), 'a name half typed and left with Escape is not kept, and asked again');
+  await ask.locator('button', { hasText: 'Another' }).click(); await ask.locator('input').fill('not sure'); await ask.locator('input').press('Enter');
+  check(/No answer/.test(await asksBox.innerText()), '"not sure" is no answer');
+  const os = doc.locator('[data-testid=ask-drug-OS]').locator('button', { hasText: 'aflibercept' }); await os.focus();
+  for (let i = 0; i < 4; i++) await doc.keyboard.down('Enter'); await doc.keyboard.up('Enter');
+  check(await os.getAttribute('aria-pressed') === 'true' && /1 without an answer/.test(await asksBox.innerText()), 'a held Enter is one answer');
+  // the save cannot be sent: the window says so and offers to try again; then a typed name, and Sign straight after it while a slow save runs
+  await doc.route('**/physician-draft**', (r) => (r.request().method() === 'GET' ? r.continue() : r.abort()));
+  await ask.locator('input').fill('ranibizumab (Lucentis)'); await ask.locator('input').press('Enter');
+  await dialog.locator('button', { hasText: 'Try again' }).waitFor();
+  check(/could not be saved/.test(await dialog.locator('[data-testid=dialog-blocked]').innerText()) && await doc.isDisabled('[data-testid=confirm-sign]'), 'a failed save is said in the window, and Sign waits');
+  await shot(doc, 'treatments_sign_failed');
+  await doc.unroute('**/physician-draft**'); await dialog.locator('button', { hasText: 'Try again' }).click(); await doc.locator('[data-testid=confirm-sign]:not([disabled])').waitFor();
+  await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  check(JSON.stringify(await drugsOf(E5)) === JSON.stringify(['OD ranibizumab (Lucentis)', 'OS aflibercept (Eylea)']), 'each eye has the drug that was answered for it');
+
+  // ---- a confirmed review item does not hold Sign back while the answer is being saved
+  const E6 = await visit('Macula subretinal fluid OD. Lens OD possibly early cataract. Assessment: wet AMD OD. Injected Eylea OD today. Plan: return in 6 weeks.');
+  await doc.goto(`${WEB}/visit?id=${E6}`); await doc.waitForSelector('[data-testid=done-today]');
+  check(await doc.locator('[data-testid=review-item]').count() > 0, 'this visit has something to confirm first'); await confirmAll(doc);
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor();
+  await doc.route('**/physician-draft**', async (r) => { await new Promise((f) => setTimeout(f, 700)); await r.continue().catch(() => {}); });
+  await ask.locator('button', { hasText: 'aflibercept' }).first().click();
+  check(await doc.isEnabled('[data-testid=confirm-sign]') && await doc.locator('[data-testid=dialog-blocked]').count() === 0, 'Sign can be pressed right after the answer');
+  await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]'); await doc.unroute('**/physician-draft**');
+  check(JSON.stringify(await drugsOf(E6)) === JSON.stringify(['OD aflibercept (Eylea)']), 'and what is signed holds the answer');
+
   // ---- a planned injection is not a given one
   const E3 = await visit('Macula subretinal fluid OD. Assessment: wet AMD OD. Plan: inject faricimab OD next week. Return in 6 weeks.');
   await doc.goto(`${WEB}/visit?id=${E3}`); await doc.waitForSelector('[data-testid=workspace]'); await doc.waitForSelector('[data-testid=ctx-treatments]');

@@ -29,6 +29,7 @@ function Line({ value, onText, className = "", ...rest }: { value: string; onTex
   useLayoutEffect(fit, [value]);
   useEffect(() => { if (GROWS) return; let w = 0; const ro = new ResizeObserver(([e]) => { if (e.contentRect.width !== w) { w = e.contentRect.width; fit(); } }); ro.observe(ref.current!); return () => ro.disconnect(); }, []);
   return <textarea ref={ref} rows={1} {...rest} className={"line " + className} value={value} onChange={(e) => onText(e.target.value.replace(/\s*[\r\n]+\s*/g, " "))}
+    onPaste={(e) => { const t = e.clipboardData.getData("text/plain"); if (/[\r\n]/.test(t)) { e.preventDefault(); document.execCommand("insertText", false, t.trim().replace(/\s*[\r\n]+\s*/g, " ")); } }}   // as typed: cursor and undo stay right
     onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) e.preventDefault(); }} />;
 }
 

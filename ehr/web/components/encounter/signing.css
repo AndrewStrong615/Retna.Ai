@@ -12,7 +12,8 @@
 .ws .asks .answers input { min-height: 38px; width: 190px; }
 .ws .asks > p { margin: 4px 0 0; }
 @media (pointer: coarse) { .ws .asks .answers button, .ws .asks .answers input { min-height: 44px; } }
-.ws .signsum .cl + .cl { margin-left: 10px; }
+/* Sign stays in reach when the window is taller than the screen */
+.ws .signrow { position: sticky; bottom: -18px; margin: 0 0 -18px; padding: 10px 0 18px; background: var(--surface); justify-content: flex-start; flex-direction: row-reverse; }
 .ws .again { margin: 0 0 12px -4px; } .ws .again p { margin: 4px 0 0; font-size: 14.5px; white-space: pre-wrap; }
 
 /* a one-line field that grows instead of cutting its text off */
@@ -33,5 +34,5 @@
 .ws table.signedexam th, .ws table.signedexam td { text-align: left; vertical-align: top; padding: 7px 8px; border-bottom: 1px solid var(--line2); overflow-wrap: anywhere; }
 .ws table.signedexam thead th { font-size: 12px; font-weight: 650; color: var(--muted); }
 .ws table.signedexam thead th:first-child { width: 30%; }
-.ws table.signedexam tbody th { font-weight: 400; color: var(--muted); }
+.ws table.signedexam tbody th { font-size: inherit; font-weight: 400; color: var(--muted); text-transform: none; letter-spacing: 0; }
 @supports (field-sizing: content) { .ws .paper table.exam textarea.line.hot { width: auto; max-width: 100%; } }
