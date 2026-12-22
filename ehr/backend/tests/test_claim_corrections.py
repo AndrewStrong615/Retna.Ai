@@ -329,13 +329,13 @@ def test_two_people_acting_at_once(env, h, tmp_path, rival):
 
 
 def test_migration_017_keeps_existing_claims(env, h, tmp_path, monkeypatch):
-    """A database at 016 with a claim, upgraded: the claim is live and unchanged; the schema equals a fresh install."""
+    """A database with a claim and every other migration (018 merged first), upgraded: the claim is live and unchanged; the schema equals a fresh install."""
     import shutil
     from app import migrate, seed
     url = fresh_db("ehr_017_upgrade")
     real = migrate.DIR
     for f in real.glob("*.sql"):
-        if f.name < "017":
+        if not f.name.startswith("017"):
             shutil.copy(f, tmp_path / f.name)
     monkeypatch.setattr(migrate, "DIR", tmp_path)
     migrate.migrate(url)

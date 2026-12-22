@@ -68,6 +68,7 @@ POLICY = {
     ("POST", "/imaging/storage/cleanup/retry"): {"admin"},
     ("GET", "/recalls"): FRONT,
     ("POST", "/recalls/{recall_id}/schedule"): FRONT,
+    ("POST", "/recalls/{recall_id}/close"): FRONT,
     ("POST", "/claims/{claim_id}/remit"): {"biller", "admin"},
     ("POST", "/claims/{claim_id}/resubmit"): {"biller", "admin"},
     ("GET", "/claims/{claim_id}"): {"biller", "admin", "provider"},   # corrections (app/claims.py): test_claim_corrections
@@ -221,6 +222,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/claims/{claim_id}/answer"): {"supported": True, "codes": ["67028-RT"], "text": "yes"},
         ("POST", "/claims/{claim_id}/correct"): {"reason": "wrong code", "icd10_codes": [{"code": "H25.12", "description": "", "eye": "OS"}],
                                                  "cpt_codes": [{"code": "92012", "description": "", "modifiers": []}]},
+        ("POST", "/recalls/{recall_id}/close"): {"reason": "moved away"},
     }
     sign = c.post(f"/encounters/{other['encounter_id']}/process", headers=heads["provider@other"],
                   json={"transcript": "x"})   # their encounter is signed: 409 even for them
