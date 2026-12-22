@@ -248,8 +248,16 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   with a reason and both rows stay; a refund needs a reason and cannot exceed what came in; saving twice records it once. A
   copay taken before the payer answers shows as "paid ahead" and counts when it does. If a claim is corrected, the first
   claim's share stands until the payer pays the new one, and stays if the new one is denied: if the payer also took its first
-  payment back, the biller has to sort that out by hand. Not built: statements to patients, writing off a balance, payment
-  plans, self-pay charges (a visit without insurance has no patient share), receipts.
+  payment back, the biller has to sort that out by hand. Not built: statements to patients, payment
+  plans, receipts.
+- **Write-offs and self-pay** (migration 037; rules on the Balances page, changed by an admin): a biller may write off what a
+  patient owes, with a reason, up to `clinics.writeoff_limit` ($50 by default) per patient in 365 days, an admin above that; never
+  more than is owed now, never automatically. It is a row of `patient_payments` with method `writeoff`, so it never counts as
+  money received and cannot be refunded; it belongs to one visit's charge and ends when a corrected claim replaces that charge or an insurer answers it. A visit signed without an insurer on the chart waits in review and is not sent; the
+  biller adds the insurance or bills the patient (`POST /claims/{id}/bill-patient`): the clinic's fees less
+  `clinics.self_pay_discount` (0% by default). Never for a visit an insurer has decided or is deciding (contracts decide what may be
+  charged after a denial). Insurance found later: correct the claim, and the patient's charge ends. Not built: good-faith
+  estimates before the visit (US law asks for them for self-pay patients), a price per service other than the fee list.
 - **Claim corrections** (`app/claims.py`, migration 017): a claim in review, rejected, failed, denied or paid is corrected on
   the Claims page ("Correct"). The correction is a new claim row with a reason; the old row (codes, denial, payment) is
   frozen and stays in "History", and the signed note does not change. The new claim always waits for approval. If the
