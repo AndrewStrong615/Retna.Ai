@@ -22,6 +22,11 @@ SOON = [   # title, plan, days
     (DET, DET + ". Needs to be seen today", 0), ("Refer to retina OD", "Refer to retina OD. This is urgent", 0),
     ("Refer to retina OD", "Urgent. Refer to retina OD", 0), ("Refer to Dr", "Refer to Dr. Lee today for detachment OD", 0),
     ("Refer to retinal specialist OD", "Send to retina today", 0), ("VF OU", "VF 24-2 today", 0),
+    ("Refer to retina OD", "Continue latanoprost OU. Urgent. Refer to retina OD", 0), ("Refer to retina OD", "Continue drops\nStat. Refer to retina OD", 0),
+    ("Refer to retina OD", "Refer to retina OD. Same day.", 0), ("Refer to retina OD", "Refer to retina OD\nHe has to be seen today", 0),
+    ("Refer to retina OD", "Refer to retina OD. It's urgent", 0), ("Send to ED for neuro workup", None, 0),
+    ("Refer to retina within the next few days", None, 3), ("Refer to retina within the next couple of days", None, 2),
+    ("Refer to retina in less than 24 hours", None, 0), ("Refer to retina within 1 business day", None, 1),
     ("Referral", "Refer to neuro today", 0), ("Order OCT OU", "OCT today. Refer to retina", 0)]
 NO_HURRY = [   # a longer interval never becomes a due date: it would sort the task behind undated routine work
     (DET + ", return in 4 weeks", None), ("Refer to retina OD", DET + ". Return here after retina in 4 weeks"),
@@ -30,6 +35,10 @@ NO_HURRY = [   # a longer interval never becomes a due date: it would sort the t
     ("Repeat OCT macula in 6 months", "OCT macula today stable. Repeat OCT macula in 6 months"),
     ("Refer to retina OD", "Refer to retina. Go to the ER today if vision drops"), ("Refer to retina in ² days", None),
     ("Refer to retina OD", "Refer to retina OD. Refer to cornea OD today"), ("Order OCT OU", "Refer to retina today. Doctor to call her today"),
+    ("Refer to retina OD", "Refer to retina for epiretinal membrane OD. Retinal detachment precautions: return immediately for flashes"),
+    ("Refer to retina OD", "Refer to retina for lattice. Retinal tear symptoms discussed, call right away if flashes"),
+    ("Refer to glaucoma specialist", "Refer to retina specialist OD today. Refer to glaucoma specialist OS"),
+    ("Order visual field OU next visit", "Visual field today stable"), ("Refer to cornea OD", "Refer to cornea OD. Continue drops. Return 4 weeks"),
     ("Non-urgent referral to retina", None), ("Refer to retina, not urgent", None), ("Refer to retina, not an emergency", None),
     ("Order OCT macula OU", None), ("Statin level", None), ("Refer to retina, floaters for 2 days", None)]
 

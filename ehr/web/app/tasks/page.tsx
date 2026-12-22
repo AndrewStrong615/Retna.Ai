@@ -98,7 +98,9 @@ export default function Tasks() {
     <Shell crumb={<b>Tasks</b>}>
       <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length + unread.length} for you · made`} by signed visits and the system</div></div></div>
       <Msg m={msg} />
-      {urgent ? <>{list}<div style={{ height: 26 }} />{others}</> : <>{others}{(desk || unread.length > 0) && <h2>Other tasks</h2>}{list}</>}
+      {/* keys: moving the lists keeps what is being typed in them */}
+      {(urgent ? ["tasks", "others"] : ["others", "tasks"]).map((k) => k === "others" ? <div key={k}>{others}</div>
+        : <div key={k} style={{ marginBottom: 26 }}>{!urgent && (desk || unread.length > 0) && <h2>Other tasks</h2>}{list}</div>)}
     </Shell>
   );
 }

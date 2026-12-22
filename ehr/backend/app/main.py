@@ -1330,10 +1330,11 @@ def recall_due(plan: str | None, today: dt.date | None = None) -> dt.date | None
 
 
 _NOW = re.compile(r"(?<!not )(?<!not an )(?<!non[- ])\b(?:urgent(?:ly)?|emergen(?:t|tly|cy)|stat|asap|as soon as possible|immediate(?:ly)?|(?:right )?now|right away|"
-                  r"at once|promptly|same[- ]day|today|tonight|this (?:morning|afternoon|evening)|end of (?:the )?day|first thing|next available|within the hour)\b", re.IGNORECASE)
-_SOON = re.compile(r"\b(?:(a couple(?: of)?|a few)|(\w+?)(?: ?(?:-|–|to|or) ?\w+?)?)[ -]?(h|hrs?|hours?|days?)\b", re.IGNORECASE)
-_LATER = re.compile(r"^(?!.*\b(?:return|follow|back|see me|rtc|recheck)\b).*\b(?:in|within|next)\b.*\b(?:week|month|year)s?\b", re.IGNORECASE)
-_GENERIC = re.compile(r"refer\w*|order\w*|repeat|schedule|obtain|please|evaluat\w*|the|and|for|with|her|him|both|left|right|eyes?|exam|visit|test|"
+                  r"at once|promptly|without delay|straight away|as soon as you can|same[- ]day|today|tonight|this (?:morning|afternoon|evening)|end of (?:the )?day|first thing|(?:next|first|soonest) available|within the hour|(?:sen[dt]|go) to (?:the )?(?:ed|er))\b", re.IGNORECASE)
+_ALONE = r"(?:urgent(?:ly)?|stat|asap|as soon as possible|same[- ]day|today|immediately|emergency)"
+_SOON = re.compile(r"\b(?:((?:a )?(?:couple(?: of)?|few))|(\w{1,9}?)(?: ?(?:-|–|to|or) ?\w{1,9}?)?)[ -]?(?:business )?(h|hrs?|hours?|days?)\b", re.IGNORECASE)
+_LATER = re.compile(r"^(?!.*\b(?:return|follow|back|see me|rtc|recheck)\b).*(?:\b(?:in|within|next)\b.*\b(?:week|month|year)s?|\bnext visit)\b", re.IGNORECASE)
+_GENERIC = re.compile(r"refer\w*|order\w*|repeat|schedule|obtain|please|evaluat\w*|the|and|for|with|her|him|both|left|right|eyes?|exam|visit|test|specialist|surgeon|consult\w*|"
                       r"od|os|ou|to|in|of|at|by|on|or|an|dr")
 
 
@@ -1342,11 +1343,13 @@ def order_due(title: str, plan: str | None, today: dt.date) -> dt.date | None:
     task is urgent. None = no hurry was said. Read from the title and the plan's sentences about the same thing (a title can lose
     the 'today'), unless the title names a later time itself. Only ever brings a task forward: a longer interval is often the
     clinic's own return visit, and as a due date it would hide the task. A wrong 'urgent' costs a look; a missed one, the patient."""
-    text = re.sub(r"\bDr\.", "Dr", plan or "", flags=re.IGNORECASE)
+    text = re.sub(r"\bDr\.", "Dr", "\n".join(" ".join(x.split()) for x in (plan or "").splitlines() if x.strip()), flags=re.IGNORECASE)
     # "Refer to retina. This is urgent" / "... Needs to be seen today" / "Urgent. Refer to retina": one instruction, two sentences
-    text = re.sub(r"[.;]\s+(?=(?:this|it) is\b|(?:(?:she|he|they|(?:the )?patient|pt) )?(?:needs?|must|should)\b|(?:urgent(?:ly)?|stat|asap)\s*(?:[.;]|$))", ", ",
+    # A lone "Urgent." can belong to the sentence before or after it: both. "Return immediately for flashes" is advice, not an order.
+    text = re.sub(r"\breturn (?:immediately|right away|at once|asap|now)\b|\b(?:immediately|right away) (?:if|for)\b", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"(^|[.;\n])\s*(" + _ALONE + r")\s*(?:[.;:\n]\s*|$)", r", \2. \2 ", text, flags=re.IGNORECASE)
+    text = re.sub(r"[.;\n]\s*(?=(?:this|it|that)(?: is|'s)\b|(?:(?:she|he|they|(?:the )?patient|pt) )?(?:needs?|must|should|has) (?:to )?be\b|to be seen\b)", ", ",
                   text, flags=re.IGNORECASE)
-    text = re.sub(r"^\s*(urgent|stat|asap)[.;:]\s+", r"\1 ", text, flags=re.IGNORECASE)
     words = [w for w in re.findall(r"[a-z]{2,}", title.lower()) if not _GENERIC.fullmatch(w)] or (["refer"] if "refer" in title.lower() else [])
     said = [title] + ([] if _LATER.search(title) else
                       [s for s in re.split(r"[.;\n]", text) if any(re.search(rf"\b{w[:5]}", s, re.IGNORECASE) for w in words)])
@@ -1354,7 +1357,7 @@ def order_due(title: str, plan: str | None, today: dt.date) -> dt.date | None:
     for s in said:
         days += [0] if _NOW.search(s) else [1] if re.search(r"\btomorrow\b", s, re.IGNORECASE) else []
         for m in _SOON.finditer(s):
-            if re.search(r"\b(?:in|within|next)\s*$", s[:m.start()], re.IGNORECASE):
+            if re.search(r"\b(?:in|within|next|less than|under)\s*(?:the )?$", s[:m.start()], re.IGNORECASE):
                 n = (m[1] and ("3" if "few" in m[1].lower() else "2")) or {"a": "1", "an": "1"}.get(m[2].lower()) or scribe_review.WORDNUM.get(m[2].lower(), m[2])
                 if n.isdecimal():
                     days.append((int(n) - 1) // 24 if m[3].lower().startswith("h") else int(n))
