@@ -271,7 +271,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         raise HTTPException(422, {"problems": list(dict.fromkeys(problems))})
     lines = [c.model_dump() for c in body.cpt_codes]
     reasons = ["corrected claim: approve before it is sent"] + b.ncci_flags + \
-        list(dict.fromkeys(scribe.claim_warnings(b, old["dos"])))
+        list(dict.fromkeys(scribe.claim_warnings(b, old["dos"]) + (scribe.postop_warning(b, None) if visits else [])))
     if moved:
         reasons.append(f"goes to {payer}; the claim before it went to {old['payer_id']}")
     reasons += _unknown_insurer([old, *versions] if ref else [], insurers)
