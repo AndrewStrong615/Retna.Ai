@@ -66,6 +66,7 @@ POLICY = {
     ("GET", "/imaging/{study_id}"): CLIN,
     ("GET", "/imaging/unread"): {"provider"},
     ("POST", "/imaging/{study_id}/instances"): {"provider", "technician"},
+    ("POST", "/tasks/{task_id}/report"): {"frontdesk", "admin"},     # a referral's report (migration 026)
     ("POST", "/imaging/instances/{instance_id}/links"): CLIN,
     ("POST", "/imaging/instances/{instance_id}/remove"): {"provider", "admin"},
     ("GET", "/imaging/storage/cleanup"): {"admin"},                  # storage deletion queue (PR 72 review)
@@ -252,7 +253,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
                     "diagnostics": [], "icd10_codes": [{"code": "H25.12", "description": "", "eye": "OS"}],
                     "ncci_flags": []}}
             for role in allowed:
-                if path.endswith("/instances"):   # an upload is a raw file body, not JSON
+                if path.endswith(("/instances", "/report")):   # an upload is a raw file body, not JSON
                     r = c.post(u + "?eye=OD", headers={**heads[f"{role}@demo"], "Content-Type": "image/png"},
                                content=PNG)
                 else:

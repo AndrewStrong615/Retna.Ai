@@ -265,7 +265,9 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   possible, tomorrow, "within 48 hours") is marked urgent and stays first in the queue until it is closed; one that could
   not be done stays urgent for the physicians. Pattern matching (`order_due`): silence is not proof.
 - **Images to read**: a study filed outside a visit (a scan taken after signing, an outside photo) is on every physician's
-  Tasks page, oldest first, until a read is recorded (`GET /imaging/unread`).
+  Tasks page, oldest first, until a read is recorded (`GET /imaging/unread`). A referral's report is filed the same way: the front desk adds the PDF
+  or photos of its pages when closing the referral (`POST /tasks/{id}/report`), and it stays on that list until it is read. The file's
+  patient name is not checked by the system. If its last page is removed from the chart, the referral opens again.
 - **Speech**: the real app transcribes on the device (Whisper in the browser; only the model weights are downloaded).
   The browser's own speech recognition (Chrome sends audio to Google) is used only in the demo build, never with PHI.
 
