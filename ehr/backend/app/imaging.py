@@ -540,7 +540,7 @@ async def upload(study_id: UUID, request: Request, eye: EYES | None = None, repl
         return await run_in_threadpool(_upload, user, study_id, ctype, await _body(request), eye, (token, reason),
                                        replaces)
     except Exception as exc:
-        await run_in_threadpool(audit.failed, user, request, exc, [])
+        await run_in_threadpool(audit.failed, user, request, exc, None)
         raise
 
 
@@ -601,7 +601,7 @@ async def file_report(task_id: UUID, request: Request, user=Depends(auth.require
         ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
         return await run_in_threadpool(_report, user, task_id, ctype, await _body(request))
     except Exception as exc:
-        await run_in_threadpool(audit.failed, user, request, exc, [])
+        await run_in_threadpool(audit.failed, user, request, exc, None)
         raise
 
 
@@ -715,7 +715,7 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
                 audit.event(conn, "DELETE", "imaging_instances", instance_id,
                             {"removed_from_record": True, "file_deletion": "queued", "objects": len(jobs)})
     except Exception as exc:
-        audit.failed(user, request, exc, [])
+        audit.failed(user, request, exc, None)
         raise
     if signed:
         return {"instance_id": instance_id, "status": "withdrawn", "file_deletion": None,

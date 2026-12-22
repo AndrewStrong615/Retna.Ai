@@ -227,6 +227,8 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 - **Transactions**: each request commits before its response is sent; any error rolls back its data. The reads it made
   and a `FAILED` row (route, ids, status, AI error kind; no PHI) are then written in their own transaction, so a failed
   request still leaves a trace. The API role may only write audit rows in its own name.
+  An admin sees on the chart who opened it, had it on a screen that loaded it by itself, saw the name on a list or changed something, per day (`GET /patients/{id}/access`).
+  A screen left open is logged once per half hour unless what it shows changed, not at every 20-second refresh; what a person asks for is always logged.
 - **Signing** (`signing.py`): the server re-derives every review item from the draft it stored and the original
   dictation, and compares the physician's final note with it. Only acknowledgements of items that are really open
   count; editing a flagged field does not clear it; clearing a finding drops only that finding's own items; a final

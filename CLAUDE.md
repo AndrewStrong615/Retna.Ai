@@ -697,6 +697,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   `drill` = a real restore into a throwaway database; `restore` = only into an EMPTY database, closed to `ehr_app` / `ehr_worker` until every row hash, policy, trigger,
   constraint, function, grant and image matches, then `_make_safe` (sessions ended, claims on their way -> 'error' + biller task, `auto_submit_clean_claims` off, recordings erased, tasks for each role).
   A new kind of work that leaves the building by itself (a sender, a queue) must also be held in `_make_safe`. `tests/test_backup.py`.
+  Who opened a chart (2026-12-22, migration 034): READ audit rows carry `detail.route`; `GET /patients/{id}/access` (admin; chart page box `ChartAccess`) sums them per day and
+  person: opened / on a list (`audit.LISTS`) / changed. A new audited table of a patient goes into `audit.CHART` (a test checks), a new list route into `LISTS`. Background
+  requests on `audit.REPEATED` log the same unchanged record once per half hour, session and route (`audit.Request`), and count as `shown`, not opened; what a person asks for is always logged. `tests/test_chart_access.py`, `ehr/web/e2e/access_real.js`.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's

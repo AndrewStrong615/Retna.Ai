@@ -87,6 +87,7 @@ POLICY = {
     ("POST", "/claims/{claim_id}/close"): {"biller", "admin"},
     ("POST", "/claims/{claim_id}/void"): {"biller", "admin"},
     ("GET", "/balances"): {"frontdesk", "biller", "admin"},          # tested in test_patient_payments
+    ("GET", "/patients/{patient_id}/access"): {"admin"},
     ("GET", "/patients/{patient_id}/account"): {"frontdesk", "biller", "admin"},
     ("POST", "/patients/{patient_id}/payments"): {"frontdesk", "biller", "admin"},
     ("POST", "/payments/{payment_id}/void"): {"frontdesk", "biller", "admin"},
