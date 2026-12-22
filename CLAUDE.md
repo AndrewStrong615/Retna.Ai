@@ -641,6 +641,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Withdrawn images (2026-12-22, migration 029): `/imaging/instances/{id}/remove` on a signed visit (provider only) sets `withdrawn`: final, no link serves it,
   file kept, note untouched, provider task; a read made on it goes out of date and is redone (or the study closed without a read) after signing.
   `released` (migration 030): a study whose last image is gone no longer holds its DICOM/accession numbers, so the file can be filed for the right patient.
+  One arrival, one visit (2026-12-22): check-in joins a visit the clinical side already opened today (same patient and doctor, still open,
+  no appointment of its own; answer `joined`), "Walk-in" opens the visit the patient is checked in to, a second booking on one day asks
+  (409 `already_booked`, `confirm_second=true`); signed before check-in: 409 `seen_by`, `?seen=`; booked doctor's account closed: 409 `doctor_left`; and `POST /appointments/{id}/move` changes the time keeping reason and follow-up (never of
+  a day that is over). The page checks in only on the day itself. `tests/test_arrivals.py`, `ehr/web/e2e/arrivals_real.js`.
   Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
   /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
   from the visit date, not a late signature. Visits of a physician who can no longer sign (disabled, or another role) are on every physician's list

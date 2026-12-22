@@ -44,7 +44,7 @@ def test_an_evening_appointment_is_on_the_clinics_day(env, h, zone):
     made = []
     for hour in (0, 23):
         at = dt.datetime.combine(day, dt.time(hour, 30), zone)
-        r = c.post("/appointments", headers=h["frontdesk"], json={"patient_id": p["patient_id"], "provider_id": provider, "starts_at": at.isoformat()})
+        r = c.post("/appointments?confirm_second=true", headers=h["frontdesk"], json={"patient_id": p["patient_id"], "provider_id": provider, "starts_at": at.isoformat()})
         assert r.status_code == 201, r.text
         assert dt.datetime.fromisoformat(r.json()["starts_at"]) == at          # the instant itself never moves
         made.append(r.json()["appointment_id"])

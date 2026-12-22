@@ -63,7 +63,11 @@ export default function Worklist() {
   const open = (e: any) => go((tech && !done(e) ? "/intake?id=" : "/visit?id=") + e.encounter_id);
 
   async function startWalkIn(pid: string) {
-    try { const e = await api("/encounters", { body: { patient_id: pid } }); go((tech ? "/intake?id=" : "/visit?id=") + e.encounter_id); }
+    try {
+      const [now, who] = await Promise.all([api<any[]>("/encounters"), api("/auth/me")]);
+      const mine = now.find((e) => e.patient_id === pid && e.provider_id === who.user_id && !done(e));
+      if (mine) return void open(mine);   // already checked in: that visit, never a second one beside it
+      const e = await api("/encounters", { body: { patient_id: pid } }); go((tech ? "/intake?id=" : "/visit?id=") + e.encounter_id); }
     catch (x) { setErr(errText(x)); }
   }
 
