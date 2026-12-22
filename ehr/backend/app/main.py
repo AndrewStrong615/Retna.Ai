@@ -1209,8 +1209,14 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     waiting = body.outcome == "waiting"
     if waiting and t["urgent"] and (body.check_on - dt.date.today()).days > URGENT_WAIT_DAYS:
         raise HTTPException(422, f"this is urgent: look again within {URGENT_WAIT_DAYS} days")   # rolls the update back
+    # an earlier "Still waiting" is out of date now: only the latest news stays in the physicians' queue
+    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE status = 'open' AND role = 'provider' "
+                 "AND kind = 'clinical' AND title = %s AND patient_id = %s AND encounter_id IS NOT DISTINCT FROM %s AND eye IS NOT DISTINCT FROM %s",
+                 (user["sub"], f"out of date: {'put on hold again' if waiting else 'the task was closed'}", f"Still waiting: {t['title']}",
+                  t["patient_id"], t["encounter_id"], t["eye"]))
     long = waiting and dt.datetime.now(dt.timezone.utc) - t["created_at"] > dt.timedelta(days=LONG_WAIT_DAYS)
-    title = "Still waiting" if (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical") else ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
+    held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical")
+    title = "Still waiting" if held else ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
              {"not-done": "Not done"} if t["kind"] in ("order", "rx", "clinical") else {}).get(body.outcome)
     if title and t["role"] != "provider":
         who = conn.execute("SELECT (SELECT full_name FROM users WHERE user_id = %s) AS closer, (SELECT u.full_name FROM encounters "

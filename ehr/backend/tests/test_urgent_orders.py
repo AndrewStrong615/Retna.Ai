@@ -77,9 +77,13 @@ def test_an_urgent_referral_is_first_until_it_is_closed(env, h):
     before = queue(env, h, "frontdesk", ids)
     assert act(outcome="waiting", resolution="Next month", check_on=str(dt.date.today() + dt.timedelta(days=30))) == 422
     assert queue(env, h, "frontdesk", ids) == before and queue(env, h, "provider", ids) == [told]
+    # on hold again: only the latest news stays in the physicians' queue, and none of it once the referral is closed
+    assert act(outcome="waiting", resolution="Slot on Friday", check_on=str(dt.date.today() + dt.timedelta(days=2))) == 200
+    [told] = queue(env, h, "provider", ids)
+    assert "Slot on Friday" in told["detail"]
     # not done: just as urgent for the physicians
     assert act(outcome="not-done", resolution="Retina has no slot") == 200
-    [t] = [t for t in queue(env, h, "provider", ids) if t != told]
+    [t] = queue(env, h, "provider", ids)
     assert t["title"].startswith("No report") and t["urgent"] is True
 
 

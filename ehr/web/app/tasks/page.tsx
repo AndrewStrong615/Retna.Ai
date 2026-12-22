@@ -88,7 +88,7 @@ export default function Tasks() {
             </div>
             {open?.id === t.task_id && <form style={{ flexBasis: "100%" }} className="row" onSubmit={(e) => { e.preventDefault(); void save(); }}>
               <label style={{ flex: "1 1 240px" }}>{words(t.kind).ask[open!.how]}<input key={open!.how} autoFocus required minLength={2} maxLength={500} value={open!.text} placeholder={words(t.kind).hint[open!.how]} onChange={(e) => setOpen({ ...open!, text: e.target.value })} /></label>
-              {open!.how === "waiting" && <label>Check again on<input type="date" required min={today} max={ahead(open!.urgent ? 7 : 180)} value={open!.on} onChange={(e) => setOpen({ ...open!, on: e.target.value })} /></label>}
+              {open!.how === "waiting" && <label>Check again on{open!.urgent ? " (within 7 days)" : ""}<input type="date" required min={today} max={ahead(open!.urgent ? 7 : 180)} value={open!.on} onChange={(e) => setOpen({ ...open!, on: e.target.value })} /></label>}
               <button className="primary mini" disabled={busy}>{words(t.kind).save[open!.how]}</button>
               <button type="button" className="mini" onClick={() => setOpen(null)}>Back</button>
             </form>}
