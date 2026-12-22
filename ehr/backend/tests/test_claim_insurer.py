@@ -273,15 +273,32 @@ def test_an_old_claim_belongs_to_the_insurer_its_replacement_went_to(env, h, tmp
     send(env, h, new, tmp_path)
     assert remit(env, h, new["claim_id"]).status_code == 200
     assert [v["payer_id"] for v in detail(env, h, new["claim_id"])["voidable"]] == ["PLAN-A"]      # one insurer, one payment
-    # both denied after all: A's number stays with A
-    for c in (claim, new):
-        with psycopg.connect(env["owner"]) as db_:
-            db_.execute("ALTER TABLE billing_claims DISABLE TRIGGER claim_content_fixed")
-            db_.execute("UPDATE billing_claims SET clearinghouse_status = 'denied', paid_amount = 0 WHERE claim_id = %s", (c["claim_id"],))
-            db_.execute("ALTER TABLE billing_claims ENABLE TRIGGER claim_content_fixed")
+
+
+def test_an_old_claim_rejected_by_the_wrong_insurer_can_still_go_back(env, h, tmp_path, visit):
+    pid, claim = visit
+    finish(env, h, claim, tmp_path, to="paid")
+    number = claim_row(env, claim["claim_id"])["payer_claim_number"]
+    forget_insurer(env, claim["claim_id"])
     insure(env, h, pid, "PLAN-B", "B1")
-    b = correct(env, h, new["claim_id"], **body_of(claim), send_to="PLAN-B").json()
-    assert (b["payer_id"], b["frequency_code"], b["original_ref"]) == ("PLAN-B", "1", None)
+    wrong = correct(env, h, claim["claim_id"], **body_of(claim)).json()      # known limit: follows the chart, with a warning
+    send(env, h, wrong, tmp_path)
+    owner_rows(env, "UPDATE billing_claims SET clearinghouse_status = 'rejected' WHERE claim_id = %s RETURNING 1", wrong["claim_id"])
+    insure(env, h, pid, "PLAN-A", "A1")
+    back = correct(env, h, wrong["claim_id"], **body_of(claim), send_to="PLAN-A").json()
+    assert (back["payer_id"], back["frequency_code"], back["original_ref"]) == ("PLAN-A", "7", number)
+
+
+def test_every_insurer_that_may_still_pay_is_named(env, h, tmp_path, visit):
+    pid, claim = visit
+    finish(env, h, claim, tmp_path, to="accepted")
+    late(env, claim["claim_id"])
+    insure(env, h, pid, "PLAN-B", "B1")
+    b = correct(env, h, claim["claim_id"], **body_of(claim), send_to="PLAN-B", not_on_file=True).json()
+    send(env, h, b, tmp_path)
+    late(env, b["claim_id"])
+    insure(env, h, pid, "PLAN-C", "C1")
+    assert next(i for i in detail(env, h, b["claim_id"])["insurers"] if i["payer_id"] == "PLAN-C")["open_elsewhere"] == "PLAN-A and PLAN-B"
 
 
 def test_two_payments_without_numbers_only_one_is_taken_back(env, h, tmp_path, visit):

@@ -53,10 +53,10 @@ def _versions(conn, encounter_id) -> list:
     versions = conn.execute("SELECT b.*, claim_cancelled(b) AS cancelled, u.full_name AS corrected_by_name, x.full_name AS closed_by_name FROM billing_claims b "
                             "LEFT JOIN users u ON u.user_id = b.corrected_by LEFT JOIN users x ON x.user_id = b.closed_by WHERE encounter_id = %s "
                             "ORDER BY b.created_at, b.superseded_at NULLS LAST", (encounter_id,)).fetchall()
-    for v in reversed(versions):   # sent before migration 028: it went to the insurer that a later claim names its number to
+    for v in reversed(versions):   # sent before migration 028: it went to the insurer that later PAID a claim naming its number
         if not v["payer_id"]:
-            w = next((w for w in versions if w["payer_id"] and w["original_ref"] and (w["original_ref"] == v["payer_claim_number"] or
-                      (not v["payer_claim_number"] and w["replaces_claim_id"] == v["claim_id"]))), None)
+            w = next((w for w in versions if w["payer_id"] and w["clearinghouse_status"] == "paid" and w["original_ref"] and (
+                      w["original_ref"] == v["payer_claim_number"] or (not v["payer_claim_number"] and w["replaces_claim_id"] == v["claim_id"]))), None)
             v.update({k: w[k] for k in ("payer_id", "member_id")} if w else {})
     return versions
 
@@ -123,9 +123,9 @@ def insurer_unasked(conn, claim) -> str | None:
 
 
 def _open_elsewhere(versions, payer) -> str | None:
-    """Another insurer that got a claim for this visit and has not decided it: it may still pay."""
-    return next((v["payer_id"] for v in _standing(versions) if not _same_insurer(v, payer) and not v["posted_at"]
-                 and (v["last_attempt_at"] or v["submitted_at"]) and v["clearinghouse_status"] in ("submitted", "accepted", "error")), None)
+    """Other insurers that got a claim for this visit and have not decided it: they may still pay."""
+    return " and ".join(dict.fromkeys(v["payer_id"] for v in _standing(versions) if not _same_insurer(v, payer) and not v["posted_at"]
+                 and (v["last_attempt_at"] or v["submitted_at"]) and v["clearinghouse_status"] in ("submitted", "accepted", "error"))) or None
 
 
 def _unknown_insurer(claims, insurers) -> list[str]:
@@ -229,7 +229,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         raise HTTPException(409, f"{paid_by} paid this visit: take that claim back before billing {payer}")
     # another insurer's number means nothing to this one
     of = lambda same: {n for v in versions if _same_insurer(v, payer) == same for n in (v["payer_claim_number"], v["original_ref"]) if n}
-    if body.payer_claim_number and (body.payer_claim_number in of(False) - of(True) or (moved and not any(v["payer_id"] == payer for v in versions))):
+    if body.payer_claim_number and (body.payer_claim_number in of(False) - of(True) or (moved and body.payer_claim_number not in of(True) and not any(v["payer_id"] == payer for v in versions))):
         raise HTTPException(422, f"claim number {body.payer_claim_number} is not from {payer}: leave it out")
     elsewhere = moved and _open_elsewhere(versions, payer)
     if elsewhere and not body.not_on_file:
