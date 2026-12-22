@@ -642,6 +642,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   over, never said, or for another eye; judged per thing the code says (proliferative, macular edema). The question has "Remove <code>" (`model.dropDiagnosis`).
   A code the physician adds is theirs. `CONCEPTS` = how physicians say each disease: a common disease asked about for nothing needs a row there. Known gap: the
   wrong subtype (neovascular glaucoma coded as open-angle) passes. `tests/test_diagnoses.py`; compare any change with it plus fresh notes.
+  A note against itself (2026-12-22, `app/agreement.py`): an exam finding that is normal in every word beside an assessment that plainly names a disease of
+  that structure in that eye ("cornea OS clear", "corneal ulcer left eye"; the swapped eye) is a blocking `contradiction`, code `exam_vs_assessment`, judged on the
+  note as submitted, so correcting either side clears it. Disease that treatment hides (wet AMD, DME, iritis, conjunctivitis) asks only when the other eye shows it or
+  the words say new / active. An eye that cannot be attached to the disease is not guessed. Denied lists ("no tear, detachment or
+  hemorrhage") and consent talk are not asked about; two mismatches on one field are one question. It only adds questions: check pointless ones on fresh ordinary notes.
+  Not covered: glaucoma. `tests/test_agreement.py`.
   Under "Plan" (2026-12-22): a test or injection named only under a dictated "Plan:" heading, without a word that it was done, asks before it is billed
   (`scribe_review.in_plan`; it only adds questions). Order titles keep the heading on purpose: `order_issues` finds the sentence by it. `model.MEASURED` = the
   technician's numbers (vision without / with correction, pressure) shown above the exam and in the signed note.

@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import coding, config, coverage, diagnoses, scribe_review
+from . import agreement, coding, config, coverage, diagnoses, scribe_review
 
 PROMPT_VERSION = "scribe-prompt 2026-12-10.2"   # stored with every draft; bump when PROMPT changes
 
@@ -165,7 +165,7 @@ def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str
     hedged words stay uncertain, dictated pressures must agree with the technician's. Model-reported
     items are kept; duplicates dropped. spoken: the physician's own words when the transcript also holds other people's
     (without it, speaker labels in the transcript are used). flagged: messages of blocking items raised elsewhere."""
-    items = list(result.review)
+    items = [i for i in result.review if i.code != agreement.CODE]      # judged afresh below
     text = _norm(transcript)
     quotes: dict[str, list[str]] = {}
     for e in result.evidence:
@@ -192,10 +192,12 @@ def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str
     items += [ReviewItem(kind=i["kind"], field=i["field"], message=i["message"], code=i["code"])
               for i in diagnoses.issues(result.billing.icd10_codes, transcript if spoken is None else spoken)]
     # The other direction: what was said and is NOT in the draft (coverage.py).
-    asked = [*flagged, *(i.message for i in result.review if i.kind in BLOCKING and i.code != coverage.CODE)]
+    asked = [*flagged, *(i.message for i in result.review if i.kind in BLOCKING and i.code not in (coverage.CODE, agreement.CODE))]
     lost = [ReviewItem(kind=k, field=fld, message=m, code=coverage.CODE)
             for k, fld, m in coverage.unfiled(result, transcript if spoken is None else spoken, flagged=asked)]
     items += lost
+    # The note against itself: a normal finding beside an assessment that names a disease there (agreement.py).
+    items += [ReviewItem(kind=k, field=fld, message=m, code=agreement.CODE) for k, fld, m in agreement.conflicts(result.findings.model_dump())]
     f = result.findings
     if not f.assessment_text:
         items.append(ReviewItem(kind="missing", field="assessment_text", message="no assessment dictated"))
