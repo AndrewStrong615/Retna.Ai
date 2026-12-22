@@ -60,7 +60,15 @@ function filesWith(dir, text) {
     await page.waitForURL(/patient\?id=/);
     await page.getByText(last).first().waitFor();
     check((await page.locator('body').innerText()).includes('214-555-0177'), 'the chart is open');
-    await page.evaluate(() => { window.__same = true; });
+    // From here on this page does not learn who is signed in until the test lets it: the answer is held inside the page, which
+    // the browser keeps in memory with it. (Playwright's route() missed the requests of a restored page, so nothing was slow.)
+    const hold = () => page.evaluate(() => {
+      window.__same = true;
+      const answered = new Promise((ok) => { window.__answer = ok; }), real = window.fetch;
+      window.fetch = async (...a) => { if (String(a[0]).endsWith('/auth/me')) { window.__asked = true; await answered; } return real(...a); };
+    });
+    const answer = () => page.evaluate(() => window.__answer?.()).catch(() => {});   // or the page has gone to sign-in by itself
+    await hold();
 
     await page.click('button:has-text("Sign out")');
     await page.waitForFunction(() => location.pathname === '/');
@@ -69,18 +77,16 @@ function filesWith(dir, text) {
       await Promise.all((await caches.keys()).map(async (k) => (await (await caches.open(k)).keys()).map((q) => q.url)))]));
     check(!left.includes(last) && !left.includes(p.patient_id), 'signed out: nothing about the patient in the browser\'s own storage');
 
-    // The next person presses Back. The server answers slowly here, so a page shown before it has answered is seen.
-    const slow = async (ms) => { await ctx.unroute('**/api/**').catch(() => {}); if (ms) await ctx.route('**/api/**', async (r) => { await new Promise((x) => setTimeout(x, ms)); await r.continue().catch(() => {}); }); };
+    // The next person presses Back, and the server has not answered yet who is signed in.
     const seen = () => page.locator('body').innerText().catch(() => '');   // innerText leaves out what is hidden
-    await slow(1500);
     await page.goBack({ waitUntil: 'commit' }).catch(() => {});
     check(await page.evaluate(() => window.__same === true), 'Back after signing out: the browser put the old page back from memory');
     let shown = false;
     for (let i = 0; i < 25 && !page.url().endsWith('/?ended=1'); i++) { if ((await seen()).includes(last)) shown = true; await page.waitForTimeout(100); }
     check(!shown, 'the patient was never on the screen');
+    await answer();
     await page.waitForFunction(() => location.pathname === '/');
     check(await page.locator('input[type=password]').isVisible(), 'and the browser is at the sign-in page');
-    await slow(0);
 
     // Still signed in: Back returns the page as it was left, with what was typed
     await page.fill('input[autocomplete=username]', email);
@@ -92,12 +98,15 @@ function filesWith(dir, text) {
     await page.goto(WEB + '/patients');
     await page.fill('.picker input', last);
     await page.locator('.picker', { hasText: 'Test' }).getByText(last).first().waitFor();
+    await hold();
     await page.click('nav a:has-text("Tasks")');
     await page.waitForURL(/tasks/);
-    await slow(1500);
     await page.goBack({ waitUntil: 'commit' });
     await page.keyboard.press('Control+k');   // shortcuts must not work on a page nobody can see yet
     check(await page.evaluate(() => !!document.documentElement.dataset.covered && !document.querySelector('.palette')), 'covered: the keyboard does nothing');
+    await page.waitForFunction(() => window.__asked);
+    check(!(await seen()).includes(last), 'and nothing shows until the server has said who is signed in');
+    await answer();
     await page.waitForFunction(() => !document.documentElement.dataset.covered);
     check(await page.inputValue('.picker input') === last && (await seen()).includes(last), 'still signed in: Back shows the page again, with what was typed');
     await page.keyboard.press('Control+k');
