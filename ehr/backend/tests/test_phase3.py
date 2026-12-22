@@ -1,4 +1,6 @@
 """Phase 3: signed claim -> queue -> X12 837P -> clearinghouse stub."""
+import pytest
+
 from app import clearinghouse, worker
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 from tests.test_phase2 import DICTATION
@@ -52,3 +54,27 @@ def test_claim_to_837(env, tmp_path, monkeypatch):
     assert row["clearinghouse_status"] == "accepted" and row["clearinghouse_ref"].startswith("STUB-")
     assert row["ack_999"].startswith("A") and "accepted" in row["ack_277ca"]
     assert c.get(f"/encounters/{eid}", headers=doc).json()["status"] == "billed"
+
+
+@pytest.mark.parametrize("modifiers, points", [
+    (["RT"], "2:5:6:1"), (["LT"], "3:4:5:1"), (["25"], "1:2:3:4"), (["50"], "1:2:3:4"), (["RT", "LT"], "1:2:3:4"), (["E1"], "3:4:5:1"),
+    (["E3", "59"], "2:5:6:1"), ([], "1:2:3:4")])
+def test_a_line_on_one_eye_points_at_that_eyes_diagnoses(modifiers, points):
+    from app.x12 import _pointers
+    eyes = ["NA", "OD", "OS", "OS", "OU", "OD"]
+    assert _pointers({"code": "67028", "modifiers": modifiers}, eyes) == points
+    assert _pointers({"code": "67028", "modifiers": ["RT"]}, eyes[2:4]) == "1:2"   # none fits: approved by the biller as it is
+
+
+@pytest.mark.parametrize("code, picked, eye", [
+    ("H35.3211", "OS", "OD"), ("H35.3221", "NA", "OS"), ("H25.13", "OD", "OU"),   # the code decides, not the pick
+    ("H04.121", "OS", "OD"), ("H04.122", "OS", "OS"),                            # "of left lacrimal gland"
+    ("E11.9", "OD", "NA"),                                                       # diabetes, dictated in a clause about one eye
+    ("H33.001", "OD", "OD"), ("H33.001", None, "NA")])                           # a code the set does not know
+def test_the_code_says_which_eye_a_diagnosis_is_about(code, picked, eye):
+    from app import coding, scribe
+    assert coding.eye(coding.resource(), {"code": code, "eye": picked}) == eye
+    if picked:
+        b = scribe.Billing(visit_code=scribe.Code(code="92012", description="", modifiers=[]), procedures=[], diagnostics=[],
+                           icd10_codes=[scribe.Diagnosis(code=code, description="", eye=picked)], ncci_flags=[])
+        assert any("picked next to it" in w for w in scribe.claim_warnings(b)) is (code in ("H35.3211", "H25.13", "H04.121"))

@@ -10,6 +10,7 @@ import functools
 import json
 import os
 import pathlib
+import re
 
 DIR = pathlib.Path(__file__).resolve().parent / "coding_data"
 
@@ -36,6 +37,16 @@ def resource(dos: dt.date | None = None) -> dict:
                 raise LookupError(f"{r['version']} is not authoritative and is refused in production")
             return r
     raise LookupError(f"no coding resource covers date of service {dos}")
+
+
+def eye(r: dict, d: dict) -> str:
+    """The eye a claim diagnosis is about: what the code itself says (its official name) before the eye picked next to it,
+    so a wrong pick cannot hide the right diagnosis. A known code that names no eye (diabetes): NA."""
+    name = r["icd10"].get(d["code"])
+    if name is None:
+        return d.get("eye") or "NA"
+    said = set(re.findall(r"\b(right|left|bilateral|both)\b", name.lower()))   # also "right lacrimal gland", "left upper eyelid"
+    return "NA" if not said else "OD" if said == {"right"} else "OS" if said == {"left"} else "OU"
 
 
 def all_authoritative() -> bool:
