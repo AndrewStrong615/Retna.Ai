@@ -643,6 +643,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   (`saved` ref), leaving asks first, an allergy half typed below holds "send to doctor". Values go to the server AS TYPED and it reads or
   refuses them by name (never `Number()` in the page: NaN became null and erased the pressure). Vision keeps letters missed and distance in one
   form ("20/25 -2", "CF 3 FT": `main._va`; the line is the first word, which the reviews compare). `ehr/web/e2e/intake_real.js`.
+  The page also writes the visit's reason (`chief_complaint` in the same PUT: kept on the encounter, 409 if someone changed it meanwhile), confrontation
+  fields and the time of the dilating drops.
   Withdrawn images (2026-12-22, migration 029): `/imaging/instances/{id}/remove` on a signed visit (provider only) sets `withdrawn`: final, no link serves it,
   file kept, note untouched, provider task; a read made on it goes out of date and is redone (or the study closed without a read) after signing.
   `released` (migration 030): a study whose last image is gone no longer holds its DICOM/accession numbers, so the file can be filed for the right patient.

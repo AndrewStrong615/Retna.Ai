@@ -706,6 +706,7 @@ class FindingsIn(BaseModel):
 
 
 class FindingsPut(FindingsIn):
+    chief_complaint: required_text(1, 300) | None = None   # the visit's reason: kept on the encounter, saved from the same page
     replaces: dict[str, str] = {}   # field -> the value on file the person saw and chose to replace
 
 
@@ -847,20 +848,25 @@ def put_findings(encounter_id: UUID, body: FindingsPut, confirm: bool = False,
     replaces = data.pop("replaces", {})
     if not data:
         raise HTTPException(422, "no fields")
-    if user["role"] == "technician" and set(data) - VITALS:
+    if user["role"] == "technician" and set(data) - VITALS - {"chief_complaint"}:
         raise HTTPException(403, "technicians enter vitals only: " + ", ".join(sorted(VITALS)))
     # first, because it also locks the visit: two saves at once are compared one after the other
     e = conn.execute("UPDATE encounters SET status = 'in-progress' WHERE encounter_id = %s "
-                     "AND status IN ('queued', 'in-progress') RETURNING encounter_id",
+                     "AND status IN ('queued', 'in-progress') RETURNING chief_complaint",
                      (encounter_id,)).fetchone()
     if not e:
         raise HTTPException(409, "encounter not found, already signed or cancelled")
-    old = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
+    old = {**(conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}), **e}
     clash = {k: {"on_file": old[k], "new": v} for k, v in data.items()
-             if k in VITALS and old.get(k) is not None and str(old[k]) != str(v)
+             if k in VITALS | {"chief_complaint"} and old.get(k) is not None and old[k] != v and str(old[k]) != str(v)   # != first: one moment in two time zones is the same
              and replaces.get(k) != str(old[k])}
     if clash and not confirm:
         raise HTTPException(409, {"conflicts": {k: {kk: "" if vv is None else str(vv) for kk, vv in c.items()} for k, c in clash.items()}})
+    if "chief_complaint" in data:
+        reason = conn.execute("UPDATE encounters SET chief_complaint = %s WHERE encounter_id = %s RETURNING chief_complaint",
+                              (data.pop("chief_complaint"), encounter_id)).fetchone()
+        if not data:   # no findings row for a reason alone: an empty one would count as "measured"
+            return reason
     cols = [sql.Identifier(k) for k in data]
     q = sql.SQL("INSERT INTO clinical_findings (encounter_id, clinic_id, {cols}) "
                 "VALUES (%(eid)s, current_clinic(), {vals}) ON CONFLICT (encounter_id) "
@@ -1764,6 +1770,7 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
         raise HTTPException(404, "appointment not found")
     if a["status"] != "scheduled":
         raise HTTPException(409, f"appointment is {a['status']}")
+    a["reason"] = (a["reason"] or "").strip() or None
     try:   # a payer outage or missing coverage must not stop the visit; it becomes the front desk's task
         elig = check_eligibility(conn, a["patient_id"])
     except HTTPException as exc:
@@ -1803,6 +1810,7 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
                            (a["patient_id"], a["provider_id"], a["reason"])).fetchone()
     conn.execute("UPDATE appointments SET status = 'checked-in', encounter_id = %s WHERE appointment_id = %s",
                  (enc["encounter_id"], appointment_id))
+    enc.pop("chief_complaint")   # clinical text, as in the desk's chart
     return {"encounter": enc, "eligibility": elig, "joined": joined}
 
 

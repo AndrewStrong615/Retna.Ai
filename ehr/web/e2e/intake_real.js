@@ -62,6 +62,8 @@ async function apiLogin(seeded) {
   const box = (l) => page.locator(`[aria-label="${l}"]`), save = () => page.click('button:text-is("Save") >> nth=0');
   const allergy = page.locator('section:has(h3:text-is("Allergies"))'), shown = (t) => page.waitForSelector(`text=${t}`);
 
+  await box('Reason for visit').fill('Flashes in the left eye since Friday');
+  await page.click('button:has-text("Dilating drops given now")'); await box('Fields (confrontation) OS').fill('full');
   await box('VA corrected OD').fill('20/25-2'); await box('VA corrected OS').fill('cf 3ft');
   await box('IOP (mmHg) OD').fill('16 mmHg'); await box('IOP (mmHg) OS').fill('18');
   await shown('None recorded: ask the patient.');
@@ -75,6 +77,9 @@ async function apiLogin(seeded) {
   check(!(await api(`/encounters/${E}`, { token: doc })).intake_done_at, 'an allergy typed but not saved holds the hand-over');
   let f = await file();
   check(f.va_cc_od === '20/25 -2' && f.va_cc_os === 'CF 3 FT' && f.iop_od === 16 && f.iop_os === 18, 'letters missed, distance and "16 mmHg" are kept: ' + JSON.stringify([f.va_cc_od, f.va_cc_os, f.iop_od, f.iop_os]));
+
+  const cc = async () => (await api(`/encounters/${E}`, { token: doc })).chief_complaint;
+  check(await cc() === 'Flashes in the left eye since Friday' && f.visual_fields_os === 'full' && Math.abs(Date.now() - new Date(f.dilation_time)) < 120000, 'the reason in the patient\'s words, confrontation fields and the time of the drops reach the physician');
 
   await box('Pupils OD').fill('PERRL'); await box('IOP (mmHg) OS').fill('19');
   await allergy.locator('button.primary').click(); await page.waitForSelector('.chip:has-text("sulfa")'); await sleep(500);
@@ -121,6 +126,15 @@ async function apiLogin(seeded) {
 
   await allergy.locator('.item:has-text("penicillin") button').click(); await allergy.locator('.item:has-text("penicillin")').waitFor({ state: 'detached' });
   check((await api(`/encounters/${E}`, { token: doc })).context.allergies.map((x) => x.substance).join() === 'sulfa', 'an allergy entered by mistake comes off the list, the others stay');
+
+  // someone else changed the reason meanwhile
+  await api(`/encounters/${E}/findings`, { method: 'PUT', token: doc, body: { chief_complaint: 'Flashes OS, urgent', replaces: { chief_complaint: await cc() } } });
+  await box('Reason for visit').fill('Flashes');
+  await allergy.locator('button.link').first().click(); await box('Substance (e.g. sulfa)').fill('latex'); await allergy.locator('button.primary').click();   // reloads the visit
+  await page.waitForSelector('.chip:has-text("latex")'); await sleep(500); await save(); await shown('on file Flashes OS, urgent');
+  check(await cc() === 'Flashes OS, urgent', 'a reason changed by someone else is never overwritten unseen'); await page.click('button:has-text("Keep what is on file")'); await shown('Saved');
+  await page.click('button:has-text("Not given")'); await save(); await shown('nothing (emptied)'); await page.click('button:has-text("Replace with my values")'); await shown('Saved');
+  check((await file()).dilation_time == null && await page.locator('button:has-text("Dilating drops given now")').count() === 1, 'drops marked by mistake can be taken back');
 
   // today's test, ordered last time, is filed on today's visit without leaving the page
   await shown('Orders still open from earlier visits'); check(await page.isVisible('.callout:has-text("isual field")'), 'an order still open from an earlier visit is shown while the patient is here');
