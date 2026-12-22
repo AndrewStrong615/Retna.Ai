@@ -183,7 +183,7 @@ async function apiLogin(email) {
     // the patient changed plans since: the biller says which one the visit belongs to, and the new one gets a new claim
     await api(`/patients/${p.patient_id}`, { method: 'PATCH', token: prov, body: { insurance_payer_id: 'DEMO2', insurance_member_id: 'M22' } });
     await page.reload(); await all(); await row.locator('button:has-text("Bill again")').click();
-    await page.waitForSelector("text=Which one covered this visit?");
+    await page.waitForSelector("text=Which insurer covered this visit?");
     await form.getByLabel('What was wrong').fill('DEMO2 covered this visit');
     await form.locator('button:has-text("Save corrected claim")').click();
     check(claims().length === 5, 'nothing is saved until an insurer is chosen');

@@ -36,7 +36,7 @@ SELECT b.*, b.next_attempt_at <= now() AS due, b.lease_until < now() AS lease_ov
        e.date_of_service, e.patient_id, p.first_name, p.last_name, p.dob, p.sex,
        -- the insurer this claim belongs to; the chart's while it is the same one (its member ID may have been fixed) or none is set yet
        CASE WHEN chart THEN payer_key(p.insurance_payer_id) ELSE b.payer_id END AS insurance_payer_id,
-       CASE WHEN chart THEN p.insurance_member_id ELSE b.member_id END AS insurance_member_id, c.name AS clinic_name, c.npi AS clinic_npi, c.tax_id, c.address_line,
+       CASE WHEN chart AND NOT (b.frequency_code = '8' AND b.payer_id IS NOT NULL) THEN p.insurance_member_id ELSE b.member_id END AS insurance_member_id, c.name AS clinic_name, c.npi AS clinic_npi, c.tax_id, c.address_line,
        c.city, c.state, c.zip, u.full_name AS provider_name, u.npi AS provider_npi
 FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id)
 JOIN patients p USING (patient_id, clinic_id) JOIN clinics c ON c.clinic_id = b.clinic_id
@@ -127,6 +127,7 @@ def process(clinic_id, claim_id, house=None):
             _task(conn, c, "Claim not sent: correct or close it", why)
             return to
         attempt = c["attempts"] + 1
+        before = (c["payer_id"], c["member_id"])   # put back if this attempt certainly does not arrive: an unsent claim follows the chart
         first, _, last = c["provider_name"].partition(" ")
         c.update(provider_first=first, provider_last=last or first)
         control = conn.execute("SELECT nextval('x12_control_seq')").fetchone()["nextval"]
@@ -160,6 +161,8 @@ def process(clinic_id, claim_id, house=None):
                   "Check there before resubmitting.", "ambiguous")
             return "error"
         if retry:
+            conn.execute("UPDATE billing_claims SET payer_id = %s, member_id = %s, clearinghouse_status = 'pending', "
+                         "lease_until = NULL WHERE claim_id = %s", (*before, claim_id))
             if attempt >= MAX_ATTEMPTS:
                 _fail(conn, c, attempt, f"Not sent after {attempt} attempts; last: {retry}.", "gave up")
                 return "error"
