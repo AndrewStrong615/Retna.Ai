@@ -224,7 +224,8 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   value that differs from the technician's is a contradiction; an assessment is required. The signed note stores each
   finding's source (dictation with its quote, chart, or physician) and every correction. In the database (triggers, migrations 005-006),
   nothing of a signed visit changes: findings, glasses/contact Rx, imaging studies and their reads (no insert, update
-  or delete; one exception, migration 025: the first read of images nobody had read), the encounter row (only signed -> billed), and its notes (only amendments). A claim's codes and charges
+  or delete; two exceptions: the first read of images nobody had read, migration 025, and an image filed in error may be
+  withdrawn, migration 029), the encounter row (only signed -> billed), and its notes (only amendments). A claim's codes and charges
   are fixed when it is created. A physician's code changes from the reviewed draft, malformed codes and an eye
   procedure without a diagnosis for that eye go to the biller (or are refused); unknown fields are refused.
 - **Billing worker**: the claim row is locked while it is submitted, so a job queued twice is sent once; only a
@@ -281,6 +282,10 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 - **Urgent orders first**: an order or referral the physician's own words want within 3 days (today, urgent, as soon as
   possible, tomorrow, "within 48 hours") is marked urgent and stays first in the queue until it is closed; one that could
   not be done stays urgent for the physicians. Pattern matching (`order_due`): silence is not proof.
+- **Silence is news too**: an order, referral, prescription or allergy question the staff still have open past its time is on every physician's
+  Tasks page (`GET /tasks/overlooked`, derived): an urgent one the day after it was wanted, a prescription after 2 days, others after 14, or
+  when their own words say ("within 1 week", "in 6 months" plus 2 weeks). It leaves when the staff close it or choose a new day. A return visit a signed plan ordered that is still
+  not booked is there too, once a quarter of the interval has passed after the due date (30 days at most; "return tomorrow": the day after, as urgent). The limits are guesses.
 - **Images to read**: a study filed outside a visit (a scan taken after signing, an outside photo) is on every physician's
   Tasks page, oldest first, until a read is recorded (`GET /imaging/unread`). A referral's report is filed the same way: the front desk adds the PDF
   or photos of its pages when closing the referral (`POST /tasks/{id}/report`), and it stays on that list until it is read. A technician closes an order
@@ -340,6 +345,13 @@ replacement is refused with 409). The successor becomes 'stored' only in the tra
 'stored' to 'replaced'; if the original was removed or replaced meanwhile, the new file is marked failed, its objects
 are queued for deletion, the API answers 409 saying so, and no "replaced by" audit row is written (the database also
 refuses to store a replacement whose original is not 'replaced').
+
+An image filed in error and found after signing (migration 029): a provider withdraws it (`POST /imaging/instances/{id}/remove`,
+reason required). `withdrawn` is final: no link serves it, the file is kept (the signed note may rest on it), the signed note
+does not change, and a provider task asks to check the note. A read made on it goes out of date and the study returns to the
+list of images to read: the images left are read again, or the study is closed without a read. Once a
+study's last image, or the last image of its scan, is removed or withdrawn, the study no longer holds its DICOM and accession numbers (`released`, migration
+030), so the same file can be uploaded to the right patient, with the usual name and birth date check.
 
 Reads (interpretations) and changing images: every read is kept in `imaging_reads` (append-only, with the ids of the
 images stored when it was recorded). When a study's images change after its read (an image stored, replaced or

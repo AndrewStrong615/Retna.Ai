@@ -463,7 +463,9 @@ def _chart(conn, patient_id, queue_role=None):
                 "SELECT r.* FROM prescriptions r JOIN encounters e USING (encounter_id, clinic_id) "
                 "WHERE e.patient_id = %s AND e.status <> 'cancelled' ORDER BY r.created_at DESC"), "rx_id"),   # those are void
             "imaging": lambda: audit.read(conn, "imaging_studies", q(
-                "SELECT s.*, coalesce(s.reviewed_at > e.signed_at, false) AS read_after_signing FROM imaging_studies s "
+                "SELECT s.*, coalesce(s.reviewed_at > e.signed_at, false) AS read_after_signing, "
+                "(SELECT bool_or(i.status IN ('deleted', 'withdrawn')) AND bool_and(i.status IN ('deleted', 'withdrawn', 'replaced')) "
+                "FROM imaging_instances i WHERE i.study_id = s.study_id) IS TRUE AS no_images_left FROM imaging_studies s "
                 "LEFT JOIN encounters e USING (encounter_id, clinic_id) WHERE s.patient_id = %s "
                 "ORDER BY coalesce(s.study_at, s.study_local AT TIME ZONE 'UTC', s.created_at) DESC"), "study_id"),
             "recalls": lambda: audit.read(conn, "recalls", q(
@@ -1190,6 +1192,60 @@ def list_tasks(role: str | None = None, status: Literal["open", "done", "cancell
                         (role or user["role"], status)).fetchall()
     audit.read(conn, "patients", [r for r in rows if r["patient_id"]], "patient_id")
     return audit.read(conn, "tasks", rows, "task_id")
+
+
+_N = r"(\d{1,2}|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"
+_WITHIN = re.compile(rf"\bwithin (?:the next )?{_N}(?: ?(?:-|to|or) ?{_N})?[ -]?(day|week)s?\b|\bthis (week)\b|\bby (?:mon|tues|wednes|thurs|fri|satur|sun)(day)\b", re.IGNORECASE)
+# The whole title is one order for one later time: no comma, no return visit, nothing after the time. Anything else could be a symptom or a history.
+_LATER_ORDER = re.compile(rf"^(?!.*\b(?:return|rtc|see me|back|follow|last|past|none|not?|since|worse)\b)[^,;:.]* in {_N}(?: ?(?:-|to|or) ?{_N})?[ -]?(day|week|wk|month|mo|year|yr)s?\.?$", re.IGNORECASE)
+_UNIT_DAYS = {"day": 1, "week": 7, "wk": 7, "month": 30, "mo": 30, "year": 365, "yr": 365}
+
+
+def overlooked_after(t: dict) -> int:
+    """Days after the due date (without one: after signing) from which silence about a task is news. 14 unless the task says otherwise,
+    so an unclear title is asked about early, never late. Guesses to be tuned with a clinic. lib/demo.ts has the same rules."""
+    if t["urgent"]:
+        return 0
+    if t["kind"] in ("rx", "clinical"):   # drops not called in; an allergy to confirm before dispensing
+        return 2
+    if t["due_on"]:
+        return 14
+    num = lambda x: int(x) if x.isdigit() else 1 if x.lower() in ("a", "an") else int(scribe_review.WORDNUM[x.lower()])
+    if m := _WITHIN.search(t["title"]):
+        return min(14, num(m[2] or m[1]) * _UNIT_DAYS[m[3].lower()] if m[1] else 7)
+    if m := _LATER_ORDER.match(t["title"]):   # "Repeat OCT in 6 months": then, and up to 2 weeks more; a referral has to be sent before that
+        days = num(m[2] or m[1]) * _UNIT_DAYS[m[3].lower()]
+        return min(days + min(14, days), 14 if t["kind"] == "referral" else 9999)
+    return 14
+
+
+@app.get("/tasks/overlooked", dependencies=[Depends(auth.require_role("provider"))])
+def overlooked(conn=conn_for):
+    """What the staff still have open past its time. Physicians hear of an order, referral or prescription that is put on hold or not
+    done (task_done), but nothing would tell them that nobody touched it. Derived, no task rows: an item leaves the list as soon as the
+    staff close it or choose a new date. The return visits a signed plan ordered are on it too (kind 'recall') once nobody booked them for
+    a quarter of the interval past the due date (at most 30 days); one wanted within 3 days counts as urgent, like an order."""
+    today = db.today(conn)
+    rows = [t for t in conn.execute(
+        "SELECT t.task_id, t.patient_id, t.kind, t.title, t.eye, t.role, t.urgent, t.due_on, t.created_at, t.detail, p.first_name, p.last_name, "
+        "coalesce(t.due_on, t.created_at::date) AS since FROM tasks t JOIN patients p USING (patient_id, clinic_id) "
+        "WHERE t.status = 'open' AND t.role <> 'provider' AND t.kind IN ('order', 'referral', 'rx', 'clinical') AND coalesce(t.due_on, t.created_at::date) < current_date "
+        "ORDER BY t.urgent DESC, since, t.created_at").fetchall() if (today - t["since"]).days > overlooked_after(t)]
+    # booked = an appointment still to come, or a visit that began and is not signed (that one is on GET /encounters/unsigned).
+    # An appointment the patient has for something else does not count, but the physician sees its date.
+    recalls = conn.execute(
+        "SELECT r.recall_id, r.patient_id, 'recall' AS kind, 'Return visit not booked: ' || coalesce(r.reason, 'follow-up') AS title, NULL AS eye, "
+        "'frontdesk' AS role, r.due_on - e.date_of_service <= 3 AS urgent, r.due_on, r.created_at, concat_ws(' · ', p.phone, "
+        "(SELECT 'has an appointment on ' || min(a.starts_at)::date || ', not booked for this' FROM appointments a WHERE a.patient_id = r.patient_id "
+        "AND a.status = 'scheduled' AND a.starts_at::date >= current_date HAVING count(*) > 0)) AS detail, p.first_name, p.last_name, "
+        "r.due_on AS since FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p ON p.patient_id = r.patient_id "
+        "WHERE r.due_on + least(30, greatest(0, r.due_on - e.date_of_service) / 4) < current_date "
+        "AND (r.status = 'due' OR r.status = 'scheduled' AND NOT EXISTS (SELECT 1 FROM appointments a LEFT JOIN encounters v ON v.encounter_id = a.encounter_id "
+        "WHERE a.recall_id = r.recall_id AND (a.status = 'checked-in' AND v.status IN ('queued', 'in-progress') OR a.status = 'scheduled' AND a.starts_at::date >= current_date)))").fetchall()
+    audit.read(conn, "patients", rows + recalls, "patient_id")
+    audit.read(conn, "recalls", recalls, "recall_id")
+    audit.read(conn, "tasks", rows, "task_id")
+    return sorted(rows + recalls, key=lambda t: (not t["urgent"], t["since"], t["created_at"]))
 
 
 WAIT_DAYS, URGENT_WAIT_DAYS = 180, 7   # tasks/page.tsx and demo.ts have the same limits

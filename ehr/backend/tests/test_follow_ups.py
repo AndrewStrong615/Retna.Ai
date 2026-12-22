@@ -194,6 +194,52 @@ def test_checked_in_but_never_signed_is_asked_about(env, h):
     assert unresolved(env, h, appt) is None
 
 
+def test_a_physician_hears_when_nobody_books_the_return_visit(env, h):
+    """GET /tasks/overlooked: an ordered return visit past its day with no appointment, whatever became of the earlier one."""
+    c = env["client"]
+    seen = lambda pid: [t for t in c.get("/tasks/overlooked", headers=h["provider"]).json() if t["patient_id"] == pid]
+    def move(r, ago, days):   # the visit was `ago` days ago and the return was wanted `days` after it
+        with psycopg.connect(env["owner"]) as o:
+            o.execute("SET session_replication_role = replica")   # a signed visit cannot be changed otherwise
+            o.execute("UPDATE encounters SET date_of_service = current_date - %s WHERE encounter_id = %s", (ago, r["encounter_id"]))
+            o.execute("UPDATE recalls SET due_on = current_date - %s + %s WHERE recall_id = %s", (ago, days, r["recall_id"]))
+
+    pid, _, r = signed_plan(env, h)
+    for days, grace in ((1, 0), (7, 1), (28, 7), (90, 22), (365, 30)):
+        move(r, days + grace, days)
+        assert seen(pid) == [], days
+        move(r, days + grace + 1, days)
+        [t] = seen(pid)
+        assert (t["kind"], t["recall_id"], t["urgent"]) == ("recall", r["recall_id"], days <= 3) and t["title"].startswith("Return visit not booked: ")
+    # booked: off the list, also on the day itself; back on it when that day passed and nobody said what happened, or when it was missed
+    appt = book(env, h, r["recall_id"], starts_at=dt.datetime.now(dt.timezone.utc).isoformat())
+    assert seen(pid) == []
+    owner_rows(env, "UPDATE appointments SET starts_at = starts_at - interval '1 day' WHERE appointment_id = %s RETURNING 1 AS x", appt["appointment_id"])
+    assert len(seen(pid)) == 1
+    status(env, h, appt, "no-show")
+    assert len(seen(pid)) == 1
+    # a visit that did not complete it: hidden while the patient is being seen, back once that visit is signed without it
+    eid = check_in(env, h, book(env, h, r["recall_id"]))
+    assert seen(pid) == []
+    note = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year."}).json()
+    assert sign(c, h, eid, {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}).status_code == 200
+    assert [t["recall_id"] for t in seen(pid)] == [r["recall_id"]]
+    # booked again after that visit: the old, signed visit must not hide a day that passed in silence
+    appt = book(env, h, r["recall_id"])
+    assert seen(pid) == []
+    owner_rows(env, "UPDATE appointments SET starts_at = now() - interval '2 days' WHERE appointment_id = %s RETURNING 1 AS x", appt["appointment_id"])
+    assert "has an appointment" not in seen(pid)[0]["detail"]
+    status(env, h, appt, "no-show")
+    # an appointment for something else does not hide it, but its date is shown
+    other = c.post("/appointments", headers=h["frontdesk"], json={"patient_id": pid, "provider_id": r["provider_id"], "starts_at": SOON(5), "reason": "glasses"})
+    assert other.status_code == 201 and "has an appointment on " in seen(pid)[0]["detail"]
+    assert c.post(f"/recalls/{r['recall_id']}/close", headers=h["frontdesk"], json={"reason": "moved away"}).status_code == 200
+    assert seen(pid) == []
+    # a missed appointment no plan asked for stays the front desk's
+    owner_rows(env, "INSERT INTO recalls (clinic_id, patient_id, due_on, reason) SELECT clinic_id, patient_id, current_date - 90, 'missed' FROM patients WHERE patient_id = %s RETURNING 1 AS x", pid)
+    assert seen(pid) == []
+
+
 def test_check_in_and_no_show_at_once_one_wins(env, h):
     for _ in range(4):
         pid, _, r = signed_plan(env, h)
