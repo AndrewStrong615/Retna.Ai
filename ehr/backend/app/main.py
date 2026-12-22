@@ -1188,13 +1188,13 @@ def claims(user=Depends(auth.current_user), conn=conn_for):
                         "b.environment, b.coding_version, b.approved_by, "
                         "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, b.icd10_codes, "
                         "b.replaces_claim_id, b.correction_reason, b.frequency_code, "
-                        "e.date_of_service, e.provider_id, u.full_name AS provider_name, "
+                        "e.date_of_service, e.provider_id, coalesce(u.full_name, 'the physician') AS provider_name, "
                         "p.first_name, p.last_name FROM billing_claims b "
                         "JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
-                        "JOIN users u ON u.user_id = e.provider_id WHERE b.superseded_at IS NULL ORDER BY b.created_at DESC LIMIT 200").fetchall()
+                        "LEFT JOIN users u ON u.user_id = e.provider_id WHERE b.superseded_at IS NULL ORDER BY b.created_at DESC LIMIT 200").fetchall()
     for r in rows:
         r["waiting_for_confirmation"] = claims_mod.unsigned_codes(conn, r) if r["clearinghouse_status"] == "review" else []
-        r["can_answer"] = bool(r["waiting_for_confirmation"]) and str(r["provider_id"]) == user["sub"]
+        r["can_answer"] = user["role"] == "provider" and bool(r["waiting_for_confirmation"]) and str(r["provider_id"]) == user["sub"]
     return audit.read(conn, "billing_claims", rows, "claim_id")
 
 

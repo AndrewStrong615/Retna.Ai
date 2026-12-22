@@ -106,7 +106,7 @@ async function apiLogin(email) {
     await form.locator('button:has-text("Save corrected claim")').click();
     await page.waitForSelector('text=waits for the physician to confirm');
     const approve = row.locator('button:has-text("Approve and submit")');
-    await row.locator('text=Waiting for the physician').waitFor();
+    await row.locator('text=Waiting for Demo Provider to confirm: 67028-RT').waitFor();
     check(await approve.isDisabled(), 'the claim cannot be approved while the note does not support it');
     await page.screenshot({ path: `${SHOTS}/claims_3_waiting.png`, fullPage: true });
     check(sql(`SELECT 1 FROM tasks WHERE encounter_id = ${lit(e)} AND role = 'provider' AND status = 'open' AND detail LIKE '%67028-RT%'`).length === 1, 'the physician has a task naming the code');

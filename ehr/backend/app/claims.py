@@ -97,8 +97,8 @@ class CorrectIn(BaseModel):
 
 @app.post("/claims/{claim_id}/correct", status_code=201)
 def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_role("biller", "admin")), conn=conn_for):
-    old = conn.execute("SELECT b.*, e.patient_id, e.date_of_service AS dos, u.full_name AS provider_name FROM "
-                       "billing_claims b JOIN encounters e USING (encounter_id, clinic_id) JOIN users u ON u.user_id = e.provider_id WHERE claim_id = %s FOR UPDATE OF b", (claim_id,)).fetchone()
+    old = conn.execute("SELECT b.*, e.patient_id, e.date_of_service AS dos, coalesce(u.full_name, 'the physician') AS provider_name FROM "
+                       "billing_claims b JOIN encounters e USING (encounter_id, clinic_id) LEFT JOIN users u ON u.user_id = e.provider_id WHERE claim_id = %s FOR UPDATE OF b", (claim_id,)).fetchone()
     if not old:
         raise HTTPException(404, "claim not found")
     if old["superseded_at"]:
