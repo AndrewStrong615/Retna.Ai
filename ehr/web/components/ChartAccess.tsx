@@ -31,16 +31,16 @@ export function ChartAccess({ pid }: { pid: string }) {
         {err && <p className="alert bad" role="alert">{err}</p>}
         {rows?.length === 0 && <p className="muted sm">Nobody in this time.</p>}
         {rows?.map((r) => {
-          const opened = Number(r.opened), listed = Number(r.listed), unknown = Number(r.unknown);
+          const opened = Number(r.opened), shown = Number(r.shown), listed = Number(r.listed), unknown = Number(r.unknown);
           const did = [...new Set((r.changed as string[]).map((t) => WHAT[t] ?? t))];
           return <div key={r.day + (r.user_id ?? "")} className="kv2">
             <span style={{ whiteSpace: "nowrap" }}>{r.day}<span className="muted sm" style={{ display: "block" }}>{clock(r.first_at)}{clock(r.last_at) !== clock(r.first_at) && ` to ${clock(r.last_at)}`}</span></span>
             <span><b>{r.full_name ?? "The system itself"}</b>{r.role && <span className="muted"> · {r.role}</span>}
               <span className="sm" style={{ display: "block" }}>{[opened > 0 && `opened ${times(opened)}`, did.length > 0 && `changed: ${did.join(", ")}`,
-                listed > 0 && `saw the name on a list ${times(listed)}`, unknown > 0 && `viewed ${times(unknown)} (older entry: opened or on a list is not known)`].filter(Boolean).join(" · ")}</span></span>
+                shown > 0 && `had it on a screen that loaded it by itself ${times(shown)}`, listed > 0 && `saw the name on a list ${times(listed)}`, unknown > 0 && `viewed ${times(unknown)} (older entry: opened or on a list is not known)`].filter(Boolean).join(" · ")}</span></span>
           </div>;
         })}
-        {rows && rows.length > 0 && <p className="muted sm">Counted by the minute. A list left open on a screen is logged again every half hour.</p>}
+        {rows && rows.length > 0 && <p className="muted sm">Counted by the minute. A screen left open is logged again every half hour.</p>}
       </>}
     </div>
   );

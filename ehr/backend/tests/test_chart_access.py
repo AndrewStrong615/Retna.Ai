@@ -98,6 +98,11 @@ def test_a_screen_left_open_is_logged_once_and_nothing_else_is_left_out(env, mon
     assert rows_of(env, pid) == n + 4
     c.get(f"/patients/{pid}", headers={**desk, **BACKGROUND})            # another person
     assert rows_of(env, pid) == n + 5
+    c.get(f"/patients/{pid}", headers={**desk, **BACKGROUND})            # not a route that repeats itself: always
+    n += 1
+    assert rows_of(env, pid) == n + 5
+    got = report(env, pid)
+    assert (got["frontdesk"]["opened"], got["frontdesk"]["shown"] > 0) == (0, True)   # nobody clicked: not called "opened"
     # someone new on the list is logged at once, the others not again
     new = patient(env, "Dev")
     visit(env, new)
@@ -143,3 +148,38 @@ def test_no_audited_table_of_a_patient_is_forgotten(env):  # noqa: F811
 def test_every_route_of_the_lists_exists(env):  # noqa: F811
     from tests.test_authz import routes
     assert set(audit.LISTS) <= {path for _, path in routes()}
+
+
+def test_new_content_on_an_open_screen_is_logged(env):  # noqa: F811
+    c, pid = env["client"], patient(env, "Cleo")
+    doc, tech = heads(env, "provider", "technician")
+    eid = visit(env, pid)
+    seen = lambda: owner(env, "SELECT count(*) FROM audit_logs WHERE action = 'READ' AND table_name = 'clinical_findings' AND record_id = %s", (eid,))[0][0]
+    look = lambda: c.get(f"/encounters/{eid}", headers={**doc, **BACKGROUND}).json()["findings"]
+    assert c.put(f"/encounters/{eid}/findings", headers=tech, json={"iop_od": 15}).status_code == 200
+    look(), look()
+    n = seen()
+    look()
+    assert seen() == n
+    assert c.put(f"/encounters/{eid}/findings", headers=tech, json={"iop_os": 44}).status_code == 200
+    n = seen()
+    assert float(look()["iop_os"]) == 44 and seen() == n + 1
+
+
+def test_refused_imaging_requests_leave_a_trace_and_uploads_are_not_older_entries(env, tmp_path):  # noqa: F811
+    from app import storage
+    from tests.test_imaging import png, study, up
+    c, pid, h = env["client"], patient(env, "Cleo"), dict(zip(("technician", "provider"), heads(env, "technician", "provider")))
+    storage.use(storage.LocalStorage(tmp_path))
+    try:
+        sid = study(c, h, pid)["study_id"]
+        failed = lambda: owner(env, "SELECT count(*) FROM audit_logs WHERE action = 'FAILED'")[0][0]
+        n = failed()
+        assert up(c, h, sid, b"no picture", "text/plain", eye="OD").status_code == 415
+        assert c.post(f"/imaging/instances/{pid}/remove", headers=h["provider"], json={"reason": "wrong patient"}).status_code == 404
+        assert c.post(f"/tasks/{pid}/report", headers={**h["technician"], "Content-Type": "image/png"}, content=png(1)).status_code == 409
+        assert failed() == n + 3
+        assert up(c, h, sid, png(1), "image/png", eye="OD").status_code == 201
+        assert all(x["unknown"] == 0 for x in report(env, pid).values())
+    finally:
+        storage.use(None)

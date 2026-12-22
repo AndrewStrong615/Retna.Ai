@@ -10,12 +10,12 @@ READ = ("INSERT INTO audit_logs (clinic_id, user_id, action, table_name, record_
         "VALUES (current_clinic(), current_app_user(), 'READ', %s, %s, %s)")
 
 # A screen left open asks for the same list again every 20 s (requests marked X-Aetheris-Background). Logging each answer
-# buried the real views: thousands of rows a day per person who did nothing. So a background request logs a record only if
-# this session has not been shown it on this route within the last REPEAT_SECONDS. Anything new on the list, any other
-# route (opening a chart) and everything a person asks for is always logged. Kept in this process only: after a restart, or
+# buried the real views: thousands of rows a day per person who did nothing. So on the routes in REPEATED a background request
+# logs a record only if this session has not been shown exactly the same content of it there within the last REPEAT_SECONDS.
+# Anything new or changed, any other route, and everything a person asks for is always logged. Kept in this process only: after a restart, or
 # in another process, it is logged once more, never less.
 REPEAT_SECONDS = 1800
-_shown: dict[tuple, float] = {}
+_shown: dict[tuple, tuple] = {}
 _lock = threading.Lock()
 
 
@@ -24,25 +24,38 @@ class Request:
 
     def __init__(self, session, route, background):
         self.session, self.route, self.background = session, route, background
+        self.logged = {}
         self.reads = []   # outside the transaction, so failed() can log them again after a rollback
 
-    def new(self, pairs):
-        if not self.background:
+    def new(self, pairs, rows, key):
+        if not self.background or self.route not in REPEATED:
             return pairs
-        now = time.monotonic()
+        content = {}
+        for r in rows:
+            content[str(r[key])] = hash((content.get(str(r[key])), repr(r)))
+        now, out = time.monotonic(), []
         with _lock:
-            return [p for p in pairs if now - _shown.get((self.session, self.route, *p), -REPEAT_SECONDS) >= REPEAT_SECONDS]
+            for table, record in pairs:
+                k = (self.session, self.route, table, record)
+                was, at = _shown.get(k, (None, 0))
+                if was != content[record] or now - at >= REPEAT_SECONDS:
+                    self.logged[k] = (content[record], now)
+                    out.append((table, record))
+        return out
 
     def committed(self):
         """The rows are safely stored: only now may a repeat be left out."""
-        if not self.background:
+        if not self.logged:
             return
         now = time.monotonic()
         with _lock:
             if len(_shown) > 200_000:
-                for k in [k for k, t in _shown.items() if now - t >= REPEAT_SECONDS]:
+                for k in [k for k, (_, t) in _shown.items() if now - t >= REPEAT_SECONDS]:
                     del _shown[k]
-            _shown.update({(self.session, self.route, *p): now for p in self.reads})
+            _shown.update(self.logged)
+
+    def detail(self):
+        return Jsonb({"route": self.route, **({"background": True} if self.background else {})})
 
 
 def track(conn, request: Request | None):
@@ -55,9 +68,9 @@ def read(conn, table, rows, key):
         request = getattr(conn, "_audit_request", None)
         pairs = list(dict.fromkeys((table, str(r[key])) for r in rows))   # a patient twice on a list was seen once
         if request:
-            pairs = request.new(pairs)
+            pairs = request.new(pairs, rows, key)
             request.reads.extend(pairs)
-        detail = Jsonb({"route": request.route}) if request else None
+        detail = request.detail() if request else Jsonb({"route": "part of a change"})   # e.g. the study an upload answers with
         with conn.cursor() as cur:
             cur.executemany(READ, [(*p, detail) for p in pairs])
     return rows
@@ -71,7 +84,7 @@ def event(conn, action, table, record_id, detail=None):
                  (action, table, str(record_id), Jsonb(detail or {})))
 
 
-def failed(user, request, exc, tracked: Request):
+def failed(user, request, exc, tracked: Request | None):
     """A request failed and its transaction was rolled back (its writes did not happen). Record, in a new transaction:
     the reads it made before failing (the data was read, and may be in the error message or have gone to the AI
     service) and one FAILED row with the route, path ids and status. No PHI: ids and status codes only."""
@@ -87,9 +100,9 @@ def failed(user, request, exc, tracked: Request):
         detail["scribe_error"] = exc.detail["scribe_error"]   # the masked dictation went to the AI service
     try:
         with db.scoped(user["clinic"], user["sub"]) as conn:
-            if tracked.reads:
+            if tracked and tracked.reads:
                 with conn.cursor() as cur:
-                    cur.executemany(READ, [(*p, Jsonb({"route": tracked.route})) for p in tracked.reads])
+                    cur.executemany(READ, [(*p, tracked.detail()) for p in tracked.reads])
             event(conn, "FAILED", "api", route, detail)
     except Exception as err:   # never hide the original error behind an audit failure
         print("audit of a failed request could not be written:", logsafe.error(err))
@@ -114,21 +127,25 @@ CHART = {"patients": ("patient_id", _OWN), "encounters": ("encounter_id", _OWN),
 # Routes that show many patients at once: the name was on a screen, nobody opened this chart.
 LISTS = ("/patients", "/patients/search", "/encounters", "/encounters/unsigned", "/tasks", "/tasks/overlooked", "/appointments",
          "/recalls", "/imaging/unread", "/claims", "/balances")
+REPEATED = (*LISTS, "/encounters/{encounter_id}")   # the worklist's "up next" card fetches its visit with every refresh
 
 
 def chart_access(conn, patient_id, days):
-    """Per day and person: how often they opened the chart, saw the patient on a list, and what they changed. Days are the
+    """Per day and person: how often they opened the chart, had it on a screen that
+    fetched it by itself (`shown`: the "up next" card, an open visit refreshing), saw the patient on a list, and what they changed. Days are the
     clinic's. READ rows from before migration 034 do not say which route showed them, so they are counted as `unknown`."""
     records = " UNION ALL ".join(f"SELECT '{t}' AS table_name, {key}::text AS record_id FROM {t} WHERE {where}" for t, (key, where) in CHART.items())
     return conn.execute(
         f"""WITH mine AS (SELECT DISTINCT * FROM ({records}) r),
         rows AS (SELECT a.*, CASE WHEN action <> 'READ' THEN 'changed' WHEN detail->>'route' = ANY(%(lists)s) THEN 'listed'
+                                  WHEN detail->>'background' = 'true' THEN 'shown'
                                   WHEN detail ?| ARRAY['route', 'via'] THEN 'opened' ELSE 'unknown' END AS how
                  FROM audit_logs a JOIN mine USING (table_name, record_id)
                  WHERE a.clinic_id = current_clinic() AND a.timestamp > now() - make_interval(days => %(days)s))
         SELECT r.timestamp::date AS day, r.user_id, u.full_name, u.role, min(r.timestamp) AS first_at, max(r.timestamp) AS last_at,
                -- one look at a chart is several requests and many rows: count the minutes in which it happened
                count(DISTINCT date_trunc('minute', r.timestamp)) FILTER (WHERE how = 'opened') AS opened,
+               count(DISTINCT date_trunc('minute', r.timestamp)) FILTER (WHERE how = 'shown') AS shown,
                count(DISTINCT date_trunc('minute', r.timestamp)) FILTER (WHERE how = 'listed') AS listed,
                count(DISTINCT date_trunc('minute', r.timestamp)) FILTER (WHERE how = 'unknown') AS unknown,
                coalesce(array_agg(DISTINCT r.table_name) FILTER (WHERE how = 'changed'), '{{}}') AS changed
