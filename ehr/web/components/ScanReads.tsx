@@ -2,20 +2,30 @@
 // Today's scans that nobody has read: each beside the last one of the same kind and eye, with what the physician already said about it
 // standing in the box, and one button that saves them all. Used on the visit (components/encounter/Imaging.tsx) and on /imaging?visit=<id>
 // (opened from Tasks and from the classic visit screen).
-// Nothing is a read before that button is pressed. A scan can only be saved here once its pictures are really on the screen; one whose
-// pictures cannot be shown (a PDF, a DICOM file without a preview), or whose read went out of date, is read in its own viewer.
-import { useEffect, useRef, useState } from "react";
+// Nothing is a read before that button is pressed. A scan can only be saved here once its pictures are really on the screen, and only for the
+// set of pictures its words were chosen for: when the technician adds or removes one, the physician looks again first. One whose pictures
+// cannot be shown (a PDF, a DICOM file without a preview), or whose read went out of date, is read in its own viewer.
+import { useEffect, useReducer, useRef, useState } from "react";
 import { api, errText, link } from "@/lib/api";
+import { leaveAgreed } from "@/lib/keys";
 import { inOrder, offer, type ScanWords } from "@/lib/encounter/scans";
 import { useReturn } from "@/lib/useReturn";
-import { EyeTag, ImageTile, KINDS, studyDate, studyKey, useLinks } from "@/components/Imaging";
+import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, studyKey, useLinks } from "@/components/Imaging";
 import "./scans.css";
 
-export type Scans = { draft_version: number | null; status: string; patient_id: string; date_of_service: string; treated: string[]; studies: ScanWords[] };
+export type Scans = { encounter_id: string; draft_version: number | null; mine: boolean; status: string; patient_id: string; date_of_service: string; treated: string[]; studies: ScanWords[] };
 export const SCANS_CHANGED = "aetheris:scans";   // told to components/encounter/ScanHint.tsx
 export const getScanWords = (encounterId: string) => api<Scans>(`/encounters/${encounterId}/scan-words`);
 const stored = (s: any) => s.instances.filter((i: any) => i.status === "stored");
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const kind = (k: string) => KINDS[k] ?? k;
+
+// What the physician did in each box, kept outside the component: the panel may be closed and opened again (a narrow screen) and must not
+// forget it. Gone with the page (every page of this app is its own load, sign-out included).
+//   text = typed or picked (undefined: the offered words stand there); from = picked with a button, not edited since
+//   revision = the set of pictures the words in the box were first shown for
+type Kept = { text?: string; from?: string; revision?: number; refused?: string; name?: string };
+const kept = new Map<string, Kept>();
 
 /** words + the reload for the visit's unread scans; `again` = anything that should fetch them anew (a new draft). */
 export function useScanWords(encounterId: string, on: boolean, again?: unknown) {
@@ -27,73 +37,102 @@ export function useScanWords(encounterId: string, on: boolean, again?: unknown) 
     catch (x) { if (mine === seq.current) setErr(errText(x)); }
   };
   useEffect(() => { void load(); return () => { seq.current++; }; }, [encounterId, on, again]);   // eslint-disable-line react-hooks/exhaustive-deps
-  return { w, err, load };
+  return { w: w?.encounter_id === encounterId ? w : null, err, load };
+}
+
+/** The last earlier pictures of the same kind and eye. By the eye of each PICTURE: an earlier study filed for both eyes counts too, with
+ *  only its pictures of this eye. */
+function lastTime(studies: any[], today: any, eye: string, encounterId: string) {
+  return studies.filter((s) => s.kind === today.kind && s.study_id !== today.study_id && s.encounter_id !== encounterId && new Date(studyKey(s)) < new Date(studyKey(today)))
+    .sort((a, b) => +new Date(studyKey(b)) - +new Date(studyKey(a)))
+    .map((s) => ({ s, imgs: stored(s).filter((i: any) => i.laterality === eye) })).find((x) => x.imgs.length);
 }
 
 export function ScanReads({ words, studies, encounterId, live, treated, reload, late }: { words: Scans; studies: any[]; encounterId: string;
   live?: Record<string, any>; treated?: string[]; reload: () => Promise<unknown>; late?: boolean }) {
   const { urls, get } = useLinks();
-  const [typed, setTyped] = useState<Record<string, string>>({});       // what the physician wrote or picked; never overwritten by anything
-  const [seen, setSeen] = useState<Record<string, boolean>>({});        // instance id -> its picture is on the screen
-  const [bad, setBad] = useState<Record<string, string>>({});           // study id -> why it was not saved
-  const [moved, setMoved] = useState<Record<string, boolean>>({});      // study id -> its pictures changed while it was being read: look again first
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const [seen, setSeen] = useState<Record<string, boolean>>({});        // instance id -> its picture is on the screen (false: it could not be loaded)
   const [busy, setBusy] = useState(false), [msg, setMsg] = useState("");
+  const put = (id: string, x: Partial<Kept>) => { kept.set(id, { ...kept.get(id), ...x }); redraw(); };
   const rows = inOrder(words.studies.map((w) => ({ ...w, study: studies.find((s) => s.study_id === w.study_id) })).filter((r) => r.study && r.study.read_status === "none" && stored(r.study).length), treated ?? words.treated)
     .map((r) => {
-      const o = offer(r, live), imgs = stored(r.study);
-      const prior = studies.filter((s) => s.kind === r.kind && s.eye === r.eye && s.encounter_id !== encounterId && stored(s).length && new Date(studyKey(s)) < new Date(studyKey(r.study)))
-        .sort((a, b) => +new Date(studyKey(b)) - +new Date(studyKey(a)))[0];
-      const viewer = imgs.some((i: any) => urls[i.instance_id] && !urls[i.instance_id].error && !urls[i.instance_id].view_url);
-      return { ...r, key: r.study_id, o, imgs, prior, viewer, text: typed[r.study_id] ?? o.text, shown: imgs.every((i: any) => seen[i.instance_id]) };
+      const o = offer(r, live, words.mine), k = kept.get(r.study_id) ?? {}, imgs = stored(r.study);
+      // a picked button whose words are no longer offered (the finding was corrected since): the box goes back to what is offered now
+      const gone = k.from !== undefined && k.text !== o.text && !o.chips.some((c) => c.text === k.text);
+      const text = gone ? o.text : k.text ?? o.text;
+      const eyes = [...new Set<string>(imgs.map((i: any) => i.laterality))].sort();
+      return { ...r, key: r.study_id, name: `${kind(r.kind)} ${r.eye}`, o, k, imgs, gone, text, now: r.study.image_revision,
+        pairs: eyes.map((eye) => ({ eye, imgs: imgs.filter((i: any) => i.laterality === eye), prior: lastTime(studies, r.study, eye, encounterId) })),
+        more: ["failed", "uploading"].map((st) => [st, r.study.instances.filter((i: any) => i.status === st).length] as const).filter(([, n]) => n),
+        viewer: imgs.some((i: any) => urls[i.instance_id] && !urls[i.instance_id].error && !urls[i.instance_id].view_url),
+        moved: !!text.trim() && k.revision !== undefined && k.revision !== r.study.image_revision,
+        shown: imgs.every((i: any) => seen[i.instance_id]), broken: imgs.some((i: any) => seen[i.instance_id] === false) };
     });
-  const ready = rows.filter((r) => r.shown && r.text.trim() && !moved[r.key]);
-  const loading = rows.filter((r) => !r.shown && !r.viewer && r.text.trim() && !moved[r.key]).length;
-  if (!rows.length) return msg ? <p className="ok sm" role="status" data-testid="scan-msg">{msg}</p> : null;
+  // words now stand in a box: they belong to the pictures shown with them
+  useEffect(() => { for (const r of rows) { const k = kept.get(r.key); if (r.text.trim() ? k?.revision === undefined : k?.revision !== undefined && k.text === undefined) kept.set(r.key, { ...k, revision: r.text.trim() ? r.now : undefined }); } });
+  // typed words that are not saved: the browser asks before the page is left
+  const typed = rows.some((r) => r.k.text !== undefined && r.k.from === undefined && r.k.text.trim());
+  useEffect(() => {
+    if (!typed) return;
+    const f = (e: BeforeUnloadEvent) => { if (!leaveAgreed()) e.preventDefault(); };
+    addEventListener("beforeunload", f); return () => removeEventListener("beforeunload", f);
+  }, [typed]);
+  const ready = rows.filter((r) => !r.viewer && r.shown && r.text.trim() && !r.moved);
+  const waiting = rows.filter((r) => !r.viewer && r.text.trim() && !r.moved && !r.shown), broken = waiting.filter((r) => r.broken).length, loading = waiting.length - broken;
+  const empty = rows.filter((r) => r.viewer || !r.text.trim()).length;
+  // refused, and no longer in the list (someone else read it, the visit changed): said below, with the words, which would vanish with the box
+  const lost = words.studies.length || studies.length ? [...kept.entries()].filter(([id, k]) => k.refused && studies.some((s) => s.study_id === id && s.encounter_id === encounterId) && !rows.some((r) => r.key === id)) : [];
+  const Lost = lost.map(([id, k]) => <p key={id} className="bad sm" role="alert" data-testid="scan-lost">{k.name}: {k.refused} Your words were: “{k.text}” <button onClick={() => { kept.delete(id); redraw(); }}>OK</button></p>);
+  if (!rows.length) return msg || lost.length ? <div className="scans">{msg && <p className="ok sm" role="status" data-testid="scan-msg">{msg}</p>}{Lost}</div> : null;
 
   async function save() {
     if (busy || !ready.length) return;
     setBusy(true); setMsg("");
-    const failed: Record<string, string> = {}, changed: Record<string, boolean> = {}, taken: string[] = []; let n = 0;
+    let n = 0;
     // one request per scan, each for exactly the pictures and the words on the screen when the button was pressed
     for (const r of ready) {
-      try { await api(`/imaging/${r.study_id}`, { method: "PUT", body: { interpretation: r.text.trim(), image_revision: r.study.image_revision } }); n++; }
+      const text = r.text.trim();
+      try { await api(`/imaging/${r.key}`, { method: "PUT", body: { interpretation: text, image_revision: r.now } }); n++; kept.delete(r.key); }
       catch (x: any) {
-        const code = x?.detail?.code;
-        if (code === "images_changed") { changed[r.key] = true; failed[r.key] = "Not saved: the pictures of this scan changed while you were reading. These are the new ones."; }
-        else { failed[r.key] = `Not saved: ${errText(x)}`; if (x?.status === 409) taken.push(`${KINDS[r.kind]} ${r.eye}: ${errText(x)}`); }   // its row goes away, so it is said below
+        // the words stay in the box; the pictures that changed are looked at again (revision: the one these words were chosen for)
+        kept.set(r.key, { ...r.k, text, from: r.gone ? undefined : r.k.from, revision: x?.detail?.code === "images_changed" ? -1 : r.now, name: r.name, refused: x?.detail?.code === "images_changed" ? "" : `Not saved: ${errText(x)}` });
       }
     }
-    setBad(failed); setMoved(changed);
-    setMsg([n ? `${plural(n, "read")} saved.` : "", ...taken].filter(Boolean).join(" "));
+    setMsg(n ? `${plural(n, "read")} saved.` : "");
     await reload();
     setBusy(false);
     window.dispatchEvent(new Event(SCANS_CHANGED));
   }
-  const set = (key: string, text: string) => setTyped((t) => ({ ...t, [key]: text }));
   return (
     <div className="scans" data-testid="scan-reads">
       {rows.map((r) => (
-        <article key={r.key} className="scan" data-testid="scan" data-study={r.study_id} aria-label={`${KINDS[r.kind] ?? r.kind} ${r.eye}`}>
-          <header><EyeTag eye={r.eye} big /> <b>{KINDS[r.kind] ?? r.kind}</b><a href={link(`/imaging?id=${r.study_id}`)} target="_blank" rel="noreferrer">Open large</a></header>
-          <div className="pair">
-            {r.prior ? <div data-testid="scan-prior"><div className="cap">Last time · {studyDate(r.prior)}</div>{stored(r.prior).slice(0, Math.max(1, r.imgs.length)).map((i: any) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} lean />)}
-              {stored(r.prior).length > Math.max(1, r.imgs.length) && <p className="then"><a href={link(`/imaging?id=${r.prior.study_id}`)} target="_blank" rel="noreferrer">All {stored(r.prior).length} pictures of that day</a></p>}
-              {r.prior.read_status === "current" && r.prior.interpretation && <p className="then">{r.prior.interpretation}</p>}</div>
-              : <div className="nopic">No earlier {KINDS[r.kind] ?? r.kind} of this eye.</div>}
-            <div data-testid="scan-today"><div className="cap now">This visit · {studyDate(r.study)}</div>{r.imgs.map((i: any) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} lean onShown={() => setSeen((s) => (s[i.instance_id] ? s : { ...s, [i.instance_id]: true }))} />)}</div>
-          </div>
-          {r.viewer ? <p className="sm">This file has no picture to show here. <a href={link(`/imaging?id=${r.study_id}`)} target="_blank" rel="noreferrer">Open it to read it</a></p> : <>
+        <article key={r.key} className="scan" data-testid="scan" data-study={r.key} aria-label={r.name}>
+          <header><EyeTag eye={r.eye} big /> <b>{kind(r.kind)}</b><a href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer" aria-label={`Open large: ${r.name}`}>Open large</a></header>
+          {r.pairs.map(({ eye, imgs, prior }) => (
+            <div key={eye} className="pair">
+              {prior ? <div data-testid="scan-prior"><div className="cap">Last time · {studyDate(prior.s)}{eye !== r.eye && <> <EyeTag eye={eye} /></>}</div>{prior.imgs.slice(0, Math.max(1, imgs.length)).map((i: any) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} lean />)}
+                {prior.imgs.length > imgs.length && <p className="then"><a href={link(`/imaging?id=${prior.s.study_id}`)} target="_blank" rel="noreferrer">All {prior.imgs.length} pictures of that day</a></p>}
+                {prior.s.read_status === "current" && prior.s.interpretation && <p className="then">{prior.s.interpretation}</p>}</div>
+                : <div className="nopic">No earlier {kind(r.kind)} of {eye === "OD" || eye === "OS" ? "this eye" : "this kind on file"}.</div>}
+              <div data-testid="scan-today"><div className="cap now">This visit · {studyDate(r.study)}{eye !== r.eye && <> <EyeTag eye={eye} /></>}</div>{imgs.map((i: any) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} lean onShown={(ok) => setSeen((s) => (s[i.instance_id] === ok ? s : { ...s, [i.instance_id]: ok }))} />)}</div>
+            </div>))}
+          {r.more.map(([st, n]) => <p key={st} className="warn sm">{st === "failed" ? `${plural(n, "more picture")} of this scan could not be uploaded.` : `${plural(n, "more picture")} of this scan ${n === 1 ? "is" : "are"} still being uploaded.`} <a href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer">Open the scan</a></p>)}
+          {r.viewer ? <p className="sm">Not every file of this scan can be shown here. <a href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer">Open it to read it</a>{r.k.text?.trim() ? <> Your words: “{r.k.text}”</> : ""}</p> : <>
             <label className="sm">Your read{r.o.from && r.text === r.o.text ? <span className="from"> · {r.o.from}</span> : ""}
-              <textarea rows={1} maxLength={2000} value={r.text} disabled={busy} onChange={(e) => set(r.key, e.target.value)} placeholder="Say it in your dictation, or type it here" data-testid="scan-text" /></label>
+              <textarea rows={1} maxLength={2000} value={r.text} disabled={busy} aria-label={`Your read: ${r.name}`} onChange={(e) => put(r.key, { text: e.target.value, from: undefined, refused: "" })} placeholder="Say it in your dictation, or type it here" data-testid="scan-text" /></label>
+            {r.gone && <p className="warn sm">The words you picked are no longer in the note. Choose again.</p>}
             {r.o.note && r.text === r.o.text && <p className="warn sm">{r.o.note}</p>}
-            {r.o.chips.filter((c) => c.text !== r.text).map((c) => <button key={c.from + c.text} className="offer" disabled={busy} onClick={() => set(r.key, c.text)}><span className="from">{c.from}</span> {c.text}</button>)}</>}
-          {bad[r.key] && <p className="bad sm" role="alert">{bad[r.key]} {moved[r.key] && <button onClick={() => { setMoved((m) => ({ ...m, [r.key]: false })); setBad((b) => ({ ...b, [r.key]: "" })); }}>I looked at the new pictures</button>}</p>}
+            {r.o.chips.filter((c) => c.text !== r.text).map((c) => <button key={c.from + c.text} className="offer" disabled={busy} onClick={() => put(r.key, { text: c.text, from: c.from, refused: "" })}><span className="from">{c.from}</span> {c.text}</button>)}</>}
+          {r.moved && <p className="bad sm" role="alert">{r.k.revision === -1 ? "Not saved: the" : "The"} pictures of this scan changed while you were reading. These are the new ones. {r.shown && <button onClick={() => put(r.key, { revision: r.now })} disabled={busy}>I looked at the new pictures</button>}</p>}
+          {r.k.refused && <p className="bad sm" role="alert">{r.k.refused}</p>}
         </article>))}
+      {Lost}
       <div className="savebar">
         <button className="primary" onClick={save} disabled={busy || !ready.length} data-testid="save-reads">{busy ? "Saving…" : ready.length ? `Save ${plural(ready.length, "read")}` : "Save reads"}</button>
-        <span className="muted sm" role="status" data-testid="scan-msg">{msg && <b className="ok">{msg} </b>}{loading > 0 ? "Pictures are still loading. " : ""}
-          {ready.length ? "Look at the pictures, then save. " : loading ? "" : "Nothing to save yet. "}A saved read cannot be edited{late ? ", gets today's date and does not change the signed note" : ""}.
-          {rows.length > ready.length + loading && ready.length > 0 ? ` ${plural(rows.length - ready.length - loading, "scan")} without words ${rows.length - ready.length - loading === 1 ? "stays" : "stay"} unread.` : ""}</span>
+        <span className="muted sm" role="status" data-testid="scan-msg">{msg && <b className="ok">{msg} </b>}{loading > 0 ? "Pictures are still loading. " : ""}{broken > 0 ? "A picture could not be loaded, so its scan cannot be saved here. " : ""}
+          {ready.length ? "Look at the pictures, then save. " : waiting.length ? "" : "Nothing to save yet. "}A saved read cannot be edited{late ? ", gets today's date and does not change the signed note" : ""}.
+          {empty > 0 && ready.length > 0 ? ` ${plural(empty, "scan")} without words ${empty === 1 ? "stays" : "stay"} unread.` : ""}</span>
       </div>
     </div>);
 }
@@ -107,11 +146,16 @@ export function VisitScans({ encounterId, onPatient }: { encounterId: string; on
   useEffect(() => { void images(); }, [pid]);   // eslint-disable-line react-hooks/exhaustive-deps
   const reload = () => Promise.all([load(), images()]);
   useReturn(() => void reload());
-  if (err || werr) return <p className="bad" role="alert">{err || werr} <button onClick={() => void reload()}>Try again</button></p>;
-  if (!w || !d) return <p className="muted">Loading…</p>;
-  const late = ["signed", "billed"].includes(w.status);
+  // a failed refresh is said above the scans; the scans and what was typed stay
+  const Err = (err || werr) && <p className="bad" role="alert">{err || werr} <button onClick={() => void reload()}>Try again</button></p>;
+  if (!w || !d) return Err || <p className="muted">Loading…</p>;
+  const here = d.studies.filter((s: any) => s.encounter_id === encounterId), open = new Set(w.studies.map((s) => s.study_id));
+  const other = here.filter((s: any) => !open.has(s.study_id) && !["current", "resolved_no_images"].includes(s.read_status));   // to be read again, or without a picture
+  const read = here.length > 0 && here.every((s: any) => ["current", "resolved_no_images"].includes(s.read_status));
   return <>
-    <ScanReads words={w} studies={d.studies} encounterId={encounterId} reload={reload} late={late} />
-    {!w.studies.length && <p data-testid="scans-done">Every scan of this visit is read. <a href={link("/tasks")}>Back to Tasks</a></p>}
+    {Err}
+    <ScanReads words={w} studies={d.studies} encounterId={encounterId} reload={reload} late={["signed", "billed"].includes(w.status)} />
+    {other.map((s: any) => <p key={s.study_id} data-testid="scan-other"><EyeTag eye={s.eye} /> <b>{kind(s.kind)}</b> <ReadPill s={s} /> <a href={link(`/imaging?id=${s.study_id}`)}>{s.read_status === "outdated" ? "Read it again" : "Open it"}</a>{stored(s).length ? "" : " (no picture yet)"}</p>)}
+    {!w.studies.length && <p data-testid="scans-done">{w.status === "cancelled" ? "This visit was cancelled. Its scans are on the patient's chart." : read ? "Every scan of this visit is read." : here.length ? "Nothing more to read on this page." : "This visit has no scans."} <a href={link("/tasks")}>Back to Tasks</a></p>}
   </>;
 }

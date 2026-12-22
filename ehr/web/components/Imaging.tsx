@@ -5,6 +5,7 @@
 // authorized and audited by the server. Nothing here interprets an image: "not read" stays until a provider reads it.
 import { useEffect, useState } from "react";
 import { api, DEMO, errText, link, role } from "@/lib/api";
+import { useReturn } from "@/lib/useReturn";
 import { Msg } from "@/components/Shell";
 import { CLOSED } from "@/components/CancelVisit";
 
@@ -44,8 +45,12 @@ const FIELD: Record<string, string> = { family_name: "family name", given_name: 
 const fieldList = (xs?: string[]) => (xs ?? []).map((x) => FIELD[x] ?? x).join(", ");
 
 // lean: the picture and its warnings, without the file facts (they are in the viewer). onShown: the picture itself is on the screen.
-export function ImageTile({ i, urls, get, big, lean, onShown }: { i: any; urls: Record<string, any>; get: (iid: string) => void; big?: boolean; lean?: boolean; onShown?: () => void }) {
+export function ImageTile({ i, urls, get, big, lean, onShown }: { i: any; urls: Record<string, any>; get: (iid: string) => unknown; big?: boolean; lean?: boolean; onShown?: (ok: boolean) => void }) {
   const l = urls[i.instance_id];
+  const [tries, setTries] = useState(0);   // a link lasts ~2 minutes, so a failed picture asks for a new one, twice; then it says so instead of trying for ever
+  const failed = l?.error || tries > 2;
+  const again = async () => { if (tries < 2) await get(i.instance_id); setTries(tries < 2 ? tries + 1 : 3); };      // key={tries}: a new link may read the same as the old one, and is still tried
+  useEffect(() => { if (failed) onShown?.(false); }, [!!failed]);
   useEffect(() => { if (!l && (i.status === "stored" || i.status === "replaced")) get(i.instance_id); }, [i.instance_id]);
   const fileGone = i.file_deletion === "done" ? "file deleted from storage" : i.file_deletion === "pending" ? "file deletion from storage pending (retried automatically)" : null;
   if (i.status === "deleted") return <div className="tile gone">Removed {when(i.removed_at)}: {i.removed_reason}{fileGone && <div className={i.file_deletion === "pending" ? "src warn" : "src"}>{fileGone}</div>}</div>;
@@ -54,8 +59,8 @@ export function ImageTile({ i, urls, get, big, lean, onShown }: { i: any; urls: 
   if (i.status === "uploading") return <div className="tile gone warn">Uploading...</div>;
   return (
     <figure className={"tile" + (big ? " big" : "")}>
-      {l?.error ? <p className="bad">{l.error}</p>
-        : l?.view_url ? <img src={"/api" + l.view_url} alt={`${i.laterality} image`} onLoad={onShown} onError={() => get(i.instance_id)} />
+      {failed ? <p className="bad">{l?.error ?? "This picture could not be loaded."} <button className="link" onClick={() => { setTries(0); get(i.instance_id); }}>Try again</button></p>
+        : l?.view_url ? <img src={"/api" + l.view_url} alt={`${i.laterality} image`} key={tries} onLoad={() => onShown?.(true)} onError={again} />
           : l ? <p className="muted">No preview{i.preview_note ? `: ${i.preview_note}` : ""}.</p> : <p className="muted">Loading...</p>}
       <figcaption>
         {!lean && <><EyeTag eye={i.laterality} /> <span className="src">{SOURCE[i.laterality_source]}</span></>}
@@ -63,6 +68,7 @@ export function ImageTile({ i, urls, get, big, lean, onShown }: { i: any; urls: 
         {i.identity_check === "mismatch_confirmed" && <span className="chip bad" title={`The file's ${fieldList([...(i.identity_detail?.conflict ?? []), ...(i.identity_detail?.uncertain ?? [])])} did not exactly match this chart; the uploader confirmed it is this patient${i.identity_detail?.confirmation?.reason ? `: "${i.identity_detail.confirmation.reason}"` : ""}`}>identity mismatch: confirmed by uploader</span>}
         {i.identity_check === "incomplete" && <span className="chip warn" title={`Agreed: ${fieldList(i.identity_detail?.agree) || "nothing"}. Not in the file: ${fieldList(i.identity_detail?.missing)}`}>identity partly checked ({fieldList(i.identity_detail?.missing)} not in file)</span>}
         {i.identity_check === "not_in_file" && <span className="chip warn" title="The file has no patient name or birth date to compare">identity not in file</span>}
+        {lean && i.preview_note && l?.view_url && <span className="chip warn">{i.preview_note}</span>}
         {!lean && <div className="src">{i.format.toUpperCase()}{i.metadata?.Modality ? ` · ${i.metadata.Modality}` : ""} · acquired {deviceTime(i.acquired_local) ?? "not in the file"}{i.preview_note && l?.view_url ? ` · ${i.preview_note}` : ""}</div>}
         {i.format === "pdf" ? <button className="link" onClick={() => void openPdf(i.instance_id)}>Open the PDF</button> : !lean && l?.original_url && <a href={"/api" + l.original_url} target="_blank" rel="noreferrer">{i.format === "dicom" ? "Download DICOM" : "Open original"}</a>}
       </figcaption>
@@ -78,6 +84,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
   const { urls, get } = useLinks();
   const load = () => api(`/patients/${pid}/imaging`).then((x) => { setD(x); return true; }).catch((x) => { setMsg({ text: errText(x), cls: "bad" }); return false; });
   useEffect(() => { if (pid && !DEMO) load(); }, [pid]);
+  useReturn(() => { if (pid && !DEMO && d) load(); });   // scans may have been read or added in another tab
   useEffect(() => onForm?.(!!form), [!!form]);   // an upload not finished
 
   if (DEMO) return <><h3>Imaging</h3><p className="muted">Imaging needs the real server (image storage); it is not part of this browser demo.</p></>;

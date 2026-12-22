@@ -106,7 +106,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   check(await box(page, nR).inputValue() === 'typed before dictating', 'typed words stay when the dictated ones arrive');
   await page.locator('[data-testid=exam] textarea[aria-label*="Macula"][aria-label*="OS"], [data-testid=exam] input[aria-label*="Macula"][aria-label*="OS"]').first().fill('dry, no fluid');
   await page.waitForFunction((x) => document.querySelector(`[data-study="${x}"] textarea`)?.value === '', nL);
-  check(/You changed the macula finding/.test(await card(page, nL).innerText()), 'the finding was corrected in the note: the old dictated words are no longer filled in');
+  check(/The macula finding was changed after dictating/.test(await card(page, nL).innerText()), 'the finding was corrected in the note: the old dictated words are no longer filled in');
   // the technician adds a picture while the physician is reading
   await box(page, nL).fill('Dry, no fluid (typed)');
   await api(`/imaging/${nL}/instances?eye=OS`, { token: tech, raw: picture(301) });
@@ -121,12 +121,47 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
 
   // ---- 3. a picture that does not load cannot be read here
   const E3 = await visit();
-  const qR = await scan('oct_macula', 'OD', E3);
+  const qR = await scan('oct_macula', 'OD', E3), qL = await scan('oct_macula', 'OS', E3);
   await page.route('**/api/imaging/content/**', (x) => x.abort());
   await page.goto(`${WEB}/visit?id=${E3}`); await card(page, qR).waitFor();
   await box(page, qR).fill('Dry');
-  check(await save(page).isDisabled() && /still loading/.test(await page.getByTestId('scan-reads').innerText()), 'words but no picture on the screen: the button stays off');
+  await page.getByText('A picture could not be loaded').waitFor();
+  check(await save(page).isDisabled() && await card(page, qR).getByText('This picture could not be loaded.').count() === 2, 'words but no picture on the screen: it says so, and the button stays off');
   await page.unroute('**/api/imaging/content/**');
+  for (let k = 0; k < 2; k++) await card(page, qR).getByRole('button', { name: 'Try again' }).first().click();
+  await pictures(page, qR);
+  check(await box(page, qR).inputValue() === 'Dry' && !(await save(page).isDisabled()), '"Try again" brings the pictures, and the words are still there');
+
+  // ---- 3b. things that change while the physician is reading
+  const back = async (p) => { await p.waitForTimeout(5100); await p.evaluate(() => window.dispatchEvent(new Event('focus'))); };      // coming back to the window (lib/useReturn.ts)
+  await api(`/imaging/${qR}/instances?eye=OD`, { token: tech, raw: picture(311) });
+  await back(page);
+  await card(page, qR).getByText('changed while you were reading').waitFor();
+  check(await card(page, qR).getByTestId('scan-today').locator('img').count() === 2 && await save(page).isDisabled() && await box(page, qR).inputValue() === 'Dry', 'a picture came in and the page refreshed by itself: the words wait until the new picture was looked at');
+  await pictures(page, qR); await page.click('button:has-text("I looked at the new pictures")');
+  check(!(await save(page).isDisabled()), 'and can be saved after that');
+  await page.route('**/api/patients/*/imaging', (x) => x.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"down"}' }));
+  await back(page); await page.getByTestId('imaging').getByRole('alert').first().waitFor();
+  check(await box(page, qR).inputValue() === 'Dry', 'a refresh that fails takes nothing away');
+  await page.unroute('**/api/patients/*/imaging');
+  // somebody else records a read meanwhile: refused, and the typed words are shown, not dropped
+  const other = await apiLogin('provider@demo.example');
+  await api(`/imaging/${qR}`, { method: 'PUT', token: other, body: { interpretation: 'read elsewhere', image_revision: (await api(`/imaging/${qR}`, { token: other })).image_revision } });
+  await save(page).click(); await page.getByTestId('scan-lost').waitFor();
+  check(/OCT macula OD: Not saved/.test(await page.getByTestId('scan-lost').innerText()) && /“Dry”/.test(await page.getByTestId('scan-lost').innerText()) && reads([qR])[qR] === 'read elsewhere', 'read elsewhere meanwhile: refused, with the name of the scan and the words that were typed');
+
+  // ---- 3c. one study with a picture of each eye: every picture says its eye, beside the last picture of that eye
+  const E6 = await visit();
+  const both = (await api(`/patients/${P}/imaging`, { token: tech, body: { kind: 'oct_macula', eye: 'OU', encounter_id: E6, study_at: new Date().toISOString() } })).study_id;
+  for (const eye of ['OS', 'OD']) await api(`/imaging/${both}/instances?eye=${eye}`, { token: tech, raw: picture(eye === 'OD' ? 321 : 331) });
+  await page.goto(`${WEB}/visit?id=${E6}`); await pictures(page, both);
+  const pairs = await card(page, both).locator('.pair').allInnerTexts();
+  check(pairs.length === 2 && /right eye[^]*This visit[^]*right eye/.test(pairs[0]) && !/left eye/.test(pairs[0]) && /left eye[^]*This visit[^]*left eye/.test(pairs[1]) && !/right eye/.test(pairs[1]), 'filed for both eyes: right beside right, left beside left, each named');
+  await box(page, both).fill('typed and not saved');
+  const asked = new Promise((ok) => page.once('dialog', (x) => { ok(x.type()); void x.dismiss(); }));
+  await page.reload({ timeout: 3000 }).catch(() => {});
+  check(await asked === 'beforeunload' && await box(page, both).inputValue() === 'typed and not saved', 'leaving with typed words that are not saved: the browser asks first');
+  await box(page, both).fill('');
 
   // ---- 4. signed without reading them: one row on Tasks, one page, one press
   const E4 = await visit();
@@ -153,9 +188,9 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   // ---- 5. the classic visit screen leads to the same page
   await page.goto(`${WEB}/visit?id=${E3}&view=classic`);
   const [tab] = await Promise.all([page.context().waitForEvent('page'), page.click("text=Read today's scan beside the last one")]);
-  await pictures(tab, qR);
-  check(tab.url().includes(`visit=${E3}`) && await card(tab, qR).locator('img').count() === 2, 'the classic screen opens it too');
-  check(oldR && sql(`SELECT count(*) AS n FROM imaging_reads r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = ${lit(P)}`)[0].n === 7, 'reads recorded in all: 3 + 2 + 2, none by itself');
+  await pictures(tab, qL);
+  check(tab.url().includes(`visit=${E3}`) && await card(tab, qL).locator('img').count() === 2, 'the classic screen opens it too');
+  check(oldR && sql(`SELECT count(*) AS n FROM imaging_reads r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = ${lit(P)}`)[0].n === 8, 'reads recorded in all: 3 + 2 + 1 + 2, none by itself');
   console.log(`\n${count} checks passed`);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
