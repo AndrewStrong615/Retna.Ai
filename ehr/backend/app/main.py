@@ -724,11 +724,14 @@ def context(conn, e) -> dict:
         "LEFT JOIN clinical_findings f ON f.encounter_id = e.encounter_id WHERE e.patient_id = %s "
         "AND e.encounter_id <> %s AND e.status IN ('signed', 'billed') ORDER BY e.date_of_service DESC, "
         "e.signed_at DESC NULLS LAST LIMIT 3", (pid, e["encounter_id"])).fetchall()
-    # Open follow-ups (due, or booked). The one this visit was booked from is marked, so the screen can suggest it;
+    # Open follow-ups (due, or booked). The one this visit was booked from is marked, so the screen can suggest it (also when
+    # the doctor started before the front desk checked the booking in: check_in joins the two; with two bookings today, neither);
     # only the physician's choice at /sign closes any of them.
-    recalls = conn.execute("SELECT r.*, EXISTS (SELECT 1 FROM appointments a WHERE a.recall_id = r.recall_id "
-                           "AND a.encounter_id = %s) AS booked_for_this_visit FROM recalls r WHERE r.patient_id = %s "
-                           "AND r.status IN ('due', 'scheduled') ORDER BY r.due_on", (e["encounter_id"], pid)).fetchall()
+    recalls = conn.execute("WITH b AS (SELECT recall_id, encounter_id FROM appointments WHERE patient_id = %(p)s AND (encounter_id = %(e)s "
+                           "  OR (status = 'scheduled' AND provider_id = %(doc)s AND starts_at::date = %(day)s))) "
+                           "SELECT r.*, EXISTS (SELECT 1 FROM b WHERE b.recall_id = r.recall_id AND (b.encounter_id = %(e)s "
+                           "  OR (SELECT count(*) FROM b) = 1)) AS booked_for_this_visit FROM recalls r WHERE r.patient_id = %(p)s AND r.status IN ('due', 'scheduled') ORDER BY r.due_on",
+                           {"e": e["encounter_id"], "p": pid, "doc": e["provider_id"], "day": e["date_of_service"]}).fetchall()
     tasks = conn.execute("SELECT * FROM tasks WHERE patient_id = %s AND status = 'open' ORDER BY created_at",
                          (pid,)).fetchall()
     elig = conn.execute("SELECT * FROM eligibility_checks WHERE patient_id = %s ORDER BY checked_at DESC LIMIT 1",
@@ -1571,12 +1574,50 @@ def _provider(conn, user, provider_id):
 
 
 @app.post("/appointments", status_code=201)
-def create_appointment(body: AppointmentIn, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
+def create_appointment(body: AppointmentIn, confirm_second: bool = False, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
+    """Book. The patient already has a booking that day -> 409 naming it (confirm_second=true books another one)."""
     _patient_exists(conn, body.patient_id)   # another clinic's patient: 404 (was a foreign-key error, 500)
+    if not confirm_second:
+        same = conn.execute("SELECT a.appointment_id, a.starts_at, a.reason, u.full_name AS provider FROM appointments a "
+                            "JOIN users u ON u.user_id = a.provider_id WHERE a.patient_id = %s AND a.status IN ('scheduled', 'checked-in') "
+                            "AND a.starts_at::date = %s::timestamptz::date ORDER BY a.starts_at",
+                            (body.patient_id, body.starts_at)).fetchall()
+        if same:
+            audit.read(conn, "appointments", same, "appointment_id")
+            raise HTTPException(409, {"message": "This patient already has an appointment that day.", "already_booked": [
+                {**r, "appointment_id": str(r["appointment_id"]), "starts_at": r["starts_at"].isoformat()} for r in same]})
     return conn.execute(
         "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason) "
         "VALUES (current_clinic(), %s, %s, %s, %s) RETURNING *",
         (body.patient_id, _provider(conn, user, body.provider_id), body.starts_at, body.reason)).fetchone()
+
+
+class MoveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    starts_at: dt.datetime
+    provider_id: UUID | None = None   # None: stays with the same doctor
+
+
+@app.post("/appointments/{appointment_id}/move")
+def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
+    """Another time for the same booking: its reason and the follow-up it was booked from stay with it. (Cancelling and
+    booking again typed both a second time and left the follow-up on the to-book list.)"""
+    a = conn.execute("SELECT status, provider_id, starts_at::date < current_date AS past, %s::timestamptz::date < current_date AS to_past, "
+                     "%s::timestamptz::date <> starts_at::date AS other_day FROM appointments WHERE appointment_id = %s FOR UPDATE",
+                     (body.starts_at, body.starts_at, appointment_id)).fetchone()
+    if not a:
+        raise HTTPException(404, "appointment not found")
+    if a["status"] != "scheduled":
+        raise HTTPException(409, f"appointment is {a['status']}")
+    if a["past"]:
+        raise HTTPException(409, "that day is over: first say what became of the appointment (no-show or cancelled), then book the follow-up")
+    if a["to_past"]:
+        raise HTTPException(422, "choose today or a later day")
+    m = conn.execute("UPDATE appointments SET starts_at = %s, provider_id = %s WHERE appointment_id = %s RETURNING *",
+                     (body.starts_at, _provider(conn, user, body.provider_id or a["provider_id"]), appointment_id)).fetchone()
+    if a["other_day"] and m["recall_id"]:   # what the doctors were asked about the old day is over; is the new one too late?
+        _late_booking_over(conn, user, m["recall_id"])
+    return {**m, "late": bool(a["other_day"]) and _booked_late(conn, user, m)}
 
 
 @app.get("/appointments", dependencies=[Depends(auth.require_role(*FRONT))])
@@ -1585,7 +1626,8 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, conn
     appointments with no outcome: never checked in, or checked in but the visit never signed (`note_started`: the
     doctor has to finish it). 12 hours old, so no time zone calls today past."""
     rows = conn.execute(
-        "SELECT a.*, p.first_name, p.last_name, p.dob, el.active AS insurance_active, el.copay, "
+        "SELECT a.*, a.starts_at::date - current_date AS days_away, "   # the clinic's day, not the browser's
+        "p.first_name, p.last_name, p.dob, el.active AS insurance_active, el.copay, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
         "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id) AS note_started "
         "FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
@@ -1600,8 +1642,16 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, conn
 
 
 @app.post("/appointments/{appointment_id}/check-in", dependencies=[Depends(auth.require_role(*FRONT))])
-def check_in(appointment_id: UUID, conn=conn_for):
-    """Front desk: verify insurance, open the visit, hand it to the technician."""
+def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.current_user), conn=conn_for):
+    """Front desk: verify insurance, open the visit, hand it to the technician. Already opened today by the clinical side
+    (the doctor started it as a walk-in, and may have signed it since): the appointment joins that visit, so nobody gets a
+    second chart. If it is signed, 409 `seen_by` asks first: seen=true, that visit was this appointment; seen=false, a new one."""
+    enc = conn.execute(   # locked before the appointment, as everywhere (encounter -> appointment -> recall)
+        "SELECT e.* FROM encounters e JOIN appointments a USING (patient_id, provider_id, clinic_id) WHERE a.appointment_id = %s "
+        "AND (e.status IN ('queued', 'in-progress') OR (e.status IN ('signed', 'billed') AND e.signed_at > a.created_at)) "
+        "AND e.date_of_service = current_date AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.encounter_id = e.encounter_id) "
+        "ORDER BY e.signed_at NULLS FIRST, e.created_at LIMIT 1 FOR UPDATE OF e",
+        (appointment_id,)).fetchone()
     a = conn.execute("SELECT * FROM appointments WHERE appointment_id = %s FOR UPDATE", (appointment_id,)).fetchone()
     if not a:
         raise HTTPException(404, "appointment not found")
@@ -1617,12 +1667,36 @@ def check_in(appointment_id: UUID, conn=conn_for):
         if not elig["active"]:
             _task(conn, a["patient_id"], None, "insurance", "No active coverage found", "NA", "frontdesk",
                   detail=f"{elig['detail'] or 'inactive'}. Update the insurance or set self-pay before checkout.")
-    enc = conn.execute("INSERT INTO encounters (clinic_id, patient_id, provider_id, chief_complaint) "
-                       "VALUES (current_clinic(), %s, %s, %s) RETURNING *",
-                       (a["patient_id"], a["provider_id"], a["reason"])).fetchone()
+    # asked again now that both rows are locked: another appointment may have joined it, or this one moved to another doctor
+    if enc and (enc["provider_id"] != a["provider_id"] or conn.execute(
+            "SELECT 1 FROM appointments WHERE encounter_id = %s", (enc["encounter_id"],)).fetchone()):
+        enc = None
+    if enc and enc["status"] in ("signed", "billed"):
+        if seen is None:
+            by = conn.execute("SELECT full_name FROM users WHERE user_id = %s", (enc["provider_id"],)).fetchone()["full_name"]
+            raise HTTPException(409, {"message": f"{by} has already seen and signed this patient today.", "seen_by": by})
+        enc = enc if seen else None
+    elif seen and not enc:   # answered late: never a new visit for someone who has left
+        raise HTTPException(409, "That visit now belongs to another appointment. Refresh the schedule and look again.")
+    joined = bool(enc)
+    if joined and enc["status"] in ("signed", "billed"):   # as at signing: a follow-up the physician left open is booked again
+        conn.execute("UPDATE recalls SET status = 'due' WHERE recall_id = %s AND status = 'scheduled'", (a["recall_id"],))
+        _late_booking_over(conn, user, a["recall_id"])
+    elif joined:
+        enc = conn.execute("UPDATE encounters SET chief_complaint = coalesce(chief_complaint, %s) WHERE encounter_id = %s RETURNING *",
+                           (a["reason"], enc["encounter_id"])).fetchone()
+    else:
+        by = conn.execute("SELECT full_name, role = 'provider' AND disabled_at IS NULL AS here FROM users WHERE user_id = %s",
+                          (a["provider_id"],)).fetchone()
+        if not by["here"]:   # nobody could sign that visit
+            raise HTTPException(409, {"message": f"{by['full_name']} no longer sees patients here. Choose another doctor, then check in.",
+                                      "doctor_left": True})
+        enc = conn.execute("INSERT INTO encounters (clinic_id, patient_id, provider_id, chief_complaint) "
+                           "VALUES (current_clinic(), %s, %s, %s) RETURNING *",
+                           (a["patient_id"], a["provider_id"], a["reason"])).fetchone()
     conn.execute("UPDATE appointments SET status = 'checked-in', encounter_id = %s WHERE appointment_id = %s",
                  (enc["encounter_id"], appointment_id))
-    return {"encounter": enc, "eligibility": elig}
+    return {"encounter": enc, "eligibility": elig, "joined": joined}
 
 
 class AppointmentStatus(BaseModel):
@@ -1832,10 +1906,10 @@ def _late_booking_over(conn, user, *recall_ids):
 def _booked_late(conn, user, a):
     """True when the physicians were told."""
     r = conn.execute(f"SELECT r.*, e.date_of_service, a.starts_at::date AS day, a.starts_at::date > {LATE_AFTER} AS late FROM appointments a "
-                     "JOIN recalls r USING (recall_id, clinic_id) JOIN encounters e ON e.encounter_id = r.encounter_id WHERE a.appointment_id = %s",
-                     (a["appointment_id"],)).fetchone()
+                     "JOIN recalls r USING (recall_id, clinic_id) JOIN encounters e ON e.encounter_id = r.encounter_id WHERE a.appointment_id = %s "
+                     "AND r.status = 'scheduled' FOR UPDATE OF r", (a["appointment_id"],)).fetchone()
     if not r or not r["late"] or user["role"] == "provider":
-        return False   # not ordered by a physician, in time, or a physician chose the day
+        return False   # not ordered by a physician, already done at another visit, in time, or a physician chose the day
     _task(conn, r["patient_id"], r["encounter_id"], "clinical", f"{LATE}{r['due_on']}): {r['reason'] or 'follow-up'}", None, "provider",
           urgent=(r["due_on"] - r["date_of_service"]).days <= 3,
           detail=f"Booked for {r['day']}. Decide whether the patient can wait until then; if not, ask the front desk for an earlier day.")

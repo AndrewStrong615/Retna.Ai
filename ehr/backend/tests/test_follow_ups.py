@@ -279,6 +279,28 @@ def test_booking_later_than_the_plan_can_wait_tells_the_physicians(env, h):
     assert book(env, h, r["recall_id"], starts_at=SOON(90))["late"] is False and len(told()) == 1
 
 
+def test_moving_a_return_visit_too_late_tells_the_physicians(env, h):
+    c = env["client"]
+    eid, pid, _, body = new_visit(c, h, "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 4 weeks.")
+    assert sign(c, h, eid, body).status_code == 200
+    [r] = desk_list(env, h, pid)
+    appt = book(env, h, r["recall_id"], starts_at=SOON(28))
+    told = lambda: [t["detail"][:21] for t in c.get("/tasks", headers=h["provider"]).json() if t["patient_id"] == pid]
+    move = lambda n: c.post(f"/appointments/{appt['appointment_id']}/move", headers=h["frontdesk"], json={"starts_at": SOON(n)}).json()["late"]
+    assert told() == [] and move(60) and len(told()) == 1
+    first = told()
+    assert not move(60) and told() == first                          # the same day: nothing new to decide
+    assert move(70) and len(told()) == 1 and told() != first         # one question, about the day it is booked for now
+    assert not move(30) and told() == []
+    # done at a walk-in meanwhile: the leftover appointment is no return visit any more
+    eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
+    n = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "Lens OS 2+ NS. Assessment: cataract OS. Plan: observe."}).json()
+    body = {k: n[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
+    assert sign(c, h, eid, {**body, "fulfilled_recalls": [r["recall_id"]]}).status_code == 200
+    before = told()
+    assert not move(200) and told() == before
+
+
 def test_a_physician_who_books_late_is_not_told_so(env, h):
     pid, _, r = signed_plan(env, h)
     assert env["client"].post(f"/recalls/{r['recall_id']}/schedule", headers=h["provider"], json={"starts_at": SOON(500)}).status_code == 201
