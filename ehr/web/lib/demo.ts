@@ -171,7 +171,7 @@ function load(): Db {
   let d: Db | null = null;
   try { const x = JSON.parse(localStorage.getItem(KEY) || ""); if (x.appointments) d = x; } catch { /* first visit */ }
   d ??= empty();
-  const before = d.meta?.days?.length ?? -1;
+  const before = d.treatments ? d.meta?.days?.length ?? -1 : -2;
   seedToday(d); seedTreatments(d);
   if ((d.meta?.days.length ?? 0) !== before) save(d);
   return d;
@@ -243,7 +243,9 @@ function scribe(text: string) {
     const m = medOf(s); if (m) { meds.push(m); continue; }
     if (ORDER.test(s)) { orders.push({ kind: /refer/.test(low) ? "referral" : /oct|photo|field|topograph/.test(low) ? "imaging" : "test", title: s, eye: side ?? "NA" }); continue; }
     if (/inject|avastin|eylea|lucentis|vabysmo/.test(low) && side) {
-      procs.push({ code: "67028", description: "Intravitreal injection", modifiers: [{ OD: "RT", OS: "LT", OU: "50" }[side]] }); continue;
+      const mod = { OD: "RT", OS: "LT", OU: "50" }[side];
+      if (!procs.some((x: any) => x.modifiers[0] === mod)) procs.push({ code: "67028", description: "Intravitreal injection", modifiers: [mod] });
+      continue;
     }
     if (/\boct\b/.test(low)) {
       const nerve = /nerve|rnfl|glaucoma/.test(low);
@@ -282,10 +284,11 @@ const DRUG_NAMES: [string, string][] = [["eylea hd|(?:eylea|aflibercept) 8 ?mg",
   ["avastin", "bevacizumab (Avastin)"], ["bevacizumab", "bevacizumab"], ["lucentis", "ranibizumab (Lucentis)"], ["ranibizumab", "ranibizumab"], ["beovu", "brolucizumab (Beovu)"], ["syfovre", "pegcetacoplan (Syfovre)"],
   ["izervay", "avacincaptad pegol (Izervay)"], ["ozurdex", "dexamethasone implant (Ozurdex)"], ["triamcinolone", "triamcinolone"]];
 const drugsHeard = (text: string) => [...new Set([...text.matchAll(new RegExp(`\\b(?:${DRUG_NAMES.map(([re]) => re).join("|")})\\b`, "gi"))].map((m) => DRUG_NAMES.find(([re]) => new RegExp(`^(?:${re})$`, "i").test(m[0]))![1]))];
-const drugGiven = (text: string, eye: string) => {   // only one drug named at all, in a sentence that says nothing but "given today in this eye"
-  const named = drugsHeard(text), side = eye === "OD" ? "od|right" : "os|left";
-  const plain = new RegExp(`(?:^|[.;\\n]\\s*)(?:we )?(?:injected \\S+(?: hd)?|\\S+(?: hd)? (?:was )?(?:injected|given))(?: in)?(?: the)? (?:${side})(?: eye)?(?: today)?(?: without complications?)?(?=[.;\\n]|$)`, "i").exec(text);
-  return plain && named.length === 1 && drugsHeard(plain[0]).length === 1 && !/\b(sorry|actually|correction|i mean|scratch|not)\b/i.test(text) ? named[0] : null;
+const drugGiven = (text: string, eye: string) => {   // one drug, named once, one injection in the whole text, and that sentence says nothing but "given today in this eye"
+  const named = drugsHeard(text), side = eye === "OD" ? "od|(?:the )?right eye" : "os|(?:the )?left eye";
+  const once = (text.match(/inject|given|received/gi) ?? []).length === 1 && (text.match(new RegExp(`\\b(?:${DRUG_NAMES.map(([re]) => re).join("|")})\\b`, "gi")) ?? []).length === 1;
+  const plain = new RegExp(`(?:^|[.;\\n]\\s*)(?:injected \\S+(?: hd)?|\\S+(?: hd)? (?:was )?(?:injected|given))(?: in)? (?:${side})(?: today)?(?: without complications?)?(?=[.;\\n]|$)`, "i").exec(text);
+  return once && plain && named.length === 1 && !/\b(sorry|actually|correct\w*|i mean|scratch|strike|hold on|wrong|not|no,|used|biosimilar|pavblu|(?:the|high) (?:hd|dose)|\d+ ?mg|cancel\w*|declin\w*|postpon\w*|abort\w*|last visit|history:)(?!\w)/i.test(text.replace(plain[0], " ")) ? named[0] : null;
 };
 const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9/+.%]+/g, " ").trim();
 function sideOf(q: string) {
@@ -318,6 +321,8 @@ function check(b: Row) {
   for (const p of b.procedures)
     if (p.code === "67028" && p.modifiers.filter((m: string) => ["RT", "LT", "50"].includes(m)).length !== 1)
       problems.push(`procedure ${p.code} needs exactly one of -RT / -LT / -50`);
+  const shots = doneToday({ billing: b as any, treatments: null }).filter((t) => t.eye !== "NA").map((t) => `${t.code} is listed twice for the ${t.eye === "OD" ? "right" : "left"} eye`);
+  problems.push(...new Set(shots.filter((x, i) => shots.indexOf(x) !== i).map((x) => `procedure ${x}: remove one of the two`)));
   const codes = new Set([...b.procedures, ...b.diagnostics].map((c: Row) => c.code));
   for (const [pair, msg] of NCCI) if (pair.every((c) => codes.has(c)) && !b.ncci_flags.includes(msg)) b.ncci_flags.push(msg);
   return problems;
@@ -543,6 +548,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (p[0] === "patients") {
       pat(p[1]);
       if (!said(body.name) || !body.done_on) fail("say what was done and when", 422);
+      if (!["OD", "OS", "OU", "NA"].includes(body.eye) || String(body.name).length > 200) fail("which eye?", 422);
+      if (body.done_on < (pat(p[1]).dob ?? "1900-01-01")) fail(`the date ${body.done_on} is before the patient was born: check the year`, 422);
       if (body.done_on > today()) fail("the date is in the future: a treatment is recorded once it was given", 422);
       const rows = (body.eye === "OU" ? ["OD", "OS"] : [body.eye]).map((eye: string) => ({ treatment_id: uid(), patient_id: p[1], encounter_id: null, code: null, name: said(body.name), eye, drug: said(body.drug), lot: said(body.lot),
         done_on: body.done_on, note: said(body.note), source: role, recorded_by_name: by, recorded_at: now() }));
@@ -752,7 +759,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const answers: Record<string, Row> = Object.fromEntries((seen?.answers ?? []).map((a: Row) => [a.med_id, a]));
     const asked = medAsk(onList, medPlan, planText, body.medications ?? []);
     db.findings[p[1]] = { ...db.findings[p[1]], ...Object.fromEntries(Object.entries(body.findings).filter(([, v]) => v != null)) };
-    const given = doneToday({ billing: body.billing, treatments: body.treatments });
+    const given = doneToday({ billing: body.billing, treatments: body.treatments }).map((t) => ({ ...t, drug: t.drug?.trim() || null, lot: t.lot?.trim() || null }));
     for (const t of given) {
       db.treatments!.push({ treatment_id: uid(), patient_id: pid, encounter_id: p[1], ...t, done_on: e.date_of_service, note: null, source: "signed visit", recorded_by_name: "Dr. Demo Provider", recorded_at: now() });
       if (NEEDS_DRUG.includes(t.code) && !t.drug) task(db, pid, p[1], "clinical", drugAsk({ ...t, done_on: e.date_of_service }), t.eye, "technician", null,

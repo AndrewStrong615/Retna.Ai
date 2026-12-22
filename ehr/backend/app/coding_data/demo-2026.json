@@ -5,7 +5,7 @@
   "effective_from": "2026-01-01",
   "effective_to": "2027-12-31",
   "visit_codes": ["92002", "92004", "92012", "92014", "99202", "99203", "99204", "99205", "99212", "99213", "99214", "99215", "99024"],
-  "lateral_procedures": ["67028", "67210", "67228", "66821", "65855", "68200"],
+  "lateral_procedures": ["67028", "67210", "67228", "66821", "65855", "68200", "67515", "67500", "67027", "66761", "66984"],
   "ncci_pairs": [
     {"codes": ["92134", "92250"], "message": "92134 (OCT retina) + 92250 (fundus photo) same day: NCCI pair, usually only one is paid"},
     {"codes": ["92133", "92134"], "message": "92133 (OCT nerve) + 92134 (OCT retina) same day: mutually exclusive"}

@@ -7,7 +7,7 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import auth, db
-from .main import CLINICAL, _patient_exists, app, conn_for
+from .main import CLINICAL, app, conn_for
 from .textcheck import required_text
 from .treatments import Said, ask_title
 
@@ -25,13 +25,21 @@ class TreatmentIn(BaseModel):
 @app.post("/patients/{patient_id}/treatments", status_code=201)
 def add_treatment(patient_id: UUID, body: TreatmentIn, user=Depends(auth.require_role(*CLINICAL)), conn=conn_for):
     """One given elsewhere, or before this system. Today's own treatments come with the signed note, never from here twice."""
-    _patient_exists(conn, patient_id)
+    born = conn.execute("SELECT dob FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (patient_id,)).fetchone()   # two clicks on Save wait for each other
+    if not born:
+        raise HTTPException(404, "patient not found")
     if body.done_on > db.today(conn):
         raise HTTPException(422, "the date is in the future: a treatment is recorded once it was given")
+    if body.done_on < (born["dob"] or dt.date(1900, 1, 1)):
+        raise HTTPException(422, f"the date {body.done_on} is before the patient was born: check the year")
+    eyes = ["OD", "OS"] if body.eye == "OU" else [body.eye]
+    if conn.execute("SELECT 1 FROM treatments WHERE patient_id = %s AND done_on = %s AND eye = ANY(%s) AND lower(name) = lower(%s) AND drug IS NOT DISTINCT FROM %s AND removed_at IS NULL",
+                    (patient_id, body.done_on, eyes, body.name, body.drug)).fetchone():
+        raise HTTPException(409, "this treatment is already on the list")
     return [conn.execute("INSERT INTO treatments (clinic_id, patient_id, name, eye, drug, lot, done_on, note, source, recorded_by) "
                          "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
                          (patient_id, body.name, eye, body.drug, body.lot, body.done_on, body.note, user["role"], user["sub"])).fetchone()
-            for eye in (["OD", "OS"] if body.eye == "OU" else [body.eye])]
+            for eye in eyes]
 
 
 class FillIn(BaseModel):
@@ -75,6 +83,6 @@ def remove_treatment(treatment_id: UUID, body: RemoveTreatment, user=Depends(aut
 
 
 def _asked(conn, user, t, how):
-    """The technician's question about this treatment is answered."""
-    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE encounter_id = %s AND title = %s AND status = 'open'",
+    """The technician's question about this treatment is answered. One question: another treatment with the same words keeps its own."""
+    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE task_id = (SELECT task_id FROM tasks WHERE encounter_id = %s AND title = %s AND status = 'open' LIMIT 1)",
                  (user["sub"], how, t["encounter_id"], ask_title(t)[:300]))

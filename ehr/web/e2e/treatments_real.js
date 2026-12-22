@@ -78,7 +78,9 @@ async function confirmAll(p) {
   await box.locator('button', { hasText: 'Add an earlier one' }).click();
   const before = new Date(Date.now() - 35 * 864e5).toISOString().slice(0, 10);
   await box.locator('[aria-label="Date given"]').fill(before); await box.locator('[aria-label=Drug]').fill('bevacizumab (Avastin)');
-  await box.locator('[aria-label=Note]').fill('Dr. Elsewhere, 3 before'); await box.locator('button', { hasText: 'Save' }).click();
+  await box.locator('[aria-label=Note]').fill('Dr. Elsewhere, 3 before');
+  check(await box.locator('button', { hasText: 'Save' }).isDisabled(), 'no eye is assumed: Save waits until one is picked');
+  await box.locator('[aria-label=Eye]').selectOption('OD'); await box.locator('button', { hasText: 'Save' }).click();
   await box.locator('.item', { hasText: 'Dr. Elsewhere, 3 before' }).waitFor();
   check(JSON.stringify(await chart()) === JSON.stringify(['OD bevacizumab (Avastin)']), 'an earlier injection elsewhere is on the chart');
 
@@ -91,7 +93,8 @@ async function confirmAll(p) {
   await confirmAll(doc);
   await doc.fill('[data-testid=drug-OD]', 'faricimab (Vabysmo)'); await doc.locator('[aria-label^="Lot number"]').fill('LOT-7');
   await shot(doc, 'treatments_visit');
-  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click();
+  check(/faricimab \(Vabysmo\)/.test(await doc.locator('[data-testid=sum-done]').innerText()), 'the signing dialog names the drug once more'); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
   check(/faricimab \(Vabysmo\)[\s\S]*LOT-7/.test(await doc.locator('[data-testid=signed-treatment]').innerText()), 'the signed note names the drug and the lot number');
   check(JSON.stringify(await chart()) === JSON.stringify(['OD faricimab (Vabysmo)', 'OD bevacizumab (Avastin)']), 'and so does the chart');
 
@@ -99,7 +102,8 @@ async function confirmAll(p) {
   const E2 = await visit('Macula subretinal fluid OD. Assessment: wet AMD OD. Injection given OD today. Plan: return in 6 weeks.');
   await doc.goto(`${WEB}/visit?id=${E2}`); await doc.waitForSelector('[data-testid=done-today]'); await confirmAll(doc);
   check(await doc.inputValue('[data-testid=drug-OD]') === '' && /faricimab \(Vabysmo\), as on/.test(await doc.locator('[data-testid=done-today]').innerText()), 'a drug nobody named is left empty, the last one is only offered');
-  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click();
+  check(/drug not said/.test(await doc.locator('[data-testid=sum-done]').innerText()), 'and the signing dialog says that it is missing'); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
   const asked = async () => (await api('/tasks', { token: tech })).filter((x) => x.patient_id === P && /Which drug was given/.test(x.title)).length;
   check(await asked() === 1 && /drug not recorded/.test(await doc.locator('[data-testid=signed-treatment]').innerText()), 'the note says so and a technician is asked');
   await t.goto(`${WEB}/patient?id=${P}`); const row = box.locator('.item', { hasText: 'signed visit' }).first();

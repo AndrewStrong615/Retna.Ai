@@ -33,7 +33,10 @@ def drugs(text, *procedures):
     ("Intravitreal Vabysmo given today, patient tolerated well.", [RT], {"OD": "faricimab (Vabysmo)"}),
     ("Injected Eylea OD today. Injected Avastin OS today.", [RT, LT], {"OD": "aflibercept 2 mg (Eylea)", "OS": "bevacizumab (Avastin)"}),
     ("Injected Lucentis in both eyes.", [BOTH], {"OD": "ranibizumab (Lucentis)", "OS": "ranibizumab (Lucentis)"}),
-    ("Previously on Eylea. Injected Vabysmo OD today.", [RT], {"OD": "faricimab (Vabysmo)"}),
+    ("Here for injection OD. Macula subretinal fluid OD, RPE changes OS. Injected Eylea HD in the right eye today, tolerated well. Return in 6 weeks for injection OD.", [RT],
+     {"OD": "aflibercept 8 mg (Eylea HD)"}),
+    ("Eylea, 8 mg, injected OD today.", [RT], {"OD": "aflibercept 8 mg (Eylea HD)"}),
+    ("Vabysmo was injected in the right eye. Continue Vabysmo OD every 8 weeks.", [RT], {"OD": "faricimab (Vabysmo)"}),
     ("Injected Eylea OD today. Return in 4 weeks, not sooner.", [RT], {"OD": "aflibercept 2 mg (Eylea)"})])
 def test_a_plain_sentence_names_the_drug(text, procedures, want):
     assert drugs(text, *procedures) == want
@@ -44,9 +47,31 @@ def test_a_plain_sentence_names_the_drug(text, procedures, want):
     "Switched from Eylea to Vabysmo, injected OD.", "Injected Eylea OD today. Sorry, Vabysmo.", "Injected Eylea OD today. Actually that was Vabysmo.",
     "Injected Eylea OD today. We used Vabysmo.", "Injected Eylea OD today. The Eylea was not given.", "Plan to inject Eylea OD.", "Was Eylea injected OD?",
     "Injected Eylea or Vabysmo OD.", "Injected Eylea OS today.", "Eylea was not given OD.", "Eylea would be given OD.", "If fluid, Eylea injected OD.", "Injected OD today.",
-    "Injected Eylea OD at the outside clinic.", "Injected Eylea OD today. Injected Vabysmo OD today."])
+    "Injected Eylea OD at the outside clinic.", "Injected Eylea OD today. Injected Vabysmo OD today.", "Previously on Eylea. Injected Vabysmo OD today.",
+    # a strength that does not fit the name, wherever it stands
+    "Injected 8 mg Eylea OD today.", "Injected Eylea OD today, 8 mg, without complication.", "Injected Eylea (8 mg) in the right eye.", "Injected Eylea OD today. It was the 8 mg.", "Injected Eylea OD today. The HD one.",
+    # an earlier injection beside today's
+    "She was given Avastin OD. Fluid is worse. Injected OD today.", "Avastin was given first. Injected OD today.", "Injected Avastin OD 11/10. Injected OD today.", "Injected Eylea OD in 2024.",
+    "Last visit:\nInjected Avastin OD.\nToday:\nInjected OD.", "Interval history:\nEylea given OD.\nPlan:\nInjection OD today.", "Last visit: well.\nInjected Avastin OD.", "Received Eylea OD.",
+    # taken back without a verb, or with a drug named the short way
+    "Injected Eylea OD today. Vabysmo.", "Injected Eylea OD today. Make it Vabysmo.", "Injected Eylea OD today. Hold on, Vabysmo.", "Injected Eylea OD today. We used Pavblu.", "Injected Eylea OD today. Used the biosimilar.",
+    "Injected Eylea OD today. Wrong eye, left.", "Injected Eylea OD today. OS.", "Injected Eylea OD today. Not done.", "Injected Eylea OD today. Injection was aborted.", "Injected Eylea OD today. Postponed.",
+    "Injected Eylea OD today. Return in 6 weeks for Vabysmo OD."])
 def test_anything_less_plain_is_left_for_the_physician(text):
     assert drugs(text, RT) == {"OD": None}
+
+
+def test_one_drug_never_answers_for_two_injections():
+    tenon = P("67515", "RT")
+    assert [r["drug"] for r in t.suggest([RT, tenon], "Injected Eylea OD today. Sub-Tenon Kenalog OD.")] == [None, None]
+    assert [r["drug"] for r in t.suggest([RT, tenon], "Injected Eylea OD today.")] == [None, None]
+    assert drugs("Injected vancomycin OD. Ceftazidime OD.", RT) == {"OD": None}
+    assert drugs("Injected Eylea OD, patient left.", RT, LT) == {"OD": None, "OS": None}
+    assert drugs("Injected Eylea in both eyes. Only the right was given.", RT, LT) == {"OD": None, "OS": None}
+
+
+def test_both_sides_on_one_line_are_two_treatments():
+    assert [r["eye"] for r in t.done([P("66761", "LT", "RT"), P("68761", "E1"), P("0198T")])] == ["OD", "OS", "OS"]
 
 
 def test_one_drug_without_an_eye_is_not_given_to_two_eyes():
@@ -55,7 +80,7 @@ def test_one_drug_without_an_eye_is_not_given_to_two_eyes():
 
 def test_only_surgery_codes_are_treatments_and_a_laser_has_no_drug():
     rows = t.suggest([P("67228", "RT"), P("92020"), P("67028", "RT"), P("67820", "E1")], "PRP OD. Injected Eylea OD today.")
-    assert [(r["name"], r["eye"], r["drug"]) for r in rows] == [("Panretinal laser (PRP)", "OD", None), ("Intravitreal injection", "OD", "aflibercept 2 mg (Eylea)"), ("Procedure 67820", "NA", None)]
+    assert [(r["name"], r["eye"], r["drug"]) for r in rows] == [("Panretinal laser (PRP)", "OD", None), ("Intravitreal injection", "OD", "aflibercept 2 mg (Eylea)"), ("Procedure 67820", "OS", None)]
 
 
 def test_the_drugs_that_were_named_are_the_offered_answers():
@@ -98,6 +123,22 @@ def test_signing_records_the_injection_and_the_next_visit_shows_it(env, h):
         assert "treatments" not in c.get(f"/patients/{pid}", headers=h[role]).json()
 
 
+def test_history_and_todays_injection_are_one_injection(env, h):
+    """The code was drafted twice, once for the sentence about the last one: two injections on the chart and on the claim."""
+    c = env["client"]
+    eid, pid, note, body = new_visit(c, h, "Last Eylea injection OD 6 weeks ago. Injected Vabysmo OD today. Assessment: wet AMD OD. Plan: return 6 weeks.")
+    assert len(note["billing"]["procedures"]) == 1 and [x["drug"] for x in note["treatments"]] == [None]
+    twice = {**body, "billing": {**body["billing"], "procedures": body["billing"]["procedures"] * 2}}
+    r = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json=twice)
+    assert r.status_code == 422 and "listed twice for the right eye" in r.text and rows(env, pid) == []
+
+
+@pytest.mark.parametrize("said", ["Eylea injection OD discussed, patient declined.", "Eylea injection OD postponed to next week.", "She was given Eylea OD. No injection today."])
+def test_an_injection_that_was_only_talked_about_is_asked_about(env, h, said):
+    _, _, note, _ = new_visit(env["client"], h, f"Macula OD subretinal fluid. {said} Assessment: wet AMD OD. Plan: return 6 weeks.")
+    assert not note["billing"]["procedures"] or any(i["code"] == "not_done_today" for i in note["review"]), note["review"]
+
+
 def test_a_planned_injection_is_never_recorded_as_given(env, h):
     c = env["client"]
     _, pid = signed(c, h, "Macula OD dry. Assessment: wet AMD OD. Plan: Eylea injection OD next visit. Return 4 weeks.")
@@ -138,6 +179,8 @@ def test_a_screen_that_never_showed_the_drug_records_none_and_a_technician_fills
     assert c.post(fill, headers=h["technician"], json={"drug": " "}).status_code == 422
     assert c.post(fill, headers=h["technician"], json={"lot": "L1"}).status_code == 200
     assert ask(env, pid)[0]["status"] == "open"                                     # the drug is still unknown
+    told = c.post(f"/tasks/{task['task_id']}/done", headers=h["technician"], json={"resolution": "it was faricimab"})
+    assert told.status_code == 409 and "under Treatments" in told.text and ask(env, pid)[0]["status"] == "open"       # an answer in the task alone is seen by nobody
     assert c.post(fill, headers=h["technician"], json={"drug": "faricimab"}).json()["lot"] == "L1"
     assert (ask(env, pid)[0]["status"], ask(env, pid)[0]["resolution"]) == ("done", "recorded on the chart: faricimab")
     assert c.post(fill, headers=h["provider"], json={"drug": "Eylea"}).status_code == 409   # on record: never overwritten
@@ -168,6 +211,8 @@ def test_earlier_treatments_are_typed_in_and_taken_off_with_a_reason(env, h):
     made = add(c, h, pid, eye="OU", drug="aflibercept", note="elsewhere, 4th injection")
     assert made.status_code == 201 and [m["eye"] for m in made.json()] == ["OD", "OS"]
     assert add(c, h, pid, done_on=str(dt.date.today() + dt.timedelta(days=1))).status_code == 422
+    assert add(c, h, pid, done_on="0026-12-01").status_code == 422                     # a half-typed year
+    assert add(c, h, pid, drug="aflibercept").status_code == 409                      # Save pressed twice
     assert add(c, h, pid, name=" ").status_code == 422 and add(c, h, pid, eye="right").status_code == 422
     assert add(c, h, pid, role="frontdesk").status_code == 403
     mine = next(r for r in rows(env, pid) if r["source"] == "signed visit")

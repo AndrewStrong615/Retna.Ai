@@ -1018,7 +1018,7 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
                                                             "retryable": exc.retryable})
     ms = round((time.perf_counter() - t0) * 1000)
     result.review = scribe.review(result, masked, baseline)
-    problems = scribe.check(result.billing, e["date_of_service"])
+    problems = scribe.check(result.billing, e["date_of_service"]) + scribe.billed_twice(result.billing)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
     alerts = said_risks.alerts(lists, masked, [m.model_dump() for m in result.medications])
     meta = {"model": scribe.label(), "served_by": result._served_by, "simulated": scribe.simulated(),
@@ -1193,7 +1193,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         raise HTTPException(409, {"code": "working_revision_stale", "message": "this visit has a saved working draft "
                                   "you did not review: reload it, then sign", "current_revision": wd["revision"],
                                   "your_revision": body.working_revision})
-    problems = scribe.check(body.billing, dos)
+    problems = scribe.check(body.billing, dos) + scribe.billed_twice(body.billing)
     if problems:
         raise HTTPException(422, {"problems": problems})
     ai = scribe.ScribeResult(**{k: draft["content"][k] for k in scribe.ScribeResult.model_fields if k in draft["content"]})
@@ -1589,6 +1589,8 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
                          ("done" if body.outcome == "done" else "cancelled", user["sub"], said, *key)).fetchone()
     if not t:
         raise HTTPException(409, "task not found, not yours, or already done")
+    if body.outcome == "done" and treatments_mod.drug_unknown(conn, t):
+        raise HTTPException(409, "add the drug on the patient's chart, under Treatments: that closes this task")
     if not body.result_to_read and t["kind"] != "order":
         raise HTTPException(422, "result_to_read is for orders")   # rolls the closing back
     waiting = body.outcome == "waiting"

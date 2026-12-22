@@ -16,6 +16,7 @@ import { useReturn } from "@/lib/useReturn";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { dropDiagnosis, MEASURED, newerChart } from "@/lib/encounter/model";
+import { editProcedure } from "@/lib/encounter/treatments";
 import { LanguageChip } from "@/components/Language";
 import { saidNone } from "@/components/ChartLists";
 import { ImagingPanel } from "@/components/Imaging";
@@ -625,9 +626,9 @@ export default function Visit() {
                 <tr><td><b>{note.billing.visit_code.code}</b></td><td>{note.billing.visit_code.description}</td><td>visit</td><td /></tr>
                 {note.billing.procedures.map((p, i) => (
                   <tr key={"p" + i}><td><b>{p.code}</b></td><td>{p.description}</td>
-                    <td><select value={p.modifiers[0] ?? ""} aria-label="Laterality" onChange={(e) => upd((n) => ({ ...n, billing: { ...n.billing, procedures: n.billing.procedures.map((x, j) => j === i ? { ...x, modifiers: e.target.value ? [e.target.value] : [] } : x) } }))}>
+                    <td><select value={p.modifiers[0] ?? ""} aria-label="Laterality" onChange={(e) => upd((n) => editProcedure(n as any, i, e.target.value ? [e.target.value] : []) as any)}>
                       <option value="">no modifier</option><option value="RT">-RT</option><option value="LT">-LT</option><option value="50">-50</option></select></td>
-                    <td><button className="link" onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, procedures: n.billing.procedures.filter((_, j) => j !== i) } }))}>Remove</button></td></tr>))}
+                    <td><button className="link" onClick={() => upd((n) => editProcedure(n as any, i, null) as any)}>Remove</button></td></tr>))}
                 {note.billing.diagnostics.map((d, i) => (
                   <tr key={"d" + i}><td><b>{d.code}</b></td><td>{d.description}</td><td>imaging</td>
                     <td><button className="link" onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, diagnostics: n.billing.diagnostics.filter((_, j) => j !== i) } }))}>Remove</button></td></tr>))}

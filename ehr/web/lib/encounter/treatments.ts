@@ -7,24 +7,36 @@ export type Done = Detail & { name: string };
 export type Given = { treatment_id: string; encounter_id: string | null; name: string; eye: string; drug: string | null; lot: string | null; done_on: string; note: string | null;
   source: string; recorded_by_name?: string; filled_at?: string | null; removed_at?: string | null; removed_by_name?: string; removed_reason?: string | null; va?: string | null; iop?: number | null };
 
-const SURGERY = /^(6[5-8]\d{3}|0\d{3}T)$/, SIDES: Record<string, string[]> = { RT: ["OD"], LT: ["OS"], "50": ["OD", "OS"] };
-export const NEEDS_DRUG = ["67028", "68200", "67515"];
+const SURGERY = /^(6[5-8]\d{3}|0253T|0449T|0465T|0671T)$/, SIDES: Record<string, string[]> = { RT: ["OD"], LT: ["OS"], "50": ["OD", "OS"], E1: ["OS"], E2: ["OS"], E3: ["OD"], E4: ["OD"] };
+export const NEEDS_DRUG = ["67028", "68200", "67515", "67500", "67027", "0465T"];
 export const EYE_WORDS: Record<string, string> = { OD: "Right eye", OS: "Left eye", NA: "No eye recorded" };
 
-export function doneToday(n: Pick<Note, "billing" | "treatments">): Done[] {
-  const lines: [Code, string][] = n.billing.procedures.filter((p) => SURGERY.test(p.code))
-    .flatMap((p) => (SIDES[p.modifiers.find((m) => SIDES[m]) ?? ""] ?? ["NA"]).map((eye): [Code, string] => [p, eye]));
-  return lines.map(([p, eye]) => {
-    const mine = (n.treatments ?? []).filter((d) => d.code === p.code);
-    // the side was corrected: the one injection of the note keeps its drug
-    const d = mine.find((x) => x.eye === eye) ?? (mine.length === 1 && lines.filter(([q]) => q.code === p.code).length === 1 ? mine[0] : null);
-    return { code: p.code, eye, name: p.description || p.code, drug: d?.drug ?? null, lot: d?.lot ?? null };
-  });
+type Src = Pick<Note, "billing" | "treatments">;
+const eyesOf = (p: Code) => { const e = [...new Set(p.modifiers.flatMap((m) => SIDES[m] ?? []))].sort(); return e.length ? e : ["NA"]; };
+function lines(n: Src): (Done & { at: number })[] {
+  const left = [...(n.treatments ?? [])];                    // two lines alike take the first and the second answer, as the server does
+  return n.billing.procedures.flatMap((p, at) => (SURGERY.test(p.code) ? eyesOf(p) : []).map((eye) => {
+    const i = left.findIndex((d) => d.code === p.code && d.eye === eye), d = i < 0 ? null : left.splice(i, 1)[0];
+    return { at, code: p.code, eye, name: p.description || p.code, drug: d?.drug ?? null, lot: d?.lot ?? null };
+  }));
+}
+export const doneToday = (n: Src): Done[] => lines(n).map(({ at: _, ...r }) => r);
+// The physician corrects the side of line i, or removes it (null). The drug belongs to the line: it moves with a corrected side, goes with a removed line,
+// and never turns up on another one.
+export function editProcedure<T extends Src>(n: T, i: number, modifiers: string[] | null): T {
+  const old = lines(n), mine = old.filter((r) => r.at === i), p = n.billing.procedures[i];
+  const moved: Done[] = modifiers && SURGERY.test(p.code) ? eyesOf({ ...p, modifiers }).map((eye, _, all) => {
+    const d = mine.find((r) => r.eye === eye) ?? (mine.length === 1 && all.length === 1 ? mine[0] : null);
+    return { code: p.code, eye, name: "", drug: d?.drug ?? null, lot: d?.lot ?? null };
+  }) : [];
+  return { ...n, treatments: details([...old.filter((r) => r.at < i), ...moved, ...old.filter((r) => r.at > i)]),
+    billing: { ...n.billing, procedures: n.billing.procedures.flatMap((x, j) => (j !== i ? [x] : modifiers ? [{ ...x, modifiers }] : [])) } };
 }
 export const details = (rows: Done[]): Detail[] => rows.map(({ code, eye, drug, lot }) => ({ code, eye, drug: drug || null, lot: lot || null }));
 
-export const isInjection = (t: { name: string }) => /^intravitreal injection/i.test(t.name);
-export const what = (t: Pick<Given, "name" | "drug">) => (t.drug ? (isInjection(t) ? t.drug : `${t.name}, ${t.drug}`) : isInjection(t) ? `${t.name}, drug not recorded` : t.name);
+// typed names count too ("Avastin injection"); an injection beside or behind the eye is another matter
+export const isInjection = (t: { name: string }) => /inject/i.test(t.name) && !/subconj|sub-?\s?tenon|retrobulbar|peribulbar|periocular|lid|botox/i.test(t.name);
+export const what = (t: Pick<Given, "name" | "drug">) => (t.drug ? (/^intravitreal injection$/i.test(t.name) ? t.drug : `${t.name}, ${t.drug}`) : isInjection(t) ? `${t.name}, drug not recorded` : t.name);
 const at = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
 export const daysBetween = (a: string, b: string) => Math.round((at(b) - at(a)) / 864e5);
 export function span(days: number): string {

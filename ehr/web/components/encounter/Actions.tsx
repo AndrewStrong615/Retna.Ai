@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal";
 import { dialogOpen, setBusy } from "@/lib/keys";
+import { doneToday, NEEDS_DRUG } from "@/lib/encounter/treatments";
 import { EyeB } from "./Header";
 import { medList, type MedList } from "@/lib/encounter/adapter";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
@@ -156,6 +157,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
                   {!settled && <span className="muted small">No answer: staff will ask you.</span>}</div></div>}
             </dd></>}
             {n.orders.length > 0 && <><dt>Orders</dt><dd>{n.orders.map((o, i) => <div key={i}>{o.title} {o.eye && o.eye !== "NA" && <EyeB eye={o.eye} />}</div>)}</dd></>}
+            {doneToday(n).length > 0 && <><dt>Done today</dt><dd data-testid="sum-done">{doneToday(n).map((t, i) => <div key={i}>{t.name} {t.eye !== "NA" && <EyeB eye={t.eye} />} {t.drug ? <b>{t.drug}</b> : NEEDS_DRUG.includes(t.code) && <span className="warn">drug not said: a technician will be asked</span>}</div>)}</dd></>}
             <dt>Follow-up</dt><dd>{n.follow_up || <span className="muted">none set</span>}{fu.length > 0 && <div className="muted small">Completes: {fu.map((x: any) => x.reason || "follow-up").join(", ")}</div>}</dd>
             <dt>Visit code</dt><dd><b className="code">{n.billing.visit_code.code}</b>{n.billing.procedures.length > 0 && <> · {n.billing.procedures.map((p) => p.code + (p.modifiers.length ? "-" + p.modifiers.join("-") : "")).join(", ")}</>}</dd>
           </dl>
