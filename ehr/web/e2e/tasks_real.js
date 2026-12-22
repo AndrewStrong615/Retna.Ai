@@ -156,7 +156,7 @@ async function login(email) {   // secret read from the test database: another s
     await page.goto(WEB + '/patient?id=' + p.patient_id);
     await page.getByText('Patient declined').waitFor();
     const chart = await page.locator('main').innerText();
-    check(!chart.includes('Problems / diagnoses') && chart.includes('Faxed to Dr. Lee') && chart.includes("Your role does not see this patient's notes, problems, imaging, claims."), "the front desk's chart opens and says what it leaves out");
+    check(!chart.includes('Problems / diagnoses') && chart.includes('Faxed to Dr. Lee') && chart.includes("Your role does not see this patient's notes, problems, treatments, imaging, claims."), "the front desk's chart opens and says what it leaves out");
     await page.screenshot({ path: `${SHOTS}/tasks_3_chart.png` });
     check(errs.length === 0, 'no page errors ' + errs.join('; '));
     console.log('PASS');

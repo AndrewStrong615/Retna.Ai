@@ -146,7 +146,7 @@ jobs:
           - { group: workspace signing, workspace: '1', scripts: encounter_readiness_real.js encounter_a11y.js nextcard_real.js worklist_race_real.js }
           - { group: workspace drafts, workspace: '1', scripts: encounter_combined.js }
           # so is the listening mode: the real API, then a server that has it off, then the page's own stand-in
-          - { group: listening, workspace: '1', ambient: '1', api: '1', scripts: ambient_stack_real.js chart_real.js }
+          - { group: listening, workspace: '1', ambient: '1', api: '1', scripts: ambient_stack_real.js chart_real.js treatments_real.js }
           - { group: listening off, workspace: '1', ambient: '1', scripts: ambient_http_contract.js }
           - { group: listening screen, workspace: '1', ambient: '1', adapter: test-mock, scripts: ambient_real.js }
     services:

@@ -13,6 +13,8 @@ import { addDictated, dropDiagnosis, addLabel, NOT_IN_DRAFT, EXAM, isEmpty, KIND
 import { icdFormatOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { day, EYE } from "@/components/Shell";
+import { DoneToday } from "@/components/Treatments";
+import { editProcedure } from "@/lib/encounter/treatments";
 import { EyeB } from "./Header";
 
 type E = ReturnType<typeof useEncounter>;
@@ -100,6 +102,8 @@ export function NoteColumn({ w }: { w: E }) {
             <span>{r.reason || "follow-up"} <span className="src">due {day(r.due_on)}</span> · Completed by this visit</span></label>)}</div>}
       </section>
 
+      <DoneToday note={note} upd={upd} editable={editable} past={w.enc?.context?.treatments} />
+
       <details ref={codesRef} className={"sec extras" + (billingBlocked ? " need" : "")} id="extras" data-testid="codes" open={codesOpen} onToggle={(e) => setCodesOpen((e.target as HTMLDetailsElement).open)}>
         <summary><span className="sumt">Codes, orders and prescriptions</span>
           <span className="sumv">{codeLine || "no codes"}{note.medications.length ? ` · ${note.medications.length} Rx` : ""}{note.orders.length ? ` · ${note.orders.length} order${note.orders.length > 1 ? "s" : ""}` : ""}</span>
@@ -126,10 +130,10 @@ export function NoteColumn({ w }: { w: E }) {
         <table className="codes"><tbody>
           <tr><td className="code">{note.billing.visit_code.code}</td><td>{note.billing.visit_code.description}</td><td className="muted">visit</td><td /></tr>
           {note.billing.procedures.map((p, i) => <tr key={"p" + i}><td className="code">{p.code}</td><td>{p.description}</td>
-            <td><select id={`proc-side-${i}`} value={sideValue(p.modifiers)} aria-label={`Laterality modifier for ${p.code}, line ${i + 1}`} disabled={!editable} onChange={(e) => upd((n) => ({ ...n, billing: { ...n.billing, procedures: n.billing.procedures.map((x, j) => j === i ? { ...x, modifiers: e.target.value ? [e.target.value] : [] } : x) } }))}>
+            <td><select id={`proc-side-${i}`} value={sideValue(p.modifiers)} aria-label={`Laterality modifier for ${p.code}, line ${i + 1}`} disabled={!editable} onChange={(e) => upd((n) => editProcedure(n, i, e.target.value ? [e.target.value] : []))}>
               <option value="">no modifier</option><option value="RT">-RT</option><option value="LT">-LT</option><option value="50">-50</option>
                 {sideValue(p.modifiers) === "mixed" && <option value="mixed" disabled>{p.modifiers.map((m) => "-" + m).join(" ")} (choose one)</option>}</select></td>
-            <td><button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, procedures: n.billing.procedures.filter((_, j) => j !== i) } }))}>Remove</button></td></tr>)}
+            <td><button className="link" disabled={!editable} onClick={() => upd((n) => editProcedure(n, i, null))}>Remove</button></td></tr>)}
           {note.billing.diagnostics.map((d, i) => <tr key={"d" + i}><td className="code">{d.code}</td><td>{d.description}</td><td className="muted">imaging</td>
             <td><button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, diagnostics: n.billing.diagnostics.filter((_, j) => j !== i) } }))}>Remove</button></td></tr>)}
         </tbody></table>

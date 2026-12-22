@@ -24,6 +24,7 @@ import re
 
 from .order_details import order_due
 from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, logsafe, med_list, problem_list, said_risks, scribe, scribe_review, signing, storage, worker, x12
+from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text
 
@@ -486,6 +487,7 @@ def _chart(conn, patient_id, queue_role=None):
                 "signed_at FROM encounters WHERE patient_id = %s ORDER BY date_of_service DESC"), "encounter_id"),
             **{n: (lambda n=n: chart_list(conn, patient_id, n)) for n in LISTS},
             "asked": lambda: asked(conn, patient_id),
+            "treatments": lambda: treatments_mod.history(conn, patient_id, removed=True),
             "appointments": lambda: audit.read(conn, "appointments", q(
                 "SELECT * FROM appointments WHERE patient_id = %s ORDER BY starts_at DESC"), "appointment_id"),
             "eligibility": lambda: audit.read(conn, "eligibility_checks", q(
@@ -922,7 +924,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "asked": asked(conn, pid), "previous": prev, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig,
+    return {**lists, "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig,
             "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
@@ -1016,13 +1018,14 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
                                                             "retryable": exc.retryable})
     ms = round((time.perf_counter() - t0) * 1000)
     result.review = scribe.review(result, masked, baseline)
-    problems = scribe.check(result.billing, e["date_of_service"])
+    problems = scribe.check(result.billing, e["date_of_service"]) + treatments_mod.billed_twice(result.billing.procedures)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
     alerts = said_risks.alerts(lists, masked, [m.model_dump() for m in result.medications])
     meta = {"model": scribe.label(), "served_by": result._served_by, "simulated": scribe.simulated(),
             "prompt_version": scribe.PROMPT_VERSION, "structuring_ms": ms}
     out = {**result.model_dump(), "problems": problems, "alerts": alerts,
-           "total_charges": scribe.total_charges(result.billing, e["date_of_service"]), **meta}
+           "total_charges": scribe.total_charges(result.billing, e["date_of_service"]),
+           "drugs_heard": treatments_mod.heard(masked), **meta}
     if provisional:
         return {"sent_to_llm": masked, "baseline": baseline, "provisional": True, "draft_version": None, **out}
     # Only now, for the short write, take the encounter lock (same order as sign and physician-draft saves) and look
@@ -1143,6 +1146,7 @@ class SignIn(BaseModel):
     orders: list[scribe.Order] = []
     medications: list[scribe.MedDraft] = []
     follow_up: str | None = Field(None, max_length=500)
+    treatments: list[treatments_mod.Detail] | None = Field(None, max_length=40)   # the drug of each procedure done; None: this client did not show it
     working_revision: int | None = Field(None, ge=1)   # the saved working draft (physician-draft) this signature is based on
     acknowledgements: list[Ack] = Field([], max_length=200)   # value-bound confirmations (see review_protocol.py)
     acknowledged: list[str] = Field([], max_length=200)   # OLD protocol: bare ids; refused unless EHR_LEGACY_UNBOUND_ACK=1 (and then only without a working draft)
@@ -1189,7 +1193,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         raise HTTPException(409, {"code": "working_revision_stale", "message": "this visit has a saved working draft "
                                   "you did not review: reload it, then sign", "current_revision": wd["revision"],
                                   "your_revision": body.working_revision})
-    problems = scribe.check(body.billing, dos)
+    problems = scribe.check(body.billing, dos) + treatments_mod.billed_twice(body.billing.procedures)
     if problems:
         raise HTTPException(422, {"problems": problems})
     ai = scribe.ScribeResult(**{k: draft["content"][k] for k in scribe.ScribeResult.model_fields if k in draft["content"]})
@@ -1259,6 +1263,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         else conn.execute("SELECT max(version) + 1 AS v FROM notes WHERE encounter_id = %s", (encounter_id,)).fetchone()["v"]
     res = coding.resource(dos)
     ai_billing = ai.billing
+    given = treatments_mod.record(conn, user, pid, encounter_id, dos, body.billing.procedures, body.treatments,
+                                  lambda kind, title, eye, role, detail: _task(conn, pid, encounter_id, kind, title, eye, role, detail=detail))
     content = {"findings": {k: (str(v) if isinstance(v, (dt.datetime, dt.date)) else v) for k, v in signed.items()
                             if k not in ("encounter_id", "clinic_id", "updated_at") and v is not None},
                "provenance": r["provenance"], "corrections": r["corrections"],
@@ -1269,7 +1275,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                "medication_list": {"changed": [{"from": med_list.label(c["old"]), "to": med_list.label(c["line"])} for c in med_plan if c["old"]],
                                    "stopped": [{"was": med_list.label(m), "eye": eye} for m, eye in stopped],
                                    "unanswered": [med_list.label(q["row"]) for q in unanswered], "unclear": unclear},
-               "recalls_fulfilled": [str(x) for x in fulfilled],
+               "treatments": given, "recalls_fulfilled": [str(x) for x in fulfilled],
                "changed_from_draft": {
                    "codes": signing.list_diff([ai_billing.visit_code] + ai_billing.procedures + ai_billing.diagnostics
                                               + ai_billing.icd10_codes, [body.billing.visit_code] + body.billing.procedures
@@ -1585,6 +1591,8 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
                          ("done" if body.outcome == "done" else "cancelled", user["sub"], said, *key)).fetchone()
     if not t:
         raise HTTPException(409, "task not found, not yours, or already done")
+    if body.outcome == "done" and treatments_mod.drug_unknown(conn, t):
+        raise HTTPException(409, "add the drug on the patient's chart, under Treatments: that closes this task")
     if not body.result_to_read and t["kind"] != "order":
         raise HTTPException(422, "result_to_read is for orders")   # rolls the closing back
     waiting = body.outcome == "waiting"
@@ -2257,6 +2265,7 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
 
 # Imaging Center (Phase 2A): its routes live in app/imaging.py, which registers them on `app` and uses conn_for above.
 from . import imaging  # noqa: E402,F401
+from . import treatment_routes  # noqa: E402,F401   # Injections and lasers given, per eye (migration 038)
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
 from . import payments  # noqa: E402,F401   # What patients owe and paid (migration 023)

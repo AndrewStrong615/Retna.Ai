@@ -34,6 +34,9 @@ POLICY = {
     ("POST", "/problems/{problem_id}/end"): CLIN,
     ("POST", "/medications/{med_id}/stop"): CLIN,
     ("POST", "/patients/{patient_id}/problems"): CLIN,
+    ("POST", "/patients/{patient_id}/treatments"): CLIN,             # injections and lasers: test_treatments
+    ("POST", "/treatments/{treatment_id}/fill"): CLIN,
+    ("POST", "/treatments/{treatment_id}/remove"): CLIN,             # one of a signed note: provider only
     ("POST", "/encounters"): CLIN,
     ("POST", "/encounters/{encounter_id}/intake-done"): {"technician", "provider"},
     ("GET", "/encounters"): CLIN,
@@ -125,7 +128,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id", "treatment_id")})
 
 
 @pytest.fixture(scope="module")
@@ -189,12 +192,13 @@ def other(env, heads):
     task = c.get("/tasks", headers=h["technician"]).json()[0]
     w.redis_client = w_redis
     problem = c.post(f"/patients/{pid}/problems", headers=h["technician"], json={"description": "Asthma"}).json()
+    treatment = c.post(f"/patients/{pid}/treatments", headers=h["technician"], json={"name": "Intravitreal injection", "eye": "OD", "done_on": "2025-03-01"}).json()[0]
     return {"patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
             "session_id": jwt_claims(h["provider"])["sid"], "instance_id": img["instance_id"],
-            "payment_id": payment["payment_id"]}
+            "payment_id": payment["payment_id"], "treatment_id": treatment["treatment_id"]}
 
 
 def jwt_claims(heads):
@@ -229,6 +233,9 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/medications"): {"name": "timolol"},
         ("POST", "/patients/{patient_id}/asked"): {"list": "allergies", "shown": []},
         ("POST", "/patients/{patient_id}/problems"): {"description": "x"},
+        ("POST", "/patients/{patient_id}/treatments"): {"name": "Intravitreal injection", "eye": "OD", "done_on": "2025-01-02"},
+        ("POST", "/treatments/{treatment_id}/fill"): {"drug": "faricimab"},
+        ("POST", "/treatments/{treatment_id}/remove"): {"reason": "entered in error"},
         ("PUT", "/encounters/{encounter_id}/findings"): {"iop_od": 12},
         ("POST", "/encounters/{encounter_id}/process"): {"transcript": "Lens OS clear."},
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},

@@ -451,8 +451,9 @@ def _mock(text):
             orders.append(Order(kind=kind, title=s, eye=side or "NA"))
             continue
         if re.search(r"inject|avastin|eylea|lucentis|vabysmo", low) and side:
-            procs.append(Code(code="67028", description="Intravitreal injection",
-                              modifiers=[{"OD": "RT", "OS": "LT", "OU": "50"}[side]]))
+            shot = Code(code="67028", description="Intravitreal injection", modifiers=[{"OD": "RT", "OS": "LT", "OU": "50"}[side]])
+            if shot not in procs:
+                procs.append(shot)
             continue
         if re.search(r"\boct\b", low):
             nerve = re.search(r"nerve|rnfl|glaucoma", low)

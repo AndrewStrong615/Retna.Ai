@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { EXAM, MEASURED } from "@/lib/encounter/model";
 import { EYE } from "@/components/Shell";
+import { SignedTreatments } from "@/components/Treatments";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 
 export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
@@ -15,6 +16,7 @@ export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
       <table><tbody>{[...MEASURED, ...EXAM].map(([k, label]) => ((f[`${k}_od`] ?? "") !== "" || (f[`${k}_os`] ?? "") !== "") && <tr key={k}><td>{label}</td><td>{f[`${k}_od`] ?? ""}</td><td>{f[`${k}_os`] ?? ""}</td></tr>)}</tbody></table>
       {f.assessment_text && <p><b>Assessment:</b> {f.assessment_text}</p>}
       {f.plan_text && <p><b>Plan:</b> {f.plan_text}</p>}
+      <SignedTreatments list={note?.content?.treatments} rows={enc.context?.treatments} encounterId={enc.encounter_id} />
       {note?.content?.medications?.map((m: any, i: number) => <div key={i} className="item">Rx: {m.name} {EYE(m.eye)} {m.sig}</div>)}
       {note?.content?.orders?.map((o: any, i: number) => <div key={i} className="item">Order: {o.title}</div>)}
       {(enc.notes ?? []).filter((n: any) => n.kind === "amendment").map((n: any) => <div key={n.note_id} className="banner2 warn"><span><b>Amendment v{n.version}</b> {new Date(n.created_at).toLocaleString()}: {n.content.text}</span></div>)}

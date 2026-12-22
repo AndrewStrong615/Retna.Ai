@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import audit, auth, deid, review_protocol, said_risks, scribe
 from .main import app, conn_for
+from .treatments import Detail
 
 DECISIONS = Literal["confirm", "correct", "remove"]
 
@@ -33,6 +34,7 @@ class DraftContent(BaseModel):
     medications: list[scribe.MedDraft] = []
     follow_up: str | None = Field(None, max_length=500)
     fulfilled_recalls: list[UUID] = Field([], max_length=20)
+    treatments: list[Detail] | None = Field(None, max_length=40)
 
 
 class Decision(BaseModel):
