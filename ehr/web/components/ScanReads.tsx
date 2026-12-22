@@ -92,7 +92,7 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
       <div className="savebar">
         <button className="primary" onClick={save} disabled={busy || !ready.length} data-testid="save-reads">{busy ? "Saving…" : ready.length ? `Save ${plural(ready.length, "read")}` : "Save reads"}</button>
         <span className="muted sm" role="status" data-testid="scan-msg">{msg && <b className="ok">{msg} </b>}{loading > 0 ? "Pictures are still loading. " : ""}
-          {ready.length ? `Look at the pictures, then save. A saved read cannot be edited${late ? ", gets today's date and does not change the signed note" : ""}.` : loading ? "" : "Nothing to save yet."}
+          {ready.length ? "Look at the pictures, then save. " : loading ? "" : "Nothing to save yet. "}A saved read cannot be edited{late ? ", gets today's date and does not change the signed note" : ""}.
           {rows.length > ready.length + loading && ready.length > 0 ? ` ${plural(rows.length - ready.length - loading, "scan")} without words ${rows.length - ready.length - loading === 1 ? "stays" : "stay"} unread.` : ""}</span>
       </div>
     </div>);
