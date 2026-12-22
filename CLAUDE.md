@@ -626,6 +626,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   both to the right eye before); an eye named earlier that no value took is compared too, so doubt asks. HM/CF/LP/NLP, spoken or as letters, are compared
   (LP and CF only next to an eye or vision word). Ambient: they, "twenty two hundred" and a 20/x in a completely plain statement (`grounding.PLAIN_VA`,
   a whitelist) are supported; `safety.PAST_TIME` still reads "20/40" as a date on purpose (20/11 may be one). `tests/test_acuity_words.py`.
+  Lost answer to `/sign` (2026-12-22): no answer or a 5xx = the screen asks the server (`adapter.afterLostAnswer`) and says signed, still open, or "not known
+  yet"; never "not signed" on its own guess. Both visit pages; `ehr/web/e2e/lost_answer_real.js`. An imaging order filed without an eye is asked about
+  whenever its words name any eye ("right eye, sorry, left eye" too).
   Clinic day (2026-12-22, migration 024): `clinics.time_zone` (Area/City, required for a new clinic; existing ones stay UTC until set). `db.scoped` sets the
   transaction's TimeZone from it, so SQL `current_date` / `::date` are the clinic's day; in Python use `db.today(conn)`, never `dt.date.today()`. Before, a
   visit after 6 pm in Chicago got tomorrow's date of service, on the claim too. Tests' demo clinics are UTC (`tests/conftest.py`). `tests/test_clinic_day.py`.
@@ -640,7 +643,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   `released` (migration 030): a study whose last image is gone no longer holds its DICOM/accession numbers, so the file can be filed for the right patient.
   Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
   /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
-  from the visit date, not a late signature. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.
+  from the visit date, not a late signature. Visits of a physician who can no longer sign (disabled, or another role) are on every physician's list
+  (`physician_gone`); they may only cancel them, never sign in their place. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.
   Cancelled visits (2026-12-22, migration 019): `POST /encounters/{id}/cancel` (the visit's physician, reason required) sets
   status 'cancelled': final, off every list, kept in the chart, never signed or billed; nothing can be added (triggers
   `a_not_cancelled`). 409 `has_content` names what the visit holds until the physician has seen it (`seen`). Refused during a

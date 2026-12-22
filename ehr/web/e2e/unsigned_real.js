@@ -96,5 +96,18 @@ async function apiLogin(seeded) {
   await page.goto(WEB + '/visit?id=' + M); await page.waitForSelector('[data-testid=cancelled-visit]');
   check(/Duplicate visit/.test(await page.innerText('[data-testid=cancelled-visit]')) && await page.locator('[data-testid=cancel-open], button:has-text("Add amendment")').count() === 0, 'the visit itself still opens, read-only, with the reason');
   if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT.replace('.png', '-cancelled.png'), fullPage: true });
+
+  // the physician of a visit has left the clinic: the others see it, and can only cancel it
+  const G = (await api('/encounters', { token: prov, body: { patient_id: P.patient_id, chief_complaint: 'left behind' } })).encounter_id;
+  execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `WITH g AS (INSERT INTO users (clinic_id, email, full_name, role, password_hash, disabled_at)
+    SELECT clinic_id, 'gone-' || gen_random_uuid(), 'Dr. Gone', 'provider', 'x', now() FROM users WHERE email = 'provider@demo.example' RETURNING user_id)
+    UPDATE encounters SET date_of_service = current_date - 1, provider_id = (SELECT user_id FROM g) WHERE encounter_id = ${lit(G)}`]);
+  await page.goto(WEB + '/worklist');
+  const left = page.locator('[data-testid=unsigned-row]', { hasText: 'left behind' }); await left.waitFor();
+  check(/Dr. Gone can no longer sign: you can only cancel it/.test(await left.innerText()), 'a visit of a physician who left is listed for the others, with that name');
+  if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT.replace('.png', '-gone.png') });
+  await left.click(); await page.click('[data-testid=cancel-open]'); await page.click('button:has-text("Patient was not seen")'); await page.click('[data-testid=cancel-confirm]');
+  await page.waitForURL((u) => u.pathname.startsWith('/worklist')); await page.waitForTimeout(1500);
+  check(await left.count() === 0, 'cancelled with a reason, it is gone');
   await browser.close(); console.log(`${count} checks passed`);
 })().catch((e) => { console.error(e); process.exit(1); });
