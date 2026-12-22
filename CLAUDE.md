@@ -603,7 +603,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   stays the same. Loss = per-cell cross-entropy + Dice. `prepare --src <DDR>/lesion_segmentation --dst D` (photos
   through preprocess.py's own steps, each mask cut with its photo's box: `preprocess.black_border_box`; a cell is
   lesion if ANY lesion pixel falls in it), `train --run R --data D --out O` (best epoch = mean average precision on
-  the validation part; mark cutoffs = best F1 there; run again after an interruption and it continues), `eval --head O
+  the validation part; mark cutoffs = best F1 there; run again after an interruption and it continues; `--quality-mix S` =
+  made-up camera faults on a share of each training batch, off by default: tried 2026-12-22, did not help), `eval --head O
   --data D --split val|test` (test ONCE, a second time refused; per kind: average precision over cells, photo-level
   AUC, "pointing" = the strongest cell within one cell of a true lesion; and against the Grad-CAM heat map on its own
   16 x 16 grid: does the strongest spot hold a lesion), `show` (validation photos: photo | graders | head), `check`
@@ -1438,6 +1439,18 @@ cotton-wool spots) and a few microaneurysm cells on 16 of 20. So on rig photos H
 visual aid; SE and MA marks are not trustworthy yet (next: teach the head the rig's glare with rig_sim.py, as rig1
 learned it). Simulated rig only; no real print yet. Not on the Aetheris screen yet. Disc and macula marks need other
 data (IDRiD localization, REFUGE). Files: `/mnt/project-files/poi1_2026-12-22/` (head, results, sheets, bundle files).
+Glare follow-up (same day; the 40 rig frames are DEVELOPMENT frames for the marks from here on, since they were
+looked at). Rule set before the run: a second head replaces the first if DDR validation mean AP is not more than
+0.02 lower AND soft-exudate marks appear on fewer not-referable rig prints. `lesion_head.py train --quality-mix 0.5`
+(half of every training batch gets one of quality_mix.py's made-up camera faults, lesion maps unchanged; poi2):
+DDR validation mean AP 0.562 (first head 0.567: fine), but soft-exudate marks still on 12 of 20 not-referable rig
+prints (and now on 13 of 17 referable ones, from 7). NOT adopted: quality_mix's glare (wide soft blobs added to the
+processed photo) does not look like rig_sim's (small burnt-out white spots made before preprocessing), so the head
+learned nothing about the latter. The option stays in lesion_head.py, off by default. Also measured, not built: a
+hand rule "no mark within 3 cells of a burnt-out white cell (darkest colour channel > 235)" would cut those prints
+from 12 to 4 of 20 and cost 4 points of soft-exudate recall on DDR validation (59% -> 55%; the optic disc is often
+burnt-out white too). Both are guesses about a simulator's glare; the rig's real glare (behind crossed polarizers)
+is unknown, so this waits for real prints. poi2's files: `/mnt/project-files/poi2_2026-12-22/`.
 
 Laptop steps for the rig tools (after steps 1 above):
 - `python tta.py --run runs\rig1 --images $env:USERPROFILE\retina-data\processed_512_enhanced_tight` (validation only)

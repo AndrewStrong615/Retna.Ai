@@ -59,6 +59,7 @@ from analyze import auc
 from heat_overlay import MARK_WORDS, dilate, mark_rings
 from heatmap import analytic_cam, load_run
 from preprocess import black_border_box, preprocess_image
+from quality_mix import QualityMix
 
 KINDS = ["MA", "HE", "EX", "SE"]
 KIND_WORDS = MARK_WORDS         # the words and colours live in heat_overlay.py, which the Pi shares
@@ -425,9 +426,13 @@ def load_head(folder, model=None):
     return head, saved
 
 
-def train_head(model, head, train_loader, val_loader, epochs, lr, log=print, last_path=None, settings=None):
+def train_head(model, head, train_loader, val_loader, epochs, lr, log=print, last_path=None, settings=None,
+               faults=None):
     """The training loop. Returns (best state dict, best epoch, history). The network `model` is never changed:
     it runs in eval mode with gradients off; only `head`'s weights are trained.
+    faults: None, or quality_mix.QualityMix: some training photos of every batch get a made-up camera fault
+    (glare, blur, haze, ...) while their lesion maps stay as they are, so the head learns that a glare spot is
+    not a lesion and that a lesion under haze still is one. Validation photos are never changed.
     last_path: a file rewritten after every epoch; if it exists (an interrupted run with the same `settings`),
     training continues after its last finished epoch instead of starting over."""
     model.eval()
@@ -457,7 +462,7 @@ def train_head(model, head, train_loader, val_loader, epochs, lr, log=print, las
             for group in opt.param_groups:
                 group["lr"] = float(lr * scale)
             with torch.no_grad():
-                feats = stage_features(model, x)
+                feats = stage_features(model, x if faults is None else faults(x))
             loss = lesion_loss(head(feats), y)
             opt.zero_grad()
             loss.backward()
@@ -510,10 +515,12 @@ def cmd_train(args):
     last_path = os.path.join(args.out, "last.pt")
     if args.overwrite and os.path.exists(last_path):
         os.remove(last_path)
-    settings = {k: getattr(args, k) for k in ("epochs", "batch", "lr", "width", "seed")}
+    settings = {k: getattr(args, k) for k in ("epochs", "batch", "lr", "width", "seed", "quality_mix")}
     settings["run_sha256"] = sha256(os.path.join(args.run, "best.pt"))
+    # --quality-mix 0 (default): no fault is drawn and no random number used, so training is as before.
+    faults = QualityMix(args.quality_mix, ckpt["mean"], ckpt["std"]) if args.quality_mix > 0 else None
     state, epoch, history = train_head(model, head, train_loader, val_loader, args.epochs, args.lr,
-                                       last_path=last_path, settings=settings)
+                                       last_path=last_path, settings=settings, faults=faults)
     head.load_state_dict(state)
     logits, truth, cams, _ = predict(model, head, val_loader)
     cutoffs = [best_f1_cutoff(truth[:, j], logits[:, j])[0] for j in range(len(KINDS))]
@@ -685,6 +692,7 @@ def checks():
             score_before = model(probe)
         out = os.path.join(tmp, "poi")
         args = argparse.Namespace(run=run, data=os.path.join(tmp, "data"), out=out, epochs=12, batch=8, lr=3e-3,
+                                  quality_mix=0.0,
                                   width=16, seed=0, workers=0, overwrite=False)
         import contextlib
         import io
@@ -705,7 +713,7 @@ def checks():
         args2 = argparse.Namespace(**{**vars(args), "out": out2})
         loaders = [DataLoader(LesionPhotos(args.data, sp, ckpt, augment=sp == "train"), batch_size=8,
                               shuffle=sp == "train", drop_last=sp == "train") for sp in ("train", "val")]
-        settings = {k: getattr(args, k) for k in ("epochs", "batch", "lr", "width", "seed")}
+        settings = {k: getattr(args, k) for k in ("epochs", "batch", "lr", "width", "seed", "quality_mix")}
         settings["run_sha256"] = sha256(os.path.join(run, "best.pt"))
         os.makedirs(out2)
 
@@ -747,6 +755,18 @@ def checks():
             shape = tuple(head(stage_features(model, probe)).shape)
         check("the head reloads (weights_only) and draws kinds x S/4 x S/4 maps",
               shape == (2, len(KINDS), size // STRIDE, size // STRIDE) and len(saved["mark_cutoffs"]) == len(KINDS))
+        # --quality-mix: half of every training batch gets a made-up camera fault; the lesion maps stay.
+        out3 = os.path.join(tmp, "poi_faults")
+        with contextlib.redirect_stdout(io.StringIO()):
+            cmd_train(argparse.Namespace(**{**vars(args), "out": out3, "epochs": 2, "quality_mix": 0.5}))
+        with open(os.path.join(out3, "config.json")) as f:
+            cfg3 = json.load(f)
+        torch.manual_seed(1)
+        xb = next(iter(loaders[0]))[0]
+        changed = (QualityMix(0.5, ckpt["mean"], ckpt["std"])(xb) != xb).flatten(1).any(dim=1)
+        check("--quality-mix: half of a batch gets a camera fault, the run trains and records it",
+              int(changed.sum()) == 4 and cfg3["quality_mix"] == 0.5
+              and os.path.exists(os.path.join(out3, "lesion_head.pt")))
         ev = argparse.Namespace(head=out, data=args.data, split="test", batch=8, run=None)
         refused = False
         with contextlib.redirect_stdout(log):
@@ -790,6 +810,9 @@ def main():
     p.add_argument("--batch", type=int, default=8)
     p.add_argument("--lr", type=float, default=1e-3)
     p.add_argument("--width", type=int, default=48)
+    p.add_argument("--quality-mix", type=float, default=0.0,
+                   help="share of every training batch that gets ONE made-up camera fault (quality_mix.py: glare, "
+                        "blur, haze, ...), lesion maps unchanged; 0 = off. For photos from the rig.")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--workers", type=int, default=0)
     p.add_argument("--overwrite", action="store_true")
