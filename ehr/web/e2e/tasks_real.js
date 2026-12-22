@@ -29,7 +29,11 @@ async function login(email) {   // secret read from the test database: another s
 (async () => {
   const [prov, provSecret] = await login('provider@demo.example');
   const [desk, secret] = await login('frontdesk@demo.example');
-  const [, techSecret] = await login('technician@demo.example');
+  // a technician of its own: auth_real.js runs next and needs the demo technician never signed in
+  const TECH = `tasks-${crypto.randomBytes(3).toString('hex')}@demo.example`;
+  execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `INSERT INTO users (clinic_id, email, password_hash, role, full_name)
+    SELECT clinic_id, '${TECH}', password_hash, role, 'Tasks E2E' FROM users WHERE email = 'technician@demo.example'`]);
+  const [, techSecret] = await login(TECH);
   const last = 'Referral' + crypto.randomBytes(3).toString('hex');
   const p = await api('/patients?confirm_new=true', desk, { first_name: 'Test', last_name: last, dob: '1955-03-04', phone: '214-555-0143', insurance_payer_id: 'DEMO1', insurance_member_id: 'M1' });
   const e = await api('/encounters', prov, { patient_id: p.patient_id });
@@ -124,7 +128,7 @@ async function login(email) {   // secret read from the test database: another s
     const tech = await (await browser.newContext({ viewport: { width: 1366, height: 900 } })).newPage();
     tech.on('pageerror', (x) => errs.push(x.message));
     await tech.goto(WEB + '/');
-    await tech.fill('input[autocomplete=username]', 'technician@demo.example');
+    await tech.fill('input[autocomplete=username]', TECH);
     await tech.fill('input[type=password]', PASSWORD);
     await tech.click('button:has-text("Continue")');
     await tech.fill('input[autocomplete=one-time-code]', await freshCode(techSecret));
