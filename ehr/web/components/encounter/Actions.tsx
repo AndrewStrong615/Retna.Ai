@@ -84,7 +84,6 @@ function dueNow(w: E): Due[] {
     if (at) { at.ids.push(r.recall_id); at.say += ` and ${dateWords(on)}`; } else out.set(key, { ids: [r.recall_id], reason, say: dueWords(r, ctx.alerts).say }); }
   return [...out.values()];
 }
-const and = (x: string[]) => x.length < 2 ? x.join("") : `${x.slice(0, -1).join(", ")} and ${x[x.length - 1]}`;
 
 export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const [dlg, setDlgState] = useState(false);
@@ -121,15 +120,27 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const medButtons = (q: { med_id: string; eye: string }, stays: boolean) => MED_ANSWERS.filter(([a]) => a === "stays" ? stays : q.eye === "OU" || a === "all").map(([a, t]) =>
     <button key={a} aria-pressed={ans[q.med_id] === a}
       onClick={(e) => { if (e.detail < 2) setAns(({ [q.med_id]: was, ...rest }) => (was === a ? rest : { ...rest, [q.med_id]: a })); }}>{t}</button>);
-  // Words chosen for scans in this window are saved first; if one is refused, nothing is signed and its row says why. Closed or opened again meanwhile: that press is over.
-  const opened = useRef(0), signLatest = useRef(() => {});
-  const signPressed = () => { const now = opened.current; if (!chosenReads.n) signNow(); else void chosenReads.save().then((all) => { if (all && opened.current === now) signLatest.current(); }); };
-  // A list that came late brings buttons to where something else stood: a press already on its way must not land on them.
+  // Words chosen for scans in this window are saved first; when one of them cannot be saved, nothing is signed and `why` says so. The press is over as soon
+  // as the window is closed or anything in it is pressed or typed: it was a signature under what stood there then.
+  const press = useRef(0), waiting = useRef(false), signLatest = useRef(() => {}), [why, setWhy] = useState("");
+  const signPressed = async () => {
+    if (!chosenReads.n) { signNow(); return; }
+    const now = ++press.current, still = () => press.current === now;
+    waiting.current = true; setWhy("");
+    const no = await chosenReads.save(still);
+    if (!still()) return;
+    waiting.current = false;
+    if (no) setWhy(no); else signLatest.current();
+  };
+  // A list that came late brings buttons to where something else stood: a click or tap already on its way must not land on them.
   const shownAt = useRef(0), openFrom = useRef(0);
-  useEffect(() => { if ((ml || mlErr) && Date.now() - shownAt.current > 300) openFrom.current = Date.now() + 700; }, [ml, mlErr]);
-  const tooEarly = (e: { stopPropagation: () => void; preventDefault: () => void }) => { if (Date.now() < openFrom.current) { e.stopPropagation(); e.preventDefault(); } };
+  useEffect(() => { if ((ml || mlErr) && performance.now() - shownAt.current > 300) openFrom.current = performance.now() + 700; }, [ml, mlErr]);
+  const touched = (e: { type: string; detail?: unknown; target: EventTarget; stopPropagation: () => void; preventDefault: () => void }) => {
+    if (e.type === "click" && e.detail && performance.now() < openFrom.current && !(e.target as Element).closest("[data-testid=sign-back]")) { e.stopPropagation(); e.preventDefault(); return; }
+    if (waiting.current) { waiting.current = false; press.current++; setWhy("Not signed: something was changed after Sign was pressed. Press Sign again."); }
+  };
   const sent = useRef(false), spaceOnSign = useRef(false);
-  const setDlg = (v: boolean) => { opened.current++; openFrom.current = 0; if (v) { shownAt.current = Date.now(); sent.current = false; spaceOnSign.current = false; setDrugAsks(w.note ? drugsOpen(doneToday(w.note)) : []); setAnswered(false); setWords(false); setDue(v && w.note ? dueNow(w) : []); } setDlgState(v); };
+  const setDlg = (v: boolean) => { press.current++; waiting.current = false; setWhy(""); openFrom.current = 0; if (v) { shownAt.current = performance.now(); sent.current = false; spaceOnSign.current = false; setDrugAsks(w.note ? drugsOpen(doneToday(w.note)) : []); setAnswered(false); setWords(false); setDue(v && w.note ? dueNow(w) : []); } setDlgState(v); };
   const r = w.readiness, submitting = w.sign.status === "submitting";
   // A drug or a follow-up answered here is being saved: Sign may be pressed meanwhile. doSign saves first and signs only what the server has reviewed (useEncounter).
   const savingAnswer = answered && w.checking && !submitting && ["modified", "saving"].includes(w.status) && r.blockers.every((b) => b.group === "state" || w.rows.some((x) => "review:" + x.id === b.id && x.state === "checking"));   // a confirmed item is "checking" during any save
@@ -156,8 +167,6 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const left = drugs.filter((i) => !rows[i].drug).length + (ml ? ml.questions.filter((q) => !(q.med_id in ans)).length + (ml.unclear.length && !settled ? 1 : 0) : 0);
   // The sentences that name a drug stand above its buttons: a drug may be named because it was stopped, or for the other eye.
   const quotes = (n?.drug_quotes ?? []).map((q) => q.text);
-  // Lines the plan itself stops, one eye each: one press for all of them, by name. A line for both eyes, one a new drug may replace, or one that stops later is answered on its own.
-  const plain = (ml?.questions ?? []).filter((q) => q.stopped && q.eye !== "OU"), allOff = plain.length > 0 && plain.every((q) => ans[q.med_id] === "all");
   const isDone = (d: Due) => d.ids.every((x) => w.fulfil?.has(x));
   const fu = (w.enc.context?.recalls ?? []).filter((x: any) => w.fulfil?.has(x.recall_id));
   return (
@@ -179,7 +188,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
       {signed && w.next && <button className="primary" onClick={onOpenNext}>Open next patient</button>}
       {dlg && n && (
         <Modal label="Review and sign" onClose={() => setDlg(false)} testId="sign-dialog" narrow attrs={{ "data-encounter": w.enc.encounter_id, "data-patient": w.enc.patient_id }}>
-          <div onClickCapture={tooEarly}>
+          <div onClickCapture={touched} onInputCapture={touched}>
           <h2>Sign this note?</h2>
           <p className="muted small" style={{ marginTop: 2 }}>{w.enc.last_name}, {w.enc.first_name} · DOB {w.enc.dob} · visit {w.enc.date_of_service}</p>
           {(asks > 0 || (ml || mlErr) && due.length > 0) && <section className="asks" aria-label="Questions before signing" data-testid="sign-asks" data-tablast onKeyDown={noRepeat}>
@@ -188,8 +197,6 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
             {ml?.questions.map((q) => <div key={q.med_id} className="ask" role="group" aria-label={`${q.label}: does it stay on the list?`} data-testid="med-question">
               <span className="q"><b>{q.label}</b> <span className="why">{q.why}</span></span>
               <span className="answers">{medButtons(q, true)}</span></div>)}
-            {plain.length > 1 && <div className="ask" role="group" aria-label="All that the plan stops"><span className="answers"><button aria-pressed={allOff} data-testid="take-all"
-              onClick={(e) => { if (e.detail < 2) setAns((x) => { const y = { ...x }; for (const q of plain) if (allOff) delete y[q.med_id]; else y[q.med_id] = "all"; return y; }); }}>Take {and(plain.map((q) => q.name ?? q.label))} off the list</button></span></div>}
             {ml && ml.unclear.length > 0 && <div role="group" aria-label="Which medication does the plan stop?" data-testid="med-unclear" className="ask">
               <span className="q"><b>Which medication is meant?</b> <span className="why">{ml.unclear.map((x) => `“${x}”`).join(" ")}</span></span>
               {ml.others.map((q) => <div key={q.med_id} className="row"><span>{q.label}</span><span className="answers">{medButtons(q, false)}</span></div>)}
@@ -217,6 +224,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
             {words && <><p><b>Assessment:</b> {n.findings.assessment_text}</p><p><b>Plan:</b> {n.findings.plan_text || "none"}</p></>}</div>
           {r.recheck.length > 0 && <p className="muted small">The server will re-check {r.recheck.length} earlier problem{r.recheck.length > 1 ? "s" : ""}.</p>}
           {!canSign && !submitting && !readsSaving() && <p className="warn" role="status" data-testid="dialog-blocked">Cannot sign yet: {r.headline}{w.status === "failed" && <> {w.syncError?.message} <button className="link" onClick={() => w.flush()}>Try again</button></>}</p>}
+          {why && <p className="warn" role="alert" data-testid="not-signed">{why}</p>}
           {/* Sign comes first in the Tab order (Tab, then Enter); row-reverse keeps it on the right */}
           <div className="row signrow">
             <button className="primary" disabled={submitting || !canSign}
@@ -226,9 +234,9 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
               onClick={(e) => {
               if (e.detail > 1) return;   // never the 2nd click of a double click
               if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();   // a drug name still being typed counts (an iPad leaves the field focused at a tap)
-              if (ml || mlErr) signPressed(); else pressed.current = true;
+              if (ml || mlErr) void signPressed(); else pressed.current = true;
             }} data-testid="confirm-sign" aria-disabled={!(ml || mlErr)}>{ml || mlErr ? chosenReads.n ? `Sign and save ${chosenReads.n} read${chosenReads.n > 1 ? "s" : ""}` : <>Sign {w.enc.first_name}&rsquo;s note</> : "Checking the medication list…"}</button>
-            <button onClick={() => setDlg(false)} onKeyDown={noRepeat}>Back to note</button>
+            <button onClick={() => setDlg(false)} onKeyDown={noRepeat} data-testid="sign-back">Back to note</button>
             <span className="muted small kbdhint" style={{ marginRight: "auto" }}>Tab to Sign, then Enter</span></div>
           </div>
         </Modal>)}

@@ -35,8 +35,8 @@ let saving = false;
 export const unreadScans = new Map<string, number>();       // visit -> its scans nobody has read, for the signing window
 export const openReads = new Map<string, ReadsProps>();     // visit -> what the page's list of unread scans was drawn from, for the same window (encounter/SignScans.tsx)
 export const readHere = (id: string) => done.has(id);
-/** The words pressed by hand in the signing window and not saved yet: Sign, which says how many, saves them first (encounter/Actions.tsx). save = are all of them on file? */
-export const chosenReads = { n: 0, save: async () => true };
+/** The words pressed by hand in the signing window and not saved yet: Sign, which says how many, saves them first (encounter/Actions.tsx). save: "" = all of them are on file, else why not; `still` = is that press still valid? */
+export const chosenReads = { n: 0, save: async (still: () => boolean): Promise<string> => "" };
 // Typed words that are not saved, or a save still on its way: every way off the page asks first, also while the panel is closed.
 const typed = (k: Kept) => k.text !== undefined && k.from === undefined && !!k.text.trim();
 const own = (k: Kept) => (typed(k) ? k.text : k.was);        // also what a button has replaced
@@ -110,13 +110,14 @@ export function useReads({ words, studies, encounterId, live, treated, reload, s
   useEffect(() => { for (const x of landed) kept.delete(x.id); if (landed.length) redraw(); });
   const Lost = lost.filter((x) => !landed.includes(x)).map(({ id, k, words, s }) => <p key={id} className="bad sm" role="alert" data-testid="scan-lost">{k.name}: {s && ["current", "outdated"].includes(s.read_status) ? "Not saved: a read was recorded meanwhile." : s && s.encounter_id === encounterId && !stored(s).length ? "Not saved: this scan has no picture any more." : k.refused || "Not saved: this scan is no longer on this visit."} Your words were: “{words}” <button onClick={() => { kept.delete(id); redraw(); }}>OK</button></p>);
 
-  async function save(only = ready) {
+  async function save(only = ready, still = () => true) {
     if (busy || saving || !only.length) return;
     setBusy(true); saving = true; setMsg(""); window.dispatchEvent(new Event(SCANS_CHANGED));
     let n = 0;
     const ok = (r: (typeof rows)[number]) => { n++; kept.delete(r.key); done.set(r.key, r.now); unreadScans.set(encounterId, Math.max(0, (unreadScans.get(encounterId) ?? 1) - 1)); };
     // one request per scan, each for exactly the pictures and the words on the screen when the button was pressed
     for (const r of only) {
+      if (!still()) break;                                    // the window was closed meanwhile: a read is final, so what was not sent yet is not sent
       const text = r.text.trim();
       try { await within(20000, api(`/imaging/${r.key}`, { method: "PUT", body: { interpretation: text, image_revision: r.now, ...(typed(r.k) ? {} : { words: (r.k.text === undefined || r.gone) && r.text === r.o.text ? "filled" : "picked", note: JSON.parse(r.beside)[0], exam: JSON.parse(r.beside)[1] }) } })); ok(r); }
       catch (x: any) {

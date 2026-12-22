@@ -23,10 +23,16 @@ export function SignScans(props: ReadsProps) {
       can: !!live && !changed && !r.viewer && !!words.trim(), left: out.includes(r.key), none: !options.length && !words.trim() };
   });
   const mine = list.filter((r) => r.can && !r.left), ready = mine.filter((r) => r.shown), open = list.filter((r) => !r.gone).length, wait = ready.length < mine.length, off = busy || !mine.length || wait;
-  const chosen = ready.filter((r) => r.options.length), take = (these: typeof ready) => save(these.map((r) => ({ ...r, text: r.words })));
+  const chosen = list.filter((r) => r.options.length && r.words && !r.gone);
+  const take = (these: typeof list, still?: () => boolean) => save(these.map((r) => ({ ...r, text: r.words })), still);
   useEffect(() => {
     const was = chosenReads.n; chosenReads.n = chosen.length;
-    chosenReads.save = async () => { await take(chosen); return chosen.every((r) => readHere(r.key)); };
+    chosenReads.save = async (still) => {
+      if (busy) return "Not signed yet: the last save is still finishing. Press Sign again.";
+      const not = chosen.find((r) => !r.can || !r.shown);
+      if (not) return `Not signed: the words you chose for ${not.name} cannot be saved, because ${not.can ? not.broken ? "its picture could not be loaded" : "its picture is still loading" : "its pictures or words changed"}. Press them again to leave them out.`;
+      await take(chosen, still); return chosen.every((r) => readHere(r.key)) ? "" : "Not signed: a scan could not be saved. It says why above.";
+    };
     if (was !== chosenReads.n) window.dispatchEvent(new Event(SCANS_CHANGED));
   });
   useEffect(() => () => { chosenReads.n = 0; }, []);
