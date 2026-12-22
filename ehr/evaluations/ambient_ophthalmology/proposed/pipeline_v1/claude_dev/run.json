@@ -1,0 +1,19 @@
+{
+ "format": "pipeline-run/1",
+ "stage": "extraction",
+ "split": "dev",
+ "kind": "real",
+ "created_utc": "2026-12-20T05:05:51Z",
+ "dataset_version": "1.0.0",
+ "metrics_version": "1.0.0",
+ "dataset_manifest_sha256": "f41b90db8318d04549145ed1496d93a8bf85b386588d27e1a03f53db387e7263",
+ "scoring_version": "1.1.0",
+ "command": "python -B -m pipeline_eval extraction --split dev --mode anthropic --allow-paid-api --max-cost-usd 2 --out out/claude_dev",
+ "synthetic_only": true,
+ "note": "Synthetic conversations written by the evaluation author, pending clinical review; small samples. Estimated physician seconds use the frozen scorer's ASSUMED weights (docs/SCORING.md), not measured time.",
+ "status": "blocked",
+ "blocked_reason": "blocked: ANTHROPIC_API_KEY is not set in this shell (no real model credentials)",
+ "model": "claude-sonnet-5-5",
+ "max_cost_usd": 2.0,
+ "hard_ceiling_usd": 50.0
+}

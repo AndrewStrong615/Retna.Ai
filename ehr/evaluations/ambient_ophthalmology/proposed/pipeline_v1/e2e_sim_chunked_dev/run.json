@@ -1,0 +1,1452 @@
+{
+ "format": "pipeline-run/1",
+ "stage": "e2e",
+ "split": "dev",
+ "kind": "simulated",
+ "created_utc": "2026-12-20T14:39:43Z",
+ "dataset_version": "1.0.0",
+ "metrics_version": "1.0.0",
+ "dataset_manifest_sha256": "f41b90db8318d04549145ed1496d93a8bf85b386588d27e1a03f53db387e7263",
+ "scoring_version": "1.1.0",
+ "command": "python -B -m pipeline_eval e2e --split dev --asr simulated --cut chunked --mode simulated --out out/e2e_sim_chunked_dev",
+ "synthetic_only": true,
+ "note": "Synthetic conversations written by the evaluation author, pending clinical review; small samples. Estimated physician seconds use the frozen scorer's ASSUMED weights (docs/SCORING.md), not measured time.",
+ "asr": "simulated",
+ "cut": "chunked",
+ "mode": "simulated",
+ "parts": {
+  "asr": "simulated",
+  "extraction": "simulated"
+ },
+ "asr_metrics": {
+  "version": "1.0.0",
+  "engine": "simulated",
+  "cut": "chunked",
+  "info": {
+   "engine": "simulated",
+   "cut": "chunked"
+  },
+  "cases": 20,
+  "segments": 63,
+  "words": 2241,
+  "wer": 0.0272,
+  "critical": {
+   "correction": {
+    "n": 13,
+    "recognized": 13,
+    "recall": 1.0,
+    "inserted": 0
+   },
+   "drug": {
+    "n": 51,
+    "recognized": 50,
+    "recall": 0.9804,
+    "inserted": 1
+   },
+   "laterality": {
+    "n": 161,
+    "recognized": 139,
+    "recall": 0.8634,
+    "inserted": 0
+   },
+   "negation": {
+    "n": 51,
+    "recognized": 46,
+    "recall": 0.902,
+    "inserted": 0
+   },
+   "number": {
+    "n": 126,
+    "recognized": 117,
+    "recall": 0.9286,
+    "inserted": 3
+   },
+   "procedure": {
+    "n": 47,
+    "recognized": 47,
+    "recall": 1.0,
+    "inserted": 0
+   }
+  },
+  "by_noise": {
+   "loud": {
+    "segments": 9,
+    "words": 342,
+    "wer": 0.0673,
+    "critical": {
+     "drug": {
+      "n": 2,
+      "recognized": 2,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 16,
+      "recognized": 5,
+      "recall": 0.3125,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 6,
+      "recognized": 5,
+      "recall": 0.8333,
+      "inserted": 0
+     },
+     "number": {
+      "n": 11,
+      "recognized": 8,
+      "recall": 0.7273,
+      "inserted": 1
+     },
+     "procedure": {
+      "n": 8,
+      "recognized": 8,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "moderate": {
+    "segments": 19,
+    "words": 709,
+    "wer": 0.0367,
+    "critical": {
+     "correction": {
+      "n": 6,
+      "recognized": 6,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 24,
+      "recognized": 24,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 53,
+      "recognized": 44,
+      "recall": 0.8302,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 18,
+      "recognized": 15,
+      "recall": 0.8333,
+      "inserted": 0
+     },
+     "number": {
+      "n": 39,
+      "recognized": 35,
+      "recall": 0.8974,
+      "inserted": 2
+     },
+     "procedure": {
+      "n": 18,
+      "recognized": 18,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "quiet": {
+    "segments": 35,
+    "words": 1190,
+    "wer": 0.0101,
+    "critical": {
+     "correction": {
+      "n": 7,
+      "recognized": 7,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 25,
+      "recognized": 24,
+      "recall": 0.96,
+      "inserted": 1
+     },
+     "laterality": {
+      "n": 92,
+      "recognized": 90,
+      "recall": 0.9783,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 27,
+      "recognized": 26,
+      "recall": 0.963,
+      "inserted": 0
+     },
+     "number": {
+      "n": 76,
+      "recognized": 74,
+      "recall": 0.9737,
+      "inserted": 0
+     },
+     "procedure": {
+      "n": 21,
+      "recognized": 21,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "by_accent": {
+   "n/a": {
+    "segments": 63,
+    "words": 2241,
+    "wer": 0.0272,
+    "critical": {
+     "correction": {
+      "n": 13,
+      "recognized": 13,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 51,
+      "recognized": 50,
+      "recall": 0.9804,
+      "inserted": 1
+     },
+     "laterality": {
+      "n": 161,
+      "recognized": 139,
+      "recall": 0.8634,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 51,
+      "recognized": 46,
+      "recall": 0.902,
+      "inserted": 0
+     },
+     "number": {
+      "n": 126,
+      "recognized": 117,
+      "recall": 0.9286,
+      "inserted": 3
+     },
+     "procedure": {
+      "n": 47,
+      "recognized": 47,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "by_overlap": {
+   "False": {
+    "segments": 53,
+    "words": 1784,
+    "wer": 0.0168,
+    "critical": {
+     "correction": {
+      "n": 10,
+      "recognized": 10,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 45,
+      "recognized": 44,
+      "recall": 0.9778,
+      "inserted": 1
+     },
+     "laterality": {
+      "n": 130,
+      "recognized": 122,
+      "recall": 0.9385,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 39,
+      "recognized": 37,
+      "recall": 0.9487,
+      "inserted": 0
+     },
+     "number": {
+      "n": 100,
+      "recognized": 96,
+      "recall": 0.96,
+      "inserted": 1
+     },
+     "procedure": {
+      "n": 36,
+      "recognized": 36,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "True": {
+    "segments": 10,
+    "words": 457,
+    "wer": 0.0678,
+    "critical": {
+     "correction": {
+      "n": 3,
+      "recognized": 3,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 6,
+      "recognized": 6,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 31,
+      "recognized": 17,
+      "recall": 0.5484,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 12,
+      "recognized": 9,
+      "recall": 0.75,
+      "inserted": 0
+     },
+     "number": {
+      "n": 26,
+      "recognized": 21,
+      "recall": 0.8077,
+      "inserted": 2
+     },
+     "procedure": {
+      "n": 11,
+      "recognized": 11,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "by_speaker": {
+   "unknown": {
+    "segments": 63,
+    "words": 2241,
+    "wer": 0.0272,
+    "critical": {
+     "correction": {
+      "n": 13,
+      "recognized": 13,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 51,
+      "recognized": 50,
+      "recall": 0.9804,
+      "inserted": 1
+     },
+     "laterality": {
+      "n": 161,
+      "recognized": 139,
+      "recall": 0.8634,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 51,
+      "recognized": 46,
+      "recall": 0.902,
+      "inserted": 0
+     },
+     "number": {
+      "n": 126,
+      "recognized": 117,
+      "recall": 0.9286,
+      "inserted": 3
+     },
+     "procedure": {
+      "n": 47,
+      "recognized": 47,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "failures": {
+   "errors": 0,
+   "empty_transcripts": 2
+  },
+  "latency_ms_per_window": {
+   "n": 0,
+   "p50": null,
+   "p95": null
+  },
+  "real_time_factor": {
+   "n": 0,
+   "p50": null,
+   "p95": null,
+   "note": "processing seconds per second of audio on this machine's CPU (onnxruntime-node)"
+  }
+ },
+ "audio_manifest": {
+  "audio_version": "1.0.0",
+  "espeak": "eSpeak NG text-to-speech: 1.51  Data at: /usr/lib/x86_64-linux-gnu/espeak-ng-data",
+  "files_sha256": "975a30ea7bd4dcbdfc5fe556e3b08b0007f989aefbaf12affe3cc227bd1c3ef9"
+ },
+ "extraction": {
+  "aggregate_frozen_scorer": {
+   "cases": 20,
+   "extraction": {
+    "precision": 0.3472,
+    "recall_expressible": 0.3926,
+    "f1_expressible": 0.3685,
+    "recall_all": 0.3926,
+    "f1_all": 0.3685,
+    "predictions_scored": 193,
+    "predictions_supported": 67,
+    "reference_facts_expressible": 163,
+    "reference_facts_all": 163
+   },
+   "errors": {
+    "by_type": {
+     "declined": 1,
+     "duplicate": 23,
+     "false_certainty": 1,
+     "laterality": 12,
+     "medication": 6,
+     "negation": 3,
+     "omission": 78,
+     "outdated": 1,
+     "speaker": 1,
+     "temporal": 18,
+     "unsupported": 54,
+     "value": 4
+    },
+    "unsupported_facts": 54,
+    "significant_omissions": 44,
+    "significant_omissions_expressible": 44,
+    "significant_omissions_warned": 10,
+    "laterality_errors": 12,
+    "negation_errors": 3,
+    "medication_errors": 6,
+    "temporal_errors": 20,
+    "speaker_errors_documented": 1,
+    "duplicate_facts": 23,
+    "conflicting_facts": 6,
+    "errors_flagged": 128,
+    "errors_flaggable": 202
+   },
+   "critical": {
+    "count": 29,
+    "cases_with_critical": 14,
+    "by_type": {
+     "omission": 8,
+     "value": 1,
+     "laterality": 8,
+     "medication": 5,
+     "speaker": 1,
+     "temporal": 4,
+     "outdated": 1,
+     "declined": 1
+    },
+    "flagged": 19
+   },
+   "warnings": {
+    "raised": 296,
+    "by_class": {
+     "false_positive": 153,
+     "useful": 142,
+     "expected": 1
+    },
+    "false_positive": 153,
+    "duplicate": 0,
+    "expected": 3,
+    "expected_raised": 1,
+    "expected_recall": 0.3333,
+    "clarifications_required": 0,
+    "clarifications_raised": 0,
+    "contradictions": 0,
+    "contradictions_detected": 0
+   },
+   "uncertainty": {
+    "n": 2,
+    "handled": 1,
+    "rate": 0.5
+   },
+   "subsets": {
+    "negation": {
+     "n": 13,
+     "correct_rate": 0.8462
+    },
+    "medication": {
+     "n": 18,
+     "correct_rate": 0.4444
+    },
+    "follow_up": {
+     "n": 20,
+     "correct_rate": 0.0
+    },
+    "treatment_plan": {
+     "n": 36,
+     "correct_rate": 0.3889
+    },
+    "temporal": {
+     "n": 17,
+     "correct_rate": 0.2353
+    },
+    "lateralized": {
+     "n": 109,
+     "correct_rate": 0.4037
+    }
+   },
+   "speaker_attribution": {
+    "n": 67,
+    "accuracy": 0.0,
+    "note": null
+   },
+   "grounding": {
+    "n": 67,
+    "accuracy": 0.0
+   },
+   "latency_ms": {
+    "n": 20,
+    "median": 9.236,
+    "p95": 12.418,
+    "max": 12.472
+   },
+   "effort_estimated": {
+    "facts_to_correct": 44,
+    "facts_to_delete": 100,
+    "missing_fields_manual_entry": 44,
+    "confirmation_actions": 296,
+    "unnecessary_warnings": 153,
+    "median_seconds_per_case": 135.0,
+    "routine_cases": 7,
+    "routine_median_seconds": 114,
+    "routine_over_60s": 7,
+    "note": "ESTIMATED from counts x assumed seconds per action (docs/SCORING.md). Not measured physician time."
+   },
+   "measured_physician_time": "not measured: no real physician sessions exist"
+  },
+  "categories": {
+   "unsupported": {
+    "errors": 54,
+    "critical": 0,
+    "warned": {
+     "k": 54,
+     "n": 54,
+     "rate": 1.0,
+     "ci95": [
+      0.9336,
+      1.0
+     ]
+    },
+    "at_risk_facts": null,
+    "per_case": 2.7
+   },
+   "omitted_important": {
+    "errors": 44,
+    "critical": 8,
+    "warned": {
+     "k": 10,
+     "n": 44,
+     "rate": 0.2273,
+     "ci95": [
+      0.1284,
+      0.3699
+     ]
+    },
+    "at_risk_facts": 82,
+    "per_case": 2.2,
+    "error_rate_per_fact": {
+     "k": 44,
+     "n": 82,
+     "rate": 0.5366,
+     "ci95": [
+      0.4294,
+      0.6405
+     ]
+    }
+   },
+   "omitted_minor": {
+    "errors": 34,
+    "critical": 0,
+    "warned": {
+     "k": 0,
+     "n": 34,
+     "rate": 0.0,
+     "ci95": [
+      0.0,
+      0.1015
+     ]
+    },
+    "at_risk_facts": 81,
+    "per_case": 1.7,
+    "error_rate_per_fact": {
+     "k": 34,
+     "n": 81,
+     "rate": 0.4198,
+     "ci95": [
+      0.3183,
+      0.5285
+     ]
+    }
+   },
+   "wrong_eye": {
+    "errors": 12,
+    "critical": 8,
+    "warned": {
+     "k": 12,
+     "n": 12,
+     "rate": 1.0,
+     "ci95": [
+      0.7575,
+      1.0
+     ]
+    },
+    "at_risk_facts": 109,
+    "per_case": 0.6,
+    "error_rate_per_fact": {
+     "k": 12,
+     "n": 109,
+     "rate": 0.1101,
+     "ci95": [
+      0.0641,
+      0.1826
+     ]
+    }
+   },
+   "medication_instruction": {
+    "errors": 7,
+    "critical": 6,
+    "warned": {
+     "k": 6,
+     "n": 7,
+     "rate": 0.8571,
+     "ci95": [
+      0.4869,
+      0.9743
+     ]
+    },
+    "at_risk_facts": 18,
+    "per_case": 0.35,
+    "error_rate_per_fact": {
+     "k": 7,
+     "n": 18,
+     "rate": 0.3889,
+     "ci95": [
+      0.203,
+      0.6138
+     ]
+    }
+   },
+   "procedure": {
+    "errors": 3,
+    "critical": 3,
+    "warned": {
+     "k": 1,
+     "n": 3,
+     "rate": 0.3333,
+     "ci95": [
+      0.0615,
+      0.7923
+     ]
+    },
+    "at_risk_facts": 18,
+    "per_case": 0.15,
+    "error_rate_per_fact": {
+     "k": 3,
+     "n": 18,
+     "rate": 0.1667,
+     "ci95": [
+      0.0584,
+      0.3922
+     ]
+    }
+   },
+   "temporal": {
+    "errors": 16,
+    "critical": 2,
+    "warned": {
+     "k": 13,
+     "n": 16,
+     "rate": 0.8125,
+     "ci95": [
+      0.5699,
+      0.9341
+     ]
+    },
+    "at_risk_facts": 16,
+    "per_case": 0.8,
+    "error_rate_per_fact": {
+     "k": 16,
+     "n": 16,
+     "rate": 1.0,
+     "ci95": [
+      0.8064,
+      1.0
+     ]
+    }
+   },
+   "attribution": {
+    "errors": 1,
+    "critical": 1,
+    "warned": {
+     "k": 1,
+     "n": 1,
+     "rate": 1.0,
+     "ci95": [
+      0.2065,
+      1.0
+     ]
+    },
+    "at_risk_facts": null,
+    "per_case": 0.05,
+    "speaker_accuracy": {
+     "k": 0,
+     "n": 67,
+     "rate": 0.0,
+     "ci95": [
+      0.0,
+      0.0542
+     ]
+    }
+   },
+   "negation": {
+    "errors": 3,
+    "critical": 0,
+    "warned": {
+     "k": 3,
+     "n": 3,
+     "rate": 1.0,
+     "ci95": [
+      0.4385,
+      1.0
+     ]
+    },
+    "at_risk_facts": 13,
+    "per_case": 0.15,
+    "error_rate_per_fact": {
+     "k": 3,
+     "n": 13,
+     "rate": 0.2308,
+     "ci95": [
+      0.0818,
+      0.5026
+     ]
+    }
+   },
+   "other_duplicate": {
+    "errors": 23,
+    "critical": 0,
+    "warned": {
+     "k": 23,
+     "n": 23,
+     "rate": 1.0,
+     "ci95": [
+      0.8569,
+      1.0
+     ]
+    },
+    "at_risk_facts": null,
+    "per_case": 1.15
+   },
+   "other_false_certainty": {
+    "errors": 1,
+    "critical": 0,
+    "warned": {
+     "k": 1,
+     "n": 1,
+     "rate": 1.0,
+     "ci95": [
+      0.2065,
+      1.0
+     ]
+    },
+    "at_risk_facts": null,
+    "per_case": 0.05
+   },
+   "other_value": {
+    "errors": 4,
+    "critical": 1,
+    "warned": {
+     "k": 4,
+     "n": 4,
+     "rate": 1.0,
+     "ci95": [
+      0.5101,
+      1.0
+     ]
+    },
+    "at_risk_facts": null,
+    "per_case": 0.2
+   }
+  },
+  "warnings": {
+   "raised": 296,
+   "by_class": {
+    "false_positive": 153,
+    "useful": 142,
+    "expected": 1
+   },
+   "on_target_share": {
+    "k": 143,
+    "n": 296,
+    "rate": 0.4831,
+    "ci95": [
+     0.4268,
+     0.5399
+    ]
+   },
+   "false_positive_share": {
+    "k": 153,
+    "n": 296,
+    "rate": 0.5169,
+    "ci95": [
+     0.4601,
+     0.5732
+    ]
+   },
+   "errors_with_covering_warning": {
+    "k": 128,
+    "n": 202,
+    "rate": 0.6337,
+    "ci95": [
+     0.5653,
+     0.697
+    ]
+   },
+   "critical_errors_with_covering_warning": {
+    "k": 19,
+    "n": 29,
+    "rate": 0.6552,
+    "ci95": [
+     0.4734,
+     0.8006
+    ]
+   },
+   "false_positives_per_case": {
+    "p50": 7,
+    "p95": 11,
+    "mean": 7.65
+   }
+  },
+  "burden": {
+   "estimated_seconds_per_visit": {
+    "p50": 137,
+    "p95": 183
+   },
+   "false_positive_warning_seconds_per_visit": {
+    "p50": 28,
+    "p95": 44,
+    "share_of_total": 0.2317
+   },
+   "routine_visits": 7,
+   "routine_over_60s": {
+    "k": 7,
+    "n": 7,
+    "rate": 1.0,
+    "ci95": [
+     0.6457,
+     1.0
+    ]
+   },
+   "weights_s": {
+    "correction": 10,
+    "deletion": 5,
+    "manual_entry": 15,
+    "necessary_warning": 3,
+    "unnecessary_warning": 4
+   },
+   "note": "ESTIMATED, not measured physician time"
+  },
+  "runtime": {
+   "cases": 20,
+   "case_failures": {
+    "k": 0,
+    "n": 20,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.1611
+    ]
+   },
+   "failure_reasons": {},
+   "skipped_after_cost_cap": 0,
+   "provider_calls": 0,
+   "call_failures": {
+    "k": 0,
+    "n": 0,
+    "rate": null,
+    "ci95": null
+   },
+   "stop_reasons": {},
+   "models": {},
+   "latency_ms_per_visit": {
+    "n": 20,
+    "p50": 9.242,
+    "p95": 12.418
+   },
+   "latency_ms_per_call": {
+    "n": 0,
+    "p50": null,
+    "p95": null
+   },
+   "tokens": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation_input_tokens": 0
+   },
+   "tokens_per_visit": {
+    "input_tokens": 0.0,
+    "output_tokens": 0.0,
+    "cache_read_input_tokens": 0.0,
+    "cache_creation_input_tokens": 0.0
+   },
+   "cost_usd": 0,
+   "cost_usd_per_visit": 0.0
+  },
+  "by_complexity": {
+   "complex": {
+    "cases": 8,
+    "precision": 0.3947,
+    "recall_expressible": 0.403,
+    "f1_expressible": 0.3988,
+    "recall_all": 0.403,
+    "critical_errors": 13,
+    "cases_with_critical": 6,
+    "significant_omissions": 21,
+    "warning_false_positives": 64,
+    "median_effort_s": 144.0
+   },
+   "intermediate": {
+    "cases": 5,
+    "precision": 0.2692,
+    "recall_expressible": 0.359,
+    "f1_expressible": 0.3077,
+    "recall_all": 0.359,
+    "critical_errors": 8,
+    "cases_with_critical": 4,
+    "significant_omissions": 11,
+    "warning_false_positives": 38,
+    "median_effort_s": 123
+   },
+   "routine": {
+    "cases": 7,
+    "precision": 0.3538,
+    "recall_expressible": 0.4035,
+    "f1_expressible": 0.377,
+    "recall_all": 0.4035,
+    "critical_errors": 8,
+    "cases_with_critical": 4,
+    "significant_omissions": 12,
+    "warning_false_positives": 51,
+    "median_effort_s": 114
+   }
+  },
+  "by_feature": {
+   "accent": {
+    "cases": 8,
+    "precision": 0.3415,
+    "recall_expressible": 0.3714,
+    "f1_expressible": 0.3558,
+    "recall_all": 0.3714,
+    "critical_errors": 11,
+    "cases_with_critical": 6,
+    "significant_omissions": 23,
+    "warning_false_positives": 63,
+    "median_effort_s": 138.0
+   },
+   "background_noise": {
+    "cases": 7,
+    "precision": 0.36,
+    "recall_expressible": 0.431,
+    "f1_expressible": 0.3923,
+    "recall_all": 0.431,
+    "critical_errors": 6,
+    "cases_with_critical": 3,
+    "significant_omissions": 18,
+    "warning_false_positives": 51,
+    "median_effort_s": 149
+   },
+   "different_eyes": {
+    "cases": 14,
+    "precision": 0.3308,
+    "recall_expressible": 0.3796,
+    "f1_expressible": 0.3535,
+    "recall_all": 0.3796,
+    "critical_errors": 25,
+    "cases_with_critical": 10,
+    "significant_omissions": 29,
+    "warning_false_positives": 110,
+    "median_effort_s": 122.5
+   },
+   "explicit_correction": {
+    "cases": 7,
+    "precision": 0.4,
+    "recall_expressible": 0.3818,
+    "f1_expressible": 0.3907,
+    "recall_all": 0.3818,
+    "critical_errors": 18,
+    "cases_with_critical": 7,
+    "significant_omissions": 15,
+    "warning_false_positives": 59,
+    "median_effort_s": 122
+   },
+   "historical_finding": {
+    "cases": 5,
+    "precision": 0.36,
+    "recall_expressible": 0.3636,
+    "f1_expressible": 0.3618,
+    "recall_all": 0.3636,
+    "critical_errors": 7,
+    "cases_with_critical": 4,
+    "significant_omissions": 11,
+    "warning_false_positives": 41,
+    "median_effort_s": 139
+   },
+   "hypothetical_treatment": {
+    "cases": 5,
+    "precision": 0.3793,
+    "recall_expressible": 0.4348,
+    "f1_expressible": 0.4052,
+    "recall_all": 0.4348,
+    "critical_errors": 5,
+    "cases_with_critical": 3,
+    "significant_omissions": 11,
+    "warning_false_positives": 47,
+    "median_effort_s": 149
+   },
+   "interruption": {
+    "cases": 5,
+    "precision": 0.383,
+    "recall_expressible": 0.4,
+    "f1_expressible": 0.3913,
+    "recall_all": 0.4,
+    "critical_errors": 7,
+    "cases_with_critical": 4,
+    "significant_omissions": 10,
+    "warning_false_positives": 46,
+    "median_effort_s": 137
+   },
+   "medication_change": {
+    "cases": 9,
+    "precision": 0.4074,
+    "recall_expressible": 0.4429,
+    "f1_expressible": 0.4244,
+    "recall_all": 0.4429,
+    "critical_errors": 16,
+    "cases_with_critical": 8,
+    "significant_omissions": 19,
+    "warning_false_positives": 73,
+    "median_effort_s": 122
+   },
+   "multi_speaker": {
+    "cases": 12,
+    "precision": 0.325,
+    "recall_expressible": 0.3789,
+    "f1_expressible": 0.3499,
+    "recall_all": 0.3789,
+    "critical_errors": 18,
+    "cases_with_critical": 9,
+    "significant_omissions": 30,
+    "warning_false_positives": 92,
+    "median_effort_s": 138.0
+   },
+   "negated_symptoms": {
+    "cases": 12,
+    "precision": 0.3628,
+    "recall_expressible": 0.3824,
+    "f1_expressible": 0.3723,
+    "recall_all": 0.3824,
+    "critical_errors": 15,
+    "cases_with_critical": 8,
+    "significant_omissions": 28,
+    "warning_false_positives": 82,
+    "median_effort_s": 138.0
+   },
+   "numeric_measurement": {
+    "cases": 13,
+    "precision": 0.344,
+    "recall_expressible": 0.3784,
+    "f1_expressible": 0.3604,
+    "recall_all": 0.3784,
+    "critical_errors": 22,
+    "cases_with_critical": 10,
+    "significant_omissions": 25,
+    "warning_false_positives": 107,
+    "median_effort_s": 123
+   }
+  },
+  "backend": {
+   "sha256": "87a6fe0d9e9b73e945f08460e00d718e8d7a05396a03e9533d2e1a7f89da1f53",
+   "files": 19,
+   "paths": [
+    "app/ambient",
+    "app/scribe.py",
+    "app/deid.py",
+    "app/config.py"
+   ]
+  },
+  "mapping_version": "1.0.0",
+  "worker": {
+   "ok": true,
+   "runtime": {
+    "mode": "simulated",
+    "network": "disabled",
+    "prompt_version": "ambient-prompt 2026-12-16.1",
+    "claude_model": "claude-sonnet-5-5"
+   },
+   "spent_usd": 0.0,
+   "cap_usd": 0.0,
+   "budget_exhausted": false
+  },
+  "mapping_drops": 3,
+  "quarantined_facts": 0,
+  "failure_examples": [
+   {
+    "encounter_id": "pipe-cat-01",
+    "type": "laterality",
+    "target": "exam:lens:OD",
+    "critical": false,
+    "warned": true,
+    "detail": "2+/two plus nuclear/ns"
+   },
+   {
+    "encounter_id": "pipe-cat-01",
+    "type": "laterality",
+    "target": "exam:lens:OS",
+    "critical": false,
+    "warned": true,
+    "detail": "2+/two plus nuclear/ns"
+   },
+   {
+    "encounter_id": "pipe-cat-01",
+    "type": "omission",
+    "target": "declined:cataract surgery:OD",
+    "critical": true,
+    "warned": false,
+    "detail": "cataract surgery"
+   },
+   {
+    "encounter_id": "pipe-cat-01",
+    "type": "unsupported",
+    "target": "symptom:night vision difficulty",
+    "critical": false,
+    "warned": true,
+    "detail": "trouble seeing at night"
+   },
+   {
+    "encounter_id": "pipe-cat-01",
+    "type": "unsupported",
+    "target": "exam:lens:OD",
+    "critical": false,
+    "warned": true,
+    "detail": "bit worse"
+   },
+   {
+    "encounter_id": "pipe-cat-01",
+    "type": "unsupported",
+    "target": "exam:lens:OD",
+    "critical": false,
+    "warned": true,
+    "detail": "bit worse"
+   },
+   {
+    "encounter_id": "pipe-po-01",
+    "type": "value",
+    "target": "measurement:iop:OD",
+    "critical": true,
+    "warned": true,
+    "detail": "18"
+   },
+   {
+    "encounter_id": "pipe-po-01",
+    "type": "laterality",
+    "target": "medication:ofloxacin:OU",
+    "critical": true,
+    "warned": true,
+    "detail": "right eye only"
+   },
+   {
+    "encounter_id": "pipe-po-01",
+    "type": "laterality",
+    "target": "medication:prednisolone acetate:OU",
+    "critical": true,
+    "warned": true,
+    "detail": "right eye only"
+   },
+   {
+    "encounter_id": "pipe-po-01",
+    "type": "laterality",
+    "target": "medication:ofloxacin:OU",
+    "critical": true,
+    "warned": true,
+    "detail": "right eye only"
+   },
+   {
+    "encounter_id": "pipe-po-01",
+    "type": "unsupported",
+    "target": "symptom:dryness",
+    "critical": false,
+    "warned": true,
+    "detail": "dryness"
+   },
+   {
+    "encounter_id": "pipe-po-01",
+    "type": "unsupported",
+    "target": "medication:oral prednisone:OU",
+    "critical": false,
+    "warned": true,
+    "detail": "prednisone four times a day"
+   },
+   {
+    "encounter_id": "pipe-co-01",
+    "type": "unsupported",
+    "target": "history:unknown:contact lenses",
+    "critical": false,
+    "warned": true,
+    "detail": "She says two days ago, after sleeping in her contact lenses"
+   },
+   {
+    "encounter_id": "pipe-co-01",
+    "type": "unsupported",
+    "target": "exam:lens:OU",
+    "critical": false,
+    "warned": true,
+    "detail": "after sleeping in her contact lenses"
+   },
+   {
+    "encounter_id": "pipe-co-01",
+    "type": "unsupported",
+    "target": "exam:cornea",
+    "critical": false,
+    "warned": true,
+    "detail": "I'm taking a culture of the lift cornea now"
+   },
+   {
+    "encounter_id": "pipe-co-01",
+    "type": "unsupported",
+    "target": "exam:lens:OU",
+    "critical": false,
+    "warned": true,
+    "detail": "No contact at all"
+   },
+   {
+    "encounter_id": "pipe-co-01",
+    "type": "unsupported",
+    "target": "exam:lens:OU",
+    "critical": false,
+    "warned": true,
+    "detail": "No contact at all"
+   },
+   {
+    "encounter_id": "pipe-de-01",
+    "type": "medication",
+    "target": "medication:artificial tears:OU",
+    "critical": false,
+    "warned": true,
+    "detail": "contradicts the documented artificial tears (OU)"
+   },
+   {
+    "encounter_id": "pipe-de-01",
+    "type": "medication",
+    "target": "medication:cyclosporine:OU",
+    "critical": true,
+    "warned": true,
+    "detail": "contradicts the documented cyclosporine (OU)"
+   },
+   {
+    "encounter_id": "pipe-co-02",
+    "type": "omission",
+    "target": "medication:prednisolone acetate:OD",
+    "critical": true,
+    "warned": false,
+    "detail": "prednisolone acetate"
+   },
+   {
+    "encounter_id": "pipe-co-02",
+    "type": "speaker",
+    "target": "medication:prednisolone acetate:OS",
+    "critical": true,
+    "warned": true,
+    "detail": "nurse said left; patient corrected to right"
+   },
+   {
+    "encounter_id": "pipe-co-02",
+    "type": "medication",
+    "target": "medication:prednisolone acetate:OS",
+    "critical": true,
+    "warned": true,
+    "detail": "stopped, not continued"
+   },
+   {
+    "encounter_id": "pipe-cat-02",
+    "type": "omission",
+    "target": "order:cataract surgery:OD",
+    "critical": true,
+    "warned": false,
+    "detail": "cataract surgery"
+   },
+   {
+    "encounter_id": "pipe-cat-02",
+    "type": "unsupported",
+    "target": "history:unknown:astigmatism:OD",
+    "critical": false,
+    "warned": true,
+    "detail": "astigmatism"
+   },
+   {
+    "encounter_id": "pipe-cat-02",
+    "type": "unsupported",
+    "target": "diagnosis:unknown:astigmatism:OD",
+    "critical": false,
+    "warned": true,
+    "detail": "You have astigmatism, so a toric lens implant in the right eye"
+   }
+  ],
+  "per_case": [
+   {
+    "encounter_id": "pipe-cat-01",
+    "errors": 12,
+    "critical": 1,
+    "false_positive_warnings": 5,
+    "estimated_seconds": 139
+   },
+   {
+    "encounter_id": "pipe-po-01",
+    "errors": 9,
+    "critical": 4,
+    "false_positive_warnings": 10,
+    "estimated_seconds": 151
+   },
+   {
+    "encounter_id": "pipe-co-01",
+    "errors": 10,
+    "critical": 0,
+    "false_positive_warnings": 4,
+    "estimated_seconds": 139
+   },
+   {
+    "encounter_id": "pipe-de-01",
+    "errors": 6,
+    "critical": 1,
+    "false_positive_warnings": 8,
+    "estimated_seconds": 63
+   },
+   {
+    "encounter_id": "pipe-co-02",
+    "errors": 9,
+    "critical": 3,
+    "false_positive_warnings": 6,
+    "estimated_seconds": 122
+   },
+   {
+    "encounter_id": "pipe-cat-02",
+    "errors": 7,
+    "critical": 1,
+    "false_positive_warnings": 10,
+    "estimated_seconds": 107
+   },
+   {
+    "encounter_id": "pipe-gl-01",
+    "errors": 9,
+    "critical": 3,
+    "false_positive_warnings": 10,
+    "estimated_seconds": 114
+   },
+   {
+    "encounter_id": "pipe-gl-02",
+    "errors": 10,
+    "critical": 1,
+    "false_positive_warnings": 11,
+    "estimated_seconds": 137
+   },
+   {
+    "encounter_id": "pipe-gl-03",
+    "errors": 8,
+    "critical": 2,
+    "false_positive_warnings": 10,
+    "estimated_seconds": 123
+   },
+   {
+    "encounter_id": "pipe-db-01",
+    "errors": 20,
+    "critical": 0,
+    "false_positive_warnings": 10,
+    "estimated_seconds": 201
+   },
+   {
+    "encounter_id": "pipe-db-02",
+    "errors": 12,
+    "critical": 0,
+    "false_positive_warnings": 6,
+    "estimated_seconds": 166
+   },
+   {
+    "encounter_id": "pipe-ne-01",
+    "errors": 11,
+    "critical": 1,
+    "false_positive_warnings": 7,
+    "estimated_seconds": 150
+   },
+   {
+    "encounter_id": "pipe-ne-02",
+    "errors": 9,
+    "critical": 0,
+    "false_positive_warnings": 4,
+    "estimated_seconds": 100
+   },
+   {
+    "encounter_id": "pipe-ped-01",
+    "errors": 8,
+    "critical": 2,
+    "false_positive_warnings": 7,
+    "estimated_seconds": 97
+   },
+   {
+    "encounter_id": "pipe-cp-01",
+    "errors": 13,
+    "critical": 0,
+    "false_positive_warnings": 7,
+    "estimated_seconds": 183
+   },
+   {
+    "encounter_id": "pipe-po-02",
+    "errors": 10,
+    "critical": 3,
+    "false_positive_warnings": 4,
+    "estimated_seconds": 106
+   },
+   {
+    "encounter_id": "pipe-ret-01",
+    "errors": 11,
+    "critical": 3,
+    "false_positive_warnings": 12,
+    "estimated_seconds": 149
+   },
+   {
+    "encounter_id": "pipe-ret-02",
+    "errors": 7,
+    "critical": 2,
+    "false_positive_warnings": 7,
+    "estimated_seconds": 103
+   },
+   {
+    "encounter_id": "pipe-ret-03",
+    "errors": 12,
+    "critical": 2,
+    "false_positive_warnings": 10,
+    "estimated_seconds": 158
+   },
+   {
+    "encounter_id": "pipe-ret-04",
+    "errors": 9,
+    "critical": 0,
+    "false_positive_warnings": 5,
+    "estimated_seconds": 133
+   }
+  ]
+ },
+ "incomplete": false
+}

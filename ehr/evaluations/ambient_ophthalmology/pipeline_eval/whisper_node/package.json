@@ -1,0 +1,9 @@
+{
+  "name": "pipeline-eval-whisper",
+  "private": true,
+  "description": "Runs the SAME speech model and library as ehr/web (onnx-community/whisper-base.en via @huggingface/transformers) on synthetic evaluation audio. Evaluation only.",
+  "type": "module",
+  "dependencies": {
+    "@huggingface/transformers": "4.3.2"
+  }
+}

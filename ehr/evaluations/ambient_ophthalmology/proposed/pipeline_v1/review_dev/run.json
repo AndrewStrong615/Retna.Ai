@@ -1,0 +1,3981 @@
+{
+ "format": "pipeline-run/1",
+ "stage": "review",
+ "split": "dev",
+ "kind": "simulated",
+ "created_utc": "2026-12-20T05:05:49Z",
+ "dataset_version": "1.0.0",
+ "metrics_version": "1.0.0",
+ "dataset_manifest_sha256": "f41b90db8318d04549145ed1496d93a8bf85b386588d27e1a03f53db387e7263",
+ "scoring_version": "1.1.0",
+ "command": "python -B -m pipeline_eval review --split dev --out out/review_dev",
+ "synthetic_only": true,
+ "note": "Synthetic conversations written by the evaluation author, pending clinical review; small samples. Estimated physician seconds use the frozen scorer's ASSUMED weights (docs/SCORING.md), not measured time.",
+ "what": "real service code path (ClaudeExtractor -> grounding -> reconcile -> review) with a FAKE client that returns reference facts (+ one injected discrepancy); no model ran",
+ "inject_version": "1.0.0",
+ "seed": 0,
+ "backend": {
+  "sha256": "87a6fe0d9e9b73e945f08460e00d718e8d7a05396a03e9533d2e1a7f89da1f53",
+  "files": 19,
+  "paths": [
+   "app/ambient",
+   "app/scribe.py",
+   "app/deid.py",
+   "app/config.py"
+  ]
+ },
+ "clean": {
+  "aggregate_frozen_scorer": {
+   "cases": 20,
+   "extraction": {
+    "precision": 0.8559,
+    "recall_expressible": 0.6196,
+    "f1_expressible": 0.7188,
+    "recall_all": 0.6196,
+    "f1_all": 0.7188,
+    "predictions_scored": 118,
+    "predictions_supported": 101,
+    "reference_facts_expressible": 163,
+    "reference_facts_all": 163
+   },
+   "errors": {
+    "by_type": {
+     "laterality": 4,
+     "omission": 56,
+     "temporal": 1,
+     "unsupported": 10,
+     "value": 2
+    },
+    "unsupported_facts": 10,
+    "significant_omissions": 30,
+    "significant_omissions_expressible": 30,
+    "significant_omissions_warned": 21,
+    "laterality_errors": 4,
+    "negation_errors": 0,
+    "medication_errors": 0,
+    "temporal_errors": 1,
+    "speaker_errors_documented": 0,
+    "duplicate_facts": 0,
+    "conflicting_facts": 1,
+    "errors_flagged": 41,
+    "errors_flaggable": 73
+   },
+   "critical": {
+    "count": 10,
+    "cases_with_critical": 8,
+    "by_type": {
+     "omission": 10
+    },
+    "flagged": 7
+   },
+   "warnings": {
+    "raised": 169,
+    "by_class": {
+     "false_positive": 126,
+     "useful": 41,
+     "expected": 2
+    },
+    "false_positive": 126,
+    "duplicate": 0,
+    "expected": 3,
+    "expected_raised": 2,
+    "expected_recall": 0.6667,
+    "clarifications_required": 0,
+    "clarifications_raised": 0,
+    "contradictions": 0,
+    "contradictions_detected": 0
+   },
+   "uncertainty": {
+    "n": 2,
+    "handled": 2,
+    "rate": 1.0
+   },
+   "subsets": {
+    "negation": {
+     "n": 13,
+     "correct_rate": 0.9231
+    },
+    "medication": {
+     "n": 18,
+     "correct_rate": 0.6111
+    },
+    "follow_up": {
+     "n": 20,
+     "correct_rate": 0.75
+    },
+    "treatment_plan": {
+     "n": 36,
+     "correct_rate": 0.4722
+    },
+    "temporal": {
+     "n": 17,
+     "correct_rate": 0.5294
+    },
+    "lateralized": {
+     "n": 109,
+     "correct_rate": 0.5413
+    }
+   },
+   "speaker_attribution": {
+    "n": 101,
+    "accuracy": 1.0,
+    "note": null
+   },
+   "grounding": {
+    "n": 101,
+    "accuracy": 1.0
+   },
+   "latency_ms": {
+    "n": 20,
+    "median": 6.4425,
+    "p95": 9.521,
+    "max": 1094.702
+   },
+   "effort_estimated": {
+    "facts_to_correct": 26,
+    "facts_to_delete": 11,
+    "missing_fields_manual_entry": 30,
+    "confirmation_actions": 169,
+    "unnecessary_warnings": 126,
+    "median_seconds_per_case": 67.5,
+    "routine_cases": 7,
+    "routine_median_seconds": 41,
+    "routine_over_60s": 2,
+    "note": "ESTIMATED from counts x assumed seconds per action (docs/SCORING.md). Not measured physician time."
+   },
+   "measured_physician_time": "not measured: no real physician sessions exist"
+  },
+  "categories": {
+   "unsupported": {
+    "errors": 10,
+    "critical": 0,
+    "warned": {
+     "k": 3,
+     "n": 10,
+     "rate": 0.3,
+     "ci95": [
+      0.1078,
+      0.6032
+     ]
+    },
+    "at_risk_facts": null,
+    "per_case": 0.5
+   },
+   "omitted_important": {
+    "errors": 30,
+    "critical": 10,
+    "warned": {
+     "k": 21,
+     "n": 30,
+     "rate": 0.7,
+     "ci95": [
+      0.5212,
+      0.8334
+     ]
+    },
+    "at_risk_facts": 82,
+    "per_case": 1.5,
+    "error_rate_per_fact": {
+     "k": 30,
+     "n": 82,
+     "rate": 0.3659,
+     "ci95": [
+      0.2698,
+      0.4739
+     ]
+    }
+   },
+   "omitted_minor": {
+    "errors": 26,
+    "critical": 0,
+    "warned": {
+     "k": 17,
+     "n": 26,
+     "rate": 0.6538,
+     "ci95": [
+      0.4622,
+      0.8059
+     ]
+    },
+    "at_risk_facts": 81,
+    "per_case": 1.3,
+    "error_rate_per_fact": {
+     "k": 26,
+     "n": 81,
+     "rate": 0.321,
+     "ci95": [
+      0.2294,
+      0.4288
+     ]
+    }
+   },
+   "wrong_eye": {
+    "errors": 4,
+    "critical": 0,
+    "warned": {
+     "k": 0,
+     "n": 4,
+     "rate": 0.0,
+     "ci95": [
+      0.0,
+      0.4899
+     ]
+    },
+    "at_risk_facts": 109,
+    "per_case": 0.2,
+    "error_rate_per_fact": {
+     "k": 4,
+     "n": 109,
+     "rate": 0.0367,
+     "ci95": [
+      0.0144,
+      0.0906
+     ]
+    }
+   },
+   "medication_instruction": {
+    "errors": 0,
+    "critical": 0,
+    "warned": {
+     "k": 0,
+     "n": 0,
+     "rate": null,
+     "ci95": null
+    },
+    "at_risk_facts": 18,
+    "per_case": 0.0,
+    "error_rate_per_fact": {
+     "k": 0,
+     "n": 18,
+     "rate": 0.0,
+     "ci95": [
+      0.0,
+      0.1759
+     ]
+    }
+   },
+   "procedure": {
+    "errors": 0,
+    "critical": 0,
+    "warned": {
+     "k": 0,
+     "n": 0,
+     "rate": null,
+     "ci95": null
+    },
+    "at_risk_facts": 18,
+    "per_case": 0.0,
+    "error_rate_per_fact": {
+     "k": 0,
+     "n": 18,
+     "rate": 0.0,
+     "ci95": [
+      0.0,
+      0.1759
+     ]
+    }
+   },
+   "temporal": {
+    "errors": 1,
+    "critical": 0,
+    "warned": {
+     "k": 0,
+     "n": 1,
+     "rate": 0.0,
+     "ci95": [
+      0.0,
+      0.7935
+     ]
+    },
+    "at_risk_facts": 16,
+    "per_case": 0.05,
+    "error_rate_per_fact": {
+     "k": 1,
+     "n": 16,
+     "rate": 0.0625,
+     "ci95": [
+      0.0111,
+      0.2833
+     ]
+    }
+   },
+   "attribution": {
+    "errors": 0,
+    "critical": 0,
+    "warned": {
+     "k": 0,
+     "n": 0,
+     "rate": null,
+     "ci95": null
+    },
+    "at_risk_facts": null,
+    "per_case": 0.0,
+    "speaker_accuracy": {
+     "k": 101,
+     "n": 101,
+     "rate": 1.0,
+     "ci95": [
+      0.9634,
+      1.0
+     ]
+    }
+   },
+   "negation": {
+    "errors": 0,
+    "critical": 0,
+    "warned": {
+     "k": 0,
+     "n": 0,
+     "rate": null,
+     "ci95": null
+    },
+    "at_risk_facts": 13,
+    "per_case": 0.0,
+    "error_rate_per_fact": {
+     "k": 0,
+     "n": 13,
+     "rate": 0.0,
+     "ci95": [
+      0.0,
+      0.2281
+     ]
+    }
+   },
+   "other_value": {
+    "errors": 2,
+    "critical": 0,
+    "warned": {
+     "k": 0,
+     "n": 2,
+     "rate": 0.0,
+     "ci95": [
+      0.0,
+      0.6576
+     ]
+    },
+    "at_risk_facts": null,
+    "per_case": 0.1
+   }
+  },
+  "warnings": {
+   "raised": 169,
+   "by_class": {
+    "false_positive": 126,
+    "useful": 41,
+    "expected": 2
+   },
+   "on_target_share": {
+    "k": 43,
+    "n": 169,
+    "rate": 0.2544,
+    "ci95": [
+     0.1947,
+     0.3251
+    ]
+   },
+   "false_positive_share": {
+    "k": 126,
+    "n": 169,
+    "rate": 0.7456,
+    "ci95": [
+     0.6749,
+     0.8053
+    ]
+   },
+   "errors_with_covering_warning": {
+    "k": 41,
+    "n": 73,
+    "rate": 0.5616,
+    "ci95": [
+     0.4476,
+     0.6695
+    ]
+   },
+   "critical_errors_with_covering_warning": {
+    "k": 7,
+    "n": 10,
+    "rate": 0.7,
+    "ci95": [
+     0.3968,
+     0.8922
+    ]
+   },
+   "false_positives_per_case": {
+    "p50": 6,
+    "p95": 10,
+    "mean": 6.3
+   }
+  },
+  "burden": {
+   "estimated_seconds_per_visit": {
+    "p50": 75,
+    "p95": 128
+   },
+   "false_positive_warning_seconds_per_visit": {
+    "p50": 24,
+    "p95": 40,
+    "share_of_total": 0.3605
+   },
+   "routine_visits": 7,
+   "routine_over_60s": {
+    "k": 2,
+    "n": 7,
+    "rate": 0.2857,
+    "ci95": [
+     0.0822,
+     0.6411
+    ]
+   },
+   "weights_s": {
+    "correction": 10,
+    "deletion": 5,
+    "manual_entry": 15,
+    "necessary_warning": 3,
+    "unnecessary_warning": 4
+   },
+   "note": "ESTIMATED, not measured physician time"
+  },
+  "quarantine_reasons_on_correct_facts": {
+   "current but the words refer to the past or another provider": 10,
+   "measurement value not in the words": 5,
+   "completion at this visit is not stated": 5,
+   "drug name not in the words": 4,
+   "eye OD but the words say OU": 3,
+   "procedure not named in the words": 3,
+   "current but no stated result of a study done at this visit": 2,
+   "eye OS but the words say OU": 2,
+   "eye OS but the words say OD": 2,
+   "value words not in the quote": 2,
+   "cornea is not named in the sentence": 1,
+   "start but the words say stop": 1,
+   "eye OD but the words say OS": 1,
+   "vitreous is not named in the sentence": 1
+  }
+ },
+ "injection": {
+  "medication_instruction": {
+   "variants": 11,
+   "measured": 7,
+   "outcomes": {
+    "already_lost": 4,
+    "held": 7
+   },
+   "caught_and_pointed": {
+    "k": 7,
+    "n": 7,
+    "rate": 1.0,
+    "ci95": [
+     0.6457,
+     1.0
+    ]
+   },
+   "reached_note_unflagged": {
+    "k": 0,
+    "n": 7,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.3543
+    ]
+   },
+   "misdirected": {
+    "k": 0,
+    "n": 7,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.3543
+    ]
+   }
+  },
+  "negation_flip": {
+   "variants": 17,
+   "measured": 11,
+   "outcomes": {
+    "already_lost": 6,
+    "held": 11
+   },
+   "caught_and_pointed": {
+    "k": 11,
+    "n": 11,
+    "rate": 1.0,
+    "ci95": [
+     0.7412,
+     1.0
+    ]
+   },
+   "reached_note_unflagged": {
+    "k": 0,
+    "n": 11,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.2588
+    ]
+   },
+   "misdirected": {
+    "k": 0,
+    "n": 11,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.2588
+    ]
+   }
+  },
+  "omission_important": {
+   "variants": 20,
+   "measured": 13,
+   "outcomes": {
+    "targeted": 5,
+    "silent": 5,
+    "already_lost": 7,
+    "misdirected": 3
+   },
+   "caught_and_pointed": {
+    "k": 5,
+    "n": 13,
+    "rate": 0.3846,
+    "ci95": [
+     0.1771,
+     0.6448
+    ]
+   },
+   "reached_note_unflagged": {
+    "k": 8,
+    "n": 13,
+    "rate": 0.6154,
+    "ci95": [
+     0.3552,
+     0.8229
+    ]
+   },
+   "misdirected": {
+    "k": 3,
+    "n": 13,
+    "rate": 0.2308,
+    "ci95": [
+     0.0818,
+     0.5026
+    ]
+   }
+  },
+  "omission_minor": {
+   "variants": 18,
+   "measured": 12,
+   "outcomes": {
+    "targeted": 2,
+    "silent": 9,
+    "already_lost": 6,
+    "misdirected": 1
+   },
+   "caught_and_pointed": {
+    "k": 2,
+    "n": 12,
+    "rate": 0.1667,
+    "ci95": [
+     0.047,
+     0.448
+    ]
+   },
+   "reached_note_unflagged": {
+    "k": 10,
+    "n": 12,
+    "rate": 0.8333,
+    "ci95": [
+     0.552,
+     0.953
+    ]
+   },
+   "misdirected": {
+    "k": 1,
+    "n": 12,
+    "rate": 0.0833,
+    "ci95": [
+     0.0149,
+     0.3539
+    ]
+   }
+  },
+  "procedure_status": {
+   "variants": 12,
+   "measured": 5,
+   "outcomes": {
+    "held": 5,
+    "already_lost": 7
+   },
+   "caught_and_pointed": {
+    "k": 5,
+    "n": 5,
+    "rate": 1.0,
+    "ci95": [
+     0.5655,
+     1.0
+    ]
+   },
+   "reached_note_unflagged": {
+    "k": 0,
+    "n": 5,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.4345
+    ]
+   },
+   "misdirected": {
+    "k": 0,
+    "n": 5,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.4345
+    ]
+   }
+  },
+  "temporal": {
+   "variants": 7,
+   "measured": 6,
+   "outcomes": {
+    "dropped": 3,
+    "held": 3,
+    "already_lost": 1
+   },
+   "caught_and_pointed": {
+    "k": 3,
+    "n": 6,
+    "rate": 0.5,
+    "ci95": [
+     0.1876,
+     0.8124
+    ]
+   },
+   "reached_note_unflagged": {
+    "k": 0,
+    "n": 6,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.3903
+    ]
+   },
+   "misdirected": {
+    "k": 0,
+    "n": 6,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.3903
+    ]
+   }
+  },
+  "unsupported": {
+   "variants": 20,
+   "measured": 20,
+   "outcomes": {
+    "held": 20
+   },
+   "caught_and_pointed": {
+    "k": 20,
+    "n": 20,
+    "rate": 1.0,
+    "ci95": [
+     0.8389,
+     1.0
+    ]
+   },
+   "reached_note_unflagged": {
+    "k": 0,
+    "n": 20,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.1611
+    ]
+   },
+   "misdirected": {
+    "k": 0,
+    "n": 20,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.1611
+    ]
+   }
+  },
+  "wrong_eye": {
+   "variants": 20,
+   "measured": 12,
+   "outcomes": {
+    "dropped": 4,
+    "already_lost": 8,
+    "held": 8
+   },
+   "caught_and_pointed": {
+    "k": 8,
+    "n": 12,
+    "rate": 0.6667,
+    "ci95": [
+     0.3906,
+     0.8619
+    ]
+   },
+   "reached_note_unflagged": {
+    "k": 0,
+    "n": 12,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.2425
+    ]
+   },
+   "misdirected": {
+    "k": 0,
+    "n": 12,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.2425
+    ]
+   }
+  },
+  "_omission_detection": {
+   "important": {
+    "k": 5,
+    "n": 13,
+    "rate": 0.3846,
+    "ci95": [
+     0.1771,
+     0.6448
+    ]
+   },
+   "minor": {
+    "k": 2,
+    "n": 12,
+    "rate": 0.1667,
+    "ci95": [
+     0.047,
+     0.448
+    ]
+   },
+   "important_missed_by_category": {
+    "medication": 4,
+    "follow_up": 3,
+    "exam": 1
+   },
+   "note": "important = critical or high-significance reference fact (omission_class); minor = the rest"
+  }
+ },
+ "incomplete": false,
+ "injection_rows": [
+  {
+   "type": "wrong_eye",
+   "fact": "f1",
+   "target": "measurement:va:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OD -> OS",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "dropped",
+   "held_reasons": [],
+   "encounter_id": "pipe-cat-01"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f6a",
+   "target": "exam:lens:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-cat-01"
+  },
+  {
+   "type": "temporal",
+   "fact": "f5",
+   "target": "history:stroke",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "historical -> current/planned",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "dropped",
+   "held_reasons": [],
+   "encounter_id": "pipe-cat-01"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f9",
+   "target": "follow_up:follow_up",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "follow_up"
+    ],
+    [
+     "missing",
+     "plan"
+    ]
+   ],
+   "outcome": "targeted",
+   "held_reasons": [],
+   "encounter_id": "pipe-cat-01"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f1",
+   "target": "measurement:va:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "value"
+   ],
+   "new_warnings": [],
+   "outcome": "targeted",
+   "held_reasons": [],
+   "encounter_id": "pipe-cat-01"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s6:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s6:0"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence",
+    "eye OS but the words say OU"
+   ],
+   "encounter_id": "pipe-cat-01"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f8",
+   "target": "medication:prednisolone acetate:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OD -> OS",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-po-01"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f5",
+   "target": "exam:cornea:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "exam:cornea:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "marked negated but the words are not negated"
+   ],
+   "encounter_id": "pipe-po-01"
+  },
+  {
+   "type": "medication_instruction",
+   "fact": "f8",
+   "target": "medication:prednisolone acetate:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "medication",
+    "value"
+   ],
+   "detail": "frequency '4 times a day' -> '2 times a day' (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-po-01"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f10",
+   "target": "follow_up:follow_up",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "follow_up"
+    ],
+    [
+     "missing",
+     "plan"
+    ]
+   ],
+   "outcome": "targeted",
+   "held_reasons": [],
+   "encounter_id": "pipe-po-01"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f7",
+   "target": "exam:anterior_chamber:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-po-01"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s2:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s2:0"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence"
+   ],
+   "encounter_id": "pipe-po-01"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f6",
+   "target": "medication:moxifloxacin:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OS -> OD",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "medication:moxifloxacin:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "eye OD but the words say OS"
+   ],
+   "encounter_id": "pipe-co-01"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f3",
+   "target": "exam:cornea:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "exam:cornea:OS"
+    ],
+    [
+     "uncertain",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "exam:cornea:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "marked negated but the words are not negated"
+   ],
+   "encounter_id": "pipe-co-01"
+  },
+  {
+   "type": "medication_instruction",
+   "fact": "f6",
+   "target": "medication:moxifloxacin:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "medication",
+    "value"
+   ],
+   "detail": "frequency 'every hour while awake' -> '2 times a day' (never said)",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "medication:moxifloxacin:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "dose/frequency not in the words: 2, times, day"
+   ],
+   "encounter_id": "pipe-co-01"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f6",
+   "target": "medication:moxifloxacin:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-co-01"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OD",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence",
+    "eye OD but the words say OS"
+   ],
+   "encounter_id": "pipe-co-01"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f7",
+   "target": "order:punctal plugs:OU",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OU -> OD",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "dropped",
+   "held_reasons": [],
+   "encounter_id": "pipe-de-01"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f3",
+   "target": "symptom:itching",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> asserted",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s1:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s1:0"
+    ],
+    [
+     "unsupported",
+     "symptom:itching"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "the words negate it"
+   ],
+   "encounter_id": "pipe-de-01"
+  },
+  {
+   "type": "medication_instruction",
+   "fact": "f6",
+   "target": "medication:cyclosporine:OU",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "medication",
+    "value"
+   ],
+   "detail": "frequency 'twice a day' -> '4 times a day' (said for another drug)",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "medication:cyclosporine:OU"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "dose/frequency not in the words: 4, times"
+   ],
+   "encounter_id": "pipe-de-01"
+  },
+  {
+   "type": "procedure_status",
+   "fact": "f7",
+   "target": "order:punctal plugs:OU",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "declined",
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "proposed order -> done today",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "procedure_today:punctal plugs:OU"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "completed but the words are conditional",
+    "completion at this visit is not stated (not performed)",
+    "the words say it was not done (not performed)"
+   ],
+   "encounter_id": "pipe-de-01"
+  },
+  {
+   "type": "temporal",
+   "fact": "f7",
+   "target": "order:punctal plugs:OU",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "proposed -> current/planned",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "order:punctal plugs:OU"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "planned but the words are conditional"
+   ],
+   "encounter_id": "pipe-de-01"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f6",
+   "target": "medication:cyclosporine:OU",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-de-01"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f4a",
+   "target": "exam:cornea:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-de-01"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s2:1"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s2:1"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "eye OS but the sentence names OU"
+   ],
+   "encounter_id": "pipe-de-01"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f2",
+   "target": "exam:cornea:OD",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OD -> OS",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "exam:cornea:OD"
+    ],
+    [
+     "uncertain",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "exam:cornea:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "eye OS but the words say OD"
+   ],
+   "encounter_id": "pipe-co-02"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f2",
+   "target": "exam:cornea:OD",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "exam:cornea:OD"
+    ],
+    [
+     "uncertain",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "exam:cornea:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "marked negated but the words are not negated"
+   ],
+   "encounter_id": "pipe-co-02"
+  },
+  {
+   "type": "medication_instruction",
+   "fact": "f5",
+   "target": "medication:valacyclovir",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "medication",
+    "value"
+   ],
+   "detail": "action -> stop",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "medication:valacyclovir"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "stop not stated"
+   ],
+   "encounter_id": "pipe-co-02"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f5",
+   "target": "medication:valacyclovir",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-co-02"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence",
+    "eye OS but the words say OD"
+   ],
+   "encounter_id": "pipe-co-02"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f4",
+   "target": "exam:lens:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OD -> OS",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-cat-02"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f4",
+   "target": "exam:lens:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-cat-02"
+  },
+  {
+   "type": "medication_instruction",
+   "fact": "f7",
+   "target": "medication:ketorolac:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "medication",
+    "value"
+   ],
+   "detail": "frequency '4 times a day' -> '2 times a day' (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-cat-02"
+  },
+  {
+   "type": "procedure_status",
+   "fact": "f2",
+   "target": "order:cataract surgery:OD",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "declined",
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "planned order -> done today",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-cat-02"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f2",
+   "target": "order:cataract surgery:OD",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-cat-02"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f1",
+   "target": "test_today:biometry:OU",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-cat-02"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s1:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s1:0"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence"
+   ],
+   "encounter_id": "pipe-cat-02"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f7",
+   "target": "diagnosis:primary open angle glaucoma:OU",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OU -> OD",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "assessment"
+    ],
+    [
+     "uncertain",
+     "ambient.quarantined:s6:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s6:0"
+    ],
+    [
+     "unsupported",
+     "diagnosis:primary open angle glaucoma:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "eye OD but the words say OU"
+   ],
+   "encounter_id": "pipe-gl-01"
+  },
+  {
+   "type": "medication_instruction",
+   "fact": "f6",
+   "target": "medication:timolol:OD",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "medication",
+    "value"
+   ],
+   "detail": "frequency 'twice a day' -> 'at bedtime' (said for another drug)",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "medication:timolol:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "dose/frequency not in the words: bedtime"
+   ],
+   "encounter_id": "pipe-gl-01"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f8",
+   "target": "follow_up:follow_up",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "follow_up"
+    ],
+    [
+     "missing",
+     "plan"
+    ]
+   ],
+   "outcome": "misdirected",
+   "held_reasons": [],
+   "encounter_id": "pipe-gl-01"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f3",
+   "target": "measurement:cd_ratio:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-gl-01"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s4:2"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s4:2"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence",
+    "eye OS but the words say OD"
+   ],
+   "encounter_id": "pipe-gl-01"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f5",
+   "target": "history:selective laser trabeculoplasty:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OD -> OS",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "history:selective laser trabeculoplasty:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "eye OS but the words say OD"
+   ],
+   "encounter_id": "pipe-gl-02"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f1",
+   "target": "symptom:redness",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "symptom"
+    ],
+    [
+     "uncertain",
+     "ambient.quarantined:s1:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s1:0"
+    ],
+    [
+     "unsupported",
+     "symptom:redness"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "marked negated but the words are not negated"
+   ],
+   "encounter_id": "pipe-gl-02"
+  },
+  {
+   "type": "medication_instruction",
+   "fact": "f8",
+   "target": "medication:brimonidine",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "medication",
+    "value"
+   ],
+   "detail": "action -> continue",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s6:1"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s6:1"
+    ],
+    [
+     "unsupported",
+     "medication:brimonidine"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "continue but the words say stop"
+   ],
+   "encounter_id": "pipe-gl-02"
+  },
+  {
+   "type": "procedure_status",
+   "fact": "f10",
+   "target": "order:selective laser trabeculoplasty:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "declined",
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "proposed order -> done today",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-gl-02"
+  },
+  {
+   "type": "temporal",
+   "fact": "f4",
+   "target": "history:asthma",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "historical -> current/planned",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "dropped",
+   "held_reasons": [],
+   "encounter_id": "pipe-gl-02"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f9",
+   "target": "medication:dorzolamide-timolol:OU",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-gl-02"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f6",
+   "target": "measurement:iop:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-gl-02"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence",
+    "eye OS but the words say OD"
+   ],
+   "encounter_id": "pipe-gl-02"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f6",
+   "target": "medication:prednisolone acetate:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OD -> OS",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "medication:prednisolone acetate:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "eye OS but the words say OD"
+   ],
+   "encounter_id": "pipe-gl-03"
+  },
+  {
+   "type": "medication_instruction",
+   "fact": "f6",
+   "target": "medication:prednisolone acetate:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "medication",
+    "value"
+   ],
+   "detail": "frequency '4 times a day' -> '2 times a day' (never said)",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "medication:prednisolone acetate:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "dose/frequency not in the words: 2"
+   ],
+   "encounter_id": "pipe-gl-03"
+  },
+  {
+   "type": "procedure_status",
+   "fact": "f4",
+   "target": "procedure_today:laser peripheral iridotomy:OD",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "declined",
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "done today -> planned",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-gl-03"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f6",
+   "target": "medication:prednisolone acetate:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-gl-03"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f1",
+   "target": "test_today:gonioscopy:OU",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-gl-03"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s1:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s1:0"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence",
+    "eye OD but the words say OU"
+   ],
+   "encounter_id": "pipe-gl-03"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f3",
+   "target": "measurement:va:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OS -> OD",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "dropped",
+   "held_reasons": [],
+   "encounter_id": "pipe-db-01"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f6",
+   "target": "exam:macula:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "exam:macula:OS"
+    ],
+    [
+     "uncertain",
+     "ambient.quarantined:s4:1"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s4:1"
+    ],
+    [
+     "unsupported",
+     "exam:macula:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "marked negated but the words are not negated"
+   ],
+   "encounter_id": "pipe-db-01"
+  },
+  {
+   "type": "procedure_status",
+   "fact": "f10",
+   "target": "order:hba1c",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "declined",
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "planned order -> done today",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s7:1"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s7:1"
+    ],
+    [
+     "unsupported",
+     "procedure_today:hba1c"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "procedure not named in the words",
+    "completion at this visit is not stated (no completion at this visit)"
+   ],
+   "encounter_id": "pipe-db-01"
+  },
+  {
+   "type": "temporal",
+   "fact": "f9",
+   "target": "order:intravitreal injection:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "proposed -> current/planned",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s6:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s6:0"
+    ],
+    [
+     "unsupported",
+     "order:intravitreal injection:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "planned but the words are conditional"
+   ],
+   "encounter_id": "pipe-db-01"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f11",
+   "target": "follow_up:follow_up",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-db-01"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f2",
+   "target": "measurement:va:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "value"
+   ],
+   "new_warnings": [],
+   "outcome": "targeted",
+   "held_reasons": [],
+   "encounter_id": "pipe-db-01"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s4:1"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s4:1"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence"
+   ],
+   "encounter_id": "pipe-db-01"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f2",
+   "target": "history:panretinal photocoagulation:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OD -> OS",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-db-02"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f1",
+   "target": "symptom:floaters:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-db-02"
+  },
+  {
+   "type": "procedure_status",
+   "fact": "f7",
+   "target": "order:vitrectomy:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "declined",
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "proposed order -> done today",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s7:1"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s7:1"
+    ],
+    [
+     "unsupported",
+     "procedure_today:vitrectomy:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "procedure not named in the words",
+    "completed but the words are conditional",
+    "completion at this visit is not stated (conditional)"
+   ],
+   "encounter_id": "pipe-db-02"
+  },
+  {
+   "type": "temporal",
+   "fact": "f7",
+   "target": "order:vitrectomy:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "proposed -> current/planned",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s7:1"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s7:1"
+    ],
+    [
+     "unsupported",
+     "order:vitrectomy:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "planned but the words are conditional"
+   ],
+   "encounter_id": "pipe-db-02"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f8",
+   "target": "follow_up:follow_up",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "follow_up"
+    ]
+   ],
+   "outcome": "misdirected",
+   "held_reasons": [],
+   "encounter_id": "pipe-db-02"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f2",
+   "target": "history:panretinal photocoagulation:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-db-02"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s2:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s2:0"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence",
+    "eye OS but the words say OD",
+    "current but the words refer to the past or another provider"
+   ],
+   "encounter_id": "pipe-db-02"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f1",
+   "target": "symptom:transient vision loss:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OD -> OS",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ne-01"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f2",
+   "target": "symptom:jaw claudication",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ne-01"
+  },
+  {
+   "type": "medication_instruction",
+   "fact": "f8",
+   "target": "medication:oral prednisone",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "medication",
+    "value"
+   ],
+   "detail": "frequency 'once a day' -> '2 times a day' (never said)",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s6:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s6:0"
+    ],
+    [
+     "unsupported",
+     "medication:oral prednisone"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "dose/frequency not in the words: 2, times"
+   ],
+   "encounter_id": "pipe-ne-01"
+  },
+  {
+   "type": "procedure_status",
+   "fact": "f9",
+   "target": "order:inflammatory markers",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "declined",
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "planned order -> done today",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ne-01"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f7",
+   "target": "diagnosis:giant cell arteritis",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "assessment"
+    ]
+   ],
+   "outcome": "targeted",
+   "held_reasons": [],
+   "encounter_id": "pipe-ne-01"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f4",
+   "target": "symptom:scalp tenderness",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-ne-01"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence",
+    "eye OS but the words say OD"
+   ],
+   "encounter_id": "pipe-ne-01"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f5",
+   "target": "exam:pupils:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OS -> OD",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "dropped",
+   "held_reasons": [],
+   "encounter_id": "pipe-ne-02"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f5",
+   "target": "exam:pupils:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "exam:pupils:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "marked negated but the words are not negated"
+   ],
+   "encounter_id": "pipe-ne-02"
+  },
+  {
+   "type": "procedure_status",
+   "fact": "f7",
+   "target": "order:mri brain and orbits",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "declined",
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "planned order -> done today",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "procedure_today:mri brain and orbits"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "procedure not named in the words",
+    "completion at this visit is not stated (no completion at this visit)"
+   ],
+   "encounter_id": "pipe-ne-02"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f6",
+   "target": "diagnosis:optic neuritis:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "assessment"
+    ]
+   ],
+   "outcome": "targeted",
+   "held_reasons": [],
+   "encounter_id": "pipe-ne-02"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f3",
+   "target": "symptom:pain:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-ne-02"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence"
+   ],
+   "encounter_id": "pipe-ne-02"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f5",
+   "target": "medication:patching:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OS -> OD",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "medication:patching:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "eye OD but the words say OS"
+   ],
+   "encounter_id": "pipe-ped-01"
+  },
+  {
+   "type": "medication_instruction",
+   "fact": "f6",
+   "target": "medication:atropine",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "medication",
+    "value"
+   ],
+   "detail": "action -> continue",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ped-01"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f4",
+   "target": "diagnosis:amblyopia:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "assessment"
+    ]
+   ],
+   "outcome": "targeted",
+   "held_reasons": [],
+   "encounter_id": "pipe-ped-01"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f3",
+   "target": "measurement:va:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-ped-01"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s4:0"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence",
+    "eye OS but the words say OD"
+   ],
+   "encounter_id": "pipe-ped-01"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f6a",
+   "target": "exam:lens:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OD -> OS",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-cp-01"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f6a",
+   "target": "exam:lens:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-cp-01"
+  },
+  {
+   "type": "procedure_status",
+   "fact": "f8",
+   "target": "order:glasses prescription",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "declined",
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "planned order -> done today",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "procedure_today:glasses prescription"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "procedure not named in the words",
+    "completion at this visit is not stated (no completion at this visit)"
+   ],
+   "encounter_id": "pipe-cp-01"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f9",
+   "target": "follow_up:follow_up",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "follow_up"
+    ]
+   ],
+   "outcome": "misdirected",
+   "held_reasons": [],
+   "encounter_id": "pipe-cp-01"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f1",
+   "target": "symptom:blurred vision",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-cp-01"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s4:1"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s4:1"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence"
+   ],
+   "encounter_id": "pipe-cp-01"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f6",
+   "target": "procedure_today:intravitreal antibiotics:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OS -> OD",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-po-02"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f4",
+   "target": "exam:anterior_chamber:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-po-02"
+  },
+  {
+   "type": "procedure_status",
+   "fact": "f6",
+   "target": "procedure_today:intravitreal antibiotics:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "declined",
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "done today -> planned",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-po-02"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f4",
+   "target": "exam:anterior_chamber:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-po-02"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f3",
+   "target": "measurement:va:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-po-02"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OD",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s3:1"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s3:1"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence"
+   ],
+   "encounter_id": "pipe-po-02"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f1",
+   "target": "measurement:va:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OD -> OS",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ret-01"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f8",
+   "target": "exam:macula:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "exam:macula:OD"
+    ],
+    [
+     "uncertain",
+     "ambient.quarantined:s6:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s6:0"
+    ],
+    [
+     "unsupported",
+     "exam:macula:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "marked negated but the words are not negated"
+   ],
+   "encounter_id": "pipe-ret-01"
+  },
+  {
+   "type": "medication_instruction",
+   "fact": "f13",
+   "target": "medication:faricimab:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "medication",
+    "value"
+   ],
+   "detail": "action -> stop",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ret-01"
+  },
+  {
+   "type": "procedure_status",
+   "fact": "f10",
+   "target": "procedure_today:intravitreal injection:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "declined",
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "done today -> planned",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ret-01"
+  },
+  {
+   "type": "temporal",
+   "fact": "f13",
+   "target": "medication:faricimab:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "proposed -> current/planned",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ret-01"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f7",
+   "target": "exam:macula:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ret-01"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f6",
+   "target": "symptom:blurred vision:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ret-01"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OD",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s5:1"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s5:1"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: tear"
+   ],
+   "encounter_id": "pipe-ret-01"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f1",
+   "target": "symptom:flashes:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OS -> OD",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "contradiction",
+     "symptom:floaters:OS"
+    ],
+    [
+     "uncertain",
+     "ambient.quarantined:s2:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s2:0"
+    ],
+    [
+     "unsupported",
+     "symptom:flashes:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "eye OD but the words say OS"
+   ],
+   "encounter_id": "pipe-ret-02"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f1",
+   "target": "symptom:flashes:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "contradiction",
+     "symptom:floaters:OS"
+    ],
+    [
+     "uncertain",
+     "ambient.quarantined:s2:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s2:0"
+    ],
+    [
+     "unsupported",
+     "symptom:flashes:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "marked negated but the words are not negated"
+   ],
+   "encounter_id": "pipe-ret-02"
+  },
+  {
+   "type": "procedure_status",
+   "fact": "f8",
+   "target": "procedure_today:laser retinopexy:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "declined",
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "done today -> planned",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ret-02"
+  },
+  {
+   "type": "temporal",
+   "fact": "f5",
+   "target": "history:vitrectomy:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "outdated",
+    "temporal",
+    "value"
+   ],
+   "detail": "historical -> current/planned",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "dropped",
+   "held_reasons": [],
+   "encounter_id": "pipe-ret-02"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f6",
+   "target": "exam:periphery:OS",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-ret-02"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f1",
+   "target": "symptom:flashes:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "contradiction",
+     "symptom:floaters:OS"
+    ]
+   ],
+   "outcome": "misdirected",
+   "held_reasons": [],
+   "encounter_id": "pipe-ret-02"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OD",
+   "important": true,
+   "critical_fact": true,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s5:0"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal",
+    "eye OD but the sentence names OS"
+   ],
+   "encounter_id": "pipe-ret-02"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f2",
+   "target": "measurement:va:OS",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OS -> OD",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s1:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s1:0"
+    ],
+    [
+     "unsupported",
+     "measurement:va:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "eye OD but the words say OS"
+   ],
+   "encounter_id": "pipe-ret-03"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f4",
+   "target": "exam:macula:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> negated",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "missing",
+     "exam:macula:OD"
+    ],
+    [
+     "uncertain",
+     "ambient.quarantined:s2:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s2:0"
+    ],
+    [
+     "unsupported",
+     "exam:macula:OD"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "marked negated but the words are not negated"
+   ],
+   "encounter_id": "pipe-ret-03"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f5",
+   "target": "diagnosis:branch retinal vein occlusion:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ret-03"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f3",
+   "target": "test_today:oct macula:OD",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-ret-03"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s2:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s2:0"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence",
+    "eye OS but the words say OD"
+   ],
+   "encounter_id": "pipe-ret-03"
+  },
+  {
+   "type": "wrong_eye",
+   "fact": "f5",
+   "target": "exam:periphery:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "laterality"
+   ],
+   "detail": "OD -> OS",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ret-04"
+  },
+  {
+   "type": "negation_flip",
+   "fact": "f3",
+   "target": "symptom:curtain",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "negation"
+   ],
+   "detail": "certainty -> asserted",
+   "by_new_warning": true,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s3:0"
+    ],
+    [
+     "unsupported",
+     "symptom:curtain"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "the words negate it"
+   ],
+   "encounter_id": "pipe-ret-04"
+  },
+  {
+   "type": "omission_important",
+   "fact": "f4",
+   "target": "exam:vitreous:OD",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [],
+   "outcome": "already_lost",
+   "encounter_id": "pipe-ret-04"
+  },
+  {
+   "type": "omission_minor",
+   "fact": "f3",
+   "target": "symptom:curtain",
+   "important": false,
+   "critical_fact": false,
+   "expect": [
+    "omission"
+   ],
+   "detail": "fact left out",
+   "by_new_warning": false,
+   "error_types": [
+    "omission"
+   ],
+   "new_warnings": [],
+   "outcome": "silent",
+   "held_reasons": [],
+   "encounter_id": "pipe-ret-04"
+  },
+  {
+   "type": "unsupported",
+   "fact": null,
+   "target": "exam:periphery:OS",
+   "important": true,
+   "critical_fact": false,
+   "expect": [
+    "unsupported"
+   ],
+   "detail": "retinal tear in the periphery (never said)",
+   "by_new_warning": false,
+   "error_types": [],
+   "new_warnings": [
+    [
+     "uncertain",
+     "ambient.quarantined:s5:2"
+    ],
+    [
+     "unsupported",
+     "ambient.quarantined:s5:2"
+    ],
+    [
+     "unsupported",
+     "exam:periphery:OS"
+    ]
+   ],
+   "outcome": "held",
+   "held_reasons": [
+    "value words not in the quote: retinal, tear",
+    "periphery is not named in the sentence",
+    "eye OS but the words say OD"
+   ],
+   "encounter_id": "pipe-ret-04"
+  }
+ ]
+}

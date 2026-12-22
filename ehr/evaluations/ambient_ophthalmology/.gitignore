@@ -1,0 +1,3 @@
+pipeline_audio/
+pipeline_eval/whisper_node/node_modules/
+out/

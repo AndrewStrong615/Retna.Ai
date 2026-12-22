@@ -1,0 +1,2 @@
+numpy>=2
+anthropic==2.19.0   # same as ehr/backend/requirements.txt; the service imports it even with the fake (no-network) client

@@ -1,0 +1,1260 @@
+{
+ "format": "pipeline-run/1",
+ "stage": "e2e",
+ "split": "heldout",
+ "kind": "simulated",
+ "created_utc": "2026-12-20T14:39:42Z",
+ "dataset_version": "1.0.0",
+ "metrics_version": "1.0.0",
+ "dataset_manifest_sha256": "f41b90db8318d04549145ed1496d93a8bf85b386588d27e1a03f53db387e7263",
+ "scoring_version": "1.1.0",
+ "command": "python -B -m pipeline_eval e2e --split heldout --asr simulated --mode simulated --out out/e2e_sim_heldout",
+ "synthetic_only": true,
+ "note": "Synthetic conversations written by the evaluation author, pending clinical review; small samples. Estimated physician seconds use the frozen scorer's ASSUMED weights (docs/SCORING.md), not measured time.",
+ "heldout_rule": "held-out split: aggregates only; never used to change production logic",
+ "asr": "simulated",
+ "cut": "segments",
+ "mode": "simulated",
+ "parts": {
+  "asr": "simulated",
+  "extraction": "simulated"
+ },
+ "asr_metrics": {
+  "version": "1.0.0",
+  "engine": "simulated",
+  "cut": "segments",
+  "info": {
+   "engine": "simulated",
+   "cut": "segments"
+  },
+  "cases": 12,
+  "segments": 63,
+  "words": 852,
+  "wer": 0.0376,
+  "critical": {
+   "correction": {
+    "n": 1,
+    "recognized": 1,
+    "recall": 1.0,
+    "inserted": 0
+   },
+   "drug": {
+    "n": 12,
+    "recognized": 11,
+    "recall": 0.9167,
+    "inserted": 1
+   },
+   "laterality": {
+    "n": 56,
+    "recognized": 45,
+    "recall": 0.8036,
+    "inserted": 0
+   },
+   "negation": {
+    "n": 24,
+    "recognized": 20,
+    "recall": 0.8333,
+    "inserted": 0
+   },
+   "number": {
+    "n": 54,
+    "recognized": 51,
+    "recall": 0.9444,
+    "inserted": 2
+   },
+   "procedure": {
+    "n": 13,
+    "recognized": 13,
+    "recall": 1.0,
+    "inserted": 0
+   }
+  },
+  "by_noise": {
+   "loud": {
+    "segments": 6,
+    "words": 68,
+    "wer": 0.1176,
+    "critical": {
+     "laterality": {
+      "n": 4,
+      "recognized": 1,
+      "recall": 0.25,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 3,
+      "recognized": 1,
+      "recall": 0.3333,
+      "inserted": 0
+     },
+     "number": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "moderate": {
+    "segments": 23,
+    "words": 301,
+    "wer": 0.0565,
+    "critical": {
+     "correction": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 19,
+      "recognized": 13,
+      "recall": 0.6842,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 8,
+      "recognized": 7,
+      "recall": 0.875,
+      "inserted": 0
+     },
+     "number": {
+      "n": 18,
+      "recognized": 16,
+      "recall": 0.8889,
+      "inserted": 2
+     },
+     "procedure": {
+      "n": 9,
+      "recognized": 9,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "quiet": {
+    "segments": 34,
+    "words": 483,
+    "wer": 0.0145,
+    "critical": {
+     "drug": {
+      "n": 11,
+      "recognized": 10,
+      "recall": 0.9091,
+      "inserted": 1
+     },
+     "laterality": {
+      "n": 33,
+      "recognized": 31,
+      "recall": 0.9394,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 13,
+      "recognized": 12,
+      "recall": 0.9231,
+      "inserted": 0
+     },
+     "number": {
+      "n": 35,
+      "recognized": 34,
+      "recall": 0.9714,
+      "inserted": 0
+     },
+     "procedure": {
+      "n": 4,
+      "recognized": 4,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "by_accent": {
+   "British RP": {
+    "segments": 7,
+    "words": 69,
+    "wer": 0.087,
+    "critical": {
+     "laterality": {
+      "n": 12,
+      "recognized": 8,
+      "recall": 0.6667,
+      "inserted": 0
+     },
+     "number": {
+      "n": 21,
+      "recognized": 19,
+      "recall": 0.9048,
+      "inserted": 2
+     }
+    }
+   },
+   "Caribbean (synthetic)": {
+    "segments": 2,
+    "words": 28,
+    "wer": 0.0357,
+    "critical": {
+     "drug": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 2,
+      "recognized": 2,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "German-accented (synthetic)": {
+    "segments": 1,
+    "words": 10,
+    "wer": 0.0,
+    "critical": {
+     "laterality": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "Hindi-accented (synthetic)": {
+    "segments": 2,
+    "words": 31,
+    "wer": 0.0,
+    "critical": {
+     "laterality": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 2,
+      "recognized": 2,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "number": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "Scottish (synthetic)": {
+    "segments": 3,
+    "words": 22,
+    "wer": 0.2273,
+    "critical": {
+     "laterality": {
+      "n": 1,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 2,
+      "recognized": 1,
+      "recall": 0.5,
+      "inserted": 0
+     }
+    }
+   },
+   "Spanish-accented (synthetic)": {
+    "segments": 2,
+    "words": 26,
+    "wer": 0.1154,
+    "critical": {
+     "laterality": {
+      "n": 2,
+      "recognized": 1,
+      "recall": 0.5,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 2,
+      "recognized": 1,
+      "recall": 0.5,
+      "inserted": 0
+     }
+    }
+   },
+   "US English": {
+    "segments": 44,
+    "words": 644,
+    "wer": 0.0248,
+    "critical": {
+     "correction": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 11,
+      "recognized": 10,
+      "recall": 0.9091,
+      "inserted": 1
+     },
+     "laterality": {
+      "n": 38,
+      "recognized": 33,
+      "recall": 0.8684,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 16,
+      "recognized": 14,
+      "recall": 0.875,
+      "inserted": 0
+     },
+     "number": {
+      "n": 31,
+      "recognized": 30,
+      "recall": 0.9677,
+      "inserted": 0
+     },
+     "procedure": {
+      "n": 13,
+      "recognized": 13,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "West Midlands (synthetic)": {
+    "segments": 1,
+    "words": 16,
+    "wer": 0.0625,
+    "critical": {
+     "laterality": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "number": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "child voice": {
+    "segments": 1,
+    "words": 6,
+    "wer": 0.0,
+    "critical": {}
+   }
+  },
+  "by_overlap": {
+   "False": {
+    "segments": 55,
+    "words": 792,
+    "wer": 0.029,
+    "critical": {
+     "correction": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 12,
+      "recognized": 11,
+      "recall": 0.9167,
+      "inserted": 1
+     },
+     "laterality": {
+      "n": 54,
+      "recognized": 45,
+      "recall": 0.8333,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 20,
+      "recognized": 18,
+      "recall": 0.9,
+      "inserted": 0
+     },
+     "number": {
+      "n": 53,
+      "recognized": 50,
+      "recall": 0.9434,
+      "inserted": 2
+     },
+     "procedure": {
+      "n": 13,
+      "recognized": 13,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "True": {
+    "segments": 8,
+    "words": 60,
+    "wer": 0.15,
+    "critical": {
+     "laterality": {
+      "n": 2,
+      "recognized": 0,
+      "recall": 0.0,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 4,
+      "recognized": 2,
+      "recall": 0.5,
+      "inserted": 0
+     },
+     "number": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "by_speaker": {
+   "family": {
+    "segments": 3,
+    "words": 38,
+    "wer": 0.0789,
+    "critical": {
+     "laterality": {
+      "n": 2,
+      "recognized": 1,
+      "recall": 0.5,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "other": {
+    "segments": 1,
+    "words": 6,
+    "wer": 0.0,
+    "critical": {}
+   },
+   "patient": {
+    "segments": 16,
+    "words": 209,
+    "wer": 0.0622,
+    "critical": {
+     "drug": {
+      "n": 3,
+      "recognized": 3,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 11,
+      "recognized": 10,
+      "recall": 0.9091,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 13,
+      "recognized": 9,
+      "recall": 0.6923,
+      "inserted": 0
+     },
+     "number": {
+      "n": 6,
+      "recognized": 6,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "physician": {
+    "segments": 37,
+    "words": 546,
+    "wer": 0.0183,
+    "critical": {
+     "correction": {
+      "n": 1,
+      "recognized": 1,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 9,
+      "recognized": 8,
+      "recall": 0.8889,
+      "inserted": 1
+     },
+     "laterality": {
+      "n": 32,
+      "recognized": 27,
+      "recall": 0.8438,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 10,
+      "recognized": 10,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "number": {
+      "n": 27,
+      "recognized": 26,
+      "recall": 0.963,
+      "inserted": 0
+     },
+     "procedure": {
+      "n": 13,
+      "recognized": 13,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "technician": {
+    "segments": 6,
+    "words": 53,
+    "wer": 0.1132,
+    "critical": {
+     "laterality": {
+      "n": 11,
+      "recognized": 7,
+      "recall": 0.6364,
+      "inserted": 0
+     },
+     "number": {
+      "n": 21,
+      "recognized": 19,
+      "recall": 0.9048,
+      "inserted": 2
+     }
+    }
+   }
+  },
+  "failures": {
+   "errors": 0,
+   "empty_transcripts": 0
+  },
+  "latency_ms_per_window": {
+   "n": 0,
+   "p50": null,
+   "p95": null
+  },
+  "real_time_factor": {
+   "n": 0,
+   "p50": null,
+   "p95": null,
+   "note": "processing seconds per second of audio on this machine's CPU (onnxruntime-node)"
+  }
+ },
+ "audio_manifest": {
+  "audio_version": "1.0.0",
+  "espeak": "eSpeak NG text-to-speech: 1.51  Data at: /usr/lib/x86_64-linux-gnu/espeak-ng-data",
+  "files_sha256": "25d8bf4fc051147ea379065d3c4de5a8c1c4dd3101b102495b88d168ad433826"
+ },
+ "extraction": {
+  "aggregate_frozen_scorer": {
+   "cases": 12,
+   "extraction": {
+    "precision": 0.5385,
+    "recall_expressible": 0.3723,
+    "f1_expressible": 0.4402,
+    "recall_all": 0.3723,
+    "f1_all": 0.4402,
+    "predictions_scored": 65,
+    "predictions_supported": 35,
+    "reference_facts_expressible": 94,
+    "reference_facts_all": 94
+   },
+   "errors": {
+    "by_type": {
+     "duplicate": 1,
+     "laterality": 4,
+     "medication": 2,
+     "negation": 3,
+     "omission": 47,
+     "outdated": 1,
+     "temporal": 2,
+     "unsupported": 7,
+     "value": 9
+    },
+    "unsupported_facts": 7,
+    "significant_omissions": 21,
+    "significant_omissions_expressible": 21,
+    "significant_omissions_warned": 4,
+    "laterality_errors": 4,
+    "negation_errors": 3,
+    "medication_errors": 2,
+    "temporal_errors": 3,
+    "speaker_errors_documented": 0,
+    "duplicate_facts": 1,
+    "conflicting_facts": 7,
+    "errors_flagged": 15,
+    "errors_flaggable": 76
+   },
+   "critical": {
+    "count": 16,
+    "cases_with_critical": 9,
+    "by_type": {
+     "laterality": 2,
+     "medication": 2,
+     "omission": 9,
+     "value": 2,
+     "temporal": 1
+    },
+    "flagged": 2
+   },
+   "warnings": {
+    "raised": 36,
+    "by_class": {
+     "useful": 9,
+     "false_positive": 26,
+     "expected": 1
+    },
+    "false_positive": 26,
+    "duplicate": 0,
+    "expected": 2,
+    "expected_raised": 1,
+    "expected_recall": 0.5,
+    "clarifications_required": 0,
+    "clarifications_raised": 0,
+    "contradictions": 2,
+    "contradictions_detected": 1
+   },
+   "uncertainty": {
+    "n": 0,
+    "handled": 0,
+    "rate": null
+   },
+   "subsets": {
+    "negation": {
+     "n": 11,
+     "correct_rate": 0.7273
+    },
+    "medication": {
+     "n": 11,
+     "correct_rate": 0.3636
+    },
+    "follow_up": {
+     "n": 10,
+     "correct_rate": 0.6
+    },
+    "treatment_plan": {
+     "n": 20,
+     "correct_rate": 0.25
+    },
+    "temporal": {
+     "n": 8,
+     "correct_rate": 0.25
+    },
+    "lateralized": {
+     "n": 63,
+     "correct_rate": 0.3333
+    }
+   },
+   "speaker_attribution": {
+    "n": 37,
+    "accuracy": 0.973,
+    "note": null
+   },
+   "grounding": {
+    "n": 37,
+    "accuracy": 1.0
+   },
+   "latency_ms": {
+    "n": 12,
+    "median": 10.8195,
+    "p95": 13.493,
+    "max": 18.173
+   },
+   "effort_estimated": {
+    "facts_to_correct": 25,
+    "facts_to_delete": 16,
+    "missing_fields_manual_entry": 21,
+    "confirmation_actions": 36,
+    "unnecessary_warnings": 26,
+    "median_seconds_per_case": 62.0,
+    "routine_cases": 4,
+    "routine_median_seconds": 51.0,
+    "routine_over_60s": 2,
+    "note": "ESTIMATED from counts x assumed seconds per action (docs/SCORING.md). Not measured physician time."
+   },
+   "measured_physician_time": "not measured: no real physician sessions exist"
+  },
+  "categories": {
+   "unsupported": {
+    "errors": 7,
+    "critical": 0,
+    "warned": {
+     "k": 0,
+     "n": 7,
+     "rate": 0.0,
+     "ci95": [
+      0.0,
+      0.3543
+     ]
+    },
+    "at_risk_facts": null,
+    "per_case": 0.583
+   },
+   "omitted_important": {
+    "errors": 21,
+    "critical": 9,
+    "warned": {
+     "k": 4,
+     "n": 21,
+     "rate": 0.1905,
+     "ci95": [
+      0.0767,
+      0.4
+     ]
+    },
+    "at_risk_facts": 42,
+    "per_case": 1.75,
+    "error_rate_per_fact": {
+     "k": 21,
+     "n": 42,
+     "rate": 0.5,
+     "ci95": [
+      0.3553,
+      0.6447
+     ]
+    }
+   },
+   "omitted_minor": {
+    "errors": 26,
+    "critical": 0,
+    "warned": {
+     "k": 1,
+     "n": 26,
+     "rate": 0.0385,
+     "ci95": [
+      0.0068,
+      0.1889
+     ]
+    },
+    "at_risk_facts": 52,
+    "per_case": 2.167,
+    "error_rate_per_fact": {
+     "k": 26,
+     "n": 52,
+     "rate": 0.5,
+     "ci95": [
+      0.3689,
+      0.6311
+     ]
+    }
+   },
+   "wrong_eye": {
+    "errors": 4,
+    "critical": 2,
+    "warned": {
+     "k": 0,
+     "n": 4,
+     "rate": 0.0,
+     "ci95": [
+      0.0,
+      0.4899
+     ]
+    },
+    "at_risk_facts": 63,
+    "per_case": 0.333,
+    "error_rate_per_fact": {
+     "k": 4,
+     "n": 63,
+     "rate": 0.0635,
+     "ci95": [
+      0.025,
+      0.1522
+     ]
+    }
+   },
+   "medication_instruction": {
+    "errors": 4,
+    "critical": 3,
+    "warned": {
+     "k": 0,
+     "n": 4,
+     "rate": 0.0,
+     "ci95": [
+      0.0,
+      0.4899
+     ]
+    },
+    "at_risk_facts": 11,
+    "per_case": 0.333,
+    "error_rate_per_fact": {
+     "k": 4,
+     "n": 11,
+     "rate": 0.3636,
+     "ci95": [
+      0.1517,
+      0.6462
+     ]
+    }
+   },
+   "procedure": {
+    "errors": 0,
+    "critical": 0,
+    "warned": {
+     "k": 0,
+     "n": 0,
+     "rate": null,
+     "ci95": null
+    },
+    "at_risk_facts": 9,
+    "per_case": 0.0,
+    "error_rate_per_fact": {
+     "k": 0,
+     "n": 9,
+     "rate": 0.0,
+     "ci95": [
+      0.0,
+      0.2992
+     ]
+    }
+   },
+   "temporal": {
+    "errors": 1,
+    "critical": 0,
+    "warned": {
+     "k": 0,
+     "n": 1,
+     "rate": 0.0,
+     "ci95": [
+      0.0,
+      0.7935
+     ]
+    },
+    "at_risk_facts": 8,
+    "per_case": 0.083,
+    "error_rate_per_fact": {
+     "k": 1,
+     "n": 8,
+     "rate": 0.125,
+     "ci95": [
+      0.0224,
+      0.4709
+     ]
+    }
+   },
+   "attribution": {
+    "errors": 0,
+    "critical": 0,
+    "warned": {
+     "k": 0,
+     "n": 0,
+     "rate": null,
+     "ci95": null
+    },
+    "at_risk_facts": null,
+    "per_case": 0.0,
+    "speaker_accuracy": {
+     "k": 36,
+     "n": 37,
+     "rate": 0.973,
+     "ci95": [
+      0.8618,
+      0.9952
+     ]
+    }
+   },
+   "negation": {
+    "errors": 3,
+    "critical": 0,
+    "warned": {
+     "k": 1,
+     "n": 3,
+     "rate": 0.3333,
+     "ci95": [
+      0.0615,
+      0.7923
+     ]
+    },
+    "at_risk_facts": 11,
+    "per_case": 0.25,
+    "error_rate_per_fact": {
+     "k": 3,
+     "n": 11,
+     "rate": 0.2727,
+     "ci95": [
+      0.0975,
+      0.5657
+     ]
+    }
+   },
+   "other_duplicate": {
+    "errors": 1,
+    "critical": 0,
+    "warned": {
+     "k": 1,
+     "n": 1,
+     "rate": 1.0,
+     "ci95": [
+      0.2065,
+      1.0
+     ]
+    },
+    "at_risk_facts": null,
+    "per_case": 0.083
+   },
+   "other_value": {
+    "errors": 9,
+    "critical": 2,
+    "warned": {
+     "k": 8,
+     "n": 9,
+     "rate": 0.8889,
+     "ci95": [
+      0.565,
+      0.9801
+     ]
+    },
+    "at_risk_facts": null,
+    "per_case": 0.75
+   }
+  },
+  "warnings": {
+   "raised": 36,
+   "by_class": {
+    "useful": 9,
+    "false_positive": 26,
+    "expected": 1
+   },
+   "on_target_share": {
+    "k": 10,
+    "n": 36,
+    "rate": 0.2778,
+    "ci95": [
+     0.1585,
+     0.4399
+    ]
+   },
+   "false_positive_share": {
+    "k": 26,
+    "n": 36,
+    "rate": 0.7222,
+    "ci95": [
+     0.5601,
+     0.8415
+    ]
+   },
+   "errors_with_covering_warning": {
+    "k": 15,
+    "n": 76,
+    "rate": 0.1974,
+    "ci95": [
+     0.1234,
+     0.3004
+    ]
+   },
+   "critical_errors_with_covering_warning": {
+    "k": 2,
+    "n": 16,
+    "rate": 0.125,
+    "ci95": [
+     0.035,
+     0.3602
+    ]
+   },
+   "false_positives_per_case": {
+    "p50": 2,
+    "p95": 3,
+    "mean": 2.17
+   }
+  },
+  "burden": {
+   "estimated_seconds_per_visit": {
+    "p50": 66,
+    "p95": 106
+   },
+   "false_positive_warning_seconds_per_visit": {
+    "p50": 8,
+    "p95": 12,
+    "share_of_total": 0.1335
+   },
+   "routine_visits": 4,
+   "routine_over_60s": {
+    "k": 2,
+    "n": 4,
+    "rate": 0.5,
+    "ci95": [
+     0.15,
+     0.85
+    ]
+   },
+   "weights_s": {
+    "correction": 10,
+    "deletion": 5,
+    "manual_entry": 15,
+    "necessary_warning": 3,
+    "unnecessary_warning": 4
+   },
+   "note": "ESTIMATED, not measured physician time"
+  },
+  "runtime": {
+   "cases": 12,
+   "case_failures": {
+    "k": 0,
+    "n": 12,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.2425
+    ]
+   },
+   "failure_reasons": {},
+   "skipped_after_cost_cap": 0,
+   "provider_calls": 0,
+   "call_failures": {
+    "k": 0,
+    "n": 0,
+    "rate": null,
+    "ci95": null
+   },
+   "stop_reasons": {},
+   "models": {},
+   "latency_ms_per_visit": {
+    "n": 12,
+    "p50": 11.208,
+    "p95": 13.493
+   },
+   "latency_ms_per_call": {
+    "n": 0,
+    "p50": null,
+    "p95": null
+   },
+   "tokens": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "cache_creation_input_tokens": 0
+   },
+   "tokens_per_visit": {
+    "input_tokens": 0.0,
+    "output_tokens": 0.0,
+    "cache_read_input_tokens": 0.0,
+    "cache_creation_input_tokens": 0.0
+   },
+   "cost_usd": 0,
+   "cost_usd_per_visit": 0.0
+  },
+  "by_complexity": {
+   "complex": {
+    "cases": 4,
+    "precision": 0.5625,
+    "recall_expressible": 0.2903,
+    "f1_expressible": 0.383,
+    "recall_all": 0.2903,
+    "critical_errors": 7,
+    "cases_with_critical": 4,
+    "significant_omissions": 10,
+    "warning_false_positives": 14,
+    "median_effort_s": 70.0
+   },
+   "intermediate": {
+    "cases": 4,
+    "precision": 0.6316,
+    "recall_expressible": 0.3125,
+    "f1_expressible": 0.4181,
+    "recall_all": 0.3125,
+    "critical_errors": 7,
+    "cases_with_critical": 3,
+    "significant_omissions": 8,
+    "warning_false_positives": 8,
+    "median_effort_s": 62.0
+   },
+   "routine": {
+    "cases": 4,
+    "precision": 0.4667,
+    "recall_expressible": 0.5161,
+    "f1_expressible": 0.4902,
+    "recall_all": 0.5161,
+    "critical_errors": 2,
+    "cases_with_critical": 2,
+    "significant_omissions": 3,
+    "warning_false_positives": 4,
+    "median_effort_s": 51.0
+   }
+  },
+  "by_feature": {
+   "accent": {
+    "cases": 5,
+    "precision": 0.6071,
+    "recall_expressible": 0.381,
+    "f1_expressible": 0.4682,
+    "recall_all": 0.381,
+    "critical_errors": 6,
+    "cases_with_critical": 4,
+    "significant_omissions": 8,
+    "warning_false_positives": 13,
+    "median_effort_s": 58
+   },
+   "background_noise": {
+    "cases": 4,
+    "precision": 0.5238,
+    "recall_expressible": 0.3793,
+    "f1_expressible": 0.44,
+    "recall_all": 0.3793,
+    "critical_errors": 7,
+    "cases_with_critical": 4,
+    "significant_omissions": 9,
+    "warning_false_positives": 14,
+    "median_effort_s": 76.0
+   },
+   "different_eyes": {
+    "cases": 7,
+    "precision": 0.5714,
+    "recall_expressible": 0.3273,
+    "f1_expressible": 0.4162,
+    "recall_all": 0.3273,
+    "critical_errors": 11,
+    "cases_with_critical": 6,
+    "significant_omissions": 13,
+    "warning_false_positives": 21,
+    "median_effort_s": 66
+   },
+   "explicit_correction": {
+    "cases": 3,
+    "precision": 0.5,
+    "recall_expressible": 0.25,
+    "f1_expressible": 0.3333,
+    "recall_all": 0.25,
+    "critical_errors": 6,
+    "cases_with_critical": 3,
+    "significant_omissions": 5,
+    "warning_false_positives": 12,
+    "median_effort_s": 55
+   },
+   "historical_finding": {
+    "cases": 4,
+    "precision": 0.6667,
+    "recall_expressible": 0.3871,
+    "f1_expressible": 0.4898,
+    "recall_all": 0.3871,
+    "critical_errors": 6,
+    "cases_with_critical": 3,
+    "significant_omissions": 8,
+    "warning_false_positives": 13,
+    "median_effort_s": 52.5
+   },
+   "hypothetical_treatment": {
+    "cases": 4,
+    "precision": 0.6316,
+    "recall_expressible": 0.3235,
+    "f1_expressible": 0.4279,
+    "recall_all": 0.3235,
+    "critical_errors": 5,
+    "cases_with_critical": 3,
+    "significant_omissions": 6,
+    "warning_false_positives": 10,
+    "median_effort_s": 56.0
+   },
+   "interruption": {
+    "cases": 3,
+    "precision": 0.7,
+    "recall_expressible": 0.2727,
+    "f1_expressible": 0.3925,
+    "recall_all": 0.2727,
+    "critical_errors": 5,
+    "cases_with_critical": 2,
+    "significant_omissions": 8,
+    "warning_false_positives": 4,
+    "median_effort_s": 77
+   },
+   "medication_change": {
+    "cases": 7,
+    "precision": 0.5,
+    "recall_expressible": 0.4035,
+    "f1_expressible": 0.4466,
+    "recall_all": 0.4035,
+    "critical_errors": 8,
+    "cases_with_critical": 6,
+    "significant_omissions": 10,
+    "warning_false_positives": 15,
+    "median_effort_s": 66
+   },
+   "multi_speaker": {
+    "cases": 7,
+    "precision": 0.6,
+    "recall_expressible": 0.2963,
+    "f1_expressible": 0.3967,
+    "recall_all": 0.2963,
+    "critical_errors": 11,
+    "cases_with_critical": 6,
+    "significant_omissions": 15,
+    "warning_false_positives": 19,
+    "median_effort_s": 66
+   },
+   "negated_symptoms": {
+    "cases": 8,
+    "precision": 0.52,
+    "recall_expressible": 0.4062,
+    "f1_expressible": 0.4561,
+    "recall_all": 0.4062,
+    "critical_errors": 10,
+    "cases_with_critical": 6,
+    "significant_omissions": 15,
+    "warning_false_positives": 14,
+    "median_effort_s": 66.5
+   },
+   "numeric_measurement": {
+    "cases": 9,
+    "precision": 0.5111,
+    "recall_expressible": 0.3239,
+    "f1_expressible": 0.3965,
+    "recall_all": 0.3239,
+    "critical_errors": 13,
+    "cases_with_critical": 6,
+    "significant_omissions": 18,
+    "warning_false_positives": 20,
+    "median_effort_s": 66
+   }
+  },
+  "backend": {
+   "sha256": "87a6fe0d9e9b73e945f08460e00d718e8d7a05396a03e9533d2e1a7f89da1f53",
+   "files": 19,
+   "paths": [
+    "app/ambient",
+    "app/scribe.py",
+    "app/deid.py",
+    "app/config.py"
+   ]
+  },
+  "mapping_version": "1.0.0",
+  "worker": {
+   "ok": true,
+   "runtime": {
+    "mode": "simulated",
+    "network": "disabled",
+    "prompt_version": "ambient-prompt 2026-12-16.1",
+    "claude_model": "claude-sonnet-5-5"
+   },
+   "spent_usd": 0.0,
+   "cap_usd": 0.0,
+   "budget_exhausted": false
+  },
+  "mapping_drops": 6,
+  "quarantined_facts": 0
+ },
+ "incomplete": false
+}

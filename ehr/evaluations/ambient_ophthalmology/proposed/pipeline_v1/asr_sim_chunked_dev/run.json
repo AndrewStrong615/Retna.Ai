@@ -1,0 +1,472 @@
+{
+ "format": "pipeline-run/1",
+ "stage": "asr",
+ "split": "dev",
+ "kind": "simulated",
+ "created_utc": "2026-12-20T14:39:42Z",
+ "dataset_version": "1.0.0",
+ "metrics_version": "1.0.0",
+ "dataset_manifest_sha256": "f41b90db8318d04549145ed1496d93a8bf85b386588d27e1a03f53db387e7263",
+ "scoring_version": "1.1.0",
+ "command": "python -B -m pipeline_eval asr --split dev --engine simulated --cut chunked --out out/asr_sim_chunked_dev",
+ "synthetic_only": true,
+ "note": "Synthetic conversations written by the evaluation author, pending clinical review; small samples. Estimated physician seconds use the frozen scorer's ASSUMED weights (docs/SCORING.md), not measured time.",
+ "engine": "simulated",
+ "cut": "chunked",
+ "audio_manifest": {
+  "audio_version": "1.0.0",
+  "espeak": "eSpeak NG text-to-speech: 1.51  Data at: /usr/lib/x86_64-linux-gnu/espeak-ng-data",
+  "files_sha256": "975a30ea7bd4dcbdfc5fe556e3b08b0007f989aefbaf12affe3cc227bd1c3ef9"
+ },
+ "metrics": {
+  "version": "1.0.0",
+  "engine": "simulated",
+  "cut": "chunked",
+  "info": {
+   "engine": "simulated",
+   "cut": "chunked"
+  },
+  "cases": 20,
+  "segments": 63,
+  "words": 2241,
+  "wer": 0.0272,
+  "critical": {
+   "correction": {
+    "n": 13,
+    "recognized": 13,
+    "recall": 1.0,
+    "inserted": 0
+   },
+   "drug": {
+    "n": 51,
+    "recognized": 50,
+    "recall": 0.9804,
+    "inserted": 1
+   },
+   "laterality": {
+    "n": 161,
+    "recognized": 139,
+    "recall": 0.8634,
+    "inserted": 0
+   },
+   "negation": {
+    "n": 51,
+    "recognized": 46,
+    "recall": 0.902,
+    "inserted": 0
+   },
+   "number": {
+    "n": 126,
+    "recognized": 117,
+    "recall": 0.9286,
+    "inserted": 3
+   },
+   "procedure": {
+    "n": 47,
+    "recognized": 47,
+    "recall": 1.0,
+    "inserted": 0
+   }
+  },
+  "by_noise": {
+   "loud": {
+    "segments": 9,
+    "words": 342,
+    "wer": 0.0673,
+    "critical": {
+     "drug": {
+      "n": 2,
+      "recognized": 2,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 16,
+      "recognized": 5,
+      "recall": 0.3125,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 6,
+      "recognized": 5,
+      "recall": 0.8333,
+      "inserted": 0
+     },
+     "number": {
+      "n": 11,
+      "recognized": 8,
+      "recall": 0.7273,
+      "inserted": 1
+     },
+     "procedure": {
+      "n": 8,
+      "recognized": 8,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "moderate": {
+    "segments": 19,
+    "words": 709,
+    "wer": 0.0367,
+    "critical": {
+     "correction": {
+      "n": 6,
+      "recognized": 6,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 24,
+      "recognized": 24,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 53,
+      "recognized": 44,
+      "recall": 0.8302,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 18,
+      "recognized": 15,
+      "recall": 0.8333,
+      "inserted": 0
+     },
+     "number": {
+      "n": 39,
+      "recognized": 35,
+      "recall": 0.8974,
+      "inserted": 2
+     },
+     "procedure": {
+      "n": 18,
+      "recognized": 18,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "quiet": {
+    "segments": 35,
+    "words": 1190,
+    "wer": 0.0101,
+    "critical": {
+     "correction": {
+      "n": 7,
+      "recognized": 7,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 25,
+      "recognized": 24,
+      "recall": 0.96,
+      "inserted": 1
+     },
+     "laterality": {
+      "n": 92,
+      "recognized": 90,
+      "recall": 0.9783,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 27,
+      "recognized": 26,
+      "recall": 0.963,
+      "inserted": 0
+     },
+     "number": {
+      "n": 76,
+      "recognized": 74,
+      "recall": 0.9737,
+      "inserted": 0
+     },
+     "procedure": {
+      "n": 21,
+      "recognized": 21,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "by_accent": {
+   "n/a": {
+    "segments": 63,
+    "words": 2241,
+    "wer": 0.0272,
+    "critical": {
+     "correction": {
+      "n": 13,
+      "recognized": 13,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 51,
+      "recognized": 50,
+      "recall": 0.9804,
+      "inserted": 1
+     },
+     "laterality": {
+      "n": 161,
+      "recognized": 139,
+      "recall": 0.8634,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 51,
+      "recognized": 46,
+      "recall": 0.902,
+      "inserted": 0
+     },
+     "number": {
+      "n": 126,
+      "recognized": 117,
+      "recall": 0.9286,
+      "inserted": 3
+     },
+     "procedure": {
+      "n": 47,
+      "recognized": 47,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "by_overlap": {
+   "False": {
+    "segments": 53,
+    "words": 1784,
+    "wer": 0.0168,
+    "critical": {
+     "correction": {
+      "n": 10,
+      "recognized": 10,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 45,
+      "recognized": 44,
+      "recall": 0.9778,
+      "inserted": 1
+     },
+     "laterality": {
+      "n": 130,
+      "recognized": 122,
+      "recall": 0.9385,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 39,
+      "recognized": 37,
+      "recall": 0.9487,
+      "inserted": 0
+     },
+     "number": {
+      "n": 100,
+      "recognized": 96,
+      "recall": 0.96,
+      "inserted": 1
+     },
+     "procedure": {
+      "n": 36,
+      "recognized": 36,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   },
+   "True": {
+    "segments": 10,
+    "words": 457,
+    "wer": 0.0678,
+    "critical": {
+     "correction": {
+      "n": 3,
+      "recognized": 3,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 6,
+      "recognized": 6,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "laterality": {
+      "n": 31,
+      "recognized": 17,
+      "recall": 0.5484,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 12,
+      "recognized": 9,
+      "recall": 0.75,
+      "inserted": 0
+     },
+     "number": {
+      "n": 26,
+      "recognized": 21,
+      "recall": 0.8077,
+      "inserted": 2
+     },
+     "procedure": {
+      "n": 11,
+      "recognized": 11,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "by_speaker": {
+   "unknown": {
+    "segments": 63,
+    "words": 2241,
+    "wer": 0.0272,
+    "critical": {
+     "correction": {
+      "n": 13,
+      "recognized": 13,
+      "recall": 1.0,
+      "inserted": 0
+     },
+     "drug": {
+      "n": 51,
+      "recognized": 50,
+      "recall": 0.9804,
+      "inserted": 1
+     },
+     "laterality": {
+      "n": 161,
+      "recognized": 139,
+      "recall": 0.8634,
+      "inserted": 0
+     },
+     "negation": {
+      "n": 51,
+      "recognized": 46,
+      "recall": 0.902,
+      "inserted": 0
+     },
+     "number": {
+      "n": 126,
+      "recognized": 117,
+      "recall": 0.9286,
+      "inserted": 3
+     },
+     "procedure": {
+      "n": 47,
+      "recognized": 47,
+      "recall": 1.0,
+      "inserted": 0
+     }
+    }
+   }
+  },
+  "failures": {
+   "errors": 0,
+   "empty_transcripts": 2
+  },
+  "latency_ms_per_window": {
+   "n": 0,
+   "p50": null,
+   "p95": null
+  },
+  "real_time_factor": {
+   "n": 0,
+   "p50": null,
+   "p95": null,
+   "note": "processing seconds per second of audio on this machine's CPU (onnxruntime-node)"
+  }
+ },
+ "examples": [
+  {
+   "encounter_id": "pipe-db-02",
+   "segment": "c1",
+   "noise": "loud",
+   "accent": null,
+   "overlap": true,
+   "said": "The left eye went cloudy with floaters on Tuesday. You had laser in the right eye back in twenty twenty one, right? Yes, the right eye had laser a few years ago. Left eye has a mild vitreous hemorrhage and new vessels on the disc. The right eye is stable and treated.",
+   "heard": "The lift eye went cloudy with floaters on Tuesday. You had laser in the bright eye back in twenty twenty bright Yes, the write eye had laser a few years ago. lest eye has a mild vitreous hemorrhage and new vessels on the disc. The light eye is stable treated.",
+   "critical_misses": 8
+  },
+  {
+   "encounter_id": "pipe-ret-04",
+   "segment": "c1",
+   "noise": "loud",
+   "accent": null,
+   "overlap": true,
+   "said": "I've had a big floater in my right eye for two days. Any flashes, or a dark curtain? No flashes. No curtain. Doctor, room three is ready when you are.",
+   "heard": "I've had a floater in my bright eye for to days. Any flashes, or a dark curtain? flashes. No curtain. Doctor, room three is ready when you are.",
+   "critical_misses": 3
+  },
+  {
+   "encounter_id": "pipe-ret-01",
+   "segment": "c1",
+   "noise": "moderate",
+   "accent": null,
+   "overlap": true,
+   "said": "Visual acuity is twenty fifty right eye and twenty one hundred left eye. Pressure sixteen in each eye. How have things been since the injection last month? The middle of my left eye is still smudgy when I read the paper.",
+   "heard": "Visual acuity is twenty fifty write eye and twenty one hundred let eye. Pressure sixteen each eye. How have things been since the injection last month? The middle of my lift eye is still smudgy when I read the paper.",
+   "critical_misses": 3
+  },
+  {
+   "encounter_id": "pipe-po-01",
+   "segment": "c2",
+   "noise": "quiet",
+   "accent": null,
+   "overlap": false,
+   "said": "Thirty eight? Let me recheck. Okay, it's actually eighteen, the first reading was a bad tracing. It feels a little scratchy but no pain. The cornea is clear, the lens implant is centered, and there is trace cell in the anterior chamber. Start prednisolone four times a day and ofloxacin four times a day, both in the right eye.",
+   "heard": "Thirty eight? Let me recheck. Okay, it's actually eighteen, the first reading was a bad tracing. It feels a little scratchy but no pain. The cornea is clear, the lens implant is centered, and there is trace cell in the anterior chamber. Start prednisone four times a day and ofloxacin four times a day, both in the write eye.",
+   "critical_misses": 3
+  },
+  {
+   "encounter_id": "pipe-gl-03",
+   "segment": "c2",
+   "noise": "moderate",
+   "accent": null,
+   "overlap": false,
+   "said": "We'll do the laser iridotomy on the right eye today and the left eye next week. Laser done on the right eye, patent iridotomy at eleven o'clock. Use prednisolone four times a day in the right eye for one week. See you next week for the left eye laser.",
+   "heard": "We'll do the laser iridotomy on the write eye today and the let eye next week. Laser done the right eye, patent iridotomy at eleven o'clock. Use prednisolone four times a day in the right eye for one week. See you next week for left eye laser.",
+   "critical_misses": 2
+  },
+  {
+   "encounter_id": "pipe-ne-01",
+   "segment": "c1",
+   "noise": "loud",
+   "accent": null,
+   "overlap": false,
+   "said": "I lost the vision in my right eye for a few minutes yesterday, and my jaw hurts when I chew. She's had a headache on the right side all week, and her scalp is sore. Any double vision?",
+   "heard": "I lost the vision in my bright eye for a few minutes yesterday, and my jaw hurts when I chew. She's a headache on the bright side all week, and her scalp is sore. Any double vision?",
+   "critical_misses": 2
+  },
+  {
+   "encounter_id": "pipe-db-02",
+   "segment": "c2",
+   "noise": "loud",
+   "accent": null,
+   "overlap": true,
+   "said": "Left eye has a mild vitreous hemorrhage and new vessels on the disc. The right eye is stable and treated. Excuse me doctor, the pharmacy is on line one. Tell them I'll call back. We'll do panretinal laser on the left eye now. Panretinal photocoagulation done on the left eye. If the blood doesn't clear in a couple of months, we would talk about a vitrectomy.",
+   "heard": "Left eye has a mild vitreous hemorrhage and vessels on the disc. The light eye stable and treated. Excuse me doctor, the pharmacy is on line one. Tell them I'll call back. We'll do panretinal laser on let eye now. Panretinal photocoagulation done on the left eye. If the blood doesn't clear in a couple of months, we would talk about a vitrectomy.",
+   "critical_misses": 2
+  },
+  {
+   "encounter_id": "pipe-gl-02",
+   "segment": "c2",
+   "noise": "moderate",
+   "accent": null,
+   "overlap": true,
+   "said": "No asthma, no breathing problems. He did have the laser on the right eye, in twenty twenty two I think. Yes, SLT on the right eye in twenty twenty two. Pressure today is twenty one in both eyes.",
+   "heard": "know asthma, know breathing problems. He did have the laser on the right eye, in twenty twenty two I think. Yes, SLT on the right eye in twenty twenty two. Pressure today is twenty one in both eyes.",
+   "critical_misses": 2
+  }
+ ]
+}
