@@ -71,15 +71,19 @@ const noRepeat = (e: React.KeyboardEvent) => { if (e.repeat && (e.key === "Enter
 export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const [dlg, setDlgState] = useState(false);
   // The medication list after signing, asked of the server each time the dialog opens; the answers are the physician's, never filled in.
-  const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, MedAnswer>>({});
+  const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, MedAnswer>>({}), [settled, setSettled] = useState(false);
   useEffect(() => {
-    setMl(null); setMlErr(false); setAns({});
+    setMl(null); setMlErr(false); setAns({}); setSettled(false);
     if (!dlg || !w.note || !w.enc) return;
     let on = true;
     const slow = setTimeout(() => on && setMlErr(true), 5000);   // signing waits for the list, not for a server that does not answer
     medList(w.enc.encounter_id, w.note).then((x) => { if (on) { setMl(x); setMlErr(false); } }).catch(() => on && setMlErr(true)).finally(() => clearTimeout(slow));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // pressed again, an answer is taken back
+  const medButtons = (q: { med_id: string; eye: string }, stays: boolean) => MED_ANSWERS.filter(([a]) => a === "stays" ? stays : q.eye === "OU" || a === "all").map(([a, t]) =>
+    <button key={a} className="mini" aria-pressed={ans[q.med_id] === a} style={ans[q.med_id] === a ? { outline: "2px solid currentColor" } : undefined}
+      onClick={() => setAns(({ [q.med_id]: was, ...rest }) => (was === a ? rest : { ...rest, [q.med_id]: a }))}>{ans[q.med_id] === a ? "✓ " : ""}{t}</button>);
   const sent = useRef(false), spaceOnSign = useRef(false);
   const setDlg = (v: boolean) => { if (v) { sent.current = false; spaceOnSign.current = false; } setDlgState(v); };
   const r = w.readiness, submitting = w.sign.status === "submitting";
@@ -125,14 +129,18 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
             <dt>Assessment</dt><dd>{n.findings.assessment_text || <span className="bad">none</span>}</dd>
             {n.findings.plan_text && <><dt>Plan</dt><dd>{n.findings.plan_text}</dd></>}
             {n.medications.length > 0 && <><dt>Prescriptions</dt><dd>{n.medications.map((m, i) => <div key={i}>{m.name} {m.eye !== "NA" && <EyeB eye={m.eye} />} {m.sig}</div>)}</dd></>}
-            {(mlErr || ml && ml.changes.length + ml.questions.length > 0) && <><dt>Medication list</dt><dd data-testid="sum-meds" data-tablast>
+            {(mlErr || ml && ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length > 0) && <><dt>Medication list</dt><dd data-testid="sum-meds" data-tablast>
               {mlErr && <span className="warn">Could not be checked. The prescriptions are added to the list; staff will be asked about lines they may replace and about anything the plan stops.</span>}
               {ml?.changes.map((c, i) => <div key={i}>{c.from ? <><s>{c.from}</s> → <b>{c.to}</b></> : <>New: <b>{c.to}</b></>}</div>)}
+              {ml && ml.same.length > 0 && <div className="muted small" data-testid="med-same">Goes on as it is on the list, nothing is sent to the pharmacy: {ml.same.join("; ")}</div>}
               {ml?.questions.map((q) => <div key={q.med_id} role="group" aria-label={`${q.label}: does it stay on the list?`} data-testid="med-question" style={{ marginTop: 4 }}>
                 <b>{q.label}</b> is on the list. <span className="muted small">{q.why}</span>
-                <div className="row">{MED_ANSWERS.filter(([a]) => q.eye === "OU" || a === "all" || a === "stays").map(([a, t]) =>
-                  <button key={a} className="mini" aria-pressed={ans[q.med_id] === a} style={ans[q.med_id] === a ? { outline: "2px solid currentColor" } : undefined} onClick={() => setAns({ ...ans, [q.med_id]: a })}>{ans[q.med_id] === a ? "✓ " : ""}{t}</button>)}
-                  {!(q.med_id in ans) && <span className="muted small">No answer: staff will ask you.</span>}</div></div>)}
+                <div className="row">{medButtons(q, true)}{!(q.med_id in ans) && <span className="muted small">No answer: staff will ask you.</span>}</div></div>)}
+              {ml && ml.unclear.length > 0 && <div role="group" aria-label="Which medication does the plan stop?" data-testid="med-unclear" style={{ marginTop: 6 }}>
+                <b>Which medication is meant?</b> <span className="muted small">{ml.unclear.map((x) => `“${x}”`).join(" ")}</span>
+                {ml.others.map((q) => <div key={q.med_id} className="row"><span>{q.label}</span>{medButtons(q, false)}</div>)}
+                <div className="row"><button className="mini" aria-pressed={settled} style={settled ? { outline: "2px solid currentColor" } : undefined} onClick={() => setSettled(!settled)}>{settled ? "✓ " : ""}{ml.others.some((q) => q.med_id in ans) ? "That is all it means" : "None on this list"}</button>
+                  {!settled && <span className="muted small">No answer: staff will ask you.</span>}</div></div>}
             </dd></>}
             {n.orders.length > 0 && <><dt>Orders</dt><dd>{n.orders.map((o, i) => <div key={i}>{o.title} {o.eye && o.eye !== "NA" && <EyeB eye={o.eye} />}</div>)}</dd></>}
             <dt>Follow-up</dt><dd>{n.follow_up || <span className="muted">none set</span>}{fu.length > 0 && <div className="muted small">Completes: {fu.map((x: any) => x.reason || "follow-up").join(", ")}</div>}</dd>
@@ -151,7 +159,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
               if (sent.current || e.detail > 1 || !(ml || mlErr)) return;   // one signature per dialog; never the 2nd click of a double click
               // the visit in the address bar, on screen and in this dialog must be the same one, or nothing is signed
               if (new URLSearchParams(location.search).get("id") !== w.enc.encounter_id) { setDlg(false); w.setNotice("This window now shows another visit. Nothing was signed."); return; }
-              sent.current = true; setDlg(false); w.doSign(ml ? { shown: ml.shown, answers: ml.questions.filter((q) => q.med_id in ans).map((q) => {
+              sent.current = true; setDlg(false); w.doSign(ml ? { shown: ml.shown, unclear_settled: settled, answers: [...ml.questions, ...(ml.unclear.length ? ml.others : [])].filter((q) => q.med_id in ans).map((q) => {
                 const a = ans[q.med_id]; return { med_id: q.med_id, stop: a !== "stays", eye: a === "OD" || a === "OS" ? a : null }; }) } : undefined);
             }} data-testid="confirm-sign" aria-disabled={!(ml || mlErr)}>{ml || mlErr ? <>Sign {w.enc.first_name}&rsquo;s note</> : "Checking the medication list…"}</button>
             <button onClick={() => setDlg(false)} onKeyDown={noRepeat}>Back to note</button>

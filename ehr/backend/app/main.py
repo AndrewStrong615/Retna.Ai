@@ -663,6 +663,7 @@ def stop_medication(med_id: UUID, body: StopMedication | None = None, user=Depen
     m = med_list.stop(conn, user, med_id, body.reason if body else None)
     if not m:
         raise HTTPException(409, "medication not found or already stopped")
+    med_list.tell_pharmacy(m, lambda kind, title, eye, role, detail: _task(conn, m["patient_id"], m["encounter_id"], kind, title, eye, role, detail=detail))
     return m
 
 
@@ -1034,11 +1035,16 @@ def medication_list(encounter_id: UUID, body: MedListIn, user=Depends(auth.requi
     """What signing this note will do to the patient's medication list, and what only the physician can answer. Saves nothing."""
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
     active = chart_list(conn, e["patient_id"], "medications", active_only=True)
-    plan = med_list.changes(active, body.medications)
+    plan = med_list.changes(active, body.medications, _plan_words(body))
+    asked_meds = med_list.questions(active, plan, _plan_words(body), body.medications)
+    settled = {q["row"]["med_id"] for q in asked_meds} | {c["old"]["med_id"] for c in plan if c["old"]}
     return {"shown": [m["med_id"] for m in active],
             "changes": [{"from": med_list.label(c["old"]) if c["old"] else None, "to": med_list.label(c["line"])} for c in plan],
             "questions": [{"med_id": q["row"]["med_id"], "label": med_list.label(q["row"]), "eye": q["row"]["eye"], "why": q["why"]}
-                          for q in med_list.questions(active, plan, _plan_words(body), body.medications)]}
+                          for q in asked_meds],
+            "same": [med_list.label(r) for r in med_list.same(active, body.medications) if r["med_id"] not in settled],   # prescribed again word for word: nothing is sent
+            "unclear": med_list.unclear(active, _plan_words(body)),
+            "others": [{"med_id": m["med_id"], "label": med_list.label(m), "eye": m["eye"]} for m in active if m["med_id"] not in settled]}
 
 
 class Telemetry(BaseModel):
@@ -1080,6 +1086,7 @@ class MedListSeen(BaseModel):
     model_config = ConfigDict(extra="forbid")
     shown: set[UUID]
     answers: list[MedAnswer] = Field([], max_length=100)
+    unclear_settled: bool = False                # the physician has said which lines the words without a line ("stop the antibiotic drop") mean, or none
 
 
 class SignIn(BaseModel):
@@ -1177,7 +1184,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     fulfilled = [x for x in dict.fromkeys(body.fulfilled_recalls) if x not in closed]
     stop_acked = {i["item_id"]: i["message"] for i in rv["items"] if i["kind"] == "alert" and i["item_id"] in rv["accepted"]}
 
-    med_plan = med_list.changes(active, body.medications)
+    med_plan = med_list.changes(active, body.medications, _plan_words(body.findings))
     if not body.medication_list:   # the physician never saw what would be replaced: add, and ask
         med_plan = [{"line": c["line"], "old": None} for c in med_plan]
     asked_meds = med_list.questions(active, med_plan, _plan_words(body.findings), body.medications)
@@ -1187,6 +1194,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         raise HTTPException(422, {"problems": ["an answer names a medication that is not on this patient's list"]})
     stopped = [(rows[k], a.eye if rows[k]["eye"] == "OU" else None) for k, a in answers.items() if a.stop]
     unanswered = [q for q in asked_meds if q["row"]["med_id"] not in answers]
+    unclear = [] if body.medication_list and body.medication_list.unclear_settled else med_list.unclear(active, _plan_words(body.findings))
 
     # Only values that are documented are written; an empty field never erases a technician's measurement.
     data = {k: v for k, v in body.findings.model_dump().items() if v not in (None, "")}
@@ -1212,7 +1220,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                "medications": [m.model_dump() for m in body.medications], "follow_up": body.follow_up,
                "medication_list": {"changed": [{"from": med_list.label(c["old"]), "to": med_list.label(c["line"])} for c in med_plan if c["old"]],
                                    "stopped": [{"was": med_list.label(m), "eye": eye} for m, eye in stopped],
-                                   "unanswered": [med_list.label(q["row"]) for q in unanswered]},
+                                   "unanswered": [med_list.label(q["row"]) for q in unanswered], "unclear": unclear},
                "recalls_fulfilled": [str(x) for x in fulfilled],
                "changed_from_draft": {
                    "codes": signing.list_diff([ai_billing.visit_code] + ai_billing.procedures + ai_billing.diagnostics
@@ -1258,6 +1266,10 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     for q in unanswered:   # it may be stopped or replaced and nobody said whether it is: visible, never silent
         _task(conn, pid, encounter_id, "clinical", f"Medication list: is it stopped? {med_list.label(q['row'])}", q["row"]["eye"], "technician",
               detail=f"{q['why']} It is still on the patient's list, and nobody said at signing. Ask the physician; if it is stopped, press Stop on the chart. Close with the answer.")
+    if unclear:
+        _task(conn, pid, encounter_id, "clinical", "Medication list: which medication does the plan stop?", None, "technician",
+              detail="The plan: " + " ".join(f"\u201c{q}\u201d" for q in unclear) + " No line of the patient's list was recognised in it, and nobody said at signing. Ask the physician; "
+                     "if one is stopped, press Stop on the chart. Close with the answer.")
     for o in sorted(body.orders, key=lambda o: (o.kind, o.title)):   # sorted: two signings at once lock the same tasks in the same order
         soon = order_due(o.title, body.findings.plan_text, dos)
         kind = "referral" if o.kind == "referral" else "order"

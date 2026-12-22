@@ -116,5 +116,13 @@ async function confirmAll(p) {
   await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await q('timolol').locator('button', { hasText: 'Take it off the list' }).click();
   await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
   check(!(await list()).some((m) => /timolol/.test(m)), 'signed again with the list as it is now');
+  // ---- words that name no line: which one is meant?
+  const E4 = await visit('Lens OS 2+ NS. Assessment: cataract OS. Plan: Stop the glaucoma drop. Return 1 year.');
+  await doc.goto(`${WEB}/visit?id=${E4}`); await doc.waitForSelector('[data-testid=workspace]'); await confirmAll(doc);
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); const un = doc.locator('[data-testid=med-unclear]'); await un.waitFor();
+  await un.locator('.row', { hasText: 'latanoprost' }).locator('button', { hasText: 'Take it off the list' }).click(); await un.locator('button', { hasText: 'That is all it means' }).click();
+  if (process.env.E2E_SHOTS) await doc.screenshot({ path: process.env.E2E_SHOTS + '/chart_unclear.png' });
+  await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  check(JSON.stringify(await list()) === JSON.stringify(['aspirin NA daily']) && !(await api('/tasks', { token: tech })).some((x) => x.patient_id === P && /which medication/.test(x.title)), 'a stop that names no line is answered in the dialog');
   await browser.close(); console.log(`ALL OK (${count} checks)`);
 })().catch((e) => { console.error(e); process.exit(1); });
