@@ -417,6 +417,28 @@ NOT implemented: DICOMweb (QIDO/WADO/STOW), DIMSE (C-STORE / C-FIND / modality w
 compressed transfer syntaxes other than baseline JPEG for previews, structured reports, a diagnostic viewer
 (windowing, measurements), provider reads of individual images. Full DICOM interoperability is not claimed.
 
+## Backups
+
+`python -m app.backup` (`backend/app/backup.py`) copies the whole database and every image file into one encrypted folder, and restores it.
+Needs [`age`](https://age-encryption.org) and the PostgreSQL client tools of the server's version.
+
+1. Once: `age-keygen -o ehr-backup-key.txt` on another machine. Keep that file off the server, in two safe places: without it no copy
+   can ever be opened. Only the public key (`age1...`) goes on the server, which therefore cannot read its own copies.
+2. Every night: `python -m app.backup create --to /backups --recipient age1...` with the owner's `OWNER_DATABASE_URL` and the `IMAGING_*`
+   settings. The clinic can keep working. Exit code 1 means look at the output; have the scheduler tell a person, also when it did not run.
+3. Regularly: `python -m app.backup drill --from /backups/ehr-<time> --identity ehr-backup-key.txt` restores the copy into a throwaway
+   database, compares every row, rule, permission and image with what was copied, and drops it again. Put a clinic's real data only on a
+   server allowed to hold it. A copy that was never drilled is a hope, not a backup.
+4. After a disaster: stop the EHR and its worker, create an empty database, then `python -m app.backup restore --from ... --identity ...
+   --database-url <owner's URL of the empty database>`. Nothing is ever overwritten. The EHR cannot connect until the copy is
+   verified and made safe: everyone is signed out, claims that were on their way are held for the biller (they may have been sent),
+   recordings in progress are erased, and each clinic's admin, biller and physicians get a task saying what to check.
+
+Limits: work done after the copy is lost (point-in-time recovery is the database host's job, e.g. RDS); an image removed or an account closed
+after the copy comes back, which the admin's task says; every copy holds all images again; old copies are not deleted by the tool;
+secrets (`JWT_SECRET`, keys, passwords) are not in the copy; someone holding the public key and write access could put a made-up copy in
+the folder, so protect the folder (e.g. S3 Object Lock). Proven on synthetic data only (`tests/test_backup.py`).
+
 ## Not covered by code (needed before any real patient)
 
 Before the first patient of a clinic, check its time zone (it decides the date of service; clinics from before migration 024 are on UTC):
@@ -425,5 +447,5 @@ Before the first patient of a clinic, check its time zone (it decides the date o
 HIPAA compliance is not something code alone gives. Still needed: a signed BAA with every vendor that touches
 PHI (cloud host, database, LLM API, transcription if server-side, clearinghouse); encryption at rest via the
 host (RDS/Aurora + S3 with customer-managed KMS keys) and TLS 1.2+ at the load balancer; secrets in a secret
-manager (not `.env`); TOTP seeds encrypted (KMS); backups and disaster recovery;
+manager (not `.env`); TOTP seeds encrypted (KMS); backups scheduled, stored off-site and drilled (the tool is there, see "Backups");
 a risk assessment, policies, staff training and breach procedures. Until then: synthetic data only.

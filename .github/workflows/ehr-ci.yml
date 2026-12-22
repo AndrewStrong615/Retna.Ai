@@ -53,7 +53,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: '3.13', cache: pip, cache-dependency-path: ehr/backend/requirements.txt }
       - run: pip install -r requirements.txt
-      - run: sudo apt-get install -y -qq redis-server   # the real-worker claim test starts its own Redis on a free port
+      - run: sudo apt-get install -y -qq redis-server age postgresql-client-16   # the real-worker claim test starts its own Redis; test_backup.py really copies and restores
       - run: python -m compileall -q app
       - run: python -m pytest -v -o faulthandler_timeout=120   # a test stuck > 2 min dumps every thread's stack
   web:
