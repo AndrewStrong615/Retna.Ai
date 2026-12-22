@@ -81,6 +81,23 @@ async function apiLogin(seeded) {
 
   await box('IOP (mmHg) OD').fill('17'); await save(); await page.click('button:has-text("Keep what is on file")');
   check(await box('IOP (mmHg) OD').inputValue() === '16', 'keeping the value on file puts it back');
+
+  // a colleague changes a value meanwhile: the answer to a conflict covers only what was shown
+  await box('IOP (mmHg) OS').fill('30'); await api(`/encounters/${E}/findings`, { method: 'PUT', token: doc, body: { pupils_os: 'APD' } });
+  await save(); await shown('Different from what is already on file'); await box('Pupils OS').fill('normal');
+  await page.click('button:has-text("Replace with my values")'); await shown('on file APD');
+  f = await file(); check(f.iop_os === 30 && f.pupils_os === 'APD', 'a value typed after the question is asked about on its own');
+  await page.click('button:has-text("Keep what is on file")'); await shown('Saved');
+  await box('IOP (mmHg) OS').fill(''); await save(); await shown('nothing (emptied)');
+  check((await file()).iop_os === 30, 'emptying a value on file asks too'); await page.click('button:has-text("Keep what is on file")'); await shown('Saved');
+
+  // slow network: the reload after an allergy answers after a later save, and a box is typed into while a save is under way
+  let slow = 1; await page.route(`**/api/encounters/${E}`, async (r) => { if (slow-- > 0) { const a = await r.fetch(); await sleep(2500); await r.fulfill({ response: a }).catch(() => {}); } else await r.continue(); });
+  await page.route(`**/api/encounters/${E}/findings`, async (r) => { await sleep(500); await r.continue(); });
+  await allergy.locator('button.link').click(); await box('Substance (e.g. sulfa)').fill('penicillin'); await allergy.locator('button.primary').click(); await sleep(400);
+  await box('EOM').fill('full OU'); await save(); await box('VA uncorrected OD').fill('20/50'); await shown('Saved'); await sleep(2600);
+  check(await box('EOM').inputValue() === 'full OU' && await box('VA uncorrected OD').inputValue() === '20/50', 'late answers never blank a box');
+  await page.unroute(`**/api/encounters/${E}`); await page.unroute(`**/api/encounters/${E}/findings`);
   asked = 0;
   await page.click('button:has-text("Save and send to doctor")'); await page.waitForURL(/worklist/);
   check(asked === 0 && (await api(`/encounters/${E}`, { token: doc })).intake_done_at, 'handed over without a needless question');

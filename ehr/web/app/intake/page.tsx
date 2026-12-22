@@ -35,6 +35,7 @@ export default function Intake() {
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => void (id && load()), [id]);
 
+  const [sending, setSending] = useState(false);
   const [adding, setAdding] = useState(false);   // an allergy, medication or problem typed below and not saved yet
   const unsaved = adding || Object.entries(v).some(([k, x]) => x.trim() !== (saved.current[k] ?? ""));
   useEffect(() => {   // leaving (J / K, a link, closing the tab) with something typed and not saved asks first
@@ -43,19 +44,19 @@ export default function Intake() {
     addEventListener("beforeunload", f); return () => removeEventListener("beforeunload", f);
   }, [unsaved]);
 
-  async function save(confirm = false): Promise<boolean> {
+  async function save(v0 = v): Promise<boolean> {
     const body: Record<string, string | null> = {};
-    setMsg(null);
-    for (const [k, val] of Object.entries(v)) {
+    setMsg(null); setConflicts(null);
+    for (const [k, val] of Object.entries(v0)) {
       if (val.trim() === (saved.current[k] ?? "")) continue;   // send only what changed
       // as typed: the server reads the number or refuses it by name (Number("16 ta") became null here and erased the pressure)
       body[k] = (k.startsWith("iop") ? val.replace(/mm\s*hg/i, "") : val).trim() || null;
     }
     if (!Object.keys(body).length) return true;
     try {
-      await api(`/encounters/${id}/findings${confirm ? "?confirm=true" : ""}`, { method: "PUT", body });
-      for (const k in body) saved.current[k] = v[k];   // these boxes are saved; one typed into meanwhile is not
-      setConflicts(null); setMsg({ text: "Saved", cls: "ok" }); await load();
+      await api(`/encounters/${id}/findings`, { method: "PUT", body });
+      for (const k in body) saved.current[k] = v0[k];   // these boxes are saved; one typed into meanwhile is not
+      setMsg({ text: "Saved", cls: "ok" }); await load();
       return true;
     } catch (x: any) {
       if (x.detail?.conflicts) setConflicts(x.detail.conflicts);
@@ -64,6 +65,16 @@ export default function Intake() {
       else setMsg({ text: errText(x), cls: "bad" });
       return false;
     }
+  }
+  // The answer to a conflict covers exactly the values shown, never what was typed since; the rest is then saved as usual.
+  async function answer(replace: boolean) {
+    const c = conflicts!, next = { ...v };
+    if (replace) {
+      try { await api(`/encounters/${id}/findings?confirm=true`, { method: "PUT", body: Object.fromEntries(Object.entries(c).map(([k, x]) => [k, x.new || null])) }); }
+      catch (x) { return setMsg({ text: errText(x), cls: "bad" }); }
+    } else for (const k in c) saved.current[k] = next[k] = c[k].on_file;
+    setV(next);
+    if (await save(next)) setMsg({ text: "Saved", cls: "ok" });
   }
   async function done() {
     try { await api(`/encounters/${id}/intake-done`, { method: "POST" }); go("/worklist"); }
@@ -76,9 +87,12 @@ export default function Intake() {
   const ini = `${enc.first_name?.[0] ?? ""}${enc.last_name?.[0] ?? ""}`;
   const age = enc.dob ? Math.floor((Date.now() - new Date(enc.dob).getTime()) / 3.15576e10) : null;
   const send = async () => {
-    if (!(await save())) return;
-    if (adding) return setMsg({ text: "Not sent yet: something typed under allergies, medications or problems below is not saved. Save or cancel it first.", cls: "bad" });
-    await done();
+    setSending(true);   // nothing can be typed while the visit is handed over
+    if (await save()) {
+      if (adding) setMsg({ text: "Not sent yet: something typed under allergies, medications or problems below is not saved. Save or cancel it first.", cls: "bad" });
+      else await done();
+    }
+    setSending(false);
   };
   // one box per eye, the same four measurements in each (2 x 2), so the technician fills OD then OS without crossing
   const eyeBox = (e: "od" | "os") => (
@@ -95,21 +109,22 @@ export default function Intake() {
       <div className="ph"><div className="who2p"><span className="pav" aria-hidden="true">{ini}</span>
         <div><h1 className="nm">{enc.last_name}, {enc.first_name}</h1>
           <div className="meta">{age != null && `${age} y · `}DOB {enc.dob} · {enc.chief_complaint ?? "no reason given"}</div></div></div>
-        <div className="r"><button onClick={() => save()} disabled={locked}>Save</button>
-          <button className="primary" onClick={send} disabled={locked}>Save and send to doctor</button></div></div>
+        <div className="r"><button onClick={() => save()} disabled={locked || sending}>Save</button>
+          <button className="primary" onClick={send} disabled={locked || sending}>Save and send to doctor</button></div></div>
       <div className="bar" role="progressbar" aria-label="Measurements filled" aria-valuemin={0} aria-valuemax={KEYS.length} aria-valuenow={filled} style={{ margin: "4px 0 22px" }}><i style={{ width: `${(100 * filled) / KEYS.length}%` }} /></div>
       {enc.status === "cancelled" && <CancelledView enc={enc} />}
       <Msg m={msg} />
+      <fieldset disabled={sending} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <div className="grid2c">{eyeBox("od")}{eyeBox("os")}</div>
       <label className="fld" style={{ marginTop: 14 }}>Motility (EOM), both eyes
         <input value={v.eom ?? ""} placeholder="e.g. full OU" disabled={locked} aria-label="EOM" onChange={(ev) => setV({ ...v, eom: ev.target.value })} /></label>
       {conflicts && (
         <div className="callout" role="alert" style={{ marginTop: 16 }}>
           <b>Different from what is already on file:</b>
-          {Object.entries(conflicts).map(([k, c]) => <div key={k}>{k.replace(/_/g, " ").toUpperCase()}: on file <b>{c.on_file}</b>, you entered <b>{c.new}</b></div>)}
+          {Object.entries(conflicts).map(([k, c]) => <div key={k}>{k.replace(/_/g, " ").toUpperCase()}: on file <b>{c.on_file}</b>, you entered <b>{c.new || "nothing (emptied)"}</b></div>)}
           <div className="row" style={{ marginTop: 10, gap: 8 }}>
-            <button className="primary mini" onClick={() => { setV({ ...v, ...Object.fromEntries(Object.entries(conflicts).map(([k, c]) => [k, c.on_file])) }); for (const k in conflicts) saved.current[k] = conflicts[k].on_file; setConflicts(null); }}>Keep what is on file</button>
-            <button className="mini" onClick={() => save(true)}>Replace with my values (both kept in the audit log)</button>
+            <button className="primary mini" onClick={() => answer(false)}>Keep what is on file</button>
+            <button className="mini" onClick={() => answer(true)}>Replace with my values (both kept in the audit log)</button>
           </div>
         </div>
       )}
@@ -117,6 +132,7 @@ export default function Intake() {
         <h3>Reconcile with the patient <span className="r">allergies, medications, problems</span></h3>
         <ChartLists pid={enc.patient_id} lists={enc.context} onChange={() => load()} onTyping={setAdding} />
       </div>
+      </fieldset>
     </Shell>
   );
 }

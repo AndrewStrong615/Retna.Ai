@@ -573,12 +573,13 @@ class EncounterIn(BaseModel):
 def _va(v: str) -> str:
     """Vision as a technician writes it, in one form: "20/25-2" -> "20/25 -2" (letters missed or read beyond the line; the
     line stays its own word, which is what the review compares with the dictation), "cf @ 3 ft" -> "CF 3 FT"."""
-    m = re.fullmatch(r"(20/\d{2,3})\s*([+-]\s*\d)?|(CF|HM)(?:\s*@?\s*(\d{1,2})\s*('|FT|IN|CM|M))?|(LP|NLP)", v.strip().upper(), re.ASCII)
+    m = re.fullmatch(r"(20/\d{2,3})\s*([+-]\s*\d)?|(CF|HM)(?:\s*(?:@|AT)?\s*(\d{1,2})\s*('|FT|FEET|IN|CM|M))?|(LP|NLP)",
+                     v.strip().upper().translate({0x2212: "-", 0x2013: "-", 0x2019: "'"}), re.ASCII)   # an iPad's minus and quote
     if not m:
         raise ValueError("write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP")
     line, letters, low, dist, unit, light = m.groups()
     return light or " ".join([line or low] + ([letters.replace(" ", "")] if letters else [])
-                             + ([dist, "FT" if unit == "'" else unit] if dist else []))
+                             + ([dist, "FT" if unit in ("'", "FEET") else unit] if dist else []))
 
 
 VA = Annotated[str, AfterValidator(_va)]
@@ -740,7 +741,7 @@ def context(conn, e) -> dict:
 @app.put("/encounters/{encounter_id}/findings")
 def put_findings(encounter_id: UUID, body: FindingsIn, confirm: bool = False,
                  user=Depends(auth.require_role("provider", "technician")), conn=conn_for):
-    """Partial save. A measurement already on file is never silently replaced by a different value:
+    """Partial save. A measurement already on file is never silently replaced by a different value, or emptied:
     the call returns 409 with both values, and goes through only with confirm=true (the audit log keeps both)."""
     data = body.model_dump(exclude_unset=True)
     if not data:
@@ -749,9 +750,9 @@ def put_findings(encounter_id: UUID, body: FindingsIn, confirm: bool = False,
         raise HTTPException(403, "technicians enter vitals only: " + ", ".join(sorted(VITALS)))
     old = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
     clash = {k: {"on_file": old[k], "new": v} for k, v in data.items()
-             if k in VITALS and old.get(k) is not None and v is not None and str(old[k]) != str(v)}
+             if k in VITALS and old.get(k) is not None and str(old[k]) != str(v)}
     if clash and not confirm:
-        raise HTTPException(409, {"conflicts": {k: {kk: str(vv) for kk, vv in c.items()} for k, c in clash.items()}})
+        raise HTTPException(409, {"conflicts": {k: {kk: "" if vv is None else str(vv) for kk, vv in c.items()} for k, c in clash.items()}})
     e = conn.execute("UPDATE encounters SET status = 'in-progress' WHERE encounter_id = %s "
                      "AND status IN ('queued', 'in-progress') RETURNING encounter_id",
                      (encounter_id,)).fetchone()

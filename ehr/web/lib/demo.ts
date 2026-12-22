@@ -515,8 +515,13 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       if (!/^\d{1,2}$/.test(body[k]) || Number(body[k]) > 80) fail(`${k}: a whole number from 0 to 80`, 422);
       body[k] = Number(body[k]);
     }
+    for (const k of ["va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os"]) if (body[k] != null) {
+      const m = String(body[k]).trim().toUpperCase().match(/^(20\/\d{2,3})\s*([+-]\s*\d)?$|^(CF|HM)(?:\s*@?\s*(\d{1,2})\s*FT)?$|^(LP|NLP)$/);
+      if (!m) fail(`${k}: write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP`, 422);
+      body[k] = m![5] ?? (m![1] ? m![1] + (m![2] ? " " + m![2].replace(/\s/g, "") : "") : m![3] + (m![4] ? ` ${m![4]} FT` : ""));
+    }
     const old = db.findings[p[1]] ?? {}, conflicts: Row = {};
-    for (const [k, v] of Object.entries(body)) if (old[k] != null && v != null && String(old[k]) !== String(v)) conflicts[k] = { on_file: String(old[k]), new: String(v) };
+    for (const [k, v] of Object.entries(body)) if (old[k] != null && String(old[k]) !== String(v)) conflicts[k] = { on_file: String(old[k]), new: v == null ? "" : String(v) };
     if (Object.keys(conflicts).length && q.get("confirm") !== "true") fail("different from what is on file", 409, { conflicts });
     e!.status = "in-progress";
     db.findings[p[1]] = { ...old, ...body }; return done(db.findings[p[1]]);
