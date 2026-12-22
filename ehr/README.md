@@ -26,7 +26,7 @@ Needs Docker Desktop (running), Python 3.11+ and Node.js 20+. Three terminals, a
     copy .env.example .env
     python -c "import secrets; print(secrets.token_hex(32))"   # paste this into .env as JWT_SECRET
     python -m app.migrate
-    python -m app.seed
+    python -m app.seed                                          # demo clinics in America/Chicago (EHR_DEMO_TIME_ZONE changes it)
     uvicorn app.main:app --reload                               # http://localhost:8000/docs
 
     # terminal 2: billing worker
@@ -375,6 +375,9 @@ compressed transfer syntaxes other than baseline JPEG for previews, structured r
 (windowing, measurements), provider reads of individual images. Full DICOM interoperability is not claimed.
 
 ## Not covered by code (needed before any real patient)
+
+Before the first patient of a clinic, check its time zone (it decides the date of service; clinics from before migration 024 are on UTC):
+`UPDATE clinics SET time_zone = 'America/Chicago' WHERE clinic_id = '...';` as the database owner.
 
 HIPAA compliance is not something code alone gives. Still needed: a signed BAA with every vendor that touches
 PHI (cloud host, database, LLM API, transcription if server-side, clearinghouse); encryption at rest via the
