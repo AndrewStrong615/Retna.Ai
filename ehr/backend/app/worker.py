@@ -22,7 +22,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from . import clearinghouse, coding, config, db, imaging_cleanup, x12
+from . import clearinghouse, coding, config, db, imaging_cleanup, logsafe, x12
 
 QUEUE = "claims"                                                 # Redis list used only as a wake-up signal
 PURGE_SECONDS = 3600   # how often the worker deletes old ended sessions (session_purge)
@@ -68,7 +68,7 @@ def enqueue(clinic_id, claim_id, r=None):
     try:
         (r or redis_client()).lpush(QUEUE, json.dumps({"clinic_id": str(clinic_id), "claim_id": str(claim_id)}))
     except Exception as exc:
-        print("billing nudge not sent (Redis unavailable); the worker's poll will pick the claim up:", claim_id, exc)
+        print("billing nudge not sent (Redis unavailable); the worker's poll will pick the claim up:", claim_id, logsafe.error(exc))
         return False
     with db.scoped(clinic_id, "") as conn:   # 'queued' = a worker was told; 'pending' = it will find it by polling
         conn.execute("UPDATE billing_claims SET clearinghouse_status = 'queued' WHERE claim_id = %s "
@@ -194,7 +194,7 @@ def system_task(clinic_id, title, detail):
                          "%s, 'admin', %s WHERE NOT EXISTS (SELECT 1 FROM tasks WHERE kind = 'system' AND status = 'open' "
                          "AND title = %s)", (title, detail[:500], title))
     except Exception as exc:
-        print("could not record system task:", exc)
+        print("could not record system task:", logsafe.error(exc))
 
 
 def run_once(house=None, limit=50):
@@ -207,7 +207,7 @@ def run_once(house=None, limit=50):
         try:
             out.append((str(j["claim_id"]), process(j["clinic_id"], j["claim_id"], house)))
         except Exception as exc:
-            print("retry later:", j["claim_id"], exc)
+            print("retry later:", j["claim_id"], logsafe.error(exc))
             system_task(j["clinic_id"], f"Billing job for claim {j['claim_id']} failed, retrying", str(exc))
             out.append((str(j["claim_id"]), None))
     return out
@@ -220,7 +220,7 @@ def wait_for_nudge(r):
             r.delete(QUEUE)   # one pass handles every due claim; older nudges are redundant
         return True
     except Exception as exc:
-        print("Redis unavailable, polling the database every", POLL_SECONDS, "s:", exc)
+        print("Redis unavailable, polling the database every", POLL_SECONDS, "s:", logsafe.error(exc))
         time.sleep(POLL_SECONDS)
         return False
 
@@ -253,7 +253,7 @@ def run():
             done = run_once()
             files = imaging_cleanup.run_due(_db())   # removed images' files still to delete from storage (migration 014)
         except Exception as exc:   # database unreachable: nothing was lost, try again shortly
-            print("database unavailable, retrying:", exc)
+            print("database unavailable, retrying:", logsafe.error(exc))
             time.sleep(POLL_SECONDS)
             continue
         if files:

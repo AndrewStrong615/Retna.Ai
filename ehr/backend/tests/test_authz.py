@@ -25,7 +25,7 @@ POLICY = {
     ("GET", "/providers"): FRONT,
     ("POST", "/patients"): FRONT,
     ("PATCH", "/patients/{patient_id}"): FRONT,
-    ("GET", "/patients"): FRONT | {"biller"},
+    ("POST", "/patients/search"): FRONT | {"biller"},
     ("GET", "/patients/{patient_id}"): FRONT | {"biller"},
     ("POST", "/patients/{patient_id}/allergies"): FRONT,
     ("POST", "/patients/{patient_id}/medications"): FRONT,
@@ -157,7 +157,7 @@ def other(env, heads):
     import app.worker as w
     w_redis, w.redis_client = w.redis_client, lambda: FakeRedis()
     c, h = env["client"], {r: heads[f"{r}@other"] for r in ROLES}
-    pid = c.get("/patients?q=Dummyson", headers=h["provider"]).json()[0]["patient_id"]
+    pid = c.post("/patients/search", headers=h["provider"], json={"q": "Dummyson"}).json()[0]["patient_id"]
     med = c.post(f"/patients/{pid}/medications", headers=h["frontdesk"], json={"name": "artificial tears"}).json()
     allergy = c.post(f"/patients/{pid}/allergies", headers=h["frontdesk"], json={"substance": "latex"}).json()
     eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
@@ -283,8 +283,10 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
     assert tried > 60
     # list endpoints never show them either
     for role, path in (("admin", "/encounters"), ("frontdesk", "/appointments"), ("frontdesk", "/recalls"),
-                       ("biller", "/claims"), ("biller", "/patients"), ("biller", "/balances")):
-        text = c.get(path, headers=heads[f"{role}@demo"]).text
+                       ("biller", "/claims"), ("biller", "/patients/search"), ("biller", "/balances")):
+        r = c.post(path, headers=heads[f"{role}@demo"], json={}) if path.endswith("/search") else c.get(path, headers=heads[f"{role}@demo"])
+        assert r.status_code == 200, path
+        text = r.text
         assert not any(str(other[k]) in text for k in ("patient_id", "encounter_id", "claim_id", "appointment_id",
                                                        "recall_id")), path
     # the audit log holds only the demo clinic's rows: no READ of theirs, and each refused attempt as FAILED

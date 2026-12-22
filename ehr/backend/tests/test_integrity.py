@@ -365,14 +365,14 @@ def test_pooled_connection_carries_nothing_to_the_next_request(env, h, monkeypat
         other = login(c, "provider@other.example")
         with one.connection() as conn:
             pid0 = conn.execute("SELECT pg_backend_pid() AS p").fetchone()["p"]
-        assert len(c.get("/patients", headers=h["provider"]).json()) >= 5
+        assert len(c.post("/patients/search", headers=h["provider"], json={}).json()) >= 5
         eid, *_ = new_visit(c, h)
         monkeypatch.setattr(main, "chart_lists", lambda *a, **k: 1 / 0)       # fails mid-request
         crash = TestClient(main.app, raise_server_exceptions=False)
         assert crash.post(f"/encounters/{eid}/check-meds", headers=h["provider"], json={"medications": []}).status_code == 500
         assert c.get("/encounters/" + str(uuid.uuid4()), headers=h["provider"]).status_code == 404   # HTTP error
         monkeypatch.undo()
-        theirs = c.get("/patients", headers=other).json()                     # same session, other clinic
+        theirs = c.post("/patients/search", headers=other, json={}).json()                     # same session, other clinic
         assert {p["last_name"] for p in theirs} == {"Dummyson", "Samplewood"}
         with one.connection() as conn:                                        # and nothing is left on it
             assert conn.info.transaction_status == psycopg.pq.TransactionStatus.IDLE   # no open transaction
@@ -490,6 +490,7 @@ def test_a_claim_that_cannot_be_built_fails_once(env, h, tmp_path, monkeypatch):
 
 def ready_for_production(monkeypatch, tmp_path, authoritative=True):
     monkeypatch.setattr(config, "JWT_SECRET", "p" * 48)
+    monkeypatch.setattr(config, "DATABASE_URL", "postgresql://ehr_app:from-a-secret-store@db/ehr")   # not the public dev password
     for k, v in {"APP_MODE": "production", "SCRIBE_PROVIDER": "anthropic", "AI_PHI_APPROVED": "1",
                  "CLEARINGHOUSE": "waystar", "CODING_RESOURCES": "clinic", "TRUSTED_PROXIES": "10.0.0.0/8",
                  "IMAGING_STORAGE": "s3", "IMAGING_S3_BUCKET": "clinic-imaging", "IMAGING_S3_REGION": "us-east-1"}.items():

@@ -37,7 +37,7 @@ def test_patient_day_end_to_end(env, tmp_path, monkeypatch):
     pid = c.post("/patients", headers=desk, json=new).json()["patient_id"]
     dup = c.post("/patients", headers=desk, json=new)
     assert dup.status_code == 409 and dup.json()["detail"]["possible_duplicates"][0]["patient_id"] == pid
-    assert c.get("/patients?q=1960-05-05", headers=desk).json()[0]["patient_id"] == pid
+    assert c.post("/patients/search", headers=desk, json={"q": "1960-05-05"}).json()[0]["patient_id"] == pid
     assert c.post(f"/patients/{pid}/allergies", headers=desk, json={"substance": "sulfa", "reaction": "rash"}).status_code == 201
     assert c.post(f"/patients/{pid}/problems", headers=tech,
                   json={"description": "Asthma", "code": "J45.909"}).status_code == 201
@@ -170,7 +170,7 @@ def test_failures(env, tmp_path, monkeypatch):
     # expired session and another clinic
     old = jwt.encode({"sub": "x", "clinic": "y", "role": "provider", "typ": "access",
                       "exp": dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=1)}, config.JWT_SECRET, "HS256")
-    assert c.get("/patients", headers={"Authorization": "Bearer " + old}).status_code == 401
+    assert c.post("/patients/search", json={}, headers={"Authorization": "Bearer " + old}).status_code == 401
     other = login(c, "provider@other.example")
     assert c.get(f"/encounters/{eid}", headers=other).status_code == 404
     assert c.post(f"/patients/{pid}/allergies", headers=login(c, "frontdesk@other.example"),

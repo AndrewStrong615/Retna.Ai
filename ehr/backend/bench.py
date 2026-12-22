@@ -72,8 +72,8 @@ def main_(args):
     doc, tech = login(c, "provider@demo.example"), login(c, "technician@demo.example")
     t: dict[str, list[float]] = {}
     for i in range(50):
-        timed(t, "patient_search", lambda: c.get(f"/patients?q=Synth{i:03d}", headers=doc))
-    pids = [p["patient_id"] for p in c.get("/patients?q=Synth0", headers=doc).json()[: args.visits]]
+        timed(t, "patient_search", lambda: c.post("/patients/search", headers=doc, json={"q": f"Synth{i:03d}"}))
+    pids = [p["patient_id"] for p in c.post("/patients/search", headers=doc, json={"q": "Synth0"}).json()[: args.visits]]
     for pid in pids:
         e = timed(t, "create_encounter", lambda: c.post("/encounters", headers=doc, json={"patient_id": pid}))
         eid = e["encounter_id"]

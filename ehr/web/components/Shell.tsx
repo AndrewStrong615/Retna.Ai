@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { clock } from "@/lib/time";
 import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
+import { coverRestored } from "@/lib/cover";
 import { mayLeave, shortcutBlocked } from "@/lib/keys";
 
 // Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
@@ -76,6 +77,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
     addEventListener("online", retry);
     return () => removeEventListener("online", retry);
   });
+  useEffect(coverRestored, []);
   useEffect(() => {
     let t: ReturnType<typeof setInterval> | undefined, back: (() => void) | undefined;
     setHere(location.pathname.replace(BASE, "").replace(/\/$/, ""));
@@ -224,7 +226,7 @@ function Find({ me, close }: { me: Role; close: () => void }) {
   useEffect(() => { box.current?.focus(); api<any[]>("/encounters").then(setEncs).catch(() => {}); }, []);
   useEffect(() => {
     if (!q.trim()) return setPts([]);
-    const t = setTimeout(() => api<any[]>(`/patients?q=${encodeURIComponent(q)}`).then(setPts).catch(() => setPts([])), 150);
+    const t = setTimeout(() => api<any[]>("/patients/search", { body: { q } }).then(setPts).catch(() => setPts([])), 150);
     return () => clearTimeout(t);
   }, [q]);
   const s = q.trim().toLowerCase();

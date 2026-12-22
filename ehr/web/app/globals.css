@@ -369,3 +369,6 @@ html { scroll-padding-top: 72px; scroll-padding-bottom: 120px; }
 @media (pointer: coarse) { .wlfoot .kh { display: none; } }
 /* tablet landscape / small laptop: the demo notice is a thin strip above everything (it used to float over the sidebar) */
 @media (min-width: 901px) and (max-width: 1299px) { .demo { position: static; width: auto; border: 0; border-radius: 0; text-align: center; font-size: 11.5px; padding: 3px 8px; } .side { height: calc(100vh - 22px); } }
+/* a page the browser put back from memory: hidden until the server says the same person is signed in (lib/cover.ts) */
+html[data-covered] body { visibility: hidden; }
+html[data-covered]::before { content: attr(data-covered); position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; background: #fff; color: #1f2937; font: 16px system-ui, sans-serif; z-index: 9999; }

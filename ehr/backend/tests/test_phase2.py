@@ -23,7 +23,7 @@ def test_deid_masks_identifiers_keeps_clinical_shorthand():
 def test_visit_process_and_sign(env):
     c = env["client"]
     doc, tech = login(c, "provider@demo.example"), login(c, "technician@demo.example")
-    pid = c.get("/patients?q=Synth", headers=doc).json()[0]["patient_id"]
+    pid = c.post("/patients/search", headers=doc, json={"q": "Synth"}).json()[0]["patient_id"]
     eid = c.post("/encounters", headers=doc, json={"patient_id": pid}).json()["encounter_id"]
     c.put(f"/encounters/{eid}/findings", headers=tech, json={"va_sc_od": "20/30", "iop_od": 14})
     assert c.post(f"/encounters/{eid}/process", headers=tech,
