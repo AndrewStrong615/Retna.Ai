@@ -494,7 +494,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   within 3 days (`order_due`: "today", "urgent", "within 48 hours") are `tasks.urgent` (migration 021), first in the queue; each `waiting` on one is <= 7 days
   ahead and makes a provider task "Still waiting: …" (so does any order/referral put off again after 90 days). `next_day_return`: "return
   tomorrow" is its own dated recall beside a later one. An order, referral or Rx the staff still have open past its time is on the
-  provider's Tasks page (`GET /tasks/overlooked`, derived; `overlooked_after`: urgent 0 days, Rx 2, else 14 or the title's own interval), and so is a doctor-ordered recall with no live appointment a quarter of its interval (<= 30 days) past due (kind 'recall'). Unread or outdated images filed
+  provider's Tasks page (`GET /tasks/overlooked`, derived; `overlooked_after`: urgent 0 days, Rx 2, else 14 or the title's own interval), and so is a doctor-ordered recall with no live appointment a quarter of its interval (<= 30 days) past due (kind 'recall'; `LATE_AFTER`); booking one later than that makes a provider task "Return visit booked late" (`_booked_late`), closed when that booking ends (`_late_booking_over`). Unread or outdated images filed
   outside a visit are on the provider's Tasks page until read (`GET /imaging/unread`, derived, no task rows). A referral's report
   itself (PDF or page photos; 2026-12-22, migration 026) is filed by the front desk with `POST /tasks/{id}/report`: a study of kind
   'outside_report' (`tasks.report_study_id`) on that same unread list, instead of the "Read the report" task; removing its last page opens the
@@ -631,6 +631,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   visit after 6 pm in Chicago got tomorrow's date of service, on the claim too. Tests' demo clinics are UTC (`tests/conftest.py`). `tests/test_clinic_day.py`.
   Late reads (2026-12-22, migration 025): a visit can be signed with unread images; `GET /imaging/unread` then lists them (`signed_visit`) and the DB allows
   exactly one first read after signing (`study_locked`), shown as "after signing" (`read_after_signing`); all else of the signed visit stays frozen.
+  Technician intake (2026-12-22, `app/intake`): what is typed is never lost or silently changed. A reload keeps boxes typed into and not saved
+  (`saved` ref), leaving asks first, an allergy half typed below holds "send to doctor". Values go to the server AS TYPED and it reads or
+  refuses them by name (never `Number()` in the page: NaN became null and erased the pressure). Vision keeps letters missed and distance in one
+  form ("20/25 -2", "CF 3 FT": `main._va`; the line is the first word, which the reviews compare). `ehr/web/e2e/intake_real.js`.
   Withdrawn images (2026-12-22, migration 029): `/imaging/instances/{id}/remove` on a signed visit (provider only) sets `withdrawn`: final, no link serves it,
   file kept, note untouched, provider task; a read made on it goes out of date and is redone (or the study closed without a read) after signing.
   `released` (migration 030): a study whose last image is gone no longer holds its DICOM/accession numbers, so the file can be filed for the right patient.

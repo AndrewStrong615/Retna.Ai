@@ -409,8 +409,8 @@ def _same_measure(a, b) -> bool:
         a, b = str(a).strip(), str(b).strip()
         if _norm(a) == _norm(b):
             return True
-        (a, more_a), (b, more_b) = _acuity(a), _acuity(b)
-        return _norm(a) == _norm(b) and not (more_a and more_b)
+        (a, _), (b, more_b) = _acuity(a), _acuity(b)
+        return _norm(a) == _norm(b) and not more_b        # letters missed that are only in the words are news
 
 
 # Claude's orders carry no field. An order of the whole patient (or of glasses) has no eye to state, but only when every word of it is one of

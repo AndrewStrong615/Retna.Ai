@@ -240,6 +240,51 @@ def test_a_physician_hears_when_nobody_books_the_return_visit(env, h):
     assert seen(pid) == []
 
 
+def test_booking_later_than_the_plan_can_wait_tells_the_physicians(env, h):
+    c = env["client"]
+    eid, pid, _, body = new_visit(c, h, "Lens OS 2+ NS. Assessment: cataract OS. Plan: return tomorrow for pressure check, then return 4 weeks.")
+    assert sign(c, h, eid, body).status_code == 200
+    soon, later = desk_list(env, h, pid)
+    day = lambda n: str(dt.date.today() + dt.timedelta(days=n))
+    assert (soon["late_after"], later["late_after"]) == (day(1), day(35))
+    told = lambda: [t for t in c.get("/tasks", headers=h["provider"]).json() if t["patient_id"] == pid]
+    def at(r, n, end="cancelled"):   # what the physicians have while it is booked for day n; nothing once that booking has ended
+        appt = book(env, h, r["recall_id"], starts_at=f"{day(n)}T10:00:00+00:00")
+        now = told()
+        assert appt["late"] == any(day(n) in t["detail"] for t in now)
+        status(env, h, appt, end)
+        assert told() == []
+        return now
+    assert at(later, 35) == [] and at(soon, 1) == []                 # in time
+    [t] = at(soon, 2, "no-show")
+    assert t["urgent"] and t["title"].startswith(f"Return visit booked late (wanted {day(1)})")
+    [t] = at(later, 36)
+    assert not t["urgent"]
+    # an appointment they already had is held to the same day; the other return of the same plan is its own news
+    other = c.post("/appointments", headers=h["frontdesk"], json={"patient_id": pid, "provider_id": soon["provider_id"], "starts_at": f"{day(20)}T10:00:00+00:00"}).json()
+    assert book(env, h, soon["recall_id"], appointment_id=other["appointment_id"])["late"]
+    appt = book(env, h, later["recall_id"], starts_at=f"{day(50)}T10:00:00+00:00")
+    assert len(told()) == 2
+    # a visit signed with it: that one is over, the other stays
+    eid = check_in(env, h, appt)
+    note = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year."}).json()
+    body = {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
+    assert sign(c, h, eid, {**body, "fulfilled_recalls": [later["recall_id"]]}).status_code == 200
+    assert [t["title"].split(")")[0][-10:] for t in told()] == [day(1)]
+    # a missed appointment no plan asked for has no such day
+    appt = c.post("/appointments", headers=h["frontdesk"], json={"patient_id": pid, "provider_id": soon["provider_id"], "starts_at": SOON(3), "reason": "glasses"}).json()
+    status(env, h, appt, "no-show")
+    r = next(x for x in desk_list(env, h, pid) if x["reason"] == "glasses")
+    assert r["late_after"] is None
+    assert book(env, h, r["recall_id"], starts_at=SOON(90))["late"] is False and len(told()) == 1
+
+
+def test_a_physician_who_books_late_is_not_told_so(env, h):
+    pid, _, r = signed_plan(env, h)
+    assert env["client"].post(f"/recalls/{r['recall_id']}/schedule", headers=h["provider"], json={"starts_at": SOON(500)}).status_code == 201
+    assert not [t for t in env["client"].get("/tasks", headers=h["provider"]).json() if t["patient_id"] == pid]
+
+
 def test_check_in_and_no_show_at_once_one_wins(env, h):
     for _ in range(4):
         pid, _, r = signed_plan(env, h)

@@ -122,6 +122,41 @@ def test_tech_handoff_and_audit(env):
     assert c.get("/audit", headers=doc).status_code == 403
 
 
+def test_emptying_a_measurement_asks_like_replacing_it(env):
+    """A box emptied on a page opened before a colleague's change would erase the value they never saw."""
+    c = env["client"]
+    doc, tech = login(c, "provider@demo.example"), login(c, "technician@demo.example")
+    pid = c.get("/patients?q=Synth", headers=doc).json()[0]["patient_id"]
+    url = f"/encounters/{c.post('/encounters', headers=doc, json={'patient_id': pid}).json()['encounter_id']}/findings"
+    assert c.put(url, headers=tech, json={"iop_od": 24}).status_code == 200
+    r = c.put(url, headers=tech, json={"iop_od": None})
+    assert r.status_code == 409 and r.json()["detail"]["conflicts"] == {"iop_od": {"on_file": "24", "new": ""}}
+    assert c.put(url, headers=tech, json={"iop_od": None, "iop_os": None}, params={"confirm": True}).json()["iop_od"] is None
+    assert c.put(url, headers=tech, json={"iop_od": 24}).status_code == 200
+    r = c.put(url, headers=tech, json={"iop_od": 30, "replaces": {"iop_od": "28"}})   # changed since the person was asked
+    assert r.status_code == 409 and c.get(url[:-9], headers=tech).json()["findings"]["iop_od"] == 24
+    assert c.put(url, headers=tech, json={"iop_od": None, "replaces": {"iop_od": "24"}}).json()["iop_od"] is None
+    assert c.put(url, headers=tech, json={"iop_od": None}).status_code == 200   # already empty: nothing to ask
+
+
+def test_vision_is_kept_as_measured(env):
+    """Letters missed on the line and the distance of counting fingers are part of the measurement (were refused)."""
+    va = lambda v: main.FindingsIn(va_cc_od=v).va_cc_od
+    for typed, kept in {"20/25": "20/25", "20/25-2": "20/25 -2", " 20/40 + 1 ": "20/40 +1", "cf": "CF", "CF 3ft": "CF 3 FT",
+                        "hm @ 2'": "HM 2 FT", "20/25\u22121": "20/25 -1", "CF at 3 feet": "CF 3 FT", "nlp": "NLP"}.items():
+        assert va(typed) == kept and va(kept) == kept
+    assert va(None) is None
+    from app import scribe_review
+    from app.ambient import reconcile
+    said = "Vision with glasses 20/25 right eye."   # the same line as dictated is no contradiction, another line is
+    assert not scribe_review.check_va(said, {"va_cc_od": "20/25 -2"}) and scribe_review.check_va(said, {"va_cc_od": "20/40 -2"})
+    assert reconcile._same_measure("20/25 -2", "20/25") and reconcile._same_measure("CF 3 FT", "CF")
+    assert not reconcile._same_measure("20/40 -2", "20/25") and not reconcile._same_measure("20/25", "20/25 -2")
+    for bad in ("20/4", "20/25-22", "20/30 ph 20/20", "NLP 3", "CF -2", "", "good"):
+        with pytest.raises(ValueError):
+            va(bad)
+
+
 def test_audit_log_is_append_only(env):
     with psycopg.connect(config.DATABASE_URL) as conn:        # app role: no grant
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
