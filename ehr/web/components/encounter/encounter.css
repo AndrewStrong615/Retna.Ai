@@ -418,7 +418,7 @@
 .ws .ctx.wide > section.last { height: 100%; } .ws .ctx.wide > section.last:not(:has(+ [data-testid=ctx-treatments])), .ws .ctx.wide > [data-testid=ctx-treatments]:first-child { grid-column: 1 / -1; }
 /* due, still open, stopped: a word in front and the lines beside it, no card of their own */
 .ws .ctx.wide > section.line { grid-column: 1 / -1; display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 0 16px; background: none; padding: 2px 2px 0; } .ws .ctx.wide > section.line h3 { grid-row: 1 / 99; margin: 0; font-weight: 400; color: var(--muted); padding-top: 2px; } .ws .ctx.wide > section.line .item { grid-column: 2; }
-.ws .ctx .item { border-bottom: 0; } .ws .ctx .item b + b::before { content: " · "; font-weight: 400; color: var(--muted); } .ws .ctx .item b { font-weight: 550; } .ws .ctx .item .late, .ws .recalls .src.late { color: var(--amber); font-weight: 650; }
+.ws .ctx .item { border-bottom: 0; } .ws .ctx .item b + b::before { content: " · "; font-weight: 400; color: var(--muted); } .ws .ctx .item b { font-weight: 550; white-space: nowrap; } .ws .ctx .item .late, .ws .recalls .src.late { color: var(--amber); font-weight: 650; }
 .ws .paper .imaging { background: none; border: 0; padding: 0; margin-top: 22px; }
 .ws .col-note > .banner2 { margin: 14px 0 0; }
 .ws .paper .making { margin: 20px 0 0; padding: 14px 16px; border-radius: 12px; background: #f6f7f9; font-weight: 550; }
