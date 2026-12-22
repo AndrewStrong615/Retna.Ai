@@ -54,7 +54,7 @@ export default function Tasks() {
                 <button className="primary mini" onClick={() => start(t.task_id, "done")}>Done…</button></>}
             </div>
             {open?.id === t.task_id && <form style={{ flexBasis: "100%" }} className="row" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-              <label style={{ flex: 1 }}>{ASK[open!.how]}<input key={open!.how} autoFocus required minLength={2} maxLength={500} value={open!.text} placeholder={HINT[open!.how]} onChange={(e) => setOpen({ ...open!, text: e.target.value })} /></label>
+              <label style={{ flex: "1 1 240px" }}>{ASK[open!.how]}<input key={open!.how} autoFocus required minLength={2} maxLength={500} value={open!.text} placeholder={HINT[open!.how]} onChange={(e) => setOpen({ ...open!, text: e.target.value })} /></label>
               {open!.how === "waiting" && <label>Check again on<input type="date" required min={today} value={open!.on} onChange={(e) => setOpen({ ...open!, on: e.target.value })} /></label>}
               <button className="primary mini" disabled={busy}>{open!.how === "waiting" ? "Keep waiting" : open!.how === "done" ? "Mark done" : "Mark not done"}</button>
               <button type="button" className="mini" onClick={() => setOpen(null)}>Back</button>
