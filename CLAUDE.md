@@ -659,6 +659,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   then twice a day, then stop" filed as "four times a day" was silent). Now a missing schedule, length, taper step, strength or "as needed" is a blocking `directions_lost`; all lines of one drug are
   read together, so editing one has all judged again (`scribe_final._unchanged_meds`). `only_other_words` drops an old mismatch question only for exactly equal values ("BID" = "every twelve
   hours"): keep it exact. A fault inside becomes a question, never silence. `tests/test_directions.py`; compare changes old vs new on fresh sentences.
+  What an exam finding lost (2026-12-22, `app/exam_details.py`): "1+ cell, 2+ flare" filed as "deep and quiet", an APD filed as "round and reactive" or two swapped grades were signed without a
+  question. Each finding is compared with its own quotes (`FINDINGS` = how physicians say it | how else a note may hold it; `GROUPS` = places that exclude each other): blocking `exam_detail`. It only adds
+  questions. A word in another structure counts as filed only for `MOVES`. `scribe.add_joined` joins messages of one id and `unjoined` takes them off again on re-review: a stored draft must
+  never keep them. New synonyms need fresh correct sentences as well as wrong ones. `tests/test_exam_details.py`.
   Under "Plan" (2026-12-22): a test or injection named only under a dictated "Plan:" heading, without a word that it was done, asks before it is billed
   (`scribe_review.in_plan`; it only adds questions). Order titles keep the heading on purpose: `order_issues` finds the sentence by it. `model.MEASURED` = the
   technician's numbers (vision without / with correction, pressure) shown above the exam and in the signed note.
