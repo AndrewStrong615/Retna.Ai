@@ -602,6 +602,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   (before, every 837 took the insurer from today's chart, so a correction after a plan change went to the new insurer with the old one's number).
   Same insurer = the chart's member ID; another one on the chart = `/correct` needs `send_to`, `/resubmit` refuses. Numbers of another insurer
   never count (`_same_insurer`). NULL = never sent, or sent before 028. `tests/test_claim_insurer.py`.
+  Clinic-day handoffs (2026-12-22): an order or referral signed again (same kind, eye and title) while the first is still open replaces it
+  (old one 'cancelled', "ordered again on"; the new one keeps its notes and urgency; one with a report filed is left alone). Booking a follow-up
+  suggests the first free 20-minute time of that doctor's day (due on a weekend: the Friday before) and says who already has that time; it never
+  refuses. A claim whose patient's last insurance check was not active waits for the biller. `tests/test_clinic_day_handoffs.py`.
   837P pointers (2026-12-22): a one-eye service line points at its own eye's diagnoses; `coding.eye` reads the eye from the code's official name.
   Omission check (2026-12-21, `app/coverage.py`): the other direction of review. Every prescription, order, referral, procedure,
   return visit and abnormal finding in the PHYSICIAN's words that the draft lost becomes a blocking item (code `not_in_draft`,

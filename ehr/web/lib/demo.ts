@@ -584,17 +584,30 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     for (const m of body.medications ?? []) {
       if (db.medications.some((x) => x.patient_id === pid && x.status === "active" && x.name.toLowerCase() === m.name.toLowerCase() && x.eye === m.eye)) continue;
       db.medications.push({ med_id: uid(), patient_id: pid, encounter_id: p[1], ...m, status: "active", erx_status: "not-sent", source: "signed visit", recorded_at: now() });
-      task(db, pid, p[1], "rx", `Prescription not sent electronically (not-sent): ${m.name} ${m.eye} ${m.sig}`, m.eye, "technician", null,
+      task(db, pid, p[1], "rx", `Prescription not sent electronically: ${[m.name, m.eye, m.sig].filter((x) => x && x !== "NA").join(" ")}`, m.eye, "technician", null,
         "Electronic prescribing is not live. Print it for the physician's signature or call it in; close with the pharmacy and how it was sent.");
     }
-    for (const o of body.orders ?? []) task(db, pid, p[1], o.kind === "referral" ? "referral" : "order", o.title, o.eye, o.kind === "referral" ? "frontdesk" : "technician", isUrgent(o.title) ? enc(p[1]).date_of_service : null, null, isUrgent(o.title));
+    for (const o of body.orders ?? []) {
+      const kind = o.kind === "referral" ? "referral" : "order", plain = (s: string) => s.toLowerCase().replace(/[ .]+$/, "");
+      // ordered again while the first one is still open: one task, which keeps what the staff wrote and any urgency
+      const old = db.tasks.filter((t) => t.status === "open" && t.patient_id === pid && t.kind === kind && t.eye === o.eye && plain(t.title) === plain(o.title) && t.encounter_id !== p[1]);
+      for (const t of old) {
+        Object.assign(t, { status: "cancelled", done_at: now(), done_by: me.sub, resolution: `ordered again on ${today()}` });
+        db.tasks.filter((x) => x.status === "open" && x.role === "provider" && x.title === `Still waiting: ${t.title}` && x.patient_id === pid && x.encounter_id === t.encounter_id && x.eye === t.eye)
+          .forEach((x) => Object.assign(x, { status: "done", done_at: now(), done_by: me.sub, resolution: "out of date: ordered again" }));
+      }
+      const due = [...(isUrgent(o.title) ? [enc(p[1]).date_of_service] : []), ...old.filter((t) => t.urgent && t.due_on).map((t) => t.due_on)].sort()[0] ?? null;
+      task(db, pid, p[1], kind, o.title, o.eye, kind === "referral" ? "frontdesk" : "technician", due, old.flatMap((t) => [t.detail,
+        `Already ordered on ${ymd(new Date(t.created_at))}, still open when ordered again${t.due_on ? ` (was due ${t.due_on})` : ""}.`]).filter(Boolean).join("\n") || null, isUrgent(o.title) || old.some((t) => t.urgent));
+    }
     const due = recallDue(body.follow_up, enc(p[1]).date_of_service) ?? recallDue(body.findings.plan_text, enc(p[1]).date_of_service);
     if (due) {
       const reason = (body.findings.assessment_text ?? "follow-up").slice(0, 200);
       db.recalls.push({ recall_id: uid(), patient_id: pid, encounter_id: p[1], due_on: due, reason, status: "due", created_at: now() });
     } else task(db, pid, p[1], "follow-up", "No return interval in the signed plan", null, "frontdesk", null,
       "The signed note names no follow-up interval. Check the plan; book a return visit if one is expected, otherwise close with 'none needed per plan'.");
-    const b = body.billing, reasons = [...b.ncci_flags];
+    const cover = [...db.eligibility].reverse().find((x) => x.patient_id === pid);
+    const b = body.billing, reasons = [...b.ncci_flags, ...(cover?.active === false ? [`insurance was not active when checked on ${ymd(new Date(cover.checked_at))}: update it before sending, or the payer may refuse`] : [])];
     const claim = { claim_id: uid(), encounter_id: p[1], total_charges: total(b).toFixed(2), cpt_codes: [b.visit_code, ...b.procedures, ...b.diagnostics], icd10_codes: b.icd10_codes,
       clearinghouse_status: reasons.length ? "review" : "queued", review_reasons: reasons, clearinghouse_ref: null, status_detail: null, created_at: now(), created: Date.now(),
       environment: "test", coding_version: "demo-2026.1 (demo subset, not authoritative)" };
