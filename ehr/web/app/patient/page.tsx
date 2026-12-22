@@ -87,8 +87,8 @@ export default function Chart() {
       <aside className="chartside">
         {open.length > 0 && <div className="box"><h3>Open items</h3>
           {open.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.kind}</span><span>{t.title}{t.due_on ? ` · due ${t.due_on}` : ""}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
-        {asked.length > 0 && <div className="box"><h3>Orders and referrals, closed</h3>
-          {asked.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.title}</span><span><span className={"pill " + (t.status === "done" ? "ok" : "warn")}>{t.status === "done" ? "done" : "not done"} {day(t.done_at)}</span> {t.resolution}</span></div>)}</div>}
+        {asked.length > 0 && <div className="box"><h3>Orders, referrals and questions, closed</h3>
+          {asked.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.title}</span><span><span className={"pill " + (t.status === "done" ? "ok" : "warn")}>{t.status === "done" ? "done" : "not done"} {day(t.done_at)}</span> {t.resolution}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
         {p.recalls?.length > 0 && <div className="box"><h3>Recalls</h3>
           {(p.recalls ?? []).map((r: any) => <div key={r.recall_id} className="kv2"><span>{r.reason}</span><span><span className={"pill " + (r.status === "due" ? "warn" : "")}>due {r.due_on} · {r.status === "due" ? "to book" : r.status}</span>{r.closed_reason && ` ${r.closed_reason}`}</span></div>)}</div>}
         {ins && <div className="box"><h3>Insurance</h3><div className="kv2"><span>{ins.plan_name ?? "Plan"}</span><span className={"pill " + (ins.active ? "ok" : "bad")}>{ins.active ? "active" : "not active"}</span></div>
