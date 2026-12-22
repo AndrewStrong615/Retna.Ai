@@ -541,7 +541,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   of any status, so older unpaid ones vanished); `/claims/count` = the sidebar's number (no audited reads). `claim_overdue()` (SQL, used by the API and
   the trigger): sent and no answer for 30 days, or since `check_on`. Then `POST /claims/{id}/still-waiting` (note + date, <= 60
   days) or `/correct` (payer has no such claim, or its number); the first sending stays on file, its late 835 can still be posted
-  (`/remit` on the replaced row), and then the unsent replacement is refused at approval until corrected (`outdated`). A claim not sent
+  (`/remit` on the replaced row), and then the unsent replacement is refused at approval until corrected (SQL `claim_outdated`, also
+  checked at resend and by the worker right before sending). A claim not sent
   for a day is flagged (`stuck`: worker down?). `tests/test_unanswered_claims.py`.
   Omission check (2026-12-21, `app/coverage.py`): the other direction of review. Every prescription, order, referral, procedure,
   return visit and abnormal finding in the PHYSICIAN's words that the draft lost becomes a blocking item (code `not_in_draft`,

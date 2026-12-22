@@ -168,3 +168,62 @@ def test_a_late_answer_waits_for_an_approval_and_the_other_way_round(env, h, tmp
         assert not done and claim_row(env, claim["claim_id"])["clearinghouse_status"] == "accepted"
     t.join(10)
     assert done == [200]
+
+
+@pytest.mark.parametrize("state", ["rejected", "error", "pending"])
+def test_a_replacement_already_approved_is_not_sent_after_a_late_answer(env, h, tmp_path, state):
+    """Resend, and the worker's own sending of a waiting claim, ask the same question as the approval."""
+    from app import worker
+    from tests.test_claim_corrections import CountingHouse
+    c = env["client"]
+    _, claim = sent_days_ago(env, h, tmp_path, 40)
+    b = correct(env, h, claim["claim_id"], **body_of(claim, not_on_file=True)).json()
+    put(env, b["claim_id"], f"clearinghouse_status = '{state}', next_attempt_at = now()")
+    assert remit(env, h, claim["claim_id"]).status_code == 200
+    if state != "pending":
+        assert c.post(f"/claims/{b['claim_id']}/resubmit", headers=h["biller"]).status_code == 409
+    else:
+        assert worker.process(claim_row(env, b["claim_id"])["clinic_id"], b["claim_id"], CountingHouse(tmp_path)) == "review"
+        assert not (tmp_path / f"{b['claim_id']}.837").exists()
+    number = claim_row(env, claim["claim_id"])["payer_claim_number"]
+    if state == "error":   # the payer's number of the first claim does not answer whether the failed one arrived too
+        assert correct(env, h, b["claim_id"], **body_of(claim, payer_claim_number=number)).status_code == 422
+    third = correct(env, h, b["claim_id"], **body_of(claim, **({"not_on_file": True} if state == "error" else {}))).json()
+    assert (third["frequency_code"], third["original_ref"]) == ("7", number)
+    send(env, h, third, tmp_path)
+
+
+def test_an_older_number_than_the_payers_last_answer_is_pointed_out(env, h, tmp_path):
+    _, claim = sent_days_ago(env, h, tmp_path, 40)
+    b = correct(env, h, claim["claim_id"], **body_of(claim, not_on_file=True)).json()
+    remit(env, h, claim["claim_id"])
+    third = correct(env, h, b["claim_id"], **body_of(claim, payer_claim_number="OLD-1")).json()
+    assert any("last answer has the number" in r for r in third["review_reasons"])
+
+
+def test_the_payer_may_answer_before_the_chosen_day(env, h, tmp_path):
+    _, claim = sent_days_ago(env, h, tmp_path, 40)
+    cid = claim["claim_id"]
+    assert wait(env, h["biller"], cid, check_on=in_days(60)).status_code == 200
+    row = listed(env, h, cid)
+    assert (row["overdue"], row["late"]) == (False, True)
+    assert wait(env, h["biller"], cid, check_on=in_days(5)).json()["check_on"] == in_days(5)   # sooner after all
+    assert correct(env, h, cid, **body_of(claim, not_on_file=True)).status_code == 201
+
+
+def test_a_failed_claim_the_payer_had_after_all_is_recorded_once_replaced(env, h, tmp_path):
+    _, claim = clean_claim(env, h)
+    finish(env, h, claim, tmp_path, to="error")
+    assert remit(env, h, claim["claim_id"]).status_code == 409                       # first find out and replace it
+    b = correct(env, h, claim["claim_id"], **body_of(claim, not_on_file=True)).json()
+    assert remit(env, h, claim["claim_id"]).status_code == 200
+    assert env["client"].post(f"/claims/{b['claim_id']}/approve", headers=h["biller"]).status_code == 409
+
+
+def test_a_replaced_claim_cannot_be_brought_back_or_its_sending_rewritten(env, h, tmp_path):
+    _, claim = sent_days_ago(env, h, tmp_path, 40)
+    b = correct(env, h, claim["claim_id"], **body_of(claim, not_on_file=True)).json()
+    for change in ("superseded_at = NULL", "submitted_at = now()", "clearinghouse_ref = 'X'"):
+        with psycopg.connect(env["owner"]) as conn, pytest.raises(psycopg.errors.CheckViolation):
+            conn.execute("UPDATE billing_claims SET superseded_at = now() WHERE claim_id = %s", (b["claim_id"],))
+            conn.execute(f"UPDATE billing_claims SET clearinghouse_status = 'paid', {change} WHERE claim_id = %s", (claim["claim_id"],))

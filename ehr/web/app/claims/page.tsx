@@ -64,8 +64,8 @@ export default function Claims() {
                 {r.clearinghouse_status === "review" && billing() && <>{role() !== "biller" && <a className="sm" href={link(`/visit?id=${r.encounter_id}`)}>Note</a>}<button className="primary mini" disabled={r.waiting_for_confirmation?.length > 0} onClick={() => act(r.claim_id, "approve")}>Approve and submit</button></>}
                 {["submitted", "accepted"].includes(r.clearinghouse_status) && billing() && <button className="mini" onClick={() => act(r.claim_id, "remit")}>Post 835</button>}
                 {["rejected", "error"].includes(r.clearinghouse_status) && r.paid_amount == null && billing() && <button className="mini" title="Send the same claim again, after fixing something outside it such as the member ID" onClick={() => act(r.claim_id, "resubmit")}>Resend</button>}
-                {r.overdue && billing() && <button className="mini" onClick={() => show(r.claim_id, false, true)}>Still waiting…</button>}
-                {(r.overdue || CORRECTABLE.includes(r.clearinghouse_status)) && billing() && <button className="mini" onClick={() => show(r.claim_id, true)}>Correct</button>}
+                {r.late && billing() && <button className="mini" onClick={() => show(r.claim_id, false, true)}>Still waiting…</button>}
+                {(r.late || CORRECTABLE.includes(r.clearinghouse_status)) && billing() && <button className="mini" onClick={() => show(r.claim_id, true)}>Correct</button>}
                 {r.can_answer && <button className="primary mini" onClick={() => show(r.claim_id, true)}>Answer</button>}
                 <button className="mini" onClick={() => show(r.claim_id, false)}>History</button></span></td>
             </tr>

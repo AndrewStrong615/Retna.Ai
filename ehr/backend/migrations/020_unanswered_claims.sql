@@ -8,16 +8,29 @@ CREATE FUNCTION claim_overdue(c billing_claims) RETURNS boolean LANGUAGE sql STA
      AND current_date >= coalesce(c.check_on, coalesce(c.submitted_at, c.created_at)::date + 30)
 $$;
 
--- as in 017, except that an overdue claim may be replaced, and that the payer's late answer to it is still recorded
+-- overdue now, or the biller asked about it and the payer's answer may come any day: then it may be replaced, or put off again
+CREATE FUNCTION claim_late(c billing_claims) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT claim_overdue(c) OR (c.superseded_at IS NULL AND c.clearinghouse_status IN ('submitted', 'accepted') AND c.check_on IS NOT NULL)
+$$;
+
+-- the payer decided an earlier version of this claim after this one was made, and this one does not name that decision by
+-- its number: sent like this it would be a duplicate. Checked at approval and resend, and by the worker right before sending
+CREATE FUNCTION claim_outdated(c billing_claims) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM billing_claims o WHERE o.encounter_id = c.encounter_id AND o.claim_id <> c.claim_id
+                 AND o.posted_at > c.created_at AND (o.payer_claim_number IS NULL OR o.payer_claim_number IS DISTINCT FROM c.original_ref))
+$$;
+
+-- as in 017, except that a late claim may be replaced, and that the payer's answer to it (or to a failed one) is still recorded, once
 CREATE OR REPLACE FUNCTION claim_content_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF OLD.superseded_at IS NOT NULL AND NOT (OLD.clearinghouse_status IN ('submitted', 'accepted')
-      AND NEW.clearinghouse_status IN ('paid', 'denied') AND NEW.superseded_at = OLD.superseded_at) THEN
+  IF OLD.superseded_at IS NOT NULL AND NOT (OLD.clearinghouse_status IN ('submitted', 'accepted', 'error')
+      AND NEW.clearinghouse_status IN ('paid', 'denied') AND (NEW.superseded_at, NEW.submitted_at, NEW.clearinghouse_ref)
+      IS NOT DISTINCT FROM (OLD.superseded_at, OLD.submitted_at, OLD.clearinghouse_ref)) THEN
     RAISE EXCEPTION 'this claim was replaced by a corrected one and cannot change' USING ERRCODE = 'check_violation';
   END IF;
   -- a claim on its way to the clearinghouse, or still with the payer, cannot be replaced
   IF OLD.superseded_at IS NULL AND NEW.superseded_at IS NOT NULL AND OLD.clearinghouse_status NOT IN ('review', 'rejected', 'error', 'denied', 'paid')
-     AND NOT claim_overdue(OLD) THEN
+     AND NOT claim_late(OLD) THEN
     RAISE EXCEPTION 'a % claim cannot be replaced yet', OLD.clearinghouse_status USING ERRCODE = 'check_violation';
   END IF;
   IF (NEW.cpt_codes, NEW.icd10_codes, NEW.modifiers, NEW.total_charges, NEW.encounter_id, NEW.clinic_id,
