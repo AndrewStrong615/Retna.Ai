@@ -717,6 +717,17 @@ def in_plan(text: str, at: int) -> bool:
     return start is not None and not any(start < m.end() <= at for m in OTHER_LABEL.finditer(text))
 
 
+# "performed without complication" is done; "can be done without pain" is not
+WENT_WELL = re.compile(r"(?<=\W)(?:without|with no|no)(?: any| a| an)?(?: immediate| obvious| apparent)? (?:complications?|difficult(?:y|ies)|incidents?|issues?|problems?)\b", re.I)
+WAS_DONE = re.compile(r"\b(?:performed|done|completed|injected|given|administered|placed|inserted|removed)\b", re.I)
+NOT_YET = re.compile(r"\b(?:can|could|will|would|to be|should|may|might|if|when|usually|typically|often|not|want\w*|explain\w*|elsewhere|yesterday|tomorrow|(?:by|at) (?:the|her|his|an?|another|outside))\b", re.I)
+
+
+def went_well(clause: str) -> str:
+    """The clause without its "without complication", when it plainly says that something was done today; otherwise unchanged."""
+    return WENT_WELL.sub(" ", clause) if re.search(r"\btoday\b", clause, re.I) and WAS_DONE.search(clause) and not NOT_YET.search(clause) else clause
+
+
 def procedure_issues(billing, transcript: str) -> list[dict]:
     """A procedure or test is billed only if some sentence says it was done today (not history, not planned, not refused)."""
     out = []
@@ -738,7 +749,7 @@ def procedure_issues(billing, transcript: str) -> list[dict]:
                      if rx.search(RED_EYE.sub(" ", transcript[s + a:s + b]))]
             mine = [transcript[a:b] for a, b in spots]
             if mine and not any((NOW.search(t) or not (HIST.search(t) or PLANNED.search(t) or in_plan(transcript, z) and not DONE.search(t)))
-                                and not NEGATED.search(t) for t, (_, z) in zip(mine, spots)):
+                                and not NEGATED.search(went_well(t)) for t, (_, z) in zip(mine, spots)):
                 add("unsupported", "not_done_today", f"{c.code} {c.description}: the dictation only mentions it as history, plan or not done (\"{mine[0].strip()}\")",
                     dictated=mine[0].strip())
             elif not mine:
@@ -840,7 +851,7 @@ def check_text(field: str, text: str | None, transcript: str, evidence=()) -> li
 # ---------------------------------------------------------------- facts dictated but not filed
 
 PRIMARY = {k: re.compile(rf"\b(?:{v})\b", re.I) for k, v in STRICT.items() if k not in ("anterior_chamber", "visual_fields")}
-PRIMARY["lens"] = re.compile(r"\blens\b", re.I)         # "cataract surgery" / "IOL" talk is often history or plan
+PRIMARY["lens"] = re.compile(r"(?<!contact )\blens\b", re.I)         # "cataract surgery" / "IOL" talk is often history or plan
 PRIMARY["anterior_chamber"] = re.compile(r"\b(?:anterior chamber|a/c)\b", re.I)
 PRIMARY["optic_nerve"] = re.compile(r"\b(?:optic nerve|nerve|discs?|disks?|c/d|cup to disc)\b", re.I)
 WHO = r"(?:physician:\s*)?"     # an ambient transcript names the speaker; under another name a finding is still asked about

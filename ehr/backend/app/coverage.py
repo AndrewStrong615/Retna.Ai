@@ -42,6 +42,7 @@ THE_SAME = re.compile(r"\b(it|them|that|those|both)\b", I)
 AGAIN = re.compile(r"\b(repeat|redo|order|schedule|get (?:it|them|one|another)|do (?:it|them) again)\b", I)      # "the OCT looks stable, repeat it in a year"
 GO_AHEAD = re.compile(r"\b(proceed|go ahead|scheduled?|performed|injected|given|do (?:it|this|that)|did (?:it|this|that)|wants? (?:it|to))\b", I)      # consent talk, then the act
 KEEP_ON = re.compile(r"\b(?:don'?t|do not|never|not) (?:stop|discontinue|forget|skip|miss|change)\b", I)      # "don't stop the latanoprost" asks for it
+NOT_THAT_ONE = re.compile(r"\b(?:rather than|instead of|in place of) (?:(?:the|her|his|your) )?$", I)      # "stop brimonidine rather than timolol": the timolol stays
 TAKEN_BACK = re.compile(r"\b(scratch that|never mind|forget (?:that|it))\b", I)
 BECAUSE = re.compile(r"\b(?:so|because|therefore|and (?=(?:will|we|i|i'll|we'll|you|there|it|she|he|start|continue|resume|restart|add|come|follow|see)\b))", I)      # "the pressure is not controlled so start timolol": the "not" is not about timolol
 
@@ -370,7 +371,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             m = rx.search(clause)
             lead = main[:main.find(clause) + (m.start() if m else len(clause))]          # "stop timolol and start brimonidine": the verb nearest before the drug
             cues = [c.group(0) for c in MED_CUE.finditer(lead)] or [main]
-            stop_here = bool(STOPS.search(cues[-1])) and not KEEP_ON.search(clause)
+            stop_here = bool(STOPS.search(cues[-1])) and not KEEP_ON.search(clause) and not NOT_THAT_ONE.search(lead)
             where = filed["meds"] + (" ; " + filed["plan"] if stop_here else "")
             have = rx.search(where) or n in where.lower()          # a brand name may be filed under its generic name
             heard(f"medications[{n}]", not have and not rx.search(asked), "a stopped medication" if stop_here else "a prescription" if _plain_rx(n, rx, sent, after, text) else "a medication", sent)
@@ -421,6 +422,11 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
                         and not ABSENT_AFTER.match(clause[m.end():])]
                 if said and not rx.search(asked) and not _finding_filed(rx, sr.sides(clause) or sr.sides(sent), findings):
                     heard(f"findings[{n}]", True, "a finding", sent)
+    # weaker wordings only ever add a question about something nothing above asked about
+    from . import coverage_more           # here, not at the top: it reads this module's word lists
+    for f, what, words in coverage_more.unfiled(text, orders, filed, asked, billing or result.billing):
+        if not any(missing for missing, *_ in out.get(f, [])):
+            out[f] = [(True, what, words)]
     title = lambda f: "Follow-up" if f == "follow_up" else (n := f[f.index("[") + 1:-1])[0].upper() + n[1:]  # noqa: E731
     items = []
     for f, said in out.items():
