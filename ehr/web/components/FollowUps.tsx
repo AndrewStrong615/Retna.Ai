@@ -10,7 +10,7 @@ const when = (s: string) => `${new Date(s).toLocaleDateString([], { month: "shor
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
 const LAST: Record<string, string> = { "no-show": "Missed", cancelled: "Cancelled", "checked-in": "Seen, follow-up left open,", left: "Left without being seen" };
 
-const TOLD = " It is later than the doctor asked, so the physicians were told.";
+export const TOLD = " It is later than the doctor asked, so the physicians were told.";
 const taken = (rows: any[], at: string, provider: string) => rows.filter((a) => a.provider_id === provider && !["cancelled", "no-show"].includes(a.status)
   && Math.abs(new Date(a.starts_at).getTime() - new Date(at).getTime()) < 20 * 6e4);
 // shortcut: 20-minute steps from 9:00 to 16:40; use the clinic's real hours and visit lengths once it can enter them

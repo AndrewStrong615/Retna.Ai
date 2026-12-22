@@ -627,6 +627,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   unknown word restores the old comparison; blood tests, MRI and glasses need no eye. Both DROP a question, so they are whitelists of whole wordings: never widen
   one without old-vs-new on fresh sentences. Tried and left out after four reviews: keeping the AI's eye for "20/40 right, 20/25 left" (a later "Oops, right"
   was missed). `tests/ambient/test_quiet_questions.py`.
+  Dictated vision (2026-12-22, `scribe_review.check_va`): a value goes to the eye named in its own part of the sentence ("20/40 right, 20/60 left" credited
+  both to the right eye before); an eye named earlier that no value took is compared too, so doubt asks. HM/CF/LP/NLP, spoken or as letters, are compared
+  (LP and CF only next to an eye or vision word). Ambient: they, "twenty two hundred" and a 20/x in a completely plain statement (`grounding.PLAIN_VA`,
+  a whitelist) are supported; `safety.PAST_TIME` still reads "20/40" as a date on purpose (20/11 may be one). `tests/test_acuity_words.py`.
   Clinic day (2026-12-22, migration 024): `clinics.time_zone` (Area/City, required for a new clinic; existing ones stay UTC until set). `db.scoped` sets the
   transaction's TimeZone from it, so SQL `current_date` / `::date` are the clinic's day; in Python use `db.today(conn)`, never `dt.date.today()`. Before, a
   visit after 6 pm in Chicago got tomorrow's date of service, on the claim too. Tests' demo clinics are UTC (`tests/conftest.py`). `tests/test_clinic_day.py`.
@@ -639,6 +643,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Withdrawn images (2026-12-22, migration 029): `/imaging/instances/{id}/remove` on a signed visit (provider only) sets `withdrawn`: final, no link serves it,
   file kept, note untouched, provider task; a read made on it goes out of date and is redone (or the study closed without a read) after signing.
   `released` (migration 030): a study whose last image is gone no longer holds its DICOM/accession numbers, so the file can be filed for the right patient.
+  One arrival, one visit (2026-12-22): check-in joins a visit the clinical side already opened today (same patient and doctor, still open,
+  no appointment of its own; answer `joined`), "Walk-in" opens the visit the patient is checked in to, a second booking on one day asks
+  (409 `already_booked`, `confirm_second=true`); signed before check-in: 409 `seen_by`, `?seen=`; booked doctor's account closed: 409 `doctor_left`; and `POST /appointments/{id}/move` changes the time keeping reason and follow-up (never of
+  a day that is over). The page checks in only on the day itself. `tests/test_arrivals.py`, `ehr/web/e2e/arrivals_real.js`.
   Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
   /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
   from the visit date, not a late signature. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.

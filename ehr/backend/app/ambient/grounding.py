@@ -44,8 +44,30 @@ def _in(token: str, words: str) -> bool:
     return re.search(rf"\b{re.escape(_stem(token))}", words) is not None
 
 
+DIGIT = {w: str(n) for n, w in enumerate("zero one two three four five six seven eight nine".split())}
+_D = r"(?:\d|" + "|".join(DIGIT) + ")"
+# "at one point 1 drop", "at some point 2 weeks" are no decimals: a bare "point" needs a word before it that a ratio follows
+POINT = re.compile(rf"(?:\b(\d+|zero) |(?<=\bis )|(?<=\bof )|(?<=\bcup )|(?<=\bratio )|(?<=\babout )|(?<=\bright )|(?<=\bleft )|(?<=\bo[dsu] ))"
+                   rf"\bpoint ({_D})\b(?! (?:{_D}|times?|drops?|minutes?|hours?|days?|weeks?|months?|years?)\b)", re.I)
+# "worse than counting fingers", "cannot see hand motion", "needs an LP": a low vision is taken from a completely plain statement only.
+# So is a 20/x that would otherwise read as a past date ("20/40" looks like one; "had been 20/40" is past).
+PLAIN_VA = re.compile(r"(?!\W*is\b)[^\w?]*(?:(?:the|his|her|on|in|at|od|os|ou|right|left|both|eyes?|vision|visual|acuity|va|is|has|only|today|now|just|still|sees|and|with|without (?:glasses|correction)|"
+                      r"glasses|correction|corrected|uncorrected|sc|cc|best|patient|he|she|"
+                      r"no light perception|light perception|nlp|lp|hand[- ]?(?:motions?|movements?)|hm|count(?:ing|s)? (?:the )?fingers?|finger[- ]counting|cf|"
+                      r"\d+ (?:ft|feet|foot)|20 ?/ ?\d{2,3}|20 \d{2,3}|(?:2|20/?) ?[1-8] hundred)\b[^\w?]*)+", re.I)
+HUNDRED = re.compile(r"\b(?:2|20 ?(?:/|over|slash)? ?)([1-8]) hundred\b(?! ?(?:microns?|um)\b)", re.I)
+
+ONE_VA = re.compile(r"no light perception|light perception|\b(?:nlp|lp|hm|cf)\b|hand[- ]?mo|finger|\b20 ?/? ?\d{2,3}\b|\bhundred\b", re.I)     # "hand motion, now 20/40" holds two
+
+
+def _said_numbers(text: str) -> str:
+    """The words with their numbers in digits: 'point seven' -> '0.7', 'sixteen point five' -> '16.5'. Two digits after the point
+    ('point five two times a day') could be read two ways, so they stay as they are."""
+    return POINT.sub(lambda m: f"{DIGIT.get((m[1] or '0').lower(), m[1] or '0')}.{DIGIT.get(m[2].lower(), m[2])}", L.spoken_numbers(text))
+
+
 def value_supported(value: str | None, ctx: str) -> tuple[bool, list[str]]:
-    words = L.spoken_numbers(ctx.lower()).replace(" over ", "/")
+    words = _said_numbers(ctx.lower()).replace(" over ", "/")
     missing = [t for t in _tokens(value or "") if not _in(t, words)]
     return not missing, missing
 
@@ -67,11 +89,24 @@ def check(u_text: str, a: int, b: int, p) -> tuple[dict, list[str]]:
     cat = p.category
 
     # --- value
+    plain_va = False
     if cat == "measurement":
         nums = re.findall(r"\d+(?:\.\d+)?", p.value or "")
-        words = L.spoken_numbers(ctx).replace(" over ", "/").replace(" slash ", "/")
-        if not nums or any(not re.search(rf"(?<![\d.]){re.escape(n)}(?![\d])", words) for n in nums):
+        words = _said_numbers(ctx).replace(" over ", "/").replace(" slash ", "/")
+        plain_va = (p.measure or "").startswith("va") and PLAIN_VA.fullmatch(words) is not None and "?" not in sentence \
+            and len(ONE_VA.findall(words)) == 1
+        if plain_va:
+            words = HUNDRED.sub(r"20/\g<1>00", words)              # 'twenty two hundred'
+        low = next((c for c, rx in L.sr.LOW_VA if rx.fullmatch((p.value or "").strip())), None) if (p.measure or "").startswith("va") else None
+        if low:                                                    # 'HM' for 'hand motion': the words must name it, and only it
+            if L.sr.low_va(ctx) != low or not plain_va or L.sr.FIELD_TEST.search(sentence):
+                reasons.append("measurement value not in the words")
+        elif (p.measure or "").startswith("va") and any(w not in ctx.lower() for w in re.findall(r"[a-z]{2,}", (p.value or "").lower())):
+            reasons.append("measurement value not in the words")       # "CF 3 feet" for "20/40 at 3 feet"
+        elif not nums or any(not re.search(rf"(?<![\d.]){re.escape(n)}(?![\d])", words) for n in nums):
             reasons.append("measurement value not in the words")
+        elif (p.measure or "").startswith("va") and len(nums) > 1 and not re.search(rf"(?<!\d){nums[0]}\W{{1,3}}{nums[1]}(?!\d)", words):
+            reasons.append("measurement value not in the words")       # '20/20' is not in '20/200' plus a stray 20
         if p.measure == "iop" and nums and not 4 <= float(nums[0]) <= 70:
             reasons.append("pressure outside 4-70")
     elif cat == "procedure":
@@ -145,7 +180,7 @@ def check(u_text: str, a: int, b: int, p) -> tuple[dict, list[str]]:
     if t != "hypothetical" and S.conditional(ctx):
         reasons.append(f"{t} but the words are conditional")
     if t in ("current", "completed") and (S.past_time(ctx) or S.HISTORY.search(ctx)) and not S.CURRENT_TIME.search(ctx) \
-            and cat not in ("medical_history", "ocular_history", "family_history", "imaging_interpretation"):
+            and not plain_va and cat not in ("medical_history", "ocular_history", "family_history", "imaging_interpretation"):
         reasons.append(f"{t} but the words refer to the past or another provider")
     if cat == "procedure":
         ev = S.procedure_event(ctx)
