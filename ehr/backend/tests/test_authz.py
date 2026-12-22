@@ -68,6 +68,7 @@ POLICY = {
     ("POST", "/imaging/storage/cleanup/retry"): {"admin"},
     ("GET", "/recalls"): FRONT,
     ("POST", "/recalls/{recall_id}/schedule"): FRONT,
+    ("POST", "/recalls/{recall_id}/close"): FRONT,
     ("POST", "/claims/{claim_id}/remit"): {"biller", "admin"},
     ("POST", "/claims/{claim_id}/resubmit"): {"biller", "admin"},
     ("POST", "/users/{user_id}/unlock"): {"admin"},
@@ -215,6 +216,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/imaging"): {"kind": "fundus_photo", "eye": "OD"},
         ("POST", "/imaging/instances/{instance_id}/remove"): {"reason": "entered in error"},
         ("POST", "/recalls/{recall_id}/schedule"): {"starts_at": when},
+        ("POST", "/recalls/{recall_id}/close"): {"reason": "moved away"},
     }
     sign = c.post(f"/encounters/{other['encounter_id']}/process", headers=heads["provider@other"],
                   json={"transcript": "x"})   # their encounter is signed: 409 even for them

@@ -35,7 +35,7 @@ for url in "http://localhost:$API_PORT/docs" "http://localhost:$WEB_PORT/"; do  
     [ "$i" = 60 ] && { echo "not up: $url"; tail -n 50 "$LOGS"/*.log; exit 1; }; done
 done
 # E2E_SCRIPTS: run only these (e.g. "refresh_recovery_real.js"); E2E_HOLD=1: keep the stack up afterwards (debugging)
-for s in ${E2E_SCRIPTS:-recalls_real.js auth_real.js sessions_real.js refresh_real.js refresh_recovery_real.js imaging_real.js}; do
+for s in ${E2E_SCRIPTS:-recalls_real.js followups_real.js auth_real.js sessions_real.js refresh_real.js refresh_recovery_real.js imaging_real.js}; do
   E2E_WEB="http://localhost:$WEB_PORT" E2E_OWNER_URL="$OWNER" node "$WEB/e2e/$s"
 done
 [ "${E2E_HOLD:-0}" = 1 ] && { echo "stack up (E2E_JWT_SECRET=$E2E_JWT_SECRET)"; sleep infinity; }

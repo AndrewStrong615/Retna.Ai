@@ -99,6 +99,9 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
       const load = () => {
         one("enc", has("/worklist"), "/encounters", (x) => { setEncs(x); setCount((c) => ({ ...c, "/worklist": x.filter(r === "technician" ? waiting : ready).length })); });
         one("tasks", true, "/tasks", (x) => setCount((c) => ({ ...c, "/tasks": x.length })));
+        // the front desk's follow-ups to book are on its Tasks page too (components/FollowUps.tsx)
+        one("recalls", r === "frontdesk" || r === "admin", "/recalls", (x) => setCount((c) => ({ ...c, recalls: x.length })));
+        one("past", r === "frontdesk" || r === "admin", "/appointments?unresolved=true", (x) => setCount((c) => ({ ...c, past: x.length })));
         one("claims", has("/claims"), "/claims", (x) => setCount((c) => ({ ...c, "/claims": x.filter((y) => y.clearinghouse_status === "review").length })));
         one("appts", has("/schedule"), `/appointments?day=${day}`, (x) => setCount((c) => ({ ...c, "/schedule": x.filter((a) => a.status === "scheduled").length })));
       };
@@ -133,6 +136,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
     if (k >= 0 && k < today.length && mayLeave()) go(pathOf(today[k]));
   };
   const time = (s: string) => clock(s);
+  const n = (h: string) => (count[h] ?? 0) + (h === "/tasks" ? (count.recalls ?? 0) + (count.past ?? 0) : 0);
   const dotOf = (e: any) => (["signed", "billed"].includes(e.status) ? "done" : e.intake_done_at ? "ready" : "intake");
   // the red "now" line goes before the first visit checked in after this moment
   const nowAt = today.findIndex((e) => new Date(e.created_at).getTime() > Date.now());
@@ -149,7 +153,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         <button className="find" onClick={() => setFind(true)}><Icon d="search" size={14} /> <span className="lg">Search or jump to…</span><span className="nw">Search</span> <kbd>{MOD}K</kbd></button>
         {me && NAV[me].map(([href, label]) => (
           <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
-            <Icon d={href} size={16} /> <span>{label}</span>{count[href] ? <em aria-label={`${count[href]} waiting`}>{count[href]}</em> : null}
+            <Icon d={href} size={16} /> <span>{label}</span>{n(href) ? <em aria-label={`${n(href)} waiting`}>{n(href)}</em> : null}
           </a>
         ))}
         {next && next.encounter_id !== openId && here !== "/worklist" && (

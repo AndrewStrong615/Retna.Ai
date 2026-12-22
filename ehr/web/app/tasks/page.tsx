@@ -1,21 +1,24 @@
 "use client";
-// The caller's work queue: orders, referrals, follow-ups to book, prescriptions to send, claims to review.
+// The caller's work queue: orders, referrals, prescriptions to send, claims to review; for the front desk also the follow-ups to book.
 import { useEffect, useState } from "react";
-import { api, errText, go, link } from "@/lib/api";
+import { api, errText, go, link, role } from "@/lib/api";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
+import { FollowUps } from "@/components/FollowUps";
 
 export default function Tasks() {
   const [rows, setRows] = useState<any[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
-  const load = () => api("/tasks").then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+  const [desk, setDesk] = useState(false);
+  const load = () => api("/tasks").then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" })).finally(() => setDesk(["frontdesk", "admin"].includes(role() ?? "")));
   useEffect(() => void load(), []);
   const [note, setNote] = useState<Record<string, string>>({});
   // Closing a task records what was done; it stays on file (status done, who, when, how).
   const done = async (id: string) => { try { await api(`/tasks/${id}/done`, { body: { resolution: note[id] || null } }); load(); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); } };
   return (
     <Shell crumb={<b>Tasks</b>}>
-      <div className="ph"><div><h1>Tasks</h1><div className="sub">{rows.length} for you · made by signed visits and the system</div></div></div>
+      <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length} for you · made`} by signed visits and the system</div></div></div>
       <Msg m={msg} />
+      {desk && <><FollowUps /><h2>Other tasks</h2></>}
       <div className="qlist">
         {rows.length === 0 && <p className="empty">Nothing waiting. New items appear here when a visit is signed.</p>}
         {rows.map((t) => (
