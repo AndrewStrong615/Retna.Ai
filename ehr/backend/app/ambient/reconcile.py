@@ -298,6 +298,24 @@ def _exam_targets(f: Fact) -> list[str]:
     return [f.field] if f.field in EXAM_FIELDS else []
 
 
+SIGHT = {"blurred vision", "vision loss", "distortion", "curtain or shadow", "glare or halos", "trouble seeing at night"}
+FILLER = set("""my your his her the a an and or but in of on by at is are was i i'm it's you have has had feel feels no not any some all right left both eye eyes new few
+    little bit just shadow really still since for from this that the vision sight see seeing blurry afternoon morning evening night friday""".split())
+
+
+def _complaints(f: Fact) -> list[str]:
+    """The complaints we know by name in this symptom, or [] when any other word is left over ("red and swollen")."""
+    words = f"{f.value or ''} ; {f.text}"
+    names, rest = set(), L.DURATION.sub(" ", words)
+    for n, r in L.SYMPTOM_RE:
+        if r.search(words):
+            names.add("vision" if n in SIGHT else n)
+            rest = r.sub(" ", rest)
+    if re.search(r"\bdouble\b", words, re.I):
+        names, rest = names | {"double vision"}, re.sub(r"\bdouble\b", " ", rest, flags=re.I)
+    return sorted(names) if set(re.findall(r"[a-z']+", rest.lower())) <= FILLER else []
+
+
 def _contradictions(B: Builder):
     # exam fields: two physician values for one field
     by: dict[str, list[Fact]] = {}
@@ -351,18 +369,23 @@ def _contradictions(B: Builder):
                 field="follow_up", facts=fus)
     # (prescriptions: one drug said twice with different directions or eyes is decided in events.merge_repeats)
     # symptoms: the same complaint for different eyes, or present and denied
-    sy: dict[str, list[Fact]] = {}
+    # Claude's symptoms carry no field. They are told apart ("burning" does not clash with "no discharge") only when every one of them is a
+    # complaint we know by name; one unknown wording and they are all compared with each other, as before.
+    unnamed = {f.id: _complaints(f) for f in B.active("symptom") if not f.field and f.temporality == "current"}
+    unnamed = unnamed if all(unnamed.values()) else {}
+    sy: dict[str | None, list[Fact]] = {}
     for f in B.active("symptom"):
         if f.temporality == "current":
-            sy.setdefault(f.field, []).append(f)
+            for name in [f.field] if f.field else unnamed.get(f.id, [None]):
+                sy.setdefault(name, []).append(f)
     for name, fs in sy.items():
         eyes = {f.eye for f in fs if f.certainty != "negated" and f.eye in ("OD", "OS")}
         if len(eyes) > 1:
-            B.issue("contradiction", True, f"{name}: reported for different eyes: " + "; ".join(f"\"{f.text}\"" for f in fs),
+            B.issue("contradiction", True, f"{name or 'symptoms'}: reported for different eyes: " + "; ".join(f"\"{f.text}\"" for f in fs),
                     field="chief_complaint", facts=fs)
         certs = {f.certainty for f in fs} - {"uncertain"}
         if certs == {"asserted", "negated"}:
-            B.issue("contradiction", False, f"{name}: both reported and denied: " + "; ".join(f"\"{f.text}\"" for f in fs),
+            B.issue("contradiction", False, f"{name or 'symptoms'}: both reported and denied: " + "; ".join(f"\"{f.text}\"" for f in fs),
                     field=f"symptom.{name}", facts=fs)
 
 
@@ -371,6 +394,14 @@ def _same_measure(a, b) -> bool:
         return abs(float(a) - float(b)) < 1e-9
     except (TypeError, ValueError):
         return _norm(str(a)) == _norm(str(b))
+
+
+# Claude's orders carry no field. An order of the whole patient (or of glasses) has no eye to state, but only when every word of it is one of
+# these: any other word ("an OCT and labs") may be about an eye, and the question stays.
+_BODY = r"(?:hb|hemoglobin )?a ?1 ?c|blood (?:tests?|work|sugar|count)|labs?|mri|esr|crp|glasses|spectacles?"
+NOT_AN_EYE_ORDER = re.compile(rf"^(?=.*\b(?:{_BODY})\b)\W*(?:(?:{_BODY}|please|get|order|check|send|need|write|repeat|let's|we'll|i'll|we|i|will|you|for|to|a|an|"
+                              r"the|new|some|your|her|his|from|of|and|primary|doctor|brain|orbits?|prescription|"
+                              r"inflammation|today|this week)\b\W*)*$", re.I | re.S)
 
 
 def _omissions(B: Builder):
@@ -392,7 +423,8 @@ def _omissions(B: Builder):
             if f.eye is None and f.medication.name not in ORAL:
                 B.issue("missing", False, f"{f.medication.name}: eye not stated.", field=f"medications[{f.medication.name}]", facts=[f])
         if f.category in ("procedure", "order") and f.temporality in ("planned", "completed") and f.eye is None \
-                and f.field not in ("referral", "a1c", "blood work", "labs", "mri", "carotid"):
+                and f.field not in ("referral", "a1c", "blood work", "labs", "mri", "carotid") \
+                and not (f.category == "order" and NOT_AN_EYE_ORDER.search(f"{f.value or ''} {f.text}")):
             B.issue("missing", False, f"Eye not stated for \"{f.text}\".", field="plan_text", facts=[f])
 
 

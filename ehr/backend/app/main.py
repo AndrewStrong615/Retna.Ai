@@ -1171,7 +1171,8 @@ def list_tasks(role: str | None = None, status: Literal["open", "done", "cancell
     return audit.read(conn, "tasks", rows, "task_id")
 
 
-WAIT_DAYS = 180   # tasks/page.tsx and demo.ts have the same limit
+WAIT_DAYS, URGENT_WAIT_DAYS = 180, 7   # tasks/page.tsx and demo.ts have the same limits
+LONG_WAIT_DAYS = 90   # open this long and put off again: a physician hears of it
 
 
 class TaskDone(BaseModel):
@@ -1186,7 +1187,8 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     """Say what happened to a task. done / not-done close it (who, when and what stay on file); waiting (sent, booked, no
     answer yet) keeps it open with the note and a date to look again. An order, referral or prescription that was not
     done goes back to the physicians, and so does a clinical question (an overridden alert): nobody else would tell them.
-    A referral is done when its report is back, not when it was sent: a physician then gets the task to read it."""
+    A referral is done when its report is back, not when it was sent: a physician then gets the task to read it.
+    They are also told when something urgent is put on hold, or something is put off again after LONG_WAIT_DAYS."""
     if (body.outcome == "waiting") != (body.check_on is not None):
         raise HTTPException(422, "check_on goes with outcome 'waiting', and only with it")
     # a day of slack: the clinic's today can be the server's yesterday; the limit stops a mistyped year hiding it for good
@@ -1204,15 +1206,25 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
                          ("done" if body.outcome == "done" else "cancelled", user["sub"], said, *key)).fetchone()
     if not t:
         raise HTTPException(409, "task not found, not yours, or already done")
-    title = ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
+    waiting = body.outcome == "waiting"
+    if waiting and t["urgent"] and (body.check_on - dt.date.today()).days > URGENT_WAIT_DAYS:
+        raise HTTPException(422, f"this is urgent: look again within {URGENT_WAIT_DAYS} days")   # rolls the update back
+    # an earlier "Still waiting" is out of date now: only the latest news stays in the physicians' queue
+    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE status = 'open' AND role = 'provider' "
+                 "AND kind = 'clinical' AND title = %s AND patient_id = %s AND encounter_id IS NOT DISTINCT FROM %s AND eye IS NOT DISTINCT FROM %s",
+                 (user["sub"], f"out of date: {'put on hold again' if waiting else 'the task was closed'}", f"Still waiting: {t['title']}"[:300],   # as _task cuts it
+                  t["patient_id"], t["encounter_id"], t["eye"]))
+    long = waiting and dt.datetime.now(dt.timezone.utc) - t["created_at"] > dt.timedelta(days=LONG_WAIT_DAYS)
+    held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical")
+    title = "Still waiting" if held else ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
              {"not-done": "Not done"} if t["kind"] in ("order", "rx", "clinical") else {}).get(body.outcome)
     if title and t["role"] != "provider":
         who = conn.execute("SELECT (SELECT full_name FROM users WHERE user_id = %s) AS closer, (SELECT u.full_name FROM encounters "
                            "e JOIN users u ON u.user_id = e.provider_id WHERE e.encounter_id = %s) AS physician",
                            (user["sub"], t["encounter_id"])).fetchone()
         _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"{title}: {t['title']}", t["eye"], "provider",
-              detail=f"{said} (closed by {who['closer']}" + (f"; visit of {who['physician']}" if who["physician"] else "") +
-                     ")\nDecide whether the patient needs something else.", urgent=t["urgent"] and body.outcome == "not-done")
+              detail=f"{said} ({f'put on hold until {body.check_on}' if waiting else 'closed'} by {who['closer']}" + (f"; visit of {who['physician']}" if who["physician"] else "") +
+                     ")\nDecide whether the patient needs something else.", urgent=t["urgent"] and body.outcome != "done")
     return t
 
 
