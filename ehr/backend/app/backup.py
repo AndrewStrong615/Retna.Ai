@@ -2,7 +2,7 @@
 
     python -m app.backup create  --to DIR --recipient age1...     # e.g. every night; exit code 1 = look at the output
     python -m app.backup drill   --from DIR/ehr-<time> --identity KEY   # really restore into a throwaway database, then drop it
-    python -m app.backup restore --from DIR/ehr-<time> --identity KEY --database-url URL_OF_AN_EMPTY_DATABASE
+    RESTORE_DATABASE_URL=<an EMPTY database> python -m app.backup restore --from DIR/ehr-<time> --identity KEY
 
 A copy is a folder of three files, each encrypted while it is written (no plain text ever touches the disk):
   database.age   pg_dump of the whole database
@@ -16,7 +16,7 @@ private key (`age-keygen`) must be kept somewhere else; without it no copy can b
 
 A restored copy is old. What happened after it was made is lost, and the outside world does not know that. So before
 the EHR may connect, `restore` signs everyone out, holds claims that were on their way (they may have been sent
-since), erases recordings in progress (consent may have been withdrawn since) and leaves tasks saying what to check.
+since), sends new claims to the biller first (a visit signed since is open again, its claim may be out), erases recordings in progress (consent may have been withdrawn since) and leaves tasks saying what to check.
 Until all that is done the EHR's own database users cannot connect to the restored database.
 """
 import argparse
@@ -28,10 +28,12 @@ import pathlib
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+import uuid
 
 import psycopg
 from psycopg import conninfo, sql
@@ -233,7 +235,7 @@ def create(to, recipient, url=None, store=None):
                         **fingerprint(conn), "sequences": before}
             rows = conn.execute("SELECT object_key, preview_key, sha256, content_type FROM imaging_instances "
                                 "WHERE status = ANY(%s) ORDER BY object_key", (list(KEPT),)).fetchall()
-        images, problems = {}, []
+        images, problems, removed = {}, [], []
         with Sealed(work / "images.age", recipient) as f, tarfile.open(fileobj=f, mode="w|") as tar:
             for original, preview, sha, ctype in rows:
                 for key, want, kind in ((original, sha, ctype), (preview, None, "image/png")):
@@ -242,7 +244,9 @@ def create(to, recipient, url=None, store=None):
                     try:
                         data = store.get(key)
                     except storage.ObjectMissing as exc:
-                        if not _removed_since(url, key):   # removed by a person while the copy ran: nothing to save
+                        if _removed_since(url, key):   # by a person, while the copy ran: not a fault, but the copy's rows still name it
+                            removed.append(key)
+                        else:
                             problems.append(f"image {key}: {exc}")
                         continue
                     except storage.StorageError as exc:
@@ -255,7 +259,7 @@ def create(to, recipient, url=None, store=None):
                     member.size = len(data)
                     tar.addfile(member, _bytes(data))
                     images[key] = [got, kind]
-        manifest |= {"images": images, "problems": problems}
+        manifest |= {"images": images, "problems": problems, "removed": removed}
         with Sealed(work / "manifest.age", recipient) as f:
             f.write(json.dumps(manifest).encode())
         for p in work.iterdir():   # on the disk, not only in the operating system's memory
@@ -315,6 +319,7 @@ def restore(src, identity, url, store=None):
     (manifest, problems): images that are missing or damaged do not stop a clinic from getting its records back."""
     src = pathlib.Path(src)
     m = read_manifest(src, identity)
+    _probe(store)
     name = conninfo.conninfo_to_dict(url).get("dbname", "")
     with psycopg.connect(url, autocommit=True) as conn:
         if conn.execute("SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace LIMIT 1").fetchone():
@@ -340,7 +345,7 @@ def restore(src, identity, url, store=None):
     if diff:
         raise BackupError("the restored database differs from the original: " + "; ".join(diff[:20]))
 
-    problems = [f"already lost when the copy was made: {p}" for p in m["problems"]] + _images(src, identity, m["images"], store)
+    problems = images(src, identity, m, store)
     migrate.migrate(url)   # an older copy catches up with this version of the EHR
     with psycopg.connect(url) as conn:
         _make_safe(conn, m["made_at"], len(problems))
@@ -348,12 +353,26 @@ def restore(src, identity, url, store=None):
     return m, problems
 
 
-def _images(src, identity, want, store):
+def _probe(store):
+    """Ask for an image that cannot exist, before anything is touched: the answer must be "not there"."""
+    if store is not None:
+        try:
+            store.get(storage.key_for(uuid.uuid4(), uuid.uuid4(), "original"))
+        except storage.ObjectMissing:
+            return
+        except storage.StorageError as exc:
+            raise BackupError(f"the image store does not work: {exc} (S3: the credentials also need s3:ListBucket, "
+                              "or a missing file looks like a forbidden one)") from None
+
+
+def images(src, identity, m, store):
     """Every image is hashed; with a store, also written (never over a different file) and read back. A damaged file
     gives back the images before the damage; the others are named."""
-    seen, problems = set(), []
+    want, seen = m["images"], set()
+    problems = [f"already lost when the copy was made: {p}" for p in m["problems"]] + \
+        [f"image {key}: removed by a person while the copy was made; its entry is back, its file is not" for key in m["removed"]]
     try:
-        with Opened(src / "images.age", identity) as f, tarfile.open(fileobj=f, mode="r|") as tar:
+        with Opened(pathlib.Path(src) / "images.age", identity) as f, tarfile.open(fileobj=f, mode="r|") as tar:
             for member in tar:
                 _image(member.name, tar.extractfile(member).read(), want, store, problems)
                 seen.add(member.name)
@@ -401,6 +420,8 @@ def _make_safe(conn, made_at, lost_images):
                      "(%s, %s, %s, 'claim-rejected', 'Claim held after a restore: was it sent?', 'biller', %s)", (clinic, patient, encounter, HELD))
         conn.execute("INSERT INTO audit_logs (clinic_id, action, table_name, record_id, detail) VALUES (%s, 'CLAIM', 'billing_claims', %s, %s)",
                      (clinic, str(claim), Jsonb({"to": "error", "failure": "restored"})))
+    # A visit signed after the copy was made is open again here, and signing it again would send its claim a second time.
+    conn.execute("UPDATE clinics SET auto_submit_clean_claims = false")
     # interchange control numbers used since the copy must not be used again: clearinghouses refuse repeats
     conn.execute("SELECT setval('x12_control_seq', nextval('x12_control_seq') + 1000000)")
     since = f"The records were restored from a copy made {made_at[:16].replace('T', ' ')} UTC. Everything entered or changed after that is missing. "
@@ -408,13 +429,16 @@ def _make_safe(conn, made_at, lost_images):
         for role, title, what in (
                 ("admin", "Records restored: check accounts and removed images",
                  "Accounts closed or roles changed since then are back as they were, and so are images removed since then: repeat those changes. "
-                 "Visits, bookings and tasks since then have to be entered again."
+                 "Visits, bookings and tasks since then have to be entered again. Until your biller is sure nothing is billed twice, every new claim "
+                 "waits for review (the database owner turns this off: clinics.auto_submit_clean_claims)."
                  + (f" {lost_images} image file(s) could not be restored; the restore's output names them." if lost_images else "")),
                 ("biller", "Records restored: check before sending any claim",
-                 "A claim still waiting for review here may have been approved and sent since then; compare with the clearinghouse first. "
+                 "A claim shown here as waiting for review, rejected or in error may have been sent since then. A visit signed since then is open again, "
+                 "so signing it makes a second claim. Compare with the clearinghouse before sending; every new claim waits for you. "
                  "Payer answers and patient payments since then have to be entered again."),
                 ("provider", "Records restored: check your latest visits",
-                 "Notes signed since then are not here, and a visit you finished may be open again.")):
+                 "Notes signed since then are not here, and a visit you finished may be open again. Its claim may be with the payer already: tell your biller "
+                 "when you sign it again. If a patient withdrew consent to a recording since then, withdraw it again: the draft made from it is back.")):
             conn.execute("INSERT INTO tasks (clinic_id, kind, title, role, detail, urgent) VALUES (%s, 'system', %s, %s, %s, true)",
                          (clinic, title, role, since + what))
         conn.execute("INSERT INTO audit_logs (clinic_id, action, table_name, record_id, detail) VALUES (%s, 'ADMIN', 'clinics', %s, %s)",
@@ -426,6 +450,9 @@ def drill(src, identity, url=None):
     url = url or config.OWNER_DATABASE_URL
     name = "ehr_drill_" + secrets.token_hex(6)
     with psycopg.connect(url, autocommit=True) as conn:
+        left = [n for (n,) in conn.execute("SELECT datname FROM pg_database WHERE datname LIKE 'ehr\\_drill\\_%'")]
+        if left:   # patient records in a database nobody looks after
+            raise BackupError(f"an earlier drill was cut off and left {', '.join(left)} (or one is still running): drop it first")
         conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(name)))
         try:
             return restore(src, identity, conninfo.make_conninfo(url, dbname=name))
@@ -445,18 +472,33 @@ def main(argv=None):
         p.add_argument("--from", dest="src", required=True)
         p.add_argument("--identity", required=True, help="file with the age private key")
         if cmd == "restore":
-            p.add_argument("--database-url", required=True)
+            p.add_argument("--images-only", action="store_true", help="only put back image files that are missing in the store "
+                           "(after a restore whose image store failed)")
     a = ap.parse_args(argv)
+    for sig in (signal.SIGTERM, signal.SIGHUP):   # stopped by a scheduler: clean up like after an error
+        signal.signal(sig, lambda *_: sys.exit(1))
     try:
         if a.cmd == "create":
             if not a.recipient:
                 raise BackupError("--recipient (or BACKUP_RECIPIENT) is needed: copies are never made without encryption")
             folder, problems = create(a.to, a.recipient)
             print("copy made:", folder)
+        elif a.cmd == "restore" and a.images_only:
+            m, store = read_manifest(a.src, a.identity), storage.backend()
+            _probe(store)
+            problems = images(a.src, a.identity, m, store)
+            print(f"{len(m['images'])} image files checked" + ("" if problems else ", all there"))
         else:
-            m, problems = drill(a.src, a.identity) if a.cmd == "drill" else restore(a.src, a.identity, a.database_url, storage.backend())
-            print(f"{'drill passed' if a.cmd == 'drill' else 'restored'}: the copy of {m['made_at']} came back identical: "
-                  f"{sum(n for n, _ in m['tables'].values())} rows in {len(m['tables'])} tables, {len(m['images'])} image files")
+            if a.cmd == "drill":
+                m, problems = drill(a.src, a.identity)
+            else:   # from the environment: a password on the command line is visible to every user of the machine
+                url = os.environ.get("RESTORE_DATABASE_URL")
+                if not url:
+                    raise BackupError("set RESTORE_DATABASE_URL to the owner's URL of a new, empty database")
+                m, problems = restore(a.src, a.identity, url, storage.backend())
+            what = f"the copy of {m['made_at']}: {sum(n for n, _ in m['tables'].values())} rows in {len(m['tables'])} tables came back identical"
+            print(f"RECORDS ONLY, some images are missing (listed as PROBLEM). {what}" if problems else
+                  f"{'drill passed' if a.cmd == 'drill' else 'restored'}, {what}, and so did all {len(m['images'])} image files")
     except (BackupError, storage.StorageError) as exc:
         print("FAILED:", exc, file=sys.stderr)
         return 1

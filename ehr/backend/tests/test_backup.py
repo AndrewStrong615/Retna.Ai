@@ -1,8 +1,10 @@
 """Backup and restore (app/backup.py), proven by restoring: a real PostgreSQL, real image files, real encryption, and the
 real API running on what came back. Synthetic patients only. Needs `age` and the PostgreSQL client tools."""
 import hashlib
+import os
 import re
 import subprocess
+import sys
 
 import psycopg
 import pytest
@@ -123,6 +125,8 @@ def test_records_and_images_come_back_and_the_ehr_runs_on_them(clinic, empty):
     assert run(url, "SELECT state, snapshot FROM ambient_sessions") == [("closed", None)]
     assert run(url, "SELECT nextval('x12_control_seq')")[0][0] > 1_000_000
     assert run(url, "SELECT count(*) FROM audit_logs WHERE detail->>'event' = 'restored_from_backup'")[0][0] == 2
+    # a visit signed after the copy is open again: its second claim must not leave by itself
+    assert run(url, "SELECT DISTINCT auto_submit_clean_claims FROM clinics") == [(False,)]
     # the original was only read
     assert run(clinic["owner"], "SELECT count(*) FROM billing_claims WHERE clearinghouse_status = 'error'")[0][0] == 0
     assert run(clinic["owner"], "SELECT state FROM ambient_sessions") == [("recording",)]
@@ -258,6 +262,8 @@ def test_a_lost_or_changed_image_is_named_and_the_rest_is_saved(clinic, empty, c
         assert "copy made" in out.out and out.err.count("PROBLEM") == 2
         copy_dir = next((clinic["folder"] / "cli").iterdir())
         assert backup.main(["drill", "--from", str(copy_dir), "--identity", str(clinic["key"])]) == 1
+        out = capsys.readouterr().out
+        assert "RECORDS ONLY" in out and "passed" not in out
     finally:
         config.OWNER_DATABASE_URL = old
         storage.use(clinic["store"])
@@ -285,3 +291,63 @@ def test_an_older_copy_is_brought_up_to_date_and_a_newer_one_refused(clinic, emp
     monkeypatch.setattr(migrate, "DIR", tmp_path)
     with pytest.raises(backup.BackupError, match="newer version"):
         backup.restore(today, clinic["key"], empty("ehr_newer"))
+
+
+def test_an_image_removed_while_the_copy_is_made_is_named_later(clinic, monkeypatch):
+    gone = storage.LocalStorage(clinic["folder"] / "gone")
+    monkeypatch.setattr(backup, "_removed_since", lambda url, key: True)
+    folder, problems = copy(clinic, "removed", store=gone)
+    assert problems == []   # nothing wrong with the copy
+    _, problems = backup.drill(folder, clinic["key"], clinic["owner"])
+    assert len(problems) == 2 and all("removed by a person" in p for p in problems)
+
+
+class NoList(storage.LocalStorage):
+    """S3 with credentials that may not list: a missing file is answered 403, not 404."""
+    allowed = False
+
+    def get(self, key):
+        try:
+            return super().get(key)
+        except storage.ObjectMissing:
+            raise storage.ObjectMissing("no") if self.allowed else storage.StorageError("object store read failed (AccessDenied)") from None
+
+
+def test_a_store_that_does_not_work_is_noticed_first_and_images_can_be_put_back_later(clinic, empty, capsys, monkeypatch):
+    folder, _ = copy(clinic, "store")
+    store = NoList(clinic["folder"] / "nolist")
+    url = empty("ehr_store")
+    monkeypatch.setenv("RESTORE_DATABASE_URL", url)
+    storage.use(store)
+    args = ["restore", "--from", str(folder), "--identity", str(clinic["key"])]
+    try:
+        assert backup.main(args) == 1 and "ListBucket" in capsys.readouterr().err
+        assert run(url, "SELECT count(*) FROM pg_class WHERE relnamespace = 'public'::regnamespace") == [(0,)]   # untouched
+        store.allowed = True
+        assert backup.main(args) == 0
+        out = capsys.readouterr().out
+        assert "restored" in out and "all 2 image files" in out
+        key = run(url, "SELECT object_key FROM imaging_instances WHERE status = 'stored'")[0][0]
+        store.delete(key)
+        assert backup.main([*args, "--images-only"]) == 0 and store.get(key) == png(2)
+        monkeypatch.delenv("RESTORE_DATABASE_URL")
+        assert backup.main(args) == 1
+    finally:
+        storage.use(clinic["store"])
+
+
+def test_a_drill_stopped_half_way_leaves_nothing_readable(clinic):
+    folder, _ = copy(clinic, "stopped")
+    code = ("import os, signal, sys\nfrom app import backup\n"
+            "backup._make_safe = lambda *a: os.kill(os.getpid(), signal.SIGTERM)\n"
+            f"sys.exit(backup.main(['drill', '--from', {str(folder)!r}, '--identity', {str(clinic['key'])!r}]))")
+    done = subprocess.run([sys.executable, "-c", code], env={**os.environ, "OWNER_DATABASE_URL": clinic["owner"]}, capture_output=True, text=True)
+    assert done.returncode == 1 and "passed" not in done.stdout, done.stderr
+    assert run(ADMIN, "SELECT 1 FROM pg_database WHERE datname LIKE 'ehr_drill_%%'") == []
+
+
+def test_a_drill_names_what_an_earlier_one_left_behind(clinic, empty):
+    folder, _ = copy(clinic, "leftover")
+    empty("ehr_drill_left")
+    with pytest.raises(backup.BackupError, match="ehr_drill_left"):
+        backup.drill(folder, clinic["key"], clinic["owner"])

@@ -690,7 +690,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   PostgreSQL cannot hold (30 February, NUL) is a 422; other data errors stay 500. `tests/test_logsafe.py`, `ehr/web/e2e/privacy_real.js`.
   Backups (2026-12-22, `app/backup.py`): `create` = one snapshot of the database + every image file, encrypted with an `age` public key while written;
   `drill` = a real restore into a throwaway database; `restore` = only into an EMPTY database, closed to `ehr_app` / `ehr_worker` until every row hash, policy, trigger,
-  constraint, function, grant and image matches, then `_make_safe` (sessions ended, claims on their way -> 'error' + biller task, recordings erased, tasks for each role).
+  constraint, function, grant and image matches, then `_make_safe` (sessions ended, claims on their way -> 'error' + biller task, `auto_submit_clean_claims` off, recordings erased, tasks for each role).
   A new kind of work that leaves the building by itself (a sender, a queue) must also be held in `_make_safe`. `tests/test_backup.py`.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
