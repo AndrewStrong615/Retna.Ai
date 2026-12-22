@@ -129,7 +129,7 @@ def test_failures(env, tmp_path, monkeypatch):
     c = env["client"]
     doc, desk, biller = login(c, "provider@demo.example"), login(c, "frontdesk@demo.example"), login(c, "biller@demo.example")
     pid = c.post("/patients", headers=desk, json={"first_name": "Ivy", "last_name": "Nomember",
-                                                   "dob": "1970-01-01"}).json()["patient_id"]
+                                                   "dob": "1970-01-01", "insurance_payer_id": "DEMO-PAYER"}).json()["patient_id"]
     eid = c.post("/encounters", headers=doc, json={"patient_id": pid}).json()["encounter_id"]
 
     # AI unavailable: 502 with a clear message, nothing stored

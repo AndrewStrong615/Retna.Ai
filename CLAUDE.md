@@ -602,6 +602,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   (before, every 837 took the insurer from today's chart, so a correction after a plan change went to the new insurer with the old one's number).
   Same insurer = the chart's member ID; another one on the chart = `/correct` needs `send_to`, `/resubmit` refuses. Numbers of another insurer
   never count (`_same_insurer`). NULL = never sent, or sent before 028. `tests/test_claim_insurer.py`.
+  Write-offs and self-pay (migration 037, 2026-12-22): clinic rules `clinics.writeoff_limit` (50) and `self_pay_discount` (0), `GET/PUT /clinic/billing-rules`
+  (admin; Balances page). A write-off = a `patient_payments` row with kind AND method 'writeoff' (its void keeps the method), limits in the trigger; `received` is money
+  only. It names the charge it forgives (`for_claim`) and stops counting when a correction replaces that claim. No insurer on the chart at signing = claim in 'review', approval refused; `POST /claims/{id}/bill-patient` closes it with `self_pay_amount`, only if no
+  insurer decided any version (a failed one: `not_on_file`); worker and `/resubmit` refuse without an insurer (`claims.no_insurer`); `/correct`, or any insurer's late answer (`self_pay_stands`), ends the charge. `tests/test_writeoffs_self_pay.py`.
   Clinic-day handoffs (2026-12-22): an order or referral signed again (same kind, eye and title) while the first is still open is not
   a second task: the first stays with its age, so it still turns up as overlooked, gets "Ordered again on", its hold ends, and any new urgency counts (not when the title
   names a time, `_NAMES_A_TIME`, or a report is filed). Booking a follow-up
