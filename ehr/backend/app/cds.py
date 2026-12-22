@@ -54,6 +54,13 @@ def _matches_allergy(drug: str, substance: str) -> bool:
                if any(f in d for f in frags))
 
 
+def on_the_list(allergies: list[dict], problems: list[dict], medications: list[dict]) -> list[dict]:
+    """The same checks for what the patient already takes: an allergy or asthma recorded after the drug was started. A warning on the
+    chart, never a stop: nothing is being prescribed."""
+    return [{**a, "id": f"chart:{a['id']}", "severity": "warn", "message": "On the medication list: " + a["message"]}
+            for a in alerts(allergies, problems, [{"name": m["name"]} for m in medications])]
+
+
 def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recalls: list[dict] | None = None,
            today: dt.date | None = None) -> list[dict]:
     """meds: drafts from this visit ({"name": ...}). Returns [{id, severity, message, source}]."""

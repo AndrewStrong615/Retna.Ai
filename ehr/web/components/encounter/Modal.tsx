@@ -23,6 +23,12 @@ export function Modal({ label, onClose, children, testId, narrow, attrs }: { lab
         if (e.key !== "Tab" || !ref.current) return;
         const f = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
         if (!f.length) return;
+        // data-tablast: reached after everything else, wherever it is drawn (the sign dialog's questions stand above Sign, but Sign stays the first stop)
+        const last = f.filter((x) => x.closest("[data-tablast]"));
+        if (last.length) {
+          const o = [...f.filter((x) => !last.includes(x)), ...last], at = o.indexOf(document.activeElement as HTMLElement);
+          e.preventDefault(); o[e.shiftKey ? (at <= 0 ? o.length - 1 : at - 1) : (at + 1) % o.length].focus(); return;
+        }
         const i = f.indexOf(document.activeElement as HTMLElement);
         if (e.shiftKey && i <= 0) { e.preventDefault(); f[f.length - 1].focus(); }
         else if (!e.shiftKey && (i === -1 || i === f.length - 1)) { e.preventDefault(); f[0].focus(); }

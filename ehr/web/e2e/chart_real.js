@@ -1,0 +1,128 @@
+// The patient's chart between visits, on the REAL stack (next start + FastAPI + PostgreSQL), workspace flag ON (run by the flagged step of
+// ehr-ci.yml): a signed visit changes the medication list exactly as the signing dialog says, a stop only when the physician answers.
+//   NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_REBUILD=1 E2E_SCRIPTS=chart_real.js bash e2e/real_stack.sh
+const { chromium } = require('playwright');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const { freshCode } = require('./totp');
+
+const WEB = process.env.E2E_WEB || 'http://localhost:3000';
+const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
+const PASSWORD = 'demo-password-1234';
+let count = 0;
+const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); count++; console.log('ok  ' + msg); };
+const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const secrets = {}, users = {};
+function own(seeded) {   // a fresh copy of a seeded account with a known TOTP secret (as encounter_readiness_real.js)
+  if (!users[seeded]) {
+    const email = `nc-${crypto.randomBytes(3).toString('hex')}-${seeded}`;
+    const secret = Array.from(crypto.randomBytes(16), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('');
+    execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `INSERT INTO users (clinic_id, email, full_name, role, password_hash, mfa_secret, mfa_enabled)
+      SELECT clinic_id, ${lit(email)}, full_name, role, password_hash, ${lit(secret)}, true FROM users WHERE email = ${lit(seeded)}`]);
+    users[seeded] = email; secrets[email] = secret;
+  }
+  return users[seeded];
+}
+async function api(p, { method, body, token } = {}) {
+  const r = await fetch(WEB + '/api' + p, { method: method || (body ? 'POST' : 'GET'), headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const text = await r.text();
+  if (!r.ok) throw new Error(`${p} -> ${r.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+async function apiLogin(seeded) {
+  const email = own(seeded);
+  const r = await api('/auth/login', { body: { email, password: PASSWORD } });
+  return (await api('/auth/mfa/verify', { body: { code: await freshCode(secrets[email]) }, token: r.pending_token })).access_token;
+}
+
+async function signIn(browser, seeded) {
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage(); page.setDefaultTimeout(15000);
+  page.on('pageerror', (e) => { throw e; });
+  const email = own(seeded);
+  await page.goto(WEB + '/');
+  await page.fill('input[autocomplete=username]', email); await page.fill('input[type=password]', PASSWORD);
+  await page.click('button:has-text("Continue")');
+  await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email]));
+  await page.click('button:has-text("Sign in")');
+  await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
+  return page;
+}
+async function confirmAll(p) {
+  for (let i = 0; i < 80; i++) {
+    const o = p.locator('[data-testid=review-item][data-open=true]');
+    if (!(await o.count())) return;
+    const b = o.first().locator('[data-testid=confirm-item]');
+    if (await b.count()) { if (await b.isEnabled()) await b.click(); } else await o.first().locator('input').check();
+    await p.waitForTimeout(150);
+  }
+  throw new Error('review items did not settle');
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const prov = await apiLogin('provider@demo.example'), tech = await apiLogin('technician@demo.example');
+  const last = 'Chart' + crypto.randomBytes(3).toString('hex');
+  const P = (await api('/patients?confirm_new=true', { token: prov, body: { first_name: 'Mina', last_name: last, dob: '1950-02-02' } })).patient_id;
+  const med = (name, eye, sig) => api(`/patients/${P}/medications`, { token: tech, body: { name, eye, sig } });
+  await med('timolol 0.5%', 'OU', 'once daily'); await med('latanoprost', 'OU', 'qhs'); await med('brimonidine', 'OU', 'tid');
+  const visit = async (transcript) => {
+    const E = (await api('/encounters', { token: prov, body: { patient_id: P } })).encounter_id;
+    await api(`/encounters/${E}/process`, { token: prov, body: { transcript } });
+    return E;
+  };
+  const list = async () => (await api(`/patients/${P}`, { token: prov })).medications.filter((m) => m.status === 'active').map((m) => `${m.name} ${m.eye} ${m.sig}`).sort();
+
+  // ---- a changed dose, a stop in one eye, a stop left unanswered
+  const E1 = await visit('Lens OS 2+ NS. Assessment: cataract OS. Plan: start timolol 0.5% OU twice a day. Stop latanoprost left eye. Stop brimonidine. Return 1 year.');
+  const doc = await signIn(browser, 'provider@demo.example');
+  await doc.goto(`${WEB}/visit?id=${E1}`); await doc.waitForSelector('[data-testid=workspace]');
+  await confirmAll(doc);
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click();
+  const sum = doc.locator('[data-testid=sum-meds]'), q = (name) => sum.locator('[data-testid=med-question]', { hasText: name });
+  await q('latanoprost').waitFor();
+  check(/timolol 0.5% OU once daily/.test(await sum.innerText()) && /timolol 0.5% OU twice a day/.test(await sum.innerText()), 'the signing dialog shows the old and the new directions');
+  await doc.keyboard.press('Tab');
+  check(await doc.evaluate(() => document.activeElement.dataset.testid) === 'confirm-sign', 'Sign is still the first Tab stop, never an answer about a drug');
+  await doc.keyboard.press('Tab'); await doc.keyboard.press('Tab');
+  check(await sum.evaluate((x) => x.contains(document.activeElement)), 'the answers are reached with Tab after it');
+  check(await sum.locator('[aria-pressed=true]').count() === 0, 'no stop is answered in advance');
+  await q('latanoprost').locator('button', { hasText: 'Stop OS, OD goes on' }).click();
+  check(/No answer: staff will ask you/.test(await q('brimonidine').innerText()), 'a stop without an answer says what happens');
+  if (process.env.E2E_SHOTS) { require('fs').mkdirSync(process.env.E2E_SHOTS, { recursive: true }); await doc.screenshot({ path: process.env.E2E_SHOTS + '/chart_sign_dialog.png' }); }
+  await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  check(JSON.stringify(await list()) === JSON.stringify(['brimonidine OU tid', 'latanoprost OD qhs', 'timolol 0.5% OU twice a day']), 'the list is exactly what the dialog said');
+  const tasks = (await api('/tasks', { token: tech })).filter((t) => t.patient_id === P);
+  check(tasks.some((t) => t.kind === 'clinical' && /is it stopped\? brimonidine/.test(t.title)) && tasks.some((t) => t.kind === 'rx' && /CHANGED, it replaces: timolol 0.5% OU once daily/.test(t.detail)), 'staff get the unanswered stop and the changed prescription');
+
+  // ---- the technician finds out the patient quit: with a reason, and the physician sees it at the next visit
+  const t = await signIn(browser, 'technician@demo.example');
+  await t.goto(`${WEB}/patient?id=${P}`);
+  t.once('dialog', (d) => d.accept('burns, she quit'));
+  await t.locator('.lists .item', { hasText: 'brimonidine' }).locator('button', { hasText: 'Stop' }).click();
+  await t.locator('.lists .item.struck', { hasText: 'burns, she quit' }).waitFor();
+  const E2 = await visit('Lens OS 2+ NS. Assessment: cataract OS. Plan: Return 1 year.');
+  await doc.goto(`${WEB}/visit?id=${E2}`); await doc.waitForSelector('[data-testid=ctx-stopped]');
+  check(/brimonidine[\s\S]*burns, she quit/.test(await doc.locator('[data-testid=ctx-stopped]', { hasText: 'brimonidine' }).innerText()), 'the next visit shows what was stopped and why');
+
+  // ---- the list changes while the dialog is open: nothing is signed over it
+  const E3 = await visit('Lens OS 2+ NS. Assessment: cataract OS. Plan: Stop timolol. Return 1 year.');
+  await doc.goto(`${WEB}/visit?id=${E3}`); await doc.waitForSelector('[data-testid=workspace]'); await confirmAll(doc);
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await q('timolol').waitFor();
+  await med('aspirin', 'NA', 'daily');
+  await q('timolol').locator('button', { hasText: 'Take it off the list' }).click();
+  await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('text=changed by someone else');
+  check((await list()).length === 3 && (await api(`/encounters/${E3}`, { token: prov })).status !== 'signed', 'a list changed meanwhile: nothing is signed');
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await q('timolol').locator('button', { hasText: 'Take it off the list' }).click();
+  await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  check(!(await list()).some((m) => /timolol/.test(m)), 'signed again with the list as it is now');
+  // ---- words that name no line: which one is meant?
+  const E4 = await visit('Lens OS 2+ NS. Assessment: cataract OS. Plan: Stop the glaucoma drop. Return 1 year.');
+  await doc.goto(`${WEB}/visit?id=${E4}`); await doc.waitForSelector('[data-testid=workspace]'); await confirmAll(doc);
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); const un = doc.locator('[data-testid=med-unclear]'); await un.waitFor();
+  await un.locator('.row', { hasText: 'latanoprost' }).locator('button', { hasText: 'Take it off the list' }).click(); await un.locator('button', { hasText: 'That is all it means' }).click();
+  if (process.env.E2E_SHOTS) await doc.screenshot({ path: process.env.E2E_SHOTS + '/chart_unclear.png' });
+  await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  check(JSON.stringify(await list()) === JSON.stringify(['aspirin NA daily']) && !(await api('/tasks', { token: tech })).some((x) => x.patient_id === P && /which medication/.test(x.title)), 'a stop that names no line is answered in the dialog');
+  await browser.close(); console.log(`ALL OK (${count} checks)`);
+})().catch((e) => { console.error(e); process.exit(1); });

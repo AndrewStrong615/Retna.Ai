@@ -24,6 +24,7 @@ export function Context({ enc, open, provider, editable, fulfil, setFulfil, conf
       <section aria-labelledby="ctx-med"><h3 id="ctx-med">Medications <span className="n">{ctx.medications.length || ""}</span></h3>
         {ctx.medications.length ? ctx.medications.map((m: any) => <div key={m.med_id} className="item">{m.name} {EYE(m.eye)} <span className="muted">{m.sig}</span><div className="src">{m.source} · {day(m.recorded_at)}</div></div>)
           : <p className="muted">{saidNone(ctx, "medications") ? `None: patient asked ${saidNone(ctx, "medications").asked_on}.` : "None recorded."}</p>}
+        {(ctx.stopped_medications ?? []).map((m: any) => <div key={m.med_id} className="item" data-testid="ctx-stopped"><s>{m.name}</s> {EYE(m.eye)} <b>stopped {day(m.stopped_at)}</b><div className="src">{[m.stopped_reason, m.stopped_by_name].filter(Boolean).join(" · ")}</div></div>)}
       </section>
       {/* while the provider documents, "completed by this visit" sits next to the follow-up field in the note (Note.tsx), once */}
       {ctx.recalls.length > 0 && !(open && provider) && <section aria-labelledby="ctx-fu"><h3 id="ctx-fu">Follow-ups due</h3>
