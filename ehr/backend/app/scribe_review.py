@@ -16,6 +16,7 @@ Rules of this module:
 - Technician values are never replaced: a dictated value that differs becomes a "contradiction" to acknowledge.
 """
 import re
+from functools import lru_cache
 
 Item = tuple[str, str | None, str]     # (kind, field, message)
 
@@ -53,12 +54,18 @@ def content(text: str) -> list[str]:
 
 
 def sentences(text: str) -> list[tuple[int, int]]:
+    return list(_sentences(text))
+
+
+@lru_cache(8)
+def _sentences(text: str) -> tuple[tuple[int, int], ...]:
+    """Every check asks this of the same dictation, some once per item: a review of a long one spent most of its time here."""
     out, start = [], 0
     for m in re.finditer(r"(?<=[.!?;])\s+|\n+", text):
         out.append((start, m.start()))
         start = m.end()
     out.append((start, len(text)))
-    return [(s, e) for s, e in out if text[s:e].strip()]
+    return tuple((s, e) for s, e in out if text[s:e].strip())
 
 
 SIDE = re.compile(r"\b(od|os|ou|(?:(?<=the )|(?<=on )|(?<=in )|(?<=of ))right|right(?! (?:away|now|after|before)\b)|left|both eyes?|both|bilateral(?:ly)?|each eye|ocular)\b", re.I)

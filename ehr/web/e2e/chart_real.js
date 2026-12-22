@@ -124,5 +124,26 @@ async function confirmAll(p) {
   if (process.env.E2E_SHOTS) await doc.screenshot({ path: process.env.E2E_SHOTS + '/chart_unclear.png' });
   await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
   check(JSON.stringify(await list()) === JSON.stringify(['aspirin NA daily']) && !(await api('/tasks', { token: tech })).some((x) => x.patient_id === P && /which medication/.test(x.title)), 'a stop that names no line is answered in the dialog');
+  // ---- the chart over time: an eye that was not measured is a gap, an amendment is seen at the next visit, a problem ends with a reason
+  const measured = async (vitals) => {
+    const E = await visit('Lens OS 2+ NS. Assessment: cataract OS. Plan: Return 1 year.');
+    await api(`/encounters/${E}/findings`, { token: tech, method: 'PUT', body: vitals });
+    await doc.goto(`${WEB}/visit?id=${E}`); await doc.waitForSelector('[data-testid=workspace]'); await confirmAll(doc);
+    await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+    return E;
+  };
+  const A = await measured({ iop_od: 24, iop_os: 18, va_cc_od: '20/40' }); await measured({ iop_os: 17, va_cc_os: '20/25' });
+  await api(`/encounters/${A}/amend`, { token: prov, body: { text: 'Pressure OD was 14, not 24.' } });
+  await doc.goto(`${WEB}/patient?id=${P}`); await doc.waitForSelector('[data-testid=vision]');
+  const svg = await doc.locator('svg[aria-label^="Eye pressure"]').getAttribute('aria-label');
+  check(/OD 24 OS 18/.test(svg) && /OD not measured OS 17/.test(svg) && await doc.locator('[data-testid=iop-od] line').count() === 1 && await doc.locator('[data-testid=iop-os] line').count() === 2, 'an eye that was not measured is a gap in the pressures, not a zero');
+  check(/20\/40/.test(await doc.locator('[data-testid=vision]').innerText()) && /20\/25/.test(await doc.locator('[data-testid=vision]').innerText()) && /amended after signing/.test(await doc.locator('body').innerText()), 'vision over time, with the amended visit marked');
+  const cataract = doc.locator('.lists .item', { hasText: 'H25.12' }); doc.once('dialog', (d) => d.accept('cataract removed elsewhere'));
+  await cataract.locator('button', { hasText: 'Resolved' }).click(); await doc.locator('.lists .item.struck', { hasText: 'cataract removed elsewhere' }).waitFor();
+  if (process.env.E2E_SHOTS) await doc.screenshot({ path: process.env.E2E_SHOTS + '/chart_page.png', fullPage: true });
+  const E7 = await visit('Lens OS clear. Assessment: dry eye OU. Plan: Return 1 year.');
+  await doc.goto(`${WEB}/visit?id=${E7}`); await doc.waitForSelector('[data-testid=context]');
+  const seen = await doc.locator('[data-testid=context]').innerText();
+  check(!/H25\.12/.test(seen), 'a resolved problem is off the next visit');
   await browser.close(); console.log(`ALL OK (${count} checks)`);
 })().catch((e) => { console.error(e); process.exit(1); });

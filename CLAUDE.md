@@ -722,6 +722,11 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   the signing dialog, never pre-answered; unanswered = a technician task. A client that sends no `medication_list` replaces nothing. 409 `medication_list_changed` if the list differs from the one
   shown. Never widen `_SAME_PRODUCT` from `cds.BRANDS` (Vyzulta is not latanoprost) or `_NO_DRUG` (it silences a question) without old-vs-new on fresh sentences. `cds.on_the_list` compares
   listed drugs with allergies / problems added later. `lib/demo.ts` is a shorter version that asks more, never replaces more. `tests/test_med_list.py`, `ehr/web/e2e/chart_real.js`.
+  Problem list and measurements (2026-12-22, migration 036, `app/problem_list.py`): a signed diagnosis is one line per eye; a new STAGE of the same disease in the same eye (glaucoma H40, AMD H35.31/32,
+  retinopathy E1x.32-35) replaces the old line (kept, `replaced_by`), except when that would lower what does not heal, "unspecified" / "indeterminate", or a code without an eye:
+  then both stay (`_outdates`). A stage ended as a mistake gives back the line it replaced. `POST /problems/{id}/end` (resolved | mistake, reason) is final; a diagnosis signed at a
+  visit only by a provider, others leave a provider task. Trends on the patient page come from signed notes, dated by the VISIT; an eye not measured is a gap, never 0; amended visits are marked and
+  `context()["previous"][].amendments` shows the correction at the next visit. `tests/test_problem_list.py`. A problem typed without a code counts in the drug checks by its words (`cds.has`); recording what `said_risks` asked for closes its reminder (`_reminders_met`).
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's

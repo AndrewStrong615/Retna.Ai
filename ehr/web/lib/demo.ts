@@ -309,14 +309,14 @@ const CLASSES: Record<string, string[]> = { sulfa: ["sulfa", "acetazolamide", "m
 function alerts(pid: string, db: Db, meds: Row[]) {
   const out: Row[] = [], al = db.allergies.filter((a) => a.patient_id === pid), pr = db.problems.filter((p) => p.patient_id === pid && p.status === "active");
   for (const m of meds) {
-    const d = m.name.toLowerCase();
+    const d = m.name.toLowerCase().replace("sulph", "sulf");
     for (const a of al) {
-      const s = a.substance.toLowerCase();
+      const s = a.substance.toLowerCase().replace(/\bpcn\b/, "penicillin").replace("sulph", "sulf");
       if (d.includes(s) || Object.entries(CLASSES).some(([c, frags]) => (s.startsWith(c) || s.includes(c)) && frags.some((f) => d.includes(f))))
         out.push({ id: `cds:allergy:${d}`, severity: "stop", message: `${m.name}: documented allergy to ${a.substance}${a.reaction ? ` (${a.reaction})` : ""}`, source: `allergy list; ${RULES}` });
     }
     if (/timolol|levobunolol|carteolol/.test(d))
-      for (const p of pr) if (/^J4[45]/.test(p.code ?? ""))
+      for (const p of pr) if (p.code ? /^J4[345]/.test(p.code) : /\b(asthma|copd|emphysema)/i.test(p.description))
         out.push({ id: `cds:disease:${d}`, severity: "stop", message: `${m.name} with ${p.description}: non-selective beta blocker drops can cause bronchospasm in asthma/COPD`, source: `problem list; ${RULES}` });
   }
   for (const r of db.recalls) if (r.patient_id === pid && r.status === "due" && r.due_on < today())
@@ -509,6 +509,14 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       ...(p[2] === "allergies" ? { allergy_id: uid() } : p[2] === "medications" ? { med_id: uid(), status: "active", erx_status: "n/a" } : { problem_id: uid(), status: "active" }) };
     (db as any)[p[2]].push(row); return done(row);
   }
+  if (p[0] === "problems" && p[2] === "end") {
+    need(role, "provider", "technician", "admin");
+    const x = db.problems.find((y) => y.problem_id === p[1] && y.status === "active") ?? fail("problem not found or already ended", 409);
+    if (String(body.reason).trim().length < 3) fail("give a reason", 422);
+    if (role !== "provider" && x.source === "signed visit") fail("this diagnosis was signed by a physician: only a physician can end it", 403);
+    if (role !== "provider") task(db, x.patient_id, null, "clinical", `Problem taken off the list: ${x.description}`, x.eye, "provider", null, `${body.outcome === "resolved" ? "Resolved" : "Entered by mistake"}: ${body.reason}. If that is wrong, record the problem again.`);
+    return done(Object.assign(x, { status: body.outcome, ended_at: now(), ended_reason: body.reason }));
+  }
   if (p[0] === "allergies" && p[2] === "remove") {
     need(role, "provider", "technician", "admin");
     const a = db.allergies.find((x) => x.allergy_id === p[1]) ?? fail("allergy not found or already taken off the list", 409);
@@ -592,7 +600,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const e = enc(p[1]), pid = e.patient_id, l = lists(pid, true);
     const previous = db.encounters.filter((x) => x.patient_id === pid && x.encounter_id !== e.encounter_id && ["signed", "billed"].includes(x.status))
       .sort((a, b) => b.date_of_service.localeCompare(a.date_of_service)).slice(0, 3)
-      .map((x) => ({ ...x, provider: "Dr. Demo Provider", ...(db.findings[x.encounter_id] ?? {}) }));
+      .map((x) => ({ ...x, provider: "Dr. Demo Provider", ...(db.findings[x.encounter_id] ?? {}),
+        amendments: db.notes.filter((n) => n.encounter_id === x.encounter_id && n.kind === "amendment").map((n) => ({ text: n.content.text, at: n.created_at })) }));
     const el = [...db.eligibility].reverse().find((x) => x.patient_id === pid) ?? null;
     const al = [...alerts(pid, db, []), ...alerts(pid, { ...db, recalls: [] }, l.medications).map((a) => ({ ...a, id: `chart:${a.id}`, severity: "warn", message: `On the medication list: ${a.message}` }))];
     const stopped = db.medications.filter((m) => m.patient_id === pid && m.status === "stopped" && !m.replaced_by && (!previous.length || m.stopped_at.slice(0, 10) >= (previous[0] as Row).date_of_service));
@@ -696,7 +705,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       content: { findings: db.findings[p[1]], billing: body.billing, orders: body.orders ?? [], medications: body.medications ?? [], follow_up: body.follow_up,
         recalls_fulfilled: fulfilled, acknowledged: ack, draft_version: draft.version, draft_simulated: true } });
     for (const d of body.billing.icd10_codes)
-      if (!db.problems.some((x) => x.patient_id === pid && x.code === d.code && x.status === "active"))
+      if (!db.problems.some((x) => x.patient_id === pid && x.code === d.code && x.status === "active" && (x.eye === d.eye || x.eye === "OU" || [x.eye, d.eye].includes("NA"))))   // shortcut: the server also ends an outdated stage
         db.problems.push({ problem_id: uid(), patient_id: pid, encounter_id: p[1], code: d.code, description: d.description, eye: d.eye, status: "active", source: "signed visit", recorded_at: now() });
     db.recalls.filter((r) => fulfilled.includes(r.recall_id))
       .forEach((r) => Object.assign(r, { status: "done", fulfilled_by_encounter: p[1], done_at: now(), done_by: me.sub }));

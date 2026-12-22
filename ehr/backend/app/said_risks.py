@@ -158,7 +158,7 @@ def lungs(text: str) -> str:
 
 def _covered(said: str, chart: list[dict]) -> bool:
     """Does the chart already warn about every drug that this allergy would? Tobramycin on the chart does not cover "allergic to Tobradex"."""
-    hits = {said, *(d for d in _DRUGS if cds._matches_allergy(d, said))}
+    hits = {*([] if said in cds.ALLERGY_CLASSES else [said]), *(d for d in _DRUGS if cds._matches_allergy(d, said))}
     return all(any(cds._matches_allergy(d, a["substance"]) for a in chart) for d in hits)
 
 
@@ -167,9 +167,19 @@ def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
     new = [{"allergy_id": "said" + a["substance"].replace(" ", ""), "reaction": None, "severity": None, "said": a["quote"], "substance": a["substance"]}
            for a in allergies(text) if not _covered(a["substance"], lists["allergies"])]
     asthma = lungs(text)
-    if asthma and not any(p.get("status", "active") == "active" and str(p.get("code") or "").startswith(("J45", "J44")) for p in lists["problems"]):
+    if asthma and not any(cds.has(p, cds.LUNG) for p in lists["problems"]):
         return new, [{"problem_id": "saidlungs", "code": "J45", "description": "asthma or COPD", "eye": None, "status": "active", "said": asthma}]
     return new, []
+
+
+ALLERGY_TASK, LUNG_TASK = "Allergy mentioned, not on the chart: ", "Mentioned, not on the problem list: "
+
+
+def recorded(title: str, lists: dict) -> bool:
+    """Is what this reminder asks for on the chart now?"""
+    if title.startswith(ALLERGY_TASK):
+        return _covered(title.removeprefix(ALLERGY_TASK), lists["allergies"])
+    return title.startswith(LUNG_TASK) and any(cds.has(p, cds.LUNG) for p in lists["problems"])
 
 
 def alerts(lists: dict, text: str, meds: list[dict]) -> list[dict]:

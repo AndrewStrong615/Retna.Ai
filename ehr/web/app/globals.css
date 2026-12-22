@@ -105,7 +105,7 @@ td input { min-height: 42px; padding: 6px 10px; }
 .msg { font-weight: 600; }
 .list > button { width: 100%; text-align: left; margin-top: 6px; display: flex; justify-content: space-between; align-items: center; gap: 10px; border-color: transparent; border-bottom-color: var(--line2); border-radius: 10px; min-height: 52px; }
 .list > button:hover { background: #f7f8fb; border-color: transparent; }
-.lists section { margin-bottom: 14px; } .item { padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 15px; } .struck { opacity: .5; text-decoration: line-through; }
+.lists section { margin-bottom: 14px; } .item { padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 15px; } .struck { opacity: .7; text-decoration: line-through; } .struck .src { display: inline-block; text-decoration: none; }
 .timer { font: 600 18px var(--mono); }
 .meas { display: flex; gap: 18px; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
 .meas div { min-width: 90px; } .meas b { display: block; font: 600 22px/1.2 var(--sans); letter-spacing: -.02em; } .meas span { font-size: 11.5px; color: #9aa0ab; }

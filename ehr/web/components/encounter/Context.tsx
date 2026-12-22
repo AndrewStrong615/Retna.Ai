@@ -15,6 +15,7 @@ export function Context({ enc, open, provider, editable, fulfil, setFulfil, conf
         {last ? <div className="item"><div className="when">{day(last.date_of_service)} <span className="src">{last.provider}</span></div>
           <div>{last.assessment_text || <span className="muted">No assessment on file.</span>}</div>
           {last.plan_text && <div className="muted">Plan: {last.plan_text}</div>}
+          {(last.amendments ?? []).map((a: any) => <div key={a.at} data-testid="ctx-amended"><b>Amended {day(a.at)}:</b> {a.text}</div>)}
           {(last.iop_od != null || last.iop_os != null) && <div className="src">IOP then: <EyeB eye="OD" /> {last.iop_od ?? "–"} <EyeB eye="OS" /> {last.iop_os ?? "–"} mmHg</div>}</div>
           : <p className="muted">First visit here.</p>}
       </section>
