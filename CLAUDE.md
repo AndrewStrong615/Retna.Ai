@@ -692,6 +692,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   technician's numbers (vision without / with correction, pressure) shown above the exam and in the signed note.
   Chart refresh (2026-12-22): an open visit reads the chart again on return to the window, with a new draft and at the signing dialog (`refreshChart`,
   `lib/useReturn.ts`); never on a timer (each look is audited), never touching the note; ticked follow-ups stay visible (`model.newerChart`).
+  Visit page (2026-12-22, `components/encounter/`, DESIGN.md): before a note the middle holds the last visit, treatments and scans, afterwards the note; each fact stands on the page
+  once. `EncounterImaging` keeps ONE place in the tree (never remounted by a draft or by signing). Problem names are shown whole (cutting at the comma lost the eye and the stage).
   Clinic day (2026-12-22, migration 024): `clinics.time_zone` (Area/City, required for a new clinic; existing ones stay UTC until set). `db.scoped` sets the
   transaction's TimeZone from it, so SQL `current_date` / `::date` are the clinic's day; in Python use `db.today(conn)`, never `dt.date.today()`. Before, a
   visit after 6 pm in Chicago got tomorrow's date of service, on the claim too. Tests' demo clinics are UTC (`tests/conftest.py`). `tests/test_clinic_day.py`.
@@ -762,6 +764,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   then both stay (`_outdates`). A stage ended as a mistake gives back the line it replaced. `POST /problems/{id}/end` (resolved | mistake, reason) is final; a diagnosis signed at a
   visit only by a provider, others leave a provider task. Trends on the patient page come from signed notes, dated by the VISIT; an eye not measured is a gap, never 0; amended visits are marked and
   `context()["previous"][].amendments` shows the correction at the next visit. `tests/test_problem_list.py`. A problem typed without a code counts in the drug checks by its words (`cds.has`); recording what `said_risks` asked for closes its reminder (`_reminders_met`).
+  Reading today's scans (2026-12-22, `app/scan_reads.py`, `components/ScanReads.tsx`, no migration): a scan described out loud came back as an unread task to open and type about. Now every
+  unread scan of the visit stands beside the last one of the same kind and eye (`lib/encounter/scans.ts` `lastTime`: by the eye of each picture, before the day of the visit), the dictated words stand in its box, and
+  ONE press saves all of them; the same on `/imaging?visit=` (one row per signed visit on Tasks). Nothing is a read without that press; a saved read is final. Words fill a box only when EVERY word of the sentence is in the
+  vocabulary, the eye is surely placed, and every sentence around it is surely about something else; all else is a button. Three reviewers got wrong words past every list of bad words, so add known WORDS, never relax that rule, and run
+  `tests/scan_sentences.json` (884 sentences) old vs new. Exam findings are only a button: "macula flat" is not what the OCT showed. While a note is made again nothing dictated can be saved (`stale`). A box holds the set of
+  pictures it was filled for (`image_revision`). `ScanHint` = the line in the signing window (never blocks). About 1 box in 3 fills itself on fresh whole visits, 0 wrong. `tests/test_scan_reads.py`, `ehr/web/e2e/scans_real.js`, `scans_unit.mjs`.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's

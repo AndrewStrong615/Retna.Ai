@@ -671,7 +671,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   if (p[0] === "encounters" && p.length === 2) {
     const e = enc(p[1]), pid = e.patient_id, l = lists(pid, true);
-    const previous = db.encounters.filter((x) => x.patient_id === pid && x.encounter_id !== e.encounter_id && ["signed", "billed"].includes(x.status))
+    const previous = db.encounters.filter((x) => x.patient_id === pid && x.encounter_id !== e.encounter_id && ["signed", "billed"].includes(x.status) && x.date_of_service <= e.date_of_service)
       .sort((a, b) => b.date_of_service.localeCompare(a.date_of_service)).slice(0, 3)
       .map((x) => ({ ...x, provider: "Dr. Demo Provider", ...(db.findings[x.encounter_id] ?? {}),
         amendments: db.notes.filter((n) => n.encounter_id === x.encounter_id && n.kind === "amendment").map((n) => ({ text: n.content.text, at: n.created_at })) }));

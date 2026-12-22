@@ -893,8 +893,13 @@ def context(conn, e) -> dict:
         "SELECT e.encounter_id, e.date_of_service, u.full_name AS provider, f.assessment_text, f.plan_text, "
         "f.iop_od, f.iop_os, f.va_sc_od, f.va_sc_os, f.va_cc_od, f.va_cc_os FROM encounters e JOIN users u ON u.user_id = e.provider_id "
         "LEFT JOIN clinical_findings f ON f.encounter_id = e.encounter_id WHERE e.patient_id = %s "
-        "AND e.encounter_id <> %s AND e.status IN ('signed', 'billed') ORDER BY e.date_of_service DESC, "
-        "e.signed_at DESC NULLS LAST LIMIT 3", (pid, e["encounter_id"])).fetchall()
+        "AND e.encounter_id <> %s AND e.status IN ('signed', 'billed') "
+        # only visits BEFORE this one: a visit left unsigned for days, or opened again later, is never compared with a newer one
+        "AND (e.date_of_service < %s OR (e.date_of_service = %s AND e.signed_at < coalesce(%s, now()))) ORDER BY e.date_of_service DESC, "
+        "e.signed_at DESC NULLS LAST LIMIT 3", (pid, e["encounter_id"], e["date_of_service"], e["date_of_service"], e["signed_at"])).fetchall()
+    # ... but the physician must know that a newer one exists (its date only; the chart lists above are today's)
+    newer = audit.read(conn, "encounters", conn.execute("SELECT encounter_id, date_of_service FROM encounters WHERE patient_id = %s AND status IN ('signed', 'billed') "
+                                                        "AND date_of_service > %s ORDER BY date_of_service DESC LIMIT 1", (pid, e["date_of_service"])).fetchall(), "encounter_id")
     # what a physician corrected after signing belongs to that visit's note: without it the next visit repeats the error
     amended = audit.read(conn, "notes", conn.execute("SELECT note_id, encounter_id, content, created_at FROM notes WHERE kind = 'amendment' AND encounter_id = ANY(%s) ORDER BY version",
                                                      ([p["encounter_id"] for p in prev],)).fetchall(), "note_id")
@@ -924,7 +929,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig,
+    return {**lists, "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig,
             "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
