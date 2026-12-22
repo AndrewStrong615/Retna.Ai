@@ -74,7 +74,7 @@ def test_a_refused_file_leaves_nothing_behind(env, h, plan, data, ctype, code):
 def test_only_an_open_referral_takes_a_report_and_only_reports_take_a_pdf(env, h, plan):
     c, (pid, order, ref) = env["client"], plan
     assert send(env, h, order).status_code == 409
-    assert send(env, h, ref, role="technician").status_code == 403
+    assert send(env, h, ref, role="biller").status_code == 403
     close(env, h, "frontdesk", ref, outcome="not-done", resolution="declined")
     assert send(env, h, ref).status_code == 409
     for kind, want in (("fundus_photo", 409), ("outside_report", 201)):   # a report nobody asked for: from the chart
@@ -99,3 +99,45 @@ def test_a_referral_is_not_closed_while_a_page_is_still_being_stored(env, h, pla
     monkeypatch.setattr("app.config.IMAGING_STALE_MINUTES", 0)
     assert send(env, h, ref).json()["stored"] == "now"
     assert close(env, h, "frontdesk", ref, resolution="Dr. Lee: no tear").status_code == 200
+
+
+def test_a_finished_order_tells_a_physician_to_read_its_result(env, h, plan):
+    pid, order, _ = plan
+    assert close(env, h, "technician", order, resolution="ESR 80, CRP 40").status_code == 200
+    [t] = [t for t in env["client"].get("/tasks", headers=h["provider"]).json() if t["patient_id"] == pid]
+    assert (t["title"], t["urgent"]) == (f"Read the result: {order['title']}", order["urgent"]) and "ESR 80, CRP 40" in t["detail"]
+
+
+def test_an_urgent_order_keeps_its_urgency_in_the_result(env, h, plan):
+    pid, order, ref = plan
+    owner_rows(env, "UPDATE tasks SET urgent = true WHERE task_id = %s RETURNING 1", order["task_id"])
+    send(env, h, ref)                                                          # filed first, not urgent
+    assert send(env, h, order, role="technician").status_code == 201
+    assert [(s["description"], s["urgent"]) for s in unread(env, h, pid)] == [(order["title"], True), (ref["title"], False)]
+    assert close(env, h, "technician", order, resolution="ESR 80", result_to_read=False).status_code == 409   # a report is there to read
+    assert close(env, h, "technician", order, resolution="ESR 80").status_code == 200
+    assert titles(env, h, pid) == []                                           # filed: on the unread list, not twice
+
+
+def test_an_urgent_result_without_a_file_is_an_urgent_task(env, h, plan):
+    pid, order, _ = plan
+    owner_rows(env, "UPDATE tasks SET urgent = true WHERE task_id = %s RETURNING 1", order["task_id"])
+    close(env, h, "technician", order, resolution="ESR 80")
+    assert [t["urgent"] for t in env["client"].get("/tasks", headers=h["provider"]).json() if t["patient_id"] == pid] == [True]
+
+
+def test_nothing_left_to_read_is_said_and_kept_on_file(env, h, plan):
+    pid, order, ref = plan
+    assert close(env, h, "frontdesk", ref, resolution="back", result_to_read=False).status_code == 422       # a referral always has a report
+    assert open_tasks(env, h, "frontdesk", pid, "referral")
+    assert close(env, h, "technician", order, resolution="machine down", outcome="not-done", result_to_read=False).status_code == 422
+    done = close(env, h, "technician", order, resolution="glasses handed over", result_to_read=False)
+    assert done.status_code == 200 and done.json()["resolution"] == "glasses handed over (closed as: no result left to read)"
+    assert titles(env, h, pid) == []
+
+
+def test_each_desk_files_only_what_its_own_task_brought_back(env, h, plan):
+    pid, order, ref = plan
+    assert send(env, h, ref, role="technician").status_code == 409
+    assert send(env, h, order).status_code == 409                              # the front desk, an order
+    assert unread(env, h, pid) == []

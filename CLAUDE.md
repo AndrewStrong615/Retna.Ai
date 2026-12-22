@@ -497,7 +497,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   outside a visit are on the provider's Tasks page until read (`GET /imaging/unread`, derived, no task rows). A referral's report
   itself (PDF or page photos; 2026-12-22, migration 026) is filed by the front desk with `POST /tasks/{id}/report`: a study of kind
   'outside_report' (`tasks.report_study_id`) on that same unread list, instead of the "Read the report" task; removing its last page opens the
-  referral again. `tests/test_outside_reports.py`. `tests/test_task_outcomes.py`, `ehr/web/e2e/tasks_real.js`. The
+  referral again. `tests/test_outside_reports.py`. A finished order is news too (2026-12-22): `done` on one makes the provider task "Read the result: …"
+  (urgent if the order was), unless its report was filed the same way (technician) or `result_to_read: false` says nothing is left to read (kept in the resolution). `tests/test_task_outcomes.py`, `ehr/web/e2e/tasks_real.js`. The
   patient page must open for roles whose chart lacks sections (`CHART_SECTIONS`): missing = left out, never "none".
   Claim recovery (2026-12-10, migration 008): the claim row is the billing job (outbox); the worker polls Postgres
   (`claim_jobs_due`, owner-rights ids only) and Redis is only a wake-up nudge; lease -> submit -> record, "not sent"

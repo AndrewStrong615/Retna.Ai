@@ -609,10 +609,10 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       return done(Object.assign(t, { due_on: body.check_on, detail: [t.detail, `${ymd(new Date())}: ${what}`].filter(Boolean).join("\n") }));
     }
     outdated("the task was closed");
-    Object.assign(t, { status: how === "done" ? "done" : "cancelled", done_at: now(), done_by: me.sub, resolution: what });
-    const title = t.kind === "referral" ? (how === "done" ? "Read the report" : "No report") : how === "not-done" && ["order", "rx", "clinical"].includes(t.kind) ? "Not done" : null;
+    Object.assign(t, { status: how === "done" ? "done" : "cancelled", done_at: now(), done_by: me.sub, resolution: what + (body?.result_to_read === false ? " (closed as: no result left to read)" : "") });
+    const title = t.kind === "referral" ? (how === "done" ? "Read the report" : "No report") : how === "not-done" && ["order", "rx", "clinical"].includes(t.kind) ? "Not done" : t.kind === "order" && body?.result_to_read !== false ? "Read the result" : null;
     if (title && t.role !== "provider")
-      task(db, t.patient_id, t.encounter_id, "clinical", `${title}: ${t.title}`, t.eye, "provider", null, `${what}\nDecide whether the patient needs something else.`, how === "not-done" && t.urgent);
+      task(db, t.patient_id, t.encounter_id, "clinical", `${title}: ${t.title}`, t.eye, "provider", null, `${what}\nDecide whether the patient needs something else.`, t.urgent);
     return done(t);
   }
   // no demo claim is old enough to be overdue or stuck

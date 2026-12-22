@@ -86,8 +86,8 @@ def test_a_referrals_report_reaches_the_physicians(env, h, plan):
     assert close(env, h, "frontdesk", ref, resolution="Dr. Lee, faxed, in the scan folder").status_code == 200
     t = open_tasks(env, h, "provider", pid, "clinical")
     assert t["title"] == f"Read the report: {ref['title']}" and t["detail"].startswith("Dr. Lee, faxed") and t["eye"] == "OD"
-    # an order that was done is no news, and the physician's reading ends the loop
-    assert close(env, h, "technician", order, resolution="OCT taken").status_code == 200
+    # an order with nothing left to read is no news, and the physician's reading ends the loop
+    assert close(env, h, "technician", order, resolution="glasses handed over", result_to_read=False).status_code == 200
     assert close(env, h, "provider", t, resolution="Macular hole, surgery there").status_code == 200
     assert not [x for x in env["client"].get("/tasks", headers=h["provider"]).json() if x["patient_id"] == pid]
 
