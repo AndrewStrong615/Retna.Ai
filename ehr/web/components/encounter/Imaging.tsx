@@ -22,6 +22,7 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
   const [err, setErr] = useState("");
   const [cmp, setCmp] = useState<any[] | null>(null);
   const [show, setShow] = useState<Record<string, boolean>>({});
+  const [earlierOpen, setEarlierOpen] = useState(false);
   const { urls, get } = useLinks();
   const seq = useRef(0);
   const load = () => {
@@ -53,6 +54,17 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
   const priorWithImages = (list: any[], s: any) => list.find((o) => o.study_id !== s.study_id && imgs(o).length && new Date(studyKey(o)) < new Date(studyKey(s)));
   const compare = (s: any, p: any) => setCmp([{ s: p, i: imgs(p)[0] }, { s, i: imgs(s)[0] }]);
   const today = studies.filter((s) => s.encounter_id === encounterId).length;
+  const past = (list: any[]) => unread.size > 0 && list.every((s) => s.encounter_id && s.encounter_id !== encounterId && ["current", "resolved_no_images"].includes(s.read_status)), now = rows.filter((l) => !past(l)), old = rows.filter(past);
+  const one = (list: any[]) => { const cur = list[0], earlier = list.slice(1), p = imgs(cur).length ? priorWithImages(list, cur) : null;
+        return (
+          <div key={`${cur.kind}|${cur.eye}`} className="series" data-testid="series">
+            <Study s={cur} here={cur.encounter_id === encounterId} open={show[cur.study_id] ?? true} toggle={() => setShow({ ...show, [cur.study_id]: !(show[cur.study_id] ?? true) })} imgs={imgs(cur)} urls={urls} get={get}
+              action={p && <button className="link" onClick={() => compare(cur, p)} data-testid="compare">Compare with {studyShort(p)}</button>} />
+            {earlier.length > 0 && <ol className="timeline" aria-label={`Earlier ${KINDS[cur.kind] ?? cur.kind} ${cur.eye}`}>
+              {earlier.map((s) => <li key={s.study_id}><Study s={s} here={s.encounter_id === encounterId} small open={!!show[s.study_id]} toggle={() => setShow({ ...show, [s.study_id]: !show[s.study_id] })} imgs={imgs(s)} urls={urls} get={get}
+                action={imgs(cur).length > 0 && imgs(s).length > 0 && s !== p && <button className="link" onClick={() => compare(cur, s)}>Compare</button>} /></li>)}
+            </ol>}
+          </div>); };
   return (
     <section className="imaging" id="scans" aria-label="Imaging" data-testid="imaging">
       <div className="sechead"><h2>Imaging</h2><span className="muted small">{d ? `${studies.length} stud${studies.length === 1 ? "y" : "ies"}${today ? ` · ${today} this visit` : ""}` : ""}
@@ -64,16 +76,9 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
         stale={stale} late={["signed", "billed"].includes(w.status)} />}
       {!d && !err && <p className="muted">Loading…</p>}
       {d && studies.length === 0 && <p className="muted" data-testid="no-imaging">No imaging studies on file for this patient.</p>}
-      {rows.map((list) => { const cur = list[0], earlier = list.slice(1), p = imgs(cur).length ? priorWithImages(list, cur) : null;
-        return (
-          <div key={`${cur.kind}|${cur.eye}`} className="series" data-testid="series">
-            <Study s={cur} here={cur.encounter_id === encounterId} open={show[cur.study_id] ?? true} toggle={() => setShow({ ...show, [cur.study_id]: !(show[cur.study_id] ?? true) })} imgs={imgs(cur)} urls={urls} get={get}
-              action={p && <button className="link" onClick={() => compare(cur, p)} data-testid="compare">Compare with {studyShort(p)}</button>} />
-            {earlier.length > 0 && <ol className="timeline" aria-label={`Earlier ${KINDS[cur.kind] ?? cur.kind} ${cur.eye}`}>
-              {earlier.map((s) => <li key={s.study_id}><Study s={s} here={s.encounter_id === encounterId} small open={!!show[s.study_id]} toggle={() => setShow({ ...show, [s.study_id]: !show[s.study_id] })} imgs={imgs(s)} urls={urls} get={get}
-                action={imgs(cur).length > 0 && imgs(s).length > 0 && s !== p && <button className="link" onClick={() => compare(cur, s)}>Compare</button>} /></li>)}
-            </ol>}
-          </div>); })}
+      {now.map(one)}
+      {/* beside today's unread scans stands the last one already: older ones wait behind one line until today's are read */}
+      {old.length > 0 && <details className="earlier" open={earlierOpen} onToggle={(e) => setEarlierOpen((e.target as HTMLDetailsElement).open)}><summary data-testid="earlier-scans">Earlier scans ({old.reduce((n, l) => n + l.length, 0)})</summary>{earlierOpen && old.map(one)}</details>}
       {cmp && (
         <Modal label="Side-by-side imaging" onClose={() => setCmp(null)} testId="compare-dialog">
           <div className="row between"><b>{d.patient.last_name}, {d.patient.first_name} · DOB {d.patient.dob}</b><button onClick={() => setCmp(null)} data-autofocus>Close</button></div>

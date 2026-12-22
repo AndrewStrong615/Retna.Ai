@@ -1036,7 +1036,7 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
             "prompt_version": scribe.PROMPT_VERSION, "structuring_ms": ms}
     out = {**result.model_dump(), "problems": problems, "alerts": alerts,
            "total_charges": scribe.total_charges(result.billing, e["date_of_service"]),
-           "drugs_heard": treatments_mod.heard(masked), **meta}
+           "drugs_heard": treatments_mod.heard(masked), "drug_quotes": treatments_mod.drug_quotes(masked), **meta}
     if provisional:
         return {"sent_to_llm": masked, "baseline": baseline, "provisional": True, "draft_version": None, **out}
     # Only now, for the short write, take the encounter lock (same order as sign and physician-draft saves) and look

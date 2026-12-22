@@ -100,7 +100,7 @@ function Inner({ id }: { id: string }) {
     : amb.phase !== "stopped" || (amb.fromThis ? amb.changedSince : (amb.session?.transcript_revision ?? 0) > 0) ? "What was said in the conversation appears here once the note is made from it." : "";
   const dictation = ambientOn ? <AmbientPanel a={amb} onDictate={() => setDictateInstead(true)} />
     : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} disabled={dict.pending} data-testid="amb-back">Back to conversation recording</button></p>}
-      <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} onSkip={finishing ? () => setFinishing(false) : undefined} recSecs={recSecs} /></>;
+      <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} /></>;
   const side = w.open && (w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;
   const footer =

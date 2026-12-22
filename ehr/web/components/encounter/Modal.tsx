@@ -16,6 +16,15 @@ export function Modal({ label, onClose, children, testId, narrow, attrs }: { lab
     (ref.current?.querySelector<HTMLElement>("[data-autofocus]:not([disabled])") ?? ref.current)?.focus();
     return () => prev?.focus?.();
   }, []);
+  // A button that is switched off by its own press (Sign, while it saves) loses the focus to the page behind: Escape and Tab must still belong to the dialog.
+  const close = useRef(onClose); close.current = onClose;
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.target !== document.body || e.key !== "Escape" && e.key !== "Tab" || [...document.querySelectorAll(".dlg2")].pop() !== ref.current) return;
+      e.preventDefault(); e.stopPropagation(); if (e.key === "Escape") close.current(); else ref.current?.focus();
+    };
+    document.addEventListener("keydown", on, true); return () => document.removeEventListener("keydown", on, true);
+  }, []);
   return createPortal(
     <div className="ws"><div className="scrim2" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} className={"dlg2" + (narrow ? " narrow" : "")} role="dialog" aria-modal="true" aria-label={label} data-testid={testId} tabIndex={-1} {...attrs} onKeyDown={(e) => {

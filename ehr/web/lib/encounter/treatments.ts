@@ -36,8 +36,12 @@ export const details = (rows: Done[]): Detail[] => rows.map(({ code, eye, drug, 
 // What counts as naming a drug (the server's rule, backend/app/treatments.py _said): "unknown" or "not sure" is no answer.
 export const drugSaid = (v: string): string | null => /^[^\p{L}\p{N}]*(unknown( drug)?|not (known|recorded|said|sure|given|documented)|unsure|unclear|same|(don['’]?t|do not) (know|remember|recall)|can(['’]?t|not) (remember|recall)|none( given)?|no drug|nil|tbd|n[/.]?a)?[^\p{L}\p{N}]*$/iu.test(v) ? null : v.trim();
 export const drugsOpen = (rows: Done[]): number[] => rows.flatMap((r, i) => (NEEDS_DRUG.includes(r.code) && !r.drug ? [i] : []));
-export function drugOffers(r: Done, heard: string[] | undefined, past: Given[] | undefined): { drug: string; last?: string }[] {
-  const said = heard ?? [], last = past?.find((t) => t.eye === r.eye && t.drug && isInjection(t));
+export type Quote = { text: string; drugs: { drug: string; eyes: string[]; past: boolean; given?: boolean }[] };   // a dictated sentence that names a drug (backend treatments.drug_quotes)
+// The order only: a drug that was stopped, or given to the other eye, stands after the others. Every drug that was named stays a button, and the sentences are shown above them.
+const later = (drug: string, eye: string, quotes: Quote[]) => Math.min(9, ...quotes.flatMap((q) => q.drugs.filter((d) => d.drug === drug)
+  .map((d) => (d.past ? 4 : 0) + (d.eyes.length && !d.eyes.includes(eye) ? 2 : 0) + (d.given || /\btoday\b/i.test(q.text) ? 0 : 1))));
+export function drugOffers(r: Done, heard: string[] | undefined, past: Given[] | undefined, quotes: Quote[] = []): { drug: string; last?: string }[] {
+  const said = [...(heard ?? [])].sort((a, b) => later(a, r.eye, quotes) - later(b, r.eye, quotes)), last = past?.find((t) => t.eye === r.eye && t.drug && isInjection(t));
   return [...said.map((drug) => ({ drug })), ...(last && !said.includes(last.drug!) ? [{ drug: last.drug!, last: last.done_on }] : [])];
 }
 

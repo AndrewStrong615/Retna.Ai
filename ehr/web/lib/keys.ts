@@ -13,6 +13,9 @@ export function typingIn(t: EventTarget | null): boolean {
   return /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable || !!el.closest?.("[contenteditable=''],[contenteditable=true]");
 }
 
+/** A held key gives one answer: for the buttons of a dialog. */
+export const noRepeat = (e: { repeat: boolean; key: string; preventDefault: () => void }) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); };
+
 // An open modal dialog anywhere on the page (portals included).
 export const dialogOpen = () => typeof document !== "undefined" && !!document.querySelector("[aria-modal=true]");
 

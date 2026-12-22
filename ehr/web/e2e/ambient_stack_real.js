@@ -184,7 +184,7 @@ const FAKE_EARS = () => {
     // the conversation's words never go into a note made by /process: the server could not erase that one
     check(!await page.locator('[data-testid=more-again]').count() && /write into it/.test(await item.innerText()), 'a note from a conversation is not made again from the box: the words are written in by hand');
     await page.click('[data-testid=amb-dictate]'); await page.waitForSelector('[data-testid=from-recording]');
-    check(!await page.locator('[data-testid=structure]').count(), 'nor from the dictation panel, which says how: discard the recording first'); await page.click('[data-testid=amb-back]');
+    check(!await page.locator('[data-testid=structure]').count(), 'nor from the dictation panel'); check(!await page.locator('#tx').isEditable(), 'what was said in the conversation is not edited there either: corrections belong in the note'); await page.click('[data-testid=amb-back]');
     await page.waitForTimeout(1000); await page.goto(`${WEB}/visit?id=${K}&view=classic`); const again = page.locator('button.big:has-text("structure")'); await again.waitFor(); await page.waitForSelector('text=Draft note');
     check(await again.isDisabled(), 'nor on the old visit screen');
     await page.goto(`${WEB}/visit?id=${K}`); await page.waitForSelector('[data-testid=amb-withdraw]');
@@ -203,6 +203,14 @@ const FAKE_EARS = () => {
     await page.route('**/finalize', async (r) => { await r.fetch(); await r.abort(); }); await page.click('[data-testid=amb-stop]'); await page.waitForSelector('[data-testid=amb-retry]', { timeout: 20000 }); await page.unroute('**/finalize');
     await page.click('[data-testid=amb-retry]'); await page.waitForSelector('[data-testid=amb-retry]:has-text("Load saved version")'); await page.click('[data-testid=amb-retry]');
     await item.waitFor(); check(/timolol/.test(await item.innerText()) && !/Cornea/.test(await item.innerText()), 'the lost answer: the dictated words are asked about after loading');
+    // the recording is past its time (the worker closed it) and the visit is recorded again: the first conversation is not taken for the physician's own words
+    sql(`UPDATE ambient_sessions SET state = 'closed', snapshot = NULL WHERE encounter_id = '${N}'`);
+    await page.goto(`${WEB}/visit?id=${N}`); await page.waitForSelector('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=note]'); await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
+    await page.click('[data-testid=amb-speaker] button:has-text("Me")'); await page.evaluate(() => { window.__say = 'Macula flat OU. Assessment: cataract.'; }); await page.waitForTimeout(1300);
+    await page.click('[data-testid=amb-stop]'); await page.waitForSelector('[data-testid=amb-drafted]', { timeout: 20000 }); await page.waitForTimeout(1500);
+    check(!await item.count(), 'recorded again: the words of the first recording are not asked about');
+    await page.click('[data-testid=amb-discard]'); await page.click('[data-testid=amb-end-confirm]'); await page.waitForSelector('[data-testid=amb-ended]'); await page.waitForTimeout(1500); await page.click('[data-testid=amb-dictate]');
+    check(!/Cornea|Macula/.test(await page.inputValue('#tx')), 'and once that one is discarded no conversation is left in the box');
     const L = await visit();
     await page.goto(`${WEB}/visit?id=${L}`); await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
     await api('/auth/logout-all', { method: 'POST', token: prov }); await page.waitForURL('**/?ended=1**', { timeout: 9000 });

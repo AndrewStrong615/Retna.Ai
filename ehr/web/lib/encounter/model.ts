@@ -1,6 +1,7 @@
 // Shapes and pure helpers for the physician workspace. Types mirror what the production API returns today
 // (GET /encounters/{id}, POST /encounters/{id}/process); nothing here decides anything clinical: review items,
 // alerts, laterality and coding are all the server's. The few helpers below only format or compare what the chart holds.
+import type { Quote } from "./treatments";
 export type Code = { code: string; description: string; modifiers: string[] };
 /** What was dictated or typed after the note was made from `made` ("" = nothing): the added words when they follow it, else the whole changed text. */
 export function saidSince(transcript: string, made: string): string {
@@ -35,16 +36,16 @@ export type Note = {
   evidence: { field: string; quote: string }[]; orders: { kind: string; title: string; eye: string }[];
   medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
   billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
-  treatments?: { code: string; eye: string; drug: string | null; lot?: string | null }[] | null; drugs_heard?: string[];   // which drug each procedure used (treatments.ts)
   ambient?: { session_id: string };   // made from this recorded conversation
+  treatments?: { code: string; eye: string; drug: string | null; lot?: string | null }[] | null; drugs_heard?: string[]; drug_quotes?: Quote[];   // which drug each procedure used (treatments.ts)
 };
 /** The recording a draft was made from ("" = dictated or typed). Its words may only come back through that recording, never through a new note made
  *  from the dictation box: the server could not erase that one when the recording is discarded or consent is withdrawn. */
 export const recordingOf = (n?: { ambient?: { session_id?: string } } | null) => n?.ambient?.session_id ?? "";
-/** `made` for carry() when the note `was` is replaced by `next`: a conversation that replaces a dictated note (or one of another recording) holds none of
- *  that note's words, so all of them stay in the box and are asked about. */
+/** `made` for carry() when the note `was` is replaced by `next`: a conversation that replaces a dictated note holds none of that note's words, so all of
+ *  them stay in the box and are asked about. Words of another recording never do: only what was added to them is the physician's own. */
 export const madeUnder = (made: string, was: Parameters<typeof recordingOf>[0], next: Parameters<typeof recordingOf>[0]) =>
-  recordingOf(next) && recordingOf(next) !== recordingOf(was) ? "" : made;
+  recordingOf(next) && !recordingOf(was) ? "" : made;
 
 export const EXAM: [string, string, string][] = [
   ["lids", "Lids", "Anterior"], ["conjunctiva", "Conjunctiva", "Anterior"], ["cornea", "Cornea", "Anterior"],

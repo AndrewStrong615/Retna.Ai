@@ -672,6 +672,14 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   keeps the directions). Sign may be pressed while a drug answered there is still being saved (`savingAnswer`; `doSign` saves and has the server review first); any other edit still blocks.
   All questions appear at once, with the answer about the list (or after 5 s without it, then never late): when they came one by one, a press meant for a drug stopped a medication. A typed drug counts at Enter or when the field is left. One-line fields of the note are
   `Note.Line` (grow, never cut text off; Enter does nothing).
+  Signing window, scans and stops (2026-12-22, no migration, `components/encounter/SignScans.tsx`): today's unread scans stand IN the signing window (picture, words, their source), below the
+  questions; same list and same save as the page (`useReads`, handed over through `openReads`). "These are my reads" takes the words that stand there in full beside a loaded picture; words that need a
+  press of their own (exam findings always, unsure eye) are buttons, and Sign saves the ones pressed and says how many (`chosenReads`; one refused = nothing is signed). Tried and taken out: exam
+  findings counted as reads, and one button for all of them. "Macula flat" was stored for a scan just described as worse, and no list of scan words was ever complete. A scan of both eyes without
+  certain words is read on the page. The list is frozen at opening: words or pictures that change meanwhile are not taken. A medication list that comes late (over 0.3 s) ignores presses for 0.7 s.
+  Above the drug buttons stands the sentence that names the drug (`treatments.drug_quotes`); its `eyes` / `given` / `past` only SORT the buttons, never hide or choose. Every stop
+  keeps a press of its own: one button for all drops "the plan stops today" was built three times with ever stricter text rules and broken three times ("Stop timolol 0.25%" took the 0.5% off
+  too; "all changes begin next Monday" in the assessment). Do not bring it back. A signature that is waiting for reads is over as soon as anything else is pressed or the window is closed. A due follow-up nobody ticked is one line with its date and one button.
   Allergies said today (2026-12-22, `app/said_risks.py`): the drug checks read the chart only, so "Allergic to sulfa. Start acetazolamide" raised nothing. An allergy, asthma or COPD
   anyone names at the visit and the chart lacks now counts in every drug check (draft, check-meds, working draft, sign, ambient); the chart is not changed, signing makes a technician task to record
   the allergy. Call `said_risks.alerts(lists, masked transcript, meds)`, not `cds.alerts`, wherever a visit's drugs are checked. Known substances only (`KNOWN`). `tests/test_said_risks.py`.

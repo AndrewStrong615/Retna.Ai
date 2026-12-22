@@ -25,7 +25,7 @@ const NO_DX = 'at least one ICD-10 diagnosis is needed to bill (dictate an asses
   eq(reworded('Lens OU 2+ NS. Start prednisolone OD hourly.', A), '2+ NS. Start prednisolone OD hourly.', 'changed and added to: everything that is new is named');
   eq(reworded('Lens OD 1+ NS.', A), 'OD', 'one word changed'); eq(reworded('Lens 1+ NS.', A), '', 'one word taken out: nothing new'); eq(reworded('a a a', 'a a'), 'a', 'a repeated word');
   const R = (id) => ({ ambient: { session_id: id } });
-  eq(madeUnder(A, null, R('r1')), '', 'a conversation replaces a dictated note'); eq(madeUnder(A, R('r1'), R('r2')), '', 'or one of another recording');
+  eq(madeUnder(A, null, R('r1')), '', 'a conversation replaces a dictated note'); eq(madeUnder(A, R('r1'), R('r2')), A, 'another recording: the words of the first one do not stay');
   eq(madeUnder(A, R('r1'), R('r1')), A, 'the same recording again'); eq(madeUnder(A, R('r1'), {}), A, 'the recording was erased'); eq(madeUnder(A, null, {}), A, 'dictation after dictation');
   eq(carry(A, '', B), B + '\n' + A, 'a conversation replaces a dictated note: its dictation stays');
   eq(carry(A, A, B), B, 'nothing added: the box follows the note'); eq(carry(A + ' Start timolol.', A, B), B + '\nStart timolol.', 'a note made elsewhere: the added words stay');
@@ -200,6 +200,11 @@ check(billingRequirements(billing(Array.from({ length: 13 }, (_, i) => ({ code: 
   check(drugOffers(rows[0], ['bevacizumab (Avastin)'], past).length === 1, 'the same drug is offered once');
   check(['', ' ', 'unknown', 'Not sure.', 'n/a', "don't know", '--', 'don’t know', 'Can’t recall', 'not given', 'unclear?', 'same'].every((v) => drugSaid(v) === null), '"not sure" is no answer: the drug stays asked about, as the server sees it');
   check(drugSaid(' Eylea ') === 'Eylea' && drugSaid('nonesuch') === 'nonesuch' && drugSaid('アイリーア') === 'アイリーア', 'any name is an answer, in any script');
+  { const Q = (text, ...drugs) => ({ text, drugs: drugs.map(([drug, eyes, how]) => ({ drug, eyes, past: how === 'past', given: how === 'given' })) }), names = (eye, heard, q) => drugOffers({ ...rows[0], eye }, heard, [], q).map((o) => o.drug).join();
+    const switched = [Q('Switched the right eye from Avastin to Vabysmo.', ['Avastin', ['OD'], 'past'], ['Vabysmo', ['OD']]), Q('Eylea given left eye today.', ['Eylea', ['OS']])], heard = ['Avastin', 'Vabysmo', 'Eylea'];
+    check(names('OD', heard, switched) === 'Vabysmo,Eylea,Avastin' && names('OS', heard, switched) === 'Eylea,Vabysmo,Avastin', 'the drug that was stopped is never the first button, and the one for the other eye comes later; none is left out');
+    check(names('OD', ['Lucentis', 'Eylea'], [Q('Known from Lucentis OD.', ['Lucentis', ['OD']]), Q('Injected Eylea OD.', ['Eylea', ['OD'], 'given'])]) === 'Eylea,Lucentis', 'the one that was given comes before one that was only named');
+    check(names('OD', heard, []) === 'Avastin,Vabysmo,Eylea', 'without the sentences: in the order they were named'); }
   check(drugOffers(rows[0], undefined, undefined).length === 0, 'nothing known: nothing offered');
 }
 console.log(`ALL OK (readiness unit, ${n} checks)`);

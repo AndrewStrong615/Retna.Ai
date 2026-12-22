@@ -128,6 +128,7 @@ async function confirmAll(p) {
   await doc.setViewportSize({ width: 1440, height: 900 });
   await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor();
   check(await ask.locator('[aria-pressed=true]').count() === 0 && !/not said/.test(await doc.locator('[data-testid=sign-dialog]').innerText()), 'a dictated drug is offered, never chosen, and the window does not claim it was not said');
+  check(/“Injected Eylea OD today\.?”/.test(await doc.getByTestId('drug-quotes').evaluate((x) => [...x.querySelectorAll('q')].map((q) => `“${q.textContent}”`).join())), 'the sentence that names the drug stands above the buttons');
   await doc.keyboard.press('Tab'); check(await doc.evaluate(() => document.activeElement.dataset.testid) === 'confirm-sign', 'Sign is still the first Tab stop');
   await shot(doc, 'treatments_sign');
   const eylea = ask.locator('button', { hasText: 'aflibercept' }).first();
