@@ -28,7 +28,13 @@ const ANY: Words = {
   saved: { done: "Closed, with what was done.", waiting: "Kept here until the day you chose.", "not-done": "Closed as not done." },
   save: { done: "Mark done", waiting: "Keep waiting", "not-done": "Mark not done" },
 };
-const words = (kind?: string) => (kind === "referral" ? REF : ANY);
+// An order ends with a result (blood test, MRI, scan). A physician gets a task to read it, unless the box is unticked.
+const ORD: Words = {
+  ...ANY,
+  ask: { ...ANY.ask, done: "What was done, and what is the result?" },
+  hint: { ...ANY.hint, done: "e.g. ESR 80, CRP 40, report attached", waiting: "e.g. blood drawn today, result due on the 14th" },
+};
+const words = (kind?: string) => (kind === "referral" ? REF : kind === "order" ? ORD : ANY);
 
 export default function Tasks() {
   const [rows, setRows] = useState<any[]>([]);
@@ -42,7 +48,7 @@ export default function Tasks() {
     if (role() === "provider") return api("/imaging/unread").then((x) => { setUnread(x); setUnreadErr(""); }).catch((x) => setUnreadErr(errText(x)));
   });
   useEffect(() => void load(), []);
-  const [open, setOpen] = useState<{ id: string; kind: string; how: How; text: string; on: string; urgent: boolean; files: File[] } | null>(null);
+  const [open, setOpen] = useState<{ id: string; kind: string; how: How; text: string; on: string; urgent: boolean; files: File[]; result: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   // Every ending says what happened, and it stays on file (who, when, what). Waiting keeps the task here until a chosen day.
   const save = async () => {
@@ -51,27 +57,28 @@ export default function Tasks() {
     try {
       // page after page; one that is already stored is not stored twice, so after a failure the same form can simply be sent again
       if (open.how === "done") for (const f of open.files) await api(`/tasks/${open.id}/report`, { raw: f, type: f.type });
-      await api(`/tasks/${open.id}/done`, { body: { outcome: open.how, resolution: open.text, check_on: open.how === "waiting" ? open.on : undefined } });
-      setOpen(null); setMsg({ text: words(open.kind).saved[open.how] + (open.urgent && open.how === "waiting" && ASKED.includes(open.kind) && role() !== "provider" ? " It is urgent, so the physicians have been told." : ""), cls: "ok" });
+      await api(`/tasks/${open.id}/done`, { body: { outcome: open.how, resolution: open.text, check_on: open.how === "waiting" ? open.on : undefined, ...(open.kind === "order" && open.how === "done" && !open.result && !open.files.length && { result_to_read: false }) } });
+      setOpen(null); setMsg({ text: words(open.kind).saved[open.how] + (open.kind === "order" && open.how === "done" && open.result && role() !== "provider" ? " The result is on the physicians' list to read." : "") + (open.urgent && open.how === "waiting" && ASKED.includes(open.kind) && role() !== "provider" ? " It is urgent, so the physicians have been told." : ""), cls: "ok" });
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     await load();
     setBusy(false);
   };
   const today = ymd(new Date());
   const ahead = (days: number) => ymd(new Date(Date.now() + days * 864e5));
-  const start = (t: any, how: How) => setOpen({ id: t.task_id, kind: t.kind, how, text: open?.id === t.task_id ? open!.text : "", on: ahead(t.urgent ? 1 : 7), urgent: t.urgent, files: open?.id === t.task_id && open!.how === how ? open!.files : [] });   // the same form keeps its file input
+  const start = (t: any, how: How) => setOpen({ id: t.task_id, kind: t.kind, how, text: open?.id === t.task_id ? open!.text : "", on: ahead(t.urgent ? 1 : 7), urgent: t.urgent, files: open?.id === t.task_id && open!.how === how ? open!.files : [], result: open?.id === t.task_id ? open!.result : true });   // the same form keeps its file input
   const urgent = rows.some((t) => t.urgent);   // then the tasks come before the other lists: nobody should have to scroll to one
+  const toRead = (some: any[], title: string) => some.length > 0 && <section aria-label={title} data-testid="unread-images" style={{ marginBottom: 26 }}>
+        <h2>{title}</h2>
+        <p className="muted sm">Taken, sent or filed outside a visit, or left unread when their visit was signed. Each stays here until a physician records a read.</p>
+        <div className="qlist">{some.map((s) => (
+          <div key={s.study_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{KINDS[s.kind] ?? s.kind}</b> {EYE(s.eye)}
+            <div className="m"><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${s.patient_id}`)}>{s.last_name}, {s.first_name}</a> · {s.signed_visit ? `visit of ${day(s.signed_visit)}, signed without a read` : `filed ${day(s.created_at)}`}{s.read_outdated_at ? " · images changed after the read" : ""}{s.description ? ` · ${s.description}` : ""}{s.note ? `: ${s.note}` : ""}</div></div>
+            <div className="r">{s.urgent && <span className="pill bad">urgent</span>}<button className="primary mini" aria-label={`Read ${KINDS[s.kind] ?? s.kind} ${s.eye} of ${s.last_name}, ${s.first_name}`} onClick={() => go(`/imaging?id=${s.study_id}`)}>Read</button></div></div>))}</div>
+      </section>;
   const others = <>
       {desk && <FollowUps />}
       {unreadErr && <p className="bad" role="alert">Could not check for unread images: {unreadErr}</p>}
-      {unread.length > 0 && <section aria-labelledby="ur-h" data-testid="unread-images" style={{ marginBottom: 26 }}>
-        <h2 id="ur-h">Images and reports to read</h2>
-        <p className="muted sm">Taken, sent or filed outside a visit, or left unread when their visit was signed. Each stays here until a physician records a read.</p>
-        <div className="qlist">{unread.map((s) => (
-          <div key={s.study_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{KINDS[s.kind] ?? s.kind}</b> {EYE(s.eye)}
-            <div className="m"><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${s.patient_id}`)}>{s.last_name}, {s.first_name}</a> · {s.signed_visit ? `visit of ${day(s.signed_visit)}, signed without a read` : `filed ${day(s.created_at)}`}{s.read_outdated_at ? " · images changed after the read" : ""}{s.description ? ` · ${s.description}` : ""}{s.note ? `: ${s.note}` : ""}</div></div>
-            <div className="r"><button className="primary mini" aria-label={`Read ${KINDS[s.kind] ?? s.kind} ${s.eye} of ${s.last_name}, ${s.first_name}`} onClick={() => go(`/imaging?id=${s.study_id}`)}>Read</button></div></div>))}</div>
-      </section>}
+      {toRead(unread.filter((s) => !s.urgent), "Images and reports to read")}
   </>;
   const list = (
       <div className="qlist">
@@ -91,7 +98,8 @@ export default function Tasks() {
             {open?.id === t.task_id && <form style={{ flexBasis: "100%" }} className="row" onSubmit={(e) => { e.preventDefault(); void save(); }}>
               <label style={{ flex: "1 1 240px" }}>{words(t.kind).ask[open!.how]}<input key={open!.how} autoFocus required minLength={2} maxLength={500} value={open!.text} placeholder={words(t.kind).hint[open!.how]} onChange={(e) => setOpen({ ...open!, text: e.target.value })} /></label>
               {open!.how === "waiting" && <label>Check again on{open!.urgent ? " (within 7 days)" : ""}<input type="date" required min={today} max={ahead(open!.urgent ? 7 : 180)} value={open!.on} onChange={(e) => setOpen({ ...open!, on: e.target.value })} /></label>}
-              {open!.how === "done" && t.kind === "referral" && !DEMO && <label>The report itself (PDF or photos; check the name on it)<input type="file" multiple accept="application/pdf,image/jpeg,image/png" onChange={(e) => setOpen({ ...open!, files: Array.from(e.target.files ?? []) })} /></label>}
+              {open!.how === "done" && ["referral", "order"].includes(t.kind) && !DEMO && <label>The report itself (PDF or photos; check the name on it)<input type="file" multiple accept="application/pdf,image/jpeg,image/png" onChange={(e) => setOpen({ ...open!, files: Array.from(e.target.files ?? []) })} /></label>}
+              {open!.how === "done" && t.kind === "order" && role() !== "provider" && <label className="row"><input type="checkbox" checked={open!.result} onChange={(e) => setOpen({ ...open!, result: e.target.checked })} /> A physician still has to read the result (untick only if there is no result)</label>}
               <button className="primary mini" disabled={busy}>{busy ? "Saving..." : words(t.kind).save[open!.how]}</button>
               <button type="button" className="mini" onClick={() => setOpen(null)}>Back</button>
             </form>}
@@ -101,6 +109,7 @@ export default function Tasks() {
     <Shell crumb={<b>Tasks</b>}>
       <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length + unread.length} for you · made`} by signed visits and the system</div></div></div>
       <Msg m={msg} />
+      {toRead(unread.filter((s) => s.urgent), "Urgent: images and reports to read")}
       {/* keys: moving the lists keeps what is being typed in them */}
       {(urgent ? ["tasks", "others"] : ["others", "tasks"]).map((k) => k === "others" ? <div key={k}>{others}</div>
         : <div key={k} style={{ marginBottom: 26 }}>{!urgent && (desk || unread.length > 0) && <h2>Other tasks</h2>}{list}</div>)}

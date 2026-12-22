@@ -29,10 +29,15 @@ async function login(email) {   // secret read from the test database: another s
 (async () => {
   const [prov, provSecret] = await login('provider@demo.example');
   const [desk, secret] = await login('frontdesk@demo.example');
+  // a technician of its own: auth_real.js runs next and needs the demo technician never signed in
+  const TECH = `tasks-${crypto.randomBytes(3).toString('hex')}@demo.example`;
+  execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `INSERT INTO users (clinic_id, email, password_hash, role, full_name)
+    SELECT clinic_id, '${TECH}', password_hash, role, 'Tasks E2E' FROM users WHERE email = 'technician@demo.example'`]);
+  const [, techSecret] = await login(TECH);
   const last = 'Referral' + crypto.randomBytes(3).toString('hex');
   const p = await api('/patients?confirm_new=true', desk, { first_name: 'Test', last_name: last, dob: '1955-03-04', phone: '214-555-0143', insurance_payer_id: 'DEMO1', insurance_member_id: 'M1' });
   const e = await api('/encounters', prov, { patient_id: p.patient_id });
-  const n = await api(`/encounters/${e.encounter_id}/process`, prov, { transcript: 'Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: return 4 weeks. Refer to retina OD. Refer to cornea OD today.' });
+  const n = await api(`/encounters/${e.encounter_id}/process`, prov, { transcript: 'Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: return 4 weeks. Refer to retina OD. Refer to cornea OD today. Order ESR and CRP today.' });
   await api(`/encounters/${e.encounter_id}/sign`, prov, Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])));
   const state = (what = 'retina') => sql(`SELECT status, due_on, detail, resolution FROM tasks WHERE patient_id = '${p.patient_id}' AND kind = 'referral' AND title ILIKE '%${what}%'`)[0];
 
@@ -118,6 +123,26 @@ async function login(email) {   // secret read from the test database: another s
     await doc.getByRole('button', { name: 'Save read' }).click();
     await doc.getByText('Read recorded.').waitFor();
     check(!(await api('/imaging/unread', prov)).some((s) => s.patient_id === p.patient_id), 'read: off the list');
+
+    // the technician: a blood test that is back reaches the physician as an urgent task, not only as a closed order
+    const tech = await (await browser.newContext({ viewport: { width: 1366, height: 900 } })).newPage();
+    tech.on('pageerror', (x) => errs.push(x.message));
+    await tech.goto(WEB + '/');
+    await tech.fill('input[autocomplete=username]', TECH);
+    await tech.fill('input[type=password]', PASSWORD);
+    await tech.click('button:has-text("Continue")');
+    await tech.fill('input[autocomplete=one-time-code]', await freshCode(techSecret));
+    await tech.click('button:has-text("Sign in")');
+    await tech.waitForFunction(() => location.pathname !== '/');
+    await tech.goto(WEB + '/tasks');
+    const lab = tech.locator('.li', { hasText: last }).filter({ hasText: 'ESR' });
+    await lab.getByRole('button', { name: /^Done…/ }).click();
+    await lab.getByLabel('What was done, and what is the result?').fill('ESR 80, CRP 40');
+    check(await lab.getByRole('checkbox').isChecked(), 'a physician reads the result unless somebody says there is none');
+    await tech.screenshot({ path: `${SHOTS}/tasks_6_order.png` });
+    await lab.getByRole('button', { name: 'Mark done' }).click();
+    await tech.getByText("The result is on the physicians' list to read.").waitFor();
+    check((await api('/tasks', prov)).some((t) => t.patient_id === p.patient_id && t.urgent && t.title.startsWith('Read the result') && t.detail.includes('ESR 80, CRP 40')), 'the urgent result is an urgent task for the physicians');
 
     await page.goto(WEB + '/patient?id=' + p.patient_id);
     await page.getByText('Patient declined').waitFor();

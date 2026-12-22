@@ -1181,6 +1181,7 @@ class TaskDone(BaseModel):
     resolution: required_text(2, 500)
     outcome: Literal["done", "waiting", "not-done"] = "done"
     check_on: dt.date | None = None     # waiting only: when somebody must look again
+    result_to_read: bool = True         # an order that is done: False = nothing a physician still has to read
 
 
 @app.post("/tasks/{task_id}/done")
@@ -1190,6 +1191,8 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     done goes back to the physicians, and so does a clinical question (an overridden alert): nobody else would tell them.
     A referral is done when its report is back, not when it was sent: a physician then gets the task to read it, unless the
     report itself was filed (/tasks/{id}/report), which is on their unread list until it is read.
+    An order that is done has a result (blood test, MRI, scan), so a physician gets the task to read it too, urgent if the order was,
+    unless its report was filed or the person closing it says there is nothing left to read (`result_to_read`; kept on file).
     They are also told when something urgent is put on hold, or something is put off again after LONG_WAIT_DAYS."""
     if (body.outcome == "waiting") != (body.check_on is not None):
         raise HTTPException(422, "check_on goes with outcome 'waiting', and only with it")
@@ -1197,6 +1200,10 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     if body.check_on and not -1 <= (body.check_on - db.today(conn)).days <= WAIT_DAYS:
         raise HTTPException(422, f"check_on must be from today to {WAIT_DAYS} days ahead")
     said = " ".join(body.resolution.split())   # one line, so a note cannot look like somebody else's dated entry
+    if not body.result_to_read:
+        if body.outcome != "done":
+            raise HTTPException(422, "result_to_read goes with outcome 'done'")
+        said += " (closed as: no result left to read)"
     mine = "WHERE task_id = %s AND status = 'open' AND (role = %s OR %s = 'admin') RETURNING *"
     key = (task_id, user["role"], user["role"])
     # the study before the task, as removing a page does: a report cannot disappear while its referral is being closed
@@ -1210,6 +1217,8 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
                          ("done" if body.outcome == "done" else "cancelled", user["sub"], said, *key)).fetchone()
     if not t:
         raise HTTPException(409, "task not found, not yours, or already done")
+    if not body.result_to_read and t["kind"] != "order":
+        raise HTTPException(422, "result_to_read is for orders")   # rolls the closing back
     waiting = body.outcome == "waiting"
     if waiting and t["urgent"] and (body.check_on - db.today(conn)).days > URGENT_WAIT_DAYS:
         raise HTTPException(422, f"this is urgent: look again within {URGENT_WAIT_DAYS} days")   # rolls the update back
@@ -1221,20 +1230,23 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     long = waiting and dt.datetime.now(dt.timezone.utc) - t["created_at"] > dt.timedelta(days=LONG_WAIT_DAYS)
     held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical")
     title = "Still waiting" if held else ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
-             {"not-done": "Not done"} if t["kind"] in ("order", "rx", "clinical") else {}).get(body.outcome)
+             {"done": "Read the result" if body.result_to_read else None, "not-done": "Not done"} if t["kind"] == "order" else
+             {"not-done": "Not done"} if t["kind"] in ("rx", "clinical") else {}).get(body.outcome)
     if t["report_study_id"]:
         imaging.sweep(conn)   # an upload cut off long ago must not hold the referral open for good
     pages = {r["status"] for r in conn.execute("SELECT status FROM imaging_instances WHERE study_id = %s", (t["report_study_id"],)).fetchall()}
     if body.outcome == "done" and "uploading" in pages:
         raise HTTPException(409, imaging.STILL_STORING)   # rolls the closing back
     filed = body.outcome == "done" and "stored" in pages
+    if filed and not body.result_to_read:
+        raise HTTPException(409, "a report is filed with this order, and a physician still has to read it")
     if title and t["role"] != "provider" and not filed:
         who = conn.execute("SELECT (SELECT full_name FROM users WHERE user_id = %s) AS closer, (SELECT u.full_name FROM encounters "
                            "e JOIN users u ON u.user_id = e.provider_id WHERE e.encounter_id = %s) AS physician",
                            (user["sub"], t["encounter_id"])).fetchone()
         _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"{title}: {t['title']}", t["eye"], "provider",
               detail=f"{said} ({f'put on hold until {body.check_on}' if waiting else 'closed'} by {who['closer']}" + (f"; visit of {who['physician']}" if who["physician"] else "") +
-                     ")\nDecide whether the patient needs something else.", urgent=t["urgent"] and body.outcome != "done")
+                     ")\nDecide whether the patient needs something else.", urgent=t["urgent"])
     return t
 
 
