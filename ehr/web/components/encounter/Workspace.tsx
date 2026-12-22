@@ -116,7 +116,7 @@ function Inner({ id }: { id: string }) {
       {!draft && enc.status !== "cancelled" && w.open && before}
       {w.open && <NoteColumn w={w} />}
       {/* always the same place in the tree, so making the note or signing it never loads the scans again */}
-      <EncounterImaging key="scans" patientId={enc.patient_id} encounterId={enc.encounter_id} note={w.note} editable={w.editable} />
+      <EncounterImaging key="scans" patientId={enc.patient_id} encounterId={enc.encounter_id} note={w.note} editable={w.editable} transcript={w.transcript} amended={w.enc.notes?.length} />
       {(draft ? !mid : !w.open) && before}
     </div>);
   return (

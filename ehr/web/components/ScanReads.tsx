@@ -24,7 +24,8 @@ const kind = (k: string) => KINDS[k] ?? k;
 // forget it. Gone with the page (every page of this app is its own load, sign-out included).
 //   text = typed or picked (undefined: the offered words stand there); from = picked with a button, not edited since
 //   revision = the set of pictures the words in the box were first shown for; old = the set the server said has changed since
-type Kept = { text?: string; from?: string; revision?: number; old?: number; refused?: string; name?: string };
+//   sent = the words of a save that was refused, typed or not; visit = the visit they belong to
+type Kept = { text?: string; from?: string; revision?: number; old?: number; refused?: string; sent?: string; name?: string; visit?: string };
 const kept = new Map<string, Kept>();
 const done = new Map<string, number>();          // saved here, for this set of pictures: gone from the list even when the list cannot be fetched again
 let saving = false;
@@ -50,22 +51,22 @@ export function useScanWords(encounterId: string, on: boolean, again?: unknown) 
   return { w: w?.encounter_id === encounterId ? w : null, err, load };
 }
 
-/** stale = a newer note is being made, or the words are not those of the note on the screen: only what the physician typed may be saved. */
+/** stale = why the dictated words are not those of the note on the screen right now ("" = they are): then only what the physician typed may be saved. */
 export function ScanReads({ words, studies, encounterId, live, treated, reload, late, stale }: { words: Scans; studies: any[]; encounterId: string;
-  live?: Record<string, any>; treated?: string[]; reload: () => Promise<unknown>; late?: boolean; stale?: boolean }) {
+  live?: Record<string, any>; treated?: string[]; reload: () => Promise<unknown>; late?: boolean; stale?: string }) {
   const { urls, get } = useLinks();
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const [seen, setSeen] = useState<Record<string, boolean>>({});        // instance id -> its picture is on the screen (false: it could not be loaded)
   const [busy, setBusy] = useState(false), [msg, setMsg] = useState("");
-  const put = (id: string, x: Partial<Kept>) => { kept.set(id, { ...kept.get(id), ...x }); redraw(); };
+  const put = (id: string, x: Partial<Kept>) => { kept.set(id, { ...kept.get(id), visit: encounterId, ...x }); redraw(); };
   const rows = inOrder(words.studies.map((w) => ({ ...w, study: studies.find((s) => s.study_id === w.study_id) })).filter((r) => r.study && r.study.read_status === "none" && stored(r.study).length && done.get(r.study_id) !== r.study.image_revision), treated ?? words.treated)
     .map((r) => {
-      const o = stale ? { text: "", from: "", chips: [], note: "" } : offer(r, live, words.mine), k = kept.get(r.study_id) ?? {}, imgs = stored(r.study);
+      const o = stale ? { text: "", from: "", chips: [], note: "" } : offer(r, live, words.mine), chips = [...(o.text ? [{ from: o.from, text: o.text }] : []), ...o.chips], k = kept.get(r.study_id) ?? {}, imgs = stored(r.study);
       // a picked button whose words are no longer offered (the finding was corrected since): the box goes back to what is offered now
-      const gone = k.from !== undefined && k.text !== o.text && !o.chips.some((c) => c.text === k.text);
+      const gone = k.from !== undefined && k.text !== o.text && !chips.some((c) => c.text === k.text);
       const text = gone ? o.text : k.text ?? o.text;
       const eyes = [...new Set<string>(imgs.map((i: any) => i.laterality))].sort();
-      return { ...r, key: r.study_id, name: `${kind(r.kind)} ${r.eye}`, o, k, imgs, gone, text, now: r.study.image_revision,
+      return { ...r, chips, key: r.study_id, name: `${kind(r.kind)} ${r.eye}`, o, k, imgs, gone, text, now: r.study.image_revision,
         pairs: eyes.map((eye) => ({ eye, imgs: imgs.filter((i: any) => i.laterality === eye), prior: lastTime<any>(studies, r.study, eye, words.date_of_service) })),
         more: ["failed", "uploading"].map((st) => [st, r.study.instances.filter((i: any) => i.status === st).length] as const).filter(([, n]) => n),
         viewer: imgs.some((i: any) => urls[i.instance_id] && !urls[i.instance_id].error && !urls[i.instance_id].view_url),
@@ -73,20 +74,22 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
         shown: imgs.every((i: any) => seen[i.instance_id]), broken: imgs.some((i: any) => seen[i.instance_id] === false) };
     });
   // words now stand in a box: they belong to the pictures shown with them
-  useEffect(() => { for (const r of rows) { const k = kept.get(r.key); if (r.text.trim() ? k?.revision === undefined : k?.revision !== undefined && k.text === undefined) kept.set(r.key, { ...k, name: r.name, revision: r.text.trim() ? r.now : undefined }); } });
+  useEffect(() => { for (const r of rows) { const k = kept.get(r.key); if (r.text.trim() ? k?.revision === undefined : k?.revision === r.now && k?.text === undefined) kept.set(r.key, { ...k, name: r.name, visit: encounterId, revision: r.text.trim() ? r.now : undefined }); } });
   const ready = rows.filter((r) => !r.viewer && r.shown && r.text.trim() && !r.moved);
   const waiting = rows.filter((r) => !r.viewer && r.text.trim() && !r.moved && !r.shown), broken = waiting.filter((r) => r.broken).length, loading = waiting.length - broken;
   const empty = rows.filter((r) => r.viewer || !r.text.trim()).length;
   // typed or refused, and no longer in the list (someone else read it, its picture was taken away, the visit changed): said below, with the words, which would vanish with the box
-  const lost = words.studies.length || studies.length ? [...kept.entries()].filter(([id, k]) => (k.refused || typed(k)) && studies.some((s) => s.study_id === id && s.encounter_id === encounterId) && !rows.some((r) => r.key === id)) : [];
-  const Lost = lost.map(([id, k]) => <p key={id} className="bad sm" role="alert" data-testid="scan-lost">{k.name}: {k.refused || "This scan no longer waits for a read."} Your words were: “{k.text}” <button onClick={() => { kept.delete(id); redraw(); }}>OK</button></p>);
+  const lost = words.studies.length || studies.length ? [...kept.entries()].filter(([id, k]) => (k.refused || typed(k)) && k.visit === encounterId && !rows.some((r) => r.key === id)).map(([id, k]) => ({ id, k, words: k.text ?? k.sent ?? "", s: studies.find((s) => s.study_id === id) })) : [];
+  const landed = lost.filter((x) => x.s?.read_status === "current" && x.s.interpretation === x.words.trim());      // the answer was lost, but the read on file is exactly these words
+  useEffect(() => { for (const x of landed) kept.delete(x.id); if (landed.length) redraw(); });
+  const Lost = lost.filter((x) => !landed.includes(x)).map(({ id, k, words, s }) => <p key={id} className="bad sm" role="alert" data-testid="scan-lost">{k.name}: {s?.read_status === "current" ? "Not saved: a read was recorded meanwhile." : s && s.encounter_id === encounterId && !stored(s).length ? "Not saved: this scan has no picture any more." : k.refused || "Not saved: this scan is no longer on this visit."} Your words were: “{words}” <button onClick={() => { kept.delete(id); redraw(); }}>OK</button></p>);
   if (!rows.length) return msg || lost.length ? <div className="scans">{msg && <p className="ok sm" role="status" data-testid="scan-msg">{msg}</p>}{Lost}</div> : null;
 
   async function save() {
     if (busy || !ready.length) return;
     setBusy(true); saving = true; setMsg("");
     let n = 0;
-    const ok = (r: (typeof rows)[number]) => { n++; kept.delete(r.key); done.set(r.key, r.now); };
+    const ok = (r: (typeof rows)[number]) => { n++; kept.delete(r.key); done.set(r.key, r.now); unreadScans.set(encounterId, Math.max(0, (unreadScans.get(encounterId) ?? 1) - 1)); };
     // one request per scan, each for exactly the pictures and the words on the screen when the button was pressed
     for (const r of ready) {
       const text = r.text.trim();
@@ -101,12 +104,14 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
           if (fault) refused = now ? "Not saved: the server had a problem. Press save again." : "No answer from the server, so it is not known whether this read was saved. Press save again: it is never saved twice.";
         }
         // the words stay in the box; the pictures that changed are looked at again (revision: the one these words were chosen for)
-        kept.set(r.key, { ...r.k, text, from: r.gone ? undefined : r.k.from, revision: changed ? -1 : r.now, old: changed ? r.now : undefined, name: r.name, refused: changed ? "" : refused });
+        // dictated words nobody typed stay dictated words: a newer dictation replaces them
+        kept.set(r.key, { ...r.k, ...(r.gone ? { text: undefined, from: undefined } : {}), sent: text, visit: encounterId, revision: changed ? -1 : r.now, old: changed ? r.now : undefined, name: r.name, refused: changed ? "" : refused });
       }
     }
     setMsg(n ? `${plural(n, "read")} saved.` : "");
-    await reload();
-    setBusy(false); saving = false;
+    saving = false; window.dispatchEvent(new Event(SCANS_CHANGED));
+    await Promise.race([reload(), new Promise((ok) => setTimeout(ok, 8000))]);      // a list that never answers must not keep the boxes closed
+    setBusy(false);
   }
   return (
     <div className="scans" data-testid="scan-reads">
@@ -116,8 +121,9 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
           {r.pairs.map(({ eye, imgs, prior }) => (
             <div key={eye} className="pair">
               {!["OD", "OS", "OU"].includes(eye) ? <div className="nopic">The eye of this picture is not recorded, so no earlier one is shown beside it.</div> : prior ? <div data-testid="scan-prior"><div className="cap">Last time · {studyDate(prior.s)}{eye !== r.eye && <> <EyeTag eye={eye} /></>}</div>{prior.imgs.slice(0, eye === "OU" ? 2 : Math.max(1, imgs.length)).map((i: any) => <div key={i.instance_id}>{i.laterality !== eye && <EyeTag eye={i.laterality} />}<ImageTile i={i} urls={urls} get={get} lean /></div>)}
-                {prior.imgs.length > (eye === "OU" ? 2 : imgs.length) && <p className="then"><a href={link(`/imaging?id=${prior.s.study_id}`)} target="_blank" rel="noreferrer">All {prior.imgs.length} pictures of that day</a></p>}
-                {prior.s.read_status === "current" && prior.s.interpretation && <p className="then">{prior.s.interpretation}</p>}</div>
+                {prior.imgs.length > (eye === "OU" ? 2 : imgs.length) && prior.all.map((s: any) => <p key={s.study_id} className="then"><a href={link(`/imaging?id=${s.study_id}`)} target="_blank" rel="noreferrer">All pictures of that day{prior.all.length > 1 ? ` (${s.eye})` : ""}</a></p>)}
+                {prior.all.filter((s: any) => s.read_status === "current" && s.interpretation).map((s: any) => <p key={s.study_id} className="then">{(prior.all.length > 1 || s.eye !== eye) && <><EyeTag eye={s.eye} /> </>}{s.interpretation}</p>)}
+                {prior.newer && <p className="then warn">A scan without a date was filed after this one.</p>}</div>
                 : <div className="nopic">No earlier {kind(r.kind)} of {eye === "OD" || eye === "OS" ? "this eye" : "either eye"}.</div>}
               <div data-testid="scan-today"><div className="cap now">This visit · {studyDate(r.study)}{eye !== r.eye && <> <EyeTag eye={eye} /></>}</div>{imgs.map((i: any) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} lean onShown={(ok) => setSeen((s) => (s[i.instance_id] === ok ? s : { ...s, [i.instance_id]: ok }))} />)}</div>
             </div>))}
@@ -127,7 +133,7 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
               <textarea rows={1} maxLength={2000} value={r.text} disabled={busy} aria-label={`Your read: ${r.name}`} onChange={(e) => put(r.key, { text: e.target.value, from: undefined, refused: "", name: r.name })} placeholder="Say it in your dictation, or type it here" data-testid="scan-text" /></label>
             {r.gone && <p className="warn sm">The words you picked are no longer in the note. Choose again.</p>}
             {r.o.note && r.text === r.o.text && <p className="warn sm">{r.o.note}</p>}
-            {r.o.chips.filter((c) => c.text !== r.text).map((c) => <button key={c.from + c.text} className="offer" disabled={busy} onClick={() => put(r.key, { text: c.text, from: c.from, refused: "", name: r.name })}><span className="from">{c.from}</span> {c.text}</button>)}</>}
+            {r.chips.filter((c) => c.text !== r.text).map((c) => <button key={c.from + c.text} className="offer" disabled={busy} onClick={() => put(r.key, { text: c.text, from: c.from, refused: "", name: r.name })}><span className="from">{c.from}</span> {c.text}</button>)}</>}
           {r.moved && <p className="bad sm" role="alert">{r.k.revision === -1 ? "Not saved: the" : "The"} pictures of this scan changed while you were reading. {r.k.old === r.now ? <>The new ones could not be loaded. <button onClick={() => void reload()} disabled={busy}>Try again</button></>
             : <>These are the new ones. {r.shown && <button onClick={() => put(r.key, { revision: r.now })} disabled={busy}>I looked at the new pictures</button>}</>}</p>}
           {r.k.refused && <p className="bad sm" role="alert">{r.k.refused}</p>}
@@ -136,7 +142,7 @@ export function ScanReads({ words, studies, encounterId, live, treated, reload, 
       <div className="savebar">
         <button className="primary" onClick={save} disabled={busy || !ready.length} data-testid="save-reads">{busy ? "Saving…" : ready.length ? `Save ${plural(ready.length, "read")}` : "Save reads"}</button>
         <span className="muted sm" role="status" data-testid="scan-msg">{msg && <b className="ok">{msg} </b>}{loading > 0 ? "Pictures are still loading. " : ""}{broken > 0 ? "A picture could not be loaded, so its scan cannot be saved here. " : ""}
-          {stale ? "The note is being made again; your new words appear here with it. " : ready.length || waiting.length ? "" : "Nothing to save yet. "}A saved read cannot be edited{late ? ", gets today's date and does not change the signed note" : ""}.
+          {stale ? stale + " " : ready.length || waiting.length ? "" : "Nothing to save yet. "}A saved read cannot be edited{late ? ", gets today's date and does not change the signed note" : ""}.
           {empty > 0 && ready.length > 0 ? ` ${plural(empty, "scan")} without words ${empty === 1 ? "stays" : "stay"} unread.` : ""}</span>
       </div>
     </div>);

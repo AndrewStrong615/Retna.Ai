@@ -154,7 +154,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await box(page, qL).fill('Trace fluid, typed');
   await api(`/imaging/${qL}`, { method: 'PUT', token: other, body: { interpretation: 'also elsewhere', image_revision: (await api(`/imaging/${qL}`, { token: other })).image_revision } });
   await back(page); await page.getByTestId('scan-lost').filter({ hasText: 'OS' }).waitFor();
-  check(/no longer waits for a read[^]*“Trace fluid, typed”/.test(await page.getByTestId('scan-lost').filter({ hasText: 'OS' }).innerText()), 'read elsewhere before the press: the typed words are still on the page');
+  check(/Not saved: a read was recorded meanwhile[^]*“Trace fluid, typed”/.test(await page.getByTestId('scan-lost').filter({ hasText: 'OS' }).innerText()), 'read elsewhere before the press: the typed words are still on the page');
   // the J / K keys ask before typed words are lost
   await page.locator('h1').first().click();
   const keyAsked = new Promise((ok) => page.once('dialog', (x) => { ok(x.message()); void x.dismiss(); }));
@@ -175,6 +175,24 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   check(true, 'while the note is made again the old words are gone and nothing can be saved');
   await page.waitForFunction((x) => /dry/.test(document.querySelector(`[data-study="${x}"] textarea`)?.value ?? ''), zL);
   await page.unroute('**/scan-words');
+  // a save that failed does not turn dictated words into typed ones: the next dictation still replaces them
+  const again = async (text) => { await t2.fill(text); await page.click('[data-testid=structure]'); };
+  await page.route(`**/api/imaging/${zL}`, (x) => x.request().method() === 'PUT' ? x.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"boom"}' }) : x.continue());
+  await save(page).click(); await card(page, zL).getByText('the server had a problem').waitFor();
+  await page.unroute(`**/api/imaging/${zL}`);
+  await again('OCT macula left eye trace edema. Assessment: wet AMD OS.');
+  await page.waitForFunction((x) => /trace edema/.test(document.querySelector(`[data-study="${x}"] textarea`)?.value ?? ''), zL);
+  check(true, 'a failed save, then dictated again: the new words stand in the box');
+  await page.route('**/process', (x) => x.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"down"}' }));
+  await again('OCT macula left eye dry. Assessment: wet AMD OS.');
+  await page.getByText('The dictation has changed since the note was made').waitFor();
+  check(await box(page, zL).inputValue() === '' && await save(page).isDisabled(), 'the note could not be made again: the old words cannot be saved');
+  await page.unroute('**/process');
+  await box(page, zL).fill('typed');
+  await again('OCT macula left eye dry. Assessment: wet AMD OS.');
+  await card(page, zL).locator('button.offer', { hasText: 'dry' }).waitFor();
+  check(await box(page, zL).inputValue() === 'typed', 'typed words stay, and what was dictated is offered beside them');
+  await card(page, zL).locator('button.offer', { hasText: 'OCT macula left eye dry' }).click();
   // the server saves, and its answer is lost on the way
   await page.route(`**/api/imaging/${zL}`, async (x) => { if (x.request().method() !== 'PUT') return x.continue(); await x.fetch(); await x.abort(); });
   await save(page).click(); await page.getByText('1 read saved.').waitFor();
@@ -182,6 +200,11 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await page.unroute(`**/api/imaging/${zL}`);
 
   // ---- 3e. the signing window says what is not read, and leads there
+  const E9 = await visit(), cL = await scan('oct_macula', 'OS', E9);
+  await page.goto(`${WEB}/visit?id=${E9}`); await pictures(page, cL);
+  await box(page, cL).fill('typed'); await page.getByTestId('cancel-open').click();
+  check(/not saved will be lost/.test(await page.getByTestId('cancel-visit').innerText()), 'cancelling the visit says that typed words are lost');
+  await box(page, cL).fill('');
   const E8 = await visit();
   const sL = await scan('oct_macula', 'OS', E8);
   await page.goto(`${WEB}/visit?id=${E8}`); await pictures(page, sL);

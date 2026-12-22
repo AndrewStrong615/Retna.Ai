@@ -16,7 +16,7 @@ import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, studyKey, useLinks } fro
 
 const EYE_ORDER: Record<string, number> = { OD: 0, OS: 1, OU: 2 };
 
-export function EncounterImaging({ patientId, encounterId, note, editable }: { patientId: string; encounterId: string; note?: Note | null; editable?: boolean }) {
+export function EncounterImaging({ patientId, encounterId, note, editable, transcript = "", amended }: { patientId: string; encounterId: string; note?: Note | null; editable?: boolean; transcript?: string; amended?: number }) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState("");
   const [cmp, setCmp] = useState<any[] | null>(null);
@@ -33,7 +33,13 @@ export function EncounterImaging({ patientId, encounterId, note, editable }: { p
     setD(null); setErr(""); void load();
     return () => { seq.current++; };
   }, [patientId]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const { w, err: werr, load: loadWords } = useScanWords(encounterId, !DEMO && role() === "provider", `${note?.draft_version ?? ""}${editable}`);
+  const { w, err: werr, load: loadWords } = useScanWords(encounterId, !DEMO && role() === "provider", `${note?.draft_version ?? ""}${editable}${amended}`);
+  // the dictation the note on the screen was made from: once it says something else (dictated more, or making the note again failed), the old words are not offered
+  const from = useRef({ version: undefined as unknown, text: "" });
+  if (note && from.current.version !== note.draft_version) from.current = { version: note.draft_version, text: transcript };
+  const stale = !note || !w || ["signed", "billed", "cancelled"].includes(w.status) ? "" : !editable ? "The note is being made or signed; the words about these scans come back with it."
+    : transcript.trim() !== from.current.text.trim() ? "The dictation has changed since the note was made. Make the note again to use its words here, or type them."
+    : (note.draft_version ?? null) !== w.draft_version ? werr ? "The words about these scans could not be loaded. Try again, or type them." : "Loading the words about these scans." : "";
   const reload = () => Promise.all([load(), loadWords()]);
   useReturn(() => { if (!DEMO) void reload(); });   // the technician may have added a scan meanwhile
   if (DEMO) return <section className="imaging"><h2>Imaging</h2><p className="muted">Imaging needs the real server; it is not part of the browser demo.</p></section>;
@@ -53,9 +59,9 @@ export function EncounterImaging({ patientId, encounterId, note, editable }: { p
     <section className="imaging" id="scans" aria-label="Imaging" data-testid="imaging">
       <div className="sechead"><h2>Imaging</h2><span className="muted small">{d ? `${studies.length} stud${studies.length === 1 ? "y" : "ies"}${today ? ` · ${today} this visit` : ""}` : ""}</span></div>
       {err && <p className="bad" role="alert">{err}</p>}
-      {werr && <p className="bad" role="alert">Your dictated words could not be loaded for the scans: {werr}</p>}
+      {werr && <p className="bad" role="alert">Your dictated words could not be loaded for the scans: {werr} <button onClick={() => void loadWords()}>Try again</button></p>}
       {d && w && <ScanReads words={w} studies={d.studies} encounterId={encounterId} live={editable && note ? note.findings : undefined} treated={treated} reload={reload}
-        stale={!!note && !["signed", "billed", "cancelled"].includes(w.status) && (!editable || (note.draft_version ?? null) !== w.draft_version)} late={["signed", "billed"].includes(w.status)} />}
+        stale={stale} late={["signed", "billed"].includes(w.status)} />}
       {!d && !err && <p className="muted">Loading…</p>}
       {d && studies.length === 0 && <p className="muted" data-testid="no-imaging">No imaging studies on file for this patient.</p>}
       {rows.map((list) => { const cur = list[0], earlier = list.slice(1), p = imgs(cur).length ? priorWithImages(list, cur) : null;

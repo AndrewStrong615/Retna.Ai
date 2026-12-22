@@ -143,11 +143,11 @@ jobs:
           - { group: front desk and money, scripts: recalls_real.js followups_real.js tasks_real.js unsigned_real.js intake_real.js arrivals_real.js claims_real.js payments_real.js }
           - { group: records, scripts: imaging_real.js privacy_real.js access_real.js }
           # the physician workspace is switched on for these test builds only
-          - { group: workspace, workspace: '1', scripts: encounter_real.js }
+          - { group: workspace, workspace: '1', scripts: encounter_real.js scans_real.js }
           - { group: workspace signing, workspace: '1', scripts: encounter_readiness_real.js encounter_a11y.js nextcard_real.js worklist_race_real.js }
           - { group: workspace drafts, workspace: '1', scripts: encounter_combined.js }
           # so is the listening mode: the real API, then a server that has it off, then the page's own stand-in
-          - { group: listening, workspace: '1', ambient: '1', api: '1', scripts: ambient_stack_real.js chart_real.js treatments_real.js scans_real.js }
+          - { group: listening, workspace: '1', ambient: '1', api: '1', scripts: ambient_stack_real.js chart_real.js treatments_real.js }
           - { group: listening off, workspace: '1', ambient: '1', scripts: ambient_http_contract.js }
           - { group: listening screen, workspace: '1', ambient: '1', adapter: test-mock, scripts: ambient_real.js }
     services:

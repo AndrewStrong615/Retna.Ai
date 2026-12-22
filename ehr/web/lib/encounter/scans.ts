@@ -30,15 +30,15 @@ type Pic = { status: string; laterality: string }; type Study = { study_id: stri
 const day = (s: Study) => String(s.study_at ?? s.study_local ?? s.created_at).slice(0, 10), dated = (s: Study) => !!(s.study_at ?? s.study_local);
 /** The pictures of the last day before this visit with a scan of the same kind and eye: by the eye of each PICTURE, so an earlier study filed for
  *  both eyes counts too. A scan with a recorded date goes before one without. `visitDay` and not the camera's date of today's scan, which may be
- *  wrong. null when the eye is not recorded: a picture of the other eye must never stand beside it. */
-export function lastTime<S extends Study>(studies: S[], today: S, eye: string, visitDay: string): { s: S; imgs: S["instances"] } | null {
+ *  wrong. newer = a scan without a date was filed after it, so it may not be the last. null when the eye is not recorded: a picture of the other eye must never stand beside it. */
+export function lastTime<S extends Study>(studies: S[], today: S, eye: string, visitDay: string): { s: S; all: S[]; imgs: S["instances"]; newer: boolean } | null {
   if (!EYES.includes(eye)) return null;
   const fits = (i: Pic) => i.status === "stored" && (i.laterality === eye || (eye === "OU" ? EYES.includes(i.laterality) : i.laterality === "OU"));
   const all = studies.filter((s) => s.kind === today.kind && s.study_id !== today.study_id && s.encounter_id !== (today.encounter_id ?? "") && day(s) < visitDay && s.instances.some(fits))
     .sort((a, b) => +dated(b) - +dated(a) || day(b).localeCompare(day(a)));
   const same = all.filter((s) => dated(s) === dated(all[0]) && day(s) === day(all[0]));      // right and left eye are often two studies of one day
   const exact = same.filter((s) => s.instances.some((i) => i.status === "stored" && i.laterality === eye)), use = exact.length ? exact : same;
-  return use.length ? { s: use[0], imgs: use.flatMap((s) => s.instances.filter(fits)) } : null;
+  return use.length ? { s: use[0], all: use, newer: dated(use[0]) && all.some((s) => !dated(s) && day(s) > day(use[0])), imgs: use.flatMap((s) => s.instances.filter(fits)) } : null;
 }
 
 const KIND_ORDER = ["oct_macula", "oct_nerve", "visual_field", "fundus_photo"], EYES = ["OD", "OS", "OU"];
