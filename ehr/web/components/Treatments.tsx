@@ -14,9 +14,10 @@ export const setTreatment = (n: Note, i: number, v: Partial<Done>): Note => ({ .
 
 // The signing window's question for one injection: a button per drug that was named, or any other one typed in. Pressed again, the answer is taken back.
 export function DrugQuestion({ row, heard, past, onDrug, onDone }: { row: Done; heard?: string[]; past?: Given[]; onDrug: (drug: string | null) => void; onDone: () => void }) {
-  const list = useId(), offers = drugOffers(row, heard, past), [typing, setTyping] = useState(!offers.length), [text, setText] = useState("");
-  // A typed name counts when the field is left (pressing Sign leaves it) or at Enter: half a name is never kept.
-  const typed = () => { const d = drugSaid(text); if (d !== row.drug) { onDrug(d); onDone(); } };
+  const list = useId(), [offers] = useState(() => drugOffers(row, heard, past)),   // as it was when the question appeared: the chart may be read again behind it, and a button never changes under a finger
+    [typing, setTyping] = useState(!offers.length), [text, setText] = useState("");
+  // A typed name counts when the field is left (pressing Sign leaves it) or at Enter: half a name is never kept, also when the browser itself is left for a moment.
+  const typed = () => { if (!document.hasFocus()) return; const d = drugSaid(text); if (d !== row.drug) { onDrug(d); onDone(); } };
   return (
     <div className="ask" role="group" aria-label={`Which drug: ${row.name}, ${EYE_WORDS[row.eye]}`} data-testid={`ask-drug-${row.eye}`}>
       <span className="q"><b>{row.name}</b> {EYE(row.eye)} Which drug?</span>

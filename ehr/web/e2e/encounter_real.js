@@ -151,7 +151,7 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
 
   // 3. dictation states, structuring failure + retry, draft, review warnings, correction
   check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'ready' && await page.isDisabled('[data-testid=structure]'), 'dictation: Ready, Finish disabled with nothing dictated');
-  check(await page.isDisabled('[data-testid=review-sign]') && /Dictate, then press “Make the note”/.test(await page.innerText('[data-testid=blocked-reason]')), 'Review & sign disabled, with the reason');
+  check(await page.isDisabled('[data-testid=review-sign]') && /Dictate and press Finish/.test(await page.innerText('[data-testid=blocked-reason]')), 'Review & sign disabled, with the reason');
   if (!DRAFTS) check(await page.isDisabled('[data-testid=save-exit]'), 'Save & exit is disabled (the server cannot keep a physician draft) rather than pretending to save');
   await page.fill('#tx', HEDGED);
   check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'paused', 'dictation: text present, not recording = Paused');

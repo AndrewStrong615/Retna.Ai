@@ -171,7 +171,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
               {!ml && n.medications.map((m, i) => <div key={i}>{m.name} {m.eye !== "NA" && <EyeB eye={m.eye} />} {m.sig}</div>)}
               {mlErr && <span className="warn">The medication list could not be checked. The prescriptions are added to it; staff will be asked about lines they may replace and about anything the plan stops.</span>}
               {ml?.changes.map((c, i) => <div key={i}>{c.from ? <><s>{c.from}</s> → <b>{c.to}</b></> : <>New: <b>{c.to}</b></>}</div>)}
-              {ml && ml.same.length > 0 && <div className="muted" data-testid="med-same">Already on the list, nothing sent to the pharmacy: {ml.same.join("; ")}</div>}
+              {ml && ml.same.length > 0 && <div className="muted" data-testid="med-same">Already on the list, nothing sent to the pharmacy: {ml.same.map((x, i) => <span key={i}>{i > 0 && "; "}{ml.questions.some((q) => q.label === x && ans[q.med_id] === "all") ? <s>{x}</s> : x}</span>)}</div>}
             </dd></>}
             {n.orders.length > 0 && <><dt>Orders</dt><dd>{n.orders.map((o, i) => <div key={i}>{o.title} {o.eye && o.eye !== "NA" && <EyeB eye={o.eye} />}</div>)}</dd></>}
             <dt>Follow-up</dt><dd>{n.follow_up || <span className="muted">none set</span>}{fu.length > 0 && <div className="muted small">Completes: {fu.map((x: any) => x.reason || "follow-up").join(", ")}</div>}</dd>
@@ -180,7 +180,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
           <div className="again" data-tablast><button className="link" aria-expanded={words} onClick={() => setWords(!words)} data-testid="sum-words">{words ? "Hide" : "Show"} assessment and plan</button>
             {words && <><p><b>Assessment:</b> {n.findings.assessment_text}</p><p><b>Plan:</b> {n.findings.plan_text || "none"}</p></>}</div>
           {r.recheck.length > 0 && <p className="muted small">The server will re-check {r.recheck.length} earlier problem{r.recheck.length > 1 ? "s" : ""}.</p>}
-          {!canSign && !submitting && <p className="warn" role="status" data-testid="dialog-blocked">Cannot sign yet: {r.headline}{w.status === "failed" && <> <button className="link" onClick={() => w.flush()}>Try again</button></>}</p>}
+          {!canSign && !submitting && <p className="warn" role="status" data-testid="dialog-blocked">Cannot sign yet: {r.headline}{w.status === "failed" && <> {w.syncError?.message} <button className="link" onClick={() => w.flush()}>Try again</button></>}</p>}
           {/* Sign comes first in the Tab order (Tab, then Enter); row-reverse keeps it on the right */}
           <div className="row signrow">
             <button className="primary" disabled={submitting || !canSign}
@@ -189,6 +189,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
               onBlur={() => { spaceOnSign.current = false; }}
               onClick={(e) => {
               if (e.detail > 1) return;   // never the 2nd click of a double click
+              if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();   // a drug name still being typed counts (an iPad leaves the field focused at a tap)
               if (ml || mlErr) signNow(); else pressed.current = true;
             }} data-testid="confirm-sign" aria-disabled={!(ml || mlErr)}>{ml || mlErr ? <>Sign {w.enc.first_name}&rsquo;s note</> : "Checking the medication list…"}</button>
             <button onClick={() => setDlg(false)} onKeyDown={noRepeat}>Back to note</button>

@@ -101,7 +101,7 @@ check(billingRequirements(billing(Array.from({ length: 13 }, (_, i) => ({ code: 
   const r2 = readinessOf(base(note(billing([]), [], ''), { assessmentMissing: true }));
   check(r2.counts.clinical === 1 && r2.counts.billing === 1 && /2 items to resolve before signing: 1 clinical requirement, 1 billing requirement/.test(r2.headline), `clinical and billing are told apart ("${r2.headline}")`);
   check(readinessOf(base(n, { checking: true })).headline.startsWith('Checking'), 'while the latest edit is being checked: not ready, says so');
-  check(readinessOf(base(null)).headline.startsWith('Dictate, then press “Make the note”'), 'no draft: says what to do');
+  check(readinessOf(base(null)).headline.startsWith('Dictate and press Finish'), 'no draft: says what to do');
   check(!readinessOf(base(n, { submitting: true })).ready, 'never "ready" while a signature is on its way');
   check(!readinessOf(base(n, { provider: false })).ready, 'only the provider can sign');
 }
@@ -175,7 +175,7 @@ check(billingRequirements(billing(Array.from({ length: 13 }, (_, i) => ({ code: 
   const past = [{ eye: 'OS', drug: 'faricimab (Vabysmo)', name: 'Intravitreal injection', done_on: '2026-11-01' }, { eye: 'OD', drug: 'sulfur gas', name: 'Vitrectomy', done_on: '2026-10-01' }, { eye: 'OD', drug: 'bevacizumab (Avastin)', name: 'Intravitreal injection', done_on: '2026-09-01' }];
   check(JSON.stringify(drugOffers(rows[0], ['aflibercept (Eylea)'], past)) === JSON.stringify([{ drug: 'aflibercept (Eylea)' }, { drug: 'bevacizumab (Avastin)', last: '2026-09-01' }]), 'offered: what was dictated, then what THIS eye got last, with its date');
   check(drugOffers(rows[0], ['bevacizumab (Avastin)'], past).length === 1, 'the same drug is offered once');
-  check(['', ' ', 'unknown', 'Not sure.', 'n/a', "don't know", '--'].every((v) => drugSaid(v) === null), '"not sure" is no answer: the drug stays asked about, as the server sees it');
+  check(['', ' ', 'unknown', 'Not sure.', 'n/a', "don't know", '--', 'don’t know', 'Can’t recall', 'not given', 'unclear?', 'same'].every((v) => drugSaid(v) === null), '"not sure" is no answer: the drug stays asked about, as the server sees it');
   check(drugSaid(' Eylea ') === 'Eylea' && drugSaid('nonesuch') === 'nonesuch' && drugSaid('アイリーア') === 'アイリーア', 'any name is an answer, in any script');
   check(drugOffers(rows[0], undefined, undefined).length === 0, 'nothing known: nothing offered');
 }

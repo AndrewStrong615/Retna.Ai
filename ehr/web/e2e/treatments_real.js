@@ -153,7 +153,10 @@ async function confirmAll(p) {
   await ask.locator('button', { hasText: 'Another' }).click(); await ask.locator('input').pressSequentially('ran'); await doc.keyboard.press('Escape');
   await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor();
   check(await doc.inputValue('[data-testid=drug-OD]') === '' && /No answer/.test(await asksBox.innerText()), 'a name half typed and left with Escape is not kept, and asked again');
-  await ask.locator('button', { hasText: 'Another' }).click(); await ask.locator('input').fill('not sure'); await ask.locator('input').press('Enter');
+  await ask.locator('button', { hasText: 'Another' }).click(); await ask.locator('input').fill('ran');
+  await doc.evaluate(() => { document.hasFocus = () => false; document.activeElement.blur(); delete document.hasFocus; });
+  check(/No answer/.test(await asksBox.innerText()), 'another app opened while typing: half a name does not count');
+  await ask.locator('input').fill('not sure'); await ask.locator('input').press('Enter');
   check(/No answer/.test(await asksBox.innerText()), '"not sure" is no answer');
   const os = doc.locator('[data-testid=ask-drug-OS]').locator('button', { hasText: 'aflibercept' }); await os.focus();
   for (let i = 0; i < 4; i++) await doc.keyboard.down('Enter'); await doc.keyboard.up('Enter');
@@ -177,6 +180,13 @@ async function confirmAll(p) {
   await ask.locator('button', { hasText: 'aflibercept' }).first().click();
   check(await doc.isEnabled('[data-testid=confirm-sign]') && await doc.locator('[data-testid=dialog-blocked]').count() === 0, 'Sign can be pressed right after the answer');
   await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]'); await doc.unroute('**/physician-draft**');
+  // a tap on Sign that leaves the field focused (iPad): the typed name is signed
+  const E7 = await visit('Macula subretinal fluid OD. Assessment: wet AMD OD. Injection given OD today. Plan: return in 6 weeks.');
+  await doc.goto(`${WEB}/visit?id=${E7}`); await doc.waitForSelector('[data-testid=done-today]'); await confirmAll(doc);
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor(); await doc.locator('[data-testid=confirm-sign][aria-disabled=false]').waitFor();
+  await ask.locator('button', { hasText: 'Another' }).click(); await ask.locator('input').fill('brolucizumab');
+  await doc.evaluate(() => document.querySelector('[data-testid=confirm-sign]').click()); await doc.waitForSelector('[data-testid=action-signed]');
+  check(JSON.stringify(await drugsOf(E7)) === JSON.stringify(['OD brolucizumab']), 'a name still in the field when Sign is tapped is signed, not dropped');
   check(JSON.stringify(await drugsOf(E6)) === JSON.stringify(['OD aflibercept (Eylea)']), 'and what is signed holds the answer');
 
   // ---- a planned injection is not a given one

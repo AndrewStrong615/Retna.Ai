@@ -234,3 +234,8 @@ def test_the_database_keeps_a_treatment_as_it_was_recorded(env, h):
         for col in ("eye", "done_on", "patient_id", "name", "encounter_id", "recorded_by"):
             assert not conn.execute("SELECT has_column_privilege('ehr_app', 'treatments', %s, 'UPDATE')", (col,)).fetchone()[0]
         assert not conn.execute("SELECT has_table_privilege('ehr_app', 'treatments', 'DELETE')").fetchone()[0]
+
+
+@pytest.mark.parametrize("said,drug", [("don\u2019t know", None), ("Can't recall.", None), ("not given", None), ("same", None), ("unclear?", None), ("Not Eylea", "Not Eylea"), ("\u30a2\u30a4\u30ea\u30fc\u30a2", "\u30a2\u30a4\u30ea\u30fc\u30a2")])
+def test_what_is_no_answer_is_never_a_drug(said, drug):
+    assert t._said(said) == drug
