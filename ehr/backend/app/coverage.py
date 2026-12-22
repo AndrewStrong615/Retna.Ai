@@ -8,6 +8,8 @@ Rules:
 - Pure and deterministic, no clinical thresholds. It never fills anything in: it shows the words and the physician decides.
 - Physician speech only (an unlabelled dictation is the physician's). Questions, "if ..." sentences, history, refusals and
   words taken back later are not instructions and stay silent.
+- When unsure it asks. A false alarm costs the physician one click, silence costs the patient the drug: so a word such as "risk",
+  "allergy" or "resolved" silences only the drug or finding it directly governs, never the rest of the clause.
 - An omission is BLOCKING (kind "uncertain", code CODE), because a lost prescription or return visit is lost care. Filing the
   missing thing clears it (signing.review_submission); otherwise the physician confirms it was left out on purpose.
 - It is pattern matching over known wording, so silence is NOT proof that nothing was dropped.
@@ -28,17 +30,17 @@ PAST = re.compile(r"\b(history of|h/o|s/p|status post|previous(?:ly)?|prior|last
                   r"had been|was (?:started|given|prescribed))\b", I)
 LONG_AGO = re.compile(r"^\W*(?:[\w-]+ ){0,3}(?:ago|last (?:visit|time|year|week|month)|previously)\s*,", I)      # "Two years ago, she had laser, ..."
 # Today's visit described as a return visit. The match takes the visit words with it; what is left may still name the next one.
-HERE_FOR = re.compile(r"\b(?:(?:here(?: today)? for|this is|presents? for|comes in for) (?:[\w-]+ ){0,4}?(?:follow[- ]?up|visit|appointment|re-?check)|(?:came|been) back)\b", I)
+HERE_FOR = re.compile(r"\b(?:(?:here(?: today)? for|this is|presents? for|comes in for) (?:[\w-]+ ){0,4}?(?:follow[- ]?up|visit|appointment|re-?check)(?!\s+(?:in|at)\b)|(?:came|been) back)\b", I)
 # Someone else's instruction, or what a person already does: talk about a drug that is not an instruction given now.
 NOT_MINE = re.compile(r"\b(?:(?:was|were|been) told|told (?:me|us)|(?:other|another) (?:doctor|physician|provider)|"
-                      r"(?:doctor|dr\.?) [a-z]+ (?:\w+ )?(?:want\w*|start\w*|told|gave|put|said|has)|"
-                      r"(?:your|her|his|their) (?:brother|sister|mother|father|mom|dad|wife|husband|son|daughter|aunt|uncle|friend)\s+(?:need|use|take|start|is|has|was)\w*|"
+                      r"(?:doctor|dr\.?) [a-z]+ (?:\w+ )?(?:want\w*|start\w*|told|gave|put|has)|"
+                      r"(?:your|her|his|their) (?:brother|sister|mother|father|mom|dad|wife|husband|son|daughter|aunt|uncle|friend)\s+(?:needs?|uses|takes|starts|started|is|has|was)|"
                       r"(?:patient|she|he|they|you) (?:is |are )?(?:still|already|currently|continues to)(?! (?:need|should|must|have to)))\b", I)
-ALLERGY = re.compile(r"\b(allerg\w*|intoleran\w*)\b", I)
+ALLERGIC_TO = re.compile(r"\b(?:allerg(?:y|ic|ies)(?: reaction)?|intoleran(?:t|ce)) (?:to|of) (?:the )?$", I)      # right before the drug
 THE_SAME = re.compile(r"\b(it|them|that|those)\b", I)
 KEEP_ON = re.compile(r"\b(?:don'?t|do not|never) (?:stop|discontinue)\b", I)      # "don't stop the latanoprost" asks for it
 TAKEN_BACK = re.compile(r"\b(scratch that|never mind|forget (?:that|it))\b", I)
-BECAUSE = re.compile(r"\b(?:so|because|therefore|and (?=(?:we|i|i'll|we'll|you|there|it|she|he|start|continue|resume|restart|add|come|follow|see)\b))", I)      # "the pressure is not controlled so start timolol": the "not" is not about timolol
+BECAUSE = re.compile(r"\b(?:so|because|therefore|and (?=(?:will|we|i|i'll|we'll|you|there|it|she|he|start|continue|resume|restart|add|come|follow|see)\b))", I)      # "the pressure is not controlled so start timolol": the "not" is not about timolol
 
 DIRECTIVE = re.compile(r"\b(start|begin|prescribe|continue|resume|restart|add|increase|decrease|taper|switch(?: \w+)? to|change to|stay on|"
                        r"keep(?: (?:using|taking|on|up))?|use|take|stop|discontinue)\b\s+"
@@ -55,7 +57,10 @@ ORDERS = [("oct", r"oct\b|optical coherence"), ("visual field", r"visual fields?
           ("gonioscopy", r"gonioscopy"), ("pachymetry", r"pachymetry"), ("biometry", r"biometry"), ("a1c", r"a1c"), ("mri", r"mri"),
           ("ct scan", r"ct scan"), ("carotid", r"carotid"), ("biopsy", r"biopsy"), ("blood tests", r"blood (?:work|tests?)|labs?\b|esr|crp")]
 ORDER_RX = [(n, re.compile(rf"\b(?:{p})", I)) for n, p in ORDERS]
-REPORTED = re.compile(r"\b(done|did|showed|shows|looks?|came back|(?:is|are|was|were) (?:back|stable|normal|fine)|on the screen|let me (?:see|pull|look))\b", I)
+# The test is talked about, not asked for: words right before it, or right after it.
+SEEN = re.compile(r"\b(?:did|had|reviewed|let me (?:see|pull|look)\b.*) (?:\w+ ){0,3}$", I)
+SHOWED = re.compile(r"^\w*\s+(?:(?:of|from) (?:\w+ ){1,4}|\w+ )?(?:(?P<said>showed|shows)|looks?|came back|(?:is|are|was|were) (?:back|stable|normal|fine|done)|done)\b", I)
+ON_SCREEN = re.compile(r"\b(?:up )?on the screen\b", I)
 REFERRAL = re.compile(L.REFERRAL.pattern + r"|\breferring (?:you|her|him|them)\b", I)
 
 RETURN = re.compile(r"\b(follow[- ]?up|come back|back (?:in|tomorrow|next)|see (?:me|us|you|her|him|them|patient)|return|re-?check|check (?:\w+ ){0,3}again|rtc|"
@@ -68,8 +73,12 @@ LESIONS = [("edema", r"o?edema"), ("hemorrhage", r"ha?emorrhages?"), ("fluid", r
            ("hypopyon", r"hypopyon"), ("hyphema", r"hyphema"), ("infiltrate", r"infiltrates?"), ("dendrite", r"dendrit\w+"),
            ("ulcer", r"ulcers?|ulceration"), ("epithelial defect", r"epithelial defect"),
            ("neovascularization", r"neovascular\w*|new vessels"), ("macular hole", r"macular hole")]
-ABSENT = re.compile(r"\b(negative for|rul(?:ed|es|ing) out|den(?:y|ies|ied)|free of|(?<!not )resolved|gone)\b", I)
-COUNSEL = re.compile(r"\b((?<!high.)risks?|precautions?|warning signs?|watch for|look out for)\b", I)      # teaching, not a finding
+ABSENT_BEFORE = re.compile(r"\b(?:negative for|rul(?:ed|es|ing) out|den(?:y|ies|ied)|free of)\b(?!.*\b(?:is|are|has|have|shows?|there)\b)", I)
+ABSENT_AFTER = re.compile(r"^\s*(?:has |have |is |are |was |were )?(?:now |all |completely |fully )?(?:resolved|gone)\W*$", I)
+STILL_THERE = re.compile(r"\b(?:not|never) (?:\w+ )?(?:resolved|gone|cleared|improved)\b", I)
+# Teaching about what could happen: silences what comes after it in the clause, up to a verb that says something was done or is there.
+COUNSEL = re.compile(r"\b(?:risks?(?:(?: and|,)? benefits)? (?:of|for|including|such as)|(?:return )?precautions? (?:for|including)|warning signs? (?:of|for)|"
+                     r"(?:watch|look)(?: out)? for)\b(?!.*\b(?:injected|performed|did|there is|there are|has|have)\b)", I)
 SPEAKS = re.compile(r"\b(injected|performed|done|od|os|ou|eyes?|is|are|was|has|have|shows?|we|i|there|will|today)\b", I)      # a clause of its own, not one more word of a list
 LESION_RX = [(n, re.compile(rf"\b(?:{p})\b", I)) for n, p in LESIONS]
 
@@ -99,13 +108,24 @@ def parts(sentence: str) -> list[str]:
     return [p for a, b in sr.clauses(sentence) for p in BECAUSE.split(sentence[a:b]) if p.strip()]
 
 
-def counsel(clauses: list[str]) -> set[int]:
-    """Which clauses are teaching: one that says so, and the rest of its list ("watch for flashes, floaters, or a detachment")."""
-    out = set()
-    for i, c in enumerate(clauses):
-        if COUNSEL.search(c) or i - 1 in out and not SPEAKS.search(c):
-            out.add(i)
-    return out
+def taught(clauses: list[str], k: int, at: int) -> bool:
+    """Is the word at this place of clause k part of teaching, or of its list ("watch for flashes, floaters, or a detachment")?"""
+    if COUNSEL.search(clauses[k][:at]):
+        return True
+    while k and not SPEAKS.search(clauses[k]):
+        k -= 1
+        if COUNSEL.search(clauses[k]):
+            return True
+    return False
+
+
+def reported(clause: str, m) -> bool:
+    """Is the test in this clause a result or a picture being looked at? A clause that orders it first ("get an OCT to see how the
+    fluid looks") is an order."""
+    after = SHOWED.match(clause[m.end():])
+    if after and after["said"] or ON_SCREEN.search(clause):
+        return True
+    return bool((after or SEEN.search(clause[:m.start()])) and not ORDER_CUE.search(clause[:m.start()]))
 
 
 def instructs(sentence: str, quote: str) -> bool:
@@ -161,7 +181,7 @@ def _finding_filed(rx, eyes: set, findings) -> bool:
     for k, v in findings.model_dump().items():
         for c in parts(str(v)) if v else ():
             own = {sr.eye_of(k)} if sr.eye_of(k) else sr.sides(c)
-            if rx.search(c) and not sr.NEGATED.search(c) and not ABSENT.search(c) and (not eyes or not own or own & eyes):
+            if rx.search(c) and not sr.NEGATED.search(c) and not ABSENT_BEFORE.search(c) and (not eyes or not own or own & eyes):
                 return True
     return False
 
@@ -198,7 +218,6 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             live = live[2:]                                # "Two years ago, she had laser, now there is ...": the third clause is about today
         if not live:
             continue
-        teaching = counsel(live)
         # --- medications: a known drug under an instruction, or an instruction with a dosing frequency ("... twice a day")
         names = {}
         if MED_CUE.search(main) or PLAN_HEAD.search(main) and sr.FREQ.search(main):
@@ -208,10 +227,15 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
                 names = dict([_med_rx(m["what"])])
         for n, rx in names.items():
             # "your other doctor started timolol" is not an instruction; "start the timolol your other doctor stopped" is
-            mine = [c for c in live if (m := rx.search(c)) and not PAST.search(c) and not NOT_MINE.search(c[:m.end()]) and not ALLERGY.search(c)]
+            says = [(k, m) for k, c in enumerate(live) for m in rx.finditer(c)]
+            allergy = [k for k, m in says if ALLERGIC_TO.search(live[k][:m.start()])]
+            mine = [live[k] for k, m in says if k not in allergy and not PAST.search(live[k]) and (not NOT_MINE.search(live[k][:m.end()])
+                    or MED_CUE.search(live[k][m.end():]) and THE_SAME.search(live[k][m.end():]))]          # "... already using X will continue it"
+            mine += [live[k] for k, m in says if k in allergy and not ALLERGIC_TO.search(live[k][:m.start()])]      # "... allergy to X stop X"
             if not mine and len(names) == 1:               # "you are still using the latanoprost, keep taking it every night"
-                at = next((k for k, c in enumerate(live) if rx.search(c) and not ALLERGY.search(c)), len(live))
-                mine = [c for c in live[at + 1:] if MED_CUE.search(c) and THE_SAME.search(c)][:1]
+                # after an allergy only "stop using it" is about the drug; "allergic to erythromycin, use caution" is not
+                at = says[0][0] if says else len(live)
+                mine = [c for c in live[at + 1:] if MED_CUE.search(c) and not re.search(r"\bcaution\b", c, I) and (not allergy or THE_SAME.search(c))][:1]
             told = [c for c in mine if not REFUSED.search(c) or KEEP_ON.search(c)]
             if mine and not told:
                 refused(f"medications[{n}]", mine[0])
@@ -227,7 +251,8 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             heard(f"medications[{n}]", not have and not rx.search(asked), "a stopped medication" if stop_here else "a medication", sent)
         # --- orders and referrals
         for n, rx in ORDER_RX:
-            hit = next((c for c in live if rx.search(c) and not PAST.search(c) and not REFUSED.search(c) and not REPORTED.search(c)), None)
+            hit = next((c for c in live if rx.search(c) and not PAST.search(c) and not REFUSED.search(c)
+                        and any(not reported(c, m) for m in rx.finditer(c))), None)
             if hit and ORDER_CUE.search(main):
                 # a test done today does not stand for the one to repeat later
                 where = filed["next"] if _later(hit) else filed["orders"]
@@ -242,11 +267,12 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
                 for n, rx in L.PROC_RE:
                     if rx.search(c):
                         refused(f"procedures[{n}]", clause)
-            if PAST.search(clause) or REFUSED.search(clause) or L.RED_EYE.search(clause) or k in teaching or re.search(r"\bscars?\b", clause, I) \
+            if PAST.search(clause) or REFUSED.search(clause) or L.RED_EYE.search(clause) \
                     or not (L.COMPLETED.search(main) or L.PLANNED.search(main) or re.search(r"\b(now|today)\b", main, I)):
                 continue
             for n, rx in L.PROC_RE:
-                if rx.search(c) and not (n == "punctal plugs" and "punctal" not in c.lower()):
+                said = [m for m in rx.finditer(c) if not taught(live, k, clause.find(m.group(0))) and not re.match(r"\s*scars?\b", c[m.end():], I)]
+                if said and not (n == "punctal plugs" and "punctal" not in c.lower()):
                     heard(f"procedures[{n}]", not rx.search(filed["orders"]) and not rx.search(asked), "a procedure", sent)
                     break
         # --- the return visit
@@ -261,11 +287,13 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             heard("follow_up", not have and "follow_up" not in asked, "a return visit", sent)
         # --- abnormal findings
         for k, clause in enumerate(live):
-            if PAST.search(clause) or REFUSED.search(clause) or ABSENT.search(clause) or k in teaching \
+            if PAST.search(clause) or REFUSED.search(clause) and not STILL_THERE.search(clause) \
                     or sr.PLANNED.search(clause) and not sr.NOW.search(clause):
                 continue
             for n, rx in LESION_RX:
-                if rx.search(clause) and not rx.search(asked) and not _finding_filed(rx, sr.sides(clause) or sr.sides(sent), findings):
+                said = [m for m in rx.finditer(clause) if not taught(live, k, m.start()) and not ABSENT_BEFORE.search(clause[:m.start()])
+                        and not ABSENT_AFTER.match(clause[m.end():])]
+                if said and not rx.search(asked) and not _finding_filed(rx, sr.sides(clause) or sr.sides(sent), findings):
                     heard(f"findings[{n}]", True, "a finding", sent)
     title = lambda f: "Follow-up" if f == "follow_up" else (n := f[f.index("[") + 1:-1])[0].upper() + n[1:]  # noqa: E731
     items = []

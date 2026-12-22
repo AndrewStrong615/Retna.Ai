@@ -1196,7 +1196,10 @@ def spoken_interval(follow_up: str | None) -> str:
     t = re.sub(r"\b(?!half\b)([a-z]+)(?=[ -](?:day|week|month|year)s?\b)", lambda m: scribe_review.WORDNUM.get(m[1].lower(), m[1]), t, flags=re.IGNORECASE)
     t = re.sub(r"(\d)-(?=(?:day|week|month|year))", r"\1 ", t, flags=re.IGNORECASE)
     visits = [p for p in re.split(r"[.;,]|\b(?:and|then|but)\b", t, flags=re.IGNORECASE) if coverage.RETURN.search(p) and recall_due(p)]
-    return visits[0] if visits else t
+    if not visits:
+        return t
+    after = visits[0][coverage.RETURN.search(visits[0]).start():]      # "drops for 2 weeks before you come back in 3 months"
+    return after if recall_due(after) else visits[0]
 
 
 def recall_due(plan: str | None, today: dt.date | None = None) -> dt.date | None:

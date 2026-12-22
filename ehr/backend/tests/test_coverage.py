@@ -258,3 +258,23 @@ def test_ambient_plan_heading_is_an_order_and_never_an_exam_finding():
     assert [(o.kind, o.eye) for o in r.orders] == [("imaging", "OS")]
     assert [m.name for m in r.medications] == ["AREDS2 vitamins"] and "4 weeks" in r.follow_up
     assert not [i for i in r.review if i.code == coverage.CODE]
+
+
+def test_nothing_once_caught_becomes_silent():
+    """About 400 invented sentences from three independent reviews, with what the check raises on an empty draft. Raising more is
+    fine; losing one means a new exclusion hides a real instruction. Change the file only for a silence that is meant."""
+    import json
+    from pathlib import Path
+    floor = json.loads((Path(__file__).parent / "coverage_floor.json").read_text())
+    ai = draft(assessment="x")
+    lost = {t: missing for t, want in floor.items() if (missing := set(want) - fields(t, ai))}
+    assert not lost
+
+
+@pytest.mark.parametrize("text,field", [
+    ("There is macular edema on right now, left macula is flat.", "macula_os"),
+    ("Edema in right after cataract surgery, left cornea is clear.", "cornea_os"),
+    ("Macular edema on right after surgery, left macula flat.", "macula_os"),
+])
+def test_a_clipped_right_is_still_an_eye(text, field):
+    assert any(i.kind == "laterality" for i in scribe.review(draft({field: "edema"}, quotes={field: text}), text, {}))
