@@ -1,9 +1,11 @@
 "use client";
-// The caller's work queue: orders, referrals, prescriptions to send, claims to review; for the front desk also the follow-ups to book.
+// The caller's work queue: orders, referrals, prescriptions to send, claims to review; for the front desk also the follow-ups to book,
+// for a physician the images nobody has read (GET /imaging/unread: each leaves the list only when it is read).
 import { useEffect, useState } from "react";
 import { api, errText, go, link, role } from "@/lib/api";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { FollowUps } from "@/components/FollowUps";
+import { KINDS } from "@/components/Imaging";
 
 type How = "done" | "waiting" | "not-done";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
@@ -30,6 +32,9 @@ export default function Tasks() {
   const [rows, setRows] = useState<any[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [desk, setDesk] = useState(false);
+  const [unread, setUnread] = useState<any[]>([]);
+  const [unreadErr, setUnreadErr] = useState("");
+  useEffect(() => { if (role() === "provider") api("/imaging/unread").then(setUnread).catch((x) => setUnreadErr(errText(x))); }, []);
   const load = () => api("/tasks").then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" })).finally(() => setDesk(["frontdesk", "admin"].includes(role() ?? "")));
   useEffect(() => void load(), []);
   const [open, setOpen] = useState<{ id: string; kind: string; how: How; text: string; on: string } | null>(null);
@@ -50,9 +55,19 @@ export default function Tasks() {
   const start = (t: any, how: How) => setOpen({ id: t.task_id, kind: t.kind, how, text: open?.id === t.task_id ? open!.text : "", on: ahead(7) });
   return (
     <Shell crumb={<b>Tasks</b>}>
-      <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length} for you · made`} by signed visits and the system</div></div></div>
+      <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length + unread.length} for you · made`} by signed visits and the system</div></div></div>
       <Msg m={msg} />
       {desk && <><FollowUps /><h2>Other tasks</h2></>}
+      {unreadErr && <p className="bad" role="alert">Could not check for unread images: {unreadErr}</p>}
+      {unread.length > 0 && <section aria-labelledby="ur-h" data-testid="unread-images" style={{ marginBottom: 26 }}>
+        <h2 id="ur-h">Images to read</h2>
+        <p className="muted sm">Taken or filed outside a visit. Each stays here until a physician records a read.</p>
+        <div className="qlist">{unread.map((s) => (
+          <div key={s.study_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{KINDS[s.kind] ?? s.kind}</b> {EYE(s.eye)}
+            <div className="m"><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${s.patient_id}`)}>{s.last_name}, {s.first_name}</a> · filed {day(s.created_at)}{s.read_outdated_at ? " · images changed after the read" : ""}</div></div>
+            <div className="r"><button className="primary mini" aria-label={`Read ${KINDS[s.kind] ?? s.kind} of ${s.last_name}, ${s.first_name}`} onClick={() => go(`/imaging?id=${s.study_id}`)}>Read</button></div></div>))}</div>
+      </section>}
+      {unread.length > 0 && <h2>Other tasks</h2>}
       <div className="qlist">
         {rows.length === 0 && <p className="empty">Nothing waiting. New items appear here when a visit is signed.</p>}
         {rows.map((t) => (

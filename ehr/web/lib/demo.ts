@@ -563,6 +563,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
 
   // work queues, claims, reports
+  if (path === "/imaging/unread") return [];   // no image storage in the browser demo
   if (path.startsWith("/tasks") && p.length === 1) {
     if (q.get("role") && q.get("role") !== role && role !== "admin") fail("you can only see your own role's queue", 403);
     return db.tasks.filter((t) => t.role === (q.get("role") ?? role) && t.status === (q.get("status") ?? "open"))

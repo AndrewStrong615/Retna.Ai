@@ -257,6 +257,20 @@ def create_study(patient_id: UUID, body: StudyIn, user=Depends(auth.require_role
     return studies(conn, "s.study_id = %s", (s["study_id"],))[0]
 
 
+@router.get("/imaging/unread", dependencies=[Depends(auth.require_role("provider"))])
+def unread(conn=conn_for):
+    """Images no visit will bring up: studies filed under the patient (taken after the visit was signed, or sent from outside)
+    that have an image and no read, or whose read went out of date. Oldest first; a study leaves only when a provider
+    reviews it. Images of a visit are reviewed in that visit."""
+    rows = conn.execute(
+        "SELECT s.study_id, s.patient_id, s.kind, s.eye, s.created_at, s.read_outdated_at, p.first_name, p.last_name "
+        "FROM imaging_studies s JOIN patients p USING (patient_id, clinic_id) WHERE s.encounter_id IS NULL AND "
+        "(s.read_outdated_at IS NOT NULL OR (s.read_revision IS NULL AND EXISTS (SELECT 1 FROM imaging_instances i "
+        "WHERE i.study_id = s.study_id AND i.status = 'stored'))) ORDER BY s.created_at").fetchall()
+    audit.read(conn, "patients", rows, "patient_id")
+    return audit.read(conn, "imaging_studies", rows, "study_id")
+
+
 @router.get("/imaging/{study_id}", dependencies=[Depends(auth.require_role(*VIEW))])
 def get_study(study_id: UUID, conn=conn_for):
     found = studies(conn, "s.study_id = %s", (study_id,))
