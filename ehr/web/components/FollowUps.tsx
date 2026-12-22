@@ -62,7 +62,7 @@ export function FollowUps() {
               <div className="m">{r.phone ?? "no phone on file"}
                 {r.last_status && ` · ${LAST[r.last_status] ?? r.last_status} ${when(r.last_starts_at)}`}
                 {r.other_appointment_id && <> · already has {when(r.other_starts_at)} ({r.other_reason ?? "visit"}) <button className="link" disabled={busy}
-                  onClick={() => act(`/recalls/${r.recall_id}/schedule`, { appointment_id: r.other_appointment_id }, `${name(r)}: that appointment now covers this follow-up.`)}>Use it for this</button></>}</div></div>
+                  onClick={() => act(`/recalls/${r.recall_id}/schedule`, { appointment_id: r.other_appointment_id }, `${name(r)}: that appointment now covers this follow-up.`)}>Use it for this</button>{late(r, ymd(new Date(r.other_starts_at))) && <span className="warn"> later than the doctor asked: the physicians will be told</span>}</>}</div></div>
             <div className="r">
               <span className={"pill " + (r.due_on < today ? "bad" : "")}>{r.due_on < today ? "overdue since" : "due"} {r.due_on}</span>
               <button className="mini" onClick={() => start(r, "close")}>Close…</button>
