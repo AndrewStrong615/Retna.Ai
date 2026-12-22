@@ -68,7 +68,8 @@ def test_a_line_on_one_eye_points_at_that_eyes_diagnoses(modifiers, points):
 
 @pytest.mark.parametrize("code, picked, eye", [
     ("H35.3211", "OS", "OD"), ("H35.3221", "NA", "OS"), ("H25.13", "OD", "OU"),   # the code decides, not the pick
-    ("E11.9", "OD", "NA"),                                                       # diabetes dictated with one eye fits both
+    ("H04.121", "OS", "OD"), ("H04.122", "OS", "OS"),                            # "of left lacrimal gland"
+    ("E11.9", "OD", "NA"),                                                       # diabetes, dictated in a clause about one eye
     ("H33.001", "OD", "OD"), ("H33.001", None, "NA")])                           # a code the set does not know
 def test_the_code_says_which_eye_a_diagnosis_is_about(code, picked, eye):
     from app import coding, scribe
@@ -76,4 +77,4 @@ def test_the_code_says_which_eye_a_diagnosis_is_about(code, picked, eye):
     if picked:
         b = scribe.Billing(visit_code=scribe.Code(code="92012", description="", modifiers=[]), procedures=[], diagnostics=[],
                            icd10_codes=[scribe.Diagnosis(code=code, description="", eye=picked)], ncci_flags=[])
-        assert any("picked next to it" in w for w in scribe.claim_warnings(b)) is (code in ("H35.3211", "H25.13"))
+        assert any("picked next to it" in w for w in scribe.claim_warnings(b)) is (code in ("H35.3211", "H25.13", "H04.121"))
