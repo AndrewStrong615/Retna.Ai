@@ -14,7 +14,7 @@ Cross-utterance work happens here, never inside an extractor:
 """
 import re
 
-from .. import scribe
+from .. import coverage, scribe
 from . import events
 from . import lexicon as L
 from . import safety as S
@@ -30,7 +30,7 @@ SOURCE = {"physician": "physician_statement", "patient": "patient_reported", "te
 CLINICAL = {"exam_finding", "measurement", "imaging_interpretation", "assessment", "order", "prescription", "procedure",
             "follow_up", "patient_instruction"}
 EYE_BOUND = {"exam_finding", "measurement", "procedure", "prescription", "order", "imaging_interpretation"}
-ORAL = {"doxycycline", "metformin", "insulin", "tamsulosin", "hydroxychloroquine", "prednisone", "fish oil"}
+ORAL = {"doxycycline", "metformin", "insulin", "tamsulosin", "hydroxychloroquine", "prednisone", "fish oil", "AREDS2 vitamins"}
 EXAM_FIELDS = set(scribe.Exam.model_fields)
 # categories that only the physician's own words put in the note; anyone else's become "reported_for_confirmation"
 REPORTED_ONLY = {"exam_finding", "imaging_interpretation", "assessment", "order", "prescription", "procedure",
@@ -202,7 +202,11 @@ def build(utts: list[tuple[Utterance, Extraction]], context, processing: Process
     _omissions(B)
     result, transcript = _scribe_result(B, utts)
     baseline = dict(context.baseline)
-    review = scribe.review(result, transcript, baseline)
+    # Physician words only: a patient saying "I take ..." is not an instruction. Unidentified speech counts, to be safe.
+    review = scribe.review(result, transcript, baseline, spoken="\n".join(u.text for u, _ in utts if u.speaker in ("physician", "unknown")),
+                           flagged=[i.message for i in B.issues if i.blocking])
+    lost = {i.field for i in review if i.code == coverage.CODE}
+    B.issues = [i for i in B.issues if not (i.kind == "missing" and i.field in lost)]     # "none was stated" would be untrue
     seen = {(i.kind, i.field) for i in review}     # the existing reviewer already raised it: keep its item
     for iss in B.issues:
         mapped = _review_kind(iss)

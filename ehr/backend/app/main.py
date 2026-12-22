@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import re
 
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, db, deid, erx, scribe, signing, storage, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, scribe, scribe_review, signing, storage, worker, x12
 from .textcheck import required_text
 
 
@@ -1010,7 +1010,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     for o in body.orders:
         _task(conn, pid, encounter_id, "referral" if o.kind == "referral" else "order", o.title, o.eye,
               "frontdesk" if o.kind == "referral" else "technician")
-    due = recall_due(body.follow_up) or recall_due(body.findings.plan_text)
+    due = recall_due(spoken_interval(body.follow_up)) or recall_due(body.findings.plan_text)
     if due:
         reason = (body.findings.assessment_text or "follow-up")[:200]
         conn.execute("INSERT INTO recalls (clinic_id, patient_id, due_on, reason) VALUES (current_clinic(), %s, %s, %s)",
@@ -1186,6 +1186,27 @@ def claims(conn=conn_for):
 
 # ---------- phase 4: the rest of the patient's trip ----------
 # schedule -> check-in (eligibility) -> visit (+ Rx, imaging) -> prior auth -> claim -> 835 payment/denial -> recall
+
+# Words that make an interval a drug course or the past: only right before the number or right after the unit, never elsewhere in the
+# sentence ("pressure check FOR the left eye in 1 week" is a visit).
+_COURSE_BEFORE = re.compile(r"\b(?:(?:for|over)(?: the)?(?: next| last| past)?|drops?)\s*$", re.IGNORECASE)
+_COURSE_AFTER = re.compile(r"\s*(?:ago\b|(?:of |on )?(?:\w+ )?(?:drops?|course)\b(?!\s+(?:check|visit|recheck)))", re.IGNORECASE)
+
+
+def spoken_interval(follow_up: str | None) -> str:
+    """The return-visit field from the first interval that is a visit, with spoken numbers as digits: 'Use the drops for two weeks and
+    come back in three months' -> '3 months'. The nearest visit named first wins, as recall_due always did; an earlier interval is
+    skipped only when its own words make it a drug course or the past. Only for that field: a plan's 'drops for two weeks' is no visit."""
+    t = re.sub(r"\b(twenty|thirty|forty|fifty)[ -](one|two|three|four|five|six|seven|eight|nine)\b",
+               lambda m: str(int(scribe_review.WORDNUM[m[1].lower()]) + int(scribe_review.WORDNUM[m[2].lower()])), follow_up or "", flags=re.IGNORECASE)
+    t = re.sub(r"\bin an? (?=(?:week|month|year)\b)", "in 1 ", t, flags=re.IGNORECASE)
+    t = re.sub(r"\b(?!half\b)([a-z]+)(?=[ -](?:day|week|month|year)s?\b)", lambda m: scribe_review.WORDNUM.get(m[1].lower(), m[1]), t, flags=re.IGNORECASE)
+    t = re.sub(r"(\d)-(?=(?:day|week|month|year))", r"\1 ", t, flags=re.IGNORECASE)
+    for m in re.finditer(r"\d+\s*(?:day|week|wk|month|mo|year|yr)s?\b", t, re.IGNORECASE):
+        if not _COURSE_BEFORE.search(t[:m.start()]) and not _COURSE_AFTER.match(t[m.end():]):
+            return t[m.start():]
+    return t
+
 
 def recall_due(plan: str | None, today: dt.date | None = None) -> dt.date | None:
     """'return 4 weeks' / 'RTC 6 months' / 'follow up in 1 year' -> the due date; None if the plan names none."""

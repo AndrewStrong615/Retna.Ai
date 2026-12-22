@@ -483,7 +483,7 @@ def _orders_procedures(text, sa, sb, out):
                            temporality="hypothetical" if hypo else "planned"))
         hit = True
     m = L.ORDER_OBJ.search(sent)
-    if m and (L.ORDER_CUE.search(sent) or re.search(r"\b(next (?:time|visit)|before (?:the|your) next)\b", sent, re.I)):
+    if m and (L.ORDER_CUE.search(sent) or L.PLAN_HEAD.match(sent) or re.search(r"\b(next (?:time|visit)|before (?:the|your) next)\b", sent, re.I)):
         out.append(RawFact("order", sa, sb, sent, field=m.group(1).lower(), value=sent.strip(" ."), eye=eye,
                            temporality="hypothetical" if hypo else "planned"))
         hit = True
@@ -681,6 +681,8 @@ def extract(speaker: str, text: str) -> Extraction:
             n_hist = len(out)
             _history(text, sa, sb, out, speaker)
             if len(out) > n_hist:
+                continue
+            if L.PLAN_HEAD.match(sent):
                 continue
             n = len(out)
             _exam(text, sa, sb, out, ctx_struct, ctx_eye, note)

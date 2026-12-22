@@ -94,6 +94,9 @@ def check(u_text: str, a: int, b: int, p) -> tuple[dict, list[str]]:
             if strict or len(missing) * 2 > len(_tokens(p.value or "")):
                 reasons.append("value words not in the quote: " + ", ".join(missing[:4]))
 
+    if cat == "exam_finding" and L.PLAN_HEAD.match(sentence):
+        reasons.append("the words are a plan, not an exam finding")
+
     # --- structure
     if cat == "exam_finding" and p.structure and not structure_named(p.structure, sentence):
         reasons.append(f"{p.structure} is not named in the sentence")

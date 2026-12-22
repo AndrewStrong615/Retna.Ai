@@ -83,15 +83,18 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
     check(tab2.url().includes('/worklist') && refreshes.length === 1, 'new tab: signed in through one refresh, no sign-in page');
     check(sidOf(await accessToken(tab2)) === sid && live().length === 1, 'same session (rotated, not a new one)');
 
+    // Break the access token and reload in ONE step: with two steps a background poll could refresh in between, which is
+    // correct behaviour but one refresh more than the page load itself makes.
+    const spoil = (p) => Promise.all([p.waitForNavigation(), p.evaluate(() => { const t = sessionStorage.getItem('token'); sessionStorage.setItem('token', t.slice(0, -6) + 'AAAAAA'); location.reload(); })]);
+
     // ---- 3. a bad access token: many requests, one refresh ----
     refreshes.length = 0;
     // the worklist page fires several requests at once on load (the list and the sidebar counts): all get 401
     // (a token with a broken signature: it still names the role, so the page fires all its requests)
-    await page.evaluate(() => { const t = sessionStorage.getItem('token'); sessionStorage.setItem('token', t.slice(0, -6) + 'AAAAAA'); });
     const r401 = [];
     const on = (r) => { if (r.status() === 401 && r.url().includes('/api/')) r401.push(r.url()); };
     page.on('response', on);
-    await page.reload();
+    await spoil(page);
     await page.waitForSelector('nav.side a:has-text("Today")');
     await page.waitForSelector('main h1');
     page.off('response', on);
@@ -102,11 +105,11 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
 
     // ---- 4. two tabs refresh at the same moment ----
     refreshes.length = 0;
-    await Promise.all([page, tab2].map((p) => p.evaluate(() => { const t = sessionStorage.getItem('token'); sessionStorage.setItem('token', t.slice(0, -6) + 'AAAAAA'); })));
-    await Promise.all([page.reload(), tab2.reload()]);
+    await Promise.all([spoil(page), spoil(tab2)]);
     await Promise.all([page, tab2].map((p) => p.waitForSelector('nav.side a:has-text("Today")')));
     await page.waitForTimeout(500);
-    check(refreshes.length === 2 && reason(sid) === null, 'two tabs, two refreshes in turn, session still open');
+    check(refreshes.length === 2, `two tabs, two refreshes in turn (saw ${refreshes.length})`);
+    check(live().length === 1 && reason(sid) === null, 'session still open after both (no token reused)');
     check(await page.evaluate(() => fetch('/api/tasks', { headers: { authorization: 'Bearer ' + sessionStorage.getItem('token') } }).then((r) => r.status)) === 200
       && await tab2.evaluate(() => fetch('/api/tasks', { headers: { authorization: 'Bearer ' + sessionStorage.getItem('token') } }).then((r) => r.status)) === 200,
       'both tabs hold working access tokens');

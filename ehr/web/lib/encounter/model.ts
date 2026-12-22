@@ -2,7 +2,7 @@
 // (GET /encounters/{id}, POST /encounters/{id}/process); nothing here decides anything clinical: review items,
 // alerts, laterality and coding are all the server's. The few helpers below only format or compare what the chart holds.
 export type Code = { code: string; description: string; modifiers: string[] };
-export type Item = { kind: string; field: string | null; message: string };
+export type Item = { kind: string; field: string | null; message: string; code?: string | null };
 export type Alert = { id: string; severity: string; message: string; source: string };
 export type Findings = Record<string, string | null>;
 export type Note = {
@@ -22,6 +22,27 @@ export const EXAM: [string, string, string][] = [
 ];
 // The review kinds that block signing (the server re-derives and enforces them; this only mirrors them for the screen).
 export const BLOCKING = ["uncertain", "contradiction", "unsupported", "laterality"];
+// "Dictated but not in the draft" (code not_in_draft): the physician's one-click answer. The dictated words go where the item
+// says they belong, unchanged and visible for editing; the server then reviews the result like any other edit. A lost finding is
+// not copied (the words may hold a spoken correction): the physician writes it.
+export const NOT_IN_DRAFT = "not_in_draft";
+export function addDictated(n: Note, i: Item): Note | null {
+  const kind = i.field?.replace(/\[.*$/, ""), name = i.field?.match(/\[(.*)\]$/)?.[1] ?? "", said = i.message.match(/ was dictated \("(.*)"\) but is not in the draft/)?.[1];
+  if (i.code !== NOT_IN_DRAFT || !said) return null;
+  const each = said.split('" and "'), all = each.join(" ");   // one item can show two sentences (one per eye): each becomes its own order
+  const join = (a: string | null | undefined, sep: string) => (a?.trim() ? a.trim().replace(/[.;]$/, "") + sep + all : all);
+  if (kind === "follow_up") return { ...n, follow_up: join(n.follow_up, "; ") };
+  if (kind === "medications") return { ...n, findings: { ...n.findings, plan_text: join(n.findings.plan_text, "; ") } };
+  if (kind !== "orders" && kind !== "procedures") return null;
+  // An eye is filled in only when the words name exactly one ("right away" is not an eye). Two eyes in one sentence can be a spoken
+  // correction or two different things: the eye stays open and the physician picks it.
+  const eye = (w: string) => {
+    const r = /\b((?<=\b(the|on|in|of) )right|right(?! (away|now|after|before)\b)|od)\b/i.test(w), l = /\b(left|os)\b/i.test(w), both = /\b(both|ou|bilateral|each eye)\b/i.test(w);
+    return (r && l) || (both && (r || l)) ? "NA" : both ? "OU" : r ? "OD" : l ? "OS" : "NA";
+  };
+  const type = kind === "procedures" ? "procedure" : name === "referral" ? "referral" : /a1c|blood|carotid|mri|ct scan|biopsy/.test(name) ? "test" : "imaging";
+  return { ...n, orders: [...n.orders, ...each.map((title) => ({ kind: type, title, eye: eye(title) }))] };
+}
 export const itemId = (i: Item) => `${i.kind}:${i.field ?? "-"}`;
 export const isEmpty = (v: unknown) => v == null || v === "";
 export const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;

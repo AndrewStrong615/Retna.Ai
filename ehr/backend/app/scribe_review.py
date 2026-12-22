@@ -61,7 +61,7 @@ def sentences(text: str) -> list[tuple[int, int]]:
     return [(s, e) for s, e in out if text[s:e].strip()]
 
 
-SIDE = re.compile(r"\b(od|os|ou|right|left|both eyes?|both|bilateral(?:ly)?|each eye|ocular)\b", re.I)
+SIDE = re.compile(r"\b(od|os|ou|(?:(?<=the )|(?<=on )|(?<=in )|(?<=of ))right|right(?! (?:away|now|after|before)\b)|left|both eyes?|both|bilateral(?:ly)?|each eye|ocular)\b", re.I)
 
 
 def sides(text: str) -> set[str]:
@@ -453,6 +453,12 @@ def item_key(label: str, taken: dict) -> str:
     return f"{base}#{taken[base]}"
 
 
+def _brand(name: str):
+    """The pattern of every known name of this drug, when the list files it under its generic name ("Xalatan" -> latanoprost)."""
+    from .ambient.lexicon import MED_RE           # here, not at the top: lexicon imports this module
+    return next((rx for n, rx in MED_RE if n.lower() == name.lower()), None)
+
+
 def medication_issues(meds, transcript: str) -> list[dict]:
     """Every discrepancy between each listed medication and the dictation. One dict per issue:
     kind, field ("medications[<key>]"), code (machine name of the discrepancy), message, bound (the values it is about)."""
@@ -466,6 +472,8 @@ def medication_issues(meds, transcript: str) -> list[dict]:
             out.append({"kind": kind, "field": field, "code": code, "message": msg, "bound": {**base, **more}})
         name = [w for w in words(m.name) if len(w) > 3 and w not in ("drop", "drops", "ointment", "tablet", "eye")] or words(m.name)
         mine = [t for t in sents if any(re.search(rf"\b{re.escape(w)}", t, re.I) for w in name)]
+        if not mine and (alias := _brand(m.name)):        # only when the filed name was never spoken
+            mine = [t for t in sents if alias.search(t)]
         if not mine:
             add("unsupported", "not_in_dictation", f"{m.name}: not mentioned in the dictation")
             continue
