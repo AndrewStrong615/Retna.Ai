@@ -224,7 +224,7 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   value that differs from the technician's is a contradiction; an assessment is required. The signed note stores each
   finding's source (dictation with its quote, chart, or physician) and every correction. In the database (triggers, migrations 005-006),
   nothing of a signed visit changes: findings, glasses/contact Rx, imaging studies and their reads (no insert, update
-  or delete), the encounter row (only signed -> billed), and its notes (only amendments). A claim's codes and charges
+  or delete; one exception, migration 025: the first read of images nobody had read), the encounter row (only signed -> billed), and its notes (only amendments). A claim's codes and charges
   are fixed when it is created. A physician's code changes from the reviewed draft, malformed codes and an eye
   procedure without a diagnosis for that eye go to the biller (or are refused); unknown fields are refused.
 - **Billing worker**: the claim row is locked while it is submitted, so a job queued twice is sent once; only a
@@ -338,7 +338,8 @@ removed), the database marks the read out of date (`read_outdated_at`, `read_out
 "Imaging changed after it was read: re-review", and refuses to sign the visit until the provider records a new read
 (`PUT /imaging/{study_id}`, also on the viewer page). A current read can never be overwritten; the out-of-date one stays in
 the history. The API shows `read_status` none / current / outdated and the history (`reads`); a signed visit's images
-and reads cannot change.
+and reads cannot change. Images nobody read before signing go on the physicians' "Images to read" list; their one late read is marked
+"after signing" everywhere and does not touch the signed note (migration 025).
 
 Image-set revisions (PR 72 review 3): every change to a study's stored images bumps `image_revision` and is listed in
 `imaging_revisions` (what changed, which image, when). A read is saved only against the revision the viewer showed
