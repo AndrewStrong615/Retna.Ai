@@ -463,6 +463,15 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       ...(p[2] === "allergies" ? { allergy_id: uid() } : p[2] === "medications" ? { med_id: uid(), status: "active", erx_status: "n/a" } : { problem_id: uid(), status: "active" }) };
     (db as any)[p[2]].push(row); return done(row);
   }
+  if (p[0] === "allergies" && p[2] === "remove") {
+    need(role, "provider", "technician");
+    const a = db.allergies.find((x) => x.allergy_id === p[1]) ?? fail("allergy not found or already taken off the list", 409);
+    if (String(body.reason).trim().length < 3) fail("give a reason", 422);
+    db.allergies = db.allergies.filter((x) => x !== a);   // shortcut: the real server keeps the row, the reason and who
+    db.asked = (db.asked ?? []).filter((x) => x.patient_id !== a.patient_id || x.list !== "allergies");
+    if (role !== "provider") task(db, a.patient_id, null, "clinical", `Allergy taken off the list: ${a.substance}`, null, "provider", null, `Reason: ${body.reason}. If that is wrong, record the allergy again.`);
+    return done(a);
+  }
   if (p[0] === "patients" && p[2] === "asked") {
     pat(p[1]);
     const on = (lists(p[1], true) as any)[body.list].map((x: Row) => x.allergy_id ?? x.med_id);

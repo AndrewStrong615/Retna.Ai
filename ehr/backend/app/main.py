@@ -494,7 +494,7 @@ LISTS = {"allergies": ("allergy_id", "ORDER BY recorded_at", None),
 
 def chart_list(conn, patient_id, name, active_only=False):
     key, order, status_col = LISTS[name]
-    where = f" AND {status_col} = 'active'" if active_only and status_col else ""
+    where = f" AND {status_col} = 'active'" if active_only and status_col else " AND removed_at IS NULL" if name == "allergies" else ""
     rows = conn.execute(f"SELECT * FROM {name} WHERE patient_id = %s{where} {order}", (patient_id,)).fetchall()
     return audit.read(conn, name, rows, key)
 
@@ -510,13 +510,13 @@ def asked(conn, patient_id) -> dict:
     rows = conn.execute(
         "SELECT DISTINCT ON (r.list) r.review_id, r.list, r.none, u.full_name AS by, r.reviewed_at::date AS asked_on, "
         "r.reviewed_at::date = current_date AS today, NOT CASE r.list "
-        "WHEN 'allergies' THEN EXISTS (SELECT 1 FROM allergies a WHERE a.patient_id = r.patient_id AND a.recorded_at > r.reviewed_at) "
+        "WHEN 'allergies' THEN EXISTS (SELECT 1 FROM allergies a WHERE a.patient_id = r.patient_id AND greatest(a.recorded_at, a.removed_at) > r.reviewed_at) "
         "ELSE EXISTS (SELECT 1 FROM medications m WHERE m.patient_id = r.patient_id "
         "AND greatest(m.recorded_at, m.stopped_at) > r.reviewed_at) END AS holds, r.list = 'allergies' AND EXISTS (SELECT 1 FROM notes n JOIN encounters e USING (encounter_id, clinic_id) "
         "WHERE e.patient_id = r.patient_id AND n.created_at > r.reviewed_at AND "   # any allergy word but a plain "no known allergies." (nothing after it: "... except sulfa") or a JSON key; one too many only means asking again
         "regexp_replace(concat_ws(' ', n.transcript, n.content), '\"[a-z_]*allerg[a-z_]*\":|\\m(no|not|denies|without)( any| known| current| drug| food| medication| history of)* allerg\\w*( to (any )?(drugs?|medications?|meds|foods?|anything))?(?=[.;\"\\\\]|\\s*$)', '', 'gi') ~* 'allerg') AS mentioned, "
         "r.none AND NOT CASE r.list "
-        "WHEN 'allergies' THEN EXISTS (SELECT 1 FROM allergies a WHERE a.patient_id = r.patient_id) "
+        "WHEN 'allergies' THEN EXISTS (SELECT 1 FROM allergies a WHERE a.patient_id = r.patient_id AND a.removed_at IS NULL) "
         "ELSE EXISTS (SELECT 1 FROM medications m WHERE m.patient_id = r.patient_id AND m.status = 'active') END AS known_none "
         "FROM chart_reviews r JOIN users u ON u.user_id = r.reviewed_by WHERE r.patient_id = %s "
         "ORDER BY r.list, r.reviewed_at DESC", (patient_id,)).fetchall()
@@ -578,6 +578,25 @@ def add_allergy(patient_id: UUID, body: AllergyIn, user=Depends(auth.current_use
     return conn.execute("INSERT INTO allergies (clinic_id, patient_id, substance, reaction, severity, source) "
                         "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
                         (patient_id, body.substance, body.reaction, body.severity, user["role"])).fetchone()
+
+
+class RemoveAllergy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: required_text(3, 300)
+
+
+@app.post("/allergies/{allergy_id}/remove")
+def remove_allergy(allergy_id: UUID, body: RemoveAllergy, user=Depends(auth.require_role("provider", "technician")), conn=conn_for):
+    """Entered by mistake: off the list and out of the prescription checks, for good; row, person and reason stay on file.
+    Taken off by a technician, the physicians are told."""
+    a = conn.execute("UPDATE allergies SET removed_at = now(), removed_by = %s, removed_reason = %s WHERE allergy_id = %s AND removed_at IS NULL "
+                     "RETURNING *", (user["sub"], body.reason, allergy_id)).fetchone()
+    if not a:
+        raise HTTPException(409, "allergy not found or already taken off the list")
+    if user["role"] != "provider":
+        _task(conn, a["patient_id"], None, "clinical", f"Allergy taken off the list: {a['substance']}", None, "provider",
+              detail=f"Reason: {body.reason}. If that is wrong, record the allergy again.")
+    return a
 
 
 @app.post("/patients/{patient_id}/medications", status_code=201, dependencies=[Depends(auth.require_role(*FRONT))])

@@ -25,6 +25,11 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
   async function stop(id: string) {
     try { await api(`/medications/${id}/stop`, { method: "POST" }); onChange(); } catch (x) { setErr(errText(x)); }
   }
+  async function off(a: any) {
+    const reason = prompt(`Take the allergy to ${a.substance} off the list? Prescriptions will no longer be checked against it. Why was it wrong?`);
+    if (!reason) return;
+    try { await api(`/allergies/${a.allergy_id}/remove`, { body: { reason } }); setErr(""); onChange(); } catch (x) { setErr(errText(x)); }
+  }
   async function asked(list: "allergies" | "medications", shown: string[]) {
     setErr("");
     try { await api(`/patients/${pid}/asked`, { body: { list, shown } }); onChange(); } catch (x) { setErr(errText(x)); }
@@ -57,7 +62,8 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
       <section>
         {head("allergies", "Allergies")}
         {add === "allergies" && form("Substance (e.g. sulfa)", "Reaction")}
-        {lists.allergies.map((a) => <div key={a.allergy_id} className="item"><span className="chip bad">{a.substance}</span> {a.reaction} {src(a)}</div>)}
+        {lists.allergies.map((a) => <div key={a.allergy_id} className="item"><span className="chip bad">{a.substance}</span> {a.reaction} {src(a)}
+          {edit && canStop && <button className="link" onClick={() => off(a)}>Entered by mistake</button>}</div>)}
         {review("allergies", lists.allergies.map((a) => a.allergy_id), "No known allergies")}
       </section>
       <section>

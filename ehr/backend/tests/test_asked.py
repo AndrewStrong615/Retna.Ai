@@ -70,3 +70,21 @@ def test_none_is_not_an_allergy(env, h, pid, typed):
 def test_real_names_still_go_in(env, h, pid):
     for s in ("nickel", "Novocain", "no-tears shampoo", "nonsteroidals", "no-show gel", "NaCl", "food dye", "other eye drops"):
         assert env["client"].post(f"/patients/{pid}/allergies", headers=h["technician"], json={"substance": s}).status_code == 201
+
+
+def test_an_allergy_entered_by_mistake_comes_off(env, h, pid):
+    c, tech = env["client"], h["technician"]
+    a = c.post(f"/patients/{pid}/allergies", headers=tech, json={"substance": "timolol"}).json()["allergy_id"]
+    eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
+    stops = lambda: [x for x in c.post(f"/encounters/{eid}/check-meds", headers=h["provider"], json={"medications": [
+        {"name": "timolol", "eye": "OS", "sig": "1 drop"}]}).json() if x["severity"] == "stop"]
+    assert stops()
+    say = lambda *shown: c.post(f"/patients/{pid}/asked", headers=tech, json={"list": "allergies", "shown": shown})
+    assert say(a).status_code == 201
+    off = lambda reason, who="technician": c.post(f"/allergies/{a}/remove", headers=h[who], json={"reason": reason}).status_code
+    assert off(" ") == 422 and off("typed on the wrong patient", "frontdesk") == 403
+    assert off("typed on the wrong patient") == 200 and off("again") == 409
+    ctx = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["context"]
+    assert ctx["allergies"] == [] and not ctx["asked"]["allergies"]["known_none"] and not stops()   # empty now, but nobody said "none"
+    assert any("taken off the list: timolol" in t["title"] for t in c.get("/tasks", headers=h["provider"]).json() if t["patient_id"] == pid)
+    assert say().json()["allergies"]["known_none"]
