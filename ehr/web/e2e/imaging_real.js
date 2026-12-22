@@ -301,6 +301,30 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
       await page.unroute(`**/api/imaging/${st.study_id}`);
     }
 
+    // 6f. a visit signed with images nobody read: the physician's list brings them up, and one late read can still be recorded
+    const v2 = await api('/encounters', { token: prov, body: { patient_id: A.patient_id } });
+    const un = await api(`/patients/${A.patient_id}/imaging`, { token: tech, body: { kind: 'oct_macula', eye: 'OS', encounter_id: v2.encounter_id } });
+    await api(`/imaging/${un.study_id}/instances?eye=OS`, { token: tech, raw: fs.readFileSync(path.join(tmp, 'gone.png')), type: 'image/png' });
+    execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c',
+      `UPDATE encounters SET status = 'signed', signed_at = now(), signed_by = provider_id WHERE encounter_id = ${lit(v2.encounter_id)}`]);
+    await page.goto(`${WEB}/tasks`);
+    const left = page.getByTestId('unread-images').locator('.li', { hasText: 'signed without a read' });
+    await left.waitFor();
+    await page.screenshot({ path: `${SHOTS}/imaging_unread_signed.png` });
+    await left.getByRole('button', { name: /^Read/ }).click();
+    await page.waitForSelector('text=does not change the signed note');
+    await page.getByLabel('Read', { exact: true }).fill('Drusen, no fluid (e2e late)');
+    await page.click('button:has-text("Save read")');
+    await page.waitForSelector('text=Read recorded.');
+    check(await page.getByLabel('Read', { exact: true }).count() === 0, 'late read recorded once; no second read is offered');
+    await page.goto(`${WEB}/tasks`);
+    await page.getByRole('heading', { name: 'Tasks' }).waitFor();
+    await page.waitForLoadState('networkidle');
+    check(await left.count() === 0, 'a read image of a signed visit leaves the list');
+    await page.goto(`${WEB}/patient?id=${A.patient_id}`);
+    await page.waitForSelector('text=/read after signing, .*Drusen, no fluid/');
+    console.log('ok  the chart says the read came after signing');
+
     // 7. removal: the record keeps the row, the file is deleted from storage and that is confirmed, links stop working
     const todayIid = sql(`SELECT i.instance_id FROM imaging_instances i JOIN imaging_studies s USING (study_id)
       WHERE s.encounter_id = ${lit(enc.encounter_id)}`)[0].instance_id;

@@ -60,7 +60,7 @@ export function EncounterImaging({ patientId, encounterId }: { patientId: string
           <div className="cmp">{cmp.map(({ s, i }) => (
             <div key={i.instance_id}><div className="cmphead"><EyeTag eye={s.eye} big /> <b>{studyDate(s)}</b> · {KINDS[s.kind]} {s.encounter_id === encounterId ? <span className="pill ok">this visit</span> : <span className="pill">prior</span>}</div>
               <ImageTile i={i} urls={urls} get={get} big />
-              {s.read_status === "current" && s.interpretation && <p className="interp"><span className="lbl-inline">Read</span> {s.interpretation}</p>}</div>))}</div>
+              {s.read_status === "current" && s.interpretation && <p className="interp"><span className="lbl-inline">{s.read_after_signing ? "Read after signing" : "Read"}</span> {s.interpretation}</p>}</div>))}</div>
         </Modal>)}
     </section>
   );
@@ -73,7 +73,7 @@ function Study({ s, here, small, open, toggle, imgs, urls, get, action }: { s: a
     <div className={"study2" + (small ? " small" : "")} data-testid="study">
       <div className="shead"><EyeTag eye={s.eye} big={!small} /> <b>{KINDS[s.kind] ?? s.kind}</b> <span className={"pill" + (here ? " ok" : "")}>{here ? "This visit" : "Previous"}</span> <ReadPill s={s} /></div>
       <div className="studydate">{studyDate(s)}</div>
-      {s.read_status === "current" && s.interpretation && <p className="interp"><span className="lbl-inline">Read</span> {s.interpretation}</p>}
+      {s.read_status === "current" && s.interpretation && <p className="interp"><span className="lbl-inline">{s.read_after_signing ? "Read after signing" : "Read"}</span> {s.interpretation}</p>}
       <div className="sacts">
         {imgs.length > 0 && <button className="link" aria-expanded={open} onClick={toggle}>{open ? "Hide" : "Show"} image{imgs.length > 1 ? "s" : ""}</button>}
         {imgs.length === 0 && <span className="muted" data-testid="no-image-state">{s.instances.some((i: any) => i.status === "uploading") ? "Upload in progress: not viewable yet." : s.instances.some((i: any) => i.status === "failed") ? "Image unavailable (upload failed)." : "No stored images."}</span>}
