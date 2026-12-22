@@ -16,6 +16,14 @@ No grades are needed, which is why photos from OUTSIDE the clinic study can be u
 study's photos are touched. With `--labels` (e.g. on the laptop with EyePACS training grades) the ordinal grade loss
 on the rig view is added too, with the teacher's cutpoints frozen.
 
+A stronger teacher (device plan, phase 4; both switches off by default = the behaviour above):
+  --teacher-views 8        the target is the teacher's average over the 8 orientations of the photo (tta.py's views,
+                           worth +0.002 to +0.007 AUC on every model tried), so the student learns in ONE view what
+                           the teacher needs eight for.
+  --teacher-both-eyes W    the target is blended with the same person's OTHER eye: (1 - W) x own + W x fellow, the
+                           blend analyze.py --both-eyes uses at scoring time (W = 0.40 on every system so far). The
+                           student still sees one eye; the fellow eye only makes the target a steadier label.
+
 Choices, and why:
   - BatchNorm statistics are FROZEN (layers kept in eval mode). With small CPU batches they would be measured
     noisily, and at the rig they are re-measured anyway (AdaBN in screen.py setup). Their scale/shift weights
@@ -94,6 +102,21 @@ def rig_files(rig_dir, name):
         out.append(os.path.join(rig_dir, f"{name}__r{k}.jpg"))
         k += 1
     return out
+
+
+def blend_fellow(names, scores, w):
+    """The both-eyes teacher: each eye's target becomes (1 - w) x its own score + w x the score of the same person's
+    OTHER eye. Names are `<patient>_left` / `<patient>_right`, as in EyePACS. An eye whose fellow eye is not among
+    the photos keeps its own score. Returns (targets, how many eyes were blended)."""
+    by_name = dict(zip(names, scores))
+    out, n = np.array(scores, dtype=np.float64), 0
+    for i, name in enumerate(names):
+        patient, _, side = name.rpartition("_")
+        other = {"left": "right", "right": "left"}.get(side)
+        if other and f"{patient}_{other}" in by_name:
+            out[i] = (1 - w) * scores[i] + w * by_name[f"{patient}_{other}"]
+            n += 1
+    return out, n
 
 
 class PairDataset(Dataset):
@@ -188,13 +211,19 @@ def train_cmd(args):
     size = ckpt["size"]
     train_tf, eval_tf = make_transforms(size, ckpt["mean"], ckpt["std"], background=tuple(ckpt.get("background", (128,) * 3)))
 
-    # Teacher targets: plain view of each CLEAN photo, scored once.
+    # Teacher targets: each CLEAN photo scored once (plain view, or the 8-view average with --teacher-views 8),
+    # then optionally blended with the fellow eye's score (--teacher-both-eyes).
     start = time.time()
     t_all = score_paths(teacher, [os.path.join(args.clean, f"{n}.jpg") for n in train + dev], eval_tf, device,
-                        batch=args.batch, workers=args.workers)
+                        batch=args.batch, workers=args.workers, views=args.teacher_views)
+    n_blended = 0
+    if args.teacher_both_eyes > 0:
+        t_all, n_blended = blend_fellow(train + dev, t_all, args.teacher_both_eyes)
     target = dict(zip(train + dev, t_all))
     print(f"Teacher scored {len(t_all)} clean photos in {(time.time() - start) / 60:.1f} min "
-          f"(score mean {t_all.mean():+.2f}, sd {t_all.std():.2f})")
+          f"({args.teacher_views} view{'s' if args.teacher_views > 1 else ''}"
+          + (f", {n_blended} eyes blended with their fellow eye, w = {args.teacher_both_eyes}" if n_blended else "")
+          + f"; score mean {t_all.mean():+.2f}, sd {t_all.std():.2f})")
 
     student = copy.deepcopy(teacher)
     for p in teacher.parameters():
@@ -224,7 +253,7 @@ def train_cmd(args):
                 "dev_shift_rig": float((r - dev_t).mean())}
 
     history = [{"epoch": 0, **dev_report(teacher)}]
-    print(f"  epoch 0 (the teacher itself): dev error clean {history[0]['dev_mse_clean']:.3f}, "
+    print(f"  epoch 0 (the teacher's plain view against the targets): dev error clean {history[0]['dev_mse_clean']:.3f}, "
           f"rig {history[0]['dev_mse_rig']:.3f}, rig shift {history[0]['dev_shift_rig']:+.3f}")
     step = 0
     for epoch in range(1, args.epochs + 1):
@@ -242,7 +271,7 @@ def train_cmd(args):
             loss = l_clean + args.rig_weight * l_rig
             l_grade = torch.zeros((), device=device)
             if args.labels and args.label_weight > 0:
-                l_grade = loss_fn(sr.view(-1, 1), g)
+                l_grade = loss_fn(sr, g)                 # the loss takes one score per photo (a flat list)
                 loss = loss + args.label_weight * l_grade
             opt.zero_grad(set_to_none=True)
             loss.backward()
@@ -270,6 +299,8 @@ def train_cmd(args):
             "labels": os.path.abspath(args.labels) if args.labels else None, "n_train": len(train), "n_dev": len(dev),
             "epochs": args.epochs, "batch": args.batch, "lr": args.lr, "wd": args.wd, "warmup_steps": warm,
             "rig_weight": args.rig_weight, "label_weight": args.label_weight if args.labels else 0.0,
+            "teacher_views": args.teacher_views, "teacher_both_eyes": args.teacher_both_eyes,
+            "teacher_eyes_blended": n_blended,
             "batchnorm_stats": f"frozen ({n_bn} layers)", "seed": args.seed, "device": str(device),
             "torch": str(torch.__version__)}   # plain text: a TorchVersion object would stop weights_only loading (tta.py, screen.py)
     rig_json = os.path.join(args.rig, "rig_sim.json")
@@ -504,7 +535,7 @@ def checks():
         ns = argparse.Namespace(teacher=run, clean=clean_dir, rig=rig_dir, names=os.path.join(tmp, "names.csv"),
                                 out=out, labels=None, label_weight=0.0, rig_weight=1.0, epochs=3, batch=4,
                                 lr=3e-3, wd=0.0, warmup=2, dev_share=0.25, seed=0, workers=0, threads=0, cpu=True,
-                                overwrite=False)
+                                overwrite=False, teacher_views=1, teacher_both_eyes=0.0)
         train_cmd(ns)
         hist = json.load(open(os.path.join(out, "history.json")))
         check("epoch 0 is the teacher itself (dev error on clean photos = 0)", hist[0]["dev_mse_clean"] < 1e-8)
@@ -521,8 +552,35 @@ def checks():
             check("refuses to overwrite a finished fine-tune", False)
         except SystemExit:
             check("refuses to overwrite a finished fine-tune", True)
+        # The stronger teacher: fellow-eye blend by hand, then a run with 8 views + both eyes.
+        b, n_b = blend_fellow(["7_left", "7_right", "9_left", "odd"], np.array([1.0, 3.0, 5.0, 2.0]), 0.4)
+        check("both-eyes targets: 0.6 own + 0.4 fellow; an eye without its fellow keeps its score",
+              np.allclose(b, [1.8, 2.2, 5.0, 2.0]) and n_b == 2)
+        pairs = [f"{i // 2}_{'left' if i % 2 == 0 else 'right'}" for i in range(12)]
+        for old_name, new_name in zip(names, pairs):              # the same photos under EyePACS-style names
+            os.rename(os.path.join(clean_dir, f"{old_name}.jpg"), os.path.join(clean_dir, f"{new_name}.jpg"))
+            for k in range(2):
+                os.rename(os.path.join(rig_dir, f"{old_name}__r{k}.jpg"), os.path.join(rig_dir, f"{new_name}__r{k}.jpg"))
+        names = pairs
+        pd.DataFrame({"image": names}).to_csv(os.path.join(tmp, "names.csv"), index=False)
+        strong = argparse.Namespace(**{**vars(ns), "out": os.path.join(tmp, "student_strong"), "epochs": 1,
+                                       "teacher_views": 8, "teacher_both_eyes": 0.4})
+        train_cmd(strong)
+        info = torch.load(os.path.join(strong.out, "best.pt"))["rig_finetune"]
+        h0 = json.load(open(os.path.join(strong.out, "history.json")))[0]
+        check("8-view + both-eyes teacher: recorded in best.pt, all 12 eyes blended, targets differ from the plain view",
+              info["teacher_views"] == 8 and info["teacher_both_eyes"] == 0.4 and info["teacher_eyes_blended"] == 12
+              and h0["dev_mse_clean"] > 1e-8)
         lab = pd.DataFrame({"image": names, "level": [0, 2] * 6})
         lab.to_csv(os.path.join(tmp, "lab.csv"), index=False)
+        # With grades (--labels): the grade loss on the rig view is added. (Until 2026-12-22 no check ran this
+        # path, and it crashed on the first step: the loss was handed a column instead of a flat list of scores.)
+        graded = argparse.Namespace(**{**vars(ns), "out": os.path.join(tmp, "student_graded"), "epochs": 1,
+                                       "labels": os.path.join(tmp, "lab.csv"), "label_weight": 1.0})
+        train_cmd(graded)
+        hg = json.load(open(os.path.join(graded.out, "history.json")))[-1]
+        check(f"with grades: the grade loss is computed and finite ({hg.get('train_grade_loss', float('nan')):.3f})",
+              np.isfinite(hg.get("train_grade_loss", float("nan"))) and hg["train_grade_loss"] > 0)
         ev = argparse.Namespace(models=[run, out], labels=os.path.join(tmp, "lab.csv"), clean=clean_dir, rig=[rig_dir],
                                 out=os.path.join(tmp, "eval"), views=1, adabn=True, n_boot=50, batch=4, workers=0,
                                 threads=0, cpu=True)
@@ -549,6 +607,10 @@ def main():
     t.add_argument("--labels", default=None, help="optional image,level CSV: adds the grade loss on the rig view")
     t.add_argument("--label-weight", type=float, default=1.0)
     t.add_argument("--rig-weight", type=float, default=1.0)
+    t.add_argument("--teacher-views", type=int, choices=[1, 8], default=1,
+                   help="8 = the target is the teacher's 8-view average (default 1 = plain view)")
+    t.add_argument("--teacher-both-eyes", type=float, default=0.0, metavar="W",
+                   help="blend each target with the fellow eye's: (1 - W) own + W fellow (default 0 = off)")
     t.add_argument("--out", required=True)
     t.add_argument("--epochs", type=int, default=6)
     t.add_argument("--batch", type=int, default=16)

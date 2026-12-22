@@ -624,10 +624,17 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const what = String(body?.resolution ?? "").trim(), how = body?.outcome ?? "done";
     if (what.length < 2) fail("say what was done", 422);
     if ((how === "waiting") !== !!body?.check_on) fail("check_on goes with outcome 'waiting', and only with it", 422);
+    const outdated = (why: string) => db.tasks.filter((x) => x.status === "open" && x.role === "provider" && x.title === `Still waiting: ${t.title}` && x.patient_id === t.patient_id && x.encounter_id === t.encounter_id && x.eye === t.eye)
+      .forEach((x) => Object.assign(x, { status: "done", done_at: now(), done_by: me.sub, resolution: `out of date: ${why}` }));
     if (how === "waiting") {
       if (body.check_on < ymd(new Date()) || body.check_on > ymd(addDays(180))) fail("check_on must be from today to 180 days ahead", 422);
+      if (t.urgent && body.check_on > ymd(addDays(7))) fail("this is urgent: look again within 7 days", 422);
+      outdated("put on hold again");
+      if (t.urgent && t.role !== "provider" && ["order", "referral", "rx", "clinical"].includes(t.kind))   // the API also tells them after 90 days
+        task(db, t.patient_id, t.encounter_id, "clinical", `Still waiting: ${t.title}`, t.eye, "provider", null, `${what} (put on hold until ${body.check_on})\nDecide whether the patient needs something else.`, true);
       return done(Object.assign(t, { due_on: body.check_on, detail: [t.detail, `${ymd(new Date())}: ${what}`].filter(Boolean).join("\n") }));
     }
+    outdated("the task was closed");
     Object.assign(t, { status: how === "done" ? "done" : "cancelled", done_at: now(), done_by: me.sub, resolution: what });
     const title = t.kind === "referral" ? (how === "done" ? "Read the report" : "No report") : how === "not-done" && ["order", "rx", "clinical"].includes(t.kind) ? "Not done" : null;
     if (title && t.role !== "provider")
