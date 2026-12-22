@@ -12,6 +12,24 @@
 .ws .asks .answers input { min-height: 38px; width: 230px; }
 .ws .asks > p { margin: 4px 0 0; }
 @media (pointer: coarse) { .ws .asks .answers button, .ws .asks .answers input { min-height: 44px; } }
+.ws .asks .heard { margin: 4px 0 2px; font-size: 14px; } .ws .asks .heard q + q { margin-left: 6px; }
+/* today's scans nobody has read: small picture, the words beside it, one button for all */
+.ws .scanask { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 10px; margin: 12px 0 14px; font-size: 14.5px; }
+.ws .scanask > p { margin: 0; }
+.ws .signscan { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 4px 14px; padding: 10px 0; border-top: 1px solid var(--line2); }
+.ws .scanask > p + .signscans { margin-top: 8px; }
+.ws .signscan.left .pics, .ws .signscan.left .what > p { opacity: .45; }
+.ws .signscan .pics { display: grid; gap: 6px; align-content: start; }
+.ws .signscan .tile { border: 0; padding: 0; margin: 0; background: none; min-height: 140px; } .ws .signscan .tile img { display: block; width: 100%; height: 140px; object-fit: contain; border-radius: 6px; background: #000; }
+.ws .signscan header { display: flex; align-items: center; gap: 8px; } .ws .signscan header a { margin-left: auto; font-size: 13px; }
+.ws .signscan .what > p { margin: 5px 0 0; overflow-wrap: anywhere; } .ws .signscan .what > .link { margin-left: -4px; } .ws .signscan .from { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.ws .signscan .offer { display: block; width: 100%; text-align: left; margin-top: 6px; min-height: 40px; padding: 5px 12px 7px; line-height: 1.35; font-weight: 400; white-space: normal; background: #fff; border: 1px solid #cfd4dc; }
+.ws .signscan .offer[aria-pressed=true] { background: #1d2025; border-color: #1d2025; color: #fff; } .ws .signscan .offer[aria-pressed=true] .from { color: #d5d9e0; }
+.ws .scanask .allreads { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; border-top: 1px solid var(--line2); padding-top: 10px; } .ws .scanask .allreads button { min-height: 40px; }
+.ws .signscan.none { display: block; padding: 7px 0; } .ws .signscan.none p { margin: 2px 0 0; }
+.ws .scanask .allreads button[aria-pressed=true] { background: #1d2025; border-color: #1d2025; color: #fff; } .ws .scanask .allreads button[aria-disabled=true] { opacity: .5; cursor: default; }
+@media (max-width: 520px) { .ws .signscan { grid-template-columns: 1fr; } }
+@media (pointer: coarse) { .ws .signscan .offer, .ws .scanask .allreads button, .ws .signscan .what > .link { min-height: 44px; } .ws .signscan header a { padding: 11px 0; } }
 /* Sign stays in reach when the window is taller than the screen */
 .ws .signrow { position: sticky; bottom: -18px; margin: 0 0 -18px; padding: 10px 0 18px; background: var(--surface); justify-content: flex-start; flex-direction: row-reverse; }
 .ws .again { margin: 0 0 12px -4px; } .ws .again p { margin: 4px 0 0; font-size: 14.5px; white-space: pre-wrap; }

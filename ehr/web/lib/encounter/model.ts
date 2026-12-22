@@ -1,6 +1,7 @@
 // Shapes and pure helpers for the physician workspace. Types mirror what the production API returns today
 // (GET /encounters/{id}, POST /encounters/{id}/process); nothing here decides anything clinical: review items,
 // alerts, laterality and coding are all the server's. The few helpers below only format or compare what the chart holds.
+import type { Quote } from "./treatments";
 export type Code = { code: string; description: string; modifiers: string[] };
 export type Item = { kind: string; field: string | null; message: string; code?: string | null };
 export type Alert = { id: string; severity: string; message: string; source: string };
@@ -11,7 +12,7 @@ export type Note = {
   evidence: { field: string; quote: string }[]; orders: { kind: string; title: string; eye: string }[];
   medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
   billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
-  treatments?: { code: string; eye: string; drug: string | null; lot?: string | null }[] | null; drugs_heard?: string[];   // which drug each procedure used (treatments.ts)
+  treatments?: { code: string; eye: string; drug: string | null; lot?: string | null }[] | null; drugs_heard?: string[]; drug_quotes?: Quote[];   // which drug each procedure used (treatments.ts)
 };
 
 export const EXAM: [string, string, string][] = [

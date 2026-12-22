@@ -106,6 +106,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   check(await box(page, nR).inputValue() === 'typed before dictating', 'typed words stay when the dictated ones arrive');
   await page.locator('[data-testid=exam] textarea[aria-label*="Macula"][aria-label*="OS"], [data-testid=exam] input[aria-label*="Macula"][aria-label*="OS"]').first().fill('dry, no fluid');
   await page.waitForFunction((x) => document.querySelector(`[data-study="${x}"] textarea`)?.value === '', nL);
+  await card(page, nL).getByText('The macula finding was changed after dictating').waitFor();   // the box is also empty for a moment while the words load again
   check(/The macula finding was changed after dictating/.test(await card(page, nL).innerText()), 'the finding was corrected in the note: the old dictated words are no longer filled in');
   // the technician adds a picture while the physician is reading
   await box(page, nL).fill('Dry, no fluid (typed)');
@@ -125,8 +126,10 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await page.route('**/api/imaging/content/**', (x) => x.abort());
   await page.goto(`${WEB}/visit?id=${E3}`); await card(page, qR).waitFor();
   await box(page, qR).fill('Dry');
+  const noPic = card(page, qR).getByText('This picture could not be loaded.');
+  await noPic.nth(1).waitFor();   // each of the two pictures gives up in its own time
   await page.getByText('A picture could not be loaded').waitFor();
-  check(await save(page).isDisabled() && await card(page, qR).getByText('This picture could not be loaded.').count() === 2, 'words but no picture on the screen: it says so, and the button stays off');
+  check(await save(page).isDisabled() && await noPic.count() === 2, 'words but no picture on the screen: it says so, and the button stays off');
   await page.unroute('**/api/imaging/content/**');
   for (let k = 0; k < 2; k++) await card(page, qR).getByRole('button', { name: 'Try again' }).first().click();
   await pictures(page, qR);
@@ -137,6 +140,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await api(`/imaging/${qR}/instances?eye=OD`, { token: tech, raw: picture(311) });
   await back(page);
   await card(page, qR).getByText('changed while you were reading').waitFor();
+  await card(page, qR).getByTestId('scan-today').locator('img').nth(1).waitFor();   // the new picture's link is fetched after the list
   check(await card(page, qR).getByTestId('scan-today').locator('img').count() === 2 && await save(page).isDisabled() && await box(page, qR).inputValue() === 'Dry', 'a picture came in and the page refreshed by itself: the words wait until the new picture was looked at');
   await pictures(page, qR); await page.click('button:has-text("I looked at the new pictures")');
   check(!(await save(page).isDisabled()), 'and can be saved after that');
@@ -270,6 +274,136 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await page.getByTestId('scan-hint').getByRole('button').click();
   check(await page.getByTestId('sign-dialog').count() === 0 && await card(page, sL).isVisible(), 'and one press leads to it');
 
+  // ---- 3d. the scans are read in the signing window: small pictures, the words beside them, one press for all, nothing before it
+  {
+  const E20 = await visit(), sign = page.getByTestId('sign-dialog'), row1 = (id) => sign.locator(`[data-testid=sign-scan][data-study="${id}"]`), readAll = page.getByTestId('save-reads-here');
+  const wR = await scan('oct_macula', 'OD', E20), wL = await scan('oct_macula', 'OS', E20), wP = await scan('fundus_photo', 'OS', E20), wN = await scan('oct_nerve', 'OD', E20), four = [wR, wL, wP, wN];
+  execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `INSERT INTO recalls (clinic_id, patient_id, due_on, reason) SELECT clinic_id, patient_id, current_date - 3, r FROM patients, unnest(ARRAY['OCT and injection', 'glaucoma check']) r WHERE patient_id = ${lit(P)}`]);
+  const recall = () => Object.fromEntries(sql(`SELECT reason, status FROM recalls WHERE patient_id = ${lit(P)} AND reason IN ('OCT and injection', 'glaucoma check')`).map((x) => [x.reason, x.status]));
+  const openSign = async () => { await page.locator('[data-testid=review-sign]:not([disabled])').click(); await sign.waitFor(); await page.getByTestId('scan-hint').waitFor(); };
+  await page.goto(`${WEB}/visit?id=${E20}`); await pictures(page, wL);
+  // the OCT of the left eye is described; about the photo and the right eye's OCT nothing certain is said; nobody mentions the nerve
+  await dictate(page, 'Macula OS trace fluid. OCT macula left eye trace fluid, less than last time. OCT macula stable. Assessment: wet AMD OS. Plan: return in 4 weeks.');
+  for (const c of await page.locator('[data-testid=review-item][data-open=true] [data-testid=confirm-item]').all()) await c.click();
+  await openSign(); await page.waitForFunction((ids) => ids.every((x) => { const i = document.querySelector(`[data-testid=sign-scan][data-study="${x}"] img`); return i?.complete && i.naturalWidth > 0; }), [wR, wL, wP]);
+  check(/^4 scans of this visit are not read yet/.test(await page.getByTestId('scan-hint').innerText()) && await sign.getByTestId('sign-scan').count() === 4, 'every unread scan stands in the signing window');
+  check(Object.keys(reads(four)).length === 0 && await sign.locator('[data-testid=scanask] [aria-pressed=true], [data-testid=sign-scan] [aria-pressed=true]').count() === 0, 'nothing is read and nothing is chosen by opening it');
+  check(await row1(wN).getAttribute('data-need') === 'words' && await row1(wN).locator('img').count() === 0 && /Nothing was said about this scan/.test(await row1(wN).innerText()), 'a scan nobody spoke about has no words and says that it stays unread');
+  const needy = []; for (const id of four) if (await row1(id).getAttribute('data-need') === 'choice') needy.push(id);
+  check(needy.includes(wL) && needy.includes(wR), 'words that could be about either eye are only buttons');
+  check(await row1(wP).getAttribute('data-need') === 'choice' && /From your macula exam/.test(await row1(wP).innerText()) && await readAll.isDisabled(), 'an exam finding is only a button too, with where it comes from: nothing can be saved yet');
+  await page.keyboard.press('Tab'); check(await page.evaluate(() => document.activeElement.dataset.testid) === 'confirm-sign', 'Sign is still the first Tab stop');
+  const place = () => sign.evaluate((x) => { const at = (e) => e.getBoundingClientRect().top - x.querySelector('[data-testid=scan-hint]').getBoundingClientRect().top; return [...x.querySelectorAll('button:not(.signrow button)')].map(at).concat(x.scrollHeight); }), y0 = await place();
+  const offers = row1(wL).locator('button.offer'); const chosen = offers.filter({ hasText: 'less than last time' }).first();
+  await chosen.dblclick(); check(await chosen.getAttribute('aria-pressed') === 'true' && await readAll.innerText() === 'These are my reads (1 of 4)', 'one press chooses the words, a double press is one press, and the button counts what it will save');
+  const typedWords = (await chosen.innerText()).split('\n').pop().trim();
+  const photo = row1(wP).locator('button.offer').first(); await photo.click(); const two = await readAll.innerText(); await photo.click();
+  check(/2 of 4/.test(two) && await readAll.innerText() === 'These are my reads (1 of 4)', 'pressed again, a choice is taken back');
+  const y1 = await place(); check(y1.length === y0.length && y1.every((y, i) => Math.abs(y - y0[i]) < 2), 'none of this moves a button');
+  await shot(page, 'scans_4_sign_window');
+  // the technician adds a picture to a scan that is waiting in the window: it is not taken with the picture nobody has seen
+  await readAll.click(); await page.waitForFunction((x) => document.querySelector(`[data-testid=sign-scan][data-study="${x}"]`)?.dataset.need === 'read', wL);
+  check(reads(four)[wL] === typedWords && Object.keys(reads(four)).length === 1, 'the press records exactly the words on the screen, and only for the scans it named');
+  check(/✓ Read/.test(await row1(wL).innerText()) && await sign.getByTestId('sign-scan').count() === 4 && /^3 scans/.test(await page.getByTestId('scan-hint').innerText()), 'a scan that is read keeps its place, and the line counts the rest');
+  await api(`/imaging/${wP}/instances?eye=OS`, { token: tech, raw: picture(611) });
+  check(await page.evaluate(() => document.activeElement.dataset.testid) === 'save-reads-here', 'the button keeps the focus after the save, so the keyboard goes on working');
+  await photo.click(); await readAll.click();
+  await row1(wP).getByText('changed. Go back to the page').waitFor();
+  check(!reads(four)[wP] && await readAll.isDisabled(), 'a picture was added meanwhile: not saved, said so');
+  // the follow-up that is due: one press, or it stays with the front desk
+  const dueQ = (name) => sign.locator('[data-testid=due-question]', { hasText: name });
+  check(await dueQ('OCT and injection').count() === 1 && await dueQ('glaucoma check').count() === 1 && await sign.locator('[data-testid=due-done][aria-pressed=true]').count() === 0, 'a due follow-up nobody ticked is asked about, not answered');
+  await dueQ('OCT and injection').getByTestId('due-done').click(); await dueQ('glaucoma check').getByTestId('due-done').click(); await dueQ('glaucoma check').getByTestId('due-done').click();
+  check(await dueQ('glaucoma check').getByTestId('due-done').getAttribute('aria-pressed') === 'false', 'pressed again, the answer is taken back');
+  // Escape closes the window from inside the scans, and what was chosen there is not kept as a read
+  await row1(wP).getByRole('link').focus(); await page.keyboard.press('Escape'); await sign.waitFor({ state: 'detached' });
+  await openSign(); check(await sign.getByTestId('sign-scan').count() === 3 && await dueQ('glaucoma check').count() === 1 && await dueQ('OCT and injection').count() === 0, 'opened again: only what is still open is asked');
+  // Sign waits while reads are on their way
+  await pictures(page, wP); await page.waitForFunction((x) => document.querySelector(`[data-testid=sign-scan][data-study="${x}"] img`)?.naturalWidth > 0, wP);
+  let letGo; const held = new Promise((ok) => { letGo = ok; });
+  await page.route(`**/api/imaging/${wP}`, async (x) => { if (x.request().method() === 'PUT') await held; await x.continue().catch(() => {}); });
+  await photo.click(); await readAll.click(); await page.waitForFunction(() => document.querySelector('[data-testid=confirm-sign]')?.disabled);
+  check(await readAll.innerText() === 'Saving…', 'while reads are being saved, Sign waits'); letGo();
+  await page.locator('[data-testid=confirm-sign]:not([disabled])').waitFor(); await page.unroute(`**/api/imaging/${wP}`);
+  check(/trace fluid/.test(reads(four)[wP]), 'then the photo is read too');
+  await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=action-signed]');
+  check(JSON.stringify(recall()) === JSON.stringify({ 'OCT and injection': 'done', 'glaucoma check': 'due' }) || recall()['OCT and injection'] === 'done' && recall()['glaucoma check'] === 'due', 'only the follow-up that was answered is closed');
+  check(!reads(four)[wN] && !reads(four)[wR], 'and the scans without an answer are still unread');
+  for (const x of [wN, wR]) await api(`/imaging/${x}`, { method: 'PUT', token: prov, body: { interpretation: 'normal', image_revision: (await api(`/imaging/${x}`, { token: prov })).image_revision } });
+
+  // words chosen in the window are saved by Sign too, which says how many; a scan of both eyes is one line, never closed with one eye's words
+  const E21 = await visit(), xR = await scan('oct_macula', 'OD', E21), xL = await scan('oct_macula', 'OS', E21), xU = await scan('fundus_photo', 'OU', E21), three = [xR, xL, xU];
+  await page.goto(`${WEB}/visit?id=${E21}`); await pictures(page, xL);
+  await dictate(page, 'Macula OD drusen. Macula OS trace fluid. OCT macula done today both eyes. Assessment: wet AMD OS. Plan: return in 4 weeks.');
+  for (const c of await page.locator('[data-testid=review-item][data-open=true] [data-testid=confirm-item]').all()) await c.click();
+  await openSign(); const signIt = page.getByTestId('confirm-sign');
+  check(await readAll.isDisabled() && await sign.locator('[data-testid=sign-scan] [aria-pressed=true]').count() === 0 && !/read/.test(await signIt.innerText()), 'exam findings are never chosen by themselves');
+  check(await row1(xU).getAttribute('data-need') === 'words' && /shows both eyes/.test(await row1(xU).innerText()) && await row1(xU).locator('button').count() === 0, 'a scan of both eyes is read on the page');
+  await row1(xR).locator('button.offer').first().click(); await row1(xL).locator('button.offer').first().click();
+  await signIt.getByText('Sign and save 2 reads').waitFor(); check(Object.keys(reads(three)).length === 0, 'Sign says what it will save, and nothing is saved yet');
+  // one of them is refused: nothing is signed
+  await page.route(`**/api/imaging/${xL}`, (x) => x.request().method() === 'PUT' ? x.fulfill({ status: 409, contentType: 'application/json', body: '{"detail":"refused for the test"}' }) : x.continue());
+  await signIt.click(); await row1(xL).getByText('refused for the test').waitFor(); await page.locator('[data-testid=confirm-sign]:not([disabled])').waitFor(); await page.waitForTimeout(400);
+  check(await sign.isVisible() && /drusen/.test(reads(three)[xR]) && !reads(three)[xL] && sql(`SELECT status FROM encounters WHERE encounter_id = ${lit(E21)}`)[0].status !== 'signed', 'a read that is refused stops the signature and says so');
+  // something else is pressed while Sign saves a read: that signature is over, the read is kept
+  const status = (E) => sql(`SELECT status FROM encounters WHERE encounter_id = ${lit(E)}`)[0].status;
+  const hold = async (id) => { let go; const until = new Promise((ok) => { go = ok; }); await page.unroute(`**/api/imaging/${id}`); await page.route(`**/api/imaging/${id}`, async (x) => { if (x.request().method() === 'PUT') await until; await x.continue().catch(() => {}); }); return go; };
+  let go = await hold(xL);
+  await signIt.getByText('Sign and save 1 read').waitFor(); await signIt.click(); await readAll.getByText('Saving').waitFor(); await page.getByTestId('sum-words').click(); go();
+  await row1(xL).getByText('✓ Read').waitFor(); await page.waitForTimeout(700);
+  check(/something was changed after Sign/.test(await page.getByTestId('not-signed').innerText()) && await sign.isVisible() && status(E21) !== 'signed', 'pressed something after Sign: the read is saved, the note is not signed and it says so');
+  await page.unroute(`**/api/imaging/${xL}`); await page.keyboard.press('Escape'); await sign.waitFor({ state: 'detached' });
+  // a medication list that comes late brings buttons under a finger that is already on its way: that press does nothing, the next one does
+  await page.route('**/medication-list', async (x) => { await new Promise((ok) => setTimeout(ok, 900)); await x.continue(); });
+  await page.locator('[data-testid=review-sign]:not([disabled])').click(); await sign.waitFor(); await page.getByTestId('scan-hint').waitFor(); const wordsBtn = page.getByTestId('sum-words');
+  await wordsBtn.dispatchEvent('click', { detail: 1 }); const early = await wordsBtn.getAttribute('aria-expanded'); await page.waitForTimeout(800); await wordsBtn.click();
+  check(early === 'false' && await wordsBtn.getAttribute('aria-expanded') === 'true', 'a press in the moment the questions appear does nothing');
+  await page.unroute('**/medication-list'); await signIt.click(); await page.waitForSelector('[data-testid=action-signed]');
+  check(!reads(three)[xU], 'the scan of both eyes stays unread');
+  await api(`/imaging/${xU}`, { method: 'PUT', token: prov, body: { interpretation: 'normal', image_revision: (await api(`/imaging/${xU}`, { token: prov })).image_revision } });
+
+  // the first thing done after Sign is a drug name typed or pasted: that signature is over, and not a letter of the name is lost; pressing chosen words does the same
+  const E23 = await visit(), tR = await scan('oct_macula', 'OD', E23), tL = await scan('oct_macula', 'OS', E23), duo = [tR, tL];
+  await page.goto(`${WEB}/visit?id=${E23}`); await pictures(page, tL);
+  await dictate(page, 'Macula OD drusen. Macula OS trace fluid. OCT macula done today both eyes. Intravitreal injection OS performed today. Assessment: wet AMD OS. Plan: return in 4 weeks.');
+  for (const c of await page.locator('[data-testid=review-item][data-open=true] [data-testid=confirm-item]').all()) await c.click();
+  await openSign(); const drugIn = sign.locator('[data-testid^=ask-drug] input'), choices = sign.locator('[data-testid=sign-scan] button.offer'); check(await drugIn.count() === 1, 'an injection whose drug nobody named has an empty field');
+  for (const enter of ['paste', 'type']) {
+    if (enter === 'paste') { await choices.nth(0).click(); await signIt.getByText('Sign and save 1 read').waitFor(); } else { await sign.locator('[data-need=choice] button.offer').first().click(); await signIt.getByText('Sign and save 1 read').waitFor(); }
+    const open = duo.filter((x) => !reads(duo)[x]), gos = []; for (const x of open) gos.push(await hold(x));
+    await signIt.click(); await readAll.getByText('Saving').waitFor(); await drugIn.focus(); await page.keyboard.press('Control+A');
+    if (enter === 'paste') await page.keyboard.insertText('Vabysmo'); else await page.keyboard.type('Eylea HD');
+    gos.forEach((g) => g()); await page.getByTestId('not-signed').waitFor(); await page.waitForTimeout(600);
+    check(await drugIn.inputValue() === (enter === 'paste' ? 'Vabysmo' : 'Eylea HD') && status(E23) !== 'signed', `a drug ${enter === 'paste' ? 'pasted' : 'typed'} right after Sign: every letter is there and nothing is signed`);
+    for (const x of duo) await page.unroute(`**/api/imaging/${x}`);
+  }
+  await page.locator('[data-testid=confirm-sign]:not([disabled])').click(); await page.waitForSelector('[data-testid=action-signed]');
+  check(sql(`SELECT drug FROM treatments WHERE encounter_id = ${lit(E23)}`)[0].drug === 'Eylea HD', 'signed again, the injection has its drug');
+
+  // the window is closed while Sign saves the first of two reads: what was not sent yet is not sent. Then Sign saves the rest and signs.
+  const E22 = await visit(), vR = await scan('oct_macula', 'OD', E22), vL = await scan('oct_macula', 'OS', E22), vP = await scan('fundus_photo', 'OS', E22), pair = [vR, vL, vP];
+  await page.goto(`${WEB}/visit?id=${E22}`); await pictures(page, vL);
+  await dictate(page, 'Macula OD drusen. Macula OS trace fluid. OCT macula done today both eyes. Assessment: wet AMD OS. Plan: return in 4 weeks.');
+  for (const c of await page.locator('[data-testid=review-item][data-open=true] [data-testid=confirm-item]').all()) await c.click();
+  const offered = () => sign.locator('[data-testid=sign-scan][data-need=choice] button.offer[aria-pressed=false]');
+  await openSign(); while (await offered().count()) await offered().first().click();
+  const holdAll = async () => { const g = []; for (const x of pair) g.push(await hold(x)); return () => g.forEach((f) => f()); };
+  let free = await holdAll(); await signIt.getByText('Sign and save 3 reads').waitFor(); await signIt.click(); await readAll.getByText('Saving').waitFor();
+  await sign.locator('button.offer').first().click({ force: true }); await page.waitForTimeout(100); free(); await page.waitForTimeout(1500);
+  check(Object.keys(reads(pair)).length === 1 && status(E22) !== 'signed', 'chosen words pressed again meanwhile: nothing is signed and the other reads are never sent');
+  await page.getByTestId('not-signed').waitFor(); free = await holdAll(); await signIt.getByText('Sign and save 2 reads').waitFor(); await signIt.click(); await readAll.getByText('Saving').waitFor();
+  await page.keyboard.press('Escape'); await sign.waitFor({ state: 'detached' }); free(); await page.waitForTimeout(1500);
+  check(Object.keys(reads(pair)).length === 2 && status(E22) !== 'signed', 'closed meanwhile: nothing is signed and the last read is never sent');
+  for (const x of pair) await page.unroute(`**/api/imaging/${x}`);
+  await page.locator('[data-testid=review-sign]:not([disabled])').waitFor(); 
+  await page.route('**/api/imaging/content/**', (x) => x.abort()); await openSign(); await offered().first().click(); await signIt.getByText('Sign and save 1 read').waitFor(); await signIt.click();
+  check(/cannot be saved, because its picture/.test(await page.getByTestId('not-signed').innerText()) && status(E22) !== 'signed', 'chosen words without their picture on the screen: not signed, and it says why');
+  await page.unroute('**/api/imaging/content/**'); await page.keyboard.press('Escape'); await sign.waitFor({ state: 'detached' });
+  await openSign(); await offered().first().click();
+  await signIt.getByText('Sign and save 1 read').waitFor(); await signIt.click(); await page.waitForSelector('[data-testid=action-signed]');
+  check(/drusen/.test(reads(pair)[vR]) && /trace fluid/.test(reads(pair)[vL]) && /trace fluid/.test(reads(pair)[vP]) && status(E22) === 'signed', 'Sign saves the read that was chosen, for its own eye, and signs');
+  }
+
   // ---- 3c. one study with a picture of each eye: every picture says its eye, beside the last picture of that eye
   const E6 = await visit();
   const both = (await api(`/patients/${P}/imaging`, { token: tech, body: { kind: 'oct_macula', eye: 'OU', encounter_id: E6, study_at: new Date().toISOString() } })).study_id;
@@ -313,7 +447,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await card(slow, hL).getByText('not known whether this read was saved').waitFor();
   await slow.waitForFunction(() => !document.querySelector('[data-testid=save-reads]').disabled);
   check(await box(slow, hL).inputValue() === 'typed read', 'no answer at all: the page says so, the words stay and it can be pressed again');
-  check(oldR && sql(`SELECT count(*) AS n FROM imaging_reads r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = ${lit(P)}`)[0].n === 12, 'reads recorded in all: 3 + 2 + 2 + 1 + 2 + 1 + 1, none by itself');
+  check(oldR && sql(`SELECT count(*) AS n FROM imaging_reads r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = ${lit(P)}`)[0].n === 24, 'reads recorded in all: 3 + 2 + 2 + 1 + 2 + 1 + 1, and 12 in the signing window, none by itself');
   console.log(`\n${count} checks passed`);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

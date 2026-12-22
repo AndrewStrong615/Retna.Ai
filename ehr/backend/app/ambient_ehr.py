@@ -565,7 +565,7 @@ def finalize(session_id: UUID, body: FinalizeBody, response: Response, user=Depe
     lists = chart_lists(conn, e["patient_id"], active_only=True)
     said = deid.mask(_render(s), e["first_name"], e["last_name"], e["dob"])
     out = {**result.model_dump(), "problems": scribe.check(result.billing, e["date_of_service"]) + treatments.billed_twice(result.billing.procedures),
-           "drugs_heard": treatments.heard(said),
+           "drugs_heard": treatments.heard(said), "drug_quotes": treatments.drug_quotes(said),
            "alerts": said_risks.alerts(lists, said, [m.model_dump() for m in result.medications]),
            "total_charges": scribe.total_charges(result.billing, e["date_of_service"]),
            "model": s.extractor.model, "served_by": s.extractor.name, "simulated": s.extractor.simulated,

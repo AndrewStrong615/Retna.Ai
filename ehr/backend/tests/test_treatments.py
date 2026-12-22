@@ -1,5 +1,7 @@
 """Treatments given: from the signed procedures only, the drug from the physician only, the history at the next visit (app/treatments.py, migration 038)."""
 import datetime as dt
+import json
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -30,6 +32,29 @@ def test_the_drugs_that_were_named_are_the_offered_answers():
         assert t.heard(f"Injected {said} OD today.") == ["aflibercept 8 mg (Eylea HD)"], said
     assert t.heard("Injected Eylea OD today, 8 milligrams.") == ["aflibercept (Eylea)"]      # a strength is written only when it was said with the name
     assert t.heard("Injected OD today.") == []
+
+
+@pytest.mark.parametrize("text, want", [
+    ("We switched the right eye from Avastin to Vabysmo and injected it today.", [("Avastin", ["OD"], True), ("Vabysmo", ["OD"], False)]),
+    ("Switched Avastin OD to Vabysmo.", [("Avastin", ["OD"], True), ("Vabysmo", ["OD"], False)]),
+    ("Changed to Vabysmo from Eylea OS.", [("Vabysmo", ["OS"], False), ("Eylea", ["OS"], True)]),
+    ("Last Eylea left eye was six weeks ago.", [("Eylea", ["OS"], True)]),
+    ("Injected Avastin right eye, Eylea left eye.", [("Avastin", ["OD"], False), ("Eylea", ["OS"], False)]),
+    ("Stop Avastin, start Eylea.", [("Avastin", [], True), ("Eylea", [], False)]),
+    ("Persistent fluid despite monthly Avastin OS, now Vabysmo.", [("Avastin", ["OS"], True), ("Vabysmo", ["OS"], False)]),
+    ("Injected Avastin, sorry, Eylea, right eye.", [("Avastin", ["OD"], True), ("Eylea", ["OD"], False)]),
+    ("Injected OD today.", None)])
+def test_the_sentences_above_the_drug_buttons(text, want):
+    """They are shown as they were said; eyes and past only sort the buttons, so a wrong one can hide nothing."""
+    got = t.drug_quotes(text)
+    assert [q["text"] for q in got] == ([text] if want else [])
+    assert not want or [(d["drug"].split("(")[1][:-1], d["eyes"], d["past"]) for d in got[0]["drugs"]] == want
+    assert {d["drug"] for q in got for d in q["drugs"]} == set(t.heard(text))
+
+
+def test_every_drug_heard_stands_in_a_sentence():
+    for v in json.loads((Path(__file__).parent / "whole_visits.json").read_text()):
+        assert {d["drug"] for q in t.drug_quotes(v["say"]) for d in q["drugs"]} == set(t.heard(v["say"])), v["name"]
 
 
 def test_both_sides_on_one_line_are_two_treatments():
