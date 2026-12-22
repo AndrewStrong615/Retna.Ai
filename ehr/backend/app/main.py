@@ -1212,7 +1212,7 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     # an earlier "Still waiting" is out of date now: only the latest news stays in the physicians' queue
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE status = 'open' AND role = 'provider' "
                  "AND kind = 'clinical' AND title = %s AND patient_id = %s AND encounter_id IS NOT DISTINCT FROM %s AND eye IS NOT DISTINCT FROM %s",
-                 (user["sub"], f"out of date: {'put on hold again' if waiting else 'the task was closed'}", f"Still waiting: {t['title']}",
+                 (user["sub"], f"out of date: {'put on hold again' if waiting else 'the task was closed'}", f"Still waiting: {t['title']}"[:300],   # as _task cuts it
                   t["patient_id"], t["encounter_id"], t["eye"]))
     long = waiting and dt.datetime.now(dt.timezone.utc) - t["created_at"] > dt.timedelta(days=LONG_WAIT_DAYS)
     held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical")

@@ -105,11 +105,12 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
 
     // A refusal that arrives after the refresh has finished: the request is sent again with the new token, no second refresh.
     refreshes.length = 0;
-    let late = 0;
+    let late = 0, lateStatus;
     const slow = (u) => u.pathname.startsWith('/api/') && !u.pathname.startsWith('/api/auth/');
     await page.route(slow, async (route) => {
       if (late++) return route.continue();
       const response = await route.fetch();
+      lateStatus = response.status();
       await new Promise((r) => setTimeout(r, 2500));
       await route.fulfill({ response });
     });
@@ -117,7 +118,7 @@ const accessToken = (page) => page.evaluate(() => sessionStorage.getItem('token'
     await page.waitForSelector('nav.side a:has-text("Today")');
     await page.waitForTimeout(3500);
     await page.unroute(slow);
-    check(late > 1 && refreshes.length === 1, `a late refusal starts no second refresh (saw ${refreshes.length})`);
+    check(late > 1 && lateStatus === 401 && refreshes.length === 1, `a late refusal starts no second refresh (saw ${refreshes.length})`);
 
     // ---- 4. two tabs refresh at the same moment ----
     refreshes.length = 0;
