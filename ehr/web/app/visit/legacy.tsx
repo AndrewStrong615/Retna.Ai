@@ -14,7 +14,7 @@ import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
 import { useReturn } from "@/lib/useReturn";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
-import { MEASURED, newerChart } from "@/lib/encounter/model";
+import { dropDiagnosis, MEASURED, newerChart } from "@/lib/encounter/model";
 import { LanguageChip } from "@/components/Language";
 import { saidNone } from "@/components/ChartLists";
 import { ImagingPanel } from "@/components/Imaging";
@@ -561,6 +561,7 @@ export default function Visit() {
                           {i.blocking && <input type="checkbox" style={{ width: 24, minHeight: 24 }} checked={acked} disabled={!synced} onChange={() => toggle(i.item_id)} />}
                           <span style={{ flex: 1 }}><b>{i.kind}</b>: {i.message}</span>
                         </label>
+                        {!acked && dropDiagnosis(note, i) && <button data-testid="drop-dx" onClick={() => upd((n) => dropDiagnosis(n, i)?.note ?? n)}>Remove {dropDiagnosis(note, i)!.code}</button>}
                       </div>);
                   })}
                 </>

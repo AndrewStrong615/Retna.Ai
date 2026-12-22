@@ -59,6 +59,13 @@ export function addDictated(n: Note, i: Item): Note | null {
   const type = kind === "procedures" ? "procedure" : name === "referral" ? "referral" : /a1c|blood|carotid|mri|ct scan|biopsy/.test(name) ? "test" : "imaging";
   return { ...n, orders: [...n.orders, ...each.map((title) => ({ kind: type, title, eye: missing ? (missing === "left" ? "OS" : "OD") : eye(title) }))] };
 }
+// A question about a drafted diagnosis ("diagnoses[h35.3211-od#1]"): the note without that code, or null when it is not one or is gone.
+export function dropDiagnosis(n: Note, i: { field: string | null }): { note: Note; code: string } | null {
+  const [, name, nth] = i.field?.match(/^diagnoses\[(.+)-[a-z]+#(\d+)\]$/) ?? [];
+  let at = -1, seen = 0;
+  if (name) at = n.billing.icd10_codes.findIndex((d) => `${d.code}-${d.eye}`.toLowerCase() === i.field!.slice(10, i.field!.lastIndexOf("#")) && ++seen === +nth);
+  return at < 0 ? null : { code: n.billing.icd10_codes[at].code, note: { ...n, billing: { ...n.billing, icd10_codes: n.billing.icd10_codes.filter((_, j) => j !== at) } } };
+}
 export const itemId = (i: Item) => `${i.kind}:${i.field ?? "-"}`;
 export const isEmpty = (v: unknown) => v == null || v === "";
 export const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;

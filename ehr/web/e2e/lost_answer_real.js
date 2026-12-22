@@ -41,10 +41,10 @@ async function apiLogin(seeded) {
   const prov = await apiLogin('provider@demo.example');
   const last = 'Lost' + crypto.randomBytes(3).toString('hex');
   const P = await api('/patients?confirm_new=true', { token: prov, body: { first_name: 'Ada', last_name: last, dob: '1950-02-02' } });
-  const visit = async () => {
+  const visit = async (transcript = 'Lens OU 1+ NS. Assessment: cataract OU. Plan: return 1 year.') => {
     const E = (await api('/encounters', { token: prov, body: { patient_id: P.patient_id, chief_complaint: 'check' } })).encounter_id;
     await api(`/encounters/${E}/findings`, { method: 'PUT', token: prov, body: { va_cc_od: '20/25', va_cc_os: '20/30', iop_od: 14, iop_os: 15 } });
-    await api(`/encounters/${E}/process`, { token: prov, body: { transcript: 'Lens OU 1+ NS. Assessment: cataract OU. Plan: return 1 year.' } });
+    await api(`/encounters/${E}/process`, { token: prov, body: { transcript } });
     return E;
   };
   const page = await (await browser.newContext({ viewport: { width: 1536, height: 900 } })).newPage(); page.setDefaultTimeout(20000);
@@ -68,6 +68,16 @@ async function apiLogin(seeded) {
   const says = async (rx, msg) => { for (let i = 0; i < 150; i++) { if (rx.test(await text())) return check(true, msg); await sleep(100); } throw new Error('FAILED: ' + msg + '\n' + (await text()).slice(0, 3000)); };
   const status = async (E) => (await api(`/encounters/${E}`, { token: prov })).status;
   const claims = (E) => +execFileSync('psql', [OWNER, '-At', '-c', `SELECT count(*) FROM billing_claims WHERE encounter_id = ${lit(E)}`], { encoding: 'utf8' });
+
+  // 00. a diagnosis the dictation denies is asked about, and one click takes the code off
+  const G = await visit('Lens OU 1+ NS. No glaucoma OS. Assessment: cataract OU. Plan: return 1 year.'); await open(G);
+  await says(/dictation does not state it plainly \("No glaucoma OS\."\)/, 'a glaucoma code made from "No glaucoma OS" is asked about');
+  if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT.replace('.png', '-dx.png') });
+  await page.locator('[data-testid=drop-dx]').first().click();
+  await page.locator('[data-testid=drop-dx]').waitFor({ state: 'detached' });
+  await sign(); await says(/Signed\./, 'removed with one click, then signed');
+  const coded = execFileSync('psql', [OWNER, '-At', '-c', `SELECT string_agg(code, ',') FROM problems WHERE encounter_id = ${lit(G)}`], { encoding: 'utf8' }).trim();
+  check(coded === 'H25.13', 'and the problem list has the cataract, not the glaucoma');
 
   // 0. an allergy added at the front desk while the visit is open is seen on coming back to the window, before signing; the note stays
   const A = await visit(); await open(A);

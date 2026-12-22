@@ -9,7 +9,7 @@ import { shortcutBlocked } from "@/lib/keys";
 // Each entry keeps its source reachable ("Source": the dictated words or "edited by you") without a badge on every row. Editing never
 // resolves a warning: the physician confirms each one, and the server re-checks at Sign.
 import { Fragment, useEffect, useRef, useState } from "react";
-import { addDictated, addLabel, NOT_IN_DRAFT, EXAM, isEmpty, KIND_WORDS, MEASURED, type Findings, type Note } from "@/lib/encounter/model";
+import { addDictated, dropDiagnosis, addLabel, NOT_IN_DRAFT, EXAM, isEmpty, KIND_WORDS, MEASURED, type Findings, type Note } from "@/lib/encounter/model";
 import { icdFormatOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { day, EYE } from "@/components/Shell";
@@ -30,8 +30,8 @@ const FIELD_RX = /^[a-z_]+_(od|os)$|^(eom|assessment_text|plan_text)$/;
 const STATE_WORDS: Record<string, string> = { confirmed: "Confirmed", reopened: "Changed since you confirmed: confirm again", checking: "Checking your latest edit…" };
 const GROUP_WORDS: Record<string, string> = { billing: "Billing", clinical: "Required", server: "Server", review: "Review", state: "" };
 // list fields arrive as e.g. "procedures[67028-rt#1]": shown as "procedure 67028-RT"
-const LIST = /^(procedures|diagnostics|medications|orders)\[([^\]#]+)(?:#\d+)?\]$/;
-const label = (f: string) => f === "ambient.correction" ? "spoken correction" : LIST.test(f) ? f.replace(LIST, (_, k, v) => `${k.replace(/s$/, "")} ${v.toUpperCase()}`) : f.replace(/_(od|os)$/, (_, e) => " " + e.toUpperCase()).replace(/_/g, " ");
+const LIST = /^(procedures|diagnostics|medications|orders|diagnoses)\[([^\]#]+)(?:#\d+)?\]$/;
+const label = (f: string) => f === "ambient.correction" ? "spoken correction" : LIST.test(f) ? f.replace(LIST, (_, k, v) => `${k === "diagnoses" ? "diagnosis" : k.replace(/s$/, "")} ${v.toUpperCase()}`) : f.replace(/_(od|os)$/, (_, e) => " " + e.toUpperCase()).replace(/_/g, " ");
 
 export function NoteColumn({ w }: { w: E }) {
   const { note, baseline, setField, upd, editable } = w;
@@ -182,7 +182,7 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
   if (!note) return null;
   const edited = (k: string) => (note.findings[k] ?? null) !== (baseline[k] ?? null);
   const evidence = (f: string | null) => (f ? note.evidence.filter((e) => e.field === f).map((e) => e.quote).join(" | ") : "");
-  const focus = (f: string | null, cat?: string) => { if (cat && cat !== "finding" && cat !== "alert") { onCodes("extras"); return; } const el = f ? document.getElementById("f-" + f) : null; if (el) { (el as HTMLElement).focus(); el.scrollIntoView({ block: "center" }); } };
+  const focus = (f: string | null, cat?: string) => { if (f?.startsWith("diagnoses[") || cat && cat !== "finding" && cat !== "alert") { onCodes("extras"); return; } const el = f ? document.getElementById("f-" + f) : null; if (el) { (el as HTMLElement).focus(); el.scrollIntoView({ block: "center" }); } };
   const left = w.openCount, total = rows.length;
   const reqs = readiness.blockers.filter((b) => b.group !== "review" && b.group !== "state");
   const complete = !checking && left === 0 && mode !== "unknown";
@@ -198,6 +198,7 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
         const isF = !!r.field && FIELD_RX.test(r.field) && r.category === "finding", cur = r.field ? note.findings[r.field] : undefined, was = r.field ? baseline[r.field] : undefined;
         const changed = isF && r.field ? edited(r.field) : false;
         const done = r.state === "confirmed";
+        const drop = dropDiagnosis(note, r);
         const canAct = editable && !(mode === "on" && !(w.inSync && r.fingerprint));
         return (
           <div key={r.id} className={"rv " + (done ? "done" : "")} data-kind={r.kind} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
@@ -213,10 +214,11 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
             <div className="acts">
               {done ? <button onClick={() => undecide(r)} disabled={!editable} data-testid="undo-confirm">Undo</button> : <>
                 {addDictated(note, r) && <button className="primary" disabled={!canAct} onClick={() => { w.upd((n) => addDictated(n, r) ?? n); w.flush(); }} data-testid="add-dictated">{addLabel(note, r)}</button>}
-                {r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className={r.code === NOT_IN_DRAFT ? "" : "primary"} disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{changed ? "Confirm my correction" : r.code === NOT_IN_DRAFT ? "Leave it out" : "Confirm as dictated"}</button> : null}
+                {drop && <button className={r.kind === "laterality" ? "" : "primary"} disabled={!canAct} onClick={() => { w.upd((n) => dropDiagnosis(n, r)?.note ?? n); w.flush(); }} data-testid="drop-dx">Remove {drop.code}</button>}
+                {r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className={r.code === NOT_IN_DRAFT || drop ? "" : "primary"} disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{changed ? "Confirm my correction" : r.code === NOT_IN_DRAFT ? "Leave it out" : drop ? `Keep ${drop.code}` : "Confirm as dictated"}</button> : null}
                 {r.field === "assessment_text" && r.kind === "required"
                   ? <button className="primary" disabled={!editable} onClick={() => focus("assessment_text", "finding")} data-testid="fix-assessment">Write assessment</button>
-                  : (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => (r.code === NOT_IN_DRAFT && !isF ? focus(/^findings/.test(r.field ?? "") ? "assessment_text" : "plan_text") : focus(r.field, r.category))} data-testid="edit-item">{isF ? "Edit field" : "Edit below"}</button>}
+                  : !drop && (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => (r.code === NOT_IN_DRAFT && !isF ? focus(/^findings/.test(r.field ?? "") ? "assessment_text" : "plan_text") : focus(r.field, r.category))} data-testid="edit-item">{isF ? "Edit field" : "Edit below"}</button>}
                 {isF && changed && <button disabled={!editable} onClick={() => restore(r.field!)} data-testid="restore-item">Restore draft value</button>}
                 {r.actions.includes("remove") && r.category === "finding" && !isEmpty(cur) && <button disabled={!canAct} onClick={() => decide(r, "remove")} data-testid="remove-item">Remove this finding</button>}
               </>}
