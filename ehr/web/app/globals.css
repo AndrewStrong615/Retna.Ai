@@ -185,7 +185,8 @@ h1 { font-size: 26px; margin: 0; }
 .app .pane > main { flex: 1; margin: 0 28px 24px; max-width: none; background: #fff; border-radius: 12px; box-shadow: 0 1px 0 #e6e8ec, 0 18px 50px rgba(20, 30, 50, .06); padding: 30px 40px 100px; min-width: 0; }
 .app .pane > main > * { max-width: none; }
 /* the visit screen brings its own paper and margin */
-.app .pane > main:has(.paperlay), .app .pane > main:has(.ws > .paper) { background: none; box-shadow: none; padding: 0; margin: 0 22px 0 28px; border-radius: 0; }
+.app .pane > main:has(.paperlay), .app .pane > main:has(.onecol) { background: none; box-shadow: none; padding: 0; margin: 0 22px 0 28px; border-radius: 0; }
+@media (max-width: 620px) { .app .pane > main:has(.onecol) { margin: 0 8px; } }   /* a phone has no room for a margin around the paper */
 /* page header: serif title, one grey line under it, actions on the right */
 .ph { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
 .ph h1 { font: 700 26px/1.1 var(--serif); margin: 0; } .ph .sub { margin: 4px 0 0; } .ph .r { margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
@@ -372,3 +373,10 @@ html { scroll-padding-top: 72px; scroll-padding-bottom: 120px; }
 /* a page the browser put back from memory: hidden until the server says the same person is signed in (lib/cover.ts) */
 html[data-covered] body { visibility: hidden; }
 html[data-covered]::before { content: attr(data-covered); position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; background: #fff; color: #1f2937; font: 16px system-ui, sans-serif; z-index: 9999; }
+/* the bottom tab bar has ONE height (--navh), so a floating bar above it can never cover it, whatever its buttons hold */
+:root { --navh: 60px; }
+@media (max-width: 900px) {
+  .side { height: calc(var(--navh) + env(safe-area-inset-bottom, 0px)); padding: 4px 8px env(safe-area-inset-bottom, 0px); align-items: stretch; }
+  .side a, .side .find { min-height: 0; padding: 4px 10px; margin: 0; justify-content: center; font-size: 12px; }
+  .side .who, .side .whoacts { flex-direction: row; padding: 0; margin: 0; gap: 0; align-items: stretch; } .side .whoacts a, .side .who button { min-height: 0; padding: 4px 10px; font-size: 12px; display: flex; align-items: center; justify-content: center; }
+}

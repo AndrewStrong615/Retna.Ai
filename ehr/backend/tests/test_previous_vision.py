@@ -12,3 +12,32 @@ def test_the_next_visit_sees_the_last_vision_with_correction(env, h):
     nxt = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
     prev = c.get(f"/encounters/{nxt}", headers=h["provider"]).json()["context"]["previous"][0]
     assert (prev["va_cc_od"], prev["va_cc_os"]) == ("20/25", "20/60")
+
+
+def test_a_visit_is_never_compared_with_a_later_one(env, h):
+    """A visit left unsigned while a newer one was signed: its "last visit" is the one before it, not the newer one."""
+    c = env["client"]
+    _, pid, _, _ = new_visit(c, h)
+
+    def visit(day, iop, done=True):
+        eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid, "date_of_service": day}).json()["encounter_id"]
+        assert c.put(f"/encounters/{eid}/findings", headers=h["technician"], json={"iop_od": iop, "iop_os": 15}).status_code == 200
+        if done:
+            n = c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "Cornea clear OU. Assessment: dry eye OU. Plan: tears."}).json()
+            r = sign(c, h, eid, {k: n[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")})
+            assert r.status_code == 200, r.text
+        return eid
+
+    first = visit("2026-03-02", 14)
+    waiting = visit("2026-06-01", 21, done=False)
+    newer = visit("2026-08-03", 30)
+    seen = lambda eid: [p["encounter_id"] for p in c.get(f"/encounters/{eid}", headers=h["provider"]).json()["context"]["previous"]]  # noqa: E731
+    assert seen(waiting) == [first]
+    assert seen(first) == []
+    assert seen(newer) == [first]      # the waiting one is not signed, so it is no "last visit" yet
+    # the waiting visit says that a newer one was signed; the newest has nothing newer
+    later = lambda eid: c.get(f"/encounters/{eid}", headers=h["provider"]).json()["context"]["newer_visit"]  # noqa: E731
+    assert (later(first), later(waiting), later(newer)) == ("2026-08-03", "2026-08-03", None)
+    # two signed on one day: the second is compared with the first, the first not with the second
+    second = visit("2026-08-03", 28)
+    assert seen(second)[0] == newer and seen(newer) == [first]

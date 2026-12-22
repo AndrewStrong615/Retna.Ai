@@ -1,9 +1,9 @@
 "use client";
 // Documentation input: the existing on-device dictation (Whisper in a worker; audio never leaves the device) and the path to the
 // draft. Large while there is no draft (it is the next step); once a draft exists the transcript shrinks to two lines and grows
-// when focused, so the draft, not the dictation, has the space. Manual typing always works. The state shown is the real one.
-// "Conversation" (ambient capture) is shown as not available: it is not built yet and nothing pretends otherwise.
-import { useState } from "react";
+// when focused, so the draft, not the dictation, has the space. Manual typing always works. A state is named only while something
+// is happening or went wrong; the elements keep their places in the page, so the text box is never rebuilt under the physician.
+import { useEffect, useRef, useState } from "react";
 import { mmss } from "@/lib/encounter/model";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import type { useDictation } from "@/lib/useDictation";
@@ -23,41 +23,41 @@ export function phaseOf(w: E, dict: Dict, stopping: boolean): Phase {
 }
 export const PHASE_TEXT: Record<Phase, string> = { ready: "Ready", loading: "Loading speech", recording: "Recording", paused: "Paused", finalizing: "Finalizing", processing: "Processing",
   failed: "Failed", draft: "Draft ready", review: "Awaiting review" };
+const TELL: Phase[] = ["loading", "recording", "finalizing", "processing", "failed"];   // the others are plain from the buttons
 
 export function Dictation({ w, dict, phase, onStop, onStart, onFinish, recSecs }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; onFinish: () => void; recSecs: number }) {
   const [confirm, setConfirm] = useState(false);
   const busy = phase === "processing";
   const listening = dict.status === "listening";
+  const compact = !!w.note && !listening && !busy && w.gen.status !== "failed";
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (compact && box.current && box.current !== document.activeElement) box.current.scrollTop = 0; }, [compact]);   // its two lines show how it begins
   if (!w.open || !w.provider) return null;
   const run = () => { if (w.note && w.edits > 0 && !confirm) { setConfirm(true); return; } setConfirm(false); if (listening) onFinish(); else w.structure(); };
   const words = w.transcript.trim() ? w.transcript.trim().split(/\s+/).length : 0;
-  const compact = !!w.note && !listening && !busy && w.gen.status !== "failed";
   return (
     <section className={"dict" + (compact ? " compact" : "")} aria-label="Dictation" data-testid="dictation" data-phase={phase}>
       <div className="dhead">
-        <div className="modes" role="group" aria-label="Documentation input">
-          <span className="mode on">Dictation</span>
-          <span className="mode off" aria-disabled="true" title="Ambient capture of the conversation is not available yet. Dictate, or type below.">Conversation · not available</span>
-        </div>
-        <span className="rec-state" role="status" aria-live="polite"><span className={"dot" + (phase === "recording" ? " live" : "")} /> <span data-testid="phase">{PHASE_TEXT[phase]}</span>{phase === "recording" && ` ${mmss(recSecs)}`}</span>
+        <h2>{compact ? "Dictated" : "Dictate"}{compact && <span className="muted"> · {words} words</span>}</h2>
+        <span className={"rec-state" + (TELL.includes(phase) ? "" : " sr")} role="status" aria-live="polite"><span className={"dot" + (phase === "recording" ? " live" : "")} /> <span data-testid="phase">{PHASE_TEXT[phase]}</span>{phase === "recording" && ` ${mmss(recSecs)}`}</span>
       </div>
       <div className="dctl">
-        <button className={listening ? "rec" : w.note ? "" : "primary"} onClick={listening ? onStop : onStart} disabled={busy || dict.status === "loading"} data-testid="dict-toggle">
-          {listening ? "Stop" : dict.status === "loading" ? `Loading speech ${dict.progress}%` : w.transcript.trim() ? "Resume dictation" : "Start dictation"}</button>
-        <button className={w.note ? "" : "primary"} onClick={run} disabled={!w.transcript.trim() || busy || w.sign.status === "submitting"} data-testid="structure">
-          {busy ? "Structuring…" : w.note ? "Re-structure" : "Finish: structure note"}</button>
+        <button className={listening ? "rec" : w.note || words ? "" : "primary"} onClick={listening ? onStop : onStart} disabled={busy || dict.status === "loading"} data-testid="dict-toggle">
+          {listening ? "Stop" : dict.status === "loading" ? `Loading speech ${dict.progress}%` : w.note ? "Dictate more" : words ? "Resume dictation" : "Start dictation"}</button>
+        {(words > 0 || listening || w.note) && <button className={w.note ? "" : "primary"} onClick={run} disabled={!words || busy || w.sign.status === "submitting"} data-testid="structure">
+          {busy ? "Making the note…" : w.note ? "Make the note again" : "Make the note"}</button>}
       </div>
-      {confirm && <div className="banner2 warn" role="alertdialog" aria-label="Replace corrections?"><span>Re-structuring makes a new draft and <b>replaces your {w.edits} correction{w.edits > 1 ? "s" : ""}</b>. Confirmations are cleared too.</span>
+      {confirm && <div className="banner2 warn" role="alertdialog" aria-label="Replace corrections?"><span>This makes a new draft and <b>replaces your {w.edits} correction{w.edits > 1 ? "s" : ""}</b>. Confirmations are cleared too.</span>
         <button className="primary" onClick={run} data-testid="confirm-restructure">Replace draft</button><button onClick={() => setConfirm(false)}>Keep my draft</button></div>}
       {w.gen.status === "failed" && <div className="banner2 bad" role="alert" data-testid="gen-failed"><span><b>The draft could not be made.</b> {w.gen.error} Your dictation is kept; nothing was saved.</span>
         {w.gen.retryable !== false && <button className="primary" onClick={() => w.structure()}>Try again</button>}</div>}
       {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Start again, or type below.</p>}
       {dict.status === "loading" && <p className="muted small">First use downloads the speech model (about 80 MB), then it is cached. Audio is kept while it loads.</p>}
-      <label htmlFor="tx" className={compact ? "txl" : "sr"}>{compact ? `Transcript · ${words} words (click to expand)` : "Dictation text"}</label>
-      <textarea id="tx" className="tx" value={w.transcript} disabled={busy} onChange={(e) => w.setText(e.target.value)}
-        placeholder="Speak or type naturally, e.g. Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
+      <label htmlFor="tx" className="sr">Dictation text</label>
+      <textarea id="tx" ref={box} className="tx" value={w.transcript} disabled={busy} onChange={(e) => w.setText(e.target.value)}
+        placeholder="Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
       {dict.partial && <p className="partial" aria-live="off">{dict.partial}</p>}
-      {!compact && <p className="muted small">Speech is transcribed on this device; only de-identified text goes to the structuring service.</p>}
+      {!compact && <p className="muted small">Audio stays on this device. Names and dates are removed before the note is made.</p>}
     </section>
   );
 }

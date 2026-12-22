@@ -135,7 +135,7 @@ export function readinessOf(i: ReadinessInput): Readiness {
   if (!i.open) return { ready: false, blockers: [], recheck: [], headline: "Signed. This record is read-only.", counts };
   for (const r of i.external ?? []) add(r);
   if (!i.provider) state("Only the provider can sign.");
-  else if (!i.note) state("Dictate and press Finish to make a draft to review.");
+  else if (!i.note) state("Dictate, then press “Make the note”.");
   else if (i.generating) state("A draft is being made.");
   else if (i.stale) state("A newer draft exists. Load it first.");
   else if (i.conflict) state("A newer saved version exists. Choose which to keep.");

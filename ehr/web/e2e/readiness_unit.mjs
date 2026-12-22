@@ -2,6 +2,7 @@
 //   node e2e/readiness_unit.mjs        (Node 22.18+ strips the TypeScript types by itself)
 // The two scenarios an independent reviewer reproduced are here as permanent regressions, plus the rules that keep a corrected
 // draft from being held back by a stale message.
+import { dueWords } from '../lib/time.ts';
 import { readinessOf, billingRequirements, serverProblemReqs, snapshotOf, RECHECK, reviewInputs } from '../lib/encounter/readiness.ts';
 import { doneToday, drugsOpen, drugOffers, drugSaid } from '../lib/encounter/treatments.ts';
 import { claimCodes } from '../lib/encounter/model.ts';
@@ -101,7 +102,7 @@ check(billingRequirements(billing(Array.from({ length: 13 }, (_, i) => ({ code: 
   const r2 = readinessOf(base(note(billing([]), [], ''), { assessmentMissing: true }));
   check(r2.counts.clinical === 1 && r2.counts.billing === 1 && /2 items to resolve before signing: 1 clinical requirement, 1 billing requirement/.test(r2.headline), `clinical and billing are told apart ("${r2.headline}")`);
   check(readinessOf(base(n, { checking: true })).headline.startsWith('Checking'), 'while the latest edit is being checked: not ready, says so');
-  check(readinessOf(base(null)).headline.startsWith('Dictate and press Finish'), 'no draft: says what to do');
+  check(readinessOf(base(null)).headline.includes('press “Make the note”'), 'no draft: says what to do');
   check(!readinessOf(base(n, { submitting: true })).ready, 'never "ready" while a signature is on its way');
   check(!readinessOf(base(n, { provider: false })).ready, 'only the provider can sign');
 }
@@ -165,6 +166,12 @@ check(billingRequirements(billing(Array.from({ length: 13 }, (_, i) => ({ code: 
   const ri = reviewInputs(none(''), true, rev({ assessment_missing: true, open_items: [REQ] }), []);
   check(ri.openReview.length === 1 && ri.openReview[0].field === 'assessment_text' && ri.assessmentMissing, '3.14 the required assessment item is kept in openReview (it used to be filtered out of both inputs)');
 }
+// The words of an open follow-up (lib/time.ts): missed, booked, today's visit; signed without ticking it = due again, never "this visit".
+{ const r = (status, booked_for_this_visit) => ({ recall_id: 'r1', due_on: '2020-10-03', status, booked_for_this_visit }), missed = [{ id: 'cds:recall:r1' }];
+  const w = (...a) => { const d = dueWords(...a); return [d.late, d.say.replace(/ [A-Z].*2020/, '')].join('|'); };
+  check(w(r('due', false), missed) === 'true|was due' && w(r('due', true), missed) === 'true|was due', 'a missed follow-up says "was due", also after a visit that did not cover it');
+  check(w(r('scheduled', true), []) === 'false|due, this visit' && w(r('scheduled', false), []) === 'false|due, booked' && w(r('due', false), []) === 'false|due', 'a booked one says so, one to come is only "due"'); }
+
 // The signing window: which drugs are asked for, what is offered, which codes are shown
 { const inj = (mods, desc = 'Intravitreal injection') => ({ code: '67028', description: desc, modifiers: mods }), { modifiers: _, ...exam } = billing().visit_code;
   const b = { ...billing(undefined, [inj(['50']), { code: '66984', description: 'Cataract surgery', modifiers: ['RT'] }]), diagnostics: [{ code: '92134', description: 'OCT', modifiers: [] }] };
