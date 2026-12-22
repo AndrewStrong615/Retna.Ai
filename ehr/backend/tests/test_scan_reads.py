@@ -76,14 +76,15 @@ def test_nothing_stands_in_a_box_when_it_is_not_plain(text):
 SENTENCES = json.loads((Path(__file__).parent / "scan_sentences.json").read_text())      # [scans on file ("" = all), what was dictated, what may stand in a box]
 
 
-def test_a_reviewers_sentences_fill_nothing_more_than_they_say():
-    """429 sentences a reviewer wrote to break this (swapped eyes, corrections, other tests, other people, orders, old scans); the first version filled
-    half of them wrongly. An empty box where the list has words costs one press; words where the list has none may be about the wrong eye."""
+def test_reviewers_sentences_fill_nothing_more_than_they_say():
+    """Sentences two reviewers wrote to break this (swapped eyes, corrections, results that go on in the next sentence, other tests, other people, orders,
+    old scans); the first versions filled half of them wrongly. An empty box where the list has words costs one press; words where the list has none may
+    be about the wrong eye."""
     wrong = {t: got for st, t, want in SENTENCES if (got := boxes(t, S(*st.split(",")) if st else ALL)) != want}
     assert not wrong
 
 
-@pytest.mark.parametrize("text", ["OCT macula OS dry" + " - " * 20000, "OCT macula OS dry. " * 3000, "OCT macula today, " + "right eye dry, " * 3000, "a " * 100000 + "OCT macula OS shows fluid."])
+@pytest.mark.parametrize("text", ["OCT macula OS dry" + " - " * 20000, "OCT macula OS dry. " * 3000, "OCT macula OS dry" + " and" * 15000, "OCT macula today, " + "right eye dry, " * 3000, "a " * 100000 + "OCT macula OS shows fluid."])
 def test_a_strange_transcript_cannot_hang_the_server(text):
     start = time.perf_counter()
     scan_reads.offers(ALL, text, {}, {})
@@ -99,7 +100,8 @@ def test_an_exam_that_is_no_scan_result_or_was_followed_by_more_is_not_filled_in
     assert boxes("OCT macula done OS.", S("mL"), f) == {}
     f = {"macula_os": "flat"}
     for t in ("OCT macula OS done, not read yet.", "OCT macula done OS. Poor signal on the scan.", "OCT macula OS done. The scan is of the wrong eye.", "Risks of OCT macula discussed.",
-              "OCT macula done today, see report.", "OCT macula OS done. Subretinal fluid nasally."):
+              "OCT macula done today, see report.", "OCT macula done today both eyes. Results pending.", "OCT macula done today. Slightly worse on the left.", "OCT macula OS done. Dense cataract, limited view.",
+              "OCT macula done today. Assessment: macular edema left eye.", "OCT macula done today. Assessment: edema seen on today's scan.", "OCT macula OS done. Subretinal fluid nasally."):
         assert boxes(t, S("mL"), f) == {}, t
 
 

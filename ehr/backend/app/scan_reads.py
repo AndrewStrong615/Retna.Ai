@@ -7,7 +7,9 @@ Words may STAND in the box of a scan (`pick`) only when the whole dictation abou
 - `said`: a sentence that names the test, in which every single word is known (VOCABULARY below), with the eye in a plain place. One word that
   is not known ("baseline", "her twin", "the treated eye", "except") and the sentence is only a button.
 - `exam`: nothing was said about the scan but that it was done ("OCT macula done today"); then the macula finding of the note, for the same eye.
-- and nothing said afterwards takes it back, adds to it or doubts it (`_upset`).
+- and every sentence after it, up to the assessment, is surely about something else (`_other_topic`: "Lens clear", "Inject Eylea OS") or is
+  itself an understood statement about a scan. "Left eye slightly worse", "Poor signal", "My bad, left eye" are none of these.
+- and what was said just before does not make it an old scan, an order or somebody else's (`_setting`).
 Everything else that may be about the scan is a button that shows the words (`maybe`); words of an order, an earlier scan, another person, or
 a sentence that was corrected are not offered at all. When a wording is missing, add WORDS to the vocabulary; never relax "every word is known":
 the first version refused known-bad words instead, and a reviewer filled 237 of 479 boxes wrongly (tests/test_scan_reads.py keeps the worst).
@@ -19,18 +21,18 @@ from uuid import UUID
 
 from fastapi import Depends, HTTPException
 
-from . import audit, auth, coverage, scribe_review as sr
+from . import audit, auth, coverage, scribe_review as sr, treatments
 from .main import app, conn_for
 
 I = re.I
 _set = lambda s: frozenset(s.split())
 
 # ---------- the known words ----------
-LINK = _set("the a an of in on at to is are and with shows show showing demonstrates reveals has there both also okay ok so now looking reviewed confirms confirming her his today today's this visit scan scans")
+LINK = _set("or but / the a an of in on at to is are and with shows show showing demonstrates reveals has there both also okay ok so now looking reviewed confirms confirming her his today today's this visit scan scans")
 AMOUNT = _set("no not without trace small tiny large mild moderate severe minimal slight slightly few some more less only very mostly mildly markedly significant significantly definite new residual "
               "persistent recurrent chronic good early advanced evidence any superior inferior nasal temporal superiorly inferiorly nasally temporally superotemporal inferotemporal superonasal inferonasal "
               "central centrally peripheral remains still continued continues looks appears completely nearly almost average quality signal two three four gone pocket pockets amount degree shallow focal subtle early dense scattered intermediate involving minus")
-RESULT = _set("normal abnormal stable unchanged change changes improved improving improvement better worse worsened worsening increased increasing decreased decreasing reduced resolved resolving negative limits")
+RESULT = _set("wnl unremarkable normal abnormal stable unchanged change changes improved improving improvement better worse worsened worsening increased increasing decreased decreasing reduced resolved resolving negative limits")
 FINDINGS = {
     "oct_macula": _set("dry wet flat fluid srf irf edema oedema cystoid cystic cyst cysts drusen erm membrane traction vma vmt vitreomacular adhesion hole holes pseudohole lamellar ped detachment atrophy atrophic "
                        "thick thickened thickening thin thinned thinning microns exudate exudates exudation cnv shrm schisis scar disruption cme dme wrinkling"),
@@ -54,7 +56,7 @@ OCT = re.compile(r"\b(?:oct|optical coherence tomography)\b", I)
 MACULA = re.compile(r"\b(?:macul\w*|mac|fove\w*|subfoveal|subretinal|intraretinal|epiretinal|srf|irf|erm|ped|cme|dme|cnv|drusen|vmt|vma|fluid|cyst\w*|hole|pseudohole|subfield|cst)\b", I)
 NERVE = re.compile(r"\b(?:nerves?|rnfl|nfl|discs?|gcc|gcl|ganglion)\b", I)
 FORMAL_FIELD = re.compile(r"\b(?:hvf|humphrey|perimetry|(?:24|30)\s?-\s?2|field tests?)\b(?:[ ,]*(?:hvf|visual fields?|fields?|(?:24|30|10)\s?-\s?2)\b)*", I)
-FIELD_TODAY = re.compile(r"\bvisual field(?: test)?,? (?:today|shows|done)\b", I)      # one test on a machine; "visual fields full" is said of the exam at the chair
+FIELD_TODAY = re.compile(r"\bvisual field(?: test)?,? (?:today|shows|done)\b|\bvisual fields? shows?\b|\bvisual field:", I)      # one test on a machine; "visual fields full" is said of the exam at the chair
 FIELD = re.compile(FORMAL_FIELD.pattern + r"|\bvisual fields?\b", I)
 FUNDUS_PHOTO = re.compile(r"\b(?:(?:color )?(?:fundus|disc|optos|retinal) (?:photos?|photographs?|photography)|optos)\b", I)
 PHOTO = re.compile(r"\b(?:photos?|photographs?|photography|optos)\b", I)
@@ -65,9 +67,9 @@ NAMES = {"oct_macula": re.compile(r"\boct(?: scans?)?(?: of the| of| the)? (?:ma
 # ---------- eyes ----------
 # An eye that is surely an eye. A bare "right" or "left" ("a little fluid left", "right at the fovea") only counts beside its opposite.
 _PART = r"(?:eyes?|macula\w*|optic|nerves?|discs?|foveas?|retinas?)"
-STRONG = re.compile(rf"\b(?P<od>od)\b|\b(?P<os>os)\b|\b(?P<ou>ou|both eyes|both (?=(?:macula\w*|nerves?|discs?|optic|fields?)\b)|bilateral(?:ly)?|each eye)\b"
+STRONG = re.compile(rf"\b(?P<od>od)\b|\b(?P<os>os)\b|\b(?P<ou>ou|both eyes|either eye|both (?=(?:macula\w*|nerves?|discs?|optic|fields?)\b)|bilateral(?:ly)?|each eye)\b"
                     rf"|\b(?P<side>right|left)(?: eyes?\b| (?={_PART}\b))|\b(?<=\bthe )(?P<side2>right|left)(?=\s*(?:$|[,;:.)])| (?:is|shows|has|with|looks|and|but|today|still|remains)\b)", I)
-OTHER_EYE = re.compile(r"\b(?:other|fellow|contralateral|same|opposite|that|either|one|treated|injected|good|bad|better|worse|first|second|operated) (?:eye|side)\b|\bvice versa\b|\b(?:re|le|[rl] eye|o(?:\.\s?|\s)[ds])\b", I)
+OTHER_EYE = re.compile(r"\b(?:other|fellow|contralateral|same|opposite|that|one|treated|injected|good|bad|better|worse|first|second|operated) (?:eye|side)\b|\bvice versa\b|\b(?:re|le|[rl] eye|o(?:\.\s?|\s)[ds])\b", I)
 
 # ---------- time ----------
 MONTH = r"(?:january|february|march|april|may|june|july|august|september|october|november|december)"
@@ -87,17 +89,17 @@ NOT_DONE = re.compile(r"\b(?:\w+n't|not (?:yet |been )?(?:done|taken|obtained|pe
 PERSON = re.compile(r"\b(?:mother|mom|father|dad|sister|brother|son|daughter|wife|husband|partner|aunt|uncle|niece|nephew|cousin|twin|friend|family|told|says?|said|they|patient|pt|per|specialist|dr|doctor|resident|hospital|clinic|complains|notes|risks?)\b", I)
 
 # ---------- what is said afterwards ----------
-TAKEN_BACK = re.compile(sr.CORRECTION.pattern + r"|\b(?:other way|revers(?:e|ed) (?:that|those|the)|swap\w*|flip(?:ped)?|backwards|(?:scratch|strike|cancel|forget|delete|ignore|disregard|change|check|take) that|disregard|never ?mind|mix(?:ed)? (?:up|them)|"
+TAKEN_BACK = re.compile(sr.CORRECTION.pattern + r"|\b(?:other way|revers(?:e|ed) (?:that|those|the)|swap\w*|flip(?:ped)?|backwards|(?:scratch|strike|cancel|forget|delete|ignore|disregard|change|check|take) that|disregard|never ?mind|undo that|remove that|take out the|start over|redo|my bad|pardon|apolog\w+|whoops|nope|error,|(?:switch|swap|replace|move|put) (?:the eyes|that|this|those|them|right|left)|belongs? to|appl(?:y|ies) to|mislabel\w*|incorrect|confused|should read|not (?:her|his) \w+|different chart|under the (?:left|right)|mix(?:ed)? (?:up|them)|"
                         r"mis(?:spoke|read|said|take\w*)|oops|excuse me|hold on|wrong|i (?:said|meant)|i should say|edit|correction|corrected|typo|i had the|i disagree|should be (?:the )?(?:left|right|od|os)|(?:that|this|it)(?: i|'?)s (?:the )?(?:left|right|od|os)|"
                         r"that was|not (?:the )?(?:left|right|od|os)|closer look|second look|(?:left|right) eye that is)\b|^\W*no\b(?:\W*$|[.,]? (?:the )?(?:left|right|od|os)\b)", I)
-GOES_ON = re.compile(r"^\W*(?:that|this|it|its|it's|there|there's|but|except|however|though|although|no|not|also|still|and|or|yes|yeah|on (?:the|closer)|i|the scan|scan|images?)\b", I)
 JUST_AN_EYE = re.compile(r"^\W*(?:(?:yes|yeah|no|the|on|in|of|for|oh|uh|um|okay|well|make|it|its|it's|that|that's|this|say|is|was|be|should|all|just|only|both|rather|mean|sorry|and|also|same)\W+)*(?:right|left|od|os|ou|both)(?: eyes?| side)?\W*$", I)
 STRUCTURE = re.compile(r"\b(?:lids?|cornea\w*|conj\w*|chamber|iris|lens|cataracts?|vitre\w*|macula\w*|retina|nerves?|discs?|vessels?|periphery|pupils?|vision|acuity|pressures?|iop|exam)\b", I)
+GOES_ON = re.compile(r"^\W*(?:that|this|these|those|it|its|it's|there|there's|but|except|however|though|although|also|still|now|on (?:the|closer)|images?)\b", I)
 SPECIFIC = {"oct_macula": re.compile(r"\b(?:fluid|srf|irf|o?edema|cyst\w*|erm|traction|vmt|ped|cnv|schisis|exudat\w*|detachment|dry|wet|hole)\b", I),
             "oct_nerve": re.compile(r"\b(?:thin\w*|rnfl|swelling|borderline)\b", I),
             "visual_field": re.compile(r"\b(?:arcuate|step|scotomas?|defects?|depression|constrict\w*|full)\b", I),
             "fundus_photo": re.compile(r"\b(?:h[ae]*morrhages?|nevus|exudates?|microaneurysms?)\b", I)}
-SCAN_WORD = re.compile(r"\b(?:scans?|images?|oct|signal|artifacts?|it|read)\b", I)
+SCAN_WORD = re.compile(r"\b(?:scans?|images?|imaging|photos?|oct|signal|artifacts?|it|read|above)\b", I)
 
 
 def _eyes(text: str, bare: bool = False) -> list[tuple[str, int, int]] | None:
@@ -133,10 +135,13 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[^\W\d_]+(?:'[^\W\d_]+)?|\d+(?:\.\d+)?|[^\w\s,;:.()'-]|/", text.lower())
 
 
+DATE = re.compile(r"\b(?:19|20)\d\d\b|\b\d+[./-]\d+[./-]\d+\b|\b\d+[/-]\d+\b|\b\d+ \d+\b")
+
+
 def _known(text: str, kind: str, words=None) -> bool:
-    """Is every word of it (test name, eyes and comparisons aside) known? One that is not, and nothing is filled in."""
-    voc = words or VOCABULARY[kind]
-    return all(w in voc or w[0].isdigit() and words is None for w in _words(text))
+    """Is every word of it (test name, eyes and comparisons aside) known? One that is not, or a date, and nothing is filled in."""
+    voc = (words or VOCABULARY[kind]) | (_set("showed was were had did") if words is None and re.search(r"\btoday\b", text, I) else frozenset())
+    return not DATE.search(text) and all(w in voc or w[0].isdigit() and words is None for w in _words(text))
 
 
 def _bare(text: str, kind: str) -> str:
@@ -148,10 +153,17 @@ def _bare(text: str, kind: str) -> str:
 def _finds(text: str, kind: str) -> bool:
     """Does it state a result (not only a place, an amount or a time)?"""
     t = _bare(text, kind)
-    return any(w in FINDINGS[kind] or w in RESULT for w in _words(t)) or bool(re.search(r"\b(?:thickness|subfield|cst|average)\b\D{0,12}\d{2,3}\b", t, I))
+    return any(w in FINDINGS[kind] or w in RESULT for w in _words(t)) or bool(re.search(r"\b(?:thickness|subfield|cst|average)\b\D{0,12}\d{2,3}\b|\bmd\b\D{0,8}\d", t, I))
 
 
 NEGATION = re.compile(r"\b(?:no|not|without|negative|resol\w+|less|any)\b", I)
+WHERE = _set("superior inferior nasal temporal superiorly inferiorly nasally temporally superotemporal inferotemporal superonasal inferonasal central centrally peripheral gone")
+
+
+def _whole(piece: str, kind: str) -> bool:
+    """Does a piece of a sentence stand by itself? Not when it ends in the "no" or "trace" of the next one ("right eye dry and no | left eye fluid")."""
+    w = _words(re.sub(r"\W*(?:\band\W*)?(?:\bthe\W*)?$", "", _bare(piece, kind), flags=I))
+    return bool(w) and w[-1] not in (AMOUNT | LINK) - WHERE
 
 
 def _place(s: str, kind: str, header: bool = False) -> dict[str, str] | None:
@@ -159,12 +171,14 @@ def _place(s: str, kind: str, header: bool = False) -> dict[str, str] | None:
     eyes = _eyes(s, bare=True)
     if eyes is None:
         return None
-    named = [e for e, _, _ in eyes]
     name = NAMES[kind].search(s)
+    if len(eyes) == 3 and eyes[0][0] == "OU" and not _finds(s[:eyes[1][1]], kind):            # "OCT macula OU: OD dry, OS trace fluid"
+        eyes = eyes[1:]
+    named = [e for e, _, _ in eyes]
     if not named:
         return {"": s}
     if len(named) == 1:
-        if _eyes(s) is None:           # one bare "left": an eye, or what is left?
+        if _eyes(s) is None:                                           # one bare "left": an eye, or what is left?
             return None
         first = sr.clauses(s)[0]       # the test stands in the first part, so nothing before it was about something else
         if not header and not (name and name.start() < first[1]):
@@ -175,32 +189,44 @@ def _place(s: str, kind: str, header: bool = False) -> dict[str, str] | None:
     (e1, a1, _), (e2, a2, z2) = eyes
     if not header and not (name and name.start() < a2):
         return None
-    before = re.sub(r"\b(?:the|in|on)\s*$", "", s[:a1], flags=I)
-    if not _finds(before, kind) and _finds(s[z2:], kind) and _finds(s[a1:a2], kind):       # "right eye dry, left eye fluid"
-        gap = re.sub(r"\bthe\s*$", "", s[a1:a2], flags=I)
-        joined = re.search(r"(?:[,;:.]|\b(?:and|but|while|whereas))\s*$", gap, I)
-        if re.search(r"\b(?:in|on|of|for)\s*$", gap, I) or not joined and (re.search(r"[,;]", gap) or _eyes(s) is None):
+    if not _finds(s[:a1], kind) and _finds(s[z2:], kind) and _finds(s[a1:a2], kind):          # "right eye dry, left eye fluid"
+        if any(w not in LINK for w in _words(_bare(s[:a1], kind))):                            # "no right eye fluid, left eye dry": the "no" belongs to the right eye
             return None
-        return {e1: s[a1:a2], e2: s[a2:]}
-    parts = [(a, b) for a, b in sr.clauses(s)]                                             # "dry in the right eye and fluid in the left eye"
-    if len(parts) != 2 or not (a1 < parts[1][0] <= a2) or not all(_finds(s[a:b], kind) for a, b in parts):
+        one, two = s[a1:a2], s[a2:]
+        gap = re.sub(r"\bthe\s*$", "", one, flags=I)
+        joined = re.search(r"(?:[,;:.]|\b(?:and|but|while|whereas))\s*$", gap, I)
+        if not joined and (re.search(r"[,;]", gap) or _eyes(s) is None) or not _whole(one, kind):
+            return None
+        same = [sorted(w for w in _words(_bare(x, kind)) if w in FINDINGS[kind]) for x in (one, two)]
+        if same[0] == same[1] and len(sr.clauses(two)) > 1 and len(sr.clauses(one)) == 1:      # "right eye fluid, left eye fluid, improved": which of them, or both?
+            return None
+        return {e1: one, e2: two}
+    parts = sr.clauses(s)                                                                      # "dry in the right eye and fluid in the left eye"
+    if len(parts) != 2 or not (a1 < parts[1][0] <= a2) or not _finds(s[:a1], kind) or not _finds(s[parts[1][0]:a2], kind):      # "edema OD and OS resolved": both resolved?
         return None
     one, two = s[:parts[0][1]], s[parts[1][0]:]
     if NEGATION.search(one) and re.search(r"\b(?:and|or)\b", s[parts[0][1]:parts[1][0]] + two[:4], I) and not NEGATION.search(two):
-        return None                                                                        # "no fluid right and edema left": is the edema denied too?
+        return None                                                                            # "no fluid right and edema left": is the edema denied too?
     return {e1: one, e2: two}
 
 
+TREAT = "|".join(rx.pattern for rx, _ in treatments.DRUGS) + r"|\b(?:inject\w*|drops?|vitamins?|areds|amsler|laser|glasses|dilat\w*|refer\w*|surgery)\b"
+TREATMENT = re.compile(TREAT, I)
+TAIL = _set("and so then we i will we'll i'll let's please to order repeat return rtc follow followup up recheck re check schedule get obtain see her him them you back again in continue observe monitor watch inject treat extend start "
+            "the a an at for on with it oct hvf scan field fields photo photos test exam visit next same drops treatment treatments injection injections current plan interval week weeks month months year years day days one two three "
+            "four five six seven eight nine ten twelve today tomorrow now both eyes eye right left od os ou macula nerve visual consider every other")
+
+
 def _tail(s: str, kind: str) -> str:
-    """The sentence without a plan at its end ("stable today, repeat in four months"). Only a tail that is nothing but a plan is cut."""
-    for a, b in sr.clauses(s)[1:]:
+    """The sentence without a plan at its end ("stable today, repeat in four months"). Only a tail that is a plan in every word is cut:
+    "repeat was normal" and "consider artifact" are results."""
+    for a, _ in sr.clauses(s)[1:]:
         rest = s[a:]
         if PLANNED.match(rest):
             eyes, own = _eyes(rest), _eyes(s[:a])
             other = eyes is None or own is None or {e for e, _, _ in eyes} - {"OU"} - {e for e, _, _ in own}
-            if re.search(r"\b(?:but|except|however|though|while|whereas)\b\W*$", s[:a], I) or other or SPECIFIC[kind].search(rest) or re.search(r"\b(?:if|unless|except|but)\b", rest, I):
-                return s
-            return s[:a]
+            known = all(w in TAIL or w[0].isdigit() for w in _words(TREATMENT.sub(" ", rest)))
+            return s if other or not known or re.search(r"\b(?:but|except|however|though|while|whereas)\b\W*$", s[:a], I) else s[:a]
     return s
 
 
@@ -220,81 +246,132 @@ def _offerable(s: str) -> bool:
     return not (t.rstrip().endswith("?") or PLANNED.search(t) or EARLIER.search(t) or NOT_DONE.search(t) or OTHER_TEST.search(t) or PERSON.search(t) or coverage.CONDITION.search(t))
 
 
+def _plain(s: str, whole: str, kind: str) -> bool:
+    """Is the test named so that it can only be today's test on the machine?"""
+    if not NAMES[kind].search(s) or NOT_DONE.search(s) or OTHER_EYE.search(s) or s.endswith("?"):
+        return False
+    if kind == "visual_field":
+        return bool(FORMAL_FIELD.search(s) or FIELD_TODAY.search(s))
+    return not ("oct" in _names(whole) and OTHER_OCT[kind].search(s))
+
+
+# A bare "OCT shows superior thinning" is of the nerve, though only a macula scan is on file
+OTHER_OCT = {"oct_macula": re.compile(r"\b(?:superior\w*|inferior\w*|quadrants?|borderline|thin\w*)\b", I), "oct_nerve": re.compile(r"\b(?:nasal\w*|temporal\w*|central\w*|edema)\b", I), "fundus_photo": re.compile("(?!)")}
+
+
+def _said(t: str, kind: str, header: bool = False) -> dict[str, str] | None:
+    """The placed words of a sentence that is a result of this scan in every word; None when it is not."""
+    b = _bare(t, kind)
+    return _place(t, kind, header) if _finds(t, kind) and _known(t if DATE.search(b) else b + (" today" if re.search(r"\btoday\b", t, I) else ""), kind) and not _names(b) - {kind} - ({"visual_field"} if kind == "visual_field" else set()) else None
+
+
+STRUCTURES = {"front": r"lids?|lash\w*|conjunctiva|cornea\w*|(?:anterior )?chambers?|iris|lens|cataracts?|pciol|iol|pupils?|apd|motility|vision|acuity|refraction|pressures?|iop|angles?|gonio\w*|vitreous",
+              "macula": r"maculae?|fovea", "nerve": r"optic nerves?|nerves?|discs?|cups?", "back": r"vessels?|periphery|peripheral retina"}
+OWN = {"oct_macula": ["macula"], "oct_nerve": ["nerve"], "visual_field": [], "fundus_photo": ["macula", "nerve", "back"]}
+ELSEWHERE = {k: re.compile(r"\b(?:" + "|".join(v for x, v in STRUCTURES.items() if x not in own) + r")\b", I) for k, own in OWN.items()}
+ITS_OWN = {k: re.compile(r"\b(?:" + "|".join([*(STRUCTURES[x] for x in own), "retina", "retinal"]) + r")\b", I) for k, own in OWN.items()}
+
+
+def _other_topic(t: str, kind: str) -> bool:
+    """Is this sentence surely about something else than this scan? Named by what it IS about, never by what it lacks: "Hard to be sure." and
+    "Slightly worse on the left." name nothing, so they may be about the scan."""
+    if TAKEN_BACK.search(t) or JUST_AN_EYE.match(t) or GOES_ON.match(t) or OTHER_EYE.search(t) or DOUBT.search(t):
+        return False
+    named = _names(t)
+    result = any(w in FINDINGS[kind] or w in RESULT for w in _words(t))
+    if PLANNED.match(t) or TREATMENT.search(t):                       # a plan or a treatment, as long as it states no result
+        return not result and not (SCAN_WORD.search(t) and not PLANNED.match(t))
+    if named:
+        return not named & {kind, "oct"}
+    return bool(ELSEWHERE[kind].search(t)) and not ITS_OWN[kind].search(t) and not SCAN_WORD.search(t)
+
+
+DOUBT = re.compile(r"\b(?:before|after|since) the\b|\bat that time\b|\b(?:probabl\w*|maybe|perhaps|likely|possib\w*|limit\w*|view|taped|tests?|artifacts?|due|because|from the|\w*reliable|hard|partial\w*|poor|pending|later)\b", I)
+INTERVAL = re.compile(r"\blast (?:\w+ ){0,5}?(?:\w+ (?:days?|weeks?|months?|years?) ago)|\b20/\d+", I)
+NOT_TODAY = re.compile(EARLIER.pattern + r"|\b(?:orders?|please|next|outside|optometrist|referr\w*|saw|seen by|chart|example|when|want|tests|mother|mom|father|dad|sister|brother|son|daughter|wife|husband|twin|friend)\b", I)
+
+
+def _setting(spans: list[str], n: int) -> bool:
+    """Do the sentences before put this one into the past, on an order list, or on another person? ("Records from Dr. Smith reviewed. OCT ...")
+    Looked at back to the last sentence of today's exam. "today" in the sentence itself settles it."""
+    if re.search(r"\btoday\b", spans[n], I):
+        return False
+    for t in reversed(spans[:n]):
+        t = INTERVAL.sub(" ", t)
+        if NOT_TODAY.search(t) or PLANNED.match(t) or DATE.search(t):
+            return True
+        if STRUCTURE.search(t) or _names(t):
+            return False
+    return False
+
+
 def dictated(transcript: str, kinds: set[str]) -> dict[str, dict]:
     """For each kind of scan on file: {said: [{eye: words}], maybe: [sentence], done: eyes it was said to be done for, unclear: bool}."""
-    text = coverage.physician_words(transcript or "")
+    text = re.sub(r"\bo\.\s?([ds])\.(?=\s*([a-z,;:])?)", lambda m: "O" + m[1].upper() + ("" if m[2] else "."), coverage.physician_words(transcript or ""), flags=re.A)
     spans = [text[a:b].strip() for a, b in sr.sentences(text)]
-    out = {k: {"said": [], "maybe": [], "done": set(), "unclear": False} for k in kinds}
+    out = {k: {"said": [], "maybe": [], "done": set(), "assessed": set(), "unclear": False} for k in kinds}
+    if not kinds or not any(_names(t) for t in spans):
+        return out
+    if any(len(t) > 1500 for t in spans):                               # nobody speaks such a sentence: speech to text went wrong
+        return {k: {**v, "unclear": True} for k, v in out.items()}
     end = next((n for n, t in enumerate(spans) if CONCLUSION.match(t)), len(spans))          # from here on: assessment and plan
     plan = next((n for n, t in enumerate(spans) if PLAN_LABEL.match(t)), len(spans))
     back = [n for n, t in enumerate(spans) if TAKEN_BACK.search(t) or JUST_AN_EYE.match(t)]
-    last_back = back[-1] if back else -1
     octs = {k for k in kinds if k.startswith("oct_")}
-    used: set[int] = set()
-    # the last sentence before the assessment that states something only this scan (or the exam of its part, then named) shows
-    on = {k: max((n for n, t in enumerate(spans[:end]) if SPECIFIC[k].search(t) and not STRUCTURE.search(t) and not PLANNED.match(t) and not _names(t) - {k, "oct"}), default=-1) for k in kinds}
-    scan_words = max((n for n, t in enumerate(spans[:end]) if SCAN_WORD.search(t)), default=-1)
+    heard: dict[int, str] = {}                                          # sentence -> the kind of scan it is an understood statement about
+    first: dict[str, int] = {}
     for n, whole in enumerate(spans):
-        named = _names(whole)
-        if "oct" in named:
-            named = named - {"oct"} | (octs if len(octs) == 1 else {"oct_macula", "oct_nerve"})
-        named &= kinds
-        if not named or n in used:
-            continue
-        kind = next(iter(named)) if len(_names(whole)) == 1 and len(named) == 1 else None
-        if n >= plan or PLANNED.match(whole) and not re.search(r"\btoday\b|\bshow", whole, I):       # an order for later says nothing about today's scan
+        said_of = _names(whole)
+        named = (said_of - {"oct"} | (octs if len(octs) == 1 else {"oct_macula", "oct_nerve"}) if "oct" in said_of else said_of) & kinds
+        if n in heard or not named or n >= plan or PLANNED.match(whole) and not re.search(r"\btoday\b|\bshow", whole, I):       # an order for later says nothing about today's scan
             continue
         if TAKEN_BACK.search(whole) or n + 1 in back:                                         # corrected at once: not offered at all
             for k in named:
                 out[k]["unclear"] = True
             continue
-        if kind:
-            o, s = out[kind], _tail(whole, kind)
-            plain = NAMES[kind].search(s) and not NOT_DONE.search(s) and not OTHER_EYE.search(s) and not s.endswith("?") and (kind != "visual_field" or FORMAL_FIELD.search(s) or FIELD_TODAY.search(s))
-            if "oct" in _names(whole) and re.search(r"\b(?:superior\w*|inferior\w*|quadrants?|borderline)\b" if kind == "oct_macula" else r"\b(?:nasal\w*|temporal\w*|central\w*|edema)\b", s, I):
-                plain = None                                                                  # "OCT shows superior thinning": of the nerve, though only a macula scan is on file
-            bare = re.sub(r"\bright\b|\bleft\b", " ", STRONG.sub(" ", NAMES[kind].sub(" ", s)), flags=I)
-            if plain and _known(bare, kind, DONE):                                            # "OCT macula done today both eyes"
-                eyes = _eyes(s)
-                if eyes is None or not _words(bare) and not s:
-                    o["unclear"] = True
-                    continue
-                o["done"] |= {e for e, _, _ in eyes} or {""}
-                m, seen = n + 1, set()                                                        # and then "Right eye dry. Left eye trace fluid."
-                while m < end and re.match(r"\W*(?:the |and )*(?:on the |in the )?(?:right|left|od|os)\b", spans[m], I) and not JUST_AN_EYE.match(spans[m]) and not STRUCTURE.search(re.sub(r"\bretinal\b", "", spans[m])):
-                    got = _place(spans[m], kind, header=True) if _known(_bare(spans[m], kind), kind) and _finds(spans[m], kind) else None
-                    if not got or "" in got or set(got) & seen:
-                        o["unclear"] = o["unclear"] or bool(SPECIFIC[kind].search(spans[m]))
-                        break
-                    o["said"].append(got); used.add(m); seen |= set(got); m += 1
-                if _upset(spans, m, on[kind]) or last_back >= m or (not seen and scan_words >= m):
-                    o["unclear"] = True
-                continue
-            if plain and _finds(s, kind) and _known(_bare(s, kind), kind) and not _names(_bare(s, kind).replace("fields", "")) & {"oct", "oct_nerve" if kind == "oct_macula" else "oct_macula"}:
-                got, m, seen = _place(s, kind), n + 1, set()
-                if got:
-                    seen = set(got)
+        kind = next(iter(named)) if len(said_of) == 1 and len(named) == 1 else None
+        s = _tail(whole, kind) if kind else whole
+        if kind and _plain(s, whole, kind):
+            o, eyes = out[kind], _eyes(s)
+            done = eyes is not None and _known(re.sub(r"\bright\b|\bleft\b", " ", STRONG.sub(" ", NAMES[kind].sub(" ", s)), flags=I), kind, DONE)      # "OCT macula done today both eyes"
+            got = None if done else _said(s, kind)
+            if done or got:
+                heard[n] = kind
+                first.setdefault(kind, n)
+                o["unclear"] |= _setting(spans, n) or n > end and not re.search(r"\btoday\b|\bshow", whole, I)      # under the assessment "OCT macula OS, edema" is an order with its reason
+                if done:
+                    o["done"] |= {e for e, _, _ in eyes} or {""}
+                else:
                     o["said"].append(got)
-                    while m < end and len(seen) == 1 and "" not in seen and s == whole and re.match(r"\W*(?:the )?(?:right eye|left eye|od|os)\b", spans[m], I):     # "... OD superior defect. OS full."
-                        more = _place(spans[m], kind, header=True) if _known(_bare(spans[m], kind), kind) and _finds(spans[m], kind) and not STRUCTURE.search(spans[m]) else None
-                        if not more or "" in more or set(more) & seen:
-                            break
-                        o["said"].append(more); used.add(m); seen |= set(more); m += 1
-                    if _upset(spans, m, on[kind]) or last_back >= m:
-                        o["unclear"] = True
-                    if last_back >= m and any(k in back and (sr.SIDE.search(spans[k]) or SPECIFIC[kind].search(spans[k]) or SCAN_WORD.search(spans[k])) for k in range(m, len(spans))):
-                        o["said"] = []
-                    continue
+                taken = {"OD", "OS"} if not eyes or "OU" in {e for e, _, _ in eyes} else {e for e, _, _ in eyes}
+                seen, m = set(got or ()), n + 1                                               # and then "Right eye dry. Left eye trace fluid."
+                while m < end and (done or len(seen) == 1 and "" not in seen and s == whole) and not _names(spans[m]) and not STRUCTURE.search(re.sub(r"\bretinal\b", "", spans[m])) and not TAKEN_BACK.search(spans[m]):
+                    more = _said(spans[m], kind, header=True)
+                    if not more or "" in more or set(more) & seen or done and not set(more) <= taken or "oct" in said_of and OTHER_OCT[kind].search(spans[m]):
+                        break                                                                 # also "OCT macula OD today. Left eye dry."
+                    o["said"].append(more)
+                    heard[m] = kind
+                    seen |= set(more)
+                    m += 1
+                continue
         for k in named:                                                                       # it names the scan, and was not understood
             out[k]["unclear"] = True
-            if _offerable(whole) and _finds(whole, k) and not (last_back > n and any(sr.SIDE.search(spans[b]) or SPECIFIC[k].search(spans[b]) for b in back if b > n)):
+            if _offerable(whole) and _finds(whole, k):
                 out[k]["maybe"].append(whole)
+    for o in out.values():                                               # what the assessment says is there; an exam without it is not what this scan showed
+        o["assessed"] = {(w[0].lower(), e) for t in spans[end:] if not PLANNED.match(t) for e in sr.sides(t) or {"OD", "OS"} for w in re.finditer(r"\b(?:fluid|o?edema|hole|traction|detachment|h[ae]*morrhage)\b", t, I)}
+    late = any(re.search(r"\b(?:scans?|images?|imaging)\b", t, I) and not PLANNED.match(t) for t in spans[end:])     # "Assessment: edema seen on today's scan"
+    for k, n in first.items():
+        o = out[k]
+        loose = [t for m, t in enumerate(spans[n + 1:end], n + 1) if heard.get(m) is None and not _other_topic(t, k)]
+        o["unclear"] |= bool(loose) or late or any(b > n for b in back)
+        o["maybe"] += [t for t in loose[:2] if _finds(t, k) and _offerable(t) and not _names(t) and not STRUCTURE.search(t)]
+        if any(b > n and (sr.SIDE.search(spans[b]) or SPECIFIC[k].search(spans[b]) or SCAN_WORD.search(spans[b])) for b in back):
+            o["said"], o["maybe"] = [], []
+    for k in kinds - set(first):
+        if any(sr.SIDE.search(spans[b]) or SPECIFIC[k].search(spans[b]) for b in back if any(spans.index(t) < b for t in out[k]["maybe"])):
+            out[k]["maybe"] = []
     return out
-
-
-def _upset(spans: list[str], m: int, last: int) -> bool:
-    """Do the sentences after a statement go on about the scan in words that were not placed? ("There is also a small cyst.")"""
-    return last >= m or m < len(spans) and bool(GOES_ON.match(spans[m]))
 
 
 # The exam finding that shows what the scan shows. visual_field: the exam holds the confrontation test, which is another test: never offered as
@@ -325,7 +402,7 @@ def offers(studies: list[dict], transcript: str, now: dict, draft: dict, mine: b
     out = []
     for s in studies:
         eye, kind = s["eye"], s["kind"]
-        h = heard.get(kind) or {"said": [], "maybe": [], "done": set(), "unclear": True}
+        h = heard.get(kind) or {"said": [], "maybe": [], "done": set(), "assessed": set(), "unclear": True}
         said, maybe = [], []
         for got in h["said"]:
             if eye == "OU" and ("" in got or set(got) == {"OD", "OS"}):
@@ -344,7 +421,7 @@ def offers(studies: list[dict], transcript: str, now: dict, draft: dict, mine: b
         if mine and alone and eye in ("OD", "OS", "OU") and not h["unclear"] and not maybe:
             if len(said) == 1:
                 pick = "said"
-            elif not h["said"] and kind == "oct_macula" and (h["done"] & {eye, "OU", ""} or eye == "OU" and h["done"]) and exam and all(x["text"] and _known(_bare(x["text"], kind), kind) and _finds(x["text"], kind) and (not x["held"] or x["text"] != x["drafted"]) for x in exam):
+            elif not h["said"] and kind == "oct_macula" and (h["done"] & {eye, "OU", ""} or eye == "OU" and h["done"]) and exam and all(x["text"] and _known(_bare(x["text"], kind), kind) and _finds(x["text"], kind) and (not x["held"] or x["text"] != x["drafted"]) for x in exam) and not any(w not in x["text"].lower() and x["field"].endswith(e.lower()) for w, e in h["assessed"] for x in exam):
                 pick = "exam"                                # "OCT macula done today": what was described of the macula is what the scan was read for
         out.append({"study_id": s["study_id"], "said": said, "maybe": maybe, "exam": exam, "pick": pick})
     return out
