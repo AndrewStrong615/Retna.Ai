@@ -28,13 +28,14 @@ TOKENS: list[str] = []          # every refresh token handed out, to prove none 
 
 def sign_in(c, email):
     """Password + TOTP -> (access headers, refresh token, login response). A TOTP step is accepted once per user, so
-    each call uses the next unused step (the window allows now-1 .. now+1) and waits for the clock when they run out."""
+    each call uses the next unused step (the window allows now-1 .. now+1) and waits for the clock when they run out.
+    Never a step that runs out within 5 seconds: the server may check it just after the clock ticked over."""
     r = c.post("/auth/login", json={"email": email, "password": seed.DEMO_PASSWORD})
     assert r.status_code == 200, r.text
     pending = {"Authorization": "Bearer " + r.json()["pending_token"]}
     while True:
         now = int(time.time() // 30)
-        step = max(LAST_STEP.get(email, 0) + 1, now - 1)
+        step = max(LAST_STEP.get(email, 0) + 1, int((time.time() + 5) // 30) - 1)
         if step <= now + 1:
             break
         time.sleep(30 - time.time() % 30 + 0.2)
@@ -441,7 +442,7 @@ def test_database_failure_never_issues_or_refreshes_a_session(env):
     uid = owner(env, "SELECT user_id FROM users WHERE email = %s", email)[0][0]
     before = owner(env, "SELECT count(*) FROM auth_sessions WHERE user_id = %s", uid)[0][0]
     pending = c.post("/auth/login", json={"email": email, "password": seed.DEMO_PASSWORD}).json()["pending_token"]
-    step = max(LAST_STEP[email] + 1, int(time.time() // 30) - 1)
+    step = max(LAST_STEP[email] + 1, int((time.time() + 5) // 30) - 1)
     if step > int(time.time() // 30) + 1:
         time.sleep(30 - time.time() % 30 + 0.2)
         step = int(time.time() // 30)
