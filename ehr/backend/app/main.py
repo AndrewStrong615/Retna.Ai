@@ -1488,6 +1488,7 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, conn
     doctor has to finish it). 12 hours old, so no time zone calls today past."""
     rows = conn.execute(
         "SELECT a.*, p.first_name, p.last_name, p.dob, el.active AS insurance_active, el.copay, "
+        "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
         "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id) AS note_started "
         "FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
         "LEFT JOIN encounters e ON e.encounter_id = a.encounter_id "
@@ -1803,4 +1804,5 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
 from . import imaging  # noqa: E402,F401
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
+from . import payments  # noqa: E402,F401   # What patients owe and paid (migration 023)
 from . import ambient_ehr  # noqa: E402,F401   # Ambient sessions (migration 016): /ambient/v1/*, 404 unless AMBIENT_ENABLED=1

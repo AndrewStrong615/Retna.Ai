@@ -589,6 +589,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Closing (migration 022, 2026-12-22): `POST /claims/{id}/close` (reason) ends a claim in review, rejected, error, denied or late: status and
   history stay, `closed_at` takes it off every work list, it can never be sent again (trigger), `/correct` bills it as a new claim, a late
   835 is still posted. If an earlier version was never answered, closing makes a biller task to ask the payer in 14 days. `tests/test_close_claims.py`.
+  Patient payments (migration 023, 2026-12-22): `app/payments.py` `GET /balances`, `/patients/{id}/account`, `POST /patients/{id}/payments`
+  (payment or refund; the client's `payment_id` makes a repeated save one row), `/payments/{id}/void`; front desk, biller, admin. Append-only
+  `patient_payments`; never more back than came in (trigger, patient row locked). Balance = SQL views `visit_shares` (per visit the
+  newest claim version the payer PAID) minus payments; negative = paid ahead. Recording only, no card processing. `components/Account.tsx`,
+  `/balances`, `tests/test_patient_payments.py`, `ehr/web/e2e/payments_real.js`.
+  837P pointers (2026-12-22): a one-eye service line points at its own eye's diagnoses; `coding.eye` reads the eye from the code's official name.
   Omission check (2026-12-21, `app/coverage.py`): the other direction of review. Every prescription, order, referral, procedure,
   return visit and abnormal finding in the PHYSICIAN's words that the draft lost becomes a blocking item (code `not_in_draft`,
   kind `uncertain`), whatever made the draft; "Add to note" files the words, "Leave it out" confirms; `signing.review_submission`

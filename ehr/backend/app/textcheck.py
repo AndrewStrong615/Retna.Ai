@@ -25,6 +25,8 @@ def trim(value: str) -> str:
 def required_text(lo: int, hi: int):
     def check(value: str) -> str:
         value = trim(value)
+        if "\0" in value:
+            raise ValueError("contains a character that cannot be stored")   # PostgreSQL text has no NUL
         if not value:
             raise ValueError("is empty or only whitespace: write the text itself")
         if len(value) < lo:
