@@ -65,7 +65,7 @@ export default function Viewer() {
   ];
   const signed = CLOSED.includes(s.encounter_status);
   const stored = s.instances.filter((i: any) => i.status === "stored").length;
-  const late = ["signed", "billed"].includes(s.encounter_status) && s.read_status === "none";   // the server allows one first read after signing
+  const late = ["signed", "billed"].includes(s.encounter_status) && ["none", "outdated"].includes(s.read_status);   // allowed after signing: a first read, or a new one once an image was withdrawn
   const open = role() === "provider" && (!signed || late) && (s.read_status === "none" || s.read_status === "outdated");
   const canRead = open && stored > 0;
   // every image of a study that was read has been removed: the old read cannot be re-reviewed, so the provider closes

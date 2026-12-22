@@ -9,6 +9,7 @@ metadata, short-lived signed image links, removal and replacement. Routes:
   POST /imaging/instances/{id}/links       signed links to view / download one image (IMAGING_LINK_SECONDS)  view roles
   GET  /imaging/content/{token}            the bytes, for a valid link of a still-open session          (the link)
   POST /imaging/instances/{id}/remove      entered in error: row kept, file deletion queued + tried      provider, admin
+                                           on a signed visit: withdrawn (hidden, file kept, note untouched)  provider
   POST /imaging/{study_id}/resolve-no-images   every image of a read study removed: close without a read  provider
   (PUT /imaging/{study_id}, the read, is in main.py: both go through review() below)
   GET  /imaging/storage/cleanup            files not yet confirmed deleted from storage                 admin
@@ -16,12 +17,13 @@ metadata, short-lived signed image links, removal and replacement. Routes:
 
 Safety rules (also enforced by the database, migration 014): the patient always comes from the study row, never from
 the client; a file's eye is the file's own laterality when it has one, never overridden; an image must fit its study's
-eye; identifiers are unique per clinic, so a DICOM study can never be filed under two patients; a file whose patient
+eye; identifiers are unique per clinic, so a DICOM study can never be filed under two patients (once its
+last image is removed or withdrawn, the same file may be filed where it belongs, migration 030); a file whose patient
 name or birth date disagrees with the chart (or only nearly matches) is refused unless the uploader confirms THAT file
 with a reason (a server-signed confirmation bound to file, patient, study, user and finding); nothing is added to or
-removed from a signed visit's study, and a visit cannot be signed while one of its images is still uploading. An image
-has at most one replacement. An upload is not a read: studies stay "not read" until a provider records one, and a read
-goes out of date (re-review needed, signing refused) when the study's images change after it. A review is saved only
+deleted from a signed visit's study (an image filed in error is withdrawn: hidden from everyone, file kept), and a visit
+cannot be signed while one of its images is still uploading. An image has at most one replacement. An upload is
+not a read: studies stay "not read" until a provider records one, and a read goes out of date (re-review needed, signing refused) when the study's images change after it. A review is saved only
 against the image revision the viewer showed (stale -> 409 naming the changes).
 """
 import datetime as dt
@@ -61,7 +63,7 @@ def _status(instances):
         return "processing"
     if "failed" in live:
         return "failed"
-    if "deleted" in live:
+    if "deleted" in live or "withdrawn" in live:
         return "removed"
     return "no_images"
 
@@ -151,8 +153,10 @@ def review(conn, user, study_id, revision, interpretation=None, reason=None):
                      "ON e.encounter_id = s.encounter_id WHERE s.study_id = %s FOR UPDATE OF s", (study_id,)).fetchone()
     if not s:
         raise HTTPException(404, "study not found")
-    # after signing only the first read of stored images may still be added (migration 025); it changes nothing that was signed
-    if s["encounter_status"] in ("signed", "billed") and (read_status(s) != "none" or interpretation is None or not s["image_revision"]):
+    # after signing only the first read of stored images may still be added (migration 025), or a new review once an image was
+    # withdrawn (029); neither changes anything that was signed
+    if s["encounter_status"] in ("signed", "billed") and read_status(s) != "outdated" and (
+            read_status(s) != "none" or interpretation is None or not s["image_revision"]):
         raise HTTPException(409, "visit signed and this study already reviewed or without images: its review cannot change (reload "
                                  "to see it; add an amendment to the note)")
     if s["encounter_status"] == "cancelled":
@@ -252,7 +256,7 @@ def create_study(patient_id: UUID, body: StudyIn, user=Depends(auth.require_role
     if body.ordering_provider_id and not conn.execute(
             "SELECT 1 FROM users WHERE user_id = %s AND role = 'provider'", (body.ordering_provider_id,)).fetchone():
         raise HTTPException(422, "ordering provider not found")
-    if body.accession_number and conn.execute("SELECT 1 FROM imaging_studies WHERE accession_number = %s",
+    if body.accession_number and conn.execute("SELECT 1 FROM imaging_studies WHERE accession_number = %s AND NOT released",
                                               (body.accession_number,)).fetchone():
         raise HTTPException(409, "accession number already used by another study")
     from psycopg.types.json import Jsonb
@@ -351,7 +355,8 @@ def _upload(user, study_id, ctype, data, eye, confirmation, replaces):
         s = conn.execute(
             "SELECT s.*, p.first_name, p.last_name, p.dob, e.status AS encounter_status FROM imaging_studies s "
             "JOIN patients p USING (patient_id, clinic_id) LEFT JOIN encounters e ON e.encounter_id = s.encounter_id "
-            "WHERE s.study_id = %s", (study_id,)).fetchone()
+            "WHERE s.study_id = %s FOR UPDATE OF s", (study_id,)).fetchone()   # before any insert: the image triggers need this lock,
+        # and two uploads to one study that each inserted first would wait for each other
         if not s:
             raise HTTPException(404, "study not found")
         if s["encounter_status"] == "cancelled":
@@ -359,6 +364,8 @@ def _upload(user, study_id, ctype, data, eye, confirmation, replaces):
         if s["encounter_status"] in ("signed", "billed"):
             raise HTTPException(409, "this study belongs to a signed visit: images cannot be added to it "
                                      "(file a new study under the patient)")
+        if info["format"] != "dicom" and s["released"] and s["study_instance_uid"]:
+            raise HTTPException(409, "the scan of this study was removed, so nothing else is added to it: file a new study")
         # The eye. A file that states its laterality decides it; the uploader may only fill in a file that does not.
         file_eye = info["laterality"]
         report = s["kind"] == "outside_report"
@@ -405,23 +412,28 @@ def _upload(user, study_id, ctype, data, eye, confirmation, replaces):
             uid = meta["StudyInstanceUID"]
             if s["study_instance_uid"] and s["study_instance_uid"] != uid:
                 raise HTTPException(409, "this file belongs to a different DICOM study than this one")
+            # a study all of whose images were removed or withdrawn no longer holds its identifiers (released, migration 030)
+            if conn.execute("SELECT 1 FROM imaging_studies WHERE study_instance_uid = %s AND study_id <> %s AND NOT released",
+                            (uid, study_id)).fetchone():
+                raise HTTPException(409, "this file's DICOM study is already filed as another study (if that was a mistake, its "
+                                         "images have to be removed there first)")
             if not s["study_instance_uid"]:
-                if conn.execute("SELECT 1 FROM imaging_studies WHERE study_instance_uid = %s AND study_id <> %s",
-                                (uid, study_id)).fetchone():
-                    raise HTTPException(409, "this file's DICOM study is already filed as another study")
                 acc = meta.get("AccessionNumber")
                 if acc and (s["accession_number"] or conn.execute(
-                        "SELECT 1 FROM imaging_studies WHERE accession_number = %s", (acc,)).fetchone()):
+                        "SELECT 1 FROM imaging_studies WHERE accession_number = %s AND NOT released", (acc,)).fetchone()):
                     acc = None   # keep the study's own (or the other study's) accession: never overwritten
                 when = meta.get("StudyDateTime")
-                conn.execute(   # fill blanks only (the database refuses to change a known identifier)
-                    "UPDATE imaging_studies SET study_instance_uid = %s, accession_number = coalesce(accession_number, %s), "
-                    "study_local = coalesce(study_local, %s::timestamp), modality = coalesce(modality, %s), "
-                    "body_part = coalesce(body_part, %s), source_device = coalesce(source_device, %s), "
-                    "updated_at = now(), updated_by = %s WHERE study_id = %s",
-                    (uid, acc, when, mod, meta.get("BodyPartExamined"), meta.get("Device"), user["sub"], study_id))
-            ser = conn.execute("SELECT series_id, study_id FROM imaging_series WHERE series_instance_uid = %s",
-                               (meta["SeriesInstanceUID"],)).fetchone()
+                try:
+                    conn.execute(   # fill blanks only (the database refuses to change a known identifier)
+                        "UPDATE imaging_studies SET study_instance_uid = %s, accession_number = coalesce(accession_number, %s), "
+                        "study_local = coalesce(study_local, %s::timestamp), modality = coalesce(modality, %s), "
+                        "body_part = coalesce(body_part, %s), source_device = coalesce(source_device, %s), "
+                        "updated_at = now(), updated_by = %s WHERE study_id = %s",
+                        (uid, acc, when, mod, meta.get("BodyPartExamined"), meta.get("Device"), user["sub"], study_id))
+                except psycopg.errors.UniqueViolation:   # filed elsewhere at the same moment
+                    raise HTTPException(409, "this file's DICOM study was just filed as another study") from None
+            ser = conn.execute("SELECT series_id, study_id FROM imaging_series WHERE series_instance_uid = %s AND "
+                               "(study_id = %s OR NOT released) ORDER BY released", (meta["SeriesInstanceUID"], study_id)).fetchone()
             if ser and ser["study_id"] != study_id:
                 raise HTTPException(409, "this file's DICOM series is already filed in another study")
             if not ser:
@@ -456,6 +468,9 @@ def _upload(user, study_id, ctype, data, eye, confirmation, replaces):
             if exc.diag.constraint_name == "imaging_instances_one_successor":
                 raise HTTPException(409, "this image is already being replaced (or was replaced) by another upload: "
                                          "nothing was stored") from None
+            if exc.diag.constraint_name in ("imaging_studies_uid", "imaging_studies_accession", "imaging_series_uid"):
+                raise HTTPException(409, "this study's images were removed and its scan has been filed as another study since: "
+                                         "nothing was stored (file a new study)") from None
             raise HTTPException(409, "this image is already stored (same identifier or same file)") from None
         if ident == "mismatch_confirmed":   # who confirmed, why, for which file and finding: in the audit history
             audit.event(conn, "CREATE", "imaging_instances", iid, {
@@ -667,20 +682,28 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
        no link serves the image (the content route only serves stored/replaced images).
     2. deletion from storage: tried right after the commit; file_deletion is 'done' only if the store confirmed
        every object, else 'pending' (retried by the worker until it succeeds; admins see the queue).
-    A signed visit's images cannot be removed (the database refuses, also when signing races with this).
+    A signed visit's images are never deleted. There a provider withdraws the image instead (migration 029): no link
+    serves it any more, the file is kept because the signed note may rest on it, and a task asks to check the note. If
+    it was read, that read goes out of date like any other: re-read what is left, or close the study without a read.
     When the last page of a referral's or order's report is removed (filed for the wrong patient, unreadable), that task opens again:
     its report is still missing."""
     try:
         with _db("remove"), db.scoped(user["clinic"], user["sub"]) as conn:
+            # the visit before the image, and held: signing cannot slip in between the check and the change
+            visit = conn.execute("SELECT status FROM encounters WHERE encounter_id = (SELECT s.encounter_id FROM imaging_studies s "
+                                 "JOIN imaging_instances i USING (study_id) WHERE i.instance_id = %s) FOR SHARE", (instance_id,)).fetchone()
+            signed = bool(visit) and visit["status"] in ("signed", "billed")
+            if signed and user["role"] != "provider":
+                raise HTTPException(403, "this visit is signed: only a provider can withdraw its images")
             i = conn.execute("SELECT status, study_id FROM imaging_instances WHERE instance_id = %s FOR UPDATE",
                              (instance_id,)).fetchone()
             if not i:
                 raise HTTPException(404, "image not found")
-            if i["status"] != "stored":
+            if i["status"] not in ("stored", "replaced"):
                 raise HTTPException(409, f"only a stored image can be removed (this one is {i['status']})")
-            conn.execute("UPDATE imaging_instances SET status = 'deleted', removed_reason = %s, removed_by = %s, "
+            conn.execute("UPDATE imaging_instances SET status = %s, removed_reason = %s, removed_by = %s, "
                          "removed_at = now(), updated_at = now() WHERE instance_id = %s",
-                         (body.reason, user["sub"], instance_id))
+                         ("withdrawn" if signed else "deleted", body.reason, user["sub"], instance_id))
             conn.execute("UPDATE tasks SET status = 'open', done_at = NULL, done_by = NULL, resolution = NULL, due_on = current_date, "
                          "detail = concat_ws(E'\n', detail, concat(current_date, ' closed with: ', resolution), concat(current_date, "
                          "' the report was removed from the chart, get it again: ', %s::text)) WHERE report_study_id = %s AND status = 'done' "
@@ -688,11 +711,16 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
                          (" ".join(body.reason.split()), i["study_id"], i["study_id"]))
             jobs = [r["cleanup_id"] for r in conn.execute(
                 "SELECT cleanup_id FROM imaging_object_cleanup WHERE instance_id = %s", (instance_id,)).fetchall()]
-            audit.event(conn, "DELETE", "imaging_instances", instance_id,
-                        {"removed_from_record": True, "file_deletion": "queued", "objects": len(jobs)})
+            if not signed:
+                audit.event(conn, "DELETE", "imaging_instances", instance_id,
+                            {"removed_from_record": True, "file_deletion": "queued", "objects": len(jobs)})
     except Exception as exc:
         audit.failed(user, request, exc, [])
         raise
+    if signed:
+        return {"instance_id": instance_id, "status": "withdrawn", "file_deletion": None,
+                "message": "Withdrawn: nobody can open this image any more. The file and your reason are kept with the signed visit. "
+                           "The signed note has not changed; if it relied on this image, add an amendment."}
     done = _cleanup_now(user["clinic"], user["sub"], ids=jobs)
     state = _deletion([done.get(j, "pending") for j in jobs])
     return {"instance_id": instance_id, "status": "deleted", "file_deletion": state,

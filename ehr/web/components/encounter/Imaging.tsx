@@ -27,7 +27,7 @@ export function EncounterImaging({ patientId, encounterId }: { patientId: string
     return () => { seq.current++; };
   }, [patientId]);
   if (DEMO) return <section className="imaging"><h2>Imaging</h2><p className="muted">Imaging needs the real server; it is not part of the browser demo.</p></section>;
-  const studies: any[] = (d?.studies ?? []).filter((s: any) => s.status !== "removed" && s.status !== "no_images");
+  const studies: any[] = (d?.studies ?? []).filter((s: any) => (s.status !== "removed" || s.instances.some((i: any) => i.status === "withdrawn")) && s.status !== "no_images");
   const imgs = (s: any) => s.instances.filter((i: any) => i.status === "stored");
   const newest = (a: any, b: any) => +new Date(studyKey(b)) - +new Date(studyKey(a));
   // series = same study type + same eye, newest first
@@ -76,7 +76,7 @@ function Study({ s, here, small, open, toggle, imgs, urls, get, action }: { s: a
       {s.read_status === "current" && s.interpretation && <p className="interp"><span className="lbl-inline">{s.read_after_signing ? "Read after signing" : "Read"}</span> {s.interpretation}</p>}
       <div className="sacts">
         {imgs.length > 0 && <button className="link" aria-expanded={open} onClick={toggle}>{open ? "Hide" : "Show"} image{imgs.length > 1 ? "s" : ""}</button>}
-        {imgs.length === 0 && <span className="muted" data-testid="no-image-state">{s.instances.some((i: any) => i.status === "uploading") ? "Upload in progress: not viewable yet." : s.instances.some((i: any) => i.status === "failed") ? "Image unavailable (upload failed)." : "No stored images."}</span>}
+        {imgs.length === 0 && <span className="muted" data-testid="no-image-state">{s.instances.some((i: any) => i.status === "uploading") ? "Upload in progress: not viewable yet." : s.instances.some((i: any) => i.status === "failed") ? "Image unavailable (upload failed)." : s.instances.some((i: any) => i.status === "withdrawn") ? "Image withdrawn: it was filed in error." : "No stored images."}</span>}
         {action}
         <a href={link(`/imaging?id=${s.study_id}`)} target="_blank" rel="noreferrer">Open viewer</a>
       </div>
