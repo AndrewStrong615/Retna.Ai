@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import agreement, coding, config, coverage, diagnoses, scribe_review
+from . import agreement, coding, config, coverage, diagnoses, exam_details, scribe_review
 
 PROMPT_VERSION = "scribe-prompt 2026-12-10.2"   # stored with every draft; bump when PROMPT changes
 
@@ -159,13 +159,41 @@ def item_id(i: ReviewItem) -> str:
     return f"{i.kind}:{i.field or '-'}"
 
 
+JOINED = (exam_details.CODE, agreement.CODE)      # judged on the note as it stands, every time
+
+
+def add_joined(items: list[ReviewItem], new, code: str) -> None:
+    """One id, one question: a confirmation must never cover a message it did not show. The code remembers what was joined
+    ("" for an item without one), so unjoined() can take it off again."""
+    for k, fld, m in new:
+        m = m.replace("|", "/")
+        same = next((n for n, i in enumerate(items) if (i.kind, i.field) == (k, fld)), None)
+        if same is None:
+            items.append(ReviewItem(kind=k, field=fld, message=m, code=code))
+        else:
+            items[same] = items[same].model_copy(update={"message": f"{items[same].message} | {m}", "code": f"{items[same].code or ''},{code}"})
+
+
+def unjoined(items: list[ReviewItem]) -> list[ReviewItem]:
+    """The items without what add_joined() put there: a stored draft holds what was true of the note at that time."""
+    out = []
+    for i in items:
+        codes, k = (i.code or "").split(","), 0
+        while codes and codes[-1] in JOINED:
+            codes.pop()
+            k += 1
+        if codes:
+            out.append(i.model_copy(update={"message": " | ".join(i.message.split(" | ")[:-k]), "code": ",".join(codes) or None}) if k else i)
+    return out
+
+
 def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str | None = None, flagged=()) -> list[ReviewItem]:
     """Independent checks of any provider's output against the dictation itself (safety rules 1-5):
     every finding needs a quote that is really in the dictation, the quote's eye must match the field's,
     hedged words stay uncertain, dictated pressures must agree with the technician's. Model-reported
     items are kept; duplicates dropped. spoken: the physician's own words when the transcript also holds other people's
     (without it, speaker labels in the transcript are used). flagged: messages of blocking items raised elsewhere."""
-    items = [i for i in result.review if i.code != agreement.CODE]      # judged afresh below
+    items = unjoined(result.review)      # judged afresh below
     text = _norm(transcript)
     quotes: dict[str, list[str]] = {}
     for e in result.evidence:
@@ -192,12 +220,14 @@ def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str
     items += [ReviewItem(kind=i["kind"], field=i["field"], message=i["message"], code=i["code"])
               for i in diagnoses.issues(result.billing.icd10_codes, transcript if spoken is None else spoken)]
     # The other direction: what was said and is NOT in the draft (coverage.py).
-    asked = [*flagged, *(i.message for i in result.review if i.kind in BLOCKING and i.code not in (coverage.CODE, agreement.CODE))]
+    asked = [*flagged, *(i.message for i in unjoined(result.review) if i.kind in BLOCKING and i.code != coverage.CODE)]
     lost = [ReviewItem(kind=k, field=fld, message=m, code=coverage.CODE)
             for k, fld, m in coverage.unfiled(result, transcript if spoken is None else spoken, flagged=asked)]
     items += lost
+    # A finding against the words it cites: what it lost or swapped (exam_details.py).
+    add_joined(items, exam_details.differences(result.findings.model_dump(), result.evidence, transcript), exam_details.CODE)
     # The note against itself: a normal finding beside an assessment that names a disease there (agreement.py).
-    items += [ReviewItem(kind=k, field=fld, message=m, code=agreement.CODE) for k, fld, m in agreement.conflicts(result.findings.model_dump())]
+    add_joined(items, agreement.conflicts(result.findings.model_dump()), agreement.CODE)
     f = result.findings
     if not f.assessment_text:
         items.append(ReviewItem(kind="missing", field="assessment_text", message="no assessment dictated"))
@@ -345,6 +375,7 @@ def _claude(text, baseline):
     if response.parsed_output is None:
         raise ScribeError("invalid_output", f"AI reply had no structured result (stop_reason={response.stop_reason})", True)
     out = response.parsed_output
+    out.review = [i.model_copy(update={"code": None}) for i in out.review]      # the codes are this software's: a question that carried one of ours was dropped as ours
     out._served_by = response.model   # with a server-side fallback this can differ from MODEL; stored with the draft
     return out
 
