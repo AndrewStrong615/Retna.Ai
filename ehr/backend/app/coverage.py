@@ -14,9 +14,10 @@ Rules:
   missing thing clears it (signing.review_submission); otherwise the physician confirms it was left out on purpose.
 - It is pattern matching over known wording, so silence is NOT proof that nothing was dropped.
 """
+import datetime as dt
 import re
 
-from . import scribe_review as sr
+from . import returns, scribe_review as sr
 from .ambient import lexicon as L
 
 CODE = "not_in_draft"
@@ -176,7 +177,13 @@ def _taken_back(sentence: str, after: str) -> bool:
     named = [rx for _, rx in [*L.MED_RE, *ORDER_RX, *L.PROC_RE, *LESION_RX]]
     return bool(not sr.words(rest) or TAKEN_BACK.search(after)
                 or REFUSED.search(rest) and (len(sr.words(rest)) <= 2 or re.search(r"\b(it|that|those|them|start|do)\b", rest, I)) or any(rx.search(rest) for rx in named)
-                or RETURN.search(sentence) and sr.intervals(rest))
+                or _new_interval(sentence, after))
+
+
+def _new_interval(sentence: str, after: str) -> bool:
+    """"Come back in 2 weeks. Sorry, 8 weeks.": the next sentence opens with a correction and names another interval."""
+    m = sr.CORRECTION.search(after)
+    return bool(m and len(sr.words(after[:m.start()])) < 2 and RETURN.search(sentence) and sr.intervals(after[m.end():]))
 
 
 def _apart(a: str, b: str) -> bool:
@@ -238,6 +245,22 @@ def _later(words: str) -> bool:
     return bool(sr.intervals(words) or re.search(r"\bnext (?:visit|time|week|month|year)\b", words, I)) and not sr.NOW.search(words)
 
 
+def _visits(words: str) -> list[int]:
+    """The return visits these words name, in days; "tomorrow" is one."""
+    soon = returns.next_day_return(words, dt.date(2000, 1, 1))
+    words = returns.settled(HERE_FOR.sub(" ", words))
+    return [*returns.named_visits(words), *([(soon - dt.date(2000, 1, 1)).days] if soon else [])]
+
+
+def _two_visits(a: str, b: str) -> bool:
+    """"Return in 1 week for pressure. ... Come back in 6 months.": the earlier one stands too, unless the later one opens with a correction or
+    names every visit of the earlier. After a mere "Dilated exam in 6 months." an earlier return stands even when its words name no clear visit."""
+    x, y, m = _visits(a), _visits(b), sr.CORRECTION.search(b)
+    if not RETURN.search(HERE_FOR.sub(" ", b)):
+        x = x or returns.all_days(a)
+    return bool(y) and not (m and len(sr.words(b[:m.start()])) < 2) and any(not any(returns.same_visit(i, j) for j in y) for i in x)
+
+
 def _filed(result, medications, orders, billing, follow_up, findings) -> dict[str, str]:
     """Where each kind of thing counts as filed. The draft's own plan text is not enough for a prescription or an order: one
     fact's quote ("start A and B") can carry the words of another fact that was lost. Words the PHYSICIAN added to the plan are."""
@@ -279,15 +302,37 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     def heard(field, missing, what, words):
         """A later sentence replaces an earlier one, unless they are two things: different eyes, or a test today and one to repeat."""
         words = " ".join(words.split())
-        out[field] = [x for x in out.get(field, []) if field != "follow_up" and (_apart(x[2], words) or field == "orders[referral]" and not _services(x[2]) & _services(words) and _services(x[2])
+        out[field] = [x for x in out.get(field, []) if (_two_visits(x[2], words) if field == "follow_up" else _apart(x[2], words) or field == "orders[referral]" and not _services(x[2]) & _services(words) and _services(x[2])
                        or field.startswith("orders") and _later(x[2]) != _later(words))] + [(missing, what, words)]
 
     def refused(field, clause):
         out[field] = [x for x in out.get(field, []) if _apart(x[2], clause)]      # "not in the left eye" leaves the right eye's alone
 
+    def back_again(main, words):
+        """The return visits this sentence names: is each of them one that signing puts on the front desk's list?"""
+        said = {v for _, v in sr.intervals(main)}
+        mine = {v for _, v in sr.intervals(filed["follow_up"])}
+        visits, booked = _visits(words), [*returns.return_days(filed["follow_up"], findings.plan_text), *returns.all_days(filed["orders"])]
+        held = all(any(returns.same_visit(v, b) for b in booked) for v in visits) if visits else \
+            not said or bool(said & {v for _, v in sr.intervals(filed["plan"] + " ; " + filed["orders"])})
+        # an interval nobody dictated is already a blocking item of its own (scribe_review.check_follow_up): not asked twice
+        have = bool(filed["follow_up"].strip()) and (held or bool(mine) and not mine & spoken)
+        heard("follow_up", not have and "follow_up" not in asked, "a return visit", words)
+
     spans = [text[s:e] for s, e in sr.sentences(text)]
     for i, sent in enumerate(spans):
-        if QUESTION.search(sent) or i + 1 < len(spans) and _taken_back(sent, spans[i + 1]):
+        if QUESTION.search(sent):
+            continue
+        # "Come back in 2 weeks. Actually, 8 weeks.": still a return visit, at the last interval; what else the sentence says stands too
+        both = f"{sent} {spans[i + 1]}" if i + 1 < len(spans) else ""
+        moved = bool(both and returns.named_visits(both) and (returns.corrected(both) and not returns.corrected(sent) or _new_interval(sent, spans[i + 1])))
+        if moved and not (returns.corrected(both) or filed["follow_up"].strip()):
+            heard("follow_up", "follow_up" not in asked, "a return visit", both)       # which visit the new interval belongs to is the physician's to say
+        elif moved and returns.corrected(both) and not sr.check_follow_up(filed["follow_up"], transcript):
+            back_again(both, both)
+        elif moved:
+            pass
+        elif both and _taken_back(sent, spans[i + 1]):
             continue
         after = spans[i + 1] if i + 1 < len(spans) else ""
         cond = CONDITION.search(sent)
@@ -362,15 +407,10 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
                     heard(f"procedures[{n}]", not rx.search(filed["orders"]) and not rx.search(asked), "a procedure", sent)
                     break
         # --- the return visit
-        when = sr.intervals(main) or SOON.search(main)
+        when = sr.intervals(main) or SOON.search(main) or returns.next_day_return(main, dt.date(2000, 1, 1))        # "in 24 hours"
         back = [c for c in live if RETURN.search(HERE_FOR.sub(" ", c)) and not PAST.search(c) and not REFUSED.search(c)]
-        if when and back:
-            said = {v for _, v in sr.intervals(main)}
-            where = filed["plan"] + " ; " + filed["orders"]
-            mine = {v for _, v in sr.intervals(filed["follow_up"])}
-            # an interval nobody dictated is already a blocking item of its own (scribe_review.check_follow_up): not asked twice
-            have = bool(filed["follow_up"].strip()) and (not said or bool(said & {v for _, v in sr.intervals(where)}) or not mine & spoken)
-            heard("follow_up", not have and "follow_up" not in asked, "a return visit", sent)
+        if when and not moved and (back or returns.named_visits(main)):          # "Annual exam in 1 year." names a visit without "return"
+            back_again(main, sent)          # a condition may stand between two visits: "in 2 weeks, sooner if it hurts, then in 6 months"
         # --- abnormal findings
         for k, clause in enumerate(live):
             if PAST.search(clause) or REFUSED.search(clause) and not STILL_THERE.search(clause) \
