@@ -34,7 +34,7 @@ def account(patient_id: UUID, conn=conn_for):
                 "SELECT * FROM visit_shares WHERE patient_id = %s ORDER BY date_of_service DESC", (patient_id,)).fetchall(), "claim_id"),
             "payments": audit.read(conn, "patient_payments", conn.execute(
                 "SELECT y.*, u.full_name AS taken_by_name, EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = y.payment_id) AS voided, "
-                "for_claim IS NOT NULL AND for_claim NOT IN (SELECT claim_id FROM visit_shares s WHERE s.patient_id = y.patient_id) AS lapsed "
+                "for_claim IS NOT NULL AND NOT EXISTS (SELECT 1 FROM visit_shares s JOIN billing_claims b USING (claim_id) WHERE s.patient_id = y.patient_id AND s.claim_id = y.for_claim AND writeoff_counts(y, b)) AS lapsed "
                 "FROM patient_payments y JOIN users u ON u.user_id = y.taken_by WHERE patient_id = %s ORDER BY taken_at DESC",
                 (patient_id,)).fetchall(), "payment_id")}
 

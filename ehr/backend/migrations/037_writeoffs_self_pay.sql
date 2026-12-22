@@ -40,14 +40,19 @@ CREATE FUNCTION self_pay_stands(c billing_claims) RETURNS boolean LANGUAGE sql S
     WHERE d.encounter_id = c.encounter_id AND (d.posted_at IS NOT NULL OR d.clearinghouse_status IN ('paid', 'denied')))
 $$;
 
+-- The insurer may answer the very claim that was billed to the patient: what was written off before that was a part of the full
+-- fees, not of the share the insurer names. A void counts when the row it cancels does.
+CREATE FUNCTION writeoff_counts(w patient_payments, c billing_claims) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT c.self_pay_amount IS NULL OR c.clearinghouse_status <> 'paid'
+      OR coalesce((SELECT o.taken_at FROM patient_payments o WHERE o.payment_id = w.voids), w.taken_at) > c.posted_at
+$$;
+
 -- as in 027, plus visits billed to the patient
 CREATE OR REPLACE VIEW visit_shares WITH (security_invoker = true) AS
   SELECT DISTINCT ON (e.patient_id, b.encounter_id) b.encounter_id, b.claim_id, e.patient_id, e.date_of_service,
          CASE WHEN b.clearinghouse_status = 'paid' THEN b.patient_responsibility ELSE b.self_pay_amount END AS share, coalesce(b.posted_at, b.closed_at) AS posted_at,
          b.clearinghouse_status <> 'paid' AS self_pay,
-         -- not more than the charge: the insurer may still answer the very claim that was billed to the patient
-         least((SELECT coalesce(sum(w.amount), 0) FROM patient_payments w WHERE w.for_claim = b.claim_id),
-               CASE WHEN b.clearinghouse_status = 'paid' THEN b.patient_responsibility ELSE b.self_pay_amount END) AS written_off
+         (SELECT coalesce(sum(w.amount), 0) FROM patient_payments w WHERE w.for_claim = b.claim_id AND writeoff_counts(w, b)) AS written_off
   FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id)
   WHERE (b.self_pay_amount IS NOT NULL AND self_pay_stands(b))
      OR (b.clearinghouse_status = 'paid' AND b.patient_responsibility IS NOT NULL AND b.frequency_code <> '8'
@@ -98,7 +103,7 @@ BEGIN
     END IF;
     SELECT writeoff_limit INTO most FROM clinics WHERE clinic_id = NEW.clinic_id;
     SELECT coalesce(sum(amount), 0) INTO given FROM patient_payments p WHERE patient_id = NEW.patient_id AND kind = 'writeoff'
-      AND for_claim IN (SELECT claim_id FROM visit_shares v WHERE v.patient_id = NEW.patient_id) AND taken_at > now() - interval '365 days' AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = p.payment_id);
+      AND EXISTS (SELECT 1 FROM visit_shares v JOIN billing_claims b USING (claim_id) WHERE v.patient_id = NEW.patient_id AND v.claim_id = p.for_claim AND writeoff_counts(p, b)) AND taken_at > now() - interval '365 days' AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = p.payment_id);
     IF who <> 'admin' AND given + NEW.amount > most THEN
       RAISE EXCEPTION 'an administrator must write this off: a biller may write off $% per patient in a year, and $% is used', most, given
         USING ERRCODE = 'check_violation';

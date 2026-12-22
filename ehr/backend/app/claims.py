@@ -29,7 +29,7 @@ from .textcheck import required_text
 
 CORRECTABLE = ("review", "rejected", "error", "denied", "paid")
 SIDES = ("RT", "LT", "50", "E1", "E2", "E3", "E4")   # E1-E4: which eyelid
-LATE_ANSWER = [f"Late answer to a replaced claim: {x}" for x in ("paid", "denied", "taken back")]   # titles of tasks made by /remit
+LATE_ANSWER = [f"Late answer to a replaced claim: {x}" for x in ("paid", "denied", "taken back")] + ["An insurer answered a visit that was billed to the patient"]   # titles of tasks made by /remit
 ASK_PAYER = "Ask the payer about the earlier claim"   # made when a claim is closed, ended by /remit
 NO_INSURER = "no insurance on file: add it to the patient's chart, or bill the patient"   # web/app/claims/page.tsx looks for it
 NO_INSURER_VOID = "it is not recorded which insurer paid this claim: add that insurer to the patient's chart, then approve taking it back"

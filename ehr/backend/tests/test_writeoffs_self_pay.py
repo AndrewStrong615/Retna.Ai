@@ -228,8 +228,8 @@ def test_an_insurer_that_answers_after_the_patient_was_billed(env, h, uninsured,
                         if answer == "paid" else clearinghouse.Remittance("denied", 0, 0, 0, "CO-27", "PCN1"))
     r = remit(env, h, claim["claim_id"])
     assert r.status_code == 200 and r.json()["clearinghouse_status"] == answer, r.text
-    # the write-off was of the full-fee charge: on the same claim it counts for at most the insurer's share
-    assert float(account(env, h, pid)["balance"]) == (0 if answer == "denied" else 40 if replaced else 10)
+    a = account(env, h, pid)                                                                                 # the write-off was of the full fees, not of this share
+    assert float(a["balance"]) == (40 if answer == "paid" else 0) and a["payments"][0]["lapsed"]
     open_tasks = owner_rows(env, "SELECT title FROM tasks WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open'", eid)
     assert len(open_tasks) == 1 and "billed to the patient" in str(open_tasks[0])
     row = next(x for x in env["client"].get("/claims", headers=h["biller"]).json() if x["encounter_id"] == eid)
@@ -245,3 +245,30 @@ def test_a_rejected_claim_is_not_resent_to_an_insurer_taken_off_the_chart(env, h
     c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"insurance_payer_id": "", "insurance_member_id": ""})
     r = c.post(f"/claims/{claim['claim_id']}/resubmit", headers=h["biller"])
     assert r.status_code == 409 and "DEMO1" in r.text
+
+
+def test_a_write_off_before_the_insurer_paid_is_no_credit(env, h, uninsured, monkeypatch):
+    pid, _, claim = uninsured
+    put(env, claim["claim_id"], "clearinghouse_status = 'error', last_attempt_at = now(), submitted_at = now()")
+    full = float(claim["total_charges"])
+    assert bill(env, h, claim["claim_id"], full, not_on_file=True).status_code == 200
+    assert pay(env, h, pid, full - 50).status_code == 201
+    old = forgive(env, h, pid, 50).json()
+    monkeypatch.setattr(clearinghouse.StubClearinghouse, "remit", lambda self, c: clearinghouse.Remittance("paid", 60, full - 40, 0, None, "PCN1"))
+    assert remit(env, h, claim["claim_id"]).status_code == 200
+    assert float(account(env, h, pid)["balance"]) == 10                                                      # paid full - 50, owes full - 40
+    assert forgive(env, h, pid, 10).status_code == 201 and listed(env, h, pid) is None                       # a new one counts, within the limit
+    assert void(env, h, old["payment_id"]).status_code == 201 and listed(env, h, pid) is None
+
+
+def test_a_second_payment_is_still_warned_about(env, h, uninsured, monkeypatch):
+    _, eid, claim = uninsured
+    failed = "clearinghouse_status = 'error', last_attempt_at = now(), submitted_at = now()"
+    put(env, claim["claim_id"], failed)
+    second = correct(env, h, claim["claim_id"], **body_of(claim), not_on_file=True).json()
+    put(env, second["claim_id"], failed)
+    assert bill(env, h, second["claim_id"], second["total_charges"], not_on_file=True).status_code == 200
+    monkeypatch.setattr(clearinghouse.StubClearinghouse, "remit", lambda self, c: clearinghouse.Remittance("paid", 60, 40, 10, None, "P" + str(c["claim_id"])[:6]))
+    assert [remit(env, h, x["claim_id"]).status_code for x in (claim, second)] == [200, 200]
+    text = str(owner_rows(env, "SELECT title, detail FROM tasks WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open'", eid))
+    assert text.count("that charge has ended") == 1 and "paid twice" in text
