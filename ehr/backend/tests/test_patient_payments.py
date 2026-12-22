@@ -70,6 +70,18 @@ def test_the_same_save_twice_is_one_payment(env, h, owing):
     assert post({**body, "amount": 11}).status_code == 409                               # another payment under a used number
 
 
+def test_a_refund_or_void_whose_answer_was_lost_can_be_sent_again(env, h, owing):
+    pid, _, _ = owing
+    p = pay(env, h, pid, 40).json()
+    same = lambda path, body: [env["client"].post(path, headers=h["biller"], json=body).status_code for _ in range(2)]
+    assert same(f"/patients/{pid}/payments", {"payment_id": str(uuid.uuid4()), "kind": "refund", "amount": 40, "method": "cash", "note": "paid twice"}) == [201, 201]
+    assert float(account(env, h, pid)["received"]) == 0
+    p = pay(env, h, pid, 15).json()
+    v = {"payment_id": str(uuid.uuid4()), "reason": "typed wrong"}
+    assert same(f"/payments/{p['payment_id']}/void", v) == [201, 201] and len(account(env, h, pid)["payments"]) == 4
+    assert pay(env, h, pid, 5, note="a\0bcd").status_code == 422
+
+
 def test_a_mistake_is_voided_once_and_both_rows_stay(env, h, owing):
     c, (pid, _, _) = env["client"], owing
     p = pay(env, h, pid, 400).json()
@@ -124,6 +136,14 @@ def test_a_corrected_claim_changes_the_share_only_once_the_payer_answers_it(env,
     put(env, b["claim_id"], "patient_responsibility = 25")
     a = account(env, h, pid)
     assert float(a["balance"]) == 25 and len(a["visits"]) == 1                           # never both
+
+
+def test_a_denied_correction_leaves_the_first_claims_share(env, h, tmp_path, owing):
+    pid, _, claim = owing
+    b = correct(env, h, claim["claim_id"], **body_of(claim)).json()
+    send(env, h, b, tmp_path)
+    put(env, b["claim_id"], "clearinghouse_status = 'denied'")
+    assert float(listed(env, h, pid)["balance"]) == 40
 
 
 def test_the_schedule_shows_what_the_patient_owes(env, h, owing):

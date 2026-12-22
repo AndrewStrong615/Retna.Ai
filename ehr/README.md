@@ -235,7 +235,8 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   paid by card, cash or check. The EHR only records it: no card is charged. A payment is never edited: a mistake is voided
   with a reason and both rows stay; a refund needs a reason and cannot exceed what came in; saving twice records it once. A
   copay taken before the payer answers shows as "paid ahead" and counts when it does. If a claim is corrected, the first
-  claim's share stands until the payer answers the new one. Not built: statements to patients, writing off a balance, payment
+  claim's share stands until the payer pays the new one, and stays if the new one is denied: if the payer also took its first
+  payment back, the biller has to sort that out by hand. Not built: statements to patients, writing off a balance, payment
   plans, self-pay charges (a visit without insurance has no patient share), receipts.
 - **Claim corrections** (`app/claims.py`, migration 017): a claim in review, rejected, failed, denied or paid is corrected on
   the Claims page ("Correct"). The correction is a new claim row with a reason; the old row (codes, denial, payment) is

@@ -86,7 +86,7 @@ export default function Chart() {
         </div>
       </div>
       <aside className="chartside">
-        {["frontdesk", "biller", "admin"].includes(role() ?? "") && <div className="box"><Account pid={id} copay={ins?.active ? ins.copay : null} /></div>}
+        {["frontdesk", "biller", "admin"].includes(role() ?? "") && <div className="box"><Account pid={id} copay={ins?.active && day(ins.checked_at) === day(new Date().toISOString()) ? ins.copay : null} /></div>}
         {open.length > 0 && <div className="box"><h3>Open items</h3>
           {open.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.kind}</span><span>{t.urgent && <span className="pill bad">urgent</span>} {t.title}{t.due_on ? ` · due ${t.due_on}` : ""}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
         {asked.length > 0 && <div className="box"><h3>Orders, referrals and questions, closed</h3>

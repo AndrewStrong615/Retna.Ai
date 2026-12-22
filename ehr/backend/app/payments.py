@@ -41,21 +41,25 @@ def account(patient_id: UUID, conn=conn_for):
 def _record(conn, patient_id, payment_id, kind, amount, method, note, voids=None):
     if not conn.execute("SELECT 1 FROM patients WHERE patient_id = %s", (patient_id,)).fetchone():
         raise HTTPException(404, "patient not found")
+    row, refused = None, "this payment number is already used; reload the page"
     try:
         with conn.transaction():
             row = conn.execute("INSERT INTO patient_payments (payment_id, patient_id, kind, amount, method, note, voids) VALUES "
                                "(%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (payment_id) DO NOTHING RETURNING *",
                                (payment_id, patient_id, kind, amount, method, note, voids)).fetchone()
     except psycopg.errors.CheckViolation as exc:
-        raise HTTPException(409, exc.diag.message_primary)
+        refused = exc.diag.message_primary
     except psycopg.errors.UniqueViolation:
-        raise HTTPException(409, "this payment was already voided")
-    # the same save again (double click, retry after a lost answer): already recorded, once
-    row = row or conn.execute("SELECT * FROM patient_payments WHERE payment_id = %s AND patient_id = %s AND kind = %s AND amount = %s "
-                              "AND method = %s", (payment_id, patient_id, kind, amount, method)).fetchone()
-    if not row:
-        raise HTTPException(409, "this payment number is already used; reload the page")
-    return row
+        refused = "this payment was already voided"
+    if row:
+        return row
+    # The same save again (double click, retry after a lost answer) is already recorded, once. Asked after a refusal too:
+    # the money rules run first, so a repeated refund or void looks like a second one to them.
+    same = conn.execute("SELECT * FROM patient_payments WHERE payment_id = %s AND patient_id = %s AND kind = %s AND amount = %s "
+                        "AND method = %s AND voids IS NOT DISTINCT FROM %s", (payment_id, patient_id, kind, amount, method, voids)).fetchall()
+    if not same:
+        raise HTTPException(409, refused)
+    return audit.read(conn, "patient_payments", same, "payment_id")[0]
 
 
 class PaymentIn(BaseModel):

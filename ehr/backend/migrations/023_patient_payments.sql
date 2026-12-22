@@ -45,13 +45,16 @@ CREATE POLICY tenant ON patient_payments USING (clinic_id = current_clinic()) WI
 GRANT SELECT, INSERT ON patient_payments TO ehr_app;
 
 -- The patient's share of each visit: the newest version of its claim that the payer paid. While a correction waits for its
--- answer, the first claim's share still stands. A denied claim leaves nothing to the patient until a person decides so.
+-- answer, and also when that correction is denied, the first claim's share stands: the money that claim brought is on file.
+-- A visit whose claims were only ever denied leaves nothing to the patient.
+CREATE INDEX billing_claims_by_encounter ON billing_claims (encounter_id);
+-- patient_id leads DISTINCT ON so that a patient's filter reaches the claims; without it every balance sorts all claims
 CREATE VIEW visit_shares WITH (security_invoker = true) AS
-  SELECT DISTINCT ON (b.encounter_id) b.encounter_id, b.claim_id, e.patient_id, e.date_of_service,
+  SELECT DISTINCT ON (e.patient_id, b.encounter_id) b.encounter_id, b.claim_id, e.patient_id, e.date_of_service,
          b.patient_responsibility AS share, b.posted_at
   FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id)
   WHERE b.clearinghouse_status = 'paid' AND b.patient_responsibility IS NOT NULL
-  ORDER BY b.encounter_id, b.created_at DESC;
+  ORDER BY e.patient_id, b.encounter_id, b.created_at DESC;
 
 -- balance > 0: the patient owes it. < 0: paid ahead (a copay before the payer answered) or due back.
 CREATE VIEW patient_balances WITH (security_invoker = true) AS

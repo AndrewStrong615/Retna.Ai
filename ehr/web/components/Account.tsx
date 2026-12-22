@@ -14,20 +14,27 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const saveId = useRef("");   // one number per filled-in form: pressing Save again after a lost answer cannot record it twice
-  const load = () => api(`/patients/${pid}/account`).then(setA).catch((x) => setErr(errText(x)));
+  const load = () => api(`/patients/${pid}/account`).then((x) => (setA(x), x)).catch((x) => (setErr(errText(x)), null));
   useEffect(() => void load(), [pid]);
   const start = (kind: string) => {
     saveId.current = crypto.randomUUID(); setErr(""); setVoiding(null);
-    const due = Number(a.balance) > 0 ? a.balance : !Number(a.balance) && copay ? copay : "";
+    const today = a.payments.some((p: any) => day(p.taken_at) === day(new Date().toISOString()));   // today's copay may be in it
+    const due = Number(a.balance) > 0 ? a.balance : !Number(a.balance) && !today && copay ? copay : "";
     setF({ kind, amount: kind === "payment" && due ? Number(due).toFixed(2) : "", method: "card", note: "" });
   };
   const startVoid = (id: string) => { saveId.current = crypto.randomUUID(); setErr(""); setF(null); setVoiding({ id, reason: "" }); };
   const send = async (path: string, body: any) => {
     setBusy(true); setErr("");
-    try { await api(path, { body: { payment_id: saveId.current, ...body } }); setF(null); setVoiding(null); load(); }
-    catch (x) { setErr(errText(x)); }
+    let failed: any = null;
+    try { await api(path, { body: { payment_id: saveId.current, ...body } }); } catch (x) { failed = x; }
+    // Look again before anyone can start another payment: the old balance would invite recording it twice, and a save whose
+    // answer was lost may be on file already.
+    const now = await load();
+    if (!failed || now?.payments.some((p: any) => p.payment_id === saveId.current)) { setF(null); setVoiding(null); if (!now) setA(null); }
+    else setErr(errText(failed));
     setBusy(false);
   };
+  const cancel = () => { setF(null); setA(null); setErr(""); load(); };   // after a lost answer the old balance may be wrong
   if (!a) return err ? <p className="alert bad" role="alert">{err}</p> : <p className="muted">Loading...</p>;
   return (
     <div data-testid="account">
@@ -40,7 +47,7 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
             {!p.voided && p.kind !== "void" && voiding?.id !== p.payment_id && <button className="mini" onClick={() => startVoid(p.payment_id)}>Entered by mistake</button>}
             {voiding?.id === p.payment_id && <form onSubmit={(e) => { e.preventDefault(); send(`/payments/${p.payment_id}/void`, { reason: voiding!.reason }); }}>
               <label>What was wrong<input autoFocus required minLength={3} maxLength={300} value={voiding!.reason} onChange={(e) => setVoiding({ ...voiding!, reason: e.target.value })} /></label>
-              <div className="row" style={{ marginTop: 6 }}><button className="primary mini" disabled={busy}>Void it</button><button type="button" className="mini" onClick={() => setVoiding(null)}>Keep it</button></div></form>}
+              <div className="row" style={{ marginTop: 6 }}><button className="primary mini" disabled={busy}>Void it</button><button type="button" className="mini" disabled={busy} onClick={() => { setVoiding(null); load(); }}>Keep it</button></div></form>}
           </span></div>))}
       {!f ? <div className="row" style={{ marginTop: 10 }}><button className="primary mini" onClick={() => start("payment")}>Record payment</button>
         {Number(a.received) > 0 && <button className="mini" onClick={() => start("refund")}>Record refund</button>}</div> : (
@@ -50,7 +57,7 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
           <label>How<select value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>{["card", "cash", "check", "other"].map((m) => <option key={m}>{m}</option>)}</select></label>
           <label>{f.kind === "payment" ? "Note (optional)" : "Why"}<input required={f.kind === "refund"} minLength={3} maxLength={300} value={f.note} placeholder={f.kind === "payment" ? "e.g. copay, check number" : "e.g. paid twice"} onChange={(e) => setF({ ...f, note: e.target.value })} /></label>
           <p className="muted sm" style={{ margin: 0 }}>This only records it. Take the money on your card terminal or in cash first.</p>
-          <div className="row"><button className="primary mini" disabled={busy}>Save</button><button type="button" className="mini" onClick={() => setF(null)}>Cancel</button></div>
+          <div className="row"><button className="primary mini" disabled={busy}>Save</button><button type="button" className="mini" disabled={busy} onClick={cancel}>Cancel</button></div>
         </form>)}
       {err && <div className="alert bad" role="alert">{err}</div>}
     </div>

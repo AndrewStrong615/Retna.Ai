@@ -85,18 +85,26 @@ async function apiLogin(email) {
     await balance.locator('text=owes $40.00').waitFor();
     check(payments().length === 2 && payments()[1].voids === payments()[0].payment_id, 'the wrong payment is voided, and both rows stay on file');
 
-    // the answer to the save is lost once: pressing Save again must not take the money twice
-    await box.locator('button:has-text("Record payment")').click();
-    let lost = false;
+    // answers get lost. First the whole connection: pressing Save again must not take the money twice
+    let offline = true, lost = 0;
     await page.route('**/api/patients/*/payments', async (route) => {
-      if (lost) return route.continue();
-      lost = true; await route.fetch(); await route.abort();
+      if (lost++ === 1) return route.continue();   // the 2nd save is answered; the 1st and 3rd reach the server, their answers do not come back
+      await route.fetch(); await route.abort();
     });
+    await page.route('**/api/patients/*/account', (route) => (offline && lost ? route.abort() : route.continue()));
+    await box.locator('button:has-text("Record payment")').click();
+    await form.getByLabel('Amount received').fill('15');
     await form.locator('button:has-text("Save")').click();
     await box.locator('[role=alert]').waitFor();
+    offline = false;
+    await form.locator('button:has-text("Save")').click();
+    await balance.locator('text=owes $25.00').waitFor();
+    check(payments().length === 3, 'saving again after a lost answer records one payment, not two');
+    // then only the answer: the screen looks again, finds the payment on file and does not ask for it a second time
+    await box.locator('button:has-text("Record payment")').click();
     await form.locator('button:has-text("Save")').click();
     await balance.locator('text=nothing owed').waitFor();
-    check(payments().length === 3, 'saving again after a lost answer records one payment, not two');
+    check(await form.count() === 0 && payments().length === 4 && lost === 3, 'a payment whose answer was lost is found on file');
     await page.screenshot({ path: `${SHOTS}/payments_4_paid.png`, fullPage: true });
     await page.goto(WEB + '/balances');
     await page.waitForSelector('text=owed by patients');
