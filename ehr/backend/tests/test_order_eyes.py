@@ -55,6 +55,14 @@ def test_a_rightly_filed_eye_is_not_questioned(text, filed):
     ("Order OCT OD. Actually, order OCT OS too.", orders("OCT", "OS"), "eye_mismatch"),
     ("Urgent retina evaluation OD. Refer to retina OS as well.", orders("Refer to retina", "OS", kind="referral"), "eye_mismatch"),
     ("OCT OD dry. OCT OS wet. Repeat OCT OS.", orders("OCT", "OD", "OS"), "eye_mismatch"),
+    ("OCT stable OD. No repeat OCT OS.", orders("OCT", "OS"), "eye_mismatch"),
+    ("Order OCT OD. Order OCT OS was declined.", orders("OCT", "OD", "OS"), "eye_mismatch"),
+    ("OCT OD shows fluid. Repeat OCT OS stable. Order OCT OD.", orders("OCT", "OS"), "eye_mismatch"),
+    ("Order OCT OD. Repeat OCT OS stable.", orders("OCT", "OU"), "eye_mismatch"),
+    ("Refer to retina OD. Send retina records OS.", orders("Refer to retina", "OD", "OS", kind="referral"), "eye_mismatch"),
+    ("Call retina about OD now. Refer to retina OS.", orders("Refer to retina", "OS", kind="referral"), "eye_mismatch"),
+    ("Order OCT OD. Order OCT OS. Scratch that last one.", orders("OCT", "OD", "OS"), "eye_mismatch"),
+    ("OCT OD to rule out flat PED. Order OCT OS.", orders("OCT", "OS"), "eye_mismatch"),
     ("Order OCT OD. If vision drops, order OCT OS.", orders("OCT", "OD", "OS"), "eye_mismatch"),
 ])
 def test_a_wrong_or_lost_eye_is_asked_about(text, filed, code):
@@ -65,7 +73,8 @@ def test_a_wrong_or_lost_eye_is_asked_about(text, filed, code):
     ("Order a retina consult OD", "referral"), ("Schedule consultation with cornea", "referral"), ("Neuro-ophthalmology consult", "referral"),
     ("Order a CBC before the cornea consult", "test"), ("Blood work per the retina consult", "test"), ("Order preferred lens OD", "test"),
     ("Order ESR CRP with rheumatology consult", "test"), ("Order labs requested by retina consult", "test"), ("Obtain retina consult report", "test"),
-    ("Cancel retina consult", "test"), ("Consult patient about diet", "test"), ("Retina consult completed", "test"), ("Declined retina consult", "test"), ("Review retina consult", "test"),
+    ("Cancel retina consult", "test"), ("Glaucoma consult cancelled", "test"), ("Order consult lens OD", "test"),
+    ("Order retinal consult", "referral"), ("Consult patient about diet", "test"), ("Retina consult completed", "test"), ("Declined retina consult", "test"), ("Review retina consult", "test"),
     ("Order B-scan while awaiting retina consult", "test"), ("Order ESR CRP rheumatology consult", "test"), ("Consult cornea", "referral"), ("Schedule an urgent same day outside neuro-ophthalmology consult", "referral"),
 ])
 def test_a_consult_is_a_referral_whoever_filed_it(title, kind):

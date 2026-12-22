@@ -517,21 +517,26 @@ def check_medications(meds, transcript: str) -> list[Item]:
 
 # "Order a retina consult", "schedule consultation with cornea": the visit to a colleague is what is asked for. Only a specialty and
 # plain adjectives may stand before "consult": "Order ESR CRP with rheumatology consult" asks for a test.
-_SERVICE = (r"(?:retina|cornea|glaucoma|uveitis|neuro[\w-]*|oculoplastics?|plastics|pediatric\w*|rheumatology|neurology|endocrin\w*|dermatology|"
+_SERVICE = (r"(?:(?:vitreo)?retinal?|corneal?|glaucoma|uveitis|neuro[\w-]*|oculoplastics?|plastics|pediatric\w*|rheumatology|neurology|endocrin\w*|dermatology|"
             r"cardiology|oncology|genetics|ent|low vision|ophthalmology|strabismus)")
 _CONSULT = (rf"(?:(?:an?|the|urgent|stat|same|day|routine|outside|new|formal|second|specialist|{_SERVICE}) ){{0,6}}consult(?:ation)?s?\b"
-            r"(?!'s| (?:back|patient|completed|done|reports?|notes?|letters?|records?|results?|recommend\w*))")
-ASK_CONSULT = (rf"(?:(?:\b(?:order|schedule|get|obtain|arrange|request|place|set up|book|needs?|refer(?:ral)? for|recommend|like|plan:?) ){_CONSULT}"
-               rf"|\bconsult (?:with )?(?:the )?{_SERVICE}\b)")
+            r"(?!'s| (?:back|patient|completed|done|cancel\w*|declined|deferred|not|labs?|lens|reports?|notes?|letters?|records?|results?|recommend\w*))")
+ASK_CONSULT = (rf"(?:(?:\b(?:order|schedule|get|obtain|arrange|request|place|set up|book|needs?|refer(?:ral)? for|recommend|like|want|arrange for|get (?:her|him|them)|plan:?) ){_CONSULT}"
+               rf"|\bconsult (?:with )?(?:the )?{_SERVICE}\b(?! (?:notes?|reports?|guidelines?)))")
 CONSULT = re.compile(rf"^\W*(?:plan\b\W*)?(?:please )?(?:{ASK_CONSULT}|{_CONSULT})", re.I)
 
-# A plain request starts the sentence with its verb. Anything looser ("don't order", "outside doctor wants to order", "if vision
-# drops, order", "we did get") is not proof that this eye was asked for, and the physician is still asked.
-_LEAD = r"^\W*(?:(?:plan|please|also|then|and|sorry|actually|correction|no|wait|we will|we'll|i will|i'll|let's)\b\W*)*"
+# A plain request is a verb, the order's own words, an eye and perhaps when or what for; one word more ("Order OCT OS was declined",
+# "Repeat OCT OS stable", "Send retina records OS") and it is not proof that this eye was asked for: the physician is still asked.
+_LEAD = r"^\W*(?:(?:plan|please|also|then|and|sorry|actually|correction|no wait|wait|we will|we'll|i will|i'll|let's)\b\W*|no,\s*)*"
 REQUEST = {True: re.compile(_LEAD + r"(?:refer|send|" + ASK_CONSULT + ")\\b", re.I),                    # a referral
            False: re.compile(_LEAD + r"(?:order|schedule|repeat|get|obtain|request|book)\b", re.I)}
+FOR_WHAT = re.compile(r"\bfor (?!now\b)[a-z-]+(?: [a-z-]+)?\W*$", re.I)
+PLAIN = set("""order schedule repeat get obtain request book refer send consult consultation evaluation eval please plan also then too well both
+    sorry actually correction wait will let's again now next week weeks month months year years day days visit tomorrow urgent urgently
+    asap stat routine soon her him them back me my""".split())
 RESULT = re.compile(r"\b(?:shows?|showed|clear|normal|stable|flat|attached|dry|unchanged|intact|healthy|within normal)\b", re.I)
-REFERS = re.compile(r"\b(?:refer\w*|send|consult\w*|arrange|request|schedule|book|see|needs?|urgent|eval\w*)\b", re.I)
+REFERS = re.compile(r"\b(?:refer\w*|send|consult\w*|arrange|request|schedule|book|see|needs?|urgent|eval\w*|now|today|next|week|month|rule)\b", re.I)
+TAKEN_BACK = re.compile(r"\b(?:scratch that|never ?mind|strike that|cancel that|forget that)\b", re.I)      # "that" may be any order
 ALSO = re.compile(r"\b(?:also|too|as well|both)\b", re.I)
 
 
@@ -553,12 +558,17 @@ def _same_words(spans, transcript: str, want: set) -> list[str]:
 
 
 def _requests(o, said: list[str]) -> list[str]:
-    return [t for t in said if REQUEST[o.kind == "referral"].search(t) and not HIST.search(t)
-            and not re.search(r"\bnot\b|n't\b|\bif\b|\bunless\b|\?", t, re.I)]
+    plain = _wanted(o) | PLAIN
+    return [t for t in said if REQUEST[o.kind == "referral"].search(t) and not re.search(r"\bno\b(?!,| wait)|\bnot\b|n't\b|\?", t, re.I)
+            and all(w in plain or w[0].isdigit() for w in content(FOR_WHAT.sub("", t)))]
 
 
 def _is_finding(o, sentence: str) -> bool:
-    return not REFERS.search(sentence) if o.kind == "referral" else RESULT.search(sentence) is not None
+    """An exam sentence that only shares the order's word: "Cornea clear OD", "Glaucoma suspect OD"; for a test, a result."""
+    if REFERS.search(sentence):
+        return False
+    starts = (content(sentence)[:1] or [""])[0] in _wanted(o)
+    return starts and bool(RESULT.search(sentence)) if o.kind != "referral" else starts or bool(HIST.search(sentence))
 
 
 def _corrected(said: list[str]) -> bool:
@@ -612,7 +622,7 @@ def order_issues(orders, transcript: str) -> list[dict]:
         for t in dict.fromkeys(look):
             sd = sides(t)
             if (o.eye == "NA" and len(sd) == 1 or (o.eye in ("OD", "OS") and sd and sd != {o.eye}) or (o.eye == "OU" and len(sd) == 1)) \
-                    and not _eye_settled(o, said, eyes):
+                    and (TAKEN_BACK.search(transcript) or not _eye_settled(o, said, eyes)):
                 cl = " ".join(t.split())
                 add("laterality", "eye_mismatch", f"order \"{o.title}\": dictated for {'/'.join(sorted(sd))}, "
                     f"{'filed without an eye' if o.eye == 'NA' else 'filed as ' + o.eye}", dictated=cl)
