@@ -1,7 +1,7 @@
 "use client";
 // The caller's work queue: orders, referrals, prescriptions to send, claims to review; for the front desk also the follow-ups to book,
 // for a physician the images nobody has read (GET /imaging/unread: each leaves the list only when it is read) and the orders the
-// staff have let pass without a word (GET /tasks/overlooked: each leaves when they record something).
+// staff still have open past their time (GET /tasks/overlooked: each leaves when they close it or choose a new day).
 import { useEffect, useState } from "react";
 import { api, DEMO, errText, go, link, role } from "@/lib/api";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
@@ -82,7 +82,7 @@ export default function Tasks() {
       </section>;
   const silent = (some: any[], title: string) => some.length > 0 && <section aria-label={title} data-testid="overlooked" style={{ marginBottom: 26 }}>
         <h2>{title}</h2>
-        <p className="muted sm">Your staff have these and have not recorded anything in time. Ask them, or call the patient. Each leaves this list when they record what happened.</p>
+        <p className="muted sm">Still open with your staff after the day it was wanted or put off to. Ask them, or call the patient. Each leaves this list when they close it or choose a new day.</p>
         <div className="qlist">{some.map((t) => (
           <div key={t.task_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{t.title}</b> {EYE(t.eye)}
             <div className="m" style={{ whiteSpace: "pre-line" }}><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> · {t.role === "frontdesk" ? "front desk" : t.role} · {t.due_on ? `overdue since ${t.due_on}` : `open since ${day(t.created_at)}`}{t.detail && t.kind !== "rx" ? ` · ${t.detail}` : ""}</div></div>
@@ -93,7 +93,7 @@ export default function Tasks() {
       {unreadErr && <p className="bad" role="alert">Could not check for unread images: {unreadErr}</p>}
       {toRead(unread.filter((s) => !s.urgent), "Images and reports to read")}
       {lateErr && <p className="bad" role="alert">Could not check for overdue orders: {lateErr}</p>}
-      {silent(late.filter((t) => !t.urgent), "Overdue, no word from the staff")}
+      {silent(late.filter((t) => !t.urgent), "Overdue with the staff")}
   </>;
   const list = (
       <div className="qlist">
@@ -124,7 +124,7 @@ export default function Tasks() {
     <Shell crumb={<b>Tasks</b>}>
       <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length + unread.length + late.length} for you · made`} by signed visits and the system</div></div></div>
       <Msg m={msg} />
-      {silent(late.filter((t) => t.urgent), "Urgent and overdue, no word from the staff")}
+      {silent(late.filter((t) => t.urgent), "Urgent and overdue with the staff")}
       {toRead(unread.filter((s) => s.urgent), "Urgent: images and reports to read")}
       {/* keys: moving the lists keeps what is being typed in them */}
       {(urgent ? ["tasks", "others"] : ["others", "tasks"]).map((k) => k === "others" ? <div key={k}>{others}</div>

@@ -493,8 +493,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   a provider task "Read the report: …"; not-done = "No report: …". The chart lists closed ones. Orders whose words want them
   within 3 days (`order_due`: "today", "urgent", "within 48 hours") are `tasks.urgent` (migration 021), first in the queue; each `waiting` on one is <= 7 days
   ahead and makes a provider task "Still waiting: …" (so does any order/referral put off again after 90 days). `next_day_return`: "return
-  tomorrow" is its own dated recall beside a later one. An order, referral or Rx the staff never touched is on the provider's Tasks page once
-  overdue (`GET /tasks/overlooked`, derived; urgent 0 days, Rx 3, else 14). Unread or outdated images filed
+  tomorrow" is its own dated recall beside a later one. An order, referral or Rx the staff still have open past its time is on the
+  provider's Tasks page (`GET /tasks/overlooked`, derived; `overlooked_after`: urgent 0 days, Rx 2, else 14 or the title's own interval). Unread or outdated images filed
   outside a visit are on the provider's Tasks page until read (`GET /imaging/unread`, derived, no task rows). A referral's report
   itself (PDF or page photos; 2026-12-22, migration 026) is filed by the front desk with `POST /tasks/{id}/report`: a study of kind
   'outside_report' (`tasks.report_study_id`) on that same unread list, instead of the "Read the report" task; removing its last page opens the

@@ -277,9 +277,9 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 - **Urgent orders first**: an order or referral the physician's own words want within 3 days (today, urgent, as soon as
   possible, tomorrow, "within 48 hours") is marked urgent and stays first in the queue until it is closed; one that could
   not be done stays urgent for the physicians. Pattern matching (`order_due`): silence is not proof.
-- **Silence is news too**: an order, referral or prescription nobody has recorded anything about is on every physician's Tasks page
-  (`GET /tasks/overlooked`, derived): an urgent one the day after it was wanted, a prescription after 3 days, others after 14 (an undated
-  order that names a later time, "in 6 months", after 180). It leaves when the staff record something. The day limits are guesses.
+- **Silence is news too**: an order, referral, prescription or allergy question the staff still have open past its time is on every physician's
+  Tasks page (`GET /tasks/overlooked`, derived): an urgent one the day after it was wanted, a prescription after 2 days, others after 14, or
+  when their own words say ("within 1 week", "in 6 months" plus 2 weeks). It leaves when the staff close it or choose a new day. The limits are guesses.
 - **Images to read**: a study filed outside a visit (a scan taken after signing, an outside photo) is on every physician's
   Tasks page, oldest first, until a read is recorded (`GET /imaging/unread`). A referral's report is filed the same way: the front desk adds the PDF
   or photos of its pages when closing the referral (`POST /tasks/{id}/report`), and it stays on that list until it is read. A technician closes an order

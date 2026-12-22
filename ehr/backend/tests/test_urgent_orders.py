@@ -3,7 +3,7 @@ import datetime as dt
 
 import pytest
 
-from app.main import order_due
+from app.main import order_due, overlooked_after
 from tests.test_integrity import h, new_visit, owner_rows, sign  # noqa: F401
 from tests.test_phase1 import env, pytestmark  # noqa: F401
 
@@ -99,6 +99,25 @@ def test_the_time_in_the_plan_counts_from_the_visit(env, h):
     assert t["urgent"] is True and t["due_on"] == str(day[0]["date_of_service"])
 
 
+LIMITS = [   # title of an order without a date -> days of silence before a physician hears; unclear wording must never wait longer than 14
+    ("Order OCT macula OU", 14), ("Repeat OCT macula OU in 6 months", 194), ("Repeat OCT macula OU in one month", 44), ("OCT RNFL OU in 3-4 months.", 134),
+    ("Repeat HVF in 3 to 4 months", 134), ("OCT macula in 6 weeks", 56), ("Order CBC in 5 days", 10), ("Repeat visual field in a year", 379),
+    ("Order MRI brain within 1 week", 7), ("MRI orbits within 5-7 days", 7), ("Order ESR this week", 7), ("Order ESR by Friday", 7), ("MRI within the next two weeks", 14),
+    ("Order MRI brain before next visit", 14), ("Order ESR and CRP prior to next visit", 14), ("Order visual field OU next visit", 14),
+    ("Order carotid ultrasound, amaurosis twice in last month", 14), ("Order ESR/CRP, headaches started in recent months", 14),
+    ("MRI orbits, diplopia worse after 2 months", 14), ("Order HbA1c, none in 12 months", 14), ("Order HbA1c none in 12 months", 14),
+    ("Order MRI at imaging center in Columbia MO", 14), ("MRI brain and return in 6 months", 14), ("MRI brain, see me in 6 months", 14),
+    ("Carotid ultrasound for vision loss in 2 episodes in 3 months not explained", 14)]
+
+
+@pytest.mark.parametrize("title,days", LIMITS)
+def test_how_long_silence_is_not_news(title, days):
+    t = {"kind": "order", "title": title, "urgent": False, "due_on": None}
+    assert overlooked_after(t) == days
+    assert overlooked_after({**t, "kind": "referral"}) == min(14, days)      # a referral never waits longer
+    assert overlooked_after({**t, "due_on": D}) == 14 and overlooked_after({**t, "urgent": True}) == 0
+
+
 def test_a_physician_hears_when_nobody_touches_it(env, h):
     c = env["client"]
     eid, pid, body = referral(env, h, "Refer to cornea OD. Refer to retina OD today. Order OCT macula OU. Order visual field OU. Start latanoprost OD qhs.")
@@ -111,13 +130,15 @@ def test_a_physician_hears_when_nobody_touches_it(env, h):
     assert len(late(0)) == 5 and seen() == []                  # today is still in time
     late(1)
     assert [t for t in seen() if "retina" in t] == seen() != []
-    late(4)
+    late(3)
     assert len(seen()) == 2 and "latanoprost" in seen()[1]     # the urgent one stays first
     late(14)
     assert len(seen()) == 2
     late(15)
     assert len(seen()) == 4 and not any("6 months" in t for t in seen())
-    late(181)
+    late(194)
+    assert len(seen()) == 4
+    late(195)
     assert len(seen()) == 5
     # any word from the staff takes it off: on hold until a day, and back again once that day passes in silence
     [retina] = [t for t in c.get("/tasks", headers=h["frontdesk"]).json() if t["patient_id"] == pid and t["urgent"]]
