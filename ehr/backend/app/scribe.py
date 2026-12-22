@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import agreement, coding, config, coverage, diagnoses, exam_details, scribe_review
+from . import agreement, coding, config, coverage, diagnoses, exam_details, order_details, scribe_review
 
 PROMPT_VERSION = "scribe-prompt 2026-12-10.2"   # stored with every draft; bump when PROMPT changes
 
@@ -159,7 +159,7 @@ def item_id(i: ReviewItem) -> str:
     return f"{i.kind}:{i.field or '-'}"
 
 
-JOINED = (exam_details.CODE, agreement.CODE)      # judged on the note as it stands, every time
+JOINED = (exam_details.CODE, agreement.CODE, order_details.CODE)      # judged on the note as it stands, every time
 
 
 def add_joined(items: list[ReviewItem], new, code: str) -> None:
@@ -228,6 +228,8 @@ def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str
     add_joined(items, exam_details.differences(result.findings.model_dump(), result.evidence, transcript), exam_details.CODE)
     # The note against itself: a normal finding beside an assessment that names a disease there (agreement.py).
     add_joined(items, agreement.conflicts(result.findings.model_dump()), agreement.CODE)
+    # What an order lost or exchanged (order_details.py). On the submitted note scribe_final.review_lists asks this itself.
+    add_joined(items, order_details.differences(result, transcript), order_details.CODE)
     f = result.findings
     if not f.assessment_text:
         items.append(ReviewItem(kind="missing", field="assessment_text", message="no assessment dictated"))
