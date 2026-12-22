@@ -8,9 +8,23 @@ import { FollowUps } from "@/components/FollowUps";
 type How = "done" | "waiting" | "not-done";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
 const ASKED = ["order", "referral", "rx", "clinical"];   // a physician must hear if it was not done
-const ASK: Record<How, string> = { done: "What was done?", waiting: "What are you waiting for?", "not-done": "Why was it not done?" };
-const HINT: Record<How, string> = { done: "e.g. OCT taken today, in the chart", waiting: "e.g. sent to Dr. Lee, visit on the 14th", "not-done": "e.g. patient declined" };
-const SAVED: Record<How, string> = { done: "Closed, with what was done.", waiting: "Kept here until the day you chose.", "not-done": "Closed as not done." };
+// A referral ends when its report is back (a physician then gets the task to read it), not when it was sent: that is Waiting.
+type Words = Record<"button" | "ask" | "hint" | "saved" | "save", Record<How, string>>;
+const REF: Words = {
+  button: { done: "Report back", waiting: "Waiting", "not-done": "No report" },
+  ask: { done: "Who sent the report, and where is it?", waiting: "What are you waiting for?", "not-done": "Why will no report come?" },
+  hint: { done: "e.g. Dr. Lee, faxed today, in the scan folder", waiting: "e.g. sent to Dr. Lee, visit on the 14th", "not-done": "e.g. patient declined, or did not go" },
+  saved: { done: "Closed. The physicians have a task to read the report.", waiting: "Kept here until the day you chose.", "not-done": "Closed. The physicians have a task about it." },
+  save: { done: "Report is back", waiting: "Keep waiting", "not-done": "Close without a report" },
+};
+const ANY: Words = {
+  button: { done: "Done", waiting: "Waiting", "not-done": "Not done" },
+  ask: { done: "What was done?", waiting: "What are you waiting for?", "not-done": "Why was it not done?" },
+  hint: { done: "e.g. OCT taken today, in the chart", waiting: "e.g. machine down, booked for the 14th", "not-done": "e.g. patient declined" },
+  saved: { done: "Closed, with what was done.", waiting: "Kept here until the day you chose.", "not-done": "Closed as not done." },
+  save: { done: "Mark done", waiting: "Keep waiting", "not-done": "Mark not done" },
+};
+const words = (kind?: string) => (kind === "referral" ? REF : ANY);
 
 export default function Tasks() {
   const [rows, setRows] = useState<any[]>([]);
@@ -18,7 +32,7 @@ export default function Tasks() {
   const [desk, setDesk] = useState(false);
   const load = () => api("/tasks").then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" })).finally(() => setDesk(["frontdesk", "admin"].includes(role() ?? "")));
   useEffect(() => void load(), []);
-  const [open, setOpen] = useState<{ id: string; how: How; text: string; on: string } | null>(null);
+  const [open, setOpen] = useState<{ id: string; kind: string; how: How; text: string; on: string } | null>(null);
   const [busy, setBusy] = useState(false);
   // Every ending says what happened, and it stays on file (who, when, what). Waiting keeps the task here until a chosen day.
   const save = async () => {
@@ -26,14 +40,14 @@ export default function Tasks() {
     setBusy(true);
     try {
       await api(`/tasks/${open.id}/done`, { body: { outcome: open.how, resolution: open.text, check_on: open.how === "waiting" ? open.on : undefined } });
-      setOpen(null); setMsg({ text: SAVED[open.how], cls: "ok" });
+      setOpen(null); setMsg({ text: words(open.kind).saved[open.how], cls: "ok" });
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     await load();
     setBusy(false);
   };
   const today = ymd(new Date());
   const ahead = (days: number) => ymd(new Date(Date.now() + days * 864e5));
-  const start = (id: string, how: How) => setOpen({ id, how, text: open?.id === id ? open.text : "", on: ahead(7) });
+  const start = (t: any, how: How) => setOpen({ id: t.task_id, kind: t.kind, how, text: open?.id === t.task_id ? open!.text : "", on: ahead(7) });
   return (
     <Shell crumb={<b>Tasks</b>}>
       <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length} for you · made`} by signed visits and the system</div></div></div>
@@ -50,14 +64,13 @@ export default function Tasks() {
               <span className="pill">{t.kind}</span>
               {t.kind === "follow-up" && <button className="mini" onClick={() => go("/schedule")}>Book</button>}
               {t.kind === "claim-review" ? <button className="primary mini" onClick={() => go("/claims")}>Review</button> : <>
-                {ASKED.includes(t.kind) && <button className="mini" aria-label={`Not done… ${t.title}`} aria-expanded={open?.id === t.task_id && open!.how === "not-done"} onClick={() => start(t.task_id, "not-done")}>Not done…</button>}
-                <button className="mini" aria-label={`Waiting… ${t.title}`} aria-expanded={open?.id === t.task_id && open!.how === "waiting"} onClick={() => start(t.task_id, "waiting")}>Waiting…</button>
-                <button className="primary mini" aria-label={`Done… ${t.title}`} aria-expanded={open?.id === t.task_id && open!.how === "done"} onClick={() => start(t.task_id, "done")}>Done…</button></>}
+                {(["not-done", "waiting", "done"] as How[]).filter((h) => h !== "not-done" || ASKED.includes(t.kind)).map((h) => (
+                  <button key={h} className={(h === "done" ? "primary " : "") + "mini"} aria-label={`${words(t.kind).button[h]}… ${t.title}`} aria-expanded={open?.id === t.task_id && open!.how === h} onClick={() => start(t, h)}>{words(t.kind).button[h]}…</button>))}</>}
             </div>
             {open?.id === t.task_id && <form style={{ flexBasis: "100%" }} className="row" onSubmit={(e) => { e.preventDefault(); void save(); }}>
-              <label style={{ flex: "1 1 240px" }}>{ASK[open!.how]}<input key={open!.how} autoFocus required minLength={2} maxLength={500} value={open!.text} placeholder={HINT[open!.how]} onChange={(e) => setOpen({ ...open!, text: e.target.value })} /></label>
+              <label style={{ flex: "1 1 240px" }}>{words(t.kind).ask[open!.how]}<input key={open!.how} autoFocus required minLength={2} maxLength={500} value={open!.text} placeholder={words(t.kind).hint[open!.how]} onChange={(e) => setOpen({ ...open!, text: e.target.value })} /></label>
               {open!.how === "waiting" && <label>Check again on<input type="date" required min={today} max={ahead(180)} value={open!.on} onChange={(e) => setOpen({ ...open!, on: e.target.value })} /></label>}
-              <button className="primary mini" disabled={busy}>{open!.how === "waiting" ? "Keep waiting" : open!.how === "done" ? "Mark done" : "Mark not done"}</button>
+              <button className="primary mini" disabled={busy}>{words(t.kind).save[open!.how]}</button>
               <button type="button" className="mini" onClick={() => setOpen(null)}>Back</button>
             </form>}
           </div>))}

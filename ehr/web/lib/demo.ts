@@ -578,8 +578,9 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       return done(Object.assign(t, { due_on: body.check_on, detail: [t.detail, `${ymd(new Date())}: ${what}`].filter(Boolean).join("\n") }));
     }
     Object.assign(t, { status: how === "done" ? "done" : "cancelled", done_at: now(), done_by: me.sub, resolution: what });
-    if (how === "not-done" && ["order", "referral", "rx", "clinical"].includes(t.kind) && t.role !== "provider")
-      task(db, t.patient_id, t.encounter_id, "clinical", `Not done: ${t.title}`, t.eye, "provider", null, `${what}\nDecide whether the patient needs something else.`);
+    const title = t.kind === "referral" ? (how === "done" ? "Read the report" : "No report") : how === "not-done" && ["order", "rx", "clinical"].includes(t.kind) ? "Not done" : null;
+    if (title && t.role !== "provider")
+      task(db, t.patient_id, t.encounter_id, "clinical", `${title}: ${t.title}`, t.eye, "provider", null, `${what}\nDecide whether the patient needs something else.`);
     return done(t);
   }
   if (path === "/claims") {

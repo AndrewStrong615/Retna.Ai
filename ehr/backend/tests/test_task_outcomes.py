@@ -74,10 +74,21 @@ def test_not_done_reaches_the_physicians(env, h, plan):
     assert owner_rows(env, "SELECT status, resolution FROM tasks WHERE task_id = %s", ref["task_id"]) == \
         [{"status": "cancelled", "resolution": "Patient declined"}]
     t = open_tasks(env, h, "provider", pid, "clinical")
-    assert t["title"] == f"Not done: {ref['title']}" and t["detail"].startswith("Patient declined") and t["eye"] == "OD"
+    assert t["title"] == f"No report: {ref['title']}" and t["detail"].startswith("Patient declined") and t["eye"] == "OD"
     assert "closed by Demo Frontdesk; visit of" in t["detail"]
     # the physician's own decision ends it: no new task for themselves
     assert close(env, h, "provider", t, resolution="Will watch, no referral").status_code == 200
+    assert not [x for x in env["client"].get("/tasks", headers=h["provider"]).json() if x["patient_id"] == pid]
+
+
+def test_a_referrals_report_reaches_the_physicians(env, h, plan):
+    pid, order, ref = plan
+    assert close(env, h, "frontdesk", ref, resolution="Dr. Lee, faxed, in the scan folder").status_code == 200
+    t = open_tasks(env, h, "provider", pid, "clinical")
+    assert t["title"] == f"Read the report: {ref['title']}" and t["detail"].startswith("Dr. Lee, faxed") and t["eye"] == "OD"
+    # an order that was done is no news, and the physician's reading ends the loop
+    assert close(env, h, "technician", order, resolution="OCT taken").status_code == 200
+    assert close(env, h, "provider", t, resolution="Macular hole, surgery there").status_code == 200
     assert not [x for x in env["client"].get("/tasks", headers=h["provider"]).json() if x["patient_id"] == pid]
 
 
