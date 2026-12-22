@@ -312,6 +312,12 @@ def dictated_iop(transcript: str) -> dict[str, list[float]]:
                 and not re.match(r"\s*(?:/|over|slash)\s*\d", sent[m.end():])
                 and not re.search(r"\d\s*(?:/|over|slash)\s*$", sent[:m.start()])]
         marks = [(m.start(), m.end(), sides(m.group(0))) for m in SIDE.finditer(sent)]
+        # "both eyes, pressure 25 and 24": one value per eye, the right one first as it is charted, not 25 in both
+        if len(nums) == 2 and len(marks) == 1 and marks[0][2] == {"OD", "OS"} and marks[0][1] <= nums[0].start() \
+                and re.fullmatch(r"\s+and\s+", sent[nums[0].end():nums[1].start()], re.I) and all(float(n.group()) <= 80 for n in nums):
+            got["OD"].append(float(nums[0].group()))
+            got["OS"].append(float(nums[1].group()))
+            continue
         claimed, unsided = set(), []
         prev_end = 0
         for n in nums:
@@ -708,6 +714,13 @@ PROC_WORDS = {
 }
 
 
+# What physicians call a laser whose official name uses other words. It counts only in a clause that plainly says "done today" (_plainly_done):
+# "we talked about LPI" is still asked about.
+SPOKEN = {"66761": re.compile(r"\blpi\b|\biridotomy\b", re.I), "65855": re.compile(r"\bslt\b|\btrabeculoplasty\b", re.I),
+          "67228": re.compile(r"\bprp\b|\bpan-?\s?retinal (?:laser|photocoagulation)\b", re.I)}
+NOT_THE_LASER = re.compile(r"\b(?:non-?\s?)?(?:retinopath\w*|progressive|proliferative|extensive|diabetic)\b|\b(?:open|patent) (?:iridotomy|lpi)\b", re.I)      # a disease, an old opening
+
+
 # "mild injection", "conjunctival injection": redness of the eye, not an intravitreal injection
 RED_EYE = re.compile(r"\b(?:(?:mild|mildly|moderate|trace|slight|severe|diffuse|sectoral|conjunctival|scleral|ciliary|circumcorneal|\d\+?|[12] plus)\s+injection"
                      r"|injection (?:of|in) the (?:conjunctiva|sclera))\b", re.I)
@@ -735,6 +748,26 @@ def went_well(clause: str) -> str:
     return WENT_WELL.sub(" ", clause) if re.search(r"\btoday\b", clause, re.I) and WAS_DONE.search(clause) and not NOT_YET.search(clause) else clause
 
 
+def _plainly_done(c, own, transcript: str) -> bool:
+    """Is this laser said, under its everyday name, to be done today in exactly the billed eye, with no word about treating the other eye
+    (own: the words of the code's description) and nothing corrected in or right after that sentence?"""
+    rx, eye = SPOKEN.get(c.code), next((e for m, e in (("RT", {"OD"}), ("LT", {"OS"}), ("50", {"OD", "OS"})) if m in c.modifiers), None)
+    if not rx or not eye:
+        return False
+    done, treated, spans = False, set(), sentences(transcript)
+    for i, (s, e) in enumerate(spans):
+        sent, after = transcript[s:e], transcript[slice(*spans[i + 1])] if i + 1 < len(spans) else ""
+        for a, b in clauses(sent):
+            cl = sent[a:b]
+            if rx.search(cl) and re.search(r"\btoday\b", cl, re.I) and WAS_DONE.search(cl) and not NOT_YET.search(cl) and not HIST.search(cl) and not NEGATED.search(went_well(cl)) \
+                    and not re.search(r"\?|\bif\b|\boops\b|\bmisspoke\b", sent + after, re.I) and not CORRECTION.search(f"{sent} {after}") \
+                    and not (sides(after) and len(words(after)) <= 5):
+                done = True
+            if any(r.search(NOT_THE_LASER.sub(" ", cl)) for r in (rx, own)):
+                treated |= sides(cl)
+    return done and treated == eye
+
+
 def procedure_issues(billing, transcript: str) -> list[dict]:
     """A procedure or test is billed only if some sentence says it was done today (not history, not planned, not refused)."""
     out = []
@@ -752,6 +785,8 @@ def procedure_issues(billing, transcript: str) -> list[dict]:
                 if not dw:
                     continue
                 rx = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in dw) + r")", re.I)
+            if _plainly_done(c, rx, transcript):
+                continue
             spots = [(s + a, s + b) for s, e in sentences(transcript) for a, b in clauses(transcript[s:e])
                      if rx.search(RED_EYE.sub(" ", transcript[s + a:s + b]))]
             mine = [transcript[a:b] for a, b in spots]
@@ -791,8 +826,13 @@ def intervals(text: str) -> list[tuple[int, tuple[float, str]]]:
     return out
 
 
+# The whole field says "only if needed". Whole wordings on purpose: "if it comes back in 2 weeks" names an interval and is read as one.
+AS_NEEDED = re.compile(r"\W*(?:(?:follow[- ]?up|f/?u|return|come back|back|rtc|see (?:me|us)) )?(?:only )?(?:as needed|prn|if (?:needed|necessary|worse|"
+                       r"(?:it|this|(?:the )?(?:symptoms?|redness|pain|problem)) (?:comes? back|returns?|recurs?|gets? worse|worsens?)))\W*", re.I)
+
+
 def check_follow_up(follow_up: str | None, transcript: str) -> list[Item]:
-    if not follow_up:
+    if not follow_up or AS_NEEDED.fullmatch(follow_up):
         return []
     mine = [v for _, v in intervals(follow_up)]
     if not mine:
@@ -864,6 +904,9 @@ PRIMARY["optic_nerve"] = re.compile(r"\b(?:optic nerve|nerve|discs?|disks?|c/d|c
 WHO = r"(?:physician:\s*)?"     # an ambient transcript names the speaker; under another name a finding is still asked about
 PATIENT_LINE = re.compile(r"(?:^|\n)(patient|family|interpreter):[^\n]*\Z", re.I)
 NOT_EXAM = re.compile(r"^\s*" + WHO + r"(?:assessment|impression|plan|chief complaint)\b|\b(?:start|begin|prescribe|continue|order|schedule|return|refer)\b|\bpressures?\b|\biop\b", re.I)
+# "Bump on the left upper lid for three weeks": what the patient noticed and since when, not a second description of the lid
+COMPLAINT = re.compile(r"\W*(?:(?:s?he|they|patient|pt) (?:has|had|noticed|reports) )?(?:an? )?(?:(?:small|painful|tender|sore|red) )?(?:bump|lump|stye|swelling)\b[^\d]*? for (?:about )?"
+                       r"(?:\d+|[a-z]+) (?:days?|weeks?|months?|years?)\W*", re.I)
 FLOATERS = re.compile(r"\bfloaters?\b", re.I)
 
 
@@ -892,6 +935,8 @@ def check_omissions(findings: dict, evidence: list, transcript: str) -> list[Ite
                     f = f"{fam}_{eye.lower()}"
                     covered = any(s + a < hi and lo < s + b and (ce in (None, eye)) for (lo, hi), ce in cited)
                     have = findings.get(f)
+                    if have and COMPLAINT.fullmatch(cl) and len(numbers(cl)) == 1 and set(content(str(have))) - {"normal", "clear", "quiet", "unremarkable"}:
+                        continue
                     if have not in (None, "") and not covered and numbers(cl) - numbers(str(have)) and f not in seen:
                         seen.add(f)
                         out.append(("uncertain", f, f"{f}: also dictated \"{' '.join(cl.split())}\", which the note does not show"))

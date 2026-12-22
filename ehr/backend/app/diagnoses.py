@@ -32,6 +32,10 @@ CONCEPTS = [(re.compile(a, I), re.compile(rf"\b(?:{b})", I), flags) for a, b, fl
     (r"(?<!non)(?<!non-)exudative|\bwet\b", r"wet\b|(?<!non-)(?<!non )exudative|neovascular (?:a|macul)|nvamd\b|wamd\b|cnvm?\b|choroidal neovasc", CHRONIC | STRICT),
     (r"non-?exudative|\bdry (?:amd|age|macular)", r"dry (?:amd|armd|age|macular deg|type|form|kind)|damd\b|(?:amd|degeneration)\W+(?:\w+ )?dry|non-?\s?exudative|drusen|geographic|atroph", CHRONIC | STRICT),
     (r"suspect|preglaucoma|borderline findings", r"suspects?\b|suspicio|pre-?\s?glaucoma|ocular hypertension|oht\b|borderline|narrow angles?|occludable|(?:possible|suspected|questionable) glaucoma|cupping|large cups?|c/d", STRICT),
+    (r"steroid respon", r"steroid[- ]responders?\b", CHRONIC),
+    # a growth nobody has named yet: only on the lids or the skin, a retinal or corneal lesion has other codes
+    (r"neoplasm of unspecified behavior of bone, soft tissue", r"(?:suspicious |pearly )?(?:(?:lid|eyelid|brow|canthal|skin|cheek|facial) (?:lesion|growth|mass|tumou?r)s?\b|"
+     r"(?:lesion|growth|mass|tumou?r)s? (?:is |are )?(?:on |of |in |at |along )?(?:the |her |his )?(?:right |left )?(?:upper |lower )?(?:eye)?(?:lids?|brow|canthus|cheek)\b)", 0),
     (r"ocular hypertension", r"ocular hypertension|oht\b", CHRONIC),
     (r"(?<!pre)glaucoma", r"(?:poag|ntg|nvg|pxg|pacg|cacg|aacg|coag|oag)\b|(?<!pre)(?<!pre-)glaucoma", CHRONIC),
     (r"after-cataract|other secondary cataract|capsul\w+ opaci", r"pco\b|capsul\w+|after-?cataract|secondary cataract", 0),
@@ -125,7 +129,7 @@ def _words_for(d) -> list[tuple[re.Pattern, int, str]]:
     if SKIP.match(d.code):
         return []
     said = re.sub(r"\bwithout [\w\s-]+|\bfollowing cataract surgery\b", " ", name(d))
-    if d.code.startswith("H40.0") and not re.search(r"suspect|borderline|preglaucoma|hypertension", said, I):
+    if d.code.startswith("H40.0") and not re.search(r"steroid respon|suspect|borderline|preglaucoma|hypertension", said, I):
         said = "glaucoma suspect"
     out = [(rx, flags, m.group(0)) for a, rx, flags in CONCEPTS if (m := a.search(said))]
     drop = [("suspect", "glaucoma"), ("preglaucoma", "glaucoma"), ("borderline", "glaucoma"), ("ocular hyp", "hypertension"), ("opaci", "cataract"),
@@ -168,7 +172,7 @@ def _mentions(rx: re.Pattern, flags: int, text: str, code: str, limit: int | Non
     """("plain" | "doubt" | "denied", its sentence, its eyes, where it starts) for every place that names the disease."""
     starts = sr.sentences(text)
     spans, out = [text[s:e] for s, e in starts], []
-    suspect = code.startswith("H40.0")
+    suspect = code.startswith("H40.0") and not code.startswith("H40.04")      # "possible steroid responder" is a doubt
     head = set()
     for i, sent in enumerate(spans):
         after = spans[i + 1] if i + 1 < len(spans) else ""

@@ -174,7 +174,9 @@ def return_days(follow_up: str | None, plan: str | None) -> list[int]:
     follow_up, plan = (settled(x) if x else x for x in (follow_up, plan))
     said = f"{follow_up or ''}\n{plan or ''}"
     mine = recall_due(spoken_interval(follow_up), day0)
-    first = mine or recall_due(plan, day0) or recall_due(next_unit(said), day0)
+    # "only if it comes back": the "should clear in 2 weeks" of the plan is no visit. A visit the plan does name still counts.
+    as_needed = scribe_review.AS_NEEDED.fullmatch(follow_up or "")
+    first = mine or not as_needed and recall_due(plan, day0) or recall_due(next_unit(said), day0)
     days = {(d - day0).days for d in (first, next_day_return(said, day0)) if d}
     for n in named_visits(follow_up, field=True) if mine else named_visits(said):
         if not any(same_visit(n, d) for d in days):
