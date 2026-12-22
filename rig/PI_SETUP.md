@@ -154,6 +154,18 @@ checks, gate + answer) over 10 saved frames, and writes nothing. Run it on the P
 the network 57%, the crop 21%, 0.5 s in all) say little about the Pi's. `--threads 1` shows the network alone on
 one core.
 
+`--also <other.onnx>` times a second copy of the network on the same photos and prints how far its scores are from
+the bundle's (in cutoff units, and how many photos land on the same side of the cutoff). Made for the 8-bit copy of
+rig1 (`model_int8.onnx`, see CLAUDE.md "8-bit copy of the device model"): on EyePACS validation it ranks as well as
+the normal file and is 4x smaller, but whether it is FASTER on the Pi's processor is only known once this is run
+on the Pi:
+
+```bash
+python rig/pi_screen.py bench --site sites/rig_site1 --frames frames/setup --also ~/bundles/model_int8.onnx
+```
+
+Nothing reads an 8-bit file for answers yet: the bundle's model.onnx stays the model.
+
 ## 5. Dry run on the laptop (no parts needed)
 
 PowerShell in `C:\Users\a1str\Retna.Ai` with the venv active (`pip install onnxruntime` once). `--fake synthetic`
@@ -200,6 +212,29 @@ of that bundle on the Pi (e.g. `~/bundles/rig1` and `~/bundles/rig1_8view`: same
 Then the Aetheris UI shows the map on the result screen (menu: "Heat map: on/off"; `run --no-heatmap` to skip it),
 and `pi_screen.py screen --heatmaps` writes `<out>/heatmaps/<frame>.png`. A heat map is a visual aid (where the
 evidence the model used sits), not a lesion detector and not a diagnosis.
+
+### Lesion marks (points of interest), optional
+
+```powershell
+python rig/pi_bundle.py marks --bundle bundles\rig1 --head runs\poi1 --data <folder from lesion_head.py prepare>
+```
+
+adds `model_marks.onnx` and `marks.json` to the bundle and changes nothing else, so no new `setup` is needed.
+model_marks.onnx is the same network as model.onnx with two more outputs: the heat map and the lesion head's maps
+(`lesion_head.py`: a small extra part that reads the network's feature maps and draws, per lesion kind, a grid of
+4 x 4 px cells). Its check shows the scores and features are model.onnx's, so the answers do not change. Copy both
+files into the bundle folder(s) on the Pi, then
+
+```bash
+python rig/pi_screen.py screen --site sites/rig_site1 --frames frames/session1 --out results/session1 --marks
+```
+
+also writes `results/session1/marks/<frame>.png`: the processed photo with rings around what the head takes for
+microaneurysms (cyan), haemorrhages (red), hard exudates (yellow) and soft exudates (pink), and prints the kinds
+found per photo. Add `--heatmaps` for the heat maps from the same pass. What it is not: a finding. The head learned
+from 383 outlined photos (DDR's lesion set, CC BY-NC-SA 4.0: research use only, not commercial), it misses lesions
+and marks some things that are not lesions, and it has never seen a photo of a print. A photo without marks is NOT
+shown to be healthy, and no answer depends on the marks. Not yet on the Aetheris screen.
 
 ### Both eyes, optional
 

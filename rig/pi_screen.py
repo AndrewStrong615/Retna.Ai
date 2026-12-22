@@ -37,6 +37,7 @@ Commands (the same on the Pi and on the laptop; on the laptop `--fake <folder>` 
       python rig/pi_screen.py live ... --fake frames_saved         (laptop, no camera)
   bench   median seconds of each step of one photo on this computer (run it on the Pi); writes nothing
       python rig/pi_screen.py bench --site sites/rig_site1 --frames frames/setup
+      python rig/pi_screen.py bench ... --also model_int8.onnx     (times another copy of the network too)
   check   CPU checks without PyTorch and without a model file (a pretend model; also run by selftest.py)
 
 Both eyes (when the bundle has a `both_eyes` block, `rig/pi_bundle.py both-eyes`): a readable photo of each eye of
@@ -49,6 +50,13 @@ Heat maps (optional; `rig/pi_bundle.py heatmap` adds model_cam.onnx + heatmap.js
 file is the SAME network as model.onnx plus one output, checked when it was made to give the same scores and
 features, so the answers do not change; it costs no extra model run (the map is a by-product of the one pass).
 A heat map is a visual aid (where the evidence the model used sits), not a lesion detector and not a diagnosis.
+
+Lesion marks (optional; `rig/pi_bundle.py marks` adds model_marks.onnx + marks.json to a bundle): `screen --marks`
+writes <out>/marks/<frame>.png, the processed photo with rings around what a small extra head (lesion_head.py)
+takes for microaneurysms (cyan), haemorrhages (red), hard exudates (yellow) and soft exudates (pink), and prints
+the kinds found per photo. Again the SAME network as model.onnx (checked when it was made), so no answer changes,
+and the marks come out of the same pass. A visual aid on a bench demo: a photo without marks is NOT shown to be
+healthy, and no answer depends on the marks. Not yet on the Aetheris screen.
 
 Frame names: <print>_<n>.png (e.g. S017_1.png); the print id is the part before the last "_<number>", so repeated
 shots of one print are grouped (and `setup` counts distinct prints, not frames).
@@ -167,7 +175,7 @@ class OnnxModel:
     With cam=True (model_cam.onnx from `pi_bundle.py heatmap`), with_cam(x) also returns `cam` (N, h, w): the
     Grad-CAM map of each image, computed inside the same pass (heatmap.analytic_cam)."""
 
-    def __init__(self, path, threads=None, cam=False):
+    def __init__(self, path, threads=None, cam=False, marks=False):
         import onnxruntime as ort
         so = ort.SessionOptions()
         if threads:
@@ -175,6 +183,8 @@ class OnnxModel:
         self.sess = ort.InferenceSession(path, so, providers=["CPUExecutionProvider"])
         self.cam = cam
         self.heat = None                        # heatmap.json's contents when cam=True (scale, grid, ...)
+        self.marks = marks                      # model_marks.onnx: also the lesion head's maps (with_marks)
+        self.marks_info = None                  # marks.json's contents (kinds, cutoffs, ...)
 
     def __call__(self, x):
         score, feats = self.sess.run(["score", "features"], {"image": np.ascontiguousarray(x, dtype=np.float32)})
@@ -184,6 +194,14 @@ class OnnxModel:
         score, feats, cam = self.sess.run(["score", "features", "cam"],
                                           {"image": np.ascontiguousarray(x, dtype=np.float32)})
         return score.astype(np.float64), feats.astype(np.float64), cam.astype(np.float64)
+
+
+    def with_marks(self, x):
+        """model_marks.onnx: (score, features, Grad-CAM maps, lesion maps (1, kinds, S/4, S/4) of logits: those of
+        the FIRST image of the batch, i.e. the plain view when the batch is one photo's 8 views)."""
+        score, feats, cam, marks = self.sess.run(["score", "features", "cam", "marks"],
+                                                 {"image": np.ascontiguousarray(x, dtype=np.float32)})
+        return score.astype(np.float64), feats.astype(np.float64), cam.astype(np.float64), marks
 
 
 def sha256(path):
@@ -245,6 +263,69 @@ def open_heat_model(bundle, threads=None):
     model = OnnxModel(path, threads, cam=True)
     model.heat = hm
     return model
+
+
+def load_marks(bundle):
+    """The bundle's marks.json (rig/pi_bundle.py marks), or None if the bundle has no lesion-marks file. Refuses a
+    marks file made for another model.onnx."""
+    path = os.path.join(bundle["folder"], "marks.json")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        info = json.load(f)
+    if info.get("base_model_sha256") != bundle["model_sha256"]:
+        raise SystemExit(f"{path} was made for another model.onnx than this bundle's; make it again "
+                         f"(rig/pi_bundle.py marks) or delete marks.json.")
+    return info
+
+
+def open_marks_model(bundle, threads=None):
+    """
+    The bundle's lesion-marks model (model_marks.onnx) instead of model.onnx, or None when the bundle has none.
+    It is model.onnx's network (not one weight changed: pi_bundle.py marks checked scores and features on real
+    photos) with two more outputs: the Grad-CAM map and the lesion head's maps (lesion_head.py). So one pass gives
+    the answer, the heat map (if the bundle also has heatmap.json, for its colour scale) and the marks.
+    """
+    info = load_marks(bundle)
+    if info is None:
+        return None
+    open_model(bundle, threads)                       # the usual check of model.onnx (raises if it changed)
+    path = os.path.join(bundle["folder"], info["model_file"])
+    if not os.path.exists(path) or sha256(path) != info["sha256"]:
+        raise SystemExit(f"{path} is missing or not the file marks.json was made with (sha256 differs).")
+    model = OnnxModel(path, threads, marks=True)
+    model.marks_info = info
+    model.heat = load_heatmap(bundle)                 # the heat map's colour scale, when the bundle has one
+    model.cam = model.heat is not None
+    return model
+
+
+def score_photo_marks(model, x, views):
+    """As score_photo_cam, plus the lesion maps (kinds, S/4, S/4) of the PLAIN view (the view their cutoffs were
+    chosen on; the other 7 views' maps are not used)."""
+    x = x[None]
+    if views == 1:
+        s, f, cam, marks = model.with_marks(x)
+        return s, f[0], cam[0], marks[0]
+    s, f, cam, marks = model.with_marks(np.concatenate(eight_views(x)))
+    return s, f[0], heat_overlay.combine_views(cam), marks[0]
+
+
+def marked_cells(marks, info):
+    """Lesion maps (kinds, G, G) of logits -> True where a kind is marked (cutoffs chosen on validation)."""
+    return np.asarray(marks) >= np.asarray(info["cutoffs"], dtype=np.float64)[:, None, None]
+
+
+def marks_picture(photo, marks, info):
+    """The processed photo with each marked lesion ringed in its kind's colour (heat_overlay.mark_rings)."""
+    return heat_overlay.mark_rings(photo, marked_cells(marks, info), info["kinds"])
+
+
+def marks_words(marks, info):
+    """'haemorrhages (12 cells), hard exudates (40)' or 'no marks': what the picture shows, in words."""
+    n = marked_cells(marks, info).sum(axis=(1, 2))
+    found = [f"{info['words'][k]} ({int(c)} cells)" for k, c in zip(info["kinds"], n) if c]
+    return ", ".join(found) if found else "no marks"
 
 
 def score_photo_cam(model, x, views):
@@ -405,9 +486,12 @@ def measure_frame(path, model, bundle, calib, keep_dir=None, on_prepared=None):
             f.write(jpeg)
     if on_prepared is not None:
         on_prepared(img)
-    cam = None
+    cam = marks = None
     t1 = time.perf_counter()
-    if getattr(model, "cam", False):                   # heat-map model: the map comes out of the same pass
+    if getattr(model, "marks", False):                 # lesion-marks model: heat map and marks from the same pass
+        views, feats, cam, marks = score_photo_marks(model, to_input(img, bundle["size"]), bundle["views"])
+        cam = cam if model.cam else None               # no heat-map file in the bundle: no colour scale, no map
+    elif getattr(model, "cam", False):                 # heat-map model: the map comes out of the same pass
         views, feats, cam = score_photo_cam(model, to_input(img, bundle["size"]), bundle["views"])
     else:
         views, feats = score_photo(model, to_input(img, bundle["size"]), bundle["views"])
@@ -419,6 +503,8 @@ def measure_frame(path, model, bundle, calib, keep_dir=None, on_prepared=None):
            "seconds": time.perf_counter() - t0, "timing": timing}
     if cam is not None:
         out["cam"] = cam
+    if marks is not None:
+        out["marks"] = marks
     return out
 
 
@@ -648,28 +734,45 @@ def cmd_screen(args):
         raise SystemExit(f"{args.out} already holds answers; use a new --out for each session.")
     site, bundle = load_site(args.site)
     calib = load_calib(args.calib) if args.calib else site["calib"]
-    model = open_heat_model(bundle, args.threads) if getattr(args, "heatmaps", False) else None
-    if getattr(args, "heatmaps", False) and model is None:
+    want_heat, want_marks = getattr(args, "heatmaps", False), getattr(args, "marks", False)
+    model = None
+    if want_marks:                                     # the marks model also carries the heat map
+        model = open_marks_model(bundle, args.threads)
+        if model is None:
+            raise SystemExit(f"--marks: the bundle {bundle['folder']} has no lesion-marks file; add one with "
+                             f"rig/pi_bundle.py marks (or leave out --marks).")
+    elif want_heat:
+        model = open_heat_model(bundle, args.threads)
+    if want_heat and not getattr(model, "cam", False):
         raise SystemExit(f"--heatmaps: the bundle {bundle['folder']} has no heat-map file; add one with "
                          f"rig/pi_bundle.py heatmap (or leave out --heatmaps).")
     model = model or open_model(bundle, args.threads)
     keep = os.path.join(args.out, "processed")
     os.makedirs(keep, exist_ok=True)
-    heat_dir = os.path.join(args.out, "heatmaps")
-    if model is not None and getattr(model, "cam", False):
-        os.makedirs(heat_dir, exist_ok=True)
+    heat_dir, marks_dir = os.path.join(args.out, "heatmaps"), os.path.join(args.out, "marks")
+    for wanted, folder in ((want_heat, heat_dir), (want_marks, marks_dir)):
+        if wanted:
+            os.makedirs(folder, exist_ok=True)
     measured, failed = [], []
     for f in list_images(args.frames):
         try:
             r = measure_frame(os.path.join(args.frames, f), model, bundle, calib, keep)
             measured.append(r)
-            if "cam" in r:                             # the photo as the model read it, with its heat map
+            if want_heat or want_marks:                # the photo as the model read it, with its heat map / marks
                 photo = Image.open(os.path.join(keep, r["frame"] + ".jpg")).convert("RGB")
-                heat_picture(photo, r["cam"], model).save(os.path.join(heat_dir, r["frame"] + ".png"))
+                if want_heat:
+                    heat_picture(photo, r["cam"], model).save(os.path.join(heat_dir, r["frame"] + ".png"))
+                if want_marks:
+                    marks_picture(photo, r["marks"], model.marks_info).save(os.path.join(marks_dir, r["frame"] + ".png"))
         except Exception as e:
             failed.append(f"{f}: {e}")
             print(f"  FAILED {f}: {e}")
     rows = answer_rows(measured, bundle, site)
+    if want_marks:                                     # a visual aid: no answer depends on it
+        print("Lesion marks (pictures in " + marks_dir + "; a bench demo's visual aid, not a finding):")
+        for r, m in zip(rows, measured):
+            if r["answer"] != "retake":
+                print(f"  {r['frame']}: {marks_words(m['marks'], model.marks_info)}")
     pairs = pair_up(rows, {r["frame"]: r["views"] for r in measured}, bundle.get("both_eyes"))
     finish(rows, args.out, args.site)
     print(summary(rows) + (f"; {len(failed)} files could not be read" if failed else ""))
@@ -717,7 +820,40 @@ def cmd_bench(args):
     for k in BENCH_STEPS:
         print(f"  {k:<15}{med[k]:7.3f} s  {med[k] / total:5.0%}  {BENCH_WORDS[k]}")
     print(f"  {'total':<15}{total:7.3f} s         (the camera's shot and the screen are not in this)")
+    if getattr(args, "also", None):
+        med["also"] = bench_other(args.also, model, files, args, site, bundle)
     return med
+
+
+def bench_other(path, model, files, args, site, bundle):
+    """
+    `bench --also other.onnx`: another copy of the network (e.g. an 8-bit one) next to the bundle's, on the same
+    prepared photos: median seconds of each, and how far its scores are from the bundle's (in the units the cutoff
+    is in). Answers nothing and changes nothing: it only says whether the other file would be worth packing.
+    """
+    other = OnnxModel(path, args.threads)
+    mean, sd = bundle["scale"]
+    t_ours, t_other, diff, side = [], [], [], []
+    for i, f in enumerate(files):
+        frame = Image.open(os.path.join(args.frames, f))
+        x = to_input(prepare(frame, site["calib"], bundle["prep"])[0], bundle["size"])
+        t0 = time.perf_counter()
+        a, _ = score_photo(model, x, bundle["views"])
+        t1 = time.perf_counter()
+        b, _ = score_photo(other, x, bundle["views"])
+        t2 = time.perf_counter()
+        if i:                                              # frame 0 = warm-up for both files
+            a, b = (a.mean() - mean) / sd, (b.mean() - mean) / sd
+            t_ours.append(t1 - t0)
+            t_other.append(t2 - t1)
+            diff.append(abs(a - b))
+            side.append((a >= site["cutoff"]) == (b >= site["cutoff"]))
+    out = {"model": float(np.median(t_ours)), "other": float(np.median(t_other)),
+           "max_score_diff": float(np.max(diff)), "same_side": int(np.sum(side)), "n": len(side)}
+    print(f"\n--also {os.path.basename(path)}: model step {out['other']:.3f} s against {out['model']:.3f} s "
+          f"({out['model'] / max(out['other'], 1e-9):.2f}x); score differs by at most {out['max_score_diff']:.3f} "
+          f"(cutoff units), same side of the cutoff on {out['same_side']}/{out['n']} photos")
+    return out
 
 
 def next_free(frames_dir, pid):
@@ -812,10 +948,19 @@ class PretendModel:
     = a fixed random projection of an 8x8 thumbnail. Same call signature as OnnxModel. cam=True: with_cam() also
     gives a pretend heat map, how dark each 1/8 x 1/8 patch is (8 x 8 grid)."""
 
-    def __init__(self, dim=16, seed=0, cam=False):
+    def __init__(self, dim=16, seed=0, cam=False, marks=False):
         self.proj = np.random.default_rng(seed).normal(0, 1, (3 * 8 * 8, dim))
         self.cam = cam
         self.heat = {"scale": 0.5, "floor": 0.3} if cam else None
+        self.marks = marks                                  # pretend lesion maps: "dark cells" and "bright cells"
+        self.marks_info = {"kinds": ["HE", "EX"], "cutoffs": [0.0, 0.0],
+                           "words": heat_overlay.MARK_WORDS} if marks else None
+
+    def with_marks(self, x):
+        n, _, s, _ = x.shape
+        score, feats, cam = self.with_cam(x)
+        grey = x.mean(axis=1).reshape(n, s // 4, 4, s // 4, 4).mean(axis=(2, 4))
+        return score, feats, cam, np.stack([20 * (0.35 - grey), 20 * (grey - 0.65)], axis=1).astype(np.float32)
 
     def with_cam(self, x):
         n, _, s, _ = x.shape
@@ -1005,6 +1150,36 @@ def _checks():
             results["screen --heatmaps: same answers and scores, one heat-map picture per frame"] = (
                 [(r["answer"], r["score"]) for r in rows_h] == [(r["answer"], r["score"]) for r in rows]
                 and len(pics) == 13 and Image.open(os.path.join(out_h, "heatmaps", pics[0])).size == (128, 128))
+            # lesion marks: the same answers again, one marks picture per frame, the kinds named in words
+            global open_marks_model
+            real_marks = open_marks_model
+            open_marks_model = lambda bundle, threads=None: PretendModel(cam=True, marks=True)      # noqa: E731
+            try:
+                out_m = os.path.join(tmp, "session_marks")
+                with redirect_stdout(io.StringIO()) as said_m:
+                    cmd_screen(argparse.Namespace(site=ns.out, frames=frames, out=out_m, calib=None, threads=None,
+                                                  marks=True, heatmaps=True))
+            finally:
+                open_marks_model = real_marks
+            with open(os.path.join(out_m, "answers.csv")) as fh:
+                rows_m = list(csv.DictReader(fh))
+            results["screen --marks: same answers and scores, one marks picture (and heat map) per frame"] = (
+                [(r["answer"], r["score"]) for r in rows_m] == [(r["answer"], r["score"]) for r in rows]
+                and len(os.listdir(os.path.join(out_m, "marks"))) == 13
+                and len(os.listdir(os.path.join(out_m, "heatmaps"))) == 13 and "Lesion marks" in said_m.getvalue())
+            lg = np.full((2, 4, 4), -1.0)
+            lg[0, 1, 1:3] = 2.0
+            info_m = {"kinds": ["HE", "EX"], "cutoffs": [0.0, 0.0], "words": heat_overlay.MARK_WORDS}
+            results["marks: cells at the validation cutoffs, named in words"] = (
+                marked_cells(lg, info_m).sum() == 2 and marks_words(lg, info_m) == "haemorrhages (2 cells)"
+                and marks_words(-np.ones((2, 4, 4)), info_m) == "no marks")
+            try:
+                with redirect_stdout(io.StringIO()):
+                    cmd_screen(argparse.Namespace(site=ns.out, frames=frames, out=os.path.join(tmp, "s_nomarks"),
+                                                  calib=None, threads=None, marks=True))
+                results["screen --marks refuses a bundle without a marks file"] = False
+            except SystemExit:
+                results["screen --marks refuses a bundle without a marks file"] = True
             try:
                 with redirect_stdout(io.StringIO()):
                     cmd_screen(argparse.Namespace(site=ns.out, frames=frames, out=os.path.join(tmp, "s_noheat"),
@@ -1097,6 +1272,16 @@ def _checks():
                 tb = cmd_bench(argparse.Namespace(site=ns.out, frames=frames, n=3, threads=None))
             results["bench: seconds per step (load, crop, preprocess, jpeg, model, picture checks, gate + answer)"] = (
                 list(tb) == BENCH_STEPS and all(v >= 0 for v in tb.values()) and tb["preprocess"] > 0)
+            global OnnxModel
+            real_onnx = OnnxModel
+            OnnxModel = lambda path, threads=None: PretendModel()                       # noqa: E731
+            try:
+                with redirect_stdout(io.StringIO()):
+                    tb2 = cmd_bench(argparse.Namespace(site=ns.out, frames=frames, n=3, threads=None, also="x.onnx"))
+            finally:
+                OnnxModel = real_onnx
+            results["bench --also: a second copy of the network timed and compared on the same photos"] = (
+                tb2["also"]["n"] == 3 and tb2["also"]["same_side"] == 3 and tb2["also"]["max_score_diff"] == 0)
         finally:
             open_model = real_open
     return results
@@ -1130,6 +1315,9 @@ def main():
     c.add_argument("--frames", required=True)
     c.add_argument("--out", required=True, help="new folder for this session (answers.csv, processed/)")
     c.add_argument("--calib", default=None, help="default: the calibration used at set-up")
+    c.add_argument("--marks", action="store_true",
+                   help="also <out>/marks/<frame>.png: lesions ringed by kind (needs the bundle's marks file, "
+                        "rig/pi_bundle.py marks); the answers are unchanged")
     c.add_argument("--heatmaps", action="store_true",
                    help="also <out>/heatmaps/<frame>.png: where the model looked (needs the bundle's heat-map file, "
                         "rig/pi_bundle.py heatmap; same answers, no extra model run)")
@@ -1150,6 +1338,8 @@ def main():
     bn.add_argument("--site", required=True)
     bn.add_argument("--frames", required=True, help="saved frames, e.g. the set-up frames")
     bn.add_argument("--n", type=int, default=10, help="frames to time, after one warm-up frame")
+    bn.add_argument("--also", default=None, help="another .onnx copy of the network (e.g. 8-bit) to time and "
+                                                 "compare on the same photos")
     for p in (s, c, lv, bn):
         p.add_argument("--threads", type=int, default=None, help="ONNX Runtime threads (default: all cores)")
     sub.add_parser("check", help="CPU checks without PyTorch or a model file")

@@ -36,15 +36,25 @@ import numpy as np
 from PIL import Image, ImageFilter
 
 
-def crop_black_border(img, threshold=10):
-    """Remove the dark frame around the eye by finding where pixels are bright."""
+def black_border_box(img, threshold=10):
+    """The box (left, top, right, bottom) around every pixel brighter than `threshold`, or None for a
+    fully black image. Separate from the crop so lesion_head.py can cut a photo's lesion masks with
+    exactly the box its photo was cut with."""
     gray = np.asarray(img.convert("L"))
     mask = gray > threshold                      # True wherever there's eye, not background
-    if not mask.any():                           # fully black image (bad photo): leave as-is
-        return img
+    if not mask.any():
+        return None
     rows = np.where(mask.any(axis=1))[0]
     cols = np.where(mask.any(axis=0))[0]
-    return img.crop((cols[0], rows[0], cols[-1] + 1, rows[-1] + 1))
+    return int(cols[0]), int(rows[0]), int(cols[-1]) + 1, int(rows[-1]) + 1
+
+
+def crop_black_border(img, threshold=10):
+    """Remove the dark frame around the eye by finding where pixels are bright."""
+    box = black_border_box(img, threshold)
+    if box is None:                              # fully black image (bad photo): leave as-is
+        return img
+    return img.crop(box)
 
 
 def pad_to_square(img):

@@ -108,6 +108,40 @@ def overlay(photo, cam, scale, max_alpha=0.7, gamma=0.8, floor=None):
     return Image.fromarray(mixed.clip(0, 255).round().astype(np.uint8))
 
 
+# Lesion marks (lesion_head.py; the Pi draws them from the bundle's marks file). One colour per kind, chosen to stand
+# out on the grey-green processed photos and from each other.
+MARK_COLOURS = {"MA": (0, 230, 255), "HE": (255, 60, 60), "EX": (255, 225, 0), "SE": (255, 120, 255)}
+MARK_WORDS = {"MA": "microaneurysms", "HE": "haemorrhages", "EX": "hard exudates", "SE": "soft exudates"}
+
+
+def dilate(t):
+    """Each True cell also covers its 8 neighbours (t: (..., H, W) bool)."""
+    p = np.pad(t, [(0, 0)] * (t.ndim - 2) + [(1, 1), (1, 1)])
+    h, w = t.shape[-2:]
+    out = np.zeros_like(t)
+    for dy in range(3):
+        for dx in range(3):
+            out |= p[..., dy:dy + h, dx:dx + w]
+    return out
+
+
+def mark_rings(photo, cells, kinds, scale=1):
+    """
+    A processed photo (PIL) with each kind's marked cells (K, G, G bool, in `kinds` order) ringed in its colour.
+    The ring is drawn one cell AROUND the marked cells, never on top of them, so the lesion itself stays visible.
+    """
+    img = photo.convert("RGB")
+    if scale != 1:
+        img = img.resize((img.width * scale, img.height * scale), Image.Resampling.BILINEAR)
+    a = np.asarray(img).copy()
+    f = a.shape[0] // cells.shape[-1]
+    for j, kind in enumerate(kinds):
+        c = np.asarray(cells[j]).astype(bool)
+        ring = dilate(dilate(c)) & ~dilate(c)
+        a[np.kron(ring, np.ones((f, f), dtype=bool))] = MARK_COLOURS[kind]
+    return Image.fromarray(a)
+
+
 def legend(width, height=6):
     """A small horizontal colour bar (PIL RGB), low heat on the left, for captions and the device screen."""
     row = colours(np.linspace(0, 1, width))
@@ -146,6 +180,14 @@ def checks():
           and np.isclose(heat_of(weak, None, floor=1.0).max(), 0.05))
     check("fixed scale: a weak map stays faint", np.abs(np.asarray(overlay(photo, np.full((2, 2), 0.05), 1.0),
                                                                    dtype=float) - 100).max() < 15)
+    cells = np.zeros((2, 16, 16), dtype=bool)
+    cells[0, 8, 8] = True
+    ringed = np.asarray(mark_rings(photo, cells, ["HE", "EX"]))
+    changed = (ringed != 100).any(axis=2)
+    check("lesion marks: a ring in the kind's colour around the cell, the cell itself and the rest untouched",
+          tuple(ringed[8 * 4 - 6, 8 * 4]) == MARK_COLOURS["HE"] and not changed[28:40, 28:40].any()
+          and changed.sum() == (25 - 9) * 16 and np.array_equal(np.asarray(mark_rings(photo, cells[1:], ["EX"])),
+                                                              np.asarray(photo)))
     return ok
 
 
