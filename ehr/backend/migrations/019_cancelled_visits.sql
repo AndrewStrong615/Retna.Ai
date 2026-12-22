@@ -12,18 +12,13 @@ ALTER TABLE encounters ADD CONSTRAINT encounters_status_check
     ELSE cancelled_at IS NULL AND cancelled_by IS NULL AND cancel_reason IS NULL END);
 
 -- 1. The encounter row: only an open visit is cancelled (006 already refuses signed ones), and it stays as it is. Not while
---    it holds images (they would be locked unread: remove them, or finish the visit) or while it is being recorded.
+--    it is being recorded.
 CREATE FUNCTION encounter_cancel_rules() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF OLD.status = 'cancelled' THEN
     RAISE EXCEPTION 'this visit was cancelled: it cannot be reopened or changed' USING ERRCODE = 'check_violation';
   END IF;
   IF NEW.status = 'cancelled' THEN
-    IF EXISTS (SELECT 1 FROM imaging_instances i JOIN imaging_studies s USING (study_id)
-               WHERE s.encounter_id = NEW.encounter_id AND i.status IN ('uploading', 'stored')) THEN
-      RAISE EXCEPTION 'this visit has images: remove them first if they are not this patient''s, or finish and sign the visit'
-        USING ERRCODE = 'check_violation';
-    END IF;
     IF EXISTS (SELECT 1 FROM ambient_sessions WHERE encounter_id = NEW.encounter_id AND state IN ('recording', 'paused')) THEN
       RAISE EXCEPTION 'this visit is being recorded: stop the recording first' USING ERRCODE = 'check_violation';
     END IF;
@@ -53,13 +48,38 @@ END $$;
 -- a_: before the tables' other BEFORE triggers (alphabetical), so the answer names the real reason
 CREATE TRIGGER a_not_cancelled BEFORE INSERT OR UPDATE ON clinical_findings FOR EACH ROW EXECUTE FUNCTION encounter_not_cancelled();
 CREATE TRIGGER a_not_cancelled BEFORE INSERT OR UPDATE ON prescriptions FOR EACH ROW EXECUTE FUNCTION encounter_not_cancelled();
-CREATE TRIGGER a_not_cancelled BEFORE INSERT OR UPDATE ON imaging_studies FOR EACH ROW EXECUTE FUNCTION encounter_not_cancelled();
+CREATE TRIGGER a_not_cancelled BEFORE INSERT ON imaging_studies FOR EACH ROW EXECUTE FUNCTION encounter_not_cancelled();
 CREATE TRIGGER a_not_cancelled BEFORE INSERT ON notes FOR EACH ROW EXECUTE FUNCTION encounter_not_cancelled();
 CREATE TRIGGER a_not_cancelled BEFORE INSERT ON physician_drafts FOR EACH ROW EXECUTE FUNCTION encounter_not_cancelled();
 CREATE TRIGGER a_not_cancelled BEFORE INSERT ON ambient_sessions FOR EACH ROW EXECUTE FUNCTION encounter_not_cancelled();
 CREATE TRIGGER a_not_cancelled BEFORE INSERT ON imaging_instances FOR EACH ROW EXECUTE FUNCTION encounter_not_cancelled();
 
--- 3. A stopped recording's transcript is erased with the cancellation, as it is with a signature (016).
+-- 3. Images belong to the patient, not to the mistake: a study that ever had one is filed under the patient without a visit,
+--    where it can still be read, added to or removed. Only a cancellation may take a study off its visit (rest as 014).
+CREATE OR REPLACE FUNCTION imaging_study_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF (NEW.patient_id, NEW.clinic_id, NEW.created_by, NEW.created_at, NEW.kind)
+     IS DISTINCT FROM (OLD.patient_id, OLD.clinic_id, OLD.created_by, OLD.created_at, OLD.kind)
+     OR (NEW.encounter_id IS DISTINCT FROM OLD.encounter_id AND NOT (NEW.encounter_id IS NULL
+         AND EXISTS (SELECT 1 FROM encounters WHERE encounter_id = OLD.encounter_id AND status = 'cancelled')))
+     OR (OLD.study_instance_uid IS NOT NULL AND NEW.study_instance_uid IS DISTINCT FROM OLD.study_instance_uid)
+     OR (OLD.accession_number IS NOT NULL AND NEW.accession_number IS DISTINCT FROM OLD.accession_number)
+     OR (OLD.eye <> 'unknown' AND NEW.eye IS DISTINCT FROM OLD.eye) THEN
+    RAISE EXCEPTION 'an imaging study''s patient, visit, type, eye and identifiers cannot be changed'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE FUNCTION encounter_cancel_keeps_images() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE imaging_studies s SET encounter_id = NULL, provenance = provenance || jsonb_build_object('cancelled_visit', NEW.encounter_id)
+   WHERE s.encounter_id = NEW.encounter_id AND EXISTS (SELECT 1 FROM imaging_instances i WHERE i.study_id = s.study_id);
+  RETURN NULL;
+END $$;
+CREATE TRIGGER encounter_cancel_keeps_images AFTER UPDATE OF status ON encounters
+  FOR EACH ROW WHEN (NEW.status = 'cancelled') EXECUTE FUNCTION encounter_cancel_keeps_images();
+
+-- 4. A stopped recording's transcript is erased with the cancellation, as it is with a signature (016).
 ALTER TABLE ambient_sessions DROP CONSTRAINT ambient_sessions_end_reason_check;
 ALTER TABLE ambient_sessions ADD CONSTRAINT ambient_sessions_end_reason_check
   CHECK (end_reason IN ('discarded', 'withdrawn', 'signed', 'expired', 'cancelled'));
@@ -71,3 +91,24 @@ BEGIN
 END $$;
 CREATE TRIGGER encounter_cancel_closes_ambient AFTER UPDATE OF status ON encounters
   FOR EACH ROW WHEN (NEW.status = 'cancelled') EXECUTE FUNCTION encounter_cancel_closes_ambient();
+
+-- 5. Consent withdrawn after the cancellation still erases the draft made from the recording: it was never signed (as 016,
+--    whose exception is for signed notes only).
+CREATE OR REPLACE FUNCTION ambient_redact_draft(p_encounter uuid, p_version integer, p_content jsonb) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF p_content->>'redacted' IS DISTINCT FROM 'true' THEN
+    RAISE EXCEPTION 'redacted content must be marked redacted' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NOT EXISTS (
+      SELECT 1 FROM ambient_finalizations fz JOIN ambient_sessions s USING (session_id)
+        JOIN encounters e ON e.encounter_id = fz.encounter_id
+       WHERE fz.encounter_id = p_encounter AND fz.note_version = p_version
+         AND fz.clinic_id = current_clinic() AND (s.state IN ('discarded', 'withdrawn') OR s.end_reason = 'cancelled')
+         AND e.status IN ('queued', 'in-progress', 'cancelled')) THEN
+    RETURN false;
+  END IF;
+  UPDATE notes SET transcript = '', content = p_content
+   WHERE encounter_id = p_encounter AND version = p_version AND kind = 'ai_draft';
+  RETURN true;
+END $$;

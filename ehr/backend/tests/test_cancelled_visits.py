@@ -7,7 +7,7 @@ import psycopg
 import pytest
 
 from app import storage
-from tests.test_imaging import PNG
+from tests.test_imaging import PNG, png
 from tests.test_integrity import TEXT, h, new_visit, owner_rows, queue, sign  # noqa: F401
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 from tests.test_unsigned_visits import backdate, unsigned
@@ -171,22 +171,29 @@ def test_a_prescription_racing_the_cancellation_is_refused(env, h):
     assert not owner_rows(env, "SELECT 1 FROM prescriptions WHERE encounter_id = %s", eid)
 
 
-def test_a_visit_with_images_is_finished_not_cancelled(env, h, tmp_path):
+def test_images_stay_with_the_patient(env, h, tmp_path):
+    """A duplicate visit's photo is the patient's: it is filed without a visit and can still be read, added to or removed."""
     c = env["client"]
     storage.use(storage.LocalStorage(tmp_path))
     try:
-        eid, _ = empty_visit(c, h)
-        sid = c.post(f"/encounters/{eid}/imaging", headers=h["technician"], json={"kind": "fundus_photo", "eye": "OD"}).json()["study_id"]
-        photo = lambda: c.post(f"/imaging/{sid}/instances?eye=OD", headers={**h["technician"], "Content-Type": "image/png"}, content=PNG)
-        img = photo()
+        eid, pid = empty_visit(c, h)
+        order = lambda: c.post(f"/encounters/{eid}/imaging", headers=h["technician"], json={"kind": "fundus_photo", "eye": "OD"}).json()["study_id"]
+        photo = lambda sid, data=PNG: c.post(f"/imaging/{sid}/instances?eye=OD", headers={**h["technician"], "Content-Type": "image/png"}, content=data)
+        taken, never = order(), order()
+        img = photo(taken)
         assert img.status_code == 201, img.text
-        r = cancel(c, h, eid, seen=["an imaging order"])
-        assert r.status_code == 409 and "has images" in r.text and status(env, eid) == "queued"
+        with pytest.raises(psycopg.errors.CheckViolation):           # on an open visit a study stays where it is
+            owner_rows(env, "UPDATE imaging_studies SET encounter_id = NULL WHERE study_id = %s RETURNING 1", taken)
+        has = cancel(c, h, eid).json()["detail"]["has"]
+        assert has == ["an imaging order", "images"]
+        assert cancel(c, h, eid, seen=has).status_code == 200
+        got = {s["study_id"]: s for s in c.get(f"/patients/{pid}/imaging", headers=h["provider"]).json()["studies"]}
+        assert got[taken]["encounter_id"] is None and got[taken]["provenance"]["cancelled_visit"] == eid
+        assert got[never]["encounter_id"] == eid and photo(never).status_code == 409     # an order nobody carried out ends
+        assert c.put(f"/imaging/{taken}", headers=h["provider"], json={"interpretation": "clear media", "image_revision": got[taken]["image_revision"]}).status_code == 200
+        assert photo(taken, png(9)).status_code == 201
         iid = img.json()["instances"][0]["instance_id"]
         assert c.post(f"/imaging/instances/{iid}/remove", headers=h["provider"], json={"reason": "wrong patient"}).status_code == 200
-        assert cancel(c, h, eid, seen=["an imaging order"]).status_code == 200
-        assert photo().status_code == 409
-        assert not owner_rows(env, "SELECT 1 FROM tasks WHERE encounter_id = %s AND status = 'open'", eid)
     finally:
         storage.use(None)
 
@@ -204,3 +211,20 @@ def test_a_recording_is_stopped_first_and_its_transcript_is_erased(env, h, monke
     row = owner_rows(env, "SELECT state, snapshot, end_reason FROM ambient_sessions WHERE session_id = %s", sid)[0]
     assert (row["state"], row["snapshot"], row["end_reason"]) == ("closed", None, "cancelled")
     assert start(c, h["provider"], eid).status_code == 409
+
+
+@pytest.mark.parametrize("before", ["withdraw-consent", "discard", None])
+def test_consent_withdrawn_after_the_cancellation_erases_the_draft(env, h, monkeypatch, before):
+    from tests.test_ambient_ehr import KEY, act, finalize, session
+    monkeypatch.setenv("AMBIENT_ENABLED", "1"); monkeypatch.setenv("AMBIENT_SNAPSHOT_KEY", KEY)
+    c = env["client"]
+    eid, sid = session(c, h)
+    assert finalize(c, h["provider"], sid).status_code == 201
+    if before:
+        assert act(c, h["provider"], sid, before).status_code == 200
+    note = lambda: owner_rows(env, "SELECT transcript, content FROM notes WHERE encounter_id = %s", eid)[0]
+    assert bool(note()["transcript"]) is (before is None)
+    assert cancel(c, h, eid, seen=cancel(c, h, eid).json()["detail"]["has"]).status_code == 200
+    r = act(c, h["provider"], sid, "withdraw-consent")
+    assert r.status_code == 200, r.text
+    assert note()["transcript"] == "" and note()["content"]["redacted"] is True

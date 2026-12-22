@@ -532,8 +532,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   from the visit date, not a late signature. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.
   Cancelled visits (2026-12-22, migration 019): `POST /encounters/{id}/cancel` (the visit's physician, reason required) sets
   status 'cancelled': final, off every list, kept in the chart, never signed or billed; nothing can be added (triggers
-  `a_not_cancelled`). 409 `has_content` names what the visit holds until the physician has seen it (`seen`). Refused with
-  stored images or a running recording. A checked-in booking goes back to 'scheduled'. New code that asks "is this visit
+  `a_not_cancelled`). 409 `has_content` names what the visit holds until the physician has seen it (`seen`). Refused during a
+  running recording. Studies with images move to the patient (no visit); consent withdrawn later still erases the draft. A checked-in booking goes back to 'scheduled'. New code that asks "is this visit
   open?" should test for 'queued'/'in-progress', not for "not signed". `components/CancelVisit.tsx`, `tests/test_cancelled_visits.py`.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.

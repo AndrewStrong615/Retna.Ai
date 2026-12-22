@@ -461,7 +461,7 @@ def _chart(conn, patient_id, queue_role=None):
                 "SELECT * FROM prior_auths WHERE patient_id = %s ORDER BY created_at DESC"), "auth_id"),
             "prescriptions": lambda: audit.read(conn, "prescriptions", q(
                 "SELECT r.* FROM prescriptions r JOIN encounters e USING (encounter_id, clinic_id) "
-                "WHERE e.patient_id = %s AND e.status <> 'cancelled' ORDER BY r.created_at DESC"), "rx_id"),   # never handed out
+                "WHERE e.patient_id = %s AND e.status <> 'cancelled' ORDER BY r.created_at DESC"), "rx_id"),   # those are void
             "imaging": lambda: audit.read(conn, "imaging_studies", q(
                 "SELECT * FROM imaging_studies WHERE patient_id = %s "
                 "ORDER BY coalesce(study_at, study_local AT TIME ZONE 'UTC', created_at) DESC"), "study_id"),
@@ -1108,8 +1108,8 @@ class CancelIn(BaseModel):
 def cancel_encounter(encounter_id: UUID, body: CancelIn, user=Depends(auth.require_role("provider")), conn=conn_for):
     """A visit opened by mistake (wrong patient, duplicate, nobody seen): off every list, kept in the chart with the reason.
     Final. If it already holds anything, 409 `has_content` names it and nothing changes until the physician has seen that
-    list (`seen`), so what someone else entered meanwhile is never cancelled unseen. The database refuses a visit with
-    images or a running recording (migration 019)."""
+    list (`seen`), so what someone else entered meanwhile is never cancelled unseen. Images stay with the patient, filed
+    without a visit; a running recording must be stopped first (both in migration 019)."""
     e = _own_open_encounter(conn, encounter_id, user)   # locks the row: nothing can be added from here
     audit.read(conn, "patients", [e], "patient_id")
     has = [r["what"] for r in conn.execute(
@@ -1117,6 +1117,8 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, user=Depends(auth.requi
         "UNION ALL SELECT 'a draft note' WHERE EXISTS (SELECT 1 FROM notes WHERE encounter_id = %(e)s) "
         "UNION ALL SELECT 'a glasses or contact lens prescription' WHERE EXISTS (SELECT 1 FROM prescriptions WHERE encounter_id = %(e)s) "
         "UNION ALL SELECT 'an imaging order' WHERE EXISTS (SELECT 1 FROM imaging_studies WHERE encounter_id = %(e)s) "
+        "UNION ALL SELECT 'images' WHERE EXISTS (SELECT 1 FROM imaging_instances JOIN imaging_studies USING (study_id) "
+        "  WHERE encounter_id = %(e)s AND status IN ('uploading', 'stored')) "
         "UNION ALL SELECT 'a recorded conversation' WHERE EXISTS (SELECT 1 FROM ambient_sessions WHERE encounter_id = %(e)s "
         "  AND state = 'stopped')", {"e": encounter_id}).fetchall()]
     if set(has) - set(body.seen):
@@ -1126,8 +1128,6 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, user=Depends(auth.requi
     # The booking it came from is open again: the front desk checks the patient in anew, or says what became of it.
     back = conn.execute("UPDATE appointments SET status = 'scheduled', encounter_id = NULL WHERE encounter_id = %s "
                         "AND status = 'checked-in' RETURNING appointment_id", (encounter_id,)).fetchall()
-    conn.execute("UPDATE tasks SET status = 'cancelled', resolution = 'the visit was cancelled', done_at = now(), done_by = %s "
-                 "WHERE encounter_id = %s AND status = 'open'", (user["sub"], encounter_id))
     return {"status": "cancelled", "appointment_reopened": bool(back)}
 
 
