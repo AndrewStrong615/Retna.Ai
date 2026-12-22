@@ -31,6 +31,7 @@ CORRECTABLE = ("review", "rejected", "error", "denied", "paid")
 SIDES = ("RT", "LT", "50", "E1", "E2", "E3", "E4")   # E1-E4: which eyelid
 LATE_ANSWER = [f"Late answer to a replaced claim: {x}" for x in ("paid", "denied", "taken back")]   # titles of tasks made by /remit
 ASK_PAYER = "Ask the payer about the earlier claim"   # made when a claim is closed, ended by /remit
+NO_INSURER = "no insurance on file: add it to the patient's chart, or bill the patient"   # web/app/claims/page.tsx looks for it
 ASK = "Confirm codes for a corrected claim"   # title of the provider's task (also in web/app/tasks/page.tsx)
 
 
@@ -124,6 +125,12 @@ def insurer_unasked(conn, claim) -> str | None:
     return now if claim["frequency_code"] != "8" and now != claim["chart_payer_id"] else None
 
 
+def no_insurer(conn, claim) -> bool:
+    """Neither this claim nor the patient's chart names an insurer: there is nobody to send it to."""
+    return not claim["payer_id"] and not conn.execute("SELECT payer_key(insurance_payer_id) AS x FROM patients JOIN encounters USING (patient_id, clinic_id) "
+                                                      "WHERE encounter_id = %s", (claim["encounter_id"],)).fetchone()["x"]
+
+
 def _open_elsewhere(versions, payer) -> str | None:
     """Other insurers that got a claim for this visit and have not decided it: they may still pay."""
     return " and ".join(dict.fromkeys(v["payer_id"] for v in _standing(versions) if not _same_insurer(v, payer) and not v["posted_at"]
@@ -191,15 +198,18 @@ def get_claim(claim_id: UUID, conn=conn_for):
 
 def _self_pay(conn, claim, versions) -> dict | None:
     """What the patient would owe if this visit were billed to them, or None when it may not be. Only a visit no insurer has
-    seen: what a patient owes after a denial is a matter of the clinic's contract with that insurer, not of its fees."""
-    if claim["superseded_at"] or claim["closed_at"] or claim["frequency_code"] == "8" or any(v["clearinghouse_status"] not in ("review", "rejected") for v in versions):
+    decided: what a patient owes after a denial is a matter of the clinic's contract with that insurer, not of its fees."""
+    if claim["superseded_at"] or claim["closed_at"] or claim["clearinghouse_status"] not in ("review", "rejected", "error") \
+            or any(_processed(v) or v["payer_claim_number"] or v["original_ref"] for v in versions):
         return None
     try:
         fees = coding.resource(claim["date_of_service"])["fees"]
     except LookupError:
         fees = {}
     off = conn.execute("SELECT self_pay_discount AS x FROM clinics WHERE clinic_id = current_clinic()").fetchone()["x"]
-    return {"charges": claim["total_charges"], "discount": off, "no_fee": [c["code"] for c in claim["cpt_codes"] if not fees.get(c["code"])],
+    # may have arrived, and nobody decided it: a person must ask first, or the insurer pays as well
+    unsure = any(v["clearinghouse_status"] in ("error", "submitted", "accepted") and (v["last_attempt_at"] or v["submitted_at"]) for v in versions)
+    return {"unsure": unsure, "charges": claim["total_charges"], "discount": off, "no_fee": [c["code"] for c in claim["cpt_codes"] if not fees.get(c["code"])],
             "amount": ((claim["total_charges"] or Decimal(0)) * (100 - off) / 100).quantize(Decimal("0.01"), ROUND_HALF_UP),
             "insurer": conn.execute("SELECT coalesce(payer_key(insurance_payer_id), 'member ' || nullif(btrim(insurance_member_id), '')) AS x FROM patients WHERE patient_id = %s", (claim["patient_id"],)).fetchone()["x"]}
 
@@ -290,6 +300,8 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     lines = [c.model_dump() for c in body.cpt_codes]
     reasons = ["corrected claim: approve before it is sent"] + b.ncci_flags + \
         list(dict.fromkeys(scribe.claim_warnings(b, old["dos"])))
+    if no_insurer(conn, {**old, "payer_id": payer}):
+        reasons.append(NO_INSURER)
     if moved:
         reasons.append(f"goes to {payer}; the claim before it went to {old['payer_id']}")
     reasons += _unknown_insurer([old, *versions] if ref else [], insurers)
@@ -371,6 +383,7 @@ class BillPatientIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: required_text(3, 500)
     amount: Decimal                       # the amount the biller was shown: a changed discount or claim is never billed unseen
+    not_on_file: bool = False             # "I asked: neither the clearinghouse nor an insurer has a claim for this visit"
     not_insured: bool = False             # "the insurer on the chart does not cover this visit, or the patient asked not to use it"
 
 
@@ -384,7 +397,7 @@ def bill_patient(claim_id: UUID, body: BillPatientIn, user=Depends(auth.require_
         raise HTTPException(404, "claim not found")
     bill = _self_pay(conn, c, _versions(conn, c["encounter_id"]))
     if not bill:
-        raise HTTPException(409, "only a visit that no insurer has received a claim for can be billed to the patient; reload the list")
+        raise HTTPException(409, "only a visit that no insurer has decided, or is deciding, can be billed to the patient; reload the list")
     waiting = unsigned_codes(conn, c)
     if waiting:
         raise HTTPException(409, f"waiting for the physician: {', '.join(waiting)} goes beyond what they signed or confirmed")
@@ -392,12 +405,14 @@ def bill_patient(claim_id: UUID, body: BillPatientIn, user=Depends(auth.require_
         raise HTTPException(409, f"the clinic's fee list has no price for {', '.join(bill['no_fee']) or 'this visit'}")
     if bill["insurer"] and not body.not_insured:
         raise HTTPException(409, f"the patient's chart names an insurer ({bill['insurer']}): confirm that it does not cover this visit, or that the patient asked not to use it")
+    if bill["unsure"] and not body.not_on_file:
+        raise HTTPException(409, "a claim for this visit may have been received: ask the clearinghouse or insurer first, then confirm it is not on file")
     if body.amount != bill["amount"]:
         raise HTTPException(409, f"the patient would owe {bill['amount']}, not {body.amount}: reload the claim")
     new = conn.execute("UPDATE billing_claims SET closed_at = now(), closed_by = %s, closed_reason = %s, self_pay_amount = %s WHERE claim_id = %s RETURNING *",
                        (user["sub"], body.reason, bill["amount"], claim_id)).fetchone()
     close_tasks(conn, user, c["encounter_id"], "visit billed to the patient")
-    audit.event(conn, "AMEND", "billing_claims", claim_id, {"self_pay": str(bill["amount"]), "discount": bill["discount"], "insurer_on_chart": bool(bill["insurer"])})
+    audit.event(conn, "AMEND", "billing_claims", claim_id, {"self_pay": str(bill["amount"]), "discount": bill["discount"], "insurer_on_chart": bool(bill["insurer"]), "not_on_file": body.not_on_file})
     return new
 
 

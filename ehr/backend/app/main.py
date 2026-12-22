@@ -512,7 +512,7 @@ def _chart(conn, patient_id, queue_role=None):
                 "task_id"),
             "claims": lambda: audit.read(conn, "billing_claims", q(
                 "SELECT b.claim_id, b.encounter_id, b.cpt_codes, b.total_charges, b.clearinghouse_status, b.paid_amount, "
-                "b.denial_code, b.environment, b.created_at, b.superseded_at, b.closed_at, b.replaces_claim_id FROM billing_claims b JOIN encounters e "
+                "b.denial_code, b.environment, b.created_at, b.superseded_at, b.closed_at, b.self_pay_amount, b.replaces_claim_id FROM billing_claims b JOIN encounters e "
                 "USING (encounter_id, clinic_id) WHERE e.patient_id = %s ORDER BY b.created_at DESC"), "claim_id")}
 
 
@@ -1368,7 +1368,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         ([f"codes changed at signing from the reviewed draft (added {', '.join(changed['added']) or 'none'}; removed "
           f"{', '.join(changed['removed']) or 'none'}): ask the physician if they look wrong"]
          if changed["added"] or changed["removed"] else []) + \
-        (["no insurance on file: add it to the patient's chart, or bill the patient"] if not insured else
+        ([claims_mod.NO_INSURER] if not insured else
          [f"insurance was not active when checked on {cover['day']}: update it before sending, or the payer may refuse"]
          if cover and cover["active"] is False else []) + \
         ([] if auto["auto_submit_clean_claims"] else ["clinic policy: every claim reviewed"])
@@ -1628,9 +1628,8 @@ def approve_claim(claim_id: UUID, background: BackgroundTasks, user=Depends(auth
     now = c and claims_mod.insurer_unasked(conn, c)
     if now:
         raise HTTPException(409, f"this claim is addressed to {c['payer_id']}, but the patient's insurer is now {now}: correct it again and choose which one it goes to")
-    if c and not c["payer_id"] and not conn.execute("SELECT payer_key(insurance_payer_id) AS x FROM patients JOIN encounters USING (patient_id, clinic_id) "
-                                                    "WHERE encounter_id = %s", (c["encounter_id"],)).fetchone()["x"]:
-        raise HTTPException(409, "the patient has no insurance on file: add it to the patient's chart, or bill the patient")
+    if c and claims_mod.no_insurer(conn, c):
+        raise HTTPException(409, claims_mod.NO_INSURER)
     waiting = claims_mod.unsigned_codes(conn, c) if c else []
     if waiting:
         raise HTTPException(409, f"waiting for the physician: {', '.join(waiting)} goes beyond what they signed or "
@@ -2239,11 +2238,10 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", f"Claim denied {r.denial_code or ''}".strip(),
               "NA", "biller", detail=f"{r.detail} Fix the cause (e.g. get the prior auth), then correct the claim on the Claims page.")
     if claims_mod._taken_back({**c, **out}):
-        b = conn.execute("SELECT balance, written_off FROM patient_balances WHERE patient_id = %s", (c["patient_id"],)).fetchone()
+        b = conn.execute("SELECT balance FROM patient_balances WHERE patient_id = %s", (c["patient_id"],)).fetchone()
         if b["balance"] < 0:
             _task(conn, c["patient_id"], c["encounter_id"], "claim-review", "Patient may be due money back", None, "biller",
-                  detail=f"The payer took the claim back. The patient's account is now {-b['balance']} more than settled." +
-                         (f" {b['written_off']} of it was written off, not paid: take the write-off back before returning any money." if b["written_off"] else ""))
+                  detail=f"The payer took the claim back. The patient has now paid {-b['balance']} more than they owe.")
     return out
 
 
@@ -2256,6 +2254,8 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
     now = c and claims_mod.insurer_unasked(conn, c)
     if now:
         raise HTTPException(409, f"this claim went to {c['payer_id']}, but the patient's insurer is now {now}: correct the claim and choose which one it goes to")
+    if c and claims_mod.no_insurer(conn, c):
+        raise HTTPException(409, claims_mod.NO_INSURER)
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', "
                      "attempts = 0, next_attempt_at = now(), last_error = NULL "   # a person's resubmit: full retries again
                      "WHERE claim_id = %s AND clearinghouse_status IN ('rejected', 'error') AND superseded_at IS NULL AND closed_at IS NULL "

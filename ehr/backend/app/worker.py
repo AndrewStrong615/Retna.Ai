@@ -115,6 +115,13 @@ def process(clinic_id, claim_id, house=None):
             return "error"
         if c["clearinghouse_status"] not in ("pending", "queued") or not c["due"]:
             return None
+        if not c["insurance_payer_id"]:   # taken off the chart after signing, or a claim from before migration 037
+            to = "error" if c["last_attempt_at"] else "review"
+            why = "Not sent: no insurance on file. Add it to the patient's chart, or bill the patient."
+            conn.execute("UPDATE billing_claims SET clearinghouse_status = %s, status_detail = %s WHERE claim_id = %s", (to, why, claim_id))
+            _event(conn, claim_id, c["clearinghouse_status"], to, c["attempts"], failure="no insurer")
+            _task(conn, c, "Claim not sent: no insurance on file", why)
+            return to
         # the last check before sending, asked after CLAIM_SQL has the lock: the payer's answer may just have been recorded
         if conn.execute("SELECT claim_outdated(b) AS x FROM billing_claims b WHERE claim_id = %s", (claim_id,)).fetchone()["x"] \
                 or c["paid_amount"] is not None:   # decided, then resent before migration 017

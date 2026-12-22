@@ -368,17 +368,18 @@ function medAsk(on: Row[], plan: { line: Row; old: Row | null }[], text: string,
 }
 
 // ---- workflow helpers ----
+const NO_INSURER = "no insurance on file: add it to the patient's chart, or bill the patient";
 const rules = (db: Db): Row => db.meta?.rules ?? { writeoff_limit: "50.00", self_pay_discount: 0 };
 function account(db: Db, pid: string) {   // as the views of migration 023: each visit's newest paid claim, less what came in
   const visits = db.encounters.filter((e) => e.patient_id === pid).flatMap((e) => {
     const c = db.claims.find((x) => x.encounter_id === e.encounter_id && (x.clearinghouse_status === "paid" || (x.self_pay_amount && !x.superseded_at)));   // newest first
-    return c ? [{ encounter_id: e.encounter_id, claim_id: c.claim_id, date_of_service: e.date_of_service, share: c.self_pay_amount ?? c.patient_responsibility ?? 0, self_pay: !!c.self_pay_amount, posted_at: c.posted_at ?? c.closed_at ?? c.created_at }] : [];
+    return c ? [{ encounter_id: e.encounter_id, claim_id: c.claim_id, date_of_service: e.date_of_service, share: c.self_pay_amount ?? c.patient_responsibility ?? 0, self_pay: !!c.self_pay_amount, written_off: ((db.payments ?? []).filter((x) => x.for_claim === c.claim_id).reduce((n, x) => n + Math.round(Number(x.amount) * 100), 0) / 100).toFixed(2), posted_at: c.posted_at ?? c.closed_at ?? c.created_at }] : [];
   });
-  const payments = (db.payments ?? []).filter((x) => x.patient_id === pid).reverse().map((x): Row => ({ ...x, voided: db.payments!.some((v) => v.voids === x.payment_id) }));
+  const payments = (db.payments ?? []).filter((x) => x.patient_id === pid).reverse().map((x): Row => ({ ...x, voided: db.payments!.some((v) => v.voids === x.payment_id), lapsed: !!x.for_claim && !visits.some((v) => v.claim_id === x.for_claim) }));
   const cents = (xs: any[]) => xs.reduce((n, x) => n + Math.round(Number(x) * 100), 0);
-  const owed = cents(visits.map((v) => v.share)), sumOf = (w: boolean) => cents(payments.filter((x) => (x.method === "writeoff") === w).map((x) => x.amount)), received = sumOf(false), written = sumOf(true);
+  const owed = cents(visits.map((v) => v.share)), received = cents(payments.filter((x) => x.method !== "writeoff").map((x) => x.amount)), written = cents(visits.map((v) => v.written_off));
   let sum = 0, since: string | null = null;
-  for (const v of [...visits].sort((a, b) => a.posted_at.localeCompare(b.posted_at))) if ((sum += cents([v.share])) > received + written) { since = v.posted_at.slice(0, 10); break; }
+  for (const v of [...visits].sort((a, b) => a.posted_at.localeCompare(b.posted_at))) if ((sum += cents([v.share]) - cents([v.written_off])) > received) { since = v.posted_at.slice(0, 10); break; }
   return { patient_id: pid, balance: ((owed - received - written) / 100).toFixed(2), written_off: (written / 100).toFixed(2), owed: (owed / 100).toFixed(2), received: (received / 100).toFixed(2), owed_since: since, visits, payments };
 }
 function checkIn(db: Db, a: Row) {
@@ -501,10 +502,12 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     need(role, "biller", "admin"); pat(p[1]);
     const all = (db.payments ??= []), a = account(db, p[1]), most = Number(rules(db).writeoff_limit), had = all.find((x) => x.payment_id === body.payment_id);
     if (had) return had;
-    const given = a.payments.filter((x) => x.kind === "writeoff" && !x.voided).reduce((n, x) => n + Number(x.amount), 0);
+    const given = a.payments.filter((x) => x.kind === "writeoff" && !x.voided && !x.lapsed).reduce((n, x) => n + Number(x.amount), 0);
+    const v = a.visits.find((x) => x.claim_id === body.claim_id) ?? fail("visit not found", 404);
+    if (Number(body.amount) > Number(v.share) - Number(v.written_off)) fail("more than this visit still costs the patient cannot be written off; reload the page", 409);
     if (Number(body.amount) > Number(a.balance)) fail("more than the patient owes now cannot be written off", 409);
     if (role !== "admin" && given + Number(body.amount) > most) fail(`an administrator must write this off: a biller may write off $${most.toFixed(2)} per patient in a year, and $${given.toFixed(2)} is used`, 409);
-    const row = { payment_id: body.payment_id, patient_id: p[1], kind: "writeoff", amount: Number(body.amount).toFixed(2), method: "writeoff", note: body.reason, voids: null, taken_by_name: USERS.find((u) => u.role === role)!.full_name, taken_at: now() };
+    const row = { payment_id: body.payment_id, patient_id: p[1], kind: "writeoff", amount: Number(body.amount).toFixed(2), method: "writeoff", for_claim: body.claim_id, note: body.reason, voids: null, taken_by_name: USERS.find((u) => u.role === role)!.full_name, taken_at: now() };
     all.push(row); return done(row);
   }
   if ((p[0] === "patients" && p[2] === "payments") || (p[0] === "payments" && p[2] === "void")) {
@@ -514,7 +517,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (old && all.some((x) => x.voids === old.payment_id)) fail("this payment was already voided", 409);
     if (old?.kind === "writeoff") need(role, "biller", "admin");
     if (old?.kind !== "writeoff" && Number(account(db, pid).received) + amount < 0) fail("more would go back than the patient has paid", 409);
-    const row = { payment_id: body.payment_id, patient_id: pid, kind: old ? "void" : body.kind, amount: amount.toFixed(2), method: old?.method ?? body.method, note: body.reason ?? body.note,
+    const row = { payment_id: body.payment_id, patient_id: pid, kind: old ? "void" : body.kind, amount: amount.toFixed(2), method: old?.method ?? body.method, for_claim: old?.for_claim ?? null, note: body.reason ?? body.note,
       voids: old?.payment_id ?? null, taken_by_name: USERS.find((u) => u.role === role)!.full_name, taken_at: now() };
     all.push(row); return done(row);
   }
@@ -764,7 +767,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     } else task(db, pid, p[1], "follow-up", "No return interval in the signed plan", null, "frontdesk", null,
       "The signed note names no follow-up interval. Check the plan; book a return visit if one is expected, otherwise close with 'none needed per plan'.");
     const cover = [...db.eligibility].reverse().find((x) => x.patient_id === pid);
-    const b = body.billing, reasons = [...b.ncci_flags, ...(!pat(pid).insurance_payer_id ? ["no insurance on file: add it to the patient's chart, or bill the patient"] : cover?.active === false ? [`insurance was not active when checked on ${ymd(new Date(cover.checked_at))}: update it before sending, or the payer may refuse`] : [])];
+    const b = body.billing, reasons = [...b.ncci_flags, ...(!pat(pid).insurance_payer_id ? [NO_INSURER] : cover?.active === false ? [`insurance was not active when checked on ${ymd(new Date(cover.checked_at))}: update it before sending, or the payer may refuse`] : [])];
     const claim = { claim_id: uid(), encounter_id: p[1], total_charges: total(b).toFixed(2), cpt_codes: [b.visit_code, ...b.procedures, ...b.diagnostics], icd10_codes: b.icd10_codes,
       clearinghouse_status: reasons.length ? "review" : "queued", review_reasons: reasons, clearinghouse_ref: null, status_detail: null, created_at: now(), created: Date.now(),
       environment: "test", coding_version: "demo-2026.1 (demo subset, not authoritative)" };
@@ -875,8 +878,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const paidOne = ["review", "rejected", "denied", "paid"].includes(live.clearinghouse_status) && !(live.frequency_code === "8" && live.clearinghouse_status === "review" && !live.closed_at)
       ? standing.find((x) => x.clearinghouse_status === "paid") : undefined;
     const off = rules(db).self_pay_discount, pt = pat(enc(c.encounter_id).patient_id);
-    const selfPay = !c.superseded_at && !c.closed_at && c.frequency_code !== "8" && all.every((x) => ["review", "rejected"].includes(x.clearinghouse_status))
-      ? { charges: c.total_charges, discount: off, no_fee: [], amount: (Math.round(Number(c.total_charges) * (100 - off)) / 100).toFixed(2), insurer: pt.insurance_payer_id ?? pt.insurance_member_id ?? null } : null;
+    const selfPay = !c.superseded_at && !c.closed_at && c.frequency_code !== "8" && ["review", "rejected", "error"].includes(c.clearinghouse_status) && all.every((x) => x.paid_amount == null && x.clearinghouse_status !== "denied" && !x.payer_claim_number && !x.original_ref)
+      ? { unsure: false, charges: c.total_charges, discount: off, no_fee: [], amount: (Math.round(Number(c.total_charges) * (100 - off)) / 100).toFixed(2), insurer: pt.insurance_payer_id || pt.insurance_member_id || null } : null;
     if (p.length === 2) return { ...c, self_pay: selfPay, insurers: [], insurer_changed: false, voidable: paidOne ? [{ payer_id: null, payer_number: paidOne.payer_claim_number, paid_amount: paidOne.paid_amount }] : [], waiting_for_confirmation: unsigned(c), confirmed_codes: vouched(c), claim_codes: keys(c), payer_number: cancelled(c) ? null : c.payer_claim_number ?? c.original_ref, cancelled: cancelled(c), payer_processed: standing.some((x) => x.paid_amount != null), auth_on_file: null, versions: all.map((x) => ({ ...x, cancelled: cancelled(x) })).reverse() };
     if (c.superseded_at) fail("this claim was already replaced by a corrected one; reload the list", 409);
     if (p[2] === "answer") {
@@ -897,7 +900,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       const ref = body.payer_claim_number ?? (cancelled(c) ? null : c.payer_claim_number ?? c.original_ref) ?? null;
       const n: Row = { claim_id: uid(), encounter_id: c.encounter_id, cpt_codes: body.cpt_codes, icd10_codes: body.icd10_codes,
         total_charges: body.cpt_codes.reduce((s: number, l: Row) => s + (FEES[l.code] ?? 0), 0).toFixed(2), clearinghouse_status: "review",
-        review_reasons: ["corrected claim: approve before it is sent"], correction_reason: body.reason, replaces_claim_id: c.claim_id, corrected_by_name: "demo biller",
+        review_reasons: ["corrected claim: approve before it is sent", ...(pt.insurance_payer_id ? [] : [NO_INSURER])], correction_reason: body.reason, replaces_claim_id: c.claim_id, corrected_by_name: "demo biller",
         frequency_code: ref ? "7" : "1", original_ref: ref, prior_auth_number: body.prior_auth_number, clearinghouse_ref: null, status_detail: null,
         created_at: now(), created: Date.now(), environment: "test", coding_version: c.coding_version };
       c.superseded_at = now(); db.claims.unshift(n);
@@ -935,7 +938,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (c.closed_at) fail("this claim was closed; correct it to bill it again", 409);
     if (p[2] === "approve") {
       if (c.clearinghouse_status !== "review") fail("claim not waiting for review", 409);
-      if (!pt.insurance_payer_id) fail("the patient has no insurance on file: add it to the patient's chart, or bill the patient", 409);
+      if (!pt.insurance_payer_id) fail(NO_INSURER, 409);
       if (unsigned(c).length) fail(`waiting for the physician: ${unsigned(c).join(", ")} is not in the signed note's codes`, 409);
       Object.assign(c, { clearinghouse_status: "queued", approved_by: me.sub, created: Date.now(), next_attempt_at: now() });
       closeTasks();
@@ -945,6 +948,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       Object.assign(c, { clearinghouse_status: "paid", paid_amount: paid.toFixed(2), patient_responsibility: pr.toFixed(2), posted_at: now(), payer_claim_number: "DEMO-PCN-" + c.claim_id.slice(0, 8).toUpperCase(), status_detail: c.frequency_code === "8" ? "stub 835: claim taken back, the earlier payment is reversed" : "stub 835: not a real payment" });
     } else if (p[2] === "resubmit") {
       if (!["rejected", "error"].includes(c.clearinghouse_status)) fail("only a rejected or failed (error) claim can be resubmitted as it is; correct a denied one", 409);
+      if (!pt.insurance_payer_id) fail(NO_INSURER, 409);
       Object.assign(c, { clearinghouse_status: "queued", created: Date.now(), next_attempt_at: now() });
     }
     return done(c);

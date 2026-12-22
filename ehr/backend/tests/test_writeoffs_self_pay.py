@@ -6,10 +6,13 @@ import uuid
 import psycopg
 import pytest
 
+from app import clearinghouse, worker
+
 from tests.test_claim_corrections import body_of, correct
 from tests.test_integrity import clean_claim, h, new_visit, owner_rows, queue, sign  # noqa: F401
 from tests.test_patient_payments import account, listed, owing, pay  # noqa: F401
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
+from tests.test_unanswered_claims import put, remit
 
 
 @pytest.fixture(autouse=True)
@@ -20,6 +23,7 @@ def rules(env, h):
 
 
 def forgive(env, h, pid, amount, who="biller", **body):
+    body.setdefault("claim_id", account(env, h, pid)["visits"][0]["claim_id"])
     return env["client"].post(f"/patients/{pid}/write-offs", headers=h[who],
                               json={"payment_id": str(uuid.uuid4()), "amount": amount, "reason": "hardship", **body})
 
@@ -81,11 +85,11 @@ def test_two_write_offs_at_once_cannot_pass_the_limit(env, h, owing, rules):
 
 
 def test_the_database_itself_refuses_a_front_desk_write_off(env, owing):
-    pid, _, _ = owing
+    pid, _, claim = owing
     with psycopg.connect(env["owner"]) as conn, pytest.raises(psycopg.errors.CheckViolation, match="biller or an administrator"):
-        conn.execute("INSERT INTO patient_payments (payment_id, clinic_id, patient_id, kind, amount, method, note, taken_by) SELECT gen_random_uuid(), "
-                     "p.clinic_id, patient_id, 'writeoff', 5, 'writeoff', 'because', u.user_id FROM patients p JOIN users u USING (clinic_id) "
-                     "WHERE patient_id = %s AND role = 'frontdesk' LIMIT 1", (pid,))
+        conn.execute("INSERT INTO patient_payments (payment_id, clinic_id, patient_id, kind, amount, method, note, for_claim, taken_by) SELECT gen_random_uuid(), "
+                     "p.clinic_id, patient_id, 'writeoff', 5, 'writeoff', 'because', %s, u.user_id FROM patients p JOIN users u USING (clinic_id) "
+                     "WHERE patient_id = %s AND role = 'frontdesk' LIMIT 1", (claim["claim_id"], pid))
 
 
 def test_a_lost_answer_sent_again_is_one_write_off(env, h, owing):
@@ -159,7 +163,53 @@ def test_a_visit_an_insurer_has_seen_is_never_billed_at_full_fees(env, h, owing)
     _, _, claim = owing                                                                                      # paid
     assert bill(env, h, claim["claim_id"], claim["total_charges"], not_insured=True).status_code == 409
     eid, sent = clean_claim(env, h)
-    for status in ("submitted", "denied", "error"):
+    for status in ("submitted", "denied"):
         with psycopg.connect(env["owner"]) as conn:
             conn.execute("UPDATE billing_claims SET clearinghouse_status = %s, submitted_at = now() WHERE claim_id = %s", (status, sent["claim_id"]))
         assert bill(env, h, sent["claim_id"], sent["total_charges"], not_insured=True).status_code == 409, status
+
+
+def test_a_write_off_ends_with_the_charge_it_forgave(env, h, uninsured, tmp_path):
+    """Otherwise the insurer's later share, or another visit's, would be swallowed by it and never asked for."""
+    pid, _, claim = uninsured
+    assert bill(env, h, claim["claim_id"], claim["total_charges"]).status_code == 200
+    assert forgive(env, h, pid, 40).status_code == 201
+    env["client"].patch(f"/patients/{pid}", headers=h["frontdesk"], json={"insurance_payer_id": "DEMO1", "insurance_member_id": "M5"})
+    new = correct(env, h, claim["claim_id"], **body_of(claim)).json()
+    a = account(env, h, pid)
+    assert float(a["balance"]) == 0 and listed(env, h, pid) is None and a["payments"][0]["lapsed"]           # no credit nobody paid
+    assert env["client"].post(f"/claims/{new['claim_id']}/approve", headers=h["biller"]).status_code == 200
+    assert worker.process(new["clinic_id"], new["claim_id"], clearinghouse.StubClearinghouse(tmp_path)) == "accepted"
+    assert remit(env, h, new["claim_id"]).status_code == 200
+    put(env, new["claim_id"], "patient_responsibility = 40")
+    assert float(listed(env, h, pid)["balance"]) == 40
+    assert forgive(env, h, pid, 40).status_code == 201 and listed(env, h, pid) is None                       # the old one does not use up the limit
+
+
+def test_without_an_insurer_nothing_is_sent_or_resent(env, h, tmp_path):
+    c = env["client"]
+    eid, claim = clean_claim(env, h)
+    pid = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["patient_id"]
+    c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"insurance_payer_id": "", "insurance_member_id": ""})
+    assert worker.process(claim["clinic_id"], claim["claim_id"], clearinghouse.StubClearinghouse(tmp_path)) == "review"
+    assert not list(tmp_path.glob("*.837"))
+    assert owner_rows(env, "SELECT 1 FROM tasks WHERE encounter_id = %s AND title LIKE 'Claim not sent: no insurance%%' AND status = 'open'", eid)
+    put(env, claim["claim_id"], "clearinghouse_status = 'rejected'")
+    assert c.post(f"/claims/{claim['claim_id']}/resubmit", headers=h["biller"]).status_code == 409
+    assert bill(env, h, claim["claim_id"], claim["total_charges"]).status_code == 200
+
+
+def test_a_failed_claim_is_billed_to_the_patient_once_someone_asked(env, h, uninsured):
+    pid, _, claim = uninsured
+    put(env, claim["claim_id"], "clearinghouse_status = 'error', last_attempt_at = now()")
+    new = correct(env, h, claim["claim_id"], **body_of(claim), not_on_file=True).json()
+    assert any("no insurance on file" in x for x in new["review_reasons"])
+    r = bill(env, h, new["claim_id"], new["total_charges"])
+    assert r.status_code == 409 and "ask the clearinghouse" in r.text
+    assert bill(env, h, new["claim_id"], new["total_charges"], not_on_file=True).status_code == 200
+
+
+def test_a_claim_the_payer_once_decided_is_not_billed_to_the_patient(env, h, uninsured):
+    _, _, claim = uninsured
+    put(env, claim["claim_id"], "clearinghouse_status = 'rejected', paid_amount = 0")
+    assert bill(env, h, claim["claim_id"], claim["total_charges"]).status_code == 409

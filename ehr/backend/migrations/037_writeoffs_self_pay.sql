@@ -7,17 +7,22 @@ ALTER TABLE clinics
 GRANT UPDATE (writeoff_limit, self_pay_discount) ON clinics TO ehr_app;
 
 -- A write-off is a row of the same append-only ledger. method = 'writeoff' marks it AND its void (which repeats the method),
--- so money and forgiveness are never added together: a refund cannot pay out what was only forgiven.
+-- so money and forgiveness are never added together: a refund cannot pay out what was only forgiven. It forgives one visit's
+-- charge as it stands (for_claim). When a corrected claim replaces that charge it no longer counts: otherwise it would become a
+-- credit nobody paid, and quietly swallow the next visit's share.
 ALTER TABLE patient_payments
+  ADD COLUMN for_claim uuid REFERENCES billing_claims,
+  ADD CONSTRAINT writeoff_names_the_charge CHECK ((method = 'writeoff') = (for_claim IS NOT NULL)),
   DROP CONSTRAINT patient_payments_kind_check, DROP CONSTRAINT patient_payments_method_check,
   ADD CONSTRAINT patient_payments_kind_check CHECK (kind IN ('payment', 'refund', 'void', 'writeoff')),
   ADD CONSTRAINT patient_payments_method_check CHECK (method IN ('cash', 'card', 'check', 'other', 'writeoff')),
   ADD CONSTRAINT writeoff_is_no_money CHECK (kind = 'void' OR (kind = 'writeoff') = (method = 'writeoff')),
   ADD CONSTRAINT writeoff_lowers CHECK (kind <> 'writeoff' OR amount > 0);
+CREATE INDEX writeoffs_by_claim ON patient_payments (for_claim) WHERE for_claim IS NOT NULL;
 
 -- A visit billed to the patient: its claim is closed unsent, with what the patient owes for it.
 ALTER TABLE billing_claims ADD COLUMN self_pay_amount numeric(10, 2) CHECK (self_pay_amount > 0),
-  ADD CONSTRAINT self_pay_is_closed CHECK (self_pay_amount IS NULL OR (closed_at IS NOT NULL AND clearinghouse_status IN ('review', 'rejected')));
+  ADD CONSTRAINT self_pay_is_closed CHECK (self_pay_amount IS NULL OR (closed_at IS NOT NULL AND clearinghouse_status IN ('review', 'rejected', 'error')));
 
 CREATE FUNCTION self_pay_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -32,7 +37,8 @@ CREATE TRIGGER self_pay_fixed BEFORE UPDATE ON billing_claims FOR EACH ROW EXECU
 CREATE OR REPLACE VIEW visit_shares WITH (security_invoker = true) AS
   SELECT DISTINCT ON (e.patient_id, b.encounter_id) b.encounter_id, b.claim_id, e.patient_id, e.date_of_service,
          coalesce(b.self_pay_amount, b.patient_responsibility) AS share, coalesce(b.posted_at, b.closed_at) AS posted_at,
-         b.self_pay_amount IS NOT NULL AS self_pay
+         b.self_pay_amount IS NOT NULL AS self_pay,
+         (SELECT coalesce(sum(w.amount), 0) FROM patient_payments w WHERE w.for_claim = b.claim_id) AS written_off
   FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id)
   WHERE (b.self_pay_amount IS NOT NULL AND b.superseded_at IS NULL)
      OR (b.clearinghouse_status = 'paid' AND b.patient_responsibility IS NOT NULL AND b.frequency_code <> '8'
@@ -40,17 +46,15 @@ CREATE OR REPLACE VIEW visit_shares WITH (security_invoker = true) AS
              THEN NOT claim_cancelled(b) ELSE true END)
   ORDER BY e.patient_id, b.encounter_id, b.created_at DESC;
 
--- as in 023; received is money only
+-- as in 023; received is money only, and only a write-off of a charge that still stands counts
 CREATE OR REPLACE VIEW patient_balances WITH (security_invoker = true) AS
-  SELECT p.patient_id, s.owed - r.received - r.written_off AS balance, s.owed, r.received,
-         (SELECT min(posted_at)::date FROM (SELECT posted_at, sum(share) OVER (ORDER BY posted_at, encounter_id) AS so_far
-            FROM visit_shares v WHERE v.patient_id = p.patient_id) o WHERE so_far > r.received + r.written_off) AS owed_since,
-         r.written_off
+  SELECT p.patient_id, s.owed - r.received - s.written_off AS balance, s.owed, r.received,
+         (SELECT min(posted_at)::date FROM (SELECT posted_at, sum(share - written_off) OVER (ORDER BY posted_at, encounter_id) AS so_far
+            FROM visit_shares v WHERE v.patient_id = p.patient_id) o WHERE so_far > r.received) AS owed_since,
+         s.written_off
   FROM patients p,
-       LATERAL (SELECT coalesce(sum(share), 0) AS owed FROM visit_shares v WHERE v.patient_id = p.patient_id) s,
-       LATERAL (SELECT coalesce(sum(amount) FILTER (WHERE method <> 'writeoff'), 0) AS received,
-                       coalesce(sum(amount) FILTER (WHERE method = 'writeoff'), 0) AS written_off
-                FROM patient_payments y WHERE y.patient_id = p.patient_id) r;
+       LATERAL (SELECT coalesce(sum(share), 0) AS owed, coalesce(sum(written_off), 0) AS written_off FROM visit_shares v WHERE v.patient_id = p.patient_id) s,
+       LATERAL (SELECT coalesce(sum(amount), 0) AS received FROM patient_payments y WHERE y.patient_id = p.patient_id AND method <> 'writeoff') r;
 
 CREATE OR REPLACE FUNCTION patient_payment_rules() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
@@ -63,7 +67,7 @@ BEGIN
   END IF;
   PERFORM 1 FROM patients WHERE patient_id = NEW.patient_id FOR UPDATE;   -- one at a time per patient: the sums below hold
   IF NEW.voids IS NOT NULL AND NOT EXISTS (SELECT 1 FROM patient_payments p WHERE p.payment_id = NEW.voids
-      AND p.patient_id = NEW.patient_id AND p.amount = -NEW.amount AND p.method = NEW.method AND p.kind <> 'void') THEN
+      AND p.patient_id = NEW.patient_id AND p.amount = -NEW.amount AND p.method = NEW.method AND p.for_claim IS NOT DISTINCT FROM NEW.for_claim AND p.kind <> 'void') THEN
     RAISE EXCEPTION 'a void cancels exactly one payment or refund of the same patient' USING ERRCODE = 'check_violation';
   END IF;
   IF NEW.amount + (SELECT coalesce(sum(amount), 0) FROM patient_payments
@@ -77,12 +81,15 @@ BEGIN
     END IF;
   END IF;
   IF NEW.kind = 'writeoff' THEN
+    IF NOT EXISTS (SELECT 1 FROM visit_shares v WHERE v.claim_id = NEW.for_claim AND v.patient_id = NEW.patient_id AND NEW.amount <= v.share - v.written_off) THEN
+      RAISE EXCEPTION 'more than this visit still costs the patient cannot be written off; reload the page' USING ERRCODE = 'check_violation';
+    END IF;
     IF NEW.amount > (SELECT balance FROM patient_balances WHERE patient_id = NEW.patient_id) THEN
       RAISE EXCEPTION 'more than the patient owes now cannot be written off' USING ERRCODE = 'check_violation';
     END IF;
     SELECT writeoff_limit INTO most FROM clinics WHERE clinic_id = NEW.clinic_id;
     SELECT coalesce(sum(amount), 0) INTO given FROM patient_payments p WHERE patient_id = NEW.patient_id AND kind = 'writeoff'
-      AND taken_at > now() - interval '365 days' AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = p.payment_id);
+      AND for_claim IN (SELECT claim_id FROM visit_shares v WHERE v.patient_id = NEW.patient_id) AND taken_at > now() - interval '365 days' AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = p.payment_id);
     IF who <> 'admin' AND given + NEW.amount > most THEN
       RAISE EXCEPTION 'an administrator must write this off: a biller may write off $% per patient in a year, and $% is used', most, given
         USING ERRCODE = 'check_violation';

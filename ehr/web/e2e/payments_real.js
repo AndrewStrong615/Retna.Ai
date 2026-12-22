@@ -145,7 +145,7 @@ async function apiLogin(email) {
     const cr = bp.locator('tr', { hasText: last2 });
     await cr.locator('text=no insurance on file').waitFor();
     await cr.locator('button:has-text("Approve and submit")').click();
-    await bp.locator('text=the patient has no insurance on file').waitFor();
+    await bp.locator('.bad:has-text("no insurance on file")').first().waitFor();
     await cr.locator('button:has-text("Bill the patient")').click();
     const sp = bp.locator('[data-testid=self-pay-form]');
     await sp.getByLabel('Why').fill('Patient has no insurance');
