@@ -393,7 +393,8 @@ def _same_measure(a, b) -> bool:
     try:
         return abs(float(a) - float(b)) < 1e-9
     except (TypeError, ValueError):
-        return _norm(str(a)) == _norm(str(b))
+        # vision on file may say more than the line: "20/25 -2" (letters missed), "CF 3 FT"
+        return _norm(str(b)) in {_norm(str(a)), _norm((str(a).split() or [""])[0])}
 
 
 # Claude's orders carry no field. An order of the whole patient (or of glasses) has no eye to state, but only when every word of it is one of
