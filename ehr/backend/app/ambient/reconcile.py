@@ -389,12 +389,28 @@ def _contradictions(B: Builder):
                     field=f"symptom.{name}", facts=fs)
 
 
+ACUITY = re.compile(r"(20/\d+|[a-z][a-z -]*?[a-z])\s*([-+]\s*\d|(?:at |@ ?)?\d+ ?(?:ft|feet|foot|m)\.?)?", re.I)
+
+
+def _acuity(v: str) -> tuple[str, str]:
+    """('20/25', '-2'), ('CF', '3 FT'); anything that is not wholly an acuity comes back as it is."""
+    m = ACUITY.fullmatch(v)
+    if not m:
+        return v, ""
+    head = m[1] if m[1][0].isdigit() else next((c for c, rx in L.sr.LOW_VA if rx.fullmatch(m[1])), None)
+    return (head, m[2] or "") if head else (v, "")
+
+
 def _same_measure(a, b) -> bool:
     try:
         return abs(float(a) - float(b)) < 1e-9
     except (TypeError, ValueError):
-        # vision on file may say more than the line: "20/25 -2" (letters missed), "CF 3 FT"
-        return _norm(str(b)) in {_norm(str(a)), _norm((str(a).split() or [""])[0])}
+        # one acuity, written two ways: "20/25 -2" on file and "20/25" said, "HM" and "hand motion", "CF 3 FT" and "counting fingers"
+        a, b = str(a).strip(), str(b).strip()
+        if _norm(a) == _norm(b):
+            return True
+        (a, _), (b, more_b) = _acuity(a), _acuity(b)
+        return _norm(a) == _norm(b) and not more_b        # letters missed that are only in the words are news
 
 
 # Claude's orders carry no field. An order of the whole patient (or of glasses) has no eye to state, but only when every word of it is one of
@@ -415,7 +431,8 @@ def _omissions(B: Builder):
         B.issue("missing", False, "No plan was stated by the physician.", field="plan_text")
     if "follow_up" not in cats:
         B.issue("missing", False, "No follow-up interval was stated.", field="follow_up")
-    if not any(f.category in ("chief_complaint", "symptom") and f.certainty != "negated" for f in B.active()):
+    if not any(f.category in ("chief_complaint", "symptom") and f.certainty != "negated" for f in B.active()) \
+            and not B.ctx.baseline.get("chief_complaint"):       # the technician wrote it down: it is on the chart
         B.issue("missing", False, "No chief complaint or reason for the visit was heard.", field="chief_complaint")
     for f in phys:
         if f.category == "prescription" and f.temporality != "hypothetical":

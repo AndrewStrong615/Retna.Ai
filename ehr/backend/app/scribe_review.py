@@ -347,24 +347,62 @@ VA_CTX = (("sc", re.compile(r"uncorrected|without (?:correction|glasses)|unaided
           ("ph", re.compile(r"pinhole|\bph\b", re.I)))
 
 
+# Vision too poor for the letter chart, as said -> as charted. "Full to finger counting" is the visual field test, not an acuity.
+# LP is also a lumbar puncture and CF cystic fibrosis: the letters count only next to the vision or the eye.
+_VISION = r"(?:(?<=\bvision )|(?<=\bva )|(?<=\bacuity )|(?<=\beye )|(?<=\bis )|(?<=\bo[dsu] )|(?<=\bo[dsu]: )|(?<=\bright )|(?<=\bleft )|(?<=\b[sc]c )|(?<=\beye: )|(?<=\bright: )|(?<=\bleft: )|(?<=\bjust )|(?<=\bnow ))\b{0}\b(?! (?:recommended|ordered|today|tomorrow|for)\b)" \
+          r"|\b{0}\b(?= (?:vision|o[dsu]|(?:in |on )?(?:the |her |his )?(?:right|left)(?: eye)?)\b)|^\W*{0}\W*$"
+LOW_VA = (("NLP", re.compile(r"\bno light perception\b|\bnlp\b", re.I)),
+          ("LP", re.compile(r"(?<!\bno )\blight perception\b|" + _VISION.format("lp"), re.I)),
+          ("HM", re.compile(r"\bhand[- ]?(?:motions?|movements?)\b|\bhm\b", re.I)),
+          ("CF", re.compile(r"\bcount(?:ing|s)? (?:the )?fingers?\b|\bfinger[- ]counting\b|" + _VISION.format("cf"), re.I)))
+PART = re.compile(r"[,;]|\band\b|\bbut\b", re.I)
+FIELD_TEST = re.compile(r"\bfields?\b|\bconfrontation\b|\bfull to\b|\bcvf\b|\bquadrants?\b|\bperipheral\b", re.I)
+
+
+ENDS = re.compile(r"(?:right|left|o[dsu]|both)(?: eyes?)?\s*(?:$|[.,;:)]|(?:and|but|while|right|left|o[dsu]|uncorrected|corrected)\b)", re.I)
+FOLLOWS = re.compile(r"\W*(?:(?:in|on|for|from|with|the|his|her|is|vision)\W+)*", re.I)
+
+
+def low_va(text: str) -> str | None:
+    """The one chart code the words name, else None."""
+    said = {code for code, rx in LOW_VA if rx.search(text)}
+    return said.pop() if len(said) == 1 else None
+
+
 def check_va(transcript: str, baseline: dict) -> list[Item]:
+    """Each dictated acuity against the technician's. Its eye is the one named in its own part of the sentence ("20/40 right, 20/60 left"),
+    else the nearest one named before it, else after it. An eye named before it that no earlier value took is compared too: "right eye,
+    20/60 looking left" could be either, and a question too many costs one click."""
     out = []
     for s, e in sentences(transcript):
         sent = transcript[s:e]
-        for m in VA_RE.finditer(sent):
-            marks = [(p.start(), sides(p.group(0))) for p in SIDE.finditer(sent)]
+        marks = [(p.start(), sides(p.group(0))) for p in SIDE.finditer(sent)]
+        ctx = next((k for k, rx in VA_CTX if rx.search(sent)), None)
+        low = [] if FIELD_TEST.search(sent) else [(m, code) for code, rx in LOW_VA for m in rx.finditer(sent)]
+        values, taken = sorted([(m, None) for m in VA_RE.finditer(sent)] + low, key=lambda v: v[0].start()), set()
+        for m, code in values:
             before = [x for x in marks if x[0] < m.start() and m.start() - x[0] < 45]
             after = [x for x in marks if x[0] >= m.end() and x[0] - m.end() < 30]
-            pick = before[-1] if before else after[0] if after else None
-            ctx = next((k for k, rx in VA_CTX if rx.search(sent)), None)
-            for eye in (pick[1] if pick else ()):
+            nearest = before[-1] if before else after[0] if after else None
+            lo = max((c.end() for c in PART.finditer(sent, 0, m.start())), default=0)
+            hi = next((c.start() for c in PART.finditer(sent, m.end())), len(sent))
+            own_after = [x for x in after if x[0] < hi]
+            first = min(v.start() for v, _ in values if v.start() >= lo)
+            if own_after and not any(lo <= x[0] < first for x in marks):        # "20/40 right eye 20/25 left eye": the eye follows its value
+                pick = own_after[0]
+            else:
+                pick = nearest
+            picks = [pick] if pick else []
+            plainly_its = nearest is not pick and FOLLOWS.fullmatch(sent, m.end(), pick[0]) and ENDS.match(sent, pick[0])     # "20/60 left", not "20/60 worse than the left"
+            if nearest and nearest is not pick and not (nearest[0] in taken and plainly_its):
+                picks.append(nearest)
+            taken.update(x[0] for x in picks[:1])
+            said = code or f"{int(m.group(1))}/{int(m.group(2))}"
+            for eye in sorted(set().union(*(x[1] for x in picks))):
                 keys = [k for k in baseline if re.fullmatch(rf"va_(sc|cc|ph)_{eye.lower()}", k)]
                 key = f"va_{ctx}_{eye.lower()}" if ctx else keys[0] if len(keys) == 1 else None
-                if key and key in baseline:
-                    said = f"{int(m.group(1))}/{int(m.group(2))}"
-                    have = str(baseline[key]).split()[0]
-                    if said != have:
-                        out.append(("contradiction", key, f"VA {eye}: dictated {said}, technician recorded {baseline[key]}"))
+                if key and key in baseline and said != str(baseline[key]).partition(" ")[0]:
+                    out.append(("contradiction", key, f"VA {eye}: dictated {said}, technician recorded {baseline[key]}"))
     return out
 
 
