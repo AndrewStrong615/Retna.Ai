@@ -455,6 +455,16 @@ def _review_kind(i: Issue) -> str | None:
 IN_NOTE = lambda f: f.status == "active" and f.source == "physician_statement"
 
 
+LABEL = re.compile(r"^\s*(?:assessment|impression|plan)\s*:\s*", re.I)
+
+
+def _text(B, f) -> str:
+    """The words for the note or the return visit, without the heading they were dictated under. Order titles keep it: order_issues
+    finds an order's sentence by its words, and "plan" is what tells it from an exam sentence about the same test."""
+    said = events.display(B, f)
+    return LABEL.sub("", said) or said
+
+
 def _scribe_result(B: Builder, utts):
     transcript = "\n".join(u.text for u, _ in utts)
     exam, evidence = {}, []
@@ -475,13 +485,13 @@ def _scribe_result(B: Builder, utts):
         evidence = [e for e in evidence if e.field != fld]
     assess = [f for f in B.facts if f.category == "assessment" and IN_NOTE(f) and f.temporality == "current"]
     if assess:
-        exam["assessment_text"] = "; ".join(dict.fromkeys(events.display(B, f) for f in assess))
+        exam["assessment_text"] = "; ".join(dict.fromkeys(_text(B, f) for f in assess))
     plan_cats = ("order", "procedure", "prescription", "follow_up", "patient_instruction")
     plan = [f for f in B.facts if IN_NOTE(f) and not (f.certainty == "negated" and f.category in ("procedure", "order", "prescription"))
             and (f.category in plan_cats or (f.category == "medication" and f.medication
                                                                                and f.medication.action in ("stop", "change")))]
     if plan:
-        exam["plan_text"] = "; ".join(dict.fromkeys(events.display(B, f) for f in plan))
+        exam["plan_text"] = "; ".join(dict.fromkeys(_text(B, f) for f in plan))
     for k in ("assessment_text", "plan_text"):
         if k in B.ctx.physician_entered:
             exam[k] = B.ctx.physician_entered[k]
@@ -499,7 +509,7 @@ def _scribe_result(B: Builder, utts):
             meds.append(scribe.MedDraft(name=f.medication.name, eye=eye, sig=f.medication.sig or "not stated"))
     fus = [f for f in B.facts if f.category == "follow_up" and IN_NOTE(f) and f.temporality == "planned"]
     result = scribe.ScribeResult(findings=scribe.Exam(**exam), billing=_billing(B, exam), evidence=evidence,
-                                 orders=orders, medications=meds, follow_up=events.display(B, fus[-1]) if fus else None)
+                                 orders=orders, medications=meds, follow_up=_text(B, fus[-1]) if fus else None)
     return result, transcript
 
 
