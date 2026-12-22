@@ -23,7 +23,7 @@ CODE = "not_in_draft"
 I = re.I
 
 LABEL = re.compile(r"^(physician|patient|technician|nurse|family|interpreter|other|unknown):\s*", I)
-CONDITION = re.compile(r"\b(if|unless|might|may|could|would|consider|in case|whether)\b", I)
+CONDITION = re.compile(r"\b(if|unless|might|may|could|would(?! like)|(?<!\bi )would|consider|in case|whether)\b", I)
 QUESTION = re.compile(r"(?<!okay)(?<!\bok)(?<!all right)(?<!alright)(?<!sound good)\?\s*$", I)      # "Start timolol, okay?" is an instruction
 REFUSED = re.compile(r"\b(no|not|won'?t|don'?t|didn'?t|never|without|instead of|declin\w+|hold off|defer\w*)\b", I)
 PAST = re.compile(r"\b(history of|h/o|s/p|status post|previous(?:ly)?|prior|last (?:visit|time|year|week|month)|ago|back in (?:19|20|twenty)|used to|"
@@ -161,6 +161,11 @@ def _apart(a: str, b: str) -> bool:
     return bool(x and y and not x & y)
 
 
+def _services(words: str) -> set[str]:
+    """The colleagues a sentence sends the patient to: "Refer to cornea" and "order a retina consult" are two referrals."""
+    return {(m[1] or m[2] or m[3]).lower().removeprefix("vitreo")[:5] for m in sr.SENT_TO.finditer(words)}
+
+
 def _later(words: str) -> bool:
     """A test asked for at a later date, not today."""
     return bool(sr.intervals(words) or re.search(r"\bnext (?:visit|time|week|month|year)\b", words, I)) and not sr.NOW.search(words)
@@ -206,7 +211,8 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     def heard(field, missing, what, words):
         """A later sentence replaces an earlier one, unless they are two things: different eyes, or a test today and one to repeat."""
         words = " ".join(words.split())
-        out[field] = [x for x in out.get(field, []) if field != "follow_up" and (_apart(x[2], words) or field.startswith("orders") and _later(x[2]) != _later(words))] + [(missing, what, words)]
+        out[field] = [x for x in out.get(field, []) if field != "follow_up" and (_apart(x[2], words) or field == "orders[referral]" and not _services(x[2]) & _services(words) and _services(x[2])
+                       or field.startswith("orders") and _later(x[2]) != _later(words))] + [(missing, what, words)]
 
     def refused(field, clause):
         out[field] = [x for x in out.get(field, []) if _apart(x[2], clause)]      # "not in the left eye" leaves the right eye's alone
@@ -264,8 +270,11 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
                 where = filed["next"] if _later(hit) or _later(main) and any(reported(hit, m) for m in rx.finditer(hit)) else filed["orders"]
                 heard(f"orders[{n}]", not rx.search(where) and not rx.search(asked), "an order", sent)
         if any((m := REFERRAL.search(c)) and not PAST.search(c) and not REFUSED.search(c) and not NOT_MINE.search(c[:m.start()]) for c in live):
-            heard("orders[referral]", not re.search(r"refer|send|biopsy|see (?:a|the)", filed["orders"], I)
-                  and not any(sr.CONSULT.search(o.title) and set(sr.content(o.title)) & set(sr.content(sent)) for o in orders) and "referral" not in asked, "a referral", sent)
+            to = _services(sent)
+            here = [o.title for o in orders if re.search(r"refer|send|biopsy|see (?:a|the)", o.title, I) or o.kind == "referral" or sr.CONSULT.search(o.title)]
+            old = re.search(r"refer|send|biopsy|see (?:a|the)", filed["orders"], I)
+            have = any(w in t.lower() for t in [*here, *filed["orders"].split(" ; ")[len(orders):]] for w in to) if to else old or here
+            heard("orders[referral]", not have and "referral" not in asked, "a referral", sent)
         # --- procedures, done today or planned
         for k, clause in enumerate(live):
             c = sr.RED_EYE.sub(" ", clause)

@@ -63,6 +63,13 @@ def test_a_rightly_filed_eye_is_not_questioned(text, filed):
     ("Call retina about OD now. Refer to retina OS.", orders("Refer to retina", "OS", kind="referral"), "eye_mismatch"),
     ("Order OCT OD. Order OCT OS. Scratch that last one.", orders("OCT", "OD", "OS"), "eye_mismatch"),
     ("OCT OD to rule out flat PED. Order OCT OS.", orders("OCT", "OS"), "eye_mismatch"),
+    ("Order OCT macula right eye. Order OCT macula left eye. Actually only right.", orders("OCT macula", "OD", "OS"), "eye_mismatch"),
+    ("Order OCT OD. Order OCT OS. Hold off on the left.", orders("OCT", "OD", "OS"), "eye_mismatch"),
+    ("Order OCT OD. Order OCT OS. Patient declined the left.", orders("OCT", "OU"), "eye_mismatch"),
+    ("OCT OD shows fluid, repeat in 4 weeks. Order OCT OS.", orders("OCT", "OS"), "eye_mismatch"),
+    ("Retina clinic OS. Refer to retina OD.", orders("Refer to retina", "OD", kind="referral"), "eye_mismatch"),
+    ("Order OCT OD. Order OCT OS in 6 months.", orders("OCT", "OU"), "eye_mismatch"),
+    ("OCT OD normal. Order OCT OS. Repeat OCT OD.", orders("OCT", "OS"), "eye_mismatch"),
     ("Order OCT OD. If vision drops, order OCT OS.", orders("OCT", "OD", "OS"), "eye_mismatch"),
 ])
 def test_a_wrong_or_lost_eye_is_asked_about(text, filed, code):
@@ -73,7 +80,7 @@ def test_a_wrong_or_lost_eye_is_asked_about(text, filed, code):
     ("Order a retina consult OD", "referral"), ("Schedule consultation with cornea", "referral"), ("Neuro-ophthalmology consult", "referral"),
     ("Order a CBC before the cornea consult", "test"), ("Blood work per the retina consult", "test"), ("Order preferred lens OD", "test"),
     ("Order ESR CRP with rheumatology consult", "test"), ("Order labs requested by retina consult", "test"), ("Obtain retina consult report", "test"),
-    ("Cancel retina consult", "test"), ("Glaucoma consult cancelled", "test"), ("Order consult lens OD", "test"),
+    ("Cancel retina consult", "test"), ("Retina consult on file", "test"), ("Glaucoma consult cancelled", "test"), ("Order consult lens OD", "test"),
     ("Order retinal consult", "referral"), ("Consult patient about diet", "test"), ("Retina consult completed", "test"), ("Declined retina consult", "test"), ("Review retina consult", "test"),
     ("Order B-scan while awaiting retina consult", "test"), ("Order ESR CRP rheumatology consult", "test"), ("Consult cornea", "referral"), ("Schedule an urgent same day outside neuro-ophthalmology consult", "referral"),
 ])
@@ -81,3 +88,8 @@ def test_a_consult_is_a_referral_whoever_filed_it(title, kind):
     assert scribe.Order(kind="test", title=title, eye="NA").kind == kind
     if title.startswith(("Order", "Schedule")):
         assert [o.kind for o in scribe.structure(f"{title}.", {}).orders] == [kind]
+
+
+def test_eyes_swapped_between_two_orders_are_asked_about():
+    swapped = orders("OCT macula right eye", "OS") + orders("OCT macula left eye", "OD")
+    assert "eye_mismatch" in codes("Order OCT macula right eye. Order OCT macula left eye.", swapped)

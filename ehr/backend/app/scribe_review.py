@@ -520,10 +520,12 @@ def check_medications(meds, transcript: str) -> list[Item]:
 _SERVICE = (r"(?:(?:vitreo)?retinal?|corneal?|glaucoma|uveitis|neuro[\w-]*|oculoplastics?|plastics|pediatric\w*|rheumatology|neurology|endocrin\w*|dermatology|"
             r"cardiology|oncology|genetics|ent|low vision|ophthalmology|strabismus)")
 _CONSULT = (rf"(?:(?:an?|the|urgent|stat|same|day|routine|outside|new|formal|second|specialist|{_SERVICE}) ){{0,6}}consult(?:ation)?s?\b"
-            r"(?!'s| (?:back|patient|completed|done|cancel\w*|declined|deferred|not|labs?|lens|reports?|notes?|letters?|records?|results?|recommend\w*))")
-ASK_CONSULT = (rf"(?:(?:\b(?:order|schedule|get|obtain|arrange|request|place|set up|book|needs?|refer(?:ral)? for|recommend|like|want|arrange for|get (?:her|him|them)|plan:?) ){_CONSULT}"
+            r"(?!'s| (?:back|patient|completed|done|cancel\w*|declined|deferred|not|labs?|lens|forms?|paperwork|oct|received|reports?|notes?|letters?|records?|results?|recommend\w*))")
+ASK_CONSULT = (rf"(?:(?:\b(?:order|schedule|get|obtain|arrange|request|place|set up|book|needs?|refer(?:ral)? for|recommend|like|want|arrange for|get (?:her|him|them)|put in|up for|plan:?) ){_CONSULT}"
                rf"|\bconsult (?:with )?(?:the )?{_SERVICE}\b(?! (?:notes?|reports?|guidelines?)))")
-CONSULT = re.compile(rf"^\W*(?:plan\b\W*)?(?:please )?(?:{ASK_CONSULT}|{_CONSULT})", re.I)
+SENT_TO = re.compile(rf"\b(?:to|see|with|from) (?:an? |the |our )?({_SERVICE})\b|\b({_SERVICE}) consult|\bconsult (?:the )?({_SERVICE})\b", re.I)
+CONSULT = re.compile(rf"^\W*(?:plan\b\W*)?(?:please )?(?:{ASK_CONSULT}|{_CONSULT})"
+                     r"(?=\W*$|\W+(?:o[dsu]|with|to|for|of|from|today|tomorrow|this|next|in|within|before|prior|and|asap|urgent\w*|stat|please|right|left|both)\b)", re.I)
 
 # A plain request is a verb, the order's own words, an eye and perhaps when or what for; one word more ("Order OCT OS was declined",
 # "Repeat OCT OS stable", "Send retina records OS") and it is not proof that this eye was asked for: the physician is still asked.
@@ -535,8 +537,12 @@ PLAIN = set("""order schedule repeat get obtain request book refer send consult 
     sorry actually correction wait will let's again now next week weeks month months year years day days visit tomorrow urgent urgently
     asap stat routine soon her him them back me my""".split())
 RESULT = re.compile(r"\b(?:shows?|showed|clear|normal|stable|flat|attached|dry|unchanged|intact|healthy|within normal)\b", re.I)
-REFERS = re.compile(r"\b(?:refer\w*|send|consult\w*|arrange|request|schedule|book|see|needs?|urgent|eval\w*|now|today|next|week|month|rule)\b", re.I)
+REFERS = re.compile(r"\b(?:refer\w*|send|consult\w*|arrange|request|schedule|book|see|needs?|urgent|eval\w*|now|today|next|weeks?|months?|rule|repeat|order|recheck|again|laser|days?|going|call|emergent\w*)\b", re.I)
+# The next sentence limits what was just asked for: "Actually only right.", "Hold off on the left.", "Patient declined the left."
+LIMITS = re.compile(rf"(?=.*\b(?:left|right|o[ds]|that|one|other)\b)(?=.*(?:{CORRECTION.pattern}|\b(?:only|just|instead|hold|declin\w*|refus\w*|"
+                    r"defer\w*|disregard|delete|done|already|skip|cancel\w*|not|no|don't|doesn't|won't)\b))", re.I | re.S)
 TAKEN_BACK = re.compile(r"\b(?:scratch that|never ?mind|strike that|cancel that|forget that)\b", re.I)      # "that" may be any order
+DISEASE = re.compile(r"\b(?:suspect|scar\w*|ulcer\w*|tears?|torn|holes?|detach\w*|haz[ey]|edema\w*|abrasion|thin\w*|trace|abnormal|dystrophy|h[ae]*morrhages?)\b", re.I)
 ALSO = re.compile(r"\b(?:also|too|as well|both)\b", re.I)
 
 
@@ -568,23 +574,32 @@ def _is_finding(o, sentence: str) -> bool:
     if REFERS.search(sentence):
         return False
     starts = (content(sentence)[:1] or [""])[0] in _wanted(o)
-    return starts and bool(RESULT.search(sentence)) if o.kind != "referral" else starts or bool(HIST.search(sentence))
+    if o.kind != "referral":
+        return starts and bool(RESULT.search(sentence))
+    return bool(HIST.search(sentence)) or starts and bool(RESULT.search(sentence) or DISEASE.search(sentence))
 
 
 def _corrected(said: list[str]) -> bool:
     return any(CORRECTION.search(t) and not ALSO.search(t) for t in said)
 
 
-def _eye_settled(o, said: list[str], filed: set) -> bool:
+def _eye_settled(o, said: list[str], filed: set, after: str) -> bool:
     """The first sentence with this order's words names another eye. The warning is dropped only when a plain request names this
-    very eye, and the first sentence is accounted for: its eye is filed too, or it is a finding ("Cornea clear OD") and no request."""
+    very eye, and the first sentence is accounted for: its eye is filed too, or it is a finding ("Cornea clear OD") and no request.
+    after: the sentence following the last of them, which may take one eye back."""
     asks = _requests(o, said)
+    named = sides(o.title)
+    if named and named != ({"OD", "OS"} if o.eye == "OU" else {o.eye}) or LIMITS.search(after) and after not in said:
+        return False
     if _corrected(said):
         return bool(asks) and asks[-1] is said[-1] and sides(said[-1]) == {o.eye}
     if o.eye == "OU":
-        return set().union(*map(sides, asks)) == {"OD", "OS"} and len(asks) == len(said)
+        timed = any(intervals(t) or re.search(r"\bnext\b", t, re.I) for t in asks)      # one eye today, the other in six months: two orders
+        return set().union(*map(sides, asks)) == {"OD", "OS"} and len(asks) == len(said) and not timed
     first = said[0]
     finding = first not in asks and _is_finding(o, first)
+    if any(sides(t) - filed for t in asks):                 # an eye asked for that no order holds
+        return False
     return any(sides(t) == {o.eye} for t in asks) and (finding or sides(first) <= filed and all(t in asks or not sides(t) - {o.eye} for t in said))
 
 
@@ -619,10 +634,12 @@ def order_issues(orders, transcript: str) -> list[dict]:
         if best not in asks:                                       # "Cornea clear OD. Refer to cornea OS.", and nothing filed for OS
             finding = _is_finding(o, best) and not any(o.eye in sides(t) for t in asks)       # or: the only request is for the other eye
             look += [t for t in asks if finding or sides(t) - eyes][:1]
+        rest = transcript[transcript.rfind(said[-1]) + len(said[-1]):] if said else ""
+        after = next((rest[x:y] for x, y in sentences(rest)), "")
         for t in dict.fromkeys(look):
             sd = sides(t)
             if (o.eye == "NA" and len(sd) == 1 or (o.eye in ("OD", "OS") and sd and sd != {o.eye}) or (o.eye == "OU" and len(sd) == 1)) \
-                    and (TAKEN_BACK.search(transcript) or not _eye_settled(o, said, eyes)):
+                    and (TAKEN_BACK.search(transcript) or not _eye_settled(o, said, eyes, after)):
                 cl = " ".join(t.split())
                 add("laterality", "eye_mismatch", f"order \"{o.title}\": dictated for {'/'.join(sorted(sd))}, "
                     f"{'filed without an eye' if o.eye == 'NA' else 'filed as ' + o.eye}", dictated=cl)
