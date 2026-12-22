@@ -655,6 +655,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Allergies said today (2026-12-22, `app/said_risks.py`): the drug checks read the chart only, so "Allergic to sulfa. Start acetazolamide" raised nothing. An allergy, asthma or COPD
   anyone names at the visit and the chart lacks now counts in every drug check (draft, check-meds, working draft, sign, ambient); the chart is not changed, signing makes a technician task to record
   the allergy. Call `said_risks.alerts(lists, masked transcript, meds)`, not `cds.alerts`, wherever a visit's drugs are checked. Known substances only (`KNOWN`). `tests/test_said_risks.py`.
+  What a medication line lost (2026-12-22, `app/directions.py`): the review asked when a line said something undictated, never when it lost something ("four times a day for one week,
+  then twice a day, then stop" filed as "four times a day" was silent). Now a missing schedule, length, taper step, strength or "as needed" is a blocking `directions_lost`; all lines of one drug are
+  read together, so editing one has all judged again (`scribe_final._unchanged_meds`). `only_other_words` drops an old mismatch question only for exactly equal values ("BID" = "every twelve
+  hours"): keep it exact. A fault inside becomes a question, never silence. `tests/test_directions.py`; compare changes old vs new on fresh sentences.
   Under "Plan" (2026-12-22): a test or injection named only under a dictated "Plan:" heading, without a word that it was done, asks before it is billed
   (`scribe_review.in_plan`; it only adds questions). Order titles keep the heading on purpose: `order_issues` finds the sentence by it. `model.MEASURED` = the
   technician's numbers (vision without / with correction, pressure) shown above the exam and in the signed note.

@@ -197,7 +197,9 @@ def test_medication_frequency_and_duration_must_match():
     for bad in ("twice daily for 7 days", "four times daily for 7 weeks", "four times daily every hour"):
         assert has(items(draft(meds=[med("moxifloxacin", "OS", bad)]), text), "contradiction", "medications"), bad
     # the same schedule in other words is not a conflict
-    assert not has(items(draft(meds=[med("moxifloxacin", "OS", "QID")]), text), "contradiction", "medications")
+    assert not has(items(draft(meds=[med("moxifloxacin", "OS", "QID x 7 days")]), text), "contradiction", "medications")
+    # "QID" alone lost the seven days: a question since 2026-12-22 (directions.py)
+    assert has(items(draft(meds=[med("moxifloxacin", "OS", "QID")]), text), "contradiction", "medications")
 
 
 def test_stopped_medication_is_not_a_new_prescription():
