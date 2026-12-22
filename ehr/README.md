@@ -230,6 +230,18 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 - **Billing worker**: the claim row is locked while it is submitted, so a job queued twice is sent once; only a
   rejection or an error makes a biller task ('submitted' is not a rejection); an error is never retried by itself (the
   clearinghouse may have the file): the biller resubmits it.
+- **Claim corrections** (`app/claims.py`, migration 017): a claim in review, rejected, failed, denied or paid is corrected on
+  the Claims page ("Correct"). The correction is a new claim row with a reason; the old row (codes, denial, payment) is
+  frozen and stays in "History", and the signed note does not change. The new claim always waits for approval. If the
+  payer already processed the old one, the 837 says so (CLM05-3 = 7 + the payer's claim number in REF*F8); if the payer
+  never took it, it goes out as an original. A code, or the eye of a code, that the physician never signed cannot be
+  approved until the physician confirms it: they get a task, and "yes" adds an amendment to the note, "no" goes back
+  to the biller as a task. A yes covers that whole claim and replaces the earlier set ("right eye" does not also
+  leave the left eye billable). "Resend" repeats an unchanged claim and
+  exists only for rejected or failed ones. An approved prior authorization for the code and eye is sent as REF*G1.
+  Not built: voiding a claim (frequency 8), appeals, payer-specific correction rules (Medicare Part B, for one, does not
+  take frequency 7), adjustments between an old payment and its replacement. A signed claim whose diagnostic test
+  lacks its eye (RT/LT) must be given one when it is corrected: the correction checks every line as a procedure.
 - **Roles**: `/tasks` shows the caller's own queue (only an admin may ask for another role's). Billers and the front
   desk get a chart with their sections only (no notes, problems, imaging); billers cannot open encounters or the
   schedule. SIGN, AMEND, APPROVE and admin reads of the audit trail and reports are audit events with non-PHI metadata.

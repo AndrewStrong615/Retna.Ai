@@ -7,6 +7,8 @@ import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { FollowUps } from "@/components/FollowUps";
 import { KINDS } from "@/components/Imaging";
 
+// Answered on the Claims page, which closes the task. The title is ASK in backend/app/claims.py.
+const toClaims = (t: any) => t.kind === "claim-review" || t.title === "Confirm codes for a corrected claim";
 type How = "done" | "waiting" | "not-done";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
 const ASKED = ["order", "referral", "rx", "clinical"];   // a physician must hear if it was not done
@@ -81,7 +83,7 @@ export default function Tasks() {
             <div className="r">
               <span className="pill">{t.kind}</span>
               {t.kind === "follow-up" && <button className="mini" onClick={() => go("/schedule")}>Book</button>}
-              {t.kind === "claim-review" ? <button className="primary mini" onClick={() => go("/claims")}>Review</button> : <>
+              {toClaims(t) ? <button className="primary mini" onClick={() => go("/claims")}>{t.kind === "claim-review" ? "Review" : "Answer"}</button> : <>
                 {(["not-done", "waiting", "done"] as How[]).filter((h) => h !== "not-done" || ASKED.includes(t.kind)).map((h) => (
                   <button key={h} className={(h === "done" ? "primary " : "") + "mini"} aria-label={`${words(t.kind).button[h]}… ${t.title}`} aria-expanded={open?.id === t.task_id && open!.how === h} onClick={() => start(t, h)}>{words(t.kind).button[h]}…</button>))}</>}
             </div>

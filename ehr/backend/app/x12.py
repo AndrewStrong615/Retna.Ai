@@ -44,7 +44,9 @@ def build_837p(c: dict, control: int, sender_id: str = "AETHERISEHR", receiver_i
         ["NM1", "IL", "1", c["last_name"], c["first_name"], "", "", "", "MI", c["insurance_member_id"]],
         ["DMG", "D8", c["dob"].strftime("%Y%m%d"), c["sex"] or "U"],
         ["NM1", "PR", "2", c["insurance_payer_id"], "", "", "", "", "PI", c["insurance_payer_id"]],
-        ["CLM", str(c["claim_id"])[:20], total, "", "", f"11{COMP}B{COMP}1", "Y", "A", "Y", "Y"],
+        ["CLM", str(c["claim_id"])[:20], total, "", "", f"11{COMP}B{COMP}{c['frequency_code']}", "Y", "A", "Y", "Y"],
+        ["REF", "G1", c["prior_auth_number"]] if c["prior_auth_number"] else None,
+        ["REF", "F8", c["original_ref"]] if c["original_ref"] else None,       # the payer's number of the claim this replaces
         ["HI", *[f"{'ABK' if i == 0 else 'ABF'}{COMP}{code}" for i, code in enumerate(dx)]] if dx else None,
         ["NM1", "82", "1", c["provider_last"], c["provider_first"], "", "", "", "XX", c["provider_npi"]],
     ]

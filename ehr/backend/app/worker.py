@@ -90,7 +90,7 @@ def _fail(conn, c, attempt, detail, kind):
     conn.execute("UPDATE billing_claims SET clearinghouse_status = 'error', status_detail = %s, last_error = %s, "
                  "lease_until = NULL WHERE claim_id = %s", (detail, detail, c["claim_id"]))
     _event(conn, c["claim_id"], c["clearinghouse_status"], "error", attempt, failure=kind)
-    _task(conn, c, "Claim error: needs a person", f"{detail} Fix the cause, then resubmit it from Claims.")
+    _task(conn, c, "Claim error: needs a person", f"{detail} Fix the cause, then resend or correct it on the Claims page.")
 
 
 def process(clinic_id, claim_id, house=None):
@@ -163,7 +163,7 @@ def process(clinic_id, claim_id, house=None):
             conn.execute("UPDATE encounters SET status = 'billed' WHERE encounter_id = %s", (c["encounter_id"],))
         elif res.status == "rejected":   # a person must see it, it never just sits in a status column
             _task(conn, c, "Claim rejected by clearinghouse",
-                  f"{res.detail or ''} Fix the claim, then resubmit it from Claims.".strip())
+                  f"{res.detail or ''} Correct it on the Claims page, or resend it if only the patient's details were wrong.".strip())
     return res.status
 
 
