@@ -156,7 +156,7 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   const size0 = page.viewportSize(); check(!(await page.isVisible('[data-testid=review-sign]')), 'desktop, before a note: nothing to sign is offered');
   await page.setViewportSize({ width: 1000, height: 900 }); await page.waitForSelector('[data-testid=blocked-reason]');   // where the bar stands before a note
   check(await page.isDisabled('[data-testid=review-sign]') && /press “Make the note”/.test(await page.innerText('[data-testid=blocked-reason]')), 'Review & sign disabled, with the reason');
-  await page.setViewportSize(size0);
+  await page.setViewportSize(size0); await page.waitForSelector('.margin #tx');
   if (!DRAFTS) check(await page.locator('[data-testid=save-exit]:not([disabled])').count() === 0, 'Save & exit is not offered (the server cannot keep a physician draft) rather than pretending to save');
   await page.fill('#tx', HEDGED);
   check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'paused', 'dictation: text present, not recording = Paused');

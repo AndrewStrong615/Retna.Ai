@@ -404,7 +404,7 @@
 @container (max-width: 165px) { .ws .eyecard .vals { gap: 6px; } .ws .eyecard b { font-size: 16px; } }
 
 /* the exam table: section names flush left, measured numbers in line with the typed findings */
-.ws .paper table.exam tr.seg th { border-left: 0; padding-left: 0; } .ws .paper table.exam td:not(:has(input)) { padding: 4px 5px; } .ws .paper table.exam td:last-child:not(:has(input)) { padding-left: 15px; }
+.ws .paper table.exam tr.seg th { border-left: 0; padding-left: 0; } .ws .paper table.exam td:not(:has(input, textarea)) { padding: 4px 5px; } .ws .paper table.exam td:last-child:not(:has(input, textarea)) { padding-left: 15px; }
 
 /* what came before: cards in the middle until there is a note, then a quiet list beside it */
 .ws .ctx h3 { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 10px; font: 650 14px/1.35 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink); margin: 0 0 6px; }

@@ -360,7 +360,7 @@ export function useEncounter(id: string) {
 
   // ---- signing readiness: the ONE answer the panel, the action bar and the Sign button all show (readiness.ts) ----------------------
   const saveBlocked = mode === "on" && (status === "failed" || status === "saving" || status === "modified") ? (status === "failed" ? "Your edits could not be saved. Retry the save." : "Saving your latest edit…") : null;
-  const readiness = readinessOf({ note, provider: me === "provider", open, generating: gen.status === "processing", checking, conflict: !!conflict, stale: sign.status === "stale",
+  const readiness = readinessOf({ note, provider: me === "provider", open, generating: gen.status === "processing", checking: checking && status !== "failed", conflict: !!conflict, stale: sign.status === "stale",
     submitting: sign.status === "submitting", saveBlocked, openReview: ri.openReview, assessmentMissing: ri.assessmentMissing, serverProblems, fulfilled: [...(fulfil ?? [])], external });
   // "Check again when I sign": the physician believes a server-reported problem no longer applies (e.g. something outside this note changed).
   // The message stays visible as "re-checked when you sign"; the server decides at Sign.

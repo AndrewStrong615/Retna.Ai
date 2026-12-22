@@ -67,7 +67,7 @@ def _said(v):
     if v and "\0" in v:
         raise ValueError("contains a character that cannot be stored")
     v = trim(v or "")
-    return None if re.fullmatch(r"\W*(?:unknown(?: drug)?|not (?:known|recorded|said|sure)|unsure|don'?t know|none(?: given)?|no drug|nil|tbd|n[/.]?a)?[\W_]*", v, re.I) else v
+    return None if re.fullmatch(r"\W*(?:unknown(?: drug)?|not (?:known|recorded|said|sure|given|documented)|unsure|unclear|same|(?:don['\u2019]?t|do not) (?:know|remember|recall)|can(?:['\u2019]?t|not) (?:remember|recall)|none(?: given)?|no drug|nil|tbd|n[/.]?a)?[\W_]*", v, re.I) else v
 
 
 Said = AfterValidator(_said)       # trimmed; blank or "unknown" = nobody said

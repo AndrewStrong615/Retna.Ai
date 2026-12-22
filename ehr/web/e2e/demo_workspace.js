@@ -45,7 +45,7 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok', 
   ok(await page.locator('button:has-text("Review & sign")').isDisabled(), 'sign disabled with open review items');
   // editing a flagged field does not clear it
   const before = await page.locator('text=/items? to resolve before signing/').first().innerText();
-  await page.locator('input[value="possibly early cataract"]').fill('early nuclear sclerosis');
+  await page.locator('.note textarea').filter({ hasText: 'possibly early cataract' }).fill('early nuclear sclerosis');
   ok((await page.locator('text=/items? to resolve before signing/').first().innerText()) === before, 'editing a flagged field does not clear the warning');
   // missing assessment blocks signing even with everything confirmed
   const ta = page.locator('#f-assessment_text');

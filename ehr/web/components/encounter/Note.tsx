@@ -8,8 +8,8 @@ import { shortcutBlocked } from "@/lib/keys";
 //  4. Codes, orders and prescriptions (a one-line summary; opens by itself when a billing requirement needs it).
 // Each entry keeps its source reachable ("Source": the dictated words or "edited by you") without a badge on every row. Editing never
 // resolves a warning: the physician confirms each one, and the server re-checks at Sign.
-import { Fragment, useEffect, useRef, useState } from "react";
-import { addDictated, dropDiagnosis, addLabel, NOT_IN_DRAFT, EXAM, isEmpty, KIND_WORDS, MEASURED, type Findings, type Note } from "@/lib/encounter/model";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { addDictated, dropDiagnosis, addLabel, claimCodes, NOT_IN_DRAFT, EXAM, isEmpty, KIND_WORDS, MEASURED, type Findings, type Note } from "@/lib/encounter/model";
 import { icdFormatOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { EYE } from "@/components/Shell";
@@ -17,8 +17,22 @@ import { dueWords } from "@/lib/time";
 import { DoneToday } from "@/components/Treatments";
 import { editProcedure } from "@/lib/encounter/treatments";
 import { EyeB } from "./Header";
+import "./signing.css";
 
 type E = ReturnType<typeof useEncounter>;
+
+// A one-line field that grows to show all of its text (an <input> cuts it off, and on a tablet there is no way to see the rest). Still one line of text:
+// Enter does nothing, pasted line breaks become spaces.
+const GROWS = typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content");
+function Line({ value, onText, className = "", ...rest }: { value: string; onText: (v: string) => void } & Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, "value" | "onChange">) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const fit = () => { const el = ref.current; if (!el || GROWS) return; el.style.height = "auto"; el.style.height = el.scrollHeight + 2 + "px"; };
+  useLayoutEffect(fit, [value]);
+  useEffect(() => { if (GROWS) return; let w = 0; const ro = new ResizeObserver(([e]) => { if (e.contentRect.width !== w) { w = e.contentRect.width; fit(); } }); ro.observe(ref.current!); return () => ro.disconnect(); }, []);
+  return <textarea ref={ref} rows={1} {...rest} className={"line " + className} value={value} onChange={(e) => onText(e.target.value.replace(/\s*[\r\n]+\s*/g, " "))}
+    onPaste={(e) => { const t = e.clipboardData.getData("text/plain"); if (/[\r\n]/.test(t)) { e.preventDefault(); document.execCommand("insertText", false, t.replace(/[\r\n]+$/, "").replace(/\s*[\r\n]+\s*/g, " ")); } }}   // as typed: cursor and undo stay right
+    onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) e.preventDefault(); }} />;
+}
 
 function Source({ k, note, baseline, edited }: { k: string; note: Note; baseline: Findings; edited: boolean }) {
   const q = note.evidence.filter((e) => e.field === k).map((e) => e.quote).join(" | ");
@@ -56,7 +70,7 @@ export function NoteColumn({ w }: { w: E }) {
   const missingBase = (w.baseBilling?.icd10_codes ?? []).filter((b) => !note.billing.icd10_codes.some((c) => c.code === b.code));
   const dxOk = icdFormatOk(dx.code.trim().toUpperCase()) && dx.description.trim().length > 0;
   const addTyped = () => { if (!dxOk) return; w.addDiagnosis({ code: dx.code.trim().toUpperCase(), description: dx.description.trim(), eye: dx.eye }); setDx({ code: "", description: "", eye: dx.eye }); };
-  const codeLine = [note.billing.visit_code?.code, ...note.billing.procedures.map((p) => p.code + (p.modifiers.length ? "-" + p.modifiers.join("-") : "")), ...note.billing.icd10_codes.map((c) => c.code)].filter(Boolean).join(" · ");
+  const codeLine = [...claimCodes(note.billing), ...note.billing.icd10_codes.map((c) => c.code)].join(" · ");
   // vision and eye pressure as the technician measured them, first rows of the exam; when the dictation said another number, both are shown as a question
   const tech = w.enc?.findings ?? {};
   const iopRow = (!isEmpty(tech.iop_od) || !isEmpty(tech.iop_os)) && <tr><th scope="row">Eye pressure</th>{["od", "os"].map((e) => {
@@ -78,8 +92,8 @@ export function NoteColumn({ w }: { w: E }) {
             {(n === 0 || exam[n - 1][2] !== seg) && <tr className="seg"><th colSpan={3} scope="rowgroup">{seg}</th></tr>}
             <tr><th scope="row">{lab}</th>
               {["od", "os"].map((e) => { const key = `${k}_${e}`, empty = isEmpty(note.findings[key]);
-                return <td key={e} className={empty ? "empty" : ""}><input id={"f-" + key} value={note.findings[key] ?? ""} placeholder="not examined" disabled={!editable} aria-label={`${lab} ${e.toUpperCase()}`}
-                  className={flagged.has(key) ? "hot" : edited(key) ? "edited" : ""} onChange={(ev) => setField(key, ev.target.value)} onBlur={w.flush} title={srcText(key)} />
+                return <td key={e} className={empty ? "empty" : ""}><Line id={"f-" + key} value={note.findings[key] ?? ""} placeholder="not examined" disabled={!editable} aria-label={`${lab} ${e.toUpperCase()}`}
+                  className={flagged.has(key) ? "hot" : edited(key) ? "edited" : ""} onText={(v) => setField(key, v)} onBlur={w.flush} title={srcText(key)} />
                   {sources && (edited(key) || note.evidence.some((x) => x.field === key)) && <Source k={key} note={note} baseline={baseline} edited={edited(key)} />}</td>; })}
             </tr></Fragment>))}</tbody></table>}
         {note.findings.eom && <p className="small"><b>Motility:</b> {note.findings.eom}</p>}
@@ -95,7 +109,7 @@ export function NoteColumn({ w }: { w: E }) {
               {(edited(k) || note.evidence.some((x) => x.field === k)) && <Source k={k} note={note} baseline={baseline} edited={edited(k)} />}</div>))}
         </div>
         <div className="fu"><label htmlFor="fu" className="flabel">Follow-up</label>
-          <input id="fu" value={note.follow_up ?? ""} placeholder="e.g. return 6 weeks" disabled={!editable} onChange={(e) => upd((n) => ({ ...n, follow_up: e.target.value || null }))} onBlur={w.flush} /></div>
+          <Line id="fu" value={note.follow_up ?? ""} placeholder="e.g. return 6 weeks" disabled={!editable} onText={(v) => upd((n) => ({ ...n, follow_up: v || null }))} onBlur={w.flush} /></div>
         {(w.enc?.context?.recalls ?? []).length > 0 && <div className="recalls" role="group" aria-label="Follow-ups due">
           <span className="flabel">Follow-ups due</span>
           {w.enc.context.recalls.map((r: any) => <label key={r.recall_id} className="tick"><input type="checkbox" disabled={!editable} checked={!!w.fulfil?.has(r.recall_id)}
@@ -143,9 +157,9 @@ export function NoteColumn({ w }: { w: E }) {
         <h3>Prescriptions and orders</h3>
         {note.medications.map((m, i) => (
           <div key={"m" + i} className="rowx"><span className="chip">Rx</span>
-            <input style={{ flex: 2, minWidth: 140 }} value={m.name} aria-label="Medication" disabled={!editable} onChange={(e) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, name: e.target.value } : x) }))} />
+            <Line style={{ flex: 2, minWidth: 140 }} value={m.name} aria-label="Medication" disabled={!editable} onText={(v) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, name: v } : x) }))} />
             <select style={{ width: 84 }} value={m.eye} aria-label="Eye" disabled={!editable} onChange={(e) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, eye: e.target.value } : x) }))}>{["OD", "OS", "OU", "NA"].map((x) => <option key={x}>{x}</option>)}</select>
-            <input style={{ flex: 2, minWidth: 140 }} value={m.sig} aria-label="Directions" disabled={!editable} onChange={(e) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, sig: e.target.value } : x) }))} />
+            <Line style={{ flex: 2, minWidth: 140 }} value={m.sig} aria-label="Directions" disabled={!editable} onText={(v) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, sig: v } : x) }))} />
             <button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, medications: n.medications.filter((_, j) => j !== i) }))}>Remove</button></div>))}
         {note.orders.map((o, i) => <div key={"o" + i} className="rowx"><span className="chip">{o.kind}</span><span style={{ flex: 1 }}>{o.title}</span>{EYE(o.eye)}
           <button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, orders: n.orders.filter((_, j) => j !== i) }))}>Remove</button></div>)}

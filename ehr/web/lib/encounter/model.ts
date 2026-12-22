@@ -67,6 +67,8 @@ export function dropDiagnosis(n: Note, i: { field: string | null }): { note: Not
   if (name) at = n.billing.icd10_codes.findIndex((d) => `${d.code}-${d.eye}`.toLowerCase() === i.field!.slice(10, i.field!.lastIndexOf("#")) && ++seen === +nth);
   return at < 0 ? null : { code: n.billing.icd10_codes[at].code, note: { ...n, billing: { ...n.billing, icd10_codes: n.billing.icd10_codes.filter((_, j) => j !== at) } } };
 }
+// Every code of the visit's charges, as the claim carries them: visit, procedures with their side, and tests such as an OCT.
+export const claimCodes = (b: Note["billing"]): string[] => [b.visit_code, ...b.procedures, ...(b.diagnostics ?? [])].filter((c) => c?.code).map((c) => [c.code, ...(c.modifiers ?? [])].join("-"));
 export const itemId = (i: Item) => `${i.kind}:${i.field ?? "-"}`;
 export const isEmpty = (v: unknown) => v == null || v === "";
 export const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
