@@ -137,7 +137,8 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   useEffect(() => { if ((ml || mlErr) && performance.now() - shownAt.current > 300) openFrom.current = performance.now() + 700; }, [ml, mlErr]);
   const touched = (e: { type: string; detail?: unknown; target: EventTarget; stopPropagation: () => void; preventDefault: () => void }) => {
     if (e.type === "click" && e.detail && performance.now() < openFrom.current && !(e.target as Element).closest("[data-testid=sign-back]")) { e.stopPropagation(); e.preventDefault(); return; }
-    if (waiting.current) { waiting.current = false; press.current++; setWhy("Not signed: something was changed after Sign was pressed. Press Sign again."); }
+    if (waiting.current) { waiting.current = false; press.current++;
+      setTimeout(() => setWhy("Not signed: something was changed after Sign was pressed. Press Sign again.")); }   // later: drawing the window again before the field has taken the letter would lose the letter
   };
   const sent = useRef(false), spaceOnSign = useRef(false);
   const setDlg = (v: boolean) => { press.current++; waiting.current = false; setWhy(""); openFrom.current = 0; if (v) { shownAt.current = performance.now(); sent.current = false; spaceOnSign.current = false; setDrugAsks(w.note ? drugsOpen(doneToday(w.note)) : []); setAnswered(false); setWords(false); setDue(v && w.note ? dueNow(w) : []); } setDlgState(v); };

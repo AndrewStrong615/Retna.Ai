@@ -51,8 +51,8 @@ export function SignScans(props: ReadsProps) {
               {head}
               {before && <p className="muted sm">Last time, {studyDate(r.prior!.s)}: {before}</p>}
               {r.o.note && r.options.length > 0 && <p className="warn sm">{r.o.note}</p>}
-              {r.options.length > 0 ? <div role="group" aria-label={`Your read: ${r.name}`}>{r.options.map((c) => <button key={c.from + c.text} className="offer" aria-pressed={r.words === c.text} disabled={busy || r.gone}
-                  onClick={(e) => { if (e.detail < 2) setChoice(({ [r.key]: had, ...x }) => (had === c.text ? x : { ...x, [r.key]: c.text })); }}><span className="from">{c.from}</span> {c.text}</button>)}</div>
+              {r.options.length > 0 ? <div role="group" aria-label={`Your read: ${r.name}`}>{r.options.map((c) => <button key={c.from + c.text} className="offer" aria-pressed={r.words === c.text} disabled={r.gone} aria-disabled={busy || r.gone}
+                  onClick={(e) => { if (e.detail < 2 && !busy) setChoice(({ [r.key]: had, ...x }) => (had === c.text ? x : { ...x, [r.key]: c.text })); }}><span className="from">{c.from}</span> {c.text}</button>)}</div>
                 : <p data-testid="sign-scan-words"><span className="from">{r.from}</span> “{r.words}”</p>}
               {r.read ? <p className="ok sm" role="status">✓ Read</p> : r.gone ? <p className="warn sm">Not saved from here: this scan was read or changed elsewhere.</p>
                 : r.viewer ? <p className="warn sm">Not every file of this scan can be shown here: open it to read it.</p>
