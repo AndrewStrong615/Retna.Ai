@@ -117,7 +117,8 @@ def process(clinic_id, claim_id, house=None):
             return None
         if not c["insurance_payer_id"]:   # taken off the chart after signing, or a claim from before migration 037
             to = "error" if c["last_attempt_at"] else "review"
-            why = "Not sent: no insurance on file. Add it to the patient's chart, or bill the patient."
+            why = "Not sent: no insurance on file. Add " + ("the insurer that paid this claim to the patient's chart." if c["frequency_code"] == "8" else
+                                                           "it to the patient's chart, or bill the patient.")
             conn.execute("UPDATE billing_claims SET clearinghouse_status = %s, status_detail = %s WHERE claim_id = %s", (to, why, claim_id))
             _event(conn, claim_id, c["clearinghouse_status"], to, c["attempts"], failure="no insurer")
             _task(conn, c, "Claim not sent: no insurance on file", why)

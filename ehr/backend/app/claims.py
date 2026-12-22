@@ -32,6 +32,7 @@ SIDES = ("RT", "LT", "50", "E1", "E2", "E3", "E4")   # E1-E4: which eyelid
 LATE_ANSWER = [f"Late answer to a replaced claim: {x}" for x in ("paid", "denied", "taken back")]   # titles of tasks made by /remit
 ASK_PAYER = "Ask the payer about the earlier claim"   # made when a claim is closed, ended by /remit
 NO_INSURER = "no insurance on file: add it to the patient's chart, or bill the patient"   # web/app/claims/page.tsx looks for it
+NO_INSURER_VOID = "it is not recorded which insurer paid this claim: add that insurer to the patient's chart, then approve taking it back"
 ASK = "Confirm codes for a corrected claim"   # title of the provider's task (also in web/app/tasks/page.tsx)
 
 
@@ -127,7 +128,11 @@ def insurer_unasked(conn, claim) -> str | None:
 
 def no_insurer(conn, claim) -> bool:
     """Neither this claim nor the patient's chart names an insurer: there is nobody to send it to."""
-    return not claim["payer_id"] and not conn.execute("SELECT payer_key(insurance_payer_id) AS x FROM patients JOIN encounters USING (patient_id, clinic_id) "
+    return not claim["payer_id"] and chart_empty(conn, claim)
+
+
+def chart_empty(conn, claim) -> bool:
+    return not conn.execute("SELECT payer_key(insurance_payer_id) AS x FROM patients JOIN encounters USING (patient_id, clinic_id) "
                                                       "WHERE encounter_id = %s", (claim["encounter_id"],)).fetchone()["x"]
 
 

@@ -213,3 +213,35 @@ def test_a_claim_the_payer_once_decided_is_not_billed_to_the_patient(env, h, uni
     _, _, claim = uninsured
     put(env, claim["claim_id"], "clearinghouse_status = 'rejected', paid_amount = 0")
     assert bill(env, h, claim["claim_id"], claim["total_charges"]).status_code == 409
+
+
+@pytest.mark.parametrize("replaced", [True, False])
+@pytest.mark.parametrize("answer", ["paid", "denied"])
+def test_an_insurer_that_answers_after_the_patient_was_billed(env, h, uninsured, monkeypatch, replaced, answer):
+    """The failed claim had arrived after all. Its answer is recorded, the full-fee charge ends, and the biller is told."""
+    pid, eid, claim = uninsured
+    put(env, claim["claim_id"], "clearinghouse_status = 'error', last_attempt_at = now(), submitted_at = now()")
+    live = correct(env, h, claim["claim_id"], **body_of(claim), not_on_file=True).json() if replaced else claim
+    assert bill(env, h, live["claim_id"], live["total_charges"], not_on_file=True).status_code == 200
+    assert forgive(env, h, pid, 30).status_code == 201
+    monkeypatch.setattr(clearinghouse.StubClearinghouse, "remit", lambda self, c: clearinghouse.Remittance("paid", 60, 40, 10, None, "PCN1")
+                        if answer == "paid" else clearinghouse.Remittance("denied", 0, 0, 0, "CO-27", "PCN1"))
+    r = remit(env, h, claim["claim_id"])
+    assert r.status_code == 200 and r.json()["clearinghouse_status"] == answer, r.text
+    # the write-off was of the full-fee charge: on the same claim it counts for at most the insurer's share
+    assert float(account(env, h, pid)["balance"]) == (0 if answer == "denied" else 40 if replaced else 10)
+    open_tasks = owner_rows(env, "SELECT title FROM tasks WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open'", eid)
+    assert len(open_tasks) == 1 and "billed to the patient" in str(open_tasks[0])
+    row = next(x for x in env["client"].get("/claims", headers=h["biller"]).json() if x["encounter_id"] == eid)
+    assert row["self_pay_amount"] is None
+
+
+def test_a_rejected_claim_is_not_resent_to_an_insurer_taken_off_the_chart(env, h, tmp_path):
+    c = env["client"]
+    eid, claim = clean_claim(env, h)
+    pid = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["patient_id"]
+    c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"insurance_member_id": ""})
+    assert worker.process(claim["clinic_id"], claim["claim_id"], clearinghouse.StubClearinghouse(tmp_path)) == "rejected"
+    c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"insurance_payer_id": "", "insurance_member_id": ""})
+    r = c.post(f"/claims/{claim['claim_id']}/resubmit", headers=h["biller"])
+    assert r.status_code == 409 and "DEMO1" in r.text

@@ -51,7 +51,7 @@ export function Account({ pid, copay }: { pid: string; copay?: any }) {
         {biller && Number(a.balance) > 0 && left(v) > 0 && <button className="mini" style={{ display: "block" }} disabled={busy || !!f || !!voiding} onClick={() => start("writeoff", v)}>Write off</button>}</span></div>)}
       {a.payments.map((p: any) => (
         <div key={p.payment_id} className="kv2"><span>{day(p.taken_at)}</span>
-          <span>{p.voided ? <s>{what(p)}</s> : what(p)}{p.voided && " · voided"}{p.lapsed && !p.voided && p.kind === "writeoff" && " · no longer counts: a corrected claim replaced this charge"}
+          <span>{p.voided ? <s>{what(p)}</s> : what(p)}{p.voided && " · voided"}{p.lapsed && !p.voided && p.kind === "writeoff" && " · no longer counts: the charge it was for has ended"}
             <span className="muted sm" style={{ display: "block" }}>{p.taken_by_name}{p.note && `: ${p.note}`}</span>
             {!p.voided && p.kind !== "void" && (p.kind !== "writeoff" || biller) && voiding?.id !== p.payment_id && <button className="mini" disabled={busy || !!f || !!voiding} onClick={() => startVoid(p.payment_id)}>Entered by mistake</button>}
             {voiding?.id === p.payment_id && <form onSubmit={(e) => { e.preventDefault(); send(`/payments/${p.payment_id}/void`, { reason: voiding!.reason }); }}>

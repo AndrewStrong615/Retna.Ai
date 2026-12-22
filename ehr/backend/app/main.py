@@ -1629,7 +1629,7 @@ def approve_claim(claim_id: UUID, background: BackgroundTasks, user=Depends(auth
     if now:
         raise HTTPException(409, f"this claim is addressed to {c['payer_id']}, but the patient's insurer is now {now}: correct it again and choose which one it goes to")
     if c and claims_mod.no_insurer(conn, c):
-        raise HTTPException(409, claims_mod.NO_INSURER)
+        raise HTTPException(409, claims_mod.NO_INSURER_VOID if c["frequency_code"] == "8" else claims_mod.NO_INSURER)
     waiting = claims_mod.unsigned_codes(conn, c) if c else []
     if waiting:
         raise HTTPException(409, f"waiting for the physician: {', '.join(waiting)} goes beyond what they signed or "
@@ -1717,10 +1717,10 @@ def claims(user=Depends(auth.current_user), conn=conn_for):
                         "b.patient_responsibility, b.adjustment, b.denial_code, b.posted_at, b.review_reasons, b.ack_999, b.ack_277ca, "
                         "b.environment, b.coding_version, b.approved_by, "
                         "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, b.icd10_codes, "
-                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, b.closed_at, b.closed_reason, b.self_pay_amount, "
+                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, b.closed_at, b.closed_reason, CASE WHEN self_pay_stands(b) THEN b.self_pay_amount END AS self_pay_amount, "
                         f"claim_overdue(b) AND b.closed_at IS NULL AS overdue, claim_late(b) AS late, {CLAIM_STUCK} AS stuck, {CLAIM_ATTENTION} AS attention, "
                         "e.date_of_service, e.provider_id, coalesce(u.full_name, 'the physician') AS provider_name, "
-                        "p.first_name, p.last_name FROM billing_claims b "
+                        "p.first_name, p.last_name, payer_key(p.insurance_payer_id) IS NULL AS no_insurer FROM billing_claims b "
                         "JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
                         "LEFT JOIN users u ON u.user_id = e.provider_id WHERE b.superseded_at IS NULL AND "
                         "(b.clearinghouse_status <> 'paid' OR b.claim_id IN (SELECT claim_id FROM billing_claims WHERE "
@@ -2217,12 +2217,18 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
         "posted_at = clock_timestamp() "   # after a replacement made while this waited for the lock (claim_outdated compares)
         "WHERE claim_id = %s RETURNING *",
         (r.status, r.paid_amount, r.patient_responsibility, r.adjustment, r.denial_code, r.detail, r.payer_claim_number, claim_id)).fetchone()
+    billed = conn.execute("SELECT self_pay_amount AS x FROM billing_claims WHERE encounter_id = %s AND superseded_at IS NULL AND self_pay_amount IS NOT NULL",
+                          (c["encounter_id"],)).fetchone()
+    if billed:
+        _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", "An insurer answered a visit that was billed to the patient", "NA", "biller",
+              detail=f"{c['payer_id'] or 'The insurer'} has {r.status} a claim for this visit after all{f' ({r.denial_code})' if r.denial_code else ''}. The patient had been billed {billed['x']}: that "
+                     "charge has ended, and they owe only the share the insurer names (none after a denial). Tell the patient, and give back anything they paid beyond that.")
     if c["superseded_at"]:
         if not claims_mod.unanswered(conn, c["encounter_id"]):   # else another version still waits for its answer
             conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'the payer answered' WHERE "
                          "encounter_id = %s AND status = 'open' AND title = %s", (user["sub"], c["encounter_id"], claims_mod.ASK_PAYER))
         what = "taken back" if claims_mod._taken_back({**c, **out}) else r.status
-        _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", f"Late answer to a replaced claim: {what}", "NA", "biller",
+        billed or _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", f"Late answer to a replaced claim: {what}", "NA", "biller",
               detail=(f"The payer took back claim {c['original_ref']} after all. If the visit's newer claim was not sent yet, it will not be: "
                       "correct it to bill the visit as a new claim, or close it. If it was sent, ask the payer whether it will be paid."
                       if what == "taken back" else
@@ -2231,6 +2237,8 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
                       if c["frequency_code"] == "8" else
                       f"{c['payer_id'] or 'The payer'} has {r.status} the earlier claim ({r.payer_claim_number or 'no number given'}). If its replacement was not "
                       "sent yet and goes to the same insurer, correct it so that it names that number, or close it. If it was sent, tell the payer, or the visit may be paid twice."))
+    elif billed:
+        pass
     elif r.status == "denied" and c["frequency_code"] == "8":
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", "Payer refused to take a claim back", "NA", "biller",
               detail=f"{r.detail or ''} Its payment of claim {c['original_ref']} still stands. Ask the payer why, then take it back again, correct it or close it.".strip())
@@ -2254,8 +2262,9 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
     now = c and claims_mod.insurer_unasked(conn, c)
     if now:
         raise HTTPException(409, f"this claim went to {c['payer_id']}, but the patient's insurer is now {now}: correct the claim and choose which one it goes to")
-    if c and claims_mod.no_insurer(conn, c):
-        raise HTTPException(409, claims_mod.NO_INSURER)
+    if c and claims_mod.chart_empty(conn, c) and not (c["frequency_code"] == "8" and c["payer_id"]):   # taken off the chart since: nobody chose to ask it again
+        raise HTTPException(409, claims_mod.NO_INSURER_VOID if c["frequency_code"] == "8" else claims_mod.NO_INSURER +
+                            (f" (if this visit belongs to {c['payer_id']}, correct the claim)" if c["payer_id"] else ""))
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', "
                      "attempts = 0, next_attempt_at = now(), last_error = NULL "   # a person's resubmit: full retries again
                      "WHERE claim_id = %s AND clearinghouse_status IN ('rejected', 'error') AND superseded_at IS NULL AND closed_at IS NULL "

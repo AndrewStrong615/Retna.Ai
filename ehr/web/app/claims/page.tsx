@@ -58,7 +58,7 @@ export default function Claims() {
                 {r.overdue && <div className="warn">No answer from the payer{r.submitted_at && ` since ${r.submitted_at.slice(0, 10)}`}: ask them</div>}
                 {r.stuck && <div className="warn">Not sent for more than a day: ask your administrator whether the billing worker is running</div>}
                 {!r.overdue && !r.closed_at && r.check_on && ["submitted", "accepted"].includes(r.clearinghouse_status) && <div>Ask the payer again on {r.check_on}</div>}
-                {r.review_reasons?.map((x: string) => <div key={x}>{x}</div>)}
+                {r.review_reasons?.filter((x: string) => r.no_insurer || !x.startsWith("no insurance on file")).map((x: string) => <div key={x}>{x}</div>)}
                 <span className="muted">{r.ack_999 && <div>999: {r.ack_999}</div>}{r.ack_277ca && <div>277CA: {r.ack_277ca}</div>}
                   {r.paid_amount != null && <div>paid ${r.paid_amount}, patient owes ${r.patient_responsibility}</div>}
                   {r.denial_code && <div className="bad">denied {r.denial_code}</div>}{r.status_detail && <div style={{ whiteSpace: "pre-line" }}>{r.status_detail}</div>}</span></td>
@@ -67,7 +67,7 @@ export default function Claims() {
                 {["submitted", "accepted"].includes(r.clearinghouse_status) && billing() && <button className="mini" onClick={() => act(r.claim_id, "remit")}>Post 835</button>}
                 {["rejected", "error"].includes(r.clearinghouse_status) && r.paid_amount == null && !r.closed_at && billing() && <button className="mini" title="Send the same claim again, after fixing something outside it such as the member ID" onClick={() => act(r.claim_id, "resubmit")}>Resend</button>}
                 {r.late && !r.closed_at && billing() && <button className="mini" onClick={() => show(r.claim_id, false, true)}>Still waiting…</button>}
-                {["review", "rejected", "error"].includes(r.clearinghouse_status) && !r.closed_at && billing() && [...(r.review_reasons ?? []), r.status_detail ?? ""].some((x: string) => x.includes("no insurance on file")) && <button className="mini" onClick={() => show(r.claim_id, true)}>Bill the patient…</button>}
+                {r.no_insurer && ["review", "rejected", "error"].includes(r.clearinghouse_status) && r.frequency_code !== "8" && !r.closed_at && billing() && <button className="mini" onClick={() => show(r.claim_id, true)}>Bill the patient…</button>}
                 {(r.late || CORRECTABLE.includes(r.clearinghouse_status)) && billing() && <button className="mini" onClick={() => show(r.claim_id, true)}>{takenBack(r) ? "Bill again" : r.closed_at ? "Correct" : r.clearinghouse_status === "paid" ? "Correct or take back" : "Correct or close"}</button>}
                 {r.can_answer && <button className="primary mini" onClick={() => show(r.claim_id, true)}>Answer</button>}
                 <button className="mini" onClick={() => show(r.claim_id, false)}>History</button></span></td>

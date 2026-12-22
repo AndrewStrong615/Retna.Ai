@@ -863,7 +863,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       if (ok) e.status = "billed";
     }
     save(db);
-    return db.claims.filter((c) => !c.superseded_at).map((c) => { const e = enc(c.encounter_id); return { ...c, attention: attention(c), waiting_for_confirmation: c.closed_at ? [] : unsigned(c), can_answer: !c.closed_at && role === "provider" && e.provider_id === me.sub && unsigned(c).length > 0, provider_name: "the physician", first_name: e.first_name, last_name: e.last_name, date_of_service: e.date_of_service }; });
+    return db.claims.filter((c) => !c.superseded_at).map((c) => { const e = enc(c.encounter_id); return { ...c, attention: attention(c), waiting_for_confirmation: c.closed_at ? [] : unsigned(c), can_answer: !c.closed_at && role === "provider" && e.provider_id === me.sub && unsigned(c).length > 0, provider_name: "the physician", no_insurer: !pat(e.patient_id).insurance_payer_id, first_name: e.first_name, last_name: e.last_name, date_of_service: e.date_of_service }; });
   }
   if (p[0] === "claims") {
     need(role, ...(p.length === 2 ? ["biller", "admin", "provider"] : p[2] === "answer" ? ["provider"] : ["biller", "admin"]));

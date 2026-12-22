@@ -22,7 +22,7 @@ CREATE INDEX writeoffs_by_claim ON patient_payments (for_claim) WHERE for_claim 
 
 -- A visit billed to the patient: its claim is closed unsent, with what the patient owes for it.
 ALTER TABLE billing_claims ADD COLUMN self_pay_amount numeric(10, 2) CHECK (self_pay_amount > 0),
-  ADD CONSTRAINT self_pay_is_closed CHECK (self_pay_amount IS NULL OR (closed_at IS NOT NULL AND clearinghouse_status IN ('review', 'rejected', 'error')));
+  ADD CONSTRAINT self_pay_is_closed CHECK (self_pay_amount IS NULL OR closed_at IS NOT NULL);
 
 CREATE FUNCTION self_pay_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -33,14 +33,23 @@ BEGIN
 END $$;
 CREATE TRIGGER self_pay_fixed BEFORE UPDATE ON billing_claims FOR EACH ROW EXECUTE FUNCTION self_pay_fixed();
 
--- as in 027, plus visits billed to the patient, until a corrected claim replaces that (insurance turned up after all)
+-- The patient owes that amount until a corrected claim replaces it (insurance turned up), or an insurer decides any claim of
+-- the visit after all (a failed one that had arrived): from then on its answer counts, never the clinic's full fees.
+CREATE FUNCTION self_pay_stands(c billing_claims) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT c.self_pay_amount IS NOT NULL AND c.superseded_at IS NULL AND NOT EXISTS (SELECT 1 FROM billing_claims d
+    WHERE d.encounter_id = c.encounter_id AND (d.posted_at IS NOT NULL OR d.clearinghouse_status IN ('paid', 'denied')))
+$$;
+
+-- as in 027, plus visits billed to the patient
 CREATE OR REPLACE VIEW visit_shares WITH (security_invoker = true) AS
   SELECT DISTINCT ON (e.patient_id, b.encounter_id) b.encounter_id, b.claim_id, e.patient_id, e.date_of_service,
-         coalesce(b.self_pay_amount, b.patient_responsibility) AS share, coalesce(b.posted_at, b.closed_at) AS posted_at,
-         b.self_pay_amount IS NOT NULL AS self_pay,
-         (SELECT coalesce(sum(w.amount), 0) FROM patient_payments w WHERE w.for_claim = b.claim_id) AS written_off
+         CASE WHEN b.clearinghouse_status = 'paid' THEN b.patient_responsibility ELSE b.self_pay_amount END AS share, coalesce(b.posted_at, b.closed_at) AS posted_at,
+         b.clearinghouse_status <> 'paid' AS self_pay,
+         -- not more than the charge: the insurer may still answer the very claim that was billed to the patient
+         least((SELECT coalesce(sum(w.amount), 0) FROM patient_payments w WHERE w.for_claim = b.claim_id),
+               CASE WHEN b.clearinghouse_status = 'paid' THEN b.patient_responsibility ELSE b.self_pay_amount END) AS written_off
   FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id)
-  WHERE (b.self_pay_amount IS NOT NULL AND b.superseded_at IS NULL)
+  WHERE (b.self_pay_amount IS NOT NULL AND self_pay_stands(b))
      OR (b.clearinghouse_status = 'paid' AND b.patient_responsibility IS NOT NULL AND b.frequency_code <> '8'
     AND CASE WHEN EXISTS (SELECT 1 FROM billing_claims v WHERE v.encounter_id = b.encounter_id AND v.frequency_code = '8')
              THEN NOT claim_cancelled(b) ELSE true END)
