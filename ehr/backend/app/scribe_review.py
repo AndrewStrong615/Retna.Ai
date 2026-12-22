@@ -294,6 +294,9 @@ def _near(sent: str, a: int, b: int) -> bool:
     return not re.search(r"\d|[.;]", gap) and len(re.findall(r"[A-Za-z]+", gap)) <= 3
 
 
+SWAPPED = re.compile(CORRECTION.pattern + r"|\b(?:other way|revers\w+|swap\w*|switch\w*)\b", re.I)
+
+
 def dictated_iop(transcript: str) -> dict[str, list[float]]:
     """Every pressure the physician says, per eye, in the order said ({'OD': [18, 16]}). A short sentence right after a
     pressure sentence ("Correction, OD 16.") is read as more pressure."""
@@ -314,7 +317,8 @@ def dictated_iop(transcript: str) -> dict[str, list[float]]:
         marks = [(m.start(), m.end(), sides(m.group(0))) for m in SIDE.finditer(sent)]
         # "both eyes, pressure 25 and 24": one value per eye, the right one first as it is charted, not 25 in both
         if len(nums) == 2 and len(marks) == 1 and marks[0][2] == {"OD", "OS"} and marks[0][1] <= nums[0].start() \
-                and re.fullmatch(r"\s+and\s+", sent[nums[0].end():nums[1].start()], re.I) and all(float(n.group()) <= 80 for n in nums):
+                and re.fullmatch(r"\s+and\s+", sent[nums[0].end():nums[1].start()], re.I) and all(float(n.group()) <= 80 for n in nums) \
+                and not SWAPPED.search(sent + " " + next((transcript[a:b] for a, b in sentences(transcript) if a >= e), "")):
             got["OD"].append(float(nums[0].group()))
             got["OS"].append(float(nums[1].group()))
             continue
@@ -491,6 +495,9 @@ def sig_phrase(token: str) -> str:
     return token
 
 
+# "Cut it to once a day for a week and then stop": a course with its end, not a stopped drug. "Keep using the latanoprost": an instruction, not what she uses.
+THEN_STOP = re.compile(r"\bfor (?:another )?(?:\d+|[a-z]+) (?:more )?(?:days?|weeks?)\W+(?:and )?then stop\b", re.I)
+KEEP_USING = re.compile(r"(?:^|[,;:])\s*(?:please )?keep (?:using|taking)\b(?!.*\?)", re.I)
 STOP_MED = re.compile(r"\b(stop(?:ped)?|discontinue[d]?|d/c|hold|held|no longer|no new|off)\b", re.I)
 START_MED = re.compile(r"\b(start|begin|prescribe|continue|rx|add|resume|restart|increase|decrease|taper|switch|change)\b", re.I)
 REPORTED = re.compile(r"\b(taking|using|uses|reports|on|currently|has been|been using|compliant)\b", re.I)
@@ -556,11 +563,12 @@ def medication_issues(meds, transcript: str) -> list[dict]:
         fr, dr = routes(f"{m.name} {m.sig}"), routes(said_all)
         if fr and dr and not fr & dr:
             add("contradiction", "route_mismatch", f"{m.name}: filed as {'/'.join(sorted(fr))}, dictated as {'/'.join(sorted(dr))}", dictated=quote)
-        if STOP_MED.search(last) and not START_MED.search(last):
+        stopped = STOP_MED.search(THEN_STOP.sub(" ", last) if STOP_MED.search(m.sig) else last)      # only when the line holds the end too
+        if stopped and not START_MED.search(last):
             add("contradiction", "stopped_in_dictation", f"{m.name}: the dictation stops or holds it (\"{quote}\"), the list has it as a medication", dictated=quote)
         elif START_MED.search(last) and not STOP_MED.search(last) and STOP_MED.search(f"{m.sig}"):
             add("contradiction", "instruction_reversed", f"{m.name}: filed directions say stop/hold, the dictation starts or continues it (\"{quote}\")", dictated=quote)
-        elif REPORTED.search(last) and not START_MED.search(last):
+        elif REPORTED.search(last) and not START_MED.search(last) and not KEEP_USING.search(last):
             add("uncertain", "reported_use", f"{m.name}: reads as current use, no start/continue instruction dictated")
     return out
 
@@ -723,6 +731,9 @@ PROC_WORDS = {
 # "we talked about LPI" is still asked about.
 SPOKEN = {"66761": re.compile(r"\blpi\b|\biridotomy\b", re.I), "65855": re.compile(r"\bslt\b|\btrabeculoplasty\b", re.I),
           "67228": re.compile(r"\bprp\b|\bpan-?\s?retinal (?:laser|photocoagulation)\b", re.I)}
+# The whole clause may hold nothing else: "pressure check done today after SLT left eye", "consent for SLT done today" bill no laser
+LASER_WORDS = set("""selective laser peripheral panretinal pan retinal photocoagulation trabeculoplasty iridotomy slt lpi prp fill performed done completed was
+    we i the a in on to of today successfully uneventfully degrees spots shots at o clock""".split()) | EYE_WORDS - {"ocular"}
 NOT_THE_LASER = re.compile(r"\b(?:non-?\s?)?(?:retinopath\w*|progressive|proliferative|extensive|diabetic)\b|\b(?:open|patent) (?:iridotomy|lpi)\b", re.I)      # a disease, an old opening
 
 
@@ -764,9 +775,9 @@ def _plainly_done(c, own, transcript: str) -> bool:
         sent, after = transcript[s:e], transcript[slice(*spans[i + 1])] if i + 1 < len(spans) else ""
         for a, b in clauses(sent):
             cl = sent[a:b]
-            if rx.search(cl) and re.search(r"\btoday\b", cl, re.I) and WAS_DONE.search(cl) and not NOT_YET.search(cl) and not HIST.search(cl) and not NEGATED.search(went_well(cl)) \
+            if rx.search(cl) and "today" in words(cl) and WAS_DONE.search(cl) and all(w in LASER_WORDS or re.fullmatch(r"[\d.]+", w) for w in words(went_well(cl))) \
                     and not re.search(r"\?|\bif\b|\boops\b|\bmisspoke\b", sent + after, re.I) and not CORRECTION.search(f"{sent} {after}") \
-                    and not (sides(after) and len(words(after)) <= 5):
+                    and not (sides(after) and len(words(after)) <= 5) and not (sides(after) - eye and re.search(r"\b(?:treat\w*|laser\w*|done|mistake|one)\b", after, re.I)):
                 done = True
             if any(r.search(NOT_THE_LASER.sub(" ", cl)) for r in (rx, own)):
                 treated |= sides(cl)
@@ -835,9 +846,20 @@ def intervals(text: str) -> list[tuple[int, tuple[float, str]]]:
 AS_NEEDED = re.compile(r"\W*(?:(?:follow[- ]?up|f/?u|return|come back|back|rtc|see (?:me|us)) )?(?:only )?(?:as needed|prn|if (?:needed|necessary|worse|"
                        r"(?:it|this|(?:the )?(?:symptoms?|redness|pain|problem)) (?:comes? back|returns?|recurs?|gets? worse|worsens?)))\W*", re.I)
 
+SAID_AS_NEEDED = re.compile(r"\b(?:follow[- ]?up|f/?u|return|come back|back|rtc|see (?:me|us)) (?:only )?(?:as needed|prn|(?:only )?if)\b", re.I)
+# "It should clear in two weeks", "red for three days", "two years ago": an interval that is no visit
+SHOULD_CLEAR = re.compile(r"\b(?:should|will|usually) (?:\w+ )?(?:clear|resolve|heal|fade|improve|settle|go away)(?: up)?(?: on its own)?(?: in| within| over)?(?: about)? (?:\d+|[a-z]+) (?:days?|weeks?|months?)\b", re.I)
+NO_VISIT = re.compile(SHOULD_CLEAR.pattern + r"|\b(?:for|over|last|past)(?: about| the last| the past)? (?:\d+|[a-z]+) (?:days?|weeks?|months?|years?)\b|\b(?:\d+|[a-z]+) (?:days?|weeks?|months?|years?) ago\b", re.I)
+WEEKDAY = re.compile(r"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|next (?:week|month|year))\b", re.I)
+
+
+def _only_as_needed(follow_up: str, transcript: str) -> bool:
+    """The field says "only if needed", the physician said so of the visit, and no day or interval was dictated that could be a visit."""
+    return bool(AS_NEEDED.fullmatch(follow_up) and SAID_AS_NEEDED.search(transcript)) and not intervals(NO_VISIT.sub(" ", transcript)) and not WEEKDAY.search(transcript)
+
 
 def check_follow_up(follow_up: str | None, transcript: str) -> list[Item]:
-    if not follow_up or AS_NEEDED.fullmatch(follow_up):
+    if not follow_up or _only_as_needed(follow_up, transcript):
         return []
     mine = [v for _, v in intervals(follow_up)]
     if not mine:
@@ -910,8 +932,9 @@ WHO = r"(?:physician:\s*)?"     # an ambient transcript names the speaker; under
 PATIENT_LINE = re.compile(r"(?:^|\n)(patient|family|interpreter):[^\n]*\Z", re.I)
 NOT_EXAM = re.compile(r"^\s*" + WHO + r"(?:assessment|impression|plan|chief complaint)\b|\b(?:start|begin|prescribe|continue|order|schedule|return|refer)\b|\bpressures?\b|\biop\b", re.I)
 # "Bump on the left upper lid for three weeks": what the patient noticed and since when, not a second description of the lid
-COMPLAINT = re.compile(r"\W*(?:(?:s?he|they|patient|pt) (?:has|had|noticed|reports) )?(?:an? )?(?:(?:small|painful|tender|sore|red) )?(?:bump|lump|stye|swelling)\b[^\d]*? for (?:about )?"
-                       r"(?:\d+|[a-z]+) (?:days?|weeks?|months?|years?)\W*", re.I)
+COMPLAINT = re.compile(r"\W*(?:(?:s?he|they|patient|pt) (?:has|had|noticed|reports) )?(?:an? )?(?:(?:small|painful|tender|sore|red) )?(?:bump|lump|stye)"
+                       r"(?: (?:on|of|in|the|her|his|my|right|left|upper|lower|eye|lid|eyelid))+ for (?:about )?(?:\d+|[a-z]+) (?:days?|weeks?|months?|years?)\W*", re.I)
+A_LUMP = re.compile(r"chalazi|hordeol|\bstye|\bcyst|lesion|\bmass\b|nodule|papilloma|\bbump|\blump", re.I)
 FLOATERS = re.compile(r"\bfloaters?\b", re.I)
 
 
@@ -940,7 +963,7 @@ def check_omissions(findings: dict, evidence: list, transcript: str) -> list[Ite
                     f = f"{fam}_{eye.lower()}"
                     covered = any(s + a < hi and lo < s + b and (ce in (None, eye)) for (lo, hi), ce in cited)
                     have = findings.get(f)
-                    if have and COMPLAINT.fullmatch(cl) and len(numbers(cl)) == 1 and set(content(str(have))) - {"normal", "clear", "quiet", "unremarkable"}:
+                    if fam == "lids" and have and COMPLAINT.fullmatch(cl) and A_LUMP.search(str(have)) and not NEGATED.search(str(have)):
                         continue
                     if have not in (None, "") and not covered and numbers(cl) - numbers(str(have)) and f not in seen:
                         seen.add(f)

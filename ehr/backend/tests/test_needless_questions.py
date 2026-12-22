@@ -19,8 +19,7 @@ ASKED = {
     "diabetic retinopathy with DME": {"macula_od"},                           # the OCT thickness really is not in the note
     "corneal ulcer, contact lens": {"orders[referral]"},                      # a referral "if not better" that nobody would otherwise see
     "self-corrected eye": {"orders[oculoplastics-for-biopsy-left#1]"},        # "right, sorry, left lower lid"
-    "SLT": {"medications[latanoprost#1]"},                                    # needless: "keep using the latanoprost" is an instruction
-    "steroid responder": {"medications[prednisolone#1]", "diagnoses[h40.041-od#1]"},      # needless: "once a day for a week and then stop"; "steroid response" can be the good kind
+    "steroid responder": {"medications[prednisolone#1]", "diagnoses[h40.041-od#1]"},      # no eye said with the taper; "steroid response" can be the good kind
 }
 # "Is it stopped?" in the signing dialog: a stop said in the plan is never carried out by itself. The tapers ("then stop") are needless.
 STOPPED = {"two diseases, swap, two returns": 1, "two returns, natural": 1, "post-op week one": 2, "steroid responder": 1}
@@ -87,46 +86,75 @@ def test_a_laser_under_its_everyday_name(code, side, text):
     "LPI done today in the left eye. Sorry, right eye.", "LPI done today in the left eye. Right eye.", "LPI completed today left eye. No, the other eye.",
     "LPI completed today left eye. Oops, that was the right.", "Was LPI done today in the left eye?", "If the pressure rises LPI is done today left eye.",
     "She had LPI done last year left eye.", "LPI completed today left eye. The LPI on the right is for next week.")] + [
+    ("66761", "LPI done today left eye. My mistake, right eye was treated."), ("66761", "LPI done today left eye. The right eye was the one treated."),
+    *[("65855", s) for s in ("Pressure check done today after SLT left eye.", "SLT follow-up done today left eye.", "Consent for SLT done today left eye.", "Order for SLT left eye placed today.",
+                             "Iopidine given today for SLT left eye.", "Pressure is 14 today with SLT done left eye in March.", "Counseling about SLT left eye done today.")],
+    *[("66761", s) for s in ("LPI patent left eye on gonioscopy done today.", "LPI evaluation done today left eye.", "LPI left eye today partially completed.")],
+    *[("67228", s) for s in ("Eylea given today left eye instead of PRP.", "OCT done today left eye stable after PRP.")],
     ("65855", "SLT scheduled today for the left eye."), ("65855", "SLT aborted today, left eye, not completed."), ("65855", "SLT to be performed left eye today at 3."),
     ("67228", "Proliferative diabetic retinopathy right eye. PRP completed today, 1200 spots.")])
 def test_a_laser_not_plainly_done_today_in_that_eye_is_asked_about(code, text):
     assert billed(code, "LT", text)
 
 
-def a1c(sentence):
-    d = scribe.ScribeResult(findings=scribe.Exam(plan_text=sentence), evidence=[], medications=[], orders=[], follow_up=None,
+def a1c(sentence, plan=None):
+    d = scribe.ScribeResult(findings=scribe.Exam(plan_text=plan or sentence), evidence=[], medications=[], orders=[], follow_up=None,
                             billing=scribe.Billing(visit_code=scribe.Code(code="92012", description="", modifiers=[]), procedures=[], diagnostics=[], icd10_codes=[], ncci_flags=[]))
     return [m for _, f, m in coverage.unfiled(d, sentence) if "a1c" in f]
 
 
 def test_an_a1c_result_is_no_order():
-    for s in ("Plan: A1c is nine.", "Plan: A1c is 9.2, message to her primary care doctor."):
+    for s in ("Plan: A1c is nine.", "Plan: A1c is 9.2, message to her primary care doctor.", "Plan: A1c is nine. Return in 4 weeks."):
         assert not a1c(s), s
     for s in ("Plan: A1c is due.", "Plan: A1c is overdue, message to her primary care doctor.", "Plan: A1c is nine, recheck in three months.", "Plan: A1c is nine, repeat it.",
               "Plan: A1c is 9, let her primary care doctor order another.", "Plan: A1c today, message to her primary care doctor."):
         assert a1c(s), s
+    for s in ("Plan: A1c is 9. Repeat it in 3 months.", "Plan: A1c is 10. Needs a new one.", "Plan: A1c is 9.4, message to her primary care doctor. Order a new one."):
+        assert a1c(s), s
+    assert a1c("Plan: A1c is nine, message to her primary care doctor.", plan="Return in 6 months."), "the message was lost"
 
 
 def test_a_pressure_for_each_eye_after_both_eyes():
     both = "Glaucoma both eyes, pressure 25 and 24 on latanoprost."
     assert not sr.check_iop(both, {"iop_od": 25, "iop_os": 24})
     assert sr.check_iop(both, {"iop_od": 24, "iop_os": 25})           # swapped
+    for s in ("Both eyes pressure 18 and 20. Sorry, 20 and 18.", "Pressure both eyes 18 and 20, sorry, reversed.", "Pressure both eyes 18 and 20. No, other way around."):
+        assert sr.check_iop(s, {"iop_od": 18, "iop_os": 20}), s
     assert sr.check_iop("Pressure both eyes 18.", {"iop_od": 18, "iop_os": 20})
 
 
 def test_a_follow_up_only_if_needed_books_nothing_but_never_hides_a_visit():
-    plan = "Should clear in two weeks. Follow up only if it comes back."
+    plan = "Red for three days. It should clear in two weeks. Follow up only if it comes back."
+    assert not sr.check_follow_up("only if it comes back", plan)
     for f in ("only if it comes back", "as needed", "PRN", "if worse"):
-        assert not sr.check_follow_up(f, plan) and returns.return_days(f, plan) == [], f     # the two weeks were booked as a visit before
-        assert returns.return_days(f, "Return in 6 months.") == [180], f
-    for f in ("only if she wants glasses", "only if it comes back in 2 months"):
-        assert sr.check_follow_up(f, "Should clear in two weeks.") or returns.return_days(f, "") == [60], f
+        assert returns.return_days(f, plan.partition(". ")[2]) == [], f                    # the two weeks were booked as a visit before
+        for p, days in (("Return in 6 months.", 180), ("Reevaluate in 3 weeks.", 21), ("Suture out in 1 week, otherwise see me as needed.", 7), ("IOP 4 weeks.", 28)):
+            assert returns.return_days(f, p) == [days], (f, p)
+    for f, say in (("if worse", "Let's reassess in 10 days, sooner if worse."), ("only if it comes back", "Reevaluate in 3 weeks."), ("if worse", "See me Monday, come back if worse."),
+                   ("if it gets worse", "Recheck her in clinic Friday, sooner if it gets worse."), ("only if she wants glasses", plan), ("only if it comes back", "Follow up in 2 weeks, come back if worse.")):
+        assert sr.check_follow_up(f, say), (f, say)
+
+
+def med_codes(say, sig, name="prednisolone"):
+    return {i["code"] for i in sr.medication_issues([scribe.MedDraft(name=name, eye="OD", sig=sig)], say)}
+
+
+def test_a_course_with_its_end_and_keep_using():
+    say = "Cut the prednisolone in the right eye to once a day for a week and then stop."
+    assert not med_codes(say, "once a day for a week, then stop")
+    assert med_codes(say, "once a day for a week")                                            # the end was lost
+    for s in ("Stop the prednisolone right eye.", "Hold the prednisolone right eye once a day for a week and then stop.", "She used prednisolone right eye once a day for a week then stopped."):
+        assert "stopped_in_dictation" in med_codes(s, "once a day for a week, then stop"), s
+    assert not med_codes("Plan: keep using the latanoprost at night right eye.", "at night", "latanoprost")
+    for s in ("She is using the latanoprost at night right eye.", "She says friends keep using the latanoprost at night right eye.", "Keep using the latanoprost at night right eye?"):
+        assert "reported_use" in med_codes(s, "at night", "latanoprost"), s
 
 
 def test_a_complaint_is_no_second_finding():
     say = "Bump on the left upper lid for three weeks."
     assert not sr.check_omissions({"lids_os": "firm chalazion"}, [], say)
-    for text, note in ((say, {"lids_os": "normal"}), (say, {"lids_od": "chalazion"}), ("Bump four millimeters on the left upper lid for two weeks.", {"lids_os": "firm chalazion"})):
+    for text, note in ((say, {"lids_os": "normal"}), (say, {"lids_od": "chalazion"}), ("Lump on the left lower lid for two months.", {"lids_os": "blepharitis"}), ("Swelling of the left disc for four weeks.", {"optic_nerve_os": "cup 0.5"}),
+                       ("Bump four millimeters on the left upper lid for two weeks.", {"lids_os": "firm chalazion"})):
         assert sr.check_omissions(note, [], text), (text, note)
 
 
@@ -137,9 +165,11 @@ def dx(code, eye, text):
 
 def test_a_steroid_responder_and_an_unnamed_lid_lesion():
     assert not dx("H40.041", "OD", "Known steroid responder.") and not dx("D49.2", "OS", "Suspicious lesion left lower lid, rule out basal cell carcinoma.")
-    for t in ("Not a steroid responder.", "Possible steroid responder right eye.", "Steroid responder left eye.", "Her mother is a steroid responder.", "Good steroid response right eye."):
+    for t in ("Not a steroid responder.", "Possible steroid responder right eye.", "Steroid responder left eye.", "Her mother is a steroid responder.", "Good steroid response right eye.",
+              "Some patients are steroid responders so we check pressure.", "Steroid-responder status unknown right eye."):
         assert dx("H40.041", "OD", t), t
-    for t in ("No lid lesions left eye.", "Lesion of the right lower lid.", "Lid lesion removed last year left eye.", "Possible lid lesion left eye.", "Retinal lesion left eye.", "Corneal lesion left eye."):
+    for t in ("No lid lesions left eye.", "Lesion of the right lower lid.", "Lid lesion removed last year left eye.", "Possible lid lesion left eye.", "Retinal lesion left eye.", "Corneal lesion left eye.",
+              "Lid lesion left lower lid is a chalazion.", "Skin lesion excised left lower lid.", "Suspicious lesion removed from the left lower lid."):
         assert dx("D49.2", "OS", t), t
 
 
