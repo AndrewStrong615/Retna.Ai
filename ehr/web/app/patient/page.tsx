@@ -8,6 +8,7 @@ import { Account } from "@/components/Account";
 import { ChartAccess } from "@/components/ChartAccess";
 import { ChartLists, saidNone } from "@/components/ChartLists";
 import { ImagingPanel, KINDS } from "@/components/Imaging";
+import { TreatmentsBox } from "@/components/Treatments";
 import { LanguageChip, LanguageFields } from "@/components/Language";
 
 type Ev = { at: string; kind: string; title: React.ReactNode; detail?: React.ReactNode };
@@ -28,7 +29,7 @@ export default function Chart() {
   if (!p) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
 
   // The front desk and billers get only their sections (CHART_SECTIONS in main.py): a missing one is left out, never shown as empty.
-  const hidden = Object.entries({ notes: "notes", problems: "problems", imaging: "imaging", allergies: "allergies", medications: "medications", claims: "claims",
+  const hidden = Object.entries({ notes: "notes", problems: "problems", treatments: "treatments", imaging: "imaging", allergies: "allergies", medications: "medications", claims: "claims",
     appointments: "appointments", recalls: "recalls", prescriptions: "glasses prescriptions" }).filter(([k]) => p[k] === undefined).map(([, label]) => label);
   const notesBy = (eid: string) => (p.notes ?? []).filter((n: any) => n.encounter_id === eid);
   const ev: Ev[] = [
@@ -109,6 +110,7 @@ export default function Chart() {
         {ins && <div className="box"><h3>Insurance</h3><div className="kv2"><span>{ins.plan_name ?? "Plan"}</span><span className={"pill " + (ins.active ? "ok" : "bad")}>{ins.active ? "active" : "not active"}</span></div>
           <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}
         {p.allergies && <div className="box"><ChartLists pid={id} lists={p} canStop={!p.sections} onChange={load} /></div>}
+        {p.treatments && <div className="box"><TreatmentsBox pid={id} rows={p.treatments} onChange={load} provider={role() === "provider"} /></div>}
         {p.imaging && <div className="box"><ImagingPanel pid={id} changed={load} canUpload={["provider", "technician"].includes(role() ?? "")} canRemove={["provider", "admin"].includes(role() ?? "")} /></div>}
         {role() === "admin" && <div className="box"><ChartAccess pid={id} /></div>}
       </aside></div>

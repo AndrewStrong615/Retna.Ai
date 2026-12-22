@@ -178,7 +178,7 @@ export function useEncounter(id: string) {
 
   // ---- loading and resuming -------------------------------------------------------------------------------------------------------
   const applyWorking = (ai: Note, w: dr.Working, body: dr.DraftBody) => {
-    const n: Note = { ...ai, findings: { ...ai.findings, ...w.content.findings }, billing: w.content.billing, orders: w.content.orders, medications: w.content.medications, follow_up: w.content.follow_up };
+    const n: Note = { ...ai, findings: { ...ai.findings, ...w.content.findings }, billing: w.content.billing, orders: w.content.orders, medications: w.content.medications, follow_up: w.content.follow_up, treatments: w.content.treatments ?? ai.treatments };
     const ds: Decision[] = w.review_decisions.map((d) => ({ item_id: d.item_id, decision: d.decision, fingerprint: d.fingerprint, scope: scopeOf(n, d.item_id) }));
     revisionRef.current = w.revision; setSavedAt(w.updated_at); setReview(body.review); reviewRef.current = body.review;
     // The follow-ups this visit completes are part of the working copy. An empty saved list is a decision ("completes none"), not "nothing saved":
@@ -423,7 +423,7 @@ export function useEncounter(id: string) {
       if (JSON.stringify([...(fulfilRef.current ?? [])].sort()) !== clickFulfil) { setSign({ status: "failed", message: "The follow-up choice changed after you pressed sign, so nothing was signed. Check it and sign again." }); return; }
       sent.current = screen();
       const r: any = await srv.sign(id, { draft_version: n.draft_version, ...(working ? { acknowledgements: acknowledgements() } : { acknowledged: acknowledged() }), findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications,
-        follow_up: n.follow_up, fulfilled_recalls: [...(fulfilRef.current ?? [])], ...(seen ? { medication_list: seen } : {}), ...(working ? { working_revision: working } : {}),
+        follow_up: n.follow_up, treatments: sent.current!.treatments, fulfilled_recalls: [...(fulfilRef.current ?? [])], ...(seen ? { medication_list: seen } : {}), ...(working ? { working_revision: working } : {}),
         telemetry: { active_seconds: c.active, dictation_seconds: c.dictation, review_seconds: c.review, idle_seconds: c.idle, background_seconds: c.background,
           open_to_context_ms: c.contextMs, dictation_start_ms: c.startMs, partial_latency_ms: c.partialMs, final_transcript_ms: c.finalMs, structuring_ms: c.structMs, edits, manual_entries: c.manual } });
       if (!alive.current) return;

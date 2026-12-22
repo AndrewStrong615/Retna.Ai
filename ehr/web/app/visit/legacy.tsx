@@ -6,6 +6,7 @@
 // "Done" makes the real draft. Timing is measured here (active input, dictation, review, idle, background)
 // and sent with the signature; no PHI in it.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DoneToday, SignedTreatments, TreatmentHistory } from "@/components/Treatments";
 import { afterLostAnswer, LOST, lostAnswer, signedText } from "@/lib/encounter/adapter";
 import * as dr from "@/lib/encounter/drafts";
 import { api, DEMO, errText, go, link, qs, role, type Role } from "@/lib/api";
@@ -37,10 +38,11 @@ type Note = {
   review: Item[]; alerts: Alert[]; evidence: { field: string; quote: string }[];
   orders: { kind: string; title: string; eye: string }[]; medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
   billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
+  treatments?: { code: string; eye: string; drug: string | null; lot?: string | null }[] | null; drugs_heard?: string[];
 };
 const BLOCKING = ["uncertain", "contradiction", "unsupported", "laterality"];
 // The working copy the server holds (physician-draft) laid over an AI draft.
-const withWorking = (n: Note, w: dr.Working): Note => ({ ...n, findings: { ...n.findings, ...w.content.findings }, billing: w.content.billing, orders: w.content.orders, medications: w.content.medications, follow_up: w.content.follow_up });
+const withWorking = (n: Note, w: dr.Working): Note => ({ ...n, findings: { ...n.findings, ...w.content.findings }, billing: w.content.billing, orders: w.content.orders, medications: w.content.medications, follow_up: w.content.follow_up, treatments: w.content.treatments ?? n.treatments });
 const itemId = (i: Item) => i.sid ?? `${i.kind}:${i.field ?? "-"}`;
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 const empty = (v: unknown) => v == null || v === "";
@@ -336,7 +338,7 @@ export default function Visit() {
       }
       sent.current = screen();
       const r = await api(`/encounters/${id}/sign`, { body: { draft_version: note.draft_version, ...(proto ?? { acknowledged: ticked }),
-        findings: note.findings, billing: note.billing, orders: note.orders, medications: note.medications, follow_up: note.follow_up,
+        findings: note.findings, billing: note.billing, orders: note.orders, medications: note.medications, follow_up: note.follow_up, treatments: sent.current!.treatments,
         fulfilled_recalls: [...(fulfil ?? [])],
         telemetry: { active_seconds: c.active, dictation_seconds: c.dictation, review_seconds: c.review, idle_seconds: c.idle,
           background_seconds: c.background, open_to_context_ms: c.contextMs, dictation_start_ms: c.startMs,
@@ -496,6 +498,8 @@ export default function Visit() {
           {ctx.problems.length ? ctx.problems.map((p: any) => <div key={p.problem_id} className="item">{p.description} {EYE(p.eye)} <span className="src">{p.code} · {day(p.recorded_at)}</span></div>) : <p className="muted">None recorded.</p>}
           <h3 style={{ marginTop: 12 }}>Medications</h3>
           {ctx.medications.length ? ctx.medications.map((m: any) => <div key={m.med_id} className="item">{m.name} {EYE(m.eye)} {m.sig} <span className="src">{m.source} · {day(m.recorded_at)}</span></div>) : <p className="muted">None recorded.</p>}
+          <h3 style={{ marginTop: 12 }}>Treatments</h3>
+          <TreatmentHistory rows={ctx.treatments} visit={enc} />
           <h3 style={{ marginTop: 12 }}>Previous visits</h3>
           {ctx.previous.length ? ctx.previous.map((p: any) => (
             <div key={p.encounter_id} className="item"><b>{day(p.date_of_service)}</b> <span className="src">{p.provider}</span>
@@ -598,6 +602,7 @@ export default function Visit() {
                 <label>Plan<textarea value={note.findings.plan_text ?? ""} onChange={(e) => setField("plan_text", e.target.value)} /></label>
               </div>
 
+              <DoneToday note={note as any} upd={upd as any} editable={busy === ""} past={ctx.treatments} />
               <h3 style={{ marginTop: 14 }}>Prepared from the plan (created when you sign)</h3>
               {note.medications.map((m, i) => (
                 <div key={"m" + i} className="row item">
@@ -648,6 +653,7 @@ export default function Visit() {
               </tbody></table>
               {f.assessment_text && <p><b>Assessment:</b> {f.assessment_text}</p>}
               {f.plan_text && <p><b>Plan:</b> {f.plan_text}</p>}
+              <SignedTreatments list={signedNote?.content?.treatments} rows={ctx.treatments} encounterId={id} />
               {signedNote?.content?.medications?.map((m: any, i: number) => <div key={i} className="item">Rx: {m.name} {EYE(m.eye)} {m.sig}</div>)}
               {signedNote?.content?.orders?.map((o: any, i: number) => <div key={i} className="item">Order: {o.title}</div>)}
               {(enc.notes ?? []).filter((n: any) => n.kind === "amendment").map((n: any) => (

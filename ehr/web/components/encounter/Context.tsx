@@ -5,6 +5,7 @@
 import { day, EYE } from "@/components/Shell";
 import { saidNone } from "@/components/ChartLists";
 import { link } from "@/lib/api";
+import { DoneAt, TreatmentHistory } from "@/components/Treatments";
 import { EyeB } from "./Header";
 
 export function Context({ enc, open, provider, editable, fulfil, setFulfil, confirmLeave }: { enc: any; open: boolean; provider: boolean; editable: boolean; fulfil: Set<string> | null; setFulfil: (f: Set<string>) => void; confirmLeave: () => boolean }) {
@@ -15,10 +16,12 @@ export function Context({ enc, open, provider, editable, fulfil, setFulfil, conf
         {last ? <div className="item"><div className="when">{day(last.date_of_service)} <span className="src">{last.provider}</span></div>
           <div>{last.assessment_text || <span className="muted">No assessment on file.</span>}</div>
           {last.plan_text && <div className="muted">Plan: {last.plan_text}</div>}
+          <DoneAt rows={ctx.treatments} encounterId={last.encounter_id} />
           {(last.amendments ?? []).map((a: any) => <div key={a.at} data-testid="ctx-amended"><b>Amended {day(a.at)}:</b> {a.text}</div>)}
           {(last.iop_od != null || last.iop_os != null) && <div className="src">IOP then: <EyeB eye="OD" /> {last.iop_od ?? "–"} <EyeB eye="OS" /> {last.iop_os ?? "–"} mmHg</div>}</div>
           : <p className="muted">First visit here.</p>}
       </section>
+      <section aria-labelledby="ctx-tr" data-testid="ctx-treatments"><h3 id="ctx-tr">Treatments</h3><TreatmentHistory rows={ctx.treatments} visit={enc} /></section>
       <section aria-labelledby="ctx-pr"><h3 id="ctx-pr">Problems <span className="n">{ctx.problems.length || ""}</span></h3>
         {ctx.problems.length ? ctx.problems.map((p: any) => <div key={p.problem_id} className="item">{p.description} {p.eye && p.eye !== "NA" && <EyeB eye={p.eye} />}<div className="src">{p.code ?? "no code"} · {day(p.recorded_at)}</div></div>) : <p className="muted">None recorded.</p>}
       </section>

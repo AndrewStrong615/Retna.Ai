@@ -4,8 +4,9 @@
 // persistence (honestly labelled) exactly as before. Nothing is stored in the browser.
 import { api } from "@/lib/api";
 import type { Findings, Item, Note } from "./model";
+import { details, doneToday, type Detail } from "./treatments";
 
-export type Content = { findings: Findings; billing: Note["billing"]; orders: Note["orders"]; medications: Note["medications"]; follow_up: string | null; fulfilled_recalls: string[] };
+export type Content = { findings: Findings; billing: Note["billing"]; orders: Note["orders"]; medications: Note["medications"]; follow_up: string | null; fulfilled_recalls: string[]; treatments?: Detail[] | null };
 export type DecisionKind = "confirm" | "correct" | "remove";
 export type SItem = Item & { item_id: string; fingerprint: string; blocking: boolean; actions: DecisionKind[]; category: string };
 export type SDecision = { item_id: string; decision: DecisionKind; fingerprint: string; status?: "resolved" | "reopened" };
@@ -43,13 +44,14 @@ export const putDraft = (id: string, body: { source_draft_version: number; expec
 
 export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 // The part of a note a working draft keeps.
-export const contentOf = (n: Note, fulfilled: string[]): Content => ({ findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications, follow_up: n.follow_up, fulfilled_recalls: fulfilled });
+export const contentOf = (n: Note, fulfilled: string[]): Content => ({ findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications, follow_up: n.follow_up, fulfilled_recalls: fulfilled, treatments: details(doneToday(n)) });
 // Field-by-field difference between two contents, for showing a conflict without merging it.
 export function diffContent(mine: Content, theirs: Content): { field: string; mine: string; theirs: string }[] {
   const out: { field: string; mine: string; theirs: string }[] = [];
   const s = (v: unknown) => (v == null || v === "" ? "" : typeof v === "string" ? v : JSON.stringify(v));
   for (const k of new Set([...Object.keys(mine.findings), ...Object.keys(theirs.findings)])) if (s(mine.findings[k]) !== s(theirs.findings[k])) out.push({ field: k.replace(/_/g, " "), mine: s(mine.findings[k]), theirs: s(theirs.findings[k]) });
   for (const k of ["follow_up", "medications", "orders", "billing"] as const) if (!sameJson(mine[k], theirs[k])) out.push({ field: k.replace(/_/g, " "), mine: s(mine[k]), theirs: s(theirs[k]) });
+  if (!sameJson(mine.treatments ?? [], theirs.treatments ?? [])) out.push({ field: "done today", mine: s(mine.treatments), theirs: s(theirs.treatments) });
   // The follow-ups this visit completes are part of the working copy too: a difference there is a difference the physician must see.
   const fr = (c: Content) => [...(c.fulfilled_recalls ?? [])].sort();
   if (JSON.stringify(fr(mine)) !== JSON.stringify(fr(theirs))) out.push({ field: "follow-ups completed by this visit", mine: fr(mine).length ? fr(mine).length + " ticked" : "", theirs: fr(theirs).length ? fr(theirs).length + " ticked" : "" });

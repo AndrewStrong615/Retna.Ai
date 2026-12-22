@@ -11,6 +11,7 @@ export type Note = {
   evidence: { field: string; quote: string }[]; orders: { kind: string; title: string; eye: string }[];
   medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
   billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
+  treatments?: { code: string; eye: string; drug: string | null; lot?: string | null }[] | null; drugs_heard?: string[];   // which drug each procedure used (treatments.ts)
 };
 
 export const EXAM: [string, string, string][] = [

@@ -1,0 +1,80 @@
+"""Treatments on the patient's chart: one given elsewhere is typed in, a missing drug or lot number is filled in, a mistake is taken off (app/treatments.py)."""
+import datetime as dt
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import auth, db
+from .main import CLINICAL, _patient_exists, app, conn_for
+from .textcheck import required_text
+from .treatments import Said, ask_title
+
+
+class TreatmentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: required_text(2, 200)
+    eye: str = Field(pattern="^(OD|OS|OU|NA)$")
+    done_on: dt.date
+    drug: Annotated[str | None, Field(max_length=120), Said] = None
+    lot: Annotated[str | None, Field(max_length=60), Said] = None
+    note: Annotated[str | None, Field(max_length=300), Said] = None
+
+
+@app.post("/patients/{patient_id}/treatments", status_code=201)
+def add_treatment(patient_id: UUID, body: TreatmentIn, user=Depends(auth.require_role(*CLINICAL)), conn=conn_for):
+    """One given elsewhere, or before this system. Today's own treatments come with the signed note, never from here twice."""
+    _patient_exists(conn, patient_id)
+    if body.done_on > db.today(conn):
+        raise HTTPException(422, "the date is in the future: a treatment is recorded once it was given")
+    return [conn.execute("INSERT INTO treatments (clinic_id, patient_id, name, eye, drug, lot, done_on, note, source, recorded_by) "
+                         "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
+                         (patient_id, body.name, eye, body.drug, body.lot, body.done_on, body.note, user["role"], user["sub"])).fetchone()
+            for eye in (["OD", "OS"] if body.eye == "OU" else [body.eye])]
+
+
+class FillIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    drug: Annotated[str | None, Field(max_length=120), Said] = None
+    lot: Annotated[str | None, Field(max_length=60), Said] = None
+
+
+@app.post("/treatments/{treatment_id}/fill")
+def fill_treatment(treatment_id: UUID, body: FillIn, user=Depends(auth.require_role(*CLINICAL)), conn=conn_for):
+    """Add the drug or lot number nobody had recorded. What is on record is never changed here."""
+    if not (body.drug or body.lot):
+        raise HTTPException(422, "nothing to add")
+    t = conn.execute("UPDATE treatments SET drug = coalesce(drug, %(drug)s), lot = coalesce(lot, %(lot)s), filled_by = %(u)s, filled_at = now() WHERE treatment_id = %(t)s "
+                     "AND removed_at IS NULL AND (%(drug)s::text IS NULL OR drug IS NULL) AND (%(lot)s::text IS NULL OR lot IS NULL) RETURNING *",
+                     {"drug": body.drug, "lot": body.lot, "u": user["sub"], "t": treatment_id}).fetchone()
+    if not t:
+        raise HTTPException(409, "not found, or already recorded: if it is wrong, take the treatment off with a reason and enter it again")
+    if body.drug:
+        _asked(conn, user, t, f"recorded on the chart: {t['drug']}")
+    return t
+
+
+class RemoveTreatment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: required_text(3, 300)
+
+
+@app.post("/treatments/{treatment_id}/remove")
+def remove_treatment(treatment_id: UUID, body: RemoveTreatment, user=Depends(auth.require_role(*CLINICAL)), conn=conn_for):
+    """Recorded by mistake. The row stays on file with who and why. One a physician signed is a physician's to take off."""
+    t = conn.execute("SELECT source FROM treatments WHERE treatment_id = %s AND removed_at IS NULL FOR UPDATE", (treatment_id,)).fetchone()
+    if not t:
+        raise HTTPException(409, "treatment not found or already taken off")
+    if t["source"] == "signed visit" and user["role"] != "provider":
+        raise HTTPException(403, "this treatment is part of a signed note: only a physician can take it off")
+    t = conn.execute("UPDATE treatments SET removed_at = now(), removed_by = %s, removed_reason = %s WHERE treatment_id = %s RETURNING *",
+                     (user["sub"], body.reason, treatment_id)).fetchone()
+    _asked(conn, user, t, f"taken off the chart: {body.reason}")
+    return t
+
+
+def _asked(conn, user, t, how):
+    """The technician's question about this treatment is answered."""
+    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE encounter_id = %s AND title = %s AND status = 'open'",
+                 (user["sub"], how, t["encounter_id"], ask_title(t)[:300]))

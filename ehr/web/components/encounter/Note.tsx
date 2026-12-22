@@ -13,6 +13,7 @@ import { addDictated, dropDiagnosis, addLabel, NOT_IN_DRAFT, EXAM, isEmpty, KIND
 import { icdFormatOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { day, EYE } from "@/components/Shell";
+import { DoneToday } from "@/components/Treatments";
 import { EyeB } from "./Header";
 
 type E = ReturnType<typeof useEncounter>;
@@ -99,6 +100,8 @@ export function NoteColumn({ w }: { w: E }) {
             onChange={() => { const g = new Set(w.fulfil ?? []); g.has(r.recall_id) ? g.delete(r.recall_id) : g.add(r.recall_id); w.setFulfil(g); }} />
             <span>{r.reason || "follow-up"} <span className="src">due {day(r.due_on)}</span> · Completed by this visit</span></label>)}</div>}
       </section>
+
+      <DoneToday note={note} upd={upd} editable={editable} past={w.enc?.context?.treatments} />
 
       <details ref={codesRef} className={"sec extras" + (billingBlocked ? " need" : "")} id="extras" data-testid="codes" open={codesOpen} onToggle={(e) => setCodesOpen((e.target as HTMLDetailsElement).open)}>
         <summary><span className="sumt">Codes, orders and prescriptions</span>
