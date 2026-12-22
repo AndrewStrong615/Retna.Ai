@@ -51,7 +51,7 @@ export function AmbientPanel({ a, onDictate }: { a: Ambient; onDictate: () => vo
       {(live || paused || p === "pausing") && <>
         {a.kind === "http" && <div role="radiogroup" aria-label="Who is speaking now" className="seg small-seg" data-testid="amb-speaker">
           <span className="muted small">Speaking:</span>
-          {([["physician", "Me"], ["patient", "Patient"], ["unknown", "Not labelled"]] as const).map(([v, t]) => <button key={v} role="radio" aria-checked={a.speaker === v} className={a.speaker === v ? "on" : ""} onClick={() => a.setSpeaker(v)}>{t}</button>)}
+          {([["physician", "Me"], ["patient", "Patient"], ["interpreter", "Interpreter"], ["unknown", "Not labelled"]] as const).map(([v, t]) => <button key={v} role="radio" aria-checked={a.speaker === v} className={a.speaker === v ? "on" : ""} onClick={() => a.setSpeaker(v)}>{t}</button>)}
         </div>}
         <p className="amb-progress muted small" data-testid="amb-progress" aria-live="off">
           {a.draft ? <>Documenting · {a.factCount} fact{a.factCount === 1 ? "" : "s"}{toCheck ? <> · <b className="warn">{toCheck} to check</b></> : ""}</> : "Listening…"}

@@ -98,3 +98,11 @@ export function changesSince(f: Findings | null | undefined, previous: Prev[] | 
   }
   return out;
 }
+
+// The newer chart, plus follow-ups ticked on this screen that it no longer lists (another visit completed them): they are still sent with
+// the signature, so the physician must be able to see and untick them.
+export function newerChart(old: any, e: any, ticked: Set<string> | null | undefined) {
+  const now: any[] = e.context?.recalls ?? [];
+  const kept = (old?.context?.recalls ?? []).filter((r: any) => ticked?.has(r.recall_id) && !now.some((x) => x.recall_id === r.recall_id));
+  return kept.length ? { ...e, context: { ...e.context, recalls: [...now, ...kept] } } : e;
+}

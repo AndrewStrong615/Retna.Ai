@@ -31,7 +31,7 @@ const STATE_WORDS: Record<string, string> = { confirmed: "Confirmed", reopened: 
 const GROUP_WORDS: Record<string, string> = { billing: "Billing", clinical: "Required", server: "Server", review: "Review", state: "" };
 // list fields arrive as e.g. "procedures[67028-rt#1]": shown as "procedure 67028-RT"
 const LIST = /^(procedures|diagnostics|medications|orders)\[([^\]#]+)(?:#\d+)?\]$/;
-const label = (f: string) => LIST.test(f) ? f.replace(LIST, (_, k, v) => `${k.replace(/s$/, "")} ${v.toUpperCase()}`) : f.replace(/_(od|os)$/, (_, e) => " " + e.toUpperCase()).replace(/_/g, " ");
+const label = (f: string) => f === "ambient.correction" ? "spoken correction" : LIST.test(f) ? f.replace(LIST, (_, k, v) => `${k.replace(/s$/, "")} ${v.toUpperCase()}`) : f.replace(/_(od|os)$/, (_, e) => " " + e.toUpperCase()).replace(/_/g, " ");
 
 export function NoteColumn({ w }: { w: E }) {
   const { note, baseline, setField, upd, editable } = w;
