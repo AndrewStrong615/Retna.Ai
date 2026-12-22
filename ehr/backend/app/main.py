@@ -8,7 +8,7 @@ import datetime as dt
 import logging
 import time
 from contextlib import asynccontextmanager, contextmanager
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 import psycopg
@@ -16,7 +16,7 @@ from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, Header, HTTPExcep
 from fastapi.responses import JSONResponse
 from psycopg import sql
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 import re
 
@@ -572,7 +572,19 @@ class EncounterIn(BaseModel):
     chief_complaint: str | None = None
 
 
-VA = r"^(20/\d{2,3}|CF|HM|LP|NLP)$"
+def _va(v: str) -> str:
+    """Vision as a technician writes it, in one form: "20/25-2" -> "20/25 -2" (letters missed or read beyond the line; the
+    line stays its own word, which is what the review compares with the dictation), "cf @ 3 ft" -> "CF 3 FT"."""
+    m = re.fullmatch(r"(20/\d{2,3})\s*([+-]\s*\d)?|(CF|HM)(?:\s*(?:@|AT)?\s*(\d{1,2})\s*('|FT|FEET|IN|CM|M))?|(LP|NLP)",
+                     v.strip().upper().translate({0x2212: "-", 0x2013: "-", 0x2019: "'"}), re.ASCII)   # an iPad's minus and quote
+    if not m:
+        raise ValueError("write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP")
+    line, letters, low, dist, unit, light = m.groups()
+    return light or " ".join([line or low] + ([letters.replace(" ", "")] if letters else [])
+                             + ([dist, "FT" if unit in ("'", "FEET") else unit] if dist else []))
+
+
+VA = Annotated[str, AfterValidator(_va)]
 VITALS = {"va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "dilation_time",
           "pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os"}
 
@@ -580,10 +592,10 @@ VITALS = {"va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os", "d
 class FindingsIn(BaseModel):
     """Partial update: only the fields sent are written. null clears a field."""
     model_config = ConfigDict(extra="forbid")
-    va_sc_od: str | None = Field(None, pattern=VA)
-    va_sc_os: str | None = Field(None, pattern=VA)
-    va_cc_od: str | None = Field(None, pattern=VA)
-    va_cc_os: str | None = Field(None, pattern=VA)
+    va_sc_od: VA | None = None
+    va_sc_os: VA | None = None
+    va_cc_od: VA | None = None
+    va_cc_os: VA | None = None
     pupils_od: str | None = None
     pupils_os: str | None = None
     eom: str | None = None
@@ -616,6 +628,10 @@ class FindingsIn(BaseModel):
     periphery_os: str | None = None
     assessment_text: str | None = None
     plan_text: str | None = None
+
+
+class FindingsPut(FindingsIn):
+    replaces: dict[str, str] = {}   # field -> the value on file the person saw and chose to replace
 
 
 @app.post("/encounters", status_code=201)
@@ -729,25 +745,29 @@ def context(conn, e) -> dict:
 
 
 @app.put("/encounters/{encounter_id}/findings")
-def put_findings(encounter_id: UUID, body: FindingsIn, confirm: bool = False,
+def put_findings(encounter_id: UUID, body: FindingsPut, confirm: bool = False,
                  user=Depends(auth.require_role("provider", "technician")), conn=conn_for):
-    """Partial save. A measurement already on file is never silently replaced by a different value:
-    the call returns 409 with both values, and goes through only with confirm=true (the audit log keeps both)."""
+    """Partial save. A measurement already on file is never silently replaced by a different value, or emptied:
+    the call returns 409 with both values, and goes through only if `replaces` names the value on file, as the person was shown it, or with
+    confirm=true (the audit log keeps both)."""
     data = body.model_dump(exclude_unset=True)
+    replaces = data.pop("replaces", {})
     if not data:
         raise HTTPException(422, "no fields")
     if user["role"] == "technician" and set(data) - VITALS:
         raise HTTPException(403, "technicians enter vitals only: " + ", ".join(sorted(VITALS)))
-    old = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
-    clash = {k: {"on_file": old[k], "new": v} for k, v in data.items()
-             if k in VITALS and old.get(k) is not None and v is not None and str(old[k]) != str(v)}
-    if clash and not confirm:
-        raise HTTPException(409, {"conflicts": {k: {kk: str(vv) for kk, vv in c.items()} for k, c in clash.items()}})
+    # first, because it also locks the visit: two saves at once are compared one after the other
     e = conn.execute("UPDATE encounters SET status = 'in-progress' WHERE encounter_id = %s "
                      "AND status IN ('queued', 'in-progress') RETURNING encounter_id",
                      (encounter_id,)).fetchone()
     if not e:
         raise HTTPException(409, "encounter not found, already signed or cancelled")
+    old = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
+    clash = {k: {"on_file": old[k], "new": v} for k, v in data.items()
+             if k in VITALS and old.get(k) is not None and str(old[k]) != str(v)
+             and replaces.get(k) != str(old[k])}
+    if clash and not confirm:
+        raise HTTPException(409, {"conflicts": {k: {kk: "" if vv is None else str(vv) for kk, vv in c.items()} for k, c in clash.items()}})
     cols = [sql.Identifier(k) for k in data]
     q = sql.SQL("INSERT INTO clinical_findings (encounter_id, clinic_id, {cols}) "
                 "VALUES (%(eid)s, current_clinic(), {vals}) ON CONFLICT (encounter_id) "
