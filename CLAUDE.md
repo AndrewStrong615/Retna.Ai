@@ -556,8 +556,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Worker stands in for Whisper and the extractor is the simulated one).
   Orders and eyes (2026-12-22, `scribe_review.order_issues`): when several sentences fit an order ("Cornea clear OD. Refer to cornea OS."),
   the eye warning is dropped only if a completely plain request (`PLAIN` words only) names that eye and every other sentence is accounted
-  for; any unknown word keeps the warning. After "sorry, ..." the last one counts. A "consult" is a referral (`CONSULT`), and a dropped one is asked about. Known gap: "Order OCT OD. Order OCT OS." filed for OD
-  only is not asked. Compare any change here with the old version on `tests/test_order_eyes.py` plus fresh sentences.
+  for; any unknown word keeps the warning. After "sorry, ..." the last one counts. A "consult" is a referral (`CONSULT`), and a dropped one is asked about. An order or referral dictated for both eyes but
+  filed for one is asked about by `coverage._eye_lost` (procedures are not checked this way). Compare any change here with the old version on `tests/test_order_eyes.py` plus fresh sentences.
   Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
   /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
   from the visit date, not a late signature. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.
