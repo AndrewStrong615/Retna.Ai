@@ -1246,6 +1246,9 @@ def approve_claim(claim_id: UUID, background: BackgroundTasks, user=Depends(auth
     if c and conn.execute("SELECT claim_outdated(b) AS x FROM billing_claims b WHERE claim_id = %s", (claim_id,)).fetchone()["x"]:
         raise HTTPException(409, "the payer has meanwhile decided the claim this one replaces: correct this claim, so that it "
                                  "goes out as a replacement with the payer's number and not as a second claim, or close it if nothing more is due")
+    now = c and claims_mod.insurer_unasked(conn, c)
+    if now:
+        raise HTTPException(409, f"this claim is addressed to {c['payer_id']}, but the patient's insurer is now {now}: correct it again and choose which one it goes to")
     waiting = claims_mod.unsigned_codes(conn, c) if c else []
     if waiting:
         raise HTTPException(409, f"waiting for the physician: {', '.join(waiting)} goes beyond what they signed or "
@@ -1780,8 +1783,8 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
                       f"The payer refused to take back claim {c['original_ref']}: its payment still stands. If the visit's newer claim was not sent yet, "
                       f"it will not be: correct it, keeping the number {c['original_ref']}, or close it."
                       if c["frequency_code"] == "8" else
-                      f"The payer has {r.status} the earlier claim ({r.payer_claim_number or 'no number given'}). If its replacement was not "
-                      "sent yet, it will not be: correct it so that it names that number, or close it. If it was sent, tell the payer, or the visit may be paid twice."))
+                      f"{c['payer_id'] or 'The payer'} has {r.status} the earlier claim ({r.payer_claim_number or 'no number given'}). If its replacement was not "
+                      "sent yet and goes to the same insurer, correct it so that it names that number, or close it. If it was sent, tell the payer, or the visit may be paid twice."))
     elif r.status == "denied" and c["frequency_code"] == "8":
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", "Payer refused to take a claim back", "NA", "biller",
               detail=f"{r.detail or ''} Its payment of claim {c['original_ref']} still stands. Ask the payer why, then take it back again, correct it or close it.".strip())
@@ -1801,8 +1804,8 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
              conn=conn_for):
     """Send the same claim again after fixing something outside it (e.g. the member ID). Only for a claim the payer never
     took. One it denied is replaced instead (/correct), so the denial stays on file and the payer sees a replacement."""
-    c = conn.execute("SELECT b.*, e.patient_id FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) WHERE claim_id = %s", (claim_id,)).fetchone()
-    now = c and claims_mod.insurer_changed(c, claims_mod._insurers(conn, [c], c["patient_id"]))
+    c = conn.execute("SELECT * FROM billing_claims WHERE claim_id = %s", (claim_id,)).fetchone()
+    now = c and claims_mod.insurer_unasked(conn, c)
     if now:
         raise HTTPException(409, f"this claim went to {c['payer_id']}, but the patient's insurer is now {now}: correct the claim and choose which one it goes to")
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', "

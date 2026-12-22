@@ -261,8 +261,8 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   paid the visit twice, the other payment still stands and is taken back on its own.
   Each claim remembers the insurer and member ID it was sent to (migration 028). A correction, resend or take-back stays with that
   insurer; if the chart names another one by then, the biller must say which one covered the visit, and the other insurer gets a new
-  original claim, refused while the first one's payment stands. A claim not sent yet follows the chart. Claims sent before 028 do not
-  know their insurer and still follow the chart.
+  original claim, refused while the first one's payment stands and asked about while it is undecided. A claim not sent yet follows the
+  chart. Known limit: claims sent before 028 do not know their insurer, so a correction still follows the chart (with a warning).
   Not built: a second insurance (secondary claims), billing the patient for a closed claim, appeals, payer-specific correction rules (Medicare Part B, for one, does not
   take frequency 7), adjustments between an old payment and its replacement. A signed claim whose diagnostic test
   lacks its eye (RT/LT) must be given one when it is corrected: the correction checks every line as a procedure.

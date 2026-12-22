@@ -50,8 +50,15 @@ def _taken_back(claim) -> bool:
 
 def _versions(conn, encounter_id) -> list:
     """Every version of the visit's claim, oldest first; cancelled = a processed void ended it at the payer."""
-    return conn.execute("SELECT b.*, claim_cancelled(b) AS cancelled FROM billing_claims b WHERE encounter_id = %s "
-                        "ORDER BY created_at, superseded_at NULLS LAST", (encounter_id,)).fetchall()
+    versions = conn.execute("SELECT b.*, claim_cancelled(b) AS cancelled, u.full_name AS corrected_by_name, x.full_name AS closed_by_name FROM billing_claims b "
+                            "LEFT JOIN users u ON u.user_id = b.corrected_by LEFT JOIN users x ON x.user_id = b.closed_by WHERE encounter_id = %s "
+                            "ORDER BY b.created_at, b.superseded_at NULLS LAST", (encounter_id,)).fetchall()
+    for v in reversed(versions):   # sent before migration 028: it went to the insurer that a later claim names its number to
+        if not v["payer_id"]:
+            w = next((w for w in versions if w["payer_id"] and w["original_ref"] and (w["original_ref"] == v["payer_claim_number"] or
+                      (not v["payer_claim_number"] and w["replaces_claim_id"] == v["claim_id"]))), None)
+            v.update({k: w[k] for k in ("payer_id", "member_id")} if w else {})
+    return versions
 
 
 def _standing(versions) -> list:
@@ -107,6 +114,20 @@ def insurer_changed(claim, insurers) -> str | None:
     return now if claim["payer_id"] and now and now != claim["payer_id"] else None
 
 
+def insurer_unasked(conn, claim) -> str | None:
+    """The chart's insurer, when it changed after this claim was sent or corrected, so that nobody chose between the two.
+    A take-back always goes to the insurer that paid."""
+    e = conn.execute("SELECT patient_id FROM encounters WHERE encounter_id = %s", (claim["encounter_id"],)).fetchone()
+    now = insurer_changed(claim, _insurers(conn, [claim], e["patient_id"]))
+    return now if claim["frequency_code"] != "8" and now != claim["chart_payer_id"] else None
+
+
+def _open_elsewhere(versions, payer) -> str | None:
+    """Another insurer that got a claim for this visit and has not decided it: it may still pay."""
+    return next((v["payer_id"] for v in _standing(versions) if not _same_insurer(v, payer) and not v["posted_at"]
+                 and (v["last_attempt_at"] or v["submitted_at"]) and v["clearinghouse_status"] in ("submitted", "accepted", "error")), None)
+
+
 def _unknown_insurer(claims, insurers) -> list[str]:
     """Warning for a claim that names a number from before migration 028, which nobody recorded an insurer for."""
     return [f"sent before insurers were recorded: check that {' or '.join(insurers) or 'the insurer on the chart'} is the one that has it"] \
@@ -152,13 +173,12 @@ def get_claim(claim_id: UUID, conn=conn_for):
                      "USING (encounter_id, clinic_id) WHERE claim_id = %s", (claim_id,)).fetchone()
     if not c:
         raise HTTPException(404, "claim not found")
-    versions = conn.execute("SELECT b.*, claim_cancelled(b) AS cancelled, u.full_name AS corrected_by_name, x.full_name AS closed_by_name FROM billing_claims b "
-                            "LEFT JOIN users u ON u.user_id = b.corrected_by LEFT JOIN users x ON x.user_id = b.closed_by WHERE encounter_id = %s ORDER BY b.created_at, "
-                            "b.superseded_at NULLS LAST", (c["encounter_id"],)).fetchall()
+    versions = _versions(conn, c["encounter_id"])
     audit.read(conn, "billing_claims", versions, "claim_id")
     return {**c, "versions": versions, "payer_number": _payer_number(conn, c), "payer_processed": any(_processed(v) for v in _standing(versions) if _same_insurer(v, c["payer_id"])),
             "insurer_changed": bool(insurer_changed(c, insurers := _insurers(conn, versions, c["patient_id"]))),
             "insurers": [{"payer_id": p, **x, "number": _payer_number(conn, {**c, "payer_id": p}),
+                          "billed": any(v["payer_id"] == p for v in _standing(versions)), "open_elsewhere": _open_elsewhere(versions, p),
                           "processed": any(_processed(v) for v in _standing(versions) if _same_insurer(v, p))} for p, x in insurers.items()],
             "voidable": [{"payer_id": v["payer_id"], "payer_number": v["payer_claim_number"], "paid_amount": v["paid_amount"]} for v in _voidable(versions)],
             "waiting_for_confirmation": unsigned_codes(conn, c), "confirmed_codes": sorted(_vouched(conn, c).elements()),
@@ -193,8 +213,8 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     # Did the payer take the earlier claim? Then this one must replace it by the payer's number, or it is a duplicate.
     versions = _versions(conn, old["encounter_id"])
     cancelled = next(v for v in versions if v["claim_id"] == claim_id)["cancelled"]
+    insurers = _insurers(conn, versions, old["patient_id"])
     versions = _standing(versions)
-    insurers = _insurers(conn, _versions(conn, old["encounter_id"]), old["patient_id"])
     now = insurer_changed(old, insurers)
     if (now and not body.send_to) or (body.send_to and body.send_to not in insurers):
         raise HTTPException(422, f"choose which insurer this visit belongs to: {' or '.join(insurers) or 'none is known'}" +
@@ -209,8 +229,11 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         raise HTTPException(409, f"{paid_by} paid this visit: take that claim back before billing {payer}")
     # another insurer's number means nothing to this one
     of = lambda same: {n for v in versions if _same_insurer(v, payer) == same for n in (v["payer_claim_number"], v["original_ref"]) if n}
-    if body.payer_claim_number and (body.payer_claim_number in of(False) - of(True) or (moved and body.payer_claim_number not in of(True))):
+    if body.payer_claim_number and (body.payer_claim_number in of(False) - of(True) or (moved and not any(v["payer_id"] == payer for v in versions))):
         raise HTTPException(422, f"claim number {body.payer_claim_number} is not from {payer}: leave it out")
+    elsewhere = moved and _open_elsewhere(versions, payer)
+    if elsewhere and not body.not_on_file:
+        raise HTTPException(422, f"{elsewhere} got a claim for this visit and has not decided it: ask them first, then confirm it is not on file there")
     versions = [v for v in versions if _same_insurer(v, payer)]
     numbers = {v["payer_claim_number"] for v in versions}
     decided = [v for v in versions if v["posted_at"] and v["payer_claim_number"]]
@@ -263,12 +286,13 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     new = conn.execute(
         "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, "
         "clearinghouse_status, review_reasons, environment, coding_version, replaces_claim_id, correction_reason, corrected_by, "
-        "frequency_code, original_ref, prior_auth_number, payer_id, member_id) VALUES (current_clinic(), %s, %s, %s, %s, %s, 'review', %s, %s, "
-        "%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
+        "frequency_code, original_ref, prior_auth_number, payer_id, member_id, chart_payer_id) VALUES (current_clinic(), %s, %s, %s, %s, %s, 'review', %s, %s, "
+        "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
         (old["encounter_id"], Jsonb(lines), Jsonb([d.model_dump() for d in body.icd10_codes]),
          Jsonb(sorted({m for c in lines for m in c["modifiers"]})), sum(rules["fees"].get(c["code"], 0) for c in lines),
          Jsonb(reasons), clearinghouse.environment(), coding.label(rules), claim_id, body.reason, user["sub"],
-         "7" if ref else "1", ref, body.prior_auth_number, payer, member if payer else None)).fetchone()
+         "7" if ref else "1", ref, body.prior_auth_number, payer, member,
+         next((p for p, x in insurers.items() if x["on_chart"]), None))).fetchone()
     close_tasks(conn, user, old["encounter_id"], "claim corrected")
     _task(conn, old["patient_id"], old["encounter_id"], "claim-review", "Approve corrected claim", None, "biller",
           detail="A corrected claim is ready. It is sent only after it is approved on the Claims page.")
@@ -314,10 +338,10 @@ def void_claim(claim_id: UUID, body: VoidIn, user=Depends(auth.require_role("bil
         "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, clearinghouse_status, "
         "review_reasons, environment, coding_version, prior_auth_number, replaces_claim_id, correction_reason, corrected_by, frequency_code, "
         "original_ref, payer_id, member_id) SELECT clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, 'review', %s, %s, coding_version, "
-        "prior_auth_number, %s, %s, %s, '8', %s, payer_id, member_id FROM billing_claims WHERE claim_id = %s RETURNING *",
+        "prior_auth_number, %s, %s, %s, '8', %s, %s, %s FROM billing_claims WHERE claim_id = %s RETURNING *",
         (Jsonb([f"takes back payer claim {ref}: {paid['payer_id'] or 'the payer'} will want its {paid['paid_amount']} back"]
                + _unknown_insurer([paid], _insurers(conn, versions, old["patient_id"]))), clearinghouse.environment(),
-         claim_id, body.reason, user["sub"], ref, paid["claim_id"])).fetchone()
+         claim_id, body.reason, user["sub"], ref, paid["payer_id"], paid["member_id"], paid["claim_id"])).fetchone()
     close_tasks(conn, user, old["encounter_id"], "claim is being taken back", keep=LATE_ANSWER)   # a second payment, if any, is still to be sorted out
     _task(conn, old["patient_id"], old["encounter_id"], "claim-review", "Approve taking back a paid claim", None, "biller",
           detail="It is sent only after it is approved on the Claims page.")

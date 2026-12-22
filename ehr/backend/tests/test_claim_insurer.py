@@ -132,7 +132,10 @@ def test_a_typed_number_of_the_old_insurer_never_goes_to_the_new_one(env, h, tmp
     a2 = correct(env, h, claim["claim_id"], **body_of(claim), send_to="PLAN-A", payer_claim_number="A-ICN-77").json()
     assert a2["original_ref"] == "A-ICN-77"
     assert correct(env, h, a2["claim_id"], **body_of(claim), send_to="PLAN-B", payer_claim_number="A-ICN-77").status_code == 422
-    b = correct(env, h, a2["claim_id"], **body_of(claim), send_to="PLAN-B").json()
+    # A holds the first claim and has not decided it: billing B as well is a question, also through the unsent correction
+    r = correct(env, h, a2["claim_id"], **body_of(claim), send_to="PLAN-B")
+    assert r.status_code == 422 and "PLAN-A got a claim" in r.text
+    b = correct(env, h, a2["claim_id"], **body_of(claim), send_to="PLAN-B", not_on_file=True).json()
     assert (b["payer_id"], b["frequency_code"], b["original_ref"]) == ("PLAN-B", "1", None)
     # B's claim is not sent yet: A's number is still refused, and not offered
     assert detail(env, h, b["claim_id"])["payer_number"] is None
@@ -211,3 +214,100 @@ def test_a_take_back_names_the_member_the_claim_was_paid_under(env, h, tmp_path,
     finish(env, h, claim, tmp_path, to="paid")
     insure(env, h, pid, "PLAN-A", "A2")
     assert sent_to(send(env, h, void(env, h, claim["claim_id"]).json(), tmp_path)) == ("PLAN-A", "A1")
+
+
+def test_a_chart_changed_after_the_correction_is_asked_about_before_sending(env, h, tmp_path, visit):
+    pid, claim = visit
+    finish(env, h, claim, tmp_path, to="paid")
+    deny(env, claim["claim_id"])
+    new = correct(env, h, claim["claim_id"], **body_of(claim)).json()
+    insure(env, h, pid, "PLAN-B", "B1")
+    approve = lambda c: env["client"].post(f"/claims/{c['claim_id']}/approve", headers=h["biller"])
+    r = approve(new)
+    assert r.status_code == 409 and "PLAN-B" in r.text
+    chosen = correct(env, h, new["claim_id"], **body_of(claim), send_to="PLAN-A").json()
+    assert approve(chosen).status_code == 200                     # they saw both and chose
+    # and an unchanged resend of it does not ask again
+    owner_rows(env, "UPDATE billing_claims SET clearinghouse_status = 'rejected' WHERE claim_id = %s RETURNING 1", chosen["claim_id"])
+    assert env["client"].post(f"/claims/{chosen['claim_id']}/resubmit", headers=h["biller"]).status_code == 200
+
+
+def test_going_back_to_an_insurer_whose_number_was_never_recorded(env, h, tmp_path, visit):
+    pid, claim = visit
+    finish(env, h, claim, tmp_path, to="paid")
+    deny(env, claim["claim_id"])
+    owner_rows(env, "UPDATE billing_claims SET payer_claim_number = NULL WHERE claim_id = %s RETURNING 1", claim["claim_id"])
+    insure(env, h, pid, "PLAN-B", "B1")
+    b = correct(env, h, claim["claim_id"], **body_of(claim), send_to="PLAN-B").json()
+    assert correct(env, h, b["claim_id"], **body_of(claim), send_to="PLAN-A").status_code == 422      # the number is needed
+    a = correct(env, h, b["claim_id"], **body_of(claim), send_to="PLAN-A", payer_claim_number="ICN-A").json()
+    assert (a["payer_id"], a["frequency_code"], a["original_ref"]) == ("PLAN-A", "7", "ICN-A")
+
+
+def test_a_take_back_that_failed_is_resent_after_a_plan_change(env, h, tmp_path, visit):
+    pid, claim = visit
+    finish(env, h, claim, tmp_path, to="paid")
+    insure(env, h, pid, "PLAN-B", "B1")
+    v = void(env, h, claim["claim_id"]).json()
+    owner_rows(env, "UPDATE billing_claims SET clearinghouse_status = 'error' WHERE claim_id = %s RETURNING 1", v["claim_id"])
+    assert env["client"].post(f"/claims/{v['claim_id']}/resubmit", headers=h["biller"]).status_code == 200
+    assert worker.process(claim["clinic_id"], v["claim_id"], CountingHouse(tmp_path)) == "accepted"
+    assert sent_to(segments(tmp_path, v["claim_id"])) == ("PLAN-A", "A1")
+
+
+def forget_insurer(env, cid):
+    """As if it was sent before migration 028."""
+    with psycopg.connect(env["owner"]) as c:
+        c.execute("ALTER TABLE billing_claims DISABLE TRIGGER claim_payer_fixed")
+        c.execute("ALTER TABLE billing_claims DISABLE TRIGGER claim_content_fixed")
+        c.execute("UPDATE billing_claims SET payer_id = NULL, member_id = NULL WHERE claim_id = %s", (cid,))
+        c.execute("ALTER TABLE billing_claims ENABLE TRIGGER claim_payer_fixed")
+        c.execute("ALTER TABLE billing_claims ENABLE TRIGGER claim_content_fixed")
+
+
+def test_an_old_claim_belongs_to_the_insurer_its_replacement_went_to(env, h, tmp_path, visit):
+    pid, claim = visit
+    finish(env, h, claim, tmp_path, to="paid")
+    forget_insurer(env, claim["claim_id"])
+    new = correct(env, h, claim["claim_id"], **body_of(claim)).json()
+    send(env, h, new, tmp_path)
+    assert remit(env, h, new["claim_id"]).status_code == 200
+    assert [v["payer_id"] for v in detail(env, h, new["claim_id"])["voidable"]] == ["PLAN-A"]      # one insurer, one payment
+    # both denied after all: A's number stays with A
+    for c in (claim, new):
+        with psycopg.connect(env["owner"]) as db_:
+            db_.execute("ALTER TABLE billing_claims DISABLE TRIGGER claim_content_fixed")
+            db_.execute("UPDATE billing_claims SET clearinghouse_status = 'denied', paid_amount = 0 WHERE claim_id = %s", (c["claim_id"],))
+            db_.execute("ALTER TABLE billing_claims ENABLE TRIGGER claim_content_fixed")
+    insure(env, h, pid, "PLAN-B", "B1")
+    b = correct(env, h, new["claim_id"], **body_of(claim), send_to="PLAN-B").json()
+    assert (b["payer_id"], b["frequency_code"], b["original_ref"]) == ("PLAN-B", "1", None)
+
+
+def test_two_payments_without_numbers_only_one_is_taken_back(env, h, tmp_path, visit):
+    pid, claim = visit
+    finish(env, h, claim, tmp_path, to="accepted")
+    late(env, claim["claim_id"])
+    insure(env, h, pid, "PLAN-B", "B1")
+    b = correct(env, h, claim["claim_id"], **body_of(claim), send_to="PLAN-B", not_on_file=True).json()
+    send(env, h, b, tmp_path)
+    remit(env, h, b["claim_id"]), remit(env, h, claim["claim_id"])
+    with psycopg.connect(env["owner"]) as c:
+        c.execute("ALTER TABLE billing_claims DISABLE TRIGGER claim_content_fixed")
+        c.execute("UPDATE billing_claims SET payer_claim_number = NULL WHERE encounter_id = %s", (claim["encounter_id"],))
+        c.execute("ALTER TABLE billing_claims ENABLE TRIGGER claim_content_fixed")
+    v = void(env, h, b["claim_id"], insurer="PLAN-A", payer_claim_number="ICN-A").json()
+    send(env, h, v, tmp_path)
+    assert remit(env, h, v["claim_id"]).status_code == 200
+    assert [x["payer_id"] for x in detail(env, h, v["claim_id"])["voidable"]] == ["PLAN-B"]
+
+
+def test_a_late_denial_by_the_old_insurer_does_not_stop_the_new_ones_claim(env, h, tmp_path, visit):
+    pid, claim = visit
+    finish(env, h, claim, tmp_path, to="accepted")
+    late(env, claim["claim_id"])
+    insure(env, h, pid, "PLAN-B", "B1")
+    b = correct(env, h, claim["claim_id"], **body_of(claim), send_to="PLAN-B", not_on_file=True).json()
+    owner_rows(env, "UPDATE billing_claims SET clearinghouse_status = 'denied', denial_code = 'CO-27', paid_amount = 0, payer_claim_number = 'A9', "
+                    "posted_at = clock_timestamp() WHERE claim_id = %s RETURNING 1", claim["claim_id"])
+    assert sent_to(send(env, h, b, tmp_path)) == ("PLAN-B", "B1")
