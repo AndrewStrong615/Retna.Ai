@@ -27,7 +27,7 @@ def risky(monkeypatch):
 
 
 def visit(c, doc, text=TEXT):
-    pid = c.get("/patients?q=Mockridge", headers=doc).json()[0]["patient_id"]
+    pid = c.post("/patients/search", headers=doc, json={"q": "Mockridge"}).json()[0]["patient_id"]
     eid = c.post("/encounters", headers=doc, json={"patient_id": pid}).json()["encounter_id"]
     note = c.post(f"/encounters/{eid}/process", headers=doc, json={"transcript": text}).json()
     body = {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
@@ -61,7 +61,7 @@ def test_manipulated_request_cannot_bypass_review(env, risky):
     # signing an older draft than the latest, or with no draft at all, is refused
     c.post(f"/encounters/{eid}/process", headers=doc, json={"transcript": TEXT})
     assert c.post(f"/encounters/{eid}/sign", headers=doc, json=body).status_code == 409
-    pid = c.get("/patients?q=Mockridge", headers=doc).json()[0]["patient_id"]
+    pid = c.post("/patients/search", headers=doc, json={"q": "Mockridge"}).json()[0]["patient_id"]
     empty = c.post("/encounters", headers=doc, json={"patient_id": pid}).json()["encounter_id"]
     r = c.post(f"/encounters/{empty}/sign", headers=doc, json={**body, "draft_version": 1})
     assert r.status_code == 422 and "no draft" in r.text
@@ -135,7 +135,7 @@ def test_only_the_encounters_provider_can_sign(env):
 def test_provisional_draft_never_reaches_the_record(env):
     c = env["client"]
     doc = login(c, "provider@demo.example")
-    pid = c.get("/patients?q=Mockridge", headers=doc).json()[0]["patient_id"]
+    pid = c.post("/patients/search", headers=doc, json={"q": "Mockridge"}).json()[0]["patient_id"]
     eid = c.post("/encounters", headers=doc, json={"patient_id": pid}).json()["encounter_id"]
     p = c.post(f"/encounters/{eid}/process?provisional=true", headers=doc, json={"transcript": TEXT}).json()
     assert p["provisional"] is True and p["draft_version"] is None and p["simulated"] is True

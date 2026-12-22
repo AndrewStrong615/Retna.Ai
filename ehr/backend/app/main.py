@@ -6,7 +6,9 @@ by triggers, and reads are audited by audit.read().
 """
 import datetime as dt
 import logging
+import pathlib
 import time
+import traceback
 from contextlib import asynccontextmanager, contextmanager
 from typing import Annotated, Literal
 from uuid import UUID
@@ -20,7 +22,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 import re
 
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, scribe, scribe_review, signing, storage, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, logsafe, scribe, scribe_review, signing, storage, worker, x12
 from .textcheck import required_text
 
 
@@ -33,6 +35,8 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Aetheris EHR", version="0.2.0", lifespan=lifespan)
+app.add_middleware(logsafe.NoStore)
+logsafe.install()
 CLINICAL = ("provider", "technician", "admin")
 FRONT = ("frontdesk", "provider", "technician", "admin")   # scheduling, registration, check-in
 
@@ -64,6 +68,20 @@ conn_for = Depends(_conn, scope="function")
 def _locked(_request, exc):
     """The database's own locks (signed visit, fixed claim codes) answer 409 with their reason, not a 500."""
     return JSONResponse({"detail": str(exc.diag.message_primary or exc)}, status_code=409)
+
+
+@app.exception_handler(psycopg.DataError)
+def _unusable(request, exc):
+    """A value PostgreSQL cannot hold (30 February, a number out of range, a NUL character): nothing was saved. The
+    database's message quotes the value, so it goes neither into the answer nor into the log.
+    Any other data error is a bug of ours and stays a 500."""
+    if not logsafe.unusable(exc):
+        raise exc
+    where = traceback.extract_tb(exc.__traceback__)
+    ours = [f"{pathlib.Path(f.filename).name}:{f.lineno}" for f in where if pathlib.Path(f.filename).parent == pathlib.Path(__file__).parent]
+    log.warning("value refused by the database: %s %s at %s", type(exc).__name__, getattr(request.scope.get("route"), "path", ""), " < ".join(ours[::-1][:3]))
+    return JSONResponse({"detail": "a value in this request cannot be used (an impossible date, a number out of range or an "
+                                   "invisible character); nothing was saved"}, status_code=422)
 
 
 # ---------- auth ----------
@@ -410,10 +428,16 @@ def update_patient(patient_id: UUID, body: Demographics, conn=conn_for):
     return p
 
 
-@app.get("/patients", dependencies=[Depends(auth.require_role(*FRONT, "biller"))])
-def list_patients(q: str = "", conn=conn_for):
-    """Search by last name, 'last, first', or date of birth (YYYY-MM-DD)."""
-    q = q.strip()
+class Search(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    q: str = Field("", max_length=200)
+
+
+@app.post("/patients/search", dependencies=[Depends(auth.require_role(*FRONT, "biller"))])
+def search_patients(body: Search, conn=conn_for):
+    """Search by last name, 'last, first', or date of birth (YYYY-MM-DD). A POST: the name travels in the body, because
+    every server on the way writes the address of a request into its log."""
+    q = body.q.strip()
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", q):
         rows = conn.execute("SELECT * FROM patients WHERE dob = %s ORDER BY last_name LIMIT 100", (q,)).fetchall()
     else:

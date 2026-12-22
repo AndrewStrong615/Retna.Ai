@@ -33,15 +33,17 @@ export function token() {
   return typeof window === "undefined" ? null : sessionStorage.getItem("token");
 }
 
-export function role(): Role | null {
+// what this tab's access token says about its user (never trusted by the server without its own check)
+export function claim(k: "role" | "sub"): string | null {
   const t = token();
   if (!t) return null;
   try {
-    return JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).role;
+    return JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")))[k] ?? null;
   } catch {
     return null;
   }
 }
+export const role = () => claim("role") as Role | null;
 
 const onLogin = () => typeof window !== "undefined" && location.pathname.replace(/\/$/, "") === BASE;
 

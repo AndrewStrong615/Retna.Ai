@@ -419,8 +419,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   if (path === "/providers") return USERS.filter((u) => u.role === "provider");
 
   // patients + chart
-  if (p[0] === "patients" && p.length === 1 && method === "GET") {
-    const s = (q.get("q") ?? "").trim().toLowerCase();
+  if (path === "/patients/search") {
+    const s: string = (body?.q ?? "").trim().toLowerCase();
     if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return db.patients.filter((x) => x.dob === s);
     const [last, first = ""] = s.split(",").map((x) => x.trim());
     return db.patients.filter((x) => x.last_name.toLowerCase().startsWith(last) && x.first_name.toLowerCase().startsWith(first));

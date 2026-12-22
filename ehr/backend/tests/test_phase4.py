@@ -96,7 +96,7 @@ def test_full_patient_trip(env, tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "redis_client", lambda: queue)
     c = env["client"]
     doc, tech, biller = (login(c, f"{r}@demo.example") for r in ("provider", "technician", "biller"))
-    pid = c.get("/patients?q=Synthetic", headers=doc).json()[0]["patient_id"]
+    pid = c.post("/patients/search", headers=doc, json={"q": "Synthetic"}).json()[0]["patient_id"]
     prov = c.get("/providers", headers=tech).json()[0]["user_id"]
 
     # 1. schedule, 2. check-in: insurance verified (stub 271), visit opened

@@ -129,6 +129,9 @@ def problems() -> list[str]:
         if os.environ.get("AMBIENT_PROVIDER", "simulated") not in ("simulated", "anthropic"):
             out.append("AMBIENT_PROVIDER must be simulated or anthropic")
     if mode() == "production":
+        if dev_credentials(DATABASE_URL):
+            out.append("production cannot use the development password of ehr_app (it is public in this repository): set a "
+                       "managed one (ALTER ROLE ehr_app PASSWORD ...) and put it in DATABASE_URL")
         if ambient_enabled():
             out.append("production cannot use AMBIENT_ENABLED=1: ambient sessions are not clinically validated")
         if os.environ.get("IMAGING_STORAGE", "local") != "s3" or not storage.describe()["production_ready"]:

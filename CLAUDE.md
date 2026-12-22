@@ -689,6 +689,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   is resubmitted by a person; production second locks in scribe/clearinghouse/coding. CI = three jobs (EHR backend,
   EHR web build, EHR browser e2e) gated by a `changes` job. Tests: `test_authz.py` (route x role policy table,
   other clinics' ids, RLS/grants), `test_integrity.py`.
+  Leaks (2026-12-22, `app/logsafe.py`, `web/lib/cover.ts`): patient names never go into an address (`POST /patients/search`; servers log
+  addresses), every answer is `no-store` (charts stayed in the browser's cache folder after sign-out), and a page put back by the Back
+  button stays covered until `/auth/me` names the same user. Log an exception with `logsafe.error(exc)`, never `exc` itself. A value
+  PostgreSQL cannot hold (30 February, NUL) is a 422; other data errors stay 500. `tests/test_logsafe.py`, `ehr/web/e2e/privacy_real.js`.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's
