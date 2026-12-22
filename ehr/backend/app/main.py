@@ -1362,12 +1362,14 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     auto = conn.execute("SELECT auto_submit_clean_claims FROM clinics WHERE clinic_id = current_clinic()").fetchone()
     cover = conn.execute("SELECT active, checked_at::date AS day FROM eligibility_checks WHERE patient_id = %s "
                          "ORDER BY checked_at DESC LIMIT 1", (pid,)).fetchone()
+    insured = conn.execute("SELECT payer_key(insurance_payer_id) AS x FROM patients WHERE patient_id = %s", (pid,)).fetchone()["x"]
     changed = content["changed_from_draft"]["codes"]
     reasons = list(b.ncci_flags) + scribe.claim_warnings(b, dos) + \
         ([f"codes changed at signing from the reviewed draft (added {', '.join(changed['added']) or 'none'}; removed "
           f"{', '.join(changed['removed']) or 'none'}): ask the physician if they look wrong"]
          if changed["added"] or changed["removed"] else []) + \
-        ([f"insurance was not active when checked on {cover['day']}: update it before sending, or the payer may refuse"]
+        (["no insurance on file: add it to the patient's chart, or bill the patient"] if not insured else
+         [f"insurance was not active when checked on {cover['day']}: update it before sending, or the payer may refuse"]
          if cover and cover["active"] is False else []) + \
         ([] if auto["auto_submit_clean_claims"] else ["clinic policy: every claim reviewed"])
     claim = conn.execute(
@@ -1626,6 +1628,9 @@ def approve_claim(claim_id: UUID, background: BackgroundTasks, user=Depends(auth
     now = c and claims_mod.insurer_unasked(conn, c)
     if now:
         raise HTTPException(409, f"this claim is addressed to {c['payer_id']}, but the patient's insurer is now {now}: correct it again and choose which one it goes to")
+    if c and not c["payer_id"] and not conn.execute("SELECT payer_key(insurance_payer_id) AS x FROM patients JOIN encounters USING (patient_id, clinic_id) "
+                                                    "WHERE encounter_id = %s", (c["encounter_id"],)).fetchone()["x"]:
+        raise HTTPException(409, "the patient has no insurance on file: add it to the patient's chart, or bill the patient")
     waiting = claims_mod.unsigned_codes(conn, c) if c else []
     if waiting:
         raise HTTPException(409, f"waiting for the physician: {', '.join(waiting)} goes beyond what they signed or "
@@ -1713,7 +1718,7 @@ def claims(user=Depends(auth.current_user), conn=conn_for):
                         "b.patient_responsibility, b.adjustment, b.denial_code, b.posted_at, b.review_reasons, b.ack_999, b.ack_277ca, "
                         "b.environment, b.coding_version, b.approved_by, "
                         "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, b.icd10_codes, "
-                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, b.closed_at, b.closed_reason, "
+                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, b.closed_at, b.closed_reason, b.self_pay_amount, "
                         f"claim_overdue(b) AND b.closed_at IS NULL AS overdue, claim_late(b) AS late, {CLAIM_STUCK} AS stuck, {CLAIM_ATTENTION} AS attention, "
                         "e.date_of_service, e.provider_id, coalesce(u.full_name, 'the physician') AS provider_name, "
                         "p.first_name, p.last_name FROM billing_claims b "
@@ -1900,7 +1905,7 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
     else:
         if not elig["active"]:
             _task(conn, a["patient_id"], None, "insurance", "No active coverage found", "NA", "frontdesk",
-                  detail=f"{elig['detail'] or 'inactive'}. Update the insurance or set self-pay before checkout.")
+                  detail=f"{elig['detail'] or 'inactive'}. Update the insurance before checkout. If the patient has none, the biller can bill them after the visit.")
     # asked again now that both rows are locked: another appointment may have joined it, or this one moved to another doctor
     if enc and (enc["provider_id"] != a["provider_id"] or conn.execute(
             "SELECT 1 FROM appointments WHERE encounter_id = %s", (enc["encounter_id"],)).fetchone()):
@@ -2234,10 +2239,11 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", f"Claim denied {r.denial_code or ''}".strip(),
               "NA", "biller", detail=f"{r.detail} Fix the cause (e.g. get the prior auth), then correct the claim on the Claims page.")
     if claims_mod._taken_back({**c, **out}):
-        b = conn.execute("SELECT balance FROM patient_balances WHERE patient_id = %s", (c["patient_id"],)).fetchone()
+        b = conn.execute("SELECT balance, written_off FROM patient_balances WHERE patient_id = %s", (c["patient_id"],)).fetchone()
         if b["balance"] < 0:
             _task(conn, c["patient_id"], c["encounter_id"], "claim-review", "Patient may be due money back", None, "biller",
-                  detail=f"The payer took the claim back. The patient has now paid {-b['balance']} more than they owe.")
+                  detail=f"The payer took the claim back. The patient's account is now {-b['balance']} more than settled." +
+                         (f" {b['written_off']} of it was written off, not paid: take the write-off back before returning any money." if b["written_off"] else ""))
     return out
 
 

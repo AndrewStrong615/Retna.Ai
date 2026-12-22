@@ -1,4 +1,4 @@
-"""What patients owe and have paid (migration 023). Payments are recorded by hand: no card is charged here and nothing is
+"""What patients owe and have paid (migration 023), write-offs and the clinic's billing rules (037). Payments are recorded by hand: no card is charged here and nothing is
 sent to anyone. Routes are registered on main.app, as in claims.py."""
 from decimal import Decimal
 from typing import Literal
@@ -80,6 +80,40 @@ def record_payment(patient_id: UUID, body: PaymentIn, conn=conn_for):
                    body.method, body.note)
 
 
+class WriteOffIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payment_id: UUID
+    amount: Decimal = Money
+    reason: required_text(3, 300)
+
+
+@app.post("/patients/{patient_id}/write-offs", status_code=201, dependencies=[Depends(auth.require_role("biller", "admin"))])
+def write_off(patient_id: UUID, body: WriteOffIn, conn=conn_for):
+    """The clinic forgives part of what the patient owes. No money moves; the limits are in the trigger, under the patient's lock."""
+    return _record(conn, patient_id, body.payment_id, "writeoff", body.amount, "writeoff", body.reason)
+
+
+class Rules(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    writeoff_limit: Decimal = Field(ge=0, le=100_000, max_digits=8, decimal_places=2)
+    self_pay_discount: int = Field(ge=0, le=90)
+
+
+@app.get("/clinic/billing-rules", dependencies=[Depends(auth.require_role(*DESK))])
+def billing_rules(conn=conn_for):
+    return conn.execute("SELECT writeoff_limit, self_pay_discount FROM clinics WHERE clinic_id = current_clinic()").fetchone()
+
+
+@app.put("/clinic/billing-rules", dependencies=[Depends(auth.require_role("admin"))])
+def set_billing_rules(body: Rules, conn=conn_for):
+    """For decisions from now on: visits already billed to a patient keep their amount."""
+    old = conn.execute("SELECT clinic_id, writeoff_limit, self_pay_discount FROM clinics WHERE clinic_id = current_clinic() FOR UPDATE").fetchone()
+    new = conn.execute("UPDATE clinics SET writeoff_limit = %s, self_pay_discount = %s WHERE clinic_id = current_clinic() "
+                       "RETURNING writeoff_limit, self_pay_discount", (body.writeoff_limit, body.self_pay_discount)).fetchone()
+    audit.event(conn, "ADMIN", "clinics", old["clinic_id"], {k: [str(old[k]), str(new[k])] for k in new})
+    return new
+
+
 class VoidIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     payment_id: UUID   # of the void itself
@@ -87,9 +121,11 @@ class VoidIn(BaseModel):
 
 
 @app.post("/payments/{payment_id}/void", status_code=201, dependencies=[Depends(auth.require_role(*DESK))])
-def void_payment(payment_id: UUID, body: VoidIn, conn=conn_for):
+def void_payment(payment_id: UUID, body: VoidIn, user=Depends(auth.current_user), conn=conn_for):
     """Recorded by mistake: a second row cancels it, and both stay on file."""
     p = conn.execute("SELECT * FROM patient_payments WHERE payment_id = %s AND kind <> 'void'", (payment_id,)).fetchone()
     if not p:
         raise HTTPException(404, "payment not found")
+    if p["kind"] == "writeoff" and user["role"] not in ("biller", "admin"):
+        raise HTTPException(403, "only a biller or an administrator can take back a write-off")
     return _record(conn, p["patient_id"], body.payment_id, "void", -p["amount"], p["method"], body.reason, payment_id)

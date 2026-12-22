@@ -5,6 +5,7 @@ import { Fragment, useEffect, useState } from "react";
 import { api, errText, link, role } from "@/lib/api";
 import { billing, ClaimDetail, CORRECTABLE, StillWaiting, takenBack } from "@/components/ClaimDetail";
 import { Msg, Shell } from "@/components/Shell";
+import { usd } from "@/components/Account";
 
 const CLS: Record<string, string> = { accepted: "ok", paid: "ok", rejected: "bad", denied: "bad", error: "bad", review: "warn", pending: "warn", queued: "warn", submitting: "warn" };
 
@@ -50,9 +51,9 @@ export default function Claims() {
           {shown.map((r) => (<Fragment key={r.claim_id}>
             <tr className={r.clearinghouse_status === "review" && r === review[0] ? "sel" : ""}>
               <td className="muted">{r.date_of_service}</td><td><b>{r.last_name}, {r.first_name}</b></td><td className="mono sm">{codes(r)}</td><td className="mono">${r.total_charges}</td>
-              <td>{r.closed_at && r.clearinghouse_status !== "paid" ? <span className="pill">closed, was {r.clearinghouse_status}</span> : <span className={"pill " + (CLS[r.clearinghouse_status] ?? "")}>{takenBack(r) ? "taken back" : r.clearinghouse_status}</span>}
+              <td>{r.closed_at && r.clearinghouse_status !== "paid" ? <span className="pill">{r.self_pay_amount != null ? "patient billed" : `closed, was ${r.clearinghouse_status}`}</span> : <span className={"pill " + (CLS[r.clearinghouse_status] ?? "")}>{takenBack(r) ? "taken back" : r.clearinghouse_status}</span>}
                 {r.environment !== "production" && <div className="muted sm" title={r.coding_version ?? ""}>TEST claim: not sent to a payer</div>}</td>
-              <td className="sm">{r.closed_at && <div><b>Closed:</b> {r.closed_reason}</div>}{r.correction_reason && <div><b>{r.frequency_code === "8" ? "Take back:" : "Corrected:"}</b> {r.correction_reason}</div>}
+              <td className="sm">{r.closed_at && <div><b>{r.self_pay_amount != null ? `Billed to the patient, ${usd(r.self_pay_amount)}:` : "Closed:"}</b> {r.closed_reason}</div>}{r.correction_reason && <div><b>{r.frequency_code === "8" ? "Take back:" : "Corrected:"}</b> {r.correction_reason}</div>}
                 {r.waiting_for_confirmation?.length > 0 && <div className="warn">Waiting for {r.provider_name} to confirm: {r.waiting_for_confirmation.join(", ")}</div>}
                 {r.overdue && <div className="warn">No answer from the payer{r.submitted_at && ` since ${r.submitted_at.slice(0, 10)}`}: ask them</div>}
                 {r.stuck && <div className="warn">Not sent for more than a day: ask your administrator whether the billing worker is running</div>}
@@ -66,6 +67,7 @@ export default function Claims() {
                 {["submitted", "accepted"].includes(r.clearinghouse_status) && billing() && <button className="mini" onClick={() => act(r.claim_id, "remit")}>Post 835</button>}
                 {["rejected", "error"].includes(r.clearinghouse_status) && r.paid_amount == null && !r.closed_at && billing() && <button className="mini" title="Send the same claim again, after fixing something outside it such as the member ID" onClick={() => act(r.claim_id, "resubmit")}>Resend</button>}
                 {r.late && !r.closed_at && billing() && <button className="mini" onClick={() => show(r.claim_id, false, true)}>Still waiting…</button>}
+                {r.clearinghouse_status === "review" && !r.closed_at && billing() && r.review_reasons?.some((x: string) => x.startsWith("no insurance on file")) && <button className="mini" onClick={() => show(r.claim_id, true)}>Bill the patient…</button>}
                 {(r.late || CORRECTABLE.includes(r.clearinghouse_status)) && billing() && <button className="mini" onClick={() => show(r.claim_id, true)}>{takenBack(r) ? "Bill again" : r.closed_at ? "Correct" : r.clearinghouse_status === "paid" ? "Correct or take back" : "Correct or close"}</button>}
                 {r.can_answer && <button className="primary mini" onClick={() => show(r.claim_id, true)}>Answer</button>}
                 <button className="mini" onClick={() => show(r.claim_id, false)}>History</button></span></td>

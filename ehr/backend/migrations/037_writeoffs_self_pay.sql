@@ -1,0 +1,92 @@
+-- Two ways a patient's account changes without an insurer: the clinic forgives part of what a patient owes (a write-off),
+-- and a visit nobody insures is billed to the patient at the clinic's own fees. Both are a person's decision, never automatic.
+-- The clinic's own rules, changed by its admin on the Balances page:
+ALTER TABLE clinics
+  ADD COLUMN writeoff_limit    numeric(8, 2) NOT NULL DEFAULT 50 CHECK (writeoff_limit >= 0),   -- per patient in 365 days; above it an admin decides
+  ADD COLUMN self_pay_discount integer NOT NULL DEFAULT 0 CHECK (self_pay_discount BETWEEN 0 AND 90);   -- percent off the fees
+GRANT UPDATE (writeoff_limit, self_pay_discount) ON clinics TO ehr_app;
+
+-- A write-off is a row of the same append-only ledger. method = 'writeoff' marks it AND its void (which repeats the method),
+-- so money and forgiveness are never added together: a refund cannot pay out what was only forgiven.
+ALTER TABLE patient_payments
+  DROP CONSTRAINT patient_payments_kind_check, DROP CONSTRAINT patient_payments_method_check,
+  ADD CONSTRAINT patient_payments_kind_check CHECK (kind IN ('payment', 'refund', 'void', 'writeoff')),
+  ADD CONSTRAINT patient_payments_method_check CHECK (method IN ('cash', 'card', 'check', 'other', 'writeoff')),
+  ADD CONSTRAINT writeoff_is_no_money CHECK (kind = 'void' OR (kind = 'writeoff') = (method = 'writeoff')),
+  ADD CONSTRAINT writeoff_lowers CHECK (kind <> 'writeoff' OR amount > 0);
+
+-- A visit billed to the patient: its claim is closed unsent, with what the patient owes for it.
+ALTER TABLE billing_claims ADD COLUMN self_pay_amount numeric(10, 2) CHECK (self_pay_amount > 0),
+  ADD CONSTRAINT self_pay_is_closed CHECK (self_pay_amount IS NULL OR (closed_at IS NOT NULL AND clearinghouse_status IN ('review', 'rejected')));
+
+CREATE FUNCTION self_pay_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.self_pay_amount IS DISTINCT FROM OLD.self_pay_amount AND OLD.closed_at IS NOT NULL THEN
+    RAISE EXCEPTION 'this claim was closed; replace it with a corrected claim to bill it again' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER self_pay_fixed BEFORE UPDATE ON billing_claims FOR EACH ROW EXECUTE FUNCTION self_pay_fixed();
+
+-- as in 027, plus visits billed to the patient, until a corrected claim replaces that (insurance turned up after all)
+CREATE OR REPLACE VIEW visit_shares WITH (security_invoker = true) AS
+  SELECT DISTINCT ON (e.patient_id, b.encounter_id) b.encounter_id, b.claim_id, e.patient_id, e.date_of_service,
+         coalesce(b.self_pay_amount, b.patient_responsibility) AS share, coalesce(b.posted_at, b.closed_at) AS posted_at,
+         b.self_pay_amount IS NOT NULL AS self_pay
+  FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id)
+  WHERE (b.self_pay_amount IS NOT NULL AND b.superseded_at IS NULL)
+     OR (b.clearinghouse_status = 'paid' AND b.patient_responsibility IS NOT NULL AND b.frequency_code <> '8'
+    AND CASE WHEN EXISTS (SELECT 1 FROM billing_claims v WHERE v.encounter_id = b.encounter_id AND v.frequency_code = '8')
+             THEN NOT claim_cancelled(b) ELSE true END)
+  ORDER BY e.patient_id, b.encounter_id, b.created_at DESC;
+
+-- as in 023; received is money only
+CREATE OR REPLACE VIEW patient_balances WITH (security_invoker = true) AS
+  SELECT p.patient_id, s.owed - r.received - r.written_off AS balance, s.owed, r.received,
+         (SELECT min(posted_at)::date FROM (SELECT posted_at, sum(share) OVER (ORDER BY posted_at, encounter_id) AS so_far
+            FROM visit_shares v WHERE v.patient_id = p.patient_id) o WHERE so_far > r.received + r.written_off) AS owed_since,
+         r.written_off
+  FROM patients p,
+       LATERAL (SELECT coalesce(sum(share), 0) AS owed FROM visit_shares v WHERE v.patient_id = p.patient_id) s,
+       LATERAL (SELECT coalesce(sum(amount) FILTER (WHERE method <> 'writeoff'), 0) AS received,
+                       coalesce(sum(amount) FILTER (WHERE method = 'writeoff'), 0) AS written_off
+                FROM patient_payments y WHERE y.patient_id = p.patient_id) r;
+
+CREATE OR REPLACE FUNCTION patient_payment_rules() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+  who   text;
+  most  numeric;
+  given numeric;
+BEGIN
+  IF TG_OP <> 'INSERT' THEN
+    RAISE EXCEPTION 'a recorded payment cannot be changed: void it' USING ERRCODE = 'check_violation';
+  END IF;
+  PERFORM 1 FROM patients WHERE patient_id = NEW.patient_id FOR UPDATE;   -- one at a time per patient: the sums below hold
+  IF NEW.voids IS NOT NULL AND NOT EXISTS (SELECT 1 FROM patient_payments p WHERE p.payment_id = NEW.voids
+      AND p.patient_id = NEW.patient_id AND p.amount = -NEW.amount AND p.method = NEW.method AND p.kind <> 'void') THEN
+    RAISE EXCEPTION 'a void cancels exactly one payment or refund of the same patient' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.amount + (SELECT coalesce(sum(amount), 0) FROM patient_payments
+                   WHERE patient_id = NEW.patient_id AND (method = 'writeoff') = (NEW.method = 'writeoff')) < 0 THEN
+    RAISE EXCEPTION 'more would go back than the patient has paid' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.method = 'writeoff' THEN
+    SELECT role INTO who FROM users WHERE user_id = NEW.taken_by;
+    IF who IS NULL OR who NOT IN ('biller', 'admin') THEN
+      RAISE EXCEPTION 'only a biller or an administrator can write off a balance or take that back' USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  IF NEW.kind = 'writeoff' THEN
+    IF NEW.amount > (SELECT balance FROM patient_balances WHERE patient_id = NEW.patient_id) THEN
+      RAISE EXCEPTION 'more than the patient owes now cannot be written off' USING ERRCODE = 'check_violation';
+    END IF;
+    SELECT writeoff_limit INTO most FROM clinics WHERE clinic_id = NEW.clinic_id;
+    SELECT coalesce(sum(amount), 0) INTO given FROM patient_payments p WHERE patient_id = NEW.patient_id AND kind = 'writeoff'
+      AND taken_at > now() - interval '365 days' AND NOT EXISTS (SELECT 1 FROM patient_payments v WHERE v.voids = p.payment_id);
+    IF who <> 'admin' AND given + NEW.amount > most THEN
+      RAISE EXCEPTION 'an administrator must write this off: a biller may write off $% per patient in a year, and $% is used', most, given
+        USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;

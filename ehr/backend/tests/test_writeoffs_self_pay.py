@@ -1,0 +1,165 @@
+"""Write-offs and visits billed to the patient (migration 037): a person decides both, within the clinic's rules, and what was
+forgiven is never counted as money. Synthetic patients, stub clearinghouse, real PostgreSQL."""
+import threading
+import uuid
+
+import psycopg
+import pytest
+
+from tests.test_claim_corrections import body_of, correct
+from tests.test_integrity import clean_claim, h, new_visit, owner_rows, queue, sign  # noqa: F401
+from tests.test_patient_payments import account, listed, owing, pay  # noqa: F401
+from tests.test_phase1 import env, login, pytestmark  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def rules(env, h):
+    """Every test starts from the defaults, and leaves them."""
+    yield lambda **r: env["client"].put("/clinic/billing-rules", headers=h["admin"], json={"writeoff_limit": 50, "self_pay_discount": 0, **r})
+    env["client"].put("/clinic/billing-rules", headers=h["admin"], json={"writeoff_limit": 50, "self_pay_discount": 0})
+
+
+def forgive(env, h, pid, amount, who="biller", **body):
+    return env["client"].post(f"/patients/{pid}/write-offs", headers=h[who],
+                              json={"payment_id": str(uuid.uuid4()), "amount": amount, "reason": "hardship", **body})
+
+
+def void(env, h, payment, who="biller"):
+    return env["client"].post(f"/payments/{payment}/void", headers=h[who], json={"payment_id": str(uuid.uuid4()), "reason": "entered by mistake"})
+
+
+def bill(env, h, claim_id, amount, **body):
+    return env["client"].post(f"/claims/{claim_id}/bill-patient", headers=h["biller"], json={"reason": "no insurance", "amount": amount, **body})
+
+
+@pytest.fixture
+def uninsured(env, h):
+    """A signed visit of a patient with no insurance on file."""
+    c = env["client"]
+    eid, pid, _, body = new_visit(c, h)
+    assert c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"insurance_payer_id": "", "insurance_member_id": ""}).status_code == 200
+    return pid, eid, sign(c, h, eid, body).json()["claim"]
+
+
+def test_a_write_off_settles_the_balance_but_is_no_money(env, h, owing):
+    pid, _, _ = owing
+    assert pay(env, h, pid, 10).status_code == 201
+    r = forgive(env, h, pid, 30)
+    assert r.status_code == 201, r.text
+    a = account(env, h, pid)
+    assert [float(a[k]) for k in ("balance", "received", "written_off")] == [0, 10, 30] and listed(env, h, pid) is None and a["owed_since"] is None
+    r2 = pay(env, h, pid, 11, kind="refund", note="wants it back")                 # only the 10 that came in can go back
+    assert r2.status_code == 409 and "than the patient has paid" in r2.text
+    assert void(env, h, r.json()["payment_id"]).status_code == 201
+    a = account(env, h, pid)
+    assert [float(a[k]) for k in ("balance", "received", "written_off")] == [30, 10, 0]
+
+
+def test_who_may_write_off_and_how_much(env, h, owing, rules):
+    pid, _, _ = owing
+    assert forgive(env, h, pid, 5, who="frontdesk").status_code == 403
+    assert forgive(env, h, pid, 41).status_code == 409                                                       # more than is owed
+    assert forgive(env, h, pid, 5, reason="  ").status_code == 422
+    assert rules(writeoff_limit=20).status_code == 200
+    first = forgive(env, h, pid, 15)
+    assert first.status_code == 201
+    r = forgive(env, h, pid, 6)                                                                              # 15 + 6 > 20: in steps does not help
+    assert r.status_code == 409 and "administrator" in r.text
+    assert void(env, h, first.json()["payment_id"], who="frontdesk").status_code == 403
+    assert void(env, h, first.json()["payment_id"]).status_code == 201
+    assert forgive(env, h, pid, 20).status_code == 201                                                       # one taken back no longer counts
+    assert forgive(env, h, pid, 20, who="admin").status_code == 201
+
+
+def test_two_write_offs_at_once_cannot_pass_the_limit(env, h, owing, rules):
+    pid, _, _ = owing
+    rules(writeoff_limit=20)
+    out = []
+    ts = [threading.Thread(target=lambda: out.append(forgive(env, h, pid, 15).status_code)) for _ in range(4)]
+    [t.start() for t in ts], [t.join() for t in ts]
+    assert sorted(out) == [201, 409, 409, 409]
+
+
+def test_the_database_itself_refuses_a_front_desk_write_off(env, owing):
+    pid, _, _ = owing
+    with psycopg.connect(env["owner"]) as conn, pytest.raises(psycopg.errors.CheckViolation, match="biller or an administrator"):
+        conn.execute("INSERT INTO patient_payments (payment_id, clinic_id, patient_id, kind, amount, method, note, taken_by) SELECT gen_random_uuid(), "
+                     "p.clinic_id, patient_id, 'writeoff', 5, 'writeoff', 'because', u.user_id FROM patients p JOIN users u USING (clinic_id) "
+                     "WHERE patient_id = %s AND role = 'frontdesk' LIMIT 1", (pid,))
+
+
+def test_a_lost_answer_sent_again_is_one_write_off(env, h, owing):
+    pid, _, _ = owing
+    same = str(uuid.uuid4())
+    assert [forgive(env, h, pid, 40, payment_id=same).status_code for _ in range(2)] == [201, 201]
+    assert float(account(env, h, pid)["written_off"]) == 40
+
+
+def test_only_an_admin_changes_the_rules_and_it_is_logged(env, h, rules):
+    c = env["client"]
+    assert c.get("/clinic/billing-rules", headers=h["frontdesk"]).json() == {"writeoff_limit": 50, "self_pay_discount": 0}
+    assert c.put("/clinic/billing-rules", headers=h["biller"], json={"writeoff_limit": 900, "self_pay_discount": 0}).status_code == 403
+    assert rules(self_pay_discount=95).status_code == 422 and rules(writeoff_limit=-1).status_code == 422
+    assert rules(self_pay_discount=10).json()["self_pay_discount"] == 10
+    [(d,)] = [tuple(r.values()) if isinstance(r, dict) else r for r in owner_rows(
+        env, "SELECT detail->'self_pay_discount' FROM audit_logs WHERE table_name = %s AND action = 'ADMIN' ORDER BY \"timestamp\" DESC LIMIT 1", "clinics")]
+    assert d == ["0", "10"]
+
+
+def test_no_insurance_waits_for_a_person_and_is_never_sent(env, h, uninsured):
+    _, _, claim = uninsured
+    assert claim["clearinghouse_status"] == "review" and any(x.startswith("no insurance on file") for x in claim["review_reasons"])
+    r = env["client"].post(f"/claims/{claim['claim_id']}/approve", headers=h["biller"])
+    assert r.status_code == 409 and "bill the patient" in r.text
+
+
+def test_the_patient_owes_the_fees_less_the_discount(env, h, uninsured, rules):
+    pid, eid, claim = uninsured
+    c, full = env["client"], float(claim["total_charges"])
+    assert listed(env, h, pid) is None                                                                       # nothing is owed until somebody decides
+    rules(self_pay_discount=15)
+    assert bill(env, h, claim["claim_id"], full).status_code == 409                                          # the biller saw another amount
+    due = c.get(f"/claims/{claim['claim_id']}", headers=h["biller"]).json()["self_pay"]["amount"]
+    assert float(due) == round(full * 0.85, 2)
+    r = bill(env, h, claim["claim_id"], due)
+    assert r.status_code == 200, r.text
+    rules()                                                                                                  # a later change does not touch it
+    b, a = listed(env, h, pid), account(env, h, pid)
+    assert float(b["balance"]) == float(due) and b["owed_since"] and a["visits"][0]["self_pay"]
+    assert bill(env, h, claim["claim_id"], due).status_code == 409 and c.post(f"/claims/{claim['claim_id']}/approve", headers=h["biller"]).status_code == 409
+    assert not owner_rows(env, "SELECT 1 FROM tasks WHERE encounter_id = %s AND kind = 'claim-review' AND status = 'open'", eid)
+    with psycopg.connect(env["owner"]) as conn, pytest.raises(psycopg.errors.CheckViolation):
+        conn.execute("UPDATE billing_claims SET self_pay_amount = 1 WHERE claim_id = %s", (claim["claim_id"],))
+
+
+def test_insurance_that_turns_up_ends_the_patients_charge(env, h, uninsured):
+    pid, _, claim = uninsured
+    assert bill(env, h, claim["claim_id"], claim["total_charges"]).status_code == 200
+    assert pay(env, h, pid, 20).status_code == 201
+    env["client"].patch(f"/patients/{pid}", headers=h["frontdesk"], json={"insurance_payer_id": "DEMO1", "insurance_member_id": "M5"})
+    r = correct(env, h, claim["claim_id"], **body_of(claim))
+    assert r.status_code == 201, r.text
+    assert float(listed(env, h, pid)["balance"]) == -20
+    assert env["client"].post(f"/claims/{r.json()['claim_id']}/approve", headers=h["biller"]).status_code == 200
+
+
+def test_an_insured_patient_is_billed_only_when_someone_confirms(env, h):
+    eid, pid, _, body = new_visit(env["client"], h)
+    body["billing"]["ncci_flags"] = ["look at this one"]                                                     # kept back for review
+    claim = sign(env["client"], h, eid, body).json()["claim"]
+    if claim["clearinghouse_status"] != "review":
+        with psycopg.connect(env["owner"]) as conn:
+            conn.execute("UPDATE billing_claims SET clearinghouse_status = 'review' WHERE claim_id = %s", (claim["claim_id"],))
+    r = bill(env, h, claim["claim_id"], claim["total_charges"])
+    assert r.status_code == 409 and "DEMO1" in r.text
+    assert bill(env, h, claim["claim_id"], claim["total_charges"], not_insured=True).status_code == 200
+
+
+def test_a_visit_an_insurer_has_seen_is_never_billed_at_full_fees(env, h, owing):
+    _, _, claim = owing                                                                                      # paid
+    assert bill(env, h, claim["claim_id"], claim["total_charges"], not_insured=True).status_code == 409
+    eid, sent = clean_claim(env, h)
+    for status in ("submitted", "denied", "error"):
+        with psycopg.connect(env["owner"]) as conn:
+            conn.execute("UPDATE billing_claims SET clearinghouse_status = %s, submitted_at = now() WHERE claim_id = %s", (status, sent["claim_id"]))
+        assert bill(env, h, sent["claim_id"], sent["total_charges"], not_insured=True).status_code == 409, status

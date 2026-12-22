@@ -3,6 +3,7 @@
 // a corrected one. The server decides what may be corrected and checks every code (backend/app/claims.py).
 import { useEffect, useState } from "react";
 import { api, errText, link, role } from "@/lib/api";
+import { usd } from "@/components/Account";
 
 const codeText = (r: any) => (r.cpt_codes ?? []).map((c: any) => [c.code, ...c.modifiers].join("-")).join(" · ");
 const dxText = (r: any) => (r.icd10_codes ?? []).map((d: any) => d.code).join(" · ");
@@ -30,13 +31,14 @@ export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: b
               ? `${v.frequency_code === "8" ? "Take-back requested" : "Corrected"} ${new Date(v.created_at).toLocaleString()} by ${v.corrected_by_name ?? "billing"}: ${v.correction_reason}${v.original_ref ? ` · ${v.frequency_code === "8" ? "of" : "replaces"} payer claim ${v.original_ref}` : ""}`
               : `From the signed visit, ${new Date(v.created_at).toLocaleString()}`}{v.prior_auth_number && ` · prior auth ${v.prior_auth_number}`}</div>
             {v.submitted_at && <div className="muted">Sent {new Date(v.submitted_at).toLocaleString()}{v.payer_id && ` to ${v.payer_id}, member ${v.member_id ?? "none"}`}, clearinghouse reference {v.clearinghouse_ref ?? "none"}</div>}
-            {v.closed_at && <div>Closed {new Date(v.closed_at).toLocaleString()} by {v.closed_by_name ?? "billing"}: {v.closed_reason}</div>}
+            {v.closed_at && <div>{v.self_pay_amount != null ? `Billed to the patient (${usd(v.self_pay_amount)})` : "Closed"} {new Date(v.closed_at).toLocaleString()} by {v.closed_by_name ?? "billing"}: {v.closed_reason}</div>}
             {v.check_on && <div className="muted" style={{ whiteSpace: "pre-line" }}>{v.status_detail}</div>}
             {(v.superseded_at || (v.closed_at && v.clearinghouse_status === "error")) && ["submitted", "accepted", "error"].includes(v.clearinghouse_status) && billing() && <button className="mini" onClick={() => late(v.claim_id)}>The payer answered this one after all: post 835</button>}
           </li>))}
       </ol>
       {err && <div className="alert bad" role="alert">{err}</div>}
       {edit && !c.superseded_at && (c.late || CORRECTABLE.includes(c.clearinghouse_status)) && billing() && <><Form c={c} onDone={onDone} />
+        {c.self_pay && <BillPatient c={c} onDone={onDone} />}
         {!c.closed_at && c.clearinghouse_status !== "paid" && <CloseClaim id={id} onDone={onDone} />}
         {c.voidable.length > 0 && <VoidClaim key={c.voidable.map((v: any) => v.payer_id).join()} c={c} onDone={onDone} />}</>}
       {edit && role() === "provider" && c.waiting_for_confirmation.length > 0 && <Answer c={c} onDone={onDone} />}
@@ -79,6 +81,30 @@ function CloseClaim({ id, onDone }: { id: string; onDone: (text: string) => void
       <h2 style={{ margin: 0 }}>Or close it: nothing more will be billed</h2>
       <div className="row"><label style={{ flex: "1 1 240px" }}>Why<input required minLength={3} maxLength={500} value={reason} placeholder="e.g. denial is right, or the earlier claim was paid" onChange={(e) => setReason(e.target.value)} /></label>
         <button disabled={busy}>Close claim</button></div>
+      {err && <div className="alert bad" role="alert">{err}</div>}
+    </form>
+  );
+}
+
+function BillPatient({ c, onDone }: { c: any; onDone: (text: string) => void }) {
+  const s = c.self_pay;
+  const [reason, setReason] = useState("");
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr("");
+    try { await api(`/claims/${c.claim_id}/bill-patient`, { body: { reason, amount: s.amount, not_insured: sure } }); onDone(`The patient now owes ${usd(s.amount)} for this visit. No insurer was billed.`); }
+    catch (x) { setErr(errText(x)); setBusy(false); }
+  };
+  return (
+    <form onSubmit={save} data-testid="self-pay-form" style={{ display: "grid", gap: 8, marginTop: 20 }}>
+      <h2 style={{ margin: 0 }}>Or bill the patient: no insurance covers this visit</h2>
+      {s.no_fee.length > 0 ? <p className="warn" style={{ margin: 0 }}>The clinic&apos;s fee list has no price for {s.no_fee.join(", ")}.</p> : <>
+        <p style={{ margin: 0 }}>The patient will owe <b>{usd(s.amount)}</b>{s.discount > 0 && ` (${usd(s.charges)} less the clinic's ${s.discount}% self-pay discount)`}. Nothing is sent to an insurer. If insurance turns up later, correct the claim: the patient&apos;s charge then ends.</p>
+        {s.insurer && <label className="row"><input type="checkbox" required checked={sure} onChange={(e) => setSure(e.target.checked)} /> The chart names an insurer ({s.insurer}). It does not cover this visit, or the patient asked not to use it.</label>}
+        <div className="row"><label style={{ flex: "1 1 240px" }}>Why<input required minLength={3} maxLength={500} value={reason} placeholder="e.g. patient has no insurance" onChange={(e) => setReason(e.target.value)} /></label>
+          <button disabled={busy || c.waiting_for_confirmation.length > 0}>Bill the patient {usd(s.amount)}</button></div></>}
       {err && <div className="alert bad" role="alert">{err}</div>}
     </form>
   );
