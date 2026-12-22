@@ -341,7 +341,7 @@ def stop(conn, user, med_id, reason, encounter=None, replaced_by=None):
     mine = (m["patient_id"], m["encounter_id"], [rx_title(m), rx_title(m, failed=True)])
     # never put on hold = nobody has called it in; on hold (it has a date) = it may be at the pharmacy already
     unsent = conn.execute("UPDATE tasks SET status = 'cancelled', done_at = now(), done_by = %s, resolution = %s " + where + "AND due_on IS NULL RETURNING 1",
-                          (user["sub"], f"not needed any more: {reason}"[:400] + " If it was already called in, cancel it at the pharmacy.", *mine)).fetchall()
+                          (user["sub"], f"not needed any more: {reason}"[:400] + ". If it was already called in, cancel it at the pharmacy.", *mine)).fetchall()
     held = conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, concat(current_date, ' NO LONGER WANTED (', %s::text, '): do not send it; if the pharmacy has it, cancel it there.')) "
                         + where + "RETURNING 1", (reason, *mine)).fetchall()
     return {**m, "unsent": bool(unsent), "held": bool(held)}

@@ -499,7 +499,7 @@ export default function Visit() {
           <h3 style={{ marginTop: 12 }}>Previous visits</h3>
           {ctx.previous.length ? ctx.previous.map((p: any) => (
             <div key={p.encounter_id} className="item"><b>{day(p.date_of_service)}</b> <span className="src">{p.provider}</span>
-              <div>{p.assessment_text}</div>{p.plan_text && <div className="muted">Plan: {p.plan_text}</div>}
+              <div>{p.assessment_text}</div>{p.plan_text && <div className="muted">Plan: {p.plan_text}</div>}{(p.amendments ?? []).map((a: any) => <div key={a.at}><b>Amended {day(a.at)}:</b> {a.text}</div>)}
               {(p.iop_od != null || p.iop_os != null) && <div className="muted">IOP {p.iop_od ?? "–"} / {p.iop_os ?? "–"}</div>}</div>)) : <p className="muted">First visit here.</p>}
           {ctx.open_tasks.length > 0 && <><h3 style={{ marginTop: 12 }}>Open items</h3>
             {ctx.open_tasks.map((t: any) => <div key={t.task_id} className="item">{t.title} <span className="src">{t.role} · {day(t.created_at)}</span></div>)}</>}
