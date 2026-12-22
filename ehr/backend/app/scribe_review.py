@@ -706,8 +706,8 @@ RED_EYE = re.compile(r"\b(?:(?:mild|mildly|moderate|trace|slight|severe|diffuse|
                      r"|injection (?:of|in) the (?:conjunctiva|sclera))\b", re.I)
 
 
-PLAN_LABEL = re.compile(r"(?:^|[.;\n])\s*((?:(?:assessment|impression|a)\s*(?:and|&|/)\s*|treatment )?plan(?: for today)?|a\s*[/&]\s*p)\s*(?:is\b|[:.\n-])", re.I)
-OTHER_LABEL = re.compile(r"(?:^|[.;\n])\s*(?:exam\w*|(?:in[- ]office )?procedures?(?: note)?|findings|imaging|tests?|testing|diagnostics|results|interpretation|assessment|impression|hpi|history)\s*[:.\n]", re.I)
+PLAN_LABEL = re.compile(r"(?:^|[.;\n])\s*(?:physician:\s*)?((?:(?:assessment|impression|a)\s*(?:and|&|/)\s*|treatment )?plan(?: for today)?|a\s*[/&]\s*p)\s*(?:is\b|[:.\n-])", re.I)
+OTHER_LABEL = re.compile(r"(?:^|[.;\n])\s*(?:physician:\s*)?(?:exam\w*|(?:in[- ]office )?procedures?(?: note)?|findings|imaging|tests?|testing|diagnostics|results|interpretation|assessment|impression|hpi|history)\s*[:.\n]", re.I)
 DONE = re.compile(r"\b(did|taken|captured|acquired|performed|done|completed|given|injected|administered|obtained|reviewed|show(?:s|ed|ing)?|reveal(?:s|ed)|demonstrate[sd]|tolerated)\b", re.I)
 
 
@@ -843,7 +843,10 @@ PRIMARY = {k: re.compile(rf"\b(?:{v})\b", re.I) for k, v in STRICT.items() if k 
 PRIMARY["lens"] = re.compile(r"\blens\b", re.I)         # "cataract surgery" / "IOL" talk is often history or plan
 PRIMARY["anterior_chamber"] = re.compile(r"\b(?:anterior chamber|a/c)\b", re.I)
 PRIMARY["optic_nerve"] = re.compile(r"\b(?:optic nerve|nerve|discs?|disks?|c/d|cup to disc)\b", re.I)
-NOT_EXAM = re.compile(r"^\s*(?:assessment|impression|plan|chief complaint)\b|\b(?:start|begin|prescribe|continue|order|schedule|return|refer)\b|\bpressures?\b|\biop\b", re.I)
+WHO = r"(?:physician:\s*)?"     # an ambient transcript names the speaker; under another name a finding is still asked about
+PATIENT_LINE = re.compile(r"(?:^|\n)(patient|family|interpreter):[^\n]*\Z", re.I)
+NOT_EXAM = re.compile(r"^\s*" + WHO + r"(?:assessment|impression|plan|chief complaint)\b|\b(?:start|begin|prescribe|continue|order|schedule|return|refer)\b|\bpressures?\b|\biop\b", re.I)
+FLOATERS = re.compile(r"\bfloaters?\b", re.I)
 
 
 def check_omissions(findings: dict, evidence: list, transcript: str) -> list[Item]:
@@ -862,8 +865,10 @@ def check_omissions(findings: dict, evidence: list, transcript: str) -> list[Ite
             if (HIST.search(cl) and not NOW.search(cl)) or PLANNED.search(cl) or _inside((s + a, s + b), gone):
                 continue
             cs = sides(cl) or sent_sides
+            # "floaters in my right eye" is a complaint, not the vitreous examined; anything else under that label may be mislabelled
+            look = FLOATERS.sub(" ", cl) if PATIENT_LINE.search(transcript[:s + b]) else cl
             for fam, rx in PRIMARY.items():
-                if not cs or not rx.search(cl):
+                if not cs or not rx.search(look):
                     continue
                 for eye in sorted(cs):
                     f = f"{fam}_{eye.lower()}"

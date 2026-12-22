@@ -4,7 +4,7 @@
 // 2. lib/encounter/model.ts addDictated: an eye is filled in only when the words name exactly one.
 import assert from "node:assert/strict";
 import { WhisperTranscriber } from "../lib/ambient/transcriber.ts";
-import { addDictated, addLabel } from "../lib/encounter/model.ts";
+import { addDictated, addLabel, newerChart } from "../lib/encounter/model.ts";
 
 let mic, tick, worker, answer = () => "";
 globalThis.window = { setInterval: (f) => { tick = f; return 1; } };
@@ -88,6 +88,12 @@ const tests = {
     for (const x of [add('"Stop timolol."', "a stopped medication"), add('"Switch timolol to brimonidine twice a day."', "a medication")]) {
       assert.equal(x.medications.length, 0); assert.match(x.findings.plan_text, /^Observe; .*timolol/);
     }
+  },
+  "a ticked follow-up stays visible when another visit completed it": () => {
+    const chart = (...ids) => ({ context: { recalls: ids.map((recall_id) => ({ recall_id })), allergies: [] } }), ids = (e) => e.context.recalls.map((r) => r.recall_id);
+    assert.deepEqual(ids(newerChart(chart("a", "b"), chart("c"), new Set(["a"]))), ["c", "a"]);   // b was not ticked: gone
+    assert.deepEqual(ids(newerChart(chart("a"), chart("a"), new Set(["a"]))), ["a"]);
+    assert.deepEqual(ids(newerChart(null, chart("a"), null)), ["a"]);
   },
 };
 let bad = 0;

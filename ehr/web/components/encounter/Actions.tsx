@@ -76,7 +76,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
     const on = (e: KeyboardEvent) => {
       if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey) || e.altKey || e.isComposing) return;
       if (dialogOpen() || submitting || e.repeat) { e.preventDefault(); return; }
-      if (w.open && r.ready) { e.preventDefault(); setDlg(true); }
+      if (w.open && r.ready) { e.preventDefault(); setDlg(true); void w.refreshChart(); }
     };
     window.addEventListener("keydown", on); return () => window.removeEventListener("keydown", on);
   }, [w.open, r.ready, submitting]);
@@ -99,7 +99,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
             {n && <><span className="g" aria-hidden="true">·</span><span className="g codes" title="Visit code and diagnoses on the claim">{[n.billing.visit_code.code, ...n.billing.icd10_codes.map((d) => d.code)].filter(Boolean).join(" · ")}{!r.blockers.some((b) => b.group === "billing") && " ✓"}</span></>}</>}
       </div>
       {!signed && <>
-        <button className="primary" disabled={!r.ready || submitting} onClick={() => setDlg(true)} onKeyDown={noRepeat} data-testid="review-sign" aria-describedby={r.ready ? undefined : "sign-why"}>{submitting ? "Signing…" : "Review & sign"}<span className="kbd" aria-hidden="true">{MAC ? "⌘↵" : "Ctrl ↵"}</span></button>
+        <button className="primary" disabled={!r.ready || submitting} onClick={() => { setDlg(true); void w.refreshChart(); }} onKeyDown={noRepeat} data-testid="review-sign" aria-describedby={r.ready ? undefined : "sign-why"}>{submitting ? "Signing…" : "Review & sign"}<span className="kbd" aria-hidden="true">{MAC ? "⌘↵" : "Ctrl ↵"}</span></button>
         {!r.ready && <span id="sign-why" className="sr">{r.headline}</span>}
       </>}
       {signed && w.next && <button className="primary" onClick={onOpenNext}>Open next patient</button>}

@@ -13,9 +13,10 @@
 // Nothing clinical is written to browser storage.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errText, go, role, type Role } from "@/lib/api";
+import { useReturn } from "@/lib/useReturn";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
-import { BLOCKING, isEmpty, type Findings, type Item, type Note } from "./model";
+import { BLOCKING, isEmpty, newerChart, type Findings, type Item, type Note } from "./model";
 import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
 
 export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
@@ -191,7 +192,7 @@ export function useEncounter(id: string) {
       if (!alive.current) return;
       if (e.encounter_id !== id) throw new Error("The server answered for a different encounter. Nothing was shown.");
       tm.current.contextMs ??= Math.round(performance.now() - tm.current.openedAt);
-      setEnc(e); setLoadError("");
+      chartSeq.current++; setEnc(e); setLoadError("");
       const isOpen = ["queued", "in-progress"].includes(e.status);
       openRef.current = isOpen && !signedHereRef.current;
       const dflt: string[] = (e.context?.recalls ?? []).filter((r: any) => r.booked_for_this_visit).map((r: any) => r.recall_id);   // the appointment's own default
@@ -224,6 +225,16 @@ export function useEncounter(id: string) {
     } catch (x) { if (alive.current) setLoadError(errText(x)); }
   }, [id]);   // eslint-disable-line react-hooks/exhaustive-deps
   const signedHereRef = useRef(false);
+  // The chart around the note (allergies, measurements, images' owner) can change while this screen is open: read again on coming back to the
+  // window, with every new draft and when the signing window opens. The note is never touched. Sign re-checks allergies on the server anyway.
+  const chartSeq = useRef(0);
+  const refreshChart = useCallback(async () => {
+    const mine = ++chartSeq.current;   // a slower, older answer never replaces a newer one
+    const still = () => alive.current && openRef.current && !signing.current;
+    if (!still()) return;
+    try { const e = await srv.getEncounter(id); if (still() && mine === chartSeq.current && e.encounter_id === id && ["queued", "in-progress"].includes(e.status)) setEnc((old: any) => newerChart(old, e, fulfilRef.current)); } catch { /* what is shown stays */ }
+  }, [id]);
+  useReturn(refreshChart);
   // the coding problems /process reported for an AI draft, bound to that draft's own codes
   // a side-modifier message says the code is a lateral procedure: that stays true for this visit, so a fresh draft that
   // no longer reports it (because it was fixed) keeps the rule live for every line of that code
@@ -288,6 +299,7 @@ export function useEncounter(id: string) {
       if (!alive.current || mine !== genSeq.current) return;
       if (producer && text.trim()) setTranscript(text);
       tm.current.structMs = Math.round(performance.now() - t0);
+      void refreshChart();
       setBaseline({ ...n.findings }); setBaseBilling(n.billing); setServerProblems((cur) => withSides(cur, draftProblems(n))); noteRef.current = n; setNote(n); setDecisions([]); decRef.current = [];  setEdits(0); setRescued([]); setGen({ status: "idle" });
       setSign({ status: "idle" }); setReview(null); reviewRef.current = null; setReviewSeq(-1); setStaleSource(null); pending.current = null;
       // a new AI draft: the first copy is saved at once so the server can review it (same counter, new source version)
@@ -310,13 +322,13 @@ export function useEncounter(id: string) {
   const flush = () => { if (modeRef.current === "on" && seqRef.current !== savedSeqRef.current) saveNow(); };   // leaving a field saves now
 
   // medication drafts changed: the same allergy / drug-disease checks the server applies at Sign
-  const medKey = JSON.stringify(note?.medications ?? null);
+  const medKey = JSON.stringify(note?.medications ?? null), chartKey = [...(enc?.context?.allergies ?? []), ...(enc?.context?.problems ?? [])].map((a: any) => a.allergy_id ?? a.problem_id).join();
   useEffect(() => {
     if (!note || !open) return;
     const t = setTimeout(() => srv.checkMeds(id, note.medications)
       .then((stop) => alive.current && setNote((n) => n && { ...n, alerts: [...n.alerts.filter((a) => a.severity !== "stop"), ...stop] })).catch(() => {}), 400);
     return () => clearTimeout(t);
-  }, [medKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [medKey, chartKey]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- review: what is open, what is confirmed, what is being re-checked -------------------------------------------------------
   // With server drafts the server's review of the SAVED note is the authority: its items (with the server's own fingerprints and the
@@ -479,7 +491,7 @@ export function useEncounter(id: string) {
 
   const addAmendment = async (text: string) => { await srv.amend(id, text); await load(false); };
   return { me, provider, enc, loadError, open, secs, transcript, setText, onCommit, setListening, tm, note, baseline, edits, gen, sign, fulfil, setFulfil,
-    rescued, setRescued, next, editable, setField, upd, structure, doSign, reloadLatest, load, addAmendment,
+    rescued, setRescued, next, editable, setField, upd, structure, doSign, reloadLatest, load, refreshChart, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
     readiness, recheckAtSign, finalizeBasis, setExternal, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
