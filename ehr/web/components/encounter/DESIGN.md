@@ -79,3 +79,43 @@ Tests: `e2e/readiness_unit.mjs` (22, `node e2e/readiness_unit.mjs`), `e2e/encoun
 server visit-code refusal re-checked after an edit; server recall refusal re-checked by the button; no assessment), `e2e/encounter_a11y.js` (axe WCAG 2.1 A/AA on 4 states + keyboard walk;
 needs axe-core: `AXE_PATH=<path to axe.min.js>`).
 
+
+# Ambient conversation capture (zero-touch visit), flag `NEXT_PUBLIC_AMBIENT=1`
+
+On top of the workspace (needs `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1`). Off by default; with the flag on, the screen still falls back to
+dictation when the server's `GET /ambient/v1/capabilities` answers 404 or `enabled: false` (today's backend).
+Contract: ambient-ehr/1.0 (`ehr/backend/docs/AMBIENT_EHR_API.md`, PR 84) mirrored in `lib/ambient/contract.ts`; the engine draft is
+AmbientDraft 1.2 and a draft of another major version is refused, as is any answer for another encounter.
+
+Flow: "Patient agreed · Record" (one click records verbal patient consent; guardian / representative / written / electronic one tap
+further) -> the microphone is opened BEFORE a server session is created (denied mic = no session) -> local Whisper
+(`lib/ambient/transcriber.ts`, the existing worker) emits ordered, versioned segments: id per utterance, `seq`, `start_ms`, provisional
+`final:false` re-transcriptions with rising `revision`, then the same id `final:true` -> single-flight, in-order upload with back-off
+(offline: kept and resent; nothing is held in browser storage but the session id) -> a quiet progress line (facts, issues, last
+update) -> Stop makes the draft (`finalize`, same path as dictation in `useEncounter.structure`) -> review only what is open -> sign.
+
+Safety rules kept: nothing signs while recording or paused; an identity hold (draft `identity.holds`) shows a red banner at the top
+of the note and blocks signing until the physician takes the server action (`identity-resolutions`, attestation box, reason for
+"wrong patient"); spoken words never resolve it. A draft made before a transcript or identity change must be made again. Finalize
+never replaces edits silently: with physician edits it asks first ("Make a new draft"), and the server keeps typed values. A
+discarded or withdrawn session's draft cannot be signed. Durable drafts, revision conflicts and sign locks are the workspace's own.
+One window owns the microphone (Web Lock per encounter); other windows follow by BroadcastChannel and server polls.
+Every fact in "From the conversation" opens to its quote, speaker and time; blocking discrepancies come first ("Check first");
+what others said is listed apart and is not in the note unless the physician says it. `simulated: true` from the server is
+always labelled "Simulated test data".
+
+Failures: mic denied / missing, speech model not loaded, network loss (queued, resent), sign-in ended (recording stops, unsent count
+said), session expired (retention), interrupted recording after a reload or crash (Resume / Stop / Discard), recording in another
+window. Each has a plain message and one way out.
+
+Test mock (`lib/ambient/mock.ts`): only in builds with `NEXT_PUBLIC_AMBIENT_ADAPTER=test-mock`, and refuses to run unless served
+from localhost; scripted scenarios (routine / complicated / wrong_patient / conflict) through the REAL `/process`, drafts and `/sign`.
+Its finalize sends only the physician's sentences to `/process`, so server-side ambient review items are not exercised by it.
+
+Tests: `e2e/ambient_real.js` (mock service, real stack, 54 checks: routine, complicated, wrong patient right/wrong, conflicting
+IOP, failures E1-E5, two windows, iPad, axe on 5 states; metrics in `$E2E_SHOTS/ambient_metrics.json`), `e2e/ambient_http_contract.js`
+(the real HTTP adapter: capabilities 404 -> dictation; request bodies of start / identity resolution / finalize checked against
+the contract; finalize through the real `/process`). Measured (routine, mock, cloud CPU): 4 clicks = 2 safety (consent, sign
+confirmation) + 2 admin (Stop, Review & sign), 0 typed characters, Stop -> ready ~0.35 s, Stop -> signed ~0.55 s of machine time,
+interaction latency 16-32 ms. Not measured here: real Whisper on a real microphone (the model host is not reachable from CI), and
+speaker separation (Whisper does not diarize: the speaker toggle in HTTP mode is the physician's; the server attributes).
