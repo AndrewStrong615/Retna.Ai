@@ -79,6 +79,9 @@ def test_rebooking_keeps_the_doctor(env, h):
         gone = env["client"].post(url, headers=h["frontdesk"], json={"starts_at": SOON(), "provider_id": r["provider_id"]})
         assert gone.status_code == 422 and len(desk_list(env, h, pid)) == 1
         assert book(env, h, r["recall_id"])["provider_id"] != r["provider_id"]
+        # nor can a visit be opened under someone who can no longer sign it
+        assert env["client"].post("/encounters", headers=h["technician"], json={
+            "patient_id": pid, "provider_id": r["provider_id"]}).status_code == 422
     finally:
         owner_rows(env, "UPDATE users SET disabled_at = NULL WHERE user_id = %s RETURNING 1 AS x", r["provider_id"])
         env["client"].__dict__.pop("_ehr_tokens", None)
@@ -300,13 +303,15 @@ def test_upgrade_brings_lost_follow_ups_back(env):
                           "encounter_id) VALUES (%s, %s, %s, now(), %s, %s, %s)", (clinic, pid, prov, appt, rid, e))
         recall("missed", "no-show"), recall("seen", "checked-in", "signed"), recall("nothing booked")
         recall("booked", "scheduled"), recall("in clinic", "checked-in", "in-progress")
-        src = c.execute("INSERT INTO encounters (clinic_id, patient_id, provider_id) VALUES (%s, %s, %s) "
-                        "RETURNING encounter_id", (clinic, pid, prov)).fetchone()[0]
-        # its recall is open (same transaction, so the same created_at); no recall is open any more; not about a recall
-        for title, days in (("Book follow-up by X: listed", 0), ("Book follow-up by X: recall gone", 40),
-                            ("No return interval in the signed plan", None)):
-            c.execute("INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, role, due_on) VALUES (%s, %s, %s, "
-                      "'follow-up', %s, 'frontdesk', current_date + %s::int)", (clinic, pid, src, title, days))
+        src, other = (c.execute("INSERT INTO encounters (clinic_id, patient_id, provider_id) VALUES (%s, %s, %s) "
+                                "RETURNING encounter_id", (clinic, pid, prov)).fetchone()[0] for _ in range(2))
+        # its recall is open (same transaction, so the same created_at); another visit's, same due date, whose recall is
+        # no longer open; not about a recall
+        for title, enc, days, ago in (("Book follow-up by X: listed", src, 0, 0), ("Book follow-up by X: recall gone", other, 0, 1),
+                                      ("No return interval in the signed plan", other, None, 1)):
+            c.execute("INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, role, due_on, created_at) VALUES "
+                      "(%s, %s, %s, 'follow-up', %s, 'frontdesk', current_date + %s::int, now() - %s * interval '1 day')",
+                      (clinic, pid, enc, title, days, ago))
     migrate.migrate(url)
     with psycopg.connect(url) as c:
         assert dict(c.execute("SELECT reason, status FROM recalls").fetchall()) == {

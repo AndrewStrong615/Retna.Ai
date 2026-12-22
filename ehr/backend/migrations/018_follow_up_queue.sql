@@ -37,4 +37,4 @@ UPDATE recalls r SET status = 'due' WHERE status = 'scheduled' AND NOT EXISTS (
 -- recall is no longer open (before 007 any signature closed them all) stays: it is the only trace of that follow-up.
 UPDATE tasks t SET status = 'cancelled', resolution = 'replaced by the follow-up list' WHERE kind = 'follow-up'
   AND status = 'open' AND title LIKE 'Book follow-up by %' AND EXISTS (SELECT 1 FROM recalls r
-  WHERE r.patient_id = t.patient_id AND r.due_on = t.due_on AND r.status IN ('due', 'scheduled'));
+  WHERE r.encounter_id = t.encounter_id AND r.status IN ('due', 'scheduled'));

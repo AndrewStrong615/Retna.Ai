@@ -619,8 +619,8 @@ class FindingsIn(BaseModel):
 def create_encounter(body: EncounterIn, user=Depends(auth.require_role(*CLINICAL)),
                      conn=conn_for):
     provider = body.provider_id or (user["sub"] if user["role"] == "provider" else None)
-    ok = provider and conn.execute("SELECT 1 FROM users WHERE user_id = %s AND role = 'provider'",
-                                   (provider,)).fetchone()
+    ok = provider and conn.execute("SELECT 1 FROM users WHERE user_id = %s AND role = 'provider' "
+                                   "AND disabled_at IS NULL", (provider,)).fetchone()
     if not ok:
         raise HTTPException(422, "provider_id must be a provider of this clinic")
     if not conn.execute("SELECT 1 FROM patients WHERE patient_id = %s", (body.patient_id,)).fetchone():
