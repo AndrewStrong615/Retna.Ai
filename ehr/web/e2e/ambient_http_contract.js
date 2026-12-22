@@ -1,5 +1,5 @@
 // The REAL HTTP adapter (lib/ambient/adapter.ts HttpAmbient) against the backend's ambient-ehr/1.0 contract
-// (ehr/backend/docs/AMBIENT_EHR_API.md, PR 84), on the real stack. The backend routes are not merged yet, so:
+// (ehr/backend/docs/AMBIENT_EHR_API.md, PR 84), on the real stack, with the server's listening mode off:
 //   H1: the real backend answers /ambient/v1/capabilities with 404 -> ambient is OFF and the workspace is the dictation workspace.
 //   H2-H5: /api/ambient/v1/** is answered by a small fixture that follows the contract's route shapes and CHECKS every request body
 //   the browser sends (field names, types, no extra fields). Finalize calls the REAL /process so the draft is a real server draft.
@@ -97,7 +97,8 @@ function fixture(E, opts = {}) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+  // nothing outside this machine can be reached, so the speech model cannot load (H2). page.route does not see what a Worker fetches.
+  const browser = await chromium.launch({ proxy: { server: 'http://127.0.0.1:9', bypass: 'localhost' }, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
   const prov = await apiLogin('provider@demo.example'), desk = await apiLogin('frontdesk@demo.example'), tech = await apiLogin('technician@demo.example');
   const P = await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Hal', last_name: 'Http' + crypto.randomBytes(3).toString('hex'), dob: '1951-05-06' } });
   const mkE = async (c) => { const e = (await api('/encounters', { token: prov, body: { patient_id: P.patient_id, chief_complaint: c } })).encounter_id;
@@ -106,7 +107,6 @@ function fixture(E, opts = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1568, height: 1003 }, permissions: ['microphone'] });
   const page = await ctx.newPage();
   const errs = []; page.on('pageerror', (e) => errs.push(e.message));
-  await page.route(/huggingface\.co|hf\.co/, (r) => r.abort());   // the speech model is not reachable here: make that deterministic
   await page.goto(WEB + '/');
   await page.fill('input[autocomplete=username]', email); await page.fill('input[type=password]', PASSWORD);
   await page.click('button:has-text("Continue")');

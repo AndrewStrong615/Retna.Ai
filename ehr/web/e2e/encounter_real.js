@@ -59,7 +59,7 @@ const open = async (page, id, q = '') => { await page.goto(`${WEB}/visit?id=${id
 const shot = async (page, n) => { await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(150); return page.screenshot({ path: `${SHOTS}/${n}.png`, fullPage: false }); };
 // Confirm every open review item the way a physician does: one explicit button per item (never a bulk tick). In "server draft" mode the
 // button waits for the server's review of the latest edit, so this also covers the wait for the re-review.
-const DRAFTS = process.env.E2E_DRAFT_API === '1';
+const DRAFTS = process.env.E2E_DRAFT_API !== '0';   // the server keeps the physician's draft (every server since PR 76)
 async function confirmAll(p) {
   for (let i = 0; i < 80; i++) {
     const o = p.locator('[data-testid=review-item][data-open=true]');
@@ -68,7 +68,7 @@ async function confirmAll(p) {
     if (await b.count()) { if (await b.isEnabled()) await b.click(); } else await o.first().locator('input').check();
     await p.waitForTimeout(120);
   }
-  throw new Error('review items did not settle');
+  throw new Error('review items did not settle: ' + (await p.innerText('[data-testid=review]').catch(() => '')) + ' | save state ' + (await p.locator('[data-testid=save-state]').first().getAttribute('data-s').catch(() => '')));
 }
 const ROUTINE = 'Lids OU normal. Lens OU 1+ NS. Assessment: cataract OU. Plan: return 1 year.';
 const HEDGED = 'Lens OS possible 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: return 6 months.';
@@ -292,7 +292,8 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
     await open(p, E4); await p.fill('#tx', ROUTINE); await p.click('[data-testid=structure]'); await p.waitForSelector('[data-testid=review]');
     check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${name}: no horizontal scrolling`);
     check(await p.isVisible('[data-testid=actions]') && await p.isVisible('[data-testid=review-sign]'), `${name}: action bar and sign button visible`);
-    if (vp[0] < 1280) { await p.click('[data-testid=open-context]'); check(await p.isVisible('[data-testid=context]'), `${name}: patient context opens in a panel`); await p.keyboard.press('Escape'); }
+    if (vp[0] >= 1100) check(await p.isVisible('[data-testid=context]'), `${name}: patient context stands beside the note`);
+    else { await p.click('[data-testid=open-context]'); check(await p.isVisible('[data-testid=context]'), `${name}: patient context opens in a panel`); await p.keyboard.press('Escape'); }
     await shot(p, name); await p.close();
   }
   await browser.close();

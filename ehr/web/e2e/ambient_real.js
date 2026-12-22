@@ -345,7 +345,7 @@ const metrics = {};
   // ---- H. Accessibility: axe-core (WCAG 2.1 A/AA) on every ambient state, plus keyboard-only operation -------------------------------
   if (run('a11y')) {
     const AXE = process.env.AXE_PATH || '/tmp/axe/package/axe.min.js';
-    if (!fs.existsSync(AXE)) console.log('SKIPPED a11y: axe-core not found at ' + AXE);
+    if (!fs.existsSync(AXE)) { console.log('SKIPPED a11y: axe-core not found at ' + AXE); if (process.env.AXE_PATH) process.exit(1); }   // asked for by path = it must be there
     else {
       const report = {};
       const scan = async (pg, name) => {

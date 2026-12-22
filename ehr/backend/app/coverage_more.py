@@ -89,7 +89,7 @@ def _medications(main: str, in_plan: bool, filed):
         plain = NO_MORE.sub(" ", clause)
         told = TOLD.search(plain)
         tail = re.sub(rf"\b(?:{INSTEAD}|rather than)\b", " ", plain, flags=I)
-        if cov.REFUSED.search(tail):
+        if cov.REFUSED.search(tail) or not L.ANY_MED.search(plain):
             continue
         for n, rx in L.MED_RE:
             m = rx.search(plain)

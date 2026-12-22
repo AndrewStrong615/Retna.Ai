@@ -2,9 +2,11 @@
 #   EHR backend      backend tests against a real Postgres (auth, RLS tenants, roles, signing safety, signed-visit
 #                    locks, rollback and pooled connections, audit of failed requests, billing, production refusals)
 #   EHR web build    web typecheck + static demo build
-#   EHR browser e2e  the browser end-to-end run of that build (one patient's day, with the safety failure cases)
-#   EHR real-stack e2e  the production web server (`next start`) against FastAPI + Postgres: recall checkboxes at
-#                    signing (e2e/recalls_real.js) and sign-in throttling + TOTP replay (e2e/auth_real.js) and sessions (e2e/sessions_real.js, e2e/refresh_real.js, e2e/refresh_recovery_real.js) and the imaging center (e2e/imaging_real.js) and claim corrections (e2e/claims_real.js) and patient payments (e2e/payments_real.js). Not in the required list yet: add it there once it has proved stable.
+#   EHR browser e2e  the browser run of that build (one patient's day, with the safety failure cases), then the physician
+#                    workspace of the demo (demo_*.js, a second build with the workspace switched on)
+#   EHR real stack (…)  the production web server (`next start`) against FastAPI + Postgres, split into groups that run at the
+#                    same time, each with its own database (`matrix` below). EHR real-stack e2e = all groups passed.
+#                    A new e2e script must be named here: the web job fails while one is in no group.
 # To block merging on failures, make the three required status checks on the default branch (repo admin, once):
 # Settings -> Branches -> branch protection rule (or a ruleset) -> Require status checks -> add all three names.
 name: EHR checks
@@ -17,6 +19,10 @@ on:
     branches: [claude/new-session-y2tfsa]
 permissions:
   contents: read
+# a newer push to the same pull request stops the checks of the older one; runs on the default branch always finish
+concurrency:
+  group: ehr-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 jobs:
   changes:
     name: EHR changed?
@@ -36,18 +42,29 @@ jobs:
     needs: changes
     if: needs.changes.outputs.ehr == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15   # the suite takes ~1 min; a hang must fail, not run for hours
-    services:
+    timeout-minutes: 15   # a hang must fail, not run for hours
+    services:   # three servers: run_tests.sh runs a third of the test files on each, at the same time
       postgres:
         image: postgres:16
         env: { POSTGRES_PASSWORD: postgres }
         ports: ['5432:5432']
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      postgres2:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ['5441:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      postgres3:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: postgres }
+        ports: ['5442:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     defaults: { run: { working-directory: ehr/backend } }
     env:
-      EHR_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost/postgres
-      APP_MODE: test
-      PYTHONUNBUFFERED: '1'   # show progress live in the log
+      EHR_TEST_ADMIN_URLS: >-
+        postgresql://postgres:postgres@localhost:5432/postgres
+        postgresql://postgres:postgres@localhost:5441/postgres
+        postgresql://postgres:postgres@localhost:5442/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -61,7 +78,7 @@ jobs:
           sudo apt-get install -y -qq postgresql-client-16
           echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
       - run: python -m compileall -q app
-      - run: python -m pytest -v -o faulthandler_timeout=120   # a test stuck > 2 min dumps every thread's stack
+      - run: bash run_tests.sh   # a test stuck > 2 min dumps every thread's stack
   web:
     name: EHR web build
     needs: changes
@@ -73,12 +90,18 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: ehr/web/package-lock.json }
+      - name: Every browser script is in a group below (totp.js is a helper, encounter_ux.js only measures)
+        run: |
+          for f in $(ls e2e | grep -E '\.m?js$' | grep -vE '^(totp|encounter_ux)\.js$'); do
+            grep -vE '^ *#' ../../.github/workflows/ehr-ci.yml | grep -qw -- "$f" || { echo "e2e/$f is not run by ehr-ci.yml"; bad=1; }; done; exit ${bad:-0}
       - run: npm ci
       - run: npx tsc --noEmit
       - run: node --experimental-transform-types e2e/ambient_units.mjs     # speaker labels, lost words, eyes: no browser needed
+      - run: node --experimental-transform-types e2e/readiness_unit.mjs    # when the sign button may be pressed
       - run: npm run build
+      - run: mv out /tmp/demo && rm -rf .next && NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 npm run build && mv out /tmp/demo-workspace
       - uses: actions/upload-artifact@v4
-        with: { name: demo-site, path: ehr/web/out, retention-days: 3 }
+        with: { name: demo-site, path: "/tmp/demo*", retention-days: 3 }
   e2e:
     name: EHR browser e2e
     needs: web
@@ -89,22 +112,43 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: actions/download-artifact@v4
-        with: { name: demo-site, path: ehr/web/out }
+        with: { name: demo-site, path: /tmp/sites }
       - name: Browser end-to-end (the demo build from the web job)
         run: |
-          npm i --prefix /tmp/pw playwright@1.63.0     # only Playwright: the site is already built
-          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
-          mkdir -p /tmp/site && ln -s "$PWD/out" /tmp/site/Retna.Ai
+          bash e2e/install_browser.sh     # only Playwright: the site is already built
+          mkdir -p /tmp/site && ln -s /tmp/sites/demo /tmp/site/Retna.Ai
           (cd /tmp/site && python3 -m http.server 8765 &) && sleep 1
           E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node e2e/demo.js
+      - name: The physician workspace of the demo
+        run: |
+          ln -sfn /tmp/sites/demo-workspace /tmp/site/Retna.Ai
+          for s in demo_workspace.js demo_nextcard.js demo_rollover.js demo_shortcuts.js demo_sign_keys.js; do
+            E2E_SHOTS=/tmp/shots NODE_PATH=/tmp/pw/node_modules node "e2e/$s"; done
       - if: failure()
         uses: actions/upload-artifact@v4
         with: { name: e2e-screenshots, path: /tmp/shots }
   realstack:
-    name: EHR real-stack e2e
+    name: EHR real stack (${{ matrix.group }})
     needs: changes
     if: needs.changes.outputs.ehr == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false   # one failing group must not hide what the others would say
+      matrix:            # groups of about equal length; within a group the order matters
+        include:
+          - { group: sign-in, scripts: auth_real.js sessions_real.js lost_answer_real.js }
+          - { group: refresh, scripts: refresh_real.js refresh_recovery_real.js }
+          - { group: front desk and money, scripts: recalls_real.js followups_real.js tasks_real.js unsigned_real.js intake_real.js arrivals_real.js claims_real.js payments_real.js }
+          - { group: records, scripts: imaging_real.js privacy_real.js access_real.js }
+          # the physician workspace is switched on for these test builds only
+          - { group: workspace, workspace: '1', scripts: encounter_real.js }
+          - { group: workspace signing, workspace: '1', scripts: encounter_readiness_real.js encounter_a11y.js nextcard_real.js worklist_race_real.js }
+          - { group: workspace drafts, workspace: '1', scripts: encounter_combined.js }
+          # so is the listening mode: the real API, then a server that has it off, then the page's own stand-in
+          - { group: listening, workspace: '1', ambient: '1', api: '1', scripts: ambient_stack_real.js chart_real.js }
+          - { group: listening off, workspace: '1', ambient: '1', scripts: ambient_http_contract.js }
+          - { group: listening screen, workspace: '1', ambient: '1', adapter: test-mock, scripts: ambient_real.js }
     services:
       postgres:
         image: postgres:16
@@ -112,7 +156,14 @@ jobs:
         ports: ['5432:5432']
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     defaults: { run: { working-directory: ehr/web } }
-    env: { EHR_TEST_ADMIN_URL: 'postgresql://postgres:postgres@localhost/postgres' }
+    env:
+      EHR_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost/postgres
+      NEXT_PUBLIC_ENCOUNTER_WORKSPACE: ${{ matrix.workspace }}
+      NEXT_PUBLIC_AMBIENT: ${{ matrix.ambient }}
+      NEXT_PUBLIC_AMBIENT_ADAPTER: ${{ matrix.adapter }}
+      AMBIENT_ENABLED: ${{ matrix.api }}
+      AMBIENT_SNAPSHOT_KEY: e2e-only-snapshot-key-0123456789abcdef
+      E2E_SCRIPTS: ${{ matrix.scripts }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -121,18 +172,23 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm, cache-dependency-path: ehr/web/package-lock.json }
       - run: npm ci
-      - name: Recalls, sign-in limits, sessions and refresh, imaging center, claim corrections (real web app + FastAPI + Postgres)
-        run: |
-          npm i --prefix /tmp/pw playwright@1.63.0
-          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
-          E2E_SHOTS=/tmp/shots-real E2E_LOGS=/tmp/e2e-real-logs NODE_PATH=/tmp/pw/node_modules bash e2e/real_stack.sh
-      - name: One recorded conversation, from consent to signature (ambient flags ON for this test build only)
-        env: { AMBIENT_ENABLED: '1', AMBIENT_SNAPSHOT_KEY: e2e-only-snapshot-key-0123456789abcdef, NEXT_PUBLIC_ENCOUNTER_WORKSPACE: '1', NEXT_PUBLIC_AMBIENT: '1' }
-        run: E2E_REBUILD=1 E2E_SCRIPTS="ambient_stack_real.js chart_real.js" E2E_SHOTS=/tmp/shots-real E2E_LOGS=/tmp/e2e-real-logs/ambient NODE_PATH=/tmp/pw/node_modules bash e2e/real_stack.sh
+      - name: Browser (and axe-core for the accessibility check)
+        run: bash e2e/install_browser.sh axe-core@4.14.1
+      - name: Real web app + FastAPI + Postgres
+        run: >-
+          AXE_PATH=/tmp/pw/node_modules/axe-core/axe.min.js E2E_SHOTS=/tmp/shots-real E2E_LOGS=/tmp/e2e-real-logs
+          NODE_PATH=/tmp/pw/node_modules bash e2e/real_stack.sh
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: real-stack-e2e
+          name: real-stack-${{ strategy.job-index }}
           path: |
             /tmp/shots-real
             /tmp/e2e-real-logs
+  realstack-all:
+    name: EHR real-stack e2e
+    needs: [changes, realstack]
+    if: always() && (needs.changes.outputs.ehr == 'true' || needs.changes.result != 'success')   # not knowing what changed is a failure, not a pass
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.realstack.result }}" = success

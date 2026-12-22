@@ -358,7 +358,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
         names = {}
         opens = sr.CORRECTION.search(main)              # "Sorry, brimonidine twice a day.": the new drug, with no verb of its own
         if MED_CUE.search(main) or (PLAN_HEAD.search(main) or opens and not sr.words(main[:opens.start()])) and sr.FREQ.search(main):
-            names = {n: rx for n, rx in L.MED_RE if rx.search(main)}
+            names = {n: rx for n, rx in L.MED_RE if rx.search(main)} if L.ANY_MED.search(main) else {}
             m = DIRECTIVE.search(main)
             if m and not names and sr.FREQ.search(main) and not NO_DRUG.match(m["what"]):
                 names = dict([_med_rx(m["what"])])

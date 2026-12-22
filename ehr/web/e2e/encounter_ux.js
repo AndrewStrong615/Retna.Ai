@@ -1,6 +1,6 @@
 // Usability measurements and screenshots of the physician workspace on the REAL stack (flag-on build), run the same way before and after
 // a design change so the two can be compared:
-//   E2E_UX_LABEL=after NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_DRAFT_API=1 E2E_SCRIPTS=encounter_ux.js bash e2e/real_stack.sh
+//   E2E_UX_LABEL=after NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_SCRIPTS=encounter_ux.js bash e2e/real_stack.sh
 // It measures (it does not assert a design): clicks and typed keys for a routine visit after dictation and for a discrepancy + correction,
 // scrolling needed to reach the examination and signing, how many dictated exam values are visible without scrolling, navigation steps
 // (page loads), save latency (edit -> "Saved"), time to the workspace and to the draft, input responsiveness (key -> next frame), and

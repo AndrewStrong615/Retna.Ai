@@ -1,6 +1,6 @@
 // TOTP (RFC 6238, SHA-1, 6 digits, 30 s), as an authenticator app computes it, for the real-stack e2e scripts.
-// The API accepts each 30-second step once per account (migration 010), so freshCode() waits for a step this
-// script has not used yet for that account instead of reusing one.
+// The API accepts each 30-second step once per account (migration 010), so freshCode() gives a step this
+// script has not used yet for that account, and waits for one when it must.
 const crypto = require('crypto');
 
 function totp(secret, step = Math.floor(Date.now() / 30000)) {
@@ -16,11 +16,10 @@ function totp(secret, step = Math.floor(Date.now() / 30000)) {
 
 const lastStep = {};   // secret -> last step this process sent
 async function freshCode(secret) {
-  let step = Math.floor(Date.now() / 30000);
-  while (lastStep[secret] !== undefined && step <= lastStep[secret]) {
-    await new Promise((r) => setTimeout(r, 30000 - (Date.now() % 30000) + 300));
-    step = Math.floor(Date.now() / 30000);
-  }
+  const now = () => Math.floor(Date.now() / 30000);
+  const step = Math.max(now(), (lastStep[secret] ?? 0) + 1);
+  // one step ahead is accepted too (clock drift, auth.totp_step), so a second sign-in in the same half minute need not wait
+  while (step > now() + 1) await new Promise((r) => setTimeout(r, 30000 - (Date.now() % 30000) + 300));
   lastStep[secret] = step;
   return totp(secret, step);
 }

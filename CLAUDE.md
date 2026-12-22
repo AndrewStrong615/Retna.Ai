@@ -715,6 +715,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   `a_not_cancelled`). 409 `has_content` names what the visit holds until the physician has seen it (`seen`). Refused during a
   running recording. Studies with images move to the patient (no visit); consent withdrawn later still erases the draft. A checked-in booking goes back to 'scheduled'. New code that asks "is this visit
   open?" should test for 'queued'/'in-progress', not for "not signed". `components/CancelVisit.tsx`, `tests/test_cancelled_visits.py`.
+  GitHub checks (2026-12-22): `ehr-ci.yml` runs the real-stack browser scripts in groups side by side (its `matrix`), each with its own database; a new `web/e2e/*.js` must be
+  named in a group (the web job fails otherwise). Backend: `run_tests.sh` deals the test files over the servers in `EHR_TEST_ADMIN_URLS`; locally the same script, or plain `pytest`. A newer push cancels the
+  older run of the same pull request. The physician workspace and listening mode are switched on only in those test builds.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,
