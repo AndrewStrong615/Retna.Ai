@@ -111,8 +111,9 @@ def test_closing_a_correction_keeps_the_unanswered_first_claim_in_sight(env, h, 
 
 @pytest.mark.parametrize("first, second, asks", [
     ("clearinghouse_status = 'error'", "clearinghouse_status = 'review'", True),                               # may have arrived
-    ("clearinghouse_status = 'error', last_attempt_at = NULL", "clearinghouse_status = 'review'", False),      # never left
-    ("clearinghouse_status = 'accepted'", "clearinghouse_status = 'denied', posted_at = now()", False)])       # the payer decided the visit
+    ("clearinghouse_status = 'error', last_attempt_at = NULL, submitted_at = NULL", "clearinghouse_status = 'review'", False),      # never left
+    ("clearinghouse_status = 'accepted', last_attempt_at = NULL", "clearinghouse_status = 'review'", True),    # sent before 008
+    ("clearinghouse_status = 'accepted'", "clearinghouse_status = 'denied', posted_at = now()", True)])        # denied as a duplicate
 def test_the_biller_is_sent_to_the_payer_only_when_an_answer_is_missing(env, h, tmp_path, first, second, asks):
     eid, claim = sent_days_ago(env, h, tmp_path, 40)
     put(env, claim["claim_id"], first)
@@ -120,6 +121,18 @@ def test_the_biller_is_sent_to_the_payer_only_when_an_answer_is_missing(env, h, 
     put(env, b["claim_id"], second)
     assert close(env, h["biller"], b["claim_id"]).status_code == 200
     assert bool(biller_tasks(env, eid)) is asks
+
+
+def test_the_task_to_ask_the_payer_stays_until_every_earlier_claim_is_answered(env, h, tmp_path):
+    eid, a = sent_days_ago(env, h, tmp_path, 80)
+    b = correct(env, h, a["claim_id"], **body_of(a, not_on_file=True)).json()
+    send(env, h, b, tmp_path)
+    put(env, b["claim_id"], "submitted_at = now() - interval '40 days'")
+    last = correct(env, h, b["claim_id"], **body_of(a, not_on_file=True)).json()
+    assert close(env, h["biller"], last["claim_id"]).status_code == 200
+    asks = lambda: [t for t in biller_tasks(env, eid) if t["title"].startswith("Ask the payer")]
+    assert remit(env, h, a["claim_id"]).status_code == 200 and len(asks()) == 1
+    assert remit(env, h, b["claim_id"]).status_code == 200 and not asks()
 
 
 @pytest.mark.parametrize("state, keeps", [("sent", True), ("maybe sent", True), ("never sent", False)])

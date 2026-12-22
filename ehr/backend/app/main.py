@@ -1716,8 +1716,9 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
         "WHERE claim_id = %s RETURNING *",
         (r.status, r.paid_amount, r.patient_responsibility, r.adjustment, r.denial_code, r.detail, r.payer_claim_number, claim_id)).fetchone()
     if c["superseded_at"]:
-        conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'the payer answered' WHERE "
-                     "encounter_id = %s AND status = 'open' AND title = %s", (user["sub"], c["encounter_id"], claims_mod.ASK_PAYER))
+        if not claims_mod.unanswered(conn, c["encounter_id"]):   # else another version still waits for its answer
+            conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'the payer answered' WHERE "
+                         "encounter_id = %s AND status = 'open' AND title = %s", (user["sub"], c["encounter_id"], claims_mod.ASK_PAYER))
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", f"Late answer to a replaced claim: {r.status}", "NA", "biller",
               detail=f"The payer has {r.status} the earlier claim ({r.payer_claim_number or 'no number given'}). If its replacement was not "
                      "sent yet, it will not be: correct it so that it names that number, or close it. If it was sent, tell the payer, or the visit may be paid twice.")
