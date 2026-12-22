@@ -2163,10 +2163,12 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
     c = conn.execute("SELECT b.*, e.patient_id FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) "
                      "WHERE claim_id = %s", (claim_id,)).fetchone()
     # lock every version of it: a replacement cannot be approved while this answer is being recorded
-    c = c and {**c, **next(x for x in conn.execute("SELECT * FROM billing_claims WHERE encounter_id = %s ORDER BY created_at "
-                                                   "FOR UPDATE", (c["encounter_id"],)).fetchall() if x["claim_id"] == claim_id)}
-    # a failed claim that was replaced or closed may have reached the payer after all
-    if not c or c["clearinghouse_status"] not in ("submitted", "accepted", *(["error"] if c["superseded_at"] or c["closed_at"] else [])):
+    versions = conn.execute("SELECT * FROM billing_claims WHERE encounter_id = %s ORDER BY created_at FOR UPDATE", (c["encounter_id"],)).fetchall() if c else []
+    c = c and {**c, **next(x for x in versions if x["claim_id"] == claim_id)}
+    # A failed claim that was replaced or closed may have reached the payer after all. So may a refused one ("duplicate" of an
+    # earlier try): that matters once the patient was billed, because only the insurer's answer ends their charge.
+    late = ["error"] + ["rejected"] * any(v["self_pay_amount"] for v in versions) if c and (c["superseded_at"] or c["closed_at"]) else []
+    if not c or c["clearinghouse_status"] not in ("submitted", "accepted", *late):
         raise HTTPException(409, "only a claim that is with the payer can be paid or denied")
     # the full-fee charge this answer ends; a second insurer's (or claim's) answer finds it ended already
     billed = conn.execute("SELECT self_pay_amount AS x FROM billing_claims b WHERE encounter_id = %s AND self_pay_amount IS NOT NULL AND self_pay_stands(b)",
@@ -2247,7 +2249,7 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
     if not c:
         raise HTTPException(409, "only a rejected or failed (error) claim can be resubmitted as it is; correct a denied one, or one whose earlier version the payer has answered")
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'claim resubmitted' "
-                 "WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open'", (user["sub"], c["encounter_id"]))
+                 "WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open' AND title <> %s", (user["sub"], c["encounter_id"], claims_mod.LATE_ANSWER[-1]))
     audit.event(conn, "APPROVE", "billing_claims", claim_id, {"resubmitted": True, "last_ack_277ca": c["ack_277ca"]})
     background.add_task(worker.enqueue, user["clinic"], claim_id)
     return c

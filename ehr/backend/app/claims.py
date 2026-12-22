@@ -47,6 +47,11 @@ def _processed(claim) -> bool:
     return claim["clearinghouse_status"] in ("denied", "paid") or claim["paid_amount"] is not None
 
 
+def _went_out(claim) -> bool:
+    """An attempt was made to send it, so an insurer may have it whatever the clearinghouse said."""
+    return bool(claim["last_attempt_at"] or claim["submitted_at"])
+
+
 def _taken_back(claim) -> bool:
     """A void the payer has processed: for the payer the visit was never billed."""
     return claim["frequency_code"] == "8" and claim["clearinghouse_status"] == "paid"
@@ -174,10 +179,11 @@ def auth_on_file(conn, patient_id, dos, lines) -> str | None:
     return None
 
 
-def close_tasks(conn, user, encounter_id, resolution, keep=""):
+def close_tasks(conn, user, encounter_id, resolution, keep=()):
+    """The one about a patient who was billed (LATE_ANSWER[-1]) always stays: no step on a claim gives their money back."""
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE encounter_id = %s "
                  "AND status = 'open' AND title <> ALL(%s) AND (kind IN ('claim-review', 'claim-rejected') OR (kind = 'clinical' AND title = %s))",
-                 (user["sub"], resolution, encounter_id, list(keep), ASK))
+                 (user["sub"], resolution, encounter_id, [*keep, LATE_ANSWER[-1]], ASK))
 
 
 @app.get("/claims/{claim_id}", dependencies=[Depends(auth.require_role("biller", "admin", "provider"))])
@@ -205,15 +211,15 @@ def _self_pay(conn, claim, versions) -> dict | None:
     """What the patient would owe if this visit were billed to them, or None when it may not be. Only a visit no insurer has
     decided: what a patient owes after a denial is a matter of the clinic's contract with that insurer, not of its fees."""
     if claim["superseded_at"] or claim["closed_at"] or claim["clearinghouse_status"] not in ("review", "rejected", "error") \
-            or any(_processed(v) or v["payer_claim_number"] or v["original_ref"] for v in versions):
+            or any(_processed(v) or v["payer_claim_number"] or (v["original_ref"] and (_went_out(v) or not v["superseded_at"])) for v in versions):   # a number on a replaced claim that never went out was a slip
         return None
     try:
         fees = coding.resource(claim["date_of_service"])["fees"]
     except LookupError:
         fees = {}
     off = conn.execute("SELECT self_pay_discount AS x FROM clinics WHERE clinic_id = current_clinic()").fetchone()["x"]
-    # may have arrived, and nobody decided it: a person must ask first, or the insurer pays as well
-    unsure = any(v["clearinghouse_status"] in ("error", "submitted", "accepted") and (v["last_attempt_at"] or v["submitted_at"]) for v in versions)
+    # may have arrived, and nobody decided it: a person must ask first, or the insurer pays as well. Rejected too: "duplicate" means an earlier try arrived
+    unsure = any(_went_out(v) for v in versions)
     return {"unsure": unsure, "charges": claim["total_charges"], "discount": off, "no_fee": [c["code"] for c in claim["cpt_codes"] if fees.get(c["code"]) is None],
             "amount": ((claim["total_charges"] or Decimal(0)) * (100 - off) / 100).quantize(Decimal("0.01"), ROUND_HALF_UP),
             "insurer": conn.execute("SELECT coalesce(payer_key(insurance_payer_id), 'member ' || nullif(btrim(insurance_member_id), '')) AS x FROM patients WHERE patient_id = %s", (claim["patient_id"],)).fetchone()["x"]}

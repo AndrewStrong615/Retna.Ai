@@ -42,6 +42,8 @@ def account(patient_id: UUID, conn=conn_for):
 def _record(conn, patient_id, payment_id, kind, amount, method, note, voids=None, for_claim=None):
     if not conn.execute("SELECT 1 FROM patients WHERE patient_id = %s", (patient_id,)).fetchone():
         raise HTTPException(404, "patient not found")
+    if for_claim:   # the claim before the patient, as /remit locks them: the other way round the two can deadlock
+        conn.execute("SELECT 1 FROM billing_claims WHERE claim_id = %s FOR KEY SHARE", (for_claim,))
     row, refused = None, "this payment number is already used; reload the page"
     try:
         with conn.transaction():

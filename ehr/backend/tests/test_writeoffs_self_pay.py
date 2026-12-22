@@ -1,6 +1,7 @@
 """Write-offs and visits billed to the patient (migration 037): a person decides both, within the clinic's rules, and what was
 forgiven is never counted as money. Synthetic patients, stub clearinghouse, real PostgreSQL."""
 import threading
+import time
 import uuid
 
 import psycopg
@@ -215,13 +216,16 @@ def test_a_claim_the_payer_once_decided_is_not_billed_to_the_patient(env, h, uni
     assert bill(env, h, claim["claim_id"], claim["total_charges"]).status_code == 409
 
 
+@pytest.mark.parametrize("sent", ["error", "rejected"])
 @pytest.mark.parametrize("replaced", [True, False])
 @pytest.mark.parametrize("answer", ["paid", "denied"])
-def test_an_insurer_that_answers_after_the_patient_was_billed(env, h, uninsured, monkeypatch, replaced, answer):
-    """The failed claim had arrived after all. Its answer is recorded, the full-fee charge ends, and the biller is told."""
+def test_an_insurer_that_answers_after_the_patient_was_billed(env, h, uninsured, monkeypatch, replaced, answer, sent):
+    """The failed claim had arrived after all (or was refused as a duplicate of a try that had). Its answer is recorded, the
+    full-fee charge ends, and the biller is told, also after the claim is corrected."""
     pid, eid, claim = uninsured
-    put(env, claim["claim_id"], "clearinghouse_status = 'error', last_attempt_at = now(), submitted_at = now()")
+    put(env, claim["claim_id"], f"clearinghouse_status = '{sent}', last_attempt_at = now(), submitted_at = now()")
     live = correct(env, h, claim["claim_id"], **body_of(claim), not_on_file=True).json() if replaced else claim
+    assert "ask the clearinghouse" in bill(env, h, live["claim_id"], live["total_charges"]).text
     assert bill(env, h, live["claim_id"], live["total_charges"], not_on_file=True).status_code == 200
     assert forgive(env, h, pid, 30).status_code == 201
     monkeypatch.setattr(clearinghouse.StubClearinghouse, "remit", lambda self, c: clearinghouse.Remittance("paid", 60, 40, 10, None, "PCN1")
@@ -230,10 +234,12 @@ def test_an_insurer_that_answers_after_the_patient_was_billed(env, h, uninsured,
     assert r.status_code == 200 and r.json()["clearinghouse_status"] == answer, r.text
     a = account(env, h, pid)                                                                                 # the write-off was of the full fees, not of this share
     assert float(a["balance"]) == (40 if answer == "paid" else 0) and a["payments"][0]["lapsed"]
-    open_tasks = owner_rows(env, "SELECT title FROM tasks WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open'", eid)
-    assert len(open_tasks) == 1 and "billed to the patient" in str(open_tasks[0])
     row = next(x for x in env["client"].get("/claims", headers=h["biller"]).json() if x["encounter_id"] == eid)
     assert row["self_pay_amount"] is None
+    for step in ("answered", "corrected"):                                                                   # correcting gives nobody their money back
+        open_tasks = owner_rows(env, "SELECT title FROM tasks WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open'", eid)
+        assert len(open_tasks) == 1 and "billed to the patient" in str(open_tasks[0]), step
+        assert step == "corrected" or correct(env, h, live["claim_id"], **body_of(claim)).status_code == 201
 
 
 def test_a_rejected_claim_is_not_resent_to_an_insurer_taken_off_the_chart(env, h, tmp_path):
@@ -290,3 +296,33 @@ def test_a_postoperative_visit_is_free_but_a_scan_done_there_is_not(env, h, scan
         assert r.status_code == 200 and r.json()["self_pay_amount"] == owed, r.text
     else:
         assert r.status_code == 409 and "nothing to charge" in r.text, r.text
+
+
+def test_a_mistyped_claim_number_does_not_block_billing_the_patient(env, h, uninsured):
+    _, _, claim = uninsured
+    put(env, claim["claim_id"], "clearinghouse_status = 'error', last_attempt_at = now()")
+    slip = correct(env, h, claim["claim_id"], **body_of(claim), payer_claim_number="TYPO1").json()
+    assert bill(env, h, slip["claim_id"], claim["total_charges"], not_on_file=True).status_code == 409       # an insurer is said to have it
+    new = correct(env, h, slip["claim_id"], **body_of(claim), not_on_file=True).json()
+    assert bill(env, h, new["claim_id"], claim["total_charges"], not_on_file=True).status_code == 200
+
+
+def test_a_write_off_waits_for_an_insurers_answer(env, h, uninsured, monkeypatch):
+    """Both touch the claim and the patient: in one order, or PostgreSQL ends one of them with a deadlock."""
+    pid, _, claim = uninsured
+    put(env, claim["claim_id"], "clearinghouse_status = 'error', last_attempt_at = now(), submitted_at = now()")
+    assert bill(env, h, claim["claim_id"], claim["total_charges"], not_on_file=True).status_code == 200
+    inside = threading.Event()
+
+    def slow(self, c):
+        inside.set()
+        time.sleep(1)
+        return clearinghouse.Remittance("paid", 60, 10, 0, None, "PCN1")
+    monkeypatch.setattr(clearinghouse.StubClearinghouse, "remit", slow)
+    answers = []
+    t = threading.Thread(target=lambda: answers.append(remit(env, h, claim["claim_id"])))
+    t.start()
+    assert inside.wait(10)
+    r = forgive(env, h, pid, 20, claim_id=claim["claim_id"])
+    t.join()
+    assert answers[0].status_code == 200 and r.status_code == 409 and "more than" in r.text                  # judged by the new share, 10

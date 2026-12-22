@@ -253,7 +253,7 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 - **Write-offs and self-pay** (migration 037; rules on the Balances page, changed by an admin): a biller may write off what a
   patient owes, with a reason, up to `clinics.writeoff_limit` ($50 by default) per patient in 365 days, an admin above that; never
   more than is owed now, never automatically. It is a row of `patient_payments` with method `writeoff`, so it never counts as
-  money received and cannot be refunded; it belongs to one visit's charge and ends when a corrected claim replaces that charge. A visit signed without an insurer on the chart waits in review and is not sent; the
+  money received and cannot be refunded; it belongs to one visit's charge and ends when a corrected claim replaces that charge or an insurer answers it. A visit signed without an insurer on the chart waits in review and is not sent; the
   biller adds the insurance or bills the patient (`POST /claims/{id}/bill-patient`): the clinic's fees less
   `clinics.self_pay_discount` (0% by default). Never for a visit an insurer has decided or is deciding (contracts decide what may be
   charged after a denial). Insurance found later: correct the claim, and the patient's charge ends. Not built: good-faith

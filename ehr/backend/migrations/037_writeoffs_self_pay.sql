@@ -111,3 +111,29 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+
+-- as in 020, plus rejected: "duplicate of a claim already received" means an earlier try did reach the insurer, and it may still answer
+CREATE OR REPLACE FUNCTION claim_content_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.superseded_at IS NOT NULL AND NOT (OLD.clearinghouse_status IN ('submitted', 'accepted', 'error', 'rejected')
+      AND NEW.clearinghouse_status IN ('paid', 'denied') AND (NEW.superseded_at, NEW.submitted_at, NEW.clearinghouse_ref)
+      IS NOT DISTINCT FROM (OLD.superseded_at, OLD.submitted_at, OLD.clearinghouse_ref)) THEN
+    RAISE EXCEPTION 'this claim was replaced by a corrected one and cannot change' USING ERRCODE = 'check_violation';
+  END IF;
+  -- a claim on its way to the clearinghouse, or still with the payer, cannot be replaced
+  IF OLD.superseded_at IS NULL AND NEW.superseded_at IS NOT NULL AND OLD.clearinghouse_status NOT IN ('review', 'rejected', 'error', 'denied', 'paid')
+     AND NOT claim_late(OLD) THEN
+    RAISE EXCEPTION 'a % claim cannot be replaced yet', OLD.clearinghouse_status USING ERRCODE = 'check_violation';
+  END IF;
+  IF (NEW.cpt_codes, NEW.icd10_codes, NEW.modifiers, NEW.total_charges, NEW.encounter_id, NEW.clinic_id,
+      NEW.environment, NEW.coding_version, NEW.review_reasons, NEW.replaces_claim_id, NEW.correction_reason,
+      NEW.corrected_by, NEW.frequency_code, NEW.original_ref, NEW.prior_auth_number)
+     IS DISTINCT FROM
+     (OLD.cpt_codes, OLD.icd10_codes, OLD.modifiers, OLD.total_charges, OLD.encounter_id, OLD.clinic_id,
+      OLD.environment, OLD.coding_version, OLD.review_reasons, OLD.replaces_claim_id, OLD.correction_reason,
+      OLD.corrected_by, OLD.frequency_code, OLD.original_ref, OLD.prior_auth_number) THEN
+    RAISE EXCEPTION 'claim codes and charges are fixed at signing; replace the claim with a corrected claim'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;

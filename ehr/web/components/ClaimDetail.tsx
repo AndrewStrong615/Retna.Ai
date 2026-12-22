@@ -33,7 +33,7 @@ export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: b
             {v.submitted_at && <div className="muted">Sent {new Date(v.submitted_at).toLocaleString()}{v.payer_id && ` to ${v.payer_id}, member ${v.member_id ?? "none"}`}, clearinghouse reference {v.clearinghouse_ref ?? "none"}</div>}
             {v.closed_at && <div>{v.self_pay_amount != null ? `Billed to the patient (${usd(v.self_pay_amount)})` : "Closed"} {new Date(v.closed_at).toLocaleString()} by {v.closed_by_name ?? "billing"}: {v.closed_reason}</div>}
             {v.check_on && <div className="muted" style={{ whiteSpace: "pre-line" }}>{v.status_detail}</div>}
-            {(v.superseded_at || (v.closed_at && v.clearinghouse_status === "error")) && ["submitted", "accepted", "error"].includes(v.clearinghouse_status) && billing() && <button className="mini" onClick={() => late(v.claim_id)}>The payer answered this one after all: post 835</button>}
+            {(v.superseded_at || (v.closed_at && ["error", "rejected"].includes(v.clearinghouse_status))) && ["submitted", "accepted", "error", ...(c.versions.some((x: any) => x.self_pay_amount != null) ? ["rejected"] : [])].includes(v.clearinghouse_status) && billing() && <button className="mini" onClick={() => late(v.claim_id)}>The payer answered this one after all: post 835</button>}
           </li>))}
       </ol>
       {err && <div className="alert bad" role="alert">{err}</div>}
