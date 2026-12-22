@@ -1,5 +1,9 @@
 """Dictated words offered as the read of today's scans (app/scan_reads.py). What must never happen: words about the other eye, another test,
 an earlier scan, an order or another person standing in the read box. Invented sentences; synthetic patients only."""
+import json
+import time
+from pathlib import Path
+
 import pytest
 
 from app import scan_reads
@@ -37,15 +41,14 @@ def boxes(text, studies=ALL, findings=None, **draft):
     ("OCT macula OU: no fluid.", {"mR": "OCT macula OU: no fluid", "mL": "OCT macula OU: no fluid"}),
     ("OCT of the macula shows a dry macula in the right eye and trace fluid in the left eye.",
      {"mR": "OCT of the macula shows a dry macula in the right eye", "mL": "Trace fluid in the left eye"}),
-    ("OCT nerve OD thin superiorly, OS normal.", {"nR": "OCT nerve OD thin superiorly", "nL": "OS normal"}),
+    ("OCT nerve OD thin superiorly, OS normal.", {"nR": "OD thin superiorly", "nL": "OS normal"}),
     ("RNFL thinning inferiorly OD, stable compared to last year.", {"nR": "RNFL thinning inferiorly OD, stable compared to last year"}),
     ("Humphrey visual field 24-2 OD superior arcuate defect, reliable. OS full.", {"fR": "Humphrey visual field 24-2 OD superior arcuate defect, reliable", "fL": "OS full"}),
     ("Fundus photo right eye shows a flat choroidal nevus.", {"pR": "Fundus photo right eye shows a flat choroidal nevus"}),
     ("No fluid on OCT macula OD.", {"mR": "No fluid on OCT macula OD"}),
     ("OCT macula left eye stable today, repeat in four months.", {"mL": "OCT macula left eye stable today"}),
     ("OCT macula OS shows fluid, consider Eylea.", {"mL": "OCT macula OS shows fluid"}),
-    ("OCT macula OD no fluid, was wet last time.", {"mR": "OCT macula OD no fluid"}),
-    ("OCT macula OS improved, fluid gone since the injection four weeks ago.", {"mL": "OCT macula OS improved, fluid gone since the injection four weeks ago"}),
+    ("OCT macula OS improved, less fluid since the injection four weeks ago.", {"mL": "OCT macula OS improved, less fluid since the injection four weeks ago"}),
     ("OCT macula OD: ERM without traction, unchanged since March.", {"mR": "OCT macula OD: ERM without traction, unchanged since March"}),
 ])
 def test_words_about_this_scan_stand_in_its_box(text, want):
@@ -70,6 +73,36 @@ def test_nothing_stands_in_a_box_when_it_is_not_plain(text):
     assert boxes(text) == {}
 
 
+SENTENCES = json.loads((Path(__file__).parent / "scan_sentences.json").read_text())      # [scans on file ("" = all), what was dictated, what may stand in a box]
+
+
+def test_a_reviewers_sentences_fill_nothing_more_than_they_say():
+    """429 sentences a reviewer wrote to break this (swapped eyes, corrections, other tests, other people, orders, old scans); the first version filled
+    half of them wrongly. An empty box where the list has words costs one press; words where the list has none may be about the wrong eye."""
+    wrong = {t: got for st, t, want in SENTENCES if (got := boxes(t, S(*st.split(",")) if st else ALL)) != want}
+    assert not wrong
+
+
+@pytest.mark.parametrize("text", ["OCT macula OS dry" + " - " * 20000, "OCT macula OS dry. " * 3000, "OCT macula today, " + "right eye dry, " * 3000, "a " * 100000 + "OCT macula OS shows fluid."])
+def test_a_strange_transcript_cannot_hang_the_server(text):
+    start = time.perf_counter()
+    scan_reads.offers(ALL, text, {}, {})
+    assert time.perf_counter() - start < 8                                              # about 1 second here
+
+
+def test_missing_pieces_of_a_draft_are_no_error():
+    assert all(o["pick"] is None for o in scan_reads.offers(ALL, None, None, {"findings": None, "evidence": [{"field": "macula_od", "quote": None}], "review": None}))
+
+
+def test_an_exam_that_is_no_scan_result_or_was_followed_by_more_is_not_filled_in():
+    f = {"macula_os": "no view through dense cataract"}
+    assert boxes("OCT macula done OS.", S("mL"), f) == {}
+    f = {"macula_os": "flat"}
+    for t in ("OCT macula OS done, not read yet.", "OCT macula done OS. Poor signal on the scan.", "OCT macula OS done. The scan is of the wrong eye.", "Risks of OCT macula discussed.",
+              "OCT macula done today, see report.", "OCT macula OS done. Subretinal fluid nasally."):
+        assert boxes(t, S("mL"), f) == {}, t
+
+
 def test_words_that_cannot_be_placed_are_a_button_and_never_for_the_eye_they_do_not_name():
     got = {o["study_id"]: o["maybe"] for o in scan_reads.offers(ALL, "OCT macula OD no fluid, the other eye has a small PED. Visual fields full OU.", {}, {})}
     assert got["mR"] == ["OCT macula OD no fluid, the other eye has a small PED"] and got["mL"] == []
@@ -77,7 +110,7 @@ def test_words_that_cannot_be_placed_are_a_button_and_never_for_the_eye_they_do_
 
 
 def test_an_oct_without_its_part_is_the_one_there_is():
-    assert boxes("OCT today left eye trace changes, stable.", S("mR", "mL")) == {"mL": "OCT today left eye trace changes, stable"}
+    assert boxes("OCT today left eye trace fluid, stable.", S("mR", "mL")) == {"mL": "OCT today left eye trace fluid, stable"}
     assert boxes("OCT left eye stable.") == {}                                          # an OCT of the nerve and one of the macula: which?
     assert boxes("OCT left eye shows RNFL thinning.", S("mR", "mL")) == {}
 
@@ -165,3 +198,11 @@ def test_cancelled_and_other_clinics_visits(env, h, ada):
     r = c.post(f"/encounters/{eid}/cancel", headers=h["provider"], json={"reason": "opened by mistake", "seen": ["images", "a draft note", "an imaging order"]})
     assert r.status_code == 200, r.text
     assert words(c, h, eid)[1] == {}
+
+
+def test_a_draft_that_was_taken_back_offers_nothing(env, h, ada):
+    c, eid, ids, _ = day(env, h, ada)
+    owner(env, "UPDATE notes SET content = content || '{\"redacted\": true}' WHERE encounter_id = %s", (eid,))
+    top, got = words(c, h, eid)
+    assert set(got) == set(ids.values()) and top["mine"]
+    assert all(not (o["said"] or o["maybe"] or o["pick"] or any(x["text"] for x in o["exam"])) for o in got.values())
