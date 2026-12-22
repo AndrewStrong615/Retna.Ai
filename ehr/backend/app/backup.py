@@ -60,6 +60,14 @@ def _tool(name):
     return path
 
 
+def _same_version(conn, tool):
+    """Newer client tools write settings an older server refuses, older ones cannot read a newer server: say so first."""
+    said = subprocess.run([_tool(tool), "--version"], capture_output=True, text=True).stdout
+    major, server = re.search(r"\) (\d+)", said), conn.info.server_version // 10000
+    if not major or int(major[1]) != server:
+        raise BackupError(f"{tool} must be version {server} like the server, this one says: {said.strip()} (put version {server}'s bin folder first in PATH)")
+
+
 def _pg(url):
     """(--dbname argument, environment) for pg_dump / pg_restore: the password never appears in the process list."""
     c = conninfo.conninfo_to_dict(url)
@@ -214,6 +222,7 @@ def create(to, recipient, url=None, store=None):
     work.mkdir(mode=0o700)
     try:
         with psycopg.connect(url) as conn:
+            _same_version(conn, "pg_dump")
             conn.isolation_level, conn.read_only = psycopg.IsolationLevel.REPEATABLE_READ, True
             before = counters(conn)
             snap = conn.execute("SELECT pg_export_snapshot()").fetchone()[0]
@@ -322,6 +331,7 @@ def restore(src, identity, url, store=None):
     _probe(store)
     name = conninfo.conninfo_to_dict(url).get("dbname", "")
     with psycopg.connect(url, autocommit=True) as conn:
+        _same_version(conn, "pg_restore")
         if conn.execute("SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace LIMIT 1").fetchone():
             raise BackupError(f"{name} is not empty: restore into a new, empty database (nothing is ever overwritten)")
         _closed(conn, name)
@@ -354,26 +364,34 @@ def restore(src, identity, url, store=None):
 
 
 def _probe(store):
-    """Ask for an image that cannot exist, before anything is touched: the answer must be "not there"."""
+    """Before anything is touched: a file that cannot exist must be "not there", and one must go in and out again."""
     if store is not None:
+        if config.mode() == "production" and not store.production_ready:
+            raise BackupError("the image store is not one for real patients: set the IMAGING_* variables as for the EHR itself")
+        key = storage.key_for(uuid.uuid4(), uuid.uuid4(), "original")
         try:
-            store.get(storage.key_for(uuid.uuid4(), uuid.uuid4(), "original"))
-        except storage.ObjectMissing:
-            return
+            try:
+                store.get(key)
+            except storage.ObjectMissing:
+                pass
+            store.put(key, b"probe", "image/png")
+            store.delete(key)
         except storage.StorageError as exc:
             raise BackupError(f"the image store does not work: {exc} (S3: the credentials also need s3:ListBucket, "
                               "or a missing file looks like a forbidden one)") from None
 
 
-def images(src, identity, m, store):
+def images(src, identity, m, store, skip=()):
     """Every image is hashed; with a store, also written (never over a different file) and read back. A damaged file
     gives back the images before the damage; the others are named."""
     want, seen = m["images"], set()
     problems = [f"already lost when the copy was made: {p}" for p in m["problems"]] + \
-        [f"image {key}: removed by a person while the copy was made; its entry is back, its file is not" for key in m["removed"]]
+        [f"image {key}: removed by a person while the copy was made; its entry is back, its file is not" for key in m.get("removed", [])]
     try:
         with Opened(pathlib.Path(src) / "images.age", identity) as f, tarfile.open(fileobj=f, mode="r|") as tar:
             for member in tar:
+                if member.name in skip:
+                    continue
                 _image(member.name, tar.extractfile(member).read(), want, store, problems)
                 seen.add(member.name)
     except (BackupError, tarfile.TarError) as exc:
@@ -398,6 +416,17 @@ def _image(key, data, want, store, problems):
             problems.append(f"image {key}: another file is already in the image store under this name; it was left alone")
     except storage.StorageError as exc:
         problems.append(f"image {key}: {exc}")
+
+
+def images_again(src, identity, url, store):
+    """After a restore whose image store failed. Only files the restored database still wants: people may have removed images since."""
+    m = read_manifest(src, identity)
+    _probe(store)
+    with psycopg.connect(url) as conn:
+        wanted = {k for row in conn.execute("SELECT object_key, preview_key FROM imaging_instances WHERE status = ANY(%s)", (list(KEPT),)) for k in row}
+    skip = m["images"].keys() - wanted
+    m["images"] = {k: v for k, v in m["images"].items() if k in wanted}
+    return len(m["images"]), images(src, identity, m, store, skip)
 
 
 HELD = ("Records were restored from a copy made before this claim's result was known: it may have been sent already. "
@@ -453,11 +482,11 @@ def drill(src, identity, url=None):
         left = [n for (n,) in conn.execute("SELECT datname FROM pg_database WHERE datname LIKE 'ehr\\_drill\\_%'")]
         if left:   # patient records in a database nobody looks after
             raise BackupError(f"an earlier drill was cut off and left {', '.join(left)} (or one is still running): drop it first")
-        conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(name)))
         try:
+            conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(name)))
             return restore(src, identity, conninfo.make_conninfo(url, dbname=name))
         finally:
-            conn.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+            conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
 
 
 def main(argv=None):
@@ -475,19 +504,19 @@ def main(argv=None):
             p.add_argument("--images-only", action="store_true", help="only put back image files that are missing in the store "
                            "(after a restore whose image store failed)")
     a = ap.parse_args(argv)
-    for sig in (signal.SIGTERM, signal.SIGHUP):   # stopped by a scheduler: clean up like after an error
-        signal.signal(sig, lambda *_: sys.exit(1))
+    stops = [s for s in (signal.SIGTERM, signal.SIGHUP) if signal.getsignal(s) != signal.SIG_IGN]   # nohup stays nohup
+
+    def stopped(*_):   # by a scheduler or a closed terminal: clean up like after an error, and let nothing interrupt that
+        for s in stops:
+            signal.signal(s, signal.SIG_IGN)
+        raise KeyboardInterrupt   # like Ctrl-C: psycopg then cancels a running statement and waits for it
+    before = {s: signal.signal(s, stopped) for s in stops}
     try:
         if a.cmd == "create":
             if not a.recipient:
                 raise BackupError("--recipient (or BACKUP_RECIPIENT) is needed: copies are never made without encryption")
             folder, problems = create(a.to, a.recipient)
             print("copy made:", folder)
-        elif a.cmd == "restore" and a.images_only:
-            m, store = read_manifest(a.src, a.identity), storage.backend()
-            _probe(store)
-            problems = images(a.src, a.identity, m, store)
-            print(f"{len(m['images'])} image files checked" + ("" if problems else ", all there"))
         else:
             if a.cmd == "drill":
                 m, problems = drill(a.src, a.identity)
@@ -495,16 +524,30 @@ def main(argv=None):
                 url = os.environ.get("RESTORE_DATABASE_URL")
                 if not url:
                     raise BackupError("set RESTORE_DATABASE_URL to the owner's URL of a new, empty database")
+                if a.images_only:
+                    n, problems = images_again(a.src, a.identity, url, storage.backend())
+                    print(f"{n} image files checked" + ("" if problems else ", all there"))
+                    return _report(problems)
                 m, problems = restore(a.src, a.identity, url, storage.backend())
             what = f"the copy of {m['made_at']}: {sum(n for n, _ in m['tables'].values())} rows in {len(m['tables'])} tables came back identical"
             print(f"RECORDS ONLY, some images are missing (listed as PROBLEM). {what}" if problems else
                   f"{'drill passed' if a.cmd == 'drill' else 'restored'}, {what}, and so did all {len(m['images'])} image files")
+    except KeyboardInterrupt:
+        print("FAILED: stopped", file=sys.stderr)
+        return 1
     except (BackupError, storage.StorageError) as exc:
         print("FAILED:", exc, file=sys.stderr)
         return 1
     except psycopg.Error as exc:
         print("FAILED: database:", type(exc).__name__, exc.sqlstate or "", str(exc).splitlines()[0] if config.mode() != "production" else "", file=sys.stderr)
         return 1
+    finally:
+        for s, h in before.items():
+            signal.signal(s, h)
+    return _report(problems)
+
+
+def _report(problems):
     for p in problems:
         print("PROBLEM:", p, file=sys.stderr)
     return 1 if problems else 0

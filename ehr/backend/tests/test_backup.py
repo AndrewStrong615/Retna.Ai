@@ -330,20 +330,35 @@ def test_a_store_that_does_not_work_is_noticed_first_and_images_can_be_put_back_
         key = run(url, "SELECT object_key FROM imaging_instances WHERE status = 'stored'")[0][0]
         store.delete(key)
         assert backup.main([*args, "--images-only"]) == 0 and store.get(key) == png(2)
+        # an image a person removed after the restore does not come back
+        run(url, "UPDATE imaging_instances SET status = 'deleted', removed_at = now(), removed_by = created_by, removed_reason = 'wrong patient' WHERE object_key = %s", (key,))
+        store.delete(key)
+        assert backup.main([*args, "--images-only"]) == 0
+        with pytest.raises(storage.ObjectMissing):
+            store.get(key)
+        # real patients' images never go to the development folder
+        monkeypatch.setenv("APP_MODE", "production")
+        capsys.readouterr()
+        assert backup.main(args) == 1 and "IMAGING_" in capsys.readouterr().err
+        monkeypatch.setenv("APP_MODE", "test")
         monkeypatch.delenv("RESTORE_DATABASE_URL")
         assert backup.main(args) == 1
     finally:
         storage.use(clinic["store"])
 
 
-def test_a_drill_stopped_half_way_leaves_nothing_readable(clinic):
-    folder, _ = copy(clinic, "stopped")
-    code = ("import os, signal, sys\nfrom app import backup\n"
-            "backup._make_safe = lambda *a: os.kill(os.getpid(), signal.SIGTERM)\n"
+@pytest.mark.parametrize("where", ["twice, while making it safe", "inside CREATE DATABASE"])
+def test_a_stopped_drill_leaves_nothing_readable(clinic, where):
+    folder, _ = copy(clinic, "stopped" + where[:3])
+    hook = ("backup._make_safe = lambda *a: (os.kill(os.getpid(), signal.SIGHUP), os.kill(os.getpid(), signal.SIGTERM))\n" if "twice" in where else
+            "real = backup.secrets.token_hex\n"
+            "backup.secrets.token_hex = lambda n: (threading.Timer(float(sys.argv[1]), os.kill, (os.getpid(), signal.SIGTERM)).start(), real(n))[1]\n")
+    code = ("import os, signal, sys, threading\nfrom app import backup\n" + hook +
             f"sys.exit(backup.main(['drill', '--from', {str(folder)!r}, '--identity', {str(clinic['key'])!r}]))")
-    done = subprocess.run([sys.executable, "-c", code], env={**os.environ, "OWNER_DATABASE_URL": clinic["owner"]}, capture_output=True, text=True)
-    assert done.returncode == 1 and "passed" not in done.stdout, done.stderr
-    assert run(ADMIN, "SELECT 1 FROM pg_database WHERE datname LIKE 'ehr_drill_%%'") == []
+    for delay in ["0"] if "twice" in where else ["0.001", "0.003", "0.005", "0.008", "0.012", "0.02"]:
+        done = subprocess.run([sys.executable, "-c", code, delay], env={**os.environ, "OWNER_DATABASE_URL": clinic["owner"]}, capture_output=True, text=True)
+        assert done.returncode == 1 and "passed" not in done.stdout and "FAILED: stopped" in done.stderr, done.stderr
+        assert run(ADMIN, "SELECT 1 FROM pg_database WHERE datname LIKE 'ehr_drill_%%'") == []
 
 
 def test_a_drill_names_what_an_earlier_one_left_behind(clinic, empty):
@@ -351,3 +366,12 @@ def test_a_drill_names_what_an_earlier_one_left_behind(clinic, empty):
     empty("ehr_drill_left")
     with pytest.raises(backup.BackupError, match="ehr_drill_left"):
         backup.drill(folder, clinic["key"], clinic["owner"])
+
+
+def test_client_tools_of_another_version_are_refused_by_name(clinic, monkeypatch, tmp_path):
+    fake = tmp_path / "pg_dump"
+    fake.write_text("#!/bin/sh\necho 'pg_dump (PostgreSQL) 99.1'\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    with pytest.raises(backup.BackupError, match="like the server"):
+        copy(clinic, "version")

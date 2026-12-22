@@ -425,16 +425,16 @@ Needs [`age`](https://age-encryption.org) and the PostgreSQL client tools of the
 1. Once: `age-keygen -o ehr-backup-key.txt` on another machine. Keep that file off the server, in two safe places: without it no copy
    can ever be opened. Only the public key (`age1...`) goes on the server, which therefore cannot read its own copies.
 2. Every night: `python -m app.backup create --to /backups --recipient age1...` with the owner's `OWNER_DATABASE_URL` and the `IMAGING_*`
-   settings. The clinic can keep working. Exit code 1 means look at the output; have the scheduler tell a person, also when it did not run.
+   settings (S3 credentials also need `s3:ListBucket`). The clinic can keep working. Exit code 1 means look at the output; have the scheduler tell a person, also when it did not run.
 3. Regularly: `python -m app.backup drill --from /backups/ehr-<time> --identity ehr-backup-key.txt` restores the copy into a throwaway
    database, compares every row, rule, permission and image with what was copied, and drops it again. Put a clinic's real data only on a
    server allowed to hold it. A copy that was never drilled is a hope, not a backup.
 4. After a disaster: stop the EHR and its worker, create an empty database, set `RESTORE_DATABASE_URL` to its owner's URL, then
-   `python -m app.backup restore --from ... --identity ...` (S3 credentials also need `s3:ListBucket`). Nothing is ever overwritten. The EHR cannot connect until the copy is
+   `python -m app.backup restore --from ... --identity ...` with the same `IMAGING_*` settings as the EHR. Nothing is ever overwritten. The EHR cannot connect until the copy is
    verified and made safe: everyone is signed out, claims that were on their way are held for the biller (they may have been sent),
    every new claim waits for review until `clinics.auto_submit_clean_claims` is set back to true (a visit signed after the copy is open again),
    recordings in progress are erased, and each clinic's admin, biller and physicians get a task saying what to check.
-   If the image store failed meanwhile, run it again with `--images-only`.
+   If the image store failed meanwhile, run it again with `--images-only`: it puts back only files the restored records still name.
 
 Limits: work done after the copy is lost (point-in-time recovery is the database host's job, e.g. RDS); an image removed or an account closed
 after the copy comes back, which the admin's task says; every copy holds all images again; old copies are not deleted by the tool;
