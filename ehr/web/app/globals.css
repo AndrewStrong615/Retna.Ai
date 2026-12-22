@@ -264,7 +264,6 @@ h3 { font-size: 11px; letter-spacing: .05em; }
 .sm { font-size: 12px; }
 .qlist div.li { align-items: flex-start; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.qlist .li input.resol { width: 200px; min-height: 30px; padding: 4px 9px; font-size: 12.5px; }
 .devico { font-size: 20px; color: var(--muted); width: 22px; text-align: center; } .qlist .li b { overflow-wrap: anywhere; }
 /* sign-in: one card in the middle of a soft gradient */
 body:has(main.signin) { background: radial-gradient(900px 500px at 50% 0, #e9edf5, #f5f6f8); min-height: 100vh; }

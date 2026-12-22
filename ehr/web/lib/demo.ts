@@ -575,11 +575,22 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   };
   if (path.startsWith("/tasks") && p.length === 1) {
     if (q.get("role") && q.get("role") !== role && role !== "admin") fail("you can only see your own role's queue", 403);
-    return db.tasks.filter((t) => t.role === (q.get("role") ?? role) && t.status === (q.get("status") ?? "open")).map((t) => (t.patient_id ? withName(db, t) : t));
+    return db.tasks.filter((t) => t.role === (q.get("role") ?? role) && t.status === (q.get("status") ?? "open"))
+      .sort((a, b) => (a.due_on ?? ymd(new Date(a.created_at))).localeCompare(b.due_on ?? ymd(new Date(b.created_at)))).map((t) => (t.patient_id ? withName(db, t) : t));
   }
   if (p[0] === "tasks" && p[2] === "done") {
     const t = db.tasks.find((x) => x.task_id === p[1] && x.status === "open" && (x.role === role || role === "admin")) ?? fail("task not found, not yours, or already done", 409);
-    return done(Object.assign(t, { status: "done", done_at: now(), done_by: me.sub, resolution: body?.resolution ?? null }));
+    const what = String(body?.resolution ?? "").trim(), how = body?.outcome ?? "done";
+    if (what.length < 2) fail("say what was done", 422);
+    if ((how === "waiting") !== !!body?.check_on) fail("check_on goes with outcome 'waiting', and only with it", 422);
+    if (how === "waiting") {
+      if (body.check_on < ymd(new Date()) || body.check_on > ymd(addDays(180))) fail("check_on must be from today to 180 days ahead", 422);
+      return done(Object.assign(t, { due_on: body.check_on, detail: [t.detail, `${ymd(new Date())}: ${what}`].filter(Boolean).join("\n") }));
+    }
+    Object.assign(t, { status: how === "done" ? "done" : "cancelled", done_at: now(), done_by: me.sub, resolution: what });
+    if (how === "not-done" && ["order", "referral", "rx", "clinical"].includes(t.kind) && t.role !== "provider")
+      task(db, t.patient_id, t.encounter_id, "clinical", `Not done: ${t.title}`, t.eye, "provider", null, `${what}\nDecide whether the patient needs something else.`);
+    return done(t);
   }
   if (path === "/claims") {
     // The "billing worker" + pretend clearinghouse: a queued claim gets its 999 + 277CA a few seconds later.

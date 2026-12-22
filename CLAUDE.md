@@ -445,6 +445,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   recall gets one; past appointments never checked in are asked about (`GET /appointments?unresolved=true`); it ends only
   as 'done' or 'closed' (`POST /recalls/{id}/close`, reason required; a doctor-ordered one becomes a provider task).
   `tests/test_follow_ups.py`, `ehr/web/e2e/followups_real.js`.
+  Task outcomes (2026-12-22): `POST /tasks/{id}/done` needs `resolution` and takes `outcome` done | waiting (stays open, note
+  added to `detail`, `check_on` = new due date, <= 180 days) | not-done ('cancelled'; an order, referral, Rx or clinical question goes to the providers
+  as a 'clinical' task). The chart lists closed ones. `tests/test_task_outcomes.py`, `ehr/web/e2e/tasks_real.js`. The
+  patient page must open for roles whose chart lacks sections (`CHART_SECTIONS`): missing = left out, never "none".
   Claim recovery (2026-12-10, migration 008): the claim row is the billing job (outbox); the worker polls Postgres
   (`claim_jobs_due`, owner-rights ids only) and Redis is only a wake-up nudge; lease -> submit -> record, "not sent"
   retried with back-off, anything ambiguous or a dead worker's lease -> 'error' + biller task; CLAIM audit rows.

@@ -248,6 +248,8 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 - **Nothing disappears**: failures become tasks with an owner role, an explanation and a resolution note: insurance not
   verified (front desk), claim rejected or denied (biller), overridden allergy alert (clinical staff), prescription not
   sent (technician), no follow-up in the plan (front desk), failed billing job (admin, `system`).
+- **Tasks end with an answer**: closing one says what was done; "waiting" keeps it open with a note and a day to look
+  again; an order, referral or prescription that was not done goes back to the physicians.
 - **Speech**: the real app transcribes on the device (Whisper in the browser; only the model weights are downloaded).
   The browser's own speech recognition (Chrome sends audio to Google) is used only in the demo build, never with PHI.
 
