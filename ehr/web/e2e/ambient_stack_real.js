@@ -204,7 +204,7 @@ const FAKE_EARS = () => {
     await page.click('[data-testid=amb-retry]'); await page.waitForSelector('[data-testid=amb-retry]:has-text("Load saved version")'); await page.click('[data-testid=amb-retry]');
     await item.waitFor(); check(/timolol/.test(await item.innerText()) && !/Cornea/.test(await item.innerText()), 'the lost answer: the dictated words are asked about after loading');
     // the recording is past its time (the worker closed it) and the visit is recorded again: the first conversation is not taken for the physician's own words
-    sql(`UPDATE ambient_sessions SET state = 'closed', snapshot = NULL WHERE encounter_id = '${N}'`);
+    sql(`UPDATE ambient_sessions SET state = 'closed', snapshot = NULL, end_reason = 'expired', ended_at = now(), row_version = row_version + 1 WHERE encounter_id = '${N}'`);
     await page.goto(`${WEB}/visit?id=${N}`); await page.waitForSelector('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=note]'); await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
     await page.click('[data-testid=amb-speaker] button:has-text("Me")'); await page.evaluate(() => { window.__say = 'Macula flat OU. Assessment: cataract.'; }); await page.waitForTimeout(1300);
     await page.click('[data-testid=amb-stop]'); await page.waitForSelector('[data-testid=amb-drafted]', { timeout: 20000 }); await page.waitForTimeout(1500);

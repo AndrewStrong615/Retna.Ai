@@ -185,7 +185,8 @@ const metrics = {};
     await page.screenshot({ path: `${SHOTS}/c2_identity_dialog.png` });
     await page.click('[data-testid=identity-attest]'); await page.click('[data-testid=identity-confirm]');
     await page.waitForSelector('[data-testid=identity-banner]', { state: 'detached', timeout: 10000 });
-    s = await screen(page);
+    s = await screen(page); check(s.signDisabled, 'C: signing stays blocked right after the decision');
+    for (let i = 0; i < 20 && /questioned/.test(s.reason); i++) { await page.waitForTimeout(50); s = await screen(page); }   // the reason follows the banner by one drawing of the page
     check(s.signDisabled && /changed after this draft/.test(s.reason), `C: a draft made before the decision must be made again ("${s.reason}")`);
     const resolved = (await sessionOf(page, E)).resolutions;
     check(Object.values(resolved).length === 1 && Object.values(resolved)[0].action === 'confirm_right_patient', 'C: the server-defined action confirm_right_patient was sent once');
