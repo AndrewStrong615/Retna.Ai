@@ -16,9 +16,9 @@ import { shortcutBlocked } from "@/lib/keys";
 import { ageOf, clock, minsSince, span } from "@/lib/time";
 
 const done = (e: any) => e.status === "signed" || e.status === "billed";
-const stage = (e: any) => done(e) ? e.status : e.intake_done_at ? "ready for doctor" : "waiting for intake";
+const stage = (e: any) => done(e) ? e.status : e.left_unseen ? "left unseen" : e.intake_done_at ? "ready for doctor" : "waiting for intake";
 // one status vocabulary everywhere (same words and dots as the sidebar): ready / in intake / signed
-const DOT: Record<string, string> = { "ready for doctor": "ready", "waiting for intake": "intake", signed: "done", billed: "done" };
+const DOT: Record<string, string> = { "ready for doctor": "ready", "waiting for intake": "intake", signed: "done", billed: "done", "left unseen": "done" };
 const LONG_WAIT = 30;   // minutes: from here a wait is shown in amber
 
 export default function Worklist() {
@@ -57,7 +57,7 @@ export default function Worklist() {
     return () => { sent++; clearInterval(t); clearInterval(m); window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
   }, []);
   const tech = me === "technician";
-  const order = tech ? ["waiting for intake", "ready for doctor", "signed", "billed"] : ["ready for doctor", "waiting for intake", "signed", "billed"];
+  const order = tech ? ["waiting for intake", "ready for doctor", "left unseen", "signed", "billed"] : ["ready for doctor", "waiting for intake", "left unseen", "signed", "billed"];
   // within a group: who has waited longest first (intake done for the doctor, arrival for intake), signed by time signed
   const since = (e: any) => (done(e) ? e.signed_at : e.intake_done_at && !tech ? e.intake_done_at : e.created_at) ?? "";
   const sorted = [...(rows ?? [])].sort((a, b) => order.indexOf(stage(a)) - order.indexOf(stage(b)) || String(since(a)).localeCompare(String(since(b))));
@@ -85,7 +85,7 @@ export default function Worklist() {
   const hour = new Date().getHours();
   const title = tech ? "Intake queue" : me === "provider" ? (hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening") + (name ? `, ${name}` : "") : "Today's encounters";
   const toSee = n("ready for doctor") + n("waiting for intake");
-  const GROUP: Record<string, string> = { "ready for doctor": me === "provider" ? "Ready for you" : "Ready for doctor", "waiting for intake": "In intake", signed: "Signed", billed: "Billed" };
+  const GROUP: Record<string, string> = { "ready for doctor": me === "provider" ? "Ready for you" : "Ready for doctor", "waiting for intake": "In intake", signed: "Signed", billed: "Billed", "left unseen": "Left before being seen: finish or cancel the visit" };
   useEffect(() => {
     const key = (ev: KeyboardEvent) => { if (ev.key === "n" && next && !shortcutBlocked(ev)) { ev.preventDefault(); open(next); } };
     addEventListener("keydown", key); return () => removeEventListener("keydown", key);
@@ -111,7 +111,7 @@ export default function Worklist() {
               <span className="tm" title="Visit date">{new Date(String(e.date_of_service).slice(0, 10) + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric" })}</span>
               <span className="who"><b>{e.last_name}, {e.first_name}</b>{ageOf(e.dob) != null && <span className="m"> {ageOf(e.dob)}</span>}</span>
               <span className="why m">{e.chief_complaint || "no reason given"}</span>
-              <span className="st"><span className="pill info">{e.note_started ? "note not signed" : "no note yet"}</span></span>
+              <span className="st"><span className="pill info">{e.note_started ? "note not signed" : e.left_unseen ? "left before being seen" : "no note yet"}</span></span>
               <span className="go" aria-hidden="true">›</span>
             </button>))}
         </div>)}
@@ -139,7 +139,7 @@ export default function Worklist() {
               <span className="row"><button onClick={() => setTab(0)}>Show all today</button></span></div>)}
           {shown.map((e, k) => {
             const st = stage(e), head = k === 0 || stage(shown[k - 1]) !== st, a = ageOf(e.dob);
-            const w = done(e) ? null : minsSince(tech || !e.intake_done_at ? e.created_at : e.intake_done_at);
+            const w = done(e) || e.left_unseen ? null : minsSince(tech || !e.intake_done_at ? e.created_at : e.intake_done_at);
             return (
               <div key={e.encounter_id} style={{ display: "contents" }}>
                 {head && <div className="grp"><i className={"sdot " + DOT[st]} aria-hidden="true" />{GROUP[st]} <em>{shown.filter((x) => stage(x) === st).length}</em></div>}

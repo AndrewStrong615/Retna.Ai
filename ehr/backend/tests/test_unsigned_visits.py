@@ -75,3 +75,24 @@ def test_left_without_being_seen_is_hidden_only_while_there_is_no_note(env, h):
     assert eid not in unsigned(c, h)
     assert c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": TEXT}).status_code == 200   # came back
     assert eid in unsigned(c, h)
+
+
+def test_left_by_mistake_or_already_measured(env, h):
+    """The wrong row was clicked, or the patient left after the technician had measured: neither may drop off every list."""
+    c = env["client"]
+    provider = owner_rows(env, "SELECT user_id FROM users WHERE email = 'provider@demo.example'")[0]["user_id"]
+    p = c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Still", "last_name": "Here", "dob": "1960-01-01"}).json()
+    a = c.post("/appointments", headers=h["frontdesk"], json={
+        "patient_id": p["patient_id"], "provider_id": str(provider), "starts_at": dt.datetime.now(dt.timezone.utc).isoformat()}).json()
+    path = f"/appointments/{a['appointment_id']}"
+    eid = c.post(path + "/check-in", headers=h["frontdesk"]).json()["encounter"]["encounter_id"]
+    say = lambda s: c.post(path + "/status", headers=h["frontdesk"], json={"status": s}).status_code
+    listed = lambda: [e["left_unseen"] for e in c.get("/encounters", headers=h["provider"]).json() if e["encounter_id"] == eid]
+    due = lambda: [r["patient_id"] for r in c.get("/recalls", headers=h["frontdesk"]).json()].count(p["patient_id"])
+    assert say("checked-in") == 409                                              # has not left
+    assert say("left") == 200 and listed() == [] and due() == 1
+    assert say("checked-in") == 200 and listed() == [False] and due() == 0       # still here
+    c.put(f"/encounters/{eid}/findings", headers=h["technician"], json={"iop_od": 48})
+    assert say("left") == 200 and listed() == [True] and due() == 1              # a pressure of 48: the doctor has to see it
+    backdate(env, eid, 1)
+    assert eid in unsigned(c, h)

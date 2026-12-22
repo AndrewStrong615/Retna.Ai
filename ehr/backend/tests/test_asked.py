@@ -48,10 +48,14 @@ def test_an_allergy_only_dictated_ends_none(env, h, pid):
     say = lambda: c.post(f"/patients/{pid}/asked", headers=h["technician"], json={"list": "allergies", "shown": []}).json()["allergies"]
     eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
     assert say()["known_none"]
-    c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "Patient is allergic to sulfa. Lens OS 2+ NS. Assessment: cataract OS. Plan: observe."})
-    a = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["context"]["asked"]["allergies"]
-    assert a["mentioned"] and not a["known_none"]
-    assert say()["known_none"]                                                   # asked again after the note was written
+    def after(words):
+        c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": words + " Lens OS 2+ NS. Assessment: cataract OS. Plan: observe."})
+        return c.get(f"/encounters/{eid}", headers=h["provider"]).json()["context"]["asked"]["allergies"]["known_none"]
+    for words in ("", "No known drug allergies.", "Denies allergies to drugs.", "Not allergic to anything."):
+        assert after(words), words
+    for words in ("Patient is allergic to sulfa.", "She has a sulfa allergy.", "Allergies: penicillin.", "No pain, allergic to latex."):
+        assert not after(words), words
+        assert say()["known_none"]                                               # asked again after the note was written
 
 
 @pytest.mark.parametrize("typed", ["NKDA", "none", "No known allergies", "no known drug allergies.", " ", "n/a", "N.K.D.A.",

@@ -647,7 +647,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   (`ChartLists.saidNone`); otherwise nobody asked. "NKDA" typed as an allergy is refused. `tests/test_asked.py`.
   The intake page also shows orders still open from earlier visits and files today's images on the visit (`ImagingPanel`; a photo with no date gets now;
   an upload form left open holds "send to doctor").
-  Schedule: "Left" on a checked-in row (off everyone's list at once: `main.HAS_LEFT`), "seen, ready for checkout" once the visit is signed.
+  Schedule: "Left" on a checked-in row (an empty visit is off every list at once, a measured or photographed one stays with the physician: `main.GONE`; "Still here" takes it back the same day), "seen, ready for checkout" once the visit is signed.
   Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
   /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
   from the visit date, not a late signature. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.

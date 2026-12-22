@@ -513,7 +513,8 @@ def asked(conn, patient_id) -> dict:
         "WHEN 'allergies' THEN EXISTS (SELECT 1 FROM allergies a WHERE a.patient_id = r.patient_id AND a.recorded_at > r.reviewed_at) "
         "ELSE EXISTS (SELECT 1 FROM medications m WHERE m.patient_id = r.patient_id "
         "AND greatest(m.recorded_at, m.stopped_at) > r.reviewed_at) END AS holds, r.list = 'allergies' AND EXISTS (SELECT 1 FROM notes n JOIN encounters e USING (encounter_id, clinic_id) "
-        "WHERE e.patient_id = r.patient_id AND n.created_at > r.reviewed_at AND concat_ws(' ', n.transcript, n.content) ~* 'allerg(y|ic|ies) (reaction )?to ') AS mentioned, "
+        "WHERE e.patient_id = r.patient_id AND n.created_at > r.reviewed_at AND "   # any allergy word that is not "no known allergies" (or a JSON key); one too many only means asking again
+        "regexp_replace(concat_ws(' ', n.transcript, n.content), '\"[a-z_]*allerg[a-z_]*\":|\\m(no|not|denies|without)( any| known| current| drug| food| medication| history of)* allerg\\w*', '', 'gi') ~* 'allerg') AS mentioned, "
         "r.none AND NOT CASE r.list "
         "WHEN 'allergies' THEN EXISTS (SELECT 1 FROM allergies a WHERE a.patient_id = r.patient_id) "
         "ELSE EXISTS (SELECT 1 FROM medications m WHERE m.patient_id = r.patient_id AND m.status = 'active') END AS known_none "
@@ -720,19 +721,22 @@ def intake_done(encounter_id: UUID, conn=conn_for):
     return e
 
 
-# The front desk marked the patient as having left without being seen: no visit to work on, unless a note was started after all.
-HAS_LEFT = ("EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.status = 'left' "
-            "  AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id)) ")
+# The front desk marked the patient as having left, and the doctor has started no note since: nobody waits for them.
+LEFT_UNSEEN = ("(EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.status = 'left') "
+               "AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id)) ")
+# Off the lists only if the visit is also empty: measured or photographed, a physician still has to look (and finish or cancel it).
+GONE = (f"({LEFT_UNSEEN} AND e.intake_done_at IS NULL AND NOT EXISTS (SELECT 1 FROM clinical_findings f WHERE f.encounter_id = e.encounter_id) "
+        "AND NOT EXISTS (SELECT 1 FROM imaging_studies s WHERE s.encounter_id = e.encounter_id)) ")
 
 
 @app.get("/encounters", dependencies=[Depends(auth.require_role(*CLINICAL))])
 def list_encounters(day: dt.date | None = None, conn=conn_for):
-    """Worklist: one day's encounters (default today) with patient names. Cancelled ones, and those of patients who left
-    unseen, are in the chart only."""
-    rows = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob FROM encounters e "
+    """Worklist: one day's encounters (default today) with patient names. Cancelled ones, and empty ones of
+    patients who left unseen, are in the chart only."""
+    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, {LEFT_UNSEEN} AS left_unseen FROM encounters e "
                         "JOIN patients p USING (patient_id, clinic_id) "
                         "WHERE e.date_of_service = coalesce(%s, current_date) AND e.status <> 'cancelled' "
-                        f"AND NOT {HAS_LEFT} ORDER BY e.created_at",
+                        f"AND NOT {GONE} ORDER BY e.created_at",
                         (day,)).fetchall()
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")
@@ -742,11 +746,11 @@ def list_encounters(day: dt.date | None = None, conn=conn_for):
 def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_for):
     """The physician's own visits from earlier days that were never signed, oldest first. The worklist above is one day
     only, so without this a visit left open overnight is on nobody's screen."""
-    rows = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob, "
+    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, {LEFT_UNSEEN} AS left_unseen, "
                         "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) AS note_started "
                         "FROM encounters e JOIN patients p USING (patient_id, clinic_id) "
                         "WHERE e.provider_id = %s AND e.status IN ('queued', 'in-progress') AND e.date_of_service < current_date "
-                        f"AND NOT {HAS_LEFT}"
+                        f"AND NOT {GONE}"
                         "ORDER BY e.date_of_service, e.created_at", (user["sub"],)).fetchall()
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")
@@ -1760,13 +1764,24 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
 
 
 class AppointmentStatus(BaseModel):
-    status: Literal["no-show", "cancelled", "left"]   # left: checked in, but went without being seen
+    # left: checked in, but went without being seen; checked-in: that was a mistake, they are still here
+    status: Literal["no-show", "cancelled", "left", "checked-in"]
 
 
 @app.post("/appointments/{appointment_id}/status", dependencies=[Depends(auth.require_role(*FRONT))])
 def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depends(auth.current_user), conn=conn_for):
     """A missed or cancelled appointment goes on the follow-up list: the recall it was booked from needs booking again,
     or, booked without one, it gets one. The front desk rebooks it or closes it with a reason."""
+    if body.status == "checked-in":
+        conn.execute("SELECT 1 FROM encounters WHERE encounter_id = (SELECT encounter_id FROM appointments WHERE "
+                     "appointment_id = %s) FOR UPDATE", (appointment_id,))
+        a = conn.execute("UPDATE appointments a SET status = 'checked-in' FROM encounters e WHERE appointment_id = %s AND a.status = 'left' "
+                         "AND a.starts_at::date = current_date AND e.encounter_id = a.encounter_id AND e.status IN ('queued', 'in-progress') "
+                         "RETURNING a.*", (appointment_id,)).fetchone()
+        # its follow-up counts as booked again; one already booked elsewhere or closed stays as it is, and then this is refused
+        if not a or not conn.execute("UPDATE recalls SET status = 'scheduled' WHERE recall_id = %s AND status = 'due' RETURNING 1", (a["recall_id"],)).fetchone():
+            raise HTTPException(409, "this cannot be taken back any more: book the patient again and check them in")
+        return a
     if body.status == "left":   # the visit row is locked, as /process and /sign do: no note can start meanwhile
         conn.execute("SELECT 1 FROM encounters WHERE encounter_id = (SELECT encounter_id FROM appointments WHERE "
                      "appointment_id = %s) FOR UPDATE", (appointment_id,))

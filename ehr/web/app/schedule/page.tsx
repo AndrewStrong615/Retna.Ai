@@ -27,7 +27,7 @@ export default function Schedule() {
     .catch((x) => { if (n === asked.current && !background) setMsg({ text: errText(x), cls: "bad" }); });
   useEffect(() => {
     void load();
-    const t = setInterval(() => void load(undefined, undefined, true), 20000);   // shows who the doctor is finished with
+    const t = setInterval(() => void load(asked.current, shownDay.current, true), 20000);   // shows who the doctor is finished with
     return () => clearInterval(t);
   }, [date]);
   useEffect(() => void api("/providers").then(setProviders).catch(() => {}), []);
@@ -65,7 +65,7 @@ export default function Schedule() {
   const dayName = new Date(date + "T12:00:00").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
   const notActive = rows.filter((a) => a.insurance_active === false);
   const seenBy = (a: any) => a.status === "checked-in" && ["signed", "billed"].includes(a.visit_status);
-  const left = (a: any) => { if (confirm(`Did ${a.first_name} ${a.last_name} leave without being seen? The visit comes off everyone's list and goes to the follow-ups to book.`)) mark(a, "left"); };
+  const left = (a: any) => { if (confirm(`Did ${a.first_name} ${a.last_name} leave without being seen? They go to the follow-ups to book. If anything was measured, the doctor still has the visit to finish or cancel.`)) mark(a, "left"); };
   const ST: Record<string, string> = { "checked-in": "ok", scheduled: "", "no-show": "bad", cancelled: "", left: "bad" };
   return (
     <Shell crumb={<b>Schedule</b>} right={<><button className="mini" onClick={() => shift(-1)} aria-label="Previous day">‹</button>
@@ -114,7 +114,7 @@ export default function Schedule() {
                 {a.days_away === 0 && <button className="primary mini" onClick={() => checkIn(a)}>Check in</button>}
                 {a.days_away >= 0 && <button className="mini" onClick={() => move(a)}>Move</button>}
                 {a.days_away <= 0 && <button className="mini" onClick={() => mark(a, "no-show")}>No-show</button>}
-                <button className="mini" onClick={() => mark(a, "cancelled")}>Cancel</button></span> : a.status === "checked-in" && !seenBy(a) && !a.note_started ? <button className="mini" onClick={() => left(a)}>Left</button> : <span className="muted">⋯</span>}</td>
+                <button className="mini" onClick={() => mark(a, "cancelled")}>Cancel</button></span> : a.status === "checked-in" && !seenBy(a) && !a.note_started ? <button className="mini" onClick={() => left(a)}>Left</button> : a.status === "left" && a.days_away === 0 ? <button className="mini" onClick={() => mark(a, "checked-in")}>Still here</button> : <span className="muted">⋯</span>}</td>
             </tr>
           ))}
         </tbody>

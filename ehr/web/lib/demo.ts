@@ -506,6 +506,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     return done(checkIn(db, a));
   }
   if (p[0] === "appointments" && p[2] === "status") {
+    if (body.status === "checked-in") {
+      const a = db.appointments.find((x) => x.appointment_id === p[1] && x.status === "left" && ymd(new Date(x.starts_at)) === today()), r = a && db.recalls.find((x) => x.recall_id === a.recall_id && x.status === "due");
+      if (!a || !r) fail("this cannot be taken back any more: book the patient again and check them in", 409);
+      r!.status = "scheduled"; return done(Object.assign(a!, { status: "checked-in" }));
+    }
     const a = db.appointments.find((x) => x.appointment_id === p[1] && x.status === (body.status === "left" ? "checked-in" : "scheduled")) ?? fail("only a scheduled appointment can be marked no-show or cancelled", 409);
     if (body.status === "left" && db.notes.some((n) => n.encounter_id === a.encounter_id)) fail("the doctor has started this visit's note: it has to be finished and signed", 409);
     // As the API: a missed or cancelled appointment goes on the follow-up list.
@@ -521,11 +526,12 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       date_of_service: today(), status: "queued", chief_complaint: null, created_at: now(), intake_done_at: null };
     db.encounters.push(e); return done(e);
   }
-  const hasLeft = (e: Row) => db.appointments.some((a) => a.encounter_id === e.encounter_id && a.status === "left" && !db.notes.some((n) => n.encounter_id === e.encounter_id));
-  if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === today() && e.status !== "cancelled" && !hasLeft(e)).map((e) => enc(e.encounter_id));
+  const leftUnseen = (e: Row) => db.appointments.some((a) => a.encounter_id === e.encounter_id && a.status === "left") && !db.notes.some((n) => n.encounter_id === e.encounter_id);
+  const gone = (e: Row) => leftUnseen(e) && !e.intake_done_at && !db.findings[e.encounter_id];   // as the API: measured, a physician still has to look
+  if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === today() && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e) }));
   if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && ["queued", "in-progress"].includes(e.status) && e.date_of_service < today()
-    && !hasLeft(e))
-    .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
+    && !gone(e))
+    .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   if (p[0] === "encounters" && p.length === 2) {
     const e = enc(p[1]), pid = e.patient_id, l = lists(pid, true);
     const previous = db.encounters.filter((x) => x.patient_id === pid && x.encounter_id !== e.encounter_id && ["signed", "billed"].includes(x.status))
