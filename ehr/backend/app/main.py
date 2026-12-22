@@ -1038,8 +1038,9 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                   detail="Electronic prescribing is not live. Print it for the physician's signature or call it in "
                          "under the physician's authority; close with the pharmacy and how it was sent.")
     for o in body.orders:
+        soon = order_due(o.title, body.findings.plan_text, dos)
         _task(conn, pid, encounter_id, "referral" if o.kind == "referral" else "order", o.title, o.eye,
-              "frontdesk" if o.kind == "referral" else "technician")
+              "frontdesk" if o.kind == "referral" else "technician", due=soon, urgent=soon is not None)
     due = recall_due(spoken_interval(body.follow_up), dos) or recall_due(body.findings.plan_text, dos)   # from the visit, not a late signature
     if due:
         reason = (body.findings.assessment_text or "follow-up")[:200]
@@ -1088,11 +1089,11 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
             "corrections": r["corrections"]}
 
 
-def _task(conn, pid, eid, kind, title, eye, role, due=None, detail=None):
+def _task(conn, pid, eid, kind, title, eye, role, due=None, detail=None, urgent=False):
     """Every outstanding item: an owner role, a status, a timestamp, an explanation and a way to close it."""
-    conn.execute("INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, eye, role, due_on, detail) "
-                 "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s)",
-                 (pid, eid, kind, title[:300], eye, role, due, detail))
+    conn.execute("INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, eye, role, due_on, detail, urgent) "
+                 "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                 (pid, eid, kind, title[:300], eye, role, due, detail, urgent))
 
 
 class AmendIn(BaseModel):
@@ -1160,7 +1161,7 @@ def list_tasks(role: str | None = None, status: Literal["open", "done", "cancell
     if role and role != user["role"] and user["role"] != "admin":
         raise HTTPException(403, "you can only see your own role's queue")
     rows = conn.execute("SELECT t.*, p.first_name, p.last_name FROM tasks t LEFT JOIN patients p USING (patient_id, clinic_id) "
-                        "WHERE t.role = %s AND t.status = %s ORDER BY coalesce(t.due_on, t.created_at::date), t.created_at",
+                        "WHERE t.role = %s AND t.status = %s ORDER BY t.urgent DESC, coalesce(t.due_on, t.created_at::date), t.created_at",
                         (role or user["role"], status)).fetchall()
     audit.read(conn, "patients", [r for r in rows if r["patient_id"]], "patient_id")
     return audit.read(conn, "tasks", rows, "task_id")
@@ -1207,7 +1208,7 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
                            (user["sub"], t["encounter_id"])).fetchone()
         _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"{title}: {t['title']}", t["eye"], "provider",
               detail=f"{said} (closed by {who['closer']}" + (f"; visit of {who['physician']}" if who["physician"] else "") +
-                     ")\nDecide whether the patient needs something else.")
+                     ")\nDecide whether the patient needs something else.", urgent=t["urgent"] and body.outcome == "not-done")
     return t
 
 
@@ -1345,6 +1346,41 @@ def recall_due(plan: str | None, today: dt.date | None = None) -> dt.date | None
     if not 0 < days <= 3660:   # "return in 0 days" or "in 500 years" is not a recall: a person checks the plan
         return None
     return (today or dt.date.today()) + dt.timedelta(days=days)
+
+
+_NOW = re.compile(r"(?<!not )(?<!not an )(?<!non[- ])\b(?:urgent(?:ly)?|emergen(?:t|tly|cy)|stat|asap|as soon as possible|immediate(?:ly)?|(?:right )?now|right away|"
+                  r"at once|promptly|without delay|straight away|as soon as you can|same[- ]day|today|tonight|this (?:morning|afternoon|evening)|end of (?:the )?day|first thing|(?:next|first|soonest) available|within the hour|(?:sen[dt]|go) to (?:the )?(?:ed|er))\b", re.IGNORECASE)
+_ALONE = r"(?:urgent(?:ly)?|stat|asap|as soon as possible|same[- ]day|today|immediately|emergency)"
+_SOON = re.compile(r"\b(?:((?:a )?(?:couple(?: of)?|few))|(\w{1,9}?)(?: ?(?:-|–|to|or) ?\w{1,9}?)?)[ -]?(?:business )?(h|hrs?|hours?|days?)\b", re.IGNORECASE)
+_LATER = re.compile(r"^(?!.*\b(?:return|follow|back|see me|rtc|recheck)\b).*(?:\b(?:in|within|next)\b.*\b(?:week|month|year)s?|\bnext visit)\b", re.IGNORECASE)
+_GENERIC = re.compile(r"refer\w*|order\w*|repeat|schedule|obtain|please|evaluat\w*|the|and|for|with|her|him|both|left|right|eyes?|exam|visit|test|specialist|surgeon|consult\w*|"
+                      r"od|os|ou|to|in|of|at|by|on|or|an|dr")
+
+
+def order_due(title: str, plan: str | None, today: dt.date) -> dt.date | None:
+    """The day an order is wanted, if the physician's own words want it within 3 days ('today', 'urgent', 'within 48 hours'); such a
+    task is urgent. None = no hurry was said. Read from the title and the plan's sentences about the same thing (a title can lose
+    the 'today'), unless the title names a later time itself. Only ever brings a task forward: a longer interval is often the
+    clinic's own return visit, and as a due date it would hide the task. A wrong 'urgent' costs a look; a missed one, the patient."""
+    text = re.sub(r"\bDr\.", "Dr", "\n".join(" ".join(x.split()) for x in (plan or "").splitlines() if x.strip()), flags=re.IGNORECASE)
+    # "Refer to retina. This is urgent" / "... Needs to be seen today" / "Urgent. Refer to retina": one instruction, two sentences
+    # A lone "Urgent." can belong to the sentence before or after it: both. "Return immediately for flashes" is advice, not an order.
+    text = re.sub(r"\breturn (?:immediately|right away|at once|asap|now)\b|\b(?:immediately|right away) (?:if|for)\b", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"(^|[.;\n])\s*(" + _ALONE + r")\s*(?:[.;:\n]\s*|$)", r", \2. \2 ", text, flags=re.IGNORECASE)
+    text = re.sub(r"[.;\n]\s*(?=(?:this|it|that)(?: is|'s)\b|(?:(?:she|he|they|(?:the )?patient|pt) )?(?:needs?|must|should|has) (?:to )?be\b|to be seen\b)", ", ",
+                  text, flags=re.IGNORECASE)
+    words = [w for w in re.findall(r"[a-z]{2,}", title.lower()) if not _GENERIC.fullmatch(w)] or (["refer"] if "refer" in title.lower() else [])
+    said = [title] + ([] if _LATER.search(title) else
+                      [s for s in re.split(r"[.;\n]", text) if any(re.search(rf"\b{w[:5]}", s, re.IGNORECASE) for w in words)])
+    days = []
+    for s in said:
+        days += [0] if _NOW.search(s) else [1] if re.search(r"\btomorrow\b", s, re.IGNORECASE) else []
+        for m in _SOON.finditer(s):
+            if re.search(r"\b(?:in|within|next|less than|under)\s*(?:the )?$", s[:m.start()], re.IGNORECASE):
+                n = (m[1] and ("3" if "few" in m[1].lower() else "2")) or {"a": "1", "an": "1"}.get(m[2].lower()) or scribe_review.WORDNUM.get(m[2].lower(), m[2])
+                if n.isdecimal():
+                    days.append((int(n) - 1) // 24 if m[3].lower().startswith("h") else int(n))
+    return today + dt.timedelta(days=min(days)) if days and min(days) <= 3 else None
 
 
 def check_eligibility(conn, patient_id) -> dict:
