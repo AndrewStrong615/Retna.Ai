@@ -48,8 +48,11 @@ function Answer({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   };
   return (
     <div data-testid="answer-form" style={{ display: "grid", gap: 12 }}>
-      <h2 style={{ margin: 0 }}>Does the visit support {codes}?</h2>
-      <p className="muted" style={{ margin: 0 }}>The note you signed does not include it. If you say yes, your words are added to the note as an amendment. <a href={link(`/visit?id=${c.encounter_id}`)}>Open the note</a></p>
+      <h2 style={{ margin: 0 }}>Does the visit support this claim?</h2>
+      <div>This claim bills <span className="mono">{c.claim_codes.join(" · ")}</span></div>
+      <div>You signed or confirmed <span className="mono">{c.confirmed_codes.join(" · ")}</span></div>
+      <div className="warn">Not confirmed yet: {codes}</div>
+      <p className="muted" style={{ margin: 0 }}>Yes means every code above was done, that many times. Your words are added to the note as an amendment, and it replaces what you confirmed before for billing. <a href={link(`/visit?id=${c.encounter_id}`)}>Open the note</a></p>
       <label>What was done, or why not<textarea autoFocus maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} /></label>
       {err && <div className="alert bad" role="alert">{err}</div>}
       <div className="row"><button className="primary" disabled={busy || text.trim().length < 3} onClick={() => say(true)}>Yes: amend the note and confirm</button>
@@ -62,7 +65,7 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   const [reason, setReason] = useState("");
   const [lines, setLines] = useState<any[]>(c.cpt_codes.map((l: any) => ({ ...l, mods: l.modifiers.join(" ") })));
   const [dx, setDx] = useState<any[]>(c.icd10_codes ?? []);
-  const [auth, setAuth] = useState(c.prior_auth_number ?? c.auth_on_file ?? "");
+  const [auth, setAuth] = useState(c.auth_on_file ?? c.prior_auth_number ?? "");
   const [payer, setPayer] = useState(c.payer_claim_number ?? c.original_ref ?? "");
   const [notOnFile, setNotOnFile] = useState(false);
   const [busy, setBusy] = useState(false);

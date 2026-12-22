@@ -1125,8 +1125,8 @@ def approve_claim(claim_id: UUID, background: BackgroundTasks, user=Depends(auth
     c = conn.execute("SELECT * FROM billing_claims WHERE claim_id = %s FOR UPDATE", (claim_id,)).fetchone()
     waiting = claims_mod.unsigned_codes(conn, c) if c else []
     if waiting:
-        raise HTTPException(409, f"waiting for the physician: {', '.join(waiting)} is not in the signed note's codes; the "
-                                 "claim can go once they confirm it, or correct the claim again without it")
+        raise HTTPException(409, f"waiting for the physician: {', '.join(waiting)} goes beyond what they signed or "
+                                 "confirmed; the claim can go once they confirm it, or correct the claim again without it")
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', approved_by = %s, "
                      "next_attempt_at = now() WHERE claim_id = %s AND clearinghouse_status = 'review' AND superseded_at IS NULL "
                      "RETURNING *", (user["sub"], claim_id)).fetchone()
@@ -1180,7 +1180,7 @@ def audit_log(limit: int = Query(200, ge=1, le=1000), conn=conn_for):
 
 
 @app.get("/claims", dependencies=[Depends(auth.require_role("biller", "admin", "provider"))])
-def claims(conn=conn_for):
+def claims(user=Depends(auth.current_user), conn=conn_for):
     """Billing worklist: recent live claims (a replaced one is in its successor's history, GET /claims/{id})."""
     rows = conn.execute("SELECT b.claim_id, b.encounter_id, b.cpt_codes, b.total_charges, b.clearinghouse_status, "
                         "b.clearinghouse_ref, b.status_detail, b.submitted_at, b.paid_amount, "
@@ -1188,12 +1188,13 @@ def claims(conn=conn_for):
                         "b.environment, b.coding_version, b.approved_by, "
                         "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, b.icd10_codes, "
                         "b.replaces_claim_id, b.correction_reason, b.frequency_code, "
-                        "e.date_of_service, "
+                        "e.date_of_service, e.provider_id, u.full_name AS provider_name, "
                         "p.first_name, p.last_name FROM billing_claims b "
                         "JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
-                        "WHERE b.superseded_at IS NULL ORDER BY b.created_at DESC LIMIT 200").fetchall()
+                        "JOIN users u ON u.user_id = e.provider_id WHERE b.superseded_at IS NULL ORDER BY b.created_at DESC LIMIT 200").fetchall()
     for r in rows:
         r["waiting_for_confirmation"] = claims_mod.unsigned_codes(conn, r) if r["clearinghouse_status"] == "review" else []
+        r["can_answer"] = bool(r["waiting_for_confirmation"]) and str(r["provider_id"]) == user["sub"]
     return audit.read(conn, "billing_claims", rows, "claim_id")
 
 
@@ -1494,6 +1495,7 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', "
                      "attempts = 0, next_attempt_at = now(), last_error = NULL "   # a person's resubmit: full retries again
                      "WHERE claim_id = %s AND clearinghouse_status IN ('rejected', 'error') AND superseded_at IS NULL "
+                     "AND paid_amount IS NULL "   # decided by the payer, then resent before 017: must go out as a replacement
                      "RETURNING *",
                      (claim_id,)).fetchone()
     if not c:

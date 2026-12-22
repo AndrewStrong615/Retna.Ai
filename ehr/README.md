@@ -236,7 +236,8 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   payer already processed the old one, the 837 says so (CLM05-3 = 7 + the payer's claim number in REF*F8); if the payer
   never took it, it goes out as an original. A code, or the eye of a code, that the physician never signed cannot be
   approved until the physician confirms it: they get a task, and "yes" adds an amendment to the note, "no" goes back
-  to the biller as a task. "Resend" repeats an unchanged claim and
+  to the biller as a task. A yes covers that whole claim and replaces the earlier set ("right eye" does not also
+  leave the left eye billable). "Resend" repeats an unchanged claim and
   exists only for rejected or failed ones. An approved prior authorization for the code and eye is sent as REF*G1.
   Not built: voiding a claim (frequency 8), appeals, payer-specific correction rules (Medicare Part B, for one, does not
   take frequency 7), adjustments between an old payment and its replacement. A signed claim whose diagnostic test

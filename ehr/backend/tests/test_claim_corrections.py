@@ -180,6 +180,7 @@ def test_a_claim_denied_and_resent_before_017_still_needs_the_payers_number(env,
     owner_rows(env, "UPDATE billing_claims SET paid_amount = 0 WHERE claim_id = %s RETURNING 1", cid)   # all the old resubmit left
     r = correct(env, h, cid, **body_of(claim))
     assert r.status_code == 422 and "payer's claim number" in r.text
+    assert env["client"].post(f"/claims/{cid}/resubmit", headers=h["biller"]).status_code == 409    # it would go out as an original
     assert env["client"].get(f"/claims/{cid}", headers=h["biller"]).json()["payer_processed"] is True
 
 
@@ -198,7 +199,9 @@ def test_codes_the_physician_never_signed_wait_for_an_amendment(env, h):
     t = owner_rows(env, "SELECT * FROM tasks WHERE encounter_id = %s AND role = 'provider' AND status = 'open'", eid)
     assert len(t) == 1 and "67028-RT" in t[0]["detail"]
     row = next(x for x in c.get("/claims", headers=h["biller"]).json() if x["claim_id"] == cid)
-    assert row["waiting_for_confirmation"] == ["67028-RT"]
+    assert row["waiting_for_confirmation"] == ["67028-RT"] and row["can_answer"] is False        # the biller cannot
+    mine = next(x for x in c.get("/claims", headers=h["provider"]).json() if x["claim_id"] == cid)
+    assert mine["can_answer"] is True and mine["provider_name"] in t[0]["detail"]
     # words in a free-text amendment never count, whatever they say
     assert c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "Do not bill 67028-RT."}).status_code == 201
     assert approve(env, h, cid).status_code == 409
@@ -210,16 +213,37 @@ def test_codes_the_physician_never_signed_wait_for_an_amendment(env, h):
     assert say(supported=False, text="No, left eye.").status_code == 201      # no: the biller hears it, the note is untouched
     assert owner_rows(env, "SELECT * FROM notes WHERE encounter_id = %s ORDER BY version", eid) == before
     assert approve(env, h, cid).status_code == 409
+    assert "did not support 67028-RT: No, left eye." in claim_row(env, cid)["status_detail"]
     told = owner_rows(env, "SELECT title, detail FROM tasks WHERE encounter_id = %s AND status = 'open' AND kind = 'claim-review'", eid)
     assert len(told) == 1 and "did NOT support 67028-RT" in told[0]["title"] and "No, left eye." in told[0]["detail"]
     assert say().status_code == 201
     after = owner_rows(env, "SELECT * FROM notes WHERE encounter_id = %s ORDER BY version", eid)
-    assert after[:-1] == before and after[-1]["kind"] == "amendment" and after[-1]["content"]["billing_codes"] == ["67028-RT"]
+    assert after[:-1] == before and after[-1]["kind"] == "amendment" and after[-1]["content"]["billing_codes"] == c.get(f"/claims/{cid}", headers=h["biller"]).json()["claim_codes"]
     assert say().status_code == 409                                           # answered already
     assert claim_row(env, cid)["clearinghouse_status"] == "review"            # confirming sends nothing
     assert approve(env, h, cid).status_code == 200
     assert not owner_rows(env, "SELECT 1 FROM tasks WHERE encounter_id = %s AND status = 'open' AND role IN ('biller', 'provider') "
                                "AND kind IN ('clinical', 'claim-review')", eid)
+
+
+def test_a_confirmed_eye_replaces_the_signed_one(env, h):
+    """The physician said "right, not left": neither both eyes nor the left again may be billed on that yes."""
+    c = env["client"]
+    eid, _, _, body = new_visit(c, h, INJECTION)
+    claim = sign(c, h, eid, body).json()["claim"]
+    owner_rows(env, "UPDATE billing_claims SET clearinghouse_status = 'review' WHERE claim_id = %s RETURNING 1", claim["claim_id"])
+    left = next(l for l in claim["cpt_codes"] if l["code"] == "67028")
+    right = {**left, "modifiers": ["RT"]}
+    fix = lambda cid, *lines: correct(env, h, cid, **body_of(claim, cpt_codes=list(lines))).json()
+    v = fix(claim["claim_id"], right)
+    assert c.post(f"/claims/{v['claim_id']}/answer", headers=h["provider"], json={
+        "supported": True, "codes": ["67028-RT"], "text": "It was the right eye, not the left."}).status_code == 201
+    v = fix(v["claim_id"], right, left)
+    assert v["waiting_for_confirmation"] == ["67028-LT"] and approve(env, h, v["claim_id"]).status_code == 409
+    v = fix(v["claim_id"], left)
+    assert v["waiting_for_confirmation"] == ["67028-LT"] and approve(env, h, v["claim_id"]).status_code == 409
+    v = fix(v["claim_id"], right)
+    assert v["waiting_for_confirmation"] == [] and approve(env, h, v["claim_id"]).status_code == 200
 
 
 def test_dropping_or_repeating_lines(env, h):
