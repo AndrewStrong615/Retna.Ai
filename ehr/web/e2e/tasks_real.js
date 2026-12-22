@@ -27,7 +27,7 @@ async function login(email) {   // secret read from the test database: another s
 }
 
 (async () => {
-  const [prov] = await login('provider@demo.example');
+  const [prov, provSecret] = await login('provider@demo.example');
   const [desk, secret] = await login('frontdesk@demo.example');
   const last = 'Referral' + crypto.randomBytes(3).toString('hex');
   const p = await api('/patients?confirm_new=true', desk, { first_name: 'Test', last_name: last, dob: '1955-03-04', phone: '214-555-0143', insurance_payer_id: 'DEMO1', insurance_member_id: 'M1' });
@@ -73,7 +73,11 @@ async function login(email) {   // secret read from the test database: another s
 
     check((await api('/patients/' + p.patient_id, prov)).tasks.some((t) => t.detail?.includes('Faxed to Dr. Lee')), "the wait is in the physicians' chart");
     await row.getByRole('button', { name: /^Report is back…/ }).click();
-    await row.getByLabel('Who sent the report, and where is it?').fill('Dr. Lee, in the scan folder');
+    await row.getByLabel('Who sent the report, and what does it say?').fill('Dr. Lee: no tear');
+    const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n');
+    await row.getByLabel('The report itself').setInputFiles({ name: 'letter.pdf', mimeType: 'application/pdf', buffer: pdf });
+    await row.getByRole('button', { name: /^Report is back…/ }).click();   // again: the chosen file must not be dropped
+    await page.screenshot({ path: `${SHOTS}/tasks_2b_report.png` });
     await row.getByRole('button', { name: 'Report is back', exact: true }).click();
     await row.waitFor({ state: 'detached' });
     check(state().status === 'done', 'the report is back: the referral is closed');
@@ -89,7 +93,31 @@ async function login(email) {   // secret read from the test database: another s
     await other.waitFor({ state: 'detached' });
     check(state('cornea').status === 'cancelled' && state('cornea').resolution === 'Patient declined', 'closed without a report, with the reason');
     const told = (await api('/tasks', prov)).filter((t) => t.patient_id === p.patient_id);
-    check(told.some((t) => t.title.startsWith('Read the report') && t.detail.includes('scan folder')) && told.some((t) => t.title.startsWith('No report') && t.detail.includes('Patient declined')), 'the physicians have a task for each');
+    check(told.some((t) => t.title.startsWith('No report') && t.detail.includes('Patient declined')), 'the physicians have a task about the missing report');
+
+    // the physician: the filed report is on their list, opens as the PDF that was sent, and leaves the list once it is read
+    const doc = await (await browser.newContext({ viewport: { width: 1366, height: 900 } })).newPage();
+    doc.on('pageerror', (x) => errs.push(x.message));
+    await doc.goto(WEB + '/');
+    await doc.fill('input[autocomplete=username]', 'provider@demo.example');
+    await doc.fill('input[type=password]', PASSWORD);
+    await doc.click('button:has-text("Continue")');
+    await doc.fill('input[autocomplete=one-time-code]', await freshCode(provSecret));
+    await doc.click('button:has-text("Sign in")');
+    await doc.waitForFunction(() => location.pathname !== '/');
+    await doc.goto(WEB + '/tasks');
+    const item = doc.getByTestId('unread-images').locator('.li', { hasText: last });
+    await item.waitFor();
+    check((await item.innerText()).includes('Outside report') && (await item.innerText()).includes('Dr. Lee: no tear'), "the report is on the physician's list, with what the front desk wrote");
+    await doc.screenshot({ path: `${SHOTS}/tasks_4_provider.png` });
+    await item.getByRole('button', { name: /^Read / }).click();
+    const [sent] = await Promise.all([doc.context().waitForEvent('response', (r) => r.url().includes('/imaging/content/')), doc.getByRole('button', { name: 'Open the PDF' }).click()]);
+    check(sent.status() === 200 && sent.headers()['content-type'] === 'application/pdf', 'and opens as a PDF');
+    await doc.screenshot({ path: `${SHOTS}/tasks_5_report.png` });
+    await doc.getByLabel('Read', { exact: true }).fill('No tear. Continue as planned.');
+    await doc.getByRole('button', { name: 'Save read' }).click();
+    await doc.getByText('Read recorded.').waitFor();
+    check(!(await api('/imaging/unread', prov)).some((s) => s.patient_id === p.patient_id), 'read: off the list');
 
     await page.goto(WEB + '/patient?id=' + p.patient_id);
     await page.getByText('Patient declined').waitFor();

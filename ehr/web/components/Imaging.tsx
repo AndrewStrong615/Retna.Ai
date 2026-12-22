@@ -8,7 +8,7 @@ import { api, DEMO, errText, link } from "@/lib/api";
 import { Msg } from "@/components/Shell";
 import { CLOSED } from "@/components/CancelVisit";
 
-export const KINDS: Record<string, string> = { fundus_photo: "Fundus photo", oct_macula: "OCT macula", oct_nerve: "OCT nerve", visual_field: "Visual field" };
+export const KINDS: Record<string, string> = { fundus_photo: "Fundus photo", oct_macula: "OCT macula", oct_nerve: "OCT nerve", visual_field: "Visual field", outside_report: "Outside report" };
 const EYE_WORDS: Record<string, string> = { OD: "OD · right eye", OS: "OS · left eye", OU: "OU · both eyes", unknown: "Eye unknown", NA: "Eye n/a" };
 const SOURCE: Record<string, string> = { file: "from the file", uploader: "stated at upload", none: "not in the file" };
 const STATUS: Record<string, [string, string]> = { available: ["available", "ok"], processing: ["processing", "warn"], failed: ["upload failed", "bad"], removed: ["images removed", ""], no_images: ["no images yet", ""] };
@@ -33,6 +33,13 @@ export function useLinks() {
   return { urls, get };
 }
 
+// A PDF is only seen by opening it, maybe minutes after the page loaded: a fresh link each time (they last ~2 minutes).
+async function openPdf(iid: string) {
+  const w = window.open("", "_blank");   // before the wait, or the browser blocks it as a pop-up
+  try { const l = await api(`/imaging/instances/${iid}/links`, { method: "POST" }); if (w) w.location.href = "/api" + l.original_url; else alert("The browser blocked the new tab. Allow pop-ups for this site, then open the PDF again."); }
+  catch (x) { w?.close(); alert(errText(x)); }
+}
+
 const FIELD: Record<string, string> = { family_name: "family name", given_name: "given name", birth_date: "birth date" };
 const fieldList = (xs?: string[]) => (xs ?? []).map((x) => FIELD[x] ?? x).join(", ");
 
@@ -55,7 +62,7 @@ export function ImageTile({ i, urls, get, big }: { i: any; urls: Record<string, 
         {i.identity_check === "incomplete" && <span className="chip warn" title={`Agreed: ${fieldList(i.identity_detail?.agree) || "nothing"}. Not in the file: ${fieldList(i.identity_detail?.missing)}`}>identity partly checked ({fieldList(i.identity_detail?.missing)} not in file)</span>}
         {i.identity_check === "not_in_file" && <span className="chip warn" title="The file has no patient name or birth date to compare">identity not in file</span>}
         <div className="src">{i.format.toUpperCase()}{i.metadata?.Modality ? ` · ${i.metadata.Modality}` : ""} · acquired {deviceTime(i.acquired_local) ?? "not in the file"}{i.preview_note && l?.view_url ? ` · ${i.preview_note}` : ""}</div>
-        {l?.original_url && <a href={"/api" + l.original_url} target="_blank" rel="noreferrer">{i.format === "dicom" ? "Download DICOM" : "Open original"}</a>}
+        {i.format === "pdf" ? <button className="link" onClick={() => void openPdf(i.instance_id)}>Open the PDF</button> : l?.original_url && <a href={"/api" + l.original_url} target="_blank" rel="noreferrer">{i.format === "dicom" ? "Download DICOM" : "Open original"}</a>}
       </figcaption>
     </figure>);
 }
@@ -165,7 +172,7 @@ export const ReadPill = ({ s }: { s: any }) => s.read_status === "current" ? <sp
       : <span className="pill warn">not read</span>;
 
 function ctypeOf(f: File) {
-  if (f.type === "image/jpeg" || f.type === "image/png" || f.type === "application/dicom") return f.type;
+  if (f.type === "image/jpeg" || f.type === "image/png" || f.type === "application/dicom" || f.type === "application/pdf") return f.type;
   return /\.(dcm|dicom)$/i.test(f.name) || !f.type ? "application/dicom" : f.type;   // the server checks the bytes
 }
 
@@ -181,8 +188,9 @@ function Upload({ pid, encounterId, studies, form, setForm, done }: { pid: strin
   useEffect(() => { setErr(null); setReason(""); }, [key]);
   const set = (k: string, v: any) => setForm({ ...form, [k]: v });
   const type = file ? ctypeOf(file) : "";
-  const photo = type === "image/jpeg" || type === "image/png";
   const choosable = studies.filter((s) => !CLOSED.includes(s.encounter_status));
+  const report = (form.study ? studies.find((s) => s.study_id === form.study)?.kind ?? form.kind : form.kind) === "outside_report";   // a letter shows no eye
+  const photo = (type === "image/jpeg" || type === "image/png") && !report;
 
   async function send(confirmation?: string) {
     if (!file) return;
@@ -192,12 +200,12 @@ function Upload({ pid, encounterId, studies, form, setForm, done }: { pid: strin
       let sid = form.study;
       if (!sid) {
         const tz = form.at ? new Date(form.at).toISOString() : undefined;
-        const s = await api(`/patients/${pid}/imaging`, { body: { kind: form.kind, eye: form.eye, ...(encounterId && form.encounter === "yes" ? { encounter_id: encounterId } : {}),
+        const s = await api(`/patients/${pid}/imaging`, { body: { kind: form.kind, eye: form.eye, ...(encounterId && form.encounter === "yes" && !report ? { encounter_id: encounterId } : {}),
           ...(tz ? { study_at: tz } : {}), ...(form.accession ? { accession_number: form.accession } : {}), ...(form.description ? { description: form.description } : {}) } });
         sid = s.study_id; setForm({ ...form, study: sid });   // a retry (e.g. after an identity check) goes to the same study
         sentKey = [pid, file.name, file.size, file.lastModified, sid, form.kind, form.eye, form.imgEye, form.encounter].join("|");
       }
-      const q = new URLSearchParams({ ...(form.imgEye ? { eye: form.imgEye } : {}) });
+      const q = new URLSearchParams({ ...(form.imgEye && !report ? { eye: form.imgEye } : {}) });
       await api(`/imaging/${sid}/instances?${q}`, { raw: file, type, headers: confirmation ? {
         "X-Identity-Confirmation": confirmation, "X-Identity-Confirmation-Reason": encodeURIComponent(reason.trim()) } : {} });
       done("Image stored. It is not read until a provider records a read.");
@@ -219,11 +227,11 @@ function Upload({ pid, encounterId, studies, form, setForm, done }: { pid: strin
             <option value="">Choose eye</option>{Object.entries(EYE_WORDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
           <label>Study date (optional)<input type="datetime-local" value={form.at ?? ""} onChange={(e) => set("at", e.target.value)} /></label>
           <label>Accession (optional)<input value={form.accession ?? ""} onChange={(e) => set("accession", e.target.value)} /></label>
-          {encounterId && <label>Visit<select value={form.encounter} onChange={(e) => set("encounter", e.target.value)}>
+          {encounterId && !report && <label>Visit<select value={form.encounter} onChange={(e) => set("encounter", e.target.value)}>
             <option value="yes">This visit</option><option value="">Patient only (no visit)</option></select></label>}
         </>}
-        <label>File (DICOM, JPEG or PNG)<input type="file" accept=".dcm,.dicom,application/dicom,image/jpeg,image/png" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
-        {file && <label>{photo ? "Which eye is this photo? (required)" : "Eye, only if the file does not state it"}<select value={form.imgEye ?? ""} onChange={(e) => set("imgEye", e.target.value)}>
+        <label>File ({report ? "PDF, JPEG or PNG" : "DICOM, JPEG or PNG"})<input type="file" accept={report ? "application/pdf,image/jpeg,image/png" : ".dcm,.dicom,application/dicom,image/jpeg,image/png"} onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
+        {file && !report && <label>{photo ? "Which eye is this photo? (required)" : "Eye, only if the file does not state it"}<select value={form.imgEye ?? ""} onChange={(e) => set("imgEye", e.target.value)}>
           <option value="">{photo ? "Choose eye" : "Use the file's laterality"}</option>{Object.entries(EYE_WORDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
       </div>
       {err && err.key === key && !mismatch && <p className="bad" role="alert">{errText(err)}</p>}
