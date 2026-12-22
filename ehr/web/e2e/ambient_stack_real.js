@@ -181,6 +181,28 @@ const FAKE_EARS = () => {
     await page.click('[data-testid=amb-speaker] button:has-text("Me")'); await page.evaluate(() => { window.__say = 'Cornea clear OU. Assessment: dry eye. Follow up in 3 months.'; }); await page.waitForTimeout(1300);
     await page.click('[data-testid=amb-stop]'); await page.waitForSelector('[data-testid=amb-drafted]', { timeout: 20000 });
     await item.waitFor(); check(/timolol/.test(await item.innerText()) && await page.locator('[data-testid=review-sign]').isDisabled(), 'the dictated note was replaced by one from a conversation: its words are asked about, not gone');
+    // the conversation's words never go into a note made by /process: the server could not erase that one
+    check(!await page.locator('[data-testid=more-again]').count() && /write into it/.test(await item.innerText()), 'a note from a conversation is not made again from the box: the words are written in by hand');
+    await page.click('[data-testid=amb-dictate]'); await page.waitForSelector('[data-testid=from-recording]');
+    check(!await page.locator('[data-testid=structure]').count(), 'nor from the dictation panel, which says how: discard the recording first'); await page.click('[data-testid=amb-back]');
+    await page.waitForTimeout(1000); await page.goto(`${WEB}/visit?id=${K}&view=classic`); const again = page.locator('button.big:has-text("structure")'); await again.waitFor(); await page.waitForSelector('text=Draft note');
+    check(await again.isDisabled(), 'nor on the old visit screen');
+    await page.goto(`${WEB}/visit?id=${K}`); await page.waitForSelector('[data-testid=amb-withdraw]');
+    await page.click('[data-testid=amb-withdraw]'); await page.click('[data-testid=amb-end-confirm]'); await page.waitForSelector('[data-testid=amb-ended]'); await page.waitForTimeout(1500);
+    check(sql(`SELECT count(*) FROM notes WHERE encounter_id = '${K}' AND kind = 'ai_draft' AND (transcript ~ 'Cornea' OR content::text ~* 'cornea clear')`) === '0', 'consent withdrawn: no draft on the server holds the conversation');
+    await page.click('[data-testid=amb-dictate]'); await page.waitForSelector('[data-testid=structure]');
+    await page.fill('#tx', 'Lens clear OU. Assessment: cataract OU.'); await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=from-recording]', { state: 'detached' });
+    check(await page.locator('[data-testid=structure]').isEnabled(), 'and a note can be made by dictation again');
+
+    // the answer to "make draft" is lost: the note loaded afterwards replaces the dictated one, whose words are asked about too
+    const N = await visit();
+    await page.goto(`${WEB}/visit?id=${N}`); await page.click('[data-testid=amb-dictate]');
+    await page.fill('#tx', 'Lens clear OU. Assessment: dry eye syndrome OU. Plan: start timolol twice a day in the left eye.'); await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=note]');
+    await page.waitForTimeout(1500); await page.click('[data-testid=amb-back]'); await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
+    await page.click('[data-testid=amb-speaker] button:has-text("Me")'); await page.evaluate(() => { window.__say = 'Cornea clear OU. Assessment: dry eye. Follow up in 3 months.'; }); await page.waitForTimeout(1300);
+    await page.route('**/finalize', async (r) => { await r.fetch(); await r.abort(); }); await page.click('[data-testid=amb-stop]'); await page.waitForSelector('[data-testid=amb-retry]', { timeout: 20000 }); await page.unroute('**/finalize');
+    await page.click('[data-testid=amb-retry]'); await page.waitForSelector('[data-testid=amb-retry]:has-text("Load saved version")'); await page.click('[data-testid=amb-retry]');
+    await item.waitFor(); check(/timolol/.test(await item.innerText()) && !/Cornea/.test(await item.innerText()), 'the lost answer: the dictated words are asked about after loading');
     const L = await visit();
     await page.goto(`${WEB}/visit?id=${L}`); await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
     await api('/auth/logout-all', { method: 'POST', token: prov }); await page.waitForURL('**/?ended=1**', { timeout: 9000 });

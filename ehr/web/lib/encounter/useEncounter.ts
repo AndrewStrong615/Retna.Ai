@@ -16,7 +16,7 @@ import { errText, leaveTo, role, type Role } from "@/lib/api";
 import { useReturn } from "@/lib/useReturn";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
-import { BLOCKING, carry, changedSince, isEmpty, newerChart, reworded, saidSince, type Findings, type Item, type Note } from "./model";
+import { BLOCKING, carry, changedSince, isEmpty, madeUnder, newerChart, recordingOf, reworded, saidSince, type Findings, type Item, type Note } from "./model";
 import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
 
 export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
@@ -290,10 +290,9 @@ export function useEncounter(id: string) {
   // `producer` (ambient conversation): the AI draft comes from POST /ambient/v1/sessions/{sid}/finalize instead of /process; every
   // step after it (review, durable working draft, conflicts, signing) is the same. `textOverride` = the conversation as this window heard it (after a reload
   // only its last part, or nothing), so the box takes the text the server made the note from. Words typed or dictated beside the conversation are not in it: they stay.
-  // `sameSource` false: the note it replaces was dictated or came from another recording, so none of that note's words are in this conversation: they stay too.
-  const structure = useCallback(async (textOverride?: string, producer?: () => Promise<Note>, sameSource = true) => {
+  const structure = useCallback(async (textOverride?: string, producer?: () => Promise<Note>) => {
     const text = typeof textOverride === "string" ? textOverride : transcript;
-    if ((!producer && !text.trim()) || gen.status === "processing" || sign.status === "submitting") return;
+    if ((!producer && (!text.trim() || recordingOf(base))) || gen.status === "processing" || sign.status === "submitting") return;
     const mine = ++genSeq.current;
     setGen({ status: "processing" });
     const t0 = performance.now();
@@ -304,7 +303,7 @@ export function useEncounter(id: string) {
       if (producer) {
         const heard = (await refreshChart())?.notes?.find((x: any) => x.version === n.draft_version && x.kind === "ai_draft")?.transcript ?? text;
         if (!alive.current || mine !== genSeq.current) return;
-        setTranscript((t) => carry(t, sameSource ? made : "", heard)); setMade(heard);
+        setTranscript((t) => carry(t, madeUnder(made, base, n), heard)); setMade(heard);
       } else { setMade(text); void refreshChart(); }
       setBase(n); setServerProblems((cur) => withSides(cur, draftProblems(n))); noteRef.current = n; setNote(n); setDecisions([]); decRef.current = [];  setEdits(0); setRescued([]); setGen({ status: "idle" });
       setSign({ status: "idle" }); setReview(null); reviewRef.current = null; setReviewSeq(-1); setStaleSource(null); pending.current = null;
@@ -315,7 +314,7 @@ export function useEncounter(id: string) {
       setGen({ status: "failed", error: errText(x), retryable: x?.detail?.retryable ?? x?.retryable ?? true });
       if (producer) throw x;
     }
-  }, [id, transcript, made, gen.status, sign.status, saveNow]);
+  }, [id, transcript, made, base, gen.status, sign.status, saveNow]);
 
   // ---- editing ------------------------------------------------------------------------------------------------------------------------
   // hold: a new draft was asked for and only waits for the last dictated words. It would replace whatever is typed into this one meanwhile.
@@ -369,7 +368,8 @@ export function useEncounter(id: string) {
   const since = open && provider && note ? saidSince(transcript, made) : "";
   const leaveOut = () => setTranscript(made);
   const changed = !!since && changedSince(transcript, made), instead = changed ? reworded(transcript, made) : "";
-  const more: Req[] = since ? [{ id: "clinical:dictated_more", group: "clinical", fix: "dictation", message: changed ? "The dictation was changed after this note was made" + (instead ? `: “${instead}”` : ".") : `Not in this note yet: “${since}”` }] : [];
+  const fromRecording = !!recordingOf(base);   // then new words are written into the note by hand (model.recordingOf)
+  const more: Req[] = since ? [{ id: "clinical:dictated_more", group: "clinical", fix: "dictation", message: changed ? "The dictation was changed after this note was made" + (instead ? `: “${instead}”` : ".") : `Not in this note yet: “${since}”` + (fromRecording ? " This note was made from the conversation: write into it what belongs there." : "") }] : [];
   // what a new draft would replace, also when it was corrected before this page was opened (the count of this window's edits forgets that)
   const corrections = note && base ? dr.diffContent(dr.contentOf(note, []), dr.contentOf(base, [])).length : 0;
   const dirty = open && (!!since || (mode === "on" ? !!note && (seq !== savedSeqRef.current || status === "failed") : (!!note && (edits > 0 || decisions.length > 0)) || (!note && transcript.trim().length > 0)));
@@ -487,7 +487,7 @@ export function useEncounter(id: string) {
       if (body?.working && !body.stale_source) { const a = applyWorking(n, body.working, body); n = a.n; ds = a.ds; }
       else { setReview(null); reviewRef.current = null; if (body?.working) revisionRef.current = body.working.revision; }
       // the box follows the note that is loaded; words of this window that no note holds stay, and are asked about
-      setTranscript((t) => carry(t, made, d.transcript ?? "")); setMade(d.transcript ?? "");
+      setTranscript((t) => carry(t, madeUnder(made, base, d.content), d.transcript ?? "")); setMade(d.transcript ?? "");
       setBase(d.content); setServerProblems((cur) => withSides(cur, draftProblems(d.content))); noteRef.current = n; setNote(n); setDecisions(ds); decRef.current = ds; setEdits(0); 
       const fromServer = !!(body?.working && !body.stale_source);
       seqRef.current++; setSeq(seqRef.current); savedSeqRef.current = fromServer ? seqRef.current : -1; setReviewSeq(fromServer ? seqRef.current : -1);
@@ -495,7 +495,7 @@ export function useEncounter(id: string) {
       setStaleSource(body?.working && body.stale_source ? { working: body.working, mine: dr.diffContent(body.working.content, dr.contentOf(n, [...(fulfilRef.current ?? [])])) } : null);
       if (modeRef.current === "on" && !fromServer) { setTimeout(() => saveNow(), 0); }   // a new AI draft: its first working copy
     } catch (x) { setSyncError({ message: dr.toError(x).message, retryable: true }); }
-  }, [id, load, saveNow, baseline, made]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, load, saveNow, baseline, made, base]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Explicit choice: keep THIS window's content and save it over the newer saved version.
   const overwriteServer = () => { const c = conflictRef.current; if (!c || c.current == null) return; revisionRef.current = c.current; pending.current = null; setConflict(null); conflictRef.current = null; setStatus("modified"); seqRef.current++; setSeq(seqRef.current); setSign({ status: "idle" }); setTimeout(() => saveNow(), 0); };
   // What an ambient finalize must name: the AI draft on screen and the physician's latest SAVED working revision (edits are saved
@@ -514,5 +514,5 @@ export function useEncounter(id: string) {
     rescued, setRescued, next, editable, setField, upd, structure, doSign, reloadLatest, load, refreshChart, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
-    readiness, recheckAtSign, finalizeBasis, setExternal, leaveOut, changed, corrections, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
+    readiness, recheckAtSign, finalizeBasis, setExternal, leaveOut, changed, fromRecording, corrections, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
 }

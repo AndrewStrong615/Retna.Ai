@@ -15,7 +15,7 @@ import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
 import { useReturn } from "@/lib/useReturn";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
-import { carry, changedSince, dropDiagnosis, reworded, MEASURED, newerChart, saidSince } from "@/lib/encounter/model";
+import { carry, changedSince, dropDiagnosis, madeUnder, reworded, MEASURED, newerChart, recordingOf, saidSince } from "@/lib/encounter/model";
 import { editProcedure } from "@/lib/encounter/treatments";
 import { LanguageChip } from "@/components/Language";
 import { saidNone } from "@/components/ChartLists";
@@ -35,7 +35,7 @@ type Code = { code: string; description: string; modifiers: string[] };
 // sid / cat: the server's own item id (opaque) and category, set on items the server added; the screen never builds or parses those ids.
 type Item = { kind: string; field: string | null; message: string; sid?: string; cat?: string };
 type Alert = { id: string; severity: string; message: string; source: string };
-type Note = {
+type Note = { ambient?: { session_id: string };
   sent_to_llm: string; model: string; draft_version: number | null; simulated: boolean; provisional?: boolean; findings: Record<string, string | null>; problems: string[]; total_charges: number;
   review: Item[]; alerts: Alert[]; evidence: { field: string; quote: string }[];
   orders: { kind: string; title: string; eye: string }[]; medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
@@ -157,9 +157,9 @@ export default function Visit() {
       } catch (x) { rev.current = null; setMode(dr.toError(x).code === "unavailable" ? "no" : "unknown"); }
     }
     if (idRef.current !== myId || (noteRef.current && !force)) return null;   // another encounter, or something else filled the screen meanwhile
-    base.current = d.content;
+    const was = madeUnder(made, base.current, d.content); base.current = d.content;
     if (savedFulfil) { fulfilRef.current = savedFulfil; setFulfil(savedFulfil); }   // before the key below is computed, in the same tick as the note
-    setTranscript((t) => carry(t, made, d.transcript ?? "")); setMade(d.transcript ?? ""); setNote(n); noteRef.current = n; pending.current = null;
+    setTranscript((t) => carry(t, was, d.transcript ?? "")); setMade(d.transcript ?? ""); setNote(n); noteRef.current = n; pending.current = null;
     setSrv(review ? { items: review.items, assessmentMissing: review.assessment_missing, key: JSON.stringify(dr.contentOf(n as any, [...(fulfilRef.current ?? [])])) } : null);
     setConflict(conf);
     return n;
@@ -277,7 +277,7 @@ export default function Visit() {
     if (dict.pending) { tm.current.stopAt = performance.now(); dict.stop(); setFinishing(true); } else void processNote();
   };
   async function processNote() {
-    if (!transcript.trim()) return;
+    if (!transcript.trim() || recordingOf(note)) return;
     setBusy("Structuring the note...");
     const t0 = performance.now();
     try {
@@ -504,6 +504,7 @@ export default function Visit() {
       {next && <div className="alert ok row between"><span>Next ready: <b>{next.last_name}, {next.first_name}</b> {next.chief_complaint ?? ""}</span>
         <button className="primary" onClick={() => leaveTo("/visit?id=" + next.encounter_id)}>Open next patient</button></div>}
 
+      {finishing && <div className="alert warn" role="status">Your last words are still being written down; then the note is made. <button className="link" onClick={() => setFinishing(false)} data-testid="no-wait">Do not wait</button></div>}
       {/* While a signature is on its way the page is read-only (disabled fieldset): the note that is signed is the one that was reviewed.
           So it is while a new draft is being made (or waits for the last dictated words): it would replace what is typed into this one meanwhile. */}
       <fieldset className="split" disabled={!!busy || finishing} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
@@ -545,14 +546,14 @@ export default function Visit() {
                 {listening && <><span className="dot" aria-label="recording" /><canvas ref={wave} className="wave" width={160} height={40} /></>}
                 <span className="timer" style={{ fontSize: 16 }}>{mmss(recSecs)}</span>
                 <span style={{ flex: 1 }} />
-                <button className="big" onClick={makeNote} disabled={!transcript.trim() || !!busy || finishing}>{note ? "Re-structure" : "Done: structure note"}</button>
+                <button className="big" onClick={makeNote} disabled={!transcript.trim() || !!busy || finishing || !!recordingOf(note)}>{note ? "Re-structure" : "Done: structure note"}</button>
               </div>
               <p className="muted">{useBrowser ? "Demo: your browser's speech recognition (Chrome sends audio to Google; demo patients only)." : "Speech is transcribed on this device; only de-identified text goes to the structuring service."}</p>
               {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Press the button to try again, or type below.</p>}
               {dict.status === "loading" && <p className="muted">First use downloads the speech model (~80 MB), then it is cached. Keep talking; audio is kept while it loads.</p>}
               <textarea value={transcript} onChange={(e) => { if (!listening) tm.current.manual++; setTranscript(e.target.value); }} aria-label="Dictation"
                 placeholder="Speak naturally, e.g. Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
-              {more && !busy && <div className="alert warn" role="status" data-testid="more">{changedSince(transcript, made) ? <><b>The dictation was changed after this note was made{reworded(transcript, made) ? ":" : "."}</b>{reworded(transcript, made) && ` “${reworded(transcript, made)}”`}</> : <><b>Not in this note yet:</b> “{more}”</>} Press Re-structure to make the note again, or <button className="link" onClick={() => setTranscript(made)} data-testid="more-out">{changedSince(transcript, made) ? "keep the note as it is" : "leave these words out"}</button></div>}
+              {more && !busy && <div className="alert warn" role="status" data-testid="more">{changedSince(transcript, made) ? <><b>The dictation was changed after this note was made{reworded(transcript, made) ? ":" : "."}</b>{reworded(transcript, made) && ` “${reworded(transcript, made)}”`}</> : <><b>Not in this note yet:</b> “{more}”</>} {recordingOf(note) ? "This note was made from the recorded conversation: write into it what belongs there, then" : "Press Re-structure to make the note again, or"} <button className="link" onClick={() => setTranscript(made)} data-testid="more-out">{changedSince(transcript, made) ? "keep the note as it is" : "leave these words out"}</button></div>}
               {dict.partial && <p className="partial">{dict.partial}</p>}
               {busy && <p className="muted">{busy}</p>}
               {prov && !note && (

@@ -28,7 +28,7 @@ export type Host = {
   enabled: boolean; encounterId: string; open: boolean; provider: boolean;
   note: Note | null; edits: number;
   finalizeBasis: () => Promise<Basis | null>;
-  structure: (text?: string, producer?: () => Promise<Note>, sameSource?: boolean) => Promise<void>;
+  structure: (text?: string, producer?: () => Promise<Note>) => Promise<void>;
   reloadLatest: () => Promise<void> | void;
   loadDraft: () => Promise<unknown> | void;   // load the visit's latest AI draft when this window shows none
 };
@@ -73,7 +73,6 @@ export function useAmbient(h: Host) {
   const lock = useRef<(() => void) | null>(null);
   const speakerRef = useRef(speaker); speakerRef.current = speaker;
   const hostRef = useRef(h); hostRef.current = h;
-  const fromRef = useRef(false);   // the note on screen was made from this recording (then its words are in the recording; else they are not)
   const finalSince = useRef(0), previewing = useRef(false);
   const chan = useRef<BroadcastChannel | null>(null);
   const tm = useRef({ stopAt: 0, finalizeMs: null as number | null, firstPreviewMs: null as number | null, startAt: 0 });
@@ -321,7 +320,7 @@ export function useAmbient(h: Host) {
           try { made = await ad.current!.finalize(host.encounterId, sid, body, text); return made; }
           catch (x) { if ((x as AmbientError).kind === "session_changed" && i < 2) continue; throw x; }
         }
-      }, fromRef.current);
+      });
       if (!alive.current) return;
       if (!made) { setPhase("stopped"); return; }   // the workspace was busy (another draft or a signature running): nothing was asked of the server
       const f = made as Finalized;
@@ -380,7 +379,6 @@ export function useAmbient(h: Host) {
   const holds = draft?.identity.holds ?? [];
   const openHolds = holds.filter((x) => x.status !== "resolved");
   const fromThis = !!session && !!h.note && (madeFrom?.sid === session.session_id && madeFrom.version === h.note.draft_version || (session.finalized ?? []).some((f) => f.draft_version === h.note!.draft_version));
-  fromRef.current = fromThis;
   const basis = madeFrom && madeFrom.sid === session?.session_id ? madeFrom : session?.finalized?.find((f) => f.draft_version === h.note?.draft_version) ? { revision: session!.finalized.find((f) => f.draft_version === h.note?.draft_version)!.transcript_revision, identity: session!.finalized.find((f) => f.draft_version === h.note?.draft_version)!.identity_version } : null;
   const changedSince = fromThis && !!basis && !!session && (session.transcript_revision > basis.revision || session.identity.version > basis.identity);
   const blockers: Req[] = [];

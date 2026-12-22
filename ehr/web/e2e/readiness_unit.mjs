@@ -5,7 +5,7 @@
 import { dueWords } from '../lib/time.ts';
 import { readinessOf, billingRequirements, serverProblemReqs, snapshotOf, RECHECK, reviewInputs } from '../lib/encounter/readiness.ts';
 import { doneToday, drugsOpen, drugOffers, drugSaid } from '../lib/encounter/treatments.ts';
-import { carry, changedSince, claimCodes, reworded, saidSince } from '../lib/encounter/model.ts';
+import { carry, changedSince, claimCodes, madeUnder, reworded, saidSince } from '../lib/encounter/model.ts';
 
 let n = 0;
 const check = (ok, msg) => { if (!ok) { console.error('FAILED: ' + msg); process.exit(1); } n++; console.log('ok  ' + msg); };
@@ -24,6 +24,9 @@ const NO_DX = 'at least one ICD-10 diagnosis is needed to bill (dictate an asses
   check(!changedSince(A + ' Start timolol.', A) && changedSince('Lens OD 1+ NS.', A) && !changedSince(A, A) && !changedSince(A, ''), 'added to, or itself changed');
   eq(reworded('Lens OU 2+ NS. Start prednisolone OD hourly.', A), '2+ NS. Start prednisolone OD hourly.', 'changed and added to: everything that is new is named');
   eq(reworded('Lens OD 1+ NS.', A), 'OD', 'one word changed'); eq(reworded('Lens 1+ NS.', A), '', 'one word taken out: nothing new'); eq(reworded('a a a', 'a a'), 'a', 'a repeated word');
+  const R = (id) => ({ ambient: { session_id: id } });
+  eq(madeUnder(A, null, R('r1')), '', 'a conversation replaces a dictated note'); eq(madeUnder(A, R('r1'), R('r2')), '', 'or one of another recording');
+  eq(madeUnder(A, R('r1'), R('r1')), A, 'the same recording again'); eq(madeUnder(A, R('r1'), {}), A, 'the recording was erased'); eq(madeUnder(A, null, {}), A, 'dictation after dictation');
   eq(carry(A, '', B), B + '\n' + A, 'a conversation replaces a dictated note: its dictation stays');
   eq(carry(A, A, B), B, 'nothing added: the box follows the note'); eq(carry(A + ' Start timolol.', A, B), B + '\nStart timolol.', 'a note made elsewhere: the added words stay');
   eq(carry('Start timolol.', '', B), B + '\nStart timolol.', 'typed before any note was loaded'); eq(carry(A + ' Start timolol.', A, A + ' Start timolol.'), A + ' Start timolol.', 'the new note already holds them: not twice');

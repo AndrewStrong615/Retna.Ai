@@ -25,7 +25,7 @@ export const PHASE_TEXT: Record<Phase, string> = { ready: "Ready", loading: "Loa
   failed: "Failed", draft: "Draft ready", review: "Awaiting review" };
 const TELL: Phase[] = ["loading", "recording", "finalizing", "processing", "failed"];   // the others are plain from the buttons
 
-export function Dictation({ w, dict, phase, onStop, onStart, onFinish, recSecs }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; onFinish: () => void; recSecs: number }) {
+export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, recSecs }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; onFinish: () => void; onSkip?: () => void; recSecs: number }) {
   const [confirm, setConfirm] = useState(false);
   const busy = phase === "processing", signing = w.sign.status === "submitting";   // what is said or typed during a signature would be in no note
   const listening = dict.status === "listening", loading = dict.status === "loading", live = listening || loading;   // the microphone is on while the model loads
@@ -44,13 +44,15 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, recSecs }
       <div className="dctl">
         <button className={listening ? "rec" : w.note || words ? "" : "primary"} onClick={live ? onStop : onStart} disabled={busy || signing} data-testid="dict-toggle">
           {listening ? "Stop" : loading ? `Stop (loading speech ${dict.progress}%)` : w.note ? "Dictate more" : words ? "Resume dictation" : "Start dictation"}</button>
-        {(words > 0 || listening || w.note) && <button className={w.note ? "" : "primary"} onClick={run} disabled={!words || busy || signing || phase === "finalizing"} data-testid="structure">
+        {!w.fromRecording && (words > 0 || listening || w.note) && <button className={w.note ? "" : "primary"} onClick={run} disabled={!words || busy || signing || !!onSkip} data-testid="structure">
           {busy ? "Making the note…" : w.note ? "Make the note again" : "Make the note"}</button>}
       </div>
       {confirm && <div className="banner2 warn" role="alertdialog" aria-label="Replace corrections?"><span>This makes a new draft and <b>replaces your {w.corrections} correction{w.corrections > 1 ? "s" : ""}</b>. Confirmations are cleared too.</span>
         <button className="primary" onClick={run} data-testid="confirm-restructure">Replace draft</button><button onClick={() => setConfirm(false)}>Keep my draft</button></div>}
       {w.gen.status === "failed" && <div className="banner2 bad" role="alert" data-testid="gen-failed"><span><b>The draft could not be made.</b> {w.gen.error} Your dictation is kept; nothing was saved.</span>
         {w.gen.retryable !== false && <button className="primary" onClick={run}>Try again</button>}</div>}
+      {w.fromRecording && <p className="muted small" data-testid="from-recording">This note was made from the conversation. To make one from dictation instead, discard the recording first.</p>}
+      {onSkip && <p className="small">Waiting for your last words. <button className="link" onClick={onSkip} data-testid="no-wait">Do not wait</button></p>}
       {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Start again, or type below.</p>}
       {loading && <p className="muted small">First use downloads the speech model (about 80 MB), then it is cached. Audio is kept while it loads.</p>}
       <label htmlFor="tx" className="sr">Dictation text</label>
