@@ -8,14 +8,15 @@ CREATE FUNCTION claim_overdue(c billing_claims) RETURNS boolean LANGUAGE sql STA
      AND current_date >= coalesce(c.check_on, coalesce(c.submitted_at, c.created_at)::date + 30)
 $$;
 
--- as in 017, except that an overdue claim may be replaced
+-- as in 017, except that an overdue claim may be replaced, and that the payer's late answer to it is still recorded
 CREATE OR REPLACE FUNCTION claim_content_fixed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF OLD.superseded_at IS NOT NULL THEN
+  IF OLD.superseded_at IS NOT NULL AND NOT (OLD.clearinghouse_status IN ('submitted', 'accepted')
+      AND NEW.clearinghouse_status IN ('paid', 'denied') AND NEW.superseded_at = OLD.superseded_at) THEN
     RAISE EXCEPTION 'this claim was replaced by a corrected one and cannot change' USING ERRCODE = 'check_violation';
   END IF;
   -- a claim on its way to the clearinghouse, or still with the payer, cannot be replaced
-  IF NEW.superseded_at IS NOT NULL AND OLD.clearinghouse_status NOT IN ('review', 'rejected', 'error', 'denied', 'paid')
+  IF OLD.superseded_at IS NULL AND NEW.superseded_at IS NOT NULL AND OLD.clearinghouse_status NOT IN ('review', 'rejected', 'error', 'denied', 'paid')
      AND NOT claim_overdue(OLD) THEN
     RAISE EXCEPTION 'a % claim cannot be replaced yet', OLD.clearinghouse_status USING ERRCODE = 'check_violation';
   END IF;

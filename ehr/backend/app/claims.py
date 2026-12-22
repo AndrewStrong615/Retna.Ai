@@ -54,6 +54,23 @@ def unsigned_codes(conn, claim) -> list[str]:
     return sorted((_keys(claim) - _vouched(conn, claim)).elements()) if claim["replaces_claim_id"] else []
 
 
+def _payer_number(conn, claim) -> str | None:
+    """The number by which the payer knows what a correction of this claim replaces: its own; else that of an earlier claim
+    decided after this one was made; else the one this claim named; else that of any decided claim of the visit."""
+    if claim["payer_claim_number"]:
+        return claim["payer_claim_number"]
+    r = conn.execute("SELECT payer_claim_number AS n, posted_at > %s AS later FROM billing_claims WHERE encounter_id = %s AND "
+                     "payer_claim_number IS NOT NULL ORDER BY posted_at DESC NULLS LAST LIMIT 1",
+                     (claim["created_at"], claim["encounter_id"])).fetchone()
+    return r["n"] if r and (r["later"] or not claim["original_ref"]) else claim["original_ref"]
+
+
+def outdated(conn, claim) -> bool:
+    """The payer decided the claim this one replaces after this one was made, and this one does not name it."""
+    return bool(conn.execute("SELECT 1 FROM billing_claims WHERE encounter_id = %s AND posted_at > %s AND (payer_claim_number "
+                             "IS NULL OR payer_claim_number IS DISTINCT FROM %s)", (claim["encounter_id"], claim["created_at"], claim["original_ref"])).fetchone())
+
+
 def auth_on_file(conn, patient_id, dos, lines) -> str | None:
     """The newest approved prior authorization covering one of these lines (same code, not another eye) on that date."""
     for a in conn.execute("SELECT cpt_code, eye, auth_number FROM prior_auths WHERE patient_id = %s AND status = 'approved' "
@@ -81,7 +98,7 @@ def get_claim(claim_id: UUID, conn=conn_for):
                             "ON u.user_id = b.corrected_by WHERE encounter_id = %s ORDER BY b.created_at, "
                             "b.superseded_at NULLS LAST", (c["encounter_id"],)).fetchall()
     audit.read(conn, "billing_claims", versions, "claim_id")
-    return {**c, "versions": versions, "payer_processed": any(map(_processed, versions)),
+    return {**c, "versions": versions, "payer_number": _payer_number(conn, c), "payer_processed": any(map(_processed, versions)),
             "waiting_for_confirmation": unsigned_codes(conn, c), "confirmed_codes": sorted(_vouched(conn, c).elements()),
             "claim_codes": sorted(_keys(c).elements()),
             "auth_on_file": auth_on_file(conn, c["patient_id"], c["date_of_service"], c["cpt_codes"])}
@@ -117,7 +134,8 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     processed = any(map(_processed, conn.execute("SELECT clearinghouse_status, paid_amount FROM billing_claims WHERE "
                                                  "encounter_id = %s", (old["encounter_id"],))))
     # A replacement that was rejected on the way still replaces the claim the payer processed before it.
-    ref = body.payer_claim_number or old["payer_claim_number"] or (old["original_ref"] if processed else None)
+    # So does one that never arrived: "not on file" is about the claim that failed or was not answered, not about the one before.
+    ref = body.payer_claim_number or (_payer_number(conn, old) if processed or status == "error" or old["overdue"] else None)
     if processed and not ref:
         raise HTTPException(422, "the payer's claim number (on the remittance) is needed to replace a claim it has processed")
     if old["original_ref"] and not ref and not body.not_on_file:

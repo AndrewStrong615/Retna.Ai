@@ -49,6 +49,7 @@ POLICY = {
     ("GET", "/reports/metrics"): {"admin"},
     ("GET", "/audit"): {"admin"},
     ("GET", "/claims"): {"biller", "admin", "provider"},
+    ("GET", "/claims/count"): {"biller", "admin"},
     ("POST", "/patients/{patient_id}/eligibility"): FRONT | {"biller"},
     ("POST", "/appointments"): FRONT,
     ("GET", "/appointments"): FRONT,

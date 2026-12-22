@@ -242,7 +242,9 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   Every unpaid claim stays on the Claims page however old it is. One the payer has not answered 30 days after it was sent
   appears under "No answer" (migration 020): the biller asks the payer, then notes the answer and a day to ask again, or
   replaces the claim; when and how it was first sent stays on file. The 30 days are a fixed rule, not per payer.
-  Not built: voiding a claim (frequency 8), appeals, payer-specific correction rules (Medicare Part B, for one, does not
+  A late answer to a claim that was already replaced is posted from the claim's history; the biller gets a task, and a
+  replacement that was not sent yet must then be corrected so that it names the payer's number.
+  Not built: voiding a claim (frequency 8), closing a denied claim as final (it stays on the list), appeals, payer-specific correction rules (Medicare Part B, for one, does not
   take frequency 7), adjustments between an old payment and its replacement. A signed claim whose diagnostic test
   lacks its eye (RT/LT) must be given one when it is corrected: the correction checks every line as a procedure.
 - **Roles**: `/tasks` shows the caller's own queue (only an admin may ask for another role's). Billers and the front

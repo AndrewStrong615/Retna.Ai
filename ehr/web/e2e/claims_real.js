@@ -146,6 +146,13 @@ async function apiLogin(email) {
     await form.getByLabel('the payer does not have this claim').check();
     await form.locator('button:has-text("Save corrected claim")').click(); await page.waitForSelector('text=Corrected claim saved');
     check(claims().length === 4 && claims()[2].submitted_at && claims()[2].superseded_at, 'sent again as a new claim; the first sending stays on file');
+    await page.click('[role=tab]:has-text("Needs review")'); await row.locator('button:has-text("History")').click();
+    await page.waitForSelector('[data-testid=claim-detail] >> text=Received, in process');
+    await page.click('button:has-text("The payer answered this one after all")');
+    await page.waitForSelector('button:has-text("The payer answered this one after all")', { state: 'detached' });
+    check(claims()[2].posted_at !== null, 'a late answer is recorded on the claim that was replaced');
+    await page.screenshot({ path: `${SHOTS}/claims_6_late_answer.png`, fullPage: true });
+    await row.locator('button:has-text("Approve and submit")').click(); await page.waitForSelector('text=meanwhile decided');
     check(errs.length === 0, 'no page errors: ' + errs.join(' | '));
     console.log('PASS claims_real');
   } catch (x) {
