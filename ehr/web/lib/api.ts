@@ -142,8 +142,10 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     body: opts.raw ?? (opts.body ? JSON.stringify(opts.body) : undefined),
   });
   if (res.status === 401 && opts.auth === undefined && typeof window !== "undefined" && !onLogin()) {
-    const fresh = retried ? false : await refreshSession();
-    if (fresh) return api<T>(path, opts, true);   // at most one retry per request
+    // refused with an older token than the one this tab holds by now (this answer came after a refresh): just ask again
+    const newer = !!token() && token() !== bearer;
+    const fresh = retried ? false : newer || await refreshSession();
+    if (fresh) return api<T>(path, opts, !newer);   // one retry after a refresh; asking again with a newer token does not use it up
     if (fresh === null) throw Object.assign(new Error("The server could not be reached. Try again shortly."), { status: 503 });
     sessionStorage.removeItem("token");
     go("/?ended=1");
