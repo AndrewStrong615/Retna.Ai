@@ -20,6 +20,7 @@ since), sends new claims to the biller first (a visit signed since is open again
 Until all that is done the EHR's own database users cannot connect to the restored database.
 """
 import argparse
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -474,6 +475,22 @@ def _make_safe(conn, made_at, lost_images):
                      (clinic, str(clinic), Jsonb({"event": "restored_from_backup", "made_at": made_at, "claims_held": len([h for h in held if h[0] == clinic])})))
 
 
+_wait = {"now": False, "asked": False}
+
+
+@contextlib.contextmanager
+def _finish_first():
+    """A stop that arrives in here takes effect at the end of the block: an interrupted CREATE DATABASE would still be
+    carried out by the server, after we had looked for something to clean up."""
+    _wait.update(now=True, asked=False)
+    try:
+        yield
+    finally:
+        _wait["now"] = False
+    if _wait["asked"]:
+        raise KeyboardInterrupt
+
+
 def drill(src, identity, url=None):
     """Restore for real into a throwaway database on the server of `url`, check everything, drop it again."""
     url = url or config.OWNER_DATABASE_URL
@@ -483,10 +500,12 @@ def drill(src, identity, url=None):
         if left:   # patient records in a database nobody looks after
             raise BackupError(f"an earlier drill was cut off and left {', '.join(left)} (or one is still running): drop it first")
         try:
-            conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(name)))
+            with _finish_first():
+                conn.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0").format(sql.Identifier(name)))
             return restore(src, identity, conninfo.make_conninfo(url, dbname=name))
         finally:
-            conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
+            with _finish_first():
+                conn.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
 
 
 def main(argv=None):
@@ -504,12 +523,15 @@ def main(argv=None):
             p.add_argument("--images-only", action="store_true", help="only put back image files that are missing in the store "
                            "(after a restore whose image store failed)")
     a = ap.parse_args(argv)
-    stops = [s for s in (signal.SIGTERM, signal.SIGHUP) if signal.getsignal(s) != signal.SIG_IGN]   # nohup stays nohup
+    stops = [s for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT) if signal.getsignal(s) != signal.SIG_IGN]   # nohup stays nohup
 
     def stopped(*_):   # by a scheduler or a closed terminal: clean up like after an error, and let nothing interrupt that
         for s in stops:
             signal.signal(s, signal.SIG_IGN)
-        raise KeyboardInterrupt   # like Ctrl-C: psycopg then cancels a running statement and waits for it
+        if _wait["now"]:
+            _wait["asked"] = True
+        else:
+            raise KeyboardInterrupt
     before = {s: signal.signal(s, stopped) for s in stops}
     try:
         if a.cmd == "create":
