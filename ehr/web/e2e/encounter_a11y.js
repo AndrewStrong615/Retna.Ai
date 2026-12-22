@@ -9,7 +9,7 @@ const fs = require('fs');
 const { freshCode } = require('./totp');
 
 const AXE = process.env.AXE_PATH || '/tmp/axe/node_modules/axe-core/axe.min.js';
-if (!fs.existsSync(AXE)) { console.log('SKIPPED: axe-core not found at ' + AXE); process.exit(0); }
+if (!fs.existsSync(AXE)) { console.log('SKIPPED: axe-core not found at ' + AXE); process.exit(process.env.AXE_PATH ? 1 : 0); }   // asked for by path = it must be there
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
 const OUT = process.env.E2E_A11Y_OUT || '/tmp/a11y.json';
@@ -61,6 +61,7 @@ async function apiLogin(seeded) { const email = own(seeded); const r = await api
   results.push(await scan('billing requirement'));
   await page.click('[data-testid=add-dx-open]'); await page.waitForFunction(() => document.activeElement?.id === 'add-dx-code'); await page.keyboard.type('H35.3131'); await page.fill('[data-testid=add-dx-desc]', 'Nonexudative AMD'); await page.click('[data-testid=add-dx]');
   await page.waitForSelector('[data-testid=ready]', { timeout: 20000 }); await page.click('[data-testid=review-sign]'); await page.waitForSelector('[data-testid=sign-dialog]');
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((x) => x.effect.getComputedTiming().endTime !== Infinity).map((x) => x.finished.catch(() => null))));   // its colours are measured once it has faded in
   results.push(await scan('sign dialog', '[data-testid=sign-dialog]'));
   // keyboard: the sign dialog takes focus, Escape closes it and focus returns to the button that opened it
   const inDialog = await page.evaluate(() => !!document.activeElement?.closest('[data-testid=sign-dialog]'));

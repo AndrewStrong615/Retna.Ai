@@ -59,7 +59,7 @@ const open = async (page, id, q = '') => { await page.goto(`${WEB}/visit?id=${id
 const shot = async (page, n) => { await page.evaluate(() => window.scrollTo(0, 0)); await page.waitForTimeout(150); return page.screenshot({ path: `${SHOTS}/${n}.png`, fullPage: false }); };
 // Confirm every open review item the way a physician does: one explicit button per item (never a bulk tick). In "server draft" mode the
 // button waits for the server's review of the latest edit, so this also covers the wait for the re-review.
-const DRAFTS = process.env.E2E_DRAFT_API === '1';
+const DRAFTS = process.env.E2E_DRAFT_API !== '0';   // the server keeps the physician's draft (every server since PR 76)
 async function confirmAll(p) {
   for (let i = 0; i < 80; i++) {
     const o = p.locator('[data-testid=review-item][data-open=true]');

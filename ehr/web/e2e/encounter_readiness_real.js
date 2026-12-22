@@ -1,7 +1,7 @@
 // Billing / signing readiness on the REAL stack (flag-on build, server working drafts): permanent regressions for the defect an independent
 // reviewer reproduced twice ("Nothing flagged" + "Ready to sign" + "Fix before signing: at least one ICD-10 diagnosis is needed to bill",
 // Review & sign enabled, the server refusing with 422 and the screen still saying "Ready to sign" afterwards).
-//   NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_DRAFT_API=1 E2E_REBUILD=1 E2E_SCRIPTS=encounter_readiness_real.js bash e2e/real_stack.sh
+//   NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_REBUILD=1 E2E_SCRIPTS=encounter_readiness_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
@@ -75,7 +75,10 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
     signDisabled: document.querySelector('[data-testid=review-sign]')?.disabled === true, reason: document.querySelector('[data-testid=blocked-reason]')?.textContent ?? '',
     title: document.querySelector('[data-testid=review-title]')?.textContent ?? '', reqs: [...document.querySelectorAll('[data-testid=requirement]')].map((e) => e.getAttribute('data-fix')) }));
   const notReady = (s) => !s.ready && s.signDisabled && !/Ready to sign/.test(s.text) && !/Nothing flagged/.test(s.text);
-  const ready = () => page.waitForSelector('[data-testid=ready]', { timeout: 20000 });
+  const ready = () => page.waitForSelector('[data-testid=ready]', { timeout: 20000 }).catch(async (e) => { throw new Error('not ready to sign: ' + (await page.innerText('[data-testid=review]').catch(() => '')) + '\n' + e.message); });
+  // the simulated scribe files no medicine for "AREDS2 vitamins", so the review asks about it (coverage.py): the physician answers, once
+  const leaveOut = async () => { const i = page.locator('[data-testid=review-item][data-open=true]'); check(await i.count() === 1 && /AREDS2 vitamins/.test(await i.innerText()), 'the vitamins the draft lost are asked about, and nothing else');
+    await i.locator('[data-testid=confirm-item]').click(); await page.waitForSelector('[data-testid=review-item][data-open=true]', { state: 'detached' }); };
   const signNow = async () => { await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); };
 
   // ---- Scenario 1: dry AMD, the parser extracted the assessment but coded no diagnosis ----------------------------------------
@@ -97,6 +100,7 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
   await page.locator('[data-testid=requirement] [data-testid=pick-dx]').first().click(); await page.waitForTimeout(700);
   check(notReady(await screen()) && savedDx(E1) === 0 && await page.locator('[data-testid=history-confirm]').isVisible(), 'S1: choosing a problem-list code adds NOTHING yet: a second, deliberate step is asked ("only if today\'s assessment supports it")');
   await page.click('[data-testid=confirm-history-dx]'); await saved();
+  await leaveOut();
   await ready(); s = await screen();
   check(s.ready && !s.signDisabled && s.reqs.length === 0, 'S1: after confirming H35.3132 applies today the requirement is gone and it is ready to sign (re-evaluated after the edit)');
   await page.screenshot({ path: `${SHOTS}/readiness_2_dry_amd_fixed.png` });
@@ -110,7 +114,7 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
   await page.click('[data-testid=add-dx-open]');
   check(await page.waitForFunction(() => document.activeElement?.id === 'add-dx-code', null, { timeout: 3000 }).then(() => true).catch(() => false), 'S1b: "Enter a code" puts the cursor in the code box');
   await page.keyboard.type('h35.3131'); await page.fill('[data-testid=add-dx-desc]', 'Nonexudative AMD, bilateral, early dry stage');
-  await page.click('[data-testid=add-dx]'); await saved(); await ready();
+  await page.click('[data-testid=add-dx]'); await saved(); await leaveOut(); await ready();
   check((await screen()).ready, 'S1b: a typed code (format checked, upper-cased) clears the requirement');
   await signNow(); check(/H35\.3131/.test(signedCodes(E1b)), 'S1b: signed with the typed code');
 
