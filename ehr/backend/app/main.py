@@ -1288,7 +1288,7 @@ def claims_count(conn=conn_for):
 
 @app.get("/claims", dependencies=[Depends(auth.require_role("biller", "admin", "provider"))])
 def claims(user=Depends(auth.current_user), conn=conn_for):
-    """Billing worklist: EVERY live claim that is not paid or closed, however old, and the 200 paid or closed last (a replaced one is in its
+    """Billing worklist: EVERY live claim that is not paid, however old (a closed one can be reopened only from here), and the 200 paid last (a replaced one is in its
     successor's history, GET /claims/{id})."""
     rows = conn.execute("SELECT b.claim_id, b.encounter_id, b.cpt_codes, b.total_charges, b.clearinghouse_status, "
                         "b.clearinghouse_ref, b.status_detail, b.submitted_at, b.paid_amount, "
@@ -1301,8 +1301,8 @@ def claims(user=Depends(auth.current_user), conn=conn_for):
                         "p.first_name, p.last_name FROM billing_claims b "
                         "JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
                         "LEFT JOIN users u ON u.user_id = e.provider_id WHERE b.superseded_at IS NULL AND "
-                        "((b.clearinghouse_status <> 'paid' AND b.closed_at IS NULL) OR b.claim_id IN (SELECT claim_id FROM billing_claims WHERE "
-                        "(clearinghouse_status = 'paid' OR closed_at IS NOT NULL) AND superseded_at IS NULL ORDER BY greatest(posted_at, closed_at) DESC NULLS LAST LIMIT 200)) "
+                        "(b.clearinghouse_status <> 'paid' OR b.claim_id IN (SELECT claim_id FROM billing_claims WHERE "
+                        "clearinghouse_status = 'paid' AND superseded_at IS NULL ORDER BY posted_at DESC NULLS LAST LIMIT 200)) "
                         "ORDER BY b.created_at DESC").fetchall()
     for r in rows:
         r["waiting_for_confirmation"] = claims_mod.unsigned_codes(conn, r) if r["clearinghouse_status"] == "review" and not r["closed_at"] else []

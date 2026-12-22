@@ -92,3 +92,64 @@ def test_the_warning_about_an_older_payer_number_stays_on_the_next_correction(en
     for _ in range(2):
         b = correct(env, h, b["claim_id"], **body_of(claim, payer_claim_number="OLD-1")).json()
         assert any("last answer has the number" in r for r in b["review_reasons"])
+
+
+def biller_tasks(env, eid):
+    return owner_rows(env, "SELECT title, due_on::text, detail FROM tasks WHERE encounter_id = %s AND status = 'open' AND role = 'biller' ORDER BY title", eid)
+
+
+def test_closing_a_correction_keeps_the_unanswered_first_claim_in_sight(env, h, tmp_path):
+    """The payer turns out to have the first claim: closing its replacement must not hide that nobody answered it yet."""
+    eid, claim = sent_days_ago(env, h, tmp_path, 40)
+    b = correct(env, h, claim["claim_id"], **body_of(claim, not_on_file=True)).json()
+    assert close(env, h["biller"], b["claim_id"], "payer has the first one, in process").status_code == 200
+    [t] = biller_tasks(env, eid)
+    assert (t["title"], t["due_on"]) == ("Ask the payer about the earlier claim", in_days(14)) and "in process" in t["detail"]
+
+
+def test_closing_a_sent_replacement_keeps_the_paid_twice_warning(env, h, tmp_path):
+    eid, claim = sent_days_ago(env, h, tmp_path, 40)
+    b = correct(env, h, claim["claim_id"], **body_of(claim, not_on_file=True)).json()
+    send(env, h, b, tmp_path)
+    assert remit(env, h, claim["claim_id"]).status_code == 200
+    put(env, b["claim_id"], "submitted_at = now() - interval '40 days'")
+    assert close(env, h["biller"], b["claim_id"]).status_code == 200
+    assert [t["title"] for t in biller_tasks(env, eid)] == ["Late answer to a replaced claim: paid"]
+
+
+def test_a_closed_claim_stays_listed_behind_200_newer_paid_ones(env, h, tmp_path):
+    """The Claims page is the only place to undo a mistaken close or to post a late payment."""
+    _, claim = sent_days_ago(env, h, tmp_path, 40)
+    assert close(env, h["biller"], claim["claim_id"]).status_code == 200
+    with psycopg.connect(env["owner"]) as conn:
+        conn.execute("WITH e AS (INSERT INTO encounters (clinic_id, patient_id, provider_id, date_of_service) SELECT clinic_id, patient_id, "
+                     "provider_id, current_date FROM encounters, generate_series(1, 201) WHERE encounter_id = %s RETURNING encounter_id, clinic_id) "
+                     "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, clearinghouse_status, "
+                     "created_at, posted_at) SELECT clinic_id, encounter_id, '[]', '[]', '[]', 1, 'paid', now() + interval '1 day', "
+                     "now() + interval '1 day' FROM e", (claim["encounter_id"],))
+    try:
+        assert listed(env, h, claim["claim_id"])
+    finally:
+        with psycopg.connect(env["owner"]) as conn:
+            conn.execute("DELETE FROM billing_claims WHERE created_at > now()")
+
+
+def test_a_late_denial_of_a_closed_claim_is_recorded_and_tells_the_biller(env, h, tmp_path):
+    eid, claim = clean_claim(env, h)
+    finish(env, h, claim, tmp_path, to="accepted")
+    put(env, claim["claim_id"], "submitted_at = now() - interval '40 days'")
+    close(env, h["biller"], claim["claim_id"])
+    from app import clearinghouse
+    denied = clearinghouse.Remittance("denied", 0, 0, 0, "CO-29", "PCN-7", "too late")
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(clearinghouse, "get", lambda: type("H", (), {"remit": lambda self, c: denied})())
+        assert remit(env, h, claim["claim_id"]).json()["clearinghouse_status"] == "denied"
+    assert [t["title"] for t in biller_tasks(env, eid)] == ["Claim denied CO-29"]
+
+
+def test_a_claim_decided_and_resent_before_017_is_not_sent_as_an_original(env, h, tmp_path):
+    eid, claim = clean_claim(env, h)
+    put(env, claim["claim_id"], "paid_amount = 0, clearinghouse_status = 'pending', next_attempt_at = now()")
+    assert worker.process(claim["clinic_id"], claim["claim_id"], CountingHouse(tmp_path)) == "review"
+    assert not (tmp_path / f"{claim['claim_id']}.837").exists()
+    assert "Claim not sent: correct or close it" in [t["title"] for t in biller_tasks(env, eid)]

@@ -26,6 +26,7 @@ from .textcheck import required_text
 
 CORRECTABLE = ("review", "rejected", "error", "denied", "paid")
 SIDES = ("RT", "LT", "50", "E1", "E2", "E3", "E4")   # E1-E4: which eyelid
+LATE_ANSWER = [f"Late answer to a replaced claim: {x}" for x in ("paid", "denied")]   # titles of tasks made by /remit
 ASK = "Confirm codes for a corrected claim"   # title of the provider's task (also in web/app/tasks/page.tsx)
 
 
@@ -76,10 +77,10 @@ def auth_on_file(conn, patient_id, dos, lines) -> str | None:
     return None
 
 
-def close_tasks(conn, user, encounter_id, resolution):
+def close_tasks(conn, user, encounter_id, resolution, keep=""):
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE encounter_id = %s "
-                 "AND status = 'open' AND (kind IN ('claim-review', 'claim-rejected') OR (kind = 'clinical' AND title = %s))",
-                 (user["sub"], resolution, encounter_id, ASK))
+                 "AND status = 'open' AND title <> ALL(%s) AND (kind IN ('claim-review', 'claim-rejected') OR (kind = 'clinical' AND title = %s))",
+                 (user["sub"], resolution, encounter_id, list(keep), ASK))
 
 
 @app.get("/claims/{claim_id}", dependencies=[Depends(auth.require_role("biller", "admin", "provider"))])
@@ -225,7 +226,17 @@ def close_claim(claim_id: UUID, body: CloseIn, user=Depends(auth.require_role("b
                      "'denied') OR claim_late(b)) RETURNING *", (user["sub"], body.reason, claim_id)).fetchone()
     if not c:
         raise HTTPException(409, "this claim is already closed or replaced, is paid, or is still on its way; reload the list")
-    close_tasks(conn, user, c["encounter_id"], f"claim closed: {body.reason}")
+    # sent, and maybe with the payer as well as the earlier one it answered late: that warning still stands
+    close_tasks(conn, user, c["encounter_id"], f"claim closed: {body.reason}", keep=LATE_ANSWER if c["submitted_at"] else ())
+    # an earlier version the payer never answered was only visible through this one
+    old = conn.execute("SELECT max(submitted_at)::date AS sent, patient_id FROM billing_claims JOIN encounters USING "
+                       "(encounter_id, clinic_id) WHERE encounter_id = %s AND superseded_at IS NOT NULL AND posted_at IS NULL "
+                       "AND clearinghouse_status IN ('submitted', 'accepted', 'error') GROUP BY patient_id", (c["encounter_id"],)).fetchone()
+    if old:
+        _task(conn, old["patient_id"], c["encounter_id"], "claim-rejected", "Ask the payer about the earlier claim", None, "biller",
+              due=dt.date.today() + dt.timedelta(days=14), detail=f"The visit's last claim was closed ({body.reason}), but an earlier one"
+              f"{f', sent {old["sent"]},' if old['sent'] else ''} was never answered. If the payer has it, post the answer from the claim's "
+              "History (Claims page, Closed). If not, and it should still be billed, correct the closed claim.")
     audit.event(conn, "AMEND", "billing_claims", claim_id, {"closed": True, "from": c["clearinghouse_status"]})
     return c
 

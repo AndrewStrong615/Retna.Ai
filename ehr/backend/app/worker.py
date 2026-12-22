@@ -116,9 +116,11 @@ def process(clinic_id, claim_id, house=None):
                 or c["paid_amount"] is not None:   # decided, then resent before migration 017
             # tried before: 'error' makes the correction ask whether that first attempt arrived
             to = "error" if c["last_attempt_at"] else "review"
+            why = "Not sent: the payer already answered a claim for this visit. Correct it so that it names the payer's number, or close it."
             conn.execute("UPDATE billing_claims SET clearinghouse_status = %s, status_detail = %s WHERE claim_id = %s",
-                         (to, "Not sent: the payer already answered a claim for this visit. Correct it so that it names the payer's number.", claim_id))
+                         (to, why, claim_id))
             _event(conn, claim_id, c["clearinghouse_status"], to, c["attempts"], failure="outdated")
+            _task(conn, c, "Claim not sent: correct or close it", why)
             return to
         attempt = c["attempts"] + 1
         first, _, last = c["provider_name"].partition(" ")
