@@ -41,8 +41,9 @@ export function EncounterImaging({ patientId, encounterId, note, editable, trans
   if (DEMO) return <section className="imaging"><h2>Imaging</h2><p className="muted">Imaging needs the real server; it is not part of the browser demo.</p></section>;
   const unread = new Set((w?.studies ?? []).map((s) => s.study_id));      // shown on top, so not a second time in the list
   const treated = editable && note ? [...new Set(note.billing.procedures.flatMap((p) => (p.modifiers ?? []).flatMap((m) => ({ RT: ["OD"], LT: ["OS"], "50": ["OD", "OS"] } as Record<string, string[]>)[m] ?? [])))] : undefined;
-  // a study whose pictures were all taken away is left out, unless its read at this visit went out of date: the server refuses to sign until that one is closed
-  const studies: any[] = (d?.studies ?? []).filter((s: any) => (s.status !== "removed" || (s.read_status === "outdated" && s.encounter_id === encounterId) || s.instances.some((i: any) => i.status === "withdrawn")) && s.status !== "no_images");
+  // a study whose pictures were all taken away is left out, unless its read at this visit went out of date: the server refuses to sign until that one is closed.
+  // One of this visit without a picture yet is shown while the visit is open: its picture may be on the way.
+  const studies: any[] = (d?.studies ?? []).filter((s: any) => (s.status !== "removed" || (s.read_status === "outdated" && s.encounter_id === encounterId) || s.instances.some((i: any) => i.status === "withdrawn")) && (s.status !== "no_images" || (s.encounter_id === encounterId && !!w && !CLOSED.includes(w.status))));
   const imgs = (s: any) => s.instances.filter((i: any) => i.status === "stored");
   const newest = (a: any, b: any) => +new Date(studyKey(b)) - +new Date(studyKey(a));
   // series = same study type + same eye, newest first
@@ -96,8 +97,9 @@ function Study({ s, here, small, open, toggle, imgs, urls, get, action }: { s: a
       {s.read_status === "current" && s.interpretation && <p className="interp"><span className="lbl-inline">{s.read_after_signing ? "Read after signing" : "Read"}</span> {s.interpretation}</p>}
       <div className="sacts">
         {imgs.length > 0 && <button className="link" aria-expanded={open} onClick={toggle}>{open ? "Hide" : "Show"} image{imgs.length > 1 ? "s" : ""}</button>}
-        {imgs.length === 0 && <span className="muted" data-testid="no-image-state">{s.instances.some((i: any) => i.status === "uploading") ? "Upload in progress: not viewable yet." : s.instances.some((i: any) => i.status === "failed") ? "Image unavailable (upload failed)." : s.instances.some((i: any) => i.status === "withdrawn") ? "Image withdrawn: it was filed in error."
-          : s.read_status === "outdated" ? "Its images were taken away after it was read. Open the viewer to close it: the visit cannot be signed before that." : "No stored images."}</span>}
+        {imgs.length === 0 && <span className="muted" data-testid="no-image-state">{s.instances.some((i: any) => i.status === "uploading") ? "Upload in progress: not viewable yet." : s.instances.some((i: any) => i.status === "withdrawn") ? "Image withdrawn: it was filed in error."
+          : s.read_status === "outdated" ? "Its images were taken away after it was read. The visit cannot be signed until the physician closes this study in the viewer." : s.instances.some((i: any) => i.status === "failed") ? "Image unavailable (upload failed)."
+          : s.status === "no_images" ? "No picture has arrived yet." : "No stored images."}</span>}
         {action}
         <a href={link(`/imaging?id=${s.study_id}`)} target="_blank" rel="noreferrer">Open viewer</a>
       </div>

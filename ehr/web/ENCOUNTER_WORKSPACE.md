@@ -8,7 +8,7 @@ signing are the server's (`/process`, `/sign`); the browser arranges them.
 
 | | |
 |---|---|
-| Choose | build with `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1` (this workspace) or `=0` (the classic screen); Next inlines it at build time (`next build` or `next dev`) |
+| Choose | build with `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1` (this workspace) or `=0` (the classic screen; so is any value but `1`); Next inlines it at build time (`next build` or `next dev`) |
 | Default | unset = `DEFAULT` in `lib/encounter/flag.ts`, today `"0"`. `/visit?id=...&view=workspace` does NOT turn it on in a classic build |
 | Fall back | with the workspace on, "Use the old visit screen" at the foot of a visit (`&view=classic`) opens the classic screen, and "Use the new visit screen" at its top leads back |
 | Route | the same `/visit?id=<encounter>`; auth, roles, sessions and RLS are untouched (same `api()` client, no new endpoints) |
@@ -30,6 +30,14 @@ What the classic screen does that the new one does differently:
 | Remove or withdraw an image on the visit | on the chart ("Open full chart"); each scan's viewer stays one press away |
 | A study whose pictures were all removed | left out, except when its read went out of date: then it is shown with what to do, because the visit cannot be signed before it is closed |
 | Preview of the draft while dictating; browser speech in the demo | not carried over |
+| Insurance plan and the day it was checked | said only when the last check was not active; "never checked" is not said (the biller holds such a claim) |
+| Compare any two images | the same kind of scan and the same eye, from two days |
+| Codes, orders and prescriptions always open | in one section that is closed until asked for; the signing window lists every code, order and prescription |
+| Code of a problem, source of a medication, the day each was recorded, patient ID, open billing tasks | on the chart (the first two also when the mouse rests on the line) |
+| A late image on a signed visit | from the chart |
+
+The same on both: words dictated after the note was made ("Not in this note yet") hold the signature until the note is made again or they are left out, and
+leaving the page asks first (`lib/encounter/model.ts` `saidSince`, `e2e/visit_words_real.js`). The new screen says the visit's day when it is not today's.
 
 ## Capability map
 

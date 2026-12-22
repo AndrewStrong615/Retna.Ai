@@ -51,16 +51,17 @@ function ConflictBanner({ w }: { w: ReturnType<typeof useEncounter> }) {
 function Inner({ id }: { id: string }) {
   const w = useEncounter(id);
   const dict = useDictation(w.onCommit);
+  const [stopping, setStopping] = useState(false), [finishing, setFinishing] = useState(false);
   // Ambient conversation capture (flag + server capability). Its blockers join the ONE readiness answer, listed first.
   const amb = useAmbient({ enabled: AMBIENT_ENABLED, encounterId: id, open: w.open, provider: w.provider, note: w.note, edits: w.edits, finalizeBasis: w.finalizeBasis, structure: w.structure, reloadLatest: w.reloadLatest, loadDraft: () => w.load() });
   const blockKey = JSON.stringify(amb.blockers);
-  useEffect(() => { w.setExternal(amb.blockers); }, [blockKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const listening = dict.status === "listening";
+  const talking = listening || (stopping && !!dict.partial && dict.status !== "error");      // words may still arrive
+  useEffect(() => { w.setExternal([...amb.blockers, ...(talking && w.note ? [{ id: "state:dictating", group: "state" as const, fix: "none" as const, message: "You are dictating. Stop, then sign." }] : [])]); }, [blockKey, talking, !!w.note]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [dictateInstead, setDictateInstead] = useState(false);
   const ambientOn = amb.phase !== "off" && amb.phase !== "checking" && w.open && w.provider && !dictateInstead;
-  const [stopping, setStopping] = useState(false), [finishing, setFinishing] = useState(false);
   const [recSecs, setRecSecs] = useState(0);
   const mid = useMedia("(min-width: 1100px)");
-  const listening = dict.status === "listening";
   const { tm, setListening } = w;
 
   useEffect(() => { setListening(listening); if (listening) { const c = tm.current; if (c.startAt && c.startMs == null) c.startMs = Math.round(performance.now() - c.startAt); const t = setInterval(() => setRecSecs((s) => s + 1), 1000); return () => clearInterval(t); } }, [listening]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -75,13 +76,14 @@ function Inner({ id }: { id: string }) {
     return () => clearTimeout(t);
   }, [finishing, listening, dict.partial, w.transcript, w.structure]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Unsaved work is never dropped silently: the browser asks before the page is left (reload, link, close).
+  // Unsaved work is never dropped silently: the browser asks before the page is left (reload, link, close), also while a signature is on its way.
+  const signing = w.sign.status === "submitting", unsaved = w.dirty || talking || signing;
   useEffect(() => {
-    if (!w.dirty) return;
+    if (!unsaved) return;
     const f = (e: BeforeUnloadEvent) => { if (leaveAgreed()) return; e.preventDefault(); e.returnValue = ""; };
     addEventListener("beforeunload", f); return () => removeEventListener("beforeunload", f);
-  }, [w.dirty]);
-  const confirmLeave = useCallback(() => !w.dirty || confirm(w.mode === "on" ? "Your latest edits are not saved yet. Leave and lose them?" : "You have edits that are not saved on the server. Leave and lose them?"), [w.dirty, w.mode]);
+  }, [unsaved]);
+  const confirmLeave = useCallback(() => !unsaved || confirm(signing ? "The note is being signed. Leave anyway?" : w.mode === "on" || !w.note ? "Your latest words or edits are not saved yet. Leave and lose them?" : "You have edits that are not saved on the server. Leave and lose them?"), [unsaved, signing, w.mode, !!w.note]);
   // keyboard navigation (J / K, search results) asks the same question before leaving this visit
   useEffect(() => { setLeaveGuard(confirmLeave); return () => setLeaveGuard(null); }, [confirmLeave]);
 

@@ -697,6 +697,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Which visit screen (2026-12-22): `/visit` has two, the new workspace and the old page (`app/visit/legacy.tsx`). `DEFAULT` in `web/lib/encounter/flag.ts` says which one a normal build
   opens: still the OLD one, until andrew says yes to the switch ("The switch" in ENCOUNTER_WORKSPACE.md). Every GitHub group builds the new screen, "old visit screen" the old one; a browser script
   that opens a visit works on both through `e2e/visit.js`. Scans are added on the technician's page ("Add scans" on the visit opens it), not on the visit itself.
+  Words dictated after the note was made were signed over in silence on both screens; now they hold the signature until the note is made again or they are left out (`model.saidSince`), and leaving asks.
   Clinic day (2026-12-22, migration 024): `clinics.time_zone` (Area/City, required for a new clinic; existing ones stay UTC until set). `db.scoped` sets the
   transaction's TimeZone from it, so SQL `current_date` / `::date` are the clinic's day; in Python use `db.today(conn)`, never `dt.date.today()`. Before, a
   visit after 6 pm in Chicago got tomorrow's date of service, on the claim too. Tests' demo clinics are UTC (`tests/conftest.py`). `tests/test_clinic_day.py`.

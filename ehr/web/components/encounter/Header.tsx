@@ -19,13 +19,15 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
   const ctx = enc.context, age = ageOn(enc.dob), none = saidNone(ctx, "allergies"), noMeds = saidNone(ctx, "medications");
   const status = enc.status === "cancelled" ? "Cancelled" : !open ? (enc.status === "billed" ? "Signed · billed" : "Signed") : enc.intake_done_at ? null : "Intake not finished";
   const born = enc.dob ? new Date(enc.dob + "T12:00:00").toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : null;
+  // the visit's own day is said when it is not today: an unsigned visit from last week, or an old signed one opened from the chart
+  const now = new Date(), today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`, day = String(enc.date_of_service).slice(0, 10);
   return (
     <header className="head" aria-label="Patient" data-testid="patient-header">
       <div className="who2">
         <span className="pav" aria-hidden="true">{enc.first_name?.[0]}{enc.last_name?.[0]}</span>
         <div className="whom"><div className="nmline"><h1 data-testid="patient-name">{enc.first_name} {enc.last_name}</h1>
           <span className="meta">{age != null && <>{age} y · </>}<span title={`DOB ${enc.dob}`}>born {born}</span></span></div>
-          <p className="reason"><span className="sr">Reason for visit: </span>{enc.chief_complaint ?? <i className="missing">no reason given</i>}</p></div>
+          <p className="reason">{day !== today && <b className={open ? "warn" : ""} data-testid="visit-day">Visit of {dateWords(day)} · </b>}<span className="sr">Reason for visit: </span>{enc.chief_complaint ?? <i className="missing">no reason given</i>}</p></div>
         {status && <span className={"pill " + (open ? "warn" : "")} data-testid="status">{status}</span>}
         {open && provider && <span className="tmr" title="Your active time on this visit, counted only while this page is visible and in use">{mmss(secs)}</span>}
       </div>

@@ -2,6 +2,11 @@
 // (GET /encounters/{id}, POST /encounters/{id}/process); nothing here decides anything clinical: review items,
 // alerts, laterality and coding are all the server's. The few helpers below only format or compare what the chart holds.
 export type Code = { code: string; description: string; modifiers: string[] };
+/** What was dictated or typed after the note was made from `made` ("" = nothing): the added words when they follow it, else the whole changed text. */
+export function saidSince(transcript: string, made: string): string {
+  const flat = (s: string) => s.replace(/\s+/g, " ").trim(), now = flat(transcript), was = flat(made);
+  return now === was ? "" : was && now.startsWith(was + " ") ? now.slice(was.length + 1) : now;
+}
 export type Item = { kind: string; field: string | null; message: string; code?: string | null };
 export type Alert = { id: string; severity: string; message: string; source: string };
 export type Findings = Record<string, string | null>;

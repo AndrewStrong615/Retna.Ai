@@ -15,7 +15,7 @@
 import type { Note } from "./model";
 
 export type Group = "review" | "clinical" | "billing" | "server" | "state";
-export type Fix = "review_item" | "assessment" | "add_diagnosis" | "restore_diagnoses" | "codes" | "modifier" | "recheck" | "none" | "identity" | "conversation";
+export type Fix = "review_item" | "assessment" | "add_diagnosis" | "restore_diagnoses" | "codes" | "modifier" | "recheck" | "none" | "identity" | "conversation" | "dictation";
 export type Req = { id: string; group: Group; message: string; fix: Fix; field?: string | null; code?: string };
 export type ServerProblem = { text: string; scope: "billing" | "content"; snapshot: string; from: "draft" | "sign" };
 export type Readiness = {

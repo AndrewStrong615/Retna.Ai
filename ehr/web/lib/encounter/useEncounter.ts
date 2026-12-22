@@ -16,7 +16,7 @@ import { errText, go, role, type Role } from "@/lib/api";
 import { useReturn } from "@/lib/useReturn";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
-import { BLOCKING, isEmpty, newerChart, type Findings, type Item, type Note } from "./model";
+import { BLOCKING, isEmpty, newerChart, saidSince, type Findings, type Item, type Note } from "./model";
 import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
 
 export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
@@ -35,6 +35,7 @@ export function useEncounter(id: string) {
   const [enc, setEnc] = useState<any>(null);
   const [loadError, setLoadError] = useState("");
   const [transcript, setTranscript] = useState("");
+  const [made, setMade] = useState("");       // the dictation the note on screen was made from
   const [note, setNote] = useState<Note | null>(null);
   const [baseline, setBaseline] = useState<Findings>({});       // what the AI draft said: "your edit" and "restore" are measured against it
   const [baseBilling, setBaseBilling] = useState<Note["billing"] | null>(null);   // the AI draft's codes, for "restore the draft's diagnoses"
@@ -217,7 +218,7 @@ export function useEncounter(id: string) {
             if (er.code === "unavailable") { setMode("off"); modeRef.current = "off"; } else { setSyncError({ message: er.message, retryable: true }); }
           }
         }
-        setBaseline(base); setBaseBilling(d.content.billing ?? null); setServerProblems(draftProblems(d.content)); setTranscript((t) => t || d.transcript || ""); setDecisions(ds); decRef.current = ds; noteRef.current = n; setNote(n);
+        setBaseline(base); setBaseBilling(d.content.billing ?? null); setServerProblems(draftProblems(d.content)); setTranscript((t) => t || d.transcript || ""); setMade(d.transcript ?? ""); setDecisions(ds); decRef.current = ds; noteRef.current = n; setNote(n);
         // a draft that has no saved working copy yet is saved at once (unchanged), so the server can review it and give each item its identity
         if (found && modeRef.current === "on" && !resumed) { savedSeqRef.current = -1; touch(); setTimeout(() => { saveNow(); }, 0); }
       }
@@ -298,6 +299,7 @@ export function useEncounter(id: string) {
       const n = await (producer ? producer() : srv.structure(id, text));
       if (!alive.current || mine !== genSeq.current) return;
       if (producer && text.trim()) setTranscript(text);
+      setMade(text.trim() ? text : transcript);
       tm.current.structMs = Math.round(performance.now() - t0);
       void refreshChart();
       setBaseline({ ...n.findings }); setBaseBilling(n.billing); setServerProblems((cur) => withSides(cur, draftProblems(n))); noteRef.current = n; setNote(n); setDecisions([]); decRef.current = [];  setEdits(0); setRescued([]); setGen({ status: "idle" });
@@ -356,12 +358,17 @@ export function useEncounter(id: string) {
   const ri = reviewInputs(note, inSync, review, rows);
   const { noAssessment, openCount } = ri;
   const checking = mode === "on" && !!note && !inSync && !conflict;
-  const dirty = open && (mode === "on" ? !!note && (seq !== savedSeqRef.current || status === "failed") : (!!note && (edits > 0 || decisions.length > 0)) || (!note && transcript.trim().length > 0));
+  // Words said or typed after the note was made are in no note yet. They are never dropped silently: they count as unsaved work, and signing asks for a
+  // decision (make the note again, or leave them out).
+  const since = open && provider && note ? saidSince(transcript, made) : "";
+  const leaveOut = () => setTranscript(made);
+  const more: Req[] = since ? [{ id: "clinical:dictated_more", group: "clinical", fix: "dictation", message: `Not in this note yet: “${since}”` }] : [];
+  const dirty = open && (!!since || (mode === "on" ? !!note && (seq !== savedSeqRef.current || status === "failed") : (!!note && (edits > 0 || decisions.length > 0)) || (!note && transcript.trim().length > 0)));
 
   // ---- signing readiness: the ONE answer the panel, the action bar and the Sign button all show (readiness.ts) ----------------------
   const saveBlocked = mode === "on" && (status === "failed" || status === "saving" || status === "modified") ? (status === "failed" ? "Your edits could not be saved. Retry the save." : "Saving your latest edit…") : null;
   const readiness = readinessOf({ note, provider: me === "provider", open, generating: gen.status === "processing", checking: checking && status !== "failed", conflict: !!conflict, stale: sign.status === "stale",
-    submitting: sign.status === "submitting", saveBlocked, openReview: ri.openReview, assessmentMissing: ri.assessmentMissing, serverProblems, fulfilled: [...(fulfil ?? [])], external });
+    submitting: sign.status === "submitting", saveBlocked, openReview: ri.openReview, assessmentMissing: ri.assessmentMissing, serverProblems, fulfilled: [...(fulfil ?? [])], external: [...external, ...more] });
   // "Check again when I sign": the physician believes a server-reported problem no longer applies (e.g. something outside this note changed).
   // The message stays visible as "re-checked when you sign"; the server decides at Sign.
   const recheckAtSign = () => setServerProblems((cur) => cur.map((p) => ({ ...p, snapshot: RECHECK })));
@@ -470,6 +477,8 @@ export function useEncounter(id: string) {
       pending.current = null;
       if (body?.working && !body.stale_source) { const a = applyWorking(n, body.working, body); n = a.n; ds = a.ds; }
       else { setReview(null); reviewRef.current = null; if (body?.working) revisionRef.current = body.working.revision; }
+      // the box follows the note that is loaded; words of this window that no note holds stay, and are asked about
+      setTranscript((t) => (saidSince(t, made) ? t : d.transcript ?? "")); setMade(d.transcript ?? "");
       setBaseline({ ...d.content.findings }); setBaseBilling(d.content.billing ?? null); setServerProblems((cur) => withSides(cur, draftProblems(d.content))); noteRef.current = n; setNote(n); setDecisions(ds); decRef.current = ds; setEdits(0); 
       const fromServer = !!(body?.working && !body.stale_source);
       seqRef.current++; setSeq(seqRef.current); savedSeqRef.current = fromServer ? seqRef.current : -1; setReviewSeq(fromServer ? seqRef.current : -1);
@@ -477,7 +486,7 @@ export function useEncounter(id: string) {
       setStaleSource(body?.working && body.stale_source ? { working: body.working, mine: dr.diffContent(body.working.content, dr.contentOf(n, [...(fulfilRef.current ?? [])])) } : null);
       if (modeRef.current === "on" && !fromServer) { setTimeout(() => saveNow(), 0); }   // a new AI draft: its first working copy
     } catch (x) { setSyncError({ message: dr.toError(x).message, retryable: true }); }
-  }, [id, load, saveNow, baseline]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [id, load, saveNow, baseline, made]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Explicit choice: keep THIS window's content and save it over the newer saved version.
   const overwriteServer = () => { const c = conflictRef.current; if (!c || c.current == null) return; revisionRef.current = c.current; pending.current = null; setConflict(null); conflictRef.current = null; setStatus("modified"); seqRef.current++; setSeq(seqRef.current); setSign({ status: "idle" }); setTimeout(() => saveNow(), 0); };
   // What an ambient finalize must name: the AI draft on screen and the physician's latest SAVED working revision (edits are saved
@@ -495,5 +504,5 @@ export function useEncounter(id: string) {
     rescued, setRescued, next, editable, setField, upd, structure, doSign, reloadLatest, load, refreshChart, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
-    readiness, recheckAtSign, finalizeBasis, setExternal, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
+    readiness, recheckAtSign, finalizeBasis, setExternal, leaveOut, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
 }

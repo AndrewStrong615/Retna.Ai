@@ -313,7 +313,7 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
       await page.goto(`${WEB}/visit?id=${enc.encounter_id}`);
       const row = page.locator('[data-testid=study]:has-text("OCT nerve")');
       await row.waitFor();
-      check(/read out of date: re-review needed/.test(await row.innerText()) && /cannot be signed before that/.test(await row.innerText()) && !/Thin \(e2e\)/.test(await row.innerText()),
+      check(/read out of date: re-review needed/.test(await row.innerText()) && /cannot be signed until the physician closes this study/.test(await row.innerText()) && !/Thin \(e2e\)/.test(await row.innerText()),
         'the visit shows the scan that stands in the way although its picture is gone, says what to do, and does not show the old read as current');
       const [v] = await Promise.all([page.waitForEvent('popup'), row.locator('a:has-text("Open viewer")').click()]);
       await v.getByLabel('Reason for closing without a read').fill('Filed to the wrong patient (e2e)');

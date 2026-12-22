@@ -15,7 +15,7 @@ import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
 import { useReturn } from "@/lib/useReturn";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
-import { dropDiagnosis, MEASURED, newerChart } from "@/lib/encounter/model";
+import { dropDiagnosis, MEASURED, newerChart, saidSince } from "@/lib/encounter/model";
 import { editProcedure } from "@/lib/encounter/treatments";
 import { LanguageChip } from "@/components/Language";
 import { saidNone } from "@/components/ChartLists";
@@ -86,6 +86,7 @@ export default function Visit() {
   const [me, setMe] = useState<Role | null>(null);
   const [enc, setEnc] = useState<any>(null);
   const [transcript, setTranscript] = useState("");
+  const [made, setMade] = useState("");   // the dictation the note on screen was made from
   const [note, setNote] = useState<Note | null>(null);
   const [ack, setAck] = useState<Record<string, string>>({});
   const [edits, setEdits] = useState(0);
@@ -164,7 +165,7 @@ export default function Visit() {
     if (idRef.current !== myId || (noteRef.current && !force)) return null;   // another encounter, or something else filled the screen meanwhile
     draftFindings.current = d.content.findings;
     if (savedFulfil) { fulfilRef.current = savedFulfil; setFulfil(savedFulfil); }   // before the key below is computed, in the same tick as the note
-    setTranscript((t) => t || d.transcript || ""); setNote(n); noteRef.current = n; pending.current = null;
+    setTranscript((t) => (t && saidSince(t, made) ? t : d.transcript || "")); setMade(d.transcript ?? ""); setNote(n); noteRef.current = n; pending.current = null;
     setSrv(review ? { items: review.items, assessmentMissing: review.assessment_missing, key: JSON.stringify(dr.contentOf(n as any, [...(fulfilRef.current ?? [])])) } : null);
     setConflict(conf);
     return n;
@@ -282,7 +283,7 @@ export default function Visit() {
       // The final draft: checked again against the full dictation and stored; only this one can be signed.
       const n = await api<Note>(`/encounters/${id}/process`, { body: { transcript } });
       tm.current.structMs = Math.round(performance.now() - t0);
-      draftFindings.current = { ...n.findings };
+      draftFindings.current = { ...n.findings }; setMade(transcript);
       setNote(n); noteRef.current = n; setProv(null); setAck({}); setMsg(null); setConflict(null); setRescued([]);
       // The new draft is saved by the normal autosave against the revision this screen already knows (never a freshly fetched one): if another window saved meanwhile, that is a conflict.
       pending.current = null; setSrv(null);
@@ -434,6 +435,12 @@ export default function Visit() {
   // The physician looked at the difference and chose to replace the saved version with what is on this screen.
   const keepMine = () => { if (conflict?.current == null) return; rev.current = conflict.current; setConflict(null); setMsg({ text: "This screen's version is now saved over the other one. Nothing was signed: press Review & Sign when you are ready.", cls: "ok" }); };
 
+  // Words said or typed after the note was made are in no note yet: signing asks for a decision about them, and leaving the page asks first (like every
+  // other unsaved word, an amendment still being typed, a running microphone and a signature on its way).
+  const more = open && note && me === "provider" ? saidSince(transcript, made) : "", since = [...(more ? [{ message: "words dictated after this note was made" }] : []), ...(listening && note ? [{ message: "the dictation is still running" }] : [])];
+  const unsaved = busy === "Signing..." || !!amend.trim() || (!!open && me === "provider" && (listening || !!more || (note ? (mode === "yes" ? !synced : edits > 0) : !!transcript.trim())));
+  useEffect(() => { if (!unsaved) return; const f = (e: BeforeUnloadEvent) => { if (!keys.leaveAgreed()) e.preventDefault(); }; addEventListener("beforeunload", f); return () => removeEventListener("beforeunload", f); }, [unsaved]);
+
   if (!enc) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
   const f = enc.findings ?? {}, ctx = enc.context;
   const cleared = (i: Item) => i.kind !== "contradiction" && !!i.field && empty(note?.findings[i.field]) && !empty(draftFindings.current[i.field]);
@@ -441,16 +448,16 @@ export default function Visit() {
   const live = (note?.review ?? []).filter((i) => (BLOCKING.includes(i.kind) || i.sid) && !cleared(i));
   const sBlocking = (srv?.items ?? []).filter((i) => i.blocking), sOpen = sBlocking.filter((i) => !ackList(i.item_id));
   const flagged = new Set(mode === "yes" ? sOpen.map((i) => i.field) : live.filter((i) => !ackList(itemId(i))).map((i) => i.field));
-  const openItems = note && mode === "yes" ? [...sOpen, ...(srv?.assessmentMissing ? [{ message: "an assessment is required" }] : []), ...(synced ? [] : [{ message: "checking the note with the server" }])]
+  const openItems = note && mode === "yes" ? [...sOpen, ...(srv?.assessmentMissing ? [{ message: "an assessment is required" }] : []), ...(synced ? [] : [{ message: "checking the note with the server" }]), ...since]
     : note ? [...live.filter((i) => !ackList(itemId(i))), ...note.alerts.filter((a) => a.severity === "stop" && !ackList(a.id)),
-    ...(empty(note.findings.assessment_text?.trim()) ? [{ message: "an assessment is required" }] : [])] : [];
+    ...(empty(note.findings.assessment_text?.trim()) ? [{ message: "an assessment is required" }] : []), ...since] : [];
   const evidence = (k: string) => note?.evidence.filter((e) => e.field === k).map((e) => e.quote).join(" | ");
   const rows = EXAM.filter(([k]) => showAll || note?.findings[`${k}_od`] || note?.findings[`${k}_os`] || flagged.has(`${k}_od`) || flagged.has(`${k}_os`));
   const signedNote = [...(enc.notes ?? [])].reverse().find((n: any) => n.kind === "signed");
 
   return (
     <Shell wide crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b><span aria-hidden="true">›</span><span>Visit note</span></>}
-      right={WORKSPACE_ENABLED ? <a href={link(`/visit?id=${id}`)} data-testid="to-workspace" onClick={(e) => { if (open && (note ? !synced : !!transcript.trim()) && !confirm("Your latest words or edits are not saved yet. Leave and lose them?")) e.preventDefault(); }}>Use the new visit screen</a> : undefined}>
+      right={WORKSPACE_ENABLED ? <a href={link(`/visit?id=${id}`)} data-testid="to-workspace">Use the new visit screen</a> : undefined}>
       {/* A. Patient header: identity, status, allergies, alerts, technician measurements */}
       <div className="card banner">
         <div className="row between">
@@ -540,6 +547,7 @@ export default function Visit() {
               {dict.status === "loading" && <p className="muted">First use downloads the speech model (~80 MB), then it is cached. Keep talking; audio is kept while it loads.</p>}
               <textarea value={transcript} onChange={(e) => { if (!listening) tm.current.manual++; setTranscript(e.target.value); }} aria-label="Dictation"
                 placeholder="Speak naturally, e.g. Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
+              {more && !busy && <div className="alert warn" role="status" data-testid="more"><b>Not in this note yet:</b> “{more}” Press Re-structure to make the note again, or <button className="link" onClick={() => setTranscript(made)} data-testid="more-out">leave these words out</button></div>}
               {dict.partial && <p className="partial">{dict.partial}</p>}
               {busy && <p className="muted">{busy}</p>}
               {prov && !note && (
@@ -672,7 +680,7 @@ export default function Visit() {
 
       {note && open && (
         <div className="signbar">
-          <span className={openItems.length ? "warn" : "ok"}>{openItems.length ? `${openItems.length} item${openItems.length > 1 ? "s" : ""} to resolve (tick each one you have checked)` : note.problems.length ? note.problems[0] : "Ready to sign"}</span>
+          <span className={openItems.length ? "warn" : "ok"}>{more ? "You dictated more after this note was made: decide above" : openItems.length ? `${openItems.length} item${openItems.length > 1 ? "s" : ""} to resolve (tick each one you have checked)` : note.problems.length ? note.problems[0] : "Ready to sign"}</span>
           <button className="primary big" onClick={sign} disabled={!!busy || openItems.length > 0 || !!conflict}>Review &amp; Sign</button>
         </div>
       )}

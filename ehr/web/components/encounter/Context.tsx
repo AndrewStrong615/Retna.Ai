@@ -41,8 +41,12 @@ export function Context({ enc, wide, recalls, confirmLeave }: { enc: any; wide?:
       </section>}
       <div className="rest">
         {!last && <span className="muted">No signed visit before this one.</span>}
+        {/* a correction is never behind a press: without it this visit repeats the error */}
+        {ctx.previous.slice(1).flatMap((p: any) => (p.amendments ?? []).map((a: any) => <p key={p.encounter_id + a.at} data-testid="ctx-amended"><b>Visit of {dateWords(p.date_of_service)}, amended {dateWords(a.at)}:</b> {a.text}</p>))}
         {ctx.previous.length > 1 && <details><summary>Earlier visits</summary>
-          {ctx.previous.slice(1).map((p: any) => <div key={p.encounter_id} className="item"><b>{dateWords(p.date_of_service)}</b> {p.assessment_text} <span className="src">{p.provider}</span></div>)}</details>}
+          {ctx.previous.slice(1).map((p: any) => <div key={p.encounter_id} className="item"><b>{dateWords(p.date_of_service)}</b> {p.assessment_text} <span className="src">{p.provider}</span>
+            {p.plan_text && <div><b>Plan</b> {p.plan_text}</div>}
+            {(p.iop_od != null || p.iop_os != null) && <div>Pressure: <EyeB eye="OD" /> {p.iop_od ?? "–"} <EyeB eye="OS" /> {p.iop_os ?? "–"} mmHg</div>}</div>)}</details>}
         <a href={link(`/patient?id=${enc.patient_id}`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Open full chart</a></div>
     </section>
   );
