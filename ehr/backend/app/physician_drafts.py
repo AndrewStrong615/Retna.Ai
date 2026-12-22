@@ -18,7 +18,7 @@ from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, cds, deid, review_protocol, scribe
+from . import audit, auth, deid, review_protocol, said_risks, scribe
 from .main import app, conn_for
 
 DECISIONS = Literal["confirm", "correct", "remove"]
@@ -93,7 +93,7 @@ def review_state(conn, e, ai_row, content: dict, decisions: list[dict], working_
     on_file = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (e["encounter_id"],)).fetchone() or {}
     c = DraftContent(**content)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
-    stops = [a for a in cds.alerts(lists["allergies"], lists["problems"], [m.model_dump() for m in c.medications])
+    stops = [a for a in said_risks.alerts(lists, masked, [m.model_dump() for m in c.medications])
              if a["severity"] == "stop"]
     rv = review_protocol.evaluate(
         encounter_id=e["encounter_id"], source_version=ai_row["version"], working_revision=working_revision, ai=ai,

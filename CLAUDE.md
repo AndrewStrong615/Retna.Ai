@@ -652,6 +652,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   next visit", a line under "Plan:" with no verb, "performed without complication"). Kept apart from `coverage.py` on purpose: they can only ADD a question about something it did not ask about,
   never answer or take one back (two reviews found lost questions when they were mixed in). New wordings go there, as a whole clause opening. A replaced drug is "to be replaced", never "stopped".
   `diagnoses.py`: E11.9 "without complications" beside a dictated diabetic eye disease is asked about. `tests/test_silent_losses.py`.
+  Allergies said today (2026-12-22, `app/said_risks.py`): the drug checks read the chart only, so "Allergic to sulfa. Start acetazolamide" raised nothing. An allergy, asthma or COPD
+  anyone names at the visit and the chart lacks now counts in every drug check (draft, check-meds, working draft, sign, ambient); the chart is not changed, signing makes a technician task to record
+  the allergy. Call `said_risks.alerts(lists, masked transcript, meds)`, not `cds.alerts`, wherever a visit's drugs are checked. Known substances only (`KNOWN`). `tests/test_said_risks.py`.
   Under "Plan" (2026-12-22): a test or injection named only under a dictated "Plan:" heading, without a word that it was done, asks before it is billed
   (`scribe_review.in_plan`; it only adds questions). Order titles keep the heading on purpose: `order_issues` finds the sentence by it. `model.MEASURED` = the
   technician's numbers (vision without / with correction, pressure) shown above the exam and in the signed note.
