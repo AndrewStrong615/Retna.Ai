@@ -609,7 +609,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     return done(t);
   }
   // no demo claim is old enough to be overdue or stuck
-  const attention = (c: Row) => ["review", "rejected", "error", "denied"].includes(c.clearinghouse_status);
+  const attention = (c: Row) => !c.closed_at && ["review", "rejected", "error", "denied"].includes(c.clearinghouse_status);
   if (path === "/claims/count") return { attention: db.claims.filter((c) => !c.superseded_at && attention(c)).length };
   if (path === "/claims") {
     // The "billing worker" + pretend clearinghouse: a queued claim gets its 999 + 277CA a few seconds later.
@@ -621,7 +621,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       if (ok) e.status = "billed";
     }
     save(db);
-    return db.claims.filter((c) => !c.superseded_at).map((c) => { const e = enc(c.encounter_id); return { ...c, attention: attention(c), waiting_for_confirmation: unsigned(c), can_answer: role === "provider" && e.provider_id === me.sub && unsigned(c).length > 0, provider_name: "the physician", first_name: e.first_name, last_name: e.last_name, date_of_service: e.date_of_service }; });
+    return db.claims.filter((c) => !c.superseded_at).map((c) => { const e = enc(c.encounter_id); return { ...c, attention: attention(c), waiting_for_confirmation: c.closed_at ? [] : unsigned(c), can_answer: !c.closed_at && role === "provider" && e.provider_id === me.sub && unsigned(c).length > 0, provider_name: "the physician", first_name: e.first_name, last_name: e.last_name, date_of_service: e.date_of_service }; });
   }
   if (p[0] === "claims") {
     need(role, ...(p.length === 2 ? ["biller", "admin", "provider"] : p[2] === "answer" ? ["provider"] : ["biller", "admin"]));
@@ -631,7 +631,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (c.superseded_at) fail("this claim was already replaced by a corrected one; reload the list", 409);
     if (p[2] === "answer") {
       const pid = enc(c.encounter_id).patient_id, codes = unsigned(c);
-      if (c.clearinghouse_status !== "review" || !codes.length) fail("this claim changed or no longer waits for these codes; reload it", 409);
+      if (c.closed_at || c.clearinghouse_status !== "review" || !codes.length) fail("this claim changed or no longer waits for these codes; reload it", 409);
       if (body.supported) db.notes.push({ note_id: uid(), encounter_id: c.encounter_id, kind: "amendment", created_at: now(), content: { text: body.text, billing_codes: keys(c) },
         version: Math.max(0, ...db.notes.filter((n) => n.encounter_id === c.encounter_id).map((n) => n.version)) + 1 });
       c.status_detail = body.supported ? null : `Physician did not support ${codes.join(", ")}: ${body.text}`;
@@ -657,6 +657,13 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       if (waiting.length) task(db, pid, c.encounter_id, "clinical", ASK, null, "provider", null, `The corrected claim bills ${keys(n).join(", ")}. Signed or confirmed so far: ${vouched(n).join(", ")}. Biller's reason: ${body.reason}`);
       return done({ ...n, waiting_for_confirmation: waiting });
     }
+    if (p[2] === "close") {
+      if (c.closed_at || !["review", "rejected", "error", "denied"].includes(c.clearinghouse_status)) fail("this claim is already closed or replaced, is paid, or is still on its way; reload the list", 409);
+      Object.assign(c, { closed_at: now(), closed_reason: body.reason, closed_by_name: "demo biller" });
+      closeTasks();
+      return done(c);
+    }
+    if (c.closed_at) fail("this claim was closed; correct it to bill it again", 409);
     if (p[2] === "approve") {
       if (c.clearinghouse_status !== "review") fail("claim not waiting for review", 409);
       if (unsigned(c).length) fail(`waiting for the physician: ${unsigned(c).join(", ")} is not in the signed note's codes`, 409);
@@ -677,7 +684,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const med = t.length ? (t.length % 2 ? t[(t.length - 1) / 2] : (t[t.length / 2 - 1] + t[t.length / 2]) / 2) : null;
     const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
     const live = db.claims.filter((c) => !c.superseded_at);
-    const by: Row = {}; for (const c of live) by[c.clearinghouse_status] = (by[c.clearinghouse_status] ?? 0) + 1;
+    const by: Row = {}; for (const c of live) { const k = c.closed_at ? "closed" : c.clearinghouse_status; by[k] = (by[k] ?? 0) + 1; }
     return { days: 30, visits: { signed: s.length, timed: t.length, median_seconds: med, share_under_60s: avg(t.map((x) => +(x < 60))),
       mean_edits: avg(s.filter((e) => e.edits != null).map((e) => e.edits)), share_with_review_items: avg(s.map((e) => +((e.uncertain_count ?? 0) > 0))) },
       claims_by_status: Object.entries(by).map(([status, n]) => ({ status, n })), source: "browser-measured per visit",
