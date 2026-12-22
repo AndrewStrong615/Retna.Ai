@@ -66,7 +66,7 @@ POLICY = {
     ("GET", "/imaging/{study_id}"): CLIN,
     ("GET", "/imaging/unread"): {"provider"},
     ("POST", "/imaging/{study_id}/instances"): {"provider", "technician"},
-    ("POST", "/tasks/{task_id}/report"): {"frontdesk", "admin"},     # a referral's report (migration 026)
+    ("POST", "/tasks/{task_id}/report"): {"frontdesk", "technician", "admin"},     # what came back for a referral or an order
     ("POST", "/imaging/instances/{instance_id}/links"): CLIN,
     ("POST", "/imaging/instances/{instance_id}/remove"): {"provider", "admin"},
     ("GET", "/imaging/storage/cleanup"): {"admin"},                  # storage deletion queue (PR 72 review)

@@ -5,7 +5,7 @@ metadata, short-lived signed image links, removal and replacement. Routes:
   POST /patients/{patient_id}/imaging      new study (optionally for one of this patient's visits)     provider, technician
   GET  /imaging/{study_id}                 one study + the patient banner (viewer)                      view roles
   POST /imaging/{study_id}/instances       upload one file (raw body: DICOM, JPEG or PNG)               provider, technician
-  POST /tasks/{task_id}/report             a referral's report (raw body: PDF, JPEG or PNG), a page or file at a time  frontdesk, admin
+  POST /tasks/{task_id}/report             what came back for a referral or an order (raw body: PDF, JPEG or PNG), a page or file at a time  frontdesk, technician, admin
   POST /imaging/instances/{id}/links       signed links to view / download one image (IMAGING_LINK_SECONDS)  view roles
   GET  /imaging/content/{token}            the bytes, for a valid link of a still-open session          (the link)
   POST /imaging/instances/{id}/remove      entered in error: row kept, file deletion queued + tried      provider, admin
@@ -271,15 +271,16 @@ def create_study(patient_id: UUID, body: StudyIn, user=Depends(auth.require_role
 def unread(conn=conn_for):
     """Images no open visit will bring up: studies filed under the patient (taken after the visit was signed, or sent from
     outside) or of a visit that was signed without reading them, that have an image and no read, or whose read went out of
-    date. Oldest first; a study leaves only when a provider reviews it. Images of an open visit are reviewed in that visit."""
+    date. What came back for an urgent task first, then oldest first; a study leaves only when a provider reviews it.
+    Images of an open visit are reviewed in that visit."""
     rows = conn.execute(
         "SELECT s.study_id, s.patient_id, s.kind, s.eye, s.created_at, s.read_outdated_at, s.description, p.first_name, p.last_name, "
-        "(SELECT t.resolution FROM tasks t WHERE t.report_study_id = s.study_id LIMIT 1) AS note, "
-        "e.date_of_service AS signed_visit FROM imaging_studies s JOIN patients p USING (patient_id, clinic_id) "
-        "LEFT JOIN encounters e ON e.encounter_id = s.encounter_id "
+        "t.resolution AS note, coalesce(t.urgent, false) AS urgent, e.date_of_service AS signed_visit "
+        "FROM imaging_studies s JOIN patients p USING (patient_id, clinic_id) "
+        "LEFT JOIN tasks t ON t.report_study_id = s.study_id LEFT JOIN encounters e ON e.encounter_id = s.encounter_id "
         "WHERE (s.encounter_id IS NULL OR e.status IN ('signed', 'billed')) AND "
         "(s.read_outdated_at IS NOT NULL OR (s.read_revision IS NULL AND EXISTS (SELECT 1 FROM imaging_instances i "
-        "WHERE i.study_id = s.study_id AND i.status = 'stored'))) ORDER BY s.created_at").fetchall()
+        "WHERE i.study_id = s.study_id AND i.status = 'stored'))) ORDER BY urgent DESC, s.created_at").fetchall()
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "imaging_studies", rows, "study_id")
 
@@ -554,14 +555,15 @@ def _report(user, task_id, ctype, data):
     from psycopg.types.json import Jsonb
     with _db("report"), db.scoped(user["clinic"], user["sub"]) as conn:
         sweep(conn)
-        t = conn.execute("SELECT * FROM tasks WHERE task_id = %s AND kind = 'referral' AND status = 'open' FOR UPDATE", (task_id,)).fetchone()
+        t = conn.execute("SELECT * FROM tasks WHERE task_id = %s AND kind IN ('referral', 'order') AND status = 'open' AND (role = %s OR %s = 'admin') FOR UPDATE",
+                         (task_id, user["role"], user["role"])).fetchone()
         if not t:
-            raise HTTPException(409, "referral not found, or already closed")
+            raise HTTPException(409, "referral or order not found, not yours, or already closed")
         sid = t["report_study_id"]
         if not sid:
             sid = conn.execute("INSERT INTO imaging_studies (clinic_id, patient_id, kind, eye, description, provenance, created_by) VALUES "
                                "(current_clinic(), %s, 'outside_report', %s, %s, %s, %s) RETURNING study_id",
-                               (t["patient_id"], t["eye"] or "NA", t["title"], Jsonb({"created_via": "referral", "task_id": str(task_id),
+                               (t["patient_id"], t["eye"] or "NA", t["title"], Jsonb({"created_via": t["kind"], "task_id": str(task_id),
                                 "entered_by_role": user["role"]}), user["sub"])).fetchone()["study_id"]
             conn.execute("UPDATE tasks SET report_study_id = %s WHERE task_id = %s", (sid, task_id))
         else:
@@ -576,9 +578,10 @@ def _report(user, task_id, ctype, data):
 
 
 @router.post("/tasks/{task_id}/report", status_code=201)
-async def file_report(task_id: UUID, request: Request, user=Depends(auth.require_role("frontdesk", "admin"))):
-    """The report that came back for a referral, filed under its patient. The front desk may send it in but not open the
-    chart's images. It is on the physicians' unread list from now on; the referral itself is closed with /done."""
+async def file_report(task_id: UUID, request: Request, user=Depends(auth.require_role("frontdesk", "technician", "admin"))):
+    """The report that came back for a referral (front desk) or an order (technician: a blood test, an MRI), filed under its
+    patient. The front desk may send it in but not open the chart's images. It is on the physicians' unread list from now
+    on; the task itself is closed with /done."""
     try:
         ctype = request.headers.get("content-type", "").split(";")[0].strip().lower()
         return await run_in_threadpool(_report, user, task_id, ctype, await _body(request))
@@ -665,7 +668,7 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
     2. deletion from storage: tried right after the commit; file_deletion is 'done' only if the store confirmed
        every object, else 'pending' (retried by the worker until it succeeds; admins see the queue).
     A signed visit's images cannot be removed (the database refuses, also when signing races with this).
-    When the last page of a referral's report is removed (filed for the wrong patient, unreadable), the referral opens again:
+    When the last page of a referral's or order's report is removed (filed for the wrong patient, unreadable), that task opens again:
     its report is still missing."""
     try:
         with _db("remove"), db.scoped(user["clinic"], user["sub"]) as conn:
