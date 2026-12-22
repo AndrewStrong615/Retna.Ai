@@ -668,7 +668,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const standing = all.filter((x) => !cancelled(x) && x.frequency_code !== "8"), live = all.find((x) => !x.superseded_at)!;
     const paidOne = ["review", "rejected", "denied", "paid"].includes(live.clearinghouse_status) && !(live.frequency_code === "8" && live.clearinghouse_status === "review" && !live.closed_at)
       ? standing.find((x) => x.clearinghouse_status === "paid") : undefined;
-    if (p.length === 2) return { ...c, voidable: paidOne ? { payer_number: paidOne.payer_claim_number, paid_amount: paidOne.paid_amount } : null, waiting_for_confirmation: unsigned(c), confirmed_codes: vouched(c), claim_codes: keys(c), payer_number: cancelled(c) ? null : c.payer_claim_number ?? c.original_ref, cancelled: cancelled(c), payer_processed: standing.some((x) => x.paid_amount != null), auth_on_file: null, versions: all.map((x) => ({ ...x, cancelled: cancelled(x) })).reverse() };
+    if (p.length === 2) return { ...c, insurers: [], insurer_changed: false, voidable: paidOne ? [{ payer_id: null, payer_number: paidOne.payer_claim_number, paid_amount: paidOne.paid_amount }] : [], waiting_for_confirmation: unsigned(c), confirmed_codes: vouched(c), claim_codes: keys(c), payer_number: cancelled(c) ? null : c.payer_claim_number ?? c.original_ref, cancelled: cancelled(c), payer_processed: standing.some((x) => x.paid_amount != null), auth_on_file: null, versions: all.map((x) => ({ ...x, cancelled: cancelled(x) })).reverse() };
     if (c.superseded_at) fail("this claim was already replaced by a corrected one; reload the list", 409);
     if (p[2] === "answer") {
       const pid = enc(c.encounter_id).patient_id, codes = unsigned(c);

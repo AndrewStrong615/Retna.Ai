@@ -179,6 +179,21 @@ async function apiLogin(email) {
     await row.locator('button:has-text("Bill again")').click(); await page.waitForSelector('text=Bill this visit again');
     check(await back.count() === 0, 'a claim that was taken back cannot be taken back twice');
     await page.screenshot({ path: `${SHOTS}/claims_10_taken_back.png`, fullPage: true });
+
+    // the patient changed plans since: the biller says which one the visit belongs to, and the new one gets a new claim
+    await api(`/patients/${p.patient_id}`, { method: 'PATCH', token: prov, body: { insurance_payer_id: 'DEMO2', insurance_member_id: 'M22' } });
+    await page.reload(); await all(); await row.locator('button:has-text("Bill again")').click();
+    await page.waitForSelector("text=Which insurer covered this visit?");
+    await form.getByLabel('What was wrong').fill('DEMO2 covered this visit');
+    await form.locator('button:has-text("Save corrected claim")').click();
+    check(claims().length === 5, 'nothing is saved until an insurer is chosen');
+    await form.getByLabel('DEMO2').check();
+    await page.screenshot({ path: `${SHOTS}/claims_11_insurer.png`, fullPage: true });
+    await form.locator('button:has-text("Save corrected claim")').click(); await page.waitForSelector('text=Corrected claim saved');
+    await row.locator('button:has-text("Approve and submit")').click(); await page.waitForSelector('text=approve done');
+    work();
+    const ediB = fs.readFileSync(`${OUTBOX}/${claims()[5].claim_id}.837`, 'utf8');
+    check(claims()[4].payer_id === 'DEMO1' && ediB.includes('*PI*DEMO2~') && ediB.includes('*MI*M22~') && ediB.includes('*11:B:1*') && !ediB.includes('REF*F8'), 'the new insurer gets a new claim, without the old one\'s number');
     check(errs.length === 0, 'no page errors: ' + errs.join(' | '));
     console.log('PASS claims_real');
   } catch (x) {

@@ -33,7 +33,7 @@ def test_a_paid_claim_is_taken_back_and_the_visit_can_be_billed_again(env, h, tm
     pid, claim = paid
     pay(env, h, pid, 40)
     first = detail(env, h, claim["claim_id"])
-    assert first["voidable"]["payer_number"] == first["payer_claim_number"]
+    assert first["voidable"][0]["payer_number"] == first["payer_claim_number"]
     v = void(env, h, claim["claim_id"])
     assert v.status_code == 201 and v.json()["clearinghouse_status"] == "review" and v.json()["cpt_codes"] == claim["cpt_codes"], v.text
     v = v.json()
@@ -46,7 +46,7 @@ def test_a_paid_claim_is_taken_back_and_the_visit_can_be_billed_again(env, h, tm
     assert [t for t in tasks if t["title"] == "Patient may be due money back" and t["patient_id"] == pid and "40.00" in t["detail"]]
 
     done = detail(env, h, v["claim_id"])
-    assert (done["voidable"], done["payer_number"], done["payer_processed"]) == (None, None, False)
+    assert (done["voidable"], done["payer_number"], done["payer_processed"]) == ([], None, False)
     again = correct(env, h, v["claim_id"], **body_of(claim)).json()
     assert ref_and_frequency(send(env, h, again, tmp_path)) == ("1", None)                                 # a new bill, not a replacement
     assert remit(env, h, again["claim_id"]).status_code == 200
@@ -117,7 +117,7 @@ def test_only_the_named_payment_is_taken_back(env, h, tmp_path):
     assert remit(env, h, v["claim_id"]).status_code == 200
     one = detail(env, h, a["claim_id"])
     now = detail(env, h, v["claim_id"])
-    assert now["voidable"]["payer_number"] == now["payer_number"] == one["payer_claim_number"] and now["payer_processed"]
+    assert now["voidable"][0]["payer_number"] == now["payer_number"] == one["payer_claim_number"] and now["payer_processed"]
     assert [x["claim_id"] for x in account(env, h, pid)["visits"]] == [a["claim_id"]]
     again = correct(env, h, v["claim_id"], **body_of(a)).json()                            # no second original while one is paid
     assert (again["frequency_code"], again["original_ref"]) == ("7", one["payer_claim_number"])
@@ -125,7 +125,7 @@ def test_only_the_named_payment_is_taken_back(env, h, tmp_path):
     send(env, h, w, tmp_path)
     assert remit(env, h, w["claim_id"]).status_code == 200
     end = detail(env, h, w["claim_id"])
-    assert (end["voidable"], end["payer_number"], end["payer_processed"]) == (None, None, False) and not account(env, h, pid)["visits"]
+    assert (end["voidable"], end["payer_number"], end["payer_processed"]) == ([], None, False) and not account(env, h, pid)["visits"]
 
 
 def test_a_replaced_claim_is_cancelled_with_its_replacement(env, h, tmp_path, paid):
@@ -136,7 +136,7 @@ def test_a_replaced_claim_is_cancelled_with_its_replacement(env, h, tmp_path, pa
     v = void(env, h, b["claim_id"]).json()
     send(env, h, v, tmp_path)
     assert remit(env, h, v["claim_id"]).status_code == 200
-    assert detail(env, h, v["claim_id"])["voidable"] is None and not account(env, h, pid)["visits"]
+    assert detail(env, h, v["claim_id"])["voidable"] == [] and not account(env, h, pid)["visits"]
 
 
 def test_a_take_back_answered_late(env, h, tmp_path, paid):
@@ -164,7 +164,7 @@ def test_a_refused_take_back_is_followed_by_the_paid_claims_number(env, h, tmp_p
     assert remit(env, h, v["claim_id"]).json()["clearinghouse_status"] == "denied"
     assert "Payer refused to take a claim back" in open_titles(env, h, a)
     now = detail(env, h, v["claim_id"])
-    assert now["payer_number"] == now["voidable"]["payer_number"] == v["original_ref"] != "REFUSAL-1"
+    assert now["payer_number"] == now["voidable"][0]["payer_number"] == v["original_ref"] != "REFUSAL-1"
     c = correct(env, h, v["claim_id"], **body_of(a)).json()
     assert c["original_ref"] == v["original_ref"] and not [x for x in c["review_reasons"] if "last answer" in x]
 
@@ -181,7 +181,7 @@ def test_the_first_claim_is_cancelled_through_a_number_typed_in(env, h, tmp_path
     v = void(env, h, c["claim_id"]).json()
     send(env, h, v, tmp_path)
     assert remit(env, h, v["claim_id"]).status_code == 200
-    assert detail(env, h, v["claim_id"])["voidable"] is None and not account(env, h, pid)["visits"]
+    assert detail(env, h, v["claim_id"])["voidable"] == [] and not account(env, h, pid)["visits"]
     assert correct(env, h, v["claim_id"], **body_of(a)).json()["frequency_code"] == "1"
 
 
@@ -209,7 +209,7 @@ def test_a_second_payment_without_a_number_still_stands(env, h, tmp_path, monkey
     v = void(env, h, b["claim_id"]).json()
     send(env, h, v, tmp_path)
     assert remit(env, h, v["claim_id"]).status_code == 200
-    assert detail(env, h, v["claim_id"])["voidable"] == {"payer_number": None, "paid_amount": detail(env, h, a["claim_id"])["paid_amount"]}
+    assert detail(env, h, v["claim_id"])["voidable"] == [{"payer_id": "DEMO1", "payer_number": None, "paid_amount": detail(env, h, a["claim_id"])["paid_amount"]}]
 
 
 def test_a_late_refusal_says_the_payment_stands(env, h, tmp_path, paid, monkeypatch):
