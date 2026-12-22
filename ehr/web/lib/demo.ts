@@ -614,6 +614,13 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const ok = [...vouched(c)];
     return keys(c).filter((k) => { const i = ok.indexOf(k); if (i >= 0) ok.splice(i, 1); return i < 0; });
   };
+  if (path === "/tasks/overlooked") {   // as overlooked() in backend/app/main.py
+    need(role, "provider");
+    const from = (t: Row) => t.due_on ?? ymd(new Date(t.created_at));
+    const after = (t: Row) => (t.urgent ? 0 : t.kind === "rx" ? 3 : t.kind === "order" && !t.due_on && /\b(in|after) \S+ (months?|mos?|years?|yrs?)\b|\bnext visit\b/i.test(t.title) ? 180 : 14);
+    return db.tasks.filter((t) => t.status === "open" && t.role !== "provider" && ["order", "referral", "rx"].includes(t.kind) && from(t) < ymd(addDays(-after(t))))
+      .sort((a, b) => Number(b.urgent ?? false) - Number(a.urgent ?? false) || from(a).localeCompare(from(b))).map((t) => withName(db, t));
+  }
   if (path.startsWith("/tasks") && p.length === 1) {
     if (q.get("role") && q.get("role") !== role && role !== "admin") fail("you can only see your own role's queue", 403);
     return db.tasks.filter((t) => t.role === (q.get("role") ?? role) && t.status === (q.get("status") ?? "open"))

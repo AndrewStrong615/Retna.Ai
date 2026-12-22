@@ -1172,6 +1172,25 @@ def list_tasks(role: str | None = None, status: Literal["open", "done", "cancell
     return audit.read(conn, "tasks", rows, "task_id")
 
 
+# Days past the due date (or, without one, since signing) after which silence about a task is news. A guess to be tuned with a clinic.
+# An order that names a later time ("Repeat OCT in 6 months") has no due date, so it gets longer; it never falls off for good.
+OVERLOOKED = """CASE WHEN t.urgent THEN 0 WHEN t.kind = 'rx' THEN 3
+                     WHEN t.kind = 'order' AND t.due_on IS NULL AND t.title ~* '\\m(in|after) \\S+ (months?|mos?|years?|yrs?)\\M|\\mnext visit\\M' THEN 180 ELSE 14 END"""
+
+
+@app.get("/tasks/overlooked", dependencies=[Depends(auth.require_role("provider"))])
+def overlooked(conn=conn_for):
+    """Orders, referrals and prescriptions the staff have let pass without a word: physicians hear of one that is put on hold or not
+    done (task_done), but nothing happens when nobody touches it. Derived, no task rows: an item leaves the list as soon as the
+    staff record something (done, not done, or waiting with a new date)."""
+    rows = conn.execute("SELECT t.task_id, t.patient_id, t.kind, t.title, t.eye, t.role, t.urgent, t.due_on, t.created_at, t.detail, p.first_name, p.last_name "
+                        "FROM tasks t JOIN patients p USING (patient_id, clinic_id) WHERE t.status = 'open' AND t.role <> 'provider' "
+                        f"AND t.kind IN ('order', 'referral', 'rx') AND coalesce(t.due_on, t.created_at::date) + ({OVERLOOKED}) < current_date "
+                        "ORDER BY t.urgent DESC, coalesce(t.due_on, t.created_at::date), t.created_at").fetchall()
+    audit.read(conn, "patients", rows, "patient_id")
+    return audit.read(conn, "tasks", rows, "task_id")
+
+
 WAIT_DAYS, URGENT_WAIT_DAYS = 180, 7   # tasks/page.tsx and demo.ts have the same limits
 LONG_WAIT_DAYS = 90   # open this long and put off again: a physician hears of it
 

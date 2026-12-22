@@ -97,3 +97,33 @@ def test_the_time_in_the_plan_counts_from_the_visit(env, h):
     assert r.status_code == 200, r.text
     [t] = queue(env, h, "frontdesk", [pid])
     assert t["urgent"] is True and t["due_on"] == str(day[0]["date_of_service"])
+
+
+def test_a_physician_hears_when_nobody_touches_it(env, h):
+    c = env["client"]
+    eid, pid, body = referral(env, h, "Refer to cornea OD. Refer to retina OD today. Order OCT macula OU. Order visual field OU. Start latanoprost OD qhs.")
+    r = sign(c, h, eid, body)
+    assert r.status_code == 200, r.text
+    assert len(owner_rows(env, "UPDATE tasks SET title = 'Repeat visual field OU in 6 months' WHERE patient_id = %s AND title ILIKE '%%visual field%%' RETURNING task_id", pid)) == 1
+    seen = lambda: [t["title"] for t in c.get("/tasks/overlooked", headers=h["provider"]).json() if t["patient_id"] == pid]
+    late = lambda days: owner_rows(env, "UPDATE tasks SET created_at = now() - %s * interval '1 day', due_on = CASE WHEN urgent THEN current_date - %s END "
+                                        "WHERE patient_id = %s AND status = 'open' RETURNING task_id", days, days, pid)
+    assert len(late(0)) == 5 and seen() == []                  # today is still in time
+    late(1)
+    assert [t for t in seen() if "retina" in t] == seen() != []
+    late(4)
+    assert len(seen()) == 2 and "latanoprost" in seen()[1]     # the urgent one stays first
+    late(14)
+    assert len(seen()) == 2
+    late(15)
+    assert len(seen()) == 4 and not any("6 months" in t for t in seen())
+    late(181)
+    assert len(seen()) == 5
+    # any word from the staff takes it off: on hold until a day, and back again once that day passes in silence
+    [retina] = [t for t in c.get("/tasks", headers=h["frontdesk"]).json() if t["patient_id"] == pid and t["urgent"]]
+    r = c.post(f"/tasks/{retina['task_id']}/done", headers=h["frontdesk"], json={"outcome": "waiting", "resolution": "Called, slot tomorrow", "check_on": str(dt.date.today() + dt.timedelta(days=1))})
+    assert r.status_code == 200 and not any("retina" in t for t in seen())
+    owner_rows(env, "UPDATE tasks SET due_on = current_date - 1 WHERE task_id = %s RETURNING task_id", retina["task_id"])
+    assert any("retina" in t for t in seen())
+    assert c.post(f"/tasks/{retina['task_id']}/done", headers=h["frontdesk"], json={"outcome": "done", "resolution": "Dr. Lee: no tear"}).status_code == 200
+    assert not any("retina" in t for t in seen())
