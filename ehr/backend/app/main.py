@@ -1116,24 +1116,51 @@ def list_tasks(role: str | None = None, status: Literal["open", "done", "cancell
     if role and role != user["role"] and user["role"] != "admin":
         raise HTTPException(403, "you can only see your own role's queue")
     rows = conn.execute("SELECT t.*, p.first_name, p.last_name FROM tasks t LEFT JOIN patients p USING (patient_id, clinic_id) "
-                        "WHERE t.role = %s AND t.status = %s ORDER BY t.due_on NULLS LAST, t.created_at",
+                        "WHERE t.role = %s AND t.status = %s ORDER BY coalesce(t.due_on, t.created_at::date), t.created_at",
                         (role or user["role"], status)).fetchall()
     audit.read(conn, "patients", [r for r in rows if r["patient_id"]], "patient_id")
     return audit.read(conn, "tasks", rows, "task_id")
 
 
+WAIT_DAYS = 180   # tasks/page.tsx and demo.ts have the same limit
+
+
 class TaskDone(BaseModel):
-    resolution: str | None = Field(None, max_length=500)
+    model_config = ConfigDict(extra="forbid")
+    resolution: required_text(2, 500)
+    outcome: Literal["done", "waiting", "not-done"] = "done"
+    check_on: dt.date | None = None     # waiting only: when somebody must look again
 
 
 @app.post("/tasks/{task_id}/done")
-def task_done(task_id: UUID, body: TaskDone | None = None, user=Depends(auth.current_user), conn=conn_for):
-    """Close a task with what was done; it stays in the table (status 'done', who, when, how)."""
-    t = conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s "
-                     "WHERE task_id = %s AND status = 'open' AND (role = %s OR %s = 'admin') RETURNING *",
-                     (user["sub"], body and body.resolution, task_id, user["role"], user["role"])).fetchone()
+def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), conn=conn_for):
+    """Say what happened to a task. done / not-done close it (who, when and what stay on file); waiting (sent, booked, no
+    answer yet) keeps it open with the note and a date to look again. An order, referral or prescription that was not
+    done goes back to the physicians, and so does a clinical question (an overridden alert): nobody else would tell them."""
+    if (body.outcome == "waiting") != (body.check_on is not None):
+        raise HTTPException(422, "check_on goes with outcome 'waiting', and only with it")
+    # a day of slack: the clinic's today can be the server's yesterday; the limit stops a mistyped year hiding it for good
+    if body.check_on and not -1 <= (body.check_on - dt.date.today()).days <= WAIT_DAYS:
+        raise HTTPException(422, f"check_on must be from today to {WAIT_DAYS} days ahead")
+    said = " ".join(body.resolution.split())   # one line, so a note cannot look like somebody else's dated entry
+    mine = "WHERE task_id = %s AND status = 'open' AND (role = %s OR %s = 'admin') RETURNING *"
+    key = (task_id, user["role"], user["role"])
+    if body.outcome == "waiting":
+        t = conn.execute("UPDATE tasks SET due_on = %s, detail = concat_ws(E'\n', detail, concat(current_date, ' ', (SELECT "
+                         "full_name FROM users WHERE user_id = %s), ': ', %s::text)) " + mine,
+                         (body.check_on, user["sub"], said, *key)).fetchone()
+    else:
+        t = conn.execute("UPDATE tasks SET status = %s, done_at = now(), done_by = %s, resolution = %s " + mine,
+                         ("done" if body.outcome == "done" else "cancelled", user["sub"], said, *key)).fetchone()
     if not t:
         raise HTTPException(409, "task not found, not yours, or already done")
+    if body.outcome == "not-done" and t["kind"] in ("order", "referral", "rx", "clinical") and t["role"] != "provider":
+        who = conn.execute("SELECT (SELECT full_name FROM users WHERE user_id = %s) AS closer, (SELECT u.full_name FROM encounters "
+                           "e JOIN users u ON u.user_id = e.provider_id WHERE e.encounter_id = %s) AS physician",
+                           (user["sub"], t["encounter_id"])).fetchone()
+        _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"Not done: {t['title']}", t["eye"], "provider",
+              detail=f"{said} (closed by {who['closer']}" + (f"; visit of {who['physician']}" if who["physician"] else "") +
+                     ")\nDecide whether the patient needs something else.")
     return t
 
 

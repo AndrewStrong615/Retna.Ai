@@ -4,9 +4,9 @@ import { useState } from "react";
 import { api, errText } from "@/lib/api";
 import { day, EYE } from "./Shell";
 
-type Lists = { allergies: any[]; medications: any[]; problems: any[] };
+type Lists = { allergies: any[]; medications: any[]; problems?: any[] };   // problems: absent for the front desk
 
-export function ChartLists({ pid, lists, onChange, edit = true }: { pid: string; lists: Lists; onChange: () => void; edit?: boolean }) {
+export function ChartLists({ pid, lists, onChange, edit = true, canStop = true }: { pid: string; lists: Lists; onChange: () => void; edit?: boolean; canStop?: boolean }) {
   const [add, setAdd] = useState<"" | "allergies" | "medications" | "problems">("");
   const [v, setV] = useState<Record<string, string>>({});
   const [err, setErr] = useState("");
@@ -50,15 +50,15 @@ export function ChartLists({ pid, lists, onChange, edit = true }: { pid: string;
             <div key={m.med_id} className={"item" + (m.status === "stopped" ? " struck" : "")}>
               <b>{m.name}</b> {EYE(m.eye)} {m.sig} {src(m)}
               {m.erx_status === "not-sent" || m.erx_status === "failed" ? <span className="chip warn">not sent to pharmacy</span> : null}
-              {edit && m.status === "active" && <button className="link" onClick={() => stop(m.med_id)}>Stop</button>}
+              {edit && canStop && m.status === "active" && <button className="link" onClick={() => stop(m.med_id)}>Stop</button>}
             </div>))}
       </section>
-      <section>
+      {lists.problems && <section>
         {head("problems", "Problems / diagnoses")}
         {add === "problems" && form("Problem", "ICD-10 (optional)", true)}
         {lists.problems.length === 0 ? <p className="muted">None recorded.</p> :
           lists.problems.map((p) => <div key={p.problem_id} className="item">{p.description} {EYE(p.eye)} <span className="muted">{p.code}</span> {src(p)}</div>)}
-      </section>
+      </section>}
     </div>
   );
 }

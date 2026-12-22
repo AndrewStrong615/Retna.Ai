@@ -1,0 +1,84 @@
+// Real-stack check of the Tasks page: a referral from a signed plan is sent, waited for, and in the end not done; the
+// physicians are told and the chart shows it. Reads PostgreSQL after each step. Run with e2e/real_stack.sh. Synthetic only.
+const { chromium } = require('playwright');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const fs = require('fs');
+const { freshCode } = require('./totp');
+const WEB = process.env.E2E_WEB || 'http://localhost:3000';
+const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
+const SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
+const PASSWORD = 'demo-password-1234';   // seed.DEMO_PASSWORD (synthetic accounts)
+fs.mkdirSync(SHOTS, { recursive: true });
+const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); console.log('ok  ' + msg); };
+const sql = (q) => JSON.parse(execFileSync('psql', [OWNER, '-At', '-v', 'ON_ERROR_STOP=1', '-c', `SELECT coalesce(json_agg(t), '[]') FROM (${q}) t`], { encoding: 'utf8' }));
+async function api(path, token, body) {
+  const r = await fetch(WEB + '/api' + path, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body && JSON.stringify(body) });
+  const t = await r.text();
+  if (!r.ok) throw new Error(`${path} -> ${r.status} ${t}`);
+  return JSON.parse(t);
+}
+async function login(email) {   // secret read from the test database: another script may have enrolled the account
+  const r = await api('/auth/login', null, { email, password: PASSWORD });
+  if (!r.mfa_enrolled) await api('/auth/mfa/enroll', r.pending_token, {});
+  const { mfa_secret } = sql(`SELECT mfa_secret FROM users WHERE email = '${email}'`)[0];
+  const verify = async () => (await api('/auth/mfa/verify', r.pending_token, { code: await freshCode(mfa_secret) })).access_token;
+  return [await verify().catch(verify), mfa_secret];   // the script before may have used this 30-second code: then the next one
+}
+
+(async () => {
+  const [prov] = await login('provider@demo.example');
+  const [desk, secret] = await login('frontdesk@demo.example');
+  const last = 'Referral' + crypto.randomBytes(3).toString('hex');
+  const p = await api('/patients?confirm_new=true', desk, { first_name: 'Test', last_name: last, dob: '1955-03-04', phone: '214-555-0143', insurance_payer_id: 'DEMO1', insurance_member_id: 'M1' });
+  const e = await api('/encounters', prov, { patient_id: p.patient_id });
+  const n = await api(`/encounters/${e.encounter_id}/process`, prov, { transcript: 'Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: return 4 weeks. Refer to retina OD.' });
+  await api(`/encounters/${e.encounter_id}/sign`, prov, Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])));
+  const state = () => sql(`SELECT status, due_on, detail, resolution FROM tasks WHERE patient_id = '${p.patient_id}' AND kind = 'referral'`)[0];
+
+  const browser = await chromium.launch();
+  const page = await (await browser.newContext({ viewport: { width: 1366, height: 900 } })).newPage();
+  const errs = [];
+  page.on('pageerror', (x) => errs.push(x.message));
+  try {
+    await page.goto(WEB + '/');
+    await page.fill('input[autocomplete=username]', 'frontdesk@demo.example');
+    await page.fill('input[type=password]', PASSWORD);
+    await page.click('button:has-text("Continue")');
+    await page.fill('input[autocomplete=one-time-code]', await freshCode(secret));
+    await page.click('button:has-text("Sign in")');
+    await page.waitForURL(/schedule/);
+    await page.goto(WEB + '/tasks');
+    const row = page.locator('.li', { hasText: last }).filter({ hasText: 'retina' });
+    await row.getByRole('button', { name: /^Done…/ }).click();
+    await row.getByRole('button', { name: 'Mark done' }).click();
+    check(state().status === 'open', 'nothing written: the referral is not closed');
+
+    await row.getByRole('button', { name: /^Waiting…/ }).click();
+    await row.getByLabel('What are you waiting for?').fill('Faxed to Dr. Lee');
+    await page.screenshot({ path: `${SHOTS}/tasks_1_waiting.png` });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.screenshot({ path: `${SHOTS}/tasks_2_phone.png` });
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'fits a phone');
+    await page.setViewportSize({ width: 1366, height: 900 });
+    await row.getByRole('button', { name: 'Keep waiting' }).click();
+    await row.getByText('Faxed to Dr. Lee').waitFor();
+    check(state().status === 'open' && state().due_on && state().detail.includes('Faxed to Dr. Lee'), 'sent: still open, with a date to check again');
+
+    check((await api('/patients/' + p.patient_id, prov)).tasks.some((t) => t.detail?.includes('Faxed to Dr. Lee')), "the wait is in the physicians' chart");
+    await row.getByRole('button', { name: /^Not done…/ }).click();
+    await row.getByLabel('Why was it not done?').fill('Patient declined');
+    await row.getByRole('button', { name: 'Mark not done' }).click();
+    await row.waitFor({ state: 'detached' });
+    check(state().status === 'cancelled' && state().resolution === 'Patient declined', 'closed as not done, with the reason');
+    check((await api('/tasks', prov)).some((t) => t.patient_id === p.patient_id && t.title.startsWith('Not done') && t.detail.includes('Patient declined')), 'the physicians have a task saying so');
+
+    await page.goto(WEB + '/patient?id=' + p.patient_id);
+    await page.getByText('Patient declined').waitFor();
+    const chart = await page.locator('main').innerText();
+    check(!chart.includes('Problems / diagnoses') && chart.includes('Faxed to Dr. Lee') && chart.includes("Your role does not see this patient's notes, problems, imaging, claims."), "the front desk's chart opens and says what it leaves out");
+    await page.screenshot({ path: `${SHOTS}/tasks_3_chart.png` });
+    check(errs.length === 0, 'no page errors ' + errs.join('; '));
+    console.log('PASS');
+  } catch (x) { await page.screenshot({ path: `${SHOTS}/tasks_fail.png`, fullPage: true }); throw x; } finally { await browser.close(); }
+})().catch((x) => { console.error(x); process.exit(1); });
