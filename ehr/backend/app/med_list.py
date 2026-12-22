@@ -1,34 +1,53 @@
 """The patient's medication list, kept right by a signed visit.
 
-changes() compares the prescriptions of a note with the list: the same drug with new directions, strength or eye REPLACES the
-line on the list (the old one stays as history), so "timolol twice a day" never stands beside, or hides behind, "timolol once a
-day". What the note does not say (a strength, an eye, directions in "continue latanoprost") is kept from the list.
-stops() finds what the plan's words may stop. Words cannot prove an instruction stood ("stop timolol if it stings"), so it only
-asks: the physician answers in the signing dialog (POST /encounters/{id}/medication-list), and what nobody answered becomes a task.
-Both are pure functions, used by the preview and by /sign alike, so the dialog shows exactly what signing does.
+Words cannot prove that two lines are one drug, or that an instruction to stop stood. So signing does by itself only what is certain:
+changes(): a prescription that says nothing new changes nothing; new directions for the ONE line of the same drug, form and eye replace it
+(the old line stays as history); every other prescription is added as signed. It never drops one, and never takes a line off on a guess.
+questions(): older lines a new prescription may replace (another brand, form or strength, one eye of two, a combination), and lines the plan
+may stop. The physician answers in the signing dialog (POST /encounters/{id}/medication-list); what nobody answered becomes a task.
+Pure functions, used by the preview and by /sign alike, so the dialog shows exactly what signing does.
 """
 import re
 
 from . import cds
 from . import scribe_review as sr
 
-# Words that do not make it another drug: salts, and the plain word for an eye drop. "Ointment", "gel", "XE" do.
-_FILLER = {"ophthalmic", "ophth", "solution", "suspension", "soln", "susp", "drop", "drops", "eye", "eyedrops", "gtt", "gtts", "generic", "pf", "p", "preservative",
-           "free", "maleate", "acetate", "hydrochloride", "hcl", "tartrate", "sodium", "etabonate", "tromethamine", "and", "the"}
+# Words that do not make it another product: salts and plain words for an eye drop.
+_FILLER = {"ophthalmic", "ophth", "solution", "suspension", "soln", "susp", "drop", "drops", "eye", "eyedrops", "gtt", "gtts", "generic", "maleate", "acetate",
+           "hydrochloride", "hcl", "tartrate", "sodium", "etabonate", "tromethamine", "and", "the", "mg", "mcg", "ml", "percent", "unit", "units"}
+# Words for a form: another product, but the same drug.
+_FORM = {"ointment", "oint", "gel", "xe", "er", "xr", "sr", "la", "tablet", "tablets", "tab", "tabs", "capsule", "capsules", "cap", "caps", "pill", "pills", "oral", "po", "cream",
+         "inhaler", "spray", "injection", "pf", "p", "preservative", "free", "forte", "mild", "emulsion", "liquid", "extended", "release", "sm", "ls", "z", "day"}
+# Brand and generic are the same product: one may replace the other in the list without a question. cds.BRANDS is wider (made for allergies:
+# Vyzulta contains latanoprost and is not latanoprost), so it only says which drugs are RELATED.
+_SAME_PRODUCT = {"diamox", "neptazane", "trusopt", "azopt", "cosopt", "simbrinza", "timoptic", "combigan", "vigamox", "ocuflox", "ciloxan", "besivance", "xalatan",
+                 "rhopressa", "pred forte", "durezol", "tobradex", "polytrim", "rocklatan", "maxitrol", "zylet", "xiidra"}
+_RELATED = {**cds.BRANDS, "pred mild": "prednisolone", "omnipred": "prednisolone", "iyuzeh": "latanoprost", "xelpros": "latanoprost", "zioptan": "tafluprost", "alrex": "loteprednol",
+            "inveltys": "loteprednol", "eysuvis": "loteprednol", "fml": "fluorometholone", "flarex": "fluorometholone", "maxidex": "dexamethasone", "tobrex": "tobramycin",
+            "acular": "ketorolac", "acuvail": "ketorolac", "prolensa": "bromfenac", "bromday": "bromfenac", "ilevro": "nepafenac", "nevanac": "nepafenac"}
 _VAGUE = {"as", "directed", "not", "stated", "continue", "continued", "continuing", "unchanged", "same", "before", "current", "no", "change", "prescribed",
           "directions", "dose", "regimen", "at", "drop", "drops", "in", "to", "the", "each", "both", "eye", "eyes", "right", "left", "od", "os", "ou", "instill", "use", "take", "per", "and", "of", "a", "day"}
 
 
-def _clean(name: str) -> str:
-    return " ".join(w for w in re.findall(r"[a-z0-9']+", sr.CONC.sub(" ", name.lower())) if w not in _FILLER and not re.fullmatch(r"[\d.]+", w))
+def _words(name: str, brands: dict) -> frozenset:
+    n = " ".join(re.findall(r"[a-z0-9.']+", name.lower()))
+    for brand in sorted(brands, key=len, reverse=True):
+        n = re.sub(rf"\b{re.escape(brand)}\b", brands[brand], n)
+    return frozenset(w for w in re.findall(r"[a-z0-9']+", re.sub(r"\b\d+(?:\.\d+)?(?:mg|mcg|ml)?\b|(?<!\w)\.\d+", " ", n)) if w not in _FILLER)
 
 
-def drug(name: str) -> frozenset:
-    """What the drug is, whatever it is called: "Xalatan", "latanoprost 0.005%" and "Latanoprost drops" are one."""
-    n = _clean(name)
-    for brand, generic in cds.BRANDS.items():
-        n = re.sub(rf"\b{re.escape(brand)}\b", generic, n)
-    return frozenset(n.split()) or frozenset([name.lower().strip()])
+def product(name: str) -> frozenset:
+    """Drug and form, whatever it is called: "Xalatan", "latanoprost 0.005%" and "Latanoprost drops" are one; an ointment is another."""
+    return _words(name, {b: g for b, g in cds.BRANDS.items() if b in _SAME_PRODUCT}) or frozenset([name.lower().strip()])
+
+
+def drugs(name: str) -> frozenset:
+    """What it contains, forms left out: enough to ask about, never enough to act on."""
+    return _words(name, _RELATED) - _FORM or frozenset([name.lower().strip()])
+
+
+def _numbers(text: str | None) -> set[float]:
+    return {float(x) for x in re.findall(r"(?<![\w.])(?:\d+(?:\.\d+)?|\.\d+)(?=\s*%|\s*[a-z]|\W|$)", (text or "").lower())}
 
 
 def _directions(sig: str | None):
@@ -37,126 +56,171 @@ def _directions(sig: str | None):
     return sr.sig_tokens(s), frozenset(w for w in re.findall(r"[a-z0-9]+", sr.FREQ.sub(" ", s.lower())) if w not in _VAGUE)
 
 
-def _same_directions(old: str | None, new: str | None) -> bool:
-    (ot, ow), (nt, nw) = _directions(old), _directions(new)
+def _get(m, k):
+    return m.get(k) if isinstance(m, dict) else getattr(m, k)
+
+
+def _kind(m) -> str | None:
+    """"eye" or "body" (a tablet, an inhaler): cyclosporine 100 mg is not Restasis."""
+    text = f"{_get(m, 'name')} {_get(m, 'sig') or ''}".lower()
+    if _get(m, "eye") != "NA":
+        return "eye"
+    if re.search(r"(?:\b|\d)(?:mg(?!\s*/\s*ml)|mcg)\b|\b(?:oral\w*|po|by mouth|tab(?:let)?s?|cap(?:sule)?s?|pills?|inhaler|puffs?|injection)\b", text):
+        return "body"
+    return "eye" if re.search(r"%|\b(?:drops?|gtts?|ophth\w*|eye\w*)\b", text) else None
+
+
+def _elsewhere(a, b) -> bool:
+    return None not in (_kind(a), _kind(b)) and _kind(a) != _kind(b)
+
+
+def _nothing_new(row, m) -> bool:
+    """The prescription says nothing the line does not say (its eye is compared by the caller)."""
+    (ot, ow), (nt, nw) = _directions(_get(row, "sig")), _directions(_get(m, "sig"))
+    if product(_get(row, "name")) != product(_get(m, "name")) or _elsewhere(row, m) or not _numbers(_get(m, "name")) <= _numbers(_get(row, "name")):
+        return False
     if not nt and not nw:
-        return True                                              # "continue latanoprost" says nothing new
+        return True                                              # "continue latanoprost"
+    if _kind(row) == "body" and _kind(m) is None:
+        return False                                             # a tablet on the list, a drop without its eye in the note?
     return ow == nw and ot ^ nt <= {"1drop"}
 
 
-def _same(row: dict, m) -> bool:
-    a, b = sr.concentrations(row["name"]), sr.concentrations(m.name)
-    return _same_directions(row["sig"], m.sig) and not (a and b and a != b)
-
-
 def label(m) -> str:
-    g = m.get if isinstance(m, dict) else lambda k: getattr(m, k)
-    return " ".join(x for x in (g("name"), g("eye"), g("sig")) if x and x != "NA")
+    return " ".join(x for x in (_get(m, "name"), _get(m, "eye"), _get(m, "sig")) if x and x != "NA")
 
 
-def _line(row: dict, m, eye: str) -> dict:
-    """The new line on the list: as signed; a strength or directions the note leaves out are the list's."""
-    toks, words = _directions(m.sig)
-    return {"name": m.name if sr.concentrations(m.name) or not sr.concentrations(row["name"]) else row["name"], "eye": eye,
-            "sig": m.sig if toks or words or not row["sig"] else row["sig"]}
+def _line(m, row=None) -> dict:
+    """The line as signed. Only a strength the note leaves out altogether is taken from the line it replaces."""
+    keep = row and not _numbers(m.name) and not any(re.search(r"\d", w) for w in _directions(m.sig)[1])
+    return {"name": row["name"] if keep else m.name, "eye": m.eye, "sig": m.sig}
+
+
+def _same_eye(a: str, b: str) -> bool:
+    return {a, b} != {"OD", "OS"}
 
 
 def changes(active: list[dict], meds: list) -> list[dict]:
-    """What signing these prescriptions does to the list, in order. Each: {"do": "add" | "replace" | "eye" | "ask", "line": the new line,
-    "old": the lines it replaces, "other": a line that goes on for the other eye, or None}. A drug that simply continues is not listed.
-    "eye": the list did not say which eye, now it does (nothing new for the pharmacy)."""
-    rows, out, fresh, covered = [dict(r) for r in active], [], [], {}
-    for m in meds:
-        if any(drug(f["name"]) == drug(m.name) and f["eye"] == m.eye and _same(f, m) for f in fresh):
-            continue                                             # the same prescription twice in one note
-        mine = [r for r in rows if drug(r["name"]) == drug(m.name) and not (sr.routes(r["name"]) and sr.routes(m.name) and not sr.routes(r["name"]) & sr.routes(m.name))]
-        eye = m.eye
-        if eye == "NA" and len({r["eye"] for r in mine}) == 1:
-            eye = mine[0]["eye"]                                 # the note names no eye: the list does
-        exact = [r for r in mine if r["eye"] == eye]
-        if any(_same(r, m) for r in exact):
-            continue
-        both = [r for r in mine if r["eye"] == "OU"] if eye in ("OD", "OS") and not exact else []
-        if both and any(_same(r, m) for r in both):              # the list says both eyes, the note only this one
-            covered.setdefault(both[0]["med_id"], (both[0], m, set()))[2].add(eye)
-            continue
-        single = [r for r in mine if r["eye"] in ("OD", "OS")] if eye == "OU" else []
-        none = [r for r in mine if r["eye"] == "NA"] if eye != "NA" and not exact else []
-        old = [r for r in exact + both + single + none]
-        if eye == "NA" and not exact:
-            old = []                                             # several eyes on the list, none in the note: not ours to guess
-        if not old:
-            line = {"name": m.name, "eye": eye, "sig": m.sig}
-            out.append({"do": "add", "line": line, "old": [], "other": None})
-            fresh.append(line)
-            continue
-        line = _line(old[0], m, eye)
-        other = {**both[0], "eye": "OS" if eye == "OD" else "OD", "split_from": both[0]["med_id"]} if both else None
-        filled = not exact and not both and not single and all(_same(r, m) and not r.get("encounter_id") for r in none)   # typed at intake: no prescription of ours
-        for c in out:
-            if any(c["other"] is r for r in old):
-                c["other"] = None                                # the other eye got its own new line right after
-        out.append({"do": "eye" if filled else "replace", "line": line, "old": old, "other": other})
-        rows = [r for r in rows if r not in old] + ([other] if other else [])
-        fresh.append(line)
-    out += [{"do": "ask", "line": {"name": m.name, "eye": next(iter(eyes)), "sig": m.sig}, "old": [r], "other": None}
-            for r, m, eyes in covered.values() if len(eyes) == 1 and r in rows]
+    """What signing does with these prescriptions, in order: [{"line": the new line, "old": the line it replaces or None}].
+    A prescription that continues a line as it is, is not in it. See continued()."""
+    kept, out = continued(active, meds), []
+    for i, m in enumerate(meds):
+        if i in kept or any(c["line"]["eye"] == m.eye and product(c["line"]["name"]) == product(m.name) and _numbers(c["line"]["name"]) == _numbers(m.name)
+                            and _directions(c["line"]["sig"]) == _directions(m.sig) for c in out):
+            continue                                             # as before, or the same prescription twice in one note
+        rows = [r for r in active if drugs(r["name"]) & drugs(m.name)]
+        alone = len(rows) == 1 and sum(bool(drugs(x.name) & drugs(m.name)) for x in meds) == 1   # a taper, two strengths, a combination: asked
+        sure = alone and rows[0]["eye"] == m.eye and product(rows[0]["name"]) == product(m.name) and _kind(rows[0]) == _kind(m)
+        out.append({"line": _line(m, rows[0] if sure else None), "old": rows[0] if sure else None})
     return out
 
 
-_STOP = r"(?:stop(?:s|ped|ping)?|discontinu\w*|d/?c(?:'?d)?|hold(?:ing)?|held|quit|taper(?:ed|ing)? off|wean(?:ed)? off|(?:come|came|coming|go|get|take \w+|taken) off|off(?: of)?|" \
-        r"no longer(?: \w+)?|finish(?:ed)?|instead of|in place of|rather than|cease|avoid|drop(?= the))"
-_AFTER = r"(?:(?:is|was|has been|should be|to be|can be|will be|be|now|both)\s+)*(?:stopped|discontinued|on hold|held|d/?c'?d|finished|no longer)"
-_SWAP = re.compile(r"\b(?:switch\w*|chang\w*|replac\w*|swap\w*|substitut\w*|transition\w*|convert\w*)\b", re.I)
-_KEEP = re.compile(rf"\b(?:don'?t|do not|never|not|without|cannot|can'?t|no need to)\s+(?:\w+\s+){{0,2}}{_STOP}\b", re.I)
-_ALL = re.compile(rf"\b{_STOP}\b[^.;\n]*\b(?:drops|medications?|meds|drugs|both|all|everything)\b", re.I)
+def continued(active: list[dict], meds: list) -> dict[int, list[dict]]:
+    """Prescriptions (by position) that say nothing new, with the lines they continue."""
+    out = {}
+    for i, m in enumerate(meds):
+        same = [r for r in active if _nothing_new(r, m)]
+        by_eye = {r["eye"]: r for r in same}
+        related = [r for r in active if drugs(r["name"]) & drugs(m.name)]
+        if m.eye in by_eye:
+            out[i] = [by_eye[m.eye]]
+        elif m.eye == "NA" and len(same) == 1 == len(related):
+            out[i] = same                                        # the note names no eye, the list does
+        elif m.eye == "OU" and {"OD", "OS"} <= set(by_eye):
+            out[i] = [by_eye["OD"], by_eye["OS"]]
+        elif m.eye in ("OD", "OS") and "OU" in by_eye and any({x.eye, m.eye} == {"OD", "OS"} and _nothing_new(by_eye["OU"], x) for x in meds):
+            out[i] = [by_eye["OU"]]                              # both eyes, written as two lines
+    return out
+
+
+_STOP = r"(?:stop(?:s|ped|ping)?|discontinu\w*|d/?c(?:'?d)?|hold(?:ing)?|held|quit|cease\w*|paus\w+|suspend\w*|with(?:hold|held|draw|drawn)\w*|remov\w+|avoid|taper\w* off|wean\w* off|" \
+        r"off|no longer|no more|finish(?:ed)?|instead of|in place of|in lieu of|rather than|drop(?= (?:the|her|his)\b))"
+_KEEP = r"(?:continu\w*|keep\w*|start\w*|begin\w*|add(?:ed|ing)?|resum\w*|restart\w*|maintain\w*|refill\w*|renew\w*|stay\w*|remain\w*|increas\w*|decreas\w*|reduc\w*)"
+_SWAP = r"(?:switch\w*|chang\w*|replac\w*|swap\w*|substitut\w*|transition\w*|convert\w*|cut)"
+_VERB = re.compile(rf"\b(?:(?P<stop>{_STOP})|(?P<keep>{_KEEP})|(?P<swap>{_SWAP}))(?!\w)", re.I)
+_NEVER = re.compile(rf"\b(?:don'?t|do not|never|not to|not|cannot|can'?t|no need to|should not|without)\s+(?:(?:to|yet|just|abruptly|suddenly|ever)\s+)*{_STOP}(?!\w)", re.I)
+_ALONE = re.compile(r"\s*(?:$|[,:.)(-]|(?:it|this|that|them|these|both|now|today|after|on|in|until|if|for|because|by|at|when|as|due|and|or|since|last|yesterday|tomorrow|altogether|completely)\b)", re.I)
+_IT = re.compile(rf"\b{_STOP}\s*(?:$|[,:]|(?:it|this|that|them|these|both(?! eyes?))\b)", re.I)
+_ALL = re.compile(rf"\b{_STOP}\b[^\n]*?\b(?:all|everything|every (?:drop|med\w*|drug))\b|\b{_STOP}\s+(?:(?:the|her|his|their|both|these|those|\w+ing)\s+)*(?:drops|medications?|meds|drugs)\b", re.I)
+_EXCEPT = re.compile(r"\b(?:except|but|other than|apart from|besides|aside from)\b", re.I)
+_TO = re.compile(r"\b(?:to|with|for|by|over)\b", re.I)
 _SENTENCE = re.compile(r"[;\n]|\.(?!\d)")
 
 
-def _names(row: dict) -> re.Pattern:
-    key, own = drug(row["name"]), _clean(row["name"])
-    names = {own, *(b for b in cds.BRANDS if drug(b) == key), *(g for g in cds.BRANDS.values() if frozenset(_clean(g).split()) == key)}
-    if len(key) == 1:
-        names |= key
+def _pattern(names) -> re.Pattern:
     return re.compile(r"(?<![\w/-])(?:" + "|".join(r"[\s/-]+(?:and\s+)?".join(map(re.escape, n.split())) for n in sorted(names, key=len, reverse=True) if n) + r")(?!\w|[/-][a-z])", re.I)
 
 
-def stops(active: list[dict], text: str | None, meds: list = ()) -> list[dict]:
-    """Lines of the list the plan may stop: [{"row", "quote", "eye"}]. eye: the one eye the sentence names when the line is for both, else None
-    (the whole line). Asks too often rather than too seldom; a drug the note prescribes is not asked about (changes() has it)."""
-    out, given = [], {drug(m.name) for m in meds}
-    rows = [(r, _names(r)) for r in active]
+def _spoken(row: dict) -> tuple[re.Pattern, re.Pattern]:
+    """(the ways this line is called, any single word of it)."""
+    has, plain = drugs(row["name"]), " ".join(w for w in re.findall(r"[a-z']+", row["name"].lower()) if w not in _FILLER | _FORM)
+    names = {plain or row["name"].lower(), *(b for b in _RELATED if drugs(b) == has), *(g for g in _RELATED.values() if frozenset(g.split()) == has), *(has if len(has) == 1 else ())}
+    return _pattern(names), _pattern({w for w in has | set(plain.split()) if len(w) > 3} or names)
+
+
+def _new_drug(after: str) -> bool:
+    """"to Cosopt" names something; "to twice a day", "to 0.5%" are directions."""
+    return any(re.search("[a-z]{3}", w) for w in _directions(sr.CONC.sub(" ", after))[1])
+
+
+def _stopped(s: str, start: int, end: int) -> bool:
+    """Does this sentence stop, or swap away, the drug named at start:end? The verb nearest before it decides, else the one after it."""
+    verb = ([*_VERB.finditer(s, 0, start)] or [None])[-1]
+    nxt = _VERB.search(s, end)
+    rest = s[end:]
+    if verb and verb["stop"]:
+        return True
+    if verb and verb["swap"]:
+        between, to = s[verb.end():start], _TO.search(rest)
+        if re.search(r"\bfor\b", between) or not _TO.search(between) and (not to or _new_drug(rest[to.end():])):
+            return True
+    if nxt and nxt["stop"]:
+        return bool(_ALONE.match(s[nxt.end():]))
+    return bool(nxt and nxt["swap"] and (to := _TO.search(s, nxt.end())) and _new_drug(s[to.end():]))
+
+
+def stops(active: list[dict], text: str | None) -> list[dict]:
+    """Lines of the list the plan may stop: [{"row", "quote"}]. Asks too often rather than too seldom; which eye is for the physician to say."""
+    out, before = [], ("", set())
+    rows = [(r, *_spoken(r)) for r in active]
     for sentence in _SENTENCE.split(text or ""):
-        s = _KEEP.sub(" ", sentence)                             # "don't stop the latanoprost"
-        if not re.search(rf"\b{_STOP}\b|{_AFTER}", s, re.I) and not _SWAP.search(s):
-            continue
-        named = [(r, rx) for r, rx in rows if rx.search(s)]
-        hit = []
-        for r, rx in named:
-            n = f"(?:{rx.pattern})"
-            swap = _SWAP.search(s) and re.search(rf"{_SWAP.pattern}.*?{n}.*?\b(?:to|with|for|by)\b", s, re.I)
-            if swap:                                             # "change timolol to twice a day" stops nothing; "... to Cosopt" does
-                after = re.split(r"\b(?:to|with|for|by)\b", s[swap.start():], maxsplit=1, flags=re.I)[-1]
-                swap = not (_directions(after)[0] or sr.concentrations(after)) or any(x.search(after) for q, x in rows if q is not r) \
-                    or any(re.search(rf"\b{re.escape(w)}\b", after, re.I) for b, g in cds.BRANDS.items() if drug(b) != drug(r["name"]) for w in (b, *g.split()))
-            if swap or re.search(rf"\b{_STOP}\b.*?{n}|{n}.*?\b{_AFTER}\b", s, re.I):
-                hit.append(r)
-        if not named and _ALL.search(s):                         # "stop all drops"
-            hit = [r for r, _ in rows]
+        s = _NEVER.sub(" continue ", sentence)
+        spans = {r["med_id"]: [m.span() for m in rx.finditer(s)] for r, rx, _ in rows}
+        taken = [x for v in spans.values() for x in v]
+        for r, _, word in rows:                                  # "stop tears", "stop timolol" when only the combination is on the list
+            spans[r["med_id"]] = spans[r["med_id"]] or [m.span() for m in word.finditer(s) if not any(a <= m.start() and m.end() <= b for a, b in taken)]
+        hit, quote = {k for k, v in spans.items() if any(_stopped(s, *x) for x in v)}, sentence
+        if every := _ALL.search(s):
+            but = _EXCEPT.search(s, every.start())
+            hit = {k for k, v in spans.items() if not (but and any(x[0] > but.start() for x in v))}
+        elif not hit and _IT.search(s):                          # "Not controlled on timolol. Stop it."
+            hit, quote = before[1], f"{before[0].strip()}. {sentence.strip()}"
+        before = (sentence, {k for k, v in spans.items() if v}) if sentence.strip() else before
         eyes = sr.sides(s)
-        for r in hit:
-            if drug(r["name"]) in given or any(x["row"]["med_id"] == r["med_id"] for x in out) or len(eyes) == 1 and r["eye"] in ("OD", "OS") and r["eye"] not in eyes:
+        for r, *_ in rows:
+            if r["med_id"] not in hit or any(q["row"] is r for q in out):
                 continue
-            out.append({"row": r, "quote": " ".join(sentence.split())[:300], "eye": next(iter(eyes)) if len(eyes) == 1 and r["eye"] == "OU" else None})
+            if len(eyes) == 1 and r["eye"] in ("OD", "OS") and r["eye"] not in eyes and (
+                    every or any(x["med_id"] in hit and x is not r and drugs(x["name"]) == drugs(r["name"]) for x in active)):
+                continue                                         # the other eye's line of the same drug is the one meant
+            out.append({"row": r, "quote": " ".join(quote.split())[:300]})
     return out
 
 
 def questions(active: list[dict], changed: list[dict], text: str | None, meds: list) -> list[dict]:
-    """What the physician is asked about the list before signing: {"row", "quote", "eye"} (yes = that eye, or the whole line, is stopped)."""
-    gone = {o["med_id"] for c in changed if c["do"] != "ask" for o in c["old"]}
-    return [q for q in stops(active, text, meds) if q["row"]["med_id"] not in gone] + \
-        [{"row": c["old"][0], "quote": f"The note has it for the {'right' if c['line']['eye'] == 'OD' else 'left'} eye only, the list for both.",
-          "eye": "OS" if c["line"]["eye"] == "OD" else "OD"} for c in changed if c["do"] == "ask"]
+    """What the physician is asked about the list before signing: {"row", "why"}. The answer: it stays, or it (or one of its eyes) is stopped."""
+    gone = {c["old"]["med_id"] for c in changed if c["old"]}
+    out = {q["row"]["med_id"]: {"row": q["row"], "why": f"The plan: \u201c{q['quote']}\u201d"} for q in stops(active, text) if q["row"]["med_id"] not in gone}
+    kept = {r["med_id"] for rows in continued(active, meds).values() for r in rows}
+    for r in active:
+        by = [label(c["line"]) for c in changed if not c["old"] and drugs(r["name"]) & drugs(c["line"]["name"]) and _same_eye(r["eye"], c["line"]["eye"]) and not _elsewhere(r, c["line"])]
+        if by and r["med_id"] not in gone | kept | out.keys():
+            out[r["med_id"]] = {"row": r, "why": f"Newly prescribed: {'; '.join(by)}. Does it replace this one?"}
+    return list(out.values())
+
+
+def rx_title(line, failed=False) -> str:
+    return "Prescription not sent electronically: " + ("(sending failed) " if failed else "") + label(line)
 
 
 def _insert(conn, pid, eid, line, erx_status, source):
@@ -172,8 +236,8 @@ def stop(conn, user, med_id, reason, encounter=None, replaced_by=None):
                      "replaced_by = %s WHERE med_id = %s AND status = 'active' RETURNING *", (user["sub"], reason, encounter, replaced_by, med_id)).fetchone()
     if not m or not m["encounter_id"]:
         return m and {**m, "unsent": False}
-    where = "WHERE patient_id = %s AND encounter_id = %s AND kind = 'rx' AND status = 'open' AND title LIKE 'Prescription not sent%%' AND right(title, length(%s)) = %s "
-    mine = (m["patient_id"], m["encounter_id"], label(m), label(m))
+    where = "WHERE patient_id = %s AND encounter_id = %s AND kind = 'rx' AND status = 'open' AND title = ANY(%s) "
+    mine = (m["patient_id"], m["encounter_id"], [rx_title(m), rx_title(m, failed=True)])
     # never put on hold = nobody has called it in; on hold (it has a date) = it may be at the pharmacy already
     unsent = conn.execute("UPDATE tasks SET status = 'cancelled', done_at = now(), done_by = %s, resolution = %s " + where + "AND due_on IS NULL RETURNING 1",
                           (user["sub"], f"not needed any more: {reason}"[:500], *mine)).fetchall()
@@ -185,31 +249,28 @@ def stop(conn, user, med_id, reason, encounter=None, replaced_by=None):
 def apply(conn, user, pid, eid, plan: list[dict], answers: list[tuple], send, task):
     """Write what /sign decided. plan: changes(). answers: [(row, eye)] the physician said is stopped. send(line) -> erx_status.
     task(kind, title, eye, role, detail) makes a task of this visit."""
-    def add(line, status, was=()):
+    def add(line, status, was=None):
         new = _insert(conn, pid, eid, line, status, "signed visit")
         if status in ("not-sent", "failed"):
-            task("rx", "Prescription not sent electronically: " + ("(sending failed) " if status == "failed" else "") + label(line), line["eye"], "technician",
-                 (f"CHANGED, it replaces: {'; '.join(label(o) for o in was)}. Ask the pharmacy to cancel the old one.\n" if was else "") +
+            task("rx", rx_title(line, status == "failed"), line["eye"], "technician",
+                 (f"CHANGED, it replaces: {label(was)}. Ask the pharmacy to cancel the old one.\n" if was else "") +
                  "Electronic prescribing is not live. Print it for the physician's signature or call it in "
                  "under the physician's authority; close with the pharmacy and how it was sent.")
         return new["med_id"]
 
     for c in plan:
-        if c["do"] == "ask":
-            continue
-        new = add(c["line"], "n/a" if c["do"] == "eye" else send(c["line"]), c["old"])
-        why = "directions changed at a signed visit" if c["do"] == "replace" else "eye recorded at a signed visit"
-        # a line this same signing split off is known on the screen by the id of the line it came from: "now" is its own
-        gone = [stop(conn, user, o.get("now") or o["med_id"], why, eid, new) for o in c["old"]]
-        if c["other"]:   # goes on as before; its prescription still has to go out if the one for both eyes never did
-            c["other"]["now"] = add(c["other"], "not-sent" if any(g and g["unsent"] for g in gone) else "n/a")
+        new = add(c["line"], send(c["line"]), c["old"])
+        if c["old"]:
+            stop(conn, user, c["old"]["med_id"], "directions changed at a signed visit", eid, new)
     for row, eye in answers:
-        m = stop(conn, user, row["med_id"], "stopped at a signed visit", eid)
+        side, rest = ("right", "OS") if eye == "OD" else ("left", "OD")
+        m = stop(conn, user, row["med_id"], f"stopped for the {side} eye at a signed visit, the other eye goes on" if eye else "stopped at a signed visit", eid)
         if not m:
             continue
         if eye:
-            add({**m, "eye": "OS" if eye == "OD" else "OD"}, "not-sent" if m["unsent"] else "n/a")
+            add({**m, "eye": rest}, "not-sent" if m["unsent"] else "n/a")
         if m["source"] == "signed visit" and not m["unsent"]:    # one that never went out needs no call
             task("rx", f"Tell the pharmacy it is stopped: {m['name']}" + (f" {eye}" if eye else ""), eye or m["eye"], "technician",
-                 f"The physician stopped it at a signed visit ({label(m)}{', now only the other eye' if eye else ''}). Refills left at the pharmacy would still be handed out: "
-                 "cancel them; close with the pharmacy, or say that none were left.")
+                 f"The physician stopped it at a signed visit ({label(m)}). " +
+                 (f"Only the {side} eye is stopped: the {rest} prescription goes on, so do not cancel its refills; tell the pharmacy it is for {rest} only now. Close with the pharmacy."
+                  if eye else "Refills left at the pharmacy would still be handed out: cancel them; close with the pharmacy, or say that none were left."))

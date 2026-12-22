@@ -18,50 +18,70 @@ def M(name, eye="NA", sig="as directed"):
 
 
 def did(active, *meds):
-    return [(c["do"], ml.label(c["line"]), [ml.label(o) for o in c["old"]], c["other"] and ml.label(c["other"])) for c in ml.changes(active, list(meds))]
+    """[(new line, the line it replaces)], [lines asked about]"""
+    plan = ml.changes(active, list(meds))
+    return [(ml.label(c["line"]), c["old"] and ml.label(c["old"])) for c in plan], [ml.label(q["row"]) for q in ml.questions(active, plan, "", list(meds))]
 
 
 @pytest.mark.parametrize("old,new", [
     (("latanoprost 0.005%", "OU", "1 drop qHS"), ("Latanoprost", "OU", "as directed")), (("latanoprost 0.005%", "OU", "1 drop qHS"), ("Xalatan", "OU", "at bedtime")),
     (("latanoprost", "OU", "nightly"), ("latanoprost", "OU", "one drop at bedtime")), (("Cosopt", "OU", "bid"), ("dorzolamide-timolol", "OU", "twice a day")),
     (("timolol 0.5%", "OU", "1 drop BID"), ("timolol maleate 0.5% ophthalmic solution", "OU", "continue")), (("timolol", "OU", "bid"), ("timolol", "NA", "twice daily")),
-    (("albuterol inhaler", "NA", None), ("Albuterol inhaler", "NA", "as directed"))])
+    (("albuterol inhaler", "NA", None), ("Albuterol inhaler", "NA", "as directed")), (("Eylea 2 mg", "OD", "once"), ("Eylea 2 mg", "OD", "once"))])
 def test_a_drug_that_continues_changes_nothing(old, new):
-    assert did([row(*old)], M(*new)) == []
+    assert did([row(*old)], M(*new)) == ([], [])
 
 
 @pytest.mark.parametrize("old,new,line", [
     (("timolol 0.5%", "OU", "1 drop once daily"), ("timolol", "OU", "twice a day"), "timolol 0.5% OU twice a day"),     # the strength is the list's
-    (("timolol 0.25%", "OU", "bid"), ("timolol 0.5%", "OU", "as directed"), "timolol 0.5% OU bid"),                     # the directions are the list's
     (("prednisolone acetate 1%", "OD", "qid"), ("Pred Forte", "OD", "tid"), "prednisolone acetate 1% OD tid"),
     (("prednisolone", "OD", "tid for 2 weeks"), ("prednisolone", "OD", "tid"), "prednisolone OD tid"),
-    (("latanoprost", "OD", "qhs"), ("latanoprost", "OU", "qhs"), "latanoprost OU qhs"),                                 # now both eyes
-    (("timolol", "OU", "daily"), ("timolol", "NA", "bid"), "timolol OU bid"),
+    (("timolol 0.25%", "OU", "bid"), ("timolol 0.5", "OU", "bid"), "timolol 0.5 OU bid"),
     (("acetazolamide 250 mg", "NA", "bid"), ("Diamox 500 mg", "NA", "bid"), "Diamox 500 mg bid")])
-def test_new_directions_replace_the_line(old, new, line):
-    r = row(*old)
-    assert did([r], M(*new)) == [("replace", line, [ml.label(r)], None)]
+def test_new_directions_of_the_one_line_of_a_drug_replace_it(old, new, line):
+    assert did([row(*old)], M(*new)) == ([(line, ml.label(row(*old)))], [])
 
 
-def test_one_eye_never_takes_the_other_with_it():
-    both = row("timolol", "OU", "daily")
-    assert did([both], M("timolol", "OD", "bid")) == [("replace", "timolol OD bid", ["timolol OU daily"], "timolol OS daily")]
-    assert did([both], M("timolol", "OD", "bid"), M("timolol", "OS", "tid")) == [
-        ("replace", "timolol OD bid", ["timolol OU daily"], None), ("replace", "timolol OS tid", ["timolol OS daily"], None)]
-    assert did([both], M("timolol", "OD", "daily")) == [("ask", "timolol OD daily", ["timolol OU daily"], None)]          # and the left?
-    assert did([both], M("timolol", "OD", "daily"), M("timolol", "OS", "daily")) == []
-    assert did([row("timolol", "OD", "daily")], M("timolol", "OS", "daily")) == [("add", "timolol OS daily", [], None)]
+@pytest.mark.parametrize("old,new", [                             # added as signed; the old line is the physician's to end
+    (("latanoprost", "OU", "qhs"), ("Vyzulta", "OU", "qhs")), (("Restasis", "OU", "bid"), ("Cequa", "OU", "bid")), (("timolol", "OU", "bid"), ("Cosopt", "OU", "bid")),
+    (("erythromycin ointment", "OU", "qhs"), ("erythromycin", "OU", "qhs")), (("prednisolone acetate 1%", "OD", "qid"), ("Pred Mild", "OD", "qid")),
+    (("latanoprost", "OD", "qhs"), ("latanoprost", "OU", "qhs")), (("timolol", "OU", "daily"), ("timolol", "OD", "bid")), (("timolol", "OU", "daily"), ("timolol", "OD", "daily")),
+    (("timolol", "OU", "daily"), ("timolol", "NA", "bid")), (("latanoprost", "NA", "qhs"), ("latanoprost", "OU", "qhs")), (("cyclosporine 100 mg", "NA", "bid"), ("cyclosporine", "NA", "bid")),
+    (("timolol", "OU", "bid"), ("timolol XE", "OU", "daily")), (("dorzolamide", "OU", "tid"), ("dorzolamide timolol", "OU", "tid"))])
+def test_when_in_doubt_nothing_is_dropped_and_the_old_line_is_asked_about(old, new):
+    assert did([row(*old)], M(*new)) == ([(ml.label(M(*new)), None)], [ml.label(row(*old))])
 
 
-def test_other_drugs_tapers_and_repeats():
-    assert did([row("timolol", "OU", "bid")], M("Cosopt", "OU", "bid"), M("brimonidine", "OU", "tid"))[0][0] == "add"
-    assert [d[0] for d in did([row("Combigan", "OU", "bid")], M("timolol", "OU", "bid"))] == ["add"]
-    assert [d[0] for d in did([row("erythromycin ointment", "OU", "qhs")], M("erythromycin 500 mg tablets", "NA", "bid"))] == ["add"]
-    old = row("prednisolone", "OD", "q2h")
-    taper = did([old], M("prednisolone", "OD", "qid for 1 week"), M("prednisolone", "OD", "bid for 1 week"))
-    assert [d[0] for d in taper] == ["replace", "add"]                                                                    # both steps stay
-    assert len(did([], M("timolol", "OU", "bid"), M("timolol", "OU", "bid"))) == 1
-    assert did([row("latanoprost", "NA", "qhs")], M("latanoprost", "OU", "qhs")) == [("eye", "latanoprost OU qhs", ["latanoprost qhs"], None)]
+@pytest.mark.parametrize("old,new", [
+    (("cyclosporine 100 mg", "NA", "bid"), ("Restasis", "OU", "bid")), (("Restasis", "OU", "bid"), ("cyclosporine 100 mg", "NA", "bid")), (("diclofenac 75mg", "NA", "bid"), ("diclofenac", "OD", "qid")),
+    (("ciprofloxacin 500 mg", "NA", "bid"), ("ciprofloxacin drops", "NA", "bid")), (("prednisone tablets", "NA", "daily"), ("prednisone", "OD", "daily")),
+    (("timolol", "OD", "daily"), ("timolol", "OS", "daily")), (("timolol", "OU", "bid"), ("brimonidine", "OU", "bid"))])
+def test_a_tablet_the_other_eye_and_another_drug_have_nothing_to_do_with_it(old, new):
+    assert did([row(*old)], M(*new)) == ([(ml.label(M(*new)), None)], [])
+
+
+def test_the_dose_is_as_signed():
+    assert did([row("acetazolamide 250 mg", "NA", "bid")], M("acetazolamide", "NA", "500 mg bid"))[0][0][0] == "acetazolamide 500 mg bid"
+    per_eye = [row("timolol 0.25%", "OD", "daily"), row("timolol 0.5%", "OS", "bid")]
+    assert did(per_eye, M("timolol", "OU", "tid")) == ([("timolol OU tid", None)], ["timolol 0.25% OD daily", "timolol 0.5% OS bid"])
+    assert did(per_eye, M("timolol", "OU", "as directed")) == ([], [])                                                    # continue both
+
+
+def test_eyes_written_apart_and_together():
+    both, two = row("timolol", "OU", "daily"), [row("timolol", "OD", "daily"), row("timolol", "OS", "daily")]
+    assert did([both], M("timolol", "OD", "daily"), M("timolol", "OS", "daily")) == ([], [])
+    assert did(two, M("timolol", "OU", "daily")) == ([], [])
+    assert did([both], M("timolol", "OD", "bid"), M("timolol", "OS", "tid")) == ([("timolol OD bid", None), ("timolol OS tid", None)], ["timolol OU daily"])
+
+
+def test_a_taper_keeps_every_step():
+    week = lambda f: M("Pred Forte", "OD", f"{f} for 1 week")
+    first, second = row("Pred Forte", "OD", "qid for 1 week"), row("Pred Forte", "OD", "bid for 1 week")
+    assert did([first], week("qid"), week("bid")) == ([("Pred Forte OD bid for 1 week", None)], [])
+    assert did([first, second], week("bid"), week("daily")) == ([("Pred Forte OD daily for 1 week", None)], ["Pred Forte OD qid for 1 week"])
+    assert did([row("prednisolone", "OD", "q2h")], week("qid"), week("bid")) == (
+        [("Pred Forte OD qid for 1 week", None), ("Pred Forte OD bid for 1 week", None)], ["prednisolone OD q2h"])
+    assert len(did([], M("timolol", "OU", "bid"), M("timolol", "OU", "bid"))[0]) == 1
 
 
 LIST = [row("timolol 0.5%", "OU", "bid"), row("latanoprost", "OU", "qhs"), row("Cosopt", "OD", "bid"), row("prednisolone acetate 1%", "OD", "qid")]
@@ -73,17 +93,32 @@ LIST = [row("timolol 0.5%", "OU", "bid"), row("latanoprost", "OU", "qhs"), row("
     ("Switch timolol to brimonidine.", ["timolol"]), ("Change from latanoprost to Lumigan.", ["latanoprost"]), ("Replace timolol with latanoprost.", ["timolol"]),
     ("Start brimonidine instead of timolol.", ["timolol"]), ("Take her off the timolol.", ["timolol"]), ("Stop dorzolamide-timolol.", ["Cosopt"]), ("Stop dorzolamide timolol.", ["timolol", "Cosopt"]),
     ("Stop all drops.", ["timolol", "latanoprost", "Cosopt", "prednisolone"]), ("She no longer needs timolol.", ["timolol"]), ("Stop timolol, no, keep it.", ["timolol"]),   # asked, never assumed
-    ("Continue timolol.", []), ("Don't stop the timolol.", []), ("Change timolol to twice a day.", []), ("Increase timolol to bid.", []), ("Stop smoking. Continue timolol.", []),
-    ("Return 3 months.", []), ("", []), (None, []), ("Stop prednisolone in the left eye.", []), ("Do not discontinue latanoprost.", [])])
+    ("Timolol: stop.", ["timolol"]), ("Timolol - discontinue.", ["timolol"]), ("No more timolol.", ["timolol"]), ("IOP not controlled on timolol. Stop it and start Rhopressa.", ["timolol"]),
+    ("Not tolerating timolol; discontinue.", ["timolol"]), ("Patient not tolerating timolol stop.", ["timolol"]), ("Timolol switched to Rocklatan.", ["timolol"]),
+    ("Use Simbrinza in lieu of timolol.", ["timolol"]), ("Pause timolol.", ["timolol"]), ("Suspend timolol.", ["timolol"]), ("Withhold timolol.", ["timolol"]), ("Remove timolol.", ["timolol"]),
+    ("Stop timolol and all other drops.", ["timolol", "latanoprost", "Cosopt", "prednisolone"]), ("Stop all glaucoma drops except latanoprost.", ["timolol", "Cosopt", "prednisolone"]),
+    ("Stop timolol OD, continue latanoprost OS.", ["timolol"]), ("Stop timolol in the right eye and latanoprost in the left eye.", ["timolol", "latanoprost"]),
+    ("Substitute brimonidine for timolol.", ["timolol"]), ("Continue timolol until Friday then stop.", ["timolol"]), ("Stop prednisolone in the left eye.", ["prednisolone"]),
+    ("Continue timolol.", []), ("Don't stop the timolol.", []), ("Change timolol to twice a day.", []), ("Cut timolol to once daily.", []), ("Increase timolol to bid.", []),
+    ("Stop smoking. Continue timolol.", []), ("Continue timolol. Stop smoking.", []), ("Continue timolol, stop brimonidine.", []), ("Switch from brimonidine to timolol.", []),
+    ("Return 3 months.", []), ("", []), (None, []), ("Do not discontinue latanoprost.", [])])
 def test_what_the_plan_may_stop(plan, want):
     assert [q["row"]["name"].split()[0] for q in ml.stops(LIST, plan)] == want
 
 
-def test_the_eye_of_a_stop():
-    assert [(q["eye"], q["quote"]) for q in ml.stops(LIST, "Stop timolol right eye. RTC 1 month.")] == [("OD", "Stop timolol right eye")]
-    assert ml.stops(LIST, "Stop timolol both eyes.")[0]["eye"] is None
-    assert ml.stops(LIST, "Stop prednisolone OD.")[0]["eye"] is None                       # the line is for that eye alone
-    assert ml.stops(LIST, "Stop timolol 0.5%, start timolol XE.", [M("timolol", "OU", "daily")]) == []   # changes() has it
+@pytest.mark.parametrize("name,plan", [("erythromycin ointment", "Stop erythromycin."), ("prednisone 10 mg tablet", "Discontinue prednisone."), ("Lotemax gel", "Stop Lotemax."),
+                                       ("Lotemax gel", "Stop loteprednol."), ("artificial tears", "Stop tears."), ("Cosopt", "Stop timolol.")])
+def test_a_line_is_found_by_the_name_it_is_called(name, plan):
+    assert len(ml.stops([row(name, "OU", "bid")], plan)) == 1
+
+
+def test_a_stop_for_one_eye():
+    two = [row("timolol", "OD", "bid"), row("timolol", "OS", "bid")]
+    plan = "Stop timolol left eye. Continue timolol right eye."
+    note = [M("timolol", "OD", "bid")]                             # prescribed for the one eye, stopped for the other
+    assert [ml.label(q["row"]) for q in ml.questions(two, ml.changes(two, note), plan, note)] == ["timolol OS bid"]
+    [q] = ml.stops(LIST, "Stop timolol right eye. RTC 1 month.")
+    assert q["quote"] == "Stop timolol right eye"
 
 
 # ---- through /sign, against Postgres
@@ -128,8 +163,8 @@ def test_a_changed_dose_reaches_the_list_and_the_pharmacy(env, h):
     eid, pid, body = visit(env, h, "timolol twice a day OU.", {"name": "timolol", "eye": "OU", "sig": "twice a day"})
     old = put(env, h, pid, name="timolol 0.5%", eye="OU", sig="once daily")
     p = preview(env, h, eid, body)
-    assert p["changes"] == [{"from": ["timolol 0.5% OU once daily"], "to": "timolol 0.5% OU twice a day", "other_eye": None}] and p["shown"] == [old] and not p["questions"]
-    assert signed(env, h, eid, {**body, "medication_list": {"shown": p["shown"], "answers": []}})["changed"][0]["from"] == ["timolol 0.5% OU once daily"]
+    assert p["changes"] == [{"from": "timolol 0.5% OU once daily", "to": "timolol 0.5% OU twice a day"}] and p["shown"] == [old] and not p["questions"]
+    assert signed(env, h, eid, {**body, "medication_list": {"shown": p["shown"], "answers": []}})["changed"][0]["from"] == "timolol 0.5% OU once daily"
     assert active(env, h, pid) == ["timolol 0.5% OU twice a day"]
     [was] = owner_rows(env, "SELECT * FROM medications WHERE med_id = %s", old)
     assert was["sig"] == "once daily" and was["replaced_by"] and was["stopped_by"] and str(was["stopped_encounter"]) == eid
@@ -138,7 +173,7 @@ def test_a_changed_dose_reaches_the_list_and_the_pharmacy(env, h):
 
     # changed again before anyone called it in: only the newest prescription is left to send
     eid, _, body = visit(env, h, "timolol three times a day OU.", {"name": "timolol", "eye": "OU", "sig": "tid"}, pid=pid)
-    signed(env, h, eid, body)
+    signed(env, h, eid, {**body, "medication_list": {"shown": preview(env, h, eid, body)["shown"], "answers": []}})
     assert [(t["status"], t["title"][-3:]) for t in tasks(env, pid, "rx")] == [("cancelled", "day"), ("open", "tid")]
 
 
@@ -146,7 +181,7 @@ def test_a_stop_is_carried_out_only_when_answered(env, h):
     eid, pid, body = visit(env, h, "Stop timolol right eye. Stop latanoprost.")
     t_id, l_id = put(env, h, pid, name="timolol", eye="OU", sig="bid"), put(env, h, pid, name="latanoprost", eye="OU", sig="qhs")
     p = preview(env, h, eid, body)
-    assert {(q["med_id"], q["eye"]) for q in p["questions"]} == {(t_id, "OD"), (l_id, None)}
+    assert {(q["med_id"], q["eye"]) for q in p["questions"]} == {(t_id, "OU"), (l_id, "OU")}
     note = signed(env, h, eid, {**body, "medication_list": {"shown": p["shown"], "answers": [{"med_id": t_id, "stop": True, "eye": "OD"}, {"med_id": l_id, "stop": False}]}})
     assert note["stopped"] == [{"was": "timolol OU bid", "eye": "OD"}] and note["unanswered"] == []
     assert active(env, h, pid) == ["latanoprost OU qhs", "timolol OS bid"]
@@ -197,6 +232,22 @@ def test_stopped_before_it_was_called_in_is_never_called_in(env, h):
     assert s["name"] == "brimonidine" and s["stopped_by_name"] and s["stopped_reason"] == "burns, she quit"
     with pytest.raises(Exception, match="was stopped"):
         owner_rows(env, "UPDATE medications SET status = 'active' WHERE med_id = %s RETURNING 1", m["med_id"])
+
+
+def test_a_client_that_did_not_show_the_list_replaces_nothing(env, h):
+    eid, pid, body = visit(env, h, "timolol twice a day OU.", {"name": "timolol", "eye": "OU", "sig": "bid"})
+    put(env, h, pid, name="timolol", eye="OU", sig="daily")
+    assert signed(env, h, eid, body)["unanswered"] == ["timolol OU daily"]
+    assert active(env, h, pid) == ["timolol OU bid", "timolol OU daily"]
+    assert "Newly prescribed: timolol OU bid" in tasks(env, pid, "clinical")[0]["detail"]
+
+
+def test_stopping_one_drug_leaves_the_prescription_of_another_alone(env, h):
+    eid, pid, body = visit(env, h, "drops.", {"name": "brimonidine-timolol", "eye": "OU", "sig": "bid"}, {"name": "timolol", "eye": "OU", "sig": "bid"})
+    signed(env, h, eid, body)
+    m = next(m for m in env["client"].get(f"/patients/{pid}", headers=h["provider"]).json()["medications"] if m["name"] == "timolol")
+    env["client"].post(f"/medications/{m['med_id']}/stop", headers=h["provider"], json={"reason": "double"})
+    assert {t["title"].split(": ")[1]: t["status"] for t in tasks(env, pid, "rx")} == {"brimonidine-timolol OU bid": "open", "timolol OU bid": "cancelled"}
 
 
 def test_only_the_visits_physician_sees_the_preview(env, h):

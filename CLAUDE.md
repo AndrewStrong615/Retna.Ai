@@ -703,10 +703,11 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Who opened a chart (2026-12-22, migration 034): READ audit rows carry `detail.route`; `GET /patients/{id}/access` (admin; chart page box `ChartAccess`) sums them per day and
   person: opened / on a list (`audit.LISTS`) / changed. A new audited table of a patient goes into `audit.CHART` (a test checks), a new list route into `LISTS`. Background
   requests on `audit.REPEATED` log the same unchanged record once per half hour, session and route (`audit.Request`), and count as `shown`, not opened; what a person asks for is always logged. `tests/test_chart_access.py`, `ehr/web/e2e/access_real.js`.
-  Medication list (2026-12-22, migration 035, `app/med_list.py`): signing changes the list. A signed prescription for a drug already on it replaces that line
-  (old row kept: `replaced_by`, who, when, why; a stopped line is final); a new dose for one eye splits an OU line. A stop read in the plan is only a QUESTION in the signing dialog, never
-  pre-answered and never applied from text; unanswered (older clients send no `medication_list`) = a technician task. 409 `medication_list_changed` if the list differs from the one shown.
-  Stopping one drug never stops a combination, another eye, or the other way round. `cds.on_the_list` compares listed drugs with allergies / problems added later. Same rules in `lib/demo.ts`.
+  Medication list (2026-12-22, migration 035, `app/med_list.py`): signing changes the list, by itself only where nothing can be mistaken: a prescription that says nothing new is left out, new
+  directions for the ONE line of the same product and eye replace it (old row kept: `replaced_by`, who, when, why; a stopped line is final), and every other prescription is ADDED as signed.
+  Older related lines (`drugs`: other brand, form, strength, one eye of two, a combination) and stops read in the plan are only QUESTIONS in the signing dialog, never pre-answered;
+  unanswered = a technician task. A client that sends no `medication_list` replaces nothing. 409 `medication_list_changed` if the list differs from the one shown. Never widen `_SAME_PRODUCT`
+  from `cds.BRANDS` (Vyzulta is not latanoprost). `cds.on_the_list` compares listed drugs with allergies / problems added later. `lib/demo.ts` is a shorter version that asks more, never replaces more.
   `tests/test_med_list.py`, `ehr/web/e2e/chart_real.js`.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.

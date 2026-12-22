@@ -10,7 +10,7 @@ export const getImaging = (patientId: string) => api(`/patients/${patientId}/ima
 export const structure = (id: string, transcript: string) => api<Note>(`/encounters/${id}/process`, { body: { transcript } });
 export const checkMeds = (id: string, medications: Note["medications"]) => api<any[]>(`/encounters/${id}/check-meds`, { body: { medications } });
 // What signing will do to the patient's medication list, and what only the physician can say (backend/app/med_list.py). Saves nothing.
-export type MedList = { shown: string[]; changes: { from: string[]; to: string; other_eye: string | null }[]; questions: { med_id: string; label: string; name: string; eye: "OD" | "OS" | null; quote: string }[] };
+export type MedList = { shown: string[]; changes: { from: string | null; to: string }[]; questions: { med_id: string; label: string; eye: string; why: string }[] };
 export type MedListSeen = { shown: string[]; answers: { med_id: string; stop: boolean; eye: "OD" | "OS" | null }[] };
 export const medList = (id: string, n: Note) => api<MedList>(`/encounters/${id}/medication-list`, { body: { medications: n.medications, assessment_text: n.findings.assessment_text ?? null, plan_text: n.findings.plan_text ?? null } });
 export const sign = (id: string, body: unknown) => api(`/encounters/${id}/sign`, { body });
