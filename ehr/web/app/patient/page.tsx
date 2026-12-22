@@ -86,7 +86,7 @@ export default function Chart() {
       </div>
       <aside className="chartside">
         {open.length > 0 && <div className="box"><h3>Open items</h3>
-          {open.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.kind}</span><span>{t.title}{t.due_on ? ` · due ${t.due_on}` : ""}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
+          {open.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.kind}</span><span>{t.urgent && <span className="pill bad">urgent</span>} {t.title}{t.due_on ? ` · due ${t.due_on}` : ""}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
         {asked.length > 0 && <div className="box"><h3>Orders, referrals and questions, closed</h3>
           {asked.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.title}</span><span><span className={"pill " + (t.status === "done" ? "ok" : "warn")}>{t.kind === "referral" ? (t.status === "done" ? "report back" : "no report") : t.status === "done" ? "done" : "not done"} {day(t.done_at)}</span> {t.resolution}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
         {p.recalls?.length > 0 && <div className="box"><h3>Recalls</h3>

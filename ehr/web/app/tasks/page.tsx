@@ -58,11 +58,9 @@ export default function Tasks() {
   const today = ymd(new Date());
   const ahead = (days: number) => ymd(new Date(Date.now() + days * 864e5));
   const start = (t: any, how: How) => setOpen({ id: t.task_id, kind: t.kind, how, text: open?.id === t.task_id ? open!.text : "", on: ahead(7) });
-  return (
-    <Shell crumb={<b>Tasks</b>}>
-      <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length + unread.length} for you · made`} by signed visits and the system</div></div></div>
-      <Msg m={msg} />
-      {desk && <><FollowUps /><h2>Other tasks</h2></>}
+  const urgent = rows.some((t) => t.urgent);   // then the tasks come before the other lists: nobody should have to scroll to one
+  const others = <>
+      {desk && <FollowUps />}
       {unreadErr && <p className="bad" role="alert">Could not check for unread images: {unreadErr}</p>}
       {unread.length > 0 && <section aria-labelledby="ur-h" data-testid="unread-images" style={{ marginBottom: 26 }}>
         <h2 id="ur-h">Images to read</h2>
@@ -72,7 +70,8 @@ export default function Tasks() {
             <div className="m"><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${s.patient_id}`)}>{s.last_name}, {s.first_name}</a> · filed {day(s.created_at)}{s.read_outdated_at ? " · images changed after the read" : ""}</div></div>
             <div className="r"><button className="primary mini" aria-label={`Read ${KINDS[s.kind] ?? s.kind} ${s.eye} of ${s.last_name}, ${s.first_name}`} onClick={() => go(`/imaging?id=${s.study_id}`)}>Read</button></div></div>))}</div>
       </section>}
-      {unread.length > 0 && <h2>Other tasks</h2>}
+  </>;
+  const list = (
       <div className="qlist">
         {rows.length === 0 && <p className="empty">Nothing waiting. New items appear here when a visit is signed.</p>}
         {rows.map((t) => (
@@ -81,7 +80,7 @@ export default function Tasks() {
             <div style={{ flex: "1 1 260px", minWidth: 0 }}><b>{t.title}</b> {EYE(t.eye)}
               <div className="m" style={{ whiteSpace: "pre-line" }}>{t.patient_id ? <a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> : "System"} · {t.due_on ? `${t.due_on < today ? "overdue since" : "due"} ${t.due_on}` : `since ${day(t.created_at)}`}{t.detail ? ` · ${t.detail}` : ""}</div></div>
             <div className="r">
-              <span className="pill">{t.kind}</span>
+              {t.urgent && <span className="pill bad">urgent</span>}<span className="pill">{t.kind}</span>
               {t.kind === "follow-up" && <button className="mini" onClick={() => go("/schedule")}>Book</button>}
               {toClaims(t) ? <button className="primary mini" onClick={() => go("/claims")}>{t.kind === "claim-review" ? "Review" : "Answer"}</button> : <>
                 {(["not-done", "waiting", "done"] as How[]).filter((h) => h !== "not-done" || ASKED.includes(t.kind)).map((h) => (
@@ -94,7 +93,12 @@ export default function Tasks() {
               <button type="button" className="mini" onClick={() => setOpen(null)}>Back</button>
             </form>}
           </div>))}
-      </div>
+      </div>);
+  return (
+    <Shell crumb={<b>Tasks</b>}>
+      <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length + unread.length} for you · made`} by signed visits and the system</div></div></div>
+      <Msg m={msg} />
+      {urgent ? <>{list}<div style={{ height: 26 }} />{others}</> : <>{others}{(desk || unread.length > 0) && <h2>Other tasks</h2>}{list}</>}
     </Shell>
   );
 }

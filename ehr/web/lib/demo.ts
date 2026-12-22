@@ -343,8 +343,10 @@ const recallDue = (plan: string | null | undefined, visit: string) => {   // cou
   const d = new Date(visit + "T12:00:00"); d.setDate(d.getDate() + days);
   return ymd(d);
 };
-const task = (db: Db, pid: string, eid: string | null, kind: string, title: string, eye: string | null, role: string, due: string | null = null, detail: string | null = null) =>
-  db.tasks.push({ task_id: uid(), patient_id: pid, encounter_id: eid, kind, title, eye, role, due_on: due, status: "open", created_at: now(), detail });
+const isUrgent = (title: string) =>   // simplified: the API (order_due) also reads the plan and "within 48 hours"
+  /(?<!not |non[- ])\b(urgent(ly)?|emergen(t|tly|cy)|stat|asap|as soon as possible|immediate(ly)?|now|right away|same[- ]day|today|tonight|tomorrow)\b/i.test(title);
+const task = (db: Db, pid: string, eid: string | null, kind: string, title: string, eye: string | null, role: string, due: string | null = null, detail: string | null = null, urgent = false) =>
+  db.tasks.push({ task_id: uid(), patient_id: pid, encounter_id: eid, kind, title, eye, role, due_on: due, status: "open", created_at: now(), detail, urgent });
 // an appointment that carries no open follow-up yet
 const free = (db: Db, a: Row) => !db.recalls.some((r) => r.recall_id === a.recall_id && ["due", "scheduled"].includes(r.status));
 const withName = (db: Db, r: Row): Row => { const p = db.patients.find((x) => x.patient_id === r.patient_id)!; return { ...r, first_name: p.first_name, last_name: p.last_name, dob: p.dob }; };
@@ -548,7 +550,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       task(db, pid, p[1], "rx", `Prescription not sent electronically (not-sent): ${m.name} ${m.eye} ${m.sig}`, m.eye, "technician", null,
         "Electronic prescribing is not live. Print it for the physician's signature or call it in; close with the pharmacy and how it was sent.");
     }
-    for (const o of body.orders ?? []) task(db, pid, p[1], o.kind === "referral" ? "referral" : "order", o.title, o.eye, o.kind === "referral" ? "frontdesk" : "technician");
+    for (const o of body.orders ?? []) task(db, pid, p[1], o.kind === "referral" ? "referral" : "order", o.title, o.eye, o.kind === "referral" ? "frontdesk" : "technician", isUrgent(o.title) ? enc(p[1]).date_of_service : null, null, isUrgent(o.title));
     const due = recallDue(body.follow_up, enc(p[1]).date_of_service) ?? recallDue(body.findings.plan_text, enc(p[1]).date_of_service);
     if (due) {
       const reason = (body.findings.assessment_text ?? "follow-up").slice(0, 200);
@@ -588,7 +590,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   if (path.startsWith("/tasks") && p.length === 1) {
     if (q.get("role") && q.get("role") !== role && role !== "admin") fail("you can only see your own role's queue", 403);
     return db.tasks.filter((t) => t.role === (q.get("role") ?? role) && t.status === (q.get("status") ?? "open"))
-      .sort((a, b) => (a.due_on ?? ymd(new Date(a.created_at))).localeCompare(b.due_on ?? ymd(new Date(b.created_at)))).map((t) => (t.patient_id ? withName(db, t) : t));
+      .sort((a, b) => Number(b.urgent ?? false) - Number(a.urgent ?? false) || (a.due_on ?? ymd(new Date(a.created_at))).localeCompare(b.due_on ?? ymd(new Date(b.created_at)))).map((t) => (t.patient_id ? withName(db, t) : t));
   }
   if (p[0] === "tasks" && p[2] === "done") {
     const t = db.tasks.find((x) => x.task_id === p[1] && x.status === "open" && (x.role === role || role === "admin")) ?? fail("task not found, not yours, or already done", 409);
@@ -602,7 +604,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     Object.assign(t, { status: how === "done" ? "done" : "cancelled", done_at: now(), done_by: me.sub, resolution: what });
     const title = t.kind === "referral" ? (how === "done" ? "Read the report" : "No report") : how === "not-done" && ["order", "rx", "clinical"].includes(t.kind) ? "Not done" : null;
     if (title && t.role !== "provider")
-      task(db, t.patient_id, t.encounter_id, "clinical", `${title}: ${t.title}`, t.eye, "provider", null, `${what}\nDecide whether the patient needs something else.`);
+      task(db, t.patient_id, t.encounter_id, "clinical", `${title}: ${t.title}`, t.eye, "provider", null, `${what}\nDecide whether the patient needs something else.`, how === "not-done" && t.urgent);
     return done(t);
   }
   if (path === "/claims") {
