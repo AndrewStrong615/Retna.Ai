@@ -6,7 +6,7 @@
 //   the tabs only; the sidebar keeps the compact day timeline. Patterns: Linear's grouped list with one selected row,
 //   Apple Health / Oura's "one number, one comparison", Airbnb's empty states that offer the next step.
 // The list is the clinic's whole day: GET /encounters has no assigned-provider filter, so nothing here says "my".
-// Above it, for a physician only: their own visits from earlier days that were never signed (GET /encounters/unsigned).
+// Above it, for a physician only: their own visits from earlier days that were never signed, and those of a physician who no longer can (GET /encounters/unsigned).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, role, type Role } from "@/lib/api";
 import { DemoReset, Shell } from "@/components/Shell";
@@ -110,7 +110,7 @@ export default function Worklist() {
             <button key={e.encounter_id} className="li" onClick={() => open(e)} data-testid="unsigned-row">
               <span className="tm" title="Visit date">{new Date(String(e.date_of_service).slice(0, 10) + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric" })}</span>
               <span className="who"><b>{e.last_name}, {e.first_name}</b>{ageOf(e.dob) != null && <span className="m"> {ageOf(e.dob)}</span>}</span>
-              <span className="why m">{e.chief_complaint || "no reason given"}</span>
+              <span className="why m">{e.physician_gone && <span className="warn" data-testid="physician-gone">{e.physician_gone} can no longer sign: you can only cancel it · </span>}{e.chief_complaint || "no reason given"}</span>
               <span className="st"><span className="pill info">{e.note_started ? "note not signed" : e.left_unseen ? "left before being seen" : "no note yet"}</span></span>
               <span className="go" aria-hidden="true">›</span>
             </button>))}

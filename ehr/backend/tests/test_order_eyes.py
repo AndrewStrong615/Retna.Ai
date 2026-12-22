@@ -3,6 +3,8 @@ import pytest
 
 from app import scribe
 from app.scribe_review import order_issues
+from tests.test_integrity import h, new_visit, sign  # noqa: F401
+from tests.test_phase1 import env  # noqa: F401
 
 
 def orders(title, *eyes, kind="imaging"):
@@ -93,3 +95,20 @@ def test_a_consult_is_a_referral_whoever_filed_it(title, kind):
 def test_eyes_swapped_between_two_orders_are_asked_about():
     swapped = orders("OCT macula right eye", "OS") + orders("OCT macula left eye", "OD")
     assert "eye_mismatch" in codes("Order OCT macula right eye. Order OCT macula left eye.", swapped)
+
+
+@pytest.mark.parametrize("text", ["Order OCT macula right eye, sorry, left eye.", "OCT macula OD, sorry, OS.", "Order OCT both eyes.", "OCT right eye, no wait, left eye today."])
+def test_an_image_order_without_an_eye_is_asked_about_when_any_eye_was_said(text):
+    title = text.rstrip(".")
+    assert codes(text, orders(title, "NA")) == ["eye_mismatch"]
+    assert codes("Right eye pain and left eye blur, order MRI brain.", orders("MRI brain", "NA")) == []
+    assert codes("Order OCT macula.", orders("Order OCT macula", "NA")) == []
+
+
+def test_what_add_to_note_files_for_a_spoken_correction_cannot_be_signed_without_an_eye(env, h):
+    c, text = env["client"], "Lens OU 1+ NS. Assessment: cataract OU. Plan: Order OCT macula right eye, sorry, left eye. Return 1 year."
+    eid, _, note, body = new_visit(c, h, text=text)
+    assert any(i["field"] == "orders[oct]" for i in note["review"])        # the draft lost it: asked about, "Add to note" files the words
+    body["orders"] = [{"kind": "imaging", "title": "Plan: Order OCT macula right eye, sorry, left eye.", "eye": "NA"}]
+    r = sign(c, h, eid, body)
+    assert r.status_code == 422 and "filed without an eye" in r.text, r.text

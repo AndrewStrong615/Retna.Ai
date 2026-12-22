@@ -6,6 +6,7 @@
 // "Done" makes the real draft. Timing is measured here (active input, dictation, review, idle, background)
 // and sent with the signature; no PHI in it.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { afterLostAnswer, LOST, lostAnswer, signedText } from "@/lib/encounter/adapter";
 import * as dr from "@/lib/encounter/drafts";
 import { api, DEMO, errText, go, link, qs, role, type Role } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
@@ -193,6 +194,7 @@ export default function Visit() {
       const e = dr.toError(x);
       if (e.retryable) { setSyncErr(e.message); return "failed"; }   // outcome unknown: the same save (same request id) is sent again
       pending.current = null;
+      if (e.code === "already_signed" && unsure.current) { settle("signed"); return "failed"; }   // by this screen's own lost signature
       if (e.code === "unavailable") { setMode("no"); rev.current = null; return "off"; }
       if (e.code === "revision_conflict" || e.code === "working_revision_stale") { setConflict({ kind: "revision", working: e.working ?? null, current: e.current_revision ?? e.working?.revision ?? null }); return "conflict"; }
       if (e.code === "source_draft_changed") { setConflict({ kind: "source", working: e.working ?? null, current: e.current_revision ?? e.working?.revision ?? null }); return "conflict"; }
@@ -276,9 +278,16 @@ export default function Visit() {
     setBusy("");
   }
 
+  const unsure = useRef(false), found = useRef(false), sent = useRef<dr.Content | null>(null);   // a signature went out and its answer was lost; what it held
+  const screen = () => (noteRef.current ? dr.contentOf(noteRef.current as any, [...(fulfilRef.current ?? [])].sort()) : null);
+  const settle = (s: "signed" | "cancelled" | "open" | "unknown") => {
+    if (s !== "signed") { unsure.current = true; setMsg({ text: (s === "cancelled" ? "Not signed. " : "") + LOST[s], cls: "bad" }); return; }
+    found.current = true; setMsg({ text: "Signed. " + signedText(sent.current, screen()), cls: "ok" }); setNote(null); setSrv(null); load();
+  };
   async function sign() {
     if (!note) return;
     setBusy("Signing...");
+    if (unsure.current) { const s = await afterLostAnswer(id, 1); if (s !== "open") { settle(s); setBusy(""); return; } }
     // Exactly what the physician was looking at when pressing the button. The page is locked while signing; this is the second guard: if the content is
     // not exactly this when the request is about to go, nothing is sent (see below).
     const clickKey = JSON.stringify(dr.contentOf(note as any, [...(fulfil ?? [])]));
@@ -293,6 +302,7 @@ export default function Visit() {
       let ticked: string[] = [];
       if (mode !== "no" && me === "provider") {
         const r0 = await syncNow();
+        if (found.current) { setBusy(""); return; }   // the save itself found out that this visit is signed
         if (r0 === "conflict") { setMsg({ text: "Not signed: this visit was changed in another window or a newer draft exists. Your edits are still on this screen. Choose below how to continue.", cls: "bad" }); setBusy(""); return; }
         if (r0 === "failed") { setMsg({ text: "Not signed: this screen could not check the note with the server (" + (syncErr || "no answer") + "). Your edits are kept; try again.", cls: "bad" }); setBusy(""); return; }
         if (r0 === "ok") {
@@ -315,6 +325,7 @@ export default function Visit() {
         setMsg({ text: "Not signed: the note was changed after you pressed Review & Sign. Your change is kept. Check the note again and press Review & Sign once more. Nothing was sent.", cls: "bad" });
         setBusy(""); return;
       }
+      sent.current = screen();
       const r = await api(`/encounters/${id}/sign`, { body: { draft_version: note.draft_version, ...(proto ?? { acknowledged: ticked }),
         findings: note.findings, billing: note.billing, orders: note.orders, medications: note.medications, follow_up: note.follow_up,
         fulfilled_recalls: [...(fulfil ?? [])],
@@ -328,8 +339,9 @@ export default function Visit() {
       api<any[]>("/encounters").then((rs) => setNext(rs.find((e) => e.encounter_id !== id && !e.left_unseen && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null)).catch(() => {});
     } catch (x: any) {
       // Nothing is lost: the note, the edits and the ticks stay on screen. A structured refusal lists what the server still wants resolved.
-      const e = dr.toError(x);
-      if (e.code === "review_required") {
+      const e = dr.toError(x), lost = lostAnswer(x) ? await afterLostAnswer(id) : unsure.current && x?.status === 409 ? await afterLostAnswer(id, 1) : null;
+      if (lost && (lostAnswer(x) || lost === "signed")) settle(lost);
+      else if (e.code === "review_required") {
         const stale = new Set((x?.detail?.review?.rejected_acknowledgements ?? []).map((a: any) => a.item_id));
         if (mode !== "no" && e.review?.items) {   // the server's own current review replaces what the screen knew; confirmations that no longer match are dropped
           const fresh: dr.SItem[] = e.review.items as any;

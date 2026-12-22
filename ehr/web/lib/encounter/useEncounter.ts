@@ -19,7 +19,7 @@ import { BLOCKING, isEmpty, type Findings, type Item, type Note } from "./model"
 import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
 
 export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
-export type SignState = { status: "idle" | "submitting" | "rejected" | "stale" | "failed" | "signed"; problems?: string[]; message?: string; claim?: string; code?: string };
+export type SignState = { status: "idle" | "submitting" | "rejected" | "stale" | "failed" | "unknown" | "signed"; problems?: string[]; message?: string; claim?: string; code?: string };
 export type Mode = "unknown" | "on" | "off";
 export type SyncStatus = "none" | "modified" | "saving" | "saved" | "failed" | "conflict";
 export type Conflict = { kind: "revision" | "source" | "signed" | "stale_sign" | "remote"; working?: dr.Working | null; current?: number; latestSource?: number };
@@ -155,6 +155,7 @@ export function useEncounter(id: string) {
             setNotice("The server did not accept some confirmations for the current text. Please confirm those items again."); continue; }
           if (e.code === "revision_conflict") { setConflict({ kind: "revision", working: e.working, current: e.current_revision }); setStatus("conflict"); return false; }
           if (e.code === "source_draft_changed") { setConflict({ kind: "source", working: e.working, latestSource: e.latest_source_draft_version }); setStatus("conflict"); return false; }
+          if (e.code === "already_signed" && unsure.current) { signedNow(srv.signedText(sent.current, screen())); return false; }   // by this window's own lost signature
           if (e.code === "already_signed" || e.code === "visit_cancelled") { setConflict({ kind: "signed" }); setStatus("conflict"); return false; }
           if (e.code === "unavailable") { setMode("off"); modeRef.current = "off"; setStatus("none"); return false; }
           setStatus("failed"); setSyncError({ message: e.message + (e.problems?.length ? " " + e.problems.join("; ") : ""), retryable: false }); return false;
@@ -240,11 +241,12 @@ export function useEncounter(id: string) {
   useEffect(() => {
     if (mode !== "on" || !open) return;
     const t = setInterval(async () => {
-      if (saving.current || conflictRef.current || document.visibilityState !== "visible") return;
+      if (saving.current || signing.current || conflictRef.current || document.visibilityState !== "visible") return;
       try {
         const b = await dr.getDraft(id, true);
-        if (!alive.current || saving.current || conflictRef.current) return;
-        if (["signed", "billed", "cancelled"].includes(b.encounter_status)) setConflict({ kind: "signed" });
+        if (!alive.current || saving.current || signing.current || conflictRef.current) return;
+        if (unsure.current && ["signed", "billed"].includes(b.encounter_status)) signedNow(srv.signedText(sent.current, screen()));
+        else if (["signed", "billed", "cancelled"].includes(b.encounter_status)) setConflict({ kind: "signed" });
         else if (b.latest_source_draft_version != null && noteRef.current?.draft_version != null && b.latest_source_draft_version > noteRef.current.draft_version) { setConflict({ kind: "source", working: b.working, latestSource: b.latest_source_draft_version }); setStatus("conflict"); }
         else if (b.working && b.working.revision > revisionRef.current) { setConflict({ kind: "remote", working: b.working, current: b.working.revision }); setStatus("conflict"); }
       } catch { /* a poll that fails says nothing */ }
@@ -378,17 +380,28 @@ export function useEncounter(id: string) {
   // Server drafts: value-bound acknowledgements ({item_id, fingerprint} the server itself reported as resolved), never bare ids.
   const acknowledgements = () => decRef.current.filter((d) => d.decision !== "remove" && reviewRef.current?.decisions.find((x) => x.item_id === d.item_id)?.status === "resolved").map(({ item_id, fingerprint }) => ({ item_id, fingerprint }));
   const acknowledged = (): string[] => decRef.current.filter((d) => d.decision !== "remove" && valid(d, noteRef.current)).map((d) => d.item_id);   // old servers only
+  const unsure = useRef(false), sent = useRef<dr.Content | null>(null);   // a signature went out and its answer was lost; what it held
+  const screen = () => (noteRef.current ? dr.contentOf(noteRef.current, [...(fulfilRef.current ?? [])].sort()) : null);
+  const signedNow = (claim: string) => {   // only here, on the server's word, is the visit signed
+    signedHereRef.current = true; openRef.current = false; setSignedHere(true); setSign({ status: "signed", claim }); setNote(null); load(false);
+    srv.nextReady(id).then((x) => alive.current && setNext(x)).catch(() => {});
+  };
+  const settle = (s: "signed" | "cancelled" | "open" | "unknown") => {
+    if (s === "signed") return signedNow(srv.signedText(sent.current, screen()));
+    unsure.current = true; setSign({ status: s === "unknown" ? "unknown" : "failed", code: s, message: srv.LOST[s] });
+  };
   const doSign = useCallback(async () => {
     const n0 = noteRef.current;
     if (!n0 || signing.current || !openRef.current) return;
     signing.current = true; setSign({ status: "submitting" });
     const clickFulfil = JSON.stringify([...(fulfilRef.current ?? [])].sort());   // the follow-up choice on screen at the click
     try {
+      if (unsure.current) { const s = await srv.afterLostAnswer(id, 1); if (!alive.current) return; if (s !== "open") { settle(s); return; } }
       let working: number | undefined;
       if (modeRef.current === "on") {
         // The signature must refer to exactly the content that was saved, reviewed and shown: flush first, then check the server's review of it.
         const ok = await saveNow();
-        if (!alive.current) return;
+        if (!alive.current || signedHereRef.current) return;   // the save itself found out that this visit is signed
         if (!ok || seqRef.current !== savedSeqRef.current) { setSign({ status: "failed", message: "Your latest edits could not be saved, so nothing was signed. Fix the save problem shown below, then try again." }); return; }
         const rv = reviewRef.current;
         if (rv && (rv.open_items.length || rv.assessment_missing)) { setSign({ status: "rejected", code: "review_required", problems: [...rv.open_items.map((i) => i.message), ...(rv.assessment_missing ? ["An assessment is required."] : [])] }); return; }
@@ -396,19 +409,20 @@ export function useEncounter(id: string) {
       }
       const n = noteRef.current!, c = tm.current;
       if (JSON.stringify([...(fulfilRef.current ?? [])].sort()) !== clickFulfil) { setSign({ status: "failed", message: "The follow-up choice changed after you pressed sign, so nothing was signed. Check it and sign again." }); return; }
+      sent.current = screen();
       const r: any = await srv.sign(id, { draft_version: n.draft_version, ...(working ? { acknowledgements: acknowledgements() } : { acknowledged: acknowledged() }), findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications,
         follow_up: n.follow_up, fulfilled_recalls: [...(fulfilRef.current ?? [])], ...(working ? { working_revision: working } : {}),
         telemetry: { active_seconds: c.active, dictation_seconds: c.dictation, review_seconds: c.review, idle_seconds: c.idle, background_seconds: c.background,
           open_to_context_ms: c.contextMs, dictation_start_ms: c.startMs, partial_latency_ms: c.partialMs, final_transcript_ms: c.finalMs, structuring_ms: c.structMs, edits, manual_entries: c.manual } });
       if (!alive.current) return;
-      signedHereRef.current = true; openRef.current = false; setSignedHere(true);   // only now (the server's 200) is the visit signed
-      setSign({ status: "signed", claim: `Claim ${r.claim_review?.length ? "sent to billing review (" + r.claim_review.join("; ") + ")" : "queued for submission"}` + (r.recall_due ? `; follow-up due ${r.recall_due}.` : ".") });
-      setNote(null); load(false);
-      srv.nextReady(id).then((x) => alive.current && setNext(x)).catch(() => {});
+      signedNow(`Claim ${r.claim_review?.length ? "sent to billing review (" + r.claim_review.join("; ") + ")" : "queued for submission"}` + (r.recall_due ? `; follow-up due ${r.recall_due}.` : "."));
     } catch (x: any) {
       if (!alive.current) return;
+      const lost = srv.lostAnswer(x) ? await srv.afterLostAnswer(id) : unsure.current && x?.status === 409 ? await srv.afterLostAnswer(id, 1) : null;
+      if (!alive.current) return;
       const e = dr.toError(x), d = x?.detail, problems: string[] | undefined = d?.problems;
-      if (e.code === "working_revision_stale") { setConflict({ kind: "stale_sign", working: e.working, current: e.current_revision }); setStatus("conflict"); setSign({ status: "stale", message: "This visit has a newer saved version than the one on this screen." }); }
+      if (lost && (srv.lostAnswer(x) || lost === "signed")) settle(lost);
+      else if (e.code === "working_revision_stale") { setConflict({ kind: "stale_sign", working: e.working, current: e.current_revision }); setStatus("conflict"); setSign({ status: "stale", message: "This visit has a newer saved version than the one on this screen." }); }
       else if (e.code === "already_signed" || (x?.status === 409 && /already|not open|signed|cancelled/i.test(String(d))) ) { setSign({ status: "failed", message: "This visit is no longer open for signing (it may have been signed or cancelled elsewhere). Reload to see its current state." }); }
       else if (x?.status === 409 && /not the latest/.test(problems?.join(" ") ?? "")) setSign({ status: "stale", message: problems!.join("; ") });
       else if (x?.status === 409 || x?.status === 422) {

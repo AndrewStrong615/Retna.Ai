@@ -1,6 +1,8 @@
 """A visit left unsigned overnight stays on its physician's worklist until it is signed (GET /encounters/unsigned)."""
 import datetime as dt
 
+import pytest
+
 from tests.test_integrity import TEXT, h, new_visit, owner_rows, queue, sign  # noqa: F401
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 
@@ -96,3 +98,28 @@ def test_left_by_mistake_or_already_measured(env, h):
     assert say("left") == 200 and listed() == [True] and due() == 1              # a pressure of 48: the doctor has to see it
     backdate(env, eid, 1)
     assert eid in unsigned(c, h)
+
+
+@pytest.mark.parametrize("change", ["disabled_at = now()", "role = 'admin'"])
+def test_a_visit_of_a_physician_who_left_reaches_the_others(env, h, change):
+    c = env["client"]
+    eid, *_ , body = new_visit(c, h)
+    backdate(env, eid, 1)
+    gone = owner_rows(env, "INSERT INTO users (clinic_id, email, full_name, role, password_hash) SELECT clinic_id, 'gone-' || gen_random_uuid(), "
+                           "'Dr. Gone', 'provider', 'x' FROM users WHERE email = 'provider@demo.example' RETURNING user_id")[0]["user_id"]
+    owner_rows(env, "UPDATE encounters SET provider_id = %s WHERE encounter_id = %s RETURNING 1", gone, eid)
+    cancel = lambda seen=(): c.post(f"/encounters/{eid}/cancel", headers=h["provider"], json={"reason": "Dr. Gone left; seen again today", "seen": list(seen)})
+    assert eid not in unsigned(c, h) and cancel().status_code == 403      # they can still sign: nobody else's business
+    owner_rows(env, f"UPDATE users SET {change} WHERE user_id = %s RETURNING 1", gone)
+    assert unsigned(c, h)[eid]["physician_gone"] == "Dr. Gone"
+    assert sign(c, h, eid, body).status_code == 403                       # never signed in their place
+    r = cancel()
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "has_content"
+    assert cancel(r.json()["detail"]["has"]).status_code == 200 and eid not in unsigned(c, h)
+
+
+def test_my_own_visit_has_no_such_mark(env, h):
+    c = env["client"]
+    eid, *_ = new_visit(c, h)
+    backdate(env, eid, 1)
+    assert unsigned(c, h)[eid]["physician_gone"] is None

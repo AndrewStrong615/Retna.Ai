@@ -233,6 +233,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
   await open(page, E5); await page.waitForSelector('#f-plan_text'); await saved(page);
   await page.route(/\/api\/encounters\/[^/]+\/sign$/, (route) => route.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"boom"}' }), { times: 1 });
   await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=sign-failed]');
+  check(/No signature on the server so far/.test(await page.innerText('[data-testid=sign-failed]')), 'O. it says the visit is still open on the server');
   check(status(E5).status !== 'signed' && await page.locator('[data-testid=signed-banner]').count() === 0, 'O. signing failure: not signed, no success shown, edits kept');
   await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=signed-banner]');
   check(status(E5).status === 'signed', 'O. retry signs');
@@ -554,7 +555,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
     // signing: the recalls closed are exactly the saved choice (here: none), and no recall changes status otherwise
     if (ui === 'classic') await signLoop(page, R.E); else { await confirmAll(winB); await saved(winB); await winB.click('[data-testid=review-sign]'); await winB.click('[data-testid=confirm-sign]'); await winB.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); }
     await until(() => sk(R.E).status === 'signed', `${ui}: signed`);
-    check(rstat(R.A) === 'scheduled' && rstat(R.B) === 'due' && sk(R.E).signed_notes == 1 && sk(R.E).claims == 1, `U1 (${ui}). signed with no recall chosen: neither recall was completed (A still scheduled, B still due); one note, one claim`);
+    check(rstat(R.A) === 'due' && rstat(R.B) === 'due' && sk(R.E).signed_notes == 1 && sk(R.E).claims == 1, `U1 (${ui}). signed with no recall chosen: neither recall was completed (A back on the front desk's list, B still due); one note, one claim`);
   }
   // U1b. a ticked choice is signed as ticked
   if (process.env.U_ONLY !== '2') {
@@ -640,7 +641,7 @@ const wsAssess = (p, v) => p.fill('#f-assessment_text', v);
     check(sameArr(h.sent.body.fulfilled_recalls, want), `${tag}. the sign request carries the choice that was on screen (${JSON.stringify(want.length)} recall(s))`);
     h.release(); await p.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); await p.unroute(`**/api/encounters/${R.E}/sign`); await p.waitForTimeout(1200);
     check(sameArr(h.sent.body.fulfilled_recalls, want) && sameArr(lastWork(R.E) ?? ['x'], want), `${tag}. request and the latest saved working copy agree (${JSON.stringify(lastWork(R.E))})`);
-    check(rstat(R.A) === (untick ? 'scheduled' : 'done') && rstat(R.B) === 'due' && sk(R.E).signed_notes == 1 && sk(R.E).claims == 1, `${tag}. real recall status matches (A ${rstat(R.A)}, B ${rstat(R.B)}); one signed note, one claim`);
+    check(rstat(R.A) === (untick ? 'due' : 'done') && rstat(R.B) === 'due' && sk(R.E).signed_notes == 1 && sk(R.E).claims == 1, `${tag}. real recall status matches (A ${rstat(R.A)}, B ${rstat(R.B)}); one signed note, one claim`);
   }
   {   // a failed signature gives the boxes back, and a later change is saved and signed
     const R = await recallSetup('v-fail'), p = winB; await p.setViewportSize({ width: 1568, height: 1003 });
