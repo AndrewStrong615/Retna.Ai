@@ -3,6 +3,30 @@
 // alerts, laterality and coding are all the server's. The few helpers below only format or compare what the chart holds.
 import type { Quote } from "./treatments";
 export type Code = { code: string; description: string; modifiers: string[] };
+/** What was dictated or typed after the note was made from `made` ("" = nothing): the added words when they follow it, else the whole changed text. */
+export function saidSince(transcript: string, made: string): string {
+  const flat = (s: string) => s.replace(/\s+/g, " ").trim(), now = flat(transcript), was = flat(made);
+  return now === was ? "" : was && now.startsWith(was + " ") ? now.slice(was.length + 1) : now;
+}
+/** true: the dictation the note was made from was itself changed (not only added to). */
+export const changedSince = (transcript: string, made: string) => !!made.trim() && !!transcript.trim() && saidSince(transcript, made) === transcript.replace(/\s+/g, " ").trim();
+/** The words of the changed dictation from the first difference to the last: what the note does not hold ("" = words were only taken out). */
+export function reworded(transcript: string, made: string): string {
+  const now = transcript.trim().split(/\s+/), was = made.trim().split(/\s+/);
+  let a = 0, z = 0;
+  while (a < now.length && now[a] === was[a]) a++;
+  while (z < Math.min(now.length, was.length) - a && now[now.length - 1 - z] === was[was.length - 1 - z]) z++;
+  return now.slice(a, now.length - z).join(" ");
+}
+/** The dictation box when the note on screen is replaced by one the server made from `now`: words that are in no note yet stay, after the server's.
+ *  now = "" with a note before: that dictation was erased on the server (a recording discarded, consent withdrawn), so only words added to it stay. */
+export function carry(transcript: string, made: string, now: string): string {
+  const more = saidSince(transcript, made), flat = (s: string) => ` ${s.replace(/\s+/g, " ").trim()} `;
+  if (!more || flat(now).includes(flat(transcript))) return now;
+  if (flat(now) === flat(made)) return transcript;   // the same dictation: nothing to replace
+  if (!now.trim() && changedSince(transcript, made)) return "";
+  return now.trim() ? now.trimEnd() + "\n" + more : more;
+}
 export type Item = { kind: string; field: string | null; message: string; code?: string | null };
 export type Alert = { id: string; severity: string; message: string; source: string };
 export type Findings = Record<string, string | null>;
@@ -12,8 +36,16 @@ export type Note = {
   evidence: { field: string; quote: string }[]; orders: { kind: string; title: string; eye: string }[];
   medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
   billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
+  ambient?: { session_id: string };   // made from this recorded conversation
   treatments?: { code: string; eye: string; drug: string | null; lot?: string | null }[] | null; drugs_heard?: string[]; drug_quotes?: Quote[];   // which drug each procedure used (treatments.ts)
 };
+/** The recording a draft was made from ("" = dictated or typed). Its words may only come back through that recording, never through a new note made
+ *  from the dictation box: the server could not erase that one when the recording is discarded or consent is withdrawn. */
+export const recordingOf = (n?: { ambient?: { session_id?: string } } | null) => n?.ambient?.session_id ?? "";
+/** `made` for carry() when the note `was` is replaced by `next`: a conversation that replaces a dictated note holds none of that note's words, so all of
+ *  them stay in the box and are asked about. Words of another recording never do: only what was added to them is the physician's own. */
+export const madeUnder = (made: string, was: Parameters<typeof recordingOf>[0], next: Parameters<typeof recordingOf>[0]) =>
+  recordingOf(next) && !recordingOf(was) ? "" : made;
 
 export const EXAM: [string, string, string][] = [
   ["lids", "Lids", "Anterior"], ["conjunctiva", "Conjunctiva", "Anterior"], ["cornea", "Cornea", "Anterior"],

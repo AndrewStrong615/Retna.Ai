@@ -8,7 +8,7 @@ import { dateWords, dueWords } from "@/lib/time";
 import { byEye, daysBetween, span } from "@/lib/encounter/treatments";
 import { TreatmentHistory } from "@/components/Treatments";
 
-export function Context({ enc, wide, recalls, confirmLeave }: { enc: any; wide?: boolean; recalls: boolean; confirmLeave: () => boolean }) {
+export function Context({ enc, wide, recalls }: { enc: any; wide?: boolean; recalls: boolean }) {
   const ctx = enc.context, last = ctx.previous[0];
   const treated = byEye(ctx.treatments, enc).length > 0, stopped: any[] = ctx.stopped_medications ?? [];
   const ago = last && daysBetween(last.date_of_service, enc.date_of_service);
@@ -37,10 +37,12 @@ export function Context({ enc, wide, recalls, confirmLeave }: { enc: any; wide?:
       </section>}
       <div className="rest">
         {!last && <span className="muted">No signed visit before this one.</span>}
+        {/* a correction is never behind a press: without it this visit repeats the error */}
+        {ctx.previous.slice(1).flatMap((p: any) => (p.amendments ?? []).map((a: any) => <p key={p.encounter_id + a.at} data-testid="ctx-amended"><b>Visit of {dateWords(p.date_of_service)}, amended {dateWords(a.at)}:</b> {a.text}</p>))}
         {ctx.previous.length > 1 && <details><summary>Earlier visits</summary>
           {ctx.previous.slice(1).map((p: any) => <div key={p.encounter_id} className="item"><b>{dateWords(p.date_of_service)}</b> {p.assessment_text} <span className="src">{p.provider}</span>
-            {(p.amendments ?? []).map((a: any) => <div key={a.at}><b>Amended {dateWords(a.at)}:</b> {a.text}</div>)}</div>)}</details>}
-        <a href={link(`/patient?id=${enc.patient_id}`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Open full chart</a></div>
+            {p.plan_text && <div><b>Plan</b> {p.plan_text}</div>}</div>)}</details>}
+        <a href={link(`/patient?id=${enc.patient_id}`)}>Open full chart</a></div>
     </section>
   );
 }

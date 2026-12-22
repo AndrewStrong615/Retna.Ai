@@ -268,6 +268,9 @@ function Requirement({ b, w, onCodes, problems, missingBase, recheckShown }: { b
         {b.fix === "add_diagnosis" && <>
           {missingBase.length > 0 && <button className="primary" disabled={!ed} onClick={w.restoreDiagnoses} data-testid="restore-dx" title="Codes the draft made from today's dictation, which you removed">Restore {missingBase.map((d) => d.code).join(", ")} <span className="origin">· today's draft</span></button>}
           <button className={missingBase.length ? "" : "primary"} disabled={!ed} onClick={() => onCodes("add-dx-code")} data-testid="add-dx-open">Enter a code</button></>}
+        {b.fix === "dictation" && <>
+          {!w.fromRecording && <button className="primary" disabled={!ed} onClick={() => { const el = document.querySelector<HTMLButtonElement>("[data-testid=structure]"); if (el) { el.scrollIntoView({ block: "center" }); el.click(); } else if (!w.corrections || confirm("This makes a new draft and replaces your corrections.")) void w.structure(); }} data-testid="more-again">Make the note again</button>}
+          <button disabled={!ed} onClick={w.leaveOut} data-testid="more-out">{w.changed ? "Keep the note as it is" : w.fromRecording ? "Done with these words" : "Leave these words out"}</button></>}
         {b.fix === "codes" && <button disabled={!ed} onClick={() => onCodes("extras")} data-testid="open-codes">Open codes</button>}
         {b.fix === "modifier" && <button disabled={!ed} onClick={() => onCodes(b.field?.startsWith("procedure:") ? "proc-side-" + b.field.slice(10) : "extras")} data-testid="open-codes">{b.field?.startsWith("procedure:") ? "Choose the side" : "Open codes"}</button>}
         {b.fix === "recheck" && !recheckShown && <button disabled={!ed} onClick={w.recheckAtSign} data-testid="recheck">Dealt with: check again when I sign</button>}

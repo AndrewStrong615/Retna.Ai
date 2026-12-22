@@ -1,9 +1,9 @@
 "use client";
 // /visit?id=<encounter>. Two experiences behind one route:
-//  - the classic visit screen (legacy.tsx): the default, unchanged;
-//  - the new physician workspace (components/encounter/), shown ONLY when the build sets
-//    NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1. Even then `&view=classic` opens the classic screen, so a physician can always
-//    fall back to it (it covers everything the workspace does not yet do). See ehr/web/ENCOUNTER_WORKSPACE.md.
+//  - the classic visit screen (legacy.tsx);
+//  - the new physician workspace (components/encounter/), when the build has it on (lib/encounter/flag.ts says which one is
+//    the default). Even then `&view=classic` opens the classic screen, one press away on every visit, and that screen has
+//    the way back. See ehr/web/ENCOUNTER_WORKSPACE.md.
 import { useEffect, useState } from "react";
 import { qs } from "@/lib/api";
 import { WORKSPACE_ENABLED } from "@/lib/encounter/flag";

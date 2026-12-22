@@ -1,7 +1,6 @@
 // Combined-stack check (needs the physician-draft API of PR 76 and the review of PR 75) of the physician workspace (NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 build): the production Next.js server
 // forwarding /api/* to FastAPI on PostgreSQL, synthetic patients, the mock scribe. Run with e2e/real_stack.sh, built with the flag:
 //   NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_REBUILD=1 E2E_SCRIPTS=encounter_real.js bash e2e/real_stack.sh
-// With E2E_EXPECT=legacy (a build WITHOUT the flag) it only checks that the classic visit page is what opens.
 // Dictation by voice cannot run here (the Whisper model is downloaded from huggingface.co, not reachable from CI): the dictation
 // box is typed into instead, and the real microphone path is only checked as far as its failure state.
 const { chromium } = require('playwright');

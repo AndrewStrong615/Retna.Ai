@@ -702,6 +702,13 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   `lib/useReturn.ts`); never on a timer (each look is audited), never touching the note; ticked follow-ups stay visible (`model.newerChart`).
   Visit page (2026-12-22, `components/encounter/`, DESIGN.md): before a note the middle holds the last visit, treatments and scans, afterwards the note; each fact stands on the page
   once. `EncounterImaging` keeps ONE place in the tree (never remounted by a draft or by signing). Problem names are shown whole (cutting at the comma lost the eye and the stage).
+  Which visit screen (2026-12-22): `/visit` has two, the new workspace and the old page (`app/visit/legacy.tsx`). `DEFAULT` in `web/lib/encounter/flag.ts` says which one a normal build
+  opens: still the OLD one, until andrew says yes to the switch ("The switch" in ENCOUNTER_WORKSPACE.md). Every GitHub group builds the new screen, "old visit screen" the old one; a browser script
+  that opens a visit works on both through `e2e/visit.js`. Scans are added on the technician's page ("Add scans" on the visit opens it), not on the visit itself.
+  Words dictated after the note was made were signed over in silence on both screens; now they hold the signature until the note is made again or they are left out (`model.saidSince`), and leaving asks.
+  Leaving a page with something unsaved: register the question with `keys.askBeforeLeaving(() => question or "")`; it is then asked once by every way out (links, J / K, search, sign out, closing). Never add a `beforeunload` handler
+  of your own. Dictation: `useDictation().pending` = words may still arrive (they come AFTER Stop); anything that signs, makes the note or leaves waits for it. `model.carry` = what the box keeps when the note is replaced. A note made from a recorded conversation (`model.recordingOf`)
+  is never made again from the dictation box: `/process` would copy the conversation into a draft that the server cannot erase when the recording is discarded or consent is withdrawn.
   Trend lines (2026-12-22, `web/lib/encounter/trend.ts`, `components/encounter/Trend.tsx`, no migration): under each number at the door a tiny line of that eye's last signed visits (`context()["trend"]`,
   numbers of the last 8, audited; the notes stay the last 3) up to this visit, a hairline where that eye was treated. At least 3 values, else no line; not measured = a gap, never joined; vision with and without
   correction never mixed (one line: with correction, unless only the other was measured today); a full height is at least 10 mmHg / 5 lines of letters, so +1 looks small; the highest and lowest get their number unless the card already

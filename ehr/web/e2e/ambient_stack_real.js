@@ -67,7 +67,7 @@ const FAKE_EARS = () => {
     const email = own('provider@demo.example');
     const ctx = await browser.newContext({ viewport: { width: 1568, height: 1003 }, permissions: ['microphone'] });
     await ctx.addInitScript(FAKE_EARS);
-    page = await ctx.newPage(); page.on('dialog', (d) => d.accept());
+    page = await ctx.newPage(); let onDialog = (d) => d.accept(); page.on('dialog', (d) => onDialog(d));
     await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', email); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
 
@@ -150,6 +150,71 @@ const FAKE_EARS = () => {
     await page.click('[data-testid=amb-retry]');
     await page.waitForSelector('[data-testid=amb-confirm-replace]', { timeout: 5000 });
     check(versions() === 1 && await page.inputValue('#f-assessment_text') === 'Typed after the failure', 'the retry asks first; the typed words are untouched');
+
+    // ---- 5. words typed beside a conversation: not in the note made from it, so they stay and are asked about; an erased conversation never comes back through the box
+    const H = await visit(), extra = 'Start brimonidine twice a day in the right eye.';
+    await page.goto(`${WEB}/visit?id=${H}`); await page.click('[data-testid=amb-dictate]'); await page.fill('#tx', extra); await page.click('[data-testid=amb-back]');
+    await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
+    await page.click('[data-testid=amb-speaker] button:has-text("Me")'); await page.evaluate(() => { window.__say = 'Cornea clear OU. Assessment: dry eye. Follow up in 3 months.'; }); await page.waitForTimeout(1300);
+    const answer = new Promise((ok) => { onDialog = (d) => { ok(d.type() + ': ' + d.message()); void d.dismiss(); }; });
+    await page.locator('a:visible', { hasText: /^Today$/ }).last().click();
+    check(/conversation is being recorded/.test(await answer) && page.url().includes(H) && await page.locator('[data-testid=amb-stop]').count() === 1, 'leaving during a recording asks, and a no keeps it running');
+    onDialog = (d) => d.accept();
+    await page.click('[data-testid=amb-stop]');
+    const item = page.locator('[data-testid=requirement][data-fix=dictation]'); await item.waitFor({ timeout: 20000 });
+    check(/brimonidine/.test(await item.innerText()) && !/dry eye/.test(await item.innerText()) && await page.locator('[data-testid=review-sign]').isDisabled(), 'words typed beside the conversation are shown as not in the note, and hold the signature');
+    await page.click('[data-testid=amb-dictate]');
+    check(/dry eye[^]*brimonidine/.test(await page.inputValue('#tx')), 'the box holds the conversation and, after it, those words');
+    await page.click('[data-testid=amb-back]'); await page.click('[data-testid=amb-discard]'); await page.click('[data-testid=amb-end-confirm]');
+    await page.waitForSelector('[data-testid=amb-ended]'); await page.click('[data-testid=amb-dictate]');
+    await page.waitForFunction((t) => document.querySelector('#tx').value === t, extra, { timeout: 8000 });
+    check(!/dry eye/.test(await item.innerText()), 'the recording discarded: its words leave the page, only the typed ones stay');
+
+    // ---- 6. a running microphone keeps its Stop button; a conversation that replaces a dictated note keeps the dictated words; the session ends: the chart goes
+    const K = await visit();
+    await page.goto(`${WEB}/visit?id=${K}`); await page.click('[data-testid=amb-dictate]'); await page.click('[data-testid=dict-toggle]');
+    await page.waitForFunction(() => /^Stop/.test(document.querySelector('[data-testid=dict-toggle]').textContent));
+    check(await page.locator('[data-testid=amb-back]').isDisabled(), 'while dictating the page does not change to conversation mode, which has no Stop for this microphone');
+    await page.click('[data-testid=dict-toggle]'); await page.waitForSelector('[data-testid=amb-back]:not([disabled])');
+    await page.fill('#tx', 'Lens clear OU. Assessment: dry eye syndrome OU. Plan: start timolol twice a day in the left eye.'); await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=note]');
+    await page.waitForTimeout(1500); await page.click('[data-testid=amb-back]'); await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
+    await page.click('[data-testid=amb-speaker] button:has-text("Me")'); await page.evaluate(() => { window.__say = 'Cornea clear OU. Assessment: dry eye. Follow up in 3 months.'; }); await page.waitForTimeout(1300);
+    await page.click('[data-testid=amb-stop]'); await page.waitForSelector('[data-testid=amb-drafted]', { timeout: 20000 });
+    await item.waitFor(); check(/timolol/.test(await item.innerText()) && await page.locator('[data-testid=review-sign]').isDisabled(), 'the dictated note was replaced by one from a conversation: its words are asked about, not gone');
+    // the conversation's words never go into a note made by /process: the server could not erase that one
+    check(!await page.locator('[data-testid=more-again]').count() && /write into it/.test(await item.innerText()), 'a note from a conversation is not made again from the box: the words are written in by hand');
+    await page.click('[data-testid=amb-dictate]'); await page.waitForSelector('[data-testid=from-recording]');
+    check(!await page.locator('[data-testid=structure]').count(), 'nor from the dictation panel'); check(!await page.locator('#tx').isEditable(), 'what was said in the conversation is not edited there either: corrections belong in the note'); await page.click('[data-testid=amb-back]');
+    await page.waitForTimeout(1000); await page.goto(`${WEB}/visit?id=${K}&view=classic`); const again = page.locator('button.big:has-text("structure")'); await again.waitFor(); await page.waitForSelector('text=Draft note');
+    check(await again.isDisabled(), 'nor on the old visit screen');
+    await page.goto(`${WEB}/visit?id=${K}`); await page.waitForSelector('[data-testid=amb-withdraw]');
+    await page.click('[data-testid=amb-withdraw]'); await page.click('[data-testid=amb-end-confirm]'); await page.waitForSelector('[data-testid=amb-ended]'); await page.waitForTimeout(1500);
+    check(sql(`SELECT count(*) FROM notes WHERE encounter_id = '${K}' AND kind = 'ai_draft' AND (transcript ~ 'Cornea' OR content::text ~* 'cornea clear')`) === '0', 'consent withdrawn: no draft on the server holds the conversation');
+    await page.click('[data-testid=amb-dictate]'); await page.waitForSelector('[data-testid=structure]');
+    await page.fill('#tx', 'Lens clear OU. Assessment: cataract OU.'); await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=from-recording]', { state: 'detached' });
+    check(await page.locator('[data-testid=structure]').isEnabled(), 'and a note can be made by dictation again');
+
+    // the answer to "make draft" is lost: the note loaded afterwards replaces the dictated one, whose words are asked about too
+    const N = await visit();
+    await page.goto(`${WEB}/visit?id=${N}`); await page.click('[data-testid=amb-dictate]');
+    await page.fill('#tx', 'Lens clear OU. Assessment: dry eye syndrome OU. Plan: start timolol twice a day in the left eye.'); await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=note]');
+    await page.waitForTimeout(1500); await page.click('[data-testid=amb-back]'); await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
+    await page.click('[data-testid=amb-speaker] button:has-text("Me")'); await page.evaluate(() => { window.__say = 'Cornea clear OU. Assessment: dry eye. Follow up in 3 months.'; }); await page.waitForTimeout(1300);
+    await page.route('**/finalize', async (r) => { await r.fetch(); await r.abort(); }); await page.click('[data-testid=amb-stop]'); await page.waitForSelector('[data-testid=amb-retry]', { timeout: 20000 }); await page.unroute('**/finalize');
+    await page.click('[data-testid=amb-retry]'); await page.waitForSelector('[data-testid=amb-retry]:has-text("Load saved version")'); await page.click('[data-testid=amb-retry]');
+    await item.waitFor(); check(/timolol/.test(await item.innerText()) && !/Cornea/.test(await item.innerText()), 'the lost answer: the dictated words are asked about after loading');
+    // the recording is past its time (the worker closed it) and the visit is recorded again: the first conversation is not taken for the physician's own words
+    sql(`UPDATE ambient_sessions SET state = 'closed', snapshot = NULL, end_reason = 'expired', ended_at = now(), row_version = row_version + 1 WHERE encounter_id = '${N}'`);
+    await page.goto(`${WEB}/visit?id=${N}`); await page.waitForSelector('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=note]'); await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
+    await page.click('[data-testid=amb-speaker] button:has-text("Me")'); await page.evaluate(() => { window.__say = 'Macula flat OU. Assessment: cataract.'; }); await page.waitForTimeout(1300);
+    await page.click('[data-testid=amb-stop]'); await page.waitForSelector('[data-testid=amb-drafted]', { timeout: 20000 }); await page.waitForTimeout(1500);
+    check(!await item.count(), 'recorded again: the words of the first recording are not asked about');
+    await page.click('[data-testid=amb-discard]'); await page.click('[data-testid=amb-end-confirm]'); await page.waitForSelector('[data-testid=amb-ended]'); await page.waitForTimeout(1500); await page.click('[data-testid=amb-dictate]');
+    check(!/Cornea|Macula/.test(await page.inputValue('#tx')), 'and once that one is discarded no conversation is left in the box');
+    const L = await visit();
+    await page.goto(`${WEB}/visit?id=${L}`); await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
+    await api('/auth/logout-all', { method: 'POST', token: prov }); await page.waitForURL('**/?ended=1**', { timeout: 9000 });
+    check(!/Stack/.test(await page.innerText('body')), 'the session ended during a recording: the chart leaves the screen at once');
   } catch (x) {
     if (page) await page.screenshot({ path: SHOTS + '/ambient-stack-failed.png', fullPage: true }).catch(() => {});
     throw x;

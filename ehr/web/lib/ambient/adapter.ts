@@ -5,7 +5,7 @@
 //  - the test mock (./mock.ts): only in a test build served from localhost (see `pick`); everything it returns is simulated.
 // Requests carry the access token explicitly, so a 401 comes back HERE instead of navigating away mid-recording: the hook
 // stops the microphone first and says what reached the server before the sign-in ended.
-import { api, refreshSession, token } from "@/lib/api";
+import { api, refreshSession, sessionEnded, token } from "@/lib/api";
 import type { Note } from "@/lib/encounter/model";
 import { AMBIENT_CONTRACT, AmbientError, INPUT_VERSION, type AmbientDraft, type Capabilities, type ConsentBy, type ConsentMethod, type FinalizeRequest, type IdentityResolutionRequest, type IdentityResolutionResult, type Segment, type Session } from "./contract";
 
@@ -38,12 +38,12 @@ export function toAmbientError(x: any): AmbientError {
   return new AmbientError("server", "The ambient service failed.", st >= 500, st);
 }
 
-// One request with the explicit token; a 401 tries one refresh (shared with every other tab), then gives up with "signed_out".
+// One request with the explicit token; a 401 tries one refresh (shared with every other tab), then the session is over: the page leaves, as for every other request.
 async function call<T>(path: string, opts: { method?: string; body?: unknown; background?: boolean } = {}): Promise<T> {
   for (let attempt = 0; attempt < 2; attempt++) {
     try { return await api<T>(path, { ...opts, auth: token() ?? "" }); }
     catch (x: any) {
-      if (x?.status === 401 && attempt === 0) { const ok = await refreshSession(); if (ok) continue; if (ok === null) throw new AmbientError("network", "The server could not be reached.", true); }
+      if (x?.status === 401 && attempt === 0) { const ok = await refreshSession(); if (ok) continue; if (ok === null) throw new AmbientError("network", "The server could not be reached.", true); return sessionEnded(); }
       throw toAmbientError(x);
     }
   }

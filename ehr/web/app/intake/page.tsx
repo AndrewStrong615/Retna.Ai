@@ -3,6 +3,7 @@
 // A value that differs from one already on file is not overwritten silently: both are shown.
 import { useEffect, useRef, useState } from "react";
 import { api, errText, go, link, qs, role } from "@/lib/api";
+import { askBeforeLeaving } from "@/lib/keys";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { CancelledView, CLOSED } from "@/components/CancelVisit";
 import { ChartLists } from "@/components/ChartLists";
@@ -44,15 +45,14 @@ export default function Intake() {
     setV((cur) => Object.fromEntries(Object.entries(now).map(([k, x]) => [k, (cur[k] ?? "") === (was[k] ?? "") ? x : cur[k]])));
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => void (id && load()), [id]);
+  useEffect(() => { if (enc && location.hash === "#images") document.getElementById("images")?.scrollIntoView(); }, [!!enc]);   // "Add scans" on the visit
 
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);   // the "Add images" form is open
   const [adding, setAdding] = useState(false);   // an allergy, medication or problem typed below and not saved yet
   const unsaved = adding || Object.entries(v).some(([k, x]) => x.trim() !== (saved.current[k] ?? ""));
   useEffect(() => {   // leaving (J / K, a link, closing the tab) with something typed and not saved asks first
-    if (!unsaved && !uploading) return;
-    const f = (e: BeforeUnloadEvent) => e.preventDefault();
-    addEventListener("beforeunload", f); return () => removeEventListener("beforeunload", f);
+    return askBeforeLeaving(() => unsaved ? "What you typed is not saved yet. Leave and lose it?" : uploading ? "The form for new images is still open. Leave without adding them?" : "");
   }, [unsaved, uploading]);
 
   // No answer from the server: the values may be on file or not, so those boxes count as unsaved until a save says so.
@@ -169,7 +169,7 @@ export default function Intake() {
         <ChartLists pid={enc.patient_id} lists={enc.context} onChange={() => load()} onTyping={setAdding} />
       </div>
       </fieldset>
-      <div className="box" style={{ marginTop: 16 }}><ImagingPanel pid={enc.patient_id} encounterId={enc.encounter_id} visitDay={String(enc.date_of_service).slice(0, 10)} compact canUpload={!locked && role() !== "admin"} onForm={setUploading} /></div>
+      <div className="box" id="images" style={{ marginTop: 16 }}><ImagingPanel pid={enc.patient_id} encounterId={enc.encounter_id} visitDay={String(enc.date_of_service).slice(0, 10)} compact canUpload={!locked && role() !== "admin"} onForm={setUploading} /></div>
     </Shell>
   );
 }

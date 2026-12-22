@@ -1,20 +1,46 @@
 # Physician encounter workspace (production integration, step 1)
 
 The merged preview (`ehr/prototypes/physician-encounter/`, PR 74) brought into the real Next.js app, on real data, behind a flag.
-The classic visit screen stays the default. Nothing here decides anything clinical: review items, laterality, coding, alerts and
+The classic visit screen is still the default (see "The switch"). Nothing here decides anything clinical: review items, laterality, coding, alerts and
 signing are the server's (`/process`, `/sign`); the browser arranges them.
 
 ## Turn it on (and off)
 
 | | |
 |---|---|
-| Enable | build with `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1` (Next inlines it at build time; `next build` or `next dev`) |
-| Default | unset = the classic screen, byte-for-byte the old page. `/visit?id=...&view=workspace` does NOT turn it on without the flag |
-| Fall back | with the flag on, `/visit?id=...&view=classic` (and the "Classic view" link) opens the classic screen |
+| Choose | build with `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1` (this workspace) or `=0` (the classic screen; so is any value but `1`); Next inlines it at build time (`next build` or `next dev`) |
+| Default | unset = `DEFAULT` in `lib/encounter/flag.ts`, today `"0"`. `/visit?id=...&view=workspace` does NOT turn it on in a classic build |
+| Fall back | with the workspace on, "Use the old visit screen" at the foot of a visit (`&view=classic`) opens the classic screen, and "Use the new visit screen" at its top leads back |
 | Route | the same `/visit?id=<encounter>`; auth, roles, sessions and RLS are untouched (same `api()` client, no new endpoints) |
 
 Files: `app/visit/page.tsx` (switch), `app/visit/legacy.tsx` (the old page, moved with `git mv`, unchanged),
 `components/encounter/*` (UI + `encounter.css`, all scoped under `.ws`), `lib/encounter/*` (flag, types/helpers, adapter, `useEncounter`).
+
+## The switch (prepared 2026-12-22; made only with andrew's yes)
+
+1. `lib/encounter/flag.ts`: `DEFAULT` `"0"` -> `"1"`. Nothing else in the app changes. To go back: `"0"` again, or build with `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=0`.
+2. Say so in the table above, in `CLAUDE.md` and in the comment of `.github/workflows/pages.yml`. No test or workflow changes: every CI build names its screen, and both screens are tested.
+3. The classic screen stays one press away for one cycle. Then remove `app/visit/legacy.tsx`, the flag, the CI group "old visit screen" and the classic branches of the scripts that use `e2e/visit.js`.
+
+What the classic screen does that the new one does differently:
+
+| Classic | New |
+|---|---|
+| Add images on the visit | "Add scans" beside the scans opens the technician's page for this visit in its own tab, at the images. One upload form instead of two; the visit shows the scan when the physician comes back to it |
+| Remove or withdraw an image on the visit | on the chart ("Open full chart"); each scan's viewer stays one press away |
+| A study whose pictures were all removed | left out, except when its read went out of date: then it is shown with what to do, because the visit cannot be signed before it is closed |
+| Preview of the draft while dictating; browser speech in the demo | not carried over |
+| Insurance plan and the day it was checked | said only when the last check was not active; "never checked" is not said (the biller holds such a claim) |
+| Compare any two images | the same kind of scan and the same eye, from two days |
+| Codes, orders and prescriptions always open | in one section that is closed until asked for; the signing window lists every code, order and prescription |
+| Code of a problem, source of a medication, the day each was recorded, patient ID, open billing tasks | on the chart (the first two also when the mouse rests on the line) |
+| A late image on a signed visit | from the chart |
+
+The same on both: words dictated after the note was made ("Not in this note yet") hold the signature until the note is made again or they are left out, and
+leaving the page asks first (`lib/encounter/model.ts` `saidSince`, `e2e/visit_words_real.js`). The new screen says the visit's day when it is not today's.
+Leaving asks once, the same question by every way out (`lib/keys.ts`: links, J / K, search, signing out, closing the tab; on an iPad, where Safari never asks by itself, only
+for links and shortcuts). A session that ended covers the chart without a question, and the sign-in page says that unsaved words are gone. `useDictation().pending` = words may still
+arrive (microphone on, model loading, last words being written down): it holds the signature and "make the note" waits for it; an engine silent for 90 s is given up, and said so.
 
 ## Capability map
 
@@ -44,8 +70,8 @@ and technician name, a pressure/VA series endpoint, recent procedures in the con
 **D. Only in the synthetic prototype, deliberately NOT ported:** scripted dictation clock, fixtures and fake adapter, localStorage persistence and cross-tab compare-and-set
 (no clinical data is stored in the browser), the simulated signature, the demo menu, the illustrative imaging pictures, the interaction counter UI.
 
-**Not carried over from the classic screen (use `&view=classic`):** the provisional background draft while dictating, browser-speech demo mode, uploading/removing images
-(the chart's Imaging panel and the viewer still do it), the Full chart link is kept.
+**Not carried over from the classic screen (use `&view=classic`):** the provisional background draft while dictating, browser-speech demo mode, the upload form and removing images
+on the visit itself (see the table under "The switch"); the Full chart link is kept.
 
 ## Safety rules enforced in the code
 
@@ -128,6 +154,6 @@ responses rewritten in the browser because the backend change is not in this tre
 Round 5: T1 (classic and workspace: a confirmed discrepancy, the technician then changes the finding: no signature, item open again, one note + one claim only after a new explicit confirmation), T2 (classic) and T3 (workspace):
 a real request is held while another window saves; no overwrite, conflict shown, nothing signed, separate sign after resolution. `T_ONLY=2` skips the T1 loop.
 Run: `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_DRAFT_API=1 E2E_REBUILD=1 E2E_SCRIPTS="encounter_real.js encounter_combined.js" bash e2e/real_stack.sh`.
-Flag off: build WITHOUT the flag and run `E2E_EXPECT=legacy E2E_SCRIPTS=encounter_real.js ...` (alongside the existing scripts).
+Classic screen: the same with `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=0`; `encounter_real.js` then only checks that the classic page is what opens. Scripts that drive both screens ask `e2e/visit.js` which one opened; it fails when the build opens the other one than it was asked for.
 Not testable here: real microphone/Whisper (model download blocked), a real Anthropic scribe. Interaction counts (clicks/keys by automation; dictation excluded; NOT physician time):
 routine, nothing flagged = 3 clicks, 0 keys; one flagged item + one typed correction = 5 clicks, 5 keys.

@@ -7,7 +7,7 @@
 // cannot be shown (a PDF, a DICOM file without a preview), or whose read went out of date, is read in its own viewer.
 import { useEffect, useReducer, useRef, useState } from "react";
 import { api, errText, link } from "@/lib/api";
-import { askBeforeLeaving, leaveAgreed } from "@/lib/keys";
+import { askBeforeLeaving } from "@/lib/keys";
 import { inOrder, lastTime, offer, type ScanWords } from "@/lib/encounter/scans";
 import { useReturn } from "@/lib/useReturn";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks } from "@/components/Imaging";
@@ -42,8 +42,7 @@ const typed = (k: Kept) => k.text !== undefined && k.from === undefined && !!k.t
 const own = (k: Kept) => (typed(k) ? k.text : k.was);        // also what a button has replaced
 export const unsaved = () => saving || [...kept.values()].some(own);
 if (typeof window !== "undefined") {
-  addEventListener("beforeunload", (e) => { if (unsaved() && !leaveAgreed()) e.preventDefault(); });
-  askBeforeLeaving(() => !unsaved() || confirm(saving ? "Your reads are still being saved. Leave anyway?" : "A read you typed for a scan is not saved. Leave without saving it?"));
+  askBeforeLeaving(() => !unsaved() ? "" : saving ? "Your reads are still being saved. Leave anyway?" : "A read you typed for a scan is not saved. Leave without saving it?");
 }
 
 const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
