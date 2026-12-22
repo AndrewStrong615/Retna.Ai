@@ -153,6 +153,16 @@ async function apiLogin(email) {
     check(claims()[2].posted_at !== null, 'a late answer is recorded on the claim that was replaced');
     await page.screenshot({ path: `${SHOTS}/claims_6_late_answer.png`, fullPage: true });
     await row.locator('button:has-text("Approve and submit")').click(); await page.waitForSelector('text=meanwhile decided');
+    // paid after all: the correction is not needed, and closing it takes it off the list
+    await row.locator('button:has-text("Correct or close")').click();
+    const close = page.locator('[data-testid=close-form]');
+    await close.getByLabel('Why').fill('The earlier claim was paid');
+    await page.screenshot({ path: `${SHOTS}/claims_7_close.png`, fullPage: true });
+    await close.locator('button:has-text("Close claim")').click(); await page.waitForSelector('text=Claim closed');
+    await page.waitForFunction((n) => ![...document.querySelectorAll('tr')].some((r) => r.textContent.includes(n)), last);
+    await page.click('[role=tab]:has-text("Closed")'); await row.locator('text=The earlier claim was paid').waitFor();
+    check(claims()[3].closed_at !== null && claims()[3].clearinghouse_status === 'review', 'a claim no longer needed is closed with a reason and never sent');
+    await page.screenshot({ path: `${SHOTS}/claims_8_closed.png`, fullPage: true });
     check(errs.length === 0, 'no page errors: ' + errs.join(' | '));
     console.log('PASS claims_real');
   } catch (x) {

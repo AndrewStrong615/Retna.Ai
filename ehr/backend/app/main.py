@@ -477,7 +477,7 @@ def _chart(conn, patient_id, queue_role=None):
                 "task_id"),
             "claims": lambda: audit.read(conn, "billing_claims", q(
                 "SELECT b.claim_id, b.encounter_id, b.cpt_codes, b.total_charges, b.clearinghouse_status, b.paid_amount, "
-                "b.denial_code, b.environment, b.created_at, b.superseded_at, b.replaces_claim_id FROM billing_claims b JOIN encounters e "
+                "b.denial_code, b.environment, b.created_at, b.superseded_at, b.closed_at, b.replaces_claim_id FROM billing_claims b JOIN encounters e "
                 "USING (encounter_id, clinic_id) WHERE e.patient_id = %s ORDER BY b.created_at DESC"), "claim_id")}
 
 
@@ -1218,14 +1218,14 @@ def approve_claim(claim_id: UUID, background: BackgroundTasks, user=Depends(auth
     c = conn.execute("SELECT * FROM billing_claims WHERE claim_id = %s FOR UPDATE", (claim_id,)).fetchone()
     if c and conn.execute("SELECT claim_outdated(b) AS x FROM billing_claims b WHERE claim_id = %s", (claim_id,)).fetchone()["x"]:
         raise HTTPException(409, "the payer has meanwhile decided the claim this one replaces: correct this claim, so that it "
-                                 "goes out as a replacement with the payer's number and not as a second claim")
+                                 "goes out as a replacement with the payer's number and not as a second claim, or close it if nothing more is due")
     waiting = claims_mod.unsigned_codes(conn, c) if c else []
     if waiting:
         raise HTTPException(409, f"waiting for the physician: {', '.join(waiting)} goes beyond what they signed or "
                                  "confirmed; the claim can go once they confirm it, or correct the claim again without it")
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', approved_by = %s, "
                      "next_attempt_at = now() WHERE claim_id = %s AND clearinghouse_status = 'review' AND superseded_at IS NULL "
-                     "RETURNING *", (user["sub"], claim_id)).fetchone()
+                     "AND closed_at IS NULL RETURNING *", (user["sub"], claim_id)).fetchone()
     if not c:
         raise HTTPException(409, "claim not found or not waiting for review")
     claims_mod.close_tasks(conn, user, c["encounter_id"], "claim approved by biller")
@@ -1254,7 +1254,7 @@ def metrics(days: int = Query(30, ge=1, le=3660), user=Depends(auth.require_role
                              .format(k=sql.Literal(k), n=sql.Identifier(k)) for k in TELEMETRY_KEYS)
     tele = conn.execute(sql.SQL("SELECT {} FROM encounters WHERE telemetry IS NOT NULL AND signed_at > now() - "
                                 "make_interval(days => %s)").format(med), (days,)).fetchone()
-    c = conn.execute("SELECT clearinghouse_status AS status, count(*) AS n FROM billing_claims "
+    c = conn.execute("SELECT CASE WHEN closed_at IS NOT NULL AND clearinghouse_status <> 'paid' THEN 'closed' ELSE clearinghouse_status END AS status, count(*) AS n FROM billing_claims "
                      "WHERE superseded_at IS NULL AND created_at > now() - make_interval(days => %s) GROUP BY 1 ORDER BY 1", (days,)).fetchall()
     auto = conn.execute("SELECT avg((approved_by IS NULL AND review_reasons = '[]')::int) AS share FROM billing_claims "
                         "WHERE superseded_at IS NULL AND created_at > now() - make_interval(days => %s)", (days,)).fetchone()
@@ -1277,7 +1277,7 @@ def audit_log(limit: int = Query(200, ge=1, le=1000), conn=conn_for):
 
 # A claim a person must act on: decide, fix, ask the payer, or find out why it was not sent for a day (worker down?).
 CLAIM_STUCK = "(b.clearinghouse_status IN ('pending', 'queued', 'submitting') AND b.next_attempt_at < now() - interval '1 day')"
-CLAIM_ATTENTION = f"(b.clearinghouse_status IN ('review', 'rejected', 'error', 'denied') OR claim_overdue(b) OR {CLAIM_STUCK})"
+CLAIM_ATTENTION = f"(b.closed_at IS NULL AND (b.clearinghouse_status IN ('review', 'rejected', 'error', 'denied') OR claim_overdue(b) OR {CLAIM_STUCK}))"
 
 
 @app.get("/claims/count", dependencies=[Depends(auth.require_role("biller", "admin"))])
@@ -1288,24 +1288,24 @@ def claims_count(conn=conn_for):
 
 @app.get("/claims", dependencies=[Depends(auth.require_role("biller", "admin", "provider"))])
 def claims(user=Depends(auth.current_user), conn=conn_for):
-    """Billing worklist: EVERY live claim that is not paid, however old, and the 200 paid last (a replaced one is in its
+    """Billing worklist: EVERY live claim that is not paid or closed, however old, and the 200 paid or closed last (a replaced one is in its
     successor's history, GET /claims/{id})."""
     rows = conn.execute("SELECT b.claim_id, b.encounter_id, b.cpt_codes, b.total_charges, b.clearinghouse_status, "
                         "b.clearinghouse_ref, b.status_detail, b.submitted_at, b.paid_amount, "
                         "b.patient_responsibility, b.adjustment, b.denial_code, b.posted_at, b.review_reasons, b.ack_999, b.ack_277ca, "
                         "b.environment, b.coding_version, b.approved_by, "
                         "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, b.icd10_codes, "
-                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, "
-                        f"claim_overdue(b) AS overdue, claim_late(b) AS late, {CLAIM_STUCK} AS stuck, {CLAIM_ATTENTION} AS attention, "
+                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, b.check_on, b.closed_at, b.closed_reason, "
+                        f"claim_overdue(b) AND b.closed_at IS NULL AS overdue, claim_late(b) AS late, {CLAIM_STUCK} AS stuck, {CLAIM_ATTENTION} AS attention, "
                         "e.date_of_service, e.provider_id, coalesce(u.full_name, 'the physician') AS provider_name, "
                         "p.first_name, p.last_name FROM billing_claims b "
                         "JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
                         "LEFT JOIN users u ON u.user_id = e.provider_id WHERE b.superseded_at IS NULL AND "
-                        "(b.clearinghouse_status <> 'paid' OR b.claim_id IN (SELECT claim_id FROM billing_claims WHERE "
-                        "clearinghouse_status = 'paid' AND superseded_at IS NULL ORDER BY posted_at DESC NULLS LAST LIMIT 200)) "
+                        "((b.clearinghouse_status <> 'paid' AND b.closed_at IS NULL) OR b.claim_id IN (SELECT claim_id FROM billing_claims WHERE "
+                        "(clearinghouse_status = 'paid' OR closed_at IS NOT NULL) AND superseded_at IS NULL ORDER BY greatest(posted_at, closed_at) DESC NULLS LAST LIMIT 200)) "
                         "ORDER BY b.created_at DESC").fetchall()
     for r in rows:
-        r["waiting_for_confirmation"] = claims_mod.unsigned_codes(conn, r) if r["clearinghouse_status"] == "review" else []
+        r["waiting_for_confirmation"] = claims_mod.unsigned_codes(conn, r) if r["clearinghouse_status"] == "review" and not r["closed_at"] else []
         r["can_answer"] = user["role"] == "provider" and bool(r["waiting_for_confirmation"]) and str(r["provider_id"]) == user["sub"]
     return audit.read(conn, "billing_claims", rows, "claim_id")
 
@@ -1661,8 +1661,8 @@ def post_remittance(claim_id: UUID, conn=conn_for):
     # lock every version of it: a replacement cannot be approved while this answer is being recorded
     c = c and {**c, **next(x for x in conn.execute("SELECT * FROM billing_claims WHERE encounter_id = %s ORDER BY created_at "
                                                    "FOR UPDATE", (c["encounter_id"],)).fetchall() if x["claim_id"] == claim_id)}
-    # a failed claim that was replaced may have reached the payer after all
-    if not c or c["clearinghouse_status"] not in ("submitted", "accepted", *(["error"] if c["superseded_at"] else [])):
+    # a failed claim that was replaced or closed may have reached the payer after all
+    if not c or c["clearinghouse_status"] not in ("submitted", "accepted", *(["error"] if c["superseded_at"] or c["closed_at"] else [])):
         raise HTTPException(409, "only a claim that is with the payer can be paid or denied")
     auths = conn.execute("SELECT cpt_code FROM prior_auths WHERE patient_id = %s AND status = 'approved' "
                          "AND valid_until >= current_date", (c["patient_id"],)).fetchall()
@@ -1696,7 +1696,7 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
     took. One it denied is replaced instead (/correct), so the denial stays on file and the payer sees a replacement."""
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', "
                      "attempts = 0, next_attempt_at = now(), last_error = NULL "   # a person's resubmit: full retries again
-                     "WHERE claim_id = %s AND clearinghouse_status IN ('rejected', 'error') AND superseded_at IS NULL "
+                     "WHERE claim_id = %s AND clearinghouse_status IN ('rejected', 'error') AND superseded_at IS NULL AND closed_at IS NULL "
                      "AND paid_amount IS NULL "   # decided by the payer, then resent before 017: must go out as a replacement
                      "AND NOT claim_outdated(billing_claims) "   # an earlier version was decided meanwhile
                      "RETURNING *",

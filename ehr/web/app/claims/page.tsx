@@ -23,20 +23,21 @@ export default function Claims() {
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   };
   const show = (id: string, edit: boolean, wait = false) => { setTab(t); setOpen({ id, edit, wait }); };   // stay on this tab: a poll must not close a half-filled form
-  const review = rows.filter((r) => r.clearinghouse_status === "review");
+  const review = rows.filter((r) => r.clearinghouse_status === "review" && !r.closed_at);
   const codes = (r: any) => r.cpt_codes.map((c: any) => [c.code, ...c.modifiers].join("-")).join(" · ");
   const GROUPS: [string, (r: any) => boolean][] = [
-    ["Needs review", (r) => r.clearinghouse_status === "review" || r.stuck],
+    ["Needs review", (r) => (r.clearinghouse_status === "review" && !r.closed_at) || r.stuck],
     ["No answer", (r) => r.overdue],
-    ["Sent", (r) => !r.overdue && !r.stuck && !["review", "paid", "denied", "rejected", "error"].includes(r.clearinghouse_status)],
+    ["Sent", (r) => !r.overdue && !r.stuck && !r.closed_at && !["review", "paid", "denied", "rejected", "error"].includes(r.clearinghouse_status)],
     ["Paid", (r) => r.clearinghouse_status === "paid"],
-    ["Denied", (r) => ["denied", "rejected", "error"].includes(r.clearinghouse_status)],
+    ["Denied", (r) => !r.closed_at && ["denied", "rejected", "error"].includes(r.clearinghouse_status)],
+    ["Closed", (r) => r.closed_at && r.clearinghouse_status !== "paid"],
     ["All", () => true],
   ];
   const t = tab ?? (review.length ? 0 : GROUPS.length - 1);
   const shown = rows.filter(GROUPS[t][1]);
   if (["No answer", "Denied"].includes(GROUPS[t][0])) shown.reverse();   // oldest first: payers stop accepting late claims
-  const unpaid = rows.filter((r) => r.clearinghouse_status !== "paid").reduce((n, r) => n + Number(r.total_charges || 0), 0);
+  const unpaid = rows.filter((r) => r.clearinghouse_status !== "paid" && !r.closed_at).reduce((n, r) => n + Number(r.total_charges || 0), 0);
   const mine = rows.filter((r) => (billing() ? r.attention : r.can_answer)).length;
   return (
     <Shell crumb={<b>Claims</b>} right={<span className="chipl">Test clearinghouse · nothing sent to payers</span>}>
@@ -49,23 +50,23 @@ export default function Claims() {
           {shown.map((r) => (<Fragment key={r.claim_id}>
             <tr className={r.clearinghouse_status === "review" && r === review[0] ? "sel" : ""}>
               <td className="muted">{r.date_of_service}</td><td><b>{r.last_name}, {r.first_name}</b></td><td className="mono sm">{codes(r)}</td><td className="mono">${r.total_charges}</td>
-              <td><span className={"pill " + (CLS[r.clearinghouse_status] ?? "")}>{r.clearinghouse_status}</span>
+              <td>{r.closed_at && r.clearinghouse_status !== "paid" ? <span className="pill">closed, was {r.clearinghouse_status}</span> : <span className={"pill " + (CLS[r.clearinghouse_status] ?? "")}>{r.clearinghouse_status}</span>}
                 {r.environment !== "production" && <div className="muted sm" title={r.coding_version ?? ""}>TEST claim: not sent to a payer</div>}</td>
-              <td className="sm">{r.correction_reason && <div><b>Corrected:</b> {r.correction_reason}</div>}
+              <td className="sm">{r.closed_at && <div><b>Closed:</b> {r.closed_reason}</div>}{r.correction_reason && <div><b>Corrected:</b> {r.correction_reason}</div>}
                 {r.waiting_for_confirmation?.length > 0 && <div className="warn">Waiting for {r.provider_name} to confirm: {r.waiting_for_confirmation.join(", ")}</div>}
                 {r.overdue && <div className="warn">No answer from the payer{r.submitted_at && ` since ${r.submitted_at.slice(0, 10)}`}: ask them</div>}
                 {r.stuck && <div className="warn">Not sent for more than a day: ask your administrator whether the billing worker is running</div>}
-                {!r.overdue && r.check_on && ["submitted", "accepted"].includes(r.clearinghouse_status) && <div>Ask the payer again on {r.check_on}</div>}
+                {!r.overdue && !r.closed_at && r.check_on && ["submitted", "accepted"].includes(r.clearinghouse_status) && <div>Ask the payer again on {r.check_on}</div>}
                 {r.review_reasons?.map((x: string) => <div key={x}>{x}</div>)}
                 <span className="muted">{r.ack_999 && <div>999: {r.ack_999}</div>}{r.ack_277ca && <div>277CA: {r.ack_277ca}</div>}
                   {r.paid_amount != null && <div>paid ${r.paid_amount}, patient owes ${r.patient_responsibility}</div>}
                   {r.denial_code && <div className="bad">denied {r.denial_code}</div>}{r.status_detail && <div style={{ whiteSpace: "pre-line" }}>{r.status_detail}</div>}</span></td>
               <td style={{ textAlign: "right" }}><span className="row" style={{ justifyContent: "flex-end", gap: 6, flexWrap: "nowrap" }}>
-                {r.clearinghouse_status === "review" && billing() && <>{role() !== "biller" && <a className="sm" href={link(`/visit?id=${r.encounter_id}`)}>Note</a>}<button className="primary mini" disabled={r.waiting_for_confirmation?.length > 0} onClick={() => act(r.claim_id, "approve")}>Approve and submit</button></>}
+                {r.clearinghouse_status === "review" && !r.closed_at && billing() && <>{role() !== "biller" && <a className="sm" href={link(`/visit?id=${r.encounter_id}`)}>Note</a>}<button className="primary mini" disabled={r.waiting_for_confirmation?.length > 0} onClick={() => act(r.claim_id, "approve")}>Approve and submit</button></>}
                 {["submitted", "accepted"].includes(r.clearinghouse_status) && billing() && <button className="mini" onClick={() => act(r.claim_id, "remit")}>Post 835</button>}
-                {["rejected", "error"].includes(r.clearinghouse_status) && r.paid_amount == null && billing() && <button className="mini" title="Send the same claim again, after fixing something outside it such as the member ID" onClick={() => act(r.claim_id, "resubmit")}>Resend</button>}
-                {r.late && billing() && <button className="mini" onClick={() => show(r.claim_id, false, true)}>Still waiting…</button>}
-                {(r.late || CORRECTABLE.includes(r.clearinghouse_status)) && billing() && <button className="mini" onClick={() => show(r.claim_id, true)}>Correct</button>}
+                {["rejected", "error"].includes(r.clearinghouse_status) && r.paid_amount == null && !r.closed_at && billing() && <button className="mini" title="Send the same claim again, after fixing something outside it such as the member ID" onClick={() => act(r.claim_id, "resubmit")}>Resend</button>}
+                {r.late && !r.closed_at && billing() && <button className="mini" onClick={() => show(r.claim_id, false, true)}>Still waiting…</button>}
+                {(r.late || CORRECTABLE.includes(r.clearinghouse_status)) && billing() && <button className="mini" onClick={() => show(r.claim_id, true)}>{r.closed_at || r.clearinghouse_status === "paid" ? "Correct" : "Correct or close"}</button>}
                 {r.can_answer && <button className="primary mini" onClick={() => show(r.claim_id, true)}>Answer</button>}
                 <button className="mini" onClick={() => show(r.claim_id, false)}>History</button></span></td>
             </tr>

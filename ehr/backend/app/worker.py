@@ -112,11 +112,14 @@ def process(clinic_id, claim_id, house=None):
         if c["clearinghouse_status"] not in ("pending", "queued") or not c["due"]:
             return None
         # the last check before sending, asked after CLAIM_SQL has the lock: the payer's answer may just have been recorded
-        if conn.execute("SELECT claim_outdated(b) AS x FROM billing_claims b WHERE claim_id = %s", (claim_id,)).fetchone()["x"]:
-            conn.execute("UPDATE billing_claims SET clearinghouse_status = 'review', status_detail = %s WHERE claim_id = %s",
-                         ("Not sent: the payer meanwhile answered the claim this one replaces. Correct it so that it names the payer's number.", claim_id))
-            _event(conn, claim_id, c["clearinghouse_status"], "review", c["attempts"], failure="outdated")
-            return "review"
+        if conn.execute("SELECT claim_outdated(b) AS x FROM billing_claims b WHERE claim_id = %s", (claim_id,)).fetchone()["x"] \
+                or c["paid_amount"] is not None:   # decided, then resent before migration 017
+            # tried before: 'error' makes the correction ask whether that first attempt arrived
+            to = "error" if c["last_attempt_at"] else "review"
+            conn.execute("UPDATE billing_claims SET clearinghouse_status = %s, status_detail = %s WHERE claim_id = %s",
+                         (to, "Not sent: the payer already answered a claim for this visit. Correct it so that it names the payer's number.", claim_id))
+            _event(conn, claim_id, c["clearinghouse_status"], to, c["attempts"], failure="outdated")
+            return to
         attempt = c["attempts"] + 1
         first, _, last = c["provider_name"].partition(" ")
         c.update(provider_first=first, provider_last=last or first)
