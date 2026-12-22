@@ -50,9 +50,10 @@ export function trends(keys: string[], past: Past[], visit: Past, treated: (key:
     const flat = runs.flat(), end = flat[flat.length - 1], below = printed(k), ys = [flat[0], end.now ? end : null, below ? pts[seen.indexOf(below)] : null].filter((p) => !!p).map((p) => p!.y);
     const up = flat.reduce((a, b) => (b.y < a.y ? b : a)), down = flat.reduce((a, b) => (b.y > a.y ? b : a));
     const far: Point[] = [...((Math.min(...ys) - up.y) * span > NEWS(k) + 1e-9 ? [up] : []), ...((down.y - Math.max(...ys)) * span > NEWS(k) + 1e-9 ? [down] : [])];
-    // A gap is not silent when the other kind of vision was measured there: it is said in words, and the worst of them is named on the drawing when it is well below everything drawn or printed.
-    const o = otherKind(k), named = (r: Past) => `${o.slice(3, 5)} ${r[o]}`, aside = o === k ? [] : seen.flatMap((r, i) => { const h = hs[i] === null && r !== visit && r !== printed(o) ? height(o, r[o]) : null; return h === null || low - h <= NEWS(k) ? [] : [{ h, i }]; });
-    if (aside.length) { const { i } = aside.reduce((a, b) => (b.h < a.h ? b : a)), r = seen[i];
+    // A gap is not silent when the other kind of vision was measured there: it is said in words, and the worst of them (the newest, if equal) is named on the drawing when it is well below the values drawn on either side of it.
+    const o = otherKind(k), named = (r: Past) => `${o.slice(3, 5)} ${r[o]}`, aside = o === k ? [] : seen.flatMap((r, i) => { const h = hs[i] === null && r !== visit && r !== printed(o) ? height(o, r[o]) : null; if (h === null) return [];
+      const near = [hs.slice(0, i).filter((x) => x !== null).pop(), hs.slice(i).find((x) => x !== null)].filter((x) => x != null) as number[]; return Math.min(...near) - h <= NEWS(k) ? [] : [{ h, i }]; });
+    if (aside.length) { const { i } = aside.reduce((a, b) => (b.h <= a.h ? b : a)), r = seen[i];
       far.push({ x: xs[i], y: 1, v: String(r[o]), date: r.date_of_service, amended: !!r.amended, now: false, kind: o.slice(3, 5) }); }
     return [k, { runs, first: flat[0], last: end.now ? null : end, far, marks: [...new Set(treated(k).map(at).filter((x): x is number => x !== null && x >= flat[0].x))],
       all: seen.map((r) => ({ date: r.date_of_service, v: !blank(r[k]) ? String(r[k]) : o !== k && !blank(r[o]) ? named(r) : null, amended: !!r.amended, now: r === visit })) }];

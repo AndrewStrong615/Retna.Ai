@@ -56,6 +56,7 @@ check([null, undefined, '', 'unable', '20/', '20/00', '20/000', '20/05', 'NI'].e
   check(l.far.length === 1 && l.far[0].kind === 'sc' && l.far[0].v === 'HM' && l.far[0].amended && l.runs.length === 2 && l.all[2].v === 'sc HM', 'a visit measured only without correction is a gap that names what was found');
   check(line([...past.slice(0, 2), v('2026-05-22', { va_sc_od: '20/30' })], { va_cc_od: '20/25' }, 'va_cc_od').far.length === 0, 'and only when it was clearly worse');
   check(line([cc('2026-01-22', '20/20'), cc('2026-03-22', '20/100'), ...past.slice(2)], { va_cc_od: '20/25' }, 'va_cc_od').far.map((p) => p.v).join() === '20/100,HM', 'the lowest value of the line keeps its own number');
+  check(line([cc('2026-01-22', 'HM'), cc('2026-03-22', '20/20'), v('2026-05-22', { va_sc_od: 'HM' }), cc('2026-07-22', '20/20')], { va_cc_od: '20/25' }, 'va_cc_od').far.map((p) => p.date + p.kind).join() === '2026-05-22sc', 'an old low point does not hide a new loss');
   const u = under(['va_sc_od', 'va_cc_od'], [...past].reverse().slice(1)); check(u.key === 'va_sc_od' && u.row.va_sc_od === 'HM', 'the last vision is the newest of either kind');
   check(under(['iop_od'], [...past].reverse()) === null, 'never measured: nothing'); }
 console.log(`${n} checks passed`);

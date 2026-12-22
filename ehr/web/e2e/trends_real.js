@@ -142,7 +142,12 @@ async function signIn(browser, seeded) {
   await open(await d(0, { va_sc_os: '20/50' }, false));
   const right = doc.locator('.eyecard').first();
   check(/last cc 20\/30 · /.test(await right.innerText()) && /^cc 20\/25$/.test(await line('vision-cc', 'od').locator('.first').innerText()), 'only the left eye measured, without glasses: the right eye still shows its last vision and its line, and says with which');
+  check(/was 20\/60 · [\s\S]*last cc 20\/25 · /.test(await doc.locator('.eyecard').nth(1).innerText()), 'and the left eye says that it was 20/25 with glasses last time');
   await everySize('one_eye');
+  const F = await patient('Fay'), h = (days, more, done) => visit(F, days, { iop_od: 15, iop_os: 15, ...more }, done);
+  await h(180, cc('20/25', '20/20')); await h(12, { va_sc_od: 'HM', va_sc_os: '20/25' }); const fay = await h(0, cc('20/25', '20/20'), false); await open(fay);
+  check(/same · [\s\S]*last sc HM · /.test(await doc.locator('.eyecard').first().innerText()) && await n(doc, '[data-testid^=trend-vision]') === 0, 'too few values for a line: the loss measured without glasses twelve days ago is still named');
+  await everySize('other_kind');
   const E = await patient('Elsa'), e = (days, os, done) => visit(E, days, { iop_od: 15, iop_os: 15, va_cc_od: '20/20', va_cc_os: os }, done);
   await e(300, '20/40'); await e(200, '20/40'); await e(10, '20/400'); await e(5, '20/40'); await open(await e(0, '20/40', false));
   check(await line('vision-cc', 'os').locator('.far.end').innerText() === '20/400', 'an extreme at the right edge has its number');

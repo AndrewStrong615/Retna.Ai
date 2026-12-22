@@ -64,20 +64,24 @@ function Measurements({ enc }: { enc: any }) {
   const shown = KINDS.filter(([k]) => k === "iop" || has(k) || (k === usual && !has("va_sc") && !has("va_cc")));   // vision that nobody measured is asked for once, the way it was measured last
   // the earlier number under each one; an eye without vision today shows its last one, whichever kind that was
   const was = Object.fromEntries(shown.flatMap(([k]) => ["_od", "_os"].map((e) => { const o = otherKind(k); return [k + e, under(missing(f[k + e]) && o !== k && !shown.some(([s]) => s === o) ? [k + e, o + e] : [k + e], trend)]; })));
+  // and when the last visit measured vision the other way, that number stands there too: "20/80" alone would hide the 20/20 of last week
+  const also = Object.fromEntries(Object.entries(was).map(([key, w]) => { const o = otherKind(key), u = missing(f[key]) || o === key || o in was ? null : under([o], trend); return [key, u && (!w || trend.indexOf(u.row) < trend.indexOf(w.row)) ? u : null]; }));
+  const printed = [...Object.values(was), ...Object.values(also)];
+  const last = (key: string, from: string, p: any) => <small className="chg">last {from !== key && `${from.slice(3, 5)} `}{String(p[from])}{star(p)} · {dateWords(p.date_of_service)}</small>;
   const star = (p: any) => (p.amended ? "*" : "");
   // most numbers share one comparison date: it is said once below, and only a number compared with another visit carries its own
   const base = Object.keys(was).filter((k) => !missing(f[k])).map((k) => was[k]?.row.date_of_service).filter(Boolean).sort().pop();
   const change = (key: string, now: unknown) => {
     if (!was[key]) return null;
     const { row: p, key: from } = was[key], old = p[from];
-    if (missing(now)) return <small className="chg">last {from !== key && `${from.slice(3, 5)} `}{String(old)}{star(p)} · {dateWords(p.date_of_service)}</small>;
+    if (missing(now)) return last(key, from, p);
     const d = Number(now) - Number(old), same = key.startsWith("iop") ? d === 0 : String(now) === String(old);
     return <small className={same ? "" : "chg"}>{same ? "same" : key.startsWith("iop") && Number.isFinite(d) ? `${d > 0 ? "+" : ""}${d} from ${old}` : `was ${old}`}{star(p)}{p.date_of_service !== base && ` · ${dateWords(p.date_of_service)}`}</small>;
   };
   // the direction over the last visits, once there are three values (lib/encounter/trend.ts)
   const past = byEye(enc.context.treatments, enc), given = (key: string) => past.find((g) => g.eye === key.slice(-2).toUpperCase())?.rows ?? [];
-  const lines = trends([...new Set(Object.keys(was).concat(Object.values(was).flatMap((w) => (w ? [w.key, otherKind(w.key)] : []))))].filter((k) => k in was || missing(f[k]) && missing(f[otherKind(k)])), trend, { ...f, encounter_id: enc.encounter_id, date_of_service: enc.date_of_service, amended: (enc.notes ?? []).some((n: any) => n.kind === "amendment") }, given, (key) => Object.values(was).find((w) => w?.key === key)?.row), drawn = Object.entries(lines?.lines ?? {});
-  const open = drawn.some(([, l]) => l.runs.flat().some((p) => p.amended)), stars = open || drawn.some(([, l]) => l.far.some((p) => p.amended)) || Object.values(was).some((w) => w?.row.amended);
+  const lines = trends([...new Set(Object.keys(was).concat(Object.values(was).flatMap((w) => (w ? [w.key, otherKind(w.key)] : []))))].filter((k) => k in was || missing(f[k]) && missing(f[otherKind(k)])), trend, { ...f, encounter_id: enc.encounter_id, date_of_service: enc.date_of_service, amended: (enc.notes ?? []).some((n: any) => n.kind === "amendment") }, given, (key) => printed.find((w) => w?.key === key)?.row), drawn = Object.entries(lines?.lines ?? {});
+  const open = drawn.some(([, l]) => l.runs.flat().some((p) => p.amended)), stars = drawn.some(([, l]) => l.first.amended || l.far.some((p) => p.amended)) || printed.some((w) => w?.row.amended);
   const pupils = missing(f.pupils_od) && missing(f.pupils_os) ? NR : f.pupils_od === f.pupils_os ? String(f.pupils_od)
     : <><EyeB eye="OD" /> {missing(f.pupils_od) ? NR : f.pupils_od} <EyeB eye="OS" /> {missing(f.pupils_os) ? NR : f.pupils_os}</>;
   return <>
@@ -85,14 +89,14 @@ function Measurements({ enc }: { enc: any }) {
       {["OD", "OS"].map((eye) => <div key={eye} className="eyecard" role="group" aria-label={eye === "OD" ? "Right eye" : "Left eye"}>
         <h2><EyeB eye={eye} /> {eye === "OD" ? "Right eye" : "Left eye"}</h2>
         <div className="vals" style={{ "--n": shown.length } as React.CSSProperties}>{shown.map(([k, label]) => { const key = `${k}_${eye.toLowerCase()}`, v = f[key];
-          return <div key={k}><span className="k">{label}</span>{missing(v) ? NR : <Value v={String(v)} unit={k === "iop" ? "mmHg" : ""} />}{change(key, v)}</div>; })}
+          return <div key={k}><span className="k">{label}</span>{missing(v) ? NR : <Value v={String(v)} unit={k === "iop" ? "mmHg" : ""} />}{change(key, v)}{also[key] && last(key, also[key].key, also[key].row)}</div>; })}
           {KINDS.map(([k, label]) => { const key = `${k}_${eye.toLowerCase()}`, line = lines?.lines[key];
             return line && <Trend key={key} line={line} eye={eye.toLowerCase() as "od" | "os"} label={label} kind={k !== "iop" && (shown.length > 2 || !(key in was)) ? label.slice(-2) : undefined}
               treatments={given(key).filter((t) => t.done_on >= line.first.date).reverse().map((t) => `${what(t)} (${dateWords(t.done_on)})`)} />; })}</div></div>)}
     </section>
     <p className="facts" data-testid="facts">
       {base && <span>Compared with {dateWords(base)}</span>}
-      {(lines || stars) && <span data-testid="trend-key">{lines && `Lines since ${dateWords(lines.since)}`}{drawn.some(([, l]) => l.marks.length) && <> · <i className="given" aria-hidden="true" /> treatment</>}{drawn.some(([k]) => k.startsWith("va")) && " · vision: up is better"}{drawn.some(([, l]) => l.runs.length > 1 || l.last) && " · gap: not measured"}{open && " · hollow dot"}{stars && `${open ? ", " : lines ? " · " : ""}*: note amended later`}</span>}
+      {(lines || stars) && <span data-testid="trend-key">{lines && `Lines since ${dateWords(lines.since)}`}{drawn.some(([, l]) => l.marks.length) && <> · <i className="given" aria-hidden="true" /> treatment</>}{drawn.some(([k]) => k.startsWith("va")) && " · vision: up is better"}{drawn.some(([, l]) => l.runs.length > 1 || l.last) && " · gap: not measured"}{(open || stars) && `${lines ? " · " : ""}${[open && "hollow dot", stars && "*"].filter(Boolean).join(", ")}: note amended later`}</span>}
       <span>Pupils: {pupils}</span><span>Dilated: {f.dilation_time ? clock(f.dilation_time) : NR}</span>
       {!enc.intake_done_at && <span className="missing" data-testid="intake-missing">Not finished by the technician: blank means not measured, never normal.</span>}
       {el && !el.active && <span className="bad">Insurance not active, checked {dateWords(el.checked_at)}</span>}
