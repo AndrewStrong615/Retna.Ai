@@ -63,7 +63,7 @@ ORDER_RX = [(n, re.compile(rf"\b(?:{p})", I)) for n, p in ORDERS]
 SEEN = re.compile(r"\b(?:did|had|reviewed|let me (?:see|pull|look)\b.*) (?:\w+ ){0,3}$", I)
 SHOWED = re.compile(r"^\w*\s+(?:(?:of|from) (?:\w+ ){1,4}|\w+ )?(?:(?P<said>showed|shows)|looks?|came back|(?:is|are|was|were) (?:back|stable|normal|fine|done)|done)\b", I)
 ON_SCREEN = re.compile(r"\blet me\b.*\bon the screen\b", I)
-REFERRAL = re.compile(L.REFERRAL.pattern + r"|\breferring (?:you|her|him|them)\b", I)
+REFERRAL = re.compile(L.REFERRAL.pattern + rf"|\breferring (?:you|her|him|them)\b|{sr.ASK_CONSULT}", I)
 
 RETURN = re.compile(r"\b(follow[- ]?up|come back|back (?:in|tomorrow|next)|see (?:me|us|you|her|him|them|patient)|return|re-?check|check (?:\w+ ){0,3}again|rtc|"
                     r"(?:next|pre-?op|post-?op) (?:visit|appointment)|appointment)\b", I)
@@ -264,7 +264,8 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
                 where = filed["next"] if _later(hit) or _later(main) and any(reported(hit, m) for m in rx.finditer(hit)) else filed["orders"]
                 heard(f"orders[{n}]", not rx.search(where) and not rx.search(asked), "an order", sent)
         if any((m := REFERRAL.search(c)) and not PAST.search(c) and not REFUSED.search(c) and not NOT_MINE.search(c[:m.start()]) for c in live):
-            heard("orders[referral]", not re.search(r"refer|send|biopsy|see (?:a|the)", filed["orders"], I) and "referral" not in asked, "a referral", sent)
+            heard("orders[referral]", not re.search(r"refer|send|biopsy|see (?:a|the)", filed["orders"], I)
+                  and not any(sr.CONSULT.search(o.title) and set(sr.content(o.title)) & set(sr.content(sent)) for o in orders) and "referral" not in asked, "a referral", sent)
         # --- procedures, done today or planned
         for k, clause in enumerate(live):
             c = sr.RED_EYE.sub(" ", clause)

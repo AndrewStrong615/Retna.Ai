@@ -545,6 +545,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   screen: words keep the speaker they were said under when the label changes (`WhisperTranscriber.cut`), a retry never replaces
   edits. `tests/test_coverage.py`, `ehr/web/e2e/ambient_stack_real.js` (real screen + API + DB, consent to signature, in CI; a fake
   Worker stands in for Whisper and the extractor is the simulated one).
+  Orders and eyes (2026-12-22, `scribe_review.order_issues`): when several sentences fit an order ("Cornea clear OD. Refer to cornea OS."),
+  the eye warning is dropped only if a plain request names that eye and the first sentence is accounted for; after "sorry, ..." the last
+  one counts. A "consult" is a referral (`CONSULT`), and a dropped one is asked about. Known gap: "Order OCT OD. Order OCT OS." filed for OD
+  only is not asked. Compare any change here with the old version on `tests/test_order_eyes.py` plus fresh sentences.
   Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
   /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
   from the visit date, not a late signature. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.

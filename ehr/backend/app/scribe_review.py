@@ -515,21 +515,84 @@ def check_medications(meds, transcript: str) -> list[Item]:
 
 # ---------------------------------------------------------------- orders, procedures, follow-up, plan text
 
+# "Order a retina consult", "schedule consultation with cornea": the visit to a colleague is what is asked for. Only a specialty and
+# plain adjectives may stand before "consult": "Order ESR CRP with rheumatology consult" asks for a test.
+_SERVICE = (r"(?:retina|cornea|glaucoma|uveitis|neuro[\w-]*|oculoplastics?|plastics|pediatric\w*|rheumatology|neurology|endocrin\w*|dermatology|"
+            r"cardiology|oncology|genetics|ent|low vision|ophthalmology|strabismus)")
+_CONSULT = (rf"(?:(?:an?|the|urgent|stat|same|day|routine|outside|new|formal|second|specialist|{_SERVICE}) ){{0,6}}consult(?:ation)?s?\b"
+            r"(?!'s| (?:back|patient|completed|done|reports?|notes?|letters?|records?|results?|recommend\w*))")
+ASK_CONSULT = (rf"(?:(?:\b(?:order|schedule|get|obtain|arrange|request|place|set up|book|needs?|refer(?:ral)? for|recommend|like|plan:?) ){_CONSULT}"
+               rf"|\bconsult (?:with )?(?:the )?{_SERVICE}\b)")
+CONSULT = re.compile(rf"^\W*(?:plan\b\W*)?(?:please )?(?:{ASK_CONSULT}|{_CONSULT})", re.I)
+
+# A plain request starts the sentence with its verb. Anything looser ("don't order", "outside doctor wants to order", "if vision
+# drops, order", "we did get") is not proof that this eye was asked for, and the physician is still asked.
+_LEAD = r"^\W*(?:(?:plan|please|also|then|and|sorry|actually|correction|no|wait|we will|we'll|i will|i'll|let's)\b\W*)*"
+REQUEST = {True: re.compile(_LEAD + r"(?:refer|send|" + ASK_CONSULT + ")\\b", re.I),                    # a referral
+           False: re.compile(_LEAD + r"(?:order|schedule|repeat|get|obtain|request|book)\b", re.I)}
+RESULT = re.compile(r"\b(?:shows?|showed|clear|normal|stable|flat|attached|dry|unchanged|intact|healthy|within normal)\b", re.I)
+REFERS = re.compile(r"\b(?:refer\w*|send|consult\w*|arrange|request|schedule|book|see|needs?|urgent|eval\w*)\b", re.I)
+ALSO = re.compile(r"\b(?:also|too|as well|both)\b", re.I)
+
+
+def _wanted(order) -> set:
+    return set(content(order.title)) - {"order", "repeat", "schedule", "obtain", "get", "refer"}
+
+
+def _same_words(spans, transcript: str, want: set) -> list[str]:
+    """The sentences sharing most words with an order. Several can tie: "Cornea clear OD. Refer to cornea OS." both hold "cornea"."""
+    best, score = [], 0
+    for s, e in spans:
+        t = transcript[s:e]
+        sc = len(want & set(content(t)))
+        if sc > score:
+            best, score = [t], sc
+        elif sc and sc == score:
+            best.append(t)
+    return best
+
+
+def _requests(o, said: list[str]) -> list[str]:
+    return [t for t in said if REQUEST[o.kind == "referral"].search(t) and not HIST.search(t)
+            and not re.search(r"\bnot\b|n't\b|\bif\b|\bunless\b|\?", t, re.I)]
+
+
+def _is_finding(o, sentence: str) -> bool:
+    return not REFERS.search(sentence) if o.kind == "referral" else RESULT.search(sentence) is not None
+
+
+def _corrected(said: list[str]) -> bool:
+    return any(CORRECTION.search(t) and not ALSO.search(t) for t in said)
+
+
+def _eye_settled(o, said: list[str], filed: set) -> bool:
+    """The first sentence with this order's words names another eye. The warning is dropped only when a plain request names this
+    very eye, and the first sentence is accounted for: its eye is filed too, or it is a finding ("Cornea clear OD") and no request."""
+    asks = _requests(o, said)
+    if _corrected(said):
+        return bool(asks) and asks[-1] is said[-1] and sides(said[-1]) == {o.eye}
+    if o.eye == "OU":
+        return set().union(*map(sides, asks)) == {"OD", "OS"} and len(asks) == len(said)
+    first = said[0]
+    finding = first not in asks and _is_finding(o, first)
+    return any(sides(t) == {o.eye} for t in asks) and (finding or sides(first) <= filed and all(t in asks or not sides(t) - {o.eye} for t in said))
+
+
 def order_issues(orders, transcript: str) -> list[dict]:
     out, taken = [], {}
     spans = [(s, e) for s, e in sentences(transcript)]
+    filed: dict = {}                                      # the eyes each request is filed for ("OCT OD" and "OCT OS" are one request)
+    for o in orders:
+        filed.setdefault(frozenset(_wanted(o)), set()).update({"OD", "OS"} if o.eye == "OU" else {o.eye})
     for o in orders:
         field = f"orders[{item_key(o.title, taken)}]"
         base = {"order": o.title, "eye": o.eye, "kind": o.kind}
 
         def add(kind, code, msg, **more):
             out.append({"kind": kind, "field": field, "code": code, "message": msg, "bound": {**base, **more}})
-        ot = set(content(o.title)) - {"order", "repeat", "schedule", "obtain", "get", "refer"}
-        best, score = None, 0
-        for s, e in spans:
-            sc = len(ot & set(content(transcript[s:e])))
-            if sc > score:
-                best, score = transcript[s:e], sc
+        ot = _wanted(o)
+        said = _same_words(spans, transcript, ot)
+        best = said[0] if said else None
         if ot and best is None:
             add("unsupported", "not_in_dictation", f"order \"{o.title}\": nothing like it in the dictation")
             continue
@@ -539,10 +602,21 @@ def order_issues(orders, transcript: str) -> list[dict]:
         done = re.search(r"earlier today|this morning|\b(?:was|were) (?:done|taken|performed|completed)\b", best, re.I)
         if (HIST.search(best) and not PLANNED.search(best) and not NOW.search(best)) or (done and not PLANNED.search(best)):
             add("unsupported", "already_done", f"order \"{o.title}\": the dictation says it was already done or is history (\"{cl}\")", dictated=cl)
-        sd = sides(best)
-        if o.eye == "NA" and len(sd) == 1 or (o.eye in ("OD", "OS") and sd and sd != {o.eye}) or (o.eye == "OU" and len(sd) == 1):
-            add("laterality", "eye_mismatch", f"order \"{o.title}\": dictated for {'/'.join(sorted(sd))}, "
-                f"{'filed without an eye' if o.eye == 'NA' else 'filed as ' + o.eye}", dictated=cl)
+        eyes, asks = filed[frozenset(ot)], _requests(o, said)
+        look = [best]
+        if _corrected(said[-1:]) and said[-1] in asks:       # "Order OCT OD. Sorry, order OCT OS.": what was said last counts
+            look.append(said[-1])
+        if best not in asks:                                       # "Cornea clear OD. Refer to cornea OS.", and nothing filed for OS
+            finding = _is_finding(o, best) and not any(o.eye in sides(t) for t in asks)       # or: the only request is for the other eye
+            look += [t for t in asks if finding or sides(t) - eyes][:1]
+        for t in dict.fromkeys(look):
+            sd = sides(t)
+            if (o.eye == "NA" and len(sd) == 1 or (o.eye in ("OD", "OS") and sd and sd != {o.eye}) or (o.eye == "OU" and len(sd) == 1)) \
+                    and not _eye_settled(o, said, eyes):
+                cl = " ".join(t.split())
+                add("laterality", "eye_mismatch", f"order \"{o.title}\": dictated for {'/'.join(sorted(sd))}, "
+                    f"{'filed without an eye' if o.eye == 'NA' else 'filed as ' + o.eye}", dictated=cl)
+                break
     return out
 
 

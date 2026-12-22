@@ -12,7 +12,7 @@ import os
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, PrivateAttr, ValidationError
+from pydantic import BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
 from . import coding, config, coverage, scribe_review
 
@@ -114,6 +114,14 @@ class Order(BaseModel):
     kind: Literal["imaging", "procedure", "referral", "test"]
     title: str
     eye: Literal["OD", "OS", "OU", "NA"]
+
+    @model_validator(mode="after")
+    def _consult_is_a_referral(self):
+        """"Order a retina consult" sends the patient to a colleague, whatever the provider called it. Filed as a test it went to
+        the technician, and nobody would have waited for the colleague's answer."""
+        if self.kind == "test" and scribe_review.CONSULT.search(self.title):
+            self.kind = "referral"
+        return self
 
 
 class MedDraft(BaseModel):
@@ -386,7 +394,7 @@ def _mock(text):
             meds.append(MedDraft(name=m.group(1).strip(), eye=m.group(2).upper(), sig=m.group(3).strip() or "as directed"))
             continue
         if ORDER.search(s):
-            kind = "referral" if "refer" in low else "imaging" if re.search(r"oct|photo|field|topograph", low) else "test"
+            kind = "referral" if re.search(r"\brefer", low) else "imaging" if re.search(r"oct|photo|field|topograph", low) else "test"
             orders.append(Order(kind=kind, title=s, eye=side or "NA"))
             continue
         if re.search(r"inject|avastin|eylea|lucentis|vabysmo", low) and side:
