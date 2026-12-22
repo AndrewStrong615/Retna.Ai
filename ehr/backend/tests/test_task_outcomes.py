@@ -31,6 +31,7 @@ def close(env, h, role, t, **body):
 @pytest.mark.parametrize("body", [{}, {"resolution": None}, {"resolution": "  "}, {"resolution": "\u200b\u00a0"},
                                   {"outcome": "not-done"}, {"resolution": "sent", "outcome": "waiting"},
                                   {"resolution": "sent", "outcome": "waiting", "check_on": "2020-01-01"},
+                                  {"resolution": "sent", "outcome": "waiting", "check_on": "2072-12-29"},
                                   {"resolution": "sent", "check_on": "2099-01-01"}])
 def test_nothing_ends_without_saying_what_happened(env, h, plan, body):
     pid, order, _ = plan
@@ -50,7 +51,7 @@ def test_done_keeps_what_was_done_and_the_chart_shows_it(env, h, plan):
 def test_waiting_stays_open_with_the_story_and_a_date(env, h, plan):
     pid, _, ref = plan
     soon = [str(dt.date.today() + dt.timedelta(days=d)) for d in (7, 21)]
-    for day, what in zip(soon, ("Faxed to Dr. Lee", "Visit on the 14th")):
+    for day, what in zip(soon, ("Faxed\nto Dr. Lee", "Visit on the 14th")):
         assert close(env, h, "frontdesk", ref, outcome="waiting", resolution=what, check_on=day).status_code == 200
     t = open_tasks(env, h, "frontdesk", pid, "referral")
     assert t["due_on"] == soon[1] and t["status"] == "open" and t["done_at"] is None
@@ -74,6 +75,17 @@ def test_not_done_reaches_the_physicians(env, h, plan):
         [{"status": "cancelled", "resolution": "Patient declined"}]
     t = open_tasks(env, h, "provider", pid, "clinical")
     assert t["title"] == f"Not done: {ref['title']}" and t["detail"].startswith("Patient declined") and t["eye"] == "OD"
+    assert "closed by Demo Frontdesk; visit of" in t["detail"]
     # the physician's own decision ends it: no new task for themselves
     assert close(env, h, "provider", t, resolution="Will watch, no referral").status_code == 200
     assert not [x for x in env["client"].get("/tasks", headers=h["provider"]).json() if x["patient_id"] == pid]
+
+
+def test_an_overridden_alert_nobody_could_settle_reaches_the_physicians(env, h, plan):
+    pid, order, _ = plan
+    owner_rows(env, "INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, role) SELECT clinic_id, patient_id, "
+                    "encounter_id, 'clinical', 'Alert overridden at signing: sulfa', 'technician' FROM tasks "
+                    "WHERE task_id = %s RETURNING 1 AS x", order["task_id"])
+    t = open_tasks(env, h, "technician", pid, "clinical")
+    assert close(env, h, "technician", t, outcome="not-done", resolution="Patient confirms a rash").status_code == 200
+    assert "Patient confirms a rash" in open_tasks(env, h, "provider", pid, "clinical")["detail"]

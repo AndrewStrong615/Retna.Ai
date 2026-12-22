@@ -50,11 +50,11 @@ async function login(email) {   // secret read from the test database: another s
     await page.waitForURL(/schedule/);
     await page.goto(WEB + '/tasks');
     const row = page.locator('.li', { hasText: last }).filter({ hasText: 'retina' });
-    await row.getByRole('button', { name: 'Done…', exact: true }).click();
+    await row.getByRole('button', { name: /^Done…/ }).click();
     await row.getByRole('button', { name: 'Mark done' }).click();
     check(state().status === 'open', 'nothing written: the referral is not closed');
 
-    await row.getByRole('button', { name: 'Waiting…' }).click();
+    await row.getByRole('button', { name: /^Waiting…/ }).click();
     await row.getByLabel('What are you waiting for?').fill('Faxed to Dr. Lee');
     await page.screenshot({ path: `${SHOTS}/tasks_1_waiting.png` });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -65,7 +65,8 @@ async function login(email) {   // secret read from the test database: another s
     await row.getByText('Faxed to Dr. Lee').waitFor();
     check(state().status === 'open' && state().due_on && state().detail.includes('Faxed to Dr. Lee'), 'sent: still open, with a date to check again');
 
-    await row.getByRole('button', { name: 'Not done…' }).click();
+    check((await api('/patients/' + p.patient_id, prov)).tasks.some((t) => t.detail?.includes('Faxed to Dr. Lee')), "the wait is in the physicians' chart");
+    await row.getByRole('button', { name: /^Not done…/ }).click();
     await row.getByLabel('Why was it not done?').fill('Patient declined');
     await row.getByRole('button', { name: 'Mark not done' }).click();
     await row.waitFor({ state: 'detached' });
@@ -74,7 +75,8 @@ async function login(email) {   // secret read from the test database: another s
 
     await page.goto(WEB + '/patient?id=' + p.patient_id);
     await page.getByText('Patient declined').waitFor();
-    check(!(await page.locator('main').innerText()).includes('Problems / diagnoses'), "the front desk's chart opens, without the sections it may not see");
+    const chart = await page.locator('main').innerText();
+    check(!chart.includes('Problems / diagnoses') && chart.includes("Your role does not see this patient's notes, problems, imaging, claims."), "the front desk's chart opens and says what it leaves out");
     await page.screenshot({ path: `${SHOTS}/tasks_3_chart.png` });
     check(errs.length === 0, 'no page errors ' + errs.join('; '));
     console.log('PASS');

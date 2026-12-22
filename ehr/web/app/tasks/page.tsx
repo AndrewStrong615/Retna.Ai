@@ -7,7 +7,7 @@ import { FollowUps } from "@/components/FollowUps";
 
 type How = "done" | "waiting" | "not-done";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
-const ASKED = ["order", "referral", "rx"];   // a physician asked for these
+const ASKED = ["order", "referral", "rx", "clinical"];   // a physician must hear if it was not done
 const ASK: Record<How, string> = { done: "What was done?", waiting: "What are you waiting for?", "not-done": "Why was it not done?" };
 const HINT: Record<How, string> = { done: "e.g. OCT taken today, in the chart", waiting: "e.g. sent to Dr. Lee, visit on the 14th", "not-done": "e.g. patient declined" };
 const SAVED: Record<How, string> = { done: "Closed, with what was done.", waiting: "Kept here until the day you chose.", "not-done": "Closed as not done." };
@@ -32,7 +32,8 @@ export default function Tasks() {
     setBusy(false);
   };
   const today = ymd(new Date());
-  const start = (id: string, how: How) => setOpen({ id, how, text: "", on: ymd(new Date(Date.now() + 7 * 864e5)) });
+  const ahead = (days: number) => ymd(new Date(Date.now() + days * 864e5));
+  const start = (id: string, how: How) => setOpen({ id, how, text: open?.id === id ? open.text : "", on: ahead(7) });
   return (
     <Shell crumb={<b>Tasks</b>}>
       <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length} for you · made`} by signed visits and the system</div></div></div>
@@ -49,13 +50,13 @@ export default function Tasks() {
               <span className="pill">{t.kind}</span>
               {t.kind === "follow-up" && <button className="mini" onClick={() => go("/schedule")}>Book</button>}
               {t.kind === "claim-review" ? <button className="primary mini" onClick={() => go("/claims")}>Review</button> : <>
-                {ASKED.includes(t.kind) && <button className="mini" onClick={() => start(t.task_id, "not-done")}>Not done…</button>}
-                <button className="mini" onClick={() => start(t.task_id, "waiting")}>Waiting…</button>
-                <button className="primary mini" onClick={() => start(t.task_id, "done")}>Done…</button></>}
+                {ASKED.includes(t.kind) && <button className="mini" aria-label={`Not done… ${t.title}`} aria-expanded={open?.id === t.task_id && open!.how === "not-done"} onClick={() => start(t.task_id, "not-done")}>Not done…</button>}
+                <button className="mini" aria-label={`Waiting… ${t.title}`} aria-expanded={open?.id === t.task_id && open!.how === "waiting"} onClick={() => start(t.task_id, "waiting")}>Waiting…</button>
+                <button className="primary mini" aria-label={`Done… ${t.title}`} aria-expanded={open?.id === t.task_id && open!.how === "done"} onClick={() => start(t.task_id, "done")}>Done…</button></>}
             </div>
             {open?.id === t.task_id && <form style={{ flexBasis: "100%" }} className="row" onSubmit={(e) => { e.preventDefault(); void save(); }}>
               <label style={{ flex: "1 1 240px" }}>{ASK[open!.how]}<input key={open!.how} autoFocus required minLength={2} maxLength={500} value={open!.text} placeholder={HINT[open!.how]} onChange={(e) => setOpen({ ...open!, text: e.target.value })} /></label>
-              {open!.how === "waiting" && <label>Check again on<input type="date" required min={today} value={open!.on} onChange={(e) => setOpen({ ...open!, on: e.target.value })} /></label>}
+              {open!.how === "waiting" && <label>Check again on<input type="date" required min={today} max={ahead(180)} value={open!.on} onChange={(e) => setOpen({ ...open!, on: e.target.value })} /></label>}
               <button className="primary mini" disabled={busy}>{open!.how === "waiting" ? "Keep waiting" : open!.how === "done" ? "Mark done" : "Mark not done"}</button>
               <button type="button" className="mini" onClick={() => setOpen(null)}>Back</button>
             </form>}

@@ -446,7 +446,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   as 'done' or 'closed' (`POST /recalls/{id}/close`, reason required; a doctor-ordered one becomes a provider task).
   `tests/test_follow_ups.py`, `ehr/web/e2e/followups_real.js`.
   Task outcomes (2026-12-22): `POST /tasks/{id}/done` needs `resolution` and takes `outcome` done | waiting (stays open, note
-  added to `detail`, `check_on` = new due date) | not-done ('cancelled'; an order, referral or Rx goes back to the providers
+  added to `detail`, `check_on` = new due date, <= 180 days) | not-done ('cancelled'; an order, referral, Rx or clinical question goes to the providers
   as a 'clinical' task). The chart lists closed ones. `tests/test_task_outcomes.py`, `ehr/web/e2e/tasks_real.js`. The
   patient page must open for roles whose chart lacks sections (`CHART_SECTIONS`): missing = left out, never "none".
   Claim recovery (2026-12-10, migration 008): the claim row is the billing job (outbox); the worker polls Postgres

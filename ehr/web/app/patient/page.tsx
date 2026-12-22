@@ -25,11 +25,13 @@ export default function Chart() {
   if (!p) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
 
   // The front desk and billers get only their sections (CHART_SECTIONS in main.py): a missing one is left out, never shown as empty.
+  const hidden = Object.entries({ notes: "notes", problems: "problems", imaging: "imaging", allergies: "allergies", medications: "medications", claims: "claims",
+    appointments: "appointments", recalls: "recalls", prescriptions: "glasses prescriptions" }).filter(([k]) => p[k] === undefined).map(([, label]) => label);
   const notesBy = (eid: string) => (p.notes ?? []).filter((n: any) => n.encounter_id === eid);
   const ev: Ev[] = [
     ...(p.appointments ?? []).map((a: any) => ({ at: a.starts_at, kind: "appointment", title: <>Appointment · {a.reason ?? ""} <span className="pill">{a.status}</span></> })),
     ...p.encounters.map((e: any) => ({ at: e.signed_at ?? e.created_at, kind: "visit",
-      title: <><a href={link(`/visit?id=${e.encounter_id}`)}>Visit {e.date_of_service}</a> <span className="pill">{e.status}</span></>,
+      title: <>{p.sections ? <>Visit {e.date_of_service}</> : <a href={link(`/visit?id=${e.encounter_id}`)}>Visit {e.date_of_service}</a>} <span className="pill">{e.status}</span></>,
       detail: notesBy(e.encounter_id).map((n: any) => <div key={n.note_id} className="muted">{n.kind} v{n.version} · {new Date(n.created_at).toLocaleString()}
         {n.kind === "signed" && n.content.findings?.assessment_text ? ` · ${n.content.findings.assessment_text}` : ""}{n.kind === "amendment" ? ` · ${n.content.text}` : ""}</div>) })),
     ...(p.imaging ?? []).map((i: any) => ({ at: i.study_at ?? i.created_at, kind: "imaging", title: <><a href={link(`/imaging?id=${i.study_id}`)}>{KINDS[i.kind] ?? i.kind}</a> {EYE(i.eye === "unknown" ? "eye unknown" : i.eye)} {i.read_outdated_at ? <span className="chip bad">read out of date: re-review needed</span> : i.interpretation ? `· read: ${i.interpretation}` : i.no_images_reason ? <span className="chip">no images left: closed without a read</span> : <span className="chip warn">not read</span>}</> })),
@@ -45,7 +47,7 @@ export default function Chart() {
     .sort((a: any, b: any) => a.at.localeCompare(b.at));
   const age = p.dob ? Math.floor((Date.now() - new Date(p.dob).getTime()) / 3.15576e10) : null;
   const open = p.tasks.filter((t: any) => t.status === "open");
-  const asked = p.tasks.filter((t: any) => t.status !== "open" && t.resolution && ["order", "referral", "rx"].includes(t.kind));
+  const asked = p.tasks.filter((t: any) => t.status !== "open" && t.resolution && ["order", "referral", "rx", "clinical"].includes(t.kind));
   const ins = p.eligibility?.[0];
   const line = (k: "od" | "os") => {
     const pts = iop.map((x: any, i: number) => [10 + (580 * i) / Math.max(iop.length - 1, 1), 110 - (Math.min(Math.max(x[k], 5), 35) - 5) * 3.3]).filter(([, y]: number[]) => !isNaN(y));
@@ -53,7 +55,7 @@ export default function Chart() {
   };
   return (
     <Shell wide crumb={<><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>{p.last_name}, {p.first_name}</b></>}
-      right={<button className="mini" onClick={() => setEdit(edit ? null : Object.fromEntries(F.map(([k]) => [k, p[k] ?? ""])))}>{edit ? "Cancel" : "Edit details"}</button>}>
+      right={role() !== "biller" && <button className="mini" onClick={() => setEdit(edit ? null : Object.fromEntries(F.map(([k]) => [k, p[k] ?? ""])))}>{edit ? "Cancel" : "Edit details"}</button>}>
       <div className="chartlay"><div style={{ minWidth: 0 }}>
         <div className="who2p"><span className="pav" aria-hidden="true">{p.first_name?.[0]}{p.last_name?.[0]}</span>
           <div><h1 className="nm">{p.last_name}, {p.first_name}</h1>
@@ -67,6 +69,7 @@ export default function Chart() {
           <p /><button className="primary" onClick={saveDemo}>Save</button></div>
           : <p className="muted" style={{ margin: "0 0 16px" }}>{F.filter(([k]) => p[k]).map(([k, l]) => `${l}: ${p[k]}`).join(" · ") || "No contact details yet."}</p>}
         <Msg m={msg} />
+        {hidden.length > 0 && <p className="muted" style={{ margin: "0 0 16px" }}>Your role does not see this patient&apos;s {hidden.join(", ")}.</p>}
         {p.notes && <div className="box" style={{ marginBottom: 16 }}><h3>Eye pressure over time <span className="r"><span className="od">OD</span> blue · <span className="os">OS</span> purple · line at 21</span></h3>
           {iop.length < 2 ? <p className="muted" style={{ margin: 0 }}>{iop.length ? `One signed pressure so far: OD ${iop[0].od} / OS ${iop[0].os} mmHg (${day(iop[0].at)}).` : "No signed pressures yet."} The trend appears after the second signed visit.</p> : <>
             <svg width="100%" height="120" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label={`Eye pressure: ${iop.map((x: any) => `${day(x.at)} OD ${x.od} OS ${x.os}`).join("; ")}`}>
@@ -83,14 +86,14 @@ export default function Chart() {
       </div>
       <aside className="chartside">
         {open.length > 0 && <div className="box"><h3>Open items</h3>
-          {open.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.kind}</span><span>{t.title}{t.due_on ? ` · due ${t.due_on}` : ""}</span></div>)}</div>}
+          {open.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.kind}</span><span>{t.title}{t.due_on ? ` · due ${t.due_on}` : ""}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
         {asked.length > 0 && <div className="box"><h3>Orders and referrals, closed</h3>
           {asked.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.title}</span><span><span className={"pill " + (t.status === "done" ? "ok" : "warn")}>{t.status === "done" ? "done" : "not done"} {day(t.done_at)}</span> {t.resolution}</span></div>)}</div>}
         {p.recalls?.length > 0 && <div className="box"><h3>Recalls</h3>
           {(p.recalls ?? []).map((r: any) => <div key={r.recall_id} className="kv2"><span>{r.reason}</span><span><span className={"pill " + (r.status === "due" ? "warn" : "")}>due {r.due_on} · {r.status === "due" ? "to book" : r.status}</span>{r.closed_reason && ` ${r.closed_reason}`}</span></div>)}</div>}
         {ins && <div className="box"><h3>Insurance</h3><div className="kv2"><span>{ins.plan_name ?? "Plan"}</span><span className={"pill " + (ins.active ? "ok" : "bad")}>{ins.active ? "active" : "not active"}</span></div>
           <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}
-        {p.allergies && <div className="box"><ChartLists pid={id} lists={p} onChange={load} /></div>}
+        {p.allergies && <div className="box"><ChartLists pid={id} lists={p} canStop={!p.sections} onChange={load} /></div>}
         {p.imaging && <div className="box"><ImagingPanel pid={id} canUpload={["provider", "technician"].includes(role() ?? "")} canRemove={["provider", "admin"].includes(role() ?? "")} /></div>}
       </aside></div>
     </Shell>
