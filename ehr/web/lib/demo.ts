@@ -309,7 +309,7 @@ const CLASSES: Record<string, string[]> = { sulfa: ["sulfa", "acetazolamide", "m
 function alerts(pid: string, db: Db, meds: Row[]) {
   const out: Row[] = [], al = db.allergies.filter((a) => a.patient_id === pid), pr = db.problems.filter((p) => p.patient_id === pid && p.status === "active");
   for (const m of meds) {
-    const d = m.name.toLowerCase();
+    const d = m.name.toLowerCase().replace("sulph", "sulf");
     for (const a of al) {
       const s = a.substance.toLowerCase().replace(/\bpcn\b/, "penicillin").replace("sulph", "sulf");
       if (d.includes(s) || Object.entries(CLASSES).some(([c, frags]) => (s.startsWith(c) || s.includes(c)) && frags.some((f) => d.includes(f))))

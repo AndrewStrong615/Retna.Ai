@@ -36,6 +36,7 @@ LUNG = ("J45", "J44", "J43")   # asthma, COPD, emphysema
 _LUNG_WORDS = re.compile(r"\b(?:ast?h?ma\w*|copd|emphysema|chronic (?:obstructive|bronchitis)|reactive airway\w*)\b", re.I)
 # Only these exact openings say it is not the patient's; every other wording warns ("Never smoker, asthma", "not well controlled asthma").
 _NOT_THEIRS = re.compile(r"(?:^|[,;.:(])\s*(?:no|denies|without|no known|no history of|denies history of|family history of|no family history of|family hx of)\s+$", re.I)
+_HAS_IT = re.compile(r"\W+(?:\w+\W+)?(?:attack|flare|exacerbation|symptom|med|inhaler|treatment|episode)", re.I)   # "no asthma attacks lately": the asthma is theirs
 # Drug fragment -> (ICD-10 prefixes of problems it is risky with, reason).
 DRUG_DISEASE = {
     "timolol": (LUNG, "non-selective beta blocker drops can cause bronchospasm in asthma/COPD"),
@@ -61,12 +62,12 @@ def has(p: dict, prefixes: tuple) -> bool:
     if p.get("code"):
         return p["code"].startswith(prefixes)
     words = p.get("description") or ""
-    return prefixes == LUNG and any(not _NOT_THEIRS.search(words[:m.start()]) for m in _LUNG_WORDS.finditer(words))
+    return prefixes == LUNG and any(not _NOT_THEIRS.search(words[:m.start()]) or _HAS_IT.match(words, m.end()) for m in _LUNG_WORDS.finditer(words))
 
 
 def _matches_allergy(drug: str, substance: str) -> bool:
     d, s = _with_generic(drug), substance.lower().replace("-", " ").strip()
-    s = re.sub(r"\bquinolone", "fluoroquinolone", re.sub(r"\bpcn\b", "penicillin", s.replace("sulph", "sulf")))   # as clinics write them
+    d, s = (re.sub(r"\bquinolone", "fluoroquinolone", re.sub(r"\bpcn\b", "penicillin", x.replace("sulph", "sulf"))) for x in (d, s))   # as clinics write them
     if s and s in d or any(g in d for b, gs in BRANDS.items() if re.search(rf"\b{b}", s) for g in gs.split()):
         return True
     return any(cls in s or cls == "sulfa" and "sulfonamide" in s for cls, frags in ALLERGY_CLASSES.items()

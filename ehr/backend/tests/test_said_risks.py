@@ -146,14 +146,14 @@ def test_a_reminder_is_made_once_and_closed_when_it_is_recorded(env, h):
     ({"description": "Asthma"}, True), ({"description": "mild COPD, not on oxygen"}, True), ({"description": "Emphysema", "code": "J43.9"}, True), ({"description": "x", "code": "J45.909"}, True),
     ({"description": "Family history of asthma"}, False), ({"description": "No asthma"}, False), ({"description": "Family history of asthma", "code": "Z82.5"}, False), ({"description": "Astigmatism"}, False),
     *(({"description": d}, True) for d in ("Never smoker, asthma", "Not well controlled asthma", "No diabetes. Asthma since childhood", "Family history of glaucoma; asthma",
-                                           "Family history of asthma; patient has COPD", "No O2 use, COPD", "Diabetes without complications, asthma", "Mother reports asthma", "No inhaler asthma"))])
+                                           "Family history of asthma; patient has COPD", "No O2 use, COPD", "Diabetes without complications, asthma", "Mother reports asthma", "No inhaler asthma", "Inhaler daily, no asthma attacks lately", "no asthma medication now"))])
 def test_asthma_typed_without_a_code_stops_timolol(problem, warns):
     assert bool(cds.alerts([], [problem], [{"name": "Timolol 0.5%"}])) is warns
 
 
 @pytest.mark.parametrize("said, chart, drug", [
     ("nsaid", "NSAIDs", "ketorolac"), ("penicillin", "PCN", "amoxicillin"), ("sulfa", "Sulpha", "acetazolamide"), ("fluoroquinolone", "Quinolones", "moxifloxacin"),
-    ("beta blocker", "beta-blockers", "timolol"), ("sulfa", "sulfa", "dorzolamide")])
+    ("beta blocker", "beta-blockers", "timolol"), ("sulfa", "sulfa", "dorzolamide"), ("sulfa", "Sulpha", "Sulphacetamide 10%"), ("penicillin", "PCN", "PCN VK")])
 def test_the_ways_a_clinic_writes_a_class_all_count(said, chart, drug):
     assert cds.alerts([{"substance": chart, "recorded_at": "2026-01-01"}], [], [{"name": drug}])
     assert said_risks.recorded(said_risks.ALLERGY_TASK + said, {"allergies": [{"substance": chart}], "problems": []})
