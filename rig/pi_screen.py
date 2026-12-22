@@ -56,7 +56,7 @@ writes <out>/marks/<frame>.png, the processed photo with rings around what a sma
 takes for microaneurysms (cyan), haemorrhages (red), hard exudates (yellow) and soft exudates (pink), and prints
 the kinds found per photo. Again the SAME network as model.onnx (checked when it was made), so no answer changes,
 and the marks come out of the same pass. A visual aid on a bench demo: a photo without marks is NOT shown to be
-healthy, and no answer depends on the marks. Not yet on the Aetheris screen.
+healthy, and no answer depends on the marks. On the Aetheris screen: `rig/aetheris_ui.py run --marks`.
 
 Frame names: <print>_<n>.png (e.g. S017_1.png); the print id is the part before the last "_<number>", so repeated
 shots of one print are grouped (and `setup` counts distinct prints, not frames).

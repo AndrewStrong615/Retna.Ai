@@ -21,7 +21,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, clearinghouse, coding, scribe
+from . import audit, auth, clearinghouse, coding, db, scribe
 from .main import _amendment, _task, app, conn_for
 from .textcheck import required_text
 
@@ -272,7 +272,7 @@ class StillWaitingIn(BaseModel):
 def still_waiting(claim_id: UUID, body: StillWaitingIn, user=Depends(auth.require_role("biller", "admin")), conn=conn_for):
     """The biller asked the payer about a late claim and it is still being decided: off the list until check_on."""
     # filing and appeal deadlines are often 90 days, so an unanswered claim cannot be put off for longer than 60
-    if not 0 < (body.check_on - dt.date.today()).days <= 60:
+    if not 0 < (body.check_on - db.today(conn)).days <= 60:
         raise HTTPException(422, "check_on must be from tomorrow to 60 days ahead")
     c = conn.execute("UPDATE billing_claims b SET check_on = %s, status_detail = concat_ws(E'\n', status_detail, concat(current_date, "
                      "' ', (SELECT full_name FROM users WHERE user_id = %s), ': ', %s::text)) WHERE claim_id = %s AND "
@@ -312,7 +312,7 @@ def close_claim(claim_id: UUID, body: CloseIn, user=Depends(auth.require_role("b
     old = unanswered(conn, c["encounter_id"])
     if old:
         _task(conn, old["patient_id"], c["encounter_id"], "claim-rejected", ASK_PAYER, None, "biller",
-              due=dt.date.today() + dt.timedelta(days=14), detail=f"The visit's last claim was closed ({body.reason}), but an earlier one"
+              due=db.today(conn) + dt.timedelta(days=14), detail=f"The visit's last claim was closed ({body.reason}), but an earlier one"
               f"{f', sent {old["sent"]},' if old['sent'] else ''} was never answered. If the payer has it, post the answer from the claim's "
               "History (Claims page, Closed). If not, and it should still be billed, correct the closed claim.")
     audit.event(conn, "AMEND", "billing_claims", claim_id, {"closed": True, "from": c["clearinghouse_status"]})

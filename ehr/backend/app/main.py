@@ -717,7 +717,7 @@ def context(conn, e) -> dict:
     audit.read(conn, "encounters", prev, "encounter_id")
     audit.read(conn, "recalls", recalls, "recall_id")
     audit.read(conn, "tasks", tasks, "task_id")
-    alerts = cds.alerts(lists["allergies"], lists["problems"], [], recalls)
+    alerts = cds.alerts(lists["allergies"], lists["problems"], [], recalls, today=db.today(conn))
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
@@ -1192,7 +1192,7 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     if (body.outcome == "waiting") != (body.check_on is not None):
         raise HTTPException(422, "check_on goes with outcome 'waiting', and only with it")
     # a day of slack: the clinic's today can be the server's yesterday; the limit stops a mistyped year hiding it for good
-    if body.check_on and not -1 <= (body.check_on - dt.date.today()).days <= WAIT_DAYS:
+    if body.check_on and not -1 <= (body.check_on - db.today(conn)).days <= WAIT_DAYS:
         raise HTTPException(422, f"check_on must be from today to {WAIT_DAYS} days ahead")
     said = " ".join(body.resolution.split())   # one line, so a note cannot look like somebody else's dated entry
     mine = "WHERE task_id = %s AND status = 'open' AND (role = %s OR %s = 'admin') RETURNING *"
@@ -1207,7 +1207,7 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     if not t:
         raise HTTPException(409, "task not found, not yours, or already done")
     waiting = body.outcome == "waiting"
-    if waiting and t["urgent"] and (body.check_on - dt.date.today()).days > URGENT_WAIT_DAYS:
+    if waiting and t["urgent"] and (body.check_on - db.today(conn)).days > URGENT_WAIT_DAYS:
         raise HTTPException(422, f"this is urgent: look again within {URGENT_WAIT_DAYS} days")   # rolls the update back
     # an earlier "Still waiting" is out of date now: only the latest news stays in the physicians' queue
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE status = 'open' AND role = 'provider' "
@@ -1571,7 +1571,7 @@ def request_prior_auth(patient_id: UUID, body: PriorAuthIn, conn=conn_for):
         "INSERT INTO prior_auths (clinic_id, patient_id, cpt_code, drug, eye, status, auth_number, valid_until) "
         "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s) RETURNING *",
         (patient_id, body.cpt_code, body.drug, body.eye, status, number,
-         dt.date.today() + dt.timedelta(days=180) if status == "approved" else None)).fetchone()
+         db.today(conn) + dt.timedelta(days=180) if status == "approved" else None)).fetchone()
 
 
 class RxEye(BaseModel):
@@ -1602,7 +1602,7 @@ def prescribe(encounter_id: UUID, body: RxIn, user=Depends(auth.require_role("pr
         if body.kind == "contacts" and not (eye.bc and eye.dia):
             raise HTTPException(422, f"{side}: contact lenses need base curve and diameter")
     _open_encounter(conn, encounter_id)
-    expires = dt.date.today() + dt.timedelta(days=365)   # 1 year for both here; many states allow 2 for glasses
+    expires = db.today(conn) + dt.timedelta(days=365)   # 1 year for both here; many states allow 2 for glasses
     return conn.execute(
         "INSERT INTO prescriptions (clinic_id, encounter_id, kind, od, os, pd_mm, notes, expires_on) "
         "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s) RETURNING *",

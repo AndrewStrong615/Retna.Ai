@@ -41,7 +41,7 @@ async function apiLogin(email) {
   const prov = await apiLogin('provider@demo.example'), bill = await apiLogin('biller@demo.example'), desk = await apiLogin('frontdesk@demo.example');
   const last = 'Synthpay' + Date.now().toString(36);
   const p = await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Pay', last_name: last, dob: '1950-01-02', phone: '555-0102', insurance_payer_id: 'DEMO1', insurance_member_id: 'M9' } });
-  const [doc] = await api('/providers', { token: desk });
+  const doc = await api('/auth/me', { token: prov });   // not the first of /providers: earlier scripts add their own
   const a = await api('/appointments', { token: desk, body: { patient_id: p.patient_id, provider_id: doc.user_id, starts_at: new Date().toISOString(), reason: 'cataract check' } });
   const e = (await api(`/appointments/${a.appointment_id}/check-in`, { method: 'POST', token: desk })).encounter.encounter_id;
   const n = await api(`/encounters/${e}/process`, { token: prov, body: { transcript: 'Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year.' } });
