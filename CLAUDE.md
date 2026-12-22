@@ -582,6 +582,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   the eye warning is dropped only if a completely plain request (`PLAIN` words only) names that eye and every other sentence is accounted
   for; any unknown word keeps the warning. After "sorry, ..." the last one counts. A "consult" is a referral (`CONSULT`), and a dropped one is asked about. An order or referral dictated for both eyes but
   filed for one is asked about by `coverage._eye_lost` (procedures are not checked this way). Compare any change here with the old version on `tests/test_order_eyes.py` plus fresh sentences.
+  Fewer pointless ambient questions (2026-12-22, `ambient/reconcile._complaints`, `NOT_AN_EYE_ORDER`): AI symptoms contradict only per named complaint, and one
+  unknown word restores the old comparison; blood tests, MRI and glasses need no eye. Both DROP a question, so they are whitelists of whole wordings: never widen
+  one without old-vs-new on fresh sentences. Tried and left out after four reviews: keeping the AI's eye for "20/40 right, 20/25 left" (a later "Oops, right"
+  was missed). `tests/ambient/test_quiet_questions.py`.
   Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
   /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
   from the visit date, not a late signature. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.
