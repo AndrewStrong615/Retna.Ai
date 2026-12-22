@@ -65,6 +65,7 @@ POLICY = {
     ("POST", "/patients/{patient_id}/imaging"): {"provider", "technician"},
     ("GET", "/imaging/{study_id}"): CLIN,
     ("GET", "/imaging/unread"): {"provider"},
+    ("GET", "/tasks/overlooked"): {"provider"},
     ("POST", "/imaging/{study_id}/instances"): {"provider", "technician"},
     ("POST", "/tasks/{task_id}/report"): {"frontdesk", "technician", "admin"},     # what came back for a referral or an order
     ("POST", "/imaging/instances/{instance_id}/links"): CLIN,

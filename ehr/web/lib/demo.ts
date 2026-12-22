@@ -614,6 +614,25 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const ok = [...vouched(c)];
     return keys(c).filter((k) => { const i = ok.indexOf(k); if (i >= 0) ok.splice(i, 1); return i < 0; });
   };
+  if (path === "/tasks/overlooked") {   // as overlooked() in backend/app/main.py
+    need(role, "provider");
+    const from = (t: Row) => t.due_on ?? ymd(new Date(t.created_at));
+    const N = "(\\d{1,2}|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)", OR = `(?: ?(?:-|to|or) ?${N})?[ -]?`;
+    const num = (x: string) => (/^\d/.test(x) ? +x : Math.max(1, ["", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"].indexOf(x.toLowerCase())));
+    const unit: Record<string, number> = { day: 1, week: 7, wk: 7, month: 30, mo: 30, year: 365, yr: 365 };
+    const after = (t: Row) => {
+      if (t.urgent) return 0;
+      if (["rx", "clinical"].includes(t.kind)) return 2;
+      if (t.due_on) return 14;
+      const w = t.title.match(new RegExp(`\\bwithin (?:the next )?${N}${OR}(day|week)s?\\b|\\bthis (week)\\b|\\bby (?:mon|tues|wednes|thurs|fri|satur|sun)(day)\\b`, "i"));
+      if (w) return Math.min(14, w[1] ? num(w[2] ?? w[1]) * unit[w[3].toLowerCase()] : 7);
+      const l = t.title.match(new RegExp(`^(?!.*\\b(?:return|rtc|see me|back|follow|last|past|none|not?|since|worse)\\b)[^,;:.]* in ${N}${OR}(day|week|wk|month|mo|year|yr)s?\\.?$`, "i"));
+      const days = l ? num(l[2] ?? l[1]) * unit[l[3].toLowerCase()] : 14;
+      return l ? Math.min(days + Math.min(14, days), t.kind === "referral" ? 14 : 9999) : 14;
+    };
+    return db.tasks.filter((t) => t.status === "open" && t.role !== "provider" && ["order", "referral", "rx", "clinical"].includes(t.kind) && from(t) < ymd(addDays(-after(t))))
+      .sort((a, b) => Number(b.urgent ?? false) - Number(a.urgent ?? false) || from(a).localeCompare(from(b))).map((t) => withName(db, t));
+  }
   if (path.startsWith("/tasks") && p.length === 1) {
     if (q.get("role") && q.get("role") !== role && role !== "admin") fail("you can only see your own role's queue", 403);
     return db.tasks.filter((t) => t.role === (q.get("role") ?? role) && t.status === (q.get("status") ?? "open"))

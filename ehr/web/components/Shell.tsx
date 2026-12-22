@@ -104,6 +104,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         one("recalls", r === "frontdesk" || r === "admin", "/recalls", (x) => setCount((c) => ({ ...c, recalls: x.length })));
         one("past", r === "frontdesk" || r === "admin", "/appointments?unresolved=true", (x) => setCount((c) => ({ ...c, past: x.length })));
         one("unread", r === "provider", "/imaging/unread", (x) => setCount((c) => ({ ...c, unread: x.length })));   // on Tasks too
+        one("overlooked", r === "provider", "/tasks/overlooked", (x) => setCount((c) => ({ ...c, overlooked: x.length })));   // on Tasks too
         one("claims", has("/claims"), "/claims/count", (x) => setCount((c) => ({ ...c, "/claims": x.attention })));
         one("appts", has("/schedule"), `/appointments?day=${day}`, (x) => setCount((c) => ({ ...c, "/schedule": x.filter((a: any) => a.status === "scheduled").length })));
       };
@@ -138,7 +139,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
     if (k >= 0 && k < today.length && mayLeave()) go(pathOf(today[k]));
   };
   const time = (s: string) => clock(s);
-  const n = (h: string) => (count[h] ?? 0) + (h === "/tasks" ? (count.recalls ?? 0) + (count.past ?? 0) + (count.unread ?? 0) : 0);
+  const n = (h: string) => (count[h] ?? 0) + (h === "/tasks" ? (count.recalls ?? 0) + (count.past ?? 0) + (count.unread ?? 0) + (count.overlooked ?? 0) : 0);
   const dotOf = (e: any) => (["signed", "billed"].includes(e.status) ? "done" : e.intake_done_at ? "ready" : "intake");
   // the red "now" line goes before the first visit checked in after this moment
   const nowAt = today.findIndex((e) => new Date(e.created_at).getTime() > Date.now());
