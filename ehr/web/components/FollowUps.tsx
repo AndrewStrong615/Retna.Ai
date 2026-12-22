@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { api, errText, link } from "@/lib/api";
 import { clock } from "@/lib/time";
 import { Msg } from "@/components/Shell";
+import { LanguageChip } from "@/components/Language";
 
 const when = (s: string) => `${new Date(s).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} ${clock(s)}`;
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
@@ -71,7 +72,7 @@ export function FollowUps() {
       <Msg m={msg} />
       {past.length > 0 && <div className="qlist" style={{ marginBottom: 12 }} data-testid="unresolved">
         <div className="grp">What happened to these appointments? <em>{past.length}</em></div>
-        {past.map((a) => <div key={a.appointment_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{who(a)}</b>
+        {past.map((a) => <div key={a.appointment_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{who(a)}</b> <LanguageChip p={a} />
           <div className="m">{when(a.starts_at)} · {a.reason ?? "visit"} · {a.status === "scheduled" ? "never checked in" : "checked in, visit never signed"}</div></div>
           <div className="r">{a.note_started ? <span className="pill warn">the doctor must finish and sign the note</span>
             : (a.status === "scheduled" ? ["no-show", "cancelled"] : ["left"]).map((s) => <button key={s} className="mini" disabled={busy}
@@ -82,7 +83,7 @@ export function FollowUps() {
         {rows === null && !msg && <p className="empty">Loading…</p>}
         {rows?.map((r) => (
           <div key={r.recall_id} className="li" style={{ flexWrap: "wrap" }}>
-            <div style={{ flex: "1 1 260px", minWidth: 0 }}><b>{who(r)}</b> · {r.reason || "follow-up"}
+            <div style={{ flex: "1 1 260px", minWidth: 0 }}><b>{who(r)}</b> · {r.reason || "follow-up"} <LanguageChip p={r} />
               <div className="m">{r.phone ?? "no phone on file"}
                 {r.last_status && ` · ${LAST[r.last_status] ?? r.last_status} ${when(r.last_starts_at)}`}
                 {r.other_appointment_id && <> · already has {when(r.other_starts_at)} ({r.other_reason ?? "visit"}) <button className="link" disabled={busy}

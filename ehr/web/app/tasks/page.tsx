@@ -8,6 +8,7 @@ import { api, DEMO, errText, go, link, role } from "@/lib/api";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { FollowUps } from "@/components/FollowUps";
 import { KINDS } from "@/components/Imaging";
+import { LanguageChip } from "@/components/Language";
 
 // Answered on the Claims page, which closes the task. The title is ASK in backend/app/claims.py.
 const toClaims = (t: any) => t.kind === "claim-review" || t.title === "Confirm codes for a corrected claim";
@@ -86,7 +87,7 @@ export default function Tasks() {
         <p className="muted sm">Still open with your staff after the day it was wanted or put off to. Ask them, or call the patient. Each leaves this list when they close it, book it or choose a new day.</p>
         <div className="qlist">{some.map((t) => (
           <div key={t.task_id ?? t.recall_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{t.title}</b> {EYE(t.eye, t.title)}
-            <div className="m" style={{ whiteSpace: "pre-line" }}><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> · {t.role === "frontdesk" ? "front desk" : t.role} · {t.due_on ? `overdue since ${t.due_on}` : `open since ${day(t.created_at)}`}{t.detail && t.kind !== "rx" ? ` · ${t.detail}` : ""}</div></div>
+            <div className="m" style={{ whiteSpace: "pre-line" }}><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> <LanguageChip p={t} /> · {t.role === "frontdesk" ? "front desk" : t.role} · {t.due_on ? `overdue since ${t.due_on}` : `open since ${day(t.created_at)}`}{t.detail && t.kind !== "rx" ? ` · ${t.detail}` : ""}</div></div>
             <div className="r">{t.urgent && <span className="pill bad">urgent</span>}<span className="pill">{t.kind}</span></div></div>))}</div>
       </section>;
   const others = <>
@@ -103,7 +104,7 @@ export default function Tasks() {
           <div key={t.task_id} className="li" style={{ flexWrap: "wrap" }}>
             <i className="sdot ready" style={{ margin: "5px 0 0" }} aria-hidden="true" />
             <div style={{ flex: "1 1 260px", minWidth: 0 }}><b>{t.title}</b> {EYE(t.eye, t.title)}
-              <div className="m" style={{ whiteSpace: "pre-line" }}>{t.patient_id ? <a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> : "System"} · {t.due_on ? `${t.due_on < today ? "overdue since" : "due"} ${t.due_on}` : `since ${day(t.created_at)}`}{t.detail ? ` · ${t.detail}` : ""}</div></div>
+              <div className="m" style={{ whiteSpace: "pre-line" }}>{t.patient_id ? <a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> : "System"} <LanguageChip p={t} /> · {t.due_on ? `${t.due_on < today ? "overdue since" : "due"} ${t.due_on}` : `since ${day(t.created_at)}`}{t.detail ? ` · ${t.detail}` : ""}</div></div>
             <div className="r">
               {t.urgent && <span className="pill bad">urgent</span>}<span className="pill">{t.kind}</span>
               {t.kind === "follow-up" && <button className="mini" onClick={() => go("/schedule")}>Book</button>}

@@ -3,9 +3,10 @@
 // last name + DOB is already on file shows the existing chart(s) first, so duplicates are not created by accident.
 import { useEffect, useState } from "react";
 import { api, errText } from "@/lib/api";
+import { LanguageChip, LanguageFields } from "@/components/Language";
 
-export type Patient = { patient_id: string; first_name: string; last_name: string; dob: string };
-const EMPTY = { first_name: "", last_name: "", dob: "", sex: "U", phone: "", email: "", insurance_payer_id: "", insurance_member_id: "" };
+export type Patient = { patient_id: string; first_name: string; last_name: string; dob: string; language?: string | null; needs_interpreter?: boolean | null };
+const EMPTY = { first_name: "", last_name: "", dob: "", sex: "U", phone: "", email: "", language: "", needs_interpreter: "", insurance_payer_id: "", insurance_member_id: "" };
 
 export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patient) => void; action?: string }) {
   const [q, setQ] = useState("");
@@ -49,14 +50,14 @@ export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patie
             {f("first_name", "First name")}{f("last_name", "Last name")}{f("dob", "Date of birth", "date")}
             <label>Sex<select value={form.sex} onChange={(e) => setForm({ ...form, sex: e.target.value })}>
               <option value="U">Unknown</option><option value="F">Female</option><option value="M">Male</option></select></label>
-            {f("phone", "Phone")}{f("email", "Email")}{f("insurance_payer_id", "Payer ID")}{f("insurance_member_id", "Member ID")}
+            {f("phone", "Phone")}{f("email", "Email")}<LanguageFields v={form} set={(x) => setForm({ ...form, ...x })} />{f("insurance_payer_id", "Payer ID")}{f("insurance_member_id", "Member ID")}
           </div>
           {dups.length > 0 && (
             <div className="alert warn">
-              <b>Already on file with this last name and date of birth:</b>
+              <b>Already on file with this last name and date of birth.</b> Using that chart keeps its details: what you typed here is not added to it.
               {dups.map((d) => (
                 <div key={d.patient_id} className="row" style={{ marginTop: 8 }}>
-                  <span style={{ flex: 1 }}>{d.last_name}, {d.first_name} · DOB {d.dob}</span>
+                  <span style={{ flex: 1 }}>{d.last_name}, {d.first_name} · DOB {d.dob} <LanguageChip p={d} /></span>
                   <button onClick={() => (onPick(d), setForm(null), setDups([]))}>Use this chart</button>
                 </div>
               ))}
