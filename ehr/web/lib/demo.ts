@@ -336,11 +336,12 @@ function checkIn(db: Db, a: Row) {
   Object.assign(a, { status: "checked-in", encounter_id: e.encounter_id });
   return { encounter: e, eligibility: elig };
 }
-const recallDue = (plan?: string | null) => {
+const recallDue = (plan: string | null | undefined, visit: string) => {   // counted from the visit date, as the API
   const m = (plan ?? "").match(/(\d+)\s*(day|week|wk|month|mo|year|yr)s?\b/i);
   if (!m) return null;
   const days = Number(m[1]) * ({ day: 1, week: 7, wk: 7, month: 30, mo: 30, year: 365, yr: 365 } as Record<string, number>)[m[2].toLowerCase()];
-  return ymd(addDays(days));
+  const d = new Date(visit + "T12:00:00"); d.setDate(d.getDate() + days);
+  return ymd(d);
 };
 const task = (db: Db, pid: string, eid: string | null, kind: string, title: string, eye: string | null, role: string, due: string | null = null, detail: string | null = null) =>
   db.tasks.push({ task_id: uid(), patient_id: pid, encounter_id: eid, kind, title, eye, role, due_on: due, status: "open", created_at: now(), detail });
@@ -445,7 +446,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === today()).map((e) => enc(e.encounter_id));
   if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && !["signed", "billed"].includes(e.status) && e.date_of_service < today()
-    && !db.appointments.some((a) => a.encounter_id === e.encounter_id && a.status === "left"))
+    && !db.appointments.some((a) => a.encounter_id === e.encounter_id && a.status === "left" && !db.notes.some((n) => n.encounter_id === e.encounter_id)))
     .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   if (p[0] === "encounters" && p.length === 2) {
     const e = enc(p[1]), pid = e.patient_id, l = lists(pid, true);
@@ -528,7 +529,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
         "Electronic prescribing is not live. Print it for the physician's signature or call it in; close with the pharmacy and how it was sent.");
     }
     for (const o of body.orders ?? []) task(db, pid, p[1], o.kind === "referral" ? "referral" : "order", o.title, o.eye, o.kind === "referral" ? "frontdesk" : "technician");
-    const due = recallDue(body.follow_up) ?? recallDue(body.findings.plan_text);
+    const due = recallDue(body.follow_up, enc(p[1]).date_of_service) ?? recallDue(body.findings.plan_text, enc(p[1]).date_of_service);
     if (due) {
       const reason = (body.findings.assessment_text ?? "follow-up").slice(0, 200);
       db.recalls.push({ recall_id: uid(), patient_id: pid, due_on: due, reason, status: "due", created_at: now() });

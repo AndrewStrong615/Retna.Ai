@@ -661,12 +661,13 @@ def list_encounters(day: dt.date | None = None, conn=conn_for):
 def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_for):
     """The physician's own visits from earlier days that were never signed, oldest first. The worklist above is one day
     only, so without this a visit left open overnight is on nobody's screen. A patient the front desk marked as having
-    left without being seen has no visit to sign."""
+    left without being seen has no visit to sign, unless a note was started after all."""
     rows = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob, "
                         "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) AS note_started "
                         "FROM encounters e JOIN patients p USING (patient_id, clinic_id) "
                         "WHERE e.provider_id = %s AND e.status NOT IN ('signed', 'billed') AND e.date_of_service < current_date "
-                        "AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.status = 'left') "
+                        "AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.status = 'left' "
+                        "  AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id)) "
                         "ORDER BY e.date_of_service, e.created_at", (user["sub"],)).fetchall()
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")

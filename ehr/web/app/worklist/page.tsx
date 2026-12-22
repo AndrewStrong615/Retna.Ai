@@ -27,7 +27,7 @@ export default function Worklist() {
   const [walkIn, setWalkIn] = useState(false);
   const [tab, setTab] = useState(0);
   const [err, setErr] = useState("");
-  const [late, setLate] = useState<any[]>([]);   // earlier days' visits still to sign
+  const [late, setLate] = useState<any[] | null>(null);   // earlier days' visits still to sign; null = not known yet
   const [lateErr, setLateErr] = useState(false);
   const [, tick] = useState(0);
   const [loads, setLoads] = useState(0);   // bumped by every list refresh: the Next card re-fetches its details with it
@@ -98,7 +98,7 @@ export default function Worklist() {
       {walkIn && <div className="card"><PatientPicker action="Start visit" onPick={(p) => startWalkIn(p.patient_id)} /></div>}
       {err && <p className="bad" role="alert">{err}</p>}
       {lateErr && <p className="bad" role="alert">Could not check for unsigned visits from earlier days. Trying again.</p>}
-      {late.length > 0 && (
+      {late && late.length > 0 && (
         <div className="qlist wl" aria-label="Unsigned visits from earlier days" data-testid="unsigned-earlier" style={{ marginBottom: 16 }}>
           <div className="grp"><i className="sdot intake" aria-hidden="true" />Not signed, from earlier days <em>{late.length}</em></div>
           {late.map((e) => (
@@ -114,7 +114,7 @@ export default function Worklist() {
       {next && <NextCard key={next.encounter_id} e={next} tech={tech} refresh={loads} onOpen={() => open(next)} />}
       {rows && !next && (me === "provider" || tech) && rows.length > 0 && (
         <div className="nextcard calm" data-testid="caught-up"><div><small>{tech ? "Intake" : "Up next"}</small>
-          <b>{n("waiting for intake") && !tech ? `Nobody ready yet. ${n("waiting for intake")} in intake with the technician.` : late.length ? "Nobody left to see today." : "All caught up."}</b>
+          <b>{n("waiting for intake") && !tech ? `Nobody ready yet. ${n("waiting for intake")} in intake with the technician.` : me === "provider" && (lateErr || !late || late.length) ? "Nobody left to see today." : "All caught up."}</b>
           <span className="m">{n("signed")} of {rows.length} visits signed today.</span></div></div>)}
       {rows && rows.length > 0 && (
         <div className="tabs" role="tablist" aria-label="Filter today's visits">
