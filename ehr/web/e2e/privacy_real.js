@@ -94,9 +94,15 @@ function filesWith(dir, text) {
     await page.locator('.picker', { hasText: 'Test' }).getByText(last).first().waitFor();
     await page.click('nav a:has-text("Tasks")');
     await page.waitForURL(/tasks/);
+    await slow(1500);
     await page.goBack({ waitUntil: 'commit' });
+    await page.keyboard.press('Control+k');   // shortcuts must not work on a page nobody can see yet
+    check(await page.evaluate(() => !!document.documentElement.dataset.covered && !document.querySelector('.palette')), 'covered: the keyboard does nothing');
     await page.waitForFunction(() => !document.documentElement.dataset.covered);
     check(await page.inputValue('.picker input') === last && (await seen()).includes(last), 'still signed in: Back shows the page again, with what was typed');
+    await page.keyboard.press('Control+k');
+    await page.locator('.palette').waitFor();
+    check(true, 'and the keyboard works again');
   } finally { await ctx.close(); }
   const kept = filesWith(dir, last);
   check(kept.length === 0, `no file of the browser on disk holds the patient's name (${kept.join(', ') || 'none'})`);

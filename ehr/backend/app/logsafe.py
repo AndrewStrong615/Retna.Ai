@@ -9,6 +9,8 @@ import logging
 import re
 import traceback
 
+import psycopg
+
 from . import config
 
 _TOKEN = re.compile(r"(/imaging/content/)[^/?\s]+")
@@ -26,7 +28,17 @@ def error(exc: BaseException) -> str:
     return type(exc).__name__ + (f" (SQLSTATE {state})" if state else "")
 
 
-def _frames(exc):
+_E = psycopg.errors
+_UNUSABLE = (_E.DatetimeFieldOverflow, _E.InvalidDatetimeFormat, _E.NumericValueOutOfRange, _E.CharacterNotInRepertoire, _E.UntranslatableCharacter)
+
+
+def unusable(exc) -> bool:
+    """A value PostgreSQL cannot hold. (A NUL character is refused by the driver: a bare DataError.) Other data errors, such as
+    a division by zero, are bugs of ours."""
+    return type(exc) is psycopg.DataError or isinstance(exc, _UNUSABLE)
+
+
+def frames(exc):
     """The traceback without any error text: chained errors first, as Python prints them."""
     out, seen = [], set()
     while exc is not None and id(exc) not in seen:
@@ -46,7 +58,7 @@ def _access(record):
 
 def _errors(record):
     if record.exc_info and record.exc_info[1] is not None and config.mode() == "production":
-        record.exc_text = _frames(record.exc_info[1])   # what every formatter prints
+        record.exc_text = frames(record.exc_info[1])   # what every formatter prints
         record.exc_info = None
     return True
 

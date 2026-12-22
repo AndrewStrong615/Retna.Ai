@@ -9,11 +9,15 @@ export function coverRestored() {
   const root = document.documentElement;
   let user: string | null = null;   // who was signed in when the page left the screen (nobody, after "Sign out")
   const leave = (e: PageTransitionEvent) => { if (e.persisted) { user = claim("sub"); root.dataset.covered = "Checking who is signed in…"; } };
+  // a request on a dead connection (a laptop waking up) can hang for minutes: after 10 s it counts as "cannot be reached"
+  const late = () => new Promise<never>((_, no) => setTimeout(() => no(new Error("no answer")), 10000));
+  // the page's shortcuts listen on the window and would still work on what nobody can see
+  const keys = (e: KeyboardEvent) => { if (root.dataset.covered) { e.stopImmediatePropagation(); if (!e.ctrlKey && !e.metaKey && !e.altKey) e.preventDefault(); } };
   const back = async (e: PageTransitionEvent) => {
     if (!e.persisted) return;
     for (;;) {
       try {
-        if ((await api<{ user_id: string }>("/auth/me")).user_id !== user) return location.reload();
+        if ((await Promise.race([api<{ user_id: string }>("/auth/me"), late()])).user_id !== user) return location.reload();
         delete root.dataset.covered;
         return;
       } catch {
@@ -24,5 +28,6 @@ export function coverRestored() {
   };
   addEventListener("pagehide", leave);
   addEventListener("pageshow", back);
-  return () => { removeEventListener("pagehide", leave); removeEventListener("pageshow", back); };
+  addEventListener("keydown", keys, true);
+  return () => { removeEventListener("pagehide", leave); removeEventListener("pageshow", back); removeEventListener("keydown", keys, true); };
 }

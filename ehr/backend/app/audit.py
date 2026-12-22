@@ -1,5 +1,6 @@
 """Read auditing. Writes are logged by database triggers (001_init.sql); reads cannot
 fire triggers, so every query that returns PHI goes through read() below."""
+import psycopg
 from psycopg.types.json import Jsonb
 
 
@@ -35,7 +36,9 @@ def failed(user, request, exc, reads):
     from fastapi import HTTPException
 
     from . import db, logsafe
-    status = exc.status_code if isinstance(exc, HTTPException) else 500
+    # the status the caller gets: main._unusable answers 422, main._locked 409
+    status = (exc.status_code if isinstance(exc, HTTPException) else 409 if isinstance(exc, psycopg.errors.CheckViolation)
+              else 422 if logsafe.unusable(exc) else 500)
     route = getattr(request.scope.get("route"), "path", request.url.path)
     detail = {"method": request.method, "status": status, "path_params": dict(request.path_params)}
     if isinstance(exc, HTTPException) and isinstance(exc.detail, dict) and "scribe_error" in exc.detail:

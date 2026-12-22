@@ -219,7 +219,8 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   its cache folder, where they stay after sign-out. A page the browser puts back from memory (Back button) stays covered
   until the server says the same person is still signed in; what they had typed is still there then.
   `e2e/privacy_real.js` signs in, opens a chart, signs out, presses Back, and searches the browser's files for the name.
-  Not covered: a page printed or saved by hand, screenshots, and the TLS proxy's own log settings (it sees image links).
+  Not covered: a page printed or saved by hand, screenshots, and the TLS proxy's own log settings, and Next.js printing the
+  address of a request it could not pass on (both can see an image link: signed, bound to the session, about 2 minutes, no name in it).
 - **De-identification** (`deid.py`): before the scribe call, the patient's own name and DOB are masked, plus dates,
   phones, e-mails, SSNs, long ID numbers, street addresses, URLs and ages 90+. The review screen shows exactly what was
   sent. Pattern masking can miss things (a relative's name), so the LLM vendor still needs a BAA.

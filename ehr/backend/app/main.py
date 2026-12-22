@@ -6,7 +6,9 @@ by triggers, and reads are audited by audit.read().
 """
 import datetime as dt
 import logging
+import pathlib
 import time
+import traceback
 from contextlib import asynccontextmanager, contextmanager
 from typing import Annotated, Literal
 from uuid import UUID
@@ -68,18 +70,16 @@ def _locked(_request, exc):
     return JSONResponse({"detail": str(exc.diag.message_primary or exc)}, status_code=409)
 
 
-_E = psycopg.errors
-UNUSABLE = (_E.DatetimeFieldOverflow, _E.InvalidDatetimeFormat, _E.NumericValueOutOfRange, _E.CharacterNotInRepertoire, _E.UntranslatableCharacter)
-
-
 @app.exception_handler(psycopg.DataError)
-def _unusable(_request, exc):
+def _unusable(request, exc):
     """A value PostgreSQL cannot hold (30 February, a number out of range, a NUL character): nothing was saved. The
     database's message quotes the value, so it goes neither into the answer nor into the log.
-    Any other data error is a bug of ours and stays a 500. (A NUL character is refused by the driver: a bare DataError.)"""
-    if type(exc) is not psycopg.DataError and not isinstance(exc, UNUSABLE):
+    Any other data error is a bug of ours and stays a 500."""
+    if not logsafe.unusable(exc):
         raise exc
-    log.warning("value refused by the database: %s", logsafe.error(exc) if config.mode() == "development" else type(exc).__name__)
+    where = traceback.extract_tb(exc.__traceback__)
+    ours = [f"{pathlib.Path(f.filename).name}:{f.lineno}" for f in where if pathlib.Path(f.filename).parent == pathlib.Path(__file__).parent]
+    log.warning("value refused by the database: %s %s at %s", type(exc).__name__, getattr(request.scope.get("route"), "path", ""), " < ".join(ours[::-1][:3]))
     return JSONResponse({"detail": "a value in this request cannot be used (an impossible date, a number out of range or an "
                                    "invisible character); nothing was saved"}, status_code=422)
 

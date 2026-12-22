@@ -57,6 +57,9 @@ def test_a_value_the_database_cannot_hold(env, caplog, q):
     desk = login(c, "frontdesk@demo.example")
     r = TestClient(main.app, raise_server_exceptions=False).post("/patients/search", headers=desk, json={"q": q})
     assert r.status_code == 422 and "nothing was saved" in r.json()["detail"]     # was an unexplained 500
+    assert "/patients/search at main.py:" in caplog.text                            # enough to find it, without the value
+    log = c.get("/audit?limit=20", headers=login(c, "admin@demo.example")).json()
+    assert [l["detail"]["status"] for l in log if l["action"] == "FAILED"][0] == 422   # what the person was told
     assert "1999" not in r.text + caplog.text and "Quill" not in r.text + caplog.text
 
 
