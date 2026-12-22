@@ -1,4 +1,4 @@
-// Real-stack check of the front desk's follow-up list (components/FollowUps.tsx, migration 017): one signed plan is
+// Real-stack check of the front desk's follow-up list (components/FollowUps.tsx, migration 018): one signed plan is
 // followed on screen through booking, a missed appointment, "use the one they already have", a cancellation and closing
 // with a reason, reading PostgreSQL after each step. Run with e2e/real_stack.sh. Synthetic patient only.
 const { chromium } = require('playwright');
@@ -76,13 +76,23 @@ async function login(email) {   // secret read from the test database: another s
     await row.waitFor();
     check((await row.innerText()).includes('Missed') && state()[0].status === 'due', 'marked no-show: back on the list, saying it was missed');
 
+    // checked in, but gone before the doctor came: asked about the next days
+    const { recall_id } = sql(`SELECT recall_id FROM recalls WHERE patient_id = '${p.patient_id}'`)[0];
+    const b = await api(`/recalls/${recall_id}/schedule`, desk, { starts_at: new Date().toISOString() });
+    await api(`/appointments/${b.appointment_id}/check-in`, desk, {});
+    execFileSync('psql', [OWNER, '-q', '-c', `UPDATE appointments SET starts_at = now() - interval '1 day' WHERE appointment_id = '${b.appointment_id}'`]);
+    await page.reload();
+    await past.getByRole('button', { name: 'Left without being seen' }).click();
+    await row.waitFor();
+    check((await row.innerText()).includes('Left without being seen') && state()[0].status === 'due', 'left without being seen: back on the list');
+
     // the patient phoned and was booked from the Schedule page, without naming the follow-up
     const provider = (await api('/providers', desk))[0].user_id;
     const a = await api('/appointments', desk, { patient_id: p.patient_id, provider_id: provider, starts_at: new Date(Date.now() + 5 * 864e5).toISOString(), reason: 'phoned in' });
     await page.reload();
     await row.getByRole('button', { name: 'Use it for this' }).click();
     await row.waitFor({ state: 'detached' });
-    check(state()[0].status === 'scheduled' && state()[0].appts === 2, 'the appointment they already had now covers it');
+    check(state()[0].status === 'scheduled' && state()[0].appts === 3, 'the appointment they already had now covers it');
     await api(`/appointments/${a.appointment_id}/status`, desk, { status: 'cancelled' });
     await page.reload();
     await row.waitFor();

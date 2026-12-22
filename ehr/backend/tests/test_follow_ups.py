@@ -1,4 +1,4 @@
-"""Follow-ups after signing cannot get lost (migration 017): a signed plan is traced through completion, a missed and a
+"""Follow-ups after signing cannot get lost (migration 018): a signed plan is traced through completion, a missed and a
 cancelled appointment, a visit that did not complete it, a forgotten appointment and a closed follow-up. At every step it
 is on the front desk's list (GET /recalls), booked, completed by a visit, or closed with a reason."""
 import datetime as dt
@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from app import main, migrate, seed
 from tests.test_integrity import h, new_visit, owner_rows, queue, sign  # noqa: F401
 from tests.test_migrations import fresh_db, privileges, schema
-from tests.test_phase1 import env, pytestmark  # noqa: F401
+from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 
 SOON = lambda days=7: (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=days)).isoformat()
 
@@ -68,7 +68,21 @@ def test_rebooking_keeps_the_doctor(env, h):
     owner_rows(env, "INSERT INTO users (clinic_id, email, full_name, role, password_hash) SELECT clinic_id, "
                     "gen_random_uuid() || '@demo.example', 'Aaa First By Name', 'provider', 'x' FROM patients "
                     "WHERE patient_id = %s RETURNING user_id", pid)
-    assert book(env, h, r["recall_id"])["provider_id"] == r["provider_id"]
+    appt = book(env, h, r["recall_id"])
+    assert appt["provider_id"] == r["provider_id"]
+    status(env, h, appt, "cancelled")
+    # once that doctor has left the clinic, they are neither suggested nor bookable
+    owner_rows(env, "UPDATE users SET disabled_at = now() WHERE user_id = %s RETURNING 1 AS x", r["provider_id"])
+    try:
+        assert desk_list(env, h, pid)[0]["provider_id"] is None
+        url = f"/recalls/{r['recall_id']}/schedule"
+        gone = env["client"].post(url, headers=h["frontdesk"], json={"starts_at": SOON(), "provider_id": r["provider_id"]})
+        assert gone.status_code == 422 and len(desk_list(env, h, pid)) == 1
+        assert book(env, h, r["recall_id"])["provider_id"] != r["provider_id"]
+    finally:
+        owner_rows(env, "UPDATE users SET disabled_at = NULL WHERE user_id = %s RETURNING 1 AS x", r["provider_id"])
+        env["client"].__dict__.pop("_ehr_tokens", None)
+        h["provider"] = login(env["client"], "provider@demo.example", fresh=True)
 
 
 def test_visit_that_left_the_follow_up_open_returns_it(env, h):
@@ -111,6 +125,95 @@ def test_forgotten_appointments_are_listed_until_someone_says_what_happened(env,
     assert appt["appointment_id"] not in [a["appointment_id"] for a in
                                           c.get("/appointments?unresolved=true", headers=h["frontdesk"]).json()]
     assert len(desk_list(env, h, pid)) == 1
+
+
+def check_in(env, h, appt):
+    r = env["client"].post(f"/appointments/{appt['appointment_id']}/check-in", headers=h["frontdesk"])
+    assert r.status_code == 200, r.text
+    return r.json()["encounter"]["encounter_id"]
+
+
+def unresolved(env, h, appt):
+    rows = env["client"].get("/appointments?unresolved=true", headers=h["frontdesk"]).json()
+    return next((a for a in rows if a["appointment_id"] == appt["appointment_id"]), None)
+
+
+def test_checked_in_but_never_signed_is_asked_about(env, h):
+    """The patient left before the doctor came, or the note was never finished: a week later it is still on a list."""
+    c = env["client"]
+    age = lambda a: owner_rows(env, "UPDATE appointments SET starts_at = starts_at - interval '14 days' "
+                                    "WHERE appointment_id = %s RETURNING 1 AS x", a["appointment_id"])
+    pid, _, r = signed_plan(env, h)
+    appt = book(env, h, r["recall_id"])
+    url = f"/appointments/{appt['appointment_id']}/status"
+    assert c.post(url, headers=h["frontdesk"], json={"status": "left"}).status_code == 409      # not checked in
+    check_in(env, h, appt)
+    assert unresolved(env, h, appt) is None
+    age(appt)
+    assert unresolved(env, h, appt)["note_started"] is False
+    status(env, h, appt, "left")
+    assert unresolved(env, h, appt) is None
+    assert [(x["recall_id"], x["last_status"]) for x in desk_list(env, h, pid)] == [(r["recall_id"], "left")]
+    # with a note started, only the doctor can end it; it stays listed until signed
+    appt = book(env, h, r["recall_id"])
+    eid = check_in(env, h, appt)
+    age(appt)
+    note = c.post(f"/encounters/{eid}/process", headers=h["provider"],
+                  json={"transcript": "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year."}).json()
+    assert unresolved(env, h, appt)["note_started"] is True
+    assert c.post(f"/appointments/{appt['appointment_id']}/status", headers=h["frontdesk"],
+                  json={"status": "left"}).status_code == 409
+    body = {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
+    assert sign(c, h, eid, {**body, "fulfilled_recalls": [r["recall_id"]]}).status_code == 200
+    assert unresolved(env, h, appt) is None
+
+
+def test_check_in_and_no_show_at_once_one_wins(env, h):
+    for _ in range(4):
+        pid, _, r = signed_plan(env, h)
+        appt, out = book(env, h, r["recall_id"]), []
+
+        def go(path, body):
+            with TestClient(main.app) as tc:
+                out.append(tc.post(f"/appointments/{appt['appointment_id']}/{path}", headers=h["frontdesk"], json=body).status_code)
+        ts = [threading.Thread(target=go, args=a) for a in (("check-in", {}), ("status", {"status": "no-show"}))]
+        [t.start() for t in ts]
+        [t.join(30) for t in ts]
+        assert sorted(out) == [200, 409], out
+        st = owner_rows(env, "SELECT a.status, r.status AS recall FROM appointments a JOIN recalls r USING (recall_id) "
+                             "WHERE appointment_id = %s", appt["appointment_id"])[0]
+        assert (st["status"], st["recall"]) in (("checked-in", "scheduled"), ("no-show", "due"))
+
+
+def test_appointment_outliving_its_follow_up(env, h):
+    """A walk-in visit completes the follow-up while its appointment is still booked: the appointment can carry the next
+    follow-up, and if it is missed instead, that is still noticed."""
+    c = env["client"]
+    pid, _, r = signed_plan(env, h)
+    appt = book(env, h, r["recall_id"])
+    eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
+    note = c.post(f"/encounters/{eid}/process", headers=h["provider"],
+                  json={"transcript": "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year."}).json()
+    body = {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
+    assert sign(c, h, eid, {**body, "fulfilled_recalls": [r["recall_id"]]}).status_code == 200
+    [new] = desk_list(env, h, pid)
+    assert new["other_appointment_id"] == appt["appointment_id"]
+    status(env, h, appt, "no-show")
+    assert len(desk_list(env, h, pid)) == 2
+
+
+def test_closed_meanwhile_does_not_block_the_signature(env, h):
+    c = env["client"]
+    pid, _, r = signed_plan(env, h)
+    eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
+    note = c.post(f"/encounters/{eid}/process", headers=h["provider"],
+                  json={"transcript": "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year."}).json()
+    body = {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
+    assert c.post(f"/recalls/{r['recall_id']}/close", headers=h["frontdesk"], json={"reason": "declined"}).status_code == 200
+    s = sign(c, h, eid, {**body, "fulfilled_recalls": [r["recall_id"]]})
+    assert s.status_code == 200 and s.json()["recalls_fulfilled"] == []
+    signed = owner_rows(env, "SELECT content FROM notes WHERE encounter_id = %s AND kind = 'signed'", eid)[0]
+    assert signed["content"]["recalls_fulfilled"] == []
 
 
 def test_use_an_appointment_the_patient_already_has(env, h):
@@ -176,7 +279,7 @@ def test_upgrade_brings_lost_follow_ups_back(env):
     url = fresh_db("ehr_fu_upgrade")
     with tempfile.TemporaryDirectory() as d:
         for f in sorted(migrate.DIR.glob("*.sql")):
-            if f.name < "017":
+            if f.name < "018":
                 shutil.copy(f, pathlib.Path(d) / f.name)
         real, migrate.DIR = migrate.DIR, pathlib.Path(d)
         try:
@@ -197,14 +300,21 @@ def test_upgrade_brings_lost_follow_ups_back(env):
                           "encounter_id) VALUES (%s, %s, %s, now(), %s, %s, %s)", (clinic, pid, prov, appt, rid, e))
         recall("missed", "no-show"), recall("seen", "checked-in", "signed"), recall("nothing booked")
         recall("booked", "scheduled"), recall("in clinic", "checked-in", "in-progress")
-        for title in ("Book follow-up by 2027-01-01: POAG", "No return interval in the signed plan"):
-            c.execute("INSERT INTO tasks (clinic_id, patient_id, kind, title, role) VALUES (%s, %s, 'follow-up', %s, "
-                      "'frontdesk')", (clinic, pid, title))
+        src = c.execute("INSERT INTO encounters (clinic_id, patient_id, provider_id) VALUES (%s, %s, %s) "
+                        "RETURNING encounter_id", (clinic, pid, prov)).fetchone()[0]
+        # its recall is open (same transaction, so the same created_at); no recall is open any more; not about a recall
+        for title, days in (("Book follow-up by X: listed", 0), ("Book follow-up by X: recall gone", 40),
+                            ("No return interval in the signed plan", None)):
+            c.execute("INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, role, due_on) VALUES (%s, %s, %s, "
+                      "'follow-up', %s, 'frontdesk', current_date + %s::int)", (clinic, pid, src, title, days))
     migrate.migrate(url)
     with psycopg.connect(url) as c:
         assert dict(c.execute("SELECT reason, status FROM recalls").fetchall()) == {
             "missed": "due", "seen": "due", "nothing booked": "due", "booked": "scheduled", "in clinic": "scheduled"}
-        assert sorted(x[0] for x in c.execute("SELECT status FROM tasks WHERE kind = 'follow-up'")) == ["cancelled", "open"]
+        assert dict(c.execute("SELECT title, status FROM tasks WHERE kind = 'follow-up'").fetchall()) == {
+            "Book follow-up by X: listed": "cancelled", "Book follow-up by X: recall gone": "open",
+            "No return interval in the signed plan": "open"}
+        assert c.execute("SELECT DISTINCT encounter_id FROM recalls").fetchall() == [(src,)]   # who ordered it is known
     fresh = fresh_db("ehr_fu_fresh")
     migrate.migrate(fresh)
     assert schema(url) == schema(fresh) and privileges(url) == privileges(fresh)

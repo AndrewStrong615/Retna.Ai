@@ -439,7 +439,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   of that patient; the visit screen pre-ticks the one the appointment was booked from), recording the visit, who and
   when; a completed recall cannot change. Before, signing closed every due recall of the patient. `tests/test_recalls.py`; `ehr/web/e2e/recalls_real.js` (run by
   `e2e/real_stack.sh`, CI job "EHR real-stack e2e") drives the real `next start` app against FastAPI + Postgres.
-  Follow-up list (2026-12-22, migration 017): the recall itself is the front desk's work item (no "Book follow-up" task any
+  Follow-up list (2026-12-22, migration 018): the recall itself is the front desk's work item (no "Book follow-up" task any
   more). 'due' = to book (`GET /recalls`, Tasks page, `components/FollowUps.tsx`), 'scheduled' = has a live appointment.
   No-show, cancel, or a visit signed without ticking it -> 'due' again; a missed/cancelled appointment booked without a
   recall gets one; past appointments never checked in are asked about (`GET /appointments?unresolved=true`); it ends only

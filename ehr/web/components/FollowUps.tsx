@@ -8,7 +8,9 @@ import { Msg } from "@/components/Shell";
 
 const when = (s: string) => `${new Date(s).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} ${clock(s)}`;
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
-const LAST: Record<string, string> = { "no-show": "Missed", cancelled: "Cancelled", "checked-in": "Seen, follow-up left open," };
+const LAST: Record<string, string> = { "no-show": "Missed", cancelled: "Cancelled", "checked-in": "Seen, follow-up left open,", left: "Left without being seen" };
+
+const LABEL: Record<string, string> = { "no-show": "No-show", cancelled: "Cancelled", left: "Left without being seen" };
 
 export function FollowUps() {
   const [rows, setRows] = useState<any[] | null>(null);
@@ -44,9 +46,10 @@ export function FollowUps() {
       {past.length > 0 && <div className="qlist" style={{ marginBottom: 12 }} data-testid="unresolved">
         <div className="grp">What happened to these appointments? <em>{past.length}</em></div>
         {past.map((a) => <div key={a.appointment_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{who(a)}</b>
-          <div className="m">{when(a.starts_at)} · {a.reason ?? "visit"} · never checked in</div></div>
-          <div className="r">{(["no-show", "cancelled"] as const).map((s) => <button key={s} className="mini" disabled={busy}
-            onClick={() => act(`/appointments/${a.appointment_id}/status`, { status: s }, `${name(a)}: ${s}. Now in the follow-ups to book.`)}>{s === "no-show" ? "No-show" : "Cancelled"}</button>)}</div></div>)}
+          <div className="m">{when(a.starts_at)} · {a.reason ?? "visit"} · {a.status === "scheduled" ? "never checked in" : "checked in, visit never signed"}</div></div>
+          <div className="r">{a.note_started ? <span className="pill warn">the doctor must finish and sign the note</span>
+            : (a.status === "scheduled" ? ["no-show", "cancelled"] : ["left"]).map((s) => <button key={s} className="mini" disabled={busy}
+            onClick={() => act(`/appointments/${a.appointment_id}/status`, { status: s }, `${name(a)}: now in the follow-ups to book.`)}>{LABEL[s]}</button>)}</div></div>)}
       </div>}
       <div className="qlist">
         {rows?.length === 0 && <p className="empty">Every follow-up is booked.</p>}
@@ -67,11 +70,11 @@ export function FollowUps() {
               ? act(`/recalls/${r.recall_id}/schedule`, { starts_at: new Date(open!.at).toISOString(), provider_id: open!.provider || undefined }, `Booked ${name(r)}, ${when(open!.at)}.`)
               : act(`/recalls/${r.recall_id}/close`, { reason: open!.reason }, `${name(r)}: follow-up closed.` + (r.encounter_id ? " The physicians were told." : "")); }}>
               {open!.how === "book" ? <>
-                <label>When<input type="datetime-local" required value={open!.at} min={`${today}T00:00`} onChange={(e) => setOpen({ ...open!, at: e.target.value })} /></label>
+                <label>When<input type="datetime-local" autoFocus required value={open!.at} min={`${today}T00:00`} onChange={(e) => setOpen({ ...open!, at: e.target.value })} /></label>
                 <label>Provider<select value={open!.provider} onChange={(e) => setOpen({ ...open!, provider: e.target.value })}>
                   {providers.map((p) => <option key={p.user_id} value={p.user_id}>{p.full_name}</option>)}</select></label>
                 <button className="primary mini" disabled={busy}>Book it</button></> : <>
-                <label style={{ flex: 1 }}>Why is no visit needed?<input required minLength={3} maxLength={300} value={open!.reason} placeholder="e.g. moved away, declined" onChange={(e) => setOpen({ ...open!, reason: e.target.value })} /></label>
+                <label style={{ flex: 1 }}>Why is no visit needed?<input autoFocus required minLength={3} maxLength={300} value={open!.reason} placeholder="e.g. moved away, declined" onChange={(e) => setOpen({ ...open!, reason: e.target.value })} /></label>
                 <button className="primary mini" disabled={busy}>Close follow-up</button></>}
               <button type="button" className="mini" onClick={() => setOpen(null)}>Back</button>
             </form>}

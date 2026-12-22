@@ -100,8 +100,8 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         one("enc", has("/worklist"), "/encounters", (x) => { setEncs(x); setCount((c) => ({ ...c, "/worklist": x.filter(r === "technician" ? waiting : ready).length })); });
         one("tasks", true, "/tasks", (x) => setCount((c) => ({ ...c, "/tasks": x.length })));
         // the front desk's follow-ups to book are on its Tasks page too (components/FollowUps.tsx)
-        one("recalls", r === "frontdesk", "/recalls", (x) => setCount((c) => ({ ...c, recalls: x.length })));
-        one("past", r === "frontdesk", "/appointments?unresolved=true", (x) => setCount((c) => ({ ...c, past: x.length })));
+        one("recalls", r === "frontdesk" || r === "admin", "/recalls", (x) => setCount((c) => ({ ...c, recalls: x.length })));
+        one("past", r === "frontdesk" || r === "admin", "/appointments?unresolved=true", (x) => setCount((c) => ({ ...c, past: x.length })));
         one("claims", has("/claims"), "/claims", (x) => setCount((c) => ({ ...c, "/claims": x.filter((y) => y.clearinghouse_status === "review").length })));
         one("appts", has("/schedule"), `/appointments?day=${day}`, (x) => setCount((c) => ({ ...c, "/schedule": x.filter((a) => a.status === "scheduled").length })));
       };

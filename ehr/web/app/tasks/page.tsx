@@ -9,7 +9,7 @@ export default function Tasks() {
   const [rows, setRows] = useState<any[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [desk, setDesk] = useState(false);
-  const load = () => api("/tasks").then((x) => { setRows(x); setDesk(["frontdesk", "admin"].includes(role() ?? "")); }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
+  const load = () => api("/tasks").then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" })).finally(() => setDesk(["frontdesk", "admin"].includes(role() ?? "")));
   useEffect(() => void load(), []);
   const [note, setNote] = useState<Record<string, string>>({});
   // Closing a task records what was done; it stays on file (status done, who, when, how).

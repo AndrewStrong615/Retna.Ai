@@ -344,6 +344,8 @@ const recallDue = (plan?: string | null) => {
 };
 const task = (db: Db, pid: string, eid: string | null, kind: string, title: string, eye: string | null, role: string, due: string | null = null, detail: string | null = null) =>
   db.tasks.push({ task_id: uid(), patient_id: pid, encounter_id: eid, kind, title, eye, role, due_on: due, status: "open", created_at: now(), detail });
+// an appointment that carries no open follow-up yet
+const free = (db: Db, a: Row) => !db.recalls.some((r) => r.recall_id === a.recall_id && ["due", "scheduled"].includes(r.status));
 const withName = (db: Db, r: Row): Row => { const p = db.patients.find((x) => x.patient_id === r.patient_id)!; return { ...r, first_name: p.first_name, last_name: p.last_name, dob: p.dob }; };
 
 // ---- the endpoints ----
@@ -417,9 +419,9 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   // scheduling
   if (path.startsWith("/appointments") && p.length === 1 && method === "GET") {
     const d = q.get("day") ?? today(), late = new Date(Date.now() - 12 * 36e5).toISOString();
-    return db.appointments.filter((a) => (q.get("unresolved") === "true" ? a.status === "scheduled" && a.starts_at < late : ymd(new Date(a.starts_at)) === d)).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((a) => {
+    return db.appointments.filter((a) => (q.get("unresolved") === "true" ? (a.status === "scheduled" || (a.status === "checked-in" && !["signed", "billed"].includes(db.encounters.find((e) => e.encounter_id === a.encounter_id)!.status))) && a.starts_at < late : ymd(new Date(a.starts_at)) === d)).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((a) => {
       const el = [...db.eligibility].reverse().find((x) => x.patient_id === a.patient_id && x.checked_at.slice(0, 10) === today());
-      return { ...withName(db, a), insurance_active: el?.active ?? null, copay: el?.copay ?? null };
+      return { ...withName(db, a), note_started: db.notes.some((n) => n.encounter_id === a.encounter_id), insurance_active: el?.active ?? null, copay: el?.copay ?? null };
     });
   }
   if (p[0] === "appointments" && p.length === 1) {
@@ -433,10 +435,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     return done(checkIn(db, a));
   }
   if (p[0] === "appointments" && p[2] === "status") {
-    const a = db.appointments.find((x) => x.appointment_id === p[1] && x.status === "scheduled") ?? fail("only a scheduled appointment can be marked no-show or cancelled", 409);
+    const a = db.appointments.find((x) => x.appointment_id === p[1] && x.status === (body.status === "left" ? "checked-in" : "scheduled")) ?? fail("only a scheduled appointment can be marked no-show or cancelled", 409);
+    if (body.status === "left" && db.notes.some((n) => n.encounter_id === a.encounter_id)) fail("the doctor has started this visit's note: it has to be finished and signed", 409);
     // As the API: a missed or cancelled appointment goes on the follow-up list.
-    const r = db.recalls.find((x) => x.recall_id === a.recall_id);
-    if (r) { if (r.status === "scheduled") r.status = "due"; }
+    const r = db.recalls.find((x) => x.recall_id === a.recall_id && ["due", "scheduled"].includes(x.status));
+    if (r) r.status = "due";
     else { a.recall_id = uid(); db.recalls.push({ recall_id: a.recall_id, patient_id: a.patient_id, encounter_id: null, due_on: ymd(new Date(a.starts_at)), reason: a.reason ?? "missed appointment", status: "due", created_at: now() }); }
     return done(Object.assign(a, { status: body.status }));
   }
@@ -508,7 +511,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (open.length) fail(open.map((m) => "resolve before signing: " + m).join("; "), 422);
     if (db.claims.some((c) => c.encounter_id === p[1])) fail("this visit already has a claim", 409);
     // As the API: only the recalls the physician names are completed; checked before anything is written.
-    const fulfilled: string[] = [...new Set<string>(body.fulfilled_recalls ?? [])];
+    const fulfilled: string[] = [...new Set<string>(body.fulfilled_recalls ?? [])].filter((id) => !db.recalls.some((r) => r.recall_id === id && r.patient_id === pid && r.status === "closed"));
     for (const rid of fulfilled)
       if (!db.recalls.some((r) => r.recall_id === rid && r.patient_id === pid && ["due", "scheduled"].includes(r.status)))
         fail(`recall ${rid} is not an open recall of this patient`, 422);
@@ -522,7 +525,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
         db.problems.push({ problem_id: uid(), patient_id: pid, encounter_id: p[1], code: d.code, description: d.description, eye: d.eye, status: "active", source: "signed visit", recorded_at: now() });
     db.recalls.filter((r) => fulfilled.includes(r.recall_id))
       .forEach((r) => Object.assign(r, { status: "done", fulfilled_by_encounter: p[1], done_at: now(), done_by: me.sub }));
-    const from = db.appointments.find((a) => a.encounter_id === p[1])?.recall_id;   // booked from it, left open: book again
+    const from = db.appointments.find((a) => a.encounter_id === p[1] && a.status === "checked-in")?.recall_id;   // booked from it, left open: book again
     db.recalls.filter((r) => r.recall_id === from && r.status === "scheduled").forEach((r) => (r.status = "due"));
     for (const m of body.medications ?? []) {
       if (db.medications.some((x) => x.patient_id === pid && x.status === "active" && x.name.toLowerCase() === m.name.toLowerCase() && x.eye === m.eye)) continue;
@@ -610,8 +613,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   if (path.startsWith("/recalls") && p.length === 1) {
     return db.recalls.filter((r) => r.status === (q.get("status") ?? "due")).sort((a, b) => a.due_on.localeCompare(b.due_on)).map((r) => {
-      const last = db.appointments.filter((a) => a.recall_id === r.recall_id).at(-1);
-      const nxt = db.appointments.filter((a) => a.patient_id === r.patient_id && !a.recall_id && a.status === "scheduled" && a.starts_at > now())
+      const last = db.appointments.filter((a) => a.recall_id === r.recall_id).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).at(-1);
+      const nxt = db.appointments.filter((a) => a.patient_id === r.patient_id && free(db, a) && a.status === "scheduled" && a.starts_at > now())
         .sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0];
       return { ...withName(db, r), phone: pat(r.patient_id).phone, last_status: last?.status ?? null, last_starts_at: last?.starts_at ?? null, provider_id: PROVIDER,
         other_appointment_id: nxt?.appointment_id ?? null, other_starts_at: nxt?.starts_at ?? null, other_reason: nxt?.reason ?? null };
@@ -627,7 +630,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
         `Due ${r.due_on} for ${r.reason}. Decide whether the patient needs contacting.`);
       return done(r);
     }
-    const a = body.appointment_id ? db.appointments.find((x) => x.appointment_id === body.appointment_id && x.patient_id === r.patient_id && !x.recall_id && x.status === "scheduled") ?? fail("not an upcoming appointment of this patient", 409)
+    const a = body.appointment_id ? db.appointments.find((x) => x.appointment_id === body.appointment_id && x.patient_id === r.patient_id && free(db, x) && x.status === "scheduled") ?? fail("not an upcoming appointment of this patient", 409)
       : { appointment_id: uid(), patient_id: r.patient_id, provider_id: body.provider_id ?? PROVIDER, starts_at: body.starts_at, reason: r.reason, status: "scheduled", encounter_id: null };
     if (!body.appointment_id) db.appointments.push(a);
     r.status = "scheduled"; a.recall_id = r.recall_id;
