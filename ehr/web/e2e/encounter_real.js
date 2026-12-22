@@ -65,7 +65,8 @@ async function confirmAll(p) {
     const o = p.locator('[data-testid=review-item][data-open=true]');
     if (!(await o.count())) return;
     const b = o.first().locator('[data-testid=confirm-item]');
-    if (await b.count()) { if (await b.isEnabled()) await b.click(); } else await o.first().locator('input').check();
+    if (await b.count()) { if (await b.isEnabled({ timeout: 1000 }).catch(() => false)) await b.click({ timeout: 1000 }).catch(() => {}); }      // the server's answer may take the item away between two looks: look again
+    else await o.first().locator('input').check();
     await p.waitForTimeout(120);
   }
   throw new Error('review items did not settle: ' + (await p.innerText('[data-testid=review]').catch(() => '')) + ' | save state ' + (await p.locator('[data-testid=save-state]').first().getAttribute('data-s').catch(() => '')));
@@ -139,7 +140,11 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   check(await page.locator('.paper [data-testid=context]').isVisible() && await page.locator('.paper [data-testid=imaging]').isVisible(), 'before there is a note the last visit and the scans stand in the middle of the page');
   check(/Last visit\s*[A-Z][a-z]{2} \d+(, \d{4})? · .+ ago/.test(await page.innerText('[data-testid=context]')), 'the last visit says when it was, in words');
   // 2. imaging: this patient's studies, explicit eyes and dates, compare with prior
-  await page.waitForSelector('[data-testid=study]');
+  // today's unread photo stands beside June's; one press reads it, and then it is in the list like any other
+  await page.waitForFunction(() => { const i = [...document.querySelectorAll('[data-testid=scan] img')]; return i.length === 2 && i.every((k) => k.complete && k.naturalWidth > 0); });
+  check(await page.locator('[data-testid=scan]').count() === 1 && /Jun/.test(await page.innerText('[data-testid=scan-prior]')) && (await page.innerText('[data-testid=scan]')).includes('OD · right eye'), "imaging: today's unread photo beside the last one of the same eye");
+  await page.fill('[data-testid=scan-text]', 'Disc and macula unchanged'); await page.click('[data-testid=save-reads]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=study]').length === 2);
   const st = await page.locator('[data-testid=study]').count();
   check(st === 2, 'imaging: both studies of THIS patient listed');
   check((await page.innerText('[data-testid=imaging]')).includes('OD · right eye') && await page.locator('[data-testid=compare]').count() === 1, 'imaging: eye stated, one "compare with prior"');

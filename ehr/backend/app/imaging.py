@@ -279,7 +279,7 @@ def unread(conn=conn_for):
     Images of an open visit are reviewed in that visit."""
     rows = conn.execute(
         "SELECT s.study_id, s.patient_id, s.kind, s.eye, s.created_at, s.read_outdated_at, s.description, p.first_name, p.last_name, "
-        "t.resolution AS note, coalesce(t.urgent, false) AS urgent, e.date_of_service AS signed_visit "
+        "t.resolution AS note, coalesce(t.urgent, false) AS urgent, e.date_of_service AS signed_visit, s.encounter_id "
         "FROM imaging_studies s JOIN patients p USING (patient_id, clinic_id) "
         "LEFT JOIN tasks t ON t.report_study_id = s.study_id LEFT JOIN encounters e ON e.encounter_id = s.encounter_id "
         "WHERE (s.encounter_id IS NULL OR e.status IN ('signed', 'billed')) AND "
@@ -750,3 +750,6 @@ def cleanup_retry(user=Depends(auth.require_role("admin"))):
         out = imaging_cleanup.run_clinic(user["clinic"], user["sub"], now=True, limit=500)
     return {"tried": len(out), "done": sum(v == "done" for v in out.values()),
             "still_pending": sum(v == "pending" for v in out.values())}
+
+
+from . import scan_reads  # noqa: E402,F401   GET /encounters/{id}/scan-words: what was already said about today's scans

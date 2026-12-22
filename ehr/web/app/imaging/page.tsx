@@ -4,11 +4,29 @@
 // /imaging?id=<study_id> (query string, not a path segment, as the static demo build has no [id] routes).
 import { useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, link, qs, role } from "@/lib/api";
-import { Msg, Shell } from "@/components/Shell";
+import { day, Msg, Shell } from "@/components/Shell";
+import { VisitScans, type Scans } from "@/components/ScanReads";
 import { CLOSED } from "@/components/CancelVisit";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks, when } from "@/components/Imaging";
 
-export default function Viewer() {
+// /imaging?visit=<encounter id>: every unread scan of one visit, each beside the last one, one button to save the reads.
+export default function Imaging() {
+  const [visit, setVisit] = useState<string | null>(null);
+  useEffect(() => setVisit(qs("visit") ?? ""), []);
+  return visit === null ? null : visit && !DEMO ? <Visit id={visit} /> : <Viewer />;
+}
+
+function Visit({ id }: { id: string }) {
+  const [at, setAt] = useState<{ p: any; w: Scans } | null>(null);
+  return (
+    <Shell wide crumb={<><span>Imaging</span>{at && <><span aria-hidden="true">›</span><a href={link(`/patient?id=${at.p.patient_id}`)}><b>{at.p.last_name}, {at.p.first_name}</b></a></>}</>}>
+      {at && <div className="ph" style={{ marginBottom: 12 }}><div><h1 style={{ fontSize: 22 }}>{at.p.last_name}, {at.p.first_name}</h1><div className="sub">DOB {at.p.dob} · scans of the visit of {day(at.w.date_of_service)}</div></div>
+        <div className="r"><a href={link(`/visit?id=${id}`)}>Open the note</a></div></div>}
+      <VisitScans encounterId={id} onPatient={(p, w) => setAt({ p, w })} />
+    </Shell>);
+}
+
+function Viewer() {
   const [s, setS] = useState<any>(null);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [text, setText] = useState("");
@@ -107,10 +125,12 @@ export default function Viewer() {
           <p className="muted sm">Every image this study was read on has been removed. The earlier read and the removal reasons stay in the record; no new read is made up. Give the reason (5 to 500 characters).</p>
           <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} aria-label="Reason for closing without a read" />
           <button className="primary" style={{ width: "100%", marginTop: 10 }} onClick={resolve} disabled={reason.trim().length < 5}>Close study without a read</button></div>}
-        <div className="box"><h3>Details</h3>{rows.map(([k, v]) => <div key={k} className="kv2"><span>{k}</span><span style={{ textAlign: "right", overflowWrap: "anywhere", minWidth: 0 }}>{v}</span></div>)}
+        {(s.read_status !== "none" || s.reads?.length > 0) && <div className="box"><h3>Read</h3><p style={{ margin: "6px 0", overflowWrap: "anywhere" }}>{rows.find(([k]) => k === "Read")![1]}</p>
           {s.reads?.length > 0 && <details open={s.read_status === "outdated"}><summary className="muted">Read history ({s.reads.length})</summary>
             <ol>{s.reads.map((r: any) => <li key={r.read_id}>{r.kind === "no_images" ? `Closed without a read: ${r.reason}` : r.interpretation} <span className="src">({r.reviewed_by_name ?? "provider"}, {when(r.reviewed_at)}; image set {r.image_revision}, {r.instance_ids ? `${r.instance_ids.length} image(s)` : "images not recorded (before this version)"})</span></li>)}</ol></details>}
-        </div>
+        </div>}
+        <details className="box"><summary>Details</summary>{rows.filter(([k]) => k !== "Read").map(([k, v]) => <div key={k} className="kv2"><span>{k}</span><span style={{ textAlign: "right", overflowWrap: "anywhere", minWidth: 0 }}>{v}</span></div>)}
+        </details>
       </aside></div>
     </Shell>);
 }

@@ -159,6 +159,7 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     // 4. the viewer: patient banner, study facts, what the file did not state
     await page.goto(`${WEB}/imaging?id=${prior.study_id}`);
     await page.waitForSelector('text=File metadata');
+    await page.click('summary:has-text("Details")');   // the facts of the file are one press away, beside the picture
     const v = await page.innerText('body');
     check(v.includes(`${last}, Iris`) && v.includes('DOB 1961-07-04') && v.includes('SynthCam Model 1') && v.includes('none (filed under the patient)'),
       'viewer shows the patient banner and the study facts');
@@ -314,10 +315,11 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     await page.screenshot({ path: `${SHOTS}/imaging_unread_signed.png` });
     await left.getByRole('button', { name: /^Read/ }).click();
     await page.waitForSelector('text=does not change the signed note');
-    await page.getByLabel('Read', { exact: true }).fill('Drusen, no fluid (e2e late)');
-    await page.click('button:has-text("Save read")');
-    await page.waitForSelector('text=Read recorded.');
-    check(await page.getByLabel('Read', { exact: true }).count() === 0, 'late read recorded once; no second read is offered');
+    check(page.url().includes(`visit=${v2.encounter_id}`), 'a signed visit opens with all its unread scans on one page');
+    await page.getByTestId('scan-text').fill('Drusen, no fluid (e2e late)');
+    await page.click('button:has-text("Save 1 read")');   // enabled only once the picture is on the screen
+    await page.getByTestId('scans-done').waitFor();
+    check(await page.getByTestId('scan-text').count() === 0, 'late read recorded once; no second read is offered');
     await page.goto(`${WEB}/tasks`);
     await page.getByRole('heading', { name: 'Tasks' }).waitFor();
     await page.waitForLoadState('networkidle');

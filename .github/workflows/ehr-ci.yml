@@ -98,6 +98,7 @@ jobs:
       - run: npx tsc --noEmit
       - run: node --experimental-transform-types e2e/ambient_units.mjs     # speaker labels, lost words, eyes: no browser needed
       - run: node --experimental-transform-types e2e/readiness_unit.mjs    # when the sign button may be pressed
+      - run: node --experimental-transform-types e2e/scans_unit.mjs        # what stands in the read box of a scan
       - run: npm run build
       - run: mv out /tmp/demo && rm -rf .next && NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 npm run build && mv out /tmp/demo-workspace
       - uses: actions/upload-artifact@v4
@@ -142,7 +143,7 @@ jobs:
           - { group: front desk and money, scripts: recalls_real.js followups_real.js tasks_real.js unsigned_real.js intake_real.js arrivals_real.js claims_real.js payments_real.js }
           - { group: records, scripts: imaging_real.js privacy_real.js access_real.js }
           # the physician workspace is switched on for these test builds only
-          - { group: workspace, workspace: '1', scripts: encounter_real.js }
+          - { group: workspace, workspace: '1', scripts: encounter_real.js scans_real.js }
           - { group: workspace signing, workspace: '1', scripts: encounter_readiness_real.js encounter_a11y.js nextcard_real.js worklist_race_real.js }
           - { group: workspace drafts, workspace: '1', scripts: encounter_combined.js }
           # so is the listening mode: the real API, then a server that has it off, then the page's own stand-in

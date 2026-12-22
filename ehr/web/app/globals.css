@@ -125,7 +125,7 @@ details summary { cursor: pointer; min-height: 40px; display: flex; align-items:
 .study { border-top: 1px solid var(--line); padding: 10px 0; } .study.current { background: #f7f8fb; margin: 0 -8px; padding: 10px 8px; border-radius: 10px; }
 .studydate { font-weight: 700; margin-top: 2px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 8px; }
-.tiles.big { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.tiles.big { grid-template-columns: repeat(auto-fit, minmax(min(480px, 100%), 1fr)); } .tiles.big .tile img { max-height: 82vh; object-fit: contain; }
 .tile { margin: 0; border: 1px solid var(--line); border-radius: 10px; padding: 6px; background: #fff; }
 .tile img { width: 100%; height: auto; display: block; border-radius: 6px; background: #000; }
 .tile.gone { color: var(--muted); font-size: 13px; }
