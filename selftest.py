@@ -888,6 +888,9 @@ def test_rig_model():
     import heatmap
     check("heatmap.py: hand-written Grad-CAM = PyTorch's backpropagation, 8 views turned back, colours",
           heatmap.checks())
+    import lesion_head
+    check("lesion_head.py: masks follow their photo, metrics, the head learns on a frozen network, test scored once",
+          lesion_head.checks())
     import compare_answers
     check("rig/compare_answers.py: answers vs known grades, counted per class", compare_answers.checks())
     check("rig/rig_screen.py: print ids from frame names", rig_screen.print_id("S017_2") == "S017"

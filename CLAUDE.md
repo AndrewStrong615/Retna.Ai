@@ -358,7 +358,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   last readable shot per eye, a retake photo never blended. Single-photo columns unchanged; answers.csv/rig_log.csv end
   with `person`, `pair_with`, `pair_score`, `pair_answer`, `pair_fellow_answer`. Not on the Aetheris screen yet.
   `bench --site --frames`: median seconds per step of one photo (load, crop, preprocess, jpeg, model, picture checks,
-  gate + answer; `measure_frame` now returns `timing`), writes nothing; run it on the Pi.
+  gate + answer; `measure_frame` now returns `timing`), writes nothing; run it on the Pi. `--also other.onnx` times
+  another copy of the network (e.g. an 8-bit one) on the same photos and prints how far its scores are.
+  Lesion marks (2026-12-22; only with the bundle's marks file, `pi_bundle.py marks`): `screen --marks` writes
+  `<out>/marks/<frame>.png` (the processed photo with rings: MA cyan, HE red, EX yellow, SE pink; `heat_overlay.mark_rings`)
+  and prints the kinds found; `open_marks_model` reads model_marks.onnx (model.onnx's network + `cam` + `marks`, one
+  pass; the lesion head runs on the plain view only). Answers and CSVs unchanged. Not on the Aetheris screen yet.
 - `rig/compare_answers.py --answers <answers.csv> --grades <scored_grades.csv>` (rig arm, Pi or laptop, csv module only):
   answers per true class (referable = level >= 2), referable prints sent on / told clear, not-referable prints
   cleared, retake by class, seconds per photo. `check` (also in selftest).
@@ -366,7 +371,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   for an 8-view bundle>` (2026-12-22) writes a `both_eyes` block into an EXISTING bundle.json: w, the 90%-sensitivity
   cutoff and conformal tiers of the blended score, chosen as `analyze.py --both-eyes` does on the validation scores the
   bundle's own cutoff came from (another folder is refused); model.onnx and gate.npz untouched (no new rig setup);
-  check: pi_screen.pair_up = analyze.py's blended score on every validation eye. `heatmap --bundle B --run R --images <EyePACS val
+  check: pi_screen.pair_up = analyze.py's blended score on every validation eye. `marks --bundle B --head <lesion_head.py
+  train folder> --data <its prepared photos>` (2026-12-22) adds model_marks.onnx + marks.json (kinds, words, mark
+  cutoffs) to an EXISTING bundle without changing it; checks on 32 of the head's validation photos: score/features =
+  model.onnx's, maps = the PyTorch head's, same marked cells; refuses a head trained on another network. `heatmap --bundle B --run R --images <EyePACS val
   processed>` adds model_cam.onnx (model.onnx + a third output `cam`, heatmap.analytic_cam, same pass) + heatmap.json
   (colour floor/scale from R's validation eyes) to an EXISTING bundle without changing it (no new rig setup); checks
   on 32 photos: score/features = model.onnx's, maps = PyTorch Grad-CAM (1 and 8 views). rig1 (2026-12-07, cloud):
@@ -562,6 +570,19 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   choice; healthy eyes stay nearly uncoloured). `--figure`: one paper figure (figure_gradcam.png + figure.json).
   A visual aid, never a localisation claim. `heat_overlay.py` (numpy + Pillow only, shared with the Pi): turning the
   8 views back, upsampling, the colour ramp (dark purple -> red -> yellow), the overlay; `python heat_overlay.py`.
+- `lesion_head.py` (device arm, points of interest v0, 2026-12-22; separate from the DR paper and PREREG.md): lesion
+  marks on a FROZEN run. A small hand-written feature pyramid (`LesionHead`, ~88k weights: a 1x1 convolution per stage,
+  coarse maps enlarged and added to finer ones, two 3x3 convolutions) reads the four stages' feature maps and draws one
+  map per lesion kind (MA microaneurysms, HE haemorrhages, EX hard exudates, SE soft exudates) on a grid of 4 x 4 px
+  cells (128 x 128 at 512 px). No weight of the run changes (checked: weights and score identical), so every answer
+  stays the same. Loss = per-cell cross-entropy + Dice. `prepare --src <DDR>/lesion_segmentation --dst D` (photos
+  through preprocess.py's own steps, each mask cut with its photo's box: `preprocess.black_border_box`; a cell is
+  lesion if ANY lesion pixel falls in it), `train --run R --data D --out O` (best epoch = mean average precision on
+  the validation part; mark cutoffs = best F1 there; run again after an interruption and it continues), `eval --head O
+  --data D --split val|test` (test ONCE, a second time refused; per kind: average precision over cells, photo-level
+  AUC, "pointing" = the strongest cell within one cell of a true lesion; and against the Grad-CAM heat map on its own
+  16 x 16 grid: does the strongest spot hold a lesion), `show` (validation photos: photo | graders | head), `check`
+  (also in selftest). Data: DDR's lesion set (757 photos, 383/149/225), CC BY-NC-SA 4.0 = research only.
 - `analyze.py`: offline analysis from the predictions CSVs (no GPU). One run: AUC, sensitivity, specificity with
   95% ranges (bootstrap by patient), share referred per grade, per-patient numbers. Two runs: paired comparison
   on the same validation eyes with a verdict; `--noise-floor` adds measured seed-to-seed noise. Comparisons are
@@ -1335,6 +1356,63 @@ systems lost 0.003-0.008 AUC from validation to test). The 40 JSIEC test frames 
 before (12 of 20 healthy clear, 0 sick clear, 3 retake). `pi_screen.py bench`, cloud CPU (4 cores), 4608x2592 frames,
 8 views: 0.50 s per photo = network 0.28 s (57%), crop 0.10 s (21%), preprocess 0.05 s, file read 0.04 s; on ONE core
 the network takes 1.02 s (83%). The Pi 4 is not measured yet (1.8 s per photo with 1 view on 2026-12-07).
+
+8-bit copy of the device model (2026-12-22; cloud, EyePACS validation only; a test, nothing on the device reads it).
+rig1's model.onnx turned into 8-bit whole numbers with ONNX Runtime's static quantization (convolutions, ReLU, adds
+and max-pooling in 8 bits, per-channel weights; the GeM pooling and the output stay 32-bit; value ranges measured on
+300 TRAINING-patient photos). 1 view, all 5,268 validation eyes, paired ranges by patient bootstrap:
+
+| rig1, 1 view | AUC | Sens / spec at the bundle's cutoff | Sick told clear (tiers) | File |
+|---|---|---|---|---|
+| model.onnx (32-bit) | 0.9155 | 90.0% / 70.8% | 4.89% | 44.7 MB |
+| 8-bit copy | 0.9150 | 89.5% / 71.2% | 4.89% | 11.3 MB |
+| difference | -0.0006 [-0.0018, +0.0006] | | | 4x smaller |
+
+Scores correlate 0.9984 (difference sd 0.06 standardized units, largest 0.70); 97.5% of eyes on the same side of the
+cutoff, 95.6% in the same clear / unsure / refer tier, none flipped between clear and refer; the gate (it reads the
+512 features) made the same decision on 99.6% of 2,000 photos. So ranking is a tie, but about 1 photo in 23 near a
+tier edge changes its answer. Speed on the cloud's x86 CPU (`pi_screen.py bench --also`, 8 views): network step 0.27 s
+-> 0.12 s (2.3x; one core 0.98 -> 0.32 s, 3.1x). x86 has special 8-bit instructions the Pi 4's processor lacks, so
+the Pi's speed-up is UNKNOWN until `bench --also` runs there. Not adopted: an 8-bit bundle would need its own cutoffs,
+tiers and gate limits re-chosen on its own validation scores (and a `pi_bundle.py` option), worth doing only if the Pi
+shows a real speed-up. The file and the throwaway scripts: `/mnt/project-files/poi1_2026-12-22/int8_test/`.
+
+Points of interest v0: lesion marks (2026-12-22; cloud CPU; device arm, outside PREREG.md; research use only).
+`lesion_head.py` on FROZEN rig1 (88,132 new weights, 30 epochs, ~25 min on 4 cores; best epoch 23 by validation mean
+AP; mark cutoffs = best F1 on validation). Data: DDR's lesion set (757 photos with pixel outlines of MA / HE / EX /
+SE; 383 train, 149 validation, 225 test), prepared through preprocess.py's own steps. Test scored ONCE:
+
+| DDR lesion set, per 4 x 4 px cell | MA | HE | EX | SE | mean |
+|---|---|---|---|---|---|
+| Average precision, validation | 0.341 | 0.589 | 0.681 | 0.657 | 0.567 |
+| Average precision, TEST (once) | 0.190 | 0.496 | 0.686 | 0.441 | 0.453 |
+| Photo has the kind: AUC, test | 0.640 | 0.929 | 0.911 | 0.860 | |
+| Strongest cell within one cell of a true lesion, test | 72.6% | 94.8% | 92.4% | 71.4% | |
+| Precision / recall of the marks, test | 23% / 40% | 67% / 40% | 74% / 60% | 45% / 49% | |
+
+Against the Grad-CAM heat map (does the strongest spot, on the heat map's own 16 x 16 grid, hold a graded lesion?):
+test, lesion head 96.9% vs heat map 69.3%, difference +27.6 points [+21.8, +33.8] (photo bootstrap; chance 15.4%);
+validation 91.9% vs 57.0%. Reading: (1) haemorrhages and hard exudates are found well; microaneurysms are weak, as
+expected at 512 px with 4 px cells (a microaneurysm is 1-3 px here), and soft exudates fell a lot from validation
+to test (only 42 test photos have one). Validation picked the epoch and the cutoffs, so the test row is the honest
+one. (2) The head points at lesions far more reliably than the heat map, which was never meant to localize.
+(3) rig1's answers cannot change: the head only reads the frozen network's feature maps (checked: weights and score
+identical before/after; model_marks.onnx gives model.onnx's score and features exactly, 0.0 difference on 32 photos).
+Cost on the cloud CPU: network step 0.05 -> 0.08 s per photo with 1 view (the head works on a 128 x 128 map; with 8
+views it still runs once). Caveats: DDR's lesion photos are also in DDR's grading folders, which exp14/exp15 (and
+so rig1's teacher) trained on with their GRADE, never with outlines: numbers a little optimistic; an untouched
+lesion test (IDRiD segmentation, 81 photos) needs a download with a login. Licence: the DDR repository states
+CC BY-NC-SA 4.0 (non-commercial, share-alike); a Hugging Face copy labels it CC BY 4.0, which is wrong. Since
+exp14/exp15/rig1 already train on DDR's graded photos, the device model as a whole is research-only until DDR is
+replaced or licensed: something to settle before any commercial use, not before a bench demo.
+On the device: `pi_bundle.py marks` on both rig1 bundles (same two files for both), then `pi_screen.py screen --marks`
+on the 40 simulated rig frames (JSIEC prints, never used for the head): the same answers as without marks. Marks on
+the 37 readable prints: haemorrhages on 17 of 17 referable and 1 of 20 not-referable prints, hard exudates 12 of 17
+and 0 of 20; but soft exudates on 12 of 20 NOT-referable prints (the simulator's round glare spots are ringed as
+cotton-wool spots) and a few microaneurysm cells on 16 of 20. So on rig photos HE and EX marks are usable as a
+visual aid; SE and MA marks are not trustworthy yet (next: teach the head the rig's glare with rig_sim.py, as rig1
+learned it). Simulated rig only; no real print yet. Not on the Aetheris screen yet. Disc and macula marks need other
+data (IDRiD localization, REFUGE). Files: `/mnt/project-files/poi1_2026-12-22/` (head, results, sheets, bundle files).
 
 Laptop steps for the rig tools (after steps 1 above):
 - `python tta.py --run runs\rig1 --images $env:USERPROFILE\retina-data\processed_512_enhanced_tight` (validation only)

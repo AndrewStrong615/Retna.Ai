@@ -43,6 +43,14 @@ adds two files and changes nothing else (model.onnx, bundle.json, gate.npz and e
   It refuses a bundle that already has heatmap.json, and stops (exit 1, nothing written) if a check fails.
 Copy both files into the bundle folder on the Pi (every copy of that bundle: 1-view and 8-view folders alike).
 
+Lesion marks (lesion_head.py's head on the same frozen network) for an EXISTING bundle, without touching it:
+  python rig/pi_bundle.py marks --bundle bundles\\rig1 --head runs\\poi1 --data <lesion_head.py prepare folder>
+adds model_marks.onnx (model.onnx's network with the outputs `cam` and `marks`: one grid of logits per lesion kind,
+a cell = 4 x 4 px) and marks.json (kinds, words, mark cutoffs from the head's validation photos, the check).
+Checked on the head's validation photos first: scores and features = model.onnx's, maps = the PyTorch head's.
+Refuses a bundle that already has marks.json, a head trained on another network, and stops (nothing written) if a
+check fails. Display only: no answer reads the marks.
+
 Both eyes (analyze.py --both-eyes on the device) for an EXISTING bundle:
   python rig/pi_bundle.py both-eyes --bundle bundles\rig1_8view --val runs\rig1_tta
 writes a `both_eyes` block into bundle.json: the fellow-eye weight w, the 90%-sensitivity cutoff and the conformal
@@ -77,6 +85,7 @@ from data import make_transforms  # noqa: E402
 from screening import conformal_cutoffs  # noqa: E402
 import heat_overlay  # noqa: E402
 import heatmap as hm_tools  # noqa: E402
+import lesion_head  # noqa: E402
 
 EXTENSIONS = (".jpg", ".jpeg", ".png")
 
@@ -106,6 +115,24 @@ class ScoreFeaturesCam(ScoreAndFeatures):
         h = self.model.pool(acts).flatten(1)
         score = self.model.head(self.model.dropout(h)).squeeze(1)
         return score, h, hm_tools.analytic_cam(self.model, acts)
+
+
+class ScoreFeaturesCamMarks(ScoreAndFeatures):
+    """ScoreAndFeatures plus the Grad-CAM map and the lesion head's maps (lesion_head.py), all from ONE pass: the
+    head only reads the four stages' feature maps, which the score needs anyway. The lesion maps are those of the
+    FIRST image of the batch only (1, kinds, S/4, S/4): pi_screen sends one photo's 8 views as a batch and shows
+    the plain view's marks, so the head runs once per photo, not 8 times."""
+
+    def __init__(self, model, mean, std, head):
+        super().__init__(model, mean, std)
+        self.lesions = head.eval()
+
+    def forward(self, image):
+        x = (image - self.mean) / self.std
+        feats = lesion_head.stage_features(self.model, x)
+        h = self.model.pool(feats[-1]).flatten(1)
+        score = self.model.head(self.model.dropout(h)).squeeze(1)
+        return score, h, hm_tools.analytic_cam(self.model, feats[-1]), self.lesions([f[:1] for f in feats])
 
 
 def gate_arrays(ref):
@@ -376,6 +403,136 @@ def check_heatmap(bundle, cam_path, model, ckpt, val, args, scale):
             "grid": list(grid), "tolerance_score": args.tol, "passed": bool(passed)}
 
 
+def add_marks(args):
+    """
+    `marks`: model_marks.onnx + marks.json for an existing bundle. Returns marks.json's contents.
+
+    model_marks.onnx is model.onnx's network (no weight changed) with two more outputs: `cam` (the Grad-CAM map,
+    as model_cam.onnx) and `marks` (lesion_head.py's maps: one grid of logits per lesion kind, a cell = 4 x 4 px).
+    marks.json holds the kinds, their words and the mark cutoffs (chosen on the head's validation photos).
+    Checked on the head's own validation photos before anything is written: scores and features = model.onnx's,
+    marks and heat maps = PyTorch's, the 8-view path gives the plain view's marks. model.onnx, gate.npz and
+    bundle.json are not touched, so a rig that is set up needs no new set-up.
+    """
+    bundle = pi_screen.load_bundle(args.bundle)
+    out_json = os.path.join(args.bundle, "marks.json")
+    if os.path.exists(out_json):
+        raise SystemExit(f"{args.bundle} already has a lesion-marks file (marks.json).")
+    head, saved = lesion_head.load_head(args.head)
+    run = args.run or saved["run"]
+    ckpt_path = os.path.join(run, "best.pt")
+    if pi_screen.sha256(ckpt_path) != saved["run_sha256"]:
+        raise SystemExit(f"{ckpt_path} is not the network this lesion head was trained on (sha256 differs).")
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+    model = load_model(ckpt, torch.device("cpu")).eval()
+    size = int(bundle["size"])
+    if int(saved["size"]) != size:
+        raise SystemExit(f"The head was trained at {saved['size']} px, the bundle reads {size} px photos.")
+    lesion_head.check_preprocess(args.data, ckpt)
+    names = lesion_head.read_index(args.data, "val")
+    rng = np.random.default_rng(args.seed)
+    names = sorted(rng.choice(names, size=min(args.n_check, len(names)), replace=False).tolist())
+
+    tmp_path = os.path.join(args.bundle, "model_marks.onnx.part")
+    wrapped = ScoreFeaturesCamMarks(model, ckpt["mean"], ckpt["std"], head).eval()
+    outputs = ["score", "features", "cam", "marks"]
+    with torch.no_grad():
+        torch.onnx.export(wrapped, (torch.rand(2, 3, size, size),), tmp_path, input_names=["image"],
+                          output_names=outputs, opset_version=args.opset, dynamo=False,
+                          dynamic_axes={k: {0: "batch"} for k in ["image", "score", "features", "cam"]})
+    try:
+        check = check_marks(bundle, tmp_path, model, head, ckpt, saved, names, args)
+    except BaseException:
+        os.remove(tmp_path)
+        raise
+    if not check["passed"]:
+        os.remove(tmp_path)
+        print("FAILED: the marks model does not reproduce model.onnx / the PyTorch lesion head; nothing written.")
+        sys.exit(1)
+    final = os.path.join(args.bundle, "model_marks.onnx")
+    os.replace(tmp_path, final)
+    val_path = os.path.join(args.head, "val_results.json")
+    val = None
+    if os.path.exists(val_path):
+        with open(val_path) as f:
+            val = json.load(f)
+    info = {"version": 1, "model_file": "model_marks.onnx", "sha256": pi_screen.sha256(final),
+            "base_model_sha256": bundle["model_sha256"], "outputs": outputs,
+            "kinds": list(saved["kinds"]), "words": {k: heat_overlay.MARK_WORDS[k] for k in saved["kinds"]},
+            "cutoffs": [float(c) for c in saved["mark_cutoffs"]], "cutoff_rule": "best F1 per kind on the head's "
+            "validation photos, plain view (logit units)", "stride": int(saved["stride"]), "grid": check["grid"],
+            "size": size, "head": {"folder": os.path.abspath(args.head), "epoch": int(saved["epoch"]),
+                                   "sha256": pi_screen.sha256(os.path.join(args.head, "lesion_head.pt")),
+                                   "val_mean_ap": float(saved["val_mean_ap"])},
+            "validation": val, "run": os.path.abspath(run), "checkpoint_sha256": saved["run_sha256"],
+            "check": check, "made": datetime.datetime.now().isoformat(timespec="seconds"),
+            "torch": str(torch.__version__),
+            "data_licence": "lesion outlines: DDR (Li et al. 2019), CC BY-NC-SA 4.0: research use, not commercial",
+            "note": "display only: a visual aid on a bench demo. A photo without marks is NOT shown to be healthy, "
+                    "and no answer depends on the marks."}
+    with open(out_json, "w") as f:
+        json.dump(info, f, indent=2)
+    print(f"Lesion-marks file added to {args.bundle}: model_marks.onnx + marks.json "
+          f"({', '.join(info['kinds'])}; {check['grid'][0]} x {check['grid'][1]} cells).")
+    return info
+
+
+@torch.no_grad()
+def check_marks(bundle, marks_path, model, head, ckpt, saved, names, args):
+    """On the head's validation photos: model_marks.onnx vs model.onnx (score, features: 1 and 8 views) and vs the
+    PyTorch head and Grad-CAM (lesion_head.stage_features / heatmap.analytic_cam)."""
+    base = pi_screen.open_model(bundle)
+    mm = pi_screen.OnnxModel(marks_path, marks=True)
+    _, tf = make_transforms(bundle["size"], ckpt["mean"], ckpt["std"])
+    info = {"cutoffs": saved["mark_cutoffs"]}
+    d_score = d_feat = d_marks = d_cam = d_score8 = d_marks8 = 0.0
+    cells_same = cells_all = 0
+    sec_base = sec_marks = 0.0
+    grid = None
+    for k, n in enumerate(names):
+        img = Image.open(os.path.join(args.data, "val", n + ".jpg")).convert("RGB")
+        x = pi_screen.to_input(img, bundle["size"])
+        t0 = time.perf_counter()
+        s0, f0 = pi_screen.score_photo(base, x, 1)
+        t1 = time.perf_counter()
+        s1, f1, c1, m1 = pi_screen.score_photo_marks(mm, x, 1)
+        sec_base += t1 - t0
+        sec_marks += time.perf_counter() - t1
+        d_score, d_feat = max(d_score, float(np.abs(s1 - s0).max())), max(d_feat, float(np.abs(f1 - f0).max()))
+        feats = lesion_head.stage_features(model, tf(img).unsqueeze(0))
+        ref_m = head(feats)[0].numpy()
+        ref_c = hm_tools.analytic_cam(model, feats[-1])[0].numpy()
+        grid = list(ref_m.shape[-2:])
+        d_marks = max(d_marks, float(np.abs(m1 - ref_m).max()))
+        d_cam = max(d_cam, float(np.abs(c1 - ref_c).max() / max(float(ref_c.max()), 1e-6)))
+        a, b = pi_screen.marked_cells(m1, info), pi_screen.marked_cells(ref_m, info)
+        # a cell whose logit sits within rounding of its cutoff may fall either way: not a difference
+        clear_of_cutoff = np.abs(ref_m - np.asarray(saved["mark_cutoffs"])[:, None, None]) > 1e-3
+        cells_same += int((a == b)[clear_of_cutoff].sum())
+        cells_all += int(clear_of_cutoff.sum())
+        if k < args.n_check_8:                    # the 8-view path: same scores as model.onnx, the plain view's marks
+            s8, _ = pi_screen.score_photo(base, x, 8)
+            s8m, _, _, m8 = pi_screen.score_photo_marks(mm, x, 8)
+            d_score8 = max(d_score8, float(np.abs(s8m - s8).max()))
+            d_marks8 = max(d_marks8, float(np.abs(m8 - ref_m).max()))
+    passed = (d_score <= args.tol and d_score8 <= args.tol and d_feat <= 1e-3 and d_marks <= 1e-3
+              and d_marks8 <= 1e-3 and d_cam <= 1e-3 and cells_same == cells_all)
+    print(f"Marks check on {len(names)} validation photos ({min(args.n_check_8, len(names))} with 8 views): "
+          f"model_marks.onnx vs model.onnx score {d_score:.1e} (8 views {d_score8:.1e}), features {d_feat:.1e}; "
+          f"marks vs the PyTorch head {d_marks:.1e} logits (8-view path {d_marks8:.1e}), same marked cells "
+          f"{cells_same:,}/{cells_all:,}; heat map {d_cam:.1e} of its peak. CPU s/photo (1 view): model.onnx "
+          f"{sec_base / len(names):.2f}, model_marks.onnx {sec_marks / len(names):.2f}. "
+          f"{'PASSED' if passed else 'FAILED'}")
+    return {"photos": len(names), "photos_8_views": min(args.n_check_8, len(names)),
+            "data": os.path.abspath(args.data),
+            "max_abs_diff": {"score_vs_model_onnx": d_score, "score_vs_model_onnx_8views": d_score8,
+                             "features_vs_model_onnx": d_feat, "marks_vs_pytorch_logits": d_marks,
+                             "marks_8view_path_vs_pytorch_logits": d_marks8, "cam_vs_pytorch_of_peak": d_cam},
+            "marked_cells_same": [cells_same, cells_all],
+            "seconds_per_photo_this_cpu": {"model_onnx": sec_base / len(names), "model_marks_onnx": sec_marks / len(names)},
+            "grid": grid, "tolerance_score": args.tol, "passed": bool(passed)}
+
+
 def add_both_eyes(args):
     """
     `both-eyes`: write the fellow-eye blend's numbers into an EXISTING bundle's bundle.json (block `both_eyes`).
@@ -576,6 +733,44 @@ def checks():
             check("heatmap: refuses a bundle that already has one", False)
         except SystemExit:
             check("heatmap: refuses a bundle that already has one", True)
+        # Lesion marks for both bundles: a lesion head on the toy run (random weights: the check is about the
+        # export, not about lesions), the toy photos as its "validation" photos.
+        head_dir, data_dir = os.path.join(tmp, "poi"), os.path.join(tmp, "poi_data")
+        os.makedirs(head_dir)
+        os.makedirs(os.path.join(data_dir, "val"))
+        for n in names[:12]:
+            Image.open(os.path.join(img_dir, n)).save(os.path.join(data_dir, "val", n[:-4] + ".jpg"), quality=95)
+        with open(os.path.join(data_dir, "index.csv"), "w") as fh:
+            fh.write("split,image\n" + "".join(f"val,{n[:-4]}\n" for n in names[:12]))
+        with open(os.path.join(data_dir, "preprocess.json"), "w") as fh:
+            json.dump({"size": 64, "enhance": True, "tight_mask": True}, fh)
+        toy_head = lesion_head.LesionHead(width=8)
+        torch.save({"head": toy_head.state_dict(), "in_widths": [64, 128, 256, 512], "width": 8,
+                    "kinds": lesion_head.KINDS, "stride": 4, "size": 64, "run": run,
+                    "run_sha256": pi_screen.sha256(os.path.join(run, "best.pt")), "epoch": 1, "val_mean_ap": 0.0,
+                    "mark_cutoffs": [0.0, 0.1, -0.1, 0.05], "torch": str(torch.__version__)},
+                   os.path.join(head_dir, "lesion_head.pt"))
+        for views in (1, 8):
+            mns = argparse.Namespace(bundle=os.path.join(tmp, f"b{views}"), head=head_dir, run=None, data=data_dir,
+                                     n_check=12, n_check_8=3, seed=0, tol=1e-3, opset=17)
+            with redirect_stdout(StringIO()):
+                minfo = add_marks(mns)
+            c = minfo["check"]
+            bm = pi_screen.load_bundle(mns.bundle)
+            mmodel = pi_screen.open_marks_model(bm)
+            check(f"marks, {views}-view bundle: model_marks.onnx gives model.onnx's scores "
+                  f"({c['max_abs_diff']['score_vs_model_onnx']:.1e}) and the PyTorch head's maps "
+                  f"({c['max_abs_diff']['marks_vs_pytorch_logits']:.1e} logits, same cells "
+                  f"{c['marked_cells_same'][0]}/{c['marked_cells_same'][1]})",
+                  c["passed"] and minfo["grid"] == [16, 16] and mmodel is not None and mmodel.marks
+                  and mmodel.cam == (views == 8)           # the heat map's colour scale exists only in b8
+                  and bm["model_sha256"] == pi_screen.sha256(os.path.join(mns.bundle, "model.onnx")))
+        try:
+            with redirect_stdout(StringIO()):
+                add_marks(mns)
+            check("marks: refuses a bundle that already has one", False)
+        except SystemExit:
+            check("marks: refuses a bundle that already has one", True)
         # Both eyes: needs only bundle.json and validation scores, so this check makes its own: 300 people whose
         # disease is shared by both eyes (as DR mostly is), each eye's score = the person's level + its own noise.
         ev, eb = os.path.join(tmp, "eyes_val"), os.path.join(tmp, "eyes_bundle")
@@ -655,6 +850,17 @@ def main():
     h.add_argument("--seed", type=int, default=0)
     h.add_argument("--tol", type=float, default=1e-3, help="largest allowed score difference vs model.onnx")
     h.add_argument("--opset", type=int, default=17)
+    m = sub.add_parser("marks", help="add a lesion-marks file (model_marks.onnx + marks.json) to an existing bundle")
+    m.add_argument("--bundle", required=True, help="bundle folder made by `build`")
+    m.add_argument("--head", required=True, help="folder from lesion_head.py train (lesion_head.pt)")
+    m.add_argument("--run", default=None, help="the run the head was trained on, if it moved (checked by sha256)")
+    m.add_argument("--data", required=True, help="the head's prepared photos (lesion_head.py prepare): its "
+                                                 "validation photos are used for the check")
+    m.add_argument("--n-check", type=int, default=32)
+    m.add_argument("--n-check-8", type=int, default=6, help="of those, checked through the 8-view path too")
+    m.add_argument("--seed", type=int, default=0)
+    m.add_argument("--tol", type=float, default=1e-3, help="largest allowed score difference vs model.onnx")
+    m.add_argument("--opset", type=int, default=17)
     e = sub.add_parser("both-eyes", help="add the fellow-eye blend's numbers (w, cutoffs) to an existing bundle")
     e.add_argument("--bundle", required=True, help="bundle folder made by `build`")
     e.add_argument("--val", required=True, help="the validation folder the bundle's cutoff came from: the run "
@@ -663,7 +869,7 @@ def main():
     e.add_argument("--seed", type=int, default=0)
     e.add_argument("--redo", action="store_true", help="write the block again over an existing one")
     args = ap.parse_args()
-    {"heatmap": add_heatmap, "both-eyes": add_both_eyes, "build": build}[args.cmd](args)
+    {"heatmap": add_heatmap, "marks": add_marks, "both-eyes": add_both_eyes, "build": build}[args.cmd](args)
 
 
 if __name__ == "__main__":
