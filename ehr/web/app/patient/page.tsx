@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { api, errText, link, qs, role } from "@/lib/api";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { Account } from "@/components/Account";
-import { ChartLists } from "@/components/ChartLists";
+import { ChartLists, saidNone } from "@/components/ChartLists";
 import { ImagingPanel, KINDS } from "@/components/Imaging";
 
 type Ev = { at: string; kind: string; title: React.ReactNode; detail?: React.ReactNode };
@@ -63,6 +63,7 @@ export default function Chart() {
             <div className="meta">{age != null && `${age} y · `}sex {p.sex ?? "U"} · DOB {p.dob}{p.phone ? ` · ${p.phone}` : ""} · ID {String(p.patient_id).slice(0, 8)}</div></div></div>
         <div className="tags">
           {(p.allergies ?? []).map((x: any) => <span key={x.allergy_id} className="chip bad">Allergy · {x.substance}{x.reaction ? ` (${x.reaction})` : ""}</span>)}
+          {p.allergies?.length === 0 && (saidNone(p, "allergies") ? <span className="chip">No known allergies · asked {saidNone(p, "allergies").asked_on}</span> : <span className="chip warn">Allergies: none recorded</span>)}
           {(p.problems ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.problem_id} className="chip">{x.description}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.code ? ` · ${x.code}` : ""}</span>)}
           {(p.medications ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.med_id} className="chip">{x.name}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.sig ? ` ${x.sig}` : ""}</span>)}
         </div>

@@ -23,9 +23,13 @@ export default function Schedule() {
   const [seen, setSeen] = useState<{ a: any; by: string } | null>(null);   // the doctor signed a visit today before this check-in: which visit is it?
   const asked = useRef(0);   // the newest request wins: a late answer never shows one day's rows under another date
   const shownDay = useRef(date); shownDay.current = date;   // the day on screen now, not the one when a button was pressed
-  const load = (n = ++asked.current, day = shownDay.current) => api(`/appointments?day=${day}`).then((r) => { if (n === asked.current) setGot({ day, rows: r }); })
-    .catch((x) => { if (n === asked.current) setMsg({ text: errText(x), cls: "bad" }); });
-  useEffect(() => void load(), [date]);
+  const load = (n = ++asked.current, day = shownDay.current, background = false) => api(`/appointments?day=${day}`, { background }).then((r) => { if (n === asked.current) setGot({ day, rows: r }); })
+    .catch((x) => { if (n === asked.current && !background) setMsg({ text: errText(x), cls: "bad" }); });
+  useEffect(() => {
+    void load();
+    const t = setInterval(() => void load(asked.current, shownDay.current, true), 20000);   // shows who the doctor is finished with
+    return () => clearInterval(t);
+  }, [date]);
   useEffect(() => void api("/providers").then(setProviders).catch(() => {}), []);
 
   async function book(anyway = false) {
@@ -60,6 +64,8 @@ export default function Schedule() {
   const shift = (d: number) => { const x = new Date(date + "T12:00:00"); x.setDate(x.getDate() + d); setDate(local(x).slice(0, 10)); };
   const dayName = new Date(date + "T12:00:00").toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
   const notActive = rows.filter((a) => a.insurance_active === false);
+  const seenBy = (a: any) => a.status === "checked-in" && ["signed", "billed"].includes(a.visit_status);
+  const left = (a: any) => { if (confirm(`Did ${a.first_name} ${a.last_name} leave without being seen? They go to the follow-ups to book. If anything was measured, the doctor still has the visit to finish or cancel.`)) mark(a, "left"); };
   const ST: Record<string, string> = { "checked-in": "ok", scheduled: "", "no-show": "bad", cancelled: "", left: "bad" };
   return (
     <Shell crumb={<b>Schedule</b>} right={<><button className="mini" onClick={() => shift(-1)} aria-label="Previous day">‹</button>
@@ -102,13 +108,13 @@ export default function Schedule() {
               <td className="muted">{a.reason}</td>
               <td>{a.insurance_active == null ? <span className="pill">checked at check-in</span> : a.insurance_active ? <span className="pill ok">active{Number(a.copay) > 0 && `, copay ${usd(a.copay)}`}</span> : <span className="pill bad">not active</span>}
                 {Number(a.balance) > 0 && <> <a className="pill warn" href={link(`/patient?id=${a.patient_id}`)}>owes {usd(a.balance)}</a></>}</td>
-              <td><span className={"pill " + (ST[a.status] ?? "warn")}>{a.status}</span></td>
+              <td>{seenBy(a) ? <span className="pill ok">seen, ready for checkout</span> : <span className={"pill " + (ST[a.status] ?? "warn")}>{a.status}</span>}</td>
               {/* someone who comes on another day is moved to today first, then checked in */}
               <td style={{ textAlign: "right" }}>{a.status === "scheduled" ? <span className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
                 {a.days_away === 0 && <button className="primary mini" onClick={() => checkIn(a)}>Check in</button>}
                 {a.days_away >= 0 && <button className="mini" onClick={() => move(a)}>Move</button>}
                 {a.days_away <= 0 && <button className="mini" onClick={() => mark(a, "no-show")}>No-show</button>}
-                <button className="mini" onClick={() => mark(a, "cancelled")}>Cancel</button></span> : <span className="muted">⋯</span>}</td>
+                <button className="mini" onClick={() => mark(a, "cancelled")}>Cancel</button></span> : a.status === "checked-in" && !seenBy(a) && !a.note_started ? <button className="mini" onClick={() => left(a)}>Left</button> : a.status === "left" && a.days_away === 0 ? <button className="mini" onClick={() => mark(a, "checked-in")}>Still here</button> : <span className="muted">⋯</span>}</td>
             </tr>
           ))}
         </tbody>

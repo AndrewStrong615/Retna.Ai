@@ -42,11 +42,15 @@ async function apiLogin(seeded) {
   const last = 'Intake' + crypto.randomBytes(3).toString('hex');
   const P = await api('/patients?confirm_new=true', { token: doc, body: { first_name: 'Ines', last_name: last, dob: '1950-02-02' } });
   const E = (await api('/encounters', { token: doc, body: { patient_id: P.patient_id, chief_complaint: 'AMD follow-up' } })).encounter_id;
+  // an earlier visit ordered a test nobody has done yet
+  const E0 = (await api('/encounters', { token: doc, body: { patient_id: P.patient_id } })).encounter_id;
+  const n0 = await api(`/encounters/${E0}/process`, { token: doc, body: { transcript: 'Lens OS 2+ NS. Assessment: cataract OS. Plan: observe. Order visual field OU.' } });
+  await api(`/encounters/${E0}/sign`, { token: doc, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n0[k]])) });
   const file = async () => (await api(`/encounters/${E}`, { token: doc })).findings ?? {};
 
   const page = await (await browser.newContext({ viewport: { width: 1536, height: 864 } })).newPage(); page.setDefaultTimeout(15000);
   page.on('pageerror', (e) => { throw e; });
-  let asked = 0; page.on('dialog', (d) => { asked++; return d.dismiss().catch(() => {}); });   // "leave site?" -> stay
+  let asked = 0; page.on('dialog', (d) => { if (d.type() === 'prompt') return d.accept('typed on the wrong patient'); asked++; return d.dismiss().catch(() => {}); });   // "leave site?" -> stay
   const email = own('technician@demo.example');
   await page.goto(WEB + '/');
   await page.fill('input[autocomplete=username]', email); await page.fill('input[type=password]', PASSWORD);
@@ -60,7 +64,13 @@ async function apiLogin(seeded) {
 
   await box('VA corrected OD').fill('20/25-2'); await box('VA corrected OS').fill('cf 3ft');
   await box('IOP (mmHg) OD').fill('16 mmHg'); await box('IOP (mmHg) OS').fill('18');
-  await allergy.locator('button.link').click(); await box('Substance (e.g. sulfa)').fill('sulfa');
+  await shown('None recorded: ask the patient.');
+  await allergy.locator('button.link').first().click(); await box('Substance (e.g. sulfa)').fill('NKDA'); await allergy.locator('button.primary').click();
+  await shown('if the patient has none, use the button'); await allergy.locator('button.link').first().click();
+  await page.click('button:has-text("Patient says: no known allergies")'); await shown('No known allergies: asked');
+  check((await api(`/encounters/${E}`, { token: doc })).context.asked.allergies.known_none && !(await allergy.locator('.chip.bad').count()),
+    'no known allergies: recorded as asked, never as an allergy called "NKDA"');
+  await allergy.locator('button.link').first().click(); await box('Substance (e.g. sulfa)').fill('sulfa');
   await page.click('button:has-text("Save and send to doctor")'); await shown('Not sent yet');
   check(!(await api(`/encounters/${E}`, { token: doc })).intake_done_at, 'an allergy typed but not saved holds the hand-over');
   let f = await file();
@@ -97,7 +107,7 @@ async function apiLogin(seeded) {
   // slow network: the reload after an allergy answers after a later save, and a box is typed into while a save is under way
   let slow = 1; await page.route(`**/api/encounters/${E}`, async (r) => { if (slow-- > 0) { const a = await r.fetch(); await sleep(2500); await r.fulfill({ response: a }).catch(() => {}); } else await r.continue(); });
   await page.route(`**/api/encounters/${E}/findings`, async (r) => { await sleep(500); await r.continue(); });
-  await allergy.locator('button.link').click(); await box('Substance (e.g. sulfa)').fill('penicillin'); await allergy.locator('button.primary').click(); await sleep(400);
+  await allergy.locator('button.link').first().click(); await box('Substance (e.g. sulfa)').fill('penicillin'); await allergy.locator('button.primary').click(); await sleep(400);
   await box('EOM').fill('full OU'); await save(); await sleep(150);
   check(await box('EOM').isDisabled(), 'nothing can be typed while a save is under way'); await shown('Saved'); await sleep(2600);
   check(await box('EOM').inputValue() === 'full OU', 'a late answer never blanks a box');
@@ -108,6 +118,21 @@ async function apiLogin(seeded) {
   await box('VA uncorrected OS').fill('20/60'); await save(); await sleep(800); await box('VA uncorrected OS').fill('');
   await page.click('button:has-text("Save and send to doctor")'); await shown('on file 20/60');
   check((await file()).va_sc_os === '20/60', 'a value whose save was never answered is asked about'); await page.click('button:has-text("Keep what is on file")'); await shown('Saved');
+
+  await allergy.locator('.item:has-text("penicillin") button').click(); await allergy.locator('.item:has-text("penicillin")').waitFor({ state: 'detached' });
+  check((await api(`/encounters/${E}`, { token: doc })).context.allergies.map((x) => x.substance).join() === 'sulfa', 'an allergy entered by mistake comes off the list, the others stay');
+
+  // today's test, ordered last time, is filed on today's visit without leaving the page
+  await shown('Orders still open from earlier visits'); check(await page.isVisible('.callout:has-text("isual field")'), 'an order still open from an earlier visit is shown while the patient is here');
+  const im = page.locator('.imaging'); await im.locator('button:has-text("Add images")').click();
+  await page.click('button:has-text("Save and send to doctor")'); await shown('images below are not uploaded');
+  check(!(await api(`/encounters/${E}`, { token: doc })).intake_done_at, 'an upload not finished holds the hand-over');
+  await im.locator('label:has-text("Type") select').selectOption('visual_field'); await im.locator('label:has-text("Study eye") select').selectOption('OU');
+  const png = Buffer.from(await page.evaluate(() => { const c = document.createElement('canvas'); c.width = c.height = 64; c.getContext('2d').fillRect(9, 9, 30, 30); return c.toDataURL('image/png').split(',')[1]; }), 'base64');
+  await im.locator('input[type=file]').setInputFiles({ name: 'vf.png', mimeType: 'image/png', buffer: png });
+  await im.locator('label:has-text("Which eye") select').selectOption('OU'); await im.locator('button:text-is("Upload")').click(); await shown('Image stored');
+  const [st] = (await api(`/patients/${P.patient_id}/imaging`, { token: doc })).studies;
+  check(st.encounter_id === E && Date.now() - new Date(st.study_at) < 120000, 'the image belongs to this visit and carries its date');
   asked = 0;
   await page.click('button:has-text("Save and send to doctor")'); await page.waitForURL(/worklist/);
   check(asked === 0 && (await api(`/encounters/${E}`, { token: doc })).intake_done_at, 'handed over without a needless question');

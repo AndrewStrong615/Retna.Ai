@@ -32,6 +32,6 @@ export const signedText = (sent: Content | null, now: Content | null) => {
   return LOST.signed + (later.length ? ` It does NOT hold what you changed afterwards: ${later.map((d) => `${d.field} (“${d.mine || "removed"}”)`).join("; ")}. Add it as an amendment.` : "");
 };
 export const amend = (id: string, text: string) => api(`/encounters/${id}/amend`, { body: { text } });
-export const nextReady = (not: string) => api<any[]>("/encounters").then((rs) => rs.find((e) => e.encounter_id !== not && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null);
+export const nextReady = (not: string) => api<any[]>("/encounters").then((rs) => rs.find((e) => e.encounter_id !== not && !e.left_unseen && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null);
 
 // Saving the physician's edits on the server (physician-draft routes) lives in ./drafts.ts; it is detected at run time, not assumed.

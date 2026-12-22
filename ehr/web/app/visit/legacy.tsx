@@ -13,6 +13,7 @@ import { useDictation } from "@/lib/useDictation";
 import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
+import { saidNone } from "@/components/ChartLists";
 import { ImagingPanel } from "@/components/Imaging";
 import { CancelledView, CancelVisit, CLOSED } from "@/components/CancelVisit";
 import * as keys from "@/lib/keys";
@@ -335,7 +336,7 @@ export default function Visit() {
         (r.recall_due ? `; follow-up due ${r.recall_due}.` : "."), cls: "ok" });
       setNote(null); setSrv(null); load();
       // Straight on to the next patient who is ready (no trip back to the list).
-      api<any[]>("/encounters").then((rs) => setNext(rs.find((e) => e.encounter_id !== id && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null)).catch(() => {});
+      api<any[]>("/encounters").then((rs) => setNext(rs.find((e) => e.encounter_id !== id && !e.left_unseen && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null)).catch(() => {});
     } catch (x: any) {
       // Nothing is lost: the note, the edits and the ticks stay on screen. A structured refusal lists what the server still wants resolved.
       const e = dr.toError(x), lost = lostAnswer(x) ? await afterLostAnswer(id) : unsure.current && x?.status === 409 ? await afterLostAnswer(id, 1) : null;
@@ -448,6 +449,7 @@ export default function Visit() {
         </div>
         <div className="row" style={{ marginTop: 8 }}>
           {ctx.allergies.length ? ctx.allergies.map((a: any) => <span key={a.allergy_id} className="chip bad">Allergy: {a.substance}</span>)
+            : saidNone(ctx, "allergies") ? <span className="chip">No known allergies · asked {saidNone(ctx, "allergies").asked_on}</span>
             : <span className="chip warn">No allergies recorded</span>}
           {ctx.alerts.map((a: Alert) => <span key={a.id} className={"chip " + (a.severity === "info" ? "" : "warn")} title={a.source}>{a.message}</span>)}
         </div>

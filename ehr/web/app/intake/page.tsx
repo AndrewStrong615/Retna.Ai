@@ -2,10 +2,11 @@
 // Technician intake: measurements once, each tied to its eye; allergies and medications reconciled.
 // A value that differs from one already on file is not overwritten silently: both are shown.
 import { useEffect, useRef, useState } from "react";
-import { api, errText, go, qs } from "@/lib/api";
-import { Msg, Shell } from "@/components/Shell";
+import { api, errText, go, link, qs, role } from "@/lib/api";
+import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { CancelledView, CLOSED } from "@/components/CancelVisit";
 import { ChartLists } from "@/components/ChartLists";
+import { ImagingPanel } from "@/components/Imaging";
 
 const FIELDS: [string, string, string][] = [
   ["va_sc", "VA uncorrected", "20/25-2, CF 3 ft, HM, LP"], ["va_cc", "VA corrected", "20/20-1 ..."],
@@ -37,13 +38,14 @@ export default function Intake() {
   useEffect(() => void (id && load()), [id]);
 
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);   // the "Add images" form is open
   const [adding, setAdding] = useState(false);   // an allergy, medication or problem typed below and not saved yet
   const unsaved = adding || Object.entries(v).some(([k, x]) => x.trim() !== (saved.current[k] ?? ""));
   useEffect(() => {   // leaving (J / K, a link, closing the tab) with something typed and not saved asks first
-    if (!unsaved) return;
+    if (!unsaved && !uploading) return;
     const f = (e: BeforeUnloadEvent) => e.preventDefault();
     addEventListener("beforeunload", f); return () => removeEventListener("beforeunload", f);
-  }, [unsaved]);
+  }, [unsaved, uploading]);
 
   // No answer from the server: the values may be on file or not, so those boxes count as unsaved until a save says so.
   const unsure = (x: any, keys: object) => { if (!(x?.status < 500)) for (const k in keys) saved.current[k] = UNKNOWN; };
@@ -91,6 +93,7 @@ export default function Intake() {
 
   if (!enc) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
   const locked = CLOSED.includes(enc.status);
+  const orders = (enc.context.open_tasks ?? []).filter((t: any) => t.kind === "order");
   const filled = KEYS.filter((k) => (v[k] ?? "").trim()).length;
   const ini = `${enc.first_name?.[0] ?? ""}${enc.last_name?.[0] ?? ""}`;
   const age = enc.dob ? Math.floor((Date.now() - new Date(enc.dob).getTime()) / 3.15576e10) : null;
@@ -98,6 +101,7 @@ export default function Intake() {
   const send = async () => {
     if (await save()) {
       if (adding) setMsg({ text: "Not sent yet: something typed under allergies, medications or problems below is not saved. Save or cancel it first.", cls: "bad" });
+      else if (uploading) setMsg({ text: "Not sent yet: images below are not uploaded. Upload them or cancel the upload first.", cls: "bad" });
       else await done();
     }
   };
@@ -125,6 +129,11 @@ export default function Intake() {
       <div className="bar" role="progressbar" aria-label="Measurements filled" aria-valuemin={0} aria-valuemax={KEYS.length} aria-valuenow={filled} style={{ margin: "4px 0 22px" }}><i style={{ width: `${(100 * filled) / KEYS.length}%` }} /></div>
       {enc.status === "cancelled" && <CancelledView enc={enc} />}
       <Msg m={msg} />
+      {orders.length > 0 && (
+        <div className="callout" style={{ marginBottom: 14 }}><b>Orders still open from earlier visits. Check them while the patient is here.</b>
+          {orders.map((t: any) => <div key={t.task_id}>{t.title} {EYE(t.eye)} <span className="src">ordered {day(t.created_at)}{t.due_on ? ` · look again ${t.due_on}` : ""}{t.detail ? ` · ${t.detail}` : ""}</span></div>)}
+          <a href={link("/tasks")}>Mark it done on the Tasks page</a>
+        </div>)}
       <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <div className="grid2c">{eyeBox("od")}{eyeBox("os")}</div>
       <label className="fld" style={{ marginTop: 14 }}>Motility (EOM), both eyes
@@ -144,6 +153,7 @@ export default function Intake() {
         <ChartLists pid={enc.patient_id} lists={enc.context} onChange={() => load()} onTyping={setAdding} />
       </div>
       </fieldset>
+      <div className="box" style={{ marginTop: 16 }}><ImagingPanel pid={enc.patient_id} encounterId={enc.encounter_id} visitDay={String(enc.date_of_service).slice(0, 10)} compact canUpload={!locked && role() !== "admin"} onForm={setUploading} /></div>
     </Shell>
   );
 }
