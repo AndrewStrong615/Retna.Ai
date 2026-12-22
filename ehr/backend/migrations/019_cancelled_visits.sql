@@ -92,8 +92,8 @@ END $$;
 CREATE TRIGGER encounter_cancel_closes_ambient AFTER UPDATE OF status ON encounters
   FOR EACH ROW WHEN (NEW.status = 'cancelled') EXECUTE FUNCTION encounter_cancel_closes_ambient();
 
--- 5. Consent withdrawn after the cancellation still erases the draft made from the recording: it was never signed (as 016,
---    whose exception is for signed notes only).
+-- 5. Consent withdrawn after the recording was closed (visit cancelled, or its transcript expired) still erases the draft made
+--    from it, as long as the visit was never signed. 016 kept it, though its exception is for signed notes only.
 CREATE OR REPLACE FUNCTION ambient_redact_draft(p_encounter uuid, p_version integer, p_content jsonb) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
@@ -104,7 +104,7 @@ BEGIN
       SELECT 1 FROM ambient_finalizations fz JOIN ambient_sessions s USING (session_id)
         JOIN encounters e ON e.encounter_id = fz.encounter_id
        WHERE fz.encounter_id = p_encounter AND fz.note_version = p_version
-         AND fz.clinic_id = current_clinic() AND (s.state IN ('discarded', 'withdrawn') OR s.end_reason = 'cancelled')
+         AND fz.clinic_id = current_clinic() AND s.state IN ('discarded', 'withdrawn', 'closed')
          AND e.status IN ('queued', 'in-progress', 'cancelled')) THEN
     RETURN false;
   END IF;

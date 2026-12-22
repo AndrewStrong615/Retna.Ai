@@ -213,18 +213,49 @@ def test_a_recording_is_stopped_first_and_its_transcript_is_erased(env, h, monke
     assert start(c, h["provider"], eid).status_code == 409
 
 
-@pytest.mark.parametrize("before", ["withdraw-consent", "discard", None])
+@pytest.mark.parametrize("before", ["withdraw-consent", "discard", "expired", None])
 def test_consent_withdrawn_after_the_cancellation_erases_the_draft(env, h, monkeypatch, before):
     from tests.test_ambient_ehr import KEY, act, finalize, session
     monkeypatch.setenv("AMBIENT_ENABLED", "1"); monkeypatch.setenv("AMBIENT_SNAPSHOT_KEY", KEY)
     c = env["client"]
     eid, sid = session(c, h)
     assert finalize(c, h["provider"], sid).status_code == 201
-    if before:
+    if before == "expired":                              # the worker's nightly purge closed it
+        with psycopg.connect(env["owner"]) as o:
+            o.execute("ALTER TABLE ambient_sessions DISABLE TRIGGER ambient_session_rules")
+            o.execute("UPDATE ambient_sessions SET created_at = created_at - interval '13 hours', expires_at = created_at - interval '1 hour' "
+                      "WHERE session_id = %s", (sid,))
+            o.execute("ALTER TABLE ambient_sessions ENABLE TRIGGER ambient_session_rules")
+        assert owner_rows(env, "SELECT ambient_purge() AS n")[0]["n"] >= 1
+    elif before:
         assert act(c, h["provider"], sid, before).status_code == 200
     note = lambda: owner_rows(env, "SELECT transcript, content FROM notes WHERE encounter_id = %s", eid)[0]
-    assert bool(note()["transcript"]) is (before is None)
+    assert bool(note()["transcript"]) is (before in (None, "expired"))
     assert cancel(c, h, eid, seen=cancel(c, h, eid).json()["detail"]["has"]).status_code == 200
     r = act(c, h["provider"], sid, "withdraw-consent")
     assert r.status_code == 200, r.text
     assert note()["transcript"] == "" and note()["content"]["redacted"] is True
+
+
+def test_an_upload_and_a_cancellation_never_deadlock(env, h, tmp_path):
+    """The upload holds the visit before the study, so a cancellation arriving in the middle waits and then sees the image."""
+    from tests.test_imaging import dcm
+    c = env["client"]
+    storage.use(storage.LocalStorage(tmp_path))
+    go, inside, key_for = threading.Event(), threading.Event(), storage.key_for
+    try:
+        eid, pid = empty_visit(c, h, "Deadlock")
+        sid = c.post(f"/encounters/{eid}/imaging", headers=h["technician"], json={"kind": "fundus_photo", "eye": "OD"}).json()["study_id"]
+        assert c.post(f"/imaging/{sid}/instances?eye=OD", headers={**h["technician"], "Content-Type": "image/png"}, content=PNG).status_code == 201
+        got, file = {}, dcm(name="Deadlock^Opened", dob="19600101")
+        def slow(*a):                                    # after the study row was updated, before the image row is inserted
+            inside.set(); go.wait(5); return key_for(*a)
+        storage.key_for = slow
+        up = threading.Thread(target=lambda: got.update(up=c.post(f"/imaging/{sid}/instances", headers={**h["technician"], "Content-Type": "application/dicom"}, content=file)))
+        up.start(); assert inside.wait(5)
+        no = threading.Thread(target=lambda: got.update(no=cancel(c, h, eid, seen=["an imaging order", "images"])))
+        no.start(); no.join(1); assert no.is_alive()
+        go.set(); up.join(10); no.join(10)
+        assert (got["up"].status_code, got["no"].status_code) == (201, 200), (got["up"].text, got["no"].text)
+    finally:
+        storage.key_for = key_for; storage.use(None)

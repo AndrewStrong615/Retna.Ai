@@ -436,12 +436,12 @@ def withdraw(session_id: UUID, body: ActionBody | None = None, user=Depends(prov
     e, row = _session(conn, session_id, user, lock=True)
     if row["state"] == "withdrawn":
         return _view(conn, row)
-    if row["state"] == "closed" and row["end_reason"] == "cancelled":   # never signed: its draft goes too
+    if row["state"] == "closed" and e["status"] not in ("signed", "billed"):   # cancelled or expired, never signed: its draft goes too
         erased = _erase_drafts(conn, e, row, "withdrawn")
-        _event(conn, row, "consent_withdrawn_after_close", end_reason="cancelled", drafts_erased=erased)
+        _event(conn, row, "consent_withdrawn_after_close", end_reason=row["end_reason"], drafts_erased=erased)
         return {**_view(conn, row), "note_changed": erased > 0}
     if row["state"] == "closed":
-        # signed (or expired): the transcript is already gone; a signed note is a legal record and is not changed here
+        # signed: the transcript is already gone; a signed note is a legal record and is not changed here
         _event(conn, row, "consent_withdrawn_after_close", end_reason=row["end_reason"])
         return {**_view(conn, row), "note_changed": False}
     return _view(conn, _end(conn, e, row, user, "withdrawn"))
