@@ -77,6 +77,7 @@ class App:
         self.inbox = queue.Queue()          # worker thread -> main thread
         self.results = []                   # this session's Results
         self.show_heat = True               # result screen: the photo with the heat map (menu: Heat map on/off)
+        self.show_marks = True              # ... or with lesion rings, when the engine gives them (`--marks`)
         self.done = False
         self.retake = False                 # the next shot is the same print again
         self.busy = False                   # the worker is loading or shooting
@@ -216,7 +217,8 @@ class App:
                 res = msg[1]
                 self.results.append(res)
                 self.retake = res.answer == "retake"   # a retake keeps the same print id
-                self._set("result", {"result": res.as_view(), "show_heat": self.show_heat})
+                self._set("result", {"result": res.as_view(), "show_heat": self.show_heat,
+                                     "show_marks": self.show_marks})
                 if self.web is not None:
                     self._tell_web("result", res.answer, res.print_id, res.frame, res.reason, res.score,
                                    self.web.views_text(res.views_agree, res.views_same_side), res.eye, res.photo,
@@ -308,6 +310,8 @@ class App:
             items += ["Session summary", "Skip to next print"]
         if getattr(self.engine, "heat_available", False):
             items.append(f"Heat map: {'on' if self.show_heat else 'off'}")   # where the model looked
+        if getattr(self.engine, "marks_available", False):
+            items.append(f"Lesion marks: {'on' if self.show_marks else 'off'}")   # what it found (rings per kind)
         if self.auto is not None:
             items.append(f"Auto-capture: {'on' if self.auto.enabled else 'off'}")
         items.append("Shut down" if self.allow_shutdown else "Quit")
@@ -336,11 +340,14 @@ class App:
         elif choice.startswith("Auto-capture"):
             self.auto.enabled = not self.auto.enabled
             self._close_menu()
-        elif choice.startswith("Heat map"):
-            self.show_heat = not self.show_heat
+        elif choice.startswith(("Heat map", "Lesion marks")):
+            if choice.startswith("Heat map"):
+                self.show_heat = not self.show_heat
+            else:
+                self.show_marks = not self.show_marks
             screen, data = self.menu_from
             if screen == "result":
-                data = dict(data, show_heat=self.show_heat)
+                data = dict(data, show_heat=self.show_heat, show_marks=self.show_marks)
             self.menu_from = (screen, data)
             self._close_menu()
         elif choice in ("Shut down", "Quit"):

@@ -304,6 +304,13 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   answers.csv and rig_log.csv as `live`), `render [--gif]` (previews), `check` (also in selftest: screens, LCD bytes on a
   pretend SPI bus, button flow, the whole chain with a pretend model and camera). With a bundle heat-map file the
   result screen shows the photo with its Grad-CAM map ("where it looked"; menu "Heat map: on/off", `run --no-heatmap`). Displays: window (Tk), lcd, png.
+  Lesion marks and both eyes on the result screen (2026-12-22): `run --marks` (off by default: without it nothing
+  changes) loads the bundle's marks model (`pi_bundle.py marks`; same answers, more model time, not timed on the Pi)
+  and shows the photo with rings 2 cells wide and a named colour dot per kind found; `--mark-kinds` (default HE EX:
+  on simulated rig prints SE and MA marks also fired on glare and noise); menu "Lesion marks: on/off" (off = the heat
+  map again); `demo --marks` = pretend rings on the cartoons. When the bundle has a `both_eyes` block and this
+  person's other eye was read earlier in the session (print ids `21_left`/`21_right`, `P012-L`/`-R`, or the eye
+  picked on the results page), the result screen adds "Both eyes <ANSWER>" (pi_screen.pair_up, as `live`).
   Look (restyled 2026-12-08, "clinical instrument"; theme.py): status bar (mark, AETHERIS, DEMO tag) / content / soft-key
   bar naming what FOCUS (left) and TRIGGER (right) do on each screen; neutral greys, no glows, colour only for meaning;
   an icon per answer; square photo tile; segmented Clear | Unsure | Refer score scale. Behaviour and CSVs unchanged.
@@ -367,14 +374,14 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   session (print ids `21_left`/`21_right` or `P012-L`/`P012-R`, or the eye picked on the results page) also gets a pair
   answer, `pair_up`: view scores blended 60% own / 40% other eye's mean, judged by `decide` with the blended cutoffs;
   last readable shot per eye, a retake photo never blended. Single-photo columns unchanged; answers.csv/rig_log.csv end
-  with `person`, `pair_with`, `pair_score`, `pair_answer`, `pair_fellow_answer`. Not on the Aetheris screen yet.
+  with `person`, `pair_with`, `pair_score`, `pair_answer`, `pair_fellow_answer`. On the Aetheris result screen since 2026-12-22 ("Both eyes REFER").
   `bench --site --frames`: median seconds per step of one photo (load, crop, preprocess, jpeg, model, picture checks,
   gate + answer; `measure_frame` now returns `timing`), writes nothing; run it on the Pi. `--also other.onnx` times
   another copy of the network (e.g. an 8-bit one) on the same photos and prints how far its scores are.
   Lesion marks (2026-12-22; only with the bundle's marks file, `pi_bundle.py marks`): `screen --marks` writes
   `<out>/marks/<frame>.png` (the processed photo with rings: MA cyan, HE red, EX yellow, SE pink; `heat_overlay.mark_rings`)
   and prints the kinds found; `open_marks_model` reads model_marks.onnx (model.onnx's network + `cam` + `marks`, one
-  pass; the lesion head runs on the plain view only). Answers and CSVs unchanged. Not on the Aetheris screen yet.
+  pass; the lesion head runs on the plain view only). Answers and CSVs unchanged. On the Aetheris screen with `aetheris_ui.py run --marks`.
 - `rig/compare_answers.py --answers <answers.csv> --grades <scored_grades.csv>` (rig arm, Pi or laptop, csv module only):
   answers per true class (referable = level >= 2), referable prints sent on / told clear, not-referable prints
   cleared, retake by class, seconds per photo. `check` (also in selftest).
@@ -1479,7 +1486,7 @@ the 37 readable prints: haemorrhages on 17 of 17 referable and 1 of 20 not-refer
 and 0 of 20; but soft exudates on 12 of 20 NOT-referable prints (the simulator's round glare spots are ringed as
 cotton-wool spots) and a few microaneurysm cells on 16 of 20. So on rig photos HE and EX marks are usable as a
 visual aid; SE and MA marks are not trustworthy yet (next: teach the head the rig's glare with rig_sim.py, as rig1
-learned it). Simulated rig only; no real print yet. Not on the Aetheris screen yet. Disc and macula marks need other
+learned it). Simulated rig only; no real print yet. On the Aetheris screen since the same day (`run --marks`, HE and EX only). Disc and macula marks need other
 data (IDRiD localization, REFUGE). Files: `/mnt/project-files/poi1_2026-12-22/` (head, results, sheets, bundle files).
 Glare follow-up (same day; the 40 rig frames are DEVELOPMENT frames for the marks from here on, since they were
 looked at). Rule set before the run: a second head replaces the first if DDR validation mean AP is not more than

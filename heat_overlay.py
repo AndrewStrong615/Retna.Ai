@@ -125,10 +125,11 @@ def dilate(t):
     return out
 
 
-def mark_rings(photo, cells, kinds, scale=1):
+def mark_rings(photo, cells, kinds, scale=1, thick=1):
     """
     A processed photo (PIL) with each kind's marked cells (K, G, G bool, in `kinds` order) ringed in its colour.
     The ring is drawn one cell AROUND the marked cells, never on top of them, so the lesion itself stays visible.
+    `thick`: the ring's width in cells (1 for full-size pictures; 2 for the device's small screen).
     """
     img = photo.convert("RGB")
     if scale != 1:
@@ -137,7 +138,10 @@ def mark_rings(photo, cells, kinds, scale=1):
     f = a.shape[0] // cells.shape[-1]
     for j, kind in enumerate(kinds):
         c = np.asarray(cells[j]).astype(bool)
-        ring = dilate(dilate(c)) & ~dilate(c)
+        outer = dilate(c)
+        for _ in range(thick):
+            outer = dilate(outer)
+        ring = outer & ~dilate(c)
         a[np.kron(ring, np.ones((f, f), dtype=bool))] = MARK_COLOURS[kind]
     return Image.fromarray(a)
 
