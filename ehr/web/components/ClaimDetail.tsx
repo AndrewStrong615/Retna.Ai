@@ -2,10 +2,11 @@
 // One claim opened from the Claims page: every version of it (nothing is overwritten), and the form that replaces it with
 // a corrected one. The server decides what may be corrected and checks every code (backend/app/claims.py).
 import { useEffect, useState } from "react";
-import { api, errText, role } from "@/lib/api";
+import { api, errText, link, role } from "@/lib/api";
 
 const codeText = (r: any) => (r.cpt_codes ?? []).map((c: any) => [c.code, ...c.modifiers].join("-")).join(" · ");
 const dxText = (r: any) => (r.icd10_codes ?? []).map((d: any) => d.code).join(" · ");
+export const billing = () => ["biller", "admin"].includes(role() ?? "");
 export const CORRECTABLE = ["review", "rejected", "error", "denied", "paid"];
 
 export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: boolean; onDone: (text: string) => void; onClose: () => void }) {
@@ -27,7 +28,32 @@ export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: b
               : `From the signed visit, ${new Date(v.created_at).toLocaleString()}`}{v.prior_auth_number && ` · prior auth ${v.prior_auth_number}`}</div>
           </li>))}
       </ol>
-      {edit && !c.superseded_at && CORRECTABLE.includes(c.clearinghouse_status) && ["biller", "admin"].includes(role() ?? "") && <Form c={c} onDone={onDone} />}
+      {edit && !c.superseded_at && CORRECTABLE.includes(c.clearinghouse_status) && billing() && <Form c={c} onDone={onDone} />}
+      {edit && role() === "provider" && c.waiting_for_confirmation.length > 0 && <Answer c={c} onDone={onDone} />}
+    </div>
+  );
+}
+
+function Answer({ c, onDone }: { c: any; onDone: (text: string) => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const codes = c.waiting_for_confirmation.join(", ");
+  const say = async (supported: boolean) => {
+    setBusy(true); setErr("");
+    try {
+      await api(`/claims/${c.claim_id}/answer`, { body: { supported, codes: c.waiting_for_confirmation, text } });
+      onDone(supported ? `Amendment added. Billing can now approve ${codes}.` : `Billing was told the visit does not support ${codes}.`);
+    } catch (x) { setErr(errText(x)); setBusy(false); }
+  };
+  return (
+    <div data-testid="answer-form" style={{ display: "grid", gap: 12 }}>
+      <h2 style={{ margin: 0 }}>Does the visit support {codes}?</h2>
+      <p className="muted" style={{ margin: 0 }}>The note you signed does not include it. If you say yes, your words are added to the note as an amendment. <a href={link(`/visit?id=${c.encounter_id}`)}>Open the note</a></p>
+      <label>What was done, or why not<textarea autoFocus maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} /></label>
+      {err && <div className="alert bad" role="alert">{err}</div>}
+      <div className="row"><button className="primary" disabled={busy || text.trim().length < 3} onClick={() => say(true)}>Yes: amend the note and confirm</button>
+        <button disabled={busy || text.trim().length < 3} onClick={() => say(false)}>No: tell billing</button></div>
     </div>
   );
 }
@@ -41,7 +67,9 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   const [notOnFile, setNotOnFile] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const processed = ["denied", "paid"].includes(c.clearinghouse_status);
+  const processed = c.payer_processed;
+  // The server asks for this too: the failed claim itself may be on file, or a payer number is being taken back.
+  const mustCheck = c.clearinghouse_status === "error" ? [c.original_ref ?? "", ""].includes(payer.trim()) : !!c.original_ref && !processed && !payer.trim();
   const put = (set: any, k: number, patch: any) => set((xs: any[]) => xs.map((x, i) => (i === k ? { ...x, ...patch } : x)));
   const drop = (set: any, k: number) => set((xs: any[]) => xs.filter((_, i) => i !== k));
   const save = async (e: React.FormEvent) => {
@@ -50,8 +78,8 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
       const r = await api(`/claims/${c.claim_id}/correct`, { body: { reason,
         cpt_codes: lines.map((l) => ({ code: l.code.trim().toUpperCase(), description: l.description ?? "", modifiers: l.mods.toUpperCase().split(/[\s,-]+/).filter(Boolean) })),
         icd10_codes: dx.map((d) => ({ code: d.code.trim().toUpperCase(), description: d.description ?? "", eye: d.eye })),
-        prior_auth_number: auth.trim() || null, payer_claim_number: payer.trim() || null, not_on_file: notOnFile } });
-      onDone(r.waiting_for_amendment.length ? `Corrected claim saved. It waits for the physician to amend the note: ${r.waiting_for_amendment.join(", ")}`
+        prior_auth_number: auth.trim() || null, payer_claim_number: payer.trim() || null, not_on_file: mustCheck && notOnFile } });
+      onDone(r.waiting_for_confirmation.length ? `Corrected claim saved. It waits for the physician to confirm: ${r.waiting_for_confirmation.join(", ")}`
         : "Corrected claim saved. Check it, then approve it to send.");
     } catch (x) { setErr(errText(x)); setBusy(false); }
   };
@@ -59,7 +87,7 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
     <form onSubmit={save} data-testid="correct-form" style={{ display: "grid", gap: 12 }}>
       <h2 style={{ margin: 0 }}>Correct this claim</h2>
       {c.status_detail && <div className="callout">{c.status_detail}</div>}
-      <label>What was wrong<input required minLength={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+      <label>What was wrong<input autoFocus required minLength={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
       <div className="grid2c">
         <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend className="muted">Procedure codes and modifiers</legend>
           {lines.map((l, k) => <div className="row" key={k} style={{ flexWrap: "nowrap", marginTop: 6 }}>
@@ -77,11 +105,11 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
       </div>
       <div className="grid2c">
         <label>Prior authorization number<input value={auth} maxLength={50} onChange={(e) => setAuth(e.target.value)} /></label>
-        {(processed || c.clearinghouse_status === "error" || payer) &&
+        {(processed || c.clearinghouse_status === "error" || c.original_ref) &&
           <label>Payer&apos;s claim number (on the remittance)<input value={payer} maxLength={50} required={processed} onChange={(e) => setPayer(e.target.value)} /></label>}
       </div>
-      {c.clearinghouse_status === "error" && !payer.trim() &&
-        <label className="row"><input type="checkbox" checked={notOnFile} onChange={(e) => setNotOnFile(e.target.checked)} /> I checked: the clearinghouse does not have the failed claim</label>}
+      {mustCheck &&
+        <label className="row"><input type="checkbox" checked={notOnFile} onChange={(e) => setNotOnFile(e.target.checked)} /> I checked: {c.clearinghouse_status === "error" ? "the clearinghouse does not have the failed claim" : "the payer has no claim with that number"}</label>}
       {err && <div className="alert bad" role="alert">{err}</div>}
       <div className="row"><button className="primary" disabled={busy || !lines.length || !dx.length}>Save corrected claim</button>
         <span className="muted">The signed note and this version stay as they are. Nothing is sent until the new claim is approved.</span></div>

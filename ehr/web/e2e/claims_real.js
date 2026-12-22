@@ -1,6 +1,6 @@
 // Real-stack check of claim correction (app/claims.py, migration 017): the biller, in the real web app against FastAPI +
 // PostgreSQL + the real worker code (stub clearinghouse), turns a denied claim into a paid replacement, then tries to bill
-// the other eye, which waits for the physician's amendment. Run with e2e/real_stack.sh. Synthetic patient only.
+// the other eye, which waits for the physician's confirmation. Run with e2e/real_stack.sh. Synthetic patient only.
 const { chromium } = require('playwright');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
@@ -104,16 +104,29 @@ async function apiLogin(email) {
     await form.getByLabel('Modifiers for 67028').fill('RT');
     await form.getByLabel('What was wrong').fill('Injection was in the right eye');
     await form.locator('button:has-text("Save corrected claim")').click();
-    await page.waitForSelector('text=waits for the physician');
+    await page.waitForSelector('text=waits for the physician to confirm');
     const approve = row.locator('button:has-text("Approve and submit")');
     await row.locator('text=Waiting for the physician').waitFor();
     check(await approve.isDisabled(), 'the claim cannot be approved while the note does not support it');
     await page.screenshot({ path: `${SHOTS}/claims_3_waiting.png`, fullPage: true });
     check(sql(`SELECT 1 FROM tasks WHERE encounter_id = ${lit(e)} AND role = 'provider' AND status = 'open' AND detail LIKE '%67028-RT%'`).length === 1, 'the physician has a task naming the code');
-    await api(`/encounters/${e}/amend`, { token: prov, body: { text: 'Correction: the injection was given in the right eye (67028-RT).' } });
+    // the physician answers from their task list
+    const doc = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage(); doc.on('pageerror', (x) => errs.push(x.message));
+    await doc.goto(WEB + '/');
+    await doc.fill('input[autocomplete=username]', 'provider@demo.example'); await doc.fill('input[type=password]', PASSWORD);
+    await doc.click('button:has-text("Continue")');
+    await doc.fill('input[autocomplete=one-time-code]', await freshCode(secrets['provider@demo.example']));
+    await doc.click('button:has-text("Sign in")'); await doc.waitForURL('**/worklist'); await doc.goto(WEB + '/tasks');
+    await doc.locator('.li', { hasText: last }).locator('button:has-text("Answer")').click(); await doc.waitForURL('**/claims');
+    const drow = doc.locator('tr', { hasText: last });
+    await drow.locator('button:has-text("Answer")').click();
+    check(await drow.locator('button:has-text("Correct"), button:has-text("Approve")').count() === 0, 'the physician sees no billing buttons');
+    await doc.getByLabel('What was done, or why not').fill('Correction: the injection was given in the right eye.');
+    await doc.screenshot({ path: `${SHOTS}/claims_4_answer.png`, fullPage: true });
+    await doc.click('button:has-text("Yes: amend the note and confirm")'); await doc.waitForSelector('text=Amendment added');
     await page.reload(); await row.locator('button:has-text("Approve and submit"):enabled').click();
     await page.waitForSelector('text=approve done');
-    check(['pending', 'queued'].includes(claims()[2].clearinghouse_status), 'after the amendment it can be approved');
+    check(['pending', 'queued'].includes(claims()[2].clearinghouse_status), 'after the physician confirms, the biller can approve it');
     check(notes() === signedNote, 'the signed note is unchanged');
     check(errs.length === 0, 'no page errors: ' + errs.join(' | '));
     console.log('PASS claims_real');

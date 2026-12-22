@@ -2,13 +2,14 @@
 
   GET  /claims/{id}          one claim with every version of it, for the biller
   POST /claims/{id}/correct  replace a claim that is in review, rejected, failed, denied or paid with a corrected one
+  POST /claims/{id}/answer   the physician says whether the visit supports codes they never signed
 
 A correction never edits: it creates a new claim row (status 'review', approved like any other) and freezes the old one.
 The signed note does not change. The biller may drop codes and change billing modifiers with a reason, but a code, or the
-eye of a code, that the physician never signed needs an amendment that names it before the claim can be approved
-(unsigned_codes): billers cannot read the note, so they cannot vouch for what it documents.
+eye of a code, that the physician never signed must be confirmed by them, in an amendment, before the claim can be
+approved (unsigned_codes): billers cannot read the note, so they cannot vouch for what it documents. The confirmed codes
+are stored as data in the amendment; its text is never searched ("do not bill 67028-RT" names the code too).
 """
-import re
 from collections import Counter
 from uuid import UUID
 
@@ -17,12 +18,12 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import audit, auth, clearinghouse, coding, scribe
-from .main import _task, app, conn_for
+from .main import _amendment, _task, app, conn_for
 from .textcheck import required_text
 
 CORRECTABLE = ("review", "rejected", "error", "denied", "paid")
-SIDES = ("RT", "LT", "50")
-ASK = "Billing needs a note amendment"   # title of the provider's task; approving or re-correcting the claim closes it
+SIDES = ("RT", "LT", "50", "E1", "E2", "E3", "E4")   # E1-E4: which eyelid
+ASK = "Confirm codes for a corrected claim"   # title of the provider's task (also in web/app/tasks/page.tsx)
 
 
 def _keys(claim) -> Counter:
@@ -31,26 +32,29 @@ def _keys(claim) -> Counter:
                    + [d["code"] for d in claim["icd10_codes"]])
 
 
-def _names(text: str, key: str) -> bool:
-    code, *sides = key.split("-")
-    pattern = re.escape(code) + "".join(r"[\s-]*" + s for s in sides)
-    return bool(re.search(rf"(?<![A-Z0-9.]){pattern}(?![A-Z0-9]|\.[A-Z0-9])", text.upper()))
+def _processed(claim) -> bool:
+    """The payer decided this claim. paid_amount also marks a denial that the pre-017 resubmit wiped."""
+    return claim["clearinghouse_status"] in ("denied", "paid") or claim["paid_amount"] is not None
+
+
+def _added(conn, claim) -> Counter:
+    """Codes on this claim beyond what was signed (the visit's first claim). A line billed more often counts too."""
+    if not claim["replaces_claim_id"]:
+        return Counter()
+    return _keys(claim) - _keys(conn.execute("SELECT cpt_codes, icd10_codes FROM billing_claims WHERE encounter_id = %s "
+                                             "AND replaces_claim_id IS NULL", (claim["encounter_id"],)).fetchone())
 
 
 def unsigned_codes(conn, claim) -> list[str]:
-    """Codes on this claim beyond what was signed (the visit's first claim) that no amendment of the note names."""
-    if not claim["replaces_claim_id"]:
-        return []
-    signed = conn.execute("SELECT cpt_codes, icd10_codes FROM billing_claims WHERE encounter_id = %s "
-                          "AND replaces_claim_id IS NULL", (claim["encounter_id"],)).fetchone()
-    added = _keys(claim) - _keys(signed)
-    if not added:
-        return []
-    # shortcut: "names the code" cannot tell "bill 92012" from "do not bill 92012"; the physician's task says how to
-    # answer. Upgrade to a structured confirmation of the codes if a clinic ever sees this misread.
-    texts = [r["text"] for r in conn.execute("SELECT content->>'text' AS text FROM notes WHERE encounter_id = %s "
-                                             "AND kind = 'amendment'", (claim["encounter_id"],))]
-    return sorted(k for k in added if not any(_names(t, k) for t in texts))
+    """The added codes the physician has not confirmed in an amendment (answer_codes)."""
+    added = _added(conn, claim)
+    if added:
+        confirmed = Counter()
+        for r in conn.execute("SELECT content->'billing_codes' AS codes FROM notes WHERE encounter_id = %s AND kind = "
+                              "'amendment' AND content ? 'billing_codes'", (claim["encounter_id"],)):
+            confirmed |= Counter(r["codes"])
+        added -= confirmed
+    return sorted(added.elements())
 
 
 def auth_on_file(conn, patient_id, dos, lines) -> str | None:
@@ -58,7 +62,7 @@ def auth_on_file(conn, patient_id, dos, lines) -> str | None:
     for a in conn.execute("SELECT cpt_code, eye, auth_number FROM prior_auths WHERE patient_id = %s AND status = 'approved' "
                           "AND auth_number IS NOT NULL AND valid_until >= %s ORDER BY created_at DESC", (patient_id, dos)):
         other = {"OD": "LT", "OS": "RT"}.get(a["eye"])
-        if any(c["code"] == a["cpt_code"] and other not in c["modifiers"] for c in lines):
+        if any(c["code"] == a["cpt_code"] and not (other and {other, "50"} & set(c["modifiers"])) for c in lines):
             return a["auth_number"]
     return None
 
@@ -80,7 +84,8 @@ def get_claim(claim_id: UUID, conn=conn_for):
                             "ON u.user_id = b.corrected_by WHERE encounter_id = %s ORDER BY b.created_at, "
                             "b.superseded_at NULLS LAST", (c["encounter_id"],)).fetchall()
     audit.read(conn, "billing_claims", versions, "claim_id")
-    return {**c, "versions": versions,
+    return {**c, "versions": versions, "payer_processed": any(map(_processed, versions)),
+            "waiting_for_confirmation": unsigned_codes(conn, c),
             "auth_on_file": auth_on_file(conn, c["patient_id"], c["date_of_service"], c["cpt_codes"])}
 
 
@@ -91,7 +96,7 @@ class CorrectIn(BaseModel):
     icd10_codes: list[scribe.Diagnosis] = Field(min_length=1, max_length=12)
     prior_auth_number: str | None = Field(None, max_length=50, pattern=r"^[A-Za-z0-9][A-Za-z0-9 .\-]*$")
     payer_claim_number: str | None = Field(None, max_length=50, pattern=r"^[A-Za-z0-9][A-Za-z0-9 .\-]*$")
-    not_on_file: bool = False   # 'error' only: "I checked, the clearinghouse does not have the failed claim"
+    not_on_file: bool = False   # "I checked: neither the clearinghouse nor the payer has the claim this one replaces"
 
 
 @app.post("/claims/{claim_id}/correct", status_code=201)
@@ -107,13 +112,17 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         raise HTTPException(409, f"a claim that is {status} cannot be corrected yet: wait for the clearinghouse or payer to answer")
 
     # Did the payer take the earlier claim? Then this one must replace it by the payer's number, or it is a duplicate.
-    ref = body.payer_claim_number or old["payer_claim_number"]
-    if status in ("denied", "paid") and not ref:
-        raise HTTPException(422, "the payer's claim number (on the remittance) is needed to replace a claim it has processed")
-    if status == "error" and not ref and not body.not_on_file:
+    if status == "error" and not body.not_on_file and body.payer_claim_number in (None, old["original_ref"]):
         raise HTTPException(422, "the failed claim may have been received: check the clearinghouse first, then give the "
-                                 "payer's claim number or confirm it is not on file")
-    ref = ref or old["original_ref"]   # e.g. a replacement that was rejected on the way still replaces the original
+                                 "payer's claim number for it or confirm it is not on file")
+    processed = any(map(_processed, conn.execute("SELECT clearinghouse_status, paid_amount FROM billing_claims WHERE "
+                                                 "encounter_id = %s", (old["encounter_id"],))))
+    # A replacement that was rejected on the way still replaces the claim the payer processed before it.
+    ref = body.payer_claim_number or old["payer_claim_number"] or (old["original_ref"] if processed else None)
+    if processed and not ref:
+        raise HTTPException(422, "the payer's claim number (on the remittance) is needed to replace a claim it has processed")
+    if old["original_ref"] and not ref and not body.not_on_file:
+        raise HTTPException(422, "this claim named a payer claim number: keep it, or confirm the payer has no such claim")
 
     try:
         rules = coding.resource(old["dos"])
@@ -134,6 +143,8 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     lines = [c.model_dump() for c in body.cpt_codes]
     reasons = ["corrected claim: approve before it is sent"] + b.ncci_flags + \
         list(dict.fromkeys(scribe.claim_warnings(b, old["dos"])))
+    if body.prior_auth_number and body.prior_auth_number != auth_on_file(conn, old["patient_id"], old["dos"], lines):
+        reasons.append(f"prior authorization {body.prior_auth_number} is not the one on file for these codes and eye")
 
     conn.execute("UPDATE billing_claims SET superseded_at = now() WHERE claim_id = %s", (claim_id,))
     new = conn.execute(
@@ -152,8 +163,36 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     if waiting:
         _task(conn, old["patient_id"], old["encounter_id"], "clinical", ASK, None, "provider",
               detail=f"Visit of {old['dos']}: the corrected claim bills {', '.join(waiting)}, which the signed note's codes do "
-                     f"not include. If the visit supports it, amend the note and name the code(s) exactly. If not, "
-                     f"close this and tell billing. Biller's reason: {body.reason}")
+                     f"not include. Answer whether the visit supports it. Biller's reason: {body.reason}")
     audit.event(conn, "AMEND", "billing_claims", new["claim_id"],
                 {"replaces": str(claim_id), "from": status, "frequency": new["frequency_code"], "unsigned_codes": len(waiting)})
-    return {**new, "waiting_for_amendment": waiting}
+    return {**new, "waiting_for_confirmation": waiting}
+
+
+class AnswerIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    supported: bool
+    codes: list[str] = Field(min_length=1, max_length=62)   # the codes the physician was shown; must still be the open ones
+    text: required_text(3, 2000)
+
+
+@app.post("/claims/{claim_id}/answer", status_code=201)
+def answer_codes(claim_id: UUID, body: AnswerIn, user=Depends(auth.require_role("provider")), conn=conn_for):
+    """Yes: the text becomes an amendment that carries the codes, and the biller can approve the claim. No: nothing is
+    added to the note, and the biller gets a task with the answer. Neither sends the claim."""
+    c = conn.execute("SELECT b.*, e.patient_id, e.provider_id FROM billing_claims b JOIN encounters e USING (encounter_id, "
+                     "clinic_id) WHERE claim_id = %s FOR UPDATE OF b", (claim_id,)).fetchone()
+    if not c:
+        raise HTTPException(404, "claim not found")
+    if str(c["provider_id"]) != user["sub"]:
+        raise HTTPException(409, "only the provider who signed the visit can answer for its codes")
+    if c["superseded_at"] or c["clearinghouse_status"] != "review" or sorted(body.codes) != unsigned_codes(conn, c):
+        raise HTTPException(409, "this claim changed or no longer waits for these codes; reload it")
+    if body.supported:
+        _amendment(conn, user, c["encounter_id"], {"text": body.text, "billing_codes": sorted(_added(conn, c).elements())})
+    close_tasks(conn, user, c["encounter_id"], "physician answered: " + ("supported" if body.supported else "not supported"))
+    said = "confirmed" if body.supported else "did NOT support"
+    _task(conn, c["patient_id"], c["encounter_id"], "claim-review", f"Physician {said} {', '.join(body.codes)}", None, "biller",
+          detail=body.text if body.supported else f"{body.text} Correct the claim again without the code(s).")
+    audit.event(conn, "AMEND", "billing_claims", claim_id, {"unsigned_codes": len(body.codes), "supported": body.supported})
+    return {"supported": body.supported, "waiting_for_confirmation": unsigned_codes(conn, c)}

@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { api, errText, go, link } from "@/lib/api";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 
+// Answered on the Claims page, which closes the task. The title is ASK in backend/app/claims.py.
+const toClaims = (t: any) => t.kind === "claim-review" || t.title === "Confirm codes for a corrected claim";
+
 export default function Tasks() {
   const [rows, setRows] = useState<any[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
@@ -25,10 +28,10 @@ export default function Tasks() {
               <div className="m">{t.patient_id ? <a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> : "System"} · {t.due_on ? `due ${t.due_on}` : `since ${day(t.created_at)}`}{t.detail ? ` · ${t.detail}` : ""}</div></div>
             <div className="r">
               <span className="pill">{t.kind}</span>
-              {t.kind !== "claim-review" && <input className="resol" placeholder="What was done (optional)" aria-label="Resolution"
+              {!toClaims(t) && <input className="resol" placeholder="What was done (optional)" aria-label="Resolution"
                 value={note[t.task_id] ?? ""} onChange={(e) => setNote({ ...note, [t.task_id]: e.target.value })} />}
               {t.kind === "follow-up" && <button className="mini" onClick={() => go("/schedule")}>Book</button>}
-              {t.kind === "claim-review" ? <button className="primary mini" onClick={() => go("/claims")}>Review</button> : <button className="primary mini" onClick={() => done(t.task_id)}>Done</button>}
+              {toClaims(t) ? <button className="primary mini" onClick={() => go("/claims")}>{t.kind === "claim-review" ? "Review" : "Answer"}</button> : <button className="primary mini" onClick={() => done(t.task_id)}>Done</button>}
             </div>
           </div>))}
       </div>

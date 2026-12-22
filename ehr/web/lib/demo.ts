@@ -551,15 +551,15 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
 
   // work queues, claims, reports
-  const ASK = "Billing needs a note amendment";
-  // Codes (with their side) beyond the visit's first claim that no amendment names: backend/app/claims.py unsigned_codes.
+  const ASK = "Confirm codes for a corrected claim";
+  // Codes (with their side) beyond the visit's first claim the physician has not confirmed: backend/app/claims.py unsigned_codes.
   const unsigned = (c: Row): string[] => {
     if (!c.replaces_claim_id) return [];
-    const keys = (x: Row) => [...x.cpt_codes.map((l: Row) => [l.code, ...["RT", "LT", "50"].filter((s) => l.modifiers.includes(s))].join("-")), ...(x.icd10_codes ?? []).map((d: Row) => d.code)] as string[];
+    const keys = (x: Row) => [...x.cpt_codes.map((l: Row) => [l.code, ...["RT", "LT", "50", "E1", "E2", "E3", "E4"].filter((s) => l.modifiers.includes(s))].join("-")), ...(x.icd10_codes ?? []).map((d: Row) => d.code)] as string[];
     const signed = keys(db.claims.find((x) => x.encounter_id === c.encounter_id && !x.replaces_claim_id)!);
     const added = keys(c).filter((k) => { const i = signed.indexOf(k); if (i >= 0) signed.splice(i, 1); return i < 0; });
-    const texts = db.notes.filter((n) => n.encounter_id === c.encounter_id && n.kind === "amendment").map((n) => String(n.content.text).toUpperCase());
-    return added.filter((k) => !texts.some((t) => t.includes(k))).sort();
+    const confirmed: string[] = db.notes.filter((n) => n.encounter_id === c.encounter_id && n.kind === "amendment").flatMap((n) => n.content.billing_codes ?? []);
+    return added.filter((k) => !confirmed.includes(k)).sort();
   };
   if (path.startsWith("/tasks") && p.length === 1) {
     if (q.get("role") && q.get("role") !== role && role !== "admin") fail("you can only see your own role's queue", 403);
@@ -579,13 +579,23 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       if (ok) e.status = "billed";
     }
     save(db);
-    return db.claims.filter((c) => !c.superseded_at).map((c) => { const e = enc(c.encounter_id); return { ...c, waiting_for_amendment: unsigned(c), first_name: e.first_name, last_name: e.last_name, date_of_service: e.date_of_service }; });
+    return db.claims.filter((c) => !c.superseded_at).map((c) => { const e = enc(c.encounter_id); return { ...c, waiting_for_confirmation: unsigned(c), first_name: e.first_name, last_name: e.last_name, date_of_service: e.date_of_service }; });
   }
   if (p[0] === "claims") {
-    need(role, "biller", "admin");
+    need(role, ...(p.length === 2 ? ["biller", "admin", "provider"] : p[2] === "answer" ? ["provider"] : ["biller", "admin"]));
     const c = db.claims.find((x) => x.claim_id === p[1]) ?? fail("claim not found", 404);
-    if (p.length === 2) return { ...c, auth_on_file: null, versions: db.claims.filter((x) => x.encounter_id === c.encounter_id).reverse() };
+    const closeTasks = () => db.tasks.filter((t) => t.encounter_id === c.encounter_id && t.status === "open" && (t.kind === "claim-review" || t.title === ASK)).forEach((t) => Object.assign(t, { status: "done", done_at: now() }));
+    if (p.length === 2) return { ...c, waiting_for_confirmation: unsigned(c), payer_processed: db.claims.some((x) => x.encounter_id === c.encounter_id && x.paid_amount != null), auth_on_file: null, versions: db.claims.filter((x) => x.encounter_id === c.encounter_id).reverse() };
     if (c.superseded_at) fail("this claim was already replaced by a corrected one; reload the list", 409);
+    if (p[2] === "answer") {
+      const pid = enc(c.encounter_id).patient_id, codes = unsigned(c);
+      if (c.clearinghouse_status !== "review" || !codes.length) fail("this claim changed or no longer waits for these codes; reload it", 409);
+      if (body.supported) db.notes.push({ note_id: uid(), encounter_id: c.encounter_id, kind: "amendment", created_at: now(), content: { text: body.text, billing_codes: codes },
+        version: Math.max(0, ...db.notes.filter((n) => n.encounter_id === c.encounter_id).map((n) => n.version)) + 1 });
+      closeTasks();
+      task(db, pid, c.encounter_id, "claim-review", `Physician ${body.supported ? "confirmed" : "did NOT support"} ${codes.join(", ")}`, null, "biller", null, body.text);
+      return done({ supported: body.supported });
+    }
     if (p[2] === "correct") {   // as backend/app/claims.py, with the demo's shorter code checks
       if (!["review", "rejected", "error", "denied", "paid"].includes(c.clearinghouse_status)) fail(`a claim that is ${c.clearinghouse_status} cannot be corrected yet`, 409);
       const problems = check({ visit_code: body.cpt_codes[0], procedures: body.cpt_codes, diagnostics: [], icd10_codes: body.icd10_codes, ncci_flags: [] });
@@ -599,16 +609,16 @@ export async function demoApi(path: string, method: string, body: any, auth: str
         created_at: now(), created: Date.now(), environment: "test", coding_version: c.coding_version };
       c.superseded_at = now(); db.claims.unshift(n);
       const pid = enc(c.encounter_id).patient_id, waiting = unsigned(n);
-      db.tasks.filter((t) => t.encounter_id === c.encounter_id && t.status === "open" && (t.kind === "claim-review" || t.title === ASK)).forEach((t) => Object.assign(t, { status: "done", done_at: now() }));
+      closeTasks();
       task(db, pid, c.encounter_id, "claim-review", "Approve corrected claim", null, "biller");
-      if (waiting.length) task(db, pid, c.encounter_id, "clinical", ASK, null, "provider", null, `The corrected claim bills ${waiting.join(", ")}, which the signed note's codes do not include. If the visit supports it, amend the note and name the code(s) exactly. If not, close this and tell billing. Biller's reason: ${body.reason}`);
-      return done({ ...n, waiting_for_amendment: waiting });
+      if (waiting.length) task(db, pid, c.encounter_id, "clinical", ASK, null, "provider", null, `The corrected claim bills ${waiting.join(", ")}, which the signed note's codes do not include. Answer whether the visit supports it. Biller's reason: ${body.reason}`);
+      return done({ ...n, waiting_for_confirmation: waiting });
     }
     if (p[2] === "approve") {
       if (c.clearinghouse_status !== "review") fail("claim not waiting for review", 409);
       if (unsigned(c).length) fail(`waiting for the physician: ${unsigned(c).join(", ")} is not in the signed note's codes`, 409);
       Object.assign(c, { clearinghouse_status: "queued", approved_by: me.sub, created: Date.now() });
-      db.tasks.filter((t) => t.encounter_id === c.encounter_id && t.status === "open" && (t.kind === "claim-review" || t.title === ASK)).forEach((t) => Object.assign(t, { status: "done", done_at: now() }));
+      closeTasks();
     } else if (p[2] === "remit") {
       if (c.clearinghouse_status !== "accepted") fail("only an accepted claim can be paid or denied", 409);
       const t = Number(c.total_charges), pr = Math.min(40, t), paid = Math.max(0, Math.round((t * 0.8 - pr) * 100) / 100);

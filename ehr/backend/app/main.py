@@ -1077,10 +1077,14 @@ def amend(encounter_id: UUID, body: AmendIn, user=Depends(auth.require_role("pro
         raise HTTPException(404, "encounter not found")
     if e["status"] not in ("signed", "billed") or str(e["provider_id"]) != user["sub"]:
         raise HTTPException(409, "only the signing provider can amend a signed note")
+    return _amendment(conn, user, encounter_id, {"text": body.text})
+
+
+def _amendment(conn, user, encounter_id, content):
     return conn.execute(
         "INSERT INTO notes (clinic_id, encounter_id, version, kind, content, created_by) SELECT current_clinic(), %s, "
         "coalesce(max(version), 0) + 1, 'amendment', %s, %s FROM notes WHERE encounter_id = %s RETURNING *",
-        (encounter_id, Jsonb({"text": body.text}), user["sub"], encounter_id)).fetchone()
+        (encounter_id, Jsonb(content), user["sub"], encounter_id)).fetchone()
 
 
 # ---------- work queues ----------
@@ -1117,12 +1121,12 @@ def task_done(task_id: UUID, body: TaskDone | None = None, user=Depends(auth.cur
 @app.post("/claims/{claim_id}/approve", dependencies=[Depends(auth.require_role("biller", "admin"))])
 def approve_claim(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.current_user), conn=conn_for):
     """Biller clears a claim from the review queue; it then goes to the clearinghouse like a clean one. A corrected
-    claim with codes the physician never signed waits until an amendment of the note names them (claims.py)."""
+    claim with codes the physician never signed waits until they confirm them in an amendment (claims.py)."""
     c = conn.execute("SELECT * FROM billing_claims WHERE claim_id = %s FOR UPDATE", (claim_id,)).fetchone()
     waiting = claims_mod.unsigned_codes(conn, c) if c else []
     if waiting:
         raise HTTPException(409, f"waiting for the physician: {', '.join(waiting)} is not in the signed note's codes; the "
-                                 "claim can go once an amendment names it, or correct the claim again without it")
+                                 "claim can go once they confirm it, or correct the claim again without it")
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', approved_by = %s, "
                      "next_attempt_at = now() WHERE claim_id = %s AND clearinghouse_status = 'review' AND superseded_at IS NULL "
                      "RETURNING *", (user["sub"], claim_id)).fetchone()
@@ -1189,7 +1193,7 @@ def claims(conn=conn_for):
                         "JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
                         "WHERE b.superseded_at IS NULL ORDER BY b.created_at DESC LIMIT 200").fetchall()
     for r in rows:
-        r["waiting_for_amendment"] = claims_mod.unsigned_codes(conn, r) if r["clearinghouse_status"] == "review" else []
+        r["waiting_for_confirmation"] = claims_mod.unsigned_codes(conn, r) if r["clearinghouse_status"] == "review" else []
     return audit.read(conn, "billing_claims", rows, "claim_id")
 
 

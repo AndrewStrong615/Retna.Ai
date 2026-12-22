@@ -1,5 +1,5 @@
 """Correcting a claim after signing (app/claims.py, migration 017): the corrected claim is a new row, the old one and the
-signed note never change, the 837 says what it replaces, and codes the physician never signed wait for an amendment.
+signed note never change, the 837 says what it replaces, and codes the physician never signed wait for their confirmation.
 Synthetic patients, stub clearinghouse, real PostgreSQL."""
 import threading
 
@@ -61,7 +61,7 @@ def test_a_rejected_claim_is_corrected_and_sent_as_a_new_original(env, h, tmp_pa
     assert r.status_code == 201, r.text
     new = r.json()
     assert new["clearinghouse_status"] == "review" and new["replaces_claim_id"] == str(old["claim_id"])
-    assert (new["frequency_code"], new["original_ref"], new["waiting_for_amendment"]) == ("1", None, [])
+    assert (new["frequency_code"], new["original_ref"], new["waiting_for_confirmation"]) == ("1", None, [])
     # nothing is sent until a person approves it; the old row differs only by the time it was replaced
     assert worker.process(new["clinic_id"], new["claim_id"], CountingHouse(tmp_path)) is None
     kept = claim_row(env, old["claim_id"])
@@ -110,6 +110,13 @@ def test_an_authorization_for_the_other_eye_is_not_offered(env, h):
     c.post(f"/patients/{pid}/prior-auths", headers=h["biller"], json={"cpt_code": "67028", "drug": "Avastin", "eye": "OD"})
     claim = sign(c, h, eid, body).json()["claim"]
     assert claim["prior_auth_number"] is None
+    from app.claims import auth_on_file
+    with psycopg.connect(env["owner"], row_factory=psycopg.rows.dict_row) as conn:
+        found = {m: auth_on_file(conn, pid, "2026-12-22", [code("67028", [m])]) for m in ("RT", "LT", "50")}
+    assert found["RT"] and not found["LT"] and not found["50"]                # one eye's authorization is not for both
+    owner_rows(env, "UPDATE billing_claims SET clearinghouse_status = 'review' WHERE claim_id = %s RETURNING 1", claim["claim_id"])
+    new = correct(env, h, claim["claim_id"], **body_of(claim, prior_auth_number=found["RT"])).json()
+    assert any("not the one on file" in r for r in new["review_reasons"])
     assert c.get(f"/claims/{claim['claim_id']}", headers=h["biller"]).json()["auth_on_file"] is None
 
 
@@ -148,7 +155,32 @@ def test_a_failed_claim_needs_the_clearinghouse_checked_first(env, h, tmp_path):
     cid = finish(env, h, claim, tmp_path, to="error")["claim_id"]
     r = correct(env, h, cid, **body_of(claim))
     assert r.status_code == 422 and "may have been received" in r.text
-    assert correct(env, h, cid, **body_of(claim, not_on_file=True)).json()["frequency_code"] == "1"
+    v2 = correct(env, h, cid, **body_of(claim, payer_claim_number="WRONG1")).json()
+    assert v2["original_ref"] == "WRONG1"                                     # a mistyped number can be taken back
+    assert correct(env, h, v2["claim_id"], **body_of(claim)).status_code == 422
+    v3 = correct(env, h, v2["claim_id"], **body_of(claim, not_on_file=True)).json()
+    assert (v3["frequency_code"], v3["original_ref"]) == ("1", None)
+
+
+def test_a_failed_replacement_is_checked_too(env, h, tmp_path):
+    """Naming the ORIGINAL claim again does not say whether the failed replacement was received."""
+    _, claim = clean_claim(env, h)
+    old = finish(env, h, claim, tmp_path, to="paid")
+    new = correct(env, h, old["claim_id"], **body_of(claim)).json()
+    assert approve(env, h, new["claim_id"]).status_code == 200
+    cid = finish(env, h, new, tmp_path, to="error")["claim_id"]
+    assert correct(env, h, cid, **body_of(claim, payer_claim_number=old["payer_claim_number"])).status_code == 422
+    third = correct(env, h, cid, **body_of(claim, not_on_file=True)).json()
+    assert third["original_ref"] == old["payer_claim_number"]                 # the paid claim is still what it replaces
+
+
+def test_a_claim_denied_and_resent_before_017_still_needs_the_payers_number(env, h, tmp_path):
+    _, claim = clean_claim(env, h)
+    cid = finish(env, h, claim, tmp_path, to="rejected")["claim_id"]
+    owner_rows(env, "UPDATE billing_claims SET paid_amount = 0 WHERE claim_id = %s RETURNING 1", cid)   # all the old resubmit left
+    r = correct(env, h, cid, **body_of(claim))
+    assert r.status_code == 422 and "payer's claim number" in r.text
+    assert env["client"].get(f"/claims/{cid}", headers=h["biller"]).json()["payer_processed"] is True
 
 
 def test_codes_the_physician_never_signed_wait_for_an_amendment(env, h):
@@ -160,28 +192,34 @@ def test_codes_the_physician_never_signed_wait_for_an_amendment(env, h):
     lines = [{**l, "modifiers": ["RT"]} if l["code"] == "67028" else l for l in claim["cpt_codes"]]   # the other eye
     new = correct(env, h, claim["claim_id"], **body_of(claim, cpt_codes=lines)).json()
     cid = new["claim_id"]
-    assert new["waiting_for_amendment"] == ["67028-RT"]
+    assert new["waiting_for_confirmation"] == ["67028-RT"]
     r = approve(env, h, cid)
     assert r.status_code == 409 and "67028-RT" in r.text and claim_row(env, cid)["clearinghouse_status"] == "review"
     t = owner_rows(env, "SELECT * FROM tasks WHERE encounter_id = %s AND role = 'provider' AND status = 'open'", eid)
     assert len(t) == 1 and "67028-RT" in t[0]["detail"]
     row = next(x for x in c.get("/claims", headers=h["biller"]).json() if x["claim_id"] == cid)
-    assert row["waiting_for_amendment"] == ["67028-RT"]
-    amend = lambda text: c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": text})
-    assert amend("Patient called. 67028-LT was correct as written, see also H35.3211.").status_code == 201
-    assert approve(env, h, cid).status_code == 409                            # does not name 67028-RT
-    assert amend("Correction: the injection was in the right eye, 67028-RT.").status_code == 201
+    assert row["waiting_for_confirmation"] == ["67028-RT"]
+    # words in a free-text amendment never count, whatever they say
+    assert c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "Do not bill 67028-RT."}).status_code == 201
+    assert approve(env, h, cid).status_code == 409
+    say = lambda who="provider", **b: c.post(f"/claims/{cid}/answer", headers=h[who], json={
+        "supported": True, "codes": ["67028-RT"], "text": "The injection was in the right eye.", **b})
+    assert say("biller").status_code == 403 and say("admin").status_code == 403
+    assert say(codes=["67028-LT"]).status_code == 409                         # not the codes that wait
+    before = owner_rows(env, "SELECT * FROM notes WHERE encounter_id = %s ORDER BY version", eid)
+    assert say(supported=False, text="No, left eye.").status_code == 201      # no: the biller hears it, the note is untouched
+    assert owner_rows(env, "SELECT * FROM notes WHERE encounter_id = %s ORDER BY version", eid) == before
+    assert approve(env, h, cid).status_code == 409
+    told = owner_rows(env, "SELECT title, detail FROM tasks WHERE encounter_id = %s AND status = 'open' AND kind = 'claim-review'", eid)
+    assert len(told) == 1 and "did NOT support 67028-RT" in told[0]["title"] and "No, left eye." in told[0]["detail"]
+    assert say().status_code == 201
+    after = owner_rows(env, "SELECT * FROM notes WHERE encounter_id = %s ORDER BY version", eid)
+    assert after[:-1] == before and after[-1]["kind"] == "amendment" and after[-1]["content"]["billing_codes"] == ["67028-RT"]
+    assert say().status_code == 409                                           # answered already
+    assert claim_row(env, cid)["clearinghouse_status"] == "review"            # confirming sends nothing
     assert approve(env, h, cid).status_code == 200
     assert not owner_rows(env, "SELECT 1 FROM tasks WHERE encounter_id = %s AND status = 'open' AND role IN ('biller', 'provider') "
                                "AND kind IN ('clinical', 'claim-review')", eid)
-
-
-@pytest.mark.parametrize("text, key, found", [
-    ("bill 92012", "92012", True), ("bill 192012", "92012", False), ("H35.3211", "H35.32", False), ("H25.12.", "H25.12", True),
-    ("67028 LT", "67028-LT", True), ("67028-lt", "67028-LT", True), ("67028", "67028-LT", False), ("67028-RT", "67028-LT", False)])
-def test_an_amendment_must_name_the_exact_code(text, key, found):
-    from app.claims import _names
-    assert _names(text, key) is found
 
 
 def test_dropping_or_repeating_lines(env, h):
@@ -191,9 +229,15 @@ def test_dropping_or_repeating_lines(env, h):
     owner_rows(env, "UPDATE billing_claims SET clearinghouse_status = 'review' WHERE claim_id = %s RETURNING 1", claim["claim_id"])
     inj = next(l for l in claim["cpt_codes"] if l["code"] == "67028")
     new = correct(env, h, claim["claim_id"], **body_of(claim, cpt_codes=[inj])).json()    # the visit is bundled: procedure only
-    assert float(new["total_charges"]) == 110 and new["waiting_for_amendment"] == []
+    assert float(new["total_charges"]) == 110 and new["waiting_for_confirmation"] == []
     twice = correct(env, h, new["claim_id"], **body_of(claim, cpt_codes=[inj, inj])).json()
-    assert twice["waiting_for_amendment"] == ["67028-LT"]                     # signed once, billed twice
+    assert twice["waiting_for_confirmation"] == ["67028-LT"]                     # signed once, billed twice
+    assert c.post(f"/claims/{twice['claim_id']}/answer", headers=h["provider"], json={
+        "supported": True, "codes": ["67028-LT"], "text": "Two injections."}).status_code == 201
+    five = correct(env, h, twice["claim_id"], **body_of(claim, cpt_codes=[inj] * 5)).json()
+    assert five["waiting_for_confirmation"] == ["67028-LT"] * 3               # two were confirmed, not five
+    lid = correct(env, h, five["claim_id"], **body_of(claim, cpt_codes=[code("67820", ["E3"])])).json()
+    assert lid["waiting_for_confirmation"] == ["67820-E3"]                    # the eyelid is part of the code
 
 
 def test_bad_corrections_change_nothing(env, h, tmp_path):

@@ -516,8 +516,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Claim corrections (migration 017, 2026-12-22; audit C-2): `app/claims.py` `GET /claims/{id}` (all versions) and `POST
   /claims/{id}/correct` = a NEW claim row (`replaces_claim_id`, reason, always 'review'); the old row gets `superseded_at`
   and is frozen by trigger; one LIVE claim per encounter (partial unique index). Payer processed the old one -> CLM05-3 7 +
-  REF*F8, else original; REF*G1 prior auth. Codes/sides beyond the first (signed) claim need an amendment naming them
-  before approval (`unsigned_codes`, provider task). `/resubmit` = unchanged resend, rejected/error only.
+  REF*F8, else original; REF*G1 prior auth. Codes/sides beyond the first (signed) claim need the physician's yes before
+  approval (`unsigned_codes`; provider task -> `POST /claims/{id}/answer` = amendment with `billing_codes`, free text never counts). `/resubmit` = unchanged resend, rejected/error only.
   `tests/test_claim_corrections.py`, `ehr/web/e2e/claims_real.js`.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
