@@ -106,6 +106,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   check(await box(page, nR).inputValue() === 'typed before dictating', 'typed words stay when the dictated ones arrive');
   await page.locator('[data-testid=exam] textarea[aria-label*="Macula"][aria-label*="OS"], [data-testid=exam] input[aria-label*="Macula"][aria-label*="OS"]').first().fill('dry, no fluid');
   await page.waitForFunction((x) => document.querySelector(`[data-study="${x}"] textarea`)?.value === '', nL);
+  await card(page, nL).getByText('The macula finding was changed after dictating').waitFor();   // the box is also empty for a moment while the words load again
   check(/The macula finding was changed after dictating/.test(await card(page, nL).innerText()), 'the finding was corrected in the note: the old dictated words are no longer filled in');
   // the technician adds a picture while the physician is reading
   await box(page, nL).fill('Dry, no fluid (typed)');
@@ -125,8 +126,10 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await page.route('**/api/imaging/content/**', (x) => x.abort());
   await page.goto(`${WEB}/visit?id=${E3}`); await card(page, qR).waitFor();
   await box(page, qR).fill('Dry');
+  const noPic = card(page, qR).getByText('This picture could not be loaded.');
+  await noPic.nth(1).waitFor();   // each of the two pictures gives up in its own time
   await page.getByText('A picture could not be loaded').waitFor();
-  check(await save(page).isDisabled() && await card(page, qR).getByText('This picture could not be loaded.').count() === 2, 'words but no picture on the screen: it says so, and the button stays off');
+  check(await save(page).isDisabled() && await noPic.count() === 2, 'words but no picture on the screen: it says so, and the button stays off');
   await page.unroute('**/api/imaging/content/**');
   for (let k = 0; k < 2; k++) await card(page, qR).getByRole('button', { name: 'Try again' }).first().click();
   await pictures(page, qR);
@@ -137,6 +140,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await api(`/imaging/${qR}/instances?eye=OD`, { token: tech, raw: picture(311) });
   await back(page);
   await card(page, qR).getByText('changed while you were reading').waitFor();
+  await card(page, qR).getByTestId('scan-today').locator('img').nth(1).waitFor();   // the new picture's link is fetched after the list
   check(await card(page, qR).getByTestId('scan-today').locator('img').count() === 2 && await save(page).isDisabled() && await box(page, qR).inputValue() === 'Dry', 'a picture came in and the page refreshed by itself: the words wait until the new picture was looked at');
   await pictures(page, qR); await page.click('button:has-text("I looked at the new pictures")');
   check(!(await save(page).isDisabled()), 'and can be saved after that');

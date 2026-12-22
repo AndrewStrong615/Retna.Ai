@@ -44,6 +44,7 @@ export default function Intake() {
     setV((cur) => Object.fromEntries(Object.entries(now).map(([k, x]) => [k, (cur[k] ?? "") === (was[k] ?? "") ? x : cur[k]])));
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => void (id && load()), [id]);
+  useEffect(() => { if (enc && location.hash === "#images") document.getElementById("images")?.scrollIntoView(); }, [!!enc]);   // "Add scans" on the visit
 
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);   // the "Add images" form is open
@@ -169,7 +170,7 @@ export default function Intake() {
         <ChartLists pid={enc.patient_id} lists={enc.context} onChange={() => load()} onTyping={setAdding} />
       </div>
       </fieldset>
-      <div className="box" style={{ marginTop: 16 }}><ImagingPanel pid={enc.patient_id} encounterId={enc.encounter_id} visitDay={String(enc.date_of_service).slice(0, 10)} compact canUpload={!locked && role() !== "admin"} onForm={setUploading} /></div>
+      <div className="box" id="images" style={{ marginTop: 16 }}><ImagingPanel pid={enc.patient_id} encounterId={enc.encounter_id} visitDay={String(enc.date_of_service).slice(0, 10)} compact canUpload={!locked && role() !== "admin"} onForm={setUploading} /></div>
     </Shell>
   );
 }

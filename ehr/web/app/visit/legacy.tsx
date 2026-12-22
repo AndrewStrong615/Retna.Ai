@@ -22,6 +22,7 @@ import { saidNone } from "@/components/ChartLists";
 import { ImagingPanel } from "@/components/Imaging";
 import { CancelledView, CancelVisit, CLOSED } from "@/components/CancelVisit";
 import * as keys from "@/lib/keys";
+import { WORKSPACE_ENABLED } from "@/lib/encounter/flag";
 
 const EXAM: [string, string, string][] = [
   ["lids", "Lids", "Anterior"], ["conjunctiva", "Conjunctiva", "Anterior"], ["cornea", "Cornea", "Anterior"],
@@ -448,7 +449,8 @@ export default function Visit() {
   const signedNote = [...(enc.notes ?? [])].reverse().find((n: any) => n.kind === "signed");
 
   return (
-    <Shell wide crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b><span aria-hidden="true">›</span><span>Visit note</span></>}>
+    <Shell wide crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b><span aria-hidden="true">›</span><span>Visit note</span></>}
+      right={WORKSPACE_ENABLED ? <a href={link(`/visit?id=${id}`)} data-testid="to-workspace" onClick={(e) => { if (open && (note ? !synced : !!transcript.trim()) && !confirm("Your latest words or edits are not saved yet. Leave and lose them?")) e.preventDefault(); }}>Use the new visit screen</a> : undefined}>
       {/* A. Patient header: identity, status, allergies, alerts, technician measurements */}
       <div className="card banner">
         <div className="row between">

@@ -1,6 +1,7 @@
 // Real-stack end-to-end check of the recall checkboxes on the visit screen (MASTER_ROADMAP.md C-1, Phase 0.1).
 // Unlike e2e/demo.js (the static demo with a fake backend in the browser), this drives the real Next.js server
 // (`next start`, not the demo build), which forwards /api/* to FastAPI on PostgreSQL. Run it with e2e/real_stack.sh.
+// Works on both visit screens (e2e/visit.js). On the new one the tick boxes stand beside the follow-up field, so the note is made first.
 // Synthetic patient only. Checks:
 //  1. a visit opened from a recall-booked appointment pre-ticks THAT recall, and only that one;
 //  2. the physician can untick it;
@@ -34,6 +35,7 @@ const recallRow = (id) => sql(`SELECT * FROM recalls WHERE recall_id = ${lit(id)
 
 // ---- TOTP: e2e/totp.js (each code is accepted once, so every sign-in waits for an unused step) ----
 const { freshCode } = require('./totp');
+const { visitScreen } = require('./visit');
 const secrets = {};   // email -> TOTP secret, kept from the first (enrolling) sign-in
 
 // ---- the API, through the same Next.js server the browser uses (/api/* -> FastAPI) ----
@@ -101,16 +103,36 @@ async function bookAndCheckIn(desk, recallId) {
     // its text names the same reason.
     const boxFor = async (rid) => {
       const want = sql(`SELECT recall_id, reason FROM recalls WHERE patient_id = ${lit(p.patient_id)} AND status IN ('due', 'scheduled') ORDER BY due_on`);
-      const rows = page.locator('aside .item').filter({ has: page.locator('input[type=checkbox]') });
+      const rows = page.locator(isNew ? '[data-testid=note] .recalls label' : 'aside .item').filter({ has: page.locator('input[type=checkbox]') });
+      await rows.first().waitFor();
       check(await rows.count() === want.length, `follow-up list shows the ${want.length} open recalls`);
       const i = want.findIndex((r) => r.recall_id === rid);
       check(i >= 0 && (await rows.nth(i).innerText()).includes(want[i].reason), `row ${i + 1} is recall "${want[i] && want[i].reason}"`);
       return rows.nth(i).locator('input[type=checkbox]');
     };
-    async function dictateAndSign() {
-      await page.fill('textarea[aria-label="Dictation"]', 'Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: return 1 year.');
-      await page.click('button:has-text("Done: structure note")');
-      await page.waitForSelector('text=Draft note');
+    let isNew = false;
+    async function openVisit(E) {   // up to the tick boxes; on the way, both screens name the open follow-ups before anything is dictated
+      await page.goto(`${WEB}/visit?id=${E}`);
+      isNew = await visitScreen(page) === 'workspace';
+      if (!isNew) return void await page.waitForSelector('text=Follow-ups due');
+      const before = await page.innerText('[data-testid=context]');
+      check(open.every((r) => before.includes(r.reason)), 'new screen: the open follow-ups are listed before there is a note');
+      await dictate();
+    }
+    async function dictate() {
+      await page.fill(isNew ? '#tx' : 'textarea[aria-label="Dictation"]', 'Lens OS 2+ NS. Cornea OD clear. Assessment: cataract OS. Plan: return 1 year.');
+      await page.click(isNew ? '[data-testid=structure]' : 'button:has-text("Done: structure note")');
+      await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note');
+    }
+    async function sign() {
+      if (isNew) {
+        const ready = page.locator('[data-testid=review-sign]:not([disabled])'), item = page.locator('[data-testid=confirm-item]:not([disabled])').first();
+        for (let i = 0; i < 40 && !(await ready.count()); i++) { await item.click({ timeout: 500 }).catch(() => {}); await page.waitForTimeout(200); }   // each open question by its own button
+        await ready.click();
+        await page.click('[data-testid=confirm-sign]');
+        return void await page.waitForSelector('[data-testid=signed-banner]');
+      }
+      await dictate();
       for (const a of await page.locator('.alert input[type=checkbox]').all()) if (!(await a.isChecked())) await a.check();
       await page.click('button:has-text("Review & Sign")');
       await page.waitForSelector('text=Signed. Your active time');
@@ -123,15 +145,14 @@ async function bookAndCheckIn(desk, recallId) {
     const afterBookA = recallRow(A);
     check(afterBookA.status === 'scheduled' && afterBookA.fulfilled_by_encounter === null, 'booking A only schedules it');
     const auditA1 = audit(A).length, auditB1 = audit(B).length;
-    await page.goto(`${WEB}/visit?id=${enc1}`);
-    await page.waitForSelector('text=Follow-ups due');
+    await openVisit(enc1);
     const a1 = await boxFor(A), b1 = await boxFor(B);
     check(await a1.isChecked(), 'visit 1: recall A (booked for this visit) is pre-ticked');
     check(!(await b1.isChecked()), 'visit 1: recall B (not booked) is not ticked');
     await page.screenshot({ path: `${SHOTS}/1_preticked.png`, fullPage: true });
     await a1.uncheck();
     check(!(await a1.isChecked()), 'visit 1: the physician can untick A');
-    await dictateAndSign();
+    await sign();
     check(signBodies.length === 1 && same(signBodies[0].fulfilled_recalls, []), 'visit 1: sign request sent fulfilled_recalls = []');
     check(same(recallRow(A), { ...afterBookA, status: 'due' }), 'visit 1: A left open goes back to the follow-up list (due), every other column unchanged');
     check(same(recallRow(B), beforeB0), 'visit 1: B unchanged in PostgreSQL (still due, every column)');
@@ -145,12 +166,11 @@ async function bookAndCheckIn(desk, recallId) {
     const enc2 = await bookAndCheckIn(desk, B);
     const beforeA2 = recallRow(A);
     const auditA2 = audit(A).length, auditB2 = audit(B).length;
-    await page.goto(`${WEB}/visit?id=${enc2}`);
-    await page.waitForSelector('text=Follow-ups due');
+    await openVisit(enc2);
     const a2 = await boxFor(A), b2 = await boxFor(B);
     check(await b2.isChecked(), 'visit 2: recall B (booked for this visit) is pre-ticked');
     check(!(await a2.isChecked()), 'visit 2: recall A (booked for visit 1) is not ticked');
-    await dictateAndSign();
+    await sign();
     check(signBodies.length === 2 && same(signBodies[1].fulfilled_recalls, [B]), 'visit 2: sign request sent fulfilled_recalls = [B]');
     const doneB = recallRow(B);
     check(doneB.status === 'done' && doneB.fulfilled_by_encounter === enc2 && doneB.done_by === providerId && doneB.done_at,

@@ -5,7 +5,8 @@
 #   EHR browser e2e  the browser run of that build (one patient's day, with the safety failure cases), then the physician
 #                    workspace of the demo (demo_*.js, a second build with the workspace switched on)
 #   EHR real stack (…)  the production web server (`next start`) against FastAPI + Postgres, split into groups that run at the
-#                    same time, each with its own database (`matrix` below). EHR real-stack e2e = all groups passed.
+#                    same time, each with its own database (`matrix` below). EHR real-stack e2e = all groups passed. Every group
+#                    builds the new visit screen, except "old visit screen" (the scripts that open a visit, on the classic one).
 #                    A new e2e script must be named here: the web job fails while one is in no group.
 # To block merging on failures, make the three required status checks on the default branch (repo admin, once):
 # Settings -> Branches -> branch protection rule (or a ruleset) -> Require status checks -> add all three names.
@@ -92,14 +93,14 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: ehr/web/package-lock.json }
       - name: Every browser script is in a group below (totp.js is a helper, encounter_ux.js only measures)
         run: |
-          for f in $(ls e2e | grep -E '\.m?js$' | grep -vE '^(totp|encounter_ux)\.js$'); do
+          for f in $(ls e2e | grep -E '\.m?js$' | grep -vE '^(totp|visit|encounter_ux)\.js$'); do
             grep -vE '^ *#' ../../.github/workflows/ehr-ci.yml | grep -qw -- "$f" || { echo "e2e/$f is not run by ehr-ci.yml"; bad=1; }; done; exit ${bad:-0}
       - run: npm ci
       - run: npx tsc --noEmit
       - run: node --experimental-transform-types e2e/ambient_units.mjs     # speaker labels, lost words, eyes: no browser needed
       - run: node --experimental-transform-types e2e/readiness_unit.mjs    # when the sign button may be pressed
       - run: node --experimental-transform-types e2e/scans_unit.mjs        # what stands in the read box of a scan
-      - run: npm run build
+      - run: NEXT_PUBLIC_ENCOUNTER_WORKSPACE=0 npm run build
       - run: mv out /tmp/demo && rm -rf .next && NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 npm run build && mv out /tmp/demo-workspace
       - uses: actions/upload-artifact@v4
         with: { name: demo-site, path: "/tmp/demo*", retention-days: 3 }
@@ -142,14 +143,14 @@ jobs:
           - { group: refresh, scripts: refresh_real.js refresh_recovery_real.js }
           - { group: front desk and money, scripts: recalls_real.js followups_real.js tasks_real.js unsigned_real.js intake_real.js arrivals_real.js claims_real.js payments_real.js }
           - { group: records, scripts: imaging_real.js privacy_real.js access_real.js }
-          # the physician workspace is switched on for these test builds only
-          - { group: workspace, workspace: '1', scripts: encounter_real.js scans_real.js }
-          - { group: workspace signing, workspace: '1', scripts: encounter_readiness_real.js encounter_a11y.js nextcard_real.js worklist_race_real.js }
-          - { group: workspace drafts, workspace: '1', scripts: encounter_combined.js }
-          # so is the listening mode: the real API, then a server that has it off, then the page's own stand-in
-          - { group: listening, workspace: '1', ambient: '1', api: '1', scripts: ambient_stack_real.js chart_real.js treatments_real.js }
-          - { group: listening off, workspace: '1', ambient: '1', scripts: ambient_http_contract.js }
-          - { group: listening screen, workspace: '1', ambient: '1', adapter: test-mock, scripts: ambient_real.js }
+          - { group: old visit screen, screen: old, scripts: recalls_real.js imaging_real.js lost_answer_real.js unsigned_real.js arrivals_real.js privacy_real.js access_real.js encounter_real.js }
+          - { group: workspace, scripts: encounter_real.js scans_real.js }
+          - { group: workspace signing, scripts: encounter_readiness_real.js encounter_a11y.js nextcard_real.js worklist_race_real.js }
+          - { group: workspace drafts, scripts: encounter_combined.js }
+          # the listening mode is switched on for these test builds only: the real API, then a server that has it off, then the page's own stand-in
+          - { group: listening, ambient: '1', api: '1', scripts: ambient_stack_real.js chart_real.js treatments_real.js }
+          - { group: listening off, ambient: '1', scripts: ambient_http_contract.js }
+          - { group: listening screen, ambient: '1', adapter: test-mock, scripts: ambient_real.js }
     services:
       postgres:
         image: postgres:16
@@ -159,7 +160,7 @@ jobs:
     defaults: { run: { working-directory: ehr/web } }
     env:
       EHR_TEST_ADMIN_URL: postgresql://postgres:postgres@localhost/postgres
-      NEXT_PUBLIC_ENCOUNTER_WORKSPACE: ${{ matrix.workspace }}
+      NEXT_PUBLIC_ENCOUNTER_WORKSPACE: ${{ matrix.screen == 'old' && '0' || '1' }}   # which visit screen (lib/encounter/flag.ts)
       NEXT_PUBLIC_AMBIENT: ${{ matrix.ambient }}
       NEXT_PUBLIC_AMBIENT_ADAPTER: ${{ matrix.adapter }}
       AMBIENT_ENABLED: ${{ matrix.api }}

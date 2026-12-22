@@ -1,7 +1,7 @@
 // Real-stack check of the physician workspace (NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 build): the production Next.js server
 // forwarding /api/* to FastAPI on PostgreSQL, synthetic patients, the mock scribe. Run with e2e/real_stack.sh, built with the flag:
 //   NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1 E2E_REBUILD=1 E2E_SCRIPTS=encounter_real.js bash e2e/real_stack.sh
-// With E2E_EXPECT=legacy (a build WITHOUT the flag) it only checks that the classic visit page is what opens.
+// On a build with NEXT_PUBLIC_ENCOUNTER_WORKSPACE=0 it only checks that the classic visit page is what opens.
 // Dictation by voice cannot run here (the Whisper model is downloaded from huggingface.co, not reachable from CI): the dictation
 // box is typed into instead, and the real microphone path is only checked as far as its failure state.
 const { chromium } = require('playwright');
@@ -83,7 +83,7 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
 (async () => {
   const browser = await chromium.launch();
   const prov = await apiLogin('provider@demo.example');
-  if (process.env.E2E_EXPECT === 'legacy') {
+  if (process.env.NEXT_PUBLIC_ENCOUNTER_WORKSPACE === '0') {
     const desk = await apiLogin('frontdesk@demo.example');
     const P = await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Flag', last_name: 'Off' + crypto.randomBytes(3).toString('hex'), dob: '1960-01-01' } });
     const e = await api('/encounters', { token: prov, body: { patient_id: P.patient_id } });
@@ -91,7 +91,7 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
     await page.goto(`${WEB}/visit?id=${e.encounter_id}`); await page.waitForSelector('.card.banner');
     check(await page.locator('[data-testid=workspace]').count() === 0 && await page.locator('text=Start dictation').count() === 1, 'flag OFF: the classic visit page opens, the workspace code path is not used');
     await page.goto(`${WEB}/visit?id=${e.encounter_id}&view=workspace`); await page.waitForSelector('.card.banner');
-    check(await page.locator('[data-testid=workspace]').count() === 0, 'flag OFF: asking for the workspace in the URL does not turn it on');
+    check(await page.locator('[data-testid=workspace], [data-testid=to-workspace]').count() === 0, 'flag OFF: asking for the workspace in the URL does not turn it on');
     await browser.close(); console.log('ALL OK (flag off)'); return;
   }
   const desk = await apiLogin('frontdesk@demo.example'), tech = await apiLogin('technician@demo.example');
@@ -274,6 +274,9 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   const p4 = await uiLogin(browser, 'provider@demo.example');
   await p4.goto(`${WEB}/visit?id=${E3}&view=classic`); await p4.waitForSelector('.card.banner');
   check(await p4.locator('[data-testid=workspace]').count() === 0 && await p4.locator('text=Full chart').count() === 1 && await p4.locator('.signbar').count() === 1, 'classic view still opens with &view=classic, with its stored draft and Review & Sign');
+  await p4.click('[data-testid=to-workspace]'); await p4.waitForSelector('[data-testid=note]');
+  await p4.click('text=Use the old visit screen'); await p4.waitForSelector('.signbar');
+  check(sql(`SELECT count(*) AS n FROM notes WHERE encounter_id = '${E3}' AND kind = 'ai_draft'`)[0].n == 1 && p4.url().includes(E3), 'one press to the new screen and one press back, the same visit with the same draft');
   await p4.close();
 
 

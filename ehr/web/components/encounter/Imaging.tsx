@@ -12,6 +12,7 @@ import { Modal } from "./Modal";
 import { notCurrent, ScanReads, useScanWords } from "@/components/ScanReads";
 import type { Note } from "@/lib/encounter/model";
 import { useReturn } from "@/lib/useReturn";
+import { CLOSED } from "@/components/CancelVisit";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, studyKey, useLinks } from "@/components/Imaging";
 
 const EYE_ORDER: Record<string, number> = { OD: 0, OS: 1, OU: 2 };
@@ -34,13 +35,14 @@ export function EncounterImaging({ patientId, encounterId, note, editable, trans
     return () => { seq.current++; };
   }, [patientId]);   // eslint-disable-line react-hooks/exhaustive-deps
   const { w, err: werr, load: loadWords, ready } = useScanWords(encounterId, !DEMO && role() === "provider", `${note?.draft_version ?? ""}${editable}${again}`);
-  const stale = notCurrent(w, ready, werr, transcript, !!w && !["signed", "billed", "cancelled"].includes(w.status), wait);
+  const stale = notCurrent(w, ready, werr, transcript, !!w && !CLOSED.includes(w.status), wait);
   const reload = () => Promise.all([load(), loadWords()]);
   useReturn(() => { if (!DEMO) void reload(); });   // the technician may have added a scan meanwhile
   if (DEMO) return <section className="imaging"><h2>Imaging</h2><p className="muted">Imaging needs the real server; it is not part of the browser demo.</p></section>;
   const unread = new Set((w?.studies ?? []).map((s) => s.study_id));      // shown on top, so not a second time in the list
   const treated = editable && note ? [...new Set(note.billing.procedures.flatMap((p) => (p.modifiers ?? []).flatMap((m) => ({ RT: ["OD"], LT: ["OS"], "50": ["OD", "OS"] } as Record<string, string[]>)[m] ?? [])))] : undefined;
-  const studies: any[] = (d?.studies ?? []).filter((s: any) => (s.status !== "removed" || s.instances.some((i: any) => i.status === "withdrawn")) && s.status !== "no_images");
+  // a study whose pictures were all taken away is left out, unless its read at this visit went out of date: the server refuses to sign until that one is closed
+  const studies: any[] = (d?.studies ?? []).filter((s: any) => (s.status !== "removed" || (s.read_status === "outdated" && s.encounter_id === encounterId) || s.instances.some((i: any) => i.status === "withdrawn")) && s.status !== "no_images");
   const imgs = (s: any) => s.instances.filter((i: any) => i.status === "stored");
   const newest = (a: any, b: any) => +new Date(studyKey(b)) - +new Date(studyKey(a));
   // series = same study type + same eye, newest first
@@ -52,7 +54,9 @@ export function EncounterImaging({ patientId, encounterId, note, editable, trans
   const today = studies.filter((s) => s.encounter_id === encounterId).length;
   return (
     <section className="imaging" id="scans" aria-label="Imaging" data-testid="imaging">
-      <div className="sechead"><h2>Imaging</h2><span className="muted small">{d ? `${studies.length} stud${studies.length === 1 ? "y" : "ies"}${today ? ` · ${today} this visit` : ""}` : ""}</span></div>
+      <div className="sechead"><h2>Imaging</h2><span className="muted small">{d ? `${studies.length} stud${studies.length === 1 ? "y" : "ies"}${today ? ` · ${today} this visit` : ""}` : ""}
+        {/* taking pictures is the technician's page; the physician who has no technician opens the same one, in a tab of its own, so nothing here is lost */}
+        {w && !CLOSED.includes(w.status) && <> · <a href={link(`/intake?id=${encounterId}#images`)} target="_blank" rel="noreferrer" data-testid="add-scans">Add scans</a></>}</span></div>
       {err && <p className="bad" role="alert">{err}</p>}
       {werr && <p className="bad" role="alert">Your dictated words could not be loaded for the scans: {werr} <button onClick={() => void loadWords()}>Try again</button></p>}
       {d && w && <ScanReads words={w} studies={d.studies} encounterId={encounterId} live={editable && note ? note.findings : undefined} treated={treated} reload={reload}
@@ -92,7 +96,8 @@ function Study({ s, here, small, open, toggle, imgs, urls, get, action }: { s: a
       {s.read_status === "current" && s.interpretation && <p className="interp"><span className="lbl-inline">{s.read_after_signing ? "Read after signing" : "Read"}</span> {s.interpretation}</p>}
       <div className="sacts">
         {imgs.length > 0 && <button className="link" aria-expanded={open} onClick={toggle}>{open ? "Hide" : "Show"} image{imgs.length > 1 ? "s" : ""}</button>}
-        {imgs.length === 0 && <span className="muted" data-testid="no-image-state">{s.instances.some((i: any) => i.status === "uploading") ? "Upload in progress: not viewable yet." : s.instances.some((i: any) => i.status === "failed") ? "Image unavailable (upload failed)." : s.instances.some((i: any) => i.status === "withdrawn") ? "Image withdrawn: it was filed in error." : "No stored images."}</span>}
+        {imgs.length === 0 && <span className="muted" data-testid="no-image-state">{s.instances.some((i: any) => i.status === "uploading") ? "Upload in progress: not viewable yet." : s.instances.some((i: any) => i.status === "failed") ? "Image unavailable (upload failed)." : s.instances.some((i: any) => i.status === "withdrawn") ? "Image withdrawn: it was filed in error."
+          : s.read_status === "outdated" ? "Its images were taken away after it was read. Open the viewer to close it: the visit cannot be signed before that." : "No stored images."}</span>}
         {action}
         <a href={link(`/imaging?id=${s.study_id}`)} target="_blank" rel="noreferrer">Open viewer</a>
       </div>
