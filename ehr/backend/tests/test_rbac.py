@@ -74,7 +74,7 @@ def test_task_queue_comes_from_identity(day):
     tech = c.get("/tasks?role=technician", headers=h["admin"]).json()             # admin may rebalance
     assert tech and all(t["role"] == "technician" for t in tech)
     tid = tech[0]["task_id"]
-    assert c.post(f"/tasks/{tid}/done", headers=h["frontdesk"], json={}).status_code == 409   # not theirs
+    assert c.post(f"/tasks/{tid}/done", headers=h["frontdesk"], json={"resolution": "ok"}).status_code == 409   # not theirs
     done = c.post(f"/tasks/{tid}/done", headers=h["technician"], json={"resolution": "VF booked for Tuesday"}).json()
     assert done["status"] == "done" and done["resolution"] == "VF booked for Tuesday" and done["done_by"]
     assert c.get("/tasks?status=done", headers=h["technician"]).json()                 # kept, never deleted
@@ -97,7 +97,7 @@ def test_other_clinic_sees_nothing(day):
     theirs = {t["task_id"] for r in ("technician", "frontdesk", "biller")
               for t in c.get(f"/tasks?role={r}", headers=o["admin"]).json()}
     assert mine and not mine & theirs
-    assert all(c.post(f"/tasks/{t}/done", headers=o["admin"], json={}).status_code == 409 for t in mine)
+    assert all(c.post(f"/tasks/{t}/done", headers=o["admin"], json={"resolution": "ok"}).status_code == 409 for t in mine)
     assert all(l["record_id"] not in (eid, pid) for l in c.get("/audit?limit=1000", headers=o["admin"]).json())
 
 

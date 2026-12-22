@@ -565,7 +565,16 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   if (p[0] === "tasks" && p[2] === "done") {
     const t = db.tasks.find((x) => x.task_id === p[1] && x.status === "open" && (x.role === role || role === "admin")) ?? fail("task not found, not yours, or already done", 409);
-    return done(Object.assign(t, { status: "done", done_at: now(), done_by: me.sub, resolution: body?.resolution ?? null }));
+    const what = String(body?.resolution ?? "").trim(), how = body?.outcome ?? "done";
+    if (what.length < 2) fail("say what was done", 422);
+    if (how === "waiting") {
+      if (!body.check_on || body.check_on < ymd(new Date())) fail("choose a day to check again, from today on", 422);
+      return done(Object.assign(t, { due_on: body.check_on, detail: [t.detail, `${ymd(new Date())}: ${what}`].filter(Boolean).join("\n") }));
+    }
+    Object.assign(t, { status: how === "done" ? "done" : "cancelled", done_at: now(), done_by: me.sub, resolution: what });
+    if (how === "not-done" && ["order", "referral", "rx"].includes(t.kind) && role !== "provider")
+      task(db, t.patient_id, t.encounter_id, "clinical", `Not done: ${t.title}`, t.eye, "provider", null, `${what}\nDecide whether the patient needs something else.`);
+    return done(t);
   }
   if (path === "/claims") {
     // The "billing worker" + pretend clearinghouse: a queued claim gets its 999 + 277CA a few seconds later.

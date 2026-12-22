@@ -206,7 +206,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
                 "visit_code": {"code": "92012", "description": "", "modifiers": []}, "procedures": [],
                 "diagnostics": [], "icd10_codes": [], "ncci_flags": []}}},
         ("POST", "/encounters/{encounter_id}/amend"): {"text": "x"},
-        ("POST", "/tasks/{task_id}/done"): {"resolution": "x"},
+        ("POST", "/tasks/{task_id}/done"): {"resolution": "ok"},
         ("POST", "/appointments/{appointment_id}/status"): {"status": "cancelled"},
         ("POST", "/patients/{patient_id}/prior-auths"): {"cpt_code": "67028"},
         ("POST", "/encounters/{encounter_id}/prescriptions"): {"kind": "glasses", "od": {"sph": 0}, "os": {"sph": 0}},

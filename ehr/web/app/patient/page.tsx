@@ -24,26 +24,28 @@ export default function Chart() {
   }
   if (!p) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
 
-  const notesBy = (eid: string) => p.notes.filter((n: any) => n.encounter_id === eid);
+  // The front desk and billers get only their sections (CHART_SECTIONS in main.py): a missing one is left out, never shown as empty.
+  const notesBy = (eid: string) => (p.notes ?? []).filter((n: any) => n.encounter_id === eid);
   const ev: Ev[] = [
-    ...p.appointments.map((a: any) => ({ at: a.starts_at, kind: "appointment", title: <>Appointment · {a.reason ?? ""} <span className="pill">{a.status}</span></> })),
+    ...(p.appointments ?? []).map((a: any) => ({ at: a.starts_at, kind: "appointment", title: <>Appointment · {a.reason ?? ""} <span className="pill">{a.status}</span></> })),
     ...p.encounters.map((e: any) => ({ at: e.signed_at ?? e.created_at, kind: "visit",
       title: <><a href={link(`/visit?id=${e.encounter_id}`)}>Visit {e.date_of_service}</a> <span className="pill">{e.status}</span></>,
       detail: notesBy(e.encounter_id).map((n: any) => <div key={n.note_id} className="muted">{n.kind} v{n.version} · {new Date(n.created_at).toLocaleString()}
         {n.kind === "signed" && n.content.findings?.assessment_text ? ` · ${n.content.findings.assessment_text}` : ""}{n.kind === "amendment" ? ` · ${n.content.text}` : ""}</div>) })),
     ...(p.imaging ?? []).map((i: any) => ({ at: i.study_at ?? i.created_at, kind: "imaging", title: <><a href={link(`/imaging?id=${i.study_id}`)}>{KINDS[i.kind] ?? i.kind}</a> {EYE(i.eye === "unknown" ? "eye unknown" : i.eye)} {i.read_outdated_at ? <span className="chip bad">read out of date: re-review needed</span> : i.interpretation ? `· read: ${i.interpretation}` : i.no_images_reason ? <span className="chip">no images left: closed without a read</span> : <span className="chip warn">not read</span>}</> })),
-    ...p.prescriptions.map((r: any) => ({ at: r.created_at, kind: "glasses Rx", title: <>{r.kind} Rx, expires {r.expires_on}</> })),
-    ...p.claims.map((c: any) => ({ at: c.created_at ?? "", kind: "claim", title: <>Claim ${c.total_charges} <span className="pill">{c.clearinghouse_status}</span> {c.denial_code ?? ""}</> })),
+    ...(p.prescriptions ?? []).map((r: any) => ({ at: r.created_at, kind: "glasses Rx", title: <>{r.kind} Rx, expires {r.expires_on}</> })),
+    ...(p.claims ?? []).map((c: any) => ({ at: c.created_at ?? "", kind: "claim", title: <>Claim ${c.total_charges} <span className="pill">{c.clearinghouse_status}</span> {c.denial_code ?? ""}</> })),
   ].filter((x) => x.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 
   const F: [string, string][] = [["phone", "Phone"], ["email", "Email"], ["address_line", "Address"], ["city", "City"], ["state", "State"], ["zip", "ZIP"],
     ["emergency_contact", "Emergency contact"], ["insurance_payer_id", "Payer ID"], ["insurance_member_id", "Member ID"]];
   // eye pressure over time, from the signed notes (each signed note keeps its findings)
-  const iop = p.notes.filter((n: any) => n.kind === "signed" && (n.content?.findings?.iop_od != null || n.content?.findings?.iop_os != null))
+  const iop = (p.notes ?? []).filter((n: any) => n.kind === "signed" && (n.content?.findings?.iop_od != null || n.content?.findings?.iop_os != null))
     .map((n: any) => ({ at: String(n.created_at), od: Number(n.content.findings.iop_od), os: Number(n.content.findings.iop_os) }))
     .sort((a: any, b: any) => a.at.localeCompare(b.at));
   const age = p.dob ? Math.floor((Date.now() - new Date(p.dob).getTime()) / 3.15576e10) : null;
   const open = p.tasks.filter((t: any) => t.status === "open");
+  const asked = p.tasks.filter((t: any) => t.status !== "open" && t.resolution && ["order", "referral", "rx"].includes(t.kind));
   const ins = p.eligibility?.[0];
   const line = (k: "od" | "os") => {
     const pts = iop.map((x: any, i: number) => [10 + (580 * i) / Math.max(iop.length - 1, 1), 110 - (Math.min(Math.max(x[k], 5), 35) - 5) * 3.3]).filter(([, y]: number[]) => !isNaN(y));
@@ -57,22 +59,22 @@ export default function Chart() {
           <div><h1 className="nm">{p.last_name}, {p.first_name}</h1>
             <div className="meta">{age != null && `${age} y · `}sex {p.sex ?? "U"} · DOB {p.dob}{p.phone ? ` · ${p.phone}` : ""} · ID {String(p.patient_id).slice(0, 8)}</div></div></div>
         <div className="tags">
-          {p.allergies.map((x: any) => <span key={x.allergy_id} className="chip bad">Allergy · {x.substance}{x.reaction ? ` (${x.reaction})` : ""}</span>)}
-          {p.problems.filter((x: any) => x.status === "active").map((x: any) => <span key={x.problem_id} className="chip">{x.description}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.code ? ` · ${x.code}` : ""}</span>)}
-          {p.medications.filter((x: any) => x.status === "active").map((x: any) => <span key={x.med_id} className="chip">{x.name}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.sig ? ` ${x.sig}` : ""}</span>)}
+          {(p.allergies ?? []).map((x: any) => <span key={x.allergy_id} className="chip bad">Allergy · {x.substance}{x.reaction ? ` (${x.reaction})` : ""}</span>)}
+          {(p.problems ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.problem_id} className="chip">{x.description}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.code ? ` · ${x.code}` : ""}</span>)}
+          {(p.medications ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.med_id} className="chip">{x.name}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.sig ? ` ${x.sig}` : ""}</span>)}
         </div>
         {edit ? <div className="box" style={{ marginBottom: 16 }}><h3>Contact and insurance details</h3><div className="grid">{F.map(([k, l]) => <label key={k}>{l}<input value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></label>)}</div>
           <p /><button className="primary" onClick={saveDemo}>Save</button></div>
           : <p className="muted" style={{ margin: "0 0 16px" }}>{F.filter(([k]) => p[k]).map(([k, l]) => `${l}: ${p[k]}`).join(" · ") || "No contact details yet."}</p>}
         <Msg m={msg} />
-        <div className="box" style={{ marginBottom: 16 }}><h3>Eye pressure over time <span className="r"><span className="od">OD</span> blue · <span className="os">OS</span> purple · line at 21</span></h3>
+        {p.notes && <div className="box" style={{ marginBottom: 16 }}><h3>Eye pressure over time <span className="r"><span className="od">OD</span> blue · <span className="os">OS</span> purple · line at 21</span></h3>
           {iop.length < 2 ? <p className="muted" style={{ margin: 0 }}>{iop.length ? `One signed pressure so far: OD ${iop[0].od} / OS ${iop[0].os} mmHg (${day(iop[0].at)}).` : "No signed pressures yet."} The trend appears after the second signed visit.</p> : <>
             <svg width="100%" height="120" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label={`Eye pressure: ${iop.map((x: any) => `${day(x.at)} OD ${x.od} OS ${x.os}`).join("; ")}`}>
               <line x1="0" y1={110 - 16 * 3.3} x2="600" y2={110 - 16 * 3.3} stroke="#d36a4c" strokeDasharray="4 4" opacity=".6" />
               <polyline points={line("od")} fill="none" stroke="#3d6fc4" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
               <polyline points={line("os")} fill="none" stroke="#8a54c9" strokeWidth="2.5" vectorEffect="non-scaling-stroke" /></svg>
             <div className="sm muted" style={{ display: "flex", justifyContent: "space-between" }}>{iop.map((x: any, i: number) => <span key={i}>{day(x.at)} · {x.od}/{x.os}</span>)}</div></>}
-        </div>
+        </div>}
         <h2 style={{ margin: "4px 0 10px" }}>Timeline</h2>
         <div className="qlist">
           {ev.length === 0 && <p className="empty">Nothing yet.</p>}
@@ -82,11 +84,13 @@ export default function Chart() {
       <aside className="chartside">
         {open.length > 0 && <div className="box"><h3>Open items</h3>
           {open.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.kind}</span><span>{t.title}{t.due_on ? ` · due ${t.due_on}` : ""}</span></div>)}</div>}
-        {p.recalls.length > 0 && <div className="box"><h3>Recalls</h3>
-          {p.recalls.map((r: any) => <div key={r.recall_id} className="kv2"><span>{r.reason}</span><span><span className={"pill " + (r.status === "due" ? "warn" : "")}>due {r.due_on} · {r.status === "due" ? "to book" : r.status}</span>{r.closed_reason && ` ${r.closed_reason}`}</span></div>)}</div>}
+        {asked.length > 0 && <div className="box"><h3>Orders and referrals, closed</h3>
+          {asked.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.title}</span><span><span className={"pill " + (t.status === "done" ? "ok" : "warn")}>{t.status === "done" ? "done" : "not done"} {day(t.done_at)}</span> {t.resolution}</span></div>)}</div>}
+        {p.recalls?.length > 0 && <div className="box"><h3>Recalls</h3>
+          {(p.recalls ?? []).map((r: any) => <div key={r.recall_id} className="kv2"><span>{r.reason}</span><span><span className={"pill " + (r.status === "due" ? "warn" : "")}>due {r.due_on} · {r.status === "due" ? "to book" : r.status}</span>{r.closed_reason && ` ${r.closed_reason}`}</span></div>)}</div>}
         {ins && <div className="box"><h3>Insurance</h3><div className="kv2"><span>{ins.plan_name ?? "Plan"}</span><span className={"pill " + (ins.active ? "ok" : "bad")}>{ins.active ? "active" : "not active"}</span></div>
           <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}
-        <div className="box"><ChartLists pid={id} lists={p} onChange={load} /></div>
+        {p.allergies && <div className="box"><ChartLists pid={id} lists={p} onChange={load} /></div>}
         {p.imaging && <div className="box"><ImagingPanel pid={id} canUpload={["provider", "technician"].includes(role() ?? "")} canRemove={["provider", "admin"].includes(role() ?? "")} /></div>}
       </aside></div>
     </Shell>
