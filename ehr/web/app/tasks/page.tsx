@@ -34,8 +34,11 @@ export default function Tasks() {
   const [desk, setDesk] = useState(false);
   const [unread, setUnread] = useState<any[]>([]);
   const [unreadErr, setUnreadErr] = useState("");
-  useEffect(() => { if (role() === "provider") api("/imaging/unread").then(setUnread).catch((x) => setUnreadErr(errText(x))); }, []);
-  const load = () => api("/tasks").then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" })).finally(() => setDesk(["frontdesk", "admin"].includes(role() ?? "")));
+  const load = () => api("/tasks").then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" })).finally(() => {
+    // the role is known only after a request has settled: a new tab has no token until the session is refreshed
+    setDesk(["frontdesk", "admin"].includes(role() ?? ""));
+    if (role() === "provider") return api("/imaging/unread").then((x) => { setUnread(x); setUnreadErr(""); }).catch((x) => setUnreadErr(errText(x)));
+  });
   useEffect(() => void load(), []);
   const [open, setOpen] = useState<{ id: string; kind: string; how: How; text: string; on: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -65,7 +68,7 @@ export default function Tasks() {
         <div className="qlist">{unread.map((s) => (
           <div key={s.study_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{KINDS[s.kind] ?? s.kind}</b> {EYE(s.eye)}
             <div className="m"><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${s.patient_id}`)}>{s.last_name}, {s.first_name}</a> · filed {day(s.created_at)}{s.read_outdated_at ? " · images changed after the read" : ""}</div></div>
-            <div className="r"><button className="primary mini" aria-label={`Read ${KINDS[s.kind] ?? s.kind} of ${s.last_name}, ${s.first_name}`} onClick={() => go(`/imaging?id=${s.study_id}`)}>Read</button></div></div>))}</div>
+            <div className="r"><button className="primary mini" aria-label={`Read ${KINDS[s.kind] ?? s.kind} ${s.eye} of ${s.last_name}, ${s.first_name}`} onClick={() => go(`/imaging?id=${s.study_id}`)}>Read</button></div></div>))}</div>
       </section>}
       {unread.length > 0 && <h2>Other tasks</h2>}
       <div className="qlist">

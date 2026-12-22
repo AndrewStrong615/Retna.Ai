@@ -271,6 +271,10 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
       check(await row.first().waitFor().then(() => row.count()) === 1, `${mode}: an unread image outside a visit is on the physician's list, a read one is not`);
       await page.locator('nav a[href*="/tasks"]', { hasText: /[1-9]/ }).first().waitFor();   // counted in the sidebar
       await page.screenshot({ path: `${SHOTS}/imaging_unread.png` });
+      const tab = await page.context().newPage();   // a new tab starts without a token: the list must still come
+      await tab.goto(`${WEB}/tasks`);
+      await tab.getByTestId('unread-images').locator('.li', { hasText: `${last}, Iris` }).waitFor();
+      await tab.close();
       await row.getByRole('button', { name: /^Read/ }).click();
       await page.waitForURL(new RegExp(`imaging.*${st.study_id}`));
       await page.getByLabel('Read', { exact: true }).waitFor();

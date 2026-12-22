@@ -71,7 +71,10 @@ def test_an_image_filed_outside_a_visit_is_listed_until_it_is_read(env, h, ada):
     listed = lambda sid: sid in {s["study_id"] for s in c.get("/imaging/unread", headers=h["provider"]).json()}
     empty = study(c, h, ada)["study_id"]
     assert not listed(empty)                                    # no image: nothing to read
-    sid, iid = one_image_study(c, h, ada, 515)
+    gone, iid = one_image_study(c, h, ada, 514)
+    c.post(f"/imaging/instances/{iid}/remove", headers=h["provider"], json={"reason": "wrong eye"})
+    assert not listed(gone)                                     # its only image was removed before any read
+    sid, _ = one_image_study(c, h, ada, 515)
     assert listed(sid)
     assert save(c, h, sid, "Macula flat", get(c, h, sid)["image_revision"]).status_code == 200
     assert not listed(sid)
