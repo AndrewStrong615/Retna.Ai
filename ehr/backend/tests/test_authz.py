@@ -34,6 +34,7 @@ POLICY = {
     ("POST", "/encounters"): CLIN,
     ("POST", "/encounters/{encounter_id}/intake-done"): {"technician", "provider"},
     ("GET", "/encounters"): CLIN,
+    ("GET", "/encounters/unsigned"): {"provider"},
     ("GET", "/encounters/{encounter_id}"): CLIN,
     ("PUT", "/encounters/{encounter_id}/findings"): {"provider", "technician"},
     ("POST", "/encounters/{encounter_id}/process"): {"provider"},

@@ -1,0 +1,83 @@
+// A visit left unsigned overnight, on the REAL stack (next start + FastAPI + PostgreSQL; run by e2e/real_stack.sh): it leaves
+// the day list, so the physician's worklist lists it separately until it is signed. A technician does not see that list,
+// and a failed check says so instead of looking like "nothing open".
+const { chromium } = require('playwright');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const { freshCode } = require('./totp');
+
+const WEB = process.env.E2E_WEB || 'http://localhost:3000';
+const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
+const PASSWORD = 'demo-password-1234';
+let count = 0;
+const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); count++; console.log('ok  ' + msg); };
+const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const secrets = {}, users = {};
+function own(seeded) {   // a fresh copy of a seeded account with a known TOTP secret (as encounter_readiness_real.js)
+  if (!users[seeded]) {
+    const email = `nc-${crypto.randomBytes(3).toString('hex')}-${seeded}`;
+    const secret = Array.from(crypto.randomBytes(16), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('');
+    execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `INSERT INTO users (clinic_id, email, full_name, role, password_hash, mfa_secret, mfa_enabled)
+      SELECT clinic_id, ${lit(email)}, full_name, role, password_hash, ${lit(secret)}, true FROM users WHERE email = ${lit(seeded)}`]);
+    users[seeded] = email; secrets[email] = secret;
+  }
+  return users[seeded];
+}
+async function api(p, { method, body, token } = {}) {
+  const r = await fetch(WEB + '/api' + p, { method: method || (body ? 'POST' : 'GET'), headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const text = await r.text();
+  if (!r.ok) throw new Error(`${p} -> ${r.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+async function apiLogin(seeded) {
+  const email = own(seeded);
+  const r = await api('/auth/login', { body: { email, password: PASSWORD } });
+  return (await api('/auth/mfa/verify', { body: { code: await freshCode(secrets[email]) }, token: r.pending_token })).access_token;
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const prov = await apiLogin('provider@demo.example');
+  const last = 'Overnight' + crypto.randomBytes(3).toString('hex');
+  const P = await api('/patients?confirm_new=true', { token: prov, body: { first_name: 'Olga', last_name: last, dob: '1950-02-02' } });
+  const E = (await api('/encounters', { token: prov, body: { patient_id: P.patient_id, chief_complaint: 'red eye' } })).encounter_id;
+  await api(`/encounters/${E}/process`, { token: prov, body: { transcript: 'Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year.' } });
+  const signIn = async (seeded) => {
+    const page = await (await browser.newContext({ viewport: { width: 1536, height: 864 } })).newPage(); page.setDefaultTimeout(15000);
+    page.on('pageerror', (e) => { throw e; });
+    const email = own(seeded);
+    await page.goto(WEB + '/');
+    await page.fill('input[autocomplete=username]', email); await page.fill('input[type=password]', PASSWORD);
+    await page.click('button:has-text("Continue")');
+    await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email]));
+    await page.click('button:has-text("Sign in")');
+    await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
+    await page.goto(WEB + '/worklist'); await page.waitForSelector('[data-testid=wl-row], [data-testid=empty-day]');
+    return page;
+  };
+  const page = await signIn('provider@demo.example');
+  const row = page.locator('[data-testid=unsigned-row]', { hasText: last });
+  check(await page.locator('[data-testid=wl-row]', { hasText: last }).count() === 1 && await row.count() === 0, "today's visit is on the day list only");
+  execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `UPDATE encounters SET date_of_service = current_date - 1 WHERE encounter_id = ${lit(E)}`]);
+  await row.waitFor();   // the worklist left open refreshes by itself
+  check(await page.locator('[data-testid=wl-row]', { hasText: last }).count() === 0, 'the next day it has left the day list');
+  check(/note not signed/.test(await row.innerText()), 'and is listed as not signed, from an earlier day');
+  if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT });
+
+  await page.route('**/api/encounters/unsigned', (r) => r.fulfill({ status: 503, body: '{}' }));
+  await page.waitForSelector('text=Could not check for unsigned visits');
+  check(await row.count() === 1, 'a failed check is said, and keeps what was listed');
+  await page.unroute('**/api/encounters/unsigned');
+
+  const tech = await signIn('technician@demo.example');
+  check(await tech.locator('[data-testid=unsigned-earlier]').count() === 0, 'a technician does not get the list');
+
+  await row.click(); await page.waitForURL((u) => u.pathname.startsWith('/visit') && u.search.includes(E));
+  check(true, 'it opens the visit');
+  const note = (await api(`/encounters/${E}`, { token: prov })).notes.at(-1);
+  await api(`/encounters/${E}/sign`, { token: prov, body: { draft_version: note.version, ...Object.fromEntries(['findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, note.content[k]])) } });
+  await page.goto(WEB + '/worklist'); await page.waitForSelector('[data-testid=wl-row], [data-testid=empty-day]'); await page.waitForTimeout(1500);
+  check(await row.count() === 0, 'once signed it is gone');
+  await browser.close(); console.log(`${count} checks passed`);
+})().catch((e) => { console.error(e); process.exit(1); });
