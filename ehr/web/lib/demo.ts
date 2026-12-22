@@ -610,7 +610,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const vouched = (c: Row): string[] => db.notes.filter((n) => n.encounter_id === c.encounter_id && n.content.billing_codes).at(-1)?.content.billing_codes
     ?? keys(db.claims.find((x) => x.encounter_id === c.encounter_id && !x.replaces_claim_id)!);
   const unsigned = (c: Row): string[] => {
-    if (!c.replaces_claim_id) return [];
+    if (!c.replaces_claim_id || c.frequency_code === "8") return [];
     const ok = [...vouched(c)];
     return keys(c).filter((k) => { const i = ok.indexOf(k); if (i >= 0) ok.splice(i, 1); return i < 0; });
   };
@@ -660,7 +660,15 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     need(role, ...(p.length === 2 ? ["biller", "admin", "provider"] : p[2] === "answer" ? ["provider"] : ["biller", "admin"]));
     const c = db.claims.find((x) => x.claim_id === p[1]) ?? fail("claim not found", 404);
     const closeTasks = () => db.tasks.filter((t) => t.encounter_id === c.encounter_id && t.status === "open" && (t.kind === "claim-review" || t.title === ASK)).forEach((t) => Object.assign(t, { status: "done", done_at: now() }));
-    if (p.length === 2) return { ...c, waiting_for_confirmation: unsigned(c), confirmed_codes: vouched(c), claim_codes: keys(c), payer_number: c.payer_claim_number ?? c.original_ref, payer_processed: db.claims.some((x) => x.encounter_id === c.encounter_id && x.paid_amount != null), auth_on_file: null, versions: db.claims.filter((x) => x.encounter_id === c.encounter_id).reverse() };
+    // as claim_cancelled, _standing and _voidable in backend/app/claims.py; db.claims is newest first
+    const all = db.claims.filter((x) => x.encounter_id === c.encounter_id), back = (x: Row) => x.frequency_code === "8" && x.clearinghouse_status === "paid";
+    const gone = new Set<string>(all.filter(back).map((x) => x.original_ref));
+    for (const x of all) if (gone.has(x.payer_claim_number) && x.original_ref) gone.add(x.original_ref);   // what it had replaced
+    const cancelled = (x: Row) => gone.has(x.payer_claim_number) || (gone.has(x.original_ref) && (x.clearinghouse_status !== "paid" || x.frequency_code === "8"));
+    const standing = all.filter((x) => !cancelled(x) && x.frequency_code !== "8"), live = all.find((x) => !x.superseded_at)!;
+    const paidOne = ["review", "rejected", "denied", "paid"].includes(live.clearinghouse_status) && !(live.frequency_code === "8" && live.clearinghouse_status === "review" && !live.closed_at)
+      ? standing.find((x) => x.clearinghouse_status === "paid") : undefined;
+    if (p.length === 2) return { ...c, voidable: paidOne ? { payer_number: paidOne.payer_claim_number, paid_amount: paidOne.paid_amount } : null, waiting_for_confirmation: unsigned(c), confirmed_codes: vouched(c), claim_codes: keys(c), payer_number: cancelled(c) ? null : c.payer_claim_number ?? c.original_ref, cancelled: cancelled(c), payer_processed: standing.some((x) => x.paid_amount != null), auth_on_file: null, versions: all.map((x) => ({ ...x, cancelled: cancelled(x) })).reverse() };
     if (c.superseded_at) fail("this claim was already replaced by a corrected one; reload the list", 409);
     if (p[2] === "answer") {
       const pid = enc(c.encounter_id).patient_id, codes = unsigned(c);
@@ -677,7 +685,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       const problems = check({ visit_code: body.cpt_codes[0], procedures: body.cpt_codes, diagnostics: [], icd10_codes: body.icd10_codes, ncci_flags: [] });
       problems.push(...body.cpt_codes.filter((l: Row) => !(l.code in FEES)).map((l: Row) => `${l.code} is not in the demo code set`));
       if (problems.length) fail(problems.join("; "), 422);
-      const ref = body.payer_claim_number ?? c.payer_claim_number ?? c.original_ref ?? null;
+      const ref = body.payer_claim_number ?? (cancelled(c) ? null : c.payer_claim_number ?? c.original_ref) ?? null;
       const n: Row = { claim_id: uid(), encounter_id: c.encounter_id, cpt_codes: body.cpt_codes, icd10_codes: body.icd10_codes,
         total_charges: body.cpt_codes.reduce((s: number, l: Row) => s + (FEES[l.code] ?? 0), 0).toFixed(2), clearinghouse_status: "review",
         review_reasons: ["corrected claim: approve before it is sent"], correction_reason: body.reason, replaces_claim_id: c.claim_id, corrected_by_name: "demo biller",
@@ -689,6 +697,16 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       task(db, pid, c.encounter_id, "claim-review", "Approve corrected claim", null, "biller");
       if (waiting.length) task(db, pid, c.encounter_id, "clinical", ASK, null, "provider", null, `The corrected claim bills ${keys(n).join(", ")}. Signed or confirmed so far: ${vouched(n).join(", ")}. Biller's reason: ${body.reason}`);
       return done({ ...n, waiting_for_confirmation: waiting });
+    }
+    if (p[2] === "void") {
+      if (!paidOne) fail("only a claim the payer paid can be taken back, once, and not while another version is with the payer; reload the list", 409);
+      const n: Row = { ...paidOne!, claim_id: uid(), clearinghouse_status: "review", review_reasons: [`takes back payer claim ${paidOne!.payer_claim_number}: the payer will want its ${paidOne!.paid_amount} back`],
+        correction_reason: body.reason, replaces_claim_id: c.claim_id, corrected_by_name: "demo biller", frequency_code: "8", original_ref: paidOne!.payer_claim_number, payer_claim_number: null, paid_amount: null,
+        patient_responsibility: null, posted_at: null, superseded_at: null, approved_by: null, clearinghouse_ref: null, ack_999: null, ack_277ca: null, status_detail: null, created_at: now(), created: Date.now() };
+      c.superseded_at = now(); db.claims.unshift(n);
+      closeTasks();
+      task(db, enc(c.encounter_id).patient_id, c.encounter_id, "claim-review", "Approve taking back a paid claim", null, "biller");
+      return done(n);
     }
     if (p[2] === "close") {
       if (c.closed_at || !["review", "rejected", "error", "denied"].includes(c.clearinghouse_status)) fail("this claim is already closed or replaced, is paid, or is still on its way; reload the list", 409);
@@ -704,8 +722,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       closeTasks();
     } else if (p[2] === "remit") {
       if (c.clearinghouse_status !== "accepted") fail("only an accepted claim can be paid or denied", 409);
-      const t = Number(c.total_charges), pr = Math.min(40, t), paid = Math.max(0, Math.round((t * 0.8 - pr) * 100) / 100);
-      Object.assign(c, { clearinghouse_status: "paid", paid_amount: paid.toFixed(2), patient_responsibility: pr.toFixed(2), posted_at: now(), payer_claim_number: "DEMO-PCN-" + c.claim_id.slice(0, 8).toUpperCase(), status_detail: "stub 835: not a real payment" });
+      const t = c.frequency_code === "8" ? 0 : Number(c.total_charges), pr = Math.min(40, t), paid = Math.max(0, Math.round((t * 0.8 - pr) * 100) / 100);
+      Object.assign(c, { clearinghouse_status: "paid", paid_amount: paid.toFixed(2), patient_responsibility: pr.toFixed(2), posted_at: now(), payer_claim_number: "DEMO-PCN-" + c.claim_id.slice(0, 8).toUpperCase(), status_detail: c.frequency_code === "8" ? "stub 835: claim taken back, the earlier payment is reversed" : "stub 835: not a real payment" });
     } else if (p[2] === "resubmit") {
       if (!["rejected", "error"].includes(c.clearinghouse_status)) fail("only a rejected or failed (error) claim can be resubmitted as it is; correct a denied one", 409);
       Object.assign(c, { clearinghouse_status: "queued", created: Date.now(), next_attempt_at: now() });
@@ -717,7 +735,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const med = t.length ? (t.length % 2 ? t[(t.length - 1) / 2] : (t[t.length / 2 - 1] + t[t.length / 2]) / 2) : null;
     const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
     const live = db.claims.filter((c) => !c.superseded_at);
-    const by: Row = {}; for (const c of live) { const k = c.closed_at ? "closed" : c.clearinghouse_status; by[k] = (by[k] ?? 0) + 1; }
+    const by: Row = {}; for (const c of live) { const k = c.closed_at ? "closed" : c.frequency_code === "8" && c.clearinghouse_status === "paid" ? "taken back" : c.clearinghouse_status; by[k] = (by[k] ?? 0) + 1; }
     return { days: 30, visits: { signed: s.length, timed: t.length, median_seconds: med, share_under_60s: avg(t.map((x) => +(x < 60))),
       mean_edits: avg(s.filter((e) => e.edits != null).map((e) => e.edits)), share_with_review_items: avg(s.map((e) => +((e.uncertain_count ?? 0) > 0))) },
       claims_by_status: Object.entries(by).map(([status, n]) => ({ status, n })), source: "browser-measured per visit",
