@@ -706,7 +706,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       body[k] = Number(body[k]);
     }
     for (const k of ["va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os"]) if (body[k] != null) {
-      const m = String(body[k]).trim().toUpperCase().match(/^(20\/\d{2,3})\s*([+-]\s*\d)?$|^(CF|HM)(?:\s*@?\s*(\d{1,2})\s*FT)?$|^(LP|NLP)$/);
+      const m = String(body[k]).trim().toUpperCase().match(/^(20\/[1-9]\d{1,2})\s*([+-]\s*\d)?$|^(CF|HM)(?:\s*@?\s*(\d{1,2})\s*FT)?$|^(LP|NLP)$/);
       if (!m) fail(`${k}: write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP`, 422);
       body[k] = m![5] ?? (m![1] ? m![1] + (m![2] ? " " + m![2].replace(/\s/g, "") : "") : m![3] + (m![4] ? ` ${m![4]} FT` : ""));
     }

@@ -7,14 +7,11 @@ import { link } from "@/lib/api";
 import { dateWords, dueWords } from "@/lib/time";
 import { byEye, daysBetween, span } from "@/lib/encounter/treatments";
 import { TreatmentHistory } from "@/components/Treatments";
-import { EyeB } from "./Header";
 
 export function Context({ enc, wide, recalls, confirmLeave }: { enc: any; wide?: boolean; recalls: boolean; confirmLeave: () => boolean }) {
-  const ctx = enc.context, last = ctx.previous[0], f = enc.findings ?? {};
+  const ctx = enc.context, last = ctx.previous[0];
   const treated = byEye(ctx.treatments, enc).length > 0, stopped: any[] = ctx.stopped_medications ?? [];
   const ago = last && daysBetween(last.date_of_service, enc.date_of_service);
-  // the last pressure stands beside today's in the header; only when today's was not measured is it needed here
-  const then = last && ["od", "os"].some((e) => last[`iop_${e}`] != null && (f[`iop_${e}`] ?? "") === "");
   // one line per reason with its dates: the same follow-up missed twice reads as one thing
   const due = new Map<string, Map<string, boolean>>();
   for (const r of ctx.recalls) { const why = r.reason || "Follow-up", d = dueWords(r, ctx.alerts); due.set(why, (due.get(why) ?? new Map()).set(d.say, d.late)); }
@@ -25,7 +22,6 @@ export function Context({ enc, wide, recalls, confirmLeave }: { enc: any; wide?:
         <p className="as">{last.assessment_text || <span className="muted">No assessment on file.</span>}</p>
         {last.plan_text && <p><b>Plan</b> {last.plan_text}</p>}
         {(last.amendments ?? []).map((a: any) => <p key={a.at} data-testid="ctx-amended"><b>Amended {dateWords(a.at)}:</b> {a.text}</p>)}
-        {then && <p>Pressure then: <EyeB eye="OD" /> {last.iop_od ?? "–"} <EyeB eye="OS" /> {last.iop_os ?? "–"} mmHg</p>}
         <p className="src">{last.provider}</p>
       </section>}
       {treated && <section aria-labelledby="ctx-tr" data-testid="ctx-treatments"><h3 id="ctx-tr">Treatments</h3><TreatmentHistory rows={ctx.treatments} visit={enc} /></section>}

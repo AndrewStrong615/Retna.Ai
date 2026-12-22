@@ -1,6 +1,6 @@
 // Unit checks of the small lines in the eye cards (lib/encounter/trend.ts), no browser, no server:
 //   node --experimental-transform-types e2e/trend_unit.mjs
-import { height, trends } from '../lib/encounter/trend.ts';
+import { height, trends, under } from '../lib/encounter/trend.ts';
 
 let n = 0;
 const check = (ok, msg) => { if (!ok) { console.error('FAILED: ' + msg); process.exit(1); } n++; console.log('ok  ' + msg); };
@@ -31,7 +31,7 @@ check(line(od(['2026-03-22', 16], ['2026-06-22', 20], ['2026-09-22', 18]), { iop
   check(line(same, { iop_od: 18 }).runs[0].map((p) => p.v).join() === '16,30,18', 'two visits on one day are two points, in their order'); }
 check(line(od(['2026-06-22', 17], ['2026-09-22', 20, { amended: true }]), { iop_od: 24 }).runs[0][1].amended, 'a visit whose note was amended is marked');
 { const l = line(od(['2025-12-22', 16], ['2026-03-22', 61], ['2026-04-22', 2], ['2026-06-22', 17], ['2026-09-22', 17]), { iop_od: 17 }); check(l.far.map((p) => p.v).join() === '61,2', 'the highest and the lowest are both named'); }
-{ const l = line(od(['2026-01-22', 16], ['2026-02-22', 48], ['2026-03-22', null], ['2026-06-22', null], ['2026-09-22', null]), { iop_od: 17 }); check(l.far[0]?.v === '48', 'the last value is named too when it is too old to stand above ("from 48")'); }
+{ const l = line(od(['2026-01-22', 16], ['2026-02-22', 48], ['2026-03-22', null], ['2026-06-22', null], ['2026-09-22', null]), { iop_od: 17 }); check(l.far.length === 0 && under(['iop_od'], od(['2026-02-22', 48], ['2026-03-22', null])).row.iop_od === 48, 'the last value, however old, stands under the number ("from 48") and needs no second label'); }
 { const l = line(od(['2026-06-22', 16], ['2026-09-22', 48]), { iop_od: 17 }); check(l.far.length === 0 && l.last === null, 'and not twice when it does stand there'); }
 // treatments
 { const l = line(od(['2026-03-22', null, { iop_os: 1 }], ['2026-06-22', 16], ['2026-09-22', 16]), { iop_od: 17 }, 'iop_od', [{ done_on: '2026-04-01', encounter_id: null }]); check(l.marks.length === 0, 'no mark where this eye has no line yet'); }
@@ -49,4 +49,13 @@ check([null, undefined, '', 'unable', '20/', '20/00', '20/000', '20/05', 'NI'].e
   check(Object.keys(today).join() === 'va_sc_od' && today.va_sc_od.runs[0].at(-1).now, 'measured only without correction today: that is the line, or a loss of vision would look flat'); }
 { const past = [v('2026-01-22', { iop_od: 15 }), v('2026-06-22', { iop_od: 15, iop_os: 15 }), v('2026-09-22', { iop_od: 15, iop_os: 16 })].reverse();
   const r = trends(['iop_od', 'iop_os'], past, v('2026-12-22', { iop_od: 15, iop_os: 17 }), () => []); check(r.since === '2026-01-22' && r.lines.iop_os.first.x > 0.4 && r.lines.iop_od.first.x === 0, 'both eyes share one time axis'); }
+{ const past = [v('2026-01-22', { va_sc_od: '20/20' }), v('2026-02-22', { va_sc_od: 'HM' }), v('2026-03-22', { va_sc_od: '20/00' })];
+  const l = line(past, { va_sc_od: '20/25' }, 'va_sc_od'); check(l.far.map((p) => p.v).join() === 'HM' && l.all[2].v === '20/00', 'a slip under the number does not stand for the loss of vision before it'); }
+// the other kind of vision
+{ const cc = (d, x) => v(d, { va_cc_od: x }), past = [cc('2026-01-22', '20/25'), cc('2026-03-22', '20/25'), v('2026-05-22', { va_sc_od: 'HM', amended: true }), cc('2026-07-22', '20/25')], l = line(past, { va_cc_od: '20/25' }, 'va_cc_od');
+  check(l.far.length === 1 && l.far[0].kind === 'sc' && l.far[0].v === 'HM' && l.far[0].amended && l.runs.length === 2 && l.all[2].v === 'sc HM', 'a visit measured only without correction is a gap that names what was found');
+  check(line([...past.slice(0, 2), v('2026-05-22', { va_sc_od: '20/30' })], { va_cc_od: '20/25' }, 'va_cc_od').far.length === 0, 'and only when it was clearly worse');
+  check(line([cc('2026-01-22', '20/20'), cc('2026-03-22', '20/100'), ...past.slice(2)], { va_cc_od: '20/25' }, 'va_cc_od').far.map((p) => p.v).join() === '20/100,HM', 'the lowest value of the line keeps its own number');
+  const u = under(['va_sc_od', 'va_cc_od'], [...past].reverse().slice(1)); check(u.key === 'va_sc_od' && u.row.va_sc_od === 'HM', 'the last vision is the newest of either kind');
+  check(under(['iop_od'], [...past].reverse()) === null, 'never measured: nothing'); }
 console.log(`${n} checks passed`);

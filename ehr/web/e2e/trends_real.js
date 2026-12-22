@@ -54,9 +54,11 @@ async function signIn(browser, seeded) {
   const prov = await apiLogin('provider@demo.example'), tech = await apiLogin('technician@demo.example');
   const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
   const patient = async (first) => (await api('/patients?confirm_new=true', { token: prov, body: { first_name: first, last_name: 'Trend' + crypto.randomBytes(3).toString('hex'), dob: '1944-02-02' } })).patient_id;
-  const visit = async (pid, days, findings, done = true) => {
+  // `onFile`: a value the entry refuses today and an older chart may still hold
+  const visit = async (pid, days, findings, done = true, onFile = '') => {
     const id = (await api('/encounters', { token: prov, body: { patient_id: pid, date_of_service: ago(days) } })).encounter_id;
     await api(`/encounters/${id}/findings`, { method: 'PUT', token: tech, body: findings });
+    if (onFile) execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `UPDATE clinical_findings SET ${onFile} WHERE encounter_id = ${lit(id)}`]);
     if (done) {
       const n = await api(`/encounters/${id}/process`, { token: prov, body: { transcript: 'Cornea clear OU. Assessment: dry eye OU. Plan: tears.' } });
       await api(`/encounters/${id}/sign`, { token: prov, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])) });
@@ -113,13 +115,38 @@ async function signIn(browser, seeded) {
 
   // ---- what a reviewer found (2026-12-22): a dangerous last value must be named when today is blank; a slip of the finger draws nothing; a corrected number carries its star
   const B = await patient('Bela'), b = (days, od, va, done) => visit(B, days, { ...(od != null && { iop_od: od }), iop_os: 15, va_sc_od: va }, done);
-  const typo = await b(150, 61, '20/20'); await b(120, 16, '20/00'); await b(90, 17, '20/40'); await b(60, 16, '20/40'); await b(30, 45, 'HM');
+  const typo = await b(150, 61, '20/20'); await visit(B, 120, { iop_od: 16, iop_os: 15 }, true, "va_sc_od = '20/00'"); await b(90, 17, '20/40'); await b(60, 16, '20/40'); await b(30, 45, 'HM');
   await api(`/encounters/${typo}/amend`, { token: prov, body: { text: 'Pressure OD was 16, typing error.' } });
   await open(await visit(B, 0, { iop_os: 15 }, false));
   const strip = await doc.locator('[data-testid=strip]').innerText();
   check(/last 45 · /.test(strip) && /61\*/.test(strip) && /gap: not measured.*\*: note amended later/.test(await doc.locator('[data-testid=trend-key]').innerText()), 'not measured today: the last pressure is named, a number amended later has its star');
   check(!/NaN/.test(await doc.locator('[data-testid=strip]').innerHTML()) && await n(line('vision-sc', 'od'), '.pt:not(.open)') === 4 && /20\/00/.test(await say('vision-sc', 'od')) && /last HM · /.test(strip), 'an impossible vision is a gap, said in words');
   await everySize('today_blank'); await doc.setViewportSize({ width: 1440, height: 900 });
+
+  // ---- the second reviewer's (2026-12-22): a corrected number has its star wherever it is printed, also without a line; vision blank today still says what it was; a bad day measured without glasses is not lost
+  const C = await patient('Cora'), key = () => doc.locator('[data-testid=trend-key]').innerText();
+  const slip = await visit(C, 30, { iop_od: 45, iop_os: 15, va_cc_od: '20/400', va_cc_os: '20/20' });
+  await api(`/encounters/${slip}/amend`, { token: prov, body: { text: 'Pressure OD was 15, typing error.' } });
+  await open(await visit(C, 0, { iop_os: 15 }, false));
+  const blank = await doc.locator('[data-testid=strip]').innerText();
+  check(/last 45\* · /.test(blank) && /vision cc[\s\S]*last 20\/400\* · [\s\S]*last 20\/20\* · /i.test(blank) && await n(doc, '.trend') === 0 && /^\*: note amended later$/.test(await key()), 'nothing measured today: the last numbers of both kinds, with their star, and what the star means');
+  check(!/Pressure then/.test(await doc.locator('[data-testid=context]').innerText()), 'each number stands on the page once');
+  await open(await visit(C, 0, { iop_od: 16, iop_os: 15, va_cc_od: '20/20' }, false));
+  check(/-29 from 45\*/.test(await doc.locator('[data-testid=strip]').innerText()) && /was 20\/400\*/.test(await doc.locator('[data-testid=strip]').innerText()), 'and in the comparison');
+  const D = await patient('Dora'), d = (days, more, done) => visit(D, days, { iop_od: 15, iop_os: 15, ...more }, done), cc = (od, os = '20/25') => ({ va_cc_od: od, va_cc_os: os });
+  await d(200, cc('20/25')); await d(150, cc('20/25', '20/30')); await d(100, { va_sc_od: 'HM', va_sc_os: '20/60' }); await d(50, cc('20/30'));
+  await d(20, cc('20/400', '20/25')); await d(10, cc('20/30'));
+  await open(await d(0, cc('20/25', '20/25'), false));
+  check(/20\/400\s*sc HM/.test(await line('vision-cc', 'od').innerText()) && /sc HM \(/.test(await say('vision-cc', 'od')) && await n(line('vision-cc', 'od'), 'polyline') === 2, 'the visit without glasses is a gap in the line that names hand motion');
+  await everySize('without_glasses');
+  await open(await d(0, { va_sc_os: '20/50' }, false));
+  const right = doc.locator('.eyecard').first();
+  check(/last cc 20\/30 · /.test(await right.innerText()) && /^cc 20\/25$/.test(await line('vision-cc', 'od').locator('.first').innerText()), 'only the left eye measured, without glasses: the right eye still shows its last vision and its line, and says with which');
+  await everySize('one_eye');
+  const E = await patient('Elsa'), e = (days, os, done) => visit(E, days, { iop_od: 15, iop_os: 15, va_cc_od: '20/20', va_cc_os: os }, done);
+  await e(300, '20/40'); await e(200, '20/40'); await e(10, '20/400'); await e(5, '20/40'); await open(await e(0, '20/40', false));
+  check(await line('vision-cc', 'os').locator('.far.end').innerText() === '20/400', 'an extreme at the right edge has its number');
+  await everySize('edge');
 
   // ---- a first visit has no line and no word about lines
   await open(await visit(await patient('Nora'), 0, { iop_od: 15, iop_os: 15 }, false));

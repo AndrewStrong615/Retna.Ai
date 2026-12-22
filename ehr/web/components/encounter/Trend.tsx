@@ -18,6 +18,6 @@ export function Trend({ line, eye, label, kind, treatments }: { line: Line; eye:
         {dots.filter((p) => p.amended).map((p) => <line key={p.x} className="pt open" x1={p.x * 100} x2={p.x * 100} y1={p.y * 100} y2={p.y * 100} />)}
       </svg>
       <span className="first" style={{ left: X(line.first.x), top: X(line.first.y) }}>{kind && <i>{kind} </i>}{short(line.first)}</span>
-      {line.far.map((p) => <span key={p.x} className={"far " + (p.y < line.first.y ? "up" : "down")} style={{ left: X(p.x), top: X(p.y) }}>{short(p)}</span>)}
+      {line.far.map((p) => <span key={p.x} className={`far ${p.y < line.first.y ? "up" : "down"} ${p.x > 0.75 ? "end" : ""} ${p.kind ? "aside" : ""}`} style={{ left: X(p.x), top: X(p.y) }}>{p.kind && `${p.kind} `}{short(p)}</span>)}
     </div></div>);
 }

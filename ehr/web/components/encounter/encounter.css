@@ -404,7 +404,7 @@
 .ws .trend.os :is(line, polyline) { stroke: var(--os); } .ws .trend line.pt { stroke-width: 5; } .ws .trend line.pt.now { stroke-width: 8; } .ws .trend line.pt.open { stroke: #fff; stroke-width: 2.5; }
 .ws .trend line.given { stroke: #8088a0; stroke-width: 1; stroke-linecap: butt; } .ws .facts i.given { display: inline-block; width: 1px; height: 12px; background: #8088a0; margin: 0 3px; vertical-align: -1px; }
 .ws .trend span { position: absolute; font: 500 11px/12px var(--sans); color: var(--ink2); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ws .trend .first { transform: translate(calc(-100% - 6px), -50%); } .ws .trend .first i { font-style: normal; color: var(--muted); } .ws .trend .far { background: #fff; padding: 0 1px; transform: translate(-50%, calc(-100% - 4px)); } .ws .trend .far.down { transform: translate(-50%, 4px); }
+.ws .trend .first { transform: translate(calc(-100% - 6px), -50%); } .ws .trend .first i { font-style: normal; color: var(--muted); } .ws .trend .far { background: #fff; padding: 0 1px; transform: translate(-50%, calc(-100% - 4px)); } .ws .trend .far.down { transform: translate(-50%, 4px); } .ws .trend .far.down + .far.aside { margin-top: 12px; } .ws .trend:has(.far.down + .far.aside) { padding-bottom: 27px; } .ws .trend .far.up.end { transform: translate(calc(-100% + 6px), calc(-100% - 4px)); } .ws .trend .far.down.end { transform: translate(calc(-100% + 6px), 4px); }
 
 @container (max-width: 290px) { .ws .eyecard b { font-size: 19px; line-height: 1.35; } .ws .eyecard b i { font-size: 11px; } .ws .eyecard small { font-size: 12px; } }
 /* a value is never broken and never runs into the next one: its column is at least as wide as it is, and in a narrow card the pressure goes below */
