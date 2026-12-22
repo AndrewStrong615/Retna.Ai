@@ -1060,14 +1060,23 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                      "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, 'signed visit')",
                      (pid, encounter_id, m.name, m.eye, m.sig, erx_status))
         if erx_status != "sent":
-            _task(conn, pid, encounter_id, "rx", f"Prescription not sent electronically ({erx_status}): "
-                  f"{m.name} {m.eye} {m.sig}", m.eye, "technician",
+            _task(conn, pid, encounter_id, "rx", "Prescription not sent electronically: "
+                  + ("(sending failed) " if erx_status == "failed" else "") + " ".join(x for x in (m.name, m.eye, m.sig) if x and x != "NA"), m.eye, "technician",
                   detail="Electronic prescribing is not live. Print it for the physician's signature or call it in "
                          "under the physician's authority; close with the pharmacy and how it was sent.")
-    for o in body.orders:
+    for o in sorted(body.orders, key=lambda o: (o.kind, o.title)):   # sorted: two signings at once lock the same tasks in the same order
         soon = order_due(o.title, body.findings.plan_text, dos)
-        _task(conn, pid, encounter_id, "referral" if o.kind == "referral" else "order", o.title, o.eye,
-              "frontdesk" if o.kind == "referral" else "technician", due=soon, urgent=soon is not None)
+        kind = "referral" if o.kind == "referral" else "order"
+        # Ordered again while the first one is still open: that task stays, with its age (overlooked) and what the staff wrote, and a hold on it ends. A title
+        # that names a time ("in 6 months") can be a second, later order, and one with a report filed is about to end: a new task.
+        if not _NAMES_A_TIME.search(o.title) and conn.execute(
+                "UPDATE tasks SET detail = concat_ws(E'\n', detail, 'Ordered again on ' || current_date || '.'), urgent = urgent OR %s, "
+                "due_on = CASE WHEN %s THEN least(due_on, %s) WHEN due_on IS NOT NULL THEN least(due_on, current_date) END WHERE patient_id = %s AND kind = %s "
+                "AND eye IS NOT DISTINCT FROM %s AND rtrim(lower(title), ' .') = rtrim(lower(%s), ' .') "
+                "AND status = 'open' AND report_study_id IS NULL AND encounter_id IS DISTINCT FROM %s RETURNING 1",
+                (soon is not None, soon is not None, soon, pid, kind, o.eye, o.title[:300], encounter_id)).fetchall():
+            continue
+        _task(conn, pid, encounter_id, kind, o.title, o.eye, "frontdesk" if kind == "referral" else "technician", due=soon, urgent=soon is not None)
     said = f"{body.follow_up or ''}\n{body.findings.plan_text or ''}"
     due = (recall_due(spoken_interval(body.follow_up), dos) or recall_due(body.findings.plan_text, dos)   # from the visit, not a late signature
            or recall_due(next_unit(said), dos))
@@ -1086,11 +1095,15 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     b = body.billing
     lines = [b.visit_code] + b.procedures + b.diagnostics
     auto = conn.execute("SELECT auto_submit_clean_claims FROM clinics WHERE clinic_id = current_clinic()").fetchone()
+    cover = conn.execute("SELECT active, checked_at::date AS day FROM eligibility_checks WHERE patient_id = %s "
+                         "ORDER BY checked_at DESC LIMIT 1", (pid,)).fetchone()
     changed = content["changed_from_draft"]["codes"]
     reasons = list(b.ncci_flags) + scribe.claim_warnings(b, dos) + \
         ([f"codes changed at signing from the reviewed draft (added {', '.join(changed['added']) or 'none'}; removed "
-          f"{', '.join(changed['removed']) or 'none'}): confirm the note documents them"]
+          f"{', '.join(changed['removed']) or 'none'}): ask the physician if they look wrong"]
          if changed["added"] or changed["removed"] else []) + \
+        ([f"insurance was not active when checked on {cover['day']}: update it before sending, or the payer may refuse"]
+         if cover and cover["active"] is False else []) + \
         ([] if auto["auto_submit_clean_claims"] else ["clinic policy: every claim reviewed"])
     claim = conn.execute(
         "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, "
@@ -1104,7 +1117,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         raise HTTPException(409, "this visit already has a claim")
     if reasons:
         _task(conn, pid, encounter_id, "claim-review", "Review claim: " + "; ".join(reasons), None, "biller",
-              detail="Approve on the Claims page once the codes match the signed note, or correct them with the physician.")
+              detail="Approve on the Claims page if the codes look right, or correct them there: the physician is asked about any "
+                     "code they did not sign.")
     t = body.telemetry
     conn.execute("UPDATE encounters SET status = 'signed', signed_at = now(), signed_by = %s, physician_seconds = %s, "
                  "edits = %s, uncertain_count = %s, telemetry = %s WHERE encounter_id = %s",
@@ -1202,6 +1216,7 @@ _N = r"(\d{1,2}|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twel
 _WITHIN = re.compile(rf"\bwithin (?:the next )?{_N}(?: ?(?:-|to|or) ?{_N})?[ -]?(day|week)s?\b|\bthis (week)\b|\bby (?:mon|tues|wednes|thurs|fri|satur|sun)(day)\b", re.IGNORECASE)
 # The whole title is one order for one later time: no comma, no return visit, nothing after the time. Anything else could be a symptom or a history.
 _LATER_ORDER = re.compile(rf"^(?!.*\b(?:return|rtc|see me|back|follow|last|past|none|not?|since|worse)\b)[^,;:.]* in {_N}(?: ?(?:-|to|or) ?{_N})?[ -]?(day|week|wk|month|mo|year|yr)s?\.?$", re.IGNORECASE)
+_NAMES_A_TIME = re.compile(r"\b(?:in|after|before|at|next|every|each|within|by|on|until|when|if|then|again|repeat|days?|weeks?|months?|years?|today|tomorrow|q ?\d+ ?\w*|\d+ ?(?:d|w|m|y)|(?:\d+ ?)?(?:mo|wk|yr)s?|annual(?:ly)?|yearly|monthly|weekly|daily|pre|post|preop|postop|prior|following|later)\b", re.IGNORECASE)
 _UNIT_DAYS = {"day": 1, "week": 7, "wk": 7, "month": 30, "mo": 30, "year": 365, "yr": 365}
 
 
