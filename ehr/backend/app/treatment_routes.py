@@ -84,5 +84,5 @@ def remove_treatment(treatment_id: UUID, body: RemoveTreatment, user=Depends(aut
 
 def _asked(conn, user, t, how):
     """The technician's question about this treatment is answered. One question: another treatment with the same words keeps its own."""
-    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE task_id = (SELECT task_id FROM tasks WHERE encounter_id = %s AND title = %s AND status = 'open' LIMIT 1)",
-                 (user["sub"], how, t["encounter_id"], ask_title(t)[:300]))
+    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE task_id = (SELECT task_id FROM tasks WHERE encounter_id = %s AND title = ANY(%s) AND status = 'open' LIMIT 1)",
+                 (user["sub"], how, t["encounter_id"], [ask_title(t)[:300], f"Not done: {ask_title(t)}"[:300]]))

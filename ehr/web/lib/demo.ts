@@ -279,17 +279,11 @@ function scribe(text: string) {
     billing: { visit_code: { code: n >= 6 ? "92014" : "92012", description: "Eye exam, established patient", modifiers: [] },
       procedures: procs, diagnostics: diags, icd10_codes: dx, ncci_flags: [] as string[] } };
 }
-// ---- which drug was given (backend/app/treatments.py, shortened: it asks more often, never guesses more) ----
-const DRUG_NAMES: [string, string][] = [["eylea hd|(?:eylea|aflibercept) 8 ?mg", "aflibercept 8 mg (Eylea HD)"], ["eylea", "aflibercept 2 mg (Eylea)"], ["aflibercept", "aflibercept"], ["vabysmo", "faricimab (Vabysmo)"], ["faricimab", "faricimab"],
+// ---- the drugs the dictation names, offered as buttons and never filled in (backend/app/treatments.py) ----
+const DRUG_NAMES: [string, string][] = [["eylea[- ]hd|(?:eylea|aflibercept),? (?:8|eight) ?(?:mg|milligrams?)", "aflibercept 8 mg (Eylea HD)"], ["eylea", "aflibercept (Eylea)"], ["aflibercept", "aflibercept"], ["vabysmo", "faricimab (Vabysmo)"], ["faricimab", "faricimab"],
   ["avastin", "bevacizumab (Avastin)"], ["bevacizumab", "bevacizumab"], ["lucentis", "ranibizumab (Lucentis)"], ["ranibizumab", "ranibizumab"], ["beovu", "brolucizumab (Beovu)"], ["syfovre", "pegcetacoplan (Syfovre)"],
   ["izervay", "avacincaptad pegol (Izervay)"], ["ozurdex", "dexamethasone implant (Ozurdex)"], ["triamcinolone", "triamcinolone"]];
 const drugsHeard = (text: string) => [...new Set([...text.matchAll(new RegExp(`\\b(?:${DRUG_NAMES.map(([re]) => re).join("|")})\\b`, "gi"))].map((m) => DRUG_NAMES.find(([re]) => new RegExp(`^(?:${re})$`, "i").test(m[0]))![1]))];
-const drugGiven = (text: string, eye: string) => {   // one drug, named once, one injection in the whole text, and that sentence says nothing but "given today in this eye"
-  const named = drugsHeard(text), side = eye === "OD" ? "od|(?:the )?right eye" : "os|(?:the )?left eye";
-  const once = (text.match(/inject|given|received/gi) ?? []).length === 1 && (text.match(new RegExp(`\\b(?:${DRUG_NAMES.map(([re]) => re).join("|")})\\b`, "gi")) ?? []).length === 1;
-  const plain = new RegExp(`(?:^|[.;\\n]\\s*)(?:injected \\S+(?: hd)?|\\S+(?: hd)? (?:was )?(?:injected|given))(?: in)? (?:${side})(?: today)?(?: without complications?)?(?=[.;\\n]|$)`, "i").exec(text);
-  return once && plain && named.length === 1 && !/\b(sorry|actually|correct\w*|i mean|scratch|strike|hold on|wrong|not|no,|used|biosimilar|pavblu|(?:the|high) (?:hd|dose)|\d+ ?mg|cancel\w*|declin\w*|postpon\w*|abort\w*|last visit|history:)(?!\w)/i.test(text.replace(plain[0], " ")) ? named[0] : null;
-};
 const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9/+.%]+/g, " ").trim();
 function sideOf(q: string) {
   const t = ` ${norm(q)} `, r = / (od|right) /.test(t), l = / (os|left) /.test(t);
@@ -714,7 +708,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const baseline: Row = {}; for (const k of ["va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os", "iop_od", "iop_os"]) if (f[k] != null) baseline[k] = f[k];
     const r = scribe(sent);
     r.review = review(r, sent, baseline);
-    const out = { ...r, treatments: doneToday(r as any).map((t) => ({ ...t, drug: drugGiven(sent, t.eye) })), drugs_heard: drugsHeard(sent), problems: check(r.billing), alerts: alerts(e.patient_id, db, r.medications), total_charges: total(r.billing),
+    const out = { ...r, drugs_heard: drugsHeard(sent), problems: check(r.billing), alerts: alerts(e.patient_id, db, r.medications), total_charges: total(r.billing),
       model: "mock keyword parser (simulated, not AI)", simulated: true, prompt_version: "demo" };
     // While dictating: a preview only, never stored, so it can never be signed (same rule as the API).
     if (q.get("provisional") === "true") return { sent_to_llm: sent, baseline, provisional: true, draft_version: null, ...out };

@@ -1018,14 +1018,14 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
                                                             "retryable": exc.retryable})
     ms = round((time.perf_counter() - t0) * 1000)
     result.review = scribe.review(result, masked, baseline)
-    problems = scribe.check(result.billing, e["date_of_service"]) + scribe.billed_twice(result.billing)
+    problems = scribe.check(result.billing, e["date_of_service"]) + treatments_mod.billed_twice(result.billing.procedures)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
     alerts = said_risks.alerts(lists, masked, [m.model_dump() for m in result.medications])
     meta = {"model": scribe.label(), "served_by": result._served_by, "simulated": scribe.simulated(),
             "prompt_version": scribe.PROMPT_VERSION, "structuring_ms": ms}
     out = {**result.model_dump(), "problems": problems, "alerts": alerts,
            "total_charges": scribe.total_charges(result.billing, e["date_of_service"]),
-           "treatments": treatments_mod.suggest(result.billing.procedures, masked), "drugs_heard": treatments_mod.heard(masked), **meta}
+           "drugs_heard": treatments_mod.heard(masked), **meta}
     if provisional:
         return {"sent_to_llm": masked, "baseline": baseline, "provisional": True, "draft_version": None, **out}
     # Only now, for the short write, take the encounter lock (same order as sign and physician-draft saves) and look
@@ -1193,7 +1193,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         raise HTTPException(409, {"code": "working_revision_stale", "message": "this visit has a saved working draft "
                                   "you did not review: reload it, then sign", "current_revision": wd["revision"],
                                   "your_revision": body.working_revision})
-    problems = scribe.check(body.billing, dos) + scribe.billed_twice(body.billing)
+    problems = scribe.check(body.billing, dos) + treatments_mod.billed_twice(body.billing.procedures)
     if problems:
         raise HTTPException(422, {"problems": problems})
     ai = scribe.ScribeResult(**{k: draft["content"][k] for k in scribe.ScribeResult.model_fields if k in draft["content"]})

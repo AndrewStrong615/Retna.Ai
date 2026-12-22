@@ -2,7 +2,7 @@
 // Treatments given (injections, lasers): what this note will record, what the physician needs at the door, and the chart's own list.
 import { useId, useState } from "react";
 import { api, errText } from "@/lib/api";
-import { byEye, daysBetween, details, doneToday, EYE_WORDS, isInjection, NEEDS_DRUG, span, what, type Done, type Given } from "@/lib/encounter/treatments";
+import { byEye, daysBetween, details, doneToday, drugMissing, EYE_WORDS, isInjection, NEEDS_DRUG, span, what, type Done, type Given } from "@/lib/encounter/treatments";
 import type { Note } from "@/lib/encounter/model";
 import { day, EYE } from "./Shell";
 
@@ -22,11 +22,11 @@ export function DoneToday({ note, upd, editable, past }: { note: Note; upd: (fn:
       {rows.map((r, i) => {
         const needs = NEEDS_DRUG.includes(r.code), last = past?.find((t) => t.eye === r.eye && t.drug && isInjection(t)), said = note.drugs_heard ?? [];
         return <div key={`${r.code}${r.eye}${i}`} className="rowx"><span style={{ minWidth: 150 }}><b>{r.name}</b> {EYE(r.eye)}</span>
-          {needs && <><input list={list} value={r.drug ?? ""} placeholder="Which drug? Not said" className={r.drug ? "" : "hot"} aria-label={`Drug, ${r.name} ${r.eye}`} disabled={!editable} maxLength={120}
+          {needs && <><input list={list} value={r.drug ?? ""} placeholder="Which drug was it?" className={r.drug ? "" : "hot"} aria-label={`Drug, ${r.name} ${r.eye}`} disabled={!editable} maxLength={120}
               onChange={(e) => set(i, { drug: e.target.value || null })} style={{ flex: 2, minWidth: 190 }} data-testid={`drug-${r.eye}`} />
             <input value={r.lot ?? ""} placeholder="Lot no. (optional)" aria-label={`Lot number, ${r.name} ${r.eye}`} disabled={!editable} maxLength={60} onChange={(e) => set(i, { lot: e.target.value || null })} style={{ flex: 1, minWidth: 110 }} />
-            {!r.drug && editable && <span className="small">{said.map((d) => <button key={d} className="link" onClick={() => set(i, { drug: d })}>{d}</button>)}
-              {last && !said.includes(last.drug!) && <button className="link" onClick={() => set(i, { drug: last.drug })}>{last.drug}, as on {day(last.done_on)}</button>}</span>}</>}
+            {!r.drug && editable && <span className="small">{said.length > 0 && <span className="muted">Named in the dictation: </span>}{said.map((d) => <button key={d} className="link" onClick={() => set(i, { drug: d })}>{d}</button>)}
+              {last && !said.includes(last.drug!) && <button className="link" onClick={() => set(i, { drug: last.drug })}>Same as {day(last.done_on)}: {last.drug}</button>}</span>}</>}
         </div>; })}
       <p className="muted small">Goes on the treatment history when you sign.{rows.some((r) => NEEDS_DRUG.includes(r.code) && !r.drug) ? " Without the drug, a technician is asked to add it." : ""} To change the procedure or the eye, use the codes below.</p>
     </section>);
@@ -34,7 +34,7 @@ export function DoneToday({ note, upd, editable, past }: { note: Note; upd: (fn:
 
 const Row = ({ t, before }: { t: Given; before?: Given }) => (
   <div className="item"><b>{day(t.done_on)}</b> {what(t)}
-    <div className="src">{[before && `${span(daysBetween(before.done_on, t.done_on))} after the one before`, t.va && `vision ${t.va}`, t.iop != null && `pressure ${t.iop}`, !t.encounter_id && "not given at a visit here", t.note].filter(Boolean).join(" · ")}</div></div>);
+    <div className="src">{[before && `${span(daysBetween(before.done_on, t.done_on))} after the one before`, t.va && `vision ${t.va}`, t.iop != null && `pressure ${t.iop}`, !t.encounter_id && "entered by hand", t.note].filter(Boolean).join(" · ")}</div></div>);
 
 // At the door: per eye, how long ago the last injection was and with what, then the ones before.
 export function TreatmentHistory({ rows, visit }: { rows: Given[] | undefined; visit: { encounter_id: string; date_of_service: string } }) {
@@ -52,15 +52,14 @@ export function TreatmentHistory({ rows, visit }: { rows: Given[] | undefined; v
 // "Done: intravitreal injection OD, faricimab" for one visit
 export const DoneAt = ({ rows, encounterId }: { rows: Given[] | undefined; encounterId: string }) => {
   const mine = (rows ?? []).filter((t) => t.encounter_id === encounterId);
-  return mine.length ? <div data-testid="done-at">Done: {mine.map((t, i) => <span key={t.treatment_id}>{i > 0 && "; "}{t.name} {EYE(t.eye)}{t.drug ? ` ${t.drug}` : NEEDS_DRUG_NAME.test(t.name) ? " (drug not recorded)" : ""}</span>)}</div> : null;
+  return mine.length ? <div data-testid="done-at">Done: {mine.map((t, i) => <span key={t.treatment_id}>{i > 0 && "; "}{t.name} {EYE(t.eye)}{t.drug ? ` ${t.drug}` : drugMissing(t) ? " (drug not recorded)" : ""}</span>)}</div> : null;
 };
-const NEEDS_DRUG_NAME = /injection/i;
 
 // The signed note's own list: as signed, with what happened to it since.
-export function SignedTreatments({ list, rows, encounterId }: { list: { name: string; eye: string; drug: string | null; lot: string | null }[] | undefined; rows: Given[] | undefined; encounterId: string }) {
+export function SignedTreatments({ list, rows, encounterId }: { list: { code: string; name: string; eye: string; drug: string | null; lot: string | null }[] | undefined; rows: Given[] | undefined; encounterId: string }) {
   return <>{(list ?? []).map((s, i) => {
     const now = (rows ?? []).find((t) => t.encounter_id === encounterId && t.name === s.name && t.eye === s.eye);
-    return <div key={i} className="item" data-testid="signed-treatment">Done: {s.name} {EYE(s.eye)} {s.drug ?? (now?.drug ? `${now.drug} (added after signing)` : NEEDS_DRUG_NAME.test(s.name) ? <span className="warn">drug not recorded</span> : "")}
+    return <div key={i} className="item" data-testid="signed-treatment">Done: {s.name} {EYE(s.eye)} {s.drug ?? (now?.drug ? `${now.drug} (added after signing)` : drugMissing(s) ? <span className="warn">drug not recorded</span> : "")}
       {(s.lot ?? now?.lot) && <span className="muted"> lot {s.lot ?? now?.lot}</span>}{!now && <b> · taken off the chart afterwards</b>}</div>; })}</>;
 }
 
@@ -84,7 +83,7 @@ export function TreatmentsBox({ pid, rows, onChange, provider }: { pid: string; 
       {!rows.length && <p className="muted">None recorded. Injections, lasers and surgery of a signed visit appear here by themselves.</p>}
       {rows.map((t) => <div key={t.treatment_id} className={"item" + (t.removed_at ? " struck" : "")}><b>{day(t.done_on)}</b> {EYE(t.eye)} {what(t)}{t.lot && <span className="muted"> lot {t.lot}</span>} {t.note && <span className="muted">{t.note}</span>}
         <span className="src"> {t.source === "signed visit" ? "signed visit" : `entered by ${t.recorded_by_name ?? t.source}`}{t.removed_at && ` · taken off ${day(t.removed_at)}: ${t.removed_reason}`}</span>
-        {!t.removed_at && (!t.drug && NEEDS_DRUG_NAME.test(t.name) || !t.lot && t.encounter_id && t.drug) && fill?.id !== t.treatment_id && <button className="link" onClick={() => setFill({ id: t.treatment_id, drug: "", lot: "" })}>{t.drug ? "Add lot number" : "Add the drug"}</button>}
+        {!t.removed_at && (drugMissing(t) || !t.lot && t.encounter_id && t.drug) && fill?.id !== t.treatment_id && <button className="link" onClick={() => setFill({ id: t.treatment_id, drug: "", lot: "" })}>{t.drug ? "Add lot number" : "Add the drug"}</button>}
         {!t.removed_at && (provider || t.source !== "signed visit") && <button className="link" onClick={() => off(t)}>Entered by mistake</button>}
         {fill?.id === t.treatment_id && <div className="row">{!t.drug && <input list={drugs} value={fill.drug} placeholder="Drug" aria-label="Drug given" onChange={(e) => setFill({ ...fill, drug: e.target.value })} />}
           {!t.lot && <input value={fill.lot} placeholder="Lot number" aria-label="Lot number" onChange={(e) => setFill({ ...fill, lot: e.target.value })} />}

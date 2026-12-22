@@ -1,4 +1,4 @@
-"""Treatments given: from the signed procedures only, the drug from plain words only, the history at the next visit (app/treatments.py, migration 038)."""
+"""Treatments given: from the signed procedures only, the drug from the physician only, the history at the next visit (app/treatments.py, migration 038)."""
 import datetime as dt
 
 import psycopg
@@ -20,78 +20,38 @@ def P(code, *sides):
 RT, LT, BOTH = P("67028", "RT"), P("67028", "LT"), P("67028", "50")
 
 
-def drugs(text, *procedures):
-    return {r["eye"]: r["drug"] for r in t.suggest(procedures, text)}
+def eyes(*procedures):
+    return [(r["name"], r["eye"]) for r in t.done(procedures)]
 
 
-# ---------- which drug: read only from words that say nothing else ----------
-
-@pytest.mark.parametrize("text,procedures,want", [
-    ("Injected faricimab OD today without complication.", [RT], {"OD": "faricimab"}),
-    ("Eylea HD was given in the left eye.", [LT], {"OS": "aflibercept 8 mg (Eylea HD)"}),
-    ("Eylea 8 mg injected OS.", [LT], {"OS": "aflibercept 8 mg (Eylea HD)"}),
-    ("Intravitreal Vabysmo given today, patient tolerated well.", [RT], {"OD": "faricimab (Vabysmo)"}),
-    ("Injected Eylea OD today. Injected Avastin OS today.", [RT, LT], {"OD": "aflibercept 2 mg (Eylea)", "OS": "bevacizumab (Avastin)"}),
-    ("Injected Lucentis in both eyes.", [BOTH], {"OD": "ranibizumab (Lucentis)", "OS": "ranibizumab (Lucentis)"}),
-    ("Here for injection OD. Macula subretinal fluid OD, RPE changes OS. Injected Eylea HD in the right eye today, tolerated well. Return in 6 weeks for injection OD.", [RT],
-     {"OD": "aflibercept 8 mg (Eylea HD)"}),
-    ("Eylea, 8 mg, injected OD today.", [RT], {"OD": "aflibercept 8 mg (Eylea HD)"}),
-    ("Vabysmo was injected in the right eye. Continue Vabysmo OD every 8 weeks.", [RT], {"OD": "faricimab (Vabysmo)"}),
-    ("Injected Eylea OD today. Return in 4 weeks, not sooner.", [RT], {"OD": "aflibercept 2 mg (Eylea)"})])
-def test_a_plain_sentence_names_the_drug(text, procedures, want):
-    assert drugs(text, *procedures) == want
-
-
-@pytest.mark.parametrize("text", [
-    "Last injected Eylea OD 6 weeks ago. Injected OD today.", "The patient received Eylea OD. Injected OD today.", "Eylea OD next visit. Injected OD today.",
-    "Switched from Eylea to Vabysmo, injected OD.", "Injected Eylea OD today. Sorry, Vabysmo.", "Injected Eylea OD today. Actually that was Vabysmo.",
-    "Injected Eylea OD today. We used Vabysmo.", "Injected Eylea OD today. The Eylea was not given.", "Plan to inject Eylea OD.", "Was Eylea injected OD?",
-    "Injected Eylea or Vabysmo OD.", "Injected Eylea OS today.", "Eylea was not given OD.", "Eylea would be given OD.", "If fluid, Eylea injected OD.", "Injected OD today.",
-    "Injected Eylea OD at the outside clinic.", "Injected Eylea OD today. Injected Vabysmo OD today.", "Previously on Eylea. Injected Vabysmo OD today.",
-    # a strength that does not fit the name, wherever it stands
-    "Injected 8 mg Eylea OD today.", "Injected Eylea OD today, 8 mg, without complication.", "Injected Eylea (8 mg) in the right eye.", "Injected Eylea OD today. It was the 8 mg.", "Injected Eylea OD today. The HD one.",
-    # an earlier injection beside today's
-    "She was given Avastin OD. Fluid is worse. Injected OD today.", "Avastin was given first. Injected OD today.", "Injected Avastin OD 11/10. Injected OD today.", "Injected Eylea OD in 2024.",
-    "Last visit:\nInjected Avastin OD.\nToday:\nInjected OD.", "Interval history:\nEylea given OD.\nPlan:\nInjection OD today.", "Last visit: well.\nInjected Avastin OD.", "Received Eylea OD.",
-    # taken back without a verb, or with a drug named the short way
-    "Injected Eylea OD today. Vabysmo.", "Injected Eylea OD today. Make it Vabysmo.", "Injected Eylea OD today. Hold on, Vabysmo.", "Injected Eylea OD today. We used Pavblu.", "Injected Eylea OD today. Used the biosimilar.",
-    "Injected Eylea OD today. Wrong eye, left.", "Injected Eylea OD today. OS.", "Injected Eylea OD today. Not done.", "Injected Eylea OD today. Injection was aborted.", "Injected Eylea OD today. Postponed.",
-    "Injected Eylea OD today. Return in 6 weeks for Vabysmo OD."])
-def test_anything_less_plain_is_left_for_the_physician(text):
-    assert drugs(text, RT) == {"OD": None}
-
-
-def test_one_drug_never_answers_for_two_injections():
-    tenon = P("67515", "RT")
-    assert [r["drug"] for r in t.suggest([RT, tenon], "Injected Eylea OD today. Sub-Tenon Kenalog OD.")] == [None, None]
-    assert [r["drug"] for r in t.suggest([RT, tenon], "Injected Eylea OD today.")] == [None, None]
-    assert drugs("Injected vancomycin OD. Ceftazidime OD.", RT) == {"OD": None}
-    assert drugs("Injected Eylea OD, patient left.", RT, LT) == {"OD": None, "OS": None}
-    assert drugs("Injected Eylea in both eyes. Only the right was given.", RT, LT) == {"OD": None, "OS": None}
+def test_the_drugs_that_were_named_are_the_offered_answers():
+    assert t.heard("Was on Eylea, then aflibercept 8 mg; today Vabysmo, not Eylea") == ["aflibercept (Eylea)", "aflibercept 8 mg (Eylea HD)", "faricimab (Vabysmo)"]
+    for said in ("Eylea HD", "Eylea-HD", "Eylea, 8 mg,", "Eylea eight milligrams", "high dose Eylea"):
+        assert t.heard(f"Injected {said} OD today.") == ["aflibercept 8 mg (Eylea HD)"], said
+    assert t.heard("Injected Eylea OD today, 8 milligrams.") == ["aflibercept (Eylea)"]      # a strength is written only when it was said with the name
+    assert t.heard("Injected OD today.") == []
 
 
 def test_both_sides_on_one_line_are_two_treatments():
     assert [r["eye"] for r in t.done([P("66761", "LT", "RT"), P("68761", "E1"), P("0198T")])] == ["OD", "OS", "OS"]
 
 
-def test_one_drug_without_an_eye_is_not_given_to_two_eyes():
-    assert drugs("Injected Vabysmo.", RT, LT) == {"OD": None, "OS": None}
+def test_only_surgery_codes_are_treatments():
+    assert eyes(P("67228", "RT"), P("92020"), BOTH, P("67820", "E1")) == [
+        ("Panretinal laser (PRP)", "OD"), ("Intravitreal injection", "OD"), ("Intravitreal injection", "OS"), ("Procedure 67820", "OS")]
 
 
-def test_only_surgery_codes_are_treatments_and_a_laser_has_no_drug():
-    rows = t.suggest([P("67228", "RT"), P("92020"), P("67028", "RT"), P("67820", "E1")], "PRP OD. Injected Eylea OD today.")
-    assert [(r["name"], r["eye"], r["drug"]) for r in rows] == [("Panretinal laser (PRP)", "OD", None), ("Intravitreal injection", "OD", "aflibercept 2 mg (Eylea)"), ("Procedure 67820", "OS", None)]
-
-
-def test_the_drugs_that_were_named_are_the_offered_answers():
-    assert t.heard("Was on Eylea, then aflibercept 8 mg; today Vabysmo, not Eylea") == ["aflibercept 2 mg (Eylea)", "aflibercept 8 mg (Eylea HD)", "faricimab (Vabysmo)"]
+def test_the_same_treatment_twice_is_refused_unless_a_modifier_says_why():
+    assert t.billed_twice([RT, LT]) == t.billed_twice([RT, P("67028", "RT", "76")]) == t.billed_twice([P("67840", "RT", "E3"), P("67840", "RT", "E4", "59")]) == []
+    assert t.billed_twice([RT, BOTH]) == ["procedure 67028 is listed twice for the right eye: remove one of the two"]
 
 
 # ---------- a signed visit ----------
 
-def signed(c, h, text=AMD, change=None, **detail):
+def signed(c, h, text=AMD, change=None, drug="faricimab", **detail):
+    """The physician picks the drug for each treatment of the draft."""
     eid, pid, note, body = new_visit(c, h, text, tech={"va_sc_od": "20/60", "iop_od": 17})
-    body["treatments"] = [{"code": r["code"], "eye": r["eye"], "drug": r["drug"], **detail} for r in note["treatments"]]
+    body["treatments"] = [{"code": r["code"], "eye": r["eye"], "drug": drug, **detail} for r in t.done([Code(**p) for p in note["billing"]["procedures"]])]
     if change:
         change(body)
     r = sign_confirming(c, h["provider"], eid, body)
@@ -114,7 +74,7 @@ def test_signing_records_the_injection_and_the_next_visit_shows_it(env, h):
     assert (row["name"], row["eye"], row["drug"], row["lot"], row["code"], str(row["encounter_id"])) == ("Intravitreal injection", "OD", "faricimab", "AB123", "67028", eid)
     assert row["done_on"] == dt.date.today() and not ask(env, pid)
     note = [n for n in c.get(f"/encounters/{eid}", headers=h["provider"]).json()["notes"] if n["kind"] == "signed"][0]
-    assert note["content"]["treatments"] == [{"name": "Intravitreal injection", "eye": "OD", "drug": "faricimab", "lot": "AB123"}]
+    assert note["content"]["treatments"] == [{"code": "67028", "name": "Intravitreal injection", "eye": "OD", "drug": "faricimab", "lot": "AB123"}]
     nxt = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
     (seen,) = c.get(f"/encounters/{nxt}", headers=h["provider"]).json()["context"]["treatments"]
     assert (seen["drug"], seen["va"], seen["iop"]) == ("faricimab", "20/60", 17)
@@ -127,16 +87,18 @@ def test_history_and_todays_injection_are_one_injection(env, h):
     """The code was drafted twice, once for the sentence about the last one: two injections on the chart and on the claim."""
     c = env["client"]
     eid, pid, note, body = new_visit(c, h, "Last Eylea injection OD 6 weeks ago. Injected Vabysmo OD today. Assessment: wet AMD OD. Plan: return 6 weeks.")
-    assert len(note["billing"]["procedures"]) == 1 and [x["drug"] for x in note["treatments"]] == [None]
+    assert len(note["billing"]["procedures"]) == 1
     twice = {**body, "billing": {**body["billing"], "procedures": body["billing"]["procedures"] * 2}}
     r = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json=twice)
     assert r.status_code == 422 and "listed twice for the right eye" in r.text and rows(env, pid) == []
 
 
-@pytest.mark.parametrize("said", ["Eylea injection OD discussed, patient declined.", "Eylea injection OD postponed to next week.", "She was given Eylea OD. No injection today."])
-def test_an_injection_that_was_only_talked_about_is_asked_about(env, h, said):
-    _, _, note, _ = new_visit(env["client"], h, f"Macula OD subretinal fluid. {said} Assessment: wet AMD OD. Plan: return 6 weeks.")
-    assert not note["billing"]["procedures"] or any(i["code"] == "not_done_today" for i in note["review"]), note["review"]
+def test_a_drug_is_offered_and_never_filled_in(env, h):
+    c = env["client"]
+    _, _, note, _ = new_visit(c, h, "She was given Avastin OD. Fluid is worse. Injected Vabysmo OD today. Assessment: wet AMD OD. Plan: return 6 weeks.")
+    assert note["drugs_heard"] == ["bevacizumab (Avastin)", "faricimab (Vabysmo)"] and not note.get("treatments")
+    _, pid = signed(c, h, drug=" Unknown ")
+    assert rows(env, pid)[0]["drug"] is None and len(ask(env, pid)) == 1              # "unknown" is no drug: the question stays open
 
 
 def test_a_planned_injection_is_never_recorded_as_given(env, h):
@@ -186,6 +148,26 @@ def test_a_screen_that_never_showed_the_drug_records_none_and_a_technician_fills
     assert c.post(fill, headers=h["provider"], json={"drug": "Eylea"}).status_code == 409   # on record: never overwritten
     assert c.post(fill, headers=h["provider"], json={"drug": "Eylea", "lot": "L2"}).status_code == 409
     assert rows(env, pid)[0]["drug"] == "faricimab"
+
+
+def test_a_question_handed_to_the_physicians_is_closed_by_the_chart_too(env, h):
+    c = env["client"]
+    _, pid = signed(c, h, drug=None)
+    c.post(f"/tasks/{ask(env, pid)[0]['task_id']}/done", headers=h["technician"], json={"resolution": "not in the log", "outcome": "not-done"})
+    handed = lambda: owner_rows(env, "SELECT status, role FROM tasks WHERE patient_id = %s AND title LIKE 'Not done: Which drug%%'", pid)  # noqa: E731
+    assert handed() == [{"status": "open", "role": "provider"}]
+    assert c.post(f"/treatments/{rows(env, pid)[0]['treatment_id']}/fill", headers=h["provider"], json={"drug": "faricimab"}).status_code == 200
+    assert handed()[0]["status"] == "done"
+
+
+def test_a_treatment_corrected_by_hand_keeps_that_days_numbers(env, h):
+    c = env["client"]
+    _, pid = signed(c, h)
+    c.post(f"/treatments/{rows(env, pid)[0]['treatment_id']}/remove", headers=h["provider"], json={"reason": "wrong drug"})
+    assert add(c, h, pid, done_on=str(dt.date.today()), drug="aflibercept").status_code == 201
+    nxt = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
+    (seen,) = c.get(f"/encounters/{nxt}", headers=h["provider"]).json()["context"]["treatments"]
+    assert (seen["drug"], seen["va"], seen["iop"]) == ("aflibercept", "20/60", 17)
 
 
 def test_the_working_draft_keeps_the_drug(env, h):

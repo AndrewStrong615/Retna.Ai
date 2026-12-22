@@ -4,7 +4,7 @@ import type { Code, Note } from "./model";
 
 export type Detail = { code: string; eye: string; drug: string | null; lot: string | null };
 export type Done = Detail & { name: string };
-export type Given = { treatment_id: string; encounter_id: string | null; name: string; eye: string; drug: string | null; lot: string | null; done_on: string; note: string | null;
+export type Given = { treatment_id: string; encounter_id: string | null; code: string | null; name: string; eye: string; drug: string | null; lot: string | null; done_on: string; note: string | null;
   source: string; recorded_by_name?: string; filled_at?: string | null; removed_at?: string | null; removed_by_name?: string; removed_reason?: string | null; va?: string | null; iop?: number | null };
 
 const SURGERY = /^(6[5-8]\d{3}|0253T|0449T|0465T|0671T)$/, SIDES: Record<string, string[]> = { RT: ["OD"], LT: ["OS"], "50": ["OD", "OS"], E1: ["OS"], E2: ["OS"], E3: ["OD"], E4: ["OD"] };
@@ -21,22 +21,19 @@ function lines(n: Src): (Done & { at: number })[] {
   }));
 }
 export const doneToday = (n: Src): Done[] => lines(n).map(({ at: _, ...r }) => r);
-// The physician corrects the side of line i, or removes it (null). The drug belongs to the line: it moves with a corrected side, goes with a removed line,
-// and never turns up on another one.
+// The physician changes the side of line i, or removes it (null): an eye that is no longer on the line loses its drug, so it can never turn up again for
+// another eye or another line.
 export function editProcedure<T extends Src>(n: T, i: number, modifiers: string[] | null): T {
-  const old = lines(n), mine = old.filter((r) => r.at === i), p = n.billing.procedures[i];
-  const moved: Done[] = modifiers && SURGERY.test(p.code) ? eyesOf({ ...p, modifiers }).map((eye, _, all) => {
-    const d = mine.find((r) => r.eye === eye) ?? (mine.length === 1 && all.length === 1 ? mine[0] : null);
-    return { code: p.code, eye, name: "", drug: d?.drug ?? null, lot: d?.lot ?? null };
-  }) : [];
-  return { ...n, treatments: details([...old.filter((r) => r.at < i), ...moved, ...old.filter((r) => r.at > i)]),
+  const p = n.billing.procedures[i], keep = modifiers ? eyesOf({ ...p, modifiers }) : [];
+  return { ...n, treatments: details(lines(n).filter((r) => r.at !== i || keep.includes(r.eye))),
     billing: { ...n.billing, procedures: n.billing.procedures.flatMap((x, j) => (j !== i ? [x] : modifiers ? [{ ...x, modifiers }] : [])) } };
 }
 export const details = (rows: Done[]): Detail[] => rows.map(({ code, eye, drug, lot }) => ({ code, eye, drug: drug || null, lot: lot || null }));
 
 // typed names count too ("Avastin injection"); an injection beside or behind the eye is another matter
-export const isInjection = (t: { name: string }) => /inject/i.test(t.name) && !/subconj|sub-?\s?tenon|retrobulbar|peribulbar|periocular|lid|botox/i.test(t.name);
-export const what = (t: Pick<Given, "name" | "drug">) => (t.drug ? (/^intravitreal injection$/i.test(t.name) ? t.drug : `${t.name}, ${t.drug}`) : isInjection(t) ? `${t.name}, drug not recorded` : t.name);
+export const isInjection = (t: { name: string }) => /inject|implant/i.test(t.name) && !/subconj|sub-?\s?tenon|retrobulbar|peribulbar|periocular|lid|botox/i.test(t.name);
+export const drugMissing = (t: { name: string; code?: string | null; drug: string | null }) => !t.drug && (NEEDS_DRUG.includes(t.code ?? "") || /inject/i.test(t.name));
+export const what = (t: Pick<Given, "name" | "code" | "drug">) => (t.drug ? (/^intravitreal injection$/i.test(t.name) ? t.drug : `${t.name}, ${t.drug}`) : drugMissing(t) ? `${t.name}, drug not recorded` : t.name);
 const at = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10));
 export const daysBetween = (a: string, b: string) => Math.round((at(b) - at(a)) / 864e5);
 export function span(days: number): string {

@@ -275,13 +275,6 @@ def check(billing: Billing, dos: dt.date | None = None, visit_required: bool = T
     return problems
 
 
-def billed_twice(billing: Billing) -> list[str]:
-    """In a note the same procedure on the same eye is there once: a sentence about the last injection must not become a second one today.
-    (A biller may still bill a line twice, with the physician's yes: claims.py.)"""
-    eyes = [(p.code, e) for p in billing.procedures for e in {x for m in p.modifiers for x in {"RT": ["right"], "LT": ["left"], "50": ["left", "right"]}.get(m, [])}]
-    return [f"procedure {c} is listed twice for the {e} eye: remove one of the two" for c, e in sorted(set(eyes)) if eyes.count((c, e)) > 1]
-
-
 CPT = re.compile(r"[0-9]{4}[0-9A-Z]|[A-Z][0-9]{4}")
 ICD = re.compile(r"[A-Z][0-9][0-9A-Z](\.[0-9A-Z]{1,4})?")
 MOD = re.compile(r"[0-9A-Z]{2}")

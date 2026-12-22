@@ -84,14 +84,15 @@ async function confirmAll(p) {
   await box.locator('.item', { hasText: 'Dr. Elsewhere, 3 before' }).waitFor();
   check(JSON.stringify(await chart()) === JSON.stringify(['OD bevacizumab (Avastin)']), 'an earlier injection elsewhere is on the chart');
 
-  // ---- the visit: what was given last is there, today's drug comes from the dictation, a corrected eye moves with its code
+  // ---- the visit: what was given last is there, today's drug is one click on what was dictated
   const doc = await signIn(browser, 'provider@demo.example');
-  const E1 = await visit('Macula subretinal fluid OD. Assessment: wet AMD OD. Injected faricimab OD today. Plan: return in 6 weeks.');
+  const E1 = await visit('Macula subretinal fluid OD. Assessment: wet AMD OD. Injected Vabysmo OD today. Plan: return in 6 weeks.');
   await doc.goto(`${WEB}/visit?id=${E1}`); await doc.waitForSelector('[data-testid=done-today]');
   check(/last injection 5 weeks ago/.test(await doc.locator('[data-testid=ctx-treatments]').innerText()), 'the visit says how long ago the last injection was');
-  check(await doc.inputValue('[data-testid=drug-OD]') === 'faricimab', 'the dictated drug is filled in');
+  check(await doc.inputValue('[data-testid=drug-OD]') === '', 'no drug is filled in by itself');
   await confirmAll(doc);
-  await doc.fill('[data-testid=drug-OD]', 'faricimab (Vabysmo)'); await doc.locator('[aria-label^="Lot number"]').fill('LOT-7');
+  await doc.locator('[data-testid=done-today] button', { hasText: 'faricimab' }).click();
+  check(await doc.inputValue('[data-testid=drug-OD]') === 'faricimab (Vabysmo)', 'one click on the drug that was dictated'); await doc.locator('[aria-label^="Lot number"]').fill('LOT-7');
   await shot(doc, 'treatments_visit');
   await doc.locator('[data-testid=review-sign]:not([disabled])').click();
   check(/faricimab \(Vabysmo\)/.test(await doc.locator('[data-testid=sum-done]').innerText()), 'the signing dialog names the drug once more'); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
@@ -101,7 +102,7 @@ async function confirmAll(p) {
   // ---- no drug said: nothing is guessed, the technician is asked, and answering on the chart closes the question
   const E2 = await visit('Macula subretinal fluid OD. Assessment: wet AMD OD. Injection given OD today. Plan: return in 6 weeks.');
   await doc.goto(`${WEB}/visit?id=${E2}`); await doc.waitForSelector('[data-testid=done-today]'); await confirmAll(doc);
-  check(await doc.inputValue('[data-testid=drug-OD]') === '' && /faricimab \(Vabysmo\), as on/.test(await doc.locator('[data-testid=done-today]').innerText()), 'a drug nobody named is left empty, the last one is only offered');
+  check(await doc.inputValue('[data-testid=drug-OD]') === '' && /Same as [^:]+: faricimab \(Vabysmo\)/.test(await doc.locator('[data-testid=done-today]').innerText()), 'a drug nobody named is left empty, the last one is only offered');
   await doc.locator('[data-testid=review-sign]:not([disabled])').click();
   check(/drug not said/.test(await doc.locator('[data-testid=sum-done]').innerText()), 'and the signing dialog says that it is missing'); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
   const asked = async () => (await api('/tasks', { token: tech })).filter((x) => x.patient_id === P && /Which drug was given/.test(x.title)).length;

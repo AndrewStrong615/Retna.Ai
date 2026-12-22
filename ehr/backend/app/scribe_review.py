@@ -129,7 +129,6 @@ PLANNED = re.compile(
     r"upcoming|future|overdue|has not|have not|not (?:been )?done|due|after|in (?:\d+|a|an|one|two|three|four|five|six|"
     r"seven|eight|nine|ten|twelve) (?:day|week|month|year)s?|annual\w*)\b", re.I)
 NEGATED = re.compile(r"\b(no|not|without|declined|deferred|didn'?t|never)\b", re.I)
-PUT_OFF = re.compile(r"\b(?:discuss\w*|offered|declin\w*|refus\w*|postpon\w*|reschedul\w*|deferr\w*|cancel\w*|abort\w*|held off)\b", re.I)
 CORRECTION = re.compile(
     r"\b(correction|correct that|actually|scratch that|i meant|i mean|make that|no wait|wait|sorry|let me recheck(?: that)?|"
     r"recheck that|on second look|rather|that'?s the (?:left|right)|no,)", re.I)
@@ -815,10 +814,8 @@ def procedure_issues(billing, transcript: str) -> list[dict]:
             spots = [(s + a, s + b) for s, e in sentences(transcript) for a, b in clauses(transcript[s:e])
                      if rx.search(RED_EYE.sub(" ", transcript[s + a:s + b]))]
             mine = [transcript[a:b] for a, b in spots]
-            none = any(NOW.search(t) and NEGATED.search(went_well(t)) for t in mine)      # "She was given Eylea. No injection today."
-            off = [not DONE.search(t) and bool(PUT_OFF.search(transcript[a:next(e for _, e in sentences(transcript) if e >= z)])) for t, (a, z) in zip(mine, spots)]    # "discussed, patient declined"
-            if mine and not any(not o and (NOW.search(t) or not none and not (HIST.search(t) or PLANNED.search(t) or in_plan(transcript, z) and not DONE.search(t)))
-                                and not NEGATED.search(went_well(t)) for t, (_, z), o in zip(mine, spots, off)):
+            if mine and not any((NOW.search(t) or not (HIST.search(t) or PLANNED.search(t) or in_plan(transcript, z) and not DONE.search(t)))
+                                and not NEGATED.search(went_well(t)) for t, (_, z) in zip(mine, spots)):
                 add("unsupported", "not_done_today", f"{c.code} {c.description}: the dictation only mentions it as history, plan or not done (\"{mine[0].strip()}\")",
                     dictated=mine[0].strip())
             elif not mine:
