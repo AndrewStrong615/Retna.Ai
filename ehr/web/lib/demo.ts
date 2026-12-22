@@ -324,6 +324,39 @@ function alerts(pid: string, db: Db, meds: Row[]) {
   return out;
 }
 
+// ---- the medication list after signing (backend/app/med_list.py) ----
+// Shortcut: names compare by their first word and the brands below, directions by their words; the server knows more wordings.
+const MED_BRAND: Record<string, string> = { xalatan: "latanoprost", lumigan: "bimatoprost", travatan: "travoprost", timoptic: "timolol", alphagan: "brimonidine", trusopt: "dorzolamide", azopt: "brinzolamide" };
+const medKey = (n: string) => { const w = n.toLowerCase().split(/[\s,]+/)[0]; return MED_BRAND[w] ?? w; };
+const medLabel = (m: Row) => [m.name, m.eye, m.sig].filter((x) => x && x !== "NA").join(" ");
+const sigKey = (s?: string | null) => String(s ?? "").toLowerCase().replace(/\b(as directed|not stated|continue|1 drop|one drop)\b/g, " ").replace(/\b(twice (a|per) day|twice daily)\b/g, "bid").replace(/\b(at bedtime|nightly)\b/g, "qhs").replace(/\s+/g, " ").trim();
+function medChanges(on: Row[], meds: Row[]) {
+  const out: { line: Row; old: Row | null; other: Row | null }[] = [];
+  for (const m of meds) {
+    const mine = on.filter((r) => medKey(r.name) === medKey(m.name) && !out.some((c) => c.old === r));
+    const old = mine.find((r) => r.eye === m.eye) ?? mine.find((r) => r.eye === "OU" || r.eye === "NA" || m.eye === "NA" || m.eye === "OU") ?? null;
+    const pct = (n: string) => n.match(/[\d.]+ ?%/)?.[0], same = old && (!sigKey(m.sig) || sigKey(m.sig) === sigKey(old.sig)) && (!pct(m.name) || !pct(old.name) || pct(m.name) === pct(old.name));
+    if (old && same && (old.eye === m.eye || m.eye === "NA" || old.eye === "OU")) continue;
+    const eye = m.eye === "NA" && old ? old.eye : m.eye;
+    out.push({ old, line: { name: old && !pct(m.name) ? old.name : m.name, eye, sig: sigKey(m.sig) || !old ? m.sig : old.sig },
+      other: old?.eye === "OU" && ["OD", "OS"].includes(eye) ? { name: old.name, sig: old.sig, eye: eye === "OD" ? "OS" : "OD" } : null });
+  }
+  return out;
+}
+function medStops(on: Row[], text: string, meds: Row[]) {
+  const out: { row: Row; quote: string; eye: "OD" | "OS" | null }[] = [];
+  for (const s of text.split(/[;\n]|\.(?!\d)/)) {
+    if (!/\b(stop\w*|discontinu\w*|d\/c|hold|held|quit|no longer|come off|taper off|instead of|(switch|change|replace)\b.* (to|with) [a-z])/i.test(s.replace(/\b(don'?t|do not|never) (stop|discontinue|hold)\b/gi, " "))) continue;
+    const od = /\b(od|right)\b/i.test(s), os = /\b(os|left)\b/i.test(s);
+    for (const r of on) {
+      const names = [medKey(r.name), ...Object.keys(MED_BRAND).filter((b) => MED_BRAND[b] === medKey(r.name))];
+      if (names.some((n) => s.toLowerCase().includes(n)) && !meds.some((m) => medKey(m.name) === medKey(r.name)) && !out.some((q) => q.row === r))
+        out.push({ row: r, quote: s.trim(), eye: r.eye === "OU" && od !== os ? (od ? "OD" : "OS") : null });
+    }
+  }
+  return out;
+}
+
 // ---- workflow helpers ----
 function account(db: Db, pid: string) {   // as the views of migration 023: each visit's newest paid claim, less what came in
   const visits = db.encounters.filter((e) => e.patient_id === pid).flatMap((e) => {
@@ -484,7 +517,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   if (p[0] === "medications" && p[2] === "stop") {
     const m = db.medications.find((x) => x.med_id === p[1] && x.status === "active") ?? fail("medication not found or already stopped", 409);
-    return done(Object.assign(m, { status: "stopped", stopped_at: now() }));
+    need(role, "provider", "technician", "admin");
+    return done(Object.assign(m, { status: "stopped", stopped_at: now(), stopped_reason: body?.reason ?? null, stopped_by_name: USERS.find((u) => u.role === role)!.full_name }));
   }
 
   // scheduling
@@ -550,10 +584,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       .sort((a, b) => b.date_of_service.localeCompare(a.date_of_service)).slice(0, 3)
       .map((x) => ({ ...x, provider: "Dr. Demo Provider", ...(db.findings[x.encounter_id] ?? {}) }));
     const el = [...db.eligibility].reverse().find((x) => x.patient_id === pid) ?? null;
-    const al = alerts(pid, db, []);
+    const al = [...alerts(pid, db, []), ...alerts(pid, { ...db, recalls: [] }, l.medications).map((a) => ({ ...a, id: `chart:${a.id}`, severity: "warn", message: `On the medication list: ${a.message}` }))];
+    const stopped = db.medications.filter((m) => m.patient_id === pid && m.status === "stopped" && !m.replaced_by && (!previous.length || m.stopped_at.slice(0, 10) >= (previous[0] as Row).date_of_service));
     if (el && !el.active) al.push({ id: "elig", severity: "warn", message: "insurance not active at last check", source: `eligibility ${el.checked_at.slice(0, 10)}` });
     return { ...e, findings: db.findings[p[1]] ?? null, prescriptions: [], imaging: [], notes: db.notes.filter((n) => n.encounter_id === p[1]).sort((a, b) => a.version - b.version),
-      context: { ...l, previous, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
+      context: { ...l, previous, stopped_medications: stopped, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
         open_tasks: db.tasks.filter((t) => t.patient_id === pid && t.status === "open"), eligibility: el, alerts: al, rules_version: RULES } };
   }
   if (p[2] === "cancel") {
@@ -610,6 +645,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     return done({ sent_to_llm: sent, baseline, provisional: false, draft_version: version, ...out });
   }
   if (p[2] === "check-meds") return alerts(enc(p[1]).patient_id, db, body.medications ?? []).filter((a) => a.severity === "stop");
+  if (p[2] === "medication-list") {
+    const on = lists(openEnc(p[1]).patient_id, true).medications, plan = medChanges(on, body.medications ?? []);
+    return { shown: on.map((m) => m.med_id), changes: plan.map((c) => ({ from: c.old ? [medLabel(c.old)] : [], to: medLabel(c.line), other_eye: c.other ? medLabel(c.other) : null })),
+      questions: medStops(on, `${body.assessment_text ?? ""}\n${body.plan_text ?? ""}`, body.medications ?? []).map((q) => ({ med_id: q.row.med_id, label: medLabel(q.row), name: q.row.name, eye: q.eye, quote: q.quote })) };
+  }
   if (p[2] === "sign") {
     const e = openEnc(p[1]), pid = e.patient_id, ack: string[] = body.acknowledged ?? [];
     const draft = db.notes.filter((n) => n.encounter_id === p[1] && n.kind === "ai_draft").sort((a, b) => b.version - a.version)[0];
@@ -632,6 +672,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     for (const rid of fulfilled)
       if (!db.recalls.some((r) => r.recall_id === rid && r.patient_id === pid && ["due", "scheduled"].includes(r.status)))
         fail(`recall ${rid} is not an open recall of this patient`, 422);
+    const onList = lists(pid, true).medications, seen = body.medication_list, medPlan = medChanges(onList, body.medications ?? []);
+    if (seen && (seen.shown.length !== onList.length || onList.some((m) => !seen.shown.includes(m.med_id))))
+      fail("The patient's medication list was changed by someone else meanwhile. Nothing was saved: open Review & sign again to see the list as it is now.", 409, { code: "medication_list_changed" });
+    const answers: Record<string, Row> = Object.fromEntries((seen?.answers ?? []).map((a: Row) => [a.med_id, a]));
+    const asked = medStops(onList, `${body.findings.assessment_text ?? ""}\n${body.findings.plan_text ?? ""}`, body.medications ?? []);
     db.findings[p[1]] = { ...db.findings[p[1]], ...Object.fromEntries(Object.entries(body.findings).filter(([, v]) => v != null)) };
     const version = Math.max(0, ...db.notes.filter((n) => n.encounter_id === p[1]).map((n) => n.version)) + 1;
     db.notes.push({ note_id: uid(), encounter_id: p[1], version, kind: "signed", transcript: draft?.transcript ?? null, created_at: now(),
@@ -645,9 +690,22 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     db.recalls.filter((r) => fulfilled.includes(r.recall_id)).forEach(lateOver);
     const from = db.appointments.find((a) => a.encounter_id === p[1] && a.status === "checked-in")?.recall_id;   // booked from it, left open: book again
     db.recalls.filter((r) => r.recall_id === from && r.status === "scheduled").forEach((r) => { r.status = "due"; lateOver(r); });
-    for (const m of body.medications ?? []) {
-      if (db.medications.some((x) => x.patient_id === pid && x.status === "active" && x.name.toLowerCase() === m.name.toLowerCase() && x.eye === m.eye)) continue;
-      db.medications.push({ med_id: uid(), patient_id: pid, encounter_id: p[1], ...m, status: "active", erx_status: "not-sent", source: "signed visit", recorded_at: now() });
+    const add = (m: Row, erx: string) => { const row = { ...m, med_id: uid(), patient_id: pid, encounter_id: p[1], status: "active", erx_status: erx, source: "signed visit", recorded_at: now() }; db.medications.push(row); return row; };
+    const stopMed = (m: Row, why: string, by: string | null = null) => {
+      const at = db.medications.findIndex((x) => x.med_id === m.med_id);
+      db.medications[at] = { ...db.medications[at], status: "stopped", stopped_at: now(), stopped_reason: why, stopped_by_name: "Dr. Demo Provider", replaced_by: by };
+    };
+    for (const q of asked.filter((x) => !(x.row.med_id in answers)))
+      task(db, pid, p[1], "clinical", `Medication list: is it stopped? ${medLabel(q.row)}`, q.eye ?? q.row.eye, "technician", null, `Signed plan: "${q.quote}" It is still on the patient's list. Ask the physician; if it is stopped, press Stop on the chart. Close with the answer.`);
+    for (const m of onList.filter((x) => answers[x.med_id]?.stop && !medPlan.some((c) => c.old === x))) {
+      const eye = m.eye === "OU" ? answers[m.med_id].eye : null;
+      stopMed(m, "stopped at a signed visit");
+      if (eye) add({ name: m.name, sig: m.sig, eye: eye === "OD" ? "OS" : "OD" }, "n/a");
+    }
+    for (const c of medPlan) {
+      const m = c.line, row = add(m, "not-sent");
+      if (c.old) stopMed(c.old, "directions changed at a signed visit", row.med_id);
+      if (c.other) add(c.other, "n/a");
       task(db, pid, p[1], "rx", `Prescription not sent electronically: ${[m.name, m.eye, m.sig].filter((x) => x && x !== "NA").join(" ")}`, m.eye, "technician", null,
         "Electronic prescribing is not live. Print it for the physician's signature or call it in; close with the pharmacy and how it was sent.");
     }

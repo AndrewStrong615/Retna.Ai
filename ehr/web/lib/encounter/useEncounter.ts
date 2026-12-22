@@ -402,7 +402,7 @@ export function useEncounter(id: string) {
     if (s === "signed") return signedNow(srv.signedText(sent.current, screen()));
     unsure.current = true; setSign({ status: s === "unknown" ? "unknown" : "failed", code: s, message: srv.LOST[s] });
   };
-  const doSign = useCallback(async () => {
+  const doSign = useCallback(async (seen?: srv.MedListSeen) => {   // seen: the medication list as the dialog showed it, with the answers given there
     const n0 = noteRef.current;
     if (!n0 || signing.current || !openRef.current) return;
     signing.current = true; setSign({ status: "submitting" });
@@ -423,7 +423,7 @@ export function useEncounter(id: string) {
       if (JSON.stringify([...(fulfilRef.current ?? [])].sort()) !== clickFulfil) { setSign({ status: "failed", message: "The follow-up choice changed after you pressed sign, so nothing was signed. Check it and sign again." }); return; }
       sent.current = screen();
       const r: any = await srv.sign(id, { draft_version: n.draft_version, ...(working ? { acknowledgements: acknowledgements() } : { acknowledged: acknowledged() }), findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications,
-        follow_up: n.follow_up, fulfilled_recalls: [...(fulfilRef.current ?? [])], ...(working ? { working_revision: working } : {}),
+        follow_up: n.follow_up, fulfilled_recalls: [...(fulfilRef.current ?? [])], ...(seen ? { medication_list: seen } : {}), ...(working ? { working_revision: working } : {}),
         telemetry: { active_seconds: c.active, dictation_seconds: c.dictation, review_seconds: c.review, idle_seconds: c.idle, background_seconds: c.background,
           open_to_context_ms: c.contextMs, dictation_start_ms: c.startMs, partial_latency_ms: c.partialMs, final_transcript_ms: c.finalMs, structuring_ms: c.structMs, edits, manual_entries: c.manual } });
       if (!alive.current) return;
@@ -434,6 +434,7 @@ export function useEncounter(id: string) {
       if (!alive.current) return;
       const e = dr.toError(x), d = x?.detail, problems: string[] | undefined = d?.problems;
       if (lost && (srv.lostAnswer(x) || lost === "signed")) settle(lost);
+      else if (d?.code === "medication_list_changed") { setSign({ status: "failed", message: d.message }); void refreshChart(); }
       else if (e.code === "working_revision_stale") { setConflict({ kind: "stale_sign", working: e.working, current: e.current_revision }); setStatus("conflict"); setSign({ status: "stale", message: "This visit has a newer saved version than the one on this screen." }); }
       else if (e.code === "already_signed" || (x?.status === 409 && /already|not open|signed|cancelled/i.test(String(d))) ) { setSign({ status: "failed", message: "This visit is no longer open for signing (it may have been signed or cancelled elsewhere). Reload to see its current state." }); }
       else if (x?.status === 409 && /not the latest/.test(problems?.join(" ") ?? "")) setSign({ status: "stale", message: problems!.join("; ") });

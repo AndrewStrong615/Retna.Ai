@@ -22,8 +22,10 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
       : { description: v.a, code: v.b ? v.b.toUpperCase() : undefined, eye: v.eye || "NA" };
     try { await api(`/patients/${pid}/${add}`, { body }); setAdd(""); setV({}); onChange(); } catch (x) { setErr(errText(x)); }
   }
-  async function stop(id: string) {
-    try { await api(`/medications/${id}/stop`, { method: "POST" }); onChange(); } catch (x) { setErr(errText(x)); }
+  async function stop(m: any) {
+    const reason = prompt(`${m.name}${m.eye && m.eye !== "NA" ? ` ${m.eye}` : ""} comes off the list. Why? (for example: finished, burns and the patient quit, never took it)`);
+    if (!reason) return;
+    try { await api(`/medications/${m.med_id}/stop`, { body: { reason } }); setErr(""); onChange(); } catch (x) { setErr(errText(x)); }
   }
   async function off(a: any) {
     const reason = prompt(`Take the allergy to ${a.substance} off the list? Prescriptions will no longer be checked against it. Why was it wrong?`);
@@ -72,8 +74,9 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
         {lists.medications.map((m) => (
             <div key={m.med_id} className={"item" + (m.status === "stopped" ? " struck" : "")}>
               <b>{m.name}</b> {EYE(m.eye)} {m.sig} {src(m)}
-              {m.erx_status === "not-sent" || m.erx_status === "failed" ? <span className="chip warn">not sent to pharmacy</span> : null}
-              {edit && canStop && m.status === "active" && <button className="link" onClick={() => stop(m.med_id)}>Stop</button>}
+              {m.status === "stopped" && <span className="src"> · {m.replaced_by ? "changed" : "stopped"} {day(m.stopped_at)}{!m.replaced_by && m.stopped_reason ? `: ${m.stopped_reason}` : ""}</span>}
+              {m.status === "active" && (m.erx_status === "not-sent" || m.erx_status === "failed") ? <span className="chip warn">not sent to pharmacy</span> : null}
+              {edit && canStop && m.status === "active" && <button className="link" onClick={() => stop(m)}>Stop</button>}
             </div>))}
         {review("medications", lists.medications.filter((m) => m.status === "active").map((m) => m.med_id), "No medications")}
       </section>

@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal";
 import { dialogOpen, setBusy } from "@/lib/keys";
 import { EyeB } from "./Header";
+import { medList, type MedList } from "@/lib/encounter/adapter";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 
 type E = ReturnType<typeof useEncounter>;
@@ -67,6 +68,15 @@ const noRepeat = (e: React.KeyboardEvent) => { if (e.repeat && (e.key === "Enter
 
 export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const [dlg, setDlgState] = useState(false);
+  // The medication list after signing, asked of the server each time the dialog opens; the answers are the physician's, never filled in.
+  const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    setMl(null); setMlErr(false); setAns({});
+    if (!dlg || !w.note || !w.enc) return;
+    let on = true;
+    medList(w.enc.encounter_id, w.note).then((x) => on && setMl(x)).catch(() => on && setMlErr(true));
+    return () => { on = false; };
+  }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   const sent = useRef(false), spaceOnSign = useRef(false);
   const setDlg = (v: boolean) => { if (v) { sent.current = false; spaceOnSign.current = false; } setDlgState(v); };
   const r = w.readiness, submitting = w.sign.status === "submitting";
@@ -112,6 +122,15 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
             <dt>Assessment</dt><dd>{n.findings.assessment_text || <span className="bad">none</span>}</dd>
             {n.findings.plan_text && <><dt>Plan</dt><dd>{n.findings.plan_text}</dd></>}
             {n.medications.length > 0 && <><dt>Prescriptions</dt><dd>{n.medications.map((m, i) => <div key={i}>{m.name} {m.eye !== "NA" && <EyeB eye={m.eye} />} {m.sig}</div>)}</dd></>}
+            {(mlErr || ml && ml.changes.length + ml.questions.length > 0) && <><dt>Medication list</dt><dd data-testid="sum-meds" data-tablast>
+              {mlErr && <span className="warn">Could not be checked. If the plan stops a medication, staff will be asked to confirm it.</span>}
+              {ml?.changes.map((c, i) => <div key={i}>{c.from.length > 0 ? <><s>{c.from.join("; ")}</s> → <b>{c.to}</b></> : <>New: <b>{c.to}</b></>}{c.other_eye && <span className="muted small"> · {c.other_eye} goes on unchanged</span>}</div>)}
+              {ml?.questions.map((q) => <div key={q.med_id} role="group" aria-label={`${q.label}: is it stopped?`} data-testid="med-question" style={{ marginTop: 4 }}>
+                <b>{q.label}</b> is on the list. <span className="muted small">“{q.quote}”</span>
+                <div className="row">{([[true, q.eye ? `Stop ${q.eye}, ${q.eye === "OD" ? "OS" : "OD"} goes on` : "Take it off the list"], [false, "It stays"]] as const).map(([stop, t]) =>
+                  <button key={t} className="mini" aria-pressed={ans[q.med_id] === stop} style={ans[q.med_id] === stop ? { outline: "2px solid currentColor" } : undefined} onClick={() => setAns({ ...ans, [q.med_id]: stop })}>{ans[q.med_id] === stop ? "✓ " : ""}{t}</button>)}
+                  {!(q.med_id in ans) && <span className="muted small">No answer: staff will ask you.</span>}</div></div>)}
+            </dd></>}
             {n.orders.length > 0 && <><dt>Orders</dt><dd>{n.orders.map((o, i) => <div key={i}>{o.title} {o.eye && o.eye !== "NA" && <EyeB eye={o.eye} />}</div>)}</dd></>}
             <dt>Follow-up</dt><dd>{n.follow_up || <span className="muted">none set</span>}{fu.length > 0 && <div className="muted small">Completes: {fu.map((x: any) => x.reason || "follow-up").join(", ")}</div>}</dd>
             <dt>Visit code</dt><dd><b className="code">{n.billing.visit_code.code}</b>{n.billing.procedures.length > 0 && <> · {n.billing.procedures.map((p) => p.code + (p.modifiers.length ? "-" + p.modifiers.join("-") : "")).join(", ")}</>}</dd>
@@ -129,7 +148,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
               if (sent.current || e.detail > 1) return;   // one signature per dialog; never the 2nd click of a double click
               // the visit in the address bar, on screen and in this dialog must be the same one, or nothing is signed
               if (new URLSearchParams(location.search).get("id") !== w.enc.encounter_id) { setDlg(false); w.setNotice("This window now shows another visit. Nothing was signed."); return; }
-              sent.current = true; setDlg(false); w.doSign();
+              sent.current = true; setDlg(false); w.doSign(ml ? { shown: ml.shown, answers: ml.questions.filter((q) => q.med_id in ans).map((q) => ({ med_id: q.med_id, stop: ans[q.med_id], eye: q.eye })) } : undefined);
             }} data-testid="confirm-sign">Sign {w.enc.first_name}&rsquo;s note</button>
             <button onClick={() => setDlg(false)} onKeyDown={noRepeat}>Back to note</button>
             <span className="muted small kbdhint" style={{ marginRight: "auto" }}>Tab to Sign, then Enter</span></div>
