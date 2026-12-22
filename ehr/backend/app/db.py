@@ -4,6 +4,7 @@ set_config(..., true) is transaction-local, so the tenant can never leak to the 
 pooled connection: it ends with the transaction. RLS policies read it via current_clinic().
 Connections come from a pool (opening a new Postgres connection per request cost ~20 ms; bench.py).
 """
+import datetime as dt
 from contextlib import contextmanager
 
 from psycopg.rows import dict_row
@@ -39,4 +40,11 @@ def scoped(clinic_id, user_id, url=None):
     with pool(url).connection() as conn, conn.transaction():
         conn.execute("SELECT set_config('app.clinic_id', %s, true), "
                      "set_config('app.user_id', %s, true)", (str(clinic_id), str(user_id)))
+        # "today" is the clinic's day: current_date and ::date follow the session's TimeZone (ends with the transaction)
+        conn.execute("SELECT set_config('TimeZone', time_zone, true) FROM clinics WHERE clinic_id = current_clinic()")
         yield conn
+
+
+def today(conn) -> dt.date:
+    """The clinic's date now, for Python code (the server's own dt.date.today() is usually UTC)."""
+    return dt.datetime.now(conn.info.timezone).date()

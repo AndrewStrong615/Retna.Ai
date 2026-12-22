@@ -17,7 +17,7 @@ pids=()
 trap 'for p in "${pids[@]}"; do kill -- -"$p" 2>/dev/null || true; done' EXIT
 
 psql "$ADMIN" -q -c "DROP DATABASE IF EXISTS ehr_e2e WITH (FORCE)" -c "CREATE DATABASE ehr_e2e"
-(cd ../backend && python -c "from app import migrate, seed; migrate.migrate('$OWNER'); seed.seed('$OWNER')")
+(cd ../backend && EHR_DEMO_TIME_ZONE=UTC python -c "from app import migrate, seed; migrate.migrate('$OWNER'); seed.seed('$OWNER')")
 
 # the e2e scripts get the API's signing key so refresh_real.js can make an EXPIRED access token for a real session
 export E2E_JWT_SECRET="e2e-only-secret-$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
