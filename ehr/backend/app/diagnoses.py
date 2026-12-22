@@ -73,6 +73,8 @@ ANATOMY = set("""right left bilateral both unspecified specified other others ac
 SKIP = re.compile(r"Z(?:0|1|79|8|9[0-57-9])")    # why the patient came, what they take, family or past history: not a disease said to be present
 GLAUCOMA = re.compile(r"H40\.[1-9]|H42")
 
+UNCOMPLICATED = re.compile(r"E(?:08|09|10|11|13)\.9")      # diabetes "without complications"
+EYE_DIABETES = re.compile(r"\b(?:diabetic (?:\w+ )?(?:retinopathy|macul\w+)|(?:non-?\s?)?proliferative (?:diabetic )?retinopathy|n?pdr\b|bdr\b|dme\b|csdme\b)(?! (?:can|may|could|might|checks?|exams?|screenings?|visits?|evaluations?)\b)", I)
 HEDGES = r"possibl[ey]|probabl[ey]|likely|questionabl[ey]|suspected|presum\w+|unlikely|doubtful|uncertain|unclear"
 BEFORE = re.compile(
     rf"\b({HEDGES}|maybe|perhaps|may|might|could|i think|i believe|suspect\w*|suspicio\w+|concern\w*(?! (?:is|are) (?:the|her|his|their)\b)|presumptive|query|impending|pre-?$|"
@@ -232,6 +234,9 @@ def issues(diagnoses, transcript: str) -> list[dict]:
             add("unsupported", "not_in_dictation", "no words for it were recognised in the dictation")
         elif unheard:
             add("unsupported", "kind_not_dictated", f"the dictation does not seem to say \"{unheard.lower()}\"")
+        named = UNCOMPLICATED.match(d.code) and [m for m in _mentions(EYE_DIABETES, CHRONIC, text, d.code) if m[0] != "doubt"]
+        if named and named[-1][0] == "plain" and not doubtful:
+            add("unsupported", "complication_dictated", f"it says \"without complications\" and the dictation names one (\"{named[-1][1]}\")")
         if wrong:
             add("laterality", "eye_mismatch", f"it is coded for {eye} and was dictated for {'/'.join(sorted(wrong))}")
     return out

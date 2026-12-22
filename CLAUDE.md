@@ -648,6 +648,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   the words say new / active. An eye that cannot be attached to the disease is not guessed. Denied lists ("no tear, detachment or
   hemorrhage") and consent talk are not asked about; two mismatches on one field are one question. It only adds questions: check pointless ones on fresh ordinary notes.
   Not covered: glaucoma. `tests/test_agreement.py`.
+  Things that vanished without a question (2026-12-22, `app/coverage_more.py`): weaker wordings of the omission check ("refill latanoprost", "swap timolol for brimonidine", "visual field
+  next visit", a line under "Plan:" with no verb, "performed without complication"). Kept apart from `coverage.py` on purpose: they can only ADD a question about something it did not ask about,
+  never answer or take one back (two reviews found lost questions when they were mixed in). New wordings go there, as a whole clause opening. A replaced drug is "to be replaced", never "stopped".
+  `diagnoses.py`: E11.9 "without complications" beside a dictated diabetic eye disease is asked about. `tests/test_silent_losses.py`.
   Under "Plan" (2026-12-22): a test or injection named only under a dictated "Plan:" heading, without a word that it was done, asks before it is billed
   (`scribe_review.in_plan`; it only adds questions). Order titles keep the heading on purpose: `order_issues` finds the sentence by it. `model.MEASURED` = the
   technician's numbers (vision without / with correction, pressure) shown above the exam and in the signed note.

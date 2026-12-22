@@ -354,7 +354,7 @@ def _call(client, text, baseline):
 # Order matters: the first label that matches a sentence wins (e.g. "vitreous" before "retina").
 SYNONYMS = {"lids": r"lids?|lashes", "conjunctiva": r"conj(?:unctiva)?|sclera", "cornea": r"cornea|k\b",
             "anterior_chamber": r"a/?c\b|anterior chamber|cells?|flare", "iris": r"iris",
-            "lens": r"lens|cataract", "vitreous": r"vitreous|pvd|floaters?", "macula": r"macula|fovea",
+            "lens": r"(?<!contact )lens|cataract", "vitreous": r"vitreous|pvd|floaters?", "macula": r"macula|fovea",
             "optic_nerve": r"(?:optic )?nerve|disc|c/d", "vessels": r"vessels?|arteriol|venous",
             "periphery": r"periphery|retina", "pupils": r"pupils?|perrla|apd", "visual_fields": r"(?:visual )?fields?|cvf"}
 
