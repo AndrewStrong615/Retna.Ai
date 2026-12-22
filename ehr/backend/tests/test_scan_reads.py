@@ -100,7 +100,7 @@ def test_an_exam_that_is_no_scan_result_or_was_followed_by_more_is_not_filled_in
     assert boxes("OCT macula done OS.", S("mL"), f) == {}
     f = {"macula_os": "flat"}
     for t in ("OCT macula OS done, not read yet.", "OCT macula done OS. Poor signal on the scan.", "OCT macula OS done. The scan is of the wrong eye.", "Risks of OCT macula discussed.",
-              "OCT macula done today, see report.", "OCT macula done today both eyes. Results pending.", "OCT macula done today. Slightly worse on the left.", "OCT macula OS done. Dense cataract, limited view.",
+              "OCT macula done today, see report.", "OCT macula done today both eyes. Results pending.", "OCT macula done today. Not quite right on the left.", "OCT macula OS done. Dense cataract, limited view.",
               "OCT macula done today. Assessment: macular edema left eye.", "OCT macula done today. Assessment: edema seen on today's scan.", "OCT macula OS done. Subretinal fluid nasally."):
         assert boxes(t, S("mL"), f) == {}, t
 
