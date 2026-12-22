@@ -769,7 +769,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   ONE press saves all of them; the same on `/imaging?visit=` (one row per signed visit on Tasks). Nothing is a read without that press; a saved read is final. Words fill a box only when EVERY word of the sentence is in the
   vocabulary, the eye is surely placed, and every sentence around it is surely about something else; all else is a button. Three reviewers got wrong words past every list of bad words, so add known WORDS, never relax that rule, and run
   `tests/scan_sentences.json` (884 sentences) old vs new. Exam findings are only a button: "macula flat" is not what the OCT showed. While a note is made again nothing dictated can be saved (`stale`). A box holds the set of
-  pictures it was filled for (`image_revision`). `ScanHint` = the line in the signing window (never blocks). About 1 box in 3 fills itself on fresh whole visits, 0 wrong. `tests/test_scan_reads.py`, `ehr/web/e2e/scans_real.js`, `scans_unit.mjs`.
+  pictures it was filled for (`image_revision`). Words not typed are sent with `words` (filled | picked) and the server
+  takes them only while the note still offers them for that scan (`still_said`: 409 `words_changed`); a conversation with an open identity hold offers none. `ScanHint` = the line in the signing window (never blocks). About 1 box in 3 fills itself on fresh whole visits, 0 wrong. `tests/test_scan_reads.py`, `ehr/web/e2e/scans_real.js`, `scans_unit.mjs`.
 - `selftest.py`: one command, ~4-5 min on CPU: metrics, split, ordinal loss, saving, and a 2-epoch end-to-end run
   for both targets. Run it after every code change, before pushing.
 - `pack_eyepacs_subset.py` (laptop): packs the EyePACS photos a cloud session needs (validation photos, the quality fit's

@@ -12,7 +12,7 @@ const same = (a?: string | null, b?: string | null) => (a ?? "").trim().toLowerC
 export function offer(w: ScanWords, live?: Record<string, any>, own = true): { text: string; from: string; chips: Chip[]; note: string } {
   const SAID = own ? "You said about this scan" : "The visit's physician said about this scan", MAYBE = own ? "You said, eye or scan not sure" : "The visit's physician said, eye or scan not sure";
   const exam = w.exam.map((x) => (live ? { ...x, text: live[x.field] || null } : x));
-  const changed = exam.filter((x) => !same(x.text, x.drafted));
+  const changed = exam.filter((x, n) => !same(x.text, x.drafted) || !same(w.exam[n].text, x.drafted));      // changed here, or in another window
   const said = w.said.join(". ");
   // a finding the review still holds open for its eye is not offered until the physician has changed it
   const mine = exam.filter((x) => x.text && (!x.held || !same(x.text, x.drafted))).map((x) => ({ from: `From ${own ? "your" : "the"} ${x.label.toLowerCase()} exam`, text: `${x.label}: ${x.text}` }));

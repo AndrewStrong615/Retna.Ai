@@ -2,9 +2,12 @@
 an earlier scan, an order or another person standing in the read box. Invented sentences; synthetic patients only."""
 import json
 import time
+import uuid
 from pathlib import Path
 
+import psycopg
 import pytest
+from psycopg.rows import dict_row
 
 from app import scan_reads
 from tests.review_util import sign_confirming
@@ -192,16 +195,60 @@ def test_dictated_words_of_an_older_note_are_refused(env, h, ada):
     """Two windows: this one still shows "trace fluid" while the other one made the note again with "dry"."""
     c, eid, ids, _ = day(env, h, ada, "OCT macula left eye trace fluid. Assessment: wet AMD OS.")
     old, _ = words(c, h, eid)
-    assert old["transcript"].startswith("OCT macula left eye trace") and old["words_version"] is not None
+    assert old["transcript"].startswith("OCT macula left eye trace")
     assert c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "OCT macula left eye dry. Assessment: wet AMD OS."}).status_code == 200
     rev = c.get(f"/imaging/{ids['OS']}", headers=h["provider"]).json()["image_revision"]
     put = lambda **b: c.put(f"/imaging/{ids['OS']}", headers=h["provider"], json={"image_revision": rev, **b})
-    r = put(interpretation="OCT macula left eye trace fluid", words_version=old["words_version"])
+    r = put(interpretation="OCT macula left eye trace fluid", words="filled")
     assert r.status_code == 409 and r.json()["detail"]["code"] == "words_changed"
     new, got = words(c, h, eid)
     assert got[ids["OS"]]["said"] == ["OCT macula left eye dry"]
-    assert put(interpretation="OCT macula left eye dry", words_version=new["words_version"]).status_code == 200
-    assert put(interpretation="typed", words_version=None).status_code == 409                     # already read: not about the words
+    assert put(interpretation="OCT macula left eye dry", words="filled").status_code == 200
+    assert put(interpretation="typed").status_code == 409                     # already read: not about the words
+
+
+def test_words_are_refused_once_the_finding_was_corrected(env, h, ada):
+    """The other window corrected the exam finding (saved, not signed): the words that stood there by themselves are out of date; a press on what is offered counts."""
+    c, eid, ids, note = day(env, h, ada, "Macula OS trace fluid. OCT macula left eye trace fluid. Assessment: wet AMD OS.")
+    content = {k: note[k] for k in ("findings", "billing", "orders", "medications", "follow_up")}
+    content["findings"] = {**content["findings"], "macula_os": "dry, no fluid"}
+    r = c.put(f"/encounters/{eid}/physician-draft", headers=h["provider"], json={"source_draft_version": note["draft_version"], "expected_revision": 0, "request_id": str(uuid.uuid4()), "content": content})
+    assert r.status_code in (200, 201), r.text
+    rev = c.get(f"/imaging/{ids['OS']}", headers=h["provider"]).json()["image_revision"]
+    put = lambda text, how: c.put(f"/imaging/{ids['OS']}", headers=h["provider"], json={"image_revision": rev, "interpretation": text, "words": how}).status_code
+    assert put("OCT macula left eye trace fluid", "filled") == 409
+    assert put("Macula: trace fluid", "picked") == 409                                            # the exam finding as it was
+    assert put("OCT macula right eye trace fluid", "picked") == 409                               # never said
+    assert put("Macula: dry, no fluid", "picked") == 200
+
+
+def test_words_of_a_conversation_about_another_patient(env, h, ada):
+    """A hold that is open or confirmed wrong on the recording behind the draft: none of its words are offered or accepted."""
+    c, eid, ids, note = day(env, h, ada, "OCT macula left eye trace fluid. Assessment: wet AMD OS.")
+    assert words(c, h, eid)[1][ids["OS"]]["pick"] == "said"
+    with psycopg.connect(env["owner"], row_factory=dict_row) as db:
+        sid = db.execute("INSERT INTO ambient_sessions (clinic_id, encounter_id, patient_id, provider_id, state, consent_given_by, consent_method, consent_recorded_by, request_id, "
+                         "provider_kind, expires_at) SELECT clinic_id, encounter_id, patient_id, provider_id, 'recording', 'patient', 'verbal', provider_id, gen_random_uuid(), 'simulated', "
+                         "now() + interval '1 hour' FROM encounters WHERE encounter_id = %s RETURNING session_id", (eid,)).fetchone()["session_id"]
+        db.execute("INSERT INTO ambient_identity_holds (clinic_id, session_id, encounter_id, hold_id, status) SELECT clinic_id, session_id, encounter_id, 'idh_1', 'open' "
+                   "FROM ambient_sessions WHERE session_id = %s", (sid,))
+    got = words(c, h, eid)
+    assert got[0]["transcript"] == "" and got[1][ids["OS"]]["pick"] is None and not got[1][ids["OS"]]["said"] and not any(x["text"] for x in got[1][ids["OS"]]["exam"])
+    rev = c.get(f"/imaging/{ids['OS']}", headers=h["provider"]).json()["image_revision"]
+    body = {"image_revision": rev, "interpretation": "OCT macula left eye trace fluid"}
+    assert c.put(f"/imaging/{ids['OS']}", headers=h["provider"], json={**body, "words": "filled"}).status_code == 409
+    assert c.put(f"/imaging/{ids['OS']}", headers=h["provider"], json=body).status_code == 200     # typed by the physician: their own words
+
+
+@pytest.mark.parametrize("before", ["No new scan since last visit.", "Not rescanned since last visit.", "No imaging since January.", "Scans were taken more than two weeks ago.",
+                                    "Imaging deferred, unchanged since last visit.", "Scan was less than a week ago so not repeated."])
+def test_since_last_visit_can_also_mean_no_scan_today(before):
+    assert boxes(before + " OCT macula left eye trace fluid.") == {}
+
+
+@pytest.mark.parametrize("before", ["Stable since last injection eight weeks ago.", "Vision improved since last visit two months ago.", "No new symptoms since last visit six weeks ago."])
+def test_the_time_since_the_last_injection_is_not_about_the_scan(before):
+    assert boxes(before + " OCT macula left eye dry.") == {"mL": "OCT macula left eye dry"}
 
 
 def test_route_follows_the_physicians_own_corrections(env, h, ada):

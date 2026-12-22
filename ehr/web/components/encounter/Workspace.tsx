@@ -90,6 +90,10 @@ function Inner({ id }: { id: string }) {
   // Layout: the page is a sheet of paper (patient, today's measurements, then `center`); beside it the margin with the dictation, the
   // questions about the draft and, once the middle belongs to the note, what came before. Everything is on the page exactly once.
   const draft = w.open && !!w.note, before = <Context enc={enc} wide={!draft} recalls={!draft} confirmLeave={confirmLeave} />;
+  // why nothing that was said may stand as the read of a scan right now (components/ScanReads.tsx notCurrent)
+  const scanWait = listening || dict.partial || finishing || w.gen.status === "processing" ? "What you say about these scans appears here once the note is made."
+    : !ambientOn || ["idle", "discarded", "withdrawn"].includes(amb.phase) ? "" : amb.openHolds.length ? "The conversation may be about another patient, so its words are not used here."
+    : amb.phase !== "stopped" || (amb.fromThis ? amb.changedSince : (amb.session?.transcript_revision ?? 0) > 0) ? "What was said in the conversation appears here once the note is made from it." : "";
   const dictation = ambientOn ? <AmbientPanel a={amb} onDictate={() => setDictateInstead(true)} />
     : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} data-testid="amb-back">Back to conversation recording</button></p>}
       <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} recSecs={recSecs} /></>;
@@ -116,7 +120,7 @@ function Inner({ id }: { id: string }) {
       {!draft && enc.status !== "cancelled" && w.open && before}
       {w.open && <NoteColumn w={w} />}
       {/* always the same place in the tree, so making the note or signing it never loads the scans again */}
-      <EncounterImaging key="scans" patientId={enc.patient_id} encounterId={enc.encounter_id} note={w.note} editable={w.editable} transcript={w.transcript} speaking={listening || !!dict.partial || finishing || w.gen.status === "processing" || (ambientOn && !["idle", "discarded", "withdrawn"].includes(amb.phase) && !(amb.phase === "stopped" && amb.fromThis))} amended={w.enc.notes?.length} />
+      <EncounterImaging key="scans" patientId={enc.patient_id} encounterId={enc.encounter_id} note={w.note} editable={w.editable} transcript={ambientOn && amb.fromThis ? null : w.transcript} wait={scanWait} amended={w.enc.notes?.length} />
       {(draft ? !mid : !w.open) && before}
     </div>);
   return (

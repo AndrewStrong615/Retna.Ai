@@ -193,7 +193,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   check(true, 'and they are back once the dictation is the one of the note again');
   // another window made the note again: this window's words are refused by the server
   await api(`/encounters/${E7}/process`, { token: prov, body: { transcript: 'OCT macula left eye cystoid edema. Assessment: wet AMD OS.' } });
-  await save(page).click(); await card(page, zL).getByText('made again or corrected since').waitFor();
+  await save(page).click(); await card(page, zL).getByText('says something else about this scan now').waitFor();
   check(!reads([zL])[zL] && await box(page, zL).inputValue() === '', 'made again in another window: refused, nothing recorded, and the old words are gone');
   await box(page, zL).fill('typed');
   await again('OCT macula left eye dry. Assessment: wet AMD OS.');
@@ -208,6 +208,29 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await page.unroute(`**/api/imaging/${zL}`);
 
   // ---- 3e. the signing window says what is not read, and leads there
+  // a finding corrected in another window: the words that stood here by themselves are not taken any more
+  const E11 = await visit(), wL = await scan('oct_macula', 'OS', E11);
+  await page.goto(`${WEB}/visit?id=${E11}`); await pictures(page, wL);
+  await dictate(page, 'Macula OS trace fluid. OCT macula left eye trace fluid. Assessment: wet AMD OS.');
+  await page.waitForFunction((x) => /trace fluid/.test(document.querySelector(`[data-study="${x}"] textarea`)?.value ?? ''), wL);
+  let w11 = null;      // this window saves its own copy first
+  while (!(w11 = (await api(`/encounters/${E11}/physician-draft`, { token: prov })).working)) await page.waitForTimeout(300);
+  await api(`/encounters/${E11}/physician-draft`, { method: 'PUT', token: prov, body: { source_draft_version: w11.source_draft_version, expected_revision: w11.revision, request_id: crypto.randomUUID(),
+    content: { ...w11.content, findings: { ...w11.content.findings, macula_os: 'dry, no fluid' } } } });
+  await save(page).click(); await card(page, wL).getByText('says something else about this scan now').waitFor();
+  check(!reads([wL])[wL], 'a finding corrected in another window: the old words are refused');
+  await page.waitForFunction((x) => document.querySelector(`[data-study="${x}"] textarea`)?.value === '', wL);
+  check(true, 'and they no longer stand in the box');
+  // typed words that a button replaced, and then somebody else reads the scan
+  await box(page, wL).fill('my own typed read'); await card(page, wL).locator('button.offer', { hasText: 'OCT macula left eye trace fluid' }).click();
+  await api(`/imaging/${wL}`, { method: 'PUT', token: prov, body: { interpretation: 'elsewhere', image_revision: (await api(`/imaging/${wL}`, { token: prov })).image_revision } });
+  await back(page); await page.getByTestId('scan-lost').waitFor();
+  check(/my own typed read/.test(await page.getByTestId('scan-lost').innerText()), 'read elsewhere: the typed words that a button had replaced are still shown');
+  await page.getByTestId('scan-lost').getByRole('button').click();
+  // a server that never answers must not lock the boxes for good: started here, looked at below
+  const E12 = await visit(), hL = await scan('oct_macula', 'OS', E12), slow = await page.context().newPage(); slow.setDefaultTimeout(45000);
+  await slow.goto(`${WEB}/visit?id=${E12}`); await pictures(slow, hL); await box(slow, hL).fill('typed read');
+  await slow.route(`**/api/imaging/${hL}`, () => {}); await save(slow).click();
   // the first note is on the server, but its answer never came, and the dictation was corrected since
   const E10 = await visit(), lL = await scan('oct_macula', 'OS', E10);
   await page.goto(`${WEB}/visit?id=${E10}`); await pictures(page, lL);
@@ -272,7 +295,10 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   const [tab] = await Promise.all([page.context().waitForEvent('page'), page.click("text=Read today's scan beside the last one")]);
   await pictures(tab, both);
   check(tab.url().includes(`visit=${E6}`) && await card(tab, both).locator('img').count() === 4, 'the classic screen opens it too');
-  check(oldR && sql(`SELECT count(*) AS n FROM imaging_reads r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = ${lit(P)}`)[0].n === 10, 'reads recorded in all: 3 + 2 + 2 + 1 + 2, none by itself');
+  await card(slow, hL).getByText('not known whether this read was saved').waitFor();
+  await slow.waitForFunction(() => !document.querySelector('[data-testid=save-reads]').disabled);
+  check(await box(slow, hL).inputValue() === 'typed read', 'no answer at all: the page says so, the words stay and it can be pressed again');
+  check(oldR && sql(`SELECT count(*) AS n FROM imaging_reads r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = ${lit(P)}`)[0].n === 11, 'reads recorded in all: 3 + 2 + 2 + 1 + 2 + 1, none by itself');
   console.log(`\n${count} checks passed`);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

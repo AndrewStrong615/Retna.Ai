@@ -306,13 +306,13 @@ INTERVAL = re.compile(r"\blast (?:\w+ ){0,5}?(?:\w+ (?:days?|weeks?|months?|year
 NOT_TODAY = re.compile(EARLIER.pattern + r"|\b(?:order(?:s|ed)?|please|next|outside|optometrist|referr\w*|saw|seen by|present\w*|original\w*|initially|found|first|transferr?\w*|(?:pre|post)-?treatment|started|technician|procedures?|codes?|seen|sent|onset|emergency|er|note|report|dr|diagnosed|at diagnosis|then|testing|scans to|billing|chart|example|when|want|tests|mother|mom|father|dad|sister|brother|son|daughter|wife|husband|twin|friend)\b", I)
 
 
-def _setting(spans: list[str], n: int) -> bool:
+def _setting(spans: list[str], n: int, heard) -> bool:
     """Do the sentences before put this one into the past, on an order list, or on another person? ("Records from Dr. Smith reviewed. OCT ...")
     Looked at back to the last sentence of today's exam. "today" in the sentence itself settles it."""
     if re.search(r"\btoday\b", spans[n], I):
         return False
-    for t in reversed(spans[:n]):
-        t = INTERVAL.sub(" ", _compared(t))                              # "less than last time" is said of today
+    for m in reversed(range(n)):
+        t = INTERVAL.sub(" ", _compared(spans[m]) if m in heard else spans[m])          # "less than last time" is said of today, but only in a sentence understood as a result: "no scan since last visit" is not
         if NOT_TODAY.search(t) or PLANNED.match(t) or DATE.search(t):
             return True
         if STRUCTURE.search(t) or _names(t):
@@ -353,7 +353,7 @@ def dictated(transcript: str, kinds: set[str]) -> dict[str, dict]:
             if done or got:
                 heard[n] = kind
                 first.setdefault(kind, n)
-                o["unclear"] |= _setting(spans, n) or n > end and not re.search(r"\bshow", whole, I)      # under the assessment "OCT macula OS, edema" is an order with its reason
+                o["unclear"] |= _setting(spans, n, heard) or n > end and not re.search(r"\bshow", whole, I)      # under the assessment "OCT macula OS, edema" is an order with its reason
                 if not done:
                     o["said"].append(got)
                 taken = {"OD", "OS"} if not eyes or "OU" in {e for e, _, _ in eyes} else {e for e, _, _ in eyes}
@@ -434,18 +434,9 @@ def offers(studies: list[dict], transcript: str, now: dict, draft: dict, mine: b
     return out
 
 
-def words_version(conn, study_id):
-    """The newest draft or amendment of the visit this scan belongs to: words offered from an older one may have been corrected since."""
-    return conn.execute("SELECT max(n.version) AS v FROM notes n JOIN imaging_studies s USING (encounter_id) WHERE s.study_id = %s AND n.kind IN ('ai_draft', 'amendment')", (study_id,)).fetchone()["v"]
-
-
-@app.get("/encounters/{encounter_id}/scan-words")
-def scan_words(encounter_id: UUID, user=Depends(auth.require_role("provider")), conn=conn_for):
-    """This visit's scans that nobody has read, each with the words the physician already said about it. Reads nothing into the record."""
-    e = conn.execute("SELECT encounter_id, patient_id, provider_id, status, date_of_service FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()
-    if not e:
-        raise HTTPException(404, "encounter not found")
-    audit.read(conn, "encounters", [e], "encounter_id")
+def _visit(conn, e, user) -> dict:
+    """Everything the visit's note says about its scans right now: the offers per scan, computed anew each time it is asked."""
+    encounter_id = e["encounter_id"]
     studies = conn.execute("SELECT s.study_id, s.kind, s.eye, s.read_revision FROM imaging_studies s WHERE s.encounter_id = %s AND EXISTS (SELECT 1 FROM imaging_instances i "
                            "WHERE i.study_id = s.study_id AND i.status = 'stored') ORDER BY s.created_at", (encounter_id,)).fetchall() if e["status"] != "cancelled" else []
     notes = conn.execute("SELECT DISTINCT ON (kind) note_id, version, kind, transcript, content FROM notes WHERE encounter_id = %s ORDER BY kind, version DESC", (encounter_id,)).fetchall()
@@ -453,11 +444,17 @@ def scan_words(encounter_id: UUID, user=Depends(auth.require_role("provider")), 
     audit.read(conn, "imaging_studies", studies, "study_id")
     by = {n["kind"]: n for n in notes if not (n["content"] or {}).get("redacted")}  # words of a recording the patient took back are never offered
     draft = by.get("ai_draft")
+    # a conversation that may be about another patient: none of its words
+    if draft and conn.execute("SELECT 1 FROM ambient_identity_holds h JOIN ambient_sessions s USING (session_id) WHERE h.encounter_id = %s AND h.status <> 'resolved' AND (s.state IN "
+                              "('recording', 'paused', 'stopped') OR EXISTS (SELECT 1 FROM ambient_finalizations f WHERE f.session_id = s.session_id AND f.encounter_id = h.encounter_id AND "
+                              "f.note_version = %s)) LIMIT 1", (encounter_id, draft["version"])).fetchone():
+        draft = {**draft, "transcript": "", "content": {}}
+        by.pop("signed", None)
     now: dict = {}
     if draft:
         now = draft["content"].get("findings") or {}
         working = conn.execute("SELECT draft_id, content FROM physician_drafts WHERE encounter_id = %s AND source_draft_version = %s ORDER BY revision DESC LIMIT 1",
-                               (encounter_id, draft["version"])).fetchone() if e["status"] not in ("signed", "billed") else None
+                               (encounter_id, draft["version"])).fetchone() if draft["content"] and e["status"] not in ("signed", "billed") else None
         if working:
             now = audit.read(conn, "physician_drafts", [working], "draft_id")[0]["content"].get("findings") or now
         elif by.get("signed"):
@@ -466,6 +463,34 @@ def scan_words(encounter_id: UUID, user=Depends(auth.require_role("provider")), 
     said = offers(studies, (draft or {}).get("transcript") or "", now, (draft or {}).get("content") or {}, mine)
     code = ((by.get("signed") or draft or {}).get("content") or {}).get("billing") or {}
     treated = {eye for p in code.get("procedures") or [] for m in p.get("modifiers") or [] for eye in {"RT": ["OD"], "LT": ["OS"], "50": ["OD", "OS"]}.get(m, [])}
-    return {"encounter_id": encounter_id, "mine": str(e["provider_id"]) == user["sub"], "patient_id": e["patient_id"], "status": e["status"], "date_of_service": e["date_of_service"], "transcript": (draft or {}).get("transcript") or "",
-            "words_version": max((n["version"] for k, n in by.items() if k in ("ai_draft", "amendment")), default=None),
-            "treated": sorted(treated), "studies": [{**o, "kind": s["kind"], "eye": s["eye"]} for s, o in zip(studies, said) if s["read_revision"] is None]}
+    return {"transcript": (draft or {}).get("transcript") or "", "treated": sorted(treated),
+            "studies": [{**o, "kind": s["kind"], "eye": s["eye"], "read": s["read_revision"] is not None} for s, o in zip(studies, said)]}
+
+
+ENCOUNTER = "SELECT encounter_id, patient_id, provider_id, status, date_of_service FROM encounters WHERE encounter_id = "
+
+
+def still_said(conn, user, study_id, text: str, by_itself: bool) -> bool:
+    """Dictated words are only recorded while the note still offers them for this scan: another window may have made it again or corrected a
+    finding since. by_itself = they stood in the box without a press, which also needs an unchanged exam finding. The visit is locked first (the
+    order of process, save and sign), so nothing changes between this answer and the read."""
+    e = conn.execute(ENCOUNTER + "(SELECT encounter_id FROM imaging_studies WHERE study_id = %s) FOR SHARE", (study_id,)).fetchone()
+    o = e and next((o for o in _visit(conn, e, user)["studies"] if o["study_id"] == study_id), None)
+    if not o:
+        return False
+    said, plain = ". ".join(o["said"]), lambda x: (x or "").strip().lower()
+    if by_itself:
+        return o["pick"] == "said" and text == said and all(plain(x["text"]) == plain(x["drafted"]) for x in o["exam"])
+    return text in [said, *o["maybe"], *(f"{x['label']}: {x['text']}".strip() for x in o["exam"] if x["text"])]
+
+
+@app.get("/encounters/{encounter_id}/scan-words")
+def scan_words(encounter_id: UUID, user=Depends(auth.require_role("provider")), conn=conn_for):
+    """This visit's scans that nobody has read, each with the words the physician already said about it. Reads nothing into the record."""
+    e = conn.execute(ENCOUNTER + "%s", (encounter_id,)).fetchone()
+    if not e:
+        raise HTTPException(404, "encounter not found")
+    audit.read(conn, "encounters", [e], "encounter_id")
+    v = _visit(conn, e, user)
+    return {"encounter_id": encounter_id, "mine": str(e["provider_id"]) == user["sub"], "patient_id": e["patient_id"], "status": e["status"], "date_of_service": e["date_of_service"],
+            **v, "studies": [{k: x for k, x in o.items() if k != "read"} for o in v["studies"] if not o["read"]]}

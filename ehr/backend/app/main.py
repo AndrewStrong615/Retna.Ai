@@ -2041,7 +2041,8 @@ def order_imaging(encounter_id: UUID, body: ImagingIn, user=Depends(auth.current
 class ReadIn(BaseModel):
     interpretation: required_text(1, 2000)   # trimmed, then checked: never blank (textcheck.py)
     image_revision: int = Field(ge=0)   # the image set the viewer showed (GET /imaging/{id} -> image_revision)
-    words_version: int | None = Field(None, ge=0)   # dictated words, not typed ones: the note they were taken from (GET .../scan-words)
+    # not typed: "filled" = they stood in the box by themselves, "picked" = one press on words the note offers (GET .../scan-words)
+    words: Literal["filled", "picked"] | None = None
 
 
 @app.put("/imaging/{study_id}")
@@ -2051,8 +2052,8 @@ def interpret_imaging(study_id: UUID, body: ReadIn, user=Depends(auth.require_ro
     lists what changed. One review per image set; after a change, a new review (even with the same words) is a new
     event, and the earlier one stays in imaging_reads. The database enforces the same rules."""
     from . import imaging, scan_reads
-    if body.words_version is not None and body.words_version != scan_reads.words_version(conn, study_id):
-        raise HTTPException(409, {"code": "words_changed", "message": "the note was made again or corrected since these words were taken from it"})
+    if body.words and not scan_reads.still_said(conn, user, study_id, body.interpretation, body.words == "filled"):
+        raise HTTPException(409, {"code": "words_changed", "message": "the note does not say this about the scan any more, or not yet"})
     return imaging.review(conn, user, study_id, body.image_revision, interpretation=body.interpretation)
 
 
