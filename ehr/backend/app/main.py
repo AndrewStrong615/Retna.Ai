@@ -676,15 +676,20 @@ def list_encounters(day: dt.date | None = None, conn=conn_for):
     return audit.read(conn, "encounters", rows, "encounter_id")
 
 
+GONE = "(u.disabled_at IS NOT NULL OR u.role <> 'provider')"   # u = the visit's physician, who cannot sign it any more
+
+
 @app.get("/encounters/unsigned")
 def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_for):
     """The physician's own visits from earlier days that were never signed, oldest first. The worklist above is one day
-    only, so without this a visit left open overnight is on nobody's screen. A patient the front desk marked as having
+    only, so without this a visit left open overnight is on nobody's screen. Visits of a physician who can no longer sign
+    (account closed, or another role now) are shown to every physician, with that name (`physician_gone`). A patient the front desk marked as having
     left without being seen has no visit to sign, unless a note was started after all."""
     rows = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob, "
-                        "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) AS note_started "
-                        "FROM encounters e JOIN patients p USING (patient_id, clinic_id) "
-                        "WHERE e.provider_id = %s AND e.status IN ('queued', 'in-progress') AND e.date_of_service < current_date "
+                        "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) AS note_started, "
+                        f"CASE WHEN {GONE} THEN u.full_name END AS physician_gone "
+                        "FROM encounters e JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id "
+                        f"WHERE (e.provider_id = %s OR {GONE}) AND e.status IN ('queued', 'in-progress') AND e.date_of_service < current_date "
                         "AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.status = 'left' "
                         "  AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id)) "
                         "ORDER BY e.date_of_service, e.created_at", (user["sub"],)).fetchall()
@@ -787,7 +792,7 @@ class Dictation(BaseModel):
     transcript: str = Field(min_length=1, max_length=20000)
 
 
-def _own_open_encounter(conn, encounter_id, user, lock=True):
+def _own_open_encounter(conn, encounter_id, user, lock=True, or_gone=False):
     # lock: the encounter row is taken FOR UPDATE first, the same order as physician_drafts.py, so process, sign and
     # working-draft saves of one visit are serialized (a second signer, or a late save, then sees 'signed').
     e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob FROM encounters e "
@@ -795,7 +800,8 @@ def _own_open_encounter(conn, encounter_id, user, lock=True):
                      + (" FOR UPDATE OF e" if lock else ""), (encounter_id,)).fetchone()
     if not e:
         raise HTTPException(404, "encounter not found")
-    if str(e["provider_id"]) != user["sub"]:
+    if str(e["provider_id"]) != user["sub"] and not (or_gone and conn.execute(
+            f"SELECT 1 FROM users u WHERE u.user_id = %s AND {GONE}", (e["provider_id"],)).fetchone()):
         raise HTTPException(403, "only the encounter's provider can process or sign it")
     _not_closed(e)
     return e
@@ -1156,8 +1162,9 @@ def cancel_encounter(encounter_id: UUID, body: CancelIn, user=Depends(auth.requi
     """A visit opened by mistake (wrong patient, duplicate, nobody seen): off every list, kept in the chart with the reason.
     Final. If it already holds anything, 409 `has_content` names it and nothing changes until the physician has seen that
     list (`seen`), so what someone else entered meanwhile is never cancelled unseen. Images stay with the patient, filed
-    without a visit; a running recording must be stopped first (both in migration 019)."""
-    e = _own_open_encounter(conn, encounter_id, user)   # locks the row: nothing can be added from here
+    without a visit; a running recording must be stopped first (both in migration 019). Another physician may do it only
+    for one who can no longer sign; signing in their place is never possible."""
+    e = _own_open_encounter(conn, encounter_id, user, or_gone=True)   # locks the row: nothing can be added from here
     audit.read(conn, "patients", [e], "patient_id")
     has = [r["what"] for r in conn.execute(
         "SELECT 'measurements' AS what WHERE EXISTS (SELECT 1 FROM clinical_findings WHERE encounter_id = %(e)s) "

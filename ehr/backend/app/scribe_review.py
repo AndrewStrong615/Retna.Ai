@@ -641,6 +641,9 @@ def _eye_settled(o, said: list[str], filed: set, after: str) -> bool:
     return any(sides(t) == {o.eye} for t in asks) and (finding or sides(first) <= filed and all(t in asks or not sides(t) - {o.eye} for t in said))
 
 
+NO_EYE = re.compile(r"\b(?:mri|mra|ct|cta|x-?ray|carotid|doppler|chest)\b", re.I)      # images of the patient, not of one eye
+
+
 def order_issues(orders, transcript: str) -> list[dict]:
     out, taken = [], {}
     spans = [(s, e) for s, e in sentences(transcript)]
@@ -676,7 +679,7 @@ def order_issues(orders, transcript: str) -> list[dict]:
         after = next((rest[x:y] for x, y in sentences(rest)), "")
         for t in dict.fromkeys(look):
             sd = sides(t)
-            if (o.eye == "NA" and len(sd) == 1 or (o.eye in ("OD", "OS") and sd and sd != {o.eye}) or (o.eye == "OU" and len(sd) == 1)) \
+            if (o.eye == "NA" and (len(sd) == 1 or sd and o.kind == "imaging" and not NO_EYE.search(o.title)) or (o.eye in ("OD", "OS") and sd and sd != {o.eye}) or (o.eye == "OU" and len(sd) == 1)) \
                     and (TAKEN_BACK.search(transcript) or not _eye_settled(o, said, eyes, after)):
                 cl = " ".join(t.split())
                 add("laterality", "eye_mismatch", f"order \"{o.title}\": dictated for {'/'.join(sorted(sd))}, "
