@@ -744,7 +744,7 @@ def intake_done(encounter_id: UUID, conn=conn_for):
 LEFT_UNSEEN = ("(EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.status = 'left') "
                "AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id)) ")
 # Off the lists only if the visit is also empty: measured or photographed, a physician still has to look (and finish or cancel it).
-GONE = (f"({LEFT_UNSEEN} AND e.intake_done_at IS NULL AND NOT EXISTS (SELECT 1 FROM clinical_findings f WHERE f.encounter_id = e.encounter_id) "
+PATIENT_LEFT = (f"({LEFT_UNSEEN} AND e.intake_done_at IS NULL AND NOT EXISTS (SELECT 1 FROM clinical_findings f WHERE f.encounter_id = e.encounter_id) "
         "AND NOT EXISTS (SELECT 1 FROM imaging_studies s WHERE s.encounter_id = e.encounter_id) "
         "AND NOT EXISTS (SELECT 1 FROM prescriptions r WHERE r.encounter_id = e.encounter_id) "
         "AND NOT EXISTS (SELECT 1 FROM ambient_sessions m WHERE m.encounter_id = e.encounter_id)) ")
@@ -757,7 +757,7 @@ def list_encounters(day: dt.date | None = None, conn=conn_for):
     rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, {LEFT_UNSEEN} AS left_unseen FROM encounters e "
                         "JOIN patients p USING (patient_id, clinic_id) "
                         "WHERE e.date_of_service = coalesce(%s, current_date) AND e.status <> 'cancelled' "
-                        f"AND NOT {GONE} ORDER BY e.created_at",
+                        f"AND NOT {PATIENT_LEFT} ORDER BY e.created_at",
                         (day,)).fetchall()
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")
@@ -771,7 +771,7 @@ def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_f
                         "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) AS note_started "
                         "FROM encounters e JOIN patients p USING (patient_id, clinic_id) "
                         "WHERE e.provider_id = %s AND e.status IN ('queued', 'in-progress') AND e.date_of_service < current_date "
-                        f"AND NOT {GONE}"
+                        f"AND NOT {PATIENT_LEFT}"
                         "ORDER BY e.date_of_service, e.created_at", (user["sub"],)).fetchall()
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")
