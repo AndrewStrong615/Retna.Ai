@@ -16,6 +16,7 @@ Rules:
 """
 import datetime as dt
 import re
+from functools import lru_cache
 
 from . import returns, scribe_review as sr
 from .ambient import lexicon as L
@@ -125,17 +126,23 @@ TAKES_BACK = re.compile(r"\b(?:hold|skip|cancel|change|oops|apolog\w*|should be|
 def _plain_rx(name: str, rx, sent: str, after: str, text: str) -> bool:
     if rx not in [r for _, r in L.MED_RE] or re.search(r"ointment|acetate", name) and re.search(r"\b(?:tablets?|mg)\b", sent, I):      # "erythromycin 500 mg" is not the ointment
         return False
+    left = re.sub(r"\b\d+(?:\.\d+)?\s?(?:%|mg\b)|\bfor \w+ (?:days?|weeks?|months?)\b", " ", rx.sub(" ", sent), flags=I)
+    if not (len(rx.findall(text)) == 1 and RX_VERB.search(sent) and set(re.findall(r"[a-z0-9']+", left.lower())) <= RX_WORDS):
+        return False
     near = text[text.find(sent) + len(sent):]
     near = near[:next((e for _, e in list(sr.sentences(near))[1:2]), len(near))]      # the next two sentences
-    left = re.sub(r"\b\d+(?:\.\d+)?\s?(?:%|mg\b)|\bfor \w+ (?:days?|weeks?|months?)\b", " ", rx.sub(" ", sent), flags=I)
-    return (len(rx.findall(text)) == 1 and bool(RX_VERB.search(sent)) and set(re.findall(r"[a-z0-9']+", left.lower())) <= RX_WORDS
-            and not sr.CORRECTION.search(sent) and not sr.TAKEN_BACK.search(text) and not sr.CORRECTION.search(near) and not TAKES_BACK.search(near)
+    return (not sr.CORRECTION.search(sent) and not sr.TAKEN_BACK.search(text) and not sr.CORRECTION.search(near) and not TAKES_BACK.search(near)
             and not ONLY_EYES.search(after) and not re.match(r"\W*(?:no|but|only|unless|if|when|once)\b", after, I))
 
 
 def parts(sentence: str) -> list[str]:
     """Clauses, also cut at "so" / "because": a "not" or "previous" in one of them says nothing about the others."""
-    return [p for a, b in sr.clauses(sentence) for p in BECAUSE.split(sentence[a:b]) if p.strip()]
+    return list(_parts(sentence))
+
+
+@lru_cache(1024)
+def _parts(sentence: str) -> tuple[str, ...]:      # kept: a dictation is reviewed again after every change of its note
+    return tuple(p for a, b in sr.clauses(sentence) for p in BECAUSE.split(sentence[a:b]) if p.strip())
 
 
 def taught(clauses: list[str], k: int, at: int) -> bool:

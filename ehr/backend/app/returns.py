@@ -6,6 +6,7 @@ coverage.py asks about a dictated return visit that this list would not hold.
 """
 import datetime as dt
 import re
+from functools import lru_cache
 
 from . import scribe_review
 
@@ -126,6 +127,11 @@ def named_visits(text: str | None, field: bool = False) -> list[int]:
     """Every return visit the words name with an interval, in days, in the order said. An interval counts only next to words for a visit, or
     right after one that did ("in 1 week, then 3 months"). Drug courses, the past, refusals, conditions and visits elsewhere are left out.
     field: the words are the follow-up field itself, where "1 week; 6 months" needs no word for a visit."""
+    return list(_named_visits(text, field))      # a copy: the kept list stays as it is
+
+
+@lru_cache(1024)
+def _named_visits(text: str | None, field: bool) -> list[int]:      # kept: a dictation is reviewed again after every change of its note
     out: list[int] = []
     t = re.sub(r"\b(Dr|Mr|Mrs|Ms)\.", r"\1", settled(text), flags=re.IGNORECASE)
     going, ended = 0, ""                                # the last return visit this sentence named, in days

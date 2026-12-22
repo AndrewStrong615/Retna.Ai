@@ -44,18 +44,21 @@ export default function Chart() {
 
   const F: [string, string][] = [["phone", "Phone"], ["email", "Email"], ["address_line", "Address"], ["city", "City"], ["state", "State"], ["zip", "ZIP"],
     ["emergency_contact", "Emergency contact"], ["insurance_payer_id", "Payer ID"], ["insurance_member_id", "Member ID"]];
-  // eye pressure over time, from the signed notes (each signed note keeps its findings)
-  const iop = (p.notes ?? []).filter((n: any) => n.kind === "signed" && (n.content?.findings?.iop_od != null || n.content?.findings?.iop_os != null))
-    .map((n: any) => ({ at: String(n.created_at), od: Number(n.content.findings.iop_od), os: Number(n.content.findings.iop_os) }))
-    .sort((a: any, b: any) => a.at.localeCompare(b.at));
+  // Measurements over time, from the signed notes, dated by the visit (a note can be signed days later). Not measured is a gap, never a zero.
+  const F0 = ["iop_od", "iop_os", "va_sc_od", "va_cc_od", "va_sc_os", "va_cc_os"] as const;
+  const measured = (p.notes ?? []).filter((n: any) => n.kind === "signed" && F0.some((k) => n.content?.findings?.[k] != null))
+    .map((n: any) => ({ ...n.content.findings, id: n.note_id, at: String(p.encounters.find((e: any) => e.encounter_id === n.encounter_id)?.date_of_service ?? n.created_at),
+      signed: String(n.created_at), amended: (p.notes ?? []).some((a: any) => a.kind === "amendment" && a.encounter_id === n.encounter_id) }))
+    .sort((a: any, b: any) => a.at.localeCompare(b.at) || a.signed.localeCompare(b.signed));
+  const num = (v: any) => (v == null || v === "" || isNaN(Number(v)) ? null : Number(v));
+  const iop = measured.map((x: any) => ({ ...x, od: num(x.iop_od), os: num(x.iop_os) })).filter((x: any) => x.od != null || x.os != null);
+  const vision = measured.filter((x: any) => F0.slice(2).some((k) => x[k] != null)).reverse();
   const age = p.dob ? Math.floor((Date.now() - new Date(p.dob).getTime()) / 3.15576e10) : null;
   const open = p.tasks.filter((t: any) => t.status === "open");
   const asked = p.tasks.filter((t: any) => t.status !== "open" && t.resolution && ["order", "referral", "rx", "clinical"].includes(t.kind));
   const ins = p.eligibility?.[0];
-  const line = (k: "od" | "os") => {
-    const pts = iop.map((x: any, i: number) => [10 + (580 * i) / Math.max(iop.length - 1, 1), 110 - (Math.min(Math.max(x[k], 5), 35) - 5) * 3.3]).filter(([, y]: number[]) => !isNaN(y));
-    return pts.map((q: number[]) => q.join(",")).join(" ");
-  };
+  const points = (k: "od" | "os") => iop.map((x: any, i: number) => ({ i, v: x[k] })).filter((q: any) => q.v != null)
+    .map((q: any) => [10 + (580 * q.i) / Math.max(iop.length - 1, 1), 110 - (Math.min(Math.max(q.v, 5), 35) - 5) * 3.3]);
   return (
     <Shell wide crumb={<><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>{p.last_name}, {p.first_name}</b></>}
       right={role() !== "biller" && <button className="mini" onClick={() => setEdit(edit ? null : Object.fromEntries([...F.map(([k]) => k), "language", "needs_interpreter"].map((k) => [k, String(p[k] ?? "")])))}>{edit ? "Cancel" : "Edit details"}</button>}>
@@ -77,13 +80,18 @@ export default function Chart() {
         <Msg m={msg} />
         {hidden.length > 0 && <p className="muted" style={{ margin: "0 0 16px" }}>Your role does not see this patient&apos;s {hidden.join(", ")}.</p>}
         {p.notes && <div className="box" style={{ marginBottom: 16 }}><h3>Eye pressure over time <span className="r"><span className="od">OD</span> blue · <span className="os">OS</span> purple · line at 21</span></h3>
-          {iop.length < 2 ? <p className="muted" style={{ margin: 0 }}>{iop.length ? `One signed pressure so far: OD ${iop[0].od} / OS ${iop[0].os} mmHg (${day(iop[0].at)}).` : "No signed pressures yet."} The trend appears after the second signed visit.</p> : <>
-            <svg width="100%" height="120" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label={`Eye pressure: ${iop.map((x: any) => `${day(x.at)} OD ${x.od} OS ${x.os}`).join("; ")}`}>
+          {iop.length < 2 ? <p className="muted" style={{ margin: 0 }}>{iop.length ? `One signed pressure so far: OD ${iop[0].od ?? "not measured"} / OS ${iop[0].os ?? "not measured"} mmHg (${day(iop[0].at)}).` : "No signed pressures yet."} The trend appears after the second signed visit.</p> : <>
+            <svg width="100%" height="120" viewBox="0 0 600 120" preserveAspectRatio="none" role="img" aria-label={`Eye pressure: ${iop.map((x: any) => `${day(x.at)} OD ${x.od ?? "not measured"} OS ${x.os ?? "not measured"}`).join("; ")}`}>
               <line x1="0" y1={110 - 16 * 3.3} x2="600" y2={110 - 16 * 3.3} stroke="#d36a4c" strokeDasharray="4 4" opacity=".6" />
-              <polyline points={line("od")} fill="none" stroke="#3d6fc4" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
-              <polyline points={line("os")} fill="none" stroke="#8a54c9" strokeWidth="2.5" vectorEffect="non-scaling-stroke" /></svg>
-            <div className="sm muted" style={{ display: "flex", justifyContent: "space-between" }}>{iop.map((x: any, i: number) => <span key={i}>{day(x.at)} · {x.od}/{x.os}</span>)}</div></>}
+              {([["od", "#3d6fc4"], ["os", "#8a54c9"]] as const).map(([k, color]) => <g key={k} stroke={color} data-testid={`iop-${k}`}>
+                <polyline points={points(k).map((q: number[]) => q.join(",")).join(" ")} fill="none" strokeWidth="2.5" vectorEffect="non-scaling-stroke" />
+                {points(k).map((q: number[]) => <line key={q[0]} x1={q[0]} x2={q[0]} y1={q[1]} y2={q[1]} strokeWidth="8" strokeLinecap="round" vectorEffect="non-scaling-stroke" />)}</g>)}</svg>
+            <div className="sm muted" style={{ display: "flex", justifyContent: "space-between" }}>{iop.map((x: any, i: number) => <span key={i}>{day(x.at)} · {x.od ?? "–"}/{x.os ?? "–"}{x.amended ? " *" : ""}</span>)}</div></>}
         </div>}
+        {vision.length > 0 && <div className="box" style={{ marginBottom: 16 }} data-testid="vision"><h3>Vision over time</h3>
+          <div style={{ overflowX: "auto" }}><table><thead><tr><th>Visit</th><th>OD without</th><th>OD corrected</th><th>OS without</th><th>OS corrected</th></tr></thead>
+            <tbody>{vision.map((x: any) => <tr key={x.id}><td>{day(x.at)}{x.amended ? " *" : ""}</td>{F0.slice(2).map((k) => <td key={k}>{x[k] ?? <span className="muted">–</span>}</td>)}</tr>)}</tbody></table></div></div>}
+        {[...iop, ...vision].some((x: any) => x.amended) && <p className="muted small">* This visit&apos;s note was amended after signing: the numbers are as signed, read the amendment in the timeline.</p>}
         <h2 style={{ margin: "4px 0 10px" }}>Timeline</h2>
         <div className="qlist">
           {ev.length === 0 && <p className="empty">Nothing yet.</p>}

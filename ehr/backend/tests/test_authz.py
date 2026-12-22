@@ -31,6 +31,7 @@ POLICY = {
     ("POST", "/patients/{patient_id}/medications"): FRONT,
     ("POST", "/patients/{patient_id}/asked"): FRONT,
     ("POST", "/allergies/{allergy_id}/remove"): CLIN,
+    ("POST", "/problems/{problem_id}/end"): CLIN,
     ("POST", "/medications/{med_id}/stop"): CLIN,
     ("POST", "/patients/{patient_id}/problems"): CLIN,
     ("POST", "/encounters"): CLIN,
@@ -120,7 +121,7 @@ def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
                           ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
-                           "study_id", "recall_id", "user_id", "session_id", "instance_id", "payment_id")})
+                           "study_id", "recall_id", "problem_id", "user_id", "session_id", "instance_id", "payment_id")})
 
 
 @pytest.fixture(scope="module")
@@ -183,7 +184,8 @@ def other(env, heads):
     recall = c.get("/recalls", headers=h["frontdesk"]).json()[0]
     task = c.get("/tasks", headers=h["technician"]).json()[0]
     w.redis_client = w_redis
-    return {"patient_id": pid, "allergy_id": allergy["allergy_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    problem = c.post(f"/patients/{pid}/problems", headers=h["technician"], json={"description": "Asthma"}).json()
+    return {"patient_id": pid, "allergy_id": allergy["allergy_id"], "problem_id": problem["problem_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -252,6 +254,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/claims/{claim_id}/correct"): {"reason": "wrong code", "icd10_codes": [{"code": "H25.12", "description": "", "eye": "OS"}],
                                                  "cpt_codes": [{"code": "92012", "description": "", "modifiers": []}]},
         ("POST", "/allergies/{allergy_id}/remove"): {"reason": "entered in error"},
+        ("POST", "/problems/{problem_id}/end"): {"outcome": "mistake", "reason": "entered in error"},
         ("POST", "/recalls/{recall_id}/close"): {"reason": "moved away"},
         ("POST", "/patients/{patient_id}/payments"): {"payment_id": "00000000-0000-4000-8000-000000000002", "amount": 5, "method": "cash"},
         ("POST", "/payments/{payment_id}/void"): {"payment_id": "00000000-0000-4000-8000-000000000003", "reason": "not mine"},

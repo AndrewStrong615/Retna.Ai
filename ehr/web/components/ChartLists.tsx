@@ -32,6 +32,12 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
     if (!reason) return;
     try { await api(`/allergies/${a.allergy_id}/remove`, { body: { reason } }); setErr(""); onChange(); } catch (x) { setErr(errText(x)); }
   }
+  async function end(p: any, outcome: "resolved" | "mistake") {
+    const before = (lists.problems ?? []).filter((x) => x.replaced_by === p.problem_id).map((x) => x.description).join(", ");   // the server puts these back
+    const reason = prompt(outcome === "resolved" ? `${p.description} is resolved? How is it known? (for example: cataract removed 12 March)` : `${p.description} was entered by mistake? Prescriptions will no longer be checked against it.${before ? ` "${before}" goes back on the list.` : ""} Why was it wrong?`);
+    if (!reason) return;
+    try { await api(`/problems/${p.problem_id}/end`, { body: { outcome, reason } }); setErr(""); onChange(); } catch (x) { setErr(errText(x)); }
+  }
   async function asked(list: "allergies" | "medications", shown: string[]) {
     setErr("");
     try { await api(`/patients/${pid}/asked`, { body: { list, shown } }); onChange(); } catch (x) { setErr(errText(x)); }
@@ -84,7 +90,9 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
         {head("problems", "Problems / diagnoses")}
         {add === "problems" && form("Problem", "ICD-10 (optional)", true)}
         {lists.problems.length === 0 ? <p className="muted">None recorded.</p> :
-          lists.problems.map((p) => <div key={p.problem_id} className="item">{p.description} {EYE(p.eye)} <span className="muted">{p.code}</span> {src(p)}</div>)}
+          lists.problems.map((p) => <div key={p.problem_id} className={"item" + (p.status === "active" ? "" : " struck")}>{p.description} {EYE(p.eye)} <span className="muted">{p.code}</span> {src(p)}
+            {p.status !== "active" && <span className="src"> · {({ resolved: "resolved", mistake: "entered by mistake", replaced: "replaced" } as Record<string, string>)[p.status]}{p.ended_at ? ` ${day(p.ended_at)}: ${p.ended_reason}` : ""}</span>}
+            {edit && canStop && p.status === "active" && <><button className="link" onClick={() => end(p, "resolved")}>Resolved</button><button className="link" onClick={() => end(p, "mistake")}>Entered by mistake</button></>}</div>)}
       </section>}
     </div>
   );

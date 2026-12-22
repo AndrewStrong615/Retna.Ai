@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from app import said_risks
+from app import cds, said_risks
 from tests.review_util import confirm_items
 from tests.test_integrity import TEXT, h, new_visit, owner_rows  # noqa: F401
 from tests.test_phase1 import env  # noqa: F401
@@ -120,3 +120,41 @@ def test_a_brand_name_inside_another_word_is_no_match():
     chart = {"allergies": [{"allergy_id": "1", "substance": "NSAIDs", "reaction": None, "severity": None, "recorded_at": "2026-01-01"}], "problems": []}
     assert not said_risks.alerts(chart, "", [{"name": "AREDS macular health", "eye": "NA", "sig": "daily"}])
     assert said_risks.alerts(chart, "", [{"name": "Acular", "eye": "OD", "sig": "QID"}])
+
+
+def test_a_reminder_is_made_once_and_closed_when_it_is_recorded(env, h):
+    from tests.review_util import sign_confirming
+    c, text = env["client"], TEXT + " Allergic to sulfa, she had hives. She has asthma."
+    eid, pid, _, body = new_visit(c, h, text=text)
+    assert sign_confirming(c, h["provider"], eid, body).status_code == 200
+    second = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
+    assert c.post(f"/encounters/{second}/process", headers=h["provider"], json={"transcript": text}).status_code == 200
+    draft = c.get(f"/encounters/{second}", headers=h["provider"]).json()["notes"][-1]
+    assert sign_confirming(c, h["provider"], second, {**body, "draft_version": draft["version"]}).status_code == 200
+    mine = lambda: {t["title"]: t for t in owner_rows(env, "SELECT * FROM tasks WHERE patient_id = %s AND (title LIKE 'Allergy mentioned%%' OR title LIKE 'Mentioned,%%')", pid)}
+    rows = owner_rows(env, "SELECT 1 FROM tasks WHERE patient_id = %s AND (title LIKE 'Allergy mentioned%%' OR title LIKE 'Mentioned,%%')", pid)
+    assert len(rows) == 2 and all(t["encounter_id"] == __import__("uuid").UUID(eid) and "Said again on" in t["detail"] for t in mine().values())
+    add = lambda what, **v: c.post(f"/patients/{pid}/{what}", headers=h["technician"], json=v)
+    assert add("allergies", substance="latex").status_code == 201 and {t["status"] for t in mine().values()} == {"open"}
+    assert add("allergies", substance="Sulfa drugs", reaction="hives").status_code == 201
+    assert mine()["Allergy mentioned, not on the chart: sulfa"]["resolution"] == "recorded on the chart"
+    assert add("problems", description="Asthma, no inhaler").status_code == 201        # the code is optional
+    assert {t["status"] for t in mine().values()} == {"done"}
+
+
+@pytest.mark.parametrize("problem, warns", [
+    ({"description": "Asthma"}, True), ({"description": "mild COPD, not on oxygen"}, True), ({"description": "Emphysema", "code": "J43.9"}, True), ({"description": "x", "code": "J45.909"}, True),
+    ({"description": "Family history of asthma"}, False), ({"description": "No asthma"}, False), ({"description": "Family history of asthma", "code": "Z82.5"}, False), ({"description": "Astigmatism"}, False),
+    *(({"description": d}, True) for d in ("Never smoker, asthma", "Not well controlled asthma", "No diabetes. Asthma since childhood", "Family history of glaucoma; asthma",
+                                           "Family history of asthma; patient has COPD", "No O2 use, COPD", "Diabetes without complications, asthma", "Mother reports asthma", "No inhaler asthma", "Inhaler daily, no asthma attacks lately", "no asthma medication now"))])
+def test_asthma_typed_without_a_code_stops_timolol(problem, warns):
+    assert bool(cds.alerts([], [problem], [{"name": "Timolol 0.5%"}])) is warns
+
+
+@pytest.mark.parametrize("said, chart, drug", [
+    ("nsaid", "NSAIDs", "ketorolac"), ("penicillin", "PCN", "amoxicillin"), ("sulfa", "Sulpha", "acetazolamide"), ("fluoroquinolone", "Quinolones", "moxifloxacin"),
+    ("beta blocker", "beta-blockers", "timolol"), ("sulfa", "sulfa", "dorzolamide"), ("sulfa", "Sulpha", "Sulphacetamide 10%"), ("penicillin", "PCN", "PCN VK")])
+def test_the_ways_a_clinic_writes_a_class_all_count(said, chart, drug):
+    assert cds.alerts([{"substance": chart, "recorded_at": "2026-01-01"}], [], [{"name": drug}])
+    assert said_risks.recorded(said_risks.ALLERGY_TASK + said, {"allergies": [{"substance": chart}], "problems": []})
+    assert not said_risks.recorded(said_risks.ALLERGY_TASK + said, {"allergies": [{"substance": "latex"}], "problems": []})

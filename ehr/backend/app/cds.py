@@ -8,7 +8,7 @@ with a licensed, updated source (e.g. a drug-interaction database) and record th
 import datetime as dt
 import re
 
-RULES_VERSION = "aetheris-demo-cds 2026-12-22b"
+RULES_VERSION = "aetheris-demo-cds 2026-12-22c"
 
 # Allergy class -> drug name fragments that belong to it (lower case).
 ALLERGY_CLASSES = {
@@ -32,11 +32,16 @@ BRANDS = {
     "keflex": "cephalexin", "advil": "ibuprofen", "motrin": "ibuprofen", "aleve": "naproxen", "acular": "ketorolac", "prolensa": "bromfenac", "ilevro": "nepafenac",
     "restasis": "cyclosporine", "cequa": "cyclosporine", "xiidra": "lifitegrast",
 }
+LUNG = ("J45", "J44", "J43")   # asthma, COPD, emphysema
+_LUNG_WORDS = re.compile(r"\b(?:ast?h?ma\w*|copd|emphysema|chronic (?:obstructive|bronchitis)|reactive airway\w*)\b", re.I)
+# Only these exact openings say it is not the patient's; every other wording warns ("Never smoker, asthma", "not well controlled asthma").
+_NOT_THEIRS = re.compile(r"(?:^|[,;.:(])\s*(?:no|denies|without|no known|no history of|denies history of|family history of|no family history of|family hx of)\s+$", re.I)
+_HAS_IT = re.compile(r"\W+(?:\w+\W+)?(?:attack|flare|exacerbation|symptom|med|inhaler|treatment|episode)", re.I)   # "no asthma attacks lately": the asthma is theirs
 # Drug fragment -> (ICD-10 prefixes of problems it is risky with, reason).
 DRUG_DISEASE = {
-    "timolol": (("J45", "J44"), "non-selective beta blocker drops can cause bronchospasm in asthma/COPD"),
-    "levobunolol": (("J45", "J44"), "non-selective beta blocker drops can cause bronchospasm in asthma/COPD"),
-    "carteolol": (("J45", "J44"), "non-selective beta blocker drops can cause bronchospasm in asthma/COPD"),
+    "timolol": (LUNG, "non-selective beta blocker drops can cause bronchospasm in asthma/COPD"),
+    "levobunolol": (LUNG, "non-selective beta blocker drops can cause bronchospasm in asthma/COPD"),
+    "carteolol": (LUNG, "non-selective beta blocker drops can cause bronchospasm in asthma/COPD"),
 }
 
 
@@ -50,8 +55,19 @@ def _with_generic(drug: str) -> str:
     return " ".join([d, *(g for b, g in BRANDS.items() if re.search(rf"\b{b}", d))])
 
 
+def has(p: dict, prefixes: tuple) -> bool:
+    """Is this active problem one of these diseases? The code is optional when staff type a problem, so without one the words count."""
+    if p.get("status", "active") != "active":
+        return False
+    if p.get("code"):
+        return p["code"].startswith(prefixes)
+    words = p.get("description") or ""
+    return prefixes == LUNG and any(not _NOT_THEIRS.search(words[:m.start()]) or _HAS_IT.match(words, m.end()) for m in _LUNG_WORDS.finditer(words))
+
+
 def _matches_allergy(drug: str, substance: str) -> bool:
     d, s = _with_generic(drug), substance.lower().replace("-", " ").strip()
+    d, s = (re.sub(r"\bquinolone", "fluoroquinolone", re.sub(r"\bpcn\b", "penicillin", x.replace("sulph", "sulf"))) for x in (d, s))   # as clinics write them
     if s and s in d or any(g in d for b, gs in BRANDS.items() if re.search(rf"\b{b}", s) for g in gs.split()):
         return True
     return any(cls in s or cls == "sulfa" and "sulfonamide" in s for cls, frags in ALLERGY_CLASSES.items()
@@ -95,7 +111,7 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
                 for p in problems:
                     if p.get("said") and stopping:
                         continue
-                    if p.get("status", "active") == "active" and str(p.get("code") or "").startswith(prefixes):
+                    if has(p, prefixes):
                         out.append({"id": f"cds:disease:{key}#{n}:{_rid(p, 'problem_id', p.get('code'))}", "severity": "stop",
                                     "bound": {"med": m, "record": {k: p.get(k) for k in ("code", "description", "eye", "status")},
                                               "rules": RULES_VERSION, "why": why},
