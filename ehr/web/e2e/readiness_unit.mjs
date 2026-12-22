@@ -5,7 +5,7 @@
 import { dueWords } from '../lib/time.ts';
 import { readinessOf, billingRequirements, serverProblemReqs, snapshotOf, RECHECK, reviewInputs } from '../lib/encounter/readiness.ts';
 import { doneToday, drugsOpen, drugOffers, drugSaid } from '../lib/encounter/treatments.ts';
-import { claimCodes } from '../lib/encounter/model.ts';
+import { carry, changedSince, claimCodes, saidSince } from '../lib/encounter/model.ts';
 
 let n = 0;
 const check = (ok, msg) => { if (!ok) { console.error('FAILED: ' + msg); process.exit(1); } n++; console.log('ok  ' + msg); };
@@ -18,6 +18,16 @@ const base = (n, extra = {}) => ({ note: n, provider: true, open: true, generati
 const draftProblems = (n) => n.problems.map((t) => ({ text: t, scope: 'billing', snapshot: snapshotOf(n, 'billing'), from: 'draft' }));
 const NO_DX = 'at least one ICD-10 diagnosis is needed to bill (dictate an assessment)';
 
+// The dictation box after the note was made (model.ts): what is in no note yet is never dropped, what was erased never comes back.
+{ const A = 'Lens OU 1+ NS.', B = 'Cornea clear OU.', eq = (got, want, msg) => check(got === want, `${msg} ("${got.replace(/\n/g, '|')}")`);
+  eq(saidSince(A + ' Start timolol.', A), 'Start timolol.', 'words added after the note'); eq(saidSince(A + '\n ', A), '', 'spaces are not words');
+  check(!changedSince(A + ' Start timolol.', A) && changedSince('Lens OD 1+ NS.', A) && !changedSince(A, A) && !changedSince(A, ''), 'added to, or itself changed');
+  eq(carry(A, A, B), B, 'nothing added: the box follows the note'); eq(carry(A + ' Start timolol.', A, B), B + '\nStart timolol.', 'a note made elsewhere: the added words stay');
+  eq(carry('Start timolol.', '', B), B + '\nStart timolol.', 'typed before any note was loaded'); eq(carry(A + ' Start timolol.', A, A + ' Start timolol.'), A + ' Start timolol.', 'the new note already holds them: not twice');
+  eq(carry('Lens OD 1+ NS.', A, A), 'Lens OD 1+ NS.', 'the same dictation on the server: a changed box stays'); eq(carry('Lens OD 1+ NS.', A, B), B + '\nLens OD 1+ NS.', 'changed here and a new note there: both');
+  eq(carry(A, A, ''), '', 'erased on the server (consent withdrawn): gone here too'); eq(carry(A + ' Start timolol.', A, ''), 'Start timolol.', 'only the words added to it stay');
+  eq(carry('Lens OD 1+ NS.', A, ''), '', 'an edited copy of an erased conversation does not come back'); eq(carry('Start timolol.', '', ''), 'Start timolol.', 'no note anywhere: what was typed stays');
+}
 // Scenario 1: dry AMD. The parser extracted the assessment but coded no diagnosis; /process reported the problem.
 { const n = note(billing([]), [NO_DX], 'dry age-related macular degeneration OU, stable');
   const r = readinessOf(base(n, { serverProblems: draftProblems(n) }));

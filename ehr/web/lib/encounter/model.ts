@@ -7,6 +7,17 @@ export function saidSince(transcript: string, made: string): string {
   const flat = (s: string) => s.replace(/\s+/g, " ").trim(), now = flat(transcript), was = flat(made);
   return now === was ? "" : was && now.startsWith(was + " ") ? now.slice(was.length + 1) : now;
 }
+/** true: the dictation the note was made from was itself changed (not only added to). */
+export const changedSince = (transcript: string, made: string) => !!made.trim() && !!transcript.trim() && saidSince(transcript, made) === transcript.replace(/\s+/g, " ").trim();
+/** The dictation box when the note on screen is replaced by one the server made from `now`: words that are in no note yet stay, after the server's.
+ *  now = "" with a note before: that dictation was erased on the server (a recording discarded, consent withdrawn), so only words added to it stay. */
+export function carry(transcript: string, made: string, now: string): string {
+  const more = saidSince(transcript, made), flat = (s: string) => ` ${s.replace(/\s+/g, " ").trim()} `;
+  if (!more || flat(now).includes(flat(transcript))) return now;
+  if (flat(now) === flat(made)) return transcript;   // the same dictation: nothing to replace
+  if (!now.trim() && changedSince(transcript, made)) return "";
+  return now.trim() ? now.trimEnd() + "\n" + more : more;
+}
 export type Item = { kind: string; field: string | null; message: string; code?: string | null };
 export type Alert = { id: string; severity: string; message: string; source: string };
 export type Findings = Record<string, string | null>;

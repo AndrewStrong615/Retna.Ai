@@ -3,6 +3,7 @@
 // A value that differs from one already on file is not overwritten silently: both are shown.
 import { useEffect, useRef, useState } from "react";
 import { api, errText, go, link, qs, role } from "@/lib/api";
+import { askBeforeLeaving } from "@/lib/keys";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { CancelledView, CLOSED } from "@/components/CancelVisit";
 import { ChartLists } from "@/components/ChartLists";
@@ -51,9 +52,7 @@ export default function Intake() {
   const [adding, setAdding] = useState(false);   // an allergy, medication or problem typed below and not saved yet
   const unsaved = adding || Object.entries(v).some(([k, x]) => x.trim() !== (saved.current[k] ?? ""));
   useEffect(() => {   // leaving (J / K, a link, closing the tab) with something typed and not saved asks first
-    if (!unsaved && !uploading) return;
-    const f = (e: BeforeUnloadEvent) => e.preventDefault();
-    addEventListener("beforeunload", f); return () => removeEventListener("beforeunload", f);
+    return askBeforeLeaving(() => unsaved ? "What you typed is not saved yet. Leave and lose it?" : uploading ? "The form for new images is still open. Leave without adding them?" : "");
   }, [unsaved, uploading]);
 
   // No answer from the server: the values may be on file or not, so those boxes count as unsaved until a save says so.

@@ -698,6 +698,14 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   opens: still the OLD one, until andrew says yes to the switch ("The switch" in ENCOUNTER_WORKSPACE.md). Every GitHub group builds the new screen, "old visit screen" the old one; a browser script
   that opens a visit works on both through `e2e/visit.js`. Scans are added on the technician's page ("Add scans" on the visit opens it), not on the visit itself.
   Words dictated after the note was made were signed over in silence on both screens; now they hold the signature until the note is made again or they are left out (`model.saidSince`), and leaving asks.
+  Leaving a page with something unsaved: register the question with `keys.askBeforeLeaving(() => question or "")`; it is then asked once by every way out (links, J / K, search, sign out, closing). Never add a `beforeunload` handler
+  of your own. Dictation: `useDictation().pending` = words may still arrive (they come AFTER Stop); anything that signs, makes the note or leaves waits for it. `model.carry` = what the box keeps when the note is replaced.
+  Trend lines (2026-12-22, `web/lib/encounter/trend.ts`, `components/encounter/Trend.tsx`, no migration): under each number at the door a tiny line of that eye's last signed visits (`context()["trend"]`,
+  numbers of the last 8, audited; the notes stay the last 3) up to this visit, a hairline where that eye was treated. At least 3 values, else no line; not measured = a gap, never joined; vision with and without
+  correction never mixed (one line: with correction, unless only the other was measured today); a full height is at least 10 mmHg / 5 lines of letters, so +1 looks small; the highest and lowest get their number unless the card already
+  prints it (this visit's, the one it is compared with, or "last 45 · Nov 22" when today is blank, the newest of either kind of vision: `under`); a visit measured only with the other kind is a gap that names it when clearly
+  worse than its neighbours ("sc HM"); when the last visit measured vision the other way, that number stands below too ("last sc HM · Dec 10", `also`), line or no line; note amended later = hollow dot, and a star on that number everywhere at the door. 20/00 to 20/09 are refused at entry (`main._va`). It judges
+  nothing (no target, no colour for "bad"). The chart page keeps its own drawing. `ehr/web/e2e/trend_unit.mjs`, `trends_real.js`.
   Clinic day (2026-12-22, migration 024): `clinics.time_zone` (Area/City, required for a new clinic; existing ones stay UTC until set). `db.scoped` sets the
   transaction's TimeZone from it, so SQL `current_date` / `::date` are the clinic's day; in Python use `db.today(conn)`, never `dt.date.today()`. Before, a
   visit after 6 pm in Chicago got tomorrow's date of service, on the claim too. Tests' demo clinics are UTC (`tests/conftest.py`). `tests/test_clinic_day.py`.

@@ -67,7 +67,7 @@ const FAKE_EARS = () => {
     const email = own('provider@demo.example');
     const ctx = await browser.newContext({ viewport: { width: 1568, height: 1003 }, permissions: ['microphone'] });
     await ctx.addInitScript(FAKE_EARS);
-    page = await ctx.newPage(); page.on('dialog', (d) => d.accept());
+    page = await ctx.newPage(); let onDialog = (d) => d.accept(); page.on('dialog', (d) => onDialog(d));
     await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', email); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[email])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
 
@@ -150,6 +150,25 @@ const FAKE_EARS = () => {
     await page.click('[data-testid=amb-retry]');
     await page.waitForSelector('[data-testid=amb-confirm-replace]', { timeout: 5000 });
     check(versions() === 1 && await page.inputValue('#f-assessment_text') === 'Typed after the failure', 'the retry asks first; the typed words are untouched');
+
+    // ---- 5. words typed beside a conversation: not in the note made from it, so they stay and are asked about; an erased conversation never comes back through the box
+    const H = await visit(), extra = 'Start brimonidine twice a day in the right eye.';
+    await page.goto(`${WEB}/visit?id=${H}`); await page.click('[data-testid=amb-dictate]'); await page.fill('#tx', extra); await page.click('[data-testid=amb-back]');
+    await page.click('[data-testid=amb-start]'); await page.waitForSelector('[data-testid=amb-stop]');
+    await page.click('[data-testid=amb-speaker] button:has-text("Me")'); await page.evaluate(() => { window.__say = 'Cornea clear OU. Assessment: dry eye. Follow up in 3 months.'; }); await page.waitForTimeout(1300);
+    const answer = new Promise((ok) => { onDialog = (d) => { ok(d.type() + ': ' + d.message()); void d.dismiss(); }; });
+    await page.locator('a:visible', { hasText: /^Today$/ }).last().click();
+    check(/conversation is being recorded/.test(await answer) && page.url().includes(H) && await page.locator('[data-testid=amb-stop]').count() === 1, 'leaving during a recording asks, and a no keeps it running');
+    onDialog = (d) => d.accept();
+    await page.click('[data-testid=amb-stop]');
+    const item = page.locator('[data-testid=requirement][data-fix=dictation]'); await item.waitFor({ timeout: 20000 });
+    check(/brimonidine/.test(await item.innerText()) && !/dry eye/.test(await item.innerText()) && await page.locator('[data-testid=review-sign]').isDisabled(), 'words typed beside the conversation are shown as not in the note, and hold the signature');
+    await page.click('[data-testid=amb-dictate]');
+    check(/dry eye[^]*brimonidine/.test(await page.inputValue('#tx')), 'the box holds the conversation and, after it, those words');
+    await page.click('[data-testid=amb-back]'); await page.click('[data-testid=amb-discard]'); await page.click('[data-testid=amb-end-confirm]');
+    await page.waitForSelector('[data-testid=amb-ended]'); await page.click('[data-testid=amb-dictate]');
+    await page.waitForFunction((t) => document.querySelector('#tx').value === t, extra, { timeout: 8000 });
+    check(!/dry eye/.test(await item.innerText()), 'the recording discarded: its words leave the page, only the typed ones stay');
   } catch (x) {
     if (page) await page.screenshot({ path: SHOTS + '/ambient-stack-failed.png', fullPage: true }).catch(() => {});
     throw x;

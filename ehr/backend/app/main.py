@@ -730,7 +730,7 @@ class EncounterIn(BaseModel):
 def _va(v: str) -> str:
     """Vision as a technician writes it, in one form: "20/25-2" -> "20/25 -2" (letters missed or read beyond the line; the
     line stays its own word, which is what the review compares with the dictation), "cf @ 3 ft" -> "CF 3 FT"."""
-    m = re.fullmatch(r"(20/\d{2,3})\s*([+-]\s*\d)?|(CF|HM)(?:\s*(?:@|AT)?\s*(\d{1,2})\s*('|FT|FEET|IN|CM|M))?|(LP|NLP)",
+    m = re.fullmatch(r"(20/[1-9]\d{1,2})\s*([+-]\s*\d)?|(CF|HM)(?:\s*(?:@|AT)?\s*(\d{1,2})\s*('|FT|FEET|IN|CM|M))?|(LP|NLP)",
                      v.strip().upper().translate({0x2212: "-", 0x2013: "-", 0x2019: "'"}), re.ASCII)   # an iPad's minus and quote
     if not m:
         raise ValueError("write it like 20/25, 20/25-2, CF, CF 3 ft, HM, LP or NLP")
@@ -884,6 +884,9 @@ def get_encounter(encounter_id: UUID, conn=conn_for):
             "notes": audit.read(conn, "notes", notes, "note_id"), "context": context(conn, e)}
 
 
+MEASURED = ("iop_od", "iop_os", "va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os")
+
+
 def context(conn, e) -> dict:
     """The prepared encounter: what the physician needs, assembled from the chart with source and date.
     Deterministic (no AI), so it cannot invent anything; the original records stay as they are."""
@@ -896,7 +899,7 @@ def context(conn, e) -> dict:
         "AND e.encounter_id <> %s AND e.status IN ('signed', 'billed') "
         # only visits BEFORE this one: a visit left unsigned for days, or opened again later, is never compared with a newer one
         "AND (e.date_of_service < %s OR (e.date_of_service = %s AND e.signed_at < coalesce(%s, now()))) ORDER BY e.date_of_service DESC, "
-        "e.signed_at DESC NULLS LAST LIMIT 3", (pid, e["encounter_id"], e["date_of_service"], e["date_of_service"], e["signed_at"])).fetchall()
+        "e.signed_at DESC NULLS LAST LIMIT 8", (pid, e["encounter_id"], e["date_of_service"], e["date_of_service"], e["signed_at"])).fetchall()
     # ... but the physician must know that a newer one exists (its date only; the chart lists above are today's)
     newer = audit.read(conn, "encounters", conn.execute("SELECT encounter_id, date_of_service FROM encounters WHERE patient_id = %s AND status IN ('signed', 'billed') "
                                                         "AND date_of_service > %s ORDER BY date_of_service DESC LIMIT 1", (pid, e["date_of_service"])).fetchall(), "encounter_id")
@@ -904,6 +907,10 @@ def context(conn, e) -> dict:
     amended = audit.read(conn, "notes", conn.execute("SELECT note_id, encounter_id, content, created_at FROM notes WHERE kind = 'amendment' AND encounter_id = ANY(%s) ORDER BY version",
                                                      ([p["encounter_id"] for p in prev],)).fetchall(), "note_id")
     prev = [{**p, "amendments": [{"text": n["content"].get("text"), "at": n["created_at"]} for n in amended if n["encounter_id"] == p["encounter_id"]]} for p in prev]
+    # the numbers alone of all these visits, for the small lines in the eye cards (web/lib/encounter/trend.ts); the notes of the last three
+    trend = [{k: p[k] for k in ("encounter_id", "date_of_service", *MEASURED)} | {"amended": bool(p["amendments"])} for p in prev]
+    audit.read(conn, "encounters", prev, "encounter_id")
+    prev = prev[:3]
     # Open follow-ups (due, or booked). The one this visit was booked from is marked, so the screen can suggest it (also when
     # the doctor started before the front desk checked the booking in: check_in joins the two; with two bookings today, neither);
     # only the physician's choice at /sign closes any of them.
@@ -921,7 +928,6 @@ def context(conn, e) -> dict:
                          (pid,)).fetchall()
     elig = conn.execute("SELECT * FROM eligibility_checks WHERE patient_id = %s ORDER BY checked_at DESC LIMIT 1",
                         (pid,)).fetchone()
-    audit.read(conn, "encounters", prev, "encounter_id")
     audit.read(conn, "recalls", recalls, "recall_id")
     audit.read(conn, "tasks", tasks, "task_id")
     alerts = cds.alerts(lists["allergies"], lists["problems"], [], recalls, today=db.today(conn))
@@ -929,7 +935,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig,
+    return {**lists, "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig,
             "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 

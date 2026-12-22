@@ -49,7 +49,7 @@ export default function Login() {
   return (
     <main className="signin">
       <h1 className="sr">Aetheris EHR</h1>
-      {ended && !pending && <p className="msg warn" role="status">Your session ended (signed out, timed out or ended from another device). Sign in again.</p>}
+      {ended && !pending && <p className="msg warn" role="status">Your session ended (signed out, timed out or ended from another device). Sign in again.{qs("lost") === "1" && " What was on the page and not saved yet is gone: check the visit you were working on."}</p>}
       {!pending ? (
         <form className="card" onSubmit={signIn}>
           {top("Step 1 of 2")}

@@ -31,20 +31,33 @@ export function shortcutBlocked(e: KeyboardEvent, o: Opts = {}): boolean {
 let busy = false;
 export const setBusy = (b: boolean) => { busy = b; };
 
-// Set by a page with work that would be lost by leaving: navigation shortcuts ask it first. Returns true = OK to leave.
-let leaveGuard: (() => boolean) | null = null;
-export const setLeaveGuard = (g: (() => boolean) | null) => { leaveGuard = g; };
-// Once the user agreed to leave, the page's own "leave site?" prompt is skipped (one question, not two).
-let agreed = false;
-// A part of the page that holds unsaved words of its own (the reads of today's scans): asked after the page itself. Returns true = OK to leave.
-const alsoAsk = new Set<() => boolean>();
-export const askBeforeLeaving = (g: () => boolean) => { alsoAsk.add(g); };
-export const leaveAgreed = () => agreed;
-export const leaveAnyway = () => { agreed = true; };   // the visit was cancelled: nothing on the page can be kept
-export function mayLeave(): boolean {
-  if (busy) return false;
-  if (!leaveGuard && !alsoAsk.size) return true;
-  const ok = (!leaveGuard || leaveGuard()) && [...alsoAsk].every((g) => g());
-  agreed = ok;
-  return ok;
+// What would be lost by leaving the page right now. A page (or a part of it, such as the reads of today's scans) registers a function that answers with
+// the question to ask, "" = nothing to lose. Every way out asks these same questions, once: J / K and the search box (mayLeave), a link on the page
+// (the click below, the only one an iPad has: Safari there never asks by itself), and closing, reloading or going back (the browser's own question).
+type Question = () => string;
+const questions = new Set<Question>();
+export const askBeforeLeaving = (q: Question) => { questions.add(q); return () => { questions.delete(q); }; };
+const toAsk = () => [...questions].map((q) => q()).filter(Boolean);
+export const wouldLose = () => toAsk().length > 0;
+// After a yes the browser must not ask a second time. The yes is for this one departure: it is used up at once, so a page that stays after all, or that the
+// Back button brings back, asks again.
+let agreedAt = -Infinity;
+export const leaveAnyway = () => { agreedAt = performance.now(); };   // also: nothing on the page can or need be kept (visit cancelled, all saved, session over)
+const agreed = () => performance.now() - agreedAt < 3000;
+export function askLeave(): boolean {
+  const all = toAsk();
+  if (!all.every((q) => confirm(q))) return false;
+  if (all.length) leaveAnyway();
+  return true;
+}
+// for shortcuts: while the page is busy (a signature on its way) they do nothing at all
+export const mayLeave = () => !busy && askLeave();
+if (typeof window !== "undefined") {
+  addEventListener("beforeunload", (e: BeforeUnloadEvent) => { if (!agreed() && wouldLose()) { e.preventDefault(); e.returnValue = ""; } });
+  addEventListener("click", (e: MouseEvent) => {   // on the window: after every handler of the page, which may have dealt with the click itself
+    const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!a || e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;   // handled already, or it opens somewhere else
+    if ((a.target && a.target !== "_self") || a.hasAttribute("download") || !/^https?:$/.test(a.protocol) || a.getAttribute("href")!.startsWith("#")) return;
+    if (!askLeave()) e.preventDefault();
+  });
 }

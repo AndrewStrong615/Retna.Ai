@@ -1,6 +1,9 @@
 // Real-stack check, on both visit screens (e2e/visit.js): what a physician said, typed or should know is never lost in silence.
 //  1. words dictated after the note was made: shown as "not in this note yet", signing waits for a decision (make the note again, or leave them out);
 //  2. leaving the page asks first while such words, or an amendment, are not saved;
+//     once, whichever way (a link, J / K, signing out); a yes leaves for good; a session that ended covers the chart without any question;
+//  2b. "make the note again" asks before it replaces corrections, also those saved before the page was opened;
+//  2c. the microphone: words still being written down count as unsaved and hold the signature, a stop is a stop, a speech engine that hangs lets go;
 //  3. a visit that is not today's says its day; a correction to an OLDER visit is on the page without a press.
 // Synthetic patient only. Run: NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1|0 E2E_REBUILD=1 E2E_SCRIPTS=visit_words_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
@@ -10,6 +13,20 @@ const { freshCode } = require('./totp');
 const { visitScreen } = require('./visit');
 const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
 const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
+// The microphone is Chromium's pretend one; only the speech model is replaced, by a worker that answers when the test says so (window.__hear).
+const EARS = () => {
+  window.__posts = []; window.__mics = [];
+  const real = navigator.mediaDevices?.getUserMedia.bind(navigator.mediaDevices);
+  if (real) navigator.mediaDevices.getUserMedia = async (c) => { const s = await real(c); window.__mics.push(s); return s; };
+  window.__micOn = () => window.__mics.some((s) => s.getTracks().some((t) => t.readyState === 'live'));
+  window.Worker = class {
+    constructor() { window.__ears = this; }
+    postMessage(m) { if (m.audio) window.__posts.push(m.id); }
+    terminate() { this.gone = true; }
+  };
+  window.__ready = () => window.__ears.onmessage({ data: { type: 'ready' } });
+  window.__hear = (id, text) => window.__ears.onmessage({ data: { type: 'text', id, text } });
+};
 const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
 function own(seeded) {   // a fresh copy of a seeded account with a known TOTP secret (as encounter_readiness_real.js)
   if (!users[seeded]) {
@@ -49,7 +66,9 @@ async function apiLogin(seeded) {
   await signed(100, 'Lens OD 1+ NS. Assessment: cataract OD. Plan: return 3 months.');
   const E = await visit();
 
-  const browser = await chromium.launch(), page = await (await browser.newContext({ viewport: { width: 1366, height: 900 } })).newPage(), errs = [];
+  const browser = await chromium.launch({ args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+  const ctx = await browser.newContext({ viewport: { width: 1366, height: 900 }, permissions: ['microphone'] }); await ctx.addInitScript(EARS);
+  const page = await ctx.newPage(), errs = [];
   page.setDefaultTimeout(15000); page.on('pageerror', (e) => errs.push(e.message));
   let leave = true; const asked = []; page.on('dialog', (d) => { asked.push(d.type()); return leave ? d.accept() : d.dismiss(); });
   try {
@@ -95,6 +114,72 @@ async function apiLogin(seeded) {
     await page.waitForTimeout(2500); await open(E); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note');
     check(await more.count() === 0 && /timolol/.test(await box.inputValue()), 'opened again: the dictation is there and nothing is asked');
 
+    // ---- 2b. corrections, saved before this page was opened, are not replaced without a question
+    const assessment = page.locator(isNew ? '#f-assessment_text' : 'label:has-text("Assessment") textarea'), before = await assessment.inputValue();
+    const drafts = () => +psql(`SELECT count(*) FROM notes WHERE encounter_id = '${E}' AND kind = 'ai_draft'`), again = async () => { asked.length = 0; await make.click(); await page.waitForTimeout(400); return isNew ? page.locator('[role=alertdialog]').count() : asked.length; };
+    const saved = (t) => { for (let i = 0; i < 40; i++) { if (psql(`SELECT count(*) FROM physician_drafts WHERE encounter_id = '${E}' AND content->'findings'->>'assessment_text' = ${lit(t)}`) === '1') return true; execFileSync('sleep', ['0.25']); } return false; };
+    leave = false;
+    await assessment.fill('cataract OU, my own words'); check(saved('cataract OU, my own words'), 'a correction is saved');
+    await open(E); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note'); await page.waitForTimeout(500);
+    let v = drafts();
+    check(await again() === 1 && drafts() === v && await assessment.inputValue() === 'cataract OU, my own words', 'opened again, "make the note again" asks before it replaces the correction');
+    if (isNew) await page.click('button:has-text("Keep my draft")');
+    await assessment.fill(before); saved(before);
+    v = drafts(); check(await again() === 0, 'nothing corrected: it does not ask');
+    for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);
+    check(drafts() === v + 1, 'and makes the note'); await signable();
+
+    // ---- 2. every way out asks once; a no keeps everything
+    const F = await visit();   // someone else's turn: J leads there
+    await open(E); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note'); await signable();
+    await box.fill(await box.inputValue() + ' Uses a cane.'); await more.waitFor();
+    const blur = () => page.evaluate(() => document.activeElement?.blur()), J = async () => { await blur(); asked.length = 0; await page.keyboard.press('j'); await page.waitForTimeout(400); await page.keyboard.press('k'); await page.waitForTimeout(400); };
+    await J(); check(asked.length >= 1 && page.url().includes(E) && /cane/.test(await box.inputValue()), 'J and K ask, and a no keeps the words');
+    asked.length = 0; await page.click('button:has-text("Sign out")'); await page.waitForTimeout(600);
+    check(asked.length === 1 && page.url().includes(E) && /cane/.test(await box.inputValue()), '"Sign out" asks before it signs out, and a no keeps the words');
+    check((await page.evaluate(() => fetch('/api/auth/me', { headers: { Authorization: 'Bearer ' + sessionStorage.getItem('token') } }).then((r) => r.status))) === 200, 'and the session');
+    leave = true; asked.length = 0; await page.locator('a', { hasText: isNew ? 'Open full chart' : 'Full chart' }).first().click(); await page.waitForURL('**/patient?**');
+    check(asked.length === 1, 'a yes: one question, not two');
+    leave = false; await page.goBack(); await page.waitForFunction(() => !document.documentElement.dataset.covered); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note');
+    await box.fill(await box.inputValue() + ' Uses a stick.'); await more.waitFor();
+    asked.length = 0; await today().click().catch(() => {}); await page.waitForTimeout(300);
+    check(asked.length === 1 && page.url().includes(E), 'back again with the Back button: the earlier yes does not count any more');
+    leave = true;
+
+    // ---- 2c. the microphone
+    const mic = page.locator(isNew ? '[data-testid=dict-toggle]' : 'button.big').first(), micOn = () => page.evaluate(() => window.__micOn()), posts = () => page.evaluate(() => window.__posts.length);
+    const heard = async (n) => { for (let i = 0; i < 40 && await posts() < n; i++) await page.waitForTimeout(250); return page.evaluate(() => window.__posts.at(-1)); };
+    const fresh = async () => { await open(E); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note'); await signable(); };
+    await fresh(); await mic.click(); await page.waitForFunction(() => window.__micOn());
+    check(await sign.isDisabled(), 'the speech model is still loading, but the microphone is on: the note cannot be signed');
+    leave = false; asked.length = 0; await today().click(); await page.waitForTimeout(300); check(asked.length === 1 && page.url().includes(E), 'and leaving asks');
+    await page.waitForTimeout(1200); await mic.click(); check(!await micOn(), 'it can be stopped before the model is loaded: the microphone is off');
+    check(await sign.isDisabled(), 'stopped before a single word was written down: the note cannot be signed yet');
+    let last = await heard(1); await page.evaluate((id) => { window.__ready(); window.__hear(id, 'Start brimonidine OD twice daily.'); }, last); await more.waitFor();
+    check(/brimonidine/.test(await more.innerText()) && await sign.isDisabled() && !await micOn(), 'the last words arrive after Stop: shown, not signed over');
+    await out.click(); await signable();
+    // "Make the note again" while dictating waits for the last words, however long they take
+    await mic.click(); await page.waitForFunction(() => window.__micOn()); await page.waitForTimeout(1500); v = drafts(); await make.click(); await page.waitForTimeout(2500);
+    check(drafts() === v && !await micOn(), '"make the note again" while dictating: it stops and waits for the last words');
+    last = await page.evaluate(() => window.__posts.at(-1)); await page.evaluate((id) => window.__hear(id, 'Start brimonidine OD twice daily.'), last);
+    for (let i = 0; i < 40 && drafts() === v; i++) await page.waitForTimeout(250);
+    check(/brimonidine/.test(psql(`SELECT transcript FROM notes WHERE encounter_id = '${E}' AND kind = 'ai_draft' ORDER BY version DESC LIMIT 1`)), 'and they are in the note');
+    leave = true; await page.waitForTimeout(1500);
+    await page.clock.install(); await fresh(); await mic.click(); await page.waitForFunction(() => window.__micOn()); await page.evaluate(() => window.__ready()); await page.waitForTimeout(1500); await mic.click();
+    check(await sign.isDisabled(), 'a speech engine that does not answer holds the signature');
+    await page.clock.fastForward(95000); await page.getByText(/Your last words may be missing/).waitFor(); await signable();
+    check(true, 'but not for ever: after 90 seconds the page says that words may be missing');
+
+    // ---- a signature on its way: nothing can be said into a note that is already being signed
+    if (isNew) {
+      const S = await visit(); await api(`/encounters/${S}/process`, { token: prov, body: { transcript: FIRST } });
+      await open(S); await signable(); let go; const held = new Promise((r) => { go = r; });
+      await page.route('**/sign', async (r) => { await held; await r.continue(); });
+      await sign.click(); await page.click('[data-testid=confirm-sign]'); await page.waitForTimeout(500);
+      check(await box.isDisabled() && await mic.isDisabled(), 'while the signature is on its way nothing can be dictated or typed');
+      asked.length = 0; go(); await page.waitForSelector('[data-testid=signed-note]'); await page.unroute('**/sign');
+    }
+
     // ---- a picture that is still on its way is not "no imaging"
     if (isNew) {
       await api(`/patients/${p.patient_id}/imaging`, { token: prov, body: { kind: 'oct_macula', eye: 'OD', encounter_id: E } });
@@ -112,6 +197,14 @@ async function apiLogin(seeded) {
     await page.fill('input[aria-label="Amendment"]', 'half an amendment');
     leave = false; asked.length = 0; await today().click().catch(() => {}); await page.waitForTimeout(300);
     check(asked.length === 1 && await page.inputValue('input[aria-label="Amendment"]') === 'half an amendment', 'an amendment that is still being typed: leaving asks first');
+    await blur(); asked.length = 0; await page.keyboard.press('k'); await page.waitForTimeout(400);
+    check(asked.length === 1 && await page.inputValue('input[aria-label="Amendment"]') === 'half an amendment', 'so does K');
+    // ---- the session ends while something is unsaved: the chart goes at once, without a question, and the sign-in page says what happened
+    await open(E).catch(() => {}); leave = true; await open(E); await page.waitForSelector(isNew ? '[data-testid=note]' : 'text=Draft note'); await box.fill(await box.inputValue() + ' One more word.'); await more.waitFor();
+    leave = false; asked.length = 0; await api('/auth/logout-all', { method: 'POST', token: prov });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus'))); if (isNew) await page.fill('#f-plan_text', 'typed after the session ended'); else await page.locator('label:has-text("Plan") textarea').fill('typed after the session ended');
+    await page.waitForURL('**/?ended=1**');
+    check(asked.length === 0 && /not saved yet is gone/.test(await page.innerText('body')) && !/Ada|cataract/.test(await page.innerText('body')), 'a session that ended: the chart leaves the screen without a question, and the sign-in page says that unsaved words are gone');
     leave = true;
     check(!errs.length, 'no page errors ' + errs.join(' | '));
     console.log('PASS visit_words_real');

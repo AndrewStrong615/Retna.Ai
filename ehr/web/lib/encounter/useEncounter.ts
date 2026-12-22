@@ -16,7 +16,7 @@ import { errText, go, role, type Role } from "@/lib/api";
 import { useReturn } from "@/lib/useReturn";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
-import { BLOCKING, isEmpty, newerChart, saidSince, type Findings, type Item, type Note } from "./model";
+import { BLOCKING, carry, changedSince, isEmpty, newerChart, saidSince, type Findings, type Item, type Note } from "./model";
 import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
 
 export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
@@ -28,6 +28,7 @@ type Decision = { item_id: string; decision: dr.DecisionKind; fingerprint: strin
 export type ItemState = "open" | "confirmed" | "reopened" | "checking";
 export type ReviewRow = { id: string; kind: string; field: string | null; message: string; fingerprint: string | null; actions: string[]; category: string; blocking: boolean; code?: string | null; state: ItemState; decision?: dr.DecisionKind };
 const IDLE_AFTER_MS = 15000, DEBOUNCE_MS = 1200, POLL_MS = 15000;
+const NOTHING: Findings = {};
 const FINDING_FIELD = /^[a-z_]+_(od|os)$|^(eom|assessment_text|plan_text)$/;
 
 export function useEncounter(id: string) {
@@ -37,8 +38,8 @@ export function useEncounter(id: string) {
   const [transcript, setTranscript] = useState("");
   const [made, setMade] = useState("");       // the dictation the note on screen was made from
   const [note, setNote] = useState<Note | null>(null);
-  const [baseline, setBaseline] = useState<Findings>({});       // what the AI draft said: "your edit" and "restore" are measured against it
-  const [baseBilling, setBaseBilling] = useState<Note["billing"] | null>(null);   // the AI draft's codes, for "restore the draft's diagnoses"
+  const [base, setBase] = useState<Note | null>(null);          // the AI draft as it was made: "your edit", "restore" and what a new draft would replace are measured against it
+  const baseline: Findings = base?.findings ?? NOTHING, baseBilling = base?.billing ?? null;
   // Problems the SERVER reported (the draft's coding check from /process, a refused signature), each bound to the content it was about (readiness.ts)
   const [serverProblems, setServerProblems] = useState<ServerProblem[]>([]);
   const [edits, setEdits] = useState(0);
@@ -201,7 +202,6 @@ export function useEncounter(id: string) {
       const d = [...(e.notes ?? [])].reverse().find((n: any) => n.kind === "ai_draft");
       if (restoreDraft && d && isOpen && !noteRef.current) {
         let n: Note = { ...d.content, draft_version: d.version, sent_to_llm: d.content.sent_to_llm ?? "" };
-        const base = { ...d.content.findings };
         let ds: Decision[] = [], found = false, resumed = false;
         if (role() === "provider" && modeRef.current !== "off") {
           try {
@@ -218,7 +218,7 @@ export function useEncounter(id: string) {
             if (er.code === "unavailable") { setMode("off"); modeRef.current = "off"; } else { setSyncError({ message: er.message, retryable: true }); }
           }
         }
-        setBaseline(base); setBaseBilling(d.content.billing ?? null); setServerProblems(draftProblems(d.content)); setTranscript((t) => t || d.transcript || ""); setMade(d.transcript ?? ""); setDecisions(ds); decRef.current = ds; noteRef.current = n; setNote(n);
+        setBase(d.content); setServerProblems(draftProblems(d.content)); setTranscript((t) => carry(t, "", d.transcript ?? "")); setMade(d.transcript ?? ""); setDecisions(ds); decRef.current = ds; noteRef.current = n; setNote(n);
         // a draft that has no saved working copy yet is saved at once (unchanged), so the server can review it and give each item its identity
         if (found && modeRef.current === "on" && !resumed) { savedSeqRef.current = -1; touch(); setTimeout(() => { saveNow(); }, 0); }
       }
@@ -229,11 +229,11 @@ export function useEncounter(id: string) {
   // The chart around the note (allergies, measurements, images' owner) can change while this screen is open: read again on coming back to the
   // window, with every new draft and when the signing window opens. The note is never touched. Sign re-checks allergies on the server anyway.
   const chartSeq = useRef(0);
-  const refreshChart = useCallback(async () => {
+  const refreshChart = useCallback(async (): Promise<any> => {
     const mine = ++chartSeq.current;   // a slower, older answer never replaces a newer one
     const still = () => alive.current && openRef.current && !signing.current;
     if (!still()) return;
-    try { const e = await srv.getEncounter(id); if (still() && mine === chartSeq.current && e.encounter_id === id && ["queued", "in-progress"].includes(e.status)) setEnc((old: any) => newerChart(old, e, fulfilRef.current)); } catch { /* what is shown stays */ }
+    try { const e = await srv.getEncounter(id); if (still() && mine === chartSeq.current && e.encounter_id === id && ["queued", "in-progress"].includes(e.status)) setEnc((old: any) => newerChart(old, e, fulfilRef.current)); return e; } catch { /* what is shown stays */ }
   }, [id]);
   useReturn(refreshChart);
   // the coding problems /process reported for an AI draft, bound to that draft's own codes
@@ -288,7 +288,8 @@ export function useEncounter(id: string) {
 
   // ---- structuring ------------------------------------------------------------------------------------------------------------
   // `producer` (ambient conversation): the AI draft comes from POST /ambient/v1/sessions/{sid}/finalize instead of /process; every
-  // step after it (review, durable working draft, conflicts, signing) is the same. `textOverride` = the transcript shown with it.
+  // step after it (review, durable working draft, conflicts, signing) is the same. `textOverride` = the conversation as this window heard it (after a reload
+  // only its last part, or nothing), so the box takes the text the server made the note from. Words typed or dictated beside the conversation are not in it: they stay.
   const structure = useCallback(async (textOverride?: string, producer?: () => Promise<Note>) => {
     const text = typeof textOverride === "string" ? textOverride : transcript;
     if ((!producer && !text.trim()) || gen.status === "processing" || sign.status === "submitting") return;
@@ -298,11 +299,13 @@ export function useEncounter(id: string) {
     try {
       const n = await (producer ? producer() : srv.structure(id, text));
       if (!alive.current || mine !== genSeq.current) return;
-      if (producer && text.trim()) setTranscript(text);
-      setMade(text.trim() ? text : transcript);
       tm.current.structMs = Math.round(performance.now() - t0);
-      void refreshChart();
-      setBaseline({ ...n.findings }); setBaseBilling(n.billing); setServerProblems((cur) => withSides(cur, draftProblems(n))); noteRef.current = n; setNote(n); setDecisions([]); decRef.current = [];  setEdits(0); setRescued([]); setGen({ status: "idle" });
+      if (producer) {
+        const heard = (await refreshChart())?.notes?.find((x: any) => x.version === n.draft_version && x.kind === "ai_draft")?.transcript ?? text;
+        if (!alive.current || mine !== genSeq.current) return;
+        setTranscript((t) => carry(t, made, heard)); setMade(heard);
+      } else { setMade(text); void refreshChart(); }
+      setBase(n); setServerProblems((cur) => withSides(cur, draftProblems(n))); noteRef.current = n; setNote(n); setDecisions([]); decRef.current = [];  setEdits(0); setRescued([]); setGen({ status: "idle" });
       setSign({ status: "idle" }); setReview(null); reviewRef.current = null; setReviewSeq(-1); setStaleSource(null); pending.current = null;
       // a new AI draft: the first copy is saved at once so the server can review it (same counter, new source version)
       seqRef.current++; setSeq(seqRef.current); if (modeRef.current !== "off") { if (modeRef.current === "unknown") { try { await dr.getDraft(id); setMode("on"); modeRef.current = "on"; } catch (x) { if (dr.toError(x).code === "unavailable") { setMode("off"); modeRef.current = "off"; } } } if (modeRef.current === "on") { setStatus("modified"); saveNow(); } }
@@ -311,7 +314,7 @@ export function useEncounter(id: string) {
       setGen({ status: "failed", error: errText(x), retryable: x?.detail?.retryable ?? x?.retryable ?? true });
       if (producer) throw x;
     }
-  }, [id, transcript, gen.status, sign.status, saveNow]);
+  }, [id, transcript, made, gen.status, sign.status, saveNow]);
 
   // ---- editing ------------------------------------------------------------------------------------------------------------------------
   const editable = open && provider && gen.status !== "processing" && sign.status !== "submitting";
@@ -362,7 +365,10 @@ export function useEncounter(id: string) {
   // decision (make the note again, or leave them out).
   const since = open && provider && note ? saidSince(transcript, made) : "";
   const leaveOut = () => setTranscript(made);
-  const more: Req[] = since ? [{ id: "clinical:dictated_more", group: "clinical", fix: "dictation", message: `Not in this note yet: “${since}”` }] : [];
+  const reworded = !!since && changedSince(transcript, made);
+  const more: Req[] = since ? [{ id: "clinical:dictated_more", group: "clinical", fix: "dictation", message: reworded ? "The dictation was changed after this note was made." : `Not in this note yet: “${since}”` }] : [];
+  // what a new draft would replace, also when it was corrected before this page was opened (the count of this window's edits forgets that)
+  const corrections = note && base ? dr.diffContent(dr.contentOf(note, []), dr.contentOf(base, [])).length : 0;
   const dirty = open && (!!since || (mode === "on" ? !!note && (seq !== savedSeqRef.current || status === "failed") : (!!note && (edits > 0 || decisions.length > 0)) || (!note && transcript.trim().length > 0)));
 
   // ---- signing readiness: the ONE answer the panel, the action bar and the Sign button all show (readiness.ts) ----------------------
@@ -478,8 +484,8 @@ export function useEncounter(id: string) {
       if (body?.working && !body.stale_source) { const a = applyWorking(n, body.working, body); n = a.n; ds = a.ds; }
       else { setReview(null); reviewRef.current = null; if (body?.working) revisionRef.current = body.working.revision; }
       // the box follows the note that is loaded; words of this window that no note holds stay, and are asked about
-      setTranscript((t) => (saidSince(t, made) ? t : d.transcript ?? "")); setMade(d.transcript ?? "");
-      setBaseline({ ...d.content.findings }); setBaseBilling(d.content.billing ?? null); setServerProblems((cur) => withSides(cur, draftProblems(d.content))); noteRef.current = n; setNote(n); setDecisions(ds); decRef.current = ds; setEdits(0); 
+      setTranscript((t) => carry(t, made, d.transcript ?? "")); setMade(d.transcript ?? "");
+      setBase(d.content); setServerProblems((cur) => withSides(cur, draftProblems(d.content))); noteRef.current = n; setNote(n); setDecisions(ds); decRef.current = ds; setEdits(0); 
       const fromServer = !!(body?.working && !body.stale_source);
       seqRef.current++; setSeq(seqRef.current); savedSeqRef.current = fromServer ? seqRef.current : -1; setReviewSeq(fromServer ? seqRef.current : -1);
       setStatus(modeRef.current !== "on" ? "none" : fromServer ? "saved" : "modified"); setConflict(null); setSign({ status: "idle" }); setRescued(lost);
@@ -496,7 +502,8 @@ export function useEncounter(id: string) {
     return { draftVersion: noteRef.current?.draft_version ?? 0, workingRevision: modeRef.current === "on" && noteRef.current && revisionRef.current > 0 ? revisionRef.current : null };
   };
   const retrySave = () => { retries.current = 0; saveNow(); };
-  const saveAndExit = async () => { const ok = await saveNow(); if (ok && alive.current) go("/worklist"); return ok; };
+  // a moment for the screen to know that it is saved: then only words that really are nowhere are asked about on the way out
+  const saveAndExit = async () => { const ok = await saveNow(); if (ok) { await new Promise((r) => setTimeout(r, 50)); if (alive.current) go("/worklist"); } return ok; };
   const reloadLatest = loadServerVersion;
 
   const addAmendment = async (text: string) => { await srv.amend(id, text); await load(false); };
@@ -504,5 +511,5 @@ export function useEncounter(id: string) {
     rescued, setRescued, next, editable, setField, upd, structure, doSign, reloadLatest, load, refreshChart, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
-    readiness, recheckAtSign, finalizeBasis, setExternal, leaveOut, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
+    readiness, recheckAtSign, finalizeBasis, setExternal, leaveOut, reworded, corrections, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
 }

@@ -152,7 +152,7 @@ def test_vision_is_kept_as_measured(env):
     assert not scribe_review.check_va(said, {"va_cc_od": "20/25 -2"}) and scribe_review.check_va(said, {"va_cc_od": "20/40 -2"})
     assert reconcile._same_measure("20/25 -2", "20/25") and reconcile._same_measure("CF 3 FT", "CF")
     assert not reconcile._same_measure("20/40 -2", "20/25") and not reconcile._same_measure("20/25", "20/25 -2")
-    for bad in ("20/4", "20/25-22", "20/30 ph 20/20", "NLP 3", "CF -2", "", "good"):
+    for bad in ("20/4", "20/00", "20/05", "20/25-22", "20/30 ph 20/20", "NLP 3", "CF -2", "", "good"):
         with pytest.raises(ValueError):
             va(bad)
 

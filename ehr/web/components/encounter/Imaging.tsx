@@ -17,7 +17,7 @@ import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, studyKey, useLinks } fro
 
 const EYE_ORDER: Record<string, number> = { OD: 0, OS: 1, OU: 2 };
 
-export function EncounterImaging({ patientId, encounterId, note, editable, transcript = "", wait = "", again }: { patientId: string; encounterId: string; note?: Note | null; editable?: boolean; transcript?: string | null; wait?: string; again?: string }) {
+export function EncounterImaging({ patientId, encounterId, note, editable, open, transcript = "", wait = "", again }: { patientId: string; encounterId: string; note?: Note | null; editable?: boolean; open: boolean; transcript?: string | null; wait?: string; again?: string }) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState("");
   const [cmp, setCmp] = useState<any[] | null>(null);
@@ -43,7 +43,7 @@ export function EncounterImaging({ patientId, encounterId, note, editable, trans
   const treated = editable && note ? [...new Set(note.billing.procedures.flatMap((p) => (p.modifiers ?? []).flatMap((m) => ({ RT: ["OD"], LT: ["OS"], "50": ["OD", "OS"] } as Record<string, string[]>)[m] ?? [])))] : undefined;
   // a study whose pictures were all taken away is left out, unless its read at this visit went out of date: the server refuses to sign until that one is closed.
   // One of this visit without a picture yet is shown while the visit is open: its picture may be on the way.
-  const studies: any[] = (d?.studies ?? []).filter((s: any) => (s.status !== "removed" || (s.read_status === "outdated" && s.encounter_id === encounterId) || s.instances.some((i: any) => i.status === "withdrawn")) && (s.status !== "no_images" || (s.encounter_id === encounterId && !!w && !CLOSED.includes(w.status))));
+  const studies: any[] = (d?.studies ?? []).filter((s: any) => (s.status !== "removed" || (s.read_status === "outdated" && s.encounter_id === encounterId) || s.instances.some((i: any) => i.status === "withdrawn")) && (s.status !== "no_images" || (s.encounter_id === encounterId && open)));
   const imgs = (s: any) => s.instances.filter((i: any) => i.status === "stored");
   const newest = (a: any, b: any) => +new Date(studyKey(b)) - +new Date(studyKey(a));
   // series = same study type + same eye, newest first
@@ -57,7 +57,7 @@ export function EncounterImaging({ patientId, encounterId, note, editable, trans
     <section className="imaging" id="scans" aria-label="Imaging" data-testid="imaging">
       <div className="sechead"><h2>Imaging</h2><span className="muted small">{d ? `${studies.length} stud${studies.length === 1 ? "y" : "ies"}${today ? ` · ${today} this visit` : ""}` : ""}
         {/* taking pictures is the technician's page; the physician who has no technician opens the same one, in a tab of its own, so nothing here is lost */}
-        {w && !CLOSED.includes(w.status) && <> · <a href={link(`/intake?id=${encounterId}#images`)} target="_blank" rel="noreferrer" data-testid="add-scans">Add scans</a></>}</span></div>
+        {open && <> · <a href={link(`/intake?id=${encounterId}#images`)} target="_blank" rel="noreferrer" data-testid="add-scans">Add scans</a></>}</span></div>
       {err && <p className="bad" role="alert">{err}</p>}
       {werr && <p className="bad" role="alert">Your dictated words could not be loaded for the scans: {werr} <button onClick={() => void loadWords()}>Try again</button></p>}
       {d && w && <ScanReads words={w} studies={d.studies} encounterId={encounterId} live={editable && note ? note.findings : undefined} treated={treated} reload={reload}

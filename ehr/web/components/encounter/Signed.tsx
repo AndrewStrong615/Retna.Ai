@@ -1,7 +1,7 @@
 "use client";
 // The signed record, read-only, exactly as the server holds it (re-read after Sign), with amendments.
 import { useEffect, useState } from "react";
-import { leaveAgreed } from "@/lib/keys";
+import { askBeforeLeaving } from "@/lib/keys";
 import { claimCodes, EXAM, isEmpty, MEASURED } from "@/lib/encounter/model";
 import { EYE } from "@/components/Shell";
 import { SignedTreatments } from "@/components/Treatments";
@@ -12,8 +12,8 @@ import "./signing.css";
 export function SignedView({ w }: { w: ReturnType<typeof useEncounter> }) {
   const { enc } = w, f = enc.findings ?? {};
   const [amend, setAmend] = useState(""), [err, setErr] = useState("");
-  // an amendment still being typed is not lost by a wrong press: the browser asks first
-  useEffect(() => { if (!amend.trim()) return; const f = (e: BeforeUnloadEvent) => { if (!leaveAgreed()) e.preventDefault(); }; addEventListener("beforeunload", f); return () => removeEventListener("beforeunload", f); }, [amend]);
+  // an amendment still being typed is not lost by a wrong press: leaving asks first
+  useEffect(() => askBeforeLeaving(() => amend.trim() ? "Your amendment is not saved yet. Leave and lose it?" : ""), [amend]);
   const note = [...(enc.notes ?? [])].reverse().find((n: any) => n.kind === "signed");
   const c = note?.content, measured = new Set(MEASURED.map(([k]) => k));
   const val = (k: string, e: string) => isEmpty(f[`${k}_${e}`]) ? <span className="muted">{measured.has(k) ? "not recorded" : "not examined"}</span> : <>{f[`${k}_${e}`]}{k === "iop" && " mmHg"}</>;

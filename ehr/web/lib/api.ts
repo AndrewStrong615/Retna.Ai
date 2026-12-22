@@ -5,6 +5,7 @@
 // retries the request once; if the refresh is refused (logged out, revoked, idle, expired, disabled) it goes to
 // sign-in. Every rule (rotation, reuse, expiry) is enforced by the server; nothing here is a security control.
 import { demoApi } from "./demo";
+import { askLeave, leaveAnyway, wouldLose } from "./keys";
 import { exclusive, type Holder } from "./tablock";
 
 // Public demo build (NEXT_PUBLIC_DEMO=1): no server, a fake backend in the browser (lib/demo.ts).
@@ -112,7 +113,9 @@ export function refreshSession(): Promise<boolean | null> {
 }
 
 // Ask the server to end this session (or all of the user's sessions), then leave. The server removes the cookie.
+// What is on the page and not saved is asked about first, while "no" still keeps everything.
 export async function signOut(everywhere = false) {
+  if (!askLeave()) return;
   if (DEMO) { sessionStorage.clear(); go("/"); return; }
   try {
     if (everywhere) await api("/auth/logout-all", { method: "POST" });
@@ -125,6 +128,7 @@ export async function signOut(everywhere = false) {
     alert("Signed out on this device, but the server could not be reached to end the session. It ends by itself after the idle timeout.");
   }
   sessionStorage.clear();
+  leaveAnyway();   // asked above; nobody is signed in any more, so the chart must not stay behind a second question
   go("/");
 }
 
@@ -150,7 +154,11 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
     if (fresh) return api<T>(path, opts, !newer);   // one retry after a refresh; asking again with a newer token does not use it up
     if (fresh === null) throw Object.assign(new Error("The server could not be reached. Try again shortly."), { status: 503 });
     sessionStorage.removeItem("token");
-    go("/?ended=1");
+    // Nobody is signed in any more: the chart leaves the screen at once, whatever is unsaved. The sign-in page says so when something was.
+    const lost = wouldLose() ? "&lost=1" : "";
+    document.documentElement.dataset.covered = "Your session ended.";
+    leaveAnyway();
+    go("/?ended=1" + lost);
     return new Promise<T>(() => {});   // leaving the page
   }
   const data = await res.json().catch(() => null);

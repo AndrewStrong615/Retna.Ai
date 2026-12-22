@@ -38,6 +38,9 @@ What the classic screen does that the new one does differently:
 
 The same on both: words dictated after the note was made ("Not in this note yet") hold the signature until the note is made again or they are left out, and
 leaving the page asks first (`lib/encounter/model.ts` `saidSince`, `e2e/visit_words_real.js`). The new screen says the visit's day when it is not today's.
+Leaving asks once, the same question by every way out (`lib/keys.ts`: links, J / K, search, signing out, closing the tab; on an iPad, where Safari never asks by itself, only
+for links and shortcuts). A session that ended covers the chart without a question, and the sign-in page says that unsaved words are gone. `useDictation().pending` = words may still
+arrive (microphone on, model loading, last words being written down): it holds the signature and "make the note" waits for it; an engine silent for 90 s is given up, and said so.
 
 ## Capability map
 

@@ -12,12 +12,12 @@ type E = ReturnType<typeof useEncounter>;
 export type Dict = ReturnType<typeof useDictation>;
 export type Phase = "ready" | "loading" | "recording" | "paused" | "finalizing" | "processing" | "failed" | "draft" | "review";
 
-export function phaseOf(w: E, dict: Dict, stopping: boolean): Phase {
+export function phaseOf(w: E, dict: Dict): Phase {
   if (w.gen.status === "processing") return "processing";
   if (w.gen.status === "failed") return "failed";
   if (dict.status === "loading") return "loading";
   if (dict.status === "listening") return "recording";
-  if (stopping && dict.partial) return "finalizing";
+  if (dict.pending) return "finalizing";   // stopped, the last words are still being written down
   if (w.note) return w.openCount ? "review" : "draft";
   return w.transcript.trim() ? "paused" : "ready";
 }
@@ -27,13 +27,13 @@ const TELL: Phase[] = ["loading", "recording", "finalizing", "processing", "fail
 
 export function Dictation({ w, dict, phase, onStop, onStart, onFinish, recSecs }: { w: E; dict: Dict; phase: Phase; onStop: () => void; onStart: () => void; onFinish: () => void; recSecs: number }) {
   const [confirm, setConfirm] = useState(false);
-  const busy = phase === "processing";
-  const listening = dict.status === "listening";
+  const busy = phase === "processing", signing = w.sign.status === "submitting";   // what is said or typed during a signature would be in no note
+  const listening = dict.status === "listening", loading = dict.status === "loading", live = listening || loading;   // the microphone is on while the model loads
   const compact = !!w.note && !listening && !busy && w.gen.status !== "failed";
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (compact && box.current && box.current !== document.activeElement) box.current.scrollTop = 0; }, [compact]);   // its two lines show how it begins
   if (!w.open || !w.provider) return null;
-  const run = () => { if (w.note && w.edits > 0 && !confirm) { setConfirm(true); return; } setConfirm(false); if (listening) onFinish(); else w.structure(); };
+  const run = () => { if (w.note && w.corrections > 0 && !confirm) { setConfirm(true); return; } setConfirm(false); if (dict.pending) onFinish(); else w.structure(); };
   const words = w.transcript.trim() ? w.transcript.trim().split(/\s+/).length : 0;
   return (
     <section className={"dict" + (compact ? " compact" : "")} aria-label="Dictation" data-testid="dictation" data-phase={phase}>
@@ -42,19 +42,19 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, recSecs }
         <span className={"rec-state" + (TELL.includes(phase) ? "" : " sr")} role="status" aria-live="polite"><span className={"dot" + (phase === "recording" ? " live" : "")} /> <span data-testid="phase">{PHASE_TEXT[phase]}</span>{phase === "recording" && ` ${mmss(recSecs)}`}</span>
       </div>
       <div className="dctl">
-        <button className={listening ? "rec" : w.note || words ? "" : "primary"} onClick={listening ? onStop : onStart} disabled={busy || dict.status === "loading"} data-testid="dict-toggle">
-          {listening ? "Stop" : dict.status === "loading" ? `Loading speech ${dict.progress}%` : w.note ? "Dictate more" : words ? "Resume dictation" : "Start dictation"}</button>
-        {(words > 0 || listening || w.note) && <button className={w.note ? "" : "primary"} onClick={run} disabled={!words || busy || w.sign.status === "submitting"} data-testid="structure">
+        <button className={listening ? "rec" : w.note || words ? "" : "primary"} onClick={live ? onStop : onStart} disabled={busy || signing} data-testid="dict-toggle">
+          {listening ? "Stop" : loading ? `Stop (loading speech ${dict.progress}%)` : w.note ? "Dictate more" : words ? "Resume dictation" : "Start dictation"}</button>
+        {(words > 0 || listening || w.note) && <button className={w.note ? "" : "primary"} onClick={run} disabled={!words || busy || signing || phase === "finalizing"} data-testid="structure">
           {busy ? "Making the note…" : w.note ? "Make the note again" : "Make the note"}</button>}
       </div>
-      {confirm && <div className="banner2 warn" role="alertdialog" aria-label="Replace corrections?"><span>This makes a new draft and <b>replaces your {w.edits} correction{w.edits > 1 ? "s" : ""}</b>. Confirmations are cleared too.</span>
+      {confirm && <div className="banner2 warn" role="alertdialog" aria-label="Replace corrections?"><span>This makes a new draft and <b>replaces your {w.corrections} correction{w.corrections > 1 ? "s" : ""}</b>. Confirmations are cleared too.</span>
         <button className="primary" onClick={run} data-testid="confirm-restructure">Replace draft</button><button onClick={() => setConfirm(false)}>Keep my draft</button></div>}
       {w.gen.status === "failed" && <div className="banner2 bad" role="alert" data-testid="gen-failed"><span><b>The draft could not be made.</b> {w.gen.error} Your dictation is kept; nothing was saved.</span>
         {w.gen.retryable !== false && <button className="primary" onClick={() => w.structure()}>Try again</button>}</div>}
       {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Start again, or type below.</p>}
-      {dict.status === "loading" && <p className="muted small">First use downloads the speech model (about 80 MB), then it is cached. Audio is kept while it loads.</p>}
+      {loading && <p className="muted small">First use downloads the speech model (about 80 MB), then it is cached. Audio is kept while it loads.</p>}
       <label htmlFor="tx" className="sr">Dictation text</label>
-      <textarea id="tx" ref={box} className="tx" value={w.transcript} disabled={busy} onChange={(e) => w.setText(e.target.value)}
+      <textarea id="tx" ref={box} className="tx" value={w.transcript} disabled={busy || signing} onChange={(e) => w.setText(e.target.value)}
         placeholder="Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
       {dict.partial && <p className="partial" aria-live="off">{dict.partial}</p>}
       {!compact && <p className="muted small">Audio stays on this device. Names and dates are removed before the note is made.</p>}
