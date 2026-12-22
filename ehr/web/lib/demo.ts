@@ -600,6 +600,9 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if ((how === "waiting") !== !!body?.check_on) fail("check_on goes with outcome 'waiting', and only with it", 422);
     if (how === "waiting") {
       if (body.check_on < ymd(new Date()) || body.check_on > ymd(addDays(180))) fail("check_on must be from today to 180 days ahead", 422);
+      if (t.urgent && body.check_on > ymd(addDays(7))) fail("this is urgent: look again within 7 days", 422);
+      if (t.urgent && t.role !== "provider" && ["order", "referral", "rx", "clinical"].includes(t.kind))   // the API also tells them after 90 days
+        task(db, t.patient_id, t.encounter_id, "clinical", `Still waiting: ${t.title}`, t.eye, "provider", null, `${what} (put on hold until ${body.check_on})\nDecide whether the patient needs something else.`, true);
       return done(Object.assign(t, { due_on: body.check_on, detail: [t.detail, `${ymd(new Date())}: ${what}`].filter(Boolean).join("\n") }));
     }
     Object.assign(t, { status: how === "done" ? "done" : "cancelled", done_at: now(), done_by: me.sub, resolution: what });

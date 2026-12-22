@@ -42,7 +42,7 @@ export default function Tasks() {
     if (role() === "provider") return api("/imaging/unread").then((x) => { setUnread(x); setUnreadErr(""); }).catch((x) => setUnreadErr(errText(x)));
   });
   useEffect(() => void load(), []);
-  const [open, setOpen] = useState<{ id: string; kind: string; how: How; text: string; on: string } | null>(null);
+  const [open, setOpen] = useState<{ id: string; kind: string; how: How; text: string; on: string; urgent: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   // Every ending says what happened, and it stays on file (who, when, what). Waiting keeps the task here until a chosen day.
   const save = async () => {
@@ -50,14 +50,14 @@ export default function Tasks() {
     setBusy(true);
     try {
       await api(`/tasks/${open.id}/done`, { body: { outcome: open.how, resolution: open.text, check_on: open.how === "waiting" ? open.on : undefined } });
-      setOpen(null); setMsg({ text: words(open.kind).saved[open.how], cls: "ok" });
+      setOpen(null); setMsg({ text: words(open.kind).saved[open.how] + (open.urgent && open.how === "waiting" && ASKED.includes(open.kind) && role() !== "provider" ? " It is urgent, so the physicians have been told." : ""), cls: "ok" });
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     await load();
     setBusy(false);
   };
   const today = ymd(new Date());
   const ahead = (days: number) => ymd(new Date(Date.now() + days * 864e5));
-  const start = (t: any, how: How) => setOpen({ id: t.task_id, kind: t.kind, how, text: open?.id === t.task_id ? open!.text : "", on: ahead(7) });
+  const start = (t: any, how: How) => setOpen({ id: t.task_id, kind: t.kind, how, text: open?.id === t.task_id ? open!.text : "", on: ahead(t.urgent ? 1 : 7), urgent: t.urgent });
   const urgent = rows.some((t) => t.urgent);   // then the tasks come before the other lists: nobody should have to scroll to one
   const others = <>
       {desk && <FollowUps />}
@@ -88,7 +88,7 @@ export default function Tasks() {
             </div>
             {open?.id === t.task_id && <form style={{ flexBasis: "100%" }} className="row" onSubmit={(e) => { e.preventDefault(); void save(); }}>
               <label style={{ flex: "1 1 240px" }}>{words(t.kind).ask[open!.how]}<input key={open!.how} autoFocus required minLength={2} maxLength={500} value={open!.text} placeholder={words(t.kind).hint[open!.how]} onChange={(e) => setOpen({ ...open!, text: e.target.value })} /></label>
-              {open!.how === "waiting" && <label>Check again on<input type="date" required min={today} max={ahead(180)} value={open!.on} onChange={(e) => setOpen({ ...open!, on: e.target.value })} /></label>}
+              {open!.how === "waiting" && <label>Check again on<input type="date" required min={today} max={ahead(open!.urgent ? 7 : 180)} value={open!.on} onChange={(e) => setOpen({ ...open!, on: e.target.value })} /></label>}
               <button className="primary mini" disabled={busy}>{words(t.kind).save[open!.how]}</button>
               <button type="button" className="mini" onClick={() => setOpen(null)}>Back</button>
             </form>}

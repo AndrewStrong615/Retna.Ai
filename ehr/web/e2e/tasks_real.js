@@ -78,6 +78,11 @@ async function login(email) {   // secret read from the test database: another s
     await row.waitFor({ state: 'detached' });
     check(state().status === 'done', 'the report is back: the referral is closed');
     const other = page.locator('.li', { hasText: last }).filter({ hasText: 'cornea' });
+    await other.getByRole('button', { name: /^Waiting…/ }).click();
+    await other.getByLabel('What are you waiting for?').fill('No slot today');
+    await other.getByRole('button', { name: 'Keep waiting' }).click();
+    await page.getByText('the physicians have been told').waitFor();
+    check((await api('/tasks', prov)).some((t) => t.patient_id === p.patient_id && t.urgent && t.title.startsWith('Still waiting') && t.detail.includes('No slot today')), 'an urgent one on hold reaches the physicians at once');
     await other.getByRole('button', { name: /^No report…/ }).click();
     await other.getByLabel('Why will no report come?').fill('Patient declined');
     await other.getByRole('button', { name: 'Close without a report' }).click();

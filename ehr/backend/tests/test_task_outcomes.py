@@ -100,3 +100,12 @@ def test_an_overridden_alert_nobody_could_settle_reaches_the_physicians(env, h, 
     t = open_tasks(env, h, "technician", pid, "clinical")
     assert close(env, h, "technician", t, outcome="not-done", resolution="Patient confirms a rash").status_code == 200
     assert "Patient confirms a rash" in open_tasks(env, h, "provider", pid, "clinical")["detail"]
+
+
+def test_a_referral_put_off_again_after_three_months_reaches_a_physician(env, h, plan):
+    pid, _, ref = plan
+    wait = lambda: close(env, h, "frontdesk", ref, outcome="waiting", resolution="Still no visit", check_on=str(dt.date.today() + dt.timedelta(days=60)))
+    told = lambda: [t["title"] for t in env["client"].get("/tasks", headers=h["provider"]).json() if t["patient_id"] == pid]
+    assert wait().status_code == 200 and told() == []
+    owner_rows(env, "UPDATE tasks SET created_at = now() - interval '91 days' WHERE task_id = %s RETURNING 1", ref["task_id"])
+    assert wait().status_code == 200 and told() == [f"Still waiting: {ref['title']}"]

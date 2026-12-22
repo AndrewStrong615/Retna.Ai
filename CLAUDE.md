@@ -473,7 +473,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   added to `detail`, `check_on` = new due date, <= 180 days) | not-done ('cancelled'; an order, referral, Rx or clinical question goes to the providers
   as a 'clinical' task). A referral's `done` = its report is back (sent = waiting): it makes
   a provider task "Read the report: …"; not-done = "No report: …". The chart lists closed ones. Orders whose words want them
-  within 3 days (`order_due`: "today", "urgent", "within 48 hours") are `tasks.urgent` (migration 021), first in the queue. `next_day_return`: "return
+  within 3 days (`order_due`: "today", "urgent", "within 48 hours") are `tasks.urgent` (migration 021), first in the queue; each `waiting` on one is <= 7 days
+  ahead and makes a provider task "Still waiting: …" (so does any order/referral put off again after 90 days). `next_day_return`: "return
   tomorrow" is its own dated recall beside a later one. Unread or outdated images filed
   outside a visit are on the provider's Tasks page until read (`GET /imaging/unread`, derived, no task rows). `tests/test_task_outcomes.py`, `ehr/web/e2e/tasks_real.js`. The
   patient page must open for roles whose chart lacks sections (`CHART_SECTIONS`): missing = left out, never "none".
