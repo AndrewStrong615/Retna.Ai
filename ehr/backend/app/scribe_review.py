@@ -294,7 +294,7 @@ def _near(sent: str, a: int, b: int) -> bool:
     return not re.search(r"\d|[.;]", gap) and len(re.findall(r"[A-Za-z]+", gap)) <= 3
 
 
-SWAPPED = re.compile(CORRECTION.pattern + r"|\b(?:other way|revers\w+|swap\w*|switch\w*)\b", re.I)
+SWAPPED = re.compile(CORRECTION.pattern + r"|\b(?:other way|revers\w+|swap\w*|switch\w*|backwards?|flip\w*|other order|first)\b", re.I)
 
 
 def dictated_iop(transcript: str) -> dict[str, list[float]]:
@@ -318,7 +318,7 @@ def dictated_iop(transcript: str) -> dict[str, list[float]]:
         # "both eyes, pressure 25 and 24": one value per eye, the right one first as it is charted, not 25 in both
         if len(nums) == 2 and len(marks) == 1 and marks[0][2] == {"OD", "OS"} and marks[0][1] <= nums[0].start() \
                 and re.fullmatch(r"\s+and\s+", sent[nums[0].end():nums[1].start()], re.I) and all(float(n.group()) <= 80 for n in nums) \
-                and not SWAPPED.search(sent + " " + next((transcript[a:b] for a, b in sentences(transcript) if a >= e), "")):
+                and not SWAPPED.search(sent + " " + (near := next((transcript[a:b] for a, b in sentences(transcript) if a >= e), ""))) and len(sides(near)) != 1:
             got["OD"].append(float(nums[0].group()))
             got["OS"].append(float(nums[1].group()))
             continue
@@ -495,9 +495,10 @@ def sig_phrase(token: str) -> str:
     return token
 
 
-# "Cut it to once a day for a week and then stop": a course with its end, not a stopped drug. "Keep using the latanoprost": an instruction, not what she uses.
-THEN_STOP = re.compile(r"\bfor (?:another )?(?:\d+|[a-z]+) (?:more )?(?:days?|weeks?)\W+(?:and )?then stop\b", re.I)
-KEEP_USING = re.compile(r"(?:^|[,;:])\s*(?:please )?keep (?:using|taking)\b(?!.*\?)", re.I)
+# "Cut the prednisolone to once a day for a week and then stop.": a course with its end, not a stopped drug. "Keep using the latanoprost": an
+# instruction, not what she uses. The whole sentence is the physician's order about one drug (_one_drug), or the question stays.
+THEN_STOP = re.compile(r"\s*(?:plan\W+)?(?:cut|reduce|decrease|lower) (?:the |her |his )?[^.;?]* for (?:another )?(?:\d+|[a-z]+) (?:more )?(?:days?|weeks?)\W+(?:and )?then stop\W*", re.I)
+KEEP_USING = re.compile(r"\s*(?:plan\W+)?(?:please )?keep (?:using|taking) (?:the |your |her |his )?(?!.*\?)", re.I)
 STOP_MED = re.compile(r"\b(stop(?:ped)?|discontinue[d]?|d/c|hold|held|no longer|no new|off)\b", re.I)
 START_MED = re.compile(r"\b(start|begin|prescribe|continue|rx|add|resume|restart|increase|decrease|taper|switch|change)\b", re.I)
 REPORTED = re.compile(r"\b(taking|using|uses|reports|on|currently|has been|been using|compliant)\b", re.I)
@@ -515,6 +516,11 @@ def _brand(name: str):
     """The pattern of every known name of this drug, when the list files it under its generic name ("Xalatan" -> latanoprost)."""
     from .ambient.lexicon import MED_RE           # here, not at the top: lexicon imports this module
     return next((rx for n, rx in MED_RE if n.lower() == name.lower()), None)
+
+
+def _one_drug(sent: str) -> bool:
+    from .ambient.lexicon import MED_RE           # here, not at the top: lexicon imports this module
+    return len({m.start() for _, rx in MED_RE for m in rx.finditer(sent)}) == 1 and not NEGATED.search(sent)
 
 
 def medication_issues(meds, transcript: str) -> list[dict]:
@@ -563,12 +569,12 @@ def medication_issues(meds, transcript: str) -> list[dict]:
         fr, dr = routes(f"{m.name} {m.sig}"), routes(said_all)
         if fr and dr and not fr & dr:
             add("contradiction", "route_mismatch", f"{m.name}: filed as {'/'.join(sorted(fr))}, dictated as {'/'.join(sorted(dr))}", dictated=quote)
-        stopped = STOP_MED.search(THEN_STOP.sub(" ", last) if STOP_MED.search(m.sig) else last)      # only when the line holds the end too
+        stopped = STOP_MED.search(last) and not (STOP_MED.search(m.sig) and THEN_STOP.fullmatch(last) and len(STOP_MED.findall(last)) == 1 and _one_drug(last))
         if stopped and not START_MED.search(last):
             add("contradiction", "stopped_in_dictation", f"{m.name}: the dictation stops or holds it (\"{quote}\"), the list has it as a medication", dictated=quote)
         elif START_MED.search(last) and not STOP_MED.search(last) and STOP_MED.search(f"{m.sig}"):
             add("contradiction", "instruction_reversed", f"{m.name}: filed directions say stop/hold, the dictation starts or continues it (\"{quote}\")", dictated=quote)
-        elif REPORTED.search(last) and not START_MED.search(last) and not KEEP_USING.search(last):
+        elif REPORTED.search(last) and not START_MED.search(last) and not ((k := KEEP_USING.match(last)) and last[k.end():].lower().startswith(tuple(name)) and _one_drug(last) and not re.search(r"\bif\b", last, re.I)):
             add("uncertain", "reported_use", f"{m.name}: reads as current use, no start/continue instruction dictated")
     return out
 
@@ -771,13 +777,14 @@ def _plainly_done(c, own, transcript: str) -> bool:
     if not rx or not eye:
         return False
     done, treated, spans = False, set(), sentences(transcript)
+    unsure = re.compile(CORRECTION.pattern + r"|\b(?:oops|misspoke|mistake|fix that|i said|unable|strike|change|too|also|as well|stopped|could(?:n'?t| not)|did(?:n'?t| not))\b", re.I)
     for i, (s, e) in enumerate(spans):
         sent, after = transcript[s:e], transcript[slice(*spans[i + 1])] if i + 1 < len(spans) else ""
         for a, b in clauses(sent):
             cl = sent[a:b]
             if rx.search(cl) and "today" in words(cl) and WAS_DONE.search(cl) and all(w in LASER_WORDS or re.fullmatch(r"[\d.]+", w) for w in words(went_well(cl))) \
-                    and not re.search(r"\?|\bif\b|\boops\b|\bmisspoke\b", sent + after, re.I) and not CORRECTION.search(f"{sent} {after}") \
-                    and not (sides(after) and len(words(after)) <= 5) and not (sides(after) - eye and re.search(r"\b(?:treat\w*|laser\w*|done|mistake|one)\b", after, re.I)):
+                    and not re.search(r"\?|\bif\b|\boops\b|\bmisspoke\b", sent + after, re.I) and not unsure.search(sent + " " + " ".join(transcript[x:y] for x, y in spans[i + 1:i + 3])) \
+                    and not (sides(after) and len(words(after)) <= 5) and (re.match(r"\W*(?:assessment|impression|plan|oct)\b", after, re.I) or not sides(after) - eye):
                 done = True
             if any(r.search(NOT_THE_LASER.sub(" ", cl)) for r in (rx, own)):
                 treated |= sides(cl)
@@ -853,9 +860,19 @@ NO_VISIT = re.compile(SHOULD_CLEAR.pattern + r"|\b(?:for|over|last|past)(?: abou
 WEEKDAY = re.compile(r"\b(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|tomorrow|next (?:week|month|year))\b", re.I)
 
 
+VISIT = re.compile(r"\b(?:return|come (?:in|back)|back|follow[- ]?up|f/?u|rtc|re-?check\w*|look at|see (?:me|us|you|her|him|them|it)|appointment|visit|check|removal|surgery|"
+                   r"\d+(?:st|nd|rd|th)|january|february|march|april|may|june|july|august|september|october|november|december)\b", re.I)
+
+
+def names_a_visit(text: str) -> bool:
+    """Words for a return visit besides "follow up only if it comes back": "should heal in 2 days, recheck then"."""
+    return bool(VISIT.search(re.sub(SAID_AS_NEEDED.pattern + r"[^.;,\n]*", " ", text, flags=re.I)))
+
+
 def _only_as_needed(follow_up: str, transcript: str) -> bool:
     """The field says "only if needed", the physician said so of the visit, and no day or interval was dictated that could be a visit."""
-    return bool(AS_NEEDED.fullmatch(follow_up) and SAID_AS_NEEDED.search(transcript)) and not intervals(NO_VISIT.sub(" ", transcript)) and not WEEKDAY.search(transcript)
+    return bool(AS_NEEDED.fullmatch(follow_up) and SAID_AS_NEEDED.search(transcript)) and not intervals(NO_VISIT.sub(" ", transcript)) \
+        and not WEEKDAY.search(transcript) and not names_a_visit(transcript)
 
 
 def check_follow_up(follow_up: str | None, transcript: str) -> list[Item]:
