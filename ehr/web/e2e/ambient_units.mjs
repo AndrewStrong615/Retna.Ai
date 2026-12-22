@@ -68,6 +68,9 @@ const tests = {
       assert.equal(eye(said), want, said);
     const two = addDictated({ findings: {}, orders: [], follow_up: null }, { kind: "uncertain", field: "orders[oct]", code: "not_in_draft",
       message: 'Oct: an order was dictated ("OCT of the right eye." and "OCT of the left eye.") but is not in the draft' }).orders;
+    const missing = addDictated({ findings: {}, orders: [], follow_up: null }, { kind: "uncertain", field: "orders[oct]", code: "not_in_draft",
+      message: 'Oct: an order for the left eye was dictated ("Order OCT OD. Also OS.") but is not in the draft' }).orders;
+    assert.deepEqual(missing.map((o) => [o.title, o.eye]), [["Order OCT OD. Also OS.", "OS"]]);
     assert.deepEqual(two.map((o) => [o.title, o.eye]), [["OCT of the right eye.", "OD"], ["OCT of the left eye.", "OS"]]);
   },
 };
