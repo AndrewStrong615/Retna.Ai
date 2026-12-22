@@ -137,7 +137,11 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   check((await page.innerText('[data-testid=context]')).includes('Primary open-angle glaucoma') && (await page.innerText('.ws .head')).includes('Allergy · sulfa'), 'context: problems, medications; allergy in the header');
   await page.click('text=More: earlier visits');
   // 2. imaging: this patient's studies, explicit eyes and dates, compare with prior
-  await page.waitForSelector('[data-testid=study]');
+  // today's unread photo stands beside June's; one press reads it, and then it is in the list like any other
+  await page.waitForFunction(() => { const i = [...document.querySelectorAll('[data-testid=scan] img')]; return i.length === 2 && i.every((k) => k.complete && k.naturalWidth > 0); });
+  check(await page.locator('[data-testid=scan]').count() === 1 && /Jun/.test(await page.innerText('[data-testid=scan-prior]')) && (await page.innerText('[data-testid=scan]')).includes('OD · right eye'), "imaging: today's unread photo beside the last one of the same eye");
+  await page.fill('[data-testid=scan-text]', 'Disc and macula unchanged'); await page.click('[data-testid=save-reads]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=study]').length === 2);
   const st = await page.locator('[data-testid=study]').count();
   check(st === 2, 'imaging: both studies of THIS patient listed');
   check((await page.innerText('[data-testid=imaging]')).includes('OD · right eye') && await page.locator('[data-testid=compare]').count() === 1, 'imaging: eye stated, one "compare with prior"');

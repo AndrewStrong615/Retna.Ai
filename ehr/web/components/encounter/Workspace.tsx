@@ -101,7 +101,7 @@ function Inner({ id }: { id: string }) {
   const facts = <Facts enc={enc} draft={w.note ? { version: w.note.draft_version ?? 1, words: w.transcript.split(/\s+/).filter(Boolean).length, from: amb.fromThis ? "the conversation" : undefined } : null} />;
   const margin = <aside className="margin" aria-label="Review and dictation">{ambientOn && dictation}{w.open && <NoteReview w={w} />}{evidence}{facts}{!ambientOn && dictation}
     <section className="sec ctxbox"><h2 className="lbl">Patient context</h2>{ctx}</section>
-    <EncounterImaging patientId={enc.patient_id} encounterId={enc.encounter_id} /></aside>;
+    <EncounterImaging patientId={enc.patient_id} encounterId={enc.encounter_id} note={w.note} editable={w.editable} /></aside>;
   const center = (
     <div className="col-note">
       {w.open && amb.phase !== "off" && <IdentityBanner a={amb} enc={enc} />}
@@ -131,7 +131,7 @@ function Inner({ id }: { id: string }) {
               {w.open && (!w.note || ambientOn) && dictation}{w.open && <NoteReview w={w} />}{evidence}{facts}{center}{w.open && w.note && !ambientOn && dictation}</div></>}
         {mid && <p className="muted small classic"><a href={link(`/visit?id=${id}&view=classic`)} onClick={(e) => { if (!confirmLeave()) e.preventDefault(); }}>Open the classic visit screen</a></p>}
         {sheet && <div className={"sheet" + (!mid ? " bottom" : "")} role="dialog" aria-modal="true" aria-label={sheet === "context" ? "Patient context" : "Imaging"} onKeyDown={(e) => e.key === "Escape" && setSheet(null)}>
-          <div><button onClick={() => setSheet(null)} autoFocus style={{ marginBottom: 8 }}>Close</button>{sheet === "context" ? ctx : <EncounterImaging patientId={enc.patient_id} encounterId={enc.encounter_id} />}</div></div>}
+          <div><button onClick={() => setSheet(null)} autoFocus style={{ marginBottom: 8 }}>Close</button>{sheet === "context" ? ctx : <EncounterImaging patientId={enc.patient_id} encounterId={enc.encounter_id} note={w.note} editable={w.editable} />}</div></div>}
         <ActionBar w={w} onOpenNext={() => go("/visit?id=" + w.next.encounter_id)} />
       </div>
     </Shell>

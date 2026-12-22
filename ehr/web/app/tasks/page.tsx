@@ -12,6 +12,14 @@ import { LanguageChip } from "@/components/Language";
 
 // Answered on the Claims page, which closes the task. The title is ASK in backend/app/claims.py.
 const toClaims = (t: any) => t.kind === "claim-review" || t.title === "Confirm codes for a corrected claim";
+// The scans left unread by one signed visit are one row: they are read together (/imaging?visit=...). A read that went out of date, and
+// whatever was filed outside a visit, is opened on its own.
+const visits = (some: any[]) => some.reduce((out: any[], s) => {
+  if (!s.signed_visit || !s.encounter_id || s.read_outdated_at) return [...out, { ...s, scans: [] }];
+  const same = out.find((x) => x.scans.length && x.encounter_id === s.encounter_id);
+  if (same) { same.scans.push(s); return out; }
+  return [...out, { ...s, scans: [s] }];
+}, []);
 type How = "done" | "waiting" | "not-done";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
 const ASKED = ["order", "referral", "rx", "clinical"];   // a physician must hear if it was not done
@@ -77,7 +85,10 @@ export default function Tasks() {
   const toRead = (some: any[], title: string) => some.length > 0 && <section aria-label={title} data-testid="unread-images" style={{ marginBottom: 26 }}>
         <h2>{title}</h2>
         <p className="muted sm">Taken, sent or filed outside a visit, or left unread when their visit was signed. Each stays here until a physician records a read.</p>
-        <div className="qlist">{some.map((s) => (
+        <div className="qlist">{visits(some).map((s) => s.scans.length ? (
+          <div key={s.encounter_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{s.scans.length === 1 ? "1 scan" : `${s.scans.length} scans`} of one visit</b> {[...new Set(s.scans.map((x: any) => `${KINDS[x.kind] ?? x.kind} ${x.eye}`))].join(", ")}
+            <div className="m"><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${s.patient_id}`)}>{s.last_name}, {s.first_name}</a> · visit of {day(s.signed_visit)}, signed without a read</div></div>
+            <div className="r"><button className="primary mini" aria-label={`Read ${s.scans.length === 1 ? "the scan" : `the ${s.scans.length} scans`} of ${s.last_name}, ${s.first_name}`} onClick={() => go(`/imaging?visit=${s.encounter_id}`)}>Read {s.scans.length > 1 ? s.scans.length : ""}</button></div></div>) : (
           <div key={s.study_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{KINDS[s.kind] ?? s.kind}</b> {EYE(s.eye)}
             <div className="m"><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${s.patient_id}`)}>{s.last_name}, {s.first_name}</a> · {s.signed_visit ? `visit of ${day(s.signed_visit)}${s.read_outdated_at ? "" : ", signed without a read"}` : `filed ${day(s.created_at)}`}{s.read_outdated_at ? " · images changed after the read" : ""}{s.description ? ` · ${s.description}` : ""}{s.note ? `: ${s.note}` : ""}</div></div>
             <div className="r">{s.urgent && <span className="pill bad">urgent</span>}<button className="primary mini" aria-label={`Read ${KINDS[s.kind] ?? s.kind} ${s.eye} of ${s.last_name}, ${s.first_name}`} onClick={() => go(`/imaging?id=${s.study_id}`)}>Read</button></div></div>))}</div>

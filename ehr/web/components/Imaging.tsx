@@ -43,7 +43,8 @@ async function openPdf(iid: string) {
 const FIELD: Record<string, string> = { family_name: "family name", given_name: "given name", birth_date: "birth date" };
 const fieldList = (xs?: string[]) => (xs ?? []).map((x) => FIELD[x] ?? x).join(", ");
 
-export function ImageTile({ i, urls, get, big }: { i: any; urls: Record<string, any>; get: (iid: string) => void; big?: boolean }) {
+// lean: the picture and its warnings, without the file facts (they are in the viewer). onShown: the picture itself is on the screen.
+export function ImageTile({ i, urls, get, big, lean, onShown }: { i: any; urls: Record<string, any>; get: (iid: string) => void; big?: boolean; lean?: boolean; onShown?: () => void }) {
   const l = urls[i.instance_id];
   useEffect(() => { if (!l && (i.status === "stored" || i.status === "replaced")) get(i.instance_id); }, [i.instance_id]);
   const fileGone = i.file_deletion === "done" ? "file deleted from storage" : i.file_deletion === "pending" ? "file deletion from storage pending (retried automatically)" : null;
@@ -54,16 +55,16 @@ export function ImageTile({ i, urls, get, big }: { i: any; urls: Record<string, 
   return (
     <figure className={"tile" + (big ? " big" : "")}>
       {l?.error ? <p className="bad">{l.error}</p>
-        : l?.view_url ? <img src={"/api" + l.view_url} alt={`${i.laterality} image`} onError={() => get(i.instance_id)} />
+        : l?.view_url ? <img src={"/api" + l.view_url} alt={`${i.laterality} image`} onLoad={onShown} onError={() => get(i.instance_id)} />
           : l ? <p className="muted">No preview{i.preview_note ? `: ${i.preview_note}` : ""}.</p> : <p className="muted">Loading...</p>}
       <figcaption>
-        <EyeTag eye={i.laterality} /> <span className="src">{SOURCE[i.laterality_source]}</span>
+        {!lean && <><EyeTag eye={i.laterality} /> <span className="src">{SOURCE[i.laterality_source]}</span></>}
         {i.status === "replaced" && <span className="chip warn">replaced</span>}
         {i.identity_check === "mismatch_confirmed" && <span className="chip bad" title={`The file's ${fieldList([...(i.identity_detail?.conflict ?? []), ...(i.identity_detail?.uncertain ?? [])])} did not exactly match this chart; the uploader confirmed it is this patient${i.identity_detail?.confirmation?.reason ? `: "${i.identity_detail.confirmation.reason}"` : ""}`}>identity mismatch: confirmed by uploader</span>}
         {i.identity_check === "incomplete" && <span className="chip warn" title={`Agreed: ${fieldList(i.identity_detail?.agree) || "nothing"}. Not in the file: ${fieldList(i.identity_detail?.missing)}`}>identity partly checked ({fieldList(i.identity_detail?.missing)} not in file)</span>}
         {i.identity_check === "not_in_file" && <span className="chip warn" title="The file has no patient name or birth date to compare">identity not in file</span>}
-        <div className="src">{i.format.toUpperCase()}{i.metadata?.Modality ? ` · ${i.metadata.Modality}` : ""} · acquired {deviceTime(i.acquired_local) ?? "not in the file"}{i.preview_note && l?.view_url ? ` · ${i.preview_note}` : ""}</div>
-        {i.format === "pdf" ? <button className="link" onClick={() => void openPdf(i.instance_id)}>Open the PDF</button> : l?.original_url && <a href={"/api" + l.original_url} target="_blank" rel="noreferrer">{i.format === "dicom" ? "Download DICOM" : "Open original"}</a>}
+        {!lean && <div className="src">{i.format.toUpperCase()}{i.metadata?.Modality ? ` · ${i.metadata.Modality}` : ""} · acquired {deviceTime(i.acquired_local) ?? "not in the file"}{i.preview_note && l?.view_url ? ` · ${i.preview_note}` : ""}</div>}
+        {i.format === "pdf" ? <button className="link" onClick={() => void openPdf(i.instance_id)}>Open the PDF</button> : !lean && l?.original_url && <a href={"/api" + l.original_url} target="_blank" rel="noreferrer">{i.format === "dicom" ? "Download DICOM" : "Open original"}</a>}
       </figcaption>
     </figure>);
 }
@@ -100,6 +101,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   }
 
+  const unread = encounterId && role() === "provider" ? d.studies.filter((s: any) => s.encounter_id === encounterId && s.read_status === "none" && s.status === "available").length : 0;
   return (
     <div className="imaging">
       <div className="row between">
@@ -108,6 +110,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
       </div>
       {!d.storage.production_ready && <p className="chip warn">Development image storage ({d.storage.backend}): not for real patients</p>}
       <Msg m={msg} />
+      {unread > 0 && <p className="callout"><a href={link(`/imaging?visit=${encounterId}`)} target="_blank" rel="noreferrer">Read {unread === 1 ? "today's scan" : `today's ${unread} scans`} beside the last one</a></p>}
       {form && <Upload pid={pid} encounterId={encounterId} visitDay={visitDay} studies={d.studies} form={form} setForm={setForm}
         done={(text) => { setForm(null); setMsg({ text, cls: "ok" }); load(); }} />}
       {studies.length === 0 && <p className="muted">No imaging studies for this patient.</p>}

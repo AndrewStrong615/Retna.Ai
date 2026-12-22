@@ -2,45 +2,59 @@
 // This patient's imaging from the Imaging Center (PR 72), through the same signed, audited image links as the full viewer.
 // Grouped the way a retina physician reads it: one row per study type and eye (OD before OS), today's study first with its
 // images, then the earlier studies of the same type and eye as a dated timeline, each with its recorded interpretation and read
-// status. "Compare" puts today's image next to the chosen earlier one, without leaving the encounter. Nothing here reads or
+// status. On top, today's scans nobody has read, each beside the last one, with the dictated words and one button for all (ScanReads).
+// "Compare" puts today's image next to the chosen earlier one, without leaving the encounter. Nothing here reads or
 // compares an image automatically; removal, revision and re-review rules stay in the Imaging Center and its viewer.
 import { useEffect, useRef, useState } from "react";
-import { DEMO, errText, link } from "@/lib/api";
+import { DEMO, errText, link, role } from "@/lib/api";
 import { getImaging } from "@/lib/encounter/adapter";
 import { Modal } from "./Modal";
+import { ScanReads, SCANS_CHANGED, useScanWords } from "@/components/ScanReads";
+import type { Note } from "@/lib/encounter/model";
+import { useReturn } from "@/lib/useReturn";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, studyKey, useLinks } from "@/components/Imaging";
 
 const EYE_ORDER: Record<string, number> = { OD: 0, OS: 1, OU: 2 };
 
-export function EncounterImaging({ patientId, encounterId }: { patientId: string; encounterId: string }) {
+export function EncounterImaging({ patientId, encounterId, note, editable }: { patientId: string; encounterId: string; note?: Note | null; editable?: boolean }) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState("");
   const [cmp, setCmp] = useState<any[] | null>(null);
   const [show, setShow] = useState<Record<string, boolean>>({});
   const { urls, get } = useLinks();
   const seq = useRef(0);
+  const load = () => {
+    const mine = ++seq.current;
+    return getImaging(patientId).then((x) => { if (mine !== seq.current) return; if (x.patient?.patient_id === patientId) { setD(x); setErr(""); } else setErr("Imaging answered for a different patient and was not shown."); })
+      .catch((x) => { if (mine === seq.current) setErr(errText(x)); });
+  };
   useEffect(() => {
     if (DEMO) return;
-    const mine = ++seq.current; setD(null); setErr("");
-    getImaging(patientId).then((x) => { if (mine === seq.current && x.patient?.patient_id === patientId) setD(x); else if (mine === seq.current) setErr("Imaging answered for a different patient and was not shown."); })
-      .catch((x) => mine === seq.current && setErr(errText(x)));
+    setD(null); setErr(""); void load();
     return () => { seq.current++; };
-  }, [patientId]);
+  }, [patientId]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const { w, err: werr, load: loadWords } = useScanWords(encounterId, !DEMO && role() === "provider", `${note?.draft_version ?? ""}${editable}`);
+  const reload = () => Promise.all([load(), loadWords()]);
+  useReturn(() => { if (!DEMO) void reload().then(() => window.dispatchEvent(new Event(SCANS_CHANGED))); });   // the technician may have added a scan meanwhile
   if (DEMO) return <section className="imaging"><h2>Imaging</h2><p className="muted">Imaging needs the real server; it is not part of the browser demo.</p></section>;
+  const unread = new Set((w?.studies ?? []).map((s) => s.study_id));      // shown on top, so not a second time in the list
+  const treated = editable && note ? [...new Set(note.billing.procedures.flatMap((p) => (p.modifiers ?? []).flatMap((m) => ({ RT: ["OD"], LT: ["OS"], "50": ["OD", "OS"] } as Record<string, string[]>)[m] ?? [])))] : undefined;
   const studies: any[] = (d?.studies ?? []).filter((s: any) => (s.status !== "removed" || s.instances.some((i: any) => i.status === "withdrawn")) && s.status !== "no_images");
   const imgs = (s: any) => s.instances.filter((i: any) => i.status === "stored");
   const newest = (a: any, b: any) => +new Date(studyKey(b)) - +new Date(studyKey(a));
   // series = same study type + same eye, newest first
   const series = new Map<string, any[]>();
-  for (const s of [...studies].sort(newest)) { const k = `${s.kind}|${s.eye}`; series.set(k, [...(series.get(k) ?? []), s]); }
+  for (const s of studies.filter((x) => !unread.has(x.study_id) || x.read_status !== "none").sort(newest)) { const k = `${s.kind}|${s.eye}`; series.set(k, [...(series.get(k) ?? []), s]); }
   const rows = [...series.values()].sort((a, b) => (EYE_ORDER[a[0].eye] ?? 9) - (EYE_ORDER[b[0].eye] ?? 9) || String(a[0].kind).localeCompare(String(b[0].kind)));
   const priorWithImages = (list: any[], s: any) => list.find((o) => o.study_id !== s.study_id && imgs(o).length && new Date(studyKey(o)) < new Date(studyKey(s)));
   const compare = (s: any, p: any) => setCmp([{ s: p, i: imgs(p)[0] }, { s, i: imgs(s)[0] }]);
   const today = studies.filter((s) => s.encounter_id === encounterId).length;
   return (
-    <section className="imaging" aria-label="Imaging" data-testid="imaging">
+    <section className="imaging" id="scans" aria-label="Imaging" data-testid="imaging">
       <div className="sechead"><h2>Imaging</h2><span className="muted small">{d ? `${studies.length} stud${studies.length === 1 ? "y" : "ies"}${today ? ` · ${today} this visit` : ""}` : ""}</span></div>
       {err && <p className="bad" role="alert">{err}</p>}
+      {werr && <p className="bad" role="alert">Your dictated words could not be loaded for the scans: {werr}</p>}
+      {d && w && <ScanReads words={w} studies={d.studies} encounterId={encounterId} live={editable && note ? note.findings : undefined} treated={treated} reload={reload} late={["signed", "billed"].includes(w.status)} />}
       {!d && !err && <p className="muted">Loading…</p>}
       {d && studies.length === 0 && <p className="muted" data-testid="no-imaging">No imaging studies on file for this patient.</p>}
       {rows.map((list) => { const cur = list[0], earlier = list.slice(1), p = imgs(cur).length ? priorWithImages(list, cur) : null;
