@@ -128,6 +128,32 @@ Answers: `clear`, `refer`, `unsure_refer` (treat as refer), `retake` (the gate c
 `reason` column says why). Each session writes `answers.csv` and the processed photos the model saw; every answer
 is also added to `sites/rig_site1/rig_log.csv`. Compare with `scored_grades.csv` from print_sheets.py afterwards.
 
+### Both eyes of one person
+
+When the bundle has a `both_eyes` block (section 6) and a session holds a readable photo of BOTH eyes of one person,
+the two are also read together: each eye's score is blended with the other eye's (60% own, 40% other) and judged
+with cutoffs chosen for the blended score. On EyePACS validation this is worth +0.0155 AUC for rig1 (0.9185 ->
+0.9340; healthy eyes cleared at 90% sensitivity 73.8% -> 80.1%). The single-photo answer is still given; the
+pair answer is printed on its own line and goes into the last columns of `answers.csv` (`person`, `pair_with`,
+`pair_score`, `pair_answer`, `pair_fellow_answer`).
+
+Which photos belong together: the same person, eyes left and right. Name the prints `21_left` / `21_right` or
+`P012-L` / `P012-R`, or (with `--web`) shoot the same print id twice and pick the eye on the results page each time.
+A "retake" photo is never blended; photograph that eye again and the pair is made with the new photo.
+Not yet on the handheld's screen (the Aetheris UI shows the single-photo answer), and the first print sheets hold
+one eye per person, so a both-eyes bench test needs prints of both eyes.
+
+### Where the time goes
+
+```bash
+python rig/pi_screen.py bench --site sites/rig_site1 --frames frames/setup
+```
+
+prints the median seconds of each step of one photo (read the file, crop, preprocess, JPEG, the network, picture
+checks, gate + answer) over 10 saved frames, and writes nothing. Run it on the Pi: the cloud's shares (8 views:
+the network 57%, the crop 21%, 0.5 s in all) say little about the Pi's. `--threads 1` shows the network alone on
+one core.
+
 ## 5. Dry run on the laptop (no parts needed)
 
 PowerShell in `C:\Users\a1str\Retna.Ai` with the venv active (`pip install onnxruntime` once). `--fake synthetic`
@@ -174,6 +200,19 @@ of that bundle on the Pi (e.g. `~/bundles/rig1` and `~/bundles/rig1_8view`: same
 Then the Aetheris UI shows the map on the result screen (menu: "Heat map: on/off"; `run --no-heatmap` to skip it),
 and `pi_screen.py screen --heatmaps` writes `<out>/heatmaps/<frame>.png`. A heat map is a visual aid (where the
 evidence the model used sits), not a lesion detector and not a diagnosis.
+
+### Both eyes, optional
+
+```powershell
+python rig/pi_bundle.py both-eyes --bundle bundles\rig1_8view --val runs\rig1_tta
+python rig/pi_bundle.py both-eyes --bundle bundles\rig1 --val runs\rig1
+```
+
+writes a `both_eyes` block into the bundle's bundle.json: the fellow-eye weight (0.40) and the cutoffs of the blended
+score, all chosen on the SAME validation scores the bundle's own cutoff came from (the run's folder for a 1-view
+bundle, its `_tta` folder for an 8-view one; any other folder is refused). model.onnx and gate.npz are not touched, so
+no new `setup` is needed: copy the new bundle.json over the old one on the Pi. Its check: the Pi's own blend gives
+`analyze.py --both-eyes`'s score on every validation eye. Ready-made rig1 files: project files, `rig1_both_eyes_2026-12-22/`.
 
 ## 7. The screen and the buttons (Aetheris UI, `rig/aetheris_ui.py`)
 
