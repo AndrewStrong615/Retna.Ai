@@ -364,6 +364,13 @@ const task = (db: Db, pid: string, eid: string | null, kind: string, title: stri
 const free = (db: Db, a: Row) => !db.recalls.some((r) => r.recall_id === a.recall_id && ["due", "scheduled"].includes(r.status));
 const withName = (db: Db, r: Row): Row => { const p = db.patients.find((x) => x.patient_id === r.patient_id)!; return { ...r, first_name: p.first_name, last_name: p.last_name, dob: p.dob }; };
 
+// as LATE_AFTER in backend/app/main.py: [days between the visit and the return, the last day it can wait]
+const waits = (db: Db, r: Row): [number, string] => {
+  const days = Math.max(0, Math.round((Date.parse(r.due_on) - Date.parse(db.encounters.find((e) => e.encounter_id === r.encounter_id)!.date_of_service)) / 864e5));
+  return [days, new Date(Date.parse(r.due_on) + Math.min(30, Math.floor(days / 4)) * 864e5).toISOString().slice(0, 10)];
+};
+const LATE = "Return visit booked late (wanted ";
+
 // ---- the endpoints ----
 export async function demoApi(path: string, method: string, body: any, auth: string | null): Promise<any> {
   await new Promise((r) => setTimeout(r, 120)); // feel like a network call
@@ -383,6 +390,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const role: string = me.role;
   if (path === "/auth/me") return { user_id: me.user_id, role, session_id: "demo", full_name: USERS.find((u) => u.role === role)?.full_name };   // Shell asks this on every page
   const pat = (id: string) => db.patients.find((x) => x.patient_id === id) ?? fail("patient not found", 404);
+  const lateOver = (r: Row) => db.tasks.filter((t) => t.status === "open" && t.role === "provider" && t.encounter_id === r.encounter_id && t.title.startsWith(`${LATE}${r.due_on})`))
+    .forEach((t) => Object.assign(t, { status: "done", done_at: now(), done_by: me.sub, resolution: "out of date: that booking has ended" }));
   const enc = (id: string) => withName(db, db.encounters.find((x) => x.encounter_id === id) ?? fail("encounter not found", 404));
   const lists = (pid: string, activeOnly = false) => ({
     allergies: db.allergies.filter((a) => a.patient_id === pid),
@@ -469,7 +478,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (body.status === "left" && db.notes.some((n) => n.encounter_id === a.encounter_id)) fail("the doctor has started this visit's note: it has to be finished and signed", 409);
     // As the API: a missed or cancelled appointment goes on the follow-up list.
     const r = db.recalls.find((x) => x.recall_id === a.recall_id && ["due", "scheduled"].includes(x.status));
-    if (r) r.status = "due";
+    if (r) { r.status = "due"; lateOver(r); }
     else { a.recall_id = uid(); db.recalls.push({ recall_id: a.recall_id, patient_id: a.patient_id, encounter_id: null, due_on: ymd(new Date(a.starts_at)), reason: a.reason ?? "missed appointment", status: "due", created_at: now() }); }
     return done(Object.assign(a, { status: body.status }));
   }
@@ -569,8 +578,9 @@ export async function demoApi(path: string, method: string, body: any, auth: str
         db.problems.push({ problem_id: uid(), patient_id: pid, encounter_id: p[1], code: d.code, description: d.description, eye: d.eye, status: "active", source: "signed visit", recorded_at: now() });
     db.recalls.filter((r) => fulfilled.includes(r.recall_id))
       .forEach((r) => Object.assign(r, { status: "done", fulfilled_by_encounter: p[1], done_at: now(), done_by: me.sub }));
+    db.recalls.filter((r) => fulfilled.includes(r.recall_id)).forEach(lateOver);
     const from = db.appointments.find((a) => a.encounter_id === p[1] && a.status === "checked-in")?.recall_id;   // booked from it, left open: book again
-    db.recalls.filter((r) => r.recall_id === from && r.status === "scheduled").forEach((r) => (r.status = "due"));
+    db.recalls.filter((r) => r.recall_id === from && r.status === "scheduled").forEach((r) => { r.status = "due"; lateOver(r); });
     for (const m of body.medications ?? []) {
       if (db.medications.some((x) => x.patient_id === pid && x.status === "active" && x.name.toLowerCase() === m.name.toLowerCase() && x.eye === m.eye)) continue;
       db.medications.push({ med_id: uid(), patient_id: pid, encounter_id: p[1], ...m, status: "active", erx_status: "not-sent", source: "signed visit", recorded_at: now() });
@@ -633,10 +643,10 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const coming = (a: Row) => a.status === "scheduled" && ymd(new Date(a.starts_at)) >= today();
     const recalls = db.recalls.filter((r) => r.encounter_id && (r.status === "due" || (r.status === "scheduled" && !db.appointments.some((a) => a.recall_id === r.recall_id
       && (coming(a) || (a.status === "checked-in" && ["queued", "in-progress"].includes(db.encounters.find((e) => e.encounter_id === a.encounter_id)?.status))))))).map((r) => {
-      const days = Math.max(0, Math.round((Date.parse(r.due_on) - Date.parse(db.encounters.find((e) => e.encounter_id === r.encounter_id)!.date_of_service)) / 864e5));
+      const [days, last] = waits(db, r);
       const next = db.appointments.filter((a) => a.patient_id === r.patient_id && coming(a)).map((a) => ymd(new Date(a.starts_at))).sort()[0];
-      return { ...r, days, kind: "recall", title: `Return visit not booked: ${r.reason ?? "follow-up"}`, role: "frontdesk", urgent: days <= 3, detail: [db.patients.find((x) => x.patient_id === r.patient_id)?.phone, next && `has an appointment on ${next}, not booked for this`].filter(Boolean).join(" · ") } as Row;
-    }).filter((r) => r.due_on < ymd(addDays(-Math.min(30, Math.floor(r.days / 4)))));
+      return { ...r, last, kind: "recall", title: `Return visit not booked: ${r.reason ?? "follow-up"}`, role: "frontdesk", urgent: days <= 3, detail: [db.patients.find((x) => x.patient_id === r.patient_id)?.phone, next && `has an appointment on ${next}, not booked for this`].filter(Boolean).join(" · ") } as Row;
+    }).filter((r) => r.last < today());
     return [...recalls, ...db.tasks.filter((t) => t.status === "open" && t.role !== "provider" && ["order", "referral", "rx", "clinical"].includes(t.kind) && from(t) < ymd(addDays(-after(t))))]
       .sort((a, b) => Number(b.urgent ?? false) - Number(a.urgent ?? false) || from(a).localeCompare(from(b))).map((t) => withName(db, t));
   }
@@ -777,7 +787,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       const last = db.appointments.filter((a) => a.recall_id === r.recall_id).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).at(-1);
       const nxt = db.appointments.filter((a) => a.patient_id === r.patient_id && free(db, a) && a.status === "scheduled" && a.starts_at > now())
         .sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0];
-      return { ...withName(db, r), phone: pat(r.patient_id).phone, last_status: last?.status ?? null, last_starts_at: last?.starts_at ?? null, provider_id: PROVIDER,
+      return { ...withName(db, r), phone: pat(r.patient_id).phone, late_after: r.encounter_id ? waits(db, r)[1] : null, last_status: last?.status ?? null, last_starts_at: last?.starts_at ?? null, provider_id: PROVIDER,
         other_appointment_id: nxt?.appointment_id ?? null, other_starts_at: nxt?.starts_at ?? null, other_reason: nxt?.reason ?? null };
     });
   }
@@ -795,7 +805,10 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       : { appointment_id: uid(), patient_id: r.patient_id, provider_id: body.provider_id ?? PROVIDER, starts_at: body.starts_at, reason: r.reason, status: "scheduled", encounter_id: null };
     if (!body.appointment_id) db.appointments.push(a);
     r.status = "scheduled"; a.recall_id = r.recall_id;
-    return done(a);
+    const day = ymd(new Date(a.starts_at)), late = !!r.encounter_id && role !== "provider" && day > waits(db, r)[1];
+    if (late) task(db, r.patient_id, r.encounter_id, "clinical", `${LATE}${r.due_on}): ${r.reason ?? "follow-up"}`, null, "provider", null,
+      `Booked for ${day}. Decide whether the patient can wait until then; if not, ask the front desk for an earlier day.`, waits(db, r)[0] <= 3);
+    return done({ ...a, late });
   }
   fail("not in the demo", 404);
 }
