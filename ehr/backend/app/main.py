@@ -1652,8 +1652,8 @@ def close_recall(recall_id: UUID, body: CloseRecall, user=Depends(auth.require_r
     return r
 
 
-@app.post("/claims/{claim_id}/remit", dependencies=[Depends(auth.require_role("biller", "admin"))])
-def post_remittance(claim_id: UUID, conn=conn_for):
+@app.post("/claims/{claim_id}/remit")
+def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "admin")), conn=conn_for):
     """Read the payer's 835 for this claim (stub) and post payment, or record the denial reason. Also for a claim that was
     replaced because the payer did not answer it: the late answer is recorded, and the biller told that two claims exist."""
     c = conn.execute("SELECT b.*, e.patient_id FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) "
@@ -1680,9 +1680,11 @@ def post_remittance(claim_id: UUID, conn=conn_for):
         "WHERE claim_id = %s RETURNING *",
         (r.status, r.paid_amount, r.patient_responsibility, r.adjustment, r.denial_code, r.detail, r.payer_claim_number, claim_id)).fetchone()
     if c["superseded_at"]:
+        conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'the payer answered' WHERE "
+                     "encounter_id = %s AND status = 'open' AND title = %s", (user["sub"], c["encounter_id"], claims_mod.ASK_PAYER))
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", f"Late answer to a replaced claim: {r.status}", "NA", "biller",
               detail=f"The payer has {r.status} the earlier claim ({r.payer_claim_number or 'no number given'}). If its replacement was not "
-                     "sent yet, it will not be: correct it so that it names that number. If it was sent, tell the payer, or the visit may be paid twice.")
+                     "sent yet, it will not be: correct it so that it names that number, or close it. If it was sent, tell the payer, or the visit may be paid twice.")
     elif r.status == "denied":
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", f"Claim denied {r.denial_code or ''}".strip(),
               "NA", "biller", detail=f"{r.detail} Fix the cause (e.g. get the prior auth), then correct the claim on the Claims page.")

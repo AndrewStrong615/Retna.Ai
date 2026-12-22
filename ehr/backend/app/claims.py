@@ -27,6 +27,7 @@ from .textcheck import required_text
 CORRECTABLE = ("review", "rejected", "error", "denied", "paid")
 SIDES = ("RT", "LT", "50", "E1", "E2", "E3", "E4")   # E1-E4: which eyelid
 LATE_ANSWER = [f"Late answer to a replaced claim: {x}" for x in ("paid", "denied")]   # titles of tasks made by /remit
+ASK_PAYER = "Ask the payer about the earlier claim"   # made when a claim is closed, ended by /remit
 ASK = "Confirm codes for a corrected claim"   # title of the provider's task (also in web/app/tasks/page.tsx)
 
 
@@ -227,13 +228,13 @@ def close_claim(claim_id: UUID, body: CloseIn, user=Depends(auth.require_role("b
     if not c:
         raise HTTPException(409, "this claim is already closed or replaced, is paid, or is still on its way; reload the list")
     # sent, and maybe with the payer as well as the earlier one it answered late: that warning still stands
-    close_tasks(conn, user, c["encounter_id"], f"claim closed: {body.reason}", keep=LATE_ANSWER if c["submitted_at"] else ())
+    close_tasks(conn, user, c["encounter_id"], f"claim closed: {body.reason}", keep=LATE_ANSWER if c["last_attempt_at"] else ())
     # an earlier version the payer never answered was only visible through this one
     old = conn.execute("SELECT max(submitted_at)::date AS sent, patient_id FROM billing_claims JOIN encounters USING "
                        "(encounter_id, clinic_id) WHERE encounter_id = %s AND superseded_at IS NOT NULL AND posted_at IS NULL "
-                       "AND clearinghouse_status IN ('submitted', 'accepted', 'error') GROUP BY patient_id", (c["encounter_id"],)).fetchone()
-    if old:
-        _task(conn, old["patient_id"], c["encounter_id"], "claim-rejected", "Ask the payer about the earlier claim", None, "biller",
+                       "AND last_attempt_at IS NOT NULL AND clearinghouse_status IN ('submitted', 'accepted', 'error') GROUP BY patient_id", (c["encounter_id"],)).fetchone()
+    if old and not c["posted_at"]:   # else the payer has decided this visit
+        _task(conn, old["patient_id"], c["encounter_id"], "claim-rejected", ASK_PAYER, None, "biller",
               due=dt.date.today() + dt.timedelta(days=14), detail=f"The visit's last claim was closed ({body.reason}), but an earlier one"
               f"{f', sent {old["sent"]},' if old['sent'] else ''} was never answered. If the payer has it, post the answer from the claim's "
               "History (Claims page, Closed). If not, and it should still be billed, correct the closed claim.")

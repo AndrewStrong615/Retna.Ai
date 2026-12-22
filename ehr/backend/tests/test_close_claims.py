@@ -105,16 +105,35 @@ def test_closing_a_correction_keeps_the_unanswered_first_claim_in_sight(env, h, 
     assert close(env, h["biller"], b["claim_id"], "payer has the first one, in process").status_code == 200
     [t] = biller_tasks(env, eid)
     assert (t["title"], t["due_on"]) == ("Ask the payer about the earlier claim", in_days(14)) and "in process" in t["detail"]
+    assert remit(env, h, claim["claim_id"]).status_code == 200                       # its answer ends that task
+    assert [t["title"] for t in biller_tasks(env, eid)] == ["Late answer to a replaced claim: paid"]
 
 
-def test_closing_a_sent_replacement_keeps_the_paid_twice_warning(env, h, tmp_path):
+@pytest.mark.parametrize("first, second, asks", [
+    ("clearinghouse_status = 'error'", "clearinghouse_status = 'review'", True),                               # may have arrived
+    ("clearinghouse_status = 'error', last_attempt_at = NULL", "clearinghouse_status = 'review'", False),      # never left
+    ("clearinghouse_status = 'accepted'", "clearinghouse_status = 'denied', posted_at = now()", False)])       # the payer decided the visit
+def test_the_biller_is_sent_to_the_payer_only_when_an_answer_is_missing(env, h, tmp_path, first, second, asks):
+    eid, claim = sent_days_ago(env, h, tmp_path, 40)
+    put(env, claim["claim_id"], first)
+    b = correct(env, h, claim["claim_id"], **body_of(claim, not_on_file=True)).json()
+    put(env, b["claim_id"], second)
+    assert close(env, h["biller"], b["claim_id"]).status_code == 200
+    assert bool(biller_tasks(env, eid)) is asks
+
+
+@pytest.mark.parametrize("state, keeps", [("sent", True), ("maybe sent", True), ("never sent", False)])
+def test_closing_a_sent_replacement_keeps_the_paid_twice_warning(env, h, tmp_path, state, keeps):
     eid, claim = sent_days_ago(env, h, tmp_path, 40)
     b = correct(env, h, claim["claim_id"], **body_of(claim, not_on_file=True)).json()
-    send(env, h, b, tmp_path)
+    if state != "never sent":
+        assert approve(env, h, b["claim_id"]).status_code == 200
+        worker.process(b["clinic_id"], b["claim_id"], CountingHouse(tmp_path, fail=state == "maybe sent"))
     assert remit(env, h, claim["claim_id"]).status_code == 200
-    put(env, b["claim_id"], "submitted_at = now() - interval '40 days'")
+    if state == "sent":
+        put(env, b["claim_id"], "submitted_at = now() - interval '40 days'")
     assert close(env, h["biller"], b["claim_id"]).status_code == 200
-    assert [t["title"] for t in biller_tasks(env, eid)] == ["Late answer to a replaced claim: paid"]
+    assert [t["title"] for t in biller_tasks(env, eid)] == ["Late answer to a replaced claim: paid"] * keeps
 
 
 def test_a_closed_claim_stays_listed_behind_200_newer_paid_ones(env, h, tmp_path):
