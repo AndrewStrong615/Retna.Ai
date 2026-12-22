@@ -90,6 +90,7 @@ async function apiLogin(seeded) {
   await api(`/encounters/${qe}/sign`, { token: docT, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])) });
   await fd.reload(); const qr = fd.locator('tr', { hasText: last + 'q' }); await qr.locator('button:has-text("Check in")').click();
   await fd.click('button:has-text("Yes, already seen")'); await fd.waitForSelector('text=seen and signed; this appointment');
+  await qr.locator('text=seen, ready for checkout').waitFor();
   check((await api('/encounters', { token: tech })).filter((x) => x.patient_id === Q.patient_id).length === 1, 'a patient seen before check-in gets no second chart');
 
   // the other way round: checked in already, then the doctor searches the patient under Walk-in
@@ -100,6 +101,12 @@ async function apiLogin(seeded) {
   await doc.click('button:has-text("+ Walk-in")'); await doc.fill('[aria-label="Search patients"]', last); await doc.click(`.picker .li:has-text("${last},")`);
   await doc.waitForURL(/visit/); v = await visits();
   check(doc.url().includes(e) && v.length === 2, 'Walk-in opens the visit the patient was checked in to, no third one');
+
+  // walks out before being seen: off everyone's list at once, and on the list of follow-ups to book
+  fd.once('dialog', (d) => d.accept()); await fd.reload();
+  await fd.locator('tr', { hasText: 'second doctor' }).locator('button:text-is("Left")').click();
+  await fd.locator('tr', { hasText: 'second doctor' }).locator('.pill:text-is("left")').waitFor(); v = await visits();
+  check(v.length === 1 && v[0].encounter_id !== e && (await api('/recalls', { token: desk })).some((r) => r.patient_id === P.patient_id), 'a patient who leaves unseen is off the list the same day and has to be booked again');
   await browser.close();
   console.log(`PASS arrivals_real (${count} checks)`);
 })().catch((e) => { console.error(e); process.exit(1); });

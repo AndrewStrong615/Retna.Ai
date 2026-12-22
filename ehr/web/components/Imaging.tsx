@@ -68,7 +68,7 @@ export function ImageTile({ i, urls, get, big }: { i: any; urls: Record<string, 
     </figure>);
 }
 
-export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, changed }: { pid: string; encounterId?: string; changed?: () => void; canUpload: boolean; canRemove?: boolean; compact?: boolean }) {
+export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, changed, onForm, visitDay }: { pid: string; encounterId?: string; visitDay?: string; changed?: () => void; onForm?: (open: boolean) => void; canUpload: boolean; canRemove?: boolean; compact?: boolean }) {
   const [d, setD] = useState<any>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const [pick, setPick] = useState<string[]>([]);
@@ -77,6 +77,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
   const { urls, get } = useLinks();
   const load = () => api(`/patients/${pid}/imaging`).then((x) => { setD(x); return true; }).catch((x) => { setMsg({ text: errText(x), cls: "bad" }); return false; });
   useEffect(() => { if (pid && !DEMO) load(); }, [pid]);
+  useEffect(() => onForm?.(!!form), [!!form]);   // an upload not finished
 
   if (DEMO) return <><h3>Imaging</h3><p className="muted">Imaging needs the real server (image storage); it is not part of this browser demo.</p></>;
   if (!d) return <><h3>Imaging</h3><Msg m={msg} /><p className="muted">Loading...</p></>;
@@ -107,7 +108,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact, 
       </div>
       {!d.storage.production_ready && <p className="chip warn">Development image storage ({d.storage.backend}): not for real patients</p>}
       <Msg m={msg} />
-      {form && <Upload pid={pid} encounterId={encounterId} studies={d.studies} form={form} setForm={setForm}
+      {form && <Upload pid={pid} encounterId={encounterId} visitDay={visitDay} studies={d.studies} form={form} setForm={setForm}
         done={(text) => { setForm(null); setMsg({ text, cls: "ok" }); load(); }} />}
       {studies.length === 0 && <p className="muted">No imaging studies for this patient.</p>}
       {studies.map((s: any) => {
@@ -181,7 +182,7 @@ function ctypeOf(f: File) {
   return /\.(dcm|dicom)$/i.test(f.name) || !f.type ? "application/dicom" : f.type;   // the server checks the bytes
 }
 
-function Upload({ pid, encounterId, studies, form, setForm, done }: { pid: string; encounterId?: string; studies: any[]; form: any; setForm: (f: any) => void; done: (t: string) => void }) {
+function Upload({ pid, encounterId, visitDay, studies, form, setForm, done }: { pid: string; encounterId?: string; visitDay?: string; studies: any[]; form: any; setForm: (f: any) => void; done: (t: string) => void }) {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<any>(null);
@@ -197,6 +198,8 @@ function Upload({ pid, encounterId, studies, form, setForm, done }: { pid: strin
   const report = (form.study ? studies.find((s) => s.study_id === form.study)?.kind ?? form.kind : form.kind) === "outside_report";   // a letter shows no eye
   const photo = (type === "image/jpeg" || type === "image/png") && !report;
 
+  const today = !!encounterId && form.encounter === "yes" && photo && visitDay === new Date().toLocaleDateString("en-CA");   // en-CA: 2026-12-22, local day
+
   async function send(confirmation?: string) {
     if (!file) return;
     setBusy(true); setErr(null);
@@ -204,7 +207,8 @@ function Upload({ pid, encounterId, studies, form, setForm, done }: { pid: strin
     try {
       let sid = form.study;
       if (!sid) {
-        const tz = form.at ? new Date(form.at).toISOString() : undefined;
+        // a photo filed on today's visit was taken today unless a date says otherwise; a DICOM file brings its own date
+        const tz = form.at ? new Date(form.at).toISOString() : today ? new Date().toISOString() : undefined;
         const s = await api(`/patients/${pid}/imaging`, { body: { kind: form.kind, eye: form.eye, ...(encounterId && form.encounter === "yes" && !report ? { encounter_id: encounterId } : {}),
           ...(tz ? { study_at: tz } : {}), ...(form.accession ? { accession_number: form.accession } : {}), ...(form.description ? { description: form.description } : {}) } });
         sid = s.study_id; setForm({ ...form, study: sid });   // a retry (e.g. after an identity check) goes to the same study
@@ -230,7 +234,7 @@ function Upload({ pid, encounterId, studies, form, setForm, done }: { pid: strin
             <option value="">Choose type</option>{Object.entries(KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
           <label>Study eye<select value={form.eye} onChange={(e) => set("eye", e.target.value)} required>
             <option value="">Choose eye</option>{Object.entries(EYE_WORDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-          <label>Study date (optional)<input type="datetime-local" value={form.at ?? ""} onChange={(e) => set("at", e.target.value)} /></label>
+          <label>Study date ({today ? "empty = now" : "optional"})<input type="datetime-local" value={form.at ?? ""} onChange={(e) => set("at", e.target.value)} /></label>
           <label>Accession (optional)<input value={form.accession ?? ""} onChange={(e) => set("accession", e.target.value)} /></label>
           {encounterId && !report && <label>Visit<select value={form.encounter} onChange={(e) => set("encounter", e.target.value)}>
             <option value="yes">This visit</option><option value="">Patient only (no visit)</option></select></label>}

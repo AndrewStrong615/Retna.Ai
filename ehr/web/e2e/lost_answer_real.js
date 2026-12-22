@@ -83,6 +83,7 @@ async function apiLogin(seeded) {
 
   // 2. the request never reached the server
   const B = await visit(); await open(B);
+  if (await page.locator('[data-testid=strip]').count()) check(/vision cc\s*20\/25\s*same/i.test(await page.innerText('[data-testid=strip]')), 'and compared with the same measurement of the last visit');
   await page.route(`**/api/encounters/${B}/sign`, (r) => r.abort());
   await sign();
   await says(/No signature on the server so far: the visit is still open there/, 'never arrived: not signed, and it says why');

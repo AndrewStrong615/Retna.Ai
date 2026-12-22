@@ -5,6 +5,7 @@
 import { ageOn, changesSince, mmss } from "@/lib/encounter/model";
 import { clock } from "@/lib/time";
 import { day } from "@/components/Shell";
+import { saidNone } from "@/components/ChartLists";
 const short = (s?: string | null) => (s ? new Date(String(s).slice(0, 10) + "T12:00:00").toLocaleDateString([], { day: "numeric", month: "short" }) : "");
 
 export const EyeB = ({ eye }: { eye: string }) => <span className={"eyeb " + eye.toLowerCase()} aria-label={eye === "OD" ? "right eye" : eye === "OS" ? "left eye" : "both eyes"}>{eye}</span>;
@@ -47,6 +48,7 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
       <div className="id">
         <span className="chips">
           {ctx.allergies.length ? ctx.allergies.map((a: any) => <span key={a.allergy_id} className="chip bad">Allergy · {a.substance}{a.reaction ? ` (${a.reaction})` : ""}</span>)
+            : saidNone(ctx, "allergies") ? <span className="chip" title={`Asked by ${saidNone(ctx, "allergies").by}`}>No known allergies · asked {saidNone(ctx, "allergies").asked_on}</span>
             : <span className="chip warn" title="Nothing is recorded. That is not the same as 'no known allergies'.">Allergies: none recorded</span>}
           {(ctx.problems ?? []).length > 0 && <span className="clbl" aria-hidden="true">Problems</span>}
           {(ctx.problems ?? []).map((x: any) => <span key={x.problem_id} className="chip" title={x.description}>{shortDx(x.description)}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.code ? ` · ${x.code}` : ""}</span>)}

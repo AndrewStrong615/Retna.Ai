@@ -29,6 +29,8 @@ POLICY = {
     ("GET", "/patients/{patient_id}"): FRONT | {"biller"},
     ("POST", "/patients/{patient_id}/allergies"): FRONT,
     ("POST", "/patients/{patient_id}/medications"): FRONT,
+    ("POST", "/patients/{patient_id}/asked"): FRONT,
+    ("POST", "/allergies/{allergy_id}/remove"): CLIN,
     ("POST", "/medications/{med_id}/stop"): CLIN,
     ("POST", "/patients/{patient_id}/problems"): CLIN,
     ("POST", "/encounters"): CLIN,
@@ -115,7 +117,7 @@ def routes():
 def url(path):
     """Fill every path id with a random UUID: the role check must answer before any lookup."""
     return path.format(**{k: uuid.uuid4() for k in
-                          ("patient_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
+                          ("patient_id", "allergy_id", "med_id", "encounter_id", "task_id", "claim_id", "appointment_id",
                            "study_id", "recall_id", "user_id", "session_id", "instance_id", "payment_id")})
 
 
@@ -157,6 +159,7 @@ def other(env, heads):
     c, h = env["client"], {r: heads[f"{r}@other"] for r in ROLES}
     pid = c.get("/patients?q=Dummyson", headers=h["provider"]).json()[0]["patient_id"]
     med = c.post(f"/patients/{pid}/medications", headers=h["frontdesk"], json={"name": "artificial tears"}).json()
+    allergy = c.post(f"/patients/{pid}/allergies", headers=h["frontdesk"], json={"substance": "latex"}).json()
     eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid}).json()["encounter_id"]
     study = c.post(f"/encounters/{eid}/imaging", headers=h["technician"], json={"kind": "oct_macula", "eye": "OS"}).json()
     photo_study = c.post(f"/patients/{pid}/imaging", headers=h["technician"],
@@ -178,7 +181,7 @@ def other(env, heads):
     recall = c.get("/recalls", headers=h["frontdesk"]).json()[0]
     task = c.get("/tasks", headers=h["technician"]).json()[0]
     w.redis_client = w_redis
-    return {"patient_id": pid, "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
+    return {"patient_id": pid, "allergy_id": allergy["allergy_id"], "med_id": med["med_id"], "encounter_id": eid, "open": open_eid,
             "study_id": study["study_id"], "rx": rx["rx_id"], "claim_id": s.json()["claim"]["claim_id"],
             "appointment_id": appt["appointment_id"], "recall_id": recall["recall_id"], "task_id": task["task_id"],
             "clinic": s.json()["claim"]["clinic_id"], "user_id": owner_user(env, "provider@other.example"),
@@ -216,6 +219,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("PATCH", "/patients/{patient_id}"): {"phone": "555-0100"},
         ("POST", "/patients/{patient_id}/allergies"): {"substance": "sulfa"},
         ("POST", "/patients/{patient_id}/medications"): {"name": "timolol"},
+        ("POST", "/patients/{patient_id}/asked"): {"list": "allergies", "shown": []},
         ("POST", "/patients/{patient_id}/problems"): {"description": "x"},
         ("PUT", "/encounters/{encounter_id}/findings"): {"iop_od": 12},
         ("POST", "/encounters/{encounter_id}/process"): {"transcript": "Lens OS clear."},
@@ -244,6 +248,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/claims/{claim_id}/answer"): {"supported": True, "codes": ["67028-RT"], "text": "yes"},
         ("POST", "/claims/{claim_id}/correct"): {"reason": "wrong code", "icd10_codes": [{"code": "H25.12", "description": "", "eye": "OS"}],
                                                  "cpt_codes": [{"code": "92012", "description": "", "modifiers": []}]},
+        ("POST", "/allergies/{allergy_id}/remove"): {"reason": "entered in error"},
         ("POST", "/recalls/{recall_id}/close"): {"reason": "moved away"},
         ("POST", "/patients/{patient_id}/payments"): {"payment_id": "00000000-0000-4000-8000-000000000002", "amount": 5, "method": "cash"},
         ("POST", "/payments/{payment_id}/void"): {"payment_id": "00000000-0000-4000-8000-000000000003", "reason": "not mine"},
@@ -320,7 +325,7 @@ def test_every_table_the_api_can_read_has_row_level_security(env):
         for t in readable:
             assert not conn.execute("SELECT has_table_privilege('ehr_app', %s, 'DELETE') OR "
                                     "has_table_privilege('ehr_app', %s, 'TRUNCATE')", (t, t)).fetchone()[0], t
-        for t in ("notes", "audit_logs", "clinics"):
+        for t in ("notes", "audit_logs", "clinics", "chart_reviews"):
             assert not conn.execute("SELECT has_table_privilege('ehr_app', %s, 'UPDATE')", (t,)).fetchone()[0], t
         cols = {r[0] for r in conn.execute(
             "SELECT column_name FROM information_schema.columns WHERE table_name = 'users' "

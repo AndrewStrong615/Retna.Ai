@@ -425,7 +425,7 @@ def list_patients(q: str = "", conn=conn_for):
 # What each role may see of a chart (minimum necessary). Clinical roles: everything.
 CHART_SECTIONS = {
     "frontdesk": {"encounters", "appointments", "eligibility", "prior_auths", "prescriptions", "recalls", "allergies",
-                  "medications", "tasks"},
+                  "medications", "asked", "tasks"},
     "biller": {"encounters", "eligibility", "prior_auths", "claims", "tasks"},
 }
 
@@ -453,6 +453,7 @@ def _chart(conn, patient_id, queue_role=None):
                 "SELECT encounter_id, patient_id, provider_id, date_of_service, status, chief_complaint, created_at, "
                 "signed_at FROM encounters WHERE patient_id = %s ORDER BY date_of_service DESC"), "encounter_id"),
             **{n: (lambda n=n: chart_list(conn, patient_id, n)) for n in LISTS},
+            "asked": lambda: asked(conn, patient_id),
             "appointments": lambda: audit.read(conn, "appointments", q(
                 "SELECT * FROM appointments WHERE patient_id = %s ORDER BY starts_at DESC"), "appointment_id"),
             "eligibility": lambda: audit.read(conn, "eligibility_checks", q(
@@ -493,7 +494,7 @@ LISTS = {"allergies": ("allergy_id", "ORDER BY recorded_at", None),
 
 def chart_list(conn, patient_id, name, active_only=False):
     key, order, status_col = LISTS[name]
-    where = f" AND {status_col} = 'active'" if active_only and status_col else ""
+    where = f" AND {status_col} = 'active'" if active_only and status_col else " AND removed_at IS NULL" if name == "allergies" else ""
     rows = conn.execute(f"SELECT * FROM {name} WHERE patient_id = %s{where} {order}", (patient_id,)).fetchall()
     return audit.read(conn, name, rows, key)
 
@@ -502,18 +503,61 @@ def chart_lists(conn, patient_id, active_only=False):
     return {n: chart_list(conn, patient_id, n, active_only) for n in LISTS}
 
 
+def asked(conn, patient_id) -> dict:
+    """Per list, the last time someone went through it with the patient: {"allergies": {none, holds, known_none, asked_on, today, by}}.
+    holds: nothing was added or stopped since. mentioned: a note written since speaks of an allergy to something (a physician
+    can dictate one that nobody put on the list). An empty list means "none" only if known_none: the patient said so and neither happened."""
+    rows = conn.execute(
+        "SELECT DISTINCT ON (r.list) r.review_id, r.list, r.none, u.full_name AS by, r.reviewed_at::date AS asked_on, "
+        "r.reviewed_at::date = current_date AS today, NOT CASE r.list "
+        "WHEN 'allergies' THEN EXISTS (SELECT 1 FROM allergies a WHERE a.patient_id = r.patient_id AND greatest(a.recorded_at, a.removed_at) > r.reviewed_at) "
+        "ELSE EXISTS (SELECT 1 FROM medications m WHERE m.patient_id = r.patient_id "
+        "AND greatest(m.recorded_at, m.stopped_at) > r.reviewed_at) END AS holds, r.list = 'allergies' AND EXISTS (SELECT 1 FROM notes n JOIN encounters e USING (encounter_id, clinic_id) "
+        "WHERE e.patient_id = r.patient_id AND n.created_at > r.reviewed_at AND "   # any allergy word but a plain "no known allergies." (nothing after it: "... except sulfa") or a JSON key; one too many only means asking again
+        "(regexp_replace(concat_ws(' ', n.transcript, n.content), '\"[a-z_]*allerg[a-z_]*\":|\\m(no|not|denies|without)( any| known| current| drug| food| medication| history of)* allerg\\w*( to (any )?(drugs?|medications?|meds|foods?|anything))?(?=[.;\"\\\\]|\\s*$)', '', 'gi') ~* 'allerg' OR concat_ws(' ', n.transcript, n.content) ~* 'allerg[^.;]*[.;]\\s*(except|but|other than|apart from|besides|only|just)\\M|\\m(hives|rash|anaphyla\\w*|reacts? to|reactions? to)\\M')) AS mentioned, "
+        "r.none AND NOT CASE r.list "
+        "WHEN 'allergies' THEN EXISTS (SELECT 1 FROM allergies a WHERE a.patient_id = r.patient_id AND a.removed_at IS NULL) "
+        "ELSE EXISTS (SELECT 1 FROM medications m WHERE m.patient_id = r.patient_id AND m.status = 'active') END AS known_none "
+        "FROM chart_reviews r JOIN users u ON u.user_id = r.reviewed_by WHERE r.patient_id = %s "
+        "ORDER BY r.list, r.reviewed_at DESC", (patient_id,)).fetchall()
+    return {r["list"]: {**r, "known_none": r["known_none"] and r["holds"] and not r["mentioned"]}
+            for r in audit.read(conn, "chart_reviews", rows, "review_id")}
+
+
+NONE = {"no", "none", "nil", "na", "nka", "nkda", "nkfa", "nkma", "denies"}
+NONE_OF = {"any", "known", "current", "currently", "reported", "food", "drug", "drugs", "environmental", "other", "and", "or", "to", "med", "meds",
+           "medication", "medications", "medicine", "medicines", "allergy", "allergies", "patient", "pt", "patient's"}
+
+
+def _a_real_entry(v: str) -> str:
+    """"NKDA" typed as a substance would stand in red as an allergy to NKDA."""
+    words = set(re.sub(r"[,;:]", " ", re.sub(r"[./]", "", v.lower())).split())
+    if words <= NONE | NONE_OF and (not words or words & NONE):
+        raise ValueError("if the patient has none, use the button that says so")
+    return v
+
+
+Entry = Annotated[str, Field(min_length=1, max_length=120), AfterValidator(_a_real_entry)]
+
+
 class AllergyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    substance: str = Field(min_length=1, max_length=120)
+    substance: Entry
     reaction: str | None = Field(None, max_length=200)
     severity: Literal["mild", "moderate", "severe"] | None = None
 
 
 class MedIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: str = Field(min_length=1, max_length=120)
+    name: Entry
     eye: Literal["OD", "OS", "OU", "NA"] = "NA"
     sig: str | None = Field(None, max_length=200)
+
+
+class AskedIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    list: Literal["allergies", "medications"]
+    shown: set[UUID]   # the entries on the screen that was read to the patient; empty = the patient says none
 
 
 class ProblemIn(BaseModel):
@@ -536,6 +580,25 @@ def add_allergy(patient_id: UUID, body: AllergyIn, user=Depends(auth.current_use
                         (patient_id, body.substance, body.reaction, body.severity, user["role"])).fetchone()
 
 
+class RemoveAllergy(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: required_text(3, 300)
+
+
+@app.post("/allergies/{allergy_id}/remove")
+def remove_allergy(allergy_id: UUID, body: RemoveAllergy, user=Depends(auth.require_role("provider", "technician", "admin")), conn=conn_for):
+    """Entered by mistake: off the list and out of the prescription checks, for good; row, person and reason stay on file.
+    Taken off by a technician, the physicians are told."""
+    a = conn.execute("UPDATE allergies SET removed_at = now(), removed_by = %s, removed_reason = %s WHERE allergy_id = %s AND removed_at IS NULL "
+                     "RETURNING *", (user["sub"], body.reason, allergy_id)).fetchone()
+    if not a:
+        raise HTTPException(409, "allergy not found or already taken off the list")
+    if user["role"] != "provider":
+        _task(conn, a["patient_id"], None, "clinical", f"Allergy taken off the list: {a['substance']}", None, "provider",
+              detail=f"Reason: {body.reason}. If that is wrong, record the allergy again.")
+    return a
+
+
 @app.post("/patients/{patient_id}/medications", status_code=201, dependencies=[Depends(auth.require_role(*FRONT))])
 def add_medication(patient_id: UUID, body: MedIn, user=Depends(auth.current_user), conn=conn_for):
     """A medication the patient already takes (reconciliation); new prescriptions come from a signed visit."""
@@ -543,6 +606,18 @@ def add_medication(patient_id: UUID, body: MedIn, user=Depends(auth.current_user
     return conn.execute("INSERT INTO medications (clinic_id, patient_id, name, eye, sig, erx_status, source) "
                         "VALUES (current_clinic(), %s, %s, %s, %s, 'n/a', %s) RETURNING *",
                         (patient_id, body.name, body.eye, body.sig, user["role"])).fetchone()
+
+
+@app.post("/patients/{patient_id}/asked", status_code=201, dependencies=[Depends(auth.require_role(*FRONT))])
+def ask(patient_id: UUID, body: AskedIn, user=Depends(auth.current_user), conn=conn_for):
+    """The patient went through this list with us and it is right as shown (empty: "no known allergies")."""
+    _patient_exists(conn, patient_id)
+    key = LISTS[body.list][0]
+    if body.shown != {r[key] for r in chart_list(conn, patient_id, body.list, active_only=True)}:
+        raise HTTPException(409, "This list has changed since it was opened. Reload it and ask again.")
+    conn.execute("INSERT INTO chart_reviews (clinic_id, patient_id, list, none, reviewed_by) "
+                 "VALUES (current_clinic(), %s, %s, %s, %s)", (patient_id, body.list, not body.shown, user["sub"]))
+    return asked(conn, patient_id)
 
 
 @app.post("/medications/{med_id}/stop", dependencies=[Depends(auth.require_role("provider", "technician", "admin"))])
@@ -665,12 +740,24 @@ def intake_done(encounter_id: UUID, conn=conn_for):
     return e
 
 
+# The front desk marked the patient as having left, and the doctor has started no note since: nobody waits for them.
+LEFT_UNSEEN = ("(EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.status = 'left') "
+               "AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id)) ")
+# Off the lists only if the visit is also empty: measured or photographed, a physician still has to look (and finish or cancel it).
+PATIENT_LEFT = (f"({LEFT_UNSEEN} AND e.intake_done_at IS NULL AND NOT EXISTS (SELECT 1 FROM clinical_findings f WHERE f.encounter_id = e.encounter_id) "
+        "AND NOT EXISTS (SELECT 1 FROM imaging_studies s WHERE s.encounter_id = e.encounter_id) "
+        "AND NOT EXISTS (SELECT 1 FROM prescriptions r WHERE r.encounter_id = e.encounter_id) "
+        "AND NOT EXISTS (SELECT 1 FROM ambient_sessions m WHERE m.encounter_id = e.encounter_id)) ")
+
+
 @app.get("/encounters", dependencies=[Depends(auth.require_role(*CLINICAL))])
 def list_encounters(day: dt.date | None = None, conn=conn_for):
-    """Worklist: one day's encounters (default today) with patient names. Cancelled ones are in the chart only."""
-    rows = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob FROM encounters e "
+    """Worklist: one day's encounters (default today) with patient names. Cancelled ones, and empty ones of
+    patients who left unseen, are in the chart only."""
+    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, {LEFT_UNSEEN} AS left_unseen FROM encounters e "
                         "JOIN patients p USING (patient_id, clinic_id) "
-                        "WHERE e.date_of_service = coalesce(%s, current_date) AND e.status <> 'cancelled' ORDER BY e.created_at",
+                        "WHERE e.date_of_service = coalesce(%s, current_date) AND e.status <> 'cancelled' "
+                        f"AND NOT {PATIENT_LEFT} ORDER BY e.created_at",
                         (day,)).fetchall()
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")
@@ -683,15 +770,13 @@ GONE = "(u.disabled_at IS NOT NULL OR u.role <> 'provider')"   # u = the visit's
 def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_for):
     """The physician's own visits from earlier days that were never signed, oldest first. The worklist above is one day
     only, so without this a visit left open overnight is on nobody's screen. Visits of a physician who can no longer sign
-    (account closed, or another role now) are shown to every physician, with that name (`physician_gone`). A patient the front desk marked as having
-    left without being seen has no visit to sign, unless a note was started after all."""
-    rows = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob, "
+    (account closed, or another role now) are shown to every physician, with that name (`physician_gone`)."""
+    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, {LEFT_UNSEEN} AS left_unseen, "
                         "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) AS note_started, "
                         f"CASE WHEN {GONE} THEN u.full_name END AS physician_gone "
                         "FROM encounters e JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id "
                         f"WHERE (e.provider_id = %s OR {GONE}) AND e.status IN ('queued', 'in-progress') AND e.date_of_service < current_date "
-                        "AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.status = 'left' "
-                        "  AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id)) "
+                        f"AND NOT {PATIENT_LEFT}"
                         "ORDER BY e.date_of_service, e.created_at", (user["sub"],)).fetchall()
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")
@@ -725,7 +810,7 @@ def context(conn, e) -> dict:
     lists = chart_lists(conn, pid, active_only=True)
     prev = conn.execute(
         "SELECT e.encounter_id, e.date_of_service, u.full_name AS provider, f.assessment_text, f.plan_text, "
-        "f.iop_od, f.iop_os, f.va_sc_od, f.va_sc_os FROM encounters e JOIN users u ON u.user_id = e.provider_id "
+        "f.iop_od, f.iop_os, f.va_sc_od, f.va_sc_os, f.va_cc_od, f.va_cc_os FROM encounters e JOIN users u ON u.user_id = e.provider_id "
         "LEFT JOIN clinical_findings f ON f.encounter_id = e.encounter_id WHERE e.patient_id = %s "
         "AND e.encounter_id <> %s AND e.status IN ('signed', 'billed') ORDER BY e.date_of_service DESC, "
         "e.signed_at DESC NULLS LAST LIMIT 3", (pid, e["encounter_id"])).fetchall()
@@ -748,7 +833,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "previous": prev, "recalls": recalls, "open_tasks": tasks, "eligibility": elig,
+    return {**lists, "asked": asked(conn, pid), "previous": prev, "recalls": recalls, "open_tasks": tasks, "eligibility": elig,
             "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
@@ -1651,7 +1736,7 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, conn
         "SELECT a.*, a.starts_at::date - current_date AS days_away, "   # the clinic's day, not the browser's
         "p.first_name, p.last_name, p.dob, el.active AS insurance_active, el.copay, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
-        "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id) AS note_started "
+        "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id) AS note_started "
         "FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
         "LEFT JOIN encounters e ON e.encounter_id = a.encounter_id "
         "LEFT JOIN LATERAL (SELECT active, copay FROM eligibility_checks x WHERE x.patient_id = a.patient_id "
@@ -1722,13 +1807,26 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
 
 
 class AppointmentStatus(BaseModel):
-    status: Literal["no-show", "cancelled", "left"]   # left: checked in, but went without being seen
+    # left: checked in, but went without being seen; checked-in: that was a mistake, they are still here
+    status: Literal["no-show", "cancelled", "left", "checked-in"]
 
 
 @app.post("/appointments/{appointment_id}/status", dependencies=[Depends(auth.require_role(*FRONT))])
 def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depends(auth.current_user), conn=conn_for):
     """A missed or cancelled appointment goes on the follow-up list: the recall it was booked from needs booking again,
     or, booked without one, it gets one. The front desk rebooks it or closes it with a reason."""
+    if body.status == "checked-in":
+        conn.execute("SELECT 1 FROM encounters WHERE encounter_id = (SELECT encounter_id FROM appointments WHERE "
+                     "appointment_id = %s) FOR UPDATE", (appointment_id,))
+        a = conn.execute("UPDATE appointments a SET status = 'checked-in' FROM encounters e WHERE appointment_id = %s AND a.status = 'left' "
+                         "AND a.starts_at::date = current_date AND e.encounter_id = a.encounter_id AND e.status IN ('queued', 'in-progress') "
+                         "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.patient_id = a.patient_id AND x.provider_id = a.provider_id "
+                         "  AND x.appointment_id <> a.appointment_id AND x.status IN ('scheduled', 'checked-in') AND x.starts_at::date = current_date) "
+                         "RETURNING a.*", (appointment_id,)).fetchone()
+        # its follow-up counts as booked again; one already booked elsewhere or closed stays as it is, and then this is refused
+        if not a or not conn.execute("UPDATE recalls SET status = 'scheduled' WHERE recall_id = %s AND status = 'due' RETURNING 1", (a["recall_id"],)).fetchone():
+            raise HTTPException(409, "this cannot be taken back any more: book the patient again and check them in")
+        return a
     if body.status == "left":   # the visit row is locked, as /process and /sign do: no note can start meanwhile
         conn.execute("SELECT 1 FROM encounters WHERE encounter_id = (SELECT encounter_id FROM appointments WHERE "
                      "appointment_id = %s) FOR UPDATE", (appointment_id,))

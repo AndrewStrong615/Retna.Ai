@@ -35,8 +35,8 @@ export function useMod() {
 const ROLE_NAME: Record<Role, string> = { provider: "Provider", technician: "Technician", frontdesk: "Front desk", biller: "Biller", admin: "Admin" };
 // "Dr. Demo Provider" -> "DP": first letters of the first two words after a title.
 const initials = (n: string) => n.replace(/^(Dr|Mr|Ms|Mrs)\.?\s+/i, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
-const ready = (e: any) => !["signed", "billed"].includes(e.status) && !!e.intake_done_at;
-const waiting = (e: any) => !["signed", "billed"].includes(e.status) && !e.intake_done_at;
+const ready = (e: any) => !["signed", "billed"].includes(e.status) && !e.left_unseen && !!e.intake_done_at;
+const waiting = (e: any) => !["signed", "billed"].includes(e.status) && !e.left_unseen && !e.intake_done_at;
 
 // crumb: the grey line above the white sheet (defaults to the page title or the menu name); right: small status at its end.
 export function Shell({ title, children, wide, crumb, right }: { title?: string; children: React.ReactNode; wide?: boolean; crumb?: React.ReactNode; right?: React.ReactNode }) {
