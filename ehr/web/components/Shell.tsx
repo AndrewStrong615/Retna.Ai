@@ -91,10 +91,10 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
       // answer arriving last would put back a stale day (a signed patient as "Up next", J / K over old statuses). A failed
       // request keeps what is shown (it used to empty the day list and zero the counts).
       const seen: Record<string, number> = {}, sent: Record<string, number> = {};
-      const one = (k: string, on: boolean, path: string, use: (x: any[]) => void) => {
+      const one = (k: string, on: boolean, path: string, use: (x: any) => void) => {
         if (!on) return;
         const n = sent[k] = (sent[k] ?? 0) + 1;
-        api<any[]>(path, { background: true }).then((x) => { if (n === sent[k] && n > (seen[k] ?? 0)) { seen[k] = n; use(x); } }).catch(() => {});
+        api<any>(path, { background: true }).then((x) => { if (n === sent[k] && n > (seen[k] ?? 0)) { seen[k] = n; use(x); } }).catch(() => {});
       };
       const load = () => {
         one("enc", has("/worklist"), "/encounters", (x) => { setEncs(x); setCount((c) => ({ ...c, "/worklist": x.filter(r === "technician" ? waiting : ready).length })); });
@@ -103,8 +103,8 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         one("recalls", r === "frontdesk" || r === "admin", "/recalls", (x) => setCount((c) => ({ ...c, recalls: x.length })));
         one("past", r === "frontdesk" || r === "admin", "/appointments?unresolved=true", (x) => setCount((c) => ({ ...c, past: x.length })));
         one("unread", r === "provider", "/imaging/unread", (x) => setCount((c) => ({ ...c, unread: x.length })));   // on Tasks too
-        one("claims", has("/claims"), "/claims", (x) => setCount((c) => ({ ...c, "/claims": x.filter((y) => y.clearinghouse_status === "review").length })));
-        one("appts", has("/schedule"), `/appointments?day=${day}`, (x) => setCount((c) => ({ ...c, "/schedule": x.filter((a) => a.status === "scheduled").length })));
+        one("claims", has("/claims"), "/claims/count", (x) => setCount((c) => ({ ...c, "/claims": x.attention })));
+        one("appts", has("/schedule"), `/appointments?day=${day}`, (x) => setCount((c) => ({ ...c, "/schedule": x.filter((a: any) => a.status === "scheduled").length })));
       };
       load();
       t = setInterval(load, 20000);

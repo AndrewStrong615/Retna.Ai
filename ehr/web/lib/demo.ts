@@ -605,6 +605,9 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       task(db, t.patient_id, t.encounter_id, "clinical", `${title}: ${t.title}`, t.eye, "provider", null, `${what}\nDecide whether the patient needs something else.`);
     return done(t);
   }
+  // no demo claim is old enough to be overdue or stuck
+  const attention = (c: Row) => ["review", "rejected", "error", "denied"].includes(c.clearinghouse_status);
+  if (path === "/claims/count") return { attention: db.claims.filter((c) => !c.superseded_at && attention(c)).length };
   if (path === "/claims") {
     // The "billing worker" + pretend clearinghouse: a queued claim gets its 999 + 277CA a few seconds later.
     for (const c of db.claims) if (["queued", "pending"].includes(c.clearinghouse_status) && Date.now() - c.created > 4000) {
@@ -615,13 +618,13 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       if (ok) e.status = "billed";
     }
     save(db);
-    return db.claims.filter((c) => !c.superseded_at).map((c) => { const e = enc(c.encounter_id); return { ...c, waiting_for_confirmation: unsigned(c), can_answer: role === "provider" && e.provider_id === me.sub && unsigned(c).length > 0, provider_name: "the physician", first_name: e.first_name, last_name: e.last_name, date_of_service: e.date_of_service }; });
+    return db.claims.filter((c) => !c.superseded_at).map((c) => { const e = enc(c.encounter_id); return { ...c, attention: attention(c), waiting_for_confirmation: unsigned(c), can_answer: role === "provider" && e.provider_id === me.sub && unsigned(c).length > 0, provider_name: "the physician", first_name: e.first_name, last_name: e.last_name, date_of_service: e.date_of_service }; });
   }
   if (p[0] === "claims") {
     need(role, ...(p.length === 2 ? ["biller", "admin", "provider"] : p[2] === "answer" ? ["provider"] : ["biller", "admin"]));
     const c = db.claims.find((x) => x.claim_id === p[1]) ?? fail("claim not found", 404);
     const closeTasks = () => db.tasks.filter((t) => t.encounter_id === c.encounter_id && t.status === "open" && (t.kind === "claim-review" || t.title === ASK)).forEach((t) => Object.assign(t, { status: "done", done_at: now() }));
-    if (p.length === 2) return { ...c, waiting_for_confirmation: unsigned(c), confirmed_codes: vouched(c), claim_codes: keys(c), payer_processed: db.claims.some((x) => x.encounter_id === c.encounter_id && x.paid_amount != null), auth_on_file: null, versions: db.claims.filter((x) => x.encounter_id === c.encounter_id).reverse() };
+    if (p.length === 2) return { ...c, waiting_for_confirmation: unsigned(c), confirmed_codes: vouched(c), claim_codes: keys(c), payer_number: c.payer_claim_number ?? c.original_ref, payer_processed: db.claims.some((x) => x.encounter_id === c.encounter_id && x.paid_amount != null), auth_on_file: null, versions: db.claims.filter((x) => x.encounter_id === c.encounter_id).reverse() };
     if (c.superseded_at) fail("this claim was already replaced by a corrected one; reload the list", 409);
     if (p[2] === "answer") {
       const pid = enc(c.encounter_id).patient_id, codes = unsigned(c);
@@ -654,7 +657,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (p[2] === "approve") {
       if (c.clearinghouse_status !== "review") fail("claim not waiting for review", 409);
       if (unsigned(c).length) fail(`waiting for the physician: ${unsigned(c).join(", ")} is not in the signed note's codes`, 409);
-      Object.assign(c, { clearinghouse_status: "queued", approved_by: me.sub, created: Date.now() });
+      Object.assign(c, { clearinghouse_status: "queued", approved_by: me.sub, created: Date.now(), next_attempt_at: now() });
       closeTasks();
     } else if (p[2] === "remit") {
       if (c.clearinghouse_status !== "accepted") fail("only an accepted claim can be paid or denied", 409);
@@ -662,7 +665,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       Object.assign(c, { clearinghouse_status: "paid", paid_amount: paid.toFixed(2), patient_responsibility: pr.toFixed(2), payer_claim_number: "DEMO-PCN-" + c.claim_id.slice(0, 8).toUpperCase(), status_detail: "stub 835: not a real payment" });
     } else if (p[2] === "resubmit") {
       if (!["rejected", "error"].includes(c.clearinghouse_status)) fail("only a rejected or failed (error) claim can be resubmitted as it is; correct a denied one", 409);
-      Object.assign(c, { clearinghouse_status: "queued", created: Date.now() });
+      Object.assign(c, { clearinghouse_status: "queued", created: Date.now(), next_attempt_at: now() });
     }
     return done(c);
   }

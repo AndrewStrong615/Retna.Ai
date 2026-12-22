@@ -111,6 +111,12 @@ def process(clinic_id, claim_id, house=None):
             return "error"
         if c["clearinghouse_status"] not in ("pending", "queued") or not c["due"]:
             return None
+        # the last check before sending, asked after CLAIM_SQL has the lock: the payer's answer may just have been recorded
+        if conn.execute("SELECT claim_outdated(b) AS x FROM billing_claims b WHERE claim_id = %s", (claim_id,)).fetchone()["x"]:
+            conn.execute("UPDATE billing_claims SET clearinghouse_status = 'review', status_detail = %s WHERE claim_id = %s",
+                         ("Not sent: the payer meanwhile answered the claim this one replaces. Correct it so that it names the payer's number.", claim_id))
+            _event(conn, claim_id, c["clearinghouse_status"], "review", c["attempts"], failure="outdated")
+            return "review"
         attempt = c["attempts"] + 1
         first, _, last = c["provider_name"].partition(" ")
         c.update(provider_first=first, provider_last=last or first)

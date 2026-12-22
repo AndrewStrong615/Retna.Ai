@@ -12,7 +12,9 @@ export const CORRECTABLE = ["review", "rejected", "error", "denied", "paid"];
 export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: boolean; onDone: (text: string) => void; onClose: () => void }) {
   const [c, setC] = useState<any>(null);
   const [err, setErr] = useState("");
-  useEffect(() => { api(`/claims/${id}`).then(setC).catch((x) => setErr(errText(x))); }, [id]);
+  const load = () => api(`/claims/${id}`).then(setC).catch((x) => setErr(errText(x)));
+  useEffect(() => void load(), [id]);
+  const late = async (old: string) => { setErr(""); try { await api(`/claims/${old}/remit`, { method: "POST" }); } catch (x) { setErr(errText(x)); } await load(); };
   if (!c) return <p className={err ? "bad" : "muted"} role={err ? "alert" : undefined}>{err || "Loading the claim…"}</p>;
   return (
     <div className="box" data-testid="claim-detail">
@@ -26,11 +28,36 @@ export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: b
             <div className="muted">{v.replaces_claim_id
               ? `Corrected ${new Date(v.created_at).toLocaleString()} by ${v.corrected_by_name ?? "billing"}: ${v.correction_reason}${v.original_ref ? ` · replaces payer claim ${v.original_ref}` : ""}`
               : `From the signed visit, ${new Date(v.created_at).toLocaleString()}`}{v.prior_auth_number && ` · prior auth ${v.prior_auth_number}`}</div>
+            {v.submitted_at && <div className="muted">Sent {new Date(v.submitted_at).toLocaleString()}, clearinghouse reference {v.clearinghouse_ref ?? "none"}</div>}
+            {v.check_on && <div className="muted" style={{ whiteSpace: "pre-line" }}>{v.status_detail}</div>}
+            {v.superseded_at && ["submitted", "accepted", "error"].includes(v.clearinghouse_status) && billing() && <button className="mini" onClick={() => late(v.claim_id)}>The payer answered this one after all: post 835</button>}
           </li>))}
       </ol>
-      {edit && !c.superseded_at && CORRECTABLE.includes(c.clearinghouse_status) && billing() && <Form c={c} onDone={onDone} />}
+      {err && <div className="alert bad" role="alert">{err}</div>}
+      {edit && !c.superseded_at && (c.late || CORRECTABLE.includes(c.clearinghouse_status)) && billing() && <Form c={c} onDone={onDone} />}
       {edit && role() === "provider" && c.waiting_for_confirmation.length > 0 && <Answer c={c} onDone={onDone} />}
     </div>
+  );
+}
+
+export function StillWaiting({ id, onDone }: { id: string; onDone: (text: string) => void }) {
+  const ahead = (days: number) => new Date(Date.now() + days * 864e5).toLocaleDateString("en-CA");   // YYYY-MM-DD, local
+  const [note, setNote] = useState("");
+  const [on, setOn] = useState(ahead(14));   // limits below stay a day inside the server's, whose date can differ
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr("");
+    try { await api(`/claims/${id}/still-waiting`, { body: { note, check_on: on } }); onDone(`Back on this list on ${on}, unless the payer answers first.`); }
+    catch (x) { setErr(errText(x)); setBusy(false); }
+  };
+  return (
+    <form className="row" onSubmit={save} data-testid="waiting-form" style={{ marginBottom: 12 }}>
+      <label style={{ flex: "1 1 240px" }}>What the payer said<input autoFocus required minLength={3} maxLength={500} value={note} placeholder="e.g. received, still in process" onChange={(e) => setNote(e.target.value)} /></label>
+      <label>Ask again on<input type="date" required min={ahead(2)} max={ahead(59)} value={on} onChange={(e) => setOn(e.target.value)} /></label>
+      <button className="primary mini" disabled={busy}>Keep waiting</button>
+      {err && <div className="alert bad" role="alert">{err}</div>}
+    </form>
   );
 }
 
@@ -66,13 +93,15 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   const [lines, setLines] = useState<any[]>(c.cpt_codes.map((l: any) => ({ ...l, mods: l.modifiers.join(" ") })));
   const [dx, setDx] = useState<any[]>(c.icd10_codes ?? []);
   const [auth, setAuth] = useState(c.auth_on_file ?? c.prior_auth_number ?? "");
-  const [payer, setPayer] = useState(c.payer_claim_number ?? c.original_ref ?? "");
+  const [payer, setPayer] = useState(c.payer_number ?? "");
+  useEffect(() => setPayer(c.payer_number ?? ""), [c.payer_number]);   // a late answer posted from the history above
   const [notOnFile, setNotOnFile] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const processed = c.payer_processed;
   // The server asks for this too: the failed claim itself may be on file, or a payer number is being taken back.
-  const mustCheck = c.clearinghouse_status === "error" ? [c.original_ref ?? "", ""].includes(payer.trim()) : !!c.original_ref && !processed && !payer.trim();
+  const failed = c.clearinghouse_status === "error", unsure = failed || c.late;
+  const mustCheck = unsure ? ["", c.original_ref, ...c.versions.map((v: any) => v.payer_claim_number)].includes(payer.trim()) : !!c.original_ref && !processed && !payer.trim();
   const put = (set: any, k: number, patch: any) => set((xs: any[]) => xs.map((x, i) => (i === k ? { ...x, ...patch } : x)));
   const drop = (set: any, k: number) => set((xs: any[]) => xs.filter((_, i) => i !== k));
   const save = async (e: React.FormEvent) => {
@@ -108,11 +137,11 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
       </div>
       <div className="grid2c">
         <label>Prior authorization number<input value={auth} maxLength={50} onChange={(e) => setAuth(e.target.value)} /></label>
-        {(processed || c.clearinghouse_status === "error" || c.original_ref) &&
+        {(processed || unsure || c.replaces_claim_id) &&
           <label>Payer&apos;s claim number (on the remittance)<input value={payer} maxLength={50} required={processed} onChange={(e) => setPayer(e.target.value)} /></label>}
       </div>
       {mustCheck &&
-        <label className="row"><input type="checkbox" checked={notOnFile} onChange={(e) => setNotOnFile(e.target.checked)} /> I checked: {c.clearinghouse_status === "error" ? "the clearinghouse does not have the failed claim" : "the payer has no claim with that number"}</label>}
+        <label className="row"><input type="checkbox" checked={notOnFile} onChange={(e) => setNotOnFile(e.target.checked)} /> I checked: {failed ? "the clearinghouse does not have the failed claim" : c.late ? "the payer does not have this claim" : "the payer has no claim with that number"}</label>}
       {err && <div className="alert bad" role="alert">{err}</div>}
       <div className="row"><button className="primary" disabled={busy || !lines.length || !dx.length}>Save corrected claim</button>
         <span className="muted">The signed note and this version stay as they are. Nothing is sent until the new claim is approved.</span></div>
