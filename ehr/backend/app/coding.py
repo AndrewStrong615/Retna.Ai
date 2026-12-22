@@ -38,6 +38,15 @@ def resource(dos: dt.date | None = None) -> dict:
     raise LookupError(f"no coding resource covers date of service {dos}")
 
 
+def eye(r: dict, d: dict) -> str:
+    """The eye a claim diagnosis is about: what the code itself says (its official name) before the eye picked next to it,
+    so a wrong pick cannot hide the right diagnosis. A known code that names no eye (diabetes) fits both: NA."""
+    name = r["icd10"].get(d["code"])
+    if name is None:
+        return d.get("eye") or "NA"
+    return "OU" if "bilateral" in name else "OD" if "right eye" in name else "OS" if "left eye" in name else "NA"
+
+
 def all_authoritative() -> bool:
     try:
         return all(r["authoritative"] for r in _sets(os.environ.get("CODING_RESOURCES", "demo")))

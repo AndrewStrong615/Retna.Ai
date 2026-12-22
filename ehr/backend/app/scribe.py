@@ -248,7 +248,8 @@ def claim_warnings(billing: Billing, dos: dt.date | None = None) -> list[str]:
     """Not blocking for the physician, but a biller must look: codes the loaded set does not know, and an eye
     procedure whose side has no diagnosis for that eye (e.g. 67028-RT with only a left-eye diagnosis)."""
     r = coding.resource(dos)
-    eyes = {d.eye for d in billing.icd10_codes}
+    of = [(d, coding.eye(r, d.model_dump())) for d in billing.icd10_codes]
+    eyes = {e for _, e in of}
     eyes |= {"OU"} if {"OD", "OS"} <= eyes else set()
     side = [f"{p.code}-{m} has no diagnosis for that eye" for p in billing.procedures if p.code in r["lateral_procedures"]
             for m in p.modifiers if m in SIDE_EYES and not SIDE_EYES[m] & eyes]
@@ -256,6 +257,8 @@ def claim_warnings(billing: Billing, dos: dt.date | None = None) -> list[str]:
            if d.code not in r["icd10"]]
     out += [f"CPT {c.code} has no fee in {r['version']}" for c in [billing.visit_code] + billing.procedures
             + billing.diagnostics if c.code not in r["fees"]]
+    out += [f"{d.code} is a code for {e}, but {d.eye} is picked next to it" for d, e in of
+            if d.code in r["icd10"] and "NA" not in (e, d.eye) and e != d.eye]
     return out + side
 
 

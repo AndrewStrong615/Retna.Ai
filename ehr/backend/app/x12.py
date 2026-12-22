@@ -8,6 +8,8 @@ acknowledgements; those come with the clearinghouse contract.
 """
 import datetime as dt
 
+from . import coding
+
 SEG, ELEM, COMP = "~", "*", ":"
 
 
@@ -19,15 +21,15 @@ def _clean(v) -> str:
 OTHER_EYE = {"RT": "OS", "E3": "OS", "E4": "OS", "LT": "OD", "E1": "OD", "E2": "OD"}   # E1-E4: eyelids, 1-2 left, 3-4 right
 
 
-def _pointers(line: dict, dx: list[dict]) -> str:
+def _pointers(line: dict, eyes: list[str]) -> str:
     """Which of the claim's diagnoses explain this line (SV107, up to 4, the most relevant first). A line on one eye never
     points at the other eye's diagnosis: payers deny an injection of the right eye for a disease of the left."""
     other = {OTHER_EYE[m] for m in line["modifiers"] if m in OTHER_EYE}
-    fits = [i for i, d in enumerate(dx, 1) if len(other) != 1 or d.get("eye") not in other]
+    fits = [i for i, e in enumerate(eyes, 1) if len(other) != 1 or e not in other]
     if len(other) == 1:   # that eye's own diagnoses before those of no eye (diabetes); stable, so the claim's order holds
-        fits.sort(key=lambda i: dx[i - 1].get("eye") not in ("OD", "OS", "OU"))
+        fits.sort(key=lambda i: eyes[i - 1] == "NA")
     # none fits: the biller was warned (scribe.claim_warnings) and approved it, and SV107 may not be empty
-    return COMP.join(map(str, (fits or range(1, len(dx) + 1))[:4])) or "1"
+    return COMP.join(map(str, (fits or range(1, len(eyes) + 1))[:4])) or "1"
 
 
 def build_837p(c: dict, control: int, sender_id: str = "AETHERISEHR", receiver_id: str = "CLEARINGHOUSE",
@@ -38,6 +40,8 @@ def build_837p(c: dict, control: int, sender_id: str = "AETHERISEHR", receiver_i
     d8, t4 = now.strftime("%Y%m%d"), now.strftime("%H%M")
     ctl = f"{control:09d}"
     dx = [_clean(x["code"]).replace(".", "") for x in c["icd10_codes"]][:12]
+    rules = coding.resource(c["date_of_service"])
+    eyes = [coding.eye(rules, x) for x in c["icd10_codes"][:12]]
     lines = c["cpt_codes"]
     total = f"{float(c['total_charges']):.2f}"
     fee = c["fees"]
@@ -66,7 +70,7 @@ def build_837p(c: dict, control: int, sender_id: str = "AETHERISEHR", receiver_i
     for n, line in enumerate(lines, 1):
         proc = COMP.join(["HC", _clean(line["code"]), *[_clean(m) for m in line["modifiers"][:4]]])
         body += [["LX", str(n)],
-                 ["SV1", proc, f"{fee.get(line['code'], 0):.2f}", "UN", "1", "", "", _pointers(line, c["icd10_codes"][:12])],
+                 ["SV1", proc, f"{fee.get(line['code'], 0):.2f}", "UN", "1", "", "", _pointers(line, eyes)],
                  ["DTP", "472", "D8", c["date_of_service"].strftime("%Y%m%d")]]
     body = [s for s in body if s]
     body.append(["SE", str(len(body) + 1), "0001"])

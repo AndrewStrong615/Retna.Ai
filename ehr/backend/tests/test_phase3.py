@@ -61,6 +61,19 @@ def test_claim_to_837(env, tmp_path, monkeypatch):
     (["E3", "59"], "2:5:6:1"), ([], "1:2:3:4")])
 def test_a_line_on_one_eye_points_at_that_eyes_diagnoses(modifiers, points):
     from app.x12 import _pointers
-    dx = [{"code": "x", "eye": e} for e in ("NA", "OD", "OS", "OS", "OU", "OD")]
-    assert _pointers({"code": "67028", "modifiers": modifiers}, dx) == points
-    assert _pointers({"code": "67028", "modifiers": ["RT"]}, dx[2:4]) == "1:2"   # none fits: approved by the biller as it is
+    eyes = ["NA", "OD", "OS", "OS", "OU", "OD"]
+    assert _pointers({"code": "67028", "modifiers": modifiers}, eyes) == points
+    assert _pointers({"code": "67028", "modifiers": ["RT"]}, eyes[2:4]) == "1:2"   # none fits: approved by the biller as it is
+
+
+@pytest.mark.parametrize("code, picked, eye", [
+    ("H35.3211", "OS", "OD"), ("H35.3221", "NA", "OS"), ("H25.13", "OD", "OU"),   # the code decides, not the pick
+    ("E11.9", "OD", "NA"),                                                       # diabetes dictated with one eye fits both
+    ("H33.001", "OD", "OD"), ("H33.001", None, "NA")])                           # a code the set does not know
+def test_the_code_says_which_eye_a_diagnosis_is_about(code, picked, eye):
+    from app import coding, scribe
+    assert coding.eye(coding.resource(), {"code": code, "eye": picked}) == eye
+    if picked:
+        b = scribe.Billing(visit_code=scribe.Code(code="92012", description="", modifiers=[]), procedures=[], diagnostics=[],
+                           icd10_codes=[scribe.Diagnosis(code=code, description="", eye=picked)], ncci_flags=[])
+        assert any("picked next to it" in w for w in scribe.claim_warnings(b)) is (code in ("H35.3211", "H25.13"))
