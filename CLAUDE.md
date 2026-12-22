@@ -549,11 +549,15 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Omission check (2026-12-21, `app/coverage.py`): the other direction of review. Every prescription, order, referral, procedure,
   return visit and abnormal finding in the PHYSICIAN's words that the draft lost becomes a blocking item (code `not_in_draft`,
   kind `uncertain`), whatever made the draft; "Add to note" files the words, "Leave it out" confirms; `signing.review_submission`
-  clears it only when the submitted note holds it. Pattern matching: silence is not proof. When unsure it asks (one click); `tests/coverage_floor.json` = ~680 invented sentences it must keep catching. Known gaps: two different return visits (only the later one is checked), a referral to one service hides another. `web/e2e/ambient_units.mjs` (CI, no browser): speaker cuts, lost last words, eyes. Return visits spoken in words ("six weeks") book the recall. The Claude path now files a return visit
+  clears it only when the submitted note holds it. Pattern matching: silence is not proof. When unsure it asks (one click); `tests/coverage_floor.json` = ~680 invented sentences it must keep catching. Known gap: two different return visits (only the later one is checked). Referrals to two services are checked apart. `web/e2e/ambient_units.mjs` (CI, no browser): speaker cuts, lost last words, eyes. Return visits spoken in words ("six weeks") book the recall. The Claude path now files a return visit
   labelled "current" and a prescription labelled "medication" (`claude._as_instruction`; both were dropped silently). Ambient
   screen: words keep the speaker they were said under when the label changes (`WhisperTranscriber.cut`), a retry never replaces
   edits. `tests/test_coverage.py`, `ehr/web/e2e/ambient_stack_real.js` (real screen + API + DB, consent to signature, in CI; a fake
   Worker stands in for Whisper and the extractor is the simulated one).
+  Orders and eyes (2026-12-22, `scribe_review.order_issues`): when several sentences fit an order ("Cornea clear OD. Refer to cornea OS."),
+  the eye warning is dropped only if a completely plain request (`PLAIN` words only) names that eye and every other sentence is accounted
+  for; any unknown word keeps the warning. After "sorry, ..." the last one counts. A "consult" is a referral (`CONSULT`), and a dropped one is asked about. Known gap: "Order OCT OD. Order OCT OS." filed for OD
+  only is not asked. Compare any change here with the old version on `tests/test_order_eyes.py` plus fresh sentences.
   Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
   /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
   from the visit date, not a late signature. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.

@@ -21,6 +21,10 @@ def order(title, eye="OS", kind="imaging"):
     ("Plan: OCT macula left eye today.", "orders[oct]"),
     ("We'll get an MRI of the brain and orbits this week.", "orders[mri]"),
     ("I'm also referring you for a temporal artery biopsy.", "orders[referral]"),
+    ("Order a retina consult for the right eye.", "orders[referral]"),
+    ("Consult retina for the left eye.", "orders[referral]"), ("Plan: cornea consult OD.", "orders[referral]"),
+    ("I'd like a retina consult this week.", "orders[referral]"), ("I would like a retina consult for the left eye.", "orders[referral]"),
+    ("Put in a retina consult.", "orders[referral]"), ("Set her up for a retina consult.", "orders[referral]"),
     ("We'll inject Eylea in the left eye today.", "procedures[intravitreal injection]"),
     ("See you in one week.", "follow_up"), ("We'll check again in six months.", "follow_up"), ("Come back tomorrow.", "follow_up"),
     ("Come back in one month, sooner if it hurts.", "follow_up"),
@@ -329,3 +333,13 @@ def test_a_brand_name_elsewhere_does_not_change_the_eye(text):
     from app import scribe_review as sr
     assert sr.medication_issues([med("latanoprost", "OD", "twice a day")], text) == []
     assert "eye_mismatch" in {i["code"] for i in sr.medication_issues([med("latanoprost", "OS", "twice a day")], text)}
+
+
+@pytest.mark.parametrize("text", ["Refer to cornea. Order a retina consult.", "Order a retina consult. Refer to cornea.", "Refer to retina OD. Refer to cornea OD."])
+def test_one_referral_does_not_stand_for_another(text):
+    """Two colleagues are two referrals: the one filed used to hide the one lost."""
+    retina, cornea = order("Retina consult", "OD", "referral"), order("Refer to cornea", "OD", "referral")
+    assert "orders[referral]" in fields(text, orders=[retina])
+    assert "orders[referral]" in fields(text, orders=[cornea])
+    assert "orders[referral]" in fields(text, orders=[cornea, order("OCT retina", "OD")])
+    assert "orders[referral]" not in fields(text, orders=[retina, cornea])
