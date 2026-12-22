@@ -1,4 +1,6 @@
 """Phase 3: signed claim -> queue -> X12 837P -> clearinghouse stub."""
+import pytest
+
 from app import clearinghouse, worker
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 from tests.test_phase2 import DICTATION
@@ -52,3 +54,13 @@ def test_claim_to_837(env, tmp_path, monkeypatch):
     assert row["clearinghouse_status"] == "accepted" and row["clearinghouse_ref"].startswith("STUB-")
     assert row["ack_999"].startswith("A") and "accepted" in row["ack_277ca"]
     assert c.get(f"/encounters/{eid}", headers=doc).json()["status"] == "billed"
+
+
+@pytest.mark.parametrize("modifiers, points", [
+    (["RT"], "2:5:6:1"), (["LT"], "3:4:5:1"), (["25"], "1:2:3:4"), (["50"], "1:2:3:4"), (["RT", "LT"], "1:2:3:4"), (["E1"], "3:4:5:1"),
+    (["E3", "59"], "2:5:6:1"), ([], "1:2:3:4")])
+def test_a_line_on_one_eye_points_at_that_eyes_diagnoses(modifiers, points):
+    from app.x12 import _pointers
+    dx = [{"code": "x", "eye": e} for e in ("NA", "OD", "OS", "OS", "OU", "OD")]
+    assert _pointers({"code": "67028", "modifiers": modifiers}, dx) == points
+    assert _pointers({"code": "67028", "modifiers": ["RT"]}, dx[2:4]) == "1:2"   # none fits: approved by the biller as it is
