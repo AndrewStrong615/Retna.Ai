@@ -34,7 +34,8 @@ def signed_plan(env, h):
 def test_back_tomorrow_and_in_4_weeks_are_two_dated_follow_ups(env, h):
     """'Return tomorrow' has no number: it was a dateless 'No return interval' task, or was dropped beside the later visit."""
     c = env["client"]
-    for plan, days in (("return tomorrow for pressure check", [1]), ("return tomorrow for pressure check, then return 4 weeks", [1, 28])):
+    for plan, days in (("return tomorrow for pressure check", [1]), ("return tomorrow for pressure check, then return 4 weeks", [1, 28]),
+                       ("return in 1 week for a pressure check, then in 6 months for a dilated exam", [7, 180])):
         eid, pid, _, body = new_visit(c, h, f"Lens OS 2+ NS. Assessment: cataract OS. Plan: {plan}.")
         r = sign(c, h, eid, body)
         assert r.status_code == 200, r.text

@@ -611,7 +611,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Omission check (2026-12-21, `app/coverage.py`): the other direction of review. Every prescription, order, referral, procedure,
   return visit and abnormal finding in the PHYSICIAN's words that the draft lost becomes a blocking item (code `not_in_draft`,
   kind `uncertain`), whatever made the draft; "Add to note" files the words, "Leave it out" confirms; `signing.review_submission`
-  clears it only when the submitted note holds it. Pattern matching: silence is not proof. When unsure it asks (one click); `tests/coverage_floor.json` = ~680 invented sentences it must keep catching. Known gap: two different return visits (only the later one is checked). Referrals to two services are checked apart. `web/e2e/ambient_units.mjs` (CI, no browser): speaker cuts, lost last words, eyes. Return visits spoken in words ("six weeks") book the recall. The Claude path now files a return visit
+  clears it only when the submitted note holds it. Pattern matching: silence is not proof. When unsure it asks (one click); `tests/coverage_floor.json` = ~680 invented sentences it must keep catching.  Referrals to two services are checked apart. `web/e2e/ambient_units.mjs` (CI, no browser): speaker cuts, lost last words, eyes. Return visits spoken in words ("six weeks") book the recall. The Claude path now files a return visit
   labelled "current" and a prescription labelled "medication" (`claude._as_instruction`; both were dropped silently). Ambient
   screen: words keep the speaker they were said under when the label changes (`WhisperTranscriber.cut`), a retry never replaces
   edits. `tests/test_coverage.py`, `ehr/web/e2e/ambient_stack_real.js` (real screen + API + DB, consent to signature, in CI; a fake
@@ -634,6 +634,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Lost answer to `/sign` (2026-12-22): no answer or a 5xx = the screen asks the server (`adapter.afterLostAnswer`) and says signed, still open, or "not known
   yet"; never "not signed" on its own guess. Both visit pages; `ehr/web/e2e/lost_answer_real.js`. An imaging order filed without an eye is asked about
   whenever its words name any eye ("right eye, sorry, left eye" too).
+  Several return visits (2026-12-22, `app/returns.py`): "Return in 1 week for pressure, then in 6 months" books BOTH (one recall each); before only the first or nearest
+  was, and the other was lost in silence. `return_days` = what signing books (the follow-up field decides; the plan only when that field names no interval), `coverage.back_again`
+  asks about every dictated visit it would not book. "2 weeks. Actually, 8 weeks" = 8 weeks. 4 weeks = 1 month (`same_visit`). `tests/test_returns.py`.
   Diagnoses (2026-12-22, `app/diagnoses.py`): every drafted ICD-10 code is compared with the physician's words before it can reach the claim and the
   problem list ("No glaucoma OS" was coded as glaucoma before). Asked about when the words are only possible / denied (the last time it is named) / a relative's /
   over, never said, or for another eye; judged per thing the code says (proliferative, macular edema). The question has "Remove <code>" (`model.dropDiagnosis`).

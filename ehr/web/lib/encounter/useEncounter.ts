@@ -427,7 +427,7 @@ export function useEncounter(id: string) {
         telemetry: { active_seconds: c.active, dictation_seconds: c.dictation, review_seconds: c.review, idle_seconds: c.idle, background_seconds: c.background,
           open_to_context_ms: c.contextMs, dictation_start_ms: c.startMs, partial_latency_ms: c.partialMs, final_transcript_ms: c.finalMs, structuring_ms: c.structMs, edits, manual_entries: c.manual } });
       if (!alive.current) return;
-      signedNow(`Claim ${r.claim_review?.length ? "sent to billing review (" + r.claim_review.join("; ") + ")" : "queued for submission"}` + (r.recall_due ? `; follow-up due ${r.recall_due}.` : "."));
+      signedNow(`Claim ${r.claim_review?.length ? "sent to billing review (" + r.claim_review.join("; ") + ")" : "queued for submission"}` + (r.recall_due ? `; follow-up due ${(r.recalls_due ?? [r.recall_due]).join(" and ")}.` : "."));
     } catch (x: any) {
       if (!alive.current) return;
       const lost = srv.lostAnswer(x) ? await srv.afterLostAnswer(id) : unsure.current && x?.status === 409 ? await srv.afterLostAnswer(id, 1) : null;

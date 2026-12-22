@@ -342,7 +342,7 @@ export default function Visit() {
           background_seconds: c.background, open_to_context_ms: c.contextMs, dictation_start_ms: c.startMs,
           partial_latency_ms: c.partialMs, final_transcript_ms: c.finalMs, structuring_ms: c.structMs, edits, manual_entries: c.manual } } });
       setMsg({ text: `Signed. Your active time on this visit: ${mmss(c.active)}. Claim ${r.claim_review.length ? "sent to billing review (" + r.claim_review.join("; ") + ")" : "queued for submission"}` +
-        (r.recall_due ? `; follow-up due ${r.recall_due}.` : "."), cls: "ok" });
+        (r.recall_due ? `; follow-up due ${(r.recalls_due ?? [r.recall_due]).join(" and ")}.` : "."), cls: "ok" });
       setNote(null); setSrv(null); load();
       // Straight on to the next patient who is ready (no trip back to the list).
       api<any[]>("/encounters").then((rs) => setNext(rs.find((e) => e.encounter_id !== id && !e.left_unseen && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null)).catch(() => {});
