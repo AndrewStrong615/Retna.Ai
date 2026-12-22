@@ -7,6 +7,7 @@ import { api, errText, link } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
 import { usd } from "@/components/Account";
 import { TOLD } from "@/components/FollowUps";
+import { LanguageChip } from "@/components/Language";
 import { PatientPicker, type Patient } from "@/components/PatientPicker";
 
 const local = (d = new Date()) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString();
@@ -82,7 +83,7 @@ export default function Schedule() {
         <div className="card">
           {!booking ? <PatientPicker action="Book" onPick={(p) => change({ p, at: local().slice(0, 16), provider: providers[0]?.user_id ?? "", reason: "" })} /> : (
             <>
-              <h2>{booking.move && "Move: "}{booking.p.last_name}, {booking.p.first_name}</h2>
+              <h2>{booking.move && "Move: "}{booking.p.last_name}, {booking.p.first_name} <LanguageChip p={booking.p} ask /></h2>
               <div className="grid">
                 <label>When<input type="datetime-local" value={booking.at} onChange={(e) => change({ ...booking, at: e.target.value })} /></label>
                 <label>Provider<select value={booking.provider} onChange={(e) => change({ ...booking, provider: e.target.value })}>
@@ -104,7 +105,7 @@ export default function Schedule() {
           {rows.map((a) => (
             <tr key={a.appointment_id} className={a.status === "scheduled" && a === rows.find((x) => x.status === "scheduled") ? "sel" : ""}>
               <td className="mono muted">{clock(a.starts_at)}</td>
-              <td><a className="nmlink" href={link(`/patient?id=${a.patient_id}`)}>{a.last_name}, {a.first_name}</a></td>
+              <td><a className="nmlink" href={link(`/patient?id=${a.patient_id}`)}>{a.last_name}, {a.first_name}</a> <LanguageChip p={a} /></td>
               <td className="muted">{a.reason}</td>
               <td>{a.insurance_active == null ? <span className="pill">checked at check-in</span> : a.insurance_active ? <span className="pill ok">active{Number(a.copay) > 0 && `, copay ${usd(a.copay)}`}</span> : <span className="pill bad">not active</span>}
                 {Number(a.balance) > 0 && <> <a className="pill warn" href={link(`/patient?id=${a.patient_id}`)}>owes {usd(a.balance)}</a></>}</td>

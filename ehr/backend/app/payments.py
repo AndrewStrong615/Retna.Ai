@@ -19,7 +19,7 @@ Money = Field(gt=0, le=100_000, max_digits=8, decimal_places=2)
 @app.get("/balances", dependencies=[Depends(auth.require_role(*DESK))])
 def balances(conn=conn_for):
     """Every patient who owes the clinic (oldest first), then those who paid ahead or are due money back."""
-    rows = conn.execute("SELECT b.*, p.first_name, p.last_name, p.phone FROM patient_balances b JOIN patients p USING (patient_id) "
+    rows = conn.execute("SELECT b.*, p.first_name, p.last_name, p.phone, p.language, p.needs_interpreter FROM patient_balances b JOIN patients p USING (patient_id) "
                         "WHERE balance <> 0 ORDER BY balance < 0, owed_since, p.last_name").fetchall()
     return audit.read(conn, "patients", rows, "patient_id")
 

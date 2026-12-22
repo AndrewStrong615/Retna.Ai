@@ -7,6 +7,7 @@ import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { CancelledView, CLOSED } from "@/components/CancelVisit";
 import { ChartLists } from "@/components/ChartLists";
 import { ImagingPanel } from "@/components/Imaging";
+import { LanguageChip } from "@/components/Language";
 
 const FIELDS: [string, string, string][] = [
   ["va_sc", "VA uncorrected", "20/25-2, CF 3 ft, HM, LP"], ["va_cc", "VA corrected", "20/20-1 ..."],
@@ -132,7 +133,7 @@ export default function Intake() {
       right={enc.intake_done_at ? <span className="chipl"><i />intake complete</span> : undefined}>
       <div className="ph"><div className="who2p"><span className="pav" aria-hidden="true">{ini}</span>
         <div><h1 className="nm">{enc.last_name}, {enc.first_name}</h1>
-          <div className="meta">{age != null && `${age} y · `}DOB {enc.dob}</div></div></div>
+          <div className="meta">{age != null && `${age} y · `}DOB {enc.dob} <a href={link(`/patient?id=${enc.patient_id}`)}><LanguageChip p={enc} ask /></a></div></div></div>
         <div className="r"><button onClick={() => lock(() => save())} disabled={locked || busy}>Save</button>
           <button className="primary" onClick={() => lock(send)} disabled={locked || busy}>Save and send to doctor</button></div></div>
       <div className="bar" role="progressbar" aria-label="Measurements filled" aria-valuemin={0} aria-valuemax={KEYS.length} aria-valuenow={filled} style={{ margin: "4px 0 22px" }}><i style={{ width: `${(100 * filled) / KEYS.length}%` }} /></div>

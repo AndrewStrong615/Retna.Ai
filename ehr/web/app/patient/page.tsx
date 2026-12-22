@@ -7,6 +7,7 @@ import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { Account } from "@/components/Account";
 import { ChartLists, saidNone } from "@/components/ChartLists";
 import { ImagingPanel, KINDS } from "@/components/Imaging";
+import { LanguageChip, LanguageFields } from "@/components/Language";
 
 type Ev = { at: string; kind: string; title: React.ReactNode; detail?: React.ReactNode };
 
@@ -56,20 +57,22 @@ export default function Chart() {
   };
   return (
     <Shell wide crumb={<><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>{p.last_name}, {p.first_name}</b></>}
-      right={role() !== "biller" && <button className="mini" onClick={() => setEdit(edit ? null : Object.fromEntries(F.map(([k]) => [k, p[k] ?? ""])))}>{edit ? "Cancel" : "Edit details"}</button>}>
+      right={role() !== "biller" && <button className="mini" onClick={() => setEdit(edit ? null : Object.fromEntries([...F.map(([k]) => k), "language", "needs_interpreter"].map((k) => [k, String(p[k] ?? "")])))}>{edit ? "Cancel" : "Edit details"}</button>}>
       <div className="chartlay"><div style={{ minWidth: 0 }}>
         <div className="who2p"><span className="pav" aria-hidden="true">{p.first_name?.[0]}{p.last_name?.[0]}</span>
           <div><h1 className="nm">{p.last_name}, {p.first_name}</h1>
             <div className="meta">{age != null && `${age} y · `}sex {p.sex ?? "U"} · DOB {p.dob}{p.phone ? ` · ${p.phone}` : ""} · ID {String(p.patient_id).slice(0, 8)}</div></div></div>
         <div className="tags">
+          <LanguageChip p={p} ask />
           {(p.allergies ?? []).map((x: any) => <span key={x.allergy_id} className="chip bad">Allergy · {x.substance}{x.reaction ? ` (${x.reaction})` : ""}</span>)}
           {p.allergies?.length === 0 && (saidNone(p, "allergies") ? <span className="chip">No known allergies · asked {saidNone(p, "allergies").asked_on}</span> : <span className="chip warn">Allergies: none recorded</span>)}
           {(p.problems ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.problem_id} className="chip">{x.description}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.code ? ` · ${x.code}` : ""}</span>)}
           {(p.medications ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.med_id} className="chip">{x.name}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.sig ? ` ${x.sig}` : ""}</span>)}
         </div>
-        {edit ? <div className="box" style={{ marginBottom: 16 }}><h3>Contact and insurance details</h3><div className="grid">{F.map(([k, l]) => <label key={k}>{l}<input value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></label>)}</div>
+        {edit ? <div className="box" style={{ marginBottom: 16 }}><h3>Contact and insurance details</h3><div className="grid">{F.map(([k, l]) => <label key={k}>{l}<input value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></label>)}
+          <LanguageFields v={edit as any} set={(x) => setEdit({ ...edit, ...x })} /></div>
           <p /><button className="primary" onClick={saveDemo}>Save</button></div>
-          : <p className="muted" style={{ margin: "0 0 16px" }}>{F.filter(([k]) => p[k]).map(([k, l]) => `${l}: ${p[k]}`).join(" · ") || "No contact details yet."}</p>}
+          : <p className="muted" style={{ margin: "0 0 16px" }}>{[...F, ["language", "Language"]].filter(([k]) => p[k]).map(([k, l]) => `${l}: ${p[k]}`).join(" · ") || "No contact details yet."}</p>}
         <Msg m={msg} />
         {hidden.length > 0 && <p className="muted" style={{ margin: "0 0 16px" }}>Your role does not see this patient&apos;s {hidden.join(", ")}.</p>}
         {p.notes && <div className="box" style={{ marginBottom: 16 }}><h3>Eye pressure over time <span className="r"><span className="od">OD</span> blue · <span className="os">OS</span> purple · line at 21</span></h3>

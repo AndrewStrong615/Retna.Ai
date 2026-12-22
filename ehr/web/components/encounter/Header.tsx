@@ -5,6 +5,7 @@
 import { ageOn, changesSince, mmss } from "@/lib/encounter/model";
 import { clock } from "@/lib/time";
 import { day } from "@/components/Shell";
+import { LanguageChip } from "@/components/Language";
 import { saidNone } from "@/components/ChartLists";
 const short = (s?: string | null) => (s ? new Date(String(s).slice(0, 10) + "T12:00:00").toLocaleDateString([], { day: "numeric", month: "short" }) : "");
 
@@ -44,6 +45,7 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
       </div>
       <div className="id">
         <span className="chips">
+          <LanguageChip p={enc} />
           {ctx.allergies.length ? ctx.allergies.map((a: any) => <span key={a.allergy_id} className="chip bad">Allergy · {a.substance}{a.reaction ? ` (${a.reaction})` : ""}</span>)
             : saidNone(ctx, "allergies") ? <span className="chip" title={`Asked by ${saidNone(ctx, "allergies").by}`}>No known allergies · asked {saidNone(ctx, "allergies").asked_on}</span>
             : <span className="chip warn" title="Nothing is recorded. That is not the same as 'no known allergies'.">Allergies: none recorded</span>}
