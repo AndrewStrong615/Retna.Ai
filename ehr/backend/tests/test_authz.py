@@ -42,6 +42,7 @@ POLICY = {
     ("GET", "/encounters/{encounter_id}/physician-draft"): {"provider"},   # tested in test_physician_drafts
     ("PUT", "/encounters/{encounter_id}/physician-draft"): {"provider"},
     ("POST", "/encounters/{encounter_id}/sign"): {"provider"},
+    ("POST", "/encounters/{encounter_id}/cancel"): {"provider"},   # tested in test_cancelled_visits
     ("POST", "/encounters/{encounter_id}/amend"): {"provider"},
     ("GET", "/tasks"): ALL,                       # own queue only: tested in test_rbac
     ("POST", "/tasks/{task_id}/done"): ALL,       # own queue only: tested in test_rbac
@@ -63,6 +64,7 @@ POLICY = {
     ("GET", "/patients/{patient_id}/imaging"): CLIN,                 # Imaging Center (Phase 2A, app/imaging.py)
     ("POST", "/patients/{patient_id}/imaging"): {"provider", "technician"},
     ("GET", "/imaging/{study_id}"): CLIN,
+    ("GET", "/imaging/unread"): {"provider"},
     ("POST", "/imaging/{study_id}/instances"): {"provider", "technician"},
     ("POST", "/imaging/instances/{instance_id}/links"): CLIN,
     ("POST", "/imaging/instances/{instance_id}/remove"): {"provider", "admin"},
@@ -211,6 +213,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
             "content": {"findings": {"assessment_text": "x"}, "billing": {
                 "visit_code": {"code": "92012", "description": "", "modifiers": []}, "procedures": [],
                 "diagnostics": [], "icd10_codes": [], "ncci_flags": []}}},
+        ("POST", "/encounters/{encounter_id}/cancel"): {"reason": "opened by mistake"},
         ("POST", "/encounters/{encounter_id}/amend"): {"text": "x"},
         ("POST", "/tasks/{task_id}/done"): {"resolution": "ok"},
         ("POST", "/appointments/{appointment_id}/status"): {"status": "cancelled"},

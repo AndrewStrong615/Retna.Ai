@@ -151,6 +151,8 @@ def review(conn, user, study_id, revision, interpretation=None, reason=None):
         raise HTTPException(404, "study not found")
     if s["encounter_status"] in ("signed", "billed"):
         raise HTTPException(409, "visit signed: its imaging review cannot change (add an amendment to the note)")
+    if s["encounter_status"] == "cancelled":
+        raise HTTPException(409, "visit was cancelled: its imaging review cannot change")
     if revision != s["image_revision"]:
         changes = conn.execute("SELECT revision, instance_id, change, changed_at FROM imaging_revisions WHERE "
                                "study_id = %s AND revision > %s ORDER BY revision", (study_id, revision)).fetchall()
@@ -239,6 +241,8 @@ def create_study(patient_id: UUID, body: StudyIn, user=Depends(auth.require_role
             raise HTTPException(404, "visit not found for this patient")
         if e["status"] in ("signed", "billed"):
             raise HTTPException(409, "visit is signed: file the study under the patient instead")
+        if e["status"] == "cancelled":
+            raise HTTPException(409, "visit was cancelled: file the study under the patient instead")
     if body.ordering_provider_id and not conn.execute(
             "SELECT 1 FROM users WHERE user_id = %s AND role = 'provider'", (body.ordering_provider_id,)).fetchone():
         raise HTTPException(422, "ordering provider not found")
@@ -255,6 +259,20 @@ def create_study(patient_id: UUID, body: StudyIn, user=Depends(auth.require_role
          Jsonb({"created_via": "visit" if body.encounter_id else "chart", "entered_by_role": user["role"]}),
          user["sub"])).fetchone()
     return studies(conn, "s.study_id = %s", (s["study_id"],))[0]
+
+
+@router.get("/imaging/unread", dependencies=[Depends(auth.require_role("provider"))])
+def unread(conn=conn_for):
+    """Images no visit will bring up: studies filed under the patient (taken after the visit was signed, or sent from outside)
+    that have an image and no read, or whose read went out of date. Oldest first; a study leaves only when a provider
+    reviews it. Images of a visit are reviewed in that visit."""
+    rows = conn.execute(
+        "SELECT s.study_id, s.patient_id, s.kind, s.eye, s.created_at, s.read_outdated_at, p.first_name, p.last_name "
+        "FROM imaging_studies s JOIN patients p USING (patient_id, clinic_id) WHERE s.encounter_id IS NULL AND "
+        "(s.read_outdated_at IS NOT NULL OR (s.read_revision IS NULL AND EXISTS (SELECT 1 FROM imaging_instances i "
+        "WHERE i.study_id = s.study_id AND i.status = 'stored'))) ORDER BY s.created_at").fetchall()
+    audit.read(conn, "patients", rows, "patient_id")
+    return audit.read(conn, "imaging_studies", rows, "study_id")
 
 
 @router.get("/imaging/{study_id}", dependencies=[Depends(auth.require_role(*VIEW))])
@@ -317,12 +335,17 @@ def _upload(user, study_id, ctype, data, eye, confirmation, replaces):
     iid = uuid.uuid4()
     with _db("record"), db.scoped(user["clinic"], user["sub"]) as conn:
         stale = sweep(conn)
+        # the visit before the study, the order a cancellation takes them in: otherwise the two could deadlock
+        conn.execute("SELECT 1 FROM encounters WHERE encounter_id = (SELECT encounter_id FROM imaging_studies WHERE study_id = %s) "
+                     "FOR SHARE", (study_id,))
         s = conn.execute(
             "SELECT s.*, p.first_name, p.last_name, p.dob, e.status AS encounter_status FROM imaging_studies s "
             "JOIN patients p USING (patient_id, clinic_id) LEFT JOIN encounters e ON e.encounter_id = s.encounter_id "
             "WHERE s.study_id = %s", (study_id,)).fetchone()
         if not s:
             raise HTTPException(404, "study not found")
+        if s["encounter_status"] == "cancelled":
+            raise HTTPException(409, "this study's visit was cancelled: file a new study under the patient")
         if s["encounter_status"] in ("signed", "billed"):
             raise HTTPException(409, "this study belongs to a signed visit: images cannot be added to it "
                                      "(file a new study under the patient)")

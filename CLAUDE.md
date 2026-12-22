@@ -455,7 +455,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   `tests/test_follow_ups.py`, `ehr/web/e2e/followups_real.js`.
   Task outcomes (2026-12-22): `POST /tasks/{id}/done` needs `resolution` and takes `outcome` done | waiting (stays open, note
   added to `detail`, `check_on` = new due date, <= 180 days) | not-done ('cancelled'; an order, referral, Rx or clinical question goes to the providers
-  as a 'clinical' task). The chart lists closed ones. `tests/test_task_outcomes.py`, `ehr/web/e2e/tasks_real.js`. The
+  as a 'clinical' task). A referral's `done` = its report is back (sent = waiting): it makes
+  a provider task "Read the report: …"; not-done = "No report: …". The chart lists closed ones. Unread or outdated images filed
+  outside a visit are on the provider's Tasks page until read (`GET /imaging/unread`, derived, no task rows). `tests/test_task_outcomes.py`, `ehr/web/e2e/tasks_real.js`. The
   patient page must open for roles whose chart lacks sections (`CHART_SECTIONS`): missing = left out, never "none".
   Claim recovery (2026-12-10, migration 008): the claim row is the billing job (outbox); the worker polls Postgres
   (`claim_jobs_due`, owner-rights ids only) and Redis is only a wake-up nudge; lease -> submit -> record, "not sent"
@@ -554,7 +556,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Worker stands in for Whisper and the extractor is the simulated one).
   Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
   /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
-  from the visit date, not a late signature. No way yet to discard a visit opened by mistake. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.
+  from the visit date, not a late signature. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.
+  Cancelled visits (2026-12-22, migration 019): `POST /encounters/{id}/cancel` (the visit's physician, reason required) sets
+  status 'cancelled': final, off every list, kept in the chart, never signed or billed; nothing can be added (triggers
+  `a_not_cancelled`). 409 `has_content` names what the visit holds until the physician has seen it (`seen`). Refused during a
+  running recording. Studies with images move to the patient (no visit); consent withdrawn later still erases the draft. A checked-in booking goes back to 'scheduled'. New code that asks "is this visit
+  open?" should test for 'queued'/'in-progress', not for "not signed". `components/CancelVisit.tsx`, `tests/test_cancelled_visits.py`.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,

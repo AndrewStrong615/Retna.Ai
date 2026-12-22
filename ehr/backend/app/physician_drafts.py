@@ -140,6 +140,8 @@ def put_draft(encounter_id: UUID, body: DraftSave, response: Response, user=Depe
     e = _lock(conn, encounter_id, user, lock=True)       # from here nothing can sign, regenerate or save in between
     if e["status"] in ("signed", "billed"):
         raise _err(409, "already_signed", "this visit is signed: its working draft can no longer change")
+    if e["status"] == "cancelled":
+        raise _err(409, "visit_cancelled", "this visit was cancelled: its working draft can no longer change")
     ai = _latest_ai(conn, encounter_id)
     if not ai:
         raise _err(404, "no_ai_draft", "there is no AI draft for this visit: structure the dictation first")

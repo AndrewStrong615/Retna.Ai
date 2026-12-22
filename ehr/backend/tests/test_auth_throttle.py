@@ -10,6 +10,7 @@ import contextlib
 import hashlib
 import json
 import threading
+import time
 import uuid
 
 import psycopg
@@ -342,6 +343,8 @@ def test_client_address_comes_only_from_trusted_proxies(env, monkeypatch):
 
 def test_accepted_code_is_refused_when_replayed(env):
     email, c = make_user(env), client(ip())
+    if (left := 30 - time.time() % 30) < 15:   # all codes below must belong to one 30-second step: start early in one
+        time.sleep(left + 0.1)
     now_code = code()
     assert verify(c, pending(c, email), now_code).status_code == 200
     r = verify(c, pending(c, email), now_code)                       # same code, new password login

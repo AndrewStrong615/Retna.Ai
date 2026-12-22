@@ -461,7 +461,7 @@ def _chart(conn, patient_id, queue_role=None):
                 "SELECT * FROM prior_auths WHERE patient_id = %s ORDER BY created_at DESC"), "auth_id"),
             "prescriptions": lambda: audit.read(conn, "prescriptions", q(
                 "SELECT r.* FROM prescriptions r JOIN encounters e USING (encounter_id, clinic_id) "
-                "WHERE e.patient_id = %s ORDER BY r.created_at DESC"), "rx_id"),
+                "WHERE e.patient_id = %s AND e.status <> 'cancelled' ORDER BY r.created_at DESC"), "rx_id"),   # those are void
             "imaging": lambda: audit.read(conn, "imaging_studies", q(
                 "SELECT * FROM imaging_studies WHERE patient_id = %s "
                 "ORDER BY coalesce(study_at, study_local AT TIME ZONE 'UTC', created_at) DESC"), "study_id"),
@@ -642,16 +642,16 @@ def intake_done(encounter_id: UUID, conn=conn_for):
     e = conn.execute("UPDATE encounters SET intake_done_at = now() WHERE encounter_id = %s "
                      "AND status IN ('queued', 'in-progress') RETURNING *", (encounter_id,)).fetchone()
     if not e:
-        raise HTTPException(409, "encounter not found or already signed")
+        raise HTTPException(409, "encounter not found, already signed or cancelled")
     return e
 
 
 @app.get("/encounters", dependencies=[Depends(auth.require_role(*CLINICAL))])
 def list_encounters(day: dt.date | None = None, conn=conn_for):
-    """Worklist: one day's encounters (default today) with patient names."""
+    """Worklist: one day's encounters (default today) with patient names. Cancelled ones are in the chart only."""
     rows = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob FROM encounters e "
                         "JOIN patients p USING (patient_id, clinic_id) "
-                        "WHERE e.date_of_service = coalesce(%s, current_date) ORDER BY e.created_at",
+                        "WHERE e.date_of_service = coalesce(%s, current_date) AND e.status <> 'cancelled' ORDER BY e.created_at",
                         (day,)).fetchall()
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")
@@ -665,7 +665,7 @@ def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_f
     rows = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob, "
                         "EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id) AS note_started "
                         "FROM encounters e JOIN patients p USING (patient_id, clinic_id) "
-                        "WHERE e.provider_id = %s AND e.status NOT IN ('signed', 'billed') AND e.date_of_service < current_date "
+                        "WHERE e.provider_id = %s AND e.status IN ('queued', 'in-progress') AND e.date_of_service < current_date "
                         "AND NOT EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.encounter_id AND a.status = 'left' "
                         "  AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id)) "
                         "ORDER BY e.date_of_service, e.created_at", (user["sub"],)).fetchall()
@@ -675,8 +675,9 @@ def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_f
 
 @app.get("/encounters/{encounter_id}", dependencies=[Depends(auth.require_role(*CLINICAL))])
 def get_encounter(encounter_id: UUID, conn=conn_for):
-    e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob FROM encounters e "
-                     "JOIN patients p USING (patient_id, clinic_id) WHERE encounter_id = %s",
+    e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob, u.full_name AS cancelled_by_name FROM encounters e "
+                     "JOIN patients p USING (patient_id, clinic_id) LEFT JOIN users u ON u.user_id = e.cancelled_by "
+                     "WHERE encounter_id = %s",
                      (encounter_id,)).fetchone()
     if not e:
         raise HTTPException(404, "encounter not found")
@@ -743,7 +744,7 @@ def put_findings(encounter_id: UUID, body: FindingsIn, confirm: bool = False,
                      "AND status IN ('queued', 'in-progress') RETURNING encounter_id",
                      (encounter_id,)).fetchone()
     if not e:
-        raise HTTPException(409, "encounter not found or already signed")
+        raise HTTPException(409, "encounter not found, already signed or cancelled")
     cols = [sql.Identifier(k) for k in data]
     q = sql.SQL("INSERT INTO clinical_findings (encounter_id, clinic_id, {cols}) "
                 "VALUES (%(eid)s, current_clinic(), {vals}) ON CONFLICT (encounter_id) "
@@ -770,9 +771,15 @@ def _own_open_encounter(conn, encounter_id, user, lock=True):
         raise HTTPException(404, "encounter not found")
     if str(e["provider_id"]) != user["sub"]:
         raise HTTPException(403, "only the encounter's provider can process or sign it")
+    _not_closed(e)
+    return e
+
+
+def _not_closed(e):
+    if e["status"] == "cancelled":
+        raise HTTPException(409, "this visit was cancelled")
     if e["status"] not in ("queued", "in-progress"):
         raise HTTPException(409, "encounter already signed")
-    return e
 
 
 @app.post("/encounters/{encounter_id}/process")
@@ -810,8 +817,7 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     # Only now, for the short write, take the encounter lock (same order as sign and physician-draft saves) and look
     # again: the visit may have been signed while the model was working; the version is numbered under the lock.
     now = conn.execute("SELECT status FROM encounters WHERE encounter_id = %s FOR UPDATE", (encounter_id,)).fetchone()
-    if now["status"] not in ("queued", "in-progress"):
-        raise HTTPException(409, "encounter already signed")
+    _not_closed(now)
     version = conn.execute("SELECT coalesce(max(version), 0) + 1 AS v FROM notes WHERE encounter_id = %s",
                            (encounter_id,)).fetchone()["v"]
     conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) "
@@ -1093,6 +1099,39 @@ class AmendIn(BaseModel):
     text: str = Field(min_length=1, max_length=5000)
 
 
+class CancelIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: required_text(3, 300)
+    seen: list[str] = Field([], max_length=20)   # what the screen told the physician the visit already holds
+
+
+@app.post("/encounters/{encounter_id}/cancel")
+def cancel_encounter(encounter_id: UUID, body: CancelIn, user=Depends(auth.require_role("provider")), conn=conn_for):
+    """A visit opened by mistake (wrong patient, duplicate, nobody seen): off every list, kept in the chart with the reason.
+    Final. If it already holds anything, 409 `has_content` names it and nothing changes until the physician has seen that
+    list (`seen`), so what someone else entered meanwhile is never cancelled unseen. Images stay with the patient, filed
+    without a visit; a running recording must be stopped first (both in migration 019)."""
+    e = _own_open_encounter(conn, encounter_id, user)   # locks the row: nothing can be added from here
+    audit.read(conn, "patients", [e], "patient_id")
+    has = [r["what"] for r in conn.execute(
+        "SELECT 'measurements' AS what WHERE EXISTS (SELECT 1 FROM clinical_findings WHERE encounter_id = %(e)s) "
+        "UNION ALL SELECT 'a draft note' WHERE EXISTS (SELECT 1 FROM notes WHERE encounter_id = %(e)s) "
+        "UNION ALL SELECT 'a glasses or contact lens prescription' WHERE EXISTS (SELECT 1 FROM prescriptions WHERE encounter_id = %(e)s) "
+        "UNION ALL SELECT 'an imaging order' WHERE EXISTS (SELECT 1 FROM imaging_studies WHERE encounter_id = %(e)s) "
+        "UNION ALL SELECT 'images' WHERE EXISTS (SELECT 1 FROM imaging_instances JOIN imaging_studies USING (study_id) "
+        "  WHERE encounter_id = %(e)s AND status IN ('uploading', 'stored')) "
+        "UNION ALL SELECT 'a recorded conversation' WHERE EXISTS (SELECT 1 FROM ambient_sessions WHERE encounter_id = %(e)s "
+        "  AND state = 'stopped')", {"e": encounter_id}).fetchall()]
+    if set(has) - set(body.seen):
+        raise HTTPException(409, {"code": "has_content", "has": has, "message": f"This visit already has {', '.join(has)}."})
+    conn.execute("UPDATE encounters SET status = 'cancelled', cancelled_at = now(), cancelled_by = %s, cancel_reason = %s "
+                 "WHERE encounter_id = %s", (user["sub"], body.reason, encounter_id))
+    # The booking it came from is open again: the front desk checks the patient in anew, or says what became of it.
+    back = conn.execute("UPDATE appointments SET status = 'scheduled', encounter_id = NULL WHERE encounter_id = %s "
+                        "AND status = 'checked-in' RETURNING appointment_id", (encounter_id,)).fetchall()
+    return {"status": "cancelled", "appointment_reopened": bool(back)}
+
+
 @app.post("/encounters/{encounter_id}/amend", status_code=201)
 def amend(encounter_id: UUID, body: AmendIn, user=Depends(auth.require_role("provider")), conn=conn_for):
     """A signed note is never edited: a correction is added as a new, dated version by its provider."""
@@ -1141,7 +1180,8 @@ class TaskDone(BaseModel):
 def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), conn=conn_for):
     """Say what happened to a task. done / not-done close it (who, when and what stay on file); waiting (sent, booked, no
     answer yet) keeps it open with the note and a date to look again. An order, referral or prescription that was not
-    done goes back to the physicians, and so does a clinical question (an overridden alert): nobody else would tell them."""
+    done goes back to the physicians, and so does a clinical question (an overridden alert): nobody else would tell them.
+    A referral is done when its report is back, not when it was sent: a physician then gets the task to read it."""
     if (body.outcome == "waiting") != (body.check_on is not None):
         raise HTTPException(422, "check_on goes with outcome 'waiting', and only with it")
     # a day of slack: the clinic's today can be the server's yesterday; the limit stops a mistyped year hiding it for good
@@ -1159,11 +1199,13 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
                          ("done" if body.outcome == "done" else "cancelled", user["sub"], said, *key)).fetchone()
     if not t:
         raise HTTPException(409, "task not found, not yours, or already done")
-    if body.outcome == "not-done" and t["kind"] in ("order", "referral", "rx", "clinical") and t["role"] != "provider":
+    title = ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
+             {"not-done": "Not done"} if t["kind"] in ("order", "rx", "clinical") else {}).get(body.outcome)
+    if title and t["role"] != "provider":
         who = conn.execute("SELECT (SELECT full_name FROM users WHERE user_id = %s) AS closer, (SELECT u.full_name FROM encounters "
                            "e JOIN users u ON u.user_id = e.provider_id WHERE e.encounter_id = %s) AS physician",
                            (user["sub"], t["encounter_id"])).fetchone()
-        _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"Not done: {t['title']}", t["eye"], "provider",
+        _task(conn, t["patient_id"], t["encounter_id"], "clinical", f"{title}: {t['title']}", t["eye"], "provider",
               detail=f"{said} (closed by {who['closer']}" + (f"; visit of {who['physician']}" if who["physician"] else "") +
                      ")\nDecide whether the patient needs something else.")
     return t
@@ -1526,6 +1568,7 @@ def _open_encounter(conn, encounter_id):
         raise HTTPException(404, "encounter not found")
     if e["status"] in ("signed", "billed"):
         raise HTTPException(409, "encounter is signed: add an amendment instead")
+    _not_closed(e)
 
 
 # an appointment that carries no open follow-up yet

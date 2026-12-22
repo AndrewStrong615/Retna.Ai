@@ -14,6 +14,7 @@ import { Dictation, phaseOf } from "./Dictation";
 import { EncounterImaging } from "./Imaging";
 import { ActionBar, SaveState, SaveExit } from "./Actions";
 import { SignedView } from "./Signed";
+import { CancelVisit, CancelledView } from "@/components/CancelVisit";
 import { leaveAgreed, setLeaveGuard } from "@/lib/keys";
 import { useAmbient } from "@/lib/ambient/useAmbient";
 import { AMBIENT_ENABLED } from "@/lib/encounter/flag";
@@ -33,7 +34,7 @@ export function EncounterWorkspace({ id }: { id: string }) {
 
 function ConflictBanner({ w }: { w: ReturnType<typeof useEncounter> }) {
   const c = w.conflict!, diff = w.mineVsTheirs(c.working);
-  const text = c.kind === "signed" ? "This visit was signed in another window. Your unsaved edits here were not saved."
+  const text = c.kind === "signed" ? "This visit was signed or cancelled in another window. Your unsaved edits here were not saved."
     : c.kind === "source" ? "A newer AI draft replaced the one you were editing. Your edits were not saved to it."
     : c.kind === "stale_sign" ? "Nothing was signed: a newer saved version exists than the one on this screen."
     : c.kind === "remote" ? "This visit was changed in another window."
@@ -115,7 +116,8 @@ function Inner({ id }: { id: string }) {
       {w.rescued.length > 0 && <div className="banner2 warn" role="status" data-testid="rescued"><span><b>Your earlier entries were not applied to the newer draft.</b> Re-enter them if still right: {w.rescued.map((r) => `${r.field.replace(/_/g, " ")}: “${r.value ?? "(removed)"}”`).join("; ")}.</span><button onClick={() => w.setRescued([])}>Dismiss</button></div>}
       {!enc.intake_done_at && w.open && <div className="banner2 warn" role="status" data-testid="intake-banner"><span><b>Technician intake is not finished.</b> The measurements above are blank on purpose, not normal. Ask for them, or dictate them yourself.</span></div>}
       {w.open ? <>{!w.note && w.provider && <section className="sec empty-draft"><h2>Draft</h2><p className="muted" style={{ margin: 0 }}>{phase === "processing" ? "Structuring the dictation…" : ambientOn ? "Talk with the patient. When you stop the recording, the draft appears here with anything you need to check." : "Dictate or type, then press “Finish: structure note”. The draft appears here with anything you need to confirm."}</p></section>}
-        <NoteColumn w={w} /></> : <SignedView w={w} />}
+        <NoteColumn w={w} />
+        {w.provider && <CancelVisit id={id} unsaved={w.dirty || (!w.note && !!w.transcript.trim())} busy={listening || w.gen.status === "processing" || w.sign.status === "submitting"} />}</> : enc.status === "cancelled" ? <CancelledView enc={enc} /> : <SignedView w={w} />}
     </div>);
   return (
     <Shell wide right={w.open ? <>{w.note?.draft_version != null && <span>Draft v{w.note.draft_version} ·</span>}<SaveState w={w} /><SaveExit w={w} /></> : undefined} crumb={<><a href={link("/worklist")}>Today</a><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b><span aria-hidden="true">›</span><span>Visit note</span></>}>

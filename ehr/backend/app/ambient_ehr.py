@@ -119,7 +119,7 @@ def _encounter(conn, encounter_id, user, lock: bool):
 
 def _open(e):
     if e["status"] not in ("queued", "in-progress"):
-        raise _err(409, "encounter_signed", "this visit is signed: its ambient sessions are closed")
+        raise _err(409, "encounter_signed", "this visit is signed or cancelled: its ambient sessions are closed")
 
 
 def _session(conn, sid, user, lock: bool):
@@ -404,8 +404,13 @@ def _end(conn, e, row, user, state: str):
                        "ended_at = coalesce(ended_at, now()), end_reason = %s WHERE session_id = %s RETURNING *",
                        (state, state, row["session_id"])).fetchone()
     _forget(row["session_id"])
+    _event(conn, row, "discarded" if state == "discarded" else "consent_withdrawn", drafts_erased=_erase_drafts(conn, e, row, state))
+    return row
+
+
+def _erase_drafts(conn, e, row, state: str) -> int:
     erased = 0
-    if e["status"] in ("queued", "in-progress"):
+    if e["status"] in ("queued", "in-progress", "cancelled"):
         empty = scribe.ScribeResult(findings=scribe.Exam(), billing=scribe.Billing(
             visit_code=scribe.Code(code="", description="", modifiers=[]), procedures=[], diagnostics=[], icd10_codes=[],
             ncci_flags=[])).model_dump()
@@ -415,8 +420,7 @@ def _end(conn, e, row, user, state: str):
             if conn.execute("SELECT ambient_redact_draft(%s, %s, %s) AS ok",
                             (row["encounter_id"], f["note_version"], Jsonb(content))).fetchone()["ok"]:
                 erased += 1
-    _event(conn, row, "discarded" if state == "discarded" else "consent_withdrawn", drafts_erased=erased)
-    return row
+    return erased
 
 
 @router.post("/sessions/{session_id}/discard")
@@ -432,8 +436,12 @@ def withdraw(session_id: UUID, body: ActionBody | None = None, user=Depends(prov
     e, row = _session(conn, session_id, user, lock=True)
     if row["state"] == "withdrawn":
         return _view(conn, row)
+    if row["state"] == "closed" and e["status"] not in ("signed", "billed"):   # cancelled or expired, never signed: its draft goes too
+        erased = _erase_drafts(conn, e, row, "withdrawn")
+        _event(conn, row, "consent_withdrawn_after_close", end_reason=row["end_reason"], drafts_erased=erased)
+        return {**_view(conn, row), "note_changed": erased > 0}
     if row["state"] == "closed":
-        # signed (or expired): the transcript is already gone; a signed note is a legal record and is not changed here
+        # signed: the transcript is already gone; a signed note is a legal record and is not changed here
         _event(conn, row, "consent_withdrawn_after_close", end_reason=row["end_reason"])
         return {**_view(conn, row), "note_changed": False}
     return _view(conn, _end(conn, e, row, user, "withdrawn"))

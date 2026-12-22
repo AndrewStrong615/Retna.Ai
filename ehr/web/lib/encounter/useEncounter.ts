@@ -155,7 +155,7 @@ export function useEncounter(id: string) {
             setNotice("The server did not accept some confirmations for the current text. Please confirm those items again."); continue; }
           if (e.code === "revision_conflict") { setConflict({ kind: "revision", working: e.working, current: e.current_revision }); setStatus("conflict"); return false; }
           if (e.code === "source_draft_changed") { setConflict({ kind: "source", working: e.working, latestSource: e.latest_source_draft_version }); setStatus("conflict"); return false; }
-          if (e.code === "already_signed") { setConflict({ kind: "signed" }); setStatus("conflict"); return false; }
+          if (e.code === "already_signed" || e.code === "visit_cancelled") { setConflict({ kind: "signed" }); setStatus("conflict"); return false; }
           if (e.code === "unavailable") { setMode("off"); modeRef.current = "off"; setStatus("none"); return false; }
           setStatus("failed"); setSyncError({ message: e.message + (e.problems?.length ? " " + e.problems.join("; ") : ""), retryable: false }); return false;
         }
@@ -244,7 +244,7 @@ export function useEncounter(id: string) {
       try {
         const b = await dr.getDraft(id, true);
         if (!alive.current || saving.current || conflictRef.current) return;
-        if (b.encounter_status === "signed" || b.encounter_status === "billed") setConflict({ kind: "signed" });
+        if (["signed", "billed", "cancelled"].includes(b.encounter_status)) setConflict({ kind: "signed" });
         else if (b.latest_source_draft_version != null && noteRef.current?.draft_version != null && b.latest_source_draft_version > noteRef.current.draft_version) { setConflict({ kind: "source", working: b.working, latestSource: b.latest_source_draft_version }); setStatus("conflict"); }
         else if (b.working && b.working.revision > revisionRef.current) { setConflict({ kind: "remote", working: b.working, current: b.working.revision }); setStatus("conflict"); }
       } catch { /* a poll that fails says nothing */ }
@@ -409,7 +409,7 @@ export function useEncounter(id: string) {
       if (!alive.current) return;
       const e = dr.toError(x), d = x?.detail, problems: string[] | undefined = d?.problems;
       if (e.code === "working_revision_stale") { setConflict({ kind: "stale_sign", working: e.working, current: e.current_revision }); setStatus("conflict"); setSign({ status: "stale", message: "This visit has a newer saved version than the one on this screen." }); }
-      else if (e.code === "already_signed" || (x?.status === 409 && /already|not open|signed/i.test(String(d))) ) { setSign({ status: "failed", message: "This visit is no longer open for signing (it may have been signed elsewhere). Reload to see its current state." }); }
+      else if (e.code === "already_signed" || (x?.status === 409 && /already|not open|signed|cancelled/i.test(String(d))) ) { setSign({ status: "failed", message: "This visit is no longer open for signing (it may have been signed or cancelled elsewhere). Reload to see its current state." }); }
       else if (x?.status === 409 && /not the latest/.test(problems?.join(" ") ?? "")) setSign({ status: "stale", message: problems!.join("; ") });
       else if (x?.status === 409 || x?.status === 422) {
         const ps = problems ?? [errText(x)];

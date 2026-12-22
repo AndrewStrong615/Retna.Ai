@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, link, qs, role } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
+import { CLOSED } from "@/components/CancelVisit";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks, when } from "@/components/Imaging";
 
 export default function Viewer() {
@@ -62,7 +63,7 @@ export default function Viewer() {
         : s.read_status === "resolved_no_images" ? <span key="r"><ReadPill s={s} /> {s.no_images_reason} ({s.reviewed_by_name ?? "provider"}, {when(s.reviewed_at)})</span>
           : <span className="chip warn">not read</span>],
   ];
-  const signed = s.encounter_status === "signed" || s.encounter_status === "billed";
+  const signed = CLOSED.includes(s.encounter_status);
   const stored = s.instances.filter((i: any) => i.status === "stored").length;
   const open = role() === "provider" && !signed && (s.read_status === "none" || s.read_status === "outdated");
   const canRead = open && stored > 0;
