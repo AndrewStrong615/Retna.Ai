@@ -2,38 +2,45 @@
 // Today's unread scans inside the signing window: each picture with the words the physician already said about it, and ONE press, "These are my
 // reads", for all of them. Nothing is a read before that press, and it takes only words that stand here in full beside a picture that is really on
 // the screen. Words from the exam, or whose eye is not sure, are chosen with a press of their own: a flat macula at the slit lamp is not what the
-// scan showed. For scans nobody spoke about, one button chooses the exam findings of all of them, and says so. A scan without words is one line.
+// scan showed. What was chosen that way is also saved by Sign, which then says so. A scan without words is one line, and so is one of both eyes whose
+// words are not certain: one sentence would close it for the other eye too.
 // The list is the one the window opened with: a scan that is read keeps its place, and one whose words or pictures change meanwhile is not
 // taken any more, so nothing moves or changes under a finger. What it shows and saves is the page's own list (components/ScanReads.tsx useReads).
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { link } from "@/lib/api";
-import { readHere, useReads, type ReadsProps } from "@/components/ScanReads";
+import { chosenReads, readHere, SCANS_CHANGED, useReads, type ReadsProps } from "@/components/ScanReads";
 import { EyeTag, ImageTile, KINDS, studyDate } from "@/components/Imaging";
 
 export function SignScans(props: ReadsProps) {
   const { stale, studies } = props, { rows, Lost, msg, busy, save, urls, get, saw } = useReads(props, true);
-  const [atFirst] = useState(() => rows.map((r) => ({ r, options: r.text.trim() ? [] : r.chips.filter((c) => c.from !== "You typed"), prior: r.pairs.length === 1 ? r.pairs[0].prior : null,
+  const [atFirst] = useState(() => rows.map((r) => ({ r, options: r.text.trim() || r.eye === "OU" ? [] : r.chips.filter((c) => c.from !== "You typed"), prior: r.pairs.length === 1 ? r.pairs[0].prior : null,
     from: (r.k.text === undefined || r.gone ? r.o.from : r.k.from) || "You typed this" })));
   const [out, setOut] = useState<string[]>([]), [choice, setChoice] = useState<Record<string, string>>({});
-  if (!atFirst.length) return null;
   const list = atFirst.map(({ r: was, options, prior, from }) => {
     const live = rows.find((x) => x.key === was.key), r = live ?? was, words = options.length ? choice[r.key] ?? "" : was.text, now = studies.find((s: any) => s.study_id === r.key);
     const changed = !!live && (live.moved || (options.length ? !!words && !live.chips.some((c) => c.text === words) : live.text !== was.text));
-    return { ...r, one: was.one, options, prior, from, words, changed, gone: !live, read: !live && (readHere(r.key) || now?.read_status === "current" && now.interpretation === words.trim()),
+    return { ...r, options, prior, from, words, changed, gone: !live, read: !live && (readHere(r.key) || now?.read_status === "current" && now.interpretation === words.trim()),
       can: !!live && !changed && !r.viewer && !!words.trim(), left: out.includes(r.key), none: !options.length && !words.trim() };
   });
   const mine = list.filter((r) => r.can && !r.left), ready = mine.filter((r) => r.shown), open = list.filter((r) => !r.gone).length, wait = ready.length < mine.length, off = busy || !mine.length || wait;
-  const exam = list.filter((r) => r.one), chosen = exam.every((r) => choice[r.key] === r.one!.text);
+  const chosen = ready.filter((r) => r.options.length), take = (these: typeof ready) => save(these.map((r) => ({ ...r, text: r.words })));
+  useEffect(() => {
+    const was = chosenReads.n; chosenReads.n = chosen.length;
+    chosenReads.save = async () => { await take(chosen); return chosen.every((r) => readHere(r.key)); };
+    if (was !== chosenReads.n) window.dispatchEvent(new Event(SCANS_CHANGED));
+  });
+  useEffect(() => () => { chosenReads.n = 0; }, []);
+  if (!atFirst.length) return null;
   return (
     <div className="signscans" data-testid="sign-scans">
       {list.map((r) => {
         const before = r.prior?.all.filter((s: any) => s.read_status === "current" && s.interpretation).map((s: any) => s.interpretation).join(" ");
         const head = <header><EyeTag eye={r.eye} /> <b>{KINDS[r.kind] ?? r.kind}</b> <a href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer" aria-label={`Open large: ${r.name}`}>Open large</a></header>;
         const row = { "data-testid": "sign-scan", "data-study": r.key, "aria-label": r.name };
-        if (r.none) return <article key={r.key} className="signscan none" {...row} data-need="words">{head}<p className="muted sm">{stale ? "The words for this scan are not ready." : "Nothing was said about this scan."} It stays unread.</p></article>;
+        if (r.none) return <article key={r.key} className="signscan none" {...row} data-need="words">{head}<p className="muted sm">{stale ? "The words for this scan are not ready." : r.eye === "OU" ? "This scan shows both eyes: open it, or read it on the page." : "Nothing was said about this scan."} It stays unread.</p></article>;
         return (
           <article key={r.key} className={"signscan" + (r.left ? " left" : "")} {...row} data-need={r.gone ? "read" : r.options.length && !r.words ? "choice" : r.can ? "press" : "words"}>
-            <div className="pics">{r.imgs.map((i: any) => <ImageTile key={i.instance_id} i={i} urls={urls} get={get} lean onShown={(ok) => saw(i.instance_id, ok)} />)}</div>
+            <div className="pics">{r.imgs.map((i: any) => <div key={i.instance_id}>{i.laterality !== r.eye && <EyeTag eye={i.laterality} />}<ImageTile i={i} urls={urls} get={get} lean onShown={(ok) => saw(i.instance_id, ok)} /></div>)}</div>
             <div className="what">
               {head}
               {before && <p className="muted sm">Last time, {studyDate(r.prior!.s)}: {before}</p>}
@@ -48,13 +55,12 @@ export function SignScans(props: ReadsProps) {
               {r.k.refused && !r.gone && <p className="bad sm" role="alert">{r.k.refused}</p>}
             </div>
           </article>); })}
-      {Lost}
       {list.some((r) => !r.none) && <div className="allreads">
-        {exam.length > 1 && <button aria-pressed={chosen} disabled={busy} data-testid="use-exam" onClick={(e) => { if (e.detail < 2) setChoice((x) => { const y = { ...x }; for (const r of exam) if (chosen) delete y[r.key]; else y[r.key] = r.one!.text; return y; }); }}>Use my exam findings for {exam.length} scans</button>}
         {/* aria-disabled and not disabled: the button keeps the focus, so Escape and Tab go on working in the window */}
-        <button aria-disabled={off} data-testid="save-reads-here" onClick={(e) => { if (e.detail < 2 && !off) void save(ready.map((r) => ({ ...r, text: r.words }))); }}>
+        <button aria-disabled={off} data-testid="save-reads-here" onClick={(e) => { if (e.detail < 2 && !off) void take(ready); }}>
           {busy ? "Saving…" : !open ? "All read" : mine.length && mine.length < open ? `These are my reads (${mine.length} of ${open})` : "These are my reads"}</button>
         <span className="muted sm" role="status">{msg && <b className="ok">{msg} </b>}{wait ? mine.some((r) => r.broken) ? "A picture could not be loaded: leave that scan out, or open it. " : "Pictures are still loading. " : ""}{open > 0 && "What is not read stays on your Tasks."}</span>
       </div>}
+      {Lost}
     </div>);
 }

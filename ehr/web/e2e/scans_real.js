@@ -327,18 +327,34 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   check(!reads(four)[wN] && !reads(four)[wR], 'and the scans without an answer are still unread');
   for (const x of [wN, wR]) await api(`/imaging/${x}`, { method: 'PUT', token: prov, body: { interpretation: 'normal', image_revision: (await api(`/imaging/${x}`, { token: prov })).image_revision } });
 
-  // nobody says a word about the scans: one button chooses the exam finding of each, and only then can they be read
-  const E21 = await visit(), xR = await scan('oct_macula', 'OD', E21), xL = await scan('oct_macula', 'OS', E21);
+  // words chosen in the window are saved by Sign too, which says how many; a scan of both eyes is one line, never closed with one eye's words
+  const E21 = await visit(), xR = await scan('oct_macula', 'OD', E21), xL = await scan('oct_macula', 'OS', E21), xU = await scan('fundus_photo', 'OU', E21), three = [xR, xL, xU];
   await page.goto(`${WEB}/visit?id=${E21}`); await pictures(page, xL);
   await dictate(page, 'Macula OD drusen. Macula OS trace fluid. OCT macula done today both eyes. Assessment: wet AMD OS. Plan: return in 4 weeks.');
   for (const c of await page.locator('[data-testid=review-item][data-open=true] [data-testid=confirm-item]').all()) await c.click();
-  await openSign(); const exam = page.getByTestId('use-exam');
-  check(await readAll.isDisabled() && await sign.locator('[aria-pressed=true]').count() === 0 && await exam.innerText() === 'Use my exam findings for 2 scans', 'exam findings are never chosen by themselves: a button says what it does');
-  await exam.click(); check(await sign.locator('button.offer[aria-pressed=true]').count() === 2, 'one press chooses both');
-  await exam.click(); check(await readAll.isDisabled(), 'pressed again, both are taken back');
-  await exam.click(); await page.locator('[data-testid=save-reads-here]:not([aria-disabled=true])').click(); await page.waitForFunction(() => document.querySelectorAll('[data-testid=sign-scan][data-need=read]').length === 2);
-  check(/drusen/.test(reads([xR])[xR]) && /trace fluid/.test(reads([xL])[xL]), 'each scan has the finding of its own eye');
-  await page.keyboard.press('Escape'); await sign.waitFor({ state: 'detached' });
+  await openSign(); const signIt = page.getByTestId('confirm-sign');
+  check(await readAll.isDisabled() && await sign.locator('[data-testid=sign-scan] [aria-pressed=true]').count() === 0 && !/read/.test(await signIt.innerText()), 'exam findings are never chosen by themselves');
+  check(await row1(xU).getAttribute('data-need') === 'words' && /shows both eyes/.test(await row1(xU).innerText()) && await row1(xU).locator('button').count() === 0, 'a scan of both eyes is read on the page');
+  await row1(xR).locator('button.offer').first().click(); await row1(xL).locator('button.offer').first().click();
+  await signIt.getByText('Sign and save 2 reads').waitFor(); check(Object.keys(reads(three)).length === 0, 'Sign says what it will save, and nothing is saved yet');
+  // one of them is refused: nothing is signed
+  await page.route(`**/api/imaging/${xL}`, (x) => x.request().method() === 'PUT' ? x.fulfill({ status: 409, contentType: 'application/json', body: '{"detail":"refused for the test"}' }) : x.continue());
+  await signIt.click(); await row1(xL).getByText('refused for the test').waitFor(); await page.locator('[data-testid=confirm-sign]:not([disabled])').waitFor(); await page.waitForTimeout(400);
+  check(await sign.isVisible() && /drusen/.test(reads(three)[xR]) && !reads(three)[xL] && sql(`SELECT status FROM encounters WHERE encounter_id = ${lit(E21)}`)[0].status !== 'signed', 'a read that is refused stops the signature and says so');
+  // the window is closed while Sign saves a read: that press is over
+  await page.unroute(`**/api/imaging/${xL}`); let go2; const wait2 = new Promise((ok) => { go2 = ok; });
+  await page.route(`**/api/imaging/${xL}`, async (x) => { if (x.request().method() === 'PUT') await wait2; await x.continue().catch(() => {}); });
+  await signIt.getByText('Sign and save 1 read').waitFor(); await signIt.click(); await readAll.getByText('Saving').waitFor(); await page.keyboard.press('Escape'); await sign.waitFor({ state: 'detached' }); go2();
+  await page.waitForTimeout(1500); await page.unroute(`**/api/imaging/${xL}`);
+  check(/trace fluid/.test(reads(three)[xL]) && sql(`SELECT status FROM encounters WHERE encounter_id = ${lit(E21)}`)[0].status !== 'signed', 'closed meanwhile: the read is saved, the note is not signed');
+  // a medication list that comes late brings buttons under a finger that is already on its way: that press does nothing, the next one does
+  await page.route('**/medication-list', async (x) => { await new Promise((ok) => setTimeout(ok, 900)); await x.continue(); });
+  await page.locator('[data-testid=review-sign]:not([disabled])').click(); await sign.waitFor(); await page.getByTestId('scan-hint').waitFor(); const wordsBtn = page.getByTestId('sum-words');
+  await wordsBtn.evaluate((x) => x.click()); const early = await wordsBtn.getAttribute('aria-expanded'); await page.waitForTimeout(800); await wordsBtn.click();
+  check(early === 'false' && await wordsBtn.getAttribute('aria-expanded') === 'true', 'a press in the moment the questions appear does nothing');
+  await page.unroute('**/medication-list'); await signIt.click(); await page.waitForSelector('[data-testid=action-signed]');
+  check(!reads(three)[xU], 'the scan of both eyes stays unread');
+  await api(`/imaging/${xU}`, { method: 'PUT', token: prov, body: { interpretation: 'normal', image_revision: (await api(`/imaging/${xU}`, { token: prov })).image_revision } });
   }
 
   // ---- 3c. one study with a picture of each eye: every picture says its eye, beside the last picture of that eye
@@ -384,7 +400,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await card(slow, hL).getByText('not known whether this read was saved').waitFor();
   await slow.waitForFunction(() => !document.querySelector('[data-testid=save-reads]').disabled);
   check(await box(slow, hL).inputValue() === 'typed read', 'no answer at all: the page says so, the words stay and it can be pressed again');
-  check(oldR && sql(`SELECT count(*) AS n FROM imaging_reads r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = ${lit(P)}`)[0].n === 18, 'reads recorded in all: 3 + 2 + 2 + 1 + 2 + 1 + 1, and 6 in the signing window, none by itself');
+  check(oldR && sql(`SELECT count(*) AS n FROM imaging_reads r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = ${lit(P)}`)[0].n === 19, 'reads recorded in all: 3 + 2 + 2 + 1 + 2 + 1 + 1, and 7 in the signing window, none by itself');
   console.log(`\n${count} checks passed`);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });

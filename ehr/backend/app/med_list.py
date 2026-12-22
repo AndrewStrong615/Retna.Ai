@@ -321,30 +321,46 @@ def questions(active: list[dict], changed: list[dict], text: str | None, meds: l
     return list(out.values())
 
 
-# "Stop moxifloxacin.", "Discontinue the ketorolac drops right eye today.": besides the drug, only these words. Everything else (when, if, perhaps, a dose, a wish) is a question of its own.
-_PLAIN_STOP = re.compile(r"\W*(?:plan\W+)?(?:stop|discontinue|d/?c)\b(?:\W+(?:the|her|his|their|and|eye|drops?|ointment|today|now|od|os|(?:in )?(?:the )?(?:right|left)(?: eye)?))*\W*", re.I)
-_GOES_ON = re.compile(r"\W*(?:return|rtc|follow|start|stop|discontinue|begin|continue|taper|see|recheck|repeat|order|refer|schedule|inject\w*|oct|artificial|warm|lid)\b(?!\W+(?:it|them|that|this|both|these|those)\b)", re.I)
+# Whole sentences a plan may be made of when several stops share one press. "~" stands for the name of a drug. Everything else, wherever it stands in the
+# plan (a time, a condition, a heading, a question, a wish), may qualify a stop: "One more week of the drops. Stop ketorolac." Then each line is asked alone.
+_EYE = r"(?: (?:in )?(?:the )?(?:od|os|ou|(?:right|left|both) eyes?))?"
+_N = r"(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|twelve)"
+_OFTEN = rf"(?:(?:{_N} times|once|twice)(?: a day| daily)?|daily|every {_N} hours|(?:every )?(?:night|morning)|nightly|at (?:bedtime|night)|[bq]\.?i\.?d|t\.?i\.?d|as needed)"
+_DOSE = rf"(?: drops?)?{_EYE}(?: {_OFTEN})?{_EYE}(?: for {_N} (?:day|week|month)s?)?"
+_STOP = re.compile(rf"(?:stop|discontinue|d/c|dc)(?: the| her| his| their)? ~(?: and(?: the)? ~)?(?: (?:eye )?drops?)?{_EYE}(?: today| now)?{_EYE}")
+_TAPER = re.compile(rf"taper(?: off)?(?: the)? ~(?: off)?{_DOSE}(?: then {_OFTEN}(?: for {_N} (?:day|week|month)s?)?)*(?: then stop)?")
+_START = re.compile(rf"(?:start|begin|continue) ~{_DOSE}")
+_RETURN = re.compile(rf"(?:return|rtc|follow up|recheck|see (?:her|him|them)(?: back)?)(?: visit)?(?: in)? {_N}(?: (?:to|or) {_N})? (?:day|week|month)s?"
+                     r"(?: for(?: (?:an?|the|and|with|oct|iop|pressure|check|dilated|exam|visual|fields?|macula|optic nerve|refraction|injection|post op|visit|od|os|ou|right|left|both|eyes?))+)?")
 
 
-def stops_today(q: dict, active: list[dict], meds: list, text: str | None) -> bool:
-    """May this question be answered together with others in one press ("Take ... off the list")? Only a plain stop of a line for one eye, in the plan's own
-    words, which nothing else in the plan qualifies; or a taper that is prescribed anew in this note for the same drug and eye, so that the drug stays on the list."""
-    row, plan, spoken = q["row"], text or "", q["why"].removeprefix("The plan: ").strip("\u201c\u201d")
-    if "ask" in q or row["eye"] not in ("OD", "OS"):
+def stops_today(q: dict, active: list[dict], meds: list, plan: str | None, assessment: str | None = None) -> bool:
+    """May this question be answered together with others in one press ("Take ... off the list")? Only a line for one eye that the plan stops today, or a
+    taper prescribed anew in this note for the same drug and eye; and only if every sentence of the plan is one of the few whole wordings above."""
+    row, spoken = q["row"], q["why"].removeprefix("The plan: ").strip("\u201c\u201d")
+    if "ask" in q or row["eye"] not in ("OD", "OS") or "?" in (plan or "") or re.search(r"\b(?:drops?|until|stop\w*)\b", assessment or "", re.I) or drugs(row["name"]) & _words(assessment or "", _RELATED):
         return False
-    if re.match(r"\W*(?:plan\W+)?taper\b", spoken, re.I):
-        kept = {r["med_id"] for r in same(active, meds)}
-        return row["med_id"] not in kept and any(drugs(row["name"]) == drugs(_get(m, "name")) and _get(m, "eye") == row["eye"] for m in meds)
-    rest = spoken.lower()
-    for word in sorted({w for r in active for w in [*re.findall(r"[a-z][a-z-]+", r["name"].lower()), *(b for b in _RELATED if drugs(b) & drugs(r["name"]))]}, key=len, reverse=True):
-        rest = re.sub(rf"\b{re.escape(word)}\b", " ", rest)
-    if not _PLAIN_STOP.fullmatch(re.sub(r"\b\d*\.?\d+\s?%", " ", rest)) or not sr.sides(spoken) <= {row["eye"]}:
-        return False
-    parts = [plan[a:b] for a, b in sr.sentences(plan)]
-    at = [i for i, x in enumerate(parts) if spoken in x]
-    if len(at) != 1 or any(drugs(row["name"]) & _words(x, _RELATED) for i, x in enumerate(parts) if i != at[0]):
-        return False                                     # the drug is spoken of twice: "Stop timolol. Refill timolol."
-    return at[0] + 1 == len(parts) or bool(_GOES_ON.match(parts[at[0] + 1]))      # not "Do that once the bottle is empty.", "Actually no."
+    known = {re.sub(r"\W*\b\d.*", "", n).strip() for n in [*(r["name"].lower() for r in active), *(_get(m, "name").lower() for m in meds)]}
+    known |= {w for n in known for w in [n.split(" ")[0]] if len(w) > 4 and w != "artificial"} | {b for b in _RELATED if any(drugs(b) & drugs(n) for n in known)} | {"artificial tears"}
+    names = re.compile(r"\b(?:" + "|".join(re.escape(n) for n in sorted(known - {""}, key=len, reverse=True)) + r")\b(?: \d*\.?\d+ ?%)?")
+
+    def plain(t):
+        return " ".join(re.sub(r"(?<!\S)plan:", " ", re.sub(r"[,;:]|\.(?!\w)|(?<=[a-z])-(?=[a-z])", lambda m: ":" if m[0] == ":" else " ", names.sub("~", t.lower()))).replace(":", " ").split())
+    at = []
+    for a, b in sr.sentences(plan or ""):
+        t = plan[a:b]
+        w = plain(t)
+        if re.search(r":\W*$", t) and w or w and not any(rx.fullmatch(w) for rx in (_STOP, _TAPER, _START, _RETURN)):
+            return False
+        if w:
+            at.append((w, spoken in t, bool(drugs(row["name"]) & _words(t, _RELATED)), t))
+    mine = [x for x in at if x[1]]
+    if len(mine) != 1 or sum(x[2] for x in at) != 1 or any(_RETURN.fullmatch(x[0]) for x in at[:at.index(mine[0])]) or not sr.sides(mine[0][3]) <= {row["eye"]}:
+        return False                                     # spoken of twice ("Stop timolol. Refill timolol."), for the other eye, or after "Return in 1 week."
+    if _STOP.fullmatch(mine[0][0]):
+        return True
+    return bool(_TAPER.fullmatch(mine[0][0])) and row["med_id"] not in {r["med_id"] for r in same(active, meds)} and any(
+        drugs(row["name"]) == drugs(_get(m, "name")) and _get(m, "eye") == row["eye"] for m in meds)
 
 
 def rx_title(line, failed=False) -> str:

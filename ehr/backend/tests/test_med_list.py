@@ -253,6 +253,12 @@ def test_the_window_asks_in_one_line_and_the_task_keeps_the_directions(env, h):
     ("Stop the evening dose of moxifloxacin.", None, False), ("Stop moxifloxacin or ketorolac.", None, False), ("Stop moxifloxacin left eye.", None, False),
     ("Stop moxifloxacin. Do that once the bottle is empty.", None, False), ("Stop moxifloxacin. Actually no, stay on it.", None, False), ("Stop moxifloxacin. Return in 4 weeks.", None, True),
     ("Refill moxifloxacin. Stop moxifloxacin if it burns.", M("moxifloxacin 0.5%", "OD", "qid"), False), ("Taper moxifloxacin, then stop.", M("ofloxacin", "OD", "qid"), False),
+    # and each of these before a second one: what stands BEFORE the stop, or two sentences after it, counts too
+    ("One more week of the drops. Stop moxifloxacin. Return in 4 weeks.", None, False), ("In one week:\nStop moxifloxacin.", None, False), ("If the pressure is below 15 next time:\nStop moxifloxacin.", None, False),
+    ("Do not:\nStop moxifloxacin.", None, False), ("Once cardiology agrees. Stop moxifloxacin.", None, False), ("Stop moxifloxacin. Continue until Friday.", None, False), ("Stop moxifloxacin. Start Monday.", None, False),
+    ("Stop moxifloxacin. Return in 1 week. Keep using both until then.", None, False), ("Stop moxifloxacin?", None, False), ("Return in 1 week. Stop moxifloxacin.", None, False), ("Stop moxifloxacin. Stop when the bottle is empty.", None, False),
+    ("Taper moxifloxacin off after Friday.", M("moxifloxacin 0.5%", "OD", "bid"), False), ("Taper moxifloxacin off once the bottle is empty.", M("moxifloxacin 0.5%", "OD", "bid"), False),
+    ("Plan: Stop moxifloxacin right eye today. Start ofloxacin twice a day right eye for one week. Return in 4 weeks for pressure check.", M("ofloxacin", "OD", "twice a day for one week"), True),
     ("Start ofloxacin right eye.", M("ofloxacin", "OD", "four times a day"), None)])
 def test_only_a_stop_that_holds_today_joins_the_one_press_for_all(plan, med, together):
     old, meds = [row("moxifloxacin 0.5%", "OD", "qid")], [med] if med else []

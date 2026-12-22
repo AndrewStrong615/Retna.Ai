@@ -8,7 +8,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { api, errText, link } from "@/lib/api";
 import { askBeforeLeaving, leaveAgreed } from "@/lib/keys";
-import { inOrder, lastTime, offer, quick, type ScanWords } from "@/lib/encounter/scans";
+import { inOrder, lastTime, offer, type ScanWords } from "@/lib/encounter/scans";
 import { useReturn } from "@/lib/useReturn";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, useLinks } from "@/components/Imaging";
 import "./scans.css";
@@ -35,6 +35,8 @@ let saving = false;
 export const unreadScans = new Map<string, number>();       // visit -> its scans nobody has read, for the signing window
 export const openReads = new Map<string, ReadsProps>();     // visit -> what the page's list of unread scans was drawn from, for the same window (encounter/SignScans.tsx)
 export const readHere = (id: string) => done.has(id);
+/** The words pressed by hand in the signing window and not saved yet: Sign, which says how many, saves them first (encounter/Actions.tsx). save = are all of them on file? */
+export const chosenReads = { n: 0, save: async () => true };
 // Typed words that are not saved, or a save still on its way: every way off the page asks first, also while the panel is closed.
 const typed = (k: Kept) => k.text !== undefined && k.from === undefined && !!k.text.trim();
 const own = (k: Kept) => (typed(k) ? k.text : k.was);        // also what a button has replaced
@@ -72,8 +74,7 @@ export function useScanWords(encounterId: string, on: boolean, again?: unknown) 
 
 export type ReadsProps = { words: Scans; studies: any[]; encounterId: string; live?: Record<string, any>; treated?: string[]; reload: () => Promise<unknown>; late?: boolean; stale?: string };
 /** The unread scans with their words, and the one save for all of them: the page (ScanReads) and the signing window (encounter/SignScans.tsx) show the same.
- *  stale = why the dictated words are not those of the note on the screen right now ("" = they are): then only what the physician typed may be saved.
- *  signing = the window: `one` is what its button "Use my exam findings" would choose for a scan (scans.ts quick). */
+ *  stale = why the dictated words are not those of the note on the screen right now ("" = they are): then only what the physician typed may be saved. */
 export function useReads({ words, studies, encounterId, live, treated, reload, stale }: ReadsProps, signing = false) {
   const { urls, get } = useLinks();
   const [, redraw] = useReducer((n: number) => n + 1, 0);
@@ -91,7 +92,7 @@ export function useReads({ words, studies, encounterId, live, treated, reload, s
       const text = gone ? o.text : k.text ?? o.text;
       if (signing && !first.current.has(r.study_id)) first.current.set(r.study_id, r.study.image_revision);
       const eyes = [...new Set<string>(imgs.map((i: any) => i.laterality))].sort();
-      return { ...r, beside, chips, one: signing && !stale && !text.trim() ? quick(r, o) : null, key: r.study_id, name: `${kind(r.kind)} ${r.eye}`, o, k, imgs, gone, text, now: r.study.image_revision,
+      return { ...r, beside, chips, key: r.study_id, name: `${kind(r.kind)} ${r.eye}`, o, k, imgs, gone, text, now: r.study.image_revision,
         pairs: eyes.map((eye) => ({ eye, imgs: imgs.filter((i: any) => i.laterality === eye), prior: lastTime<any>(studies, r.study, eye, words.date_of_service) })),
         more: ["failed", "uploading"].map((st) => [st, r.study.instances.filter((i: any) => i.status === st).length] as const).filter(([, n]) => n),
         viewer: imgs.some((i: any) => urls[i.instance_id] && !urls[i.instance_id].error && !urls[i.instance_id].view_url),
