@@ -11,7 +11,7 @@ const ASKED = ["order", "referral", "rx", "clinical"];   // a physician must hea
 // A referral ends when its report is back (a physician then gets the task to read it), not when it was sent: that is Waiting.
 type Words = Record<"button" | "ask" | "hint" | "saved" | "save", Record<How, string>>;
 const REF: Words = {
-  button: { done: "Report back", waiting: "Waiting", "not-done": "No report" },
+  button: { done: "Report is back", waiting: "Waiting", "not-done": "No report" },
   ask: { done: "Who sent the report, and where is it?", waiting: "What are you waiting for?", "not-done": "Why will no report come?" },
   hint: { done: "e.g. Dr. Lee, faxed today, in the scan folder", waiting: "e.g. sent to Dr. Lee, visit on the 14th", "not-done": "e.g. patient declined, or did not go" },
   saved: { done: "Closed. The physicians have a task to read the report.", waiting: "Kept here until the day you chose.", "not-done": "Closed. The physicians have a task about it." },

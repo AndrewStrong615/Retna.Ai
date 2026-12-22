@@ -50,8 +50,8 @@ async function login(email) {   // secret read from the test database: another s
     await page.waitForURL(/schedule/);
     await page.goto(WEB + '/tasks');
     const row = page.locator('.li', { hasText: last }).filter({ hasText: 'retina' });
-    await row.getByRole('button', { name: /^Report back…/ }).click();
-    await row.getByRole('button', { name: 'Report is back' }).click();
+    await row.getByRole('button', { name: /^Report is back…/ }).click();
+    await row.getByRole('button', { name: 'Report is back', exact: true }).click();
     check(state().status === 'open', 'nothing written: the referral is not closed');
 
     await row.getByRole('button', { name: /^Waiting…/ }).click();
@@ -66,9 +66,9 @@ async function login(email) {   // secret read from the test database: another s
     check(state().status === 'open' && state().due_on && state().detail.includes('Faxed to Dr. Lee'), 'sent: still open, with a date to check again');
 
     check((await api('/patients/' + p.patient_id, prov)).tasks.some((t) => t.detail?.includes('Faxed to Dr. Lee')), "the wait is in the physicians' chart");
-    await row.getByRole('button', { name: /^Report back…/ }).click();
+    await row.getByRole('button', { name: /^Report is back…/ }).click();
     await row.getByLabel('Who sent the report, and where is it?').fill('Dr. Lee, in the scan folder');
-    await row.getByRole('button', { name: 'Report is back' }).click();
+    await row.getByRole('button', { name: 'Report is back', exact: true }).click();
     await row.waitFor({ state: 'detached' });
     check(state().status === 'done', 'the report is back: the referral is closed');
     const other = page.locator('.li', { hasText: last }).filter({ hasText: 'cornea' });
