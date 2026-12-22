@@ -158,7 +158,7 @@ def lungs(text: str) -> str:
 
 def _covered(said: str, chart: list[dict]) -> bool:
     """Does the chart already warn about every drug that this allergy would? Tobramycin on the chart does not cover "allergic to Tobradex"."""
-    hits = {said, *(d for d in _DRUGS if cds._matches_allergy(d, said))}
+    hits = {*([] if said in cds.ALLERGY_CLASSES else [said]), *(d for d in _DRUGS if cds._matches_allergy(d, said))}
     return all(any(cds._matches_allergy(d, a["substance"]) for a in chart) for d in hits)
 
 

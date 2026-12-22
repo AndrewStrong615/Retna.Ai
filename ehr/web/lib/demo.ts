@@ -311,7 +311,7 @@ function alerts(pid: string, db: Db, meds: Row[]) {
   for (const m of meds) {
     const d = m.name.toLowerCase();
     for (const a of al) {
-      const s = a.substance.toLowerCase();
+      const s = a.substance.toLowerCase().replace(/\bpcn\b/, "penicillin").replace("sulph", "sulf");
       if (d.includes(s) || Object.entries(CLASSES).some(([c, frags]) => (s.startsWith(c) || s.includes(c)) && frags.some((f) => d.includes(f))))
         out.push({ id: `cds:allergy:${d}`, severity: "stop", message: `${m.name}: documented allergy to ${a.substance}${a.reaction ? ` (${a.reaction})` : ""}`, source: `allergy list; ${RULES}` });
     }

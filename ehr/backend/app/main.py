@@ -615,7 +615,9 @@ def add_allergy(patient_id: UUID, body: AllergyIn, user=Depends(auth.current_use
 
 def _reminders_met(conn, user, pid):
     """An allergy or asthma said at a visit is on the chart now: the reminder to record it (said_risks) is done."""
-    lists = chart_lists(conn, pid, active_only=True)
+    # read for the comparison only, shown to nobody: no READ rows in the name of whoever typed the entry
+    lists = {"allergies": conn.execute("SELECT substance FROM allergies WHERE patient_id = %s AND removed_at IS NULL", (pid,)).fetchall(),
+             "problems": conn.execute("SELECT code, description, status FROM problems WHERE patient_id = %s AND status = 'active'", (pid,)).fetchall()}
     met = [t["task_id"] for t in conn.execute("SELECT task_id, title FROM tasks WHERE patient_id = %s AND status = 'open' AND role = 'technician' AND kind = 'clinical'", (pid,)).fetchall()
            if said_risks.recorded(t["title"], lists)]
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'recorded on the chart' WHERE task_id = ANY(%s) AND status = 'open'", (user["sub"], met))
