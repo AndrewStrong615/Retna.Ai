@@ -260,21 +260,25 @@ async function expectEnded(tab, log, since, label) {
       // the lock itself: 4 tabs x 8 critical sections of 20-60 ms; no two may overlap
       const four = [...tabs3, await c.newPage()];
       await four[3].goto(WEB + '/worklist'); await four[3].waitForSelector(READY);
-      const spans = (await Promise.all(four.map((t) => t.evaluate(async () => {
+      // Entering and leaving are reported to this one process, and awaited INSIDE the lock, so "two inside" is counted
+      // directly. (Comparing the tabs' own clocks is not reliable: each tab fixes performance.timeOrigin when it loads, so
+      // tabs disagree by however much the machine's clock was corrected in between, and touching sections look overlapping.)
+      let inside = 0, most = 0, ran = 0;
+      await c.exposeFunction('__section', (d) => { inside += d; most = Math.max(most, inside); if (d > 0) ran++; });
+      const done = (await Promise.all(four.map((t) => t.evaluate(async () => {
         const out = [];
         for (let i = 0; i < 8; i++) {
-          const r = await window.__aetherisExclusive('e2e-stress', async () => {
-            const a = performance.timeOrigin + performance.now();
+          out.push(await window.__aetherisExclusive('e2e-stress', async () => {
+            await window.__section(1);
             await new Promise((ok) => setTimeout(ok, 20 + Math.random() * 40));
-            return [a, performance.timeOrigin + performance.now()];
-          });
-          out.push(r);
+            await window.__section(-1);
+            return true;
+          }));
         }
         return out;
       })))).flat();
-      spans.sort((x, y) => x[0] - y[0]);
-      const overlap = spans.some((x, i) => i > 0 && x[0] < spans[i - 1][1]);
-      check(spans.length === 32 && spans.every(Boolean) && !overlap, `${kind}: 32 critical sections from 4 tabs, none overlapping`);
+      check(done.length === 32 && done.every(Boolean) && ran === 32 && inside === 0 && most === 1,
+        `${kind}: 32 critical sections from 4 tabs, never two at once (most at once: ${most})`);
 
       // a holder that closes: the next tab gets the lock at once (Web Locks: released by the browser; IndexedDB:
       // released on pagehide)
