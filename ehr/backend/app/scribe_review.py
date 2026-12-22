@@ -742,6 +742,7 @@ def went_well(clause: str) -> str:
 
 def procedure_issues(billing, transcript: str) -> list[dict]:
     """A procedure or test is billed only if some sentence says it was done today (not history, not planned, not refused)."""
+    from . import order_details      # it is built on this module
     out = []
     for lines, name in ((billing.procedures, "procedures"), (billing.diagnostics, "diagnostics")):
         taken: dict = {}
@@ -772,7 +773,7 @@ def procedure_issues(billing, transcript: str) -> list[dict]:
                 if eye and said and said != ({"OD", "OS"} if eye == "OU" else {eye}):
                     add("laterality", "eye_mismatch", f"{c.code}-{'/'.join(c.modifiers)}: dictated for {'/'.join(sorted(said))}",
                         dictated=mine[0].strip())
-    return out
+    return out + order_details.code_issues(billing, transcript, out)
 
 
 def check_billed_today(billing, transcript: str) -> list[Item]:

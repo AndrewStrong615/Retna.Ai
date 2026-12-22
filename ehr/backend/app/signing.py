@@ -99,7 +99,7 @@ def review_submission(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, 
         rep["acknowledged"] = {k: valid[k] for k in acknowledged if k in valid}
         rep["open"] = [m for k, m in valid.items() if k not in rep["acknowledged"]]
     lists = scribe_final.review_lists(ai, medications=medications, orders=orders, billing=billing, follow_up=follow_up,
-                                      transcript=masked, on_file=on_file)
+                                      transcript=masked, on_file=on_file, plan=final.plan_text or "")
     res = scribe_final.resolve(lists, acknowledged)
     findings = [{**i, "id": f"{i['kind']}:{i['field'] or '-'}", "blocking": i["kind"] in scribe.BLOCKING, "category": "finding",
                  "edited": False} for i in rep["items"]]

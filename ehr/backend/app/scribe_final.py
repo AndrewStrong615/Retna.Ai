@@ -26,7 +26,7 @@ import hashlib
 import json
 import re
 
-from . import diagnoses, directions
+from . import diagnoses, directions, order_details
 from . import scribe_review as sr
 
 BLOCKING_KINDS = {"uncertain", "contradiction", "unsupported", "laterality"}
@@ -115,7 +115,7 @@ def replaced_fields(ai, *, medications, orders, billing, follow_up) -> set[str]:
     return gone
 
 
-def review_lists(ai, *, medications, orders, billing, follow_up, transcript: str, on_file: dict | None = None) -> list[dict]:
+def review_lists(ai, *, medications, orders, billing, follow_up, transcript: str, on_file: dict | None = None, plan: str | None = None) -> list[dict]:
     """What the physician's final medication, order, procedure and follow-up lists got wrong against the dictation.
     ai: the stored scribe.ScribeResult. medications/orders: lists of scribe.MedDraft/Order. billing: scribe.Billing.
     Returns the items (see module doc), most urgent first. Pure and deterministic."""
@@ -136,6 +136,8 @@ def review_lists(ai, *, medications, orders, billing, follow_up, transcript: str
     same = _unchanged_keys(orders, ai.orders, lambda o: o.title, _same_order)
     for i in _fields_unchanged(sr.order_issues(orders, transcript), same, "orders"):
         out.append(_item(i, edited=True))
+    if plan is not None:      # what an order lost or exchanged: every order, since a change of the plan or of another order can answer it too
+        out += [_item(i, edited=False) for i in order_details.issues(orders, transcript, order_details.plan_of(plan, follow_up))]
     # procedures and tests billed today
     for name in ("procedures", "diagnostics"):
         final_lines, ai_lines = getattr(billing, name), getattr(ai.billing, name)
