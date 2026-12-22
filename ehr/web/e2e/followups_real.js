@@ -76,6 +76,18 @@ async function login(email) {   // secret read from the test database: another s
     await row.waitFor();
     check((await row.innerText()).includes('Missed') && state()[0].status === 'due', 'marked no-show: back on the list, saying it was missed');
 
+    // booked later than the plan can wait: said before saving, and the physicians get a task
+    await row.getByRole('button', { name: 'Book' }).click();
+    const far = new Date(Date.now() + 60 * 864e5).toLocaleDateString('en-CA');
+    check(await row.getByText('The doctor wanted this visit by').count() === 0, 'a day in time needs no warning');
+    await row.getByLabel('When').fill(`${far}T09:00`);
+    await row.getByText('The doctor wanted this visit by').waitFor();
+    await page.screenshot({ path: `${SHOTS}/followups_3b_late.png` });
+    await row.getByRole('button', { name: 'Book it' }).click();
+    await page.getByText('so the physicians were told').waitFor();
+    check((await api('/tasks', prov)).some((t) => t.patient_id === p.patient_id && t.title.startsWith('Return visit booked late') && t.detail.includes(far)), 'the physicians have a task with the day');
+    execFileSync('psql', [OWNER, '-q', '-c', `DELETE FROM appointments WHERE patient_id = '${p.patient_id}' AND status = 'scheduled'; UPDATE recalls SET status = 'due' WHERE patient_id = '${p.patient_id}'`]);
+
     // checked in, but gone before the doctor came: asked about the next days
     const { recall_id } = sql(`SELECT recall_id FROM recalls WHERE patient_id = '${p.patient_id}'`)[0];
     const b = await api(`/recalls/${recall_id}/schedule`, desk, { starts_at: new Date().toISOString() });

@@ -10,6 +10,7 @@ const when = (s: string) => `${new Date(s).toLocaleDateString([], { month: "shor
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
 const LAST: Record<string, string> = { "no-show": "Missed", cancelled: "Cancelled", "checked-in": "Seen, follow-up left open,", left: "Left without being seen" };
 
+const TOLD = " It is later than the doctor asked, so the physicians were told.";
 const LABEL: Record<string, string> = { "no-show": "No-show", cancelled: "Cancelled", left: "Left without being seen" };
 
 export function FollowUps() {
@@ -28,7 +29,7 @@ export function FollowUps() {
   const act = async (path: string, body: any, ok: string) => {
     if (busy) return;
     setBusy(true);
-    try { await api(path, { body }); setMsg({ text: ok, cls: "ok" }); setOpen(null); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
+    try { const x = await api(path, { body }); setMsg({ text: ok + (x?.late ? TOLD : ""), cls: "ok" }); setOpen(null); } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     await load().catch((x) => setMsg({ text: errText(x), cls: "bad" }));
     setBusy(false);
   };
@@ -37,6 +38,7 @@ export function FollowUps() {
     setOpen({ id: r.recall_id, how, at: `${r.due_on > next ? r.due_on : next}T09:00`, provider: r.provider_id ?? providers[0]?.user_id ?? "", reason: "" });
   };
   const today = ymd(new Date()), who = (r: any) => <a className="nmlink" href={link(`/patient?id=${r.patient_id}`)}>{r.last_name}, {r.first_name}</a>;
+  const late = (r: any, at: string) => r.late_after && at.slice(0, 10) > r.late_after;   // later than the plan can wait: the server tells the physicians
   const name = (r: any) => `${r.last_name}, ${r.first_name}`;
   return (
     <section aria-labelledby="fu-h" data-testid="follow-ups" style={{ marginBottom: 26 }}>
@@ -73,6 +75,7 @@ export function FollowUps() {
                 <label>When<input type="datetime-local" autoFocus required value={open!.at} min={`${today}T00:00`} onChange={(e) => setOpen({ ...open!, at: e.target.value })} /></label>
                 <label>Provider<select value={open!.provider} onChange={(e) => setOpen({ ...open!, provider: e.target.value })}>
                   {providers.map((p) => <option key={p.user_id} value={p.user_id}>{p.full_name}</option>)}</select></label>
+                {late(r, open!.at) && <p className="sm warn" role="status" style={{ flexBasis: "100%", margin: 0 }}>The doctor wanted this visit by {r.due_on}. If no earlier day is possible, book it: the physicians will be told.</p>}
                 <button className="primary mini" disabled={busy}>Book it</button></> : <>
                 <label style={{ flex: 1 }}>Why is no visit needed?<input autoFocus required minLength={3} maxLength={300} value={open!.reason} placeholder="e.g. moved away, declined" onChange={(e) => setOpen({ ...open!, reason: e.target.value })} /></label>
                 <button className="primary mini" disabled={busy}>Close follow-up</button></>}

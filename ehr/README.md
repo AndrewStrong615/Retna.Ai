@@ -284,7 +284,8 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 - **Silence is news too**: an order, referral, prescription or allergy question the staff still have open past its time is on every physician's
   Tasks page (`GET /tasks/overlooked`, derived): an urgent one the day after it was wanted, a prescription after 2 days, others after 14, or
   when their own words say ("within 1 week", "in 6 months" plus 2 weeks). It leaves when the staff close it or choose a new day. A return visit a signed plan ordered that is still
-  not booked is there too, once a quarter of the interval has passed after the due date (30 days at most; "return tomorrow": the day after, as urgent). The limits are guesses.
+  not booked is there too, once a quarter of the interval has passed after the due date (30 days at most; "return tomorrow": the day after, as urgent). One booked later than that is booked, and the
+  physicians get a task with the day (the front desk is told before saving). The limits are guesses.
 - **Images to read**: a study filed outside a visit (a scan taken after signing, an outside photo) is on every physician's
   Tasks page, oldest first, until a read is recorded (`GET /imaging/unread`). A referral's report is filed the same way: the front desk adds the PDF
   or photos of its pages when closing the referral (`POST /tasks/{id}/report`), and it stays on that list until it is read. A technician closes an order
