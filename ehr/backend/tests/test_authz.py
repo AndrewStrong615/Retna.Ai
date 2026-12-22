@@ -29,6 +29,7 @@ POLICY = {
     ("GET", "/patients/{patient_id}"): FRONT | {"biller"},
     ("POST", "/patients/{patient_id}/allergies"): FRONT,
     ("POST", "/patients/{patient_id}/medications"): FRONT,
+    ("POST", "/patients/{patient_id}/asked"): FRONT,
     ("POST", "/medications/{med_id}/stop"): CLIN,
     ("POST", "/patients/{patient_id}/problems"): CLIN,
     ("POST", "/encounters"): CLIN,
@@ -216,6 +217,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("PATCH", "/patients/{patient_id}"): {"phone": "555-0100"},
         ("POST", "/patients/{patient_id}/allergies"): {"substance": "sulfa"},
         ("POST", "/patients/{patient_id}/medications"): {"name": "timolol"},
+        ("POST", "/patients/{patient_id}/asked"): {"list": "allergies", "shown": []},
         ("POST", "/patients/{patient_id}/problems"): {"description": "x"},
         ("PUT", "/encounters/{encounter_id}/findings"): {"iop_od": 12},
         ("POST", "/encounters/{encounter_id}/process"): {"transcript": "Lens OS clear."},
@@ -320,7 +322,7 @@ def test_every_table_the_api_can_read_has_row_level_security(env):
         for t in readable:
             assert not conn.execute("SELECT has_table_privilege('ehr_app', %s, 'DELETE') OR "
                                     "has_table_privilege('ehr_app', %s, 'TRUNCATE')", (t, t)).fetchone()[0], t
-        for t in ("notes", "audit_logs", "clinics"):
+        for t in ("notes", "audit_logs", "clinics", "chart_reviews"):
             assert not conn.execute("SELECT has_table_privilege('ehr_app', %s, 'UPDATE')", (t,)).fetchone()[0], t
         cols = {r[0] for r in conn.execute(
             "SELECT column_name FROM information_schema.columns WHERE table_name = 'users' "

@@ -69,6 +69,8 @@ def test_left_without_being_seen_is_hidden_only_while_there_is_no_note(env, h):
     assert c.post(path + "/check-in", headers=h["frontdesk"]).status_code == 200
     assert c.post(path + "/status", headers=h["frontdesk"], json={"status": "left"}).status_code == 200
     eid = str(owner_rows(env, "SELECT encounter_id FROM appointments WHERE appointment_id = %s", a["appointment_id"])[0]["encounter_id"])
+    today = lambda: [e["encounter_id"] for e in c.get("/encounters", headers=h["technician"]).json()]
+    assert eid not in today()                                                    # nobody waits for them any more
     backdate(env, eid, 1)
     assert eid not in unsigned(c, h)
     assert c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": TEXT}).status_code == 200   # came back

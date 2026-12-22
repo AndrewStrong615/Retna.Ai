@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, role, type Role } from "@/lib/api";
 import { DemoReset, Shell } from "@/components/Shell";
+import { saidNone } from "@/components/ChartLists";
 import { PatientPicker } from "@/components/PatientPicker";
 import { shortcutBlocked } from "@/lib/keys";
 import { ageOf, clock, minsSince, span } from "@/lib/time";
@@ -207,7 +208,7 @@ function NextCard({ e, tech, refresh, onOpen }: { e: any; tech: boolean; refresh
             : <span className="m">Loading intake…</span>) : <>
             {va ? <span className="fact"><span className="k">VA</span>{va}</span> : <span className="fact miss">VA not measured</span>}
             {iop ? <span className="fact"><span className="k">IOP</span>{iop}</span> : <span className="fact miss">IOP not measured</span>}
-            {(ctx.allergies ?? []).length > 0 ? <span className="fact al">Allergy · {(ctx.allergies ?? []).map((x: any) => x.substance).join(", ")}</span> : <span className="fact m">No allergies recorded</span>}
+            {(ctx.allergies ?? []).length > 0 ? <span className="fact al">Allergy · {(ctx.allergies ?? []).map((x: any) => x.substance).join(", ")}</span> : <span className="fact m">{saidNone(ctx, "allergies") ? `No known allergies · asked ${saidNone(ctx, "allergies").asked_on}` : "No allergies recorded"}</span>}
             {stops.length > 0 && <span className="fact al" title={stops.map((x: any) => x.message).join("\n")}>{stops.length} alert{stops.length > 1 ? "s" : ""}</span>}
             {stale && <span className="fact miss" data-testid="nc-stale">Not updated since {clock(new Date(got!.at).toISOString())}. <button className="link" onClick={fetchNow}>Retry</button></span>}
           </>}

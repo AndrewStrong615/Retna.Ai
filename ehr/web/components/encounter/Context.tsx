@@ -1,8 +1,9 @@
 "use client";
 // Left rail: what the physician needs from the chart for THIS visit, each item with its source and date, without boxes inside boxes.
 // Not the whole record: the full chart is one link away. Follow-ups due can be ticked as completed by this visit (only what is ticked is
-// closed at Sign). "None recorded" means nothing is on file, which is not the same as "confirmed none".
+// closed at Sign). "None recorded" means nobody has asked; "None: patient asked <date>" is the patient saying so.
 import { day, EYE } from "@/components/Shell";
+import { saidNone } from "@/components/ChartLists";
 import { link } from "@/lib/api";
 import { EyeB } from "./Header";
 
@@ -21,7 +22,8 @@ export function Context({ enc, open, provider, editable, fulfil, setFulfil, conf
         {ctx.problems.length ? ctx.problems.map((p: any) => <div key={p.problem_id} className="item">{p.description} {p.eye && p.eye !== "NA" && <EyeB eye={p.eye} />}<div className="src">{p.code ?? "no code"} · {day(p.recorded_at)}</div></div>) : <p className="muted">None recorded.</p>}
       </section>
       <section aria-labelledby="ctx-med"><h3 id="ctx-med">Medications <span className="n">{ctx.medications.length || ""}</span></h3>
-        {ctx.medications.length ? ctx.medications.map((m: any) => <div key={m.med_id} className="item">{m.name} {EYE(m.eye)} <span className="muted">{m.sig}</span><div className="src">{m.source} · {day(m.recorded_at)}</div></div>) : <p className="muted">None recorded.</p>}
+        {ctx.medications.length ? ctx.medications.map((m: any) => <div key={m.med_id} className="item">{m.name} {EYE(m.eye)} <span className="muted">{m.sig}</span><div className="src">{m.source} · {day(m.recorded_at)}</div></div>)
+          : <p className="muted">{saidNone(ctx, "medications") ? `None: patient asked ${saidNone(ctx, "medications").asked_on}.` : "None recorded."}</p>}
       </section>
       {/* while the provider documents, "completed by this visit" sits next to the follow-up field in the note (Note.tsx), once */}
       {ctx.recalls.length > 0 && !(open && provider) && <section aria-labelledby="ctx-fu"><h3 id="ctx-fu">Follow-ups due</h3>

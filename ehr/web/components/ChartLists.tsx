@@ -4,7 +4,10 @@ import { useEffect, useState } from "react";
 import { api, errText } from "@/lib/api";
 import { day, EYE } from "./Shell";
 
-type Lists = { allergies: any[]; medications: any[]; problems?: any[] };   // problems: absent for the front desk
+type Lists = { allergies: any[]; medications: any[]; problems?: any[]; asked?: Record<string, any> };   // problems: absent for the front desk
+
+// An empty list means "none" only if the patient was asked: then who asked and when, else null.
+export const saidNone = (lists: any, list: "allergies" | "medications") => (lists.asked?.[list]?.known_none ? lists.asked[list] : null);
 
 export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, onTyping }: { pid: string; lists: Lists; onChange: () => void; edit?: boolean; canStop?: boolean; onTyping?: (unsaved: boolean) => void }) {
   const [add, setAdd] = useState<"" | "allergies" | "medications" | "problems">("");
@@ -22,6 +25,19 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
   async function stop(id: string) {
     try { await api(`/medications/${id}/stop`, { method: "POST" }); onChange(); } catch (x) { setErr(errText(x)); }
   }
+  async function asked(list: "allergies" | "medications", shown: string[]) {
+    setErr("");
+    try { await api(`/patients/${pid}/asked`, { body: { list, shown } }); onChange(); } catch (x) { setErr(errText(x)); }
+  }
+  // under each list: when it was last gone through with the patient, and the button that records it
+  const review = (list: "allergies" | "medications", shown: string[], none: string) => {
+    const a = lists.asked?.[list], known = shown.length ? (a?.holds ? a : null) : saidNone(lists, list);
+    return <div className="row between">
+      <span className="muted">{shown.length ? (known ? `Checked with the patient ${a.asked_on} (${a.by}).` : a ? "Changed since it was last checked with the patient." : "Not checked with the patient yet.")
+        : known ? `${none}: asked ${a.asked_on} (${a.by}).` : a?.mentioned ? "None recorded, but a note since speaks of an allergy: read it and ask the patient." : "None recorded: ask the patient."}</span>
+      {edit && !known?.today && add !== list && <button className="mini" onClick={() => asked(list, shown)}>{shown.length ? "Checked with the patient" : `Patient says: ${none.toLowerCase()}`}</button>}
+    </div>;
+  };
   const src = (r: any) => <span className="src">{r.source} · {day(r.recorded_at)}</span>;
   const head = (k: typeof add, label: string) => (
     <div className="row between"><h3>{label}</h3>{edit && <button className="link" onClick={() => (setAdd(add === k ? "" : k), setV({}))}>{add === k ? "Cancel" : "Add"}</button>}</div>
@@ -41,19 +57,19 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
       <section>
         {head("allergies", "Allergies")}
         {add === "allergies" && form("Substance (e.g. sulfa)", "Reaction")}
-        {lists.allergies.length === 0 ? <p className="muted">None recorded (ask the patient).</p> :
-          lists.allergies.map((a) => <div key={a.allergy_id} className="item"><span className="chip bad">{a.substance}</span> {a.reaction} {src(a)}</div>)}
+        {lists.allergies.map((a) => <div key={a.allergy_id} className="item"><span className="chip bad">{a.substance}</span> {a.reaction} {src(a)}</div>)}
+        {review("allergies", lists.allergies.map((a) => a.allergy_id), "No known allergies")}
       </section>
       <section>
         {head("medications", "Medications")}
         {add === "medications" && form("Medication", "Directions (sig)", true)}
-        {lists.medications.length === 0 ? <p className="muted">None recorded.</p> :
-          lists.medications.map((m) => (
+        {lists.medications.map((m) => (
             <div key={m.med_id} className={"item" + (m.status === "stopped" ? " struck" : "")}>
               <b>{m.name}</b> {EYE(m.eye)} {m.sig} {src(m)}
               {m.erx_status === "not-sent" || m.erx_status === "failed" ? <span className="chip warn">not sent to pharmacy</span> : null}
               {edit && canStop && m.status === "active" && <button className="link" onClick={() => stop(m.med_id)}>Stop</button>}
             </div>))}
+        {review("medications", lists.medications.filter((m) => m.status === "active").map((m) => m.med_id), "No medications")}
       </section>
       {lists.problems && <section>
         {head("problems", "Problems / diagnoses")}

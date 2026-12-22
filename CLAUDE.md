@@ -642,6 +642,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   no appointment of its own; answer `joined`), "Walk-in" opens the visit the patient is checked in to, a second booking on one day asks
   (409 `already_booked`, `confirm_second=true`); signed before check-in: 409 `seen_by`, `?seen=`; booked doctor's account closed: 409 `doctor_left`; and `POST /appointments/{id}/move` changes the time keeping reason and follow-up (never of
   a day that is over). The page checks in only on the day itself. `tests/test_arrivals.py`, `ehr/web/e2e/arrivals_real.js`.
+  Asked the patient (2026-12-22, migration 031): `POST /patients/{id}/asked` records who went through the allergy or medication list with the patient
+  (`shown` = the entries on that screen, 409 if the list has changed). An empty list reads "none" only when `context()["asked"][list].known_none`
+  (`ChartLists.saidNone`); otherwise nobody asked. "NKDA" typed as an allergy is refused. `tests/test_asked.py`.
+  The intake page also shows orders still open from earlier visits and files today's images on the visit (`ImagingPanel`; a photo with no date gets now;
+  an upload form left open holds "send to doctor").
+  Schedule: "Left" on a checked-in row (off everyone's list at once: `main.HAS_LEFT`), "seen, ready for checkout" once the visit is signed.
   Unsigned visits (2026-12-22): `GET /encounters` is one day, so a visit left unsigned overnight was on nobody's list; `GET
   /encounters/unsigned` (provider, own visits, oldest first) puts it on the physician's worklist until signed. Recalls count
   from the visit date, not a late signature. `tests/test_unsigned_visits.py`, `ehr/web/e2e/unsigned_real.js`.
