@@ -1,0 +1,89 @@
+"""An order or referral the physician wants today does not wait in line behind routine work."""
+import datetime as dt
+
+import pytest
+
+from app.main import order_due
+from tests.test_integrity import h, new_visit, owner_rows, sign  # noqa: F401
+from tests.test_phase1 import env, pytestmark  # noqa: F401
+
+D = dt.date(2026, 12, 22)
+
+
+DET = "Refer to retina OD for detachment"
+SOON = [   # title, plan, days
+    ("Refer to retina OD today", None, 0), ("URGENT referral to retina", None, 0), ("Carotid ultrasound stat", None, 0),
+    ("Same-day retina referral", None, 0), ("Send to the emergency room immediately", None, 0), ("Send to ER now", None, 0),
+    ("Refer to retina as soon as possible", None, 0), ("Refer to retina this afternoon", None, 0), ("Refer to retina by end of day", None, 0),
+    ("Refer to retina tomorrow", None, 1), ("Refer to retina within 24 hours", None, 0), ("Refer to retina within 24h", None, 0),
+    ("Refer to retina within 24–48 hours", None, 0), ("Refer to retina within 48 hours", None, 1), ("Refer to retina in 1–2 days", None, 1),
+    ("Refer to retina OD within three days", None, 3), ("Refer to retina in a couple of days", None, 2), ("Refer to retina in a day", None, 1),
+    ("Retina referral OD", "Refer to retina today for a detachment. Return 4 weeks", 0),      # the title lost the words
+    (DET, DET + ". Needs to be seen today", 0), ("Refer to retina OD", "Refer to retina OD. This is urgent", 0),
+    ("Refer to retina OD", "Urgent. Refer to retina OD", 0), ("Refer to Dr", "Refer to Dr. Lee today for detachment OD", 0),
+    ("Refer to retinal specialist OD", "Send to retina today", 0), ("VF OU", "VF 24-2 today", 0),
+    ("Refer to retina OD", "Continue latanoprost OU. Urgent. Refer to retina OD", 0), ("Refer to retina OD", "Continue drops\nStat. Refer to retina OD", 0),
+    ("Refer to retina OD", "Refer to retina OD. Same day.", 0), ("Refer to retina OD", "Refer to retina OD\nHe has to be seen today", 0),
+    ("Refer to retina OD", "Refer to retina OD. It's urgent", 0), ("Send to ED for neuro workup", None, 0),
+    ("Refer to retina within the next few days", None, 3), ("Refer to retina within the next couple of days", None, 2),
+    ("Refer to retina in less than 24 hours", None, 0), ("Refer to retina within 1 business day", None, 1),
+    ("Referral", "Refer to neuro today", 0), ("Order OCT OU", "OCT today. Refer to retina", 0)]
+NO_HURRY = [   # a longer interval never becomes a due date: it would sort the task behind undated routine work
+    (DET + ", return in 4 weeks", None), ("Refer to retina OD", DET + ". Return here after retina in 4 weeks"),
+    ("Refer to retina OD", "Refer to retina OD, OCT in 6 months"), ("Refer to retina soon, see me in 6 months", None),
+    ("OCT macula OU in 2 weeks", None), ("Refer to glaucoma within one week", None), ("Refer to retina in 9999 years", None),
+    ("Repeat OCT macula in 6 months", "OCT macula today stable. Repeat OCT macula in 6 months"),
+    ("Refer to retina OD", "Refer to retina. Go to the ER today if vision drops"), ("Refer to retina in ² days", None),
+    ("Refer to retina OD", "Refer to retina OD. Refer to cornea OD today"), ("Order OCT OU", "Refer to retina today. Doctor to call her today"),
+    ("Refer to retina OD", "Refer to retina for epiretinal membrane OD. Retinal detachment precautions: return immediately for flashes"),
+    ("Refer to retina OD", "Refer to retina for lattice. Retinal tear symptoms discussed, call right away if flashes"),
+    ("Refer to glaucoma specialist", "Refer to retina specialist OD today. Refer to glaucoma specialist OS"),
+    ("Order visual field OU next visit", "Visual field today stable"), ("Refer to cornea OD", "Refer to cornea OD. Continue drops. Return 4 weeks"),
+    ("Non-urgent referral to retina", None), ("Refer to retina, not urgent", None), ("Refer to retina, not an emergency", None),
+    ("Order OCT macula OU", None), ("Statin level", None), ("Refer to retina, floaters for 2 days", None)]
+
+
+@pytest.mark.parametrize("title,plan,days", SOON + [(*x, None) for x in NO_HURRY])
+def test_when_the_physician_wants_it(title, plan, days):
+    assert order_due(title, plan, D) == (None if days is None else D + dt.timedelta(days=days))
+
+
+def referral(env, h, plan):
+    c = env["client"]
+    eid, pid, _, body = new_visit(c, h, "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year. " + plan)
+    return eid, pid, body
+
+
+def queue(env, h, role, pids):
+    return [t for t in env["client"].get("/tasks", headers=h[role]).json() if t["patient_id"] in pids and t["kind"] in ("referral", "clinical")]
+
+
+def test_an_urgent_referral_is_first_until_it_is_closed(env, h):
+    c = env["client"]
+    ids = []
+    for plan in ("Refer to cornea OD.", "Refer to retina OD tomorrow."):
+        eid, pid, body = referral(env, h, plan)
+        assert sign(c, h, eid, body).status_code == 200
+        ids.append(pid)
+    first, second = queue(env, h, "frontdesk", ids)
+    assert (first["patient_id"], first["urgent"]) == (ids[1], True) and second["urgent"] is False and second["due_on"] is None
+    act = lambda **b: c.post(f"/tasks/{first['task_id']}/done", headers=h["frontdesk"], json=b).status_code
+    # waiting for an answer: still the first thing to look at
+    assert act(outcome="waiting", resolution="Called, no slot yet", check_on=str(dt.date.today() + dt.timedelta(days=5))) == 200
+    assert [t["urgent"] for t in queue(env, h, "frontdesk", ids)] == [True, False]
+    # not done: just as urgent for the physicians
+    assert act(outcome="not-done", resolution="Retina has no slot") == 200
+    [t] = queue(env, h, "provider", ids)
+    assert t["title"].startswith("No report") and t["urgent"] is True
+
+
+def test_the_time_in_the_plan_counts_from_the_visit(env, h):
+    c = env["client"]
+    eid, pid, body = referral(env, h, "Refer to retina OD today.")
+    assert body["findings"]["plan_text"].endswith("Refer to retina OD today")
+    body["orders"][0]["title"] = "Refer to retina OD"          # the title lost the word; the signed plan still has it
+    day = owner_rows(env, "UPDATE encounters SET date_of_service = current_date - 2 WHERE encounter_id = %s RETURNING date_of_service", eid)
+    r = sign(c, h, eid, body)
+    assert r.status_code == 200, r.text
+    [t] = queue(env, h, "frontdesk", [pid])
+    assert t["urgent"] is True and t["due_on"] == str(day[0]["date_of_service"])
