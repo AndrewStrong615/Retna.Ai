@@ -440,6 +440,9 @@ def _imaging(text, sa, sb, out):
     return found
 
 
+ASSESSMENT_HEAD = re.compile(r"\s*(?:assessment|impression)\s*:\s*(?=[^\W\d]|\d+\S*\s+\w)", re.I)     # not "1." of a numbered list
+
+
 def _assessment(text, sa, sb, out):
     sent = text[sa:sb]
     if sent.rstrip().endswith("?") or L.ORDER_CUE.search(sent) and not L.ASSESS.search(sent):
@@ -681,6 +684,11 @@ def extract(speaker: str, text: str) -> Extraction:
             n_hist = len(out)
             _history(text, sa, sb, out, speaker)
             if len(out) > n_hist:
+                continue
+            m = ASSESSMENT_HEAD.match(sent)
+            if m:                                   # said to be the assessment, whatever condition it names ("Assessment: floaters OD")
+                out.append(RawFact("assessment", sa, sb, sent, value=sent[m.end():].strip(" ."), eye=L.one_eye(sent),
+                                   certainty="uncertain" if L.HEDGE.search(sent) or "?" in sent else "negated" if L.NEG_BEFORE.search(sent) else "asserted", temporality="current"))
                 continue
             if L.PLAN_HEAD.match(sent):
                 continue
