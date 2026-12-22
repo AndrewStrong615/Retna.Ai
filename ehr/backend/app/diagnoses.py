@@ -162,9 +162,10 @@ def _sides(cl: list[str], k: int, sent: str, after: str) -> set[str]:
 DISEASE = re.compile("|".join(rx.pattern for _, rx, _ in CONCEPTS), I)
 
 
-def _mentions(rx: re.Pattern, flags: int, text: str, code: str) -> list[tuple[str, str, set]]:
-    """("plain" | "doubt" | "denied", its sentence, its eyes) for every place that names the disease."""
-    spans, out = [text[s:e] for s, e in sr.sentences(text)], []
+def _mentions(rx: re.Pattern, flags: int, text: str, code: str, limit: int | None = None) -> list[tuple[str, str, set, int]]:
+    """("plain" | "doubt" | "denied", its sentence, its eyes, where it starts) for every place that names the disease."""
+    starts = sr.sentences(text)
+    spans, out = [text[s:e] for s, e in starts], []
     suspect = code.startswith("H40.0")
     head = set()
     for i, sent in enumerate(spans):
@@ -191,7 +192,10 @@ def _mentions(rx: re.Pattern, flags: int, text: str, code: str) -> list[tuple[st
                          or not suspect and (BEFORE.search(before) or AFTER.match(rest))
                          or fix and DISEASE.search(rest[fix.end():]) and not rx.search(rest[fix.end():])      # "wet AMD, correction, dry AMD"
                          or after and coverage._taken_back(sent, after))
-                out.append(("denied" if no else "doubt" if doubt else "plain", " ".join(sent.split()), _sides(cl, k, sent, after)))
+                out.append(("denied" if no else "doubt" if doubt else "plain", " ".join(sent.split()), _sides(cl, k, sent, after),
+                            starts[i][0] + spot[k][0] + m.start()))
+            if limit and len(out) >= limit:
+                return out
         if len(out) > 200:
             break
     return out
