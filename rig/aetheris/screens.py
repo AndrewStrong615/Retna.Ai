@@ -365,6 +365,10 @@ def draw_analysing(c, d, t):
     softkeys(c, note="Hold still · keep the print in place")
 
 
+# The names under a marked photo (the bundle's marks.json has the long lower-case words for printed lists).
+MARK_NAMES = {"MA": "Microaneurysms", "HE": "Haemorrhages", "EX": "Hard exudates", "SE": "Soft exudates"}
+
+
 def draw_result(c, d, t):
     """One answer: the photo (with its heat map) on the left; the answer as icon + word, a plain sentence, and where
     the score sits on the CLEAR | UNSURE | REFER scale on the right."""
@@ -375,10 +379,23 @@ def draw_result(c, d, t):
     top_bar(c, d, right=f"{r_['print_id']}{' · auto' if cap.get('mode') == 'auto' else ''} · "
                         f"{r_.get('seconds', 0):.1f} s")
     x0, y0, size = PAD, 30, 140
-    # The heat map ("where the model looked") over the photo when there is one; never on RETAKE (unreadable photo).
-    heat = r_.get("heat") if d.get("show_heat", True) and ans != "retake" else None
-    photo_tile(c, heat if heat is not None else r_.get("photo"), x0, y0, size)
-    if heat is not None:                                 # the key under the photo: low -> high evidence
+    # Lesion marks ("what it found": rings per kind) when the result carries them and they are switched on; else
+    # the heat map ("where the model looked") when there is one; never on RETAKE (unreadable photo).
+    marks = r_.get("marks") if d.get("show_marks", True) and ans != "retake" else None
+    heat = r_.get("heat") if d.get("show_heat", True) and ans != "retake" and marks is None else None
+    photo_tile(c, marks if marks is not None else heat if heat is not None else r_.get("photo"), x0, y0, size)
+    if marks is not None:                                # the key under the photo: a coloured dot per kind found
+        import heat_overlay
+        kinds = list(r_.get("marks_kinds") or ())
+        if not kinds:
+            c.text(x0, y0 + size + 15, "No lesion marks", 7.5, "medium", th.MUTED, anchor="lm")
+        names = MARK_NAMES if len(kinds) <= 2 else {k: k for k in kinds}     # short codes when many kinds
+        xk = x0
+        for k in kinds:
+            c.circle(xk + 3, y0 + size + 15, 2.5, fill=heat_overlay.MARK_COLOURS[k])
+            c.text(xk + 9, y0 + size + 15, names[k], 7.5, "medium", th.MUTED, anchor="lm")
+            xk += 9 + c.text_width(names[k], 7.5, "medium") + 8
+    elif heat is not None:                               # the key under the photo: low -> high evidence
         c.text(x0, y0 + size + 15, "Heat map", 7.5, "medium", th.MUTED, anchor="lm")
         c.heat_key(x0 + 48, x0 + size - 22, y0 + size + 15, h=4)
         c.text(x0 + size, y0 + size + 15, "high", 7, "regular", th.FAINT, anchor="rm")
@@ -415,7 +432,12 @@ def draw_result(c, d, t):
                    th.ANSWER_COLOURS["unsure_refer"], anchor="lm")
         elif r_.get("views_agree") is True and n_views.isdigit() and int(n_views) > 1:
             c.text(x, 177.5, f"Views agree ({same})", 8.5, "regular", th.MUTED, anchor="lm")
-    if (cap.get("n") or 1) > 1 and ans != "retake":       # a burst: which frame was kept
+    pair = r_.get("pair")
+    if pair and ans != "retake":                          # the person's other eye was read too: both together
+        c.text(x, 191, "Both eyes", 8.5, "regular", th.MUTED, anchor="ls")
+        c.text(x + c.text_width("Both eyes", 8.5, "regular") + 6, 191, th.ANSWER_WORDS[pair["answer"]], 8.5, "bold",
+               th.ANSWER_COLOURS[pair["answer"]], anchor="ls")
+    elif (cap.get("n") or 1) > 1 and ans != "retake":     # a burst: which frame was kept
         c.text(x, 191, f"Sharpest of {cap['n']} frames", 7.5, "regular", th.FAINT, anchor="ls")
     c.text(x, 204, th.DISCLAIMER, 7.5, "regular", th.FAINT, anchor="ls")
     if ans == "retake":
@@ -536,9 +558,11 @@ def render(name, data, t=0.0):
 # Example data for every screen: `aetheris_ui.py render` draws these (previews, design work, the check)
 # ---------------------------------------------------------------------------------------------------------
 
-def samples(photo_for, heat_for=None):
+def samples(photo_for, heat_for=None, marks_for=None):
     """[(file name, screen, data, t)] for previews. photo_for(answer) -> a PIL photo (engines.demo_photo);
-    heat_for(photo) -> that photo with a (pretend) heat map over it (engines.demo_heat), or None."""
+    heat_for(photo) -> that photo with a (pretend) heat map over it (engines.demo_heat), or None;
+    marks_for(photo) -> (that photo with pretend lesion rings, kinds) (engines.demo_marks): adds two more samples,
+    a result with lesion marks and one with the both-eyes answer."""
     tiers = (-0.40, 0.55)
     def res(ans, score, reason="", pid="S017", secs=1.8, agree=True):
         photo = photo_for(ans)
@@ -546,6 +570,13 @@ def samples(photo_for, heat_for=None):
                            "tiers": tiers, "photo": photo, "views_agree": agree,
                            "heat": heat_for(photo) if heat_for else None,
                            "views_same_side": "8/8" if agree else "5/8"}, "count": 17}
+    extra = []
+    if marks_for:
+        marked = res("refer", 2.31, pid="P012-L")
+        marked["result"]["marks"], marked["result"]["marks_kinds"] = marks_for(marked["result"]["photo"])
+        both = res("unsure_refer", 0.21, pid="P012-R")
+        both["result"]["pair"] = {"answer": "refer", "score": 0.84, "fellow_answer": "refer", "with": "P012-L_1"}
+        extra = [("22_result_marks", "result", marked, 0), ("23_result_both_eyes", "result", both, 0)]
     return [
         ("01_boot", "boot", {"status": "Loading the model"}, 0.9),
         ("02_ready", "ready", {"print_id": "S018", "count": 17,
@@ -568,4 +599,4 @@ def samples(photo_for, heat_for=None):
                                                 "Run rig/pi_screen.py setup with 200 set-up prints first "
                                                 "(rig/PI_SETUP.md)."],
                                       "hint": ("HOLD FOCUS", "menu")}, 0),
-    ]
+    ] + extra                                # the newer samples last, so the older files keep their numbers

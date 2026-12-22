@@ -149,7 +149,7 @@ def go(engine, args, mode, web_folder):
 def cmd_demo(args):
     import tempfile
     go(engines.DemoEngine(photos=args.photos, seconds=args.seconds, aim=not args.no_aim, aim_light=args.aim_light,
-                          burst=args.burst),
+                          burst=args.burst, marks=args.marks),
        args, "demo", os.path.join(tempfile.gettempdir(), "aetheris_demo_web"))
 
 
@@ -158,7 +158,8 @@ def cmd_run(args):
     engine = engines.RigEngine(args.site, args.settings, out=args.out, fake=args.fake,
                                white_pin=args.white_pin or capture.WHITE_PIN, threads=args.threads,
                                aim=not args.no_aim, aim_light=args.aim_light, aim_fps=args.aim_fps,
-                               heatmap=not args.no_heatmap, burst=args.burst, aim_pin=args.aim_pin)
+                               heatmap=not args.no_heatmap, burst=args.burst, aim_pin=args.aim_pin,
+                               marks=args.marks, mark_kinds=args.mark_kinds)
     go(engine, args, "pretend camera" if args.fake else "", os.path.join(engine.out, "web"))
 
 
@@ -224,7 +225,7 @@ def cmd_render(args):
     os.makedirs(args.out, exist_ok=True)
     shots = []
     from aetheris import aim
-    todo = list(screens.samples(lambda a: engines.demo_photo(a), engines.demo_heat))
+    todo = list(screens.samples(lambda a: engines.demo_photo(a), engines.demo_heat, engines.demo_marks))
     todo += [(name, "aim", data, 0.0) for name, data in aim.samples(lambda a: engines.demo_photo(a))]
     todo += [(name, "aim", data, 0.0) for name, data in auto_samples(lambda a: engines.demo_photo(a))]
     for name, screen, data, t in todo:
@@ -453,7 +454,7 @@ def checks():
     photo = lambda a: engines.demo_photo(a, size=160)          # noqa: E731
     # (a) every screen draws, at the panel's size
     ok = True
-    for name, screen, data, t in screens.samples(photo, engines.demo_heat):
+    for name, screen, data, t in screens.samples(photo, engines.demo_heat, engines.demo_marks):
         img = screens.render(screen, data, t)
         ok &= img.size == (theme.W, theme.H) and img.mode == "RGB" and np.asarray(img).std() > 5
     results["screens: every sample screen draws at 320 x 240"] = bool(ok)
@@ -546,6 +547,7 @@ def checks():
     with_heat = screens.render("result", app.data)
     app.handle("focus_long")
     has_item = "Heat map: on" in app.data["items"]
+    has_items = list(app.data["items"])
     for _ in range(len(app.data["items"])):
         if app.data["items"][app.data["selected"]].startswith("Heat map"):
             break
@@ -558,6 +560,36 @@ def checks():
         res.heat is not None and has_item and off_state == ("result", False, False)
         and np.asarray(with_heat).tobytes() != np.asarray(without).tobytes()
         and np.asarray(without).tobytes() == np.asarray(plain).tobytes())
+    # (d3) lesion marks: `demo --marks` rings the cartoon's lesions; the result screen shows the rings instead of
+    # the heat map; the menu's "Lesion marks" turns them off (back to the heat map). Without --marks nothing changes.
+    app = App(engines.DemoEngine(seconds=0.01, marks=True), first_id="S001")
+    _wait(app)
+    app.handle("trigger"); _wait(app)
+    res = app.results[-1]
+    with_marks = screens.render("result", app.data)
+    app.handle("focus_long")
+    for _ in range(len(app.data["items"])):
+        if app.data["items"][app.data["selected"]].startswith("Lesion marks: on"):
+            break
+        app.handle("focus")
+    found_item = app.data["items"][app.data["selected"]].startswith("Lesion marks: on")
+    app.handle("trigger")
+    marks_off = screens.render("result", app.data)
+    app.engine.stop()                                    # no preview thread left running under the later checks
+    heat_only = screens.render("result", {"result": dict(res.as_view(), marks=None)})
+    results["lesion marks: rings on the result photo, named under it; menu 'Lesion marks' turns them off (heat "
+            "map again); no menu item without --marks"] = (
+        res.marks is not None and "HE" in res.marks_kinds and found_item
+        and (app.screen, app.show_marks) == ("result", False)
+        and np.asarray(with_marks).tobytes() != np.asarray(heat_only).tobytes()
+        and np.asarray(marks_off).tobytes() == np.asarray(heat_only).tobytes()
+        and np.asarray(res.marks).tobytes() != np.asarray(res.photo).tobytes()
+        and not any(i.startswith("Lesion marks") for i in has_items))
+    alone = dict(res.as_view(), marks=None)
+    paired_view = dict(alone, pair={"answer": "refer", "score": 0.8, "fellow_answer": "refer", "with": "x"})
+    results["both eyes: the pair's answer is written on the result screen when the other eye was read"] = (
+        np.asarray(screens.render("result", {"result": paired_view})).tobytes()
+        != np.asarray(screens.render("result", {"result": alone})).tobytes())
     cold = engines.demo_cam(engines.demo_photo("clear", seed=0))
     hot = engines.demo_cam(engines.demo_photo("refer", seed=0))
     results["heat map (demo): lesions give heat, a clear cartoon almost none"] = cold.max() < 0.1 < hot.max()
@@ -694,6 +726,45 @@ def checks():
                 and abs(float(arow[0]["score"]) - float(setup_rows["U000_1"]["score"])) < 1e-4
                 and arow[0]["answer"] == setup_rows["U000_1"]["answer"]
                 and "white" in eng2.lights.history and eng2.lights.state is None)
+            # (g3) lesion marks and both eyes on the real engine: the pretend marks model (dark / bright cells as
+            # "HE" / "EX"), a bundle with a both_eyes block, and one person's two eyes (P1_left, P1_right). The
+            # answers must stay pi_screen.py's; the second eye's result carries the pair exactly when both photos
+            # were readable (pi_screen.pair_up never blends a retake photo).
+            bj_path = os.path.join(bdir, "bundle.json")
+            with open(bj_path) as fh:
+                bj = json.load(fh)
+            bj["both_eyes"] = {"w": 0.4, "cutoff": 0.0, "tiers": {"t_sick": -0.5, "t_healthy": 0.5}}
+            with open(bj_path, "w") as fh:
+                json.dump(bj, fh, indent=2)
+            real_marks = pi_screen.open_marks_model
+            pi_screen.open_marks_model = lambda bundle, threads=None: pi_screen.PretendModel(cam=True, marks=True)
+            try:
+                with redirect_stdout(io.StringIO()):
+                    eng3 = engines.RigEngine(site, settings, out=os.path.join(tmp, "session_marks"), fake=frames,
+                                             marks=True, mark_kinds=("HE",))
+                    app3 = App(eng3, first_id="P1_left", names=["P1_left", "P1_right"])
+                    _wait(app3)
+                    for _ in range(2):
+                        app3.handle("trigger"); _wait(app3)
+                        if app3.results[-1].answer != "retake":
+                            app3.handle("trigger")
+                    app3.engine.stop()
+            finally:
+                pi_screen.open_marks_model = real_marks
+            with open(os.path.join(tmp, "session_marks", "answers.csv")) as fh:
+                mrows = list(csv.DictReader(fh))
+            r1, r2 = app3.results[:2] if len(app3.results) >= 2 else (None, None)
+            readable = r1 is not None and r1.answer != "retake" and r2.answer != "retake"
+            same3 = len(mrows) == 2 and all(
+                abs(float(r["score"]) - float(setup_rows[f"U{k:03d}_1"]["score"])) < 1e-4
+                and r["answer"] == setup_rows[f"U{k:03d}_1"]["answer"] for k, r in enumerate(mrows))
+            results["rig + marks + both eyes: same answers as pi_screen.py; rings only of the chosen kinds; the "
+                    "second eye carries the pair's answer (also in answers.csv) when both photos were readable"] = (
+                r1 is not None and same3 and eng3.marks_available
+                and all(r.marks is not None and set(r.marks_kinds) <= {"HE"} for r in (r1, r2) if r.answer != "retake")
+                and r1.pair is None and (r2.pair is not None) == readable
+                and (not readable or (r2.pair["with"] == r1.frame and mrows[1]["pair_answer"] == r2.pair["answer"]
+                                      and mrows[1]["pair_with"] == r1.frame)))
         finally:
             pi_screen.open_model = real_open
     # (h) the halo (halo.py): patterns, the SPI encoding, the strip driver, and the ring following the runner
@@ -1074,6 +1145,9 @@ def main():
     rn.add_argument("--aim-pin", type=int, default=None,
                     help="the light-safety board's aiming pin (13; rig/PI_SETUP.md section 10); default: v1 wiring")
     rn.add_argument("--threads", type=int, default=None, help="ONNX Runtime threads (default: all cores)")
+    rn.add_argument("--mark-kinds", nargs="+", default=["HE", "EX"], choices=["MA", "HE", "EX", "SE"],
+                    help="with --marks: the lesion kinds to ring (default HE EX = haemorrhages and hard exudates; "
+                         "on simulated rig prints the SE and MA marks also fired on glare and noise)")
     rn.add_argument("--no-heatmap", action="store_true",
                     help="do not use the bundle's heat-map file (default: use it when there is one)")
     for q in (demo, rn):
@@ -1088,6 +1162,10 @@ def main():
         q.add_argument("--web", type=int, nargs="?", const=8080, default=None, metavar="PORT",
                        help="also show each answer on the results page at http://<Pi>:PORT/ (default 8080) for a "
                             "phone or laptop on the same Wi-Fi; the eye (left / right) is picked there")
+        q.add_argument("--marks", action="store_true",
+                       help="ring lesions on the result photo (run: needs the bundle's marks file from "
+                            "rig/pi_bundle.py marks, same answers, more model time; demo: pretend rings). "
+                            "Menu: Lesion marks on/off. A visual aid on a bench demo, not a finding")
         q.add_argument("--allow-shutdown", action="store_true",
                        help="the menu's 'Shut down' powers the Pi off (sudo shutdown -h now)")
         q.add_argument("--trigger-pin", type=int, default=btn.TRIGGER_PIN)

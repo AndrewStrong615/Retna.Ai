@@ -234,7 +234,7 @@ microaneurysms (cyan), haemorrhages (red), hard exudates (yellow) and soft exuda
 found per photo. Add `--heatmaps` for the heat maps from the same pass. What it is not: a finding. The head learned
 from 383 outlined photos (DDR's lesion set, CC BY-NC-SA 4.0: research use only, not commercial), it misses lesions
 and marks some things that are not lesions, and it has never seen a photo of a print. A photo without marks is NOT
-shown to be healthy, and no answer depends on the marks. Not yet on the Aetheris screen.
+shown to be healthy, and no answer depends on the marks. On the handheld's screen: add `--marks` to `rig/aetheris_ui.py run` (rings for haemorrhages and hard exudates; menu "Lesion marks: on/off").
 
 ### Both eyes, optional
 

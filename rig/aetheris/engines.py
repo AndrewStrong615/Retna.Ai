@@ -32,6 +32,14 @@ Two engines:
 Heat maps ("where the model looked"): RigEngine uses the bundle's heat-map file when it has one
 (rig/pi_bundle.py heatmap; same answers, the map comes out of the same model pass) and puts the photo with its map in
 Result.heat; DemoEngine draws a pretend map over its cartoon lesions. The result screen shows it (menu: Heat map on/off).
+
+Lesion marks ("what it found", `--marks`, off by default): RigEngine then loads the bundle's marks model instead
+(rig/pi_bundle.py marks: the same network, so the same answers, plus the heat map and the lesion head's maps in one
+pass) and puts the photo with rings around the marked kinds in Result.marks (ring_marks). A visual aid on a bench demo:
+a photo without rings is not shown to be healthy, and no answer depends on them.
+
+Both eyes: when the bundle has a `both_eyes` block and this person's other eye was read earlier in the session,
+RigEngine also fills Result.pair with pi_screen.pair_up's answer for the two eyes together, exactly as `live` does.
 """
 
 import datetime
@@ -73,12 +81,28 @@ class Result:
     eye: str = ""                  # left / right when picked on the web results page (rig/results_web.py)
     heat: object = field(default=None, repr=False)    # the same photo with the heat map over it (PIL), or None
     capture: dict = None           # how the photo was taken: {"mode": auto / manual, "n", "kept", "sharpness", ...}
+    marks: object = field(default=None, repr=False)   # the same photo with lesion rings (PIL), or None (`--marks`)
+    marks_kinds: tuple = ()        # the kinds ringed on it, e.g. ("HE", "EX"); () = the head marked nothing
+    pair: dict = None              # both eyes of this person read together (pi_screen.pair_up): {"answer", "score",
+                                   # "fellow_answer", "with"}; None = no readable photo of the other eye yet
 
     def as_view(self):
         return {"answer": self.answer, "reason": self.reason, "score": self.score, "tiers": self.tiers,
                 "views_agree": self.views_agree, "seconds": self.seconds, "print_id": self.print_id,
                 "photo": self.photo, "heat": self.heat, "views_same_side": self.views_same_side,
-                "capture": self.capture}
+                "capture": self.capture, "marks": self.marks, "marks_kinds": self.marks_kinds, "pair": self.pair}
+
+
+def ring_marks(photo, cells, kinds, show):
+    """The photo with the marked cells of the kinds in `show` ringed (heat_overlay.mark_rings, rings 2 cells wide
+    for the small screen) and the kinds that have at least one mark: (PIL picture, ("HE", ...))."""
+    import heat_overlay
+    cells = np.asarray(cells, dtype=bool).copy()
+    for j, kind in enumerate(kinds):
+        if kind not in show:
+            cells[j] = False
+    found = tuple(k for j, k in enumerate(kinds) if cells[j].any())
+    return heat_overlay.mark_rings(photo, cells, kinds, thick=2), found
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -165,6 +189,17 @@ def demo_heat(photo):
     return heat_overlay.overlay(photo, demo_cam(photo), 0.6)
 
 
+def demo_marks(photo):
+    """PRETEND lesion marks for a demo_photo cartoon: its drawn blots ringed as haemorrhages and its yellow dots as
+    hard exudates, on cells of 4 x 4 px like the real head's. Only for demos and previews (the real marks come from
+    the lesion head: lesion_head.py, pi_bundle.py marks). Returns (picture, kinds found)."""
+    a = np.asarray(photo.convert("RGB"), dtype=np.int16)
+    g = a.shape[0] // 4
+    cells = np.stack([(np.abs(a - np.array(c)).max(axis=2) <= 6)[:4 * g, :4 * g].reshape(g, 4, g, 4).any(axis=(1, 3))
+                      for c in LESION_COLOURS])
+    return ring_marks(photo, cells, ["HE", "EX"], ("HE", "EX"))
+
+
 # ---------------------------------------------------------------------------------------------------------
 # DemoEngine: no model, no camera
 # ---------------------------------------------------------------------------------------------------------
@@ -178,7 +213,7 @@ class DemoEngine:
     session_name = "demo"
 
     def __init__(self, photos=None, seconds=1.8, script=DEMO_SCRIPT, aim=True, aim_light=0.25, burst=3,
-                 swap_gap=0.7, shake=0.05):
+                 swap_gap=0.7, shake=0.05, marks=False):
         self.photos_dir, self.seconds, self.script, self.k = photos, seconds, script, 0
         self.burst, self.swap_gap, self.shake = burst, swap_gap, shake
         self.files = []
@@ -186,6 +221,7 @@ class DemoEngine:
         self.can_aim, self.aim_light = aim, aim_light
         self.viewfinder = None
         self.heat_available = True
+        self.marks_available = marks                # pretend lesion marks on the cartoons (`demo --marks`)
 
     def start(self, status):
         status("Starting the demo")
@@ -234,9 +270,11 @@ class DemoEngine:
         time.sleep(0.6 * self.seconds)
         self.k += 1
         heat = demo_heat(photo) if not self.files else None    # pretend maps only for the cartoons
+        marks, kinds = demo_marks(photo) if self.marks_available and not self.files else (None, ())
         return Result(print_id, f"{print_id}_demo{self.k}", answer, reason, score, (-0.40, 0.55),
                       answer != "unsure_refer", time.perf_counter() - t0, photo,
-                      "5/8" if answer == "unsure_refer" else "8/8", eye, heat=heat, capture=cap)
+                      "5/8" if answer == "unsure_refer" else "8/8", eye, heat=heat, capture=cap,
+                      marks=marks, marks_kinds=kinds)
 
     def stop(self):
         if self.viewfinder is not None:
@@ -251,9 +289,14 @@ class RigEngine:
     name = "rig"
 
     def __init__(self, site, settings, out=None, fake=None, white_pin=None, threads=None, aim=True, aim_light=None,
-                 aim_fps=15.0, heatmap=True, burst=1, aim_pin=None):
+                 aim_fps=15.0, heatmap=True, burst=1, aim_pin=None, marks=False, mark_kinds=("HE", "EX")):
         self.site_dir, self.settings, self.fake, self.threads = site, settings, fake, threads
         self.want_heat, self.heat_available = heatmap, False
+        # Lesion marks (`run --marks`): the bundle's marks model instead of model.onnx (same answers, more model
+        # time). Only the kinds in mark_kinds are ringed: on simulated rig prints the soft-exudate and
+        # microaneurysm marks also fired on glare and noise (CLAUDE.md, "Points of interest v0").
+        self.want_marks, self.marks_available, self.mark_kinds = marks, False, tuple(mark_kinds)
+        self.rows, self.view_scores = [], {}    # this session's answers and view scores: for the both-eyes answer
         self.white_pin, self.aim_pin = white_pin, aim_pin     # aim_pin: the light-safety board (PI_SETUP.md s. 10)
         self.burst = burst                  # frames per shot (1 = capture.do_shoot, exactly as `live`)
         self.can_aim, self.aim_light, self.aim_fps = aim, aim_light, aim_fps
@@ -283,9 +326,19 @@ class RigEngine:
         self.views = self.bundle["views"]
         status("Loading the model")
         try:
-            # The heat-map model when the bundle has one (same scores and features, plus the map), else model.onnx.
-            self.model = pi_screen.open_heat_model(self.bundle, self.threads) if self.want_heat else None
-            self.heat_available = self.model is not None
+            # With --marks: the lesion-marks model (scores and features of model.onnx, plus the heat map and the
+            # lesion maps). Else the heat-map model when the bundle has one (plus the map), else model.onnx.
+            self.model = None
+            if self.want_marks:
+                self.model = pi_screen.open_marks_model(self.bundle, self.threads)
+                if self.model is None:
+                    raise EngineError("No lesion marks", f"The bundle {self.bundle['folder']} has no marks file. "
+                                      "Add one with rig/pi_bundle.py marks, or start without --marks.")
+                self.marks_available = True
+                self.heat_available = self.want_heat and bool(self.model.heat)   # needs heatmap.json's colour scale
+            elif self.want_heat:
+                self.model = pi_screen.open_heat_model(self.bundle, self.threads)
+                self.heat_available = self.model is not None
             self.model = self.model or pi_screen.open_model(self.bundle, self.threads)
         except SystemExit as e:
             raise EngineError("Model check failed", str(e))
@@ -395,13 +448,24 @@ class RigEngine:
         except Exception as e:                       # e.g. a frame of another size than the calibration
             raise EngineError("Could not read the photo", f"{name}: {e}")
         row, = ps.answer_rows([measured], self.bundle, self.site, eye)
+        # Both eyes (only when the bundle has a both_eyes block): if this person's other eye was read earlier in
+        # this session, the two are also judged together, exactly as `pi_screen.py live` does.
+        self.view_scores[name] = measured["views"]
+        paired = [p for p in ps.pair_up(self.rows + [row], self.view_scores, self.bundle.get("both_eyes")) if row in p]
         ps.finish([row], self.out, self.site_dir)       # answers.csv + the site's rig_log.csv, as `live`
+        self.rows.append(row)
+        pair = {"answer": row["pair_answer"], "score": float(row["pair_score"]),
+                "fellow_answer": row["pair_fellow_answer"], "with": row["pair_with"]} if paired else None
         photo = Image.open(os.path.join(self.keep, name + ".jpg")).convert("RGB")
-        heat = ps.heat_picture(photo, measured["cam"], self.model) if "cam" in measured else None
+        heat = ps.heat_picture(photo, measured["cam"], self.model) if "cam" in measured and self.heat_available else None
+        marks, kinds = None, ()
+        if "marks" in measured:                         # the lesion head's maps came out of the same pass
+            info = self.model.marks_info
+            marks, kinds = ring_marks(photo, ps.marked_cells(measured["marks"], info), info["kinds"], self.mark_kinds)
         t = self.site["tiers"]
         return Result(print_id, name, row["answer"], row["reason"], float(row["score"]),
                       (t["t_sick"], t["t_healthy"]), bool(row["views_agree"]), time.perf_counter() - t0, photo,
-                      row["views_same_side"], eye, heat=heat, capture=cap)
+                      row["views_same_side"], eye, heat=heat, capture=cap, marks=marks, marks_kinds=kinds, pair=pair)
 
     def stop(self):
         if self.viewfinder is not None:
