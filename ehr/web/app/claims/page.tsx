@@ -1,8 +1,9 @@
 "use client";
 // Billing: claims needing a person first (review queue), then every claim's trip through the
-// (test) clearinghouse: 999 and 277CA acknowledgements, 835 payment or denial, resubmission.
-import { useEffect, useState } from "react";
-import { api, errText, link } from "@/lib/api";
+// (test) clearinghouse: 999 and 277CA acknowledgements, 835 payment or denial, correction (a new claim that replaces the old one) or resending.
+import { Fragment, useEffect, useState } from "react";
+import { api, errText, link, role } from "@/lib/api";
+import { ClaimDetail, CORRECTABLE } from "@/components/ClaimDetail";
 import { Msg, Shell } from "@/components/Shell";
 
 const CLS: Record<string, string> = { accepted: "ok", paid: "ok", rejected: "bad", denied: "bad", error: "bad", review: "warn", pending: "warn", queued: "warn", submitting: "warn" };
@@ -11,6 +12,7 @@ export default function Claims() {
   const [rows, setRows] = useState<any[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [tab, setTab] = useState<number | null>(null);
+  const [open, setOpen] = useState<{ id: string; edit: boolean } | null>(null);
   const load = (background = false) => api("/claims", { background }).then(setRows).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => { load(); const t = setInterval(() => load(true), 5000); return () => clearInterval(t); }, []);
   const act = async (id: string, what: string) => {
@@ -37,20 +39,26 @@ export default function Claims() {
       <table>
         <thead><tr><th>Date</th><th>Patient</th><th>Codes</th><th>Charge</th><th>Status</th><th>Why / acknowledgements</th><th /></tr></thead>
         <tbody>
-          {shown.map((r) => (
-            <tr key={r.claim_id} className={r.clearinghouse_status === "review" && r === review[0] ? "sel" : ""}>
+          {shown.map((r) => (<Fragment key={r.claim_id}>
+            <tr className={r.clearinghouse_status === "review" && r === review[0] ? "sel" : ""}>
               <td className="muted">{r.date_of_service}</td><td><b>{r.last_name}, {r.first_name}</b></td><td className="mono sm">{codes(r)}</td><td className="mono">${r.total_charges}</td>
               <td><span className={"pill " + (CLS[r.clearinghouse_status] ?? "")}>{r.clearinghouse_status}</span>
                 {r.environment !== "production" && <div className="muted sm" title={r.coding_version ?? ""}>TEST claim: not sent to a payer</div>}</td>
-              <td className="sm">{r.review_reasons?.map((x: string) => <div key={x}>{x}</div>)}
+              <td className="sm">{r.correction_reason && <div><b>Corrected:</b> {r.correction_reason}</div>}
+                {r.waiting_for_amendment?.length > 0 && <div className="warn">Waiting for the physician to amend the note: {r.waiting_for_amendment.join(", ")}</div>}
+                {r.review_reasons?.map((x: string) => <div key={x}>{x}</div>)}
                 <span className="muted">{r.ack_999 && <div>999: {r.ack_999}</div>}{r.ack_277ca && <div>277CA: {r.ack_277ca}</div>}
                   {r.paid_amount != null && <div>paid ${r.paid_amount}, patient owes ${r.patient_responsibility}</div>}
                   {r.denial_code && <div className="bad">denied {r.denial_code}</div>}{r.status_detail && <div>{r.status_detail}</div>}</span></td>
               <td style={{ textAlign: "right" }}><span className="row" style={{ justifyContent: "flex-end", gap: 6, flexWrap: "nowrap" }}>
-                {r.clearinghouse_status === "review" && <><a className="sm" href={link(`/visit?id=${r.encounter_id}`)}>Note</a><button className="primary mini" onClick={() => act(r.claim_id, "approve")}>Approve and submit</button></>}
+                {r.clearinghouse_status === "review" && <>{role() !== "biller" && <a className="sm" href={link(`/visit?id=${r.encounter_id}`)}>Note</a>}<button className="primary mini" disabled={r.waiting_for_amendment?.length > 0} onClick={() => act(r.claim_id, "approve")}>Approve and submit</button></>}
                 {r.clearinghouse_status === "accepted" && <button className="mini" onClick={() => act(r.claim_id, "remit")}>Post 835</button>}
-                {["denied", "rejected", "error"].includes(r.clearinghouse_status) && <button className="mini" onClick={() => act(r.claim_id, "resubmit")}>Resubmit</button>}</span></td>
-            </tr>))}
+                {["rejected", "error"].includes(r.clearinghouse_status) && <button className="mini" title="Send the same claim again, after fixing something outside it such as the member ID" onClick={() => act(r.claim_id, "resubmit")}>Resend</button>}
+                {CORRECTABLE.includes(r.clearinghouse_status) && <button className="mini" onClick={() => setOpen({ id: r.claim_id, edit: true })}>Correct</button>}
+                <button className="mini" onClick={() => setOpen({ id: r.claim_id, edit: false })}>History</button></span></td>
+            </tr>
+            {open?.id === r.claim_id && <tr><td colSpan={7}><ClaimDetail key={r.claim_id + open!.edit} id={r.claim_id} edit={open!.edit} onClose={() => setOpen(null)}
+              onDone={(text) => { setOpen(null); setMsg({ text, cls: "ok" }); setTab(0); load(); }} /></td></tr>}</Fragment>))}
         </tbody>
       </table>
       {shown.length === 0 && <p className="muted" style={{ padding: "12px 10px" }}>{rows.length ? "No claims in this list." : "No claims yet."}</p>}

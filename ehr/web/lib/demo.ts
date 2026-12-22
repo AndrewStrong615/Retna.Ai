@@ -143,7 +143,7 @@ function seedToday(db: Db) {
       db.notes.push({ note_id: uid(), encounter_id: e.encounter_id, version: 1, kind: "signed", transcript: null, created_at: at,
         content: { findings: f, billing, orders: [], medications: [], follow_up: "6 months", recalls_fulfilled: [], acknowledged: [], draft_simulated: true } });
       Object.assign(e, { status: "signed", signed_at: at, physician_seconds: 47, edits: 1, uncertain_count: 0 });
-      db.claims.unshift({ claim_id: uid(), encounter_id: e.encounter_id, total_charges: total(billing).toFixed(2), cpt_codes: [billing.visit_code], clearinghouse_status: "queued",
+      db.claims.unshift({ claim_id: uid(), encounter_id: e.encounter_id, total_charges: total(billing).toFixed(2), cpt_codes: [billing.visit_code], icd10_codes: dx, clearinghouse_status: "queued",
         review_reasons: [], clearinghouse_ref: null, status_detail: null, created_at: at, created: Date.now(), environment: "test", coding_version: "demo-2026.1 (demo subset, not authoritative)" });
     }
   });
@@ -533,7 +533,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     } else task(db, pid, p[1], "follow-up", "No return interval in the signed plan", null, "frontdesk", null,
       "The signed note names no follow-up interval. Check the plan; book a return visit if one is expected, otherwise close with 'none needed per plan'.");
     const b = body.billing, reasons = [...b.ncci_flags];
-    const claim = { claim_id: uid(), encounter_id: p[1], total_charges: total(b).toFixed(2), cpt_codes: [b.visit_code, ...b.procedures, ...b.diagnostics],
+    const claim = { claim_id: uid(), encounter_id: p[1], total_charges: total(b).toFixed(2), cpt_codes: [b.visit_code, ...b.procedures, ...b.diagnostics], icd10_codes: b.icd10_codes,
       clearinghouse_status: reasons.length ? "review" : "queued", review_reasons: reasons, clearinghouse_ref: null, status_detail: null, created_at: now(), created: Date.now(),
       environment: "test", coding_version: "demo-2026.1 (demo subset, not authoritative)" };
     db.claims.unshift(claim);
@@ -551,6 +551,16 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
 
   // work queues, claims, reports
+  const ASK = "Billing needs a note amendment";
+  // Codes (with their side) beyond the visit's first claim that no amendment names: backend/app/claims.py unsigned_codes.
+  const unsigned = (c: Row): string[] => {
+    if (!c.replaces_claim_id) return [];
+    const keys = (x: Row) => [...x.cpt_codes.map((l: Row) => [l.code, ...["RT", "LT", "50"].filter((s) => l.modifiers.includes(s))].join("-")), ...(x.icd10_codes ?? []).map((d: Row) => d.code)] as string[];
+    const signed = keys(db.claims.find((x) => x.encounter_id === c.encounter_id && !x.replaces_claim_id)!);
+    const added = keys(c).filter((k) => { const i = signed.indexOf(k); if (i >= 0) signed.splice(i, 1); return i < 0; });
+    const texts = db.notes.filter((n) => n.encounter_id === c.encounter_id && n.kind === "amendment").map((n) => String(n.content.text).toUpperCase());
+    return added.filter((k) => !texts.some((t) => t.includes(k))).sort();
+  };
   if (path.startsWith("/tasks") && p.length === 1) {
     if (q.get("role") && q.get("role") !== role && role !== "admin") fail("you can only see your own role's queue", 403);
     return db.tasks.filter((t) => t.role === (q.get("role") ?? role) && t.status === (q.get("status") ?? "open")).map((t) => (t.patient_id ? withName(db, t) : t));
@@ -569,22 +579,43 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       if (ok) e.status = "billed";
     }
     save(db);
-    return db.claims.map((c) => { const e = enc(c.encounter_id); return { ...c, first_name: e.first_name, last_name: e.last_name, date_of_service: e.date_of_service }; });
+    return db.claims.filter((c) => !c.superseded_at).map((c) => { const e = enc(c.encounter_id); return { ...c, waiting_for_amendment: unsigned(c), first_name: e.first_name, last_name: e.last_name, date_of_service: e.date_of_service }; });
   }
   if (p[0] === "claims") {
     need(role, "biller", "admin");
     const c = db.claims.find((x) => x.claim_id === p[1]) ?? fail("claim not found", 404);
+    if (p.length === 2) return { ...c, auth_on_file: null, versions: db.claims.filter((x) => x.encounter_id === c.encounter_id).reverse() };
+    if (c.superseded_at) fail("this claim was already replaced by a corrected one; reload the list", 409);
+    if (p[2] === "correct") {   // as backend/app/claims.py, with the demo's shorter code checks
+      if (!["review", "rejected", "error", "denied", "paid"].includes(c.clearinghouse_status)) fail(`a claim that is ${c.clearinghouse_status} cannot be corrected yet`, 409);
+      const problems = check({ visit_code: body.cpt_codes[0], procedures: body.cpt_codes, diagnostics: [], icd10_codes: body.icd10_codes, ncci_flags: [] });
+      problems.push(...body.cpt_codes.filter((l: Row) => !(l.code in FEES)).map((l: Row) => `${l.code} is not in the demo code set`));
+      if (problems.length) fail(problems.join("; "), 422);
+      const ref = body.payer_claim_number ?? c.payer_claim_number ?? c.original_ref ?? null;
+      const n: Row = { claim_id: uid(), encounter_id: c.encounter_id, cpt_codes: body.cpt_codes, icd10_codes: body.icd10_codes,
+        total_charges: body.cpt_codes.reduce((s: number, l: Row) => s + (FEES[l.code] ?? 0), 0).toFixed(2), clearinghouse_status: "review",
+        review_reasons: ["corrected claim: approve before it is sent"], correction_reason: body.reason, replaces_claim_id: c.claim_id, corrected_by_name: "demo biller",
+        frequency_code: ref ? "7" : "1", original_ref: ref, prior_auth_number: body.prior_auth_number, clearinghouse_ref: null, status_detail: null,
+        created_at: now(), created: Date.now(), environment: "test", coding_version: c.coding_version };
+      c.superseded_at = now(); db.claims.unshift(n);
+      const pid = enc(c.encounter_id).patient_id, waiting = unsigned(n);
+      db.tasks.filter((t) => t.encounter_id === c.encounter_id && t.status === "open" && (t.kind === "claim-review" || t.title === ASK)).forEach((t) => Object.assign(t, { status: "done", done_at: now() }));
+      task(db, pid, c.encounter_id, "claim-review", "Approve corrected claim", null, "biller");
+      if (waiting.length) task(db, pid, c.encounter_id, "clinical", ASK, null, "provider", null, `The corrected claim bills ${waiting.join(", ")}, which the signed note's codes do not include. If the visit supports it, amend the note and name the code(s) exactly. If not, close this and tell billing. Biller's reason: ${body.reason}`);
+      return done({ ...n, waiting_for_amendment: waiting });
+    }
     if (p[2] === "approve") {
       if (c.clearinghouse_status !== "review") fail("claim not waiting for review", 409);
+      if (unsigned(c).length) fail(`waiting for the physician: ${unsigned(c).join(", ")} is not in the signed note's codes`, 409);
       Object.assign(c, { clearinghouse_status: "queued", approved_by: me.sub, created: Date.now() });
-      db.tasks.filter((t) => t.encounter_id === c.encounter_id && t.kind === "claim-review").forEach((t) => Object.assign(t, { status: "done", done_at: now() }));
+      db.tasks.filter((t) => t.encounter_id === c.encounter_id && t.status === "open" && (t.kind === "claim-review" || t.title === ASK)).forEach((t) => Object.assign(t, { status: "done", done_at: now() }));
     } else if (p[2] === "remit") {
       if (c.clearinghouse_status !== "accepted") fail("only an accepted claim can be paid or denied", 409);
       const t = Number(c.total_charges), pr = Math.min(40, t), paid = Math.max(0, Math.round((t * 0.8 - pr) * 100) / 100);
-      Object.assign(c, { clearinghouse_status: "paid", paid_amount: paid.toFixed(2), patient_responsibility: pr.toFixed(2), status_detail: "stub 835: not a real payment" });
+      Object.assign(c, { clearinghouse_status: "paid", paid_amount: paid.toFixed(2), patient_responsibility: pr.toFixed(2), payer_claim_number: "DEMO-PCN-" + c.claim_id.slice(0, 8).toUpperCase(), status_detail: "stub 835: not a real payment" });
     } else if (p[2] === "resubmit") {
-      if (!["denied", "rejected", "error"].includes(c.clearinghouse_status)) fail("only a denied, rejected or failed (error) claim can be resubmitted", 409);
-      Object.assign(c, { clearinghouse_status: "queued", denial_code: null, created: Date.now() });
+      if (!["rejected", "error"].includes(c.clearinghouse_status)) fail("only a rejected or failed (error) claim can be resubmitted as it is; correct a denied one", 409);
+      Object.assign(c, { clearinghouse_status: "queued", created: Date.now() });
     }
     return done(c);
   }
@@ -592,7 +623,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const s = db.encounters.filter((e) => e.signed_at), t = s.filter((e) => e.physician_seconds != null).map((e) => e.physician_seconds).sort((a, b) => a - b);
     const med = t.length ? (t.length % 2 ? t[(t.length - 1) / 2] : (t[t.length / 2 - 1] + t[t.length / 2]) / 2) : null;
     const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
-    const by: Row = {}; for (const c of db.claims) by[c.clearinghouse_status] = (by[c.clearinghouse_status] ?? 0) + 1;
+    const live = db.claims.filter((c) => !c.superseded_at);
+    const by: Row = {}; for (const c of live) by[c.clearinghouse_status] = (by[c.clearinghouse_status] ?? 0) + 1;
     return { days: 30, visits: { signed: s.length, timed: t.length, median_seconds: med, share_under_60s: avg(t.map((x) => +(x < 60))),
       mean_edits: avg(s.filter((e) => e.edits != null).map((e) => e.edits)), share_with_review_items: avg(s.map((e) => +((e.uncertain_count ?? 0) > 0))) },
       claims_by_status: Object.entries(by).map(([status, n]) => ({ status, n })), source: "browser-measured per visit",
@@ -600,7 +632,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
         "open_to_context_ms", "dictation_start_ms", "partial_latency_ms", "final_transcript_ms", "structuring_ms", "edits", "manual_entries"]
         .map((k) => { const xs = s.map((e) => e.telemetry?.[k]).filter((x) => x != null).sort((a, b) => a - b);
           return [k, xs.length ? (xs.length % 2 ? xs[(xs.length - 1) / 2] : (xs[xs.length / 2 - 1] + xs[xs.length / 2]) / 2) : null]; })),
-      claims_without_manual_touch: avg(db.claims.map((c) => +(!c.approved_by && !c.review_reasons?.length))),
+      claims_without_manual_touch: avg(live.map((c) => +(!c.approved_by && !c.review_reasons?.length))),
       visits_with_technician_data: avg(s.map((e) => +(db.findings[e.encounter_id]?.iop_od != null || db.findings[e.encounter_id]?.va_sc_od != null))) };
   }
   if (path === "/recalls") return db.recalls.filter((r) => r.status === (q.get("status") ?? "due")).map((r) => withName(db, r));

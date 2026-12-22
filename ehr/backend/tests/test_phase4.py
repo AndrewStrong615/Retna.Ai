@@ -70,13 +70,20 @@ def test_full_patient_trip(env, tmp_path, monkeypatch):
     r = c.post(f"/claims/{cid}/remit", headers=biller).json()
     assert r["clearinghouse_status"] == "denied" and r["denial_code"] == "CO-197"
 
-    # 5. biller gets the prior auth, resubmits, payment posts
+    # 5. biller gets the prior auth, replaces the denied claim, payment posts
     pa = c.post(f"/patients/{pid}/prior-auths", headers=biller,
                 json={"cpt_code": "67028", "drug": "Avastin", "eye": "OS"}).json()
     assert pa["status"] == "approved" and pa["auth_number"].startswith("PA-STUB")
     assert c.post(f"/patients/{pid}/prior-auths", headers=biller,
                   json={"cpt_code": "67028", "drug": "Vabysmo"}).json()["status"] == "denied"
-    assert c.post(f"/claims/{cid}/resubmit", headers=biller).json()["clearinghouse_status"] == "pending"
+    assert c.post(f"/claims/{cid}/resubmit", headers=biller).status_code == 409   # the payer has it: replace, never repeat
+    old = c.get(f"/claims/{cid}", headers=biller).json()
+    assert old["auth_on_file"] == pa["auth_number"]
+    fixed = c.post(f"/claims/{cid}/correct", headers=biller, json={
+        "reason": "prior authorization obtained", "cpt_codes": old["cpt_codes"], "icd10_codes": old["icd10_codes"],
+        "prior_auth_number": pa["auth_number"]}).json()
+    cid = fixed["claim_id"]
+    assert c.post(f"/claims/{cid}/approve", headers=biller).status_code == 200
     assert worker.process(claim["clinic_id"], cid, house) == "accepted"
     paid = c.post(f"/claims/{cid}/remit", headers=biller).json()
     assert paid["clearinghouse_status"] == "paid" and float(paid["paid_amount"]) == round(380 * 0.8 - 40, 2)

@@ -33,7 +33,7 @@ export default function Chart() {
         {n.kind === "signed" && n.content.findings?.assessment_text ? ` · ${n.content.findings.assessment_text}` : ""}{n.kind === "amendment" ? ` · ${n.content.text}` : ""}</div>) })),
     ...(p.imaging ?? []).map((i: any) => ({ at: i.study_at ?? i.created_at, kind: "imaging", title: <><a href={link(`/imaging?id=${i.study_id}`)}>{KINDS[i.kind] ?? i.kind}</a> {EYE(i.eye === "unknown" ? "eye unknown" : i.eye)} {i.read_outdated_at ? <span className="chip bad">read out of date: re-review needed</span> : i.interpretation ? `· read: ${i.interpretation}` : i.no_images_reason ? <span className="chip">no images left: closed without a read</span> : <span className="chip warn">not read</span>}</> })),
     ...p.prescriptions.map((r: any) => ({ at: r.created_at, kind: "glasses Rx", title: <>{r.kind} Rx, expires {r.expires_on}</> })),
-    ...p.claims.map((c: any) => ({ at: c.created_at ?? "", kind: "claim", title: <>Claim ${c.total_charges} <span className="pill">{c.clearinghouse_status}</span> {c.denial_code ?? ""}</> })),
+    ...p.claims.map((c: any) => ({ at: c.created_at ?? "", kind: "claim", title: <>Claim ${c.total_charges} <span className="pill">{c.clearinghouse_status}</span> {c.denial_code ?? ""}{c.superseded_at ? " (replaced by a corrected claim)" : ""}</> })),
   ].filter((x) => x.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 
   const F: [string, string][] = [["phone", "Phone"], ["email", "Email"], ["address_line", "Address"], ["city", "City"], ["state", "State"], ["zip", "ZIP"],

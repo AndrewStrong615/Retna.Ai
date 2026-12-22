@@ -477,7 +477,7 @@ def _chart(conn, patient_id, queue_role=None):
                 "task_id"),
             "claims": lambda: audit.read(conn, "billing_claims", q(
                 "SELECT b.claim_id, b.encounter_id, b.cpt_codes, b.total_charges, b.clearinghouse_status, b.paid_amount, "
-                "b.denial_code, b.environment, b.created_at FROM billing_claims b JOIN encounters e "
+                "b.denial_code, b.environment, b.created_at, b.superseded_at, b.replaces_claim_id FROM billing_claims b JOIN encounters e "
                 "USING (encounter_id, clinic_id) WHERE e.patient_id = %s ORDER BY b.created_at DESC"), "claim_id")}
 
 
@@ -1032,11 +1032,12 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         ([] if auto["auto_submit_clean_claims"] else ["clinic policy: every claim reviewed"])
     claim = conn.execute(
         "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, "
-        "clearinghouse_status, review_reasons, environment, coding_version) VALUES (current_clinic(), %s, %s, %s, %s, "
-        "%s, %s, %s, %s, %s) ON CONFLICT (encounter_id) DO NOTHING RETURNING *",
+        "clearinghouse_status, review_reasons, environment, coding_version, prior_auth_number) VALUES (current_clinic(), %s, %s, %s, "
+        "%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (encounter_id) WHERE superseded_at IS NULL DO NOTHING RETURNING *",
         (encounter_id, Jsonb([c.model_dump() for c in lines]), Jsonb([d.model_dump() for d in b.icd10_codes]),
          Jsonb(sorted({m for c in lines for m in c.modifiers})), scribe.total_charges(b, dos),
-         "review" if reasons else "pending", Jsonb(reasons), clearinghouse.environment(), coding.label(res))).fetchone()
+         "review" if reasons else "pending", Jsonb(reasons), clearinghouse.environment(), coding.label(res),
+         claims_mod.auth_on_file(conn, pid, dos, [c.model_dump() for c in lines]))).fetchone()
     if not claim:
         raise HTTPException(409, "this visit already has a claim")
     if reasons:
@@ -1115,13 +1116,19 @@ def task_done(task_id: UUID, body: TaskDone | None = None, user=Depends(auth.cur
 
 @app.post("/claims/{claim_id}/approve", dependencies=[Depends(auth.require_role("biller", "admin"))])
 def approve_claim(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.current_user), conn=conn_for):
-    """Biller clears a claim from the review queue; it then goes to the clearinghouse like a clean one."""
+    """Biller clears a claim from the review queue; it then goes to the clearinghouse like a clean one. A corrected
+    claim with codes the physician never signed waits until an amendment of the note names them (claims.py)."""
+    c = conn.execute("SELECT * FROM billing_claims WHERE claim_id = %s FOR UPDATE", (claim_id,)).fetchone()
+    waiting = claims_mod.unsigned_codes(conn, c) if c else []
+    if waiting:
+        raise HTTPException(409, f"waiting for the physician: {', '.join(waiting)} is not in the signed note's codes; the "
+                                 "claim can go once an amendment names it, or correct the claim again without it")
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', approved_by = %s, "
-                     "next_attempt_at = now() WHERE claim_id = %s AND clearinghouse_status = 'review' RETURNING *", (user["sub"], claim_id)).fetchone()
+                     "next_attempt_at = now() WHERE claim_id = %s AND clearinghouse_status = 'review' AND superseded_at IS NULL "
+                     "RETURNING *", (user["sub"], claim_id)).fetchone()
     if not c:
         raise HTTPException(409, "claim not found or not waiting for review")
-    conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'claim approved by biller' "
-                 "WHERE encounter_id = %s AND kind = 'claim-review' AND status = 'open'", (user["sub"], c["encounter_id"]))
+    claims_mod.close_tasks(conn, user, c["encounter_id"], "claim approved by biller")
     audit.event(conn, "APPROVE", "billing_claims", claim_id, {"reasons": len(c["review_reasons"] or [])})
     background.add_task(worker.enqueue, user["clinic"], claim_id)
     return c
@@ -1148,9 +1155,9 @@ def metrics(days: int = Query(30, ge=1, le=3660), user=Depends(auth.require_role
     tele = conn.execute(sql.SQL("SELECT {} FROM encounters WHERE telemetry IS NOT NULL AND signed_at > now() - "
                                 "make_interval(days => %s)").format(med), (days,)).fetchone()
     c = conn.execute("SELECT clearinghouse_status AS status, count(*) AS n FROM billing_claims "
-                     "WHERE created_at > now() - make_interval(days => %s) GROUP BY 1 ORDER BY 1", (days,)).fetchall()
+                     "WHERE superseded_at IS NULL AND created_at > now() - make_interval(days => %s) GROUP BY 1 ORDER BY 1", (days,)).fetchall()
     auto = conn.execute("SELECT avg((approved_by IS NULL AND review_reasons = '[]')::int) AS share FROM billing_claims "
-                        "WHERE created_at > now() - make_interval(days => %s)", (days,)).fetchone()
+                        "WHERE superseded_at IS NULL AND created_at > now() - make_interval(days => %s)", (days,)).fetchone()
     reuse = conn.execute("SELECT avg((iop_od IS NOT NULL OR va_sc_od IS NOT NULL)::int) AS share FROM clinical_findings f "
                          "JOIN encounters e USING (encounter_id, clinic_id) WHERE e.signed_at > now() - make_interval(days => %s)",
                          (days,)).fetchone()
@@ -1170,16 +1177,19 @@ def audit_log(limit: int = Query(200, ge=1, le=1000), conn=conn_for):
 
 @app.get("/claims", dependencies=[Depends(auth.require_role("biller", "admin", "provider"))])
 def claims(conn=conn_for):
-    """Billing worklist: recent claims and where each one is with the clearinghouse."""
+    """Billing worklist: recent live claims (a replaced one is in its successor's history, GET /claims/{id})."""
     rows = conn.execute("SELECT b.claim_id, b.encounter_id, b.cpt_codes, b.total_charges, b.clearinghouse_status, "
                         "b.clearinghouse_ref, b.status_detail, b.submitted_at, b.paid_amount, "
                         "b.patient_responsibility, b.adjustment, b.denial_code, b.posted_at, b.review_reasons, b.ack_999, b.ack_277ca, "
                         "b.environment, b.coding_version, b.approved_by, "
-                        "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, "
+                        "b.attempts, b.last_attempt_at, b.next_attempt_at, b.last_error, b.icd10_codes, "
+                        "b.replaces_claim_id, b.correction_reason, b.frequency_code, "
                         "e.date_of_service, "
                         "p.first_name, p.last_name FROM billing_claims b "
                         "JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p USING (patient_id, clinic_id) "
-                        "ORDER BY b.created_at DESC LIMIT 200").fetchall()
+                        "WHERE b.superseded_at IS NULL ORDER BY b.created_at DESC LIMIT 200").fetchall()
+    for r in rows:
+        r["waiting_for_amendment"] = claims_mod.unsigned_codes(conn, r) if r["clearinghouse_status"] == "review" else []
     return audit.read(conn, "billing_claims", rows, "claim_id")
 
 
@@ -1428,7 +1438,7 @@ def schedule_recall(recall_id: UUID, body: ScheduleRecall, user=Depends(auth.req
 def post_remittance(claim_id: UUID, conn=conn_for):
     """Read the payer's 835 for this claim (stub) and post payment, or record the denial reason."""
     c = conn.execute("SELECT b.*, e.patient_id FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) "
-                     "WHERE claim_id = %s", (claim_id,)).fetchone()
+                     "WHERE claim_id = %s FOR UPDATE OF b", (claim_id,)).fetchone()
     if not c or c["clearinghouse_status"] != "accepted":
         raise HTTPException(409, "only an accepted claim can be paid or denied")
     auths = conn.execute("SELECT cpt_code FROM prior_auths WHERE patient_id = %s AND status = 'approved' "
@@ -1442,27 +1452,30 @@ def post_remittance(claim_id: UUID, conn=conn_for):
         raise HTTPException(501, str(exc))
     out = conn.execute(
         "UPDATE billing_claims SET clearinghouse_status = %s, paid_amount = %s, patient_responsibility = %s, "
-        "adjustment = %s, denial_code = %s, status_detail = %s, posted_at = now() WHERE claim_id = %s RETURNING *",
-        (r.status, r.paid_amount, r.patient_responsibility, r.adjustment, r.denial_code, r.detail, claim_id)).fetchone()
+        "adjustment = %s, denial_code = %s, status_detail = %s, payer_claim_number = %s, posted_at = now() "
+        "WHERE claim_id = %s RETURNING *",
+        (r.status, r.paid_amount, r.patient_responsibility, r.adjustment, r.denial_code, r.detail, r.payer_claim_number, claim_id)).fetchone()
     if r.status == "denied":
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", f"Claim denied {r.denial_code or ''}".strip(),
-              "NA", "biller", detail=f"{r.detail} Fix the cause (e.g. get the prior auth), then resubmit.")
+              "NA", "biller", detail=f"{r.detail} Fix the cause (e.g. get the prior auth), then correct the claim on the Claims page.")
     return out
 
 
 @app.post("/claims/{claim_id}/resubmit")
 def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.require_role("biller", "admin")),
              conn=conn_for):
-    """After fixing a denial (e.g. getting the prior auth), send the claim again."""
-    c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', denial_code = NULL, posted_at = NULL, "
+    """Send the same claim again after fixing something outside it (e.g. the member ID). Only for a claim the payer never
+    took. One it denied is replaced instead (/correct), so the denial stays on file and the payer sees a replacement."""
+    c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', "
                      "attempts = 0, next_attempt_at = now(), last_error = NULL "   # a person's resubmit: full retries again
-                     "WHERE claim_id = %s AND clearinghouse_status IN ('denied', 'rejected', 'error') RETURNING *",
+                     "WHERE claim_id = %s AND clearinghouse_status IN ('rejected', 'error') AND superseded_at IS NULL "
+                     "RETURNING *",
                      (claim_id,)).fetchone()
     if not c:
-        raise HTTPException(409, "only a denied, rejected or failed (error) claim can be resubmitted")
+        raise HTTPException(409, "only a rejected or failed (error) claim can be resubmitted as it is; correct a denied one")
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = 'claim resubmitted' "
                  "WHERE encounter_id = %s AND kind = 'claim-rejected' AND status = 'open'", (user["sub"], c["encounter_id"]))
-    audit.event(conn, "APPROVE", "billing_claims", claim_id, {"resubmitted": True})
+    audit.event(conn, "APPROVE", "billing_claims", claim_id, {"resubmitted": True, "last_ack_277ca": c["ack_277ca"]})
     background.add_task(worker.enqueue, user["clinic"], claim_id)
     return c
 
@@ -1470,4 +1483,5 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
 # Imaging Center (Phase 2A): its routes live in app/imaging.py, which registers them on `app` and uses conn_for above.
 from . import imaging  # noqa: E402,F401
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
+from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
 from . import ambient_ehr  # noqa: E402,F401   # Ambient sessions (migration 016): /ambient/v1/*, 404 unless AMBIENT_ENABLED=1
