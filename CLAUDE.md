@@ -367,6 +367,22 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
 - `rig/compare_answers.py --answers <answers.csv> --grades <scored_grades.csv>` (rig arm, Pi or laptop, csv module only):
   answers per true class (referable = level >= 2), referable prints sent on / told clear, not-referable prints
   cleared, retake by class, seconds per photo. `check` (also in selftest).
+- `rig/improve_loop.py` (device arm, plan phase 3, 2026-12-22; outside PREREG.md; trains nothing, changes nothing on the
+  device): the retrain loop's books and gates. The device runs a frozen champion bundle; a challenger trained offline
+  replaces it only through here. `intake --ledger L --answers <answers.csv / rig_log.csv>`: every new person (print)
+  gets ONE split for good, from a sha256 hash of the id (train 70 / gate 15 / sealed 15), or `--assign gate --reason`
+  for a whole batch (the first print sheets are EyePACS VALIDATION eyes: never training); moving anyone later is
+  refused. `correct` (true grades, append-only corrections.csv, newest row counts), `pick` (what to grade next: train
+  split = unsure, views disagree, unfamiliar, `--near N` the cutoff, plus a hash-random 10%; gate and sealed = all;
+  to_label.csv is blind), `export` (graded TRAIN prints only), `challenge` (champion and challenger answers.csv on
+  the SAME frames; graded gate-split prints only; seven gates: clean = EyePACS validation paired AUC range above
+  -0.007 (analyze.py's patient bootstrap), gain = paired AUC range above 0 on the gate prints both could read,
+  safety = referable told clear <= 5%, fair gate = retake gap referable - not referable not wider than the
+  champion's, pi path = bundle check passed, speed <= 2 s on the Pi (`--pi-seconds`), code = selftest log; a gate not
+  checked is not passed; one verdict per folder and per challenger, where a bundle = network + views + scale +
+  cutoff + tiers; challenges.csv keeps the history), `promote --signed-by` (records a person's sign-off for an
+  eligible verdict; copies nothing), `sealed` (once per bundle, report only). intake/correct/pick/export/promote use
+  Python's own modules only (run on the Pi). `check` (also in selftest). Steps: rig/PI_SETUP.md section 12.
 - `rig/pi_bundle.py` (rig arm, laptop/cloud, needs PyTorch): `both-eyes --bundle B --val <the run, or its _tta folder
   for an 8-view bundle>` (2026-12-22) writes a `both_eyes` block into an EXISTING bundle.json: w, the 90%-sensitivity
   cutoff and conformal tiers of the blended score, chosen as `analyze.py --both-eyes` does on the validation scores the
@@ -1451,6 +1467,22 @@ hand rule "no mark within 3 cells of a burnt-out white cell (darkest colour chan
 from 12 to 4 of 20 and cost 4 points of soft-exudate recall on DDR validation (59% -> 55%; the optic disc is often
 burnt-out white too). Both are guesses about a simulator's glare; the rig's real glare (behind crossed polarizers)
 is unknown, so this waits for real prints. poi2's files: `/mnt/project-files/poi2_2026-12-22/`.
+
+The retrain loop's tools, dry run (2026-12-22; cloud, simulated rig frames; mechanics, NOT results; plan phase 3).
+`rig/improve_loop.py` on the JSIEC rig frames: the 240 set-up prints taken in by hash (train 166, gate 41, sealed
+33), the 40 scored prints assigned to the gate set (standing in for the EyePACS validation prints) and graded from
+their key; `pick` on the one-view champion's set-up answers chose 139 of 240 prints (unsure 43, unfamiliar 2, near
+the cutoff 10, random 10, and all 74 gate / sealed ones); 53 of them have a DR grade in JSIEC, 23 of those in the
+train split = the export. `challenge`, champion = rig1 with 1 view, challenger = rig1 with 8 views (the same
+network, so not a real challenger): clean PASS (EyePACS validation 0.9155 -> 0.9185, +0.0030 [+0.0003, +0.0057]),
+gain FAIL (both rank the 37 readable gate prints perfectly, AUC 1.000, so no gain can show: JSIEC prints are too
+easy to be a gate set), safety PASS (0 of 20 referable told clear), fair gate PASS (retake 3 of 20 referable, 0 of
+20 not, the same as the champion), pi path PASS, speed NOT CHECKED (8 views were never timed on the Pi), code PASS.
+Verdict: NOT PROMOTED, as it should be; a second judging of the same challenger and a sign-off for it were both
+refused; the sealed report ran once (14 graded sealed prints) and refused a second time. What the loop still
+lacks is a challenger: the first real one is plan phase 4 (student v1, needs a GPU) or a `rig2` fine-tune, and its
+training prints must come from TRAINING patients (the 440 planned prints are validation eyes = gate set only).
+Files: `/mnt/project-files/loop_dryrun_2026-12-22/`.
 
 Laptop steps for the rig tools (after steps 1 above):
 - `python tta.py --run runs\rig1 --images $env:USERPROFILE\retina-data\processed_512_enhanced_tight` (validation only)

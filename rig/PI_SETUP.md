@@ -669,3 +669,66 @@ the optics, so check it on the first prints and swap the words if needed.
    press; each burst appears in `light_log.csv` as one flash under its print id, well inside the 0.7 s watchdog.
 7. Build `src/libsharpness.so` and `src/libaimfast.so` on the Pi (`fast_sharpness.py check` and `fast_aim.py check`
    must pass) and, if fitted, try the buzzer.
+
+## 12. The retrain loop: how a better model replaces this one (`rig/improve_loop.py`)
+
+The device never changes itself. It runs one frozen bundle, the **champion**. A new model (a **challenger**) is trained
+somewhere else from new and corrected photos, and it replaces the champion only if it passes seven gates that were
+fixed before it was trained, and a person signs. `rig/improve_loop.py` keeps the books for that. Everything lives in
+one folder (here `~/loop`); model eye and prints only.
+
+After each session:
+
+```bash
+# 1. every new print gets its split for good (train 70%, gate 15%, sealed 15%, from a hash of its id)
+python rig/improve_loop.py intake --ledger ~/loop/ledger.csv --answers ~/results/session1/answers.csv
+# the first print sheets are EyePACS VALIDATION eyes: they may judge a model, never train one
+python rig/improve_loop.py intake --ledger ~/loop/ledger.csv --answers ~/results/batch1/answers.csv \
+    --assign gate --reason "EyePACS validation eyes"
+# 2. the true grades, once somebody has looked them up (append-only; a changed grade is a new row)
+python rig/improve_loop.py correct --ledger ~/loop/ledger.csv --grades prints/batch1/scored_grades.csv --by andrew
+# 3. which prints to grade next: the ones the model found hard, a random 10%, and ALL gate and sealed prints
+python rig/improve_loop.py pick --ledger ~/loop/ledger.csv --answers ~/sites/rig_site1/rig_log.csv \
+    --site ~/sites/rig_site1 --near 20 --out ~/loop/pick1        # to_label.csv does not show the model's answer
+# 4. the graded TRAIN prints, for the fine-tune (gate and sealed prints never come out of here)
+python rig/improve_loop.py export --ledger ~/loop/ledger.csv --out ~/loop/train_labels.csv
+```
+
+Judging a challenger: set up a site for its bundle (section 3), screen the SAME session folder with both, then
+
+```bash
+python rig/improve_loop.py challenge --ledger ~/loop/ledger.csv \
+    --champion ~/results/gate_champ/answers.csv --challenger ~/results/gate_chall/answers.csv \
+    --champion-bundle ~/bundles/rig1 --challenger-bundle ~/bundles/rig2 \
+    --clean-champion runs/rig1 --clean-challenger runs/rig2 \
+    --pi-seconds 1.8 --selftest-log selftest.log --out ~/loop/challenge_rig2
+```
+
+(`--clean-*` need the two runs' `val_predictions.csv`, so this command usually runs on the laptop with the answers
+copied over; `--pi-seconds` is the median from `pi_screen.py bench` ON the Pi.) Only graded gate-split prints count.
+
+| Gate | Passes when |
+|---|---|
+| clean | on EyePACS validation the paired AUC difference's 95% range stays above -0.007 (not worse on normal photos) |
+| gain | on the gate prints both could read, the paired AUC difference's 95% range is above 0 |
+| safety | at most 5% of referable gate prints are told "clear" |
+| fair gate | "retake" does not fall on referable prints more than with the champion |
+| pi path | the challenger bundle's own check passed (`pi_bundle.py build`) |
+| speed | at most 2 s per photo on the Pi |
+| code | `selftest.py` passed |
+
+A gate that was not checked is not passed. The verdict (`challenge.md`) is written once, and the same challenger is
+never judged twice on the same ledger: a failed one is dropped, not tuned until it passes. If the champion is already
+perfect on the gate prints, no challenger can show a gain there: the gate set has to be hard enough.
+
+```bash
+# an eligible challenger still needs a person: this only RECORDS the sign-off, it copies nothing
+python rig/improve_loop.py promote --ledger ~/loop/ledger.csv --challenge ~/loop/challenge_rig2 --signed-by andrew
+# then copy the bundle to the Pi yourself, run `pi_screen.py setup` for it, and KEEP the old bundle folder (rollback)
+# the sealed prints: once per bundle, a report that decides nothing
+python rig/improve_loop.py sealed --ledger ~/loop/ledger.csv --answers ~/results/sealed/answers.csv \
+    --bundle ~/bundles/rig2 --out ~/loop/sealed_rig2
+```
+
+Status (2026-12-22): checked on made-up answers (`python rig/improve_loop.py check`) and in one dry-run cycle on
+simulated rig frames in the cloud. No real print has gone through it, and no challenger has been trained yet.
