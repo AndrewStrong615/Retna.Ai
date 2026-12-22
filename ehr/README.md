@@ -256,6 +256,7 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
 - **Tasks end with an answer**: closing one says what was done; "waiting" keeps it open with a note and a day to look
   again; an order, referral or prescription that was not done goes back to the physicians. A referral ends
   when its report is back (not when it was sent), and a physician then gets the task to read it.
+- **Next-day returns**: "return tomorrow" or "RTC 24 hours" is a follow-up due that day, beside a later return in the same plan.
 - **Urgent orders first**: an order or referral the physician's own words want within 3 days (today, urgent, as soon as
   possible, tomorrow, "within 48 hours") is marked urgent and stays first in the queue until it is closed; one that could
   not be done stays urgent for the physicians. Pattern matching (`order_due`): silence is not proof.

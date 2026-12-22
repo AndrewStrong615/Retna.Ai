@@ -51,6 +51,32 @@ def test_recall_due_parses_plans():
                        ("2 weeks of drops, return in 3 months", 90)):
         assert main.recall_due(main.spoken_interval(said), d) == d + dt.timedelta(days=days)
     assert main.recall_due(main.spoken_interval("use the drops four times a day"), d) is None
+    assert main.recall_due(main.spoken_interval("Taper over the next week, return in 3 months"), d) == d + dt.timedelta(days=90)
+    for said, days in (("Repeat OCT next year, return in 4 weeks", 28), ("Cataract surgery OD next month, return in 1 week", 7),
+                       ("Taper Pred Forte next week, return in 3 months", 90), ("Refer to retina next week, return 6 months", 180),
+                       ("We'll do the field next year and see you back in six months", 180),
+                       ("Follow up with retina next week, return 6 months", 180)):
+        assert main.recall_due(main.spoken_interval(said), d) == d + dt.timedelta(days=days), said
+
+
+def test_next_day_returns_have_a_date():
+    d = dt.date(2026, 1, 1)
+    for said, days in (("Return tomorrow for pressure check", 1), ("Start drops. Come back tomorrow", 1), ("RTC in 24 hours", 1),
+                       ("See me in 48 hours", 2), ("Recheck IOP in the morning", 1), ("follow-up the next day", 1),
+                       ("Return in forty-eight hours, or tomorrow if worse", 2), ("Return for recheck of IOP 48 tomorrow", 1), ("Recheck pressure 48 OD tomorrow", 1),
+                       ("See you tomorrow, then return in 1 week", 1), ("I'll see you tomorrow", 1), ("F/u tomorrow", 1), ("F/U 24 hours", 1),
+                       ("Follow up the next day for pressure", 1), ("Pressure check tomorrow, return 4 weeks", 1), ("RTC 24-hour pressure check", 1),
+                       ("Tomorrow, then 4 weeks", 1), ("48 hours", 2), ("Come in tomorrow, then return 4 weeks", 1), ("Check IOP tomorrow", 1)):
+        assert main.next_day_return(said, d) == d + dt.timedelta(days=days), said
+    for said in ("Return in 4 weeks", "Drops in the morning, return 4 weeks", "Return 4 weeks. Surgery tomorrow",
+                 "Return 4 weeks, drops in the morning", "Patient returns today for follow up", "",
+                 "Return in 6 months for IOP check in the morning", "Return 1 year or sooner with flashes lasting over 24 hours",
+                 "Follow up in 1 year call if flashes within 24 hours", "Return in 3 months and continue timolol in the morning",
+                 "Return 1 week after surgery tomorrow", "Return to clinic if symptoms do not improve in 48 hours", "Return to work tomorrow", "Return to driving tomorrow",
+                 "May return to contact lens wear in 48 hours", "We will call you back tomorrow with results", "Cut back drops tomorrow",
+                 "RTC 3m and timolol in the morning", "Return 6-month IOP check in the morning", "To be seen by retina tomorrow",
+                 "Go back on timolol in the morning", "Return for any vision loss lasting over 24 hours"):
+        assert main.next_day_return(said, d) is None, said
 
 
 def test_270_segments():

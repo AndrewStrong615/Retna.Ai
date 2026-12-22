@@ -31,6 +31,29 @@ def signed_plan(env, h):
     return pid, eid, r
 
 
+def test_back_tomorrow_and_in_4_weeks_are_two_dated_follow_ups(env, h):
+    """'Return tomorrow' has no number: it was a dateless 'No return interval' task, or was dropped beside the later visit."""
+    c = env["client"]
+    for plan, days in (("return tomorrow for pressure check", [1]), ("return tomorrow for pressure check, then return 4 weeks", [1, 28])):
+        eid, pid, _, body = new_visit(c, h, f"Lens OS 2+ NS. Assessment: cataract OS. Plan: {plan}.")
+        r = sign(c, h, eid, body)
+        assert r.status_code == 200, r.text
+        want = [str(dt.date.today() + dt.timedelta(days=n)) for n in days]
+        assert [x["due_on"] for x in desk_list(env, h, pid)] == want and r.json()["recall_due"] == want[0]
+        assert not [t for t in c.get("/tasks", headers=h["frontdesk"]).json() if t["patient_id"] == pid]
+
+
+def test_next_month_counts_only_when_no_number_is_named(env, h):
+    c = env["client"]
+    for follow_up, plan, days in (("See you next month", "Continue drops.", 30),
+                                  ("Recheck refraction next year", "Return in 3 months. Recheck refraction next year.", 90)):
+        eid, pid, _, body = new_visit(c, h)
+        body["follow_up"], body["findings"]["plan_text"] = follow_up, plan
+        r = sign(c, h, eid, body)
+        assert r.status_code == 200, r.text
+        assert [x["due_on"] for x in desk_list(env, h, pid)] == [str(dt.date.today() + dt.timedelta(days=days))]
+
+
 def book(env, h, rid, **body):
     r = env["client"].post(f"/recalls/{rid}/schedule", headers=h["frontdesk"], json=body or {"starts_at": SOON()})
     assert r.status_code == 201, r.text
