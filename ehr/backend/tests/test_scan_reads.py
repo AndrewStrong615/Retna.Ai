@@ -128,6 +128,7 @@ def test_what_the_third_reviewer_still_got_in(text):
     ("OCT macula left eye dry. Six weeks.", {"mL": "OCT macula left eye dry"}), ("OCT macula left eye dry. Risks and benefits discussed. She agrees. Return in 5 weeks.", {"mL": "OCT macula left eye dry"}),
     ("OCT macula was done today and shows drusen without fluid in both eyes.", {"mR": "OCT macula was done today and shows drusen without fluid in both eyes", "mL": "OCT macula was done today and shows drusen without fluid in both eyes"}),
     ("Visual field OD superior arcuate defect.", {"fR": "Visual field OD superior arcuate defect"}), ("OCT macula OD hole closed, much improved.", {"mR": "OCT macula OD hole closed, much improved"}),
+    ("OCT macula OS trace fluid, less than last time. Fundus photo OS drusen, no hemorrhage.", {"mL": "OCT macula OS trace fluid, less than last time", "pL": "Fundus photo OS drusen, no hemorrhage"}),
     ("OCT macula OS trace fluid. Assessment: wet AMD OS with trace fluid. Dry AMD OD. Plan: Eylea OS. 4 weeks.", {"mL": "OCT macula OS trace fluid"})])
 def test_ordinary_wordings_that_gave_nothing_before(text, want):
     assert boxes(text) == want

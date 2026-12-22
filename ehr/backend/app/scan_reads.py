@@ -312,7 +312,7 @@ def _setting(spans: list[str], n: int) -> bool:
     if re.search(r"\btoday\b", spans[n], I):
         return False
     for t in reversed(spans[:n]):
-        t = INTERVAL.sub(" ", t)
+        t = INTERVAL.sub(" ", _compared(t))                              # "less than last time" is said of today
         if NOT_TODAY.search(t) or PLANNED.match(t) or DATE.search(t):
             return True
         if STRUCTURE.search(t) or _names(t):
