@@ -1187,23 +1187,26 @@ def claims(conn=conn_for):
 # ---------- phase 4: the rest of the patient's trip ----------
 # schedule -> check-in (eligibility) -> visit (+ Rx, imaging) -> prior auth -> claim -> 835 payment/denial -> recall
 
+_NOT_A_VISIT = re.compile(r"\b(use|using|take|taking|taper\w*|continue|start|finish|drops?|over|for)\b", re.IGNORECASE)
+
+
 def spoken_interval(follow_up: str | None) -> str:
-    """The part of the return-visit field that names the return visit, with spoken numbers as digits: 'Use the drops for two weeks
-    and come back in three months' -> 'come back in 3 months'. Only for that field: in the plan, 'drops for two weeks' is no visit."""
+    """The return-visit field from the first interval that is a visit, with spoken numbers as digits: 'Use the drops for two weeks and
+    come back in three months' -> '3 months'. The nearest visit named first wins, as recall_due always did; an earlier interval is
+    skipped only when its own words make it a drug course or the past. Only for that field: a plan's 'drops for two weeks' is no visit."""
     t = re.sub(r"\b(twenty|thirty|forty|fifty)[ -](one|two|three|four|five|six|seven|eight|nine)\b",
                lambda m: str(int(scribe_review.WORDNUM[m[1].lower()]) + int(scribe_review.WORDNUM[m[2].lower()])), follow_up or "", flags=re.IGNORECASE)
     t = re.sub(r"\bin an? (?=(?:week|month|year)\b)", "in 1 ", t, flags=re.IGNORECASE)
     t = re.sub(r"\b(?!half\b)([a-z]+)(?=[ -](?:day|week|month|year)s?\b)", lambda m: scribe_review.WORDNUM.get(m[1].lower(), m[1]), t, flags=re.IGNORECASE)
     t = re.sub(r"(\d)-(?=(?:day|week|month|year))", r"\1 ", t, flags=re.IGNORECASE)
-    pieces = [p for p in re.split(r"[.;,]|\b(?:and|then|but)\b", t, flags=re.IGNORECASE) if not re.search(r"\bif\b", p, re.IGNORECASE)]
-    # "1 week, then follow up in 6 months": a list of visits that starts with the nearest one; "2 weeks of drops" is not a visit
-    if pieces and re.match(r"\s*\d+ (?:day|week|wk|month|mo|year|yr)s?\b(?!\s+(?:of|on|ago)\b)", pieces[0], re.IGNORECASE):
-        return pieces[0]
-    visits = [p for p in pieces if coverage.RETURN.search(p) and recall_due(p)]
-    if not visits:
-        return t
-    after = visits[0][coverage.RETURN.search(visits[0]).start():]      # "drops for 2 weeks before you come back in 3 months"
-    return after if recall_due(after) else visits[0]
+    at = 0
+    for m in re.finditer(r"\d+\s*(?:day|week|wk|month|mo|year|yr)s?\b", t, re.IGNORECASE):
+        lead = re.split(r"[.;,]|\b(?:then|but)\b", t[at:m.start()], flags=re.IGNORECASE)[-1]
+        after = re.match(r"\s*(?:ago\b|(?:of |on )?(?:\w+ )?(?:drops?|course)\b)", t[m.end():], re.IGNORECASE)
+        if not after and (coverage.RETURN.search(lead) or not _NOT_A_VISIT.search(lead)):
+            return t[m.start():]
+        at = m.end()
+    return t
 
 
 def recall_due(plan: str | None, today: dt.date | None = None) -> dt.date | None:
