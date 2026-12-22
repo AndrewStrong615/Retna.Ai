@@ -20,7 +20,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 import re
 
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, scribe, scribe_review, signing, storage, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, logsafe, scribe, scribe_review, signing, storage, worker, x12
 from .textcheck import required_text
 
 
@@ -33,6 +33,8 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="Aetheris EHR", version="0.2.0", lifespan=lifespan)
+app.add_middleware(logsafe.NoStore)
+logsafe.install()
 CLINICAL = ("provider", "technician", "admin")
 FRONT = ("frontdesk", "provider", "technician", "admin")   # scheduling, registration, check-in
 
@@ -64,6 +66,22 @@ conn_for = Depends(_conn, scope="function")
 def _locked(_request, exc):
     """The database's own locks (signed visit, fixed claim codes) answer 409 with their reason, not a 500."""
     return JSONResponse({"detail": str(exc.diag.message_primary or exc)}, status_code=409)
+
+
+_E = psycopg.errors
+UNUSABLE = (_E.DatetimeFieldOverflow, _E.InvalidDatetimeFormat, _E.NumericValueOutOfRange, _E.CharacterNotInRepertoire, _E.UntranslatableCharacter)
+
+
+@app.exception_handler(psycopg.DataError)
+def _unusable(_request, exc):
+    """A value PostgreSQL cannot hold (30 February, a number out of range, a NUL character): nothing was saved. The
+    database's message quotes the value, so it goes neither into the answer nor into the log.
+    Any other data error is a bug of ours and stays a 500. (A NUL character is refused by the driver: a bare DataError.)"""
+    if type(exc) is not psycopg.DataError and not isinstance(exc, UNUSABLE):
+        raise exc
+    log.warning("value refused by the database: %s", logsafe.error(exc) if config.mode() == "development" else type(exc).__name__)
+    return JSONResponse({"detail": "a value in this request cannot be used (an impossible date, a number out of range or an "
+                                   "invisible character); nothing was saved"}, status_code=422)
 
 
 # ---------- auth ----------
@@ -410,10 +428,16 @@ def update_patient(patient_id: UUID, body: Demographics, conn=conn_for):
     return p
 
 
-@app.get("/patients", dependencies=[Depends(auth.require_role(*FRONT, "biller"))])
-def list_patients(q: str = "", conn=conn_for):
-    """Search by last name, 'last, first', or date of birth (YYYY-MM-DD)."""
-    q = q.strip()
+class Search(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    q: str = Field("", max_length=200)
+
+
+@app.post("/patients/search", dependencies=[Depends(auth.require_role(*FRONT, "biller"))])
+def search_patients(body: Search, conn=conn_for):
+    """Search by last name, 'last, first', or date of birth (YYYY-MM-DD). A POST: the name travels in the body, because
+    every server on the way writes the address of a request into its log."""
+    q = body.q.strip()
     if re.fullmatch(r"\d{4}-\d{2}-\d{2}", q):
         rows = conn.execute("SELECT * FROM patients WHERE dob = %s ORDER BY last_name LIMIT 100", (q,)).fetchall()
     else:

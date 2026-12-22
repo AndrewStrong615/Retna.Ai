@@ -17,7 +17,7 @@ export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patie
 
   useEffect(() => {
     if (!q.trim()) return setRows([]);
-    const t = setTimeout(() => api<Patient[]>(`/patients?q=${encodeURIComponent(q)}`).then(setRows).catch((x) => setErr(errText(x))), 200);
+    const t = setTimeout(() => api<Patient[]>("/patients/search", { body: { q } }).then(setRows).catch((x) => setErr(errText(x))), 200);
     return () => clearTimeout(t);
   }, [q]);
 

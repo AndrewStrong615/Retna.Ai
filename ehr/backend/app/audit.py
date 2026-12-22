@@ -34,7 +34,7 @@ def failed(user, request, exc, reads):
     service) and one FAILED row with the route, path ids and status. No PHI: ids and status codes only."""
     from fastapi import HTTPException
 
-    from . import db
+    from . import db, logsafe
     status = exc.status_code if isinstance(exc, HTTPException) else 500
     route = getattr(request.scope.get("route"), "path", request.url.path)
     detail = {"method": request.method, "status": status, "path_params": dict(request.path_params)}
@@ -48,4 +48,4 @@ def failed(user, request, exc, reads):
                                     "VALUES (current_clinic(), current_app_user(), 'READ', %s, %s)", reads)
             event(conn, "FAILED", "api", route, detail)
     except Exception as err:   # never hide the original error behind an audit failure
-        print("audit of a failed request could not be written:", err)
+        print("audit of a failed request could not be written:", logsafe.error(err))

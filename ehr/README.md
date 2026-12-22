@@ -212,6 +212,14 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   never covered: that session ends as reuse, and the live session carries on. Every answer that sets a token deletes the
   refresh cookies its request carried; logout, sign-out everywhere and refused refreshes delete all of them. A used
   token presented without the live one is still reuse. At most 8 refresh cookies per request are read.
+- **Nothing left behind** (`app/logsafe.py`, `web/lib/cover.ts`): patients are searched with `POST /patients/search`, because
+  every server on the way writes the address of a request into its log. The API's access log drops everything after "?" and the
+  token of an image link; in production an unexpected error is logged with its type, database code and code location, never
+  its text (it can quote a value). Every answer says `Cache-Control: private, no-store`: without it a browser writes charts into
+  its cache folder, where they stay after sign-out. A page the browser puts back from memory (Back button) stays covered
+  until the server says the same person is still signed in; what they had typed is still there then.
+  `e2e/privacy_real.js` signs in, opens a chart, signs out, presses Back, and searches the browser's files for the name.
+  Not covered: a page printed or saved by hand, screenshots, and the TLS proxy's own log settings (it sees image links).
 - **De-identification** (`deid.py`): before the scribe call, the patient's own name and DOB are masked, plus dates,
   phones, e-mails, SSNs, long ID numbers, street addresses, URLs and ages 90+. The review screen shows exactly what was
   sent. Pattern masking can miss things (a relative's name), so the LLM vendor still needs a BAA.

@@ -97,7 +97,7 @@ def h(env, store):
 
 @pytest.fixture(scope="module")
 def ada(env, h):
-    return env["client"].get("/patients?q=Synthetic", headers=h["provider"]).json()[0]["patient_id"]
+    return env["client"].post("/patients/search", headers=h["provider"], json={"q": "Synthetic"}).json()[0]["patient_id"]
 
 
 def study(c, h, pid, **kw):
@@ -139,7 +139,7 @@ def test_study_create_list_and_explicit_unknowns(env, h, ada):
     assert c.post(f"/patients/{ada}/imaging", headers=h["technician"],
                   json={"kind": "fundus_photo", "eye": "left"}).status_code == 422
     # a visit of another patient, a duplicate accession, a naive or future date: refused
-    other_pid = c.get("/patients?q=Placeholder", headers=h["provider"]).json()[0]["patient_id"]
+    other_pid = c.post("/patients/search", headers=h["provider"], json={"q": "Placeholder"}).json()[0]["patient_id"]
     assert c.post(f"/patients/{other_pid}/imaging", headers=h["technician"],
                   json={"kind": "fundus_photo", "eye": "OD", "encounter_id": eid}).status_code == 404
     assert c.post(f"/patients/{ada}/imaging", headers=h["technician"],

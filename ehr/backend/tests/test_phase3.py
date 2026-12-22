@@ -19,7 +19,7 @@ def test_claim_to_837(env, tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "redis_client", lambda: queue)
     c = env["client"]
     doc, biller = login(c, "provider@demo.example"), login(c, "biller@demo.example")
-    pid = c.get("/patients?q=Placeholder", headers=doc).json()[0]["patient_id"]
+    pid = c.post("/patients/search", headers=doc, json={"q": "Placeholder"}).json()[0]["patient_id"]
     eid = c.post("/encounters", headers=doc, json={"patient_id": pid}).json()["encounter_id"]
     note = c.post(f"/encounters/{eid}/process", headers=doc,
                   json={"transcript": DICTATION + " Diabetic, no retinopathy OD."}).json()

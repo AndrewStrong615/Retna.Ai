@@ -66,8 +66,8 @@ def test_login_needs_password_and_mfa(env):
     assert c.post("/auth/login", json={"email": "ghost@demo.example", "password": "x"}).status_code == 401
     r = c.post("/auth/login", json={"email": "provider@demo.example", "password": seed.DEMO_PASSWORD})
     pending = {"Authorization": "Bearer " + r.json()["pending_token"]}
-    assert c.get("/patients", headers=pending).status_code == 401          # password alone: no data
-    assert c.get("/patients").status_code == 401
+    assert c.post("/patients/search", headers=pending, json={}).status_code == 401          # password alone: no data
+    assert c.post("/patients/search", json={}).status_code == 401
     login(c, "provider@demo.example")
     # once enrolled, a password holder cannot re-enroll a new authenticator
     r = c.post("/auth/login", json={"email": "provider@demo.example", "password": seed.DEMO_PASSWORD})
@@ -79,10 +79,10 @@ def test_login_needs_password_and_mfa(env):
 def test_clinics_are_isolated(env):
     c = env["client"]
     a, b = login(c, "provider@demo.example"), login(c, "provider@other.example")
-    names_a = {p["last_name"] for p in c.get("/patients", headers=a).json()}
-    names_b = {p["last_name"] for p in c.get("/patients", headers=b).json()}
+    names_a = {p["last_name"] for p in c.post("/patients/search", headers=a, json={}).json()}
+    names_b = {p["last_name"] for p in c.post("/patients/search", headers=b, json={}).json()}
     assert len(names_a) == 5 and len(names_b) == 2 and not names_a & names_b
-    other_id = c.get("/patients", headers=b).json()[0]["patient_id"]
+    other_id = c.post("/patients/search", headers=b, json={}).json()[0]["patient_id"]
     assert c.get(f"/patients/{other_id}", headers=a).status_code == 404
     assert c.post("/encounters", headers=a, json={"patient_id": other_id}).status_code == 404
     # the app role sees nothing at all without a clinic set (clinics included, since 006) and cannot write
@@ -99,7 +99,7 @@ def test_clinics_are_isolated(env):
 def test_tech_handoff_and_audit(env):
     c = env["client"]
     doc, tech, admin = (login(c, f"{r}@demo.example") for r in ("provider", "technician", "admin"))
-    pid = c.get("/patients?q=Synth", headers=doc).json()[0]["patient_id"]
+    pid = c.post("/patients/search", headers=doc, json={"q": "Synth"}).json()[0]["patient_id"]
     enc = c.post("/encounters", headers=doc, json={"patient_id": pid, "chief_complaint": "blurry OS"})
     assert enc.status_code == 201, enc.text
     eid = enc.json()["encounter_id"]
@@ -126,7 +126,7 @@ def test_emptying_a_measurement_asks_like_replacing_it(env):
     """A box emptied on a page opened before a colleague's change would erase the value they never saw."""
     c = env["client"]
     doc, tech = login(c, "provider@demo.example"), login(c, "technician@demo.example")
-    pid = c.get("/patients?q=Synth", headers=doc).json()[0]["patient_id"]
+    pid = c.post("/patients/search", headers=doc, json={"q": "Synth"}).json()[0]["patient_id"]
     url = f"/encounters/{c.post('/encounters', headers=doc, json={'patient_id': pid}).json()['encounter_id']}/findings"
     assert c.put(url, headers=tech, json={"iop_od": 24}).status_code == 200
     r = c.put(url, headers=tech, json={"iop_od": None})

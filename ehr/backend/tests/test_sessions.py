@@ -437,7 +437,7 @@ def test_database_failure_never_issues_or_refreshes_a_session(env):
     # a request cannot check its session: 503, not served (no session check = no access)
     with stalled(env, "auth_sessions"):
         assert c.get("/status", headers=heads).status_code == 503
-        assert c.get("/patients", headers=heads).status_code == 503
+        assert c.post("/patients/search", headers=heads, json={}).status_code == 503
     # the TOTP step cannot create its session: no session, no cookie, the code not used up
     uid = owner(env, "SELECT user_id FROM users WHERE email = %s", email)[0][0]
     before = owner(env, "SELECT count(*) FROM auth_sessions WHERE user_id = %s", uid)[0][0]
