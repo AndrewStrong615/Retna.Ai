@@ -513,8 +513,8 @@ def asked(conn, patient_id) -> dict:
         "WHEN 'allergies' THEN EXISTS (SELECT 1 FROM allergies a WHERE a.patient_id = r.patient_id AND a.recorded_at > r.reviewed_at) "
         "ELSE EXISTS (SELECT 1 FROM medications m WHERE m.patient_id = r.patient_id "
         "AND greatest(m.recorded_at, m.stopped_at) > r.reviewed_at) END AS holds, r.list = 'allergies' AND EXISTS (SELECT 1 FROM notes n JOIN encounters e USING (encounter_id, clinic_id) "
-        "WHERE e.patient_id = r.patient_id AND n.created_at > r.reviewed_at AND "   # any allergy word that is not "no known allergies" (or a JSON key); one too many only means asking again
-        "regexp_replace(concat_ws(' ', n.transcript, n.content), '\"[a-z_]*allerg[a-z_]*\":|\\m(no|not|denies|without)( any| known| current| drug| food| medication| history of)* allerg\\w*', '', 'gi') ~* 'allerg') AS mentioned, "
+        "WHERE e.patient_id = r.patient_id AND n.created_at > r.reviewed_at AND "   # any allergy word but a plain "no known allergies." (nothing after it: "... except sulfa") or a JSON key; one too many only means asking again
+        "regexp_replace(concat_ws(' ', n.transcript, n.content), '\"[a-z_]*allerg[a-z_]*\":|\\m(no|not|denies|without)( any| known| current| drug| food| medication| history of)* allerg\\w*( to (any )?(drugs?|medications?|meds|foods?|anything))?(?=[.;\"\\\\]|\\s*$)', '', 'gi') ~* 'allerg') AS mentioned, "
         "r.none AND NOT CASE r.list "
         "WHEN 'allergies' THEN EXISTS (SELECT 1 FROM allergies a WHERE a.patient_id = r.patient_id) "
         "ELSE EXISTS (SELECT 1 FROM medications m WHERE m.patient_id = r.patient_id AND m.status = 'active') END AS known_none "
@@ -726,7 +726,9 @@ LEFT_UNSEEN = ("(EXISTS (SELECT 1 FROM appointments a WHERE a.encounter_id = e.e
                "AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = e.encounter_id)) ")
 # Off the lists only if the visit is also empty: measured or photographed, a physician still has to look (and finish or cancel it).
 GONE = (f"({LEFT_UNSEEN} AND e.intake_done_at IS NULL AND NOT EXISTS (SELECT 1 FROM clinical_findings f WHERE f.encounter_id = e.encounter_id) "
-        "AND NOT EXISTS (SELECT 1 FROM imaging_studies s WHERE s.encounter_id = e.encounter_id)) ")
+        "AND NOT EXISTS (SELECT 1 FROM imaging_studies s WHERE s.encounter_id = e.encounter_id) "
+        "AND NOT EXISTS (SELECT 1 FROM prescriptions r WHERE r.encounter_id = e.encounter_id) "
+        "AND NOT EXISTS (SELECT 1 FROM ambient_sessions m WHERE m.encounter_id = e.encounter_id)) ")
 
 
 @app.get("/encounters", dependencies=[Depends(auth.require_role(*CLINICAL))])
@@ -1777,6 +1779,8 @@ def appointment_status(appointment_id: UUID, body: AppointmentStatus, user=Depen
                      "appointment_id = %s) FOR UPDATE", (appointment_id,))
         a = conn.execute("UPDATE appointments a SET status = 'checked-in' FROM encounters e WHERE appointment_id = %s AND a.status = 'left' "
                          "AND a.starts_at::date = current_date AND e.encounter_id = a.encounter_id AND e.status IN ('queued', 'in-progress') "
+                         "AND NOT EXISTS (SELECT 1 FROM appointments x WHERE x.patient_id = a.patient_id AND x.provider_id = a.provider_id "
+                         "  AND x.appointment_id <> a.appointment_id AND x.status IN ('scheduled', 'checked-in') AND x.starts_at::date = current_date) "
                          "RETURNING a.*", (appointment_id,)).fetchone()
         # its follow-up counts as booked again; one already booked elsewhere or closed stays as it is, and then this is refused
         if not a or not conn.execute("UPDATE recalls SET status = 'scheduled' WHERE recall_id = %s AND status = 'due' RETURNING 1", (a["recall_id"],)).fetchone():

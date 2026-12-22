@@ -325,7 +325,7 @@ export default function Visit() {
         (r.recall_due ? `; follow-up due ${r.recall_due}.` : "."), cls: "ok" });
       setNote(null); setSrv(null); load();
       // Straight on to the next patient who is ready (no trip back to the list).
-      api<any[]>("/encounters").then((rs) => setNext(rs.find((e) => e.encounter_id !== id && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null)).catch(() => {});
+      api<any[]>("/encounters").then((rs) => setNext(rs.find((e) => e.encounter_id !== id && !e.left_unseen && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null)).catch(() => {});
     } catch (x: any) {
       // Nothing is lost: the note, the edits and the ticks stay on screen. A structured refusal lists what the server still wants resolved.
       const e = dr.toError(x);

@@ -51,9 +51,10 @@ def test_an_allergy_only_dictated_ends_none(env, h, pid):
     def after(words):
         c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": words + " Lens OS 2+ NS. Assessment: cataract OS. Plan: observe."})
         return c.get(f"/encounters/{eid}", headers=h["provider"]).json()["context"]["asked"]["allergies"]["known_none"]
-    for words in ("", "No known drug allergies.", "Denies allergies to drugs.", "Not allergic to anything."):
+    for words in ("", "No known drug allergies.", "Denies allergies to drugs.", "Not allergic to anything.", "NKDA."):
         assert after(words), words
-    for words in ("Patient is allergic to sulfa.", "She has a sulfa allergy.", "Allergies: penicillin.", "No pain, allergic to latex."):
+    for words in ("Patient is allergic to sulfa.", "She has a sulfa allergy.", "Allergies: penicillin.", "No pain, allergic to latex.",
+                  "No known drug allergies except penicillin.", "No allergies, other than sulfa.", "Denies allergies to drugs but penicillin gives hives."):
         assert not after(words), words
         assert say()["known_none"]                                               # asked again after the note was written
 

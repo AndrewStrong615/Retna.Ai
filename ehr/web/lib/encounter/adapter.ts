@@ -10,6 +10,6 @@ export const structure = (id: string, transcript: string) => api<Note>(`/encount
 export const checkMeds = (id: string, medications: Note["medications"]) => api<any[]>(`/encounters/${id}/check-meds`, { body: { medications } });
 export const sign = (id: string, body: unknown) => api(`/encounters/${id}/sign`, { body });
 export const amend = (id: string, text: string) => api(`/encounters/${id}/amend`, { body: { text } });
-export const nextReady = (not: string) => api<any[]>("/encounters").then((rs) => rs.find((e) => e.encounter_id !== not && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null);
+export const nextReady = (not: string) => api<any[]>("/encounters").then((rs) => rs.find((e) => e.encounter_id !== not && !e.left_unseen && e.intake_done_at && !["signed", "billed"].includes(e.status)) ?? null);
 
 // Saving the physician's edits on the server (physician-draft routes) lives in ./drafts.ts; it is detected at run time, not assumed.
