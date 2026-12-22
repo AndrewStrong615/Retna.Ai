@@ -82,6 +82,8 @@ class StubClearinghouse:
         (precertification absent); everything else pays 80% of charges minus the copay."""
         codes = {c["code"] for c in claim["cpt_codes"]}
         number = f"STUB-PCN-{str(claim['claim_id'])[:8].upper()}"
+        if claim["frequency_code"] == "8":   # everything it paid is taken back, and the patient owes nothing for the visit
+            return Remittance("paid", payer_claim_number=number, detail="stub 835: claim taken back, the earlier payment is reversed")
         if "67028" in codes and "67028" not in claim["authorized_cpts"]:
             return Remittance("denied", denial_code="CO-197", payer_claim_number=number,
                               detail="stub 835: precertification/authorization absent for 67028")

@@ -7,6 +7,7 @@ import { api, errText, link, role } from "@/lib/api";
 const codeText = (r: any) => (r.cpt_codes ?? []).map((c: any) => [c.code, ...c.modifiers].join("-")).join(" · ");
 const dxText = (r: any) => (r.icd10_codes ?? []).map((d: any) => d.code).join(" · ");
 export const billing = () => ["biller", "admin"].includes(role() ?? "");
+export const takenBack = (c: any) => c.frequency_code === "8" && c.clearinghouse_status === "paid";
 export const CORRECTABLE = ["review", "rejected", "error", "denied", "paid"];
 
 export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: boolean; onDone: (text: string) => void; onClose: () => void }) {
@@ -23,10 +24,10 @@ export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: b
         {c.versions.map((v: any) => (
           <li key={v.claim_id} style={{ marginBottom: 6 }}>
             <span className="mono">{codeText(v)}</span> · <span className="mono">{dxText(v)}</span> · ${v.total_charges} · <b>{v.clearinghouse_status}</b>
-            {v.superseded_at && " (replaced)"}{v.denial_code && ` · denied ${v.denial_code}`}{v.paid_amount != null && ` · paid $${v.paid_amount}`}
+            {takenBack(v) && ": the payer took the claim back"}{v.superseded_at && " (replaced)"}{v.denial_code && ` · denied ${v.denial_code}`}{v.paid_amount != null && ` · paid $${v.paid_amount}`}
             {v.ack_277ca && ` · 277CA ${v.ack_277ca}`}{v.payer_claim_number && ` · payer's number ${v.payer_claim_number}`}
             <div className="muted">{v.replaces_claim_id
-              ? `Corrected ${new Date(v.created_at).toLocaleString()} by ${v.corrected_by_name ?? "billing"}: ${v.correction_reason}${v.original_ref ? ` · replaces payer claim ${v.original_ref}` : ""}`
+              ? `${v.frequency_code === "8" ? "Taken back" : "Corrected"} ${new Date(v.created_at).toLocaleString()} by ${v.corrected_by_name ?? "billing"}: ${v.correction_reason}${v.original_ref ? ` · replaces payer claim ${v.original_ref}` : ""}`
               : `From the signed visit, ${new Date(v.created_at).toLocaleString()}`}{v.prior_auth_number && ` · prior auth ${v.prior_auth_number}`}</div>
             {v.submitted_at && <div className="muted">Sent {new Date(v.submitted_at).toLocaleString()}, clearinghouse reference {v.clearinghouse_ref ?? "none"}</div>}
             {v.closed_at && <div>Closed {new Date(v.closed_at).toLocaleString()} by {v.closed_by_name ?? "billing"}: {v.closed_reason}</div>}
@@ -36,7 +37,8 @@ export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: b
       </ol>
       {err && <div className="alert bad" role="alert">{err}</div>}
       {edit && !c.superseded_at && (c.late || CORRECTABLE.includes(c.clearinghouse_status)) && billing() && <><Form c={c} onDone={onDone} />
-        {!c.closed_at && c.clearinghouse_status !== "paid" && <CloseClaim id={id} onDone={onDone} />}</>}
+        {!c.closed_at && c.clearinghouse_status !== "paid" && <CloseClaim id={id} onDone={onDone} />}
+        {c.voidable && <VoidClaim c={c} onDone={onDone} />}</>}
       {edit && role() === "provider" && c.waiting_for_confirmation.length > 0 && <Answer c={c} onDone={onDone} />}
     </div>
   );
@@ -82,6 +84,28 @@ function CloseClaim({ id, onDone }: { id: string; onDone: (text: string) => void
   );
 }
 
+function VoidClaim({ c, onDone }: { c: any; onDone: (text: string) => void }) {
+  const [reason, setReason] = useState("");
+  const [payer, setPayer] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr("");
+    try { await api(`/claims/${c.claim_id}/void`, { body: { reason, payer_claim_number: payer.trim() || null } }); onDone("Ready to take back. Nothing is sent until it is approved."); }
+    catch (x) { setErr(errText(x)); setBusy(false); }
+  };
+  return (
+    <form onSubmit={save} data-testid="void-form" style={{ display: "grid", gap: 8, marginTop: 20 }}>
+      <h2 style={{ margin: 0 }}>Or take it back: this visit should never have been billed</h2>
+      <p className="muted" style={{ margin: 0 }}>The payer cancels the claim and takes its ${c.voidable.paid_amount} back. If only a code is wrong, correct the claim instead.</p>
+      <div className="row"><label style={{ flex: "1 1 240px" }}>Why<input required minLength={3} maxLength={500} value={reason} placeholder="e.g. billed to the wrong patient" onChange={(e) => setReason(e.target.value)} /></label>
+        {!c.voidable.payer_number && <label>Payer&apos;s claim number (on the remittance)<input required maxLength={50} value={payer} onChange={(e) => setPayer(e.target.value)} /></label>}
+        <button disabled={busy}>Take claim back</button></div>
+      {err && <div className="alert bad" role="alert">{err}</div>}
+    </form>
+  );
+}
+
 function Answer({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -122,7 +146,7 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   const processed = c.payer_processed;
   // The server asks for this too: the failed claim itself may be on file, or a payer number is being taken back.
   const failed = c.clearinghouse_status === "error", unsure = failed || c.late;
-  const mustCheck = unsure ? ["", c.original_ref, ...c.versions.map((v: any) => v.payer_claim_number)].includes(payer.trim()) : !!c.original_ref && !processed && !payer.trim();
+  const mustCheck = unsure ? ["", c.original_ref, ...c.versions.map((v: any) => v.payer_claim_number)].includes(payer.trim()) : !!c.original_ref && !processed && !payer.trim() && !takenBack(c);
   const put = (set: any, k: number, patch: any) => set((xs: any[]) => xs.map((x, i) => (i === k ? { ...x, ...patch } : x)));
   const drop = (set: any, k: number) => set((xs: any[]) => xs.filter((_, i) => i !== k));
   const save = async (e: React.FormEvent) => {
@@ -138,7 +162,7 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   };
   return (
     <form onSubmit={save} data-testid="correct-form" style={{ display: "grid", gap: 12 }}>
-      <h2 style={{ margin: 0 }}>Correct this claim</h2>
+      <h2 style={{ margin: 0 }}>{takenBack(c) ? "Bill this visit again" : "Correct this claim"}</h2>
       {c.status_detail && <div className="callout">{c.status_detail}</div>}
       <label>What was wrong<input autoFocus required minLength={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
       <div className="grid2c">

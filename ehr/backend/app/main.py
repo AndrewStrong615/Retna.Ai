@@ -1259,7 +1259,7 @@ def metrics(days: int = Query(30, ge=1, le=3660), user=Depends(auth.require_role
                              .format(k=sql.Literal(k), n=sql.Identifier(k)) for k in TELEMETRY_KEYS)
     tele = conn.execute(sql.SQL("SELECT {} FROM encounters WHERE telemetry IS NOT NULL AND signed_at > now() - "
                                 "make_interval(days => %s)").format(med), (days,)).fetchone()
-    c = conn.execute("SELECT CASE WHEN closed_at IS NOT NULL AND clearinghouse_status <> 'paid' THEN 'closed' ELSE clearinghouse_status END AS status, count(*) AS n FROM billing_claims "
+    c = conn.execute("SELECT CASE WHEN closed_at IS NOT NULL AND clearinghouse_status <> 'paid' THEN 'closed' WHEN clearinghouse_status = 'paid' AND frequency_code = '8' THEN 'taken back' ELSE clearinghouse_status END AS status, count(*) AS n FROM billing_claims "
                      "WHERE superseded_at IS NULL AND created_at > now() - make_interval(days => %s) GROUP BY 1 ORDER BY 1", (days,)).fetchall()
     auto = conn.execute("SELECT avg((approved_by IS NULL AND review_reasons = '[]')::int) AS share FROM billing_claims "
                         "WHERE superseded_at IS NULL AND created_at > now() - make_interval(days => %s)", (days,)).fetchone()
@@ -1752,6 +1752,11 @@ def post_remittance(claim_id: UUID, user=Depends(auth.require_role("biller", "ad
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", f"Late answer to a replaced claim: {r.status}", "NA", "biller",
               detail=f"The payer has {r.status} the earlier claim ({r.payer_claim_number or 'no number given'}). If its replacement was not "
                      "sent yet, it will not be: correct it so that it names that number, or close it. If it was sent, tell the payer, or the visit may be paid twice.")
+    elif claims_mod._taken_back({**c, **out}):
+        b = conn.execute("SELECT balance FROM patient_balances WHERE patient_id = %s", (c["patient_id"],)).fetchone()
+        if b["balance"] < 0:
+            _task(conn, c["patient_id"], c["encounter_id"], "claim-review", "Patient may be due money back", None, "biller",
+                  detail=f"The payer took the claim back, so the patient owes nothing for this visit and has now paid {-b['balance']} more than they owe.")
     elif r.status == "denied":
         _task(conn, c["patient_id"], c["encounter_id"], "claim-rejected", f"Claim denied {r.denial_code or ''}".strip(),
               "NA", "biller", detail=f"{r.detail} Fix the cause (e.g. get the prior auth), then correct the claim on the Claims page.")

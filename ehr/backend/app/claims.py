@@ -4,6 +4,7 @@
   POST /claims/{id}/correct  replace a claim that is in review, rejected, failed, denied, paid or long unanswered with a corrected one
   POST /claims/{id}/still-waiting  the payer was asked and has not decided: ask again on a chosen day
   POST /claims/{id}/close    nothing more will be billed (denial accepted, or not needed): off the list, with a reason (migration 022)
+  POST /claims/{id}/void     the payer paid a claim that should never have been billed: ask it to take the claim back (migration 024)
   POST /claims/{id}/answer   the physician says whether the visit supports codes they never signed
 
 A correction never edits: it creates a new claim row (status 'review', approved like any other) and freezes the old one.
@@ -42,6 +43,26 @@ def _processed(claim) -> bool:
     return claim["clearinghouse_status"] in ("denied", "paid") or claim["paid_amount"] is not None
 
 
+def _taken_back(claim) -> bool:
+    """A void the payer has processed: for the payer the visit was never billed."""
+    return claim["frequency_code"] == "8" and claim["clearinghouse_status"] == "paid"
+
+
+def _standing(versions) -> list:
+    """The versions (oldest first) that still count with the payer: those after the last void it processed."""
+    return versions[max((i for i, v in enumerate(versions) if _taken_back(v)), default=-1) + 1:]
+
+
+def _voidable(versions):
+    """The paid claim that a void would take back, or None."""
+    live = next((v for v in versions if not v["superseded_at"]), None)
+    if not live or live["clearinghouse_status"] not in ("review", "rejected", "denied", "paid"):
+        return None   # on its way, or unanswered: first find out what the payer has
+    if live["frequency_code"] == "8" and live["clearinghouse_status"] == "review" and not live["closed_at"]:
+        return None   # already being taken back
+    return next((v for v in reversed(_standing(versions)) if v["clearinghouse_status"] == "paid"), None)
+
+
 def _vouched(conn, claim) -> Counter:
     """The one set of codes the physician stands behind: the last claim they confirmed, else the claim they signed. Never
     the two together: "it was the right eye" replaces the left eye, it does not add to it."""
@@ -54,16 +75,21 @@ def _vouched(conn, claim) -> Counter:
 
 def unsigned_codes(conn, claim) -> list[str]:
     """Codes on this corrected claim beyond what the physician stands behind. A line billed more often counts too."""
-    return sorted((_keys(claim) - _vouched(conn, claim)).elements()) if claim["replaces_claim_id"] else []
+    # a void bills nothing: it repeats the codes only so that the payer finds the claim
+    return sorted((_keys(claim) - _vouched(conn, claim)).elements()) if claim["replaces_claim_id"] and claim["frequency_code"] != "8" else []
 
 
 def _payer_number(conn, claim) -> str | None:
     """The number by which the payer knows what a correction of this claim replaces: its own; else that of an earlier claim
     decided after this one was made; else the one this claim named; else that of any decided claim of the visit."""
+    if _taken_back(claim):
+        return None   # billing the visit again is a new claim, not a replacement
     if claim["payer_claim_number"]:
         return claim["payer_claim_number"]
     r = conn.execute("SELECT payer_claim_number AS n, posted_at > %s AS later FROM billing_claims WHERE encounter_id = %s AND "
-                     "payer_claim_number IS NOT NULL ORDER BY posted_at DESC NULLS LAST LIMIT 1",
+                     "payer_claim_number IS NOT NULL AND created_at > coalesce((SELECT max(created_at) FROM billing_claims v WHERE "
+                     "v.encounter_id = billing_claims.encounter_id AND v.frequency_code = '8' AND v.clearinghouse_status = 'paid'), "
+                     "'-infinity') ORDER BY posted_at DESC NULLS LAST LIMIT 1",
                      (claim["created_at"], claim["encounter_id"])).fetchone()
     return r["n"] if r and (r["later"] or not claim["original_ref"]) else claim["original_ref"]
 
@@ -95,7 +121,8 @@ def get_claim(claim_id: UUID, conn=conn_for):
                             "LEFT JOIN users u ON u.user_id = b.corrected_by LEFT JOIN users x ON x.user_id = b.closed_by WHERE encounter_id = %s ORDER BY b.created_at, "
                             "b.superseded_at NULLS LAST", (c["encounter_id"],)).fetchall()
     audit.read(conn, "billing_claims", versions, "claim_id")
-    return {**c, "versions": versions, "payer_number": _payer_number(conn, c), "payer_processed": any(map(_processed, versions)),
+    return {**c, "versions": versions, "payer_number": _payer_number(conn, c), "payer_processed": any(map(_processed, _standing(versions))),
+            "voidable": (p := _voidable(versions)) and {"payer_number": p["payer_claim_number"], "paid_amount": p["paid_amount"]},
             "waiting_for_confirmation": unsigned_codes(conn, c), "confirmed_codes": sorted(_vouched(conn, c).elements()),
             "claim_codes": sorted(_keys(c).elements()),
             "auth_on_file": auth_on_file(conn, c["patient_id"], c["date_of_service"], c["cpt_codes"])}
@@ -124,8 +151,8 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         raise HTTPException(409, f"a claim that is {status} cannot be corrected yet: wait for the clearinghouse or payer to answer")
 
     # Did the payer take the earlier claim? Then this one must replace it by the payer's number, or it is a duplicate.
-    versions = conn.execute("SELECT clearinghouse_status, paid_amount, payer_claim_number, posted_at FROM billing_claims WHERE encounter_id = %s",
-                            (old["encounter_id"],)).fetchall()
+    versions = _standing(conn.execute("SELECT clearinghouse_status, paid_amount, payer_claim_number, posted_at, frequency_code FROM "
+                                      "billing_claims WHERE encounter_id = %s ORDER BY created_at, superseded_at NULLS LAST", (old["encounter_id"],)).fetchall())
     numbers = {v["payer_claim_number"] for v in versions}
     decided = [v for v in versions if v["posted_at"] and v["payer_claim_number"]]
     latest = max(decided, key=lambda v: v["posted_at"])["payer_claim_number"] if decided else None
@@ -141,7 +168,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     ref = body.payer_claim_number or (_payer_number(conn, old) if processed or unsure else None)
     if processed and not ref:
         raise HTTPException(422, "the payer's claim number (on the remittance) is needed to replace a claim it has processed")
-    if old["original_ref"] and not ref and not body.not_on_file:
+    if old["original_ref"] and not ref and not body.not_on_file and not _taken_back(old):
         raise HTTPException(422, "this claim named a payer claim number: keep it, or confirm the payer has no such claim")
 
     try:
@@ -191,6 +218,42 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     audit.event(conn, "AMEND", "billing_claims", new["claim_id"],
                 {"replaces": str(claim_id), "from": status, "frequency": new["frequency_code"], "unsigned_codes": len(waiting)})
     return {**new, "waiting_for_confirmation": waiting}
+
+
+class VoidIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: required_text(3, 500)
+    payer_claim_number: str | None = Field(None, max_length=50, pattern=r"^[A-Za-z0-9][A-Za-z0-9 .\-]*$")
+
+
+@app.post("/claims/{claim_id}/void", status_code=201)
+def void_claim(claim_id: UUID, body: VoidIn, user=Depends(auth.require_role("biller", "admin")), conn=conn_for):
+    """The visit should never have been billed: a new claim row asks the payer to cancel the one it paid. It repeats that
+    claim's codes and number, waits for approval like a correction, and changes no money until the payer answers."""
+    old = conn.execute("SELECT b.*, e.patient_id FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) "
+                       "WHERE claim_id = %s FOR UPDATE OF b", (claim_id,)).fetchone()
+    if not old:
+        raise HTTPException(404, "claim not found")
+    paid = _voidable(conn.execute("SELECT * FROM billing_claims WHERE encounter_id = %s ORDER BY created_at, superseded_at NULLS LAST",
+                                  (old["encounter_id"],)).fetchall())
+    if old["superseded_at"] or not paid:
+        raise HTTPException(409, "only a claim the payer paid can be taken back, once, and not while another version is with the payer; reload the list")
+    ref = paid["payer_claim_number"] or body.payer_claim_number
+    if not ref:
+        raise HTTPException(422, "the payer's claim number (on the remittance) is needed to take a claim back")
+    conn.execute("UPDATE billing_claims SET superseded_at = now() WHERE claim_id = %s", (claim_id,))
+    new = conn.execute(
+        "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, clearinghouse_status, "
+        "review_reasons, environment, coding_version, prior_auth_number, replaces_claim_id, correction_reason, corrected_by, frequency_code, "
+        "original_ref) SELECT clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, 'review', %s, %s, coding_version, "
+        "prior_auth_number, %s, %s, %s, '8', %s FROM billing_claims WHERE claim_id = %s RETURNING *",
+        (Jsonb([f"takes back payer claim {ref}: the payer will want its {paid['paid_amount']} back"]), clearinghouse.environment(),
+         claim_id, body.reason, user["sub"], ref, paid["claim_id"])).fetchone()
+    close_tasks(conn, user, old["encounter_id"], "claim is being taken back", keep=LATE_ANSWER)   # a second payment, if any, is still to be sorted out
+    _task(conn, old["patient_id"], old["encounter_id"], "claim-review", "Approve taking back a paid claim", None, "biller",
+          detail="It is sent only after it is approved on the Claims page.")
+    audit.event(conn, "AMEND", "billing_claims", new["claim_id"], {"replaces": str(claim_id), "from": old["clearinghouse_status"], "frequency": "8"})
+    return new
 
 
 class StillWaitingIn(BaseModel):

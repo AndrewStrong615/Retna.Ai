@@ -255,7 +255,10 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   A claim that will not be paid (denial accepted, or the correction is no longer needed) is closed with a reason
   (`POST /claims/{id}/close`): off the work lists, history kept, and correcting it bills it again.
   Each service line points at the diagnoses of its own eye (the code's official name decides which eye, not the pick).
-  Not built: voiding a claim (frequency 8), billing the patient for a closed claim, appeals, payer-specific correction rules (Medicare Part B, for one, does not
+  A paid claim that should never have been billed is taken back (`POST /claims/{id}/void`, migration 024): the 837 says CLM05-3 = 8
+  with the payer's number. The earlier payment stands until the payer answers; then the patient owes nothing for the visit, the
+  biller is told if the patient has paid too much, and billing the visit again starts a new original claim.
+  Not built: billing the patient for a closed claim, appeals, payer-specific correction rules (Medicare Part B, for one, does not
   take frequency 7), adjustments between an old payment and its replacement. A signed claim whose diagnostic test
   lacks its eye (RT/LT) must be given one when it is corrected: the correction checks every line as a procedure.
 - **Roles**: `/tasks` shows the caller's own queue (only an admin may ask for another role's). Billers and the front

@@ -163,6 +163,22 @@ async function apiLogin(email) {
     await page.click('[role=tab]:has-text("Closed")'); await row.locator('text=The earlier claim was paid').waitFor();
     check(claims()[3].closed_at !== null && claims()[3].clearinghouse_status === 'review', 'a claim no longer needed is closed with a reason and never sent');
     await page.screenshot({ path: `${SHOTS}/claims_8_closed.png`, fullPage: true });
+
+    // it should never have been billed: the payer is asked to take the paid claim back
+    await row.locator('button:has-text("Correct")').click();
+    const back = page.locator('[data-testid=void-form]');
+    await back.getByLabel('Why').fill('Billed to the wrong patient');
+    await page.screenshot({ path: `${SHOTS}/claims_9_take_back.png`, fullPage: true });
+    await back.locator('button:has-text("Take claim back")').click(); await page.waitForSelector('text=Ready to take back');
+    await row.locator('button:has-text("Approve and submit")').click(); await page.waitForSelector('text=approve done');
+    work();
+    const edi8 = fs.readFileSync(`${OUTBOX}/${claims()[4].claim_id}.837`, 'utf8');
+    check(edi8.includes('*11:B:8*') && edi8.includes(`REF*F8*${claims()[2].payer_claim_number}~`), "the 837 takes the paid claim back by the payer's number");
+    await page.reload(); await all(); await row.locator('button:has-text("Post 835")').click();
+    await row.locator('.pill:has-text("taken back")').waitFor();
+    await row.locator('button:has-text("Bill again")').click(); await page.waitForSelector('text=Bill this visit again');
+    check(await back.count() === 0, 'a claim that was taken back cannot be taken back twice');
+    await page.screenshot({ path: `${SHOTS}/claims_10_taken_back.png`, fullPage: true });
     check(errs.length === 0, 'no page errors: ' + errs.join(' | '));
     console.log('PASS claims_real');
   } catch (x) {
