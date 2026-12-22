@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, PrivateAttr, ValidationError
 
-from . import coding, config, scribe_review
+from . import coding, config, coverage, scribe_review
 
 PROMPT_VERSION = "scribe-prompt 2026-12-10.2"   # stored with every draft; bump when PROMPT changes
 
@@ -143,23 +143,20 @@ def _norm(t: str) -> str:
 
 
 def _side(quote: str) -> str | None:
-    q = " " + _norm(quote) + " "
-    right = bool(re.search(r" (od|right) ", q)); left = bool(re.search(r" (os|left) ", q))
-    both = bool(re.search(r" (ou|both) ", q))
-    if both or (right and left):
-        return "OU"
-    return "OD" if right else "OS" if left else None
+    named = scribe_review.sides(quote)       # one reading of "right" everywhere: "stable right now" is not a right eye
+    return "OU" if len(named) == 2 else next(iter(named), None)
 
 
 def item_id(i: ReviewItem) -> str:
     return f"{i.kind}:{i.field or '-'}"
 
 
-def review(result: ScribeResult, transcript: str, baseline: dict) -> list[ReviewItem]:
+def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str | None = None, flagged=()) -> list[ReviewItem]:
     """Independent checks of any provider's output against the dictation itself (safety rules 1-5):
     every finding needs a quote that is really in the dictation, the quote's eye must match the field's,
     hedged words stay uncertain, dictated pressures must agree with the technician's. Model-reported
-    items are kept; duplicates dropped."""
+    items are kept; duplicates dropped. spoken: the physician's own words when the transcript also holds other people's
+    (without it, speaker labels in the transcript are used). flagged: messages of blocking items raised elsewhere."""
     items = list(result.review)
     text = _norm(transcript)
     quotes: dict[str, list[str]] = {}
@@ -183,6 +180,11 @@ def review(result: ScribeResult, transcript: str, baseline: dict) -> list[Review
     codes = scribe_review.list_codes(result, transcript)
     items += [ReviewItem(kind=k, field=fld, message=m, code=codes.get((k, fld)))
               for k, fld, m in scribe_review.draft_checks(result, transcript, baseline)]
+    # The other direction: what was said and is NOT in the draft (coverage.py).
+    asked = [*flagged, *(i.message for i in result.review if i.kind in BLOCKING and i.code != coverage.CODE)]
+    lost = [ReviewItem(kind=k, field=fld, message=m, code=coverage.CODE)
+            for k, fld, m in coverage.unfiled(result, transcript if spoken is None else spoken, flagged=asked)]
+    items += lost
     f = result.findings
     if not f.assessment_text:
         items.append(ReviewItem(kind="missing", field="assessment_text", message="no assessment dictated"))

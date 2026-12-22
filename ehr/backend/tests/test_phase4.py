@@ -13,6 +13,44 @@ def test_recall_due_parses_plans():
     assert main.recall_due("RTC 6 months for DFE", d) == d + dt.timedelta(days=180)
     assert main.recall_due("follow up 1 year", d) == dt.date(2027, 1, 1)
     assert main.recall_due("as needed", d) is None
+    for said, days in (("See you in six weeks.", 42), ("Come back in a month", 30), ("Return in twelve months", 360), ("see you in 2 weeks", 14),
+                       ("Use the drops for two weeks and come back in three months", 90), ("Finish the taper over ten days, then see me in six weeks", 42),
+                       ("Use the drops for two weeks before you come back in three months", 90), ("Surgery was one week ago, come back in two months.", 60), ("Come back in twenty four weeks", 168),
+                       ("See you in twenty-four months", 720), ("in thirty six weeks", 252), ("six-month follow up", 180),
+                       # a near visit named first stays the next one, and "if ..." is not a visit
+                       ("1 week, then follow up in 6 months", 7), ("2 weeks, then return in 3 months", 14), ("1 week, 1 month follow up", 7),
+                       ("1 day, 1 week and 1 month follow up", 1), ("6 months. Recheck in 1 week if pain", 180), ("3 months; return in 2 days if worse", 90),
+                       ("1 year, sooner return in 2 weeks if flashes", 365), ("Drops for 1 week; RTC 3 months", 90), ("Use drops 2 weeks, return 6 weeks", 42),
+                       ("Return in 1 week to see if the pressure is down, follow up in 6 months for visual field.", 7),
+                       ("Come back in 2 days to check if the ulcer is healing, then return in 3 months.", 2), ("IOP check 1 week, return 3 months.", 7),
+                       ("See me in 3 days to see if the defect has closed, and see me in 6 months for dilated exam", 3),
+                       ("Return in 2 weeks if still red, return in 1 year for annual exam", 14), ("Follow up in 2 weeks if no better, 6 months otherwise", 14),
+                       ("Return in 1 week if pressure still high, otherwise return in 4 months", 7), ("Return in 4 weeks if possible, return in 6 months for photos", 28),
+                       ("Pressure check in 1 week with the technician, return in 4 months to see me", 7), ("Suture removal in 1 week, return in 1 month", 7),
+                       ("Wound check 2 days then follow up 1 month", 2), ("Bandage lens removal 3 days, follow up 1 month", 3),
+                       ("Continue timolol for 2 weeks, return in 3 months", 90), ("Continue timolol for 1 month and follow up at 3 months", 90),
+                       ("Your last visit was 6 months ago, return in 12 months", 360), ("Follow up on your 2 week drops in 3 months", 90),
+                       ("Continue the drops and follow up in 4 weeks", 28), ("follow up for a pressure check in 1 week", 7),
+                       ("1 month IOP check, 6 months follow up with visual field", 30), ("3 weeks then recheck in 6 months", 21),
+                       ("Pressure check for the left eye in 1 week, return in 4 months", 7),
+                       ("IOP check for steroid response 1 week, return 3 months", 7),
+                       ("Post-op check for cataract surgery in 1 day, 1 week, 1 month", 1),
+                       ("Check for infection in 2 days, return in 1 month", 2),
+                       ("Eylea injection for wet AMD in 4 weeks, OCT in 8 weeks", 28),
+                       ("Schedule for cataract surgery in 1 week, post op 1 day", 7),
+                       ("Visual field for glaucoma in 6 months, sees me in 12 months", 180),
+                       ("Start latanoprost with pressure check in 1 month, return in 6 months", 30),
+                       ("Start latanoprost and see in 1 month, then 4 months", 30),
+                       ("Continue drops and pressure check in 2 weeks, return in 3 months", 14),
+                       ("Taper prednisolone and check in 2 weeks, follow up in 3 months", 14),
+                       ("Suture removal over at the surgery center in 2 weeks, return in 3 months", 14),
+                       ("Return in 2 weeks for drops check, then 6 months", 14),
+                       ("2 weeks drops check, 3 months return", 14),
+                       ("Doxycycline for 1 month, return in 3 months", 90),
+                       ("Taper prednisolone over 4 weeks, return in 3 months", 90),
+                       ("2 weeks of drops, return in 3 months", 90)):
+        assert main.recall_due(main.spoken_interval(said), d) == d + dt.timedelta(days=days)
+    assert main.recall_due(main.spoken_interval("use the drops four times a day"), d) is None
 
 
 def test_270_segments():

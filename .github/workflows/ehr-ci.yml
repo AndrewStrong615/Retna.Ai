@@ -69,6 +69,7 @@ jobs:
         with: { node-version: 22, cache: npm, cache-dependency-path: ehr/web/package-lock.json }
       - run: npm ci
       - run: npx tsc --noEmit
+      - run: node --experimental-transform-types e2e/ambient_units.mjs     # speaker labels, lost words, eyes: no browser needed
       - run: npm run build
       - uses: actions/upload-artifact@v4
         with: { name: demo-site, path: ehr/web/out, retention-days: 3 }
@@ -119,6 +120,9 @@ jobs:
           npm i --prefix /tmp/pw playwright@1.63.0
           /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
           E2E_SHOTS=/tmp/shots-real E2E_LOGS=/tmp/e2e-real-logs NODE_PATH=/tmp/pw/node_modules bash e2e/real_stack.sh
+      - name: One recorded conversation, from consent to signature (ambient flags ON for this test build only)
+        env: { AMBIENT_ENABLED: '1', AMBIENT_SNAPSHOT_KEY: e2e-only-snapshot-key-0123456789abcdef, NEXT_PUBLIC_ENCOUNTER_WORKSPACE: '1', NEXT_PUBLIC_AMBIENT: '1' }
+        run: E2E_REBUILD=1 E2E_SCRIPTS=ambient_stack_real.js E2E_SHOTS=/tmp/shots-real E2E_LOGS=/tmp/e2e-real-logs/ambient NODE_PATH=/tmp/pw/node_modules bash e2e/real_stack.sh
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

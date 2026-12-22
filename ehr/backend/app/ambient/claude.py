@@ -18,11 +18,13 @@ simulated extractor. Differences:
 - Between batches the session may cancel (consent withdrawn, session discarded): no further request is sent.
 """
 import os
+import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from .. import scribe
+from .. import coverage, scribe
+from ..scribe_review import sentences
 from . import lexicon as L
 from .contracts import Category, Certainty, Temporality
 from . import grounding
@@ -31,7 +33,7 @@ from .privacy import AmbientError, log
 from .rules import Extraction, RawFact, Signals
 from .transcript import Utterance
 
-PROMPT_VERSION = "ambient-prompt 2026-12-16.1"
+PROMPT_VERSION = "ambient-prompt 2026-12-21.1"
 BATCH = int(os.environ.get("AMBIENT_BATCH", "10"))
 CONTEXT = 4
 MODEL = os.environ.get("AMBIENT_MODEL", scribe.MODEL)
@@ -60,7 +62,8 @@ Rules:
    {", ".join(STRUCTURES)}. Measurements: measure iop, va_cc, va_sc or va (type not said); value as spoken in digits.
 7. relayed=true when the speaker repeats what someone else reported ("you said your right eye is blurry").
 8. Medications: med_name, med_action (start, continue, stop, change, reported_use, adherence_issue), med_sig only as spoken.
-   Anti-VEGF drugs given as injections are procedures, not prescriptions.
+   Category prescription = the physician's instruction at this visit (start, continue, change); category medication = what
+   the patient takes, and any stop. Anti-VEGF drugs given as injections are procedures, not prescriptions.
 9. Questions are not facts. If the physician asks about symptoms, list them in signals.question_symptoms; a bare
    yes/no answer gets signals.answer.
 10. signals.focus_eye: the physician announces which eye they are examining ("now the left eye").
@@ -108,10 +111,38 @@ def render(batch: list[Utterance], context: list[Utterance]) -> str:
     return "\n".join(lines)
 
 
+KEEP = re.compile(r"\bkeep\b", re.I)
+_USES_NOW = re.compile(r"\byou(?:'re|'ve| are| have)?\s+(?:still |been |already )*(?:on|use|using|take|taking)\b", re.I)
+
+
+def _around(text: str, quote: str) -> str:
+    """The sentence(s) of the utterance that hold the quote."""
+    at = text.lower().find(quote.strip().lower())
+    return " ".join(text[s:e] for s, e in sentences(text) if s < at + len(quote.strip()) and at < e) if at >= 0 else quote
+
+
+def _as_instruction(u: Utterance, p: "PFact") -> "PFact":
+    """A provider may label "come back in 4 weeks" as current, or "start timolol twice a day" as a medication the patient is on.
+    The draft files only a planned follow-up and only category prescription, so those labels used to lose the return visit and
+    the prescription without a word. Same words, same facts; only the label is brought to the one the draft files under, and only
+    when the whole sentence (not just the quoted part) is an instruction: "do not start ..." and "did he start ...?" are left alone."""
+    if not coverage.instructs(_around(u.text, p.quote), p.quote):
+        return p
+    if p.category == "follow_up" and p.temporality == "current":
+        return p.model_copy(update={"temporality": "planned"})
+    if p.category == "medication" and u.speaker == "physician" and not p.relayed and p.certainty == "asserted" \
+            and p.med_action in ("start", "continue", "change") and p.temporality in ("current", "planned") \
+            and (L.START_MED.search(p.quote) or L.CONTINUE_MED.search(p.quote) or L.CHANGE_MED.search(p.quote) or KEEP.search(p.quote)) \
+            and not _USES_NOW.search(p.quote) and not p.quote.rstrip().endswith("?"):
+        return p.model_copy(update={"category": "prescription"})
+    return p
+
+
 def to_extraction(u: Utterance, facts: list[PFact], signals: list[PSignal], usage: Usage) -> Extraction:
     out, sig, held = [], Signals(), []
     low = u.text.lower()
     for p in facts:
+        p = _as_instruction(u, p)
         q = p.quote.strip()
         i = low.find(q.lower()) if q else -1
         if i < 0:

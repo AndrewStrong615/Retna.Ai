@@ -3,6 +3,7 @@ with uploads / replacements / removals. Real PostgreSQL (the races use two real 
 database's own locks and triggers decide); synthetic files and patients only."""
 import datetime as dt
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -86,7 +87,9 @@ def test_identity_through_the_api_is_stored_without_values(env, h, ada):
     part = up(c, h, sid, dcm(name="Synthetic", study=u)).json()["instances"]
     assert "incomplete" in [i["identity_check"] for i in part]                  # stored, flagged, no confirmation
     rows = owner(env, "SELECT identity_detail::text, metadata::text FROM imaging_instances WHERE study_id = %s", (sid,))
-    assert rows and not any("Zed" in a + b or "Synthetic" in a + b or "1957" in a + b for a, b in rows)
+    # the file's random UIDs may contain any digits, "1957" too: they are not the birth date
+    text = [re.sub(r"\d+(?:\.\d+){4,}", "<uid>", a + b) for a, b in rows]
+    assert rows and not any("Zed" in t or "Synthetic" in t or "1957" in t for t in text)
 
 
 # ---------- 2. durable deletion ----------

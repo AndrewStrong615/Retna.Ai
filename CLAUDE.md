@@ -519,6 +519,14 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   REF*F8, else original; REF*G1 prior auth. Codes/sides beyond the first (signed) claim need the physician's yes before
   approval (`unsigned_codes`; provider task -> `POST /claims/{id}/answer` = amendment with `billing_codes`, free text never counts). `/resubmit` = unchanged resend, rejected/error only.
   `tests/test_claim_corrections.py`, `ehr/web/e2e/claims_real.js`.
+  Omission check (2026-12-21, `app/coverage.py`): the other direction of review. Every prescription, order, referral, procedure,
+  return visit and abnormal finding in the PHYSICIAN's words that the draft lost becomes a blocking item (code `not_in_draft`,
+  kind `uncertain`), whatever made the draft; "Add to note" files the words, "Leave it out" confirms; `signing.review_submission`
+  clears it only when the submitted note holds it. Pattern matching: silence is not proof. When unsure it asks (one click); `tests/coverage_floor.json` = ~680 invented sentences it must keep catching. Known gaps: two different return visits (only the later one is checked), a referral to one service hides another. `web/e2e/ambient_units.mjs` (CI, no browser): speaker cuts, lost last words, eyes. Return visits spoken in words ("six weeks") book the recall. The Claude path now files a return visit
+  labelled "current" and a prescription labelled "medication" (`claude._as_instruction`; both were dropped silently). Ambient
+  screen: words keep the speaker they were said under when the label changes (`WhisperTranscriber.cut`), a retry never replaces
+  edits. `tests/test_coverage.py`, `ehr/web/e2e/ambient_stack_real.js` (real screen + API + DB, consent to signature, in CI; a fake
+  Worker stands in for Whisper and the extractor is the simulated one).
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,
