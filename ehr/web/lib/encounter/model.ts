@@ -37,6 +37,7 @@ export type Note = {
   medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
   billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
   ambient?: { session_id: string };   // made from this recorded conversation
+  added?: Added | null;               // what the words added last brought into the note (backend/app/additions.py)
   treatments?: { code: string; eye: string; drug: string | null; lot?: string | null }[] | null; drugs_heard?: string[]; drug_quotes?: Quote[];   // which drug each procedure used (treatments.ts)
 };
 /** The recording a draft was made from ("" = dictated or typed). Its words may only come back through that recording, never through a new note made
@@ -46,6 +47,31 @@ export const recordingOf = (n?: { ambient?: { session_id?: string } } | null) =>
  *  them stay in the box and are asked about. Words of another recording never do: only what was added to them is the physician's own. */
 export const madeUnder = (made: string, was: Parameters<typeof recordingOf>[0], next: Parameters<typeof recordingOf>[0]) =>
   recordingOf(next) && !recordingOf(was) ? "" : made;
+
+// ---- Words added after the note was made ------------------------------------------------------------------------------
+// The server puts them into free places only. Where something else stands already it asks, and `choices` holds both values of that question.
+type ListName = "medications" | "orders" | "procedures" | "diagnostics" | "icd10_codes";
+export type Choice = { item: [string, string]; field?: string; list?: ListName; old: any; new: any };
+export type Added = { words: string; fields: string[]; lines: { list: ListName; say: string }[]; choices: Choice[] };
+export const ADDED_WORDS = "added_words";
+export const choiceOf = (n: Note, i: { kind: string; field: string | null }) => n.added?.choices.find((c) => c.item[0] === i.kind && c.item[1] === i.field) ?? null;
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const linesOf = (n: Note, l: ListName): any[] => (l === "medications" || l === "orders" ? n[l] : n.billing[l]);
+const withLines = (n: Note, l: ListName, v: any[]): Note => (l === "medications" || l === "orders" ? { ...n, [l]: v } : { ...n, billing: { ...n.billing, [l]: v } });
+/** The note with the new value in the place of the old one; null when what stands there is no longer what the question was about. */
+export function useNew(n: Note, c: Choice): Note | null {
+  if (c.field === "follow_up") return n.follow_up === c.old ? { ...n, follow_up: c.new } : null;
+  if (c.field) return n.findings[c.field] === c.old ? { ...n, findings: { ...n.findings, [c.field]: c.new } } : null;
+  const at = c.list && c.old ? linesOf(n, c.list).findIndex((x) => same(x, c.old)) : -1;
+  return at < 0 ? null : withLines(n, c.list!, linesOf(n, c.list!).map((x, j) => (j === at ? c.new : x)));
+}
+/** The note with the new line beside the old one (lists only). */
+export const keepBoth = (n: Note, c: Choice): Note | null => (!c.list || linesOf(n, c.list).some((x) => same(x, c.new)) ? null : withLines(n, c.list, [...linesOf(n, c.list), c.new]));
+/** "Check the note: “…”": those words at the end of the plan, as the physician said them. */
+export function intoPlan(n: Note, i: Item): Note | null {
+  const said = i.message.match(/^Check the note: “(.*)” may change/)?.[1], plan = n.findings.plan_text?.trim() ?? "";
+  return !said || plan.includes(said) ? null : { ...n, findings: { ...n.findings, plan_text: plan ? plan.replace(/[.;]$/, "") + ". " + said : said } };
+}
 
 export const EXAM: [string, string, string][] = [
   ["lids", "Lids", "Anterior"], ["conjunctiva", "Conjunctiva", "Anterior"], ["cornea", "Cornea", "Anterior"],

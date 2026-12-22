@@ -42,6 +42,18 @@ export const getDraft = (id: string, background = false) => api<DraftBody>(`/enc
 export const putDraft = (id: string, body: { source_draft_version: number; expected_revision: number; request_id: string; content: Content; review_decisions: { item_id: string; decision: DecisionKind; fingerprint: string }[] }) =>
   api<DraftBody>(`/encounters/${id}/physician-draft`, { method: "PUT", body });
 
+// Words said after the note was made ADD to it (backend/app/additions.py). An answer that got lost is asked for again: the server adds the same words once.
+export const unknown = (x: any) => (!x?.status || x.status >= 500) && !x?.detail?.scribe_error;
+export async function addWords(id: string, body: { transcript: string; draft_version: number; working_revision: number }): Promise<DraftBody & { draft: Note }> {
+  for (let n = 0, lost = false; ; n++) {
+    try { return await api(`/encounters/${id}/add-words`, { body }); } catch (x: any) {
+      lost ||= unknown(x);
+      if (n >= 3 || !unknown(x) && !(lost && x?.detail?.code === "source_draft_changed")) throw x;   // "a newer draft exists" after a lost answer: that is the one with these words
+      await new Promise((r) => setTimeout(r, 1000 * (n + 1)));
+    }
+  }
+}
+
 export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 // The part of a note a working draft keeps.
 export const contentOf = (n: Note, fulfilled: string[]): Content => ({ findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications, follow_up: n.follow_up, fulfilled_recalls: fulfilled, treatments: details(doneToday(n)) });

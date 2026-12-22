@@ -706,6 +706,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   opens: still the OLD one, until andrew says yes to the switch ("The switch" in ENCOUNTER_WORKSPACE.md). Every GitHub group builds the new screen, "old visit screen" the old one; a browser script
   that opens a visit works on both through `e2e/visit.js`. Scans are added on the technician's page ("Add scans" on the visit opens it), not on the visit itself.
   Words dictated after the note was made were signed over in silence on both screens; now they hold the signature until the note is made again or they are left out (`model.saidSince`), and leaving asks.
+  Adding them (2026-12-22, `app/additions.py`, `POST /encounters/{id}/add-words`, new screen only, no migration): only the NEW words are structured, and they go into free places of a new draft version AND of the
+  physician's working copy, so corrections and answers stay. Whatever stands in the note is never overwritten: one blocking question with both values (`added.choices`, "Use the new one" / "Keep"). A sentence that
+  points back ("sorry, the left eye"), names something the note holds or found no place is asked about in its own words (`doubts`; it only adds questions). An answer is carried only if the server still accepts it
+  for the same value and message, so never change the wording of an answered item on a re-review. `tests/test_additions.py`, `ehr/web/e2e/add_words_real.js`.
   Leaving a page with something unsaved: register the question with `keys.askBeforeLeaving(() => question or "")`; it is then asked once by every way out (links, J / K, search, sign out, closing). Never add a `beforeunload` handler
   of your own. Dictation: `useDictation().pending` = words may still arrive (they come AFTER Stop); anything that signs, makes the note or leaves waits for it. `model.carry` = what the box keeps when the note is replaced. A note made from a recorded conversation (`model.recordingOf`)
   is never made again from the dictation box: `/process` would copy the conversation into a draft that the server cannot erase when the recording is discarded or consent is withdrawn.

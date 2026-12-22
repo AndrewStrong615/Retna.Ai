@@ -111,6 +111,15 @@ def test_the_texts_get_the_words_at_the_end():
     assert mine.findings.plan_text.startswith("My own plan. ") and "artificial tears" in mine.findings.plan_text
 
 
+def test_a_finding_that_is_already_in_question_stays_one_question():
+    base = BASE.replace("Lens OS 2+ NS", "Lens OS possibly 2+ NS")
+    ai, _, came, asked = add("Lens OS 3+ NS.", base=base)
+    assert [i.field for i in asked] == ["lens_os"] and "hedged" in asked[0].message and "later say \"3+ NS\"" in asked[0].message
+    assert came["choices"][0]["item"] == ["uncertain", "lens_os"]
+    again = scribe.review(ai, base + "\nLens OS 3+ NS.", {})              # what every save and /sign compute: the same question, with the same words
+    assert [i.message for i in again if i.field == "lens_os"] == [asked[0].message]
+
+
 def test_several_lines_of_one_drug_offer_no_replacement():
     base = "Start prednisolone OS four times daily. Start prednisolone OD twice daily. Assessment: iritis."
     _, mine, came, asked = add("Start prednisolone OU once daily.", base=base)
@@ -224,6 +233,23 @@ def test_a_second_addition_keeps_the_question_of_the_first(env, h):
     again = post(c, h, eid, body, "Sorry, the left eye. Macula OS drusen. Sorry, the left eye.", rev + 2, version=3).json()
     new = {i["item_id"] for i in again["review"]["open_items"]} - q       # the same words said again are asked about again, as their own question
     assert "uncertain:added_words[sorry-the-left-eye#2]" in new and q <= {i["item_id"] for i in again["review"]["open_items"]}
+
+
+def test_an_answered_contradiction_is_not_asked_again_by_the_next_addition(env, h):
+    """Also on a finding that was in question from the start (hedged): only what the new words bring is asked."""
+    c, first = env["client"], BASE.replace("Lens OS 2+", "Lens OS possibly 2+")
+    eid, _, _, body = new_visit(c, h, text=first)
+    r = save(c, h, eid, body).json()
+    said, rev, version = "", 1, 1
+    for words, open_field in (("Lens OS 3+ NS.", "lens_os"), ("Return 3 months.", "follow_up"), ("Macula OS drusen.", None), ("Lens OS 4+ NS.", "lens_os")):
+        r = save(c, h, eid, {**body, **r["working"]["content"]}, expected=rev, src=version, decisions=[
+            {**a, "decision": "confirm"} for a in confirm_items([i for i in r["review"]["items"] if i["blocking"]])]).json()
+        assert not r["review"]["open_items"]
+        said = f"{said} {words}".strip()
+        r = post(c, h, eid, body, said, rev + 1, first=first, version=version).json()
+        rev, version = rev + 2, version + 1
+        assert [i["field"] for i in r["review"]["open_items"]] == ([open_field] if open_field else []), (words, r["review"]["open_items"])
+    assert "4+ NS" in r["review"]["open_items"][0]["message"]
 
 
 def test_the_same_request_after_a_lost_answer_adds_nothing_twice(env, h):

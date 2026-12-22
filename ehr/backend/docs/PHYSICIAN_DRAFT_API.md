@@ -131,6 +131,18 @@ attempt (a new edit) always gets a new `request_id`.
 6. After signing: GET still works (history, `encounter_status: signed`); PUT is `already_signed`, and the database refuses
    inserts too. Corrections are amendments, as before.
 
+## Adding words to a draft (`POST /encounters/{id}/add-words`)
+
+Body `{transcript, draft_version, working_revision}`: the whole dictation (the one the draft was made from, then the new words) and the draft and saved revision on
+screen. Only the new words are structured. They go into free places of a new AI draft (N+1, stored with the whole dictation) AND of a new working revision, so the
+physician's corrections stay. What stands in the note already is never overwritten: a blocking item asks (code `added_words`), and `draft.added` holds
+`{words, fields, lines, choices: [{item: [kind, field], field | list, old, new}], from}` for the screen. An earlier decision is carried over (with its new fingerprint)
+only if the server, judging the new note, still accepts it. The answer is that of `GET physician-draft` plus `draft` (as from `/process`).
+
+The same request sent again after a lost answer returns the stored result and adds nothing. Errors: 409 `source_draft_changed` / `revision_conflict` (as for PUT),
+409 `from_recording` (a note made from a recorded conversation), 422 `dictation_changed` (the earlier dictation itself was edited, or there are no new words),
+502 / 503 `scribe_error` (nothing was stored).
+
 ## Signing interaction (`POST /encounters/{id}/sign`)
 
 New optional fields:

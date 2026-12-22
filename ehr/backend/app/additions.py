@@ -196,23 +196,23 @@ def ask(items: list[scribe.ReviewItem], kind: str, fld: str, message: str) -> No
     items[at] = items[at].model_copy(update={"message": " | ".join(parts), "code": ",".join(dict.fromkeys(codes))})
 
 
-def question(st: Steps, unclear: list[str], review: list[scribe.ReviewItem], news: set, ai, mine, taken: dict) -> list[dict]:
+def question(st: Steps, unclear: list[str], review: list[scribe.ReviewItem], news: set, asked: set, ai, mine, taken: dict) -> list[dict]:
     """Put the open points into the review; returns the choices behind them for the screen's buttons ({kind, field} names the item).
-    news: ids of the items the other checks raised about the new words. Where one of them asks about the same thing already, the choice is
+    asked: the messages that were there before. news: ids of the items the other checks raised about the new words. Where one of them asks about the same thing already, the choice is
     attached to it instead of asking twice."""
     picks = []
     for c in st.conflicts:
         fld, lst = c.get("field"), c.get("list")
         if fld and fld != "follow_up":
             msg = f"{fld}: the note says \"{c['old']}\", the words added later say \"{c['new']}\""
-            at = next((n for n, i in enumerate(review) if (i.kind, i.field) in news and i.kind == "uncertain" and i.field == fld
-                       and i.message.startswith(f"{fld}: also dictated \"") and " | " not in i.message), None)
+            also = lambda m: m.startswith(f"{fld}: also dictated \"") and m not in asked      # noqa: E731,B023
+            at = next((n for n, i in enumerate(review) if (i.kind, i.field) == ("uncertain", fld) and any(map(also, i.message.split(" | ")))), None)
             if at is None:
                 kind = "contradiction"
                 ask(review, kind, fld, msg)
             else:                                    # the same words, asked about with less on the screen: one question
                 kind = "uncertain"
-                review[at] = review[at].model_copy(update={"message": msg, "code": CODE})
+                review[at] = review[at].model_copy(update={"message": " | ".join([msg, *(m for m in review[at].message.split(" | ") if not also(m))]), "code": CODE})
         else:
             kind, fld = "contradiction", None
             if c.get("field") == "follow_up" and any((i.kind, i.field) in news and i.code == coverage.CODE and i.field == "follow_up" for i in review):
@@ -240,21 +240,27 @@ def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: 
     new_ai, new_mine = apply(ai, st, more), apply(mine, st)
     # Items the provider reported itself are kept; what the checks computed is computed again, on the whole dictation. Questions of an earlier
     # addition come back last: scribe.review must not take them for its own.
-    computed = {(i.kind, i.field, i.message) for i in scribe.review(ai.model_copy(update={"review": []}), earlier, baseline)}
+    old_checks = scribe.review(ai.model_copy(update={"review": []}), earlier, baseline)
+    computed = {(i.kind, i.field, i.message) for i in old_checks}
     before_ids = {(i.kind, i.field) for i in ai.review}
     earlier_mine = [i for i in ai.review if CODE in (i.code or "").split(",")]
     new_ai.review = [i for i in ai.review if (i.kind, i.field, i.message) not in computed and i not in earlier_mine] + [i for i in more.review if i.kind != "missing"]
     review = scribe.review(new_ai, whole, baseline)
     news = {(i.kind, i.field) for i in review if i.kind in scribe.BLOCKING} - before_ids
-    for i in earlier_mine:
-        ask(review, i.kind, i.field, i.message)
+    asked = {m for i in (*ai.review, *old_checks) for m in i.message.split(" | ")}
+    for i in earlier_mine:                                   # in the words the physician saw and may have answered; only what is new joins them
+        at = next((n for n, x in enumerate(review) if (x.kind, x.field) == (i.kind, i.field)), None)
+        if at is None:
+            review.append(i)
+        else:
+            review[at] = i.model_copy(update={"message": " | ".join([i.message, *(m for m in review[at].message.split(" | ") if m not in asked)])})
     for k, fld, msg in sr.check_truncated(ai, earlier):      # a dictation that broke off in the middle of a word is still broken there when words follow
         ask(review, k, fld, msg)
     taken: dict = {}
     for i in earlier_mine:
         if m := re.fullmatch(r"added_words\[(.+)#(\d+)\]", i.field or ""):
             taken[m[1]] = max(taken.get(m[1], 0), int(m[2]))
-    picks = question(st, doubts(added, more, mine, st), review, news, ai, mine, taken)
+    picks = question(st, doubts(added, more, mine, st), review, news, asked, ai, mine, taken)
     new_ai.review = review
     came = [{"list": n, "say": LISTS[n][3](x)} for n, xs in st.lines.items() for x in xs if not any(LISTS[n][1](x, y) for y in LISTS[n][0](mine))]
     fields = [k for k in (*st.findings, *st.texts) if getattr(new_mine.findings, k) != getattr(mine.findings, k)] + (["follow_up"] if new_mine.follow_up != mine.follow_up else [])

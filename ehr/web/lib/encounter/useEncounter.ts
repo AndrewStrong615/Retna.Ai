@@ -316,6 +316,34 @@ export function useEncounter(id: string) {
     }
   }, [id, transcript, made, base, gen.status, sign.status, saveNow]);
 
+  // ---- words said after the note was made: added to it, nothing else changes (backend/app/additions.py) -----------------------------
+  // Everything on screen is saved first, so the server adds to exactly this note. What fails leaves the note and the words where they are.
+  const [addError, setAddError] = useState(""), [adding, setAdding] = useState(false);
+  const addWords = useCallback(async () => {
+    const said = saidSince(transcript, made);
+    if (modeRef.current !== "on" || !said || changedSince(transcript, made) || recordingOf(base) || gen.status === "processing" || signing.current || conflictRef.current || !openRef.current) return;
+    const mine = ++genSeq.current, t0 = performance.now(), stop = (why: string) => { if (alive.current && mine === genSeq.current) { setGen({ status: "idle" }); setAdding(false); setAddError(why); } };
+    setGen({ status: "processing" }); setAddError(""); setAdding(true);
+    if (!await saveNow() || seqRef.current !== savedSeqRef.current) return stop(conflictRef.current ? "" : "Your latest edits could not be saved, so the words were not added yet. Try again.");
+    try {
+      const r = await dr.addWords(id, { transcript, draft_version: noteRef.current!.draft_version!, working_revision: revisionRef.current });
+      if (!alive.current || mine !== genSeq.current) return;
+      tm.current.structMs = Math.round(performance.now() - t0);
+      const a = applyWorking({ ...r.draft, sent_to_llm: r.draft.sent_to_llm ?? "" }, r.working!, r);
+      noteRef.current = a.n; setNote(a.n); setBase(r.draft); setMade(transcript); decRef.current = a.ds; setDecisions(a.ds);
+      setServerProblems((cur) => withSides(cur, draftProblems(r.draft))); setSign({ status: "idle" }); setStaleSource(null); pending.current = null;
+      seqRef.current++; savedSeqRef.current = seqRef.current; setSeq(seqRef.current); setReviewSeq(seqRef.current); setStatus("saved"); setGen({ status: "idle" }); setAdding(false);
+      void refreshChart();
+    } catch (x: any) {
+      if (!alive.current || mine !== genSeq.current) return;
+      const e = dr.toError(x), code = x?.detail?.code;
+      if (code === "revision_conflict") { setConflict({ kind: "revision", working: e.working, current: e.current_revision }); setStatus("conflict"); return stop(""); }
+      if (code === "source_draft_changed") { setConflict({ kind: "source", working: e.working, latestSource: e.latest_source_draft_version }); setStatus("conflict"); return stop(""); }
+      stop(dr.unknown(x) ? "The server did not answer, so it is not known yet whether these words were added. Try again: they are never added twice."
+        : x?.detail?.scribe_error ? `The words could not be added. ${x.detail.message}` : x?.status === 404 && !code ? "This server cannot add words to a note yet: make the note again." : `The words could not be added. ${errText(x)}`);
+    }
+  }, [id, transcript, made, base, gen.status, saveNow]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   // ---- editing ------------------------------------------------------------------------------------------------------------------------
   // hold: a new draft was asked for and only waits for the last dictated words. It would replace whatever is typed into this one meanwhile.
   const [hold, setHold] = useState(false);
@@ -335,7 +363,7 @@ export function useEncounter(id: string) {
     const t = setTimeout(() => srv.checkMeds(id, note.medications)
       .then((stop) => alive.current && setNote((n) => n && { ...n, alerts: [...n.alerts.filter((a) => a.severity !== "stop"), ...stop] })).catch(() => {}), 400);
     return () => clearTimeout(t);
-  }, [medKey, chartKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [medKey, chartKey, note?.draft_version]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ---- review: what is open, what is confirmed, what is being re-checked -------------------------------------------------------
   // With server drafts the server's review of the SAVED note is the authority: its items (with the server's own fingerprints and the
@@ -370,6 +398,7 @@ export function useEncounter(id: string) {
   const changed = !!since && changedSince(transcript, made), instead = changed ? reworded(transcript, made) : "";
   const fromRecording = !!recordingOf(base);   // then new words are written into the note by hand (model.recordingOf)
   const more: Req[] = since ? [{ id: "clinical:dictated_more", group: "clinical", fix: "dictation", message: changed ? "The dictation was changed after this note was made" + (instead ? `: “${instead}”` : ".") : `Not in this note yet: “${since}”` + (fromRecording ? " This note was made from the conversation: write into it what belongs there." : "") }] : [];
+  const canAdd = open && provider && !!note && mode === "on" && !changed && !fromRecording && !conflict;   // otherwise the words are added by making the note again
   // what a new draft would replace, also when it was corrected before this page was opened (the count of this window's edits forgets that)
   const corrections = note && base ? dr.diffContent(dr.contentOf(note, []), dr.contentOf(base, [])).length : 0;
   const dirty = open && (!!since || (mode === "on" ? !!note && (seq !== savedSeqRef.current || status === "failed") : (!!note && (edits > 0 || decisions.length > 0)) || (!note && transcript.trim().length > 0)));
@@ -402,6 +431,19 @@ export function useEncounter(id: string) {
     if (mode === "on") setTimeout(() => saveNow(), 0);
   };
   const undecide = (r: ReviewRow) => { if (!editable || signing.current) return; const ds = decRef.current.filter((x) => x.item_id !== r.id); decRef.current = ds; setDecisions(ds); touch(); if (mode === "on") setTimeout(() => saveNow(), 0); };
+  // A question with both values (words added later against the note): one press changes the note and answers that question, but only once the server has
+  // reviewed the note with exactly this change and still asks the same.
+  const take = async (r: ReviewRow, change: (n: Note) => Note | null) => {
+    const next = noteRef.current && change(noteRef.current);
+    if (!editable || signing.current || !inSync || !next) return;
+    mutate(() => next);
+    const at = seqRef.current;
+    if (!await saveNow() || seqRef.current !== at || !alive.current) return;   // edited meanwhile: the question stays open
+    const it = reviewRef.current?.items.find((i) => i.item_id === r.id);
+    if (!it || it.message !== r.message || !it.actions.includes("correct")) return;
+    const ds = [...decRef.current.filter((x) => x.item_id !== r.id), { item_id: r.id, decision: "correct" as const, fingerprint: it.fingerprint, scope: scopeOf(noteRef.current, r.id) }];
+    decRef.current = ds; setDecisions(ds); touch(); void saveNow();
+  };
   const restore = (field: string) => { if (field in baseline) setField(field, String(baseline[field] ?? "")); };
 
   // ---- signing -------------------------------------------------------------------------------------------------------------------------
@@ -511,7 +553,7 @@ export function useEncounter(id: string) {
 
   const addAmendment = async (text: string) => { await srv.amend(id, text); await load(false); };
   return { me, provider, enc, loadError, open, secs, transcript, setText, onCommit, setListening, tm, note, baseline, edits, gen, sign, fulfil, setFulfil,
-    rescued, setRescued, next, editable, setField, upd, structure, doSign, reloadLatest, load, refreshChart, addAmendment,
+    rescued, setRescued, next, editable, setField, upd, structure, addWords, addError, adding, canAdd, take, doSign, reloadLatest, load, refreshChart, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
     readiness, recheckAtSign, finalizeBasis, setExternal, leaveOut, changed, fromRecording, corrections, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
