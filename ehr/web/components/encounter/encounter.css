@@ -7,7 +7,7 @@
   --teal: #1d2025; --teal-dark: #000; --teal-tint: #eef0f3;
   --od: #2f5fb0; --od-bg: #eaf0fb; --os: #7a45b8; --os-bg: #f3ecfb; --ou: #0b5c56; --ou-bg: #e6f4f1;
   --amber: #8a4b08; --amber-bg: #fff6e0; --amber-line: #e9be5c; --red: #b42318; --red-bg: #fdeceb; --red-line: #f1a9a3; --green: #0e6b3a; --green-bg: #e6f5ec;
-  --focus: #0b57d0; --r: 8px; --headh: 0px;
+  --focus: #0b57d0; --r: 8px;
   font-size: 15px; line-height: 1.45; color: var(--ink); padding-bottom: 76px; font-feature-settings: "cv11", "ss01";
 }
 .ws h1, .ws h2, .ws h3 { color: var(--ink); text-transform: none; letter-spacing: 0; }
@@ -47,21 +47,6 @@
 .ws .missing { color: var(--amber); font-style: italic; font-weight: 500; font-size: 13px; }
 
 /* ---- header: identity + why + allergies on one line, today's measurements and changes on the next ---- */
-.ws .head { position: sticky; top: 0; z-index: 6; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 9px 16px 8px; margin-bottom: 10px; box-shadow: 0 1px 2px rgba(15, 27, 42, .04); }
-.ws .head .id { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
-.ws .head h1 { font-size: 20px; font-weight: 700; margin: 0; letter-spacing: -.01em; line-height: 1.25; }
-.ws .head .meta { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--ink2); font-size: 14px; align-items: baseline; }
-.ws .head .reason { color: var(--ink); font-weight: 550; }
-.ws .head .chips { display: flex; flex-wrap: wrap; gap: 6px; } .ws .head .grow { flex: 1; }
-.ws .tmr { font-variant-numeric: tabular-nums; font-size: 13px; color: var(--muted); }
-.ws .strip { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--line2); align-items: flex-end; }
-.ws .strip .m { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.ws .strip .vals { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
-.ws .strip .vals b { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; margin-right: 6px; }
-.ws .strip .vals b small { font-size: 12px; font-weight: 500; color: var(--muted); }
-.ws .strip .vals b.txt { font-size: 14px; font-weight: 550; white-space: normal; }
-.ws .strip .changes { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 2px 16px; align-items: baseline; font-size: 13.5px; color: var(--ink2); }
-.ws .strip .chg b { font-variant-numeric: tabular-nums; }
 
 /* ---- banners (above the note): one line, the action on the right ---- */
 .ws .banner2 { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border-radius: var(--r); padding: 8px 12px; margin-bottom: 10px; border: 1px solid; font-size: 14px; }
@@ -71,35 +56,17 @@
 .ws .resume { margin: 0 0 6px; }
 
 /* ---- columns ---- */
-.ws .grid3 { display: grid; grid-template-columns: 250px minmax(0, 1fr) minmax(330px, 30%); gap: 12px; align-items: start; }
-.ws .grid3.nol { grid-template-columns: 40px minmax(0, 1fr) minmax(360px, 34%); }
-.ws .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 40%); gap: 12px; align-items: start; }
-.ws .col { position: sticky; top: calc(var(--headh) + 10px); max-height: calc(100vh - var(--headh) - 96px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+
 .ws .col-note { min-width: 0; }
-.ws .rail-closed { position: sticky; top: calc(var(--headh) + 10px); writing-mode: vertical-rl; transform: rotate(180deg); }
-.ws .rail-closed button { min-height: 0; padding: 8px 0; }
-.ws .railbar { display: flex; justify-content: space-between; align-items: center; padding: 0 2px 2px; }
-.ws .drawer-bar { display: flex; gap: 8px; margin-bottom: 10px; align-items: center; }
-.ws .classic { margin: 14px 0 0; }
-.ws .sheet { position: fixed; inset: 0; z-index: 30; background: rgba(11, 31, 51, .45); display: flex; justify-content: flex-end; }
-.ws .sheet > div { width: min(460px, 100%); background: var(--canvas); overflow: auto; padding: 12px; }
-.ws .sheet.bottom { align-items: flex-end; justify-content: center; } .ws .sheet.bottom > div { width: 100%; max-height: 88vh; border-radius: 14px 14px 0 0; }
 
 /* ---- left rail: chart context, no boxes ---- */
-.ws .ctx section { padding: 9px 2px; border-top: 1px solid var(--line); } .ws .ctx section:first-child { border-top: 0; padding-top: 2px; }
-.ws .ctx .item { padding: 3px 0; font-size: 14px; } .ws .ctx .when { font-weight: 600; }
-.ws .ctx h3 .n { font-weight: 600; color: var(--faint); margin-left: 4px; }
-.ws .ctx .tick { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink); min-height: 36px; }
-.ws .ctx .tick input { width: 20px; min-height: 20px; height: 20px; }
-.ws .ctx details { border-top: 1px solid var(--line); padding-top: 4px; }
-.ws .ctx details summary, .ws .why summary, .ws details summary { cursor: pointer; }
-.ws .ctx details summary { font-weight: 600; min-height: 36px; display: flex; align-items: center; color: var(--teal-dark); font-size: 14px; }
-.ws .chartlink { margin: 8px 0 0; font-size: 14px; }
+
+.ws .why summary, .ws details summary { cursor: pointer; }
 
 /* ---- centre: one surface, sections divided by hairlines ---- */
 .ws .note { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; container-type: inline-size; overflow: clip; }
 .ws .sec { padding: 12px 16px; border-top: 1px solid var(--line); } .ws .note > .sec:first-child { border-top: 0; }
-.ws .empty-draft { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; }
+
 .ws .sechead .tools { display: inline-flex; gap: 10px; }
 .ws .sechead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .ws .flabel { display: block; font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 4px; }
@@ -158,22 +125,16 @@
 .ws .rowx { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 4px 0; }
 
 /* ---- right column: dictation (compact after the draft) and imaging ---- */
-.ws .rightcol { display: flex; flex-direction: column; gap: 10px; }
-.ws .dict, .ws .imaging { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
-.ws .dhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ws .modes { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; padding: 2px; font-size: 13px; }
-.ws .mode { padding: 2px 10px; border-radius: 999px; white-space: nowrap; } .ws .mode.on { background: var(--ink); color: #fff; font-weight: 600; } .ws .mode.off { color: var(--faint); cursor: not-allowed; }
-.ws .rec-state { display: flex; align-items: center; gap: 6px; font-weight: 650; font-size: 13px; color: var(--ink2); }
+
+.ws .imaging { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+
 .ws .dot { width: 9px; height: 9px; border-radius: 50%; background: #a3afbb; } .ws .dot.live { background: var(--red); animation: wspulse 1.2s infinite; }
 @keyframes wspulse { 50% { opacity: .35; } }
-.ws .dctl { display: flex; gap: 8px; margin: 10px 0 8px; } .ws .dctl button { flex: 1; }
+
 .ws .tx { width: 100%; min-height: 110px; max-height: 260px; field-sizing: content; font-size: 15px; transition: max-height .15s; }
-.ws .dict.compact .dctl { margin: 8px 0 6px; } .ws .dict.compact .dctl button { min-height: 36px; font-size: 14px; }
-.ws .dict.compact .tx { min-height: 40px; max-height: 3.4em; overflow: hidden; color: var(--ink2); font-size: 14px; background: var(--canvas); border-color: transparent; }
-.ws .dict.compact .tx:focus { max-height: 260px; overflow: auto; background: var(--surface); color: var(--ink); }
-.ws .txl { display: block; font-size: 12px; color: var(--faint); margin-bottom: 2px; }
+
 .ws .partial { color: var(--muted); font-style: italic; margin: 4px 0 0; }
-.ws .dict p.small { margin: 6px 0 0; }
+
 /* imaging: one row per study type and eye, today first, then a dated timeline of earlier studies */
 .ws .series { border-top: 1px solid var(--line); padding: 10px 0 6px; } .ws .series:first-of-type { border-top: 0; padding-top: 2px; }
 .ws .study2 .shead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -204,13 +165,11 @@
 .ws .cmp { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .ws .cmphead { margin-bottom: 6px; }
 
 /* ---- responsive ---- */
-@media (max-width: 1279px) { .ws .strip { gap: 6px 18px; } }
 @media (max-width: 899px) {
-  .ws .actions { left: 8px; right: 8px; bottom: 68px; } .ws { padding-bottom: 150px; } .ws .col { position: static; max-height: none; }
-  .ws .cmp { grid-template-columns: 1fr; } .ws .dict { margin-bottom: 10px; }
+  .ws .actions { left: 8px; right: 8px; bottom: 68px; }
+  .ws .cmp { grid-template-columns: 1fr; }
 }
 /* short screens (laptops at 768 px, 200% zoom): the header scrolls with the page instead of taking a third of the height */
-@media (max-height: 700px) { .ws .head { position: static; } .ws .col { top: 10px; max-height: calc(100vh - 96px); } }
 @media (prefers-reduced-motion: reduce) { .ws *, .ws *::before { transition: none !important; animation: none !important; } }
 .ws .recalls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-top: 10px; }
 .ws .recalls .flabel { margin: 0; } .ws .recalls .tick { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--ink); min-height: 36px; }
@@ -229,47 +188,20 @@
 .ws .paper { background: #fff; border-radius: 10px; box-shadow: 0 1px 0 #e6e8ec, 0 18px 50px rgba(20, 30, 50, .07); padding: 34px 52px 120px; min-width: 0; min-height: calc(100vh - 62px); }
 @media (max-width: 1279px) { .ws .paper { padding: 28px 32px 120px; } }
 @media (max-width: 899px) { .ws .paper { padding: 18px 16px 160px; } }
-.ws .paper .head { position: static; background: none; border: 0; box-shadow: none; padding: 0; margin: 0; }
-.ws .who2 { display: flex; align-items: center; gap: 14px; }
-.ws .pav { flex: none; width: 46px; height: 46px; border-radius: 50%; background: #e3e8f4; color: #3d5a9c; display: grid; place-items: center; font: 700 16px var(--serif); }
-.ws .paper .head h1 { font: 700 27px/1.1 var(--serif); letter-spacing: 0; margin: 0; }
-.ws .paper .head .meta { font-size: 13px; color: var(--muted); gap: 0; }
-.ws .paper .head .meta > span + span::before { content: "·"; margin: 0 5px; }
-.ws .paper .head .reason { color: var(--muted); font-weight: 400; } .ws .paper .head .reason .lbl-inline { display: none; }
-.ws .paper .head .tmr { font-size: 12px; color: var(--faint); }
-.ws .paper .head .id { margin: 16px 0 18px; }
-.ws .paper .head .chips { gap: 6px; }
-.ws .paper .chip, .ws .paper .head .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 10px; border-radius: 999px; background: #fff; border: 1px solid #e6e8ec; color: #4b5160; font-weight: 400; }
+
+.ws .paper .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 10px; border-radius: 999px; background: #fff; border: 1px solid #e6e8ec; color: #4b5160; font-weight: 400; }
 .ws .paper .chip.bad { background: #fcf1ed; border-color: #f0cfc6; color: #b0412a; font-weight: 500; }
 .ws .paper .chip.warn { background: #fffbf0; border-color: #f3e2b0; color: #8a5f00; }
-.ws .paper .head .pill.ok::before, .ws .paper .head .pill.warn::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #5c9a6b; }
-.ws .paper .head .pill.warn::before { background: #e2b33c; }
-.ws .paper .strip { display: block; border: 0; margin: 0 0 6px; padding: 0; }
-.ws .eyetiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 6px; }
-@media (max-width: 899px) { .ws .eyetiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.ws .tile2 { border: 1px solid #eceef1; border-radius: 11px; padding: 10px 12px; background: #fff; display: flex; flex-direction: column; min-width: 0; }
-.ws .tile2 .tl { font-size: 11px; color: var(--faint); font-weight: 500; }
-.ws .tile2 .tl .eyeb { background: none; padding: 0; min-width: 0; font-size: 11px; line-height: inherit; vertical-align: 0; }
-.ws .tile2 .tl .eyeb.od { color: var(--od); } .ws .tile2 .tl .eyeb.os { color: var(--os); }
-.ws .tile2 .tv { font: 600 22px/1.2 var(--sans); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-.ws .tile2 .tv small { font: 500 11px var(--sans); color: var(--faint); letter-spacing: 0; }
-.ws .tile2 .missing { font-size: 13px; padding: 4px 0 3px; }
-.ws .tile2 .td { font-size: 11px; color: var(--muted); } .ws .tile2 .td.up { color: #b0412a; } .ws .tile2 .td.dn { color: #4f8a5c; }
-.ws .paper .strip .minor { display: flex; flex-wrap: wrap; gap: 2px 20px; margin-top: 8px; font-size: 12px; color: var(--muted); }
-.ws .paper .strip .minor .m { flex-direction: row; align-items: baseline; gap: 6px; }
-.ws .paper .strip .minor .lbl { font-size: 11px; color: var(--faint); text-transform: none; letter-spacing: 0; font-weight: 500; }
-.ws .paper .strip .minor .vals b { font-size: 12.5px; font-weight: 500; }
-.ws .paper .strip .changes { margin-top: 4px; font-size: 12px; color: var(--muted); }
-.ws .paper .strip .changes .lbl { font-size: 11px; color: var(--faint); text-transform: none; letter-spacing: 0; }
+
 /* the note sits straight on the paper: serif section titles, no boxes */
-.ws .paper .note, .ws .paper .empty-draft { border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; margin: 0; }
+.ws .paper .note { border: 0; border-radius: 0; background: none; box-shadow: none; overflow: visible; margin: 0; }
 .ws .paper .sec { padding: 0; border-top: 0; }
 .ws .paper .sec h2, .ws .paper .sechead h2 { font: 700 18px/1.25 var(--serif); letter-spacing: 0; text-transform: none; color: var(--ink); margin: 22px 0 6px; }
 .ws .paper .sechead { margin-bottom: 0; align-items: baseline; }
 .ws .paper p { font-size: 14px; line-height: 1.6; }
 .ws .paper table.exam { font-size: 13.5px; }
 .ws .paper table.exam thead th { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); font-weight: 600; padding: 6px 6px; }
-.ws .paper table.exam thead th:first-child { width: 160px; }
+.ws .paper table.exam thead th:first-child { width: 176px; }
 .ws .paper table.exam th[scope=row] { font-size: 13.5px; color: var(--muted); font-weight: 400; padding: 0; }
 .ws .paper table.exam td, .ws .paper table.exam th[scope=row] { border-bottom-color: #f0f1f4; }
 .ws .paper table.exam td { padding: 1px 0; }
@@ -281,7 +213,7 @@
 .ws .paper .flabel { font-size: 11px; letter-spacing: .05em; color: var(--faint); }
 /* the margin: "Needs you" notes as cards with a coloured left bar, then quiet key-value context */
 .ws .margin { position: sticky; top: 0; max-height: calc(100vh - 62px); overflow: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 11px; padding: 0 2px 120px; font-size: 12.5px; }
-.ws .margin > .sec, .ws .margin .dict, .ws .margin .imaging { background: none; border: 0; border-radius: 0; padding: 0; box-shadow: none; }
+.ws .margin > .sec, .ws .margin .imaging { background: none; border: 0; border-radius: 0; padding: 0; box-shadow: none; }
 .ws :is(.margin, .paper) .review { background: none !important; box-shadow: none !important; padding: 0; border: 0; }
 .ws :is(.margin, .paper) .review .sechead { margin-bottom: 11px; align-items: center; flex-wrap: nowrap; }
 .ws :is(.margin, .paper) .review .sechead h2 { font: 600 12.5px var(--sans); margin: 0; text-transform: none; letter-spacing: 0; color: var(--ink); }
@@ -300,10 +232,8 @@
 .ws :is(.margin, .paper) .rv .acts button { border-radius: 999px; min-height: 0; padding: 4px 10px; font-size: 12px; font-weight: 500; }
 .ws :is(.margin, .paper) .rv .acts button.link { padding: 4px 2px; }
 .ws .margin .lbl, .ws .margin h2.lbl, .ws .margin h2, .ws .margin h3 { font: 600 10.5px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin: 0 0 6px; }
-.ws .margin .ctxbox, .ws .margin .dict, .ws .margin .imaging { border-top: 1px solid #e6e8ec; padding-top: 12px; margin-top: 4px; }
-.ws .margin .ctx section { border-top: 0; padding: 4px 2px; } .ws .margin .ctx .item { font-size: 12.5px; padding: 3px 0; }
-.ws .margin .ctx .tick { font-size: 12.5px; min-height: 28px; }
-.ws .margin .dict .tx { font-size: 12.5px; }
+.ws .margin .imaging { border-top: 1px solid #e6e8ec; padding-top: 12px; margin-top: 4px; }
+
 .ws .margin button { min-height: 32px; font-size: 12.5px; padding: 0 11px; border-radius: 9px; }
 /* the floating dark dock */
 .ws .actions { left: calc(var(--side, 240px) + (100vw - var(--side, 240px) - 322px) / 2); right: auto; transform: translateX(-50%); width: max-content; max-width: calc(100vw - var(--side, 240px) - 380px);
@@ -329,9 +259,7 @@
 .ws .paper .ap .flabel { margin: 6px 0 0 4px; }
 .ws :is(.margin, .paper) .review .sechead h2 { white-space: nowrap; }
 .ws :is(.margin, .paper) .review .sechead .src { flex: 1; }
-.ws .margin .dctl button, .ws .margin .dict.compact .dctl button { min-height: 32px; font-size: 12.5px; }
-.ws .margin .modes { font-size: 11.5px; }
-.ws .margin .rec-state { font-size: 12px; }
+
 /* under 1400 px the dock centres over the whole page (paper + margin) so it stays on one line */
 @media (min-width: 900px) and (max-width: 1399px) { .ws .actions { left: calc(var(--side, 240px) + (100vw - var(--side, 240px)) / 2); max-width: calc(100vw - var(--side, 240px) - 40px); flex-wrap: nowrap; } .ws .actions .why2 { flex-wrap: nowrap; white-space: nowrap; min-width: 0; overflow: hidden; } }
 .ws .paper .review { margin-top: 18px; } .ws .paper .review .sechead h2 { margin: 0; }
@@ -345,16 +273,7 @@
 .ws [data-testid=review] .rv:nth-child(1 of [data-open=true]) .acts button:nth-child(-n+3)::after { counter-increment: k; content: counter(k); font: 400 10.5px var(--mono); color: var(--faint); border: 1px solid #e3e5ea; border-radius: 4px; padding: 0 5px; line-height: 15px; }
 .ws [data-testid=review] .rv:nth-child(1 of [data-open=true]) .acts button:first-child { background: #1d2025; color: #fff; border-color: #1d2025; }
 .ws [data-testid=review] .rv:nth-child(1 of [data-open=true]) .acts button:first-child::after { color: #b8bdc7; border-color: rgba(255, 255, 255, .25); }
-.ws .facts { border-top: 1px solid #e6e8ec; padding-top: 12px; margin-top: 4px; font-size: 12.5px; }
-.ws .facts .kv { display: flex; justify-content: space-between; gap: 12px; padding: 3px 2px; }
-.ws .facts .kv > span:first-child { color: var(--muted); white-space: nowrap; }
-.ws .facts .kv > span:last-child { text-align: right; }
-.ws .facts .missing { color: #86590a; }
-.ws .facts .chgs > span:last-child { display: flex; flex-direction: column; gap: 2px; }
-.ws .facts .act { border-top: 1px solid #e6e8ec; margin-top: 11px; padding-top: 12px; font-size: 11.5px; color: var(--faint); }
-.ws .facts .act:empty { display: none; }
-.ws .facts .act > div { padding: 1px 2px; }
-.ws .paper .facts { margin: 0 0 18px; }
+
 .ws .paper .hl { background: #fbe8b8; border-bottom: 2px solid #e2b33c; padding: 0 2px; border-radius: 2px; }
 .ws .paper .hl.r { background: #f8d9cf; border-bottom-color: #d36a4c; }
 .ws .paper td.ro { padding: 6px 8px; font-size: 14px; }
@@ -382,13 +301,12 @@
   .ws .actions .why2 [data-testid=blocked-reason] { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .ws .actions .why2 .g, .ws .actions .why2 .dots { display: none; }
   .ws .actions > button.primary { flex: none; }
-  .ws { padding-bottom: 170px; }
 }
 @media (pointer: coarse) { .ws .actions .kbd, .ws .kbdhint { display: none; } }
 /* OD and OS read as two columns: a hairline between them */
 .ws .paper table.exam td:last-child, .ws .paper table.exam th:last-child { border-left: 1px solid #f0f1f4; padding-left: 10px; }
 @media (pointer: coarse) { .ws [data-testid=review] .rv .acts button::after { content: none !important; } }
-.ws .head .chips .clbl { font-size: 10.5px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--faint); align-self: center; margin: 0 -2px 0 6px; }
+
 .ws .dlg2:focus { outline: none; }
 
 /* ---- ambient conversation capture (components/encounter/Ambient.tsx) ---- */
@@ -441,3 +359,92 @@
 .ws .amb-src { font-size: 12px; color: var(--faint); margin-left: auto; }
 .ws .amb-evidence .eye { font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 4px; }
 .ws .amb-evidence .eye.od { color: var(--od); background: var(--od-bg); } .ws .amb-evidence .eye.os { color: var(--os); background: var(--os-bg); } .ws .amb-evidence .eye.ou { color: var(--ou); background: var(--ou-bg); }
+
+/* ==== 2026-12-22 what the physician needs, up front ====
+   One reading order: who and why, allergies, today's numbers per eye, what came before, the scans; the note takes that place once it exists.
+   Soft grey cards (no boxes in boxes) for what is read, white for what is written. */
+.ws .paper { padding: 28px 40px 110px; }
+.ws .who2 { display: flex; align-items: center; gap: 14px; }
+.ws .pav { flex: none; width: 48px; height: 48px; border-radius: 50%; background: #e3e8f4; color: #3d5a9c; display: grid; place-items: center; font: 700 16px var(--sans); }
+.ws .whom { flex: 1; min-width: 0; }
+.ws .nmline { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+.ws .head h1 { font: 700 26px/1.15 var(--sans); letter-spacing: -.02em; margin: 0; }
+.ws .head .meta { font-size: 13.5px; color: var(--muted); white-space: nowrap; }
+.ws .paper .head .reason { margin: 3px 0 0; font-size: 16px; line-height: 1.35; font-weight: 500; color: var(--ink); overflow-wrap: anywhere; }
+.ws .head .pill { white-space: nowrap; font-size: 12px; padding: 3px 10px; }
+.ws .tmr { align-self: flex-start; font: 12px/24px var(--mono); color: var(--faint); }
+/* allergies: never one chip among others. Red only when there is one, amber when nobody recorded anything. */
+.ws .allergy { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; margin: 16px 0 0; padding: 8px 14px; border-radius: 10px; font-size: 14px; }
+.ws .allergy::before { content: "!"; flex: none; width: 18px; height: 18px; margin-right: -8px; border-radius: 50%; background: currentColor; -webkit-text-fill-color: #fff; font: 700 12px/18px var(--sans); text-align: center; }
+.ws .allergy.bad { background: var(--red-bg); color: #9d1c12; } .ws .allergy.warn { background: var(--amber-bg); color: var(--amber); }
+.ws .allergy.calm { padding: 0 2px; color: var(--ink2); font-size: 13.5px; } .ws .allergy.calm::before { content: none; }
+.ws .head > .chip { margin-top: 8px; }
+.ws .paper .chartalert { margin: 8px 0 0; padding: 0 14px; font-size: 13.5px; color: var(--ink2); } .ws .paper .chartalert.warn { color: var(--amber); font-weight: 550; }
+.ws .known { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 16px; margin: 14px 2px 0; font-size: 14px; }
+.ws .known dt { color: var(--muted); } .ws .known dd { margin: 0; }
+.ws .known dd span:not(.eyeb):not(:last-child)::after { content: "·"; margin: 0 7px; color: #b8bdc7; } .ws .known i { color: var(--muted); font-style: normal; }
+/* today's measurements: one card per eye, the change right under its number */
+.ws .eyes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+.ws .eyecard { border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px 13px; min-width: 0; container-type: inline-size; }
+.ws .paper .eyecard h2 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font: 600 13px/1.3 var(--sans); color: var(--ink2); }
+.ws .eyecard .vals { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 8px 10px; } .ws .eyecard .vals > div { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.ws .eyecard .k { font-size: 12px; color: var(--muted); }
+.ws .eyecard b { font: 650 24px/1.2 var(--sans); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.ws .eyecard b i { font: 500 12px var(--sans); color: var(--muted); letter-spacing: 0; }
+.ws .eyecard .missing { padding: 5px 0 4px; } .ws .eyecard small { font-size: 12.5px; color: var(--muted); } .ws .eyecard small.chg { color: var(--ink); font-weight: 600; }
+.ws .paper .facts { display: flex; flex-wrap: wrap; gap: 0 18px; margin: 9px 2px 0; font-size: 13px; color: var(--muted); }
+.ws .facts .missing { font-size: 13px; }
+
+@container (max-width: 290px) { .ws .eyecard b { font-size: 19px; line-height: 1.35; } .ws .eyecard b i { font-size: 11px; } .ws .eyecard small { font-size: 12px; } }
+.ws .eyecard b { white-space: nowrap; }
+@container (max-width: 190px) { .ws .eyecard .vals { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* the exam table: section names flush left, measured numbers in line with the typed findings */
+.ws .paper table.exam tr.seg th { border-left: 0; padding-left: 0; } .ws .paper table.exam td:not(:has(input)) { padding: 4px 5px; } .ws .paper table.exam td:last-child:not(:has(input)) { padding-left: 15px; }
+
+/* what came before: cards in the middle until there is a note, then a quiet list beside it */
+.ws .ctx h3 { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 10px; font: 650 14px/1.35 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink); margin: 0 0 6px; }
+.ws .ctx h3 .when { font-weight: 400; font-size: 13px; color: var(--muted); }
+.ws .paper .ctx p, .ws .ctx p { margin: 0 0 6px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; } .ws .ctx .as { font-weight: 550; }
+.ws .ctx .item { padding: 2px 0; font-size: 14px; line-height: 1.45; } .ws .paper .ctx .src { font-size: 12.5px; margin: 0; }
+.ws .ctx summary { color: #3d5a9c; font-weight: 500; font-size: 13.5px; min-height: 30px; display: flex; align-items: center; }
+.ws .ctx .rest { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 2px 20px; font-size: 13.5px; } .ws .ctx .rest > span { line-height: 30px; } .ws .ctx .rest a { line-height: 30px; margin-left: auto; } .ws .ctx .rest details { flex: 1; }
+.ws .ctx.wide { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 20px; align-items: start; }
+.ws .ctx.wide > section { background: #f6f7f9; border-radius: 12px; padding: 13px 16px; } .ws .ctx.wide > .rest { grid-column: 1 / -1; padding: 0 2px; }
+.ws .ctx.wide > section.last { height: 100%; } .ws .ctx.wide > section.last:not(:has(+ [data-testid=ctx-treatments])), .ws .ctx.wide > [data-testid=ctx-treatments]:first-child { grid-column: 1 / -1; }
+/* due, still open, stopped: a word in front and the lines beside it, no card of their own */
+.ws .ctx.wide > section.line { grid-column: 1 / -1; display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 0 16px; background: none; padding: 2px 2px 0; } .ws .ctx.wide > section.line h3 { grid-row: 1 / 99; margin: 0; font-weight: 400; color: var(--muted); padding-top: 2px; } .ws .ctx.wide > section.line .item { grid-column: 2; }
+.ws .ctx .item { border-bottom: 0; }
+.ws .paper .imaging { background: none; border: 0; padding: 0; margin-top: 22px; }
+.ws .col-note > .banner2 { margin: 14px 0 0; }
+.ws .paper .making { margin: 20px 0 0; padding: 14px 16px; border-radius: 12px; background: #f6f7f9; font-weight: 550; }
+.ws .quiet { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 20px; margin-top: 34px; padding-top: 12px; border-top: 1px solid var(--line2); font-size: 12.5px; }
+.ws .quiet:has(.card) { display: block; } .ws .paper .quiet p { margin: 0; } .ws .quiet > a, .ws .quiet button.link { color: var(--muted); font-size: 12.5px; font-weight: 400; text-decoration: none; padding: 0; } .ws .quiet > a:hover, .ws .quiet button.link:hover { text-decoration: underline; }
+
+/* dictation: the next step until there is a note, two quiet lines afterwards */
+.ws .dict { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; box-shadow: 0 10px 30px rgba(20, 30, 50, .06); }
+.ws :is(.margin, .paper) .sec.amb { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; box-shadow: 0 10px 30px rgba(20, 30, 50, .06); } .ws .paper .sec.amb { margin-top: 18px; } .ws .col-note > .amb-identity { margin-top: 14px; }
+.ws .dhead { display: flex; justify-content: space-between; align-items: center; gap: 8px; } .ws .paper .dict h2, .ws .margin .dict h2 { font: 650 15px/1.3 var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink); margin: 0; } .ws .dict h2 .muted { font-weight: 400; }
+.ws .rec-state { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12.5px; color: var(--ink2); }
+.ws .dctl { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; } .ws .dctl button { flex: 1 1 auto; white-space: nowrap; } .ws .dctl button.primary, .ws .dctl button.rec { min-height: 42px; font-size: 14px; }
+.ws .dict .tx { background: #f6f7f9; border-color: transparent; line-height: 1.5; min-height: 150px; } .ws .dict .tx:focus { background: #fff; border-color: var(--focus); }
+.ws .dict p.small { margin: 6px 0 0; font-size: 12px; }
+.ws .dict.compact { padding: 10px 12px; box-shadow: none; } .ws .dict.compact .dctl { margin: 6px 0; } .ws .dict.compact .dctl button { min-height: 32px; font-size: 12.5px; padding: 0 8px; }
+.ws .dict.compact .tx { resize: none; min-height: 40px; max-height: 3.4em; overflow: hidden; color: var(--ink2); font-size: 13px; } .ws .dict.compact .tx:focus { max-height: 260px; overflow: auto; color: var(--ink); }
+.ws .paper .dict { margin-top: 18px; } .ws .margin .dict .tx { font-size: 14px; } .ws .margin .dict.compact .tx { font-size: 12.5px; }
+.ws .margin { gap: 14px; padding-top: 2px; } .ws .paperlay { grid-template-columns: minmax(0, 1fr) 320px; } .ws .paperlay.closed { grid-template-columns: minmax(0, 960px); justify-content: center; }
+.ws { padding-bottom: 0; } .ws .col-note > .card { margin-top: 14px; }
+.ws .margin .ctxbox { border-top: 1px solid var(--line); padding-top: 12px; } .ws .margin .ctx > section { padding: 0 2px 10px; } .ws .margin .ctx h3 { font: 650 13px var(--sans); letter-spacing: 0; text-transform: none; color: var(--ink); } .ws .margin .ctx h3 .when { font-size: 12px; } .ws .margin .ctx p, .ws .margin .ctx .item { font-size: 13px; }
+
+/* the dark bar: beside the dictation card before there is a note there is nothing for it to say; on a tablet it is the microphone within reach */
+@media (min-width: 1100px) { .ws[data-stage=before] .actions { display: none; } }
+@media (min-width: 1100px) { .ws[data-stage=closed] .actions { left: calc(var(--side, 240px) + 3px + (100vw - var(--side, 240px)) / 2) !important; } }
+/* centred on the paper, never over the margin where the questions are answered */
+@media (min-width: 1100px) { .ws .actions { left: calc(var(--side, 240px) + 28px + (100vw - var(--side, 240px) - 50px - 342px) / 2); max-width: calc(100vw - var(--side, 240px) - 50px - 342px - 16px); } }
+@media (max-width: 1099px) { .ws[data-stage=before] .actions > button.primary { display: none; } .ws[data-stage=before] .actions { padding-right: 18px; } }
+@media (max-width: 1279px) { .ws .paper { padding: 24px 24px 110px; } .ws .paperlay { grid-template-columns: minmax(0, 1fr) 290px; gap: 18px; } }
+@media (max-width: 1599px) { .ws .actions .codes, .ws .actions .g { display: none; } }
+@media (max-width: 1099px) { .ws .dict:not(.compact) .tx { min-height: 74px; } }
+@media (max-width: 899px) { .ws .paper { padding: 18px 16px 150px; } .ws .actions { bottom: calc(var(--navh) + 10px + env(safe-area-inset-bottom, 0px)); } }
+@media (max-width: 620px) { .ws .ctx.wide { grid-template-columns: 1fr; } .ws .eyecard { padding: 10px 12px; } }
+@media (pointer: coarse) { .ws .quiet button.link, .ws .ctx summary { min-height: 44px; } .ws .quiet > a, .ws .ctx .rest > :is(a, span) { line-height: 44px; } .ws .dict.compact .dctl button { min-height: 44px; } }

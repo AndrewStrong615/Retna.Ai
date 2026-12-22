@@ -372,3 +372,10 @@ html { scroll-padding-top: 72px; scroll-padding-bottom: 120px; }
 /* a page the browser put back from memory: hidden until the server says the same person is signed in (lib/cover.ts) */
 html[data-covered] body { visibility: hidden; }
 html[data-covered]::before { content: attr(data-covered); position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; background: #fff; color: #1f2937; font: 16px system-ui, sans-serif; z-index: 9999; }
+/* the bottom tab bar has ONE height (--navh), so a floating bar above it can never cover it, whatever its buttons hold */
+:root { --navh: 60px; }
+@media (max-width: 900px) {
+  .side { height: calc(var(--navh) + env(safe-area-inset-bottom, 0px)); padding: 4px 8px env(safe-area-inset-bottom, 0px); align-items: stretch; }
+  .side a, .side .find { min-height: 0; padding: 4px 10px; margin: 0; justify-content: center; font-size: 12px; }
+  .side .who, .side .whoacts { flex-direction: row; padding: 0; margin: 0; gap: 0; align-items: stretch; } .side .whoacts a, .side .who button { min-height: 0; padding: 4px 10px; font-size: 12px; display: flex; align-items: center; justify-content: center; }
+}

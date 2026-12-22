@@ -5,6 +5,7 @@
 // status. "Compare" puts today's image next to the chosen earlier one, without leaving the encounter. Nothing here reads or
 // compares an image automatically; removal, revision and re-review rules stay in the Imaging Center and its viewer.
 import { useEffect, useRef, useState } from "react";
+import type { Note } from "@/lib/encounter/model";
 import { DEMO, errText, link } from "@/lib/api";
 import { getImaging } from "@/lib/encounter/adapter";
 import { Modal } from "./Modal";
@@ -12,7 +13,7 @@ import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, studyKey, useLinks } fro
 
 const EYE_ORDER: Record<string, number> = { OD: 0, OS: 1, OU: 2 };
 
-export function EncounterImaging({ patientId, encounterId }: { patientId: string; encounterId: string }) {
+export function EncounterImaging({ patientId, encounterId }: { patientId: string; encounterId: string; note?: Note | null; editable?: boolean }) {
   const [d, setD] = useState<any>(null);
   const [err, setErr] = useState("");
   const [cmp, setCmp] = useState<any[] | null>(null);

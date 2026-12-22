@@ -130,12 +130,14 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   // 1. loads the right patient, with real values; missing values stay missing; changes since last visit; no fabricated normals
   await open(page, E1);
   check((await page.textContent('[data-testid=patient-name]')).includes(`Ada ${last}`), 'opens the right patient (name from the server)');
-  const strip = await page.innerText('[data-testid=strip]') + '\n' + await page.innerText('[data-testid=facts]');   // the four tiles + the facts list beside the note
+  const strip = await page.innerText('[data-testid=strip]') + '\n' + await page.innerText('[data-testid=facts]');   // one card per eye + the line under them
   check(/20\/25/.test(strip) && /22 mmHg/.test(strip) && /20\/60/.test(strip), 'technician measurements shown with explicit eyes');
-  check(/17 → 22 \(\+5\)/.test(strip) && /20\/40 → 20\/60/.test(strip) && !/progress|worse|better|improv/i.test(strip), 'changes since last visit: same eye, dated, numbers only, no interpretation');
+  check(/22 mmHg\s*\+5 from 17/.test(strip) && /20\/60\s*was 20\/40/.test(strip) && /Compared with [A-Z][a-z]{2} \d/.test(strip) && !/progress|worse|better|improv/i.test(strip), 'changes since last visit: same eye, dated, numbers only, no interpretation');
   check(/not recorded/.test(strip), 'a value nobody recorded (corrected VA, pupils) says "not recorded", never a normal value');
-  check((await page.innerText('[data-testid=context]')).includes('Primary open-angle glaucoma') && (await page.innerText('.ws .head')).includes('Allergy · sulfa'), 'context: problems, medications; allergy in the header');
-  await page.click('text=More: earlier visits');
+  const head = await page.innerText('.ws .head');
+  check(head.includes('Primary open-angle glaucoma') && (await page.innerText('[data-testid=allergies]')).includes('Allergy · sulfa'), 'header: the problem, and the allergy on a line of its own');
+  check(await page.locator('.paper [data-testid=context]').isVisible() && await page.locator('.paper [data-testid=imaging]').isVisible(), 'before there is a note the last visit and the scans stand in the middle of the page');
+  check(/Last visit\s*[A-Z][a-z]{2} \d+(, \d{4})? · .+ ago/.test(await page.innerText('[data-testid=context]')), 'the last visit says when it was, in words');
   // 2. imaging: this patient's studies, explicit eyes and dates, compare with prior
   await page.waitForSelector('[data-testid=study]');
   const st = await page.locator('[data-testid=study]').count();
@@ -150,9 +152,9 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   check(sql(`SELECT count(*) AS n FROM audit_logs WHERE action = 'READ' AND table_name = 'imaging_instances'`)[0].n >= 2, 'both image views were audited by the server (the existing imaging audit)');
 
   // 3. dictation states, structuring failure + retry, draft, review warnings, correction
-  check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'ready' && await page.isDisabled('[data-testid=structure]'), 'dictation: Ready, Finish disabled with nothing dictated');
-  check(await page.isDisabled('[data-testid=review-sign]') && /Dictate and press Finish/.test(await page.innerText('[data-testid=blocked-reason]')), 'Review & sign disabled, with the reason');
-  if (!DRAFTS) check(await page.isDisabled('[data-testid=save-exit]'), 'Save & exit is disabled (the server cannot keep a physician draft) rather than pretending to save');
+  check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'ready' && await page.locator('[data-testid=structure]').count() === 0, 'dictation: ready, "Make the note" is not offered with nothing dictated');
+  check(await page.isDisabled('[data-testid=review-sign]') && /press “Make the note”/.test(await page.textContent('[data-testid=blocked-reason]')), 'Review & sign disabled, with the reason');
+  if (!DRAFTS) check(await page.locator('[data-testid=save-exit]:not([disabled])').count() === 0, 'Save & exit is not offered (the server cannot keep a physician draft) rather than pretending to save');
   await page.fill('#tx', HEDGED);
   check((await page.getAttribute('[data-testid=dictation]', 'data-phase')) === 'paused', 'dictation: text present, not recording = Paused');
   if (!DRAFTS) check(/Not saved on the server/.test(await page.innerText('[data-testid=unsaved]')), 'unsaved dictation is announced as not saved');
@@ -223,9 +225,9 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   // 5. missing intake, then rapid switching and late answers
   await open(page, E2);
   const strip2 = async () => await page.innerText('[data-testid=strip]') + '\n' + await page.innerText('[data-testid=facts]');
-  check((await strip2()).includes('Not finished by the technician') && await page.locator('[data-testid=intake-banner]').count() === 1, 'missing intake is visible and says so');
+  check((await strip2()).includes('Not finished by the technician') && (await page.innerText('[data-testid=status]')) === 'Intake not finished', 'missing intake is visible and says so');
   check(!/\d\/\d\d/.test(await strip2()) && /not recorded/.test(await strip2()), 'no measurement is invented for the missing intake');
-  await page.reload(); await page.waitForSelector('[data-testid=intake-banner]');
+  await page.reload(); await page.waitForSelector('[data-testid=intake-missing]');
   check(sql(`SELECT intake_done_at FROM encounters WHERE encounter_id = ${lit(E2)}`)[0].intake_done_at === null, 'reload does not complete the intake');
   await shot(page, '5_missing_technician_intake');
   // late process answer stays on its own patient: delay it, leave for the other patient
@@ -233,7 +235,7 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   await apiRoute(/\/api\/encounters\/[^/]+\/process$/, async (route) => { await gate; try { await route.continue(); } catch {} }, 1);
   await page.fill('#tx', 'Lids OU normal. Assessment: blepharitis OU. Plan: lid hygiene, return 3 months.');
   await page.click('[data-testid=structure]');
-  check(await page.isDisabled('#tx') && /Structuring/.test(await page.innerText('[data-testid=structure]')), 'while the draft is being made the dictation is locked (a late answer cannot overwrite typing)');
+  check(await page.isDisabled('#tx') && /Making the note/.test(await page.innerText('[data-testid=structure]')), 'while the draft is being made the dictation is locked (a late answer cannot overwrite typing)');
   await page.goto(`${WEB}/visit?id=${E1}`); await page.waitForSelector('[data-testid=workspace]'); release();
   await page.waitForTimeout(800);
   check((await page.textContent('[data-testid=patient-name]')).includes('Ada') && !(await page.content()).includes('blepharitis'), 'rapid switch: the late answer for the other patient never shows on this chart');
@@ -273,8 +275,13 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   const read = (p) => p.evaluate(() => window.__c);
   const pc = await uiLogin(browser, 'provider@demo.example');
   await open(pc, E5); await pc.fill('#tx', ROUTINE); await count(pc);
+  // the scans (and the dictation box) are the same elements before the note, with it and after signing: nothing is loaded or typed twice
+  const mark = (s) => pc.evaluate((q) => { document.querySelector(q).__same = true; }, s), same = (s) => pc.evaluate((q) => !!document.querySelector(q)?.__same, s);
+  await mark('[data-testid=imaging]'); await mark('#tx');
   await pc.click('[data-testid=structure]'); await pc.waitForSelector('[data-testid=review]');
+  check(await same('[data-testid=imaging]') && await same('#tx') && await pc.locator('.margin [data-testid=context]').count() === 1 && await pc.locator('[data-testid=context]').count() === 1, 'with the note: scans and dictation stay as they were, the last visit moved beside it, once');
   await pc.click('[data-testid=review-sign]'); await pc.click('[data-testid=confirm-sign]'); await pc.waitForSelector('[data-testid=signed-banner]');
+  check(await same('[data-testid=imaging]'), 'after signing the scans are still the same panel');
   const routine = await read(pc);
   await open(pc, E6); await pc.fill('#tx', HEDGED); await count(pc);
   await pc.click('[data-testid=structure]'); await pc.waitForSelector('[data-testid=review]');
@@ -289,11 +296,12 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   // 8. responsive layouts (no horizontal scrolling, key controls reachable) + screenshots
   for (const [name, vp] of [['desktop_1568x1003', [1568, 1003]], ['desktop_1366x768', [1366, 768]], ['ipad_landscape_1194x834', [1194, 834]], ['ipad_portrait_834x1194', [834, 1194]], ['zoom200_720x500', [720, 500]]]) {
     const p = await uiLogin(browser, 'provider@demo.example', { width: vp[0], height: vp[1] });
-    await open(p, E4); await p.fill('#tx', ROUTINE); await p.click('[data-testid=structure]'); await p.waitForSelector('[data-testid=review]');
+    await open(p, E4); if (!(await p.locator('[data-testid=review]').count())) check(await p.isVisible('.paper [data-testid=context]') && await p.isVisible('[data-testid=dict-toggle]'), `${name}: before the note, what came before and the dictation button are on the page`);
+    await p.fill('#tx', ROUTINE); await p.click('[data-testid=structure]'); await p.waitForSelector('[data-testid=review]');
     check(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${name}: no horizontal scrolling`);
     check(await p.isVisible('[data-testid=actions]') && await p.isVisible('[data-testid=review-sign]'), `${name}: action bar and sign button visible`);
-    if (vp[0] >= 1100) check(await p.isVisible('[data-testid=context]'), `${name}: patient context stands beside the note`);
-    else { await p.click('[data-testid=open-context]'); check(await p.isVisible('[data-testid=context]'), `${name}: patient context opens in a panel`); await p.keyboard.press('Escape'); }
+    check(await p.locator('[data-testid=context]').count() === 1 && await p.isVisible('[data-testid=context]') && await p.isVisible('[data-testid=imaging]'), `${name}: the last visit and the scans are on the page, not behind a button`);
+    check(await p.evaluate(() => { const a = document.querySelector('[data-testid=actions]').getBoundingClientRect(), n = document.querySelector('nav.side').getBoundingClientRect(); return a.bottom <= n.top || a.left >= n.right; }), `${name}: the sign bar does not cover the menu`);
     await shot(p, name); await p.close();
   }
   await browser.close();

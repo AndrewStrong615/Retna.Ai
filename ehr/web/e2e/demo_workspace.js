@@ -32,13 +32,13 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok', 
   const page = await ctxFor({ width: 1440, height: 900 });
   await login(page, 'provider');
   await page.locator('button:has-text("Synthetic")').first().click();
-  await page.waitForSelector('button:has-text("Finish: structure note")');
+  await page.waitForSelector('[data-testid=dictation]');
   ok(page.url().includes('/Retna.Ai/visit/?id='), 'visit opens under /Retna.Ai/');
-  ok(await page.locator('text=Patient context').count() + await page.locator('text=PATIENT CONTEXT').count() > 0, 'workspace (not classic) rendered');
+  ok(await page.locator('[data-testid=workspace] .paper [data-testid=context]').count() === 1, 'workspace (not classic) rendered, what came before stands in the middle');
   await page.screenshot({ path: `${SHOTS}/desktop_1_empty.png` });
   ok(await page.locator('button:has-text("Review & sign")').isDisabled(), 'sign disabled before any note');
   await page.fill('textarea', DICT);
-  await page.click('button:has-text("Finish: structure note")');
+  await page.click('[data-testid=structure]');
   await page.waitForSelector('[data-testid=review-title]:has-text("Needs you")');
   await page.screenshot({ path: `${SHOTS}/desktop_2_review.png` });
   ok(await page.locator('[data-testid=exam] h2:has-text("Exam")').count() > 0 && await page.locator('text=Optic nerve').count() > 0, 'examination table shown');
@@ -75,8 +75,8 @@ const ok = (c, m) => { if (!c) throw new Error('FAIL: ' + m); console.log('ok', 
     const p = await ctxFor(size);
     await login(p, 'provider');
     await p.locator('button:has-text("Synthetic")').first().click();
-    await p.waitForSelector('button:has-text("Finish: structure note")').catch(async e => { await p.screenshot({ path: `${SHOTS}/dbg_${name}.png` }); throw e; });
-    await p.fill('textarea', DICT); await p.click('button:has-text("Finish: structure note")');
+    await p.waitForSelector('[data-testid=dictation]').catch(async e => { await p.screenshot({ path: `${SHOTS}/dbg_${name}.png` }); throw e; });
+    await p.fill('textarea', DICT); await p.click('[data-testid=structure]');
     await p.waitForSelector('[data-testid=review-title]:has-text("Needs you")');
     const w = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     ok(w <= 1, name + ': no horizontal overflow');

@@ -99,7 +99,7 @@ check(billingRequirements(billing(Array.from({ length: 13 }, (_, i) => ({ code: 
   const r2 = readinessOf(base(note(billing([]), [], ''), { assessmentMissing: true }));
   check(r2.counts.clinical === 1 && r2.counts.billing === 1 && /2 items to resolve before signing: 1 clinical requirement, 1 billing requirement/.test(r2.headline), `clinical and billing are told apart ("${r2.headline}")`);
   check(readinessOf(base(n, { checking: true })).headline.startsWith('Checking'), 'while the latest edit is being checked: not ready, says so');
-  check(readinessOf(base(null)).headline.startsWith('Dictate and press Finish'), 'no draft: says what to do');
+  check(readinessOf(base(null)).headline.includes('press “Make the note”'), 'no draft: says what to do');
   check(!readinessOf(base(n, { submitting: true })).ready, 'never "ready" while a signature is on its way');
   check(!readinessOf(base(n, { provider: false })).ready, 'only the provider can sign');
 }

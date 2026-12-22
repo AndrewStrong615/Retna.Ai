@@ -12,3 +12,9 @@ export const ageOf = (dob?: string | null) => {
   const b = new Date(dob + "T12:00:00"), n = new Date();
   return n.getFullYear() - b.getFullYear() - (n < new Date(n.getFullYear(), b.getMonth(), b.getDate()) ? 1 : 0);
 };
+// A calendar date in words, from YYYY-MM-DD or a timestamp: "Nov 10", with the year when it is not this year's.
+export const dateWords = (s?: string | null) => {
+  if (!s) return "";
+  const d = new Date(String(s).slice(0, 10) + "T12:00:00");
+  return isNaN(+d) ? String(s) : d.toLocaleDateString([], { month: "short", day: "numeric", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
+};

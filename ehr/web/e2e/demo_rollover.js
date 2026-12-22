@@ -35,7 +35,7 @@ const DAY1 = new Date('2026-12-14T10:00:00'), DAY2 = new Date('2026-12-15T09:30:
   await page.waitForSelector('[data-testid=workspace]');
   const cleoEnc = page.url().split('id=')[1];
   await page.fill('textarea', 'Lids OU normal. Cornea OU clear. Macula OU flat, no edema. Assessment: type 2 diabetes without retinopathy. Plan: return 12 months.');
-  await page.click('button:has-text("Finish: structure note")'); await page.waitForSelector('[data-testid=review-title]');
+  await page.click('[data-testid=structure]'); await page.waitForSelector('[data-testid=review-title]');
   for (let i = 0; i < 10 && await page.locator('button:has-text("Confirm as dictated")').count(); i++) { await page.locator('button:has-text("Confirm as dictated")').first().click().catch(() => {}); await page.waitForTimeout(300); }
   await page.waitForSelector('[data-testid=ready]');
   await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]');
