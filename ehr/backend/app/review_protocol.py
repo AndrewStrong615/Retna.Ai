@@ -52,10 +52,12 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
     else:
         r0 = signing.review_final(ai, findings, masked, on_file, [])
     fdict = findings.model_dump()
+    codes = {}   # item id -> machine name of the discrepancy ("not_in_draft"), so a screen can word its button for it
     raw = []   # (id, kind, field, message, content, category, tech)
     for i in r0["items"]:
         field = i["field"]
         content = i["bound"] if "bound" in i else (fdict.get(field) if field in EXAM_FIELDS else None)
+        codes[i.get("id") or f"{i['kind']}:{field or '-'}"] = i.get("code")
         raw.append((i.get("id") or f"{i['kind']}:{field or '-'}", i["kind"], field, i["message"], content,
                     i.get("category", "finding"), on_file.get(field)))
     for a in stops:
@@ -87,7 +89,7 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         items.append({"item_id": item_id, "kind": kind, "field": field, "message": message, "blocking": blocking,
                       "fingerprint": _h(str(encounter_id), source_version, item_id, content, tech, message),
                       "source_draft_version": source_version, "working_revision": working_revision, "category": category,
-                      "actions": actions})
+                      "actions": actions, "code": codes.get(item_id)})
     if r0["required"]:
         items.append({"item_id": "required:assessment_text", "kind": "required", "field": "assessment_text",
                       "message": r0["required"][0], "blocking": True, "fingerprint": _h("required", str(encounter_id)),

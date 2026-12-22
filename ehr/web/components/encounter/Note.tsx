@@ -9,7 +9,7 @@ import { shortcutBlocked } from "@/lib/keys";
 // Each entry keeps its source reachable ("Source": the dictated words or "edited by you") without a badge on every row. Editing never
 // resolves a warning: the physician confirms each one, and the server re-checks at Sign.
 import { Fragment, useEffect, useRef, useState } from "react";
-import { EXAM, isEmpty, KIND_WORDS, type Findings, type Note } from "@/lib/encounter/model";
+import { addDictated, NOT_IN_DRAFT, EXAM, isEmpty, KIND_WORDS, type Findings, type Note } from "@/lib/encounter/model";
 import { icdFormatOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { day, EYE } from "@/components/Shell";
@@ -208,10 +208,11 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
               {evidence(r.field) && <details className="why"><summary>Inspect evidence</summary>Dictated: “{evidence(r.field)}”</details>}</div>
             <div className="acts">
               {done ? <button onClick={() => undecide(r)} disabled={!editable} data-testid="undo-confirm">Undo</button> : <>
-                {r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className="primary" disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{changed ? "Confirm my correction" : "Confirm as dictated"}</button> : null}
+                {addDictated(note, r) && <button className="primary" disabled={!canAct} onClick={() => { w.upd((n) => addDictated(n, r) ?? n); w.flush(); }} data-testid="add-dictated">Add to note</button>}
+                {r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className={r.code === NOT_IN_DRAFT ? "" : "primary"} disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{changed ? "Confirm my correction" : r.code === NOT_IN_DRAFT ? "Leave it out" : "Confirm as dictated"}</button> : null}
                 {r.field === "assessment_text" && r.kind === "required"
                   ? <button className="primary" disabled={!editable} onClick={() => focus("assessment_text", "finding")} data-testid="fix-assessment">Write assessment</button>
-                  : (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => focus(r.field, r.category)} data-testid="edit-item">{isF ? "Edit field" : "Edit below"}</button>}
+                  : (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => (r.code === NOT_IN_DRAFT && !isF ? focus(/^findings/.test(r.field ?? "") ? "assessment_text" : "plan_text") : focus(r.field, r.category))} data-testid="edit-item">{isF ? "Edit field" : "Edit below"}</button>}
                 {isF && changed && <button disabled={!editable} onClick={() => restore(r.field!)} data-testid="restore-item">Restore draft value</button>}
                 {r.actions.includes("remove") && r.category === "finding" && !isEmpty(cur) && <button disabled={!canAct} onClick={() => decide(r, "remove")} data-testid="remove-item">Remove this finding</button>}
               </>}

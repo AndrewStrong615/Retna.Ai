@@ -367,7 +367,7 @@ export function useAmbient(h: Host) {
   const retry = () => {
     const f = failure; fail(null);
     if (f?.action === "retry_send") { backoff.current = 0; void flushQueue(); }
-    if (f?.action === "retry_finalize") void finalize(true);
+    if (f?.action === "retry_finalize") void finalize();   // asks again when the note was edited since: a retry is not a yes to replacing it
     if (f?.action === "resume") void resume();
     if (f?.action === "reload") void hostRef.current.reloadLatest();
     if (f?.action === "sign_in") location.href = "/?ended=1";
@@ -393,7 +393,7 @@ export function useAmbient(h: Host) {
   const issues = issuesOf(draft);
   const factCount = draft ? draft.facts.filter((f) => f.status === "active").length : 0;
   const timings = () => ({ ...tm.current });
-  const setSpeaker = (s: Speaker) => setSpeakerS(s);
+  const setSpeaker = (s: Speaker) => { speakerRef.current = s; tx.current?.cut?.(); setSpeakerS(s); };   // words already spoken keep the label they were said under
   return { phase, caps, session, draft, failure, offline, unsent, secs, level, speaker, setSpeaker, holds, openHolds, issues, factCount, lastPreview, fromThis, changedSince,
     confirmReplace, setConfirmReplace, blockers, kind: ad.current?.kind ?? null, simulated: !!(caps?.simulated || session?.simulated || draft?.processing.simulated),
     begin, pause: () => pause(), resume, stop, finalize, discard: () => endFor("discard"), withdraw: () => endFor("withdraw-consent"), resolveIdentity, retry, dismiss: () => fail(null), timings };

@@ -206,13 +206,13 @@ OCULAR_HX = rx(r"\b(cataract surgery|lens implant|lasik|\bprk\b|laser|slt|yag|pr
 MEDS = [
     ("latanoprost", r"latanoprost|xalatan"), ("bimatoprost", r"bimatoprost|lumigan"), ("travoprost", r"travoprost|travatan"),
     ("timolol", r"timolol"), ("dorzolamide-timolol", r"cosopt"), ("dorzolamide", r"dorzolamide|trusopt"),
-    ("brimonidine", r"brimonidine|alphagan"), ("netarsudil", r"netarsudil|rhopressa"),
+    ("brimonidine-timolol", r"combigan"), ("brimonidine", r"brimonidine|alphagan"), ("netarsudil", r"netarsudil|rhopressa"),
     ("prednisolone acetate", r"prednisolone|pred forte"), ("difluprednate", r"difluprednate|durezol"),
     ("loteprednol", r"loteprednol|lotemax"), ("ofloxacin", r"ofloxacin"), ("moxifloxacin", r"moxifloxacin|vigamox"),
     ("tobramycin-dexamethasone", r"tobradex"), ("polymyxin-trimethoprim", r"polytrim"), ("erythromycin ointment", r"erythromycin"),
     ("artificial tears", r"artificial tears|lubricating drops|refresh|systane|over-the-counter tears"),
     ("cyclosporine", r"cyclosporine|restasis|cequa"), ("lifitegrast", r"lifitegrast|xiidra"), ("atropine", r"atropine"),
-    ("ketorolac", r"ketorolac|acular"), ("bromfenac", r"bromfenac"), ("nepafenac", r"nepafenac|ilevro"),
+    ("AREDS2 vitamins", r"preservision|ocuvite|areds\s?2?(?: vitamins)?"), ("ketorolac", r"ketorolac|acular"), ("bromfenac", r"bromfenac"), ("nepafenac", r"nepafenac|ilevro"),
     ("doxycycline", r"doxycycline"), ("olopatadine", r"olopatadine|pataday"), ("ketotifen", r"ketotifen|zaditor"),
     ("metformin", r"metformin"), ("insulin", r"insulin"), ("tamsulosin", r"tamsulosin|flomax"),
     ("hydroxychloroquine", r"hydroxychloroquine|plaquenil"), ("prednisone", r"prednisone"), ("fish oil", r"fish oil|omega[- ]?3"),
@@ -239,6 +239,7 @@ ORDER_CUE = rx(r"\b(get|order|schedule|repeat|obtain|set (?:you|her|him|them) up
                r"let'?s (?:get|do|check|repeat)|we need|need (?:a|an|to get)|check (?:a|an|your)|book)\b")
 ORDER_OBJ = rx(r"\b(oct|scans?|photos?|fundus photo\w*|angiograms?|fluorescein|visual fields?|field test|topograph\w*|b-?scan|"
                r"gonioscopy|pachymetry|biometry|a1c|blood work|labs?|mri|ct scan|carotid|dilated exam)\b")
+PLAN_HEAD = rx(r"^\s*(?:the )?plan\b\s*(?:is|:|,|-)")       # a dictated heading: what follows is a decision, never an exam finding
 REFERRAL = rx(r"\b(refer(?:ral|ring)?(?: you| her| him| them)? to|send (?:you|her|him|them) to|see (?:a|the) (?:retina|cornea|glaucoma|"
               r"pediatric|neuro|oculoplastic)\w*|referral)\b")
 RED_EYE = rx(sr.RED_EYE.pattern + r"|\b(?:is|are|looks|mildly|diffusely|very|still|less|more)\s+injected\b|\b(?:conj\w*|scleras?)\b[^.]{0,30}\binjected\b")
