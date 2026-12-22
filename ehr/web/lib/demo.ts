@@ -376,7 +376,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const openEnc = (id: string) => {
     const e = enc(id);
     if (role !== "provider" || e.provider_id !== me.sub) fail("only the encounter's provider can process or sign it", 403);
-    if (!["queued", "in-progress"].includes(e.status)) fail("encounter already signed", 409);
+    if (!["queued", "in-progress"].includes(e.status)) fail(e.status === "cancelled" ? "this visit was cancelled" : "encounter already signed", 409);
     return e;
   };
 
@@ -451,8 +451,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       date_of_service: today(), status: "queued", chief_complaint: null, created_at: now(), intake_done_at: null };
     db.encounters.push(e); return done(e);
   }
-  if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === today()).map((e) => enc(e.encounter_id));
-  if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && !["signed", "billed"].includes(e.status) && e.date_of_service < today()
+  if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === today() && e.status !== "cancelled").map((e) => enc(e.encounter_id));
+  if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && ["queued", "in-progress"].includes(e.status) && e.date_of_service < today()
     && !db.appointments.some((a) => a.encounter_id === e.encounter_id && a.status === "left" && !db.notes.some((n) => n.encounter_id === e.encounter_id)))
     .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
   if (p[0] === "encounters" && p.length === 2) {
@@ -467,10 +467,21 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       context: { ...l, previous, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
         open_tasks: db.tasks.filter((t) => t.patient_id === pid && t.status === "open"), eligibility: el, alerts: al, rules_version: RULES } };
   }
+  if (p[2] === "cancel") {
+    openEnc(p[1]);
+    const e = db.encounters.find((x) => x.encounter_id === p[1])!, seen: string[] = body.seen ?? [], reason = String(body.reason ?? "").trim();
+    if (reason.length < 3) fail("a reason is needed", 422);
+    const has = [...(db.findings[p[1]] ? ["measurements"] : []), ...(db.notes.some((n) => n.encounter_id === p[1]) ? ["a draft note"] : [])];
+    if (has.some((h) => !seen.includes(h))) fail(`This visit already has ${has.join(", ")}.`, 409, { code: "has_content", has });
+    Object.assign(e, { status: "cancelled", cancelled_at: now(), cancel_reason: reason, cancelled_by_name: "Dr. Demo Provider" });
+    const a = db.appointments.find((x) => x.encounter_id === p[1] && x.status === "checked-in");
+    if (a) Object.assign(a, { status: "scheduled", encounter_id: null });
+    return done({ status: "cancelled", appointment_reopened: !!a });
+  }
   if (p[2] === "findings") {
     need(role, "provider", "technician");
     const e = db.encounters.find((x) => x.encounter_id === p[1]);
-    if (!e || !["queued", "in-progress"].includes(e.status)) fail("encounter not found or already signed", 409);
+    if (!e || !["queued", "in-progress"].includes(e.status)) fail("encounter not found, already signed or cancelled", 409);
     const old = db.findings[p[1]] ?? {}, conflicts: Row = {};
     for (const [k, v] of Object.entries(body)) if (old[k] != null && v != null && String(old[k]) !== String(v)) conflicts[k] = { on_file: String(old[k]), new: String(v) };
     if (Object.keys(conflicts).length && q.get("confirm") !== "true") fail("different from what is on file", 409, { conflicts });

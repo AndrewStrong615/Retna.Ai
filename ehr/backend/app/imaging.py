@@ -151,6 +151,8 @@ def review(conn, user, study_id, revision, interpretation=None, reason=None):
         raise HTTPException(404, "study not found")
     if s["encounter_status"] in ("signed", "billed"):
         raise HTTPException(409, "visit signed: its imaging review cannot change (add an amendment to the note)")
+    if s["encounter_status"] == "cancelled":
+        raise HTTPException(409, "visit was cancelled: its imaging review cannot change")
     if revision != s["image_revision"]:
         changes = conn.execute("SELECT revision, instance_id, change, changed_at FROM imaging_revisions WHERE "
                                "study_id = %s AND revision > %s ORDER BY revision", (study_id, revision)).fetchall()
@@ -239,6 +241,8 @@ def create_study(patient_id: UUID, body: StudyIn, user=Depends(auth.require_role
             raise HTTPException(404, "visit not found for this patient")
         if e["status"] in ("signed", "billed"):
             raise HTTPException(409, "visit is signed: file the study under the patient instead")
+        if e["status"] == "cancelled":
+            raise HTTPException(409, "visit was cancelled: file the study under the patient instead")
     if body.ordering_provider_id and not conn.execute(
             "SELECT 1 FROM users WHERE user_id = %s AND role = 'provider'", (body.ordering_provider_id,)).fetchone():
         raise HTTPException(422, "ordering provider not found")
@@ -317,12 +321,17 @@ def _upload(user, study_id, ctype, data, eye, confirmation, replaces):
     iid = uuid.uuid4()
     with _db("record"), db.scoped(user["clinic"], user["sub"]) as conn:
         stale = sweep(conn)
+        # the visit before the study, the order a cancellation takes them in: otherwise the two could deadlock
+        conn.execute("SELECT 1 FROM encounters WHERE encounter_id = (SELECT encounter_id FROM imaging_studies WHERE study_id = %s) "
+                     "FOR SHARE", (study_id,))
         s = conn.execute(
             "SELECT s.*, p.first_name, p.last_name, p.dob, e.status AS encounter_status FROM imaging_studies s "
             "JOIN patients p USING (patient_id, clinic_id) LEFT JOIN encounters e ON e.encounter_id = s.encounter_id "
             "WHERE s.study_id = %s", (study_id,)).fetchone()
         if not s:
             raise HTTPException(404, "study not found")
+        if s["encounter_status"] == "cancelled":
+            raise HTTPException(409, "this study's visit was cancelled: file a new study under the patient")
         if s["encounter_status"] in ("signed", "billed"):
             raise HTTPException(409, "this study belongs to a signed visit: images cannot be added to it "
                                      "(file a new study under the patient)")

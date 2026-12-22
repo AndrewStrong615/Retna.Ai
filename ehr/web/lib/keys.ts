@@ -37,6 +37,7 @@ export const setLeaveGuard = (g: (() => boolean) | null) => { leaveGuard = g; };
 // Once the user agreed to leave, the page's own "leave site?" prompt is skipped (one question, not two).
 let agreed = false;
 export const leaveAgreed = () => agreed;
+export const leaveAnyway = () => { agreed = true; };   // the visit was cancelled: nothing on the page can be kept
 export function mayLeave(): boolean {
   if (busy) return false;
   if (!leaveGuard) return true;

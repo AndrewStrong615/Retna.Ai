@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { api, errText, go, qs } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
+import { CancelledView, CLOSED } from "@/components/CancelVisit";
 import { ChartLists } from "@/components/ChartLists";
 
 const FIELDS: [string, string, string][] = [
@@ -48,7 +49,7 @@ export default function Intake() {
   }
 
   if (!enc) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
-  const locked = ["signed", "billed"].includes(enc.status);
+  const locked = CLOSED.includes(enc.status);
   const keys = FIELDS.flatMap(([k]) => [`${k}_od`, `${k}_os`]);
   const filled = keys.filter((k) => (v[k] ?? "").trim()).length;
   const ini = `${enc.first_name?.[0] ?? ""}${enc.last_name?.[0] ?? ""}`;
@@ -72,6 +73,7 @@ export default function Intake() {
         <div className="r"><button onClick={() => save()} disabled={locked}>Save</button>
           <button className="primary" onClick={send} disabled={locked}>Save and send to doctor</button></div></div>
       <div className="bar" role="progressbar" aria-label="Measurements filled" aria-valuemin={0} aria-valuemax={keys.length} aria-valuenow={filled} style={{ margin: "4px 0 22px" }}><i style={{ width: `${(100 * filled) / keys.length}%` }} /></div>
+      {enc.status === "cancelled" && <CancelledView enc={enc} />}
       <Msg m={msg} />
       <div className="grid2c">{eyeBox("od")}{eyeBox("os")}</div>
       <label className="fld" style={{ marginTop: 14 }}>Motility (EOM), both eyes

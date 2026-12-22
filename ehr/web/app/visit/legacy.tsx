@@ -13,6 +13,7 @@ import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { ImagingPanel } from "@/components/Imaging";
+import { CancelledView, CancelVisit, CLOSED } from "@/components/CancelVisit";
 import * as keys from "@/lib/keys";
 
 const EXAM: [string, string, string][] = [
@@ -119,7 +120,7 @@ export default function Visit() {
   // does not keep (lib/keys.ts); a dialog-free page, so this is the classic screen's only shortcut guard.
   useEffect(() => { keys.setBusy(!!busy); return () => keys.setBusy(false); }, [busy]);
   useEffect(() => {
-    const open = enc && !["signed", "billed"].includes(enc.status);
+    const open = enc && !CLOSED.includes(enc.status);
     keys.setLeaveGuard(open && note && mode !== "yes" ? () => confirm("This draft is not kept on the server. Leave this visit and lose it?") : null);
     return () => keys.setLeaveGuard(null);
   }, [enc, note, mode]);
@@ -612,7 +613,9 @@ export default function Visit() {
           )}
 
           {/* Signed: the locked version, amendments, what happened next */}
-          {!open && (
+          {enc.status === "cancelled" && <CancelledView enc={enc} />}
+          {open && me === "provider" && <CancelVisit id={id} unsaved={(!!transcript.trim() && !note) || (!!note && mode !== "yes")} busy={!!busy || listening} />}
+          {!open && enc.status !== "cancelled" && (
             <section className="card">
               <h2>Signed note {signedNote && <span className="muted">version {signedNote.version} · {new Date(signedNote.created_at).toLocaleString()}</span>}</h2>
               <table><tbody>
