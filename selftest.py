@@ -893,6 +893,9 @@ def test_rig_model():
           lesion_head.checks())
     import compare_answers
     check("rig/compare_answers.py: answers vs known grades, counted per class", compare_answers.checks())
+    import improve_loop
+    check("rig/improve_loop.py: splits for good, corrections, what to grade, the seven gates, sign-off, sealed report",
+          all(ok for _, ok in improve_loop.checks()))
     check("rig/rig_screen.py: print ids from frame names", rig_screen.print_id("S017_2") == "S017"
           and rig_screen.print_id("U3_a") == "U3_a" and rig_screen.print_id("x") == "x")
 

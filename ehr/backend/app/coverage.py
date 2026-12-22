@@ -166,6 +166,49 @@ def _services(words: str) -> set[str]:
     return {(m[1] or m[2] or m[3]).lower().removeprefix("vitreo")[:5] for m in sr.SENT_TO.finditer(words)}
 
 
+MORE_EYES = re.compile(r"\W*(?:(?:and|or|plus|then)\b\W*)?(?:also )?(?:(?:in|of|for) )?(?:the )?(?:od|os|left(?: eye)?|right(?: eye)?)\b"
+                       r"(?=\W*$|\W*(?:in|on|at|next|today|now|too|before|again|for|as)\b)", I)
+
+
+ONLY_EYES = re.compile(r"^\W*(?:(?:also|and|plus|actually|sorry|do|same|for|the|in|on|of|too|as|well|let'?s|make|it|get|please|both|left|right|eyes?|od|os|ou)\b\W*)+$", I)
+# an eye named only to say why or against what, not where to test
+WHY = re.compile(r"\b(?:to compare|compared?|s?he left|before (?:\w+ ){0,3}(?:surgery|injection|laser))\b.*$", I | re.S)
+DILATE = re.compile(r"\bdilat\w+ (?:of )?(?:both|the (?:left|right)|od|os|ou)(?: eyes?)?\b", I)      # "OCT right eye, then dilate both eyes"
+# "Sorry, the right eye is the one with the cataract": a remark about the eye, not a change of the order
+REMARK = re.compile(r"\b(?:fine|pressure|vision|is the one|looks?)\b", I)
+EYE_WORDS = {"OD": "for the right eye", "OS": "for the left eye"}
+
+
+def _whole_request(clause: str, main: str) -> str:
+    """The clause with what the splitter cut off when it still speaks of eyes: "Order OCT OD" + "and OS", or a spoken correction."""
+    rest = main[max(main.find(clause), 0):]
+    if not sr.sides(clause) or sr.CORRECTION.search(rest):
+        return rest
+    more = MORE_EYES.match(rest[len(clause):])
+    return clause + more.group(0) if more else clause
+
+
+def _eye_lost(rx, words: str, after: str, orders, typed=()) -> tuple[str, bool]:
+    """(the eye that is missing in words or "", whether the next sentence said it). Asked for in an eye that no order of this kind holds ("Order OCT OD. Order OCT OS." filed for OD only). An order for both
+    eyes, or one without an eye (asked about elsewhere), covers it. "Right eye, sorry, left eye" and "Actually, make it OS" in the
+    next sentence (after) mean the last eye."""
+    eyes = {o.eye for o in orders if rx.search(o.title)}
+    if eyes:
+        eyes |= set().union(*(sr.sides(t) for t in typed if rx.search(t)))       # words the physician typed into the plan count too
+    asked = sr.sides(DILATE.sub(" ", WHY.sub("", words)))
+    for m in sr.CORRECTION.finditer(words):
+        asked = sr.sides(words[m.end():]) or asked
+    here, changed = asked, sr.CORRECTION.search(after)
+    if ONLY_EYES.search(after) and (sr.ALSO.search(after) or not changed):      # "Also OS.", "And the left eye."
+        asked = asked | sr.sides(after)
+    elif changed and not sr.ALSO.search(after) and not sr.RESULT.search(after) and not REMARK.search(after):
+        asked = sr.sides(after[changed.end():]) or asked                          # "Actually, make it OS.", "Actually, do both eyes."
+    lost = asked - eyes
+    if not eyes or not eyes <= {"OD", "OS"} or not lost:
+        return "", False
+    return " and ".join(EYE_WORDS[e] for e in sorted(lost)), asked != here
+
+
 def _later(words: str) -> bool:
     """A test asked for at a later date, not today."""
     return bool(sr.intervals(words) or re.search(r"\bnext (?:visit|time|week|month|year)\b", words, I)) and not sr.NOW.search(words)
@@ -203,6 +246,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     medications = result.medications if medications is None else medications
     orders = result.orders if orders is None else orders
     filed = _filed(result, medications, orders, billing or result.billing, result.follow_up if follow_up is ... else follow_up, findings)
+    typed = filed["orders"].split(" ; ")[len(orders):]
     text = physician_words(transcript)
     spoken = {v for _, v in sr.intervals(text)}
     asked = " ; ".join(flagged)
@@ -221,6 +265,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     for i, sent in enumerate(spans):
         if QUESTION.search(sent) or i + 1 < len(spans) and _taken_back(sent, spans[i + 1]):
             continue
+        after = spans[i + 1] if i + 1 < len(spans) else ""
         cond = CONDITION.search(sent)
         main = sent[:cond.start()] if cond else sent       # "Come back in a month, sooner if it hurts": the part before "if" stands
         live = parts(main)
@@ -268,13 +313,15 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             if hit and (ORDER_CUE.search(main) or AGAIN.search(main)):
                 # a test done today does not stand for the one to repeat later
                 where = filed["next"] if _later(hit) or _later(main) and any(reported(hit, m) for m in rx.finditer(hit)) else filed["orders"]
-                heard(f"orders[{n}]", not rx.search(where) and not rx.search(asked), "an order", sent)
+                eye, next_too = _eye_lost(rx, _whole_request(hit, main), after, orders, typed)
+                heard(f"orders[{n}]", (not rx.search(where) or bool(eye)) and not rx.search(asked), f"an order {eye}".strip(), f"{sent} {after}" if next_too else sent)
         if any((m := REFERRAL.search(c)) and not PAST.search(c) and not REFUSED.search(c) and not NOT_MINE.search(c[:m.start()]) for c in live):
             to = _services(sent)
-            here = [o.title for o in orders if re.search(r"refer|send|biopsy|see (?:a|the)", o.title, I) or o.kind == "referral" or sr.CONSULT.search(o.title)]
+            here = [o for o in orders if re.search(r"refer|send|biopsy|see (?:a|the)", o.title, I) or o.kind == "referral" or sr.CONSULT.search(o.title)]
             old = re.search(r"refer|send|biopsy|see (?:a|the)", filed["orders"], I)
-            have = any(w in t.lower() for t in [*here, *filed["orders"].split(" ; ")[len(orders):]] for w in to) if to else old or here
-            heard("orders[referral]", not have and "referral" not in asked, "a referral", sent)
+            have = any(w in t.lower() for t in [*(o.title for o in here), *typed] for w in to) if to else old or here
+            eye, next_too = _eye_lost(re.compile("|".join(to), I), _whole_request(next((c for c in live if REFERRAL.search(c)), main), main), after, here, typed) if to else ("", False)
+            heard("orders[referral]", (not have or bool(eye)) and "referral" not in asked, f"a referral {eye}".strip(), f"{sent} {after}" if next_too else sent)
         # --- procedures, done today or planned
         for k, clause in enumerate(live):
             c = sr.RED_EYE.sub(" ", clause)

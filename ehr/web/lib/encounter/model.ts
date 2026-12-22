@@ -40,8 +40,10 @@ export function addDictated(n: Note, i: Item): Note | null {
     const r = /\b((?<=\b(the|on|in|of) )right|right(?! (away|now|after|before)\b)|od)\b/i.test(w), l = /\b(left|os)\b/i.test(w), both = /\b(both|ou|bilateral|each eye)\b/i.test(w);
     return (r && l) || (both && (r || l)) ? "NA" : both ? "OU" : r ? "OD" : l ? "OS" : "NA";
   };
+  // "an order for the left eye was dictated": the draft has the other eye already and the item names the one that is missing.
+  const missing = each.length === 1 ? i.message.match(/ for the (left|right) eye was dictated \("/)?.[1] : undefined;
   const type = kind === "procedures" ? "procedure" : name === "referral" ? "referral" : /a1c|blood|carotid|mri|ct scan|biopsy/.test(name) ? "test" : "imaging";
-  return { ...n, orders: [...n.orders, ...each.map((title) => ({ kind: type, title, eye: eye(title) }))] };
+  return { ...n, orders: [...n.orders, ...each.map((title) => ({ kind: type, title, eye: missing ? (missing === "left" ? "OS" : "OD") : eye(title) }))] };
 }
 export const itemId = (i: Item) => `${i.kind}:${i.field ?? "-"}`;
 export const isEmpty = (v: unknown) => v == null || v === "";
