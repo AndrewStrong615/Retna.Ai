@@ -85,6 +85,9 @@ async function apiLogin(seeded) {
   // a colleague changes a value meanwhile: the answer to a conflict covers only what was shown
   await box('IOP (mmHg) OS').fill('30'); await api(`/encounters/${E}/findings`, { method: 'PUT', token: doc, body: { pupils_os: 'APD' } });
   await save(); await shown('Different from what is already on file'); await box('Pupils OS').fill('normal');
+  await api(`/encounters/${E}/findings`, { method: 'PUT', token: doc, body: { iop_os: 28, replaces: { iop_os: '19' } } });   // changed once more
+  await page.click('button:has-text("Replace with my values")'); await shown('on file 28');
+  check((await file()).iop_os === 28 && !(await page.locator('text={"conflicts"').count()), 'replacing asks again when the value on file is another one by now');
   await page.click('button:has-text("Replace with my values")'); await shown('on file APD');
   f = await file(); check(f.iop_os === 30 && f.pupils_os === 'APD', 'a value typed after the question is asked about on its own');
   await page.click('button:has-text("Keep what is on file")'); await shown('Saved');

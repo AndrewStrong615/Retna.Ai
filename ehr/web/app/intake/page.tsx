@@ -30,7 +30,7 @@ export default function Intake() {
     if (n !== sent.current) return;
     const was = saved.current;
     const now = Object.fromEntries([...KEYS, "eom"].map((k) => [k, e.findings?.[k]?.toString() ?? ""]));
-    saved.current = now;
+    saved.current = Object.fromEntries(Object.entries(now).map(([k, x]) => [k, was[k] === UNKNOWN ? UNKNOWN : x]));   // only a save settles those
     setEnc(e);
     setV((cur) => Object.fromEntries(Object.entries(now).map(([k, x]) => [k, (cur[k] ?? "") === (was[k] ?? "") ? x : cur[k]])));
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
@@ -77,8 +77,9 @@ export default function Intake() {
     if (replace) {
       try { await api(`/encounters/${id}/findings`, { method: "PUT", body: { ...Object.fromEntries(Object.entries(c).map(([k, x]) => [k, x.new || null])),
         replaces: Object.fromEntries(Object.entries(c).map(([k, x]) => [k, x.on_file])) } }); }
-      catch (x: any) { unsure(x, c); if (x.detail?.conflicts) setConflicts(x.detail.conflicts);   // changed again meanwhile: ask again
-        return setMsg({ text: errText(x), cls: "bad" }); }
+      catch (x: any) { unsure(x, c);
+        return x.detail?.conflicts ? setConflicts(x.detail.conflicts)   // changed again meanwhile: ask again
+          : setMsg({ text: errText(x), cls: "bad" }); }
     } else for (const k in c) { next[k] = c[k].on_file; saved.current[k] = UNKNOWN; }   // sent back: if it changed meanwhile, that is asked
     setV(next);
     if (await save(next)) setMsg({ text: "Saved", cls: "ok" });
