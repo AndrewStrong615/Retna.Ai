@@ -69,8 +69,16 @@ async function apiLogin(seeded) {
   const status = async (E) => (await api(`/encounters/${E}`, { token: prov })).status;
   const claims = (E) => +execFileSync('psql', [OWNER, '-At', '-c', `SELECT count(*) FROM billing_claims WHERE encounter_id = ${lit(E)}`], { encoding: 'utf8' });
 
-  // 1. stored on the server, the answer never arrives
+  // 0. an allergy added at the front desk while the visit is open is seen on coming back to the window, before signing; the note stays
   const A = await visit(); await open(A);
+  await page.locator('#f-assessment_text, label:has-text("Assessment") textarea').first().fill('cataract OU, typed here');
+  await api(`/patients/${P.patient_id}/allergies`, { token: prov, body: { substance: 'Latexol' } });
+  await page.waitForTimeout(3500); check(!/Latexol/.test(await text()), 'the open screen does not know yet');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await says(/Allergy\W+Latexol/, 'coming back to the window shows the new allergy');
+  check(await page.locator('#f-assessment_text, label:has-text("Assessment") textarea').first().inputValue() === 'cataract OU, typed here', 'and what was typed is still there');
+
+  // 1. stored on the server, the answer never arrives
   await page.route(`**/api/encounters/${A}/sign`, async (r) => { await r.fetch(); await r.abort(); });
   if (await page.locator('[data-testid=strip]').count()) check(/vision cc\s*20\/25/i.test(await page.innerText('[data-testid=strip]')), 'vision measured with glasses only is in the header, under its own name');
   await sign();

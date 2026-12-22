@@ -637,6 +637,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Under "Plan" (2026-12-22): a test or injection named only under a dictated "Plan:" heading, without a word that it was done, asks before it is billed
   (`scribe_review.in_plan`; it only adds questions). Order titles keep the heading on purpose: `order_issues` finds the sentence by it. `model.MEASURED` = the
   technician's numbers (vision without / with correction, pressure) shown above the exam and in the signed note.
+  Chart refresh (2026-12-22): an open visit reads the chart again on return to the window, with a new draft and at the signing dialog (`refreshChart`,
+  `lib/useReturn.ts`); never on a timer (each look is audited), never touching the note; ticked follow-ups stay visible (`model.newerChart`).
   Clinic day (2026-12-22, migration 024): `clinics.time_zone` (Area/City, required for a new clinic; existing ones stay UTC until set). `db.scoped` sets the
   transaction's TimeZone from it, so SQL `current_date` / `::date` are the clinic's day; in Python use `db.today(conn)`, never `dt.date.today()`. Before, a
   visit after 6 pm in Chicago got tomorrow's date of service, on the claim too. Tests' demo clinics are UTC (`tests/conftest.py`). `tests/test_clinic_day.py`.

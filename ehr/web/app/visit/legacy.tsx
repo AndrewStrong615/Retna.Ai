@@ -11,9 +11,10 @@ import * as dr from "@/lib/encounter/drafts";
 import { api, DEMO, errText, go, link, qs, role, type Role } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
 import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
+import { useReturn } from "@/lib/useReturn";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
-import { MEASURED } from "@/lib/encounter/model";
+import { MEASURED, newerChart } from "@/lib/encounter/model";
 import { saidNone } from "@/components/ChartLists";
 import { ImagingPanel } from "@/components/Imaging";
 import { CancelledView, CancelVisit, CLOSED } from "@/components/CancelVisit";
@@ -102,6 +103,7 @@ export default function Visit() {
   const lock = useRef<Promise<unknown>>(Promise.resolve()), pending = useRef<{ requestId: string; key: string; body: any } | null>(null), idRef = useRef("");
   const [rescued, setRescued] = useState<{ field: string; value: string }[]>([]);
   const [busy, setBusy] = useState("");
+  const chartSeq = useRef(0), openNow = useRef(false);   // the visit is open and nothing is being sent
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const [amend, setAmend] = useState("");
   // Telemetry (sent with the signature). active = touching/typing on this visible page; dictation = microphone on;
@@ -204,16 +206,20 @@ export default function Visit() {
   }
   const load = () => api(`/encounters/${id}`).then((e) => {
     tm.current.contextMs ??= Math.round(performance.now() - tm.current.openedAt);
-    setEnc(e);
+    chartSeq.current++; setEnc(e);
     setFulfil((cur) => cur ?? new Set((e.context?.recalls ?? []).filter((r: any) => r.booked_for_this_visit).map((r: any) => r.recall_id)));
     // Reload: bring back the latest stored draft and its dictation, so nothing dictated is lost.
     const d = [...(e.notes ?? [])].reverse().find((n: any) => n.kind === "ai_draft");
     if (d && ["queued", "in-progress"].includes(e.status) && !noteRef.current) void restore(d, e);
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => void (id && load()), [id]);
+  // the chart around the note can change while this page is open (an allergy added at the front desk): read again on coming back; the note is not touched
+  const refreshChart = () => { const mine = ++chartSeq.current; if (openNow.current) api(`/encounters/${id}`).then((e) => { if (openNow.current && mine === chartSeq.current && e.encounter_id === idRef.current && ["queued", "in-progress"].includes(e.status)) setEnc((old: any) => newerChart(old, e, fulfilRef.current)); }).catch(() => {}); };
+  useReturn(refreshChart);
   useEffect(() => { noteRef.current = note; }, [note]);
   useEffect(() => { idRef.current = id; }, [id]);
   const open = enc && ["queued", "in-progress"].includes(enc.status);
+  openNow.current = !!open && !busy;
 
   const onCommit = useCallback((t: string) => {
     const c = tm.current;
@@ -275,6 +281,7 @@ export default function Visit() {
       setNote(n); noteRef.current = n; setProv(null); setAck({}); setMsg(null); setConflict(null); setRescued([]);
       // The new draft is saved by the normal autosave against the revision this screen already knows (never a freshly fetched one): if another window saved meanwhile, that is a conflict.
       pending.current = null; setSrv(null);
+      openNow.current = true; refreshChart();
     } catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
     setBusy("");
   }
@@ -369,13 +376,13 @@ export default function Visit() {
   }
 
   // Medication drafts changed: re-run the allergy / drug-disease checks (same rules the server applies at Sign).
-  const medKey = JSON.stringify(note?.medications ?? null);
+  const medKey = JSON.stringify(note?.medications ?? null), chartKey = [...(enc?.context?.allergies ?? []), ...(enc?.context?.problems ?? [])].map((a: any) => a.allergy_id ?? a.problem_id).join();
   useEffect(() => {
     if (!note) return;
     const t = setTimeout(() => api<Alert[]>(`/encounters/${id}/check-meds`, { body: { medications: note.medications } })
       .then((stop) => setNote((n) => n && { ...n, alerts: [...n.alerts.filter((a) => a.severity !== "stop"), ...stop] })).catch(() => {}), 400);
     return () => clearTimeout(t);
-  }, [medKey]);
+  }, [medKey, chartKey]);
   // Editing never resolves a warning (the physician ticks it); clearing a finding drops that finding's own
   // unsupported / wrong-eye / hedged items, because it is no longer documented. Same rule as the server.
   const setField = (k: string, v: string) => { setEdits((n) => n + 1); setNote((n) => n && { ...n, findings: { ...n.findings, [k]: v || null } }); };
@@ -413,7 +420,7 @@ export default function Visit() {
       const e = await api<any>(`/encounters/${id}`);
       const d = [...(e.notes ?? [])].reverse().find((n: any) => n.kind === "ai_draft");
       if (!d) return;
-      setEnc(e); setEdits(0);
+      chartSeq.current++; setEnc(e); setEdits(0);
       const n = await restore(d, e, true);
       setConflict(null); setRescued(lost);
       setMsg({ text: n ? "The saved version is loaded. Confirm again anything that changed, then sign." : "Could not load the saved version.", cls: n ? "ok" : "bad" });
