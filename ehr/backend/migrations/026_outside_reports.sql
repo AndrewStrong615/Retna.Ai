@@ -1,4 +1,4 @@
--- 023: the report a specialist sends back is filed with its referral, as a study of kind 'outside_report' (a PDF, or photos
+-- 026: the report a specialist sends back is filed with its referral, as a study of kind 'outside_report' (a PDF, or photos
 -- of the pages), so it has everything images have: storage, signed links, history, and the list of what nobody has read.
 ALTER TABLE imaging_studies DROP CONSTRAINT imaging_studies_kind_check;
 ALTER TABLE imaging_studies ADD CONSTRAINT imaging_studies_kind_check
