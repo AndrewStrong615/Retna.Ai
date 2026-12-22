@@ -350,6 +350,7 @@ def test_one_referral_does_not_stand_for_another(text):
     ("Order OCT, right eye today, left eye next visit.", "OD"), ("Order OCT right eye, sorry, left eye.", "OD"),
     ("Order OCT OD and OS.", "OD"), ("Order OCT right eye and left eye.", "OD"), ("Order OCT OD, OS.", "OD"),
     ("Order OCT OD. Also OS.", "OD"), ("Order OCT OD. Actually, do both eyes.", "OD"),
+    ("Order OCT right eye. And the left eye.", "OD"), ("Order OCT right eye. Do the left eye as well.", "OD"), ("Order OCT OD. Same for the left.", "OD"),
 ])
 def test_an_order_filed_for_one_eye_does_not_stand_for_the_other(text, filed):
     assert "orders[oct]" in fields(text, orders=[order("OCT", filed)])
@@ -360,7 +361,8 @@ def test_an_order_filed_for_one_eye_does_not_stand_for_the_other(text, filed):
     ("Order OCT OD. Order OCT OS.", "OU"), ("Order OCT OD. Sorry, order OCT OS.", "OS"), ("Order OCT OD. Actually, make it OS.", "OS"),
     ("Order OCT right eye, sorry, left eye.", "OS"), ("Order OCT OD. Don't order OCT OS.", "OD"), ("OCT OD shows fluid. Order OCT OS.", "OS"),
     ("Right eye is dry, left eye has fluid, order OCT.", "OS"), ("Order OCT macula.", "OD"),
-    ("Order OCT OD. Actually, the left eye is fine.", "OD"), ("Order OCT of the right eye to compare with the left eye.", "OD"),
+    ("Order OCT OD. Actually, the left eye is fine.", "OD"), ("Order an OCT of the left eye. Wait, the right eye pressure was 18.", "OS"),
+    ("Order OCT right eye then dilate both eyes.", "OD"), ("Order OCT left eye. Sorry, the right eye is the one with the cataract.", "OS"), ("Order OCT of the right eye to compare with the left eye.", "OD"),
 ])
 def test_a_right_or_corrected_eye_is_not_asked_about(text, filed):
     assert "orders[oct]" not in fields(text, orders=[order("OCT", filed)])
