@@ -97,7 +97,7 @@ async function apiLogin(seeded) {
   await page.waitForTimeout(6000);
   check(!/Not signed|not saved|another window/i.test(await text()), 'and nothing on it says otherwise, also later');
   check(await status(A) !== 'in-progress' && claims(A) === 1, 'one signature, one claim');
-  check(/Vision with correction\s+20\/25\s+20\/30/.test(await text()) && /Eye pressure\s+14\s+15/.test(await text()), 'the signed note shows vision and pressure');
+  check(/Vision with correction\s+20\/25\s+20\/30/.test(await text()) && /Eye pressure\s+14( mmHg)?\s+15/.test(await text()), 'the signed note shows vision and pressure');
 
   // 2. the request never reached the server
   const B = await visit(); await open(B);

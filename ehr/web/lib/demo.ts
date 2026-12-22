@@ -384,7 +384,7 @@ function medAsk(on: Row[], plan: { line: Row; old: Row | null }[], text: string,
   for (const row of on) {
     const by = plan.filter((c) => !c.old && related(row, c.line) && !(row.eye !== c.line.eye && [row.eye, c.line.eye].every((e) => e === "OD" || e === "OS")));
     if (by.length && !plan.some((c) => c.old === row) && !out.some((q) => q.row === row) && !meds.some((m) => continues(row, m)))
-      out.push({ row, why: `Newly prescribed: ${by.map((c) => medLabel(c.line)).join("; ")}. Does it replace this one?` });
+      out.push({ row, why: `Does the new ${by.map((c) => medLabel({ name: c.line.name, eye: c.line.eye })).join(" or ")} replace it?` });
   }
   return out;
 }
@@ -741,7 +741,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const on = lists(openEnc(p[1]).patient_id, true).medications, text = `${body.assessment_text ?? ""}\n${body.plan_text ?? ""}`, meds: Row[] = body.medications ?? [];
     const plan = medChanges(on, meds, text), asked = medAsk(on, plan, text, meds), rest = on.filter((r) => !asked.some((q) => q.row === r) && !plan.some((c) => c.old === r));
     return { shown: on.map((m) => m.med_id), changes: plan.map((c) => ({ from: c.old && medLabel(c.old), to: medLabel(c.line) })),
-      questions: asked.map((q) => ({ med_id: q.row.med_id, label: medLabel(q.row), eye: q.row.eye, why: q.why })), same: rest.filter((r) => meds.some((m) => continues(r, m))).map(medLabel),
+      questions: asked.map((q) => ({ med_id: q.row.med_id, label: medLabel(q.row), eye: q.row.eye, why: q.why })), same: on.filter((r) => !plan.some((c) => c.old === r) && meds.some((m) => continues(r, m))).map(medLabel),
       unclear: medRead(on, text).unclear, others: rest.map((r) => ({ med_id: r.med_id, label: medLabel(r), eye: r.eye })) };
   }
   if (p[2] === "sign") {

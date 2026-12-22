@@ -79,16 +79,17 @@ async function confirmAll(p) {
   await doc.goto(`${WEB}/visit?id=${E1}`); await doc.waitForSelector('[data-testid=workspace]');
   await confirmAll(doc);
   await doc.locator('[data-testid=review-sign]:not([disabled])').click();
-  const sum = doc.locator('[data-testid=sum-meds]'), q = (name) => sum.locator('[data-testid=med-question]', { hasText: name });
+  const sum = doc.locator('[data-testid=sum-meds]'), asks = doc.locator('[data-testid=sign-asks]'), q = (name) => asks.locator('[data-testid=med-question]', { hasText: name });
   await q('latanoprost').waitFor();
   check(/timolol 0.5% OU once daily/.test(await sum.innerText()) && /timolol 0.5% OU twice a day/.test(await sum.innerText()), 'the signing dialog shows the old and the new directions');
   await doc.keyboard.press('Tab');
   check(await doc.evaluate(() => document.activeElement.dataset.testid) === 'confirm-sign', 'Sign is still the first Tab stop, never an answer about a drug');
   await doc.keyboard.press('Tab'); await doc.keyboard.press('Tab');
-  check(await sum.evaluate((x) => x.contains(document.activeElement)), 'the answers are reached with Tab after it');
-  check(await sum.locator('[aria-pressed=true]').count() === 0, 'no stop is answered in advance');
+  check(await asks.evaluate((x) => x.contains(document.activeElement)), 'the answers are reached with Tab after it');
+  check(await asks.locator('[aria-pressed=true]').count() === 0, 'no stop is answered in advance');
+  check(/No answer: staff will ask you later/.test(await asks.innerText()), 'and the window says what happens to a question left open');
   await q('latanoprost').locator('button', { hasText: 'Stop OS, OD goes on' }).click();
-  check(/No answer: staff will ask you/.test(await q('brimonidine').innerText()), 'a stop without an answer says what happens');
+  check(/1 without an answer: staff will ask you later/.test(await asks.innerText()), 'one answered, one still open: it says so');
   if (process.env.E2E_SHOTS) { require('fs').mkdirSync(process.env.E2E_SHOTS, { recursive: true }); await doc.screenshot({ path: process.env.E2E_SHOTS + '/chart_sign_dialog.png' }); }
   await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
   check(JSON.stringify(await list()) === JSON.stringify(['brimonidine OU tid', 'latanoprost OD qhs', 'timolol 0.5% OU twice a day']), 'the list is exactly what the dialog said');

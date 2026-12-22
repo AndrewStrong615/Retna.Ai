@@ -1089,9 +1089,9 @@ def medication_list(encounter_id: UUID, body: MedListIn, user=Depends(auth.requi
     settled = {q["row"]["med_id"] for q in asked_meds} | {c["old"]["med_id"] for c in plan if c["old"]}
     return {"shown": [m["med_id"] for m in active],
             "changes": [{"from": med_list.label(c["old"]) if c["old"] else None, "to": med_list.label(c["line"])} for c in plan],
-            "questions": [{"med_id": q["row"]["med_id"], "label": med_list.label(q["row"]), "eye": q["row"]["eye"], "why": q["why"]}
+            "questions": [{"med_id": q["row"]["med_id"], "label": med_list.label(q["row"]), "eye": q["row"]["eye"], "why": q.get("ask", q["why"])}
                           for q in asked_meds],
-            "same": [med_list.label(r) for r in med_list.same(active, body.medications) if r["med_id"] not in settled],   # prescribed again word for word: nothing is sent
+            "same": [med_list.label(r) for r in med_list.same(active, body.medications) ],   # prescribed again word for word: nothing is sent. Also when it is asked about: the note prescribes it, so the window says so
             "unclear": med_list.unclear(active, _plan_words(body)),
             "others": [{"med_id": m["med_id"], "label": med_list.label(m), "eye": m["eye"]} for m in active if m["med_id"] not in settled]}
 
