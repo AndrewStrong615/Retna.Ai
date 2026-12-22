@@ -671,6 +671,10 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   question. Each finding is compared with its own quotes (`FINDINGS` = how physicians say it | how else a note may hold it; `GROUPS` = places that exclude each other): blocking `exam_detail`. It only adds
   questions. A word in another structure counts as filed only for `MOVES`. `scribe.add_joined` joins messages of one id and `unjoined` takes them off again on re-review: a stored draft must
   never keep them. New synonyms need fresh correct sentences as well as wrong ones. `tests/test_exam_details.py`.
+  What an order or a billed code lost (2026-12-22, `app/order_details.py`; `order_due` lives there now): "OCT macula" filed as "OCT optic nerve", retina as cornea, "in six months" as "in two weeks", or
+  "urgently" in neither the order nor the plan, went through without a question; so did a code for another procedure (`CODES`) or a wrong side on a laser whose official name was not said. Orders are
+  compared only inside `GROUPS` their title belongs to, and only with clauses that ask for something (`_asks`); judged on the draft AND on every submitted list with the submitted plan, so fixing either
+  answers it. Never tell the physician "was not dictated" about a self-correction. Not seen: surgeon's name, "with contrast", "by Friday". `tests/test_order_details.py`.
   Under "Plan" (2026-12-22): a test or injection named only under a dictated "Plan:" heading, without a word that it was done, asks before it is billed
   (`scribe_review.in_plan`; it only adds questions). Order titles keep the heading on purpose: `order_issues` finds the sentence by it. `model.MEASURED` = the
   technician's numbers (vision without / with correction, pressure) shown above the exam and in the signed note.

@@ -146,6 +146,8 @@ Behaviour that matters for the signing transaction:
 |---|---|
 | medication | `not_in_dictation`, `eye_mismatch` (OD/OS/OU against the sentence naming it), `eye_missing`, `eye_not_dictated`, `directions_mismatch` (frequency/duration words not dictated; directions copied from another drug), `directions_lost` (dictated schedule, length, taper or strength missing from the line, `directions.py`), `concentration_mismatch`, `route_mismatch` (drops/ointment/oral...), `stopped_in_dictation`, `instruction_reversed`, `reported_use` |
 | exam finding | `exam_detail` (`app/exam_details.py`): the finding leaves out an abnormality its own quotes name, has another grade (1+ / 2+), a place that excludes the dictated one (superior / inferior, subretinal / intraretinal ...) or another cup to disc ratio. Judged again on the note as submitted | contradiction |
+| order | `detail_swapped`, `detail_lost`, `interval`, `urgency_lost` (`app/order_details.py`; one joined item `order_detail` on the draft): another test, drug, specialist or time than dictated, or "urgently" in neither the order nor the plan. Judged again on every submitted list |
+| billed code | `code_mismatch` (the code is for something that was not dictated, e.g. 67210 for an injection), `side_missing`, `eye_mismatch` (`app/order_details.py`, `CODES`) |
 | order | `not_in_dictation`, `already_done` (history or done earlier today), `eye_mismatch` (also OU against one dictated eye) |
 | procedure / test billed | `not_done_today` (history, plan, refused), `not_in_dictation`, `eye_mismatch` (RT/LT/50 against the dictated side); "mild/conjunctival injection" is redness, not 67028 |
 | follow-up | interval not dictated, or corrected later in the dictation (only when the physician changed it) |
