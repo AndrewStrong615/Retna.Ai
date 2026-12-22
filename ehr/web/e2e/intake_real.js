@@ -74,10 +74,10 @@ async function apiLogin(seeded) {
 
   await save(); await shown('Different from what is already on file');
   await page.click('button:has-text("Replace with my values")'); await shown('Saved');
-  await box('IOP (mmHg) OD').fill('1b'); await save(); await shown('Nothing saved yet');
+  await box('IOP (mmHg) OD').fill('1b'); await save(); await shown('Not saved yet');
   f = await file();
   check(f.iop_od === 16 && f.iop_os === 19 && await box('IOP (mmHg) OD').inputValue() === '1b', 'a pressure that is not a number is refused by name and the one on file stays');
-  check((await page.locator('text=Nothing saved yet').innerText()).includes('IOP (mmHg) OD "1b"'), 'the message names the box');
+  check((await page.locator('text=Not saved yet').innerText()).includes('IOP (mmHg) OD "1b"'), 'the message names the box');
 
   await box('IOP (mmHg) OD').fill('17'); await save(); await page.click('button:has-text("Keep what is on file")');
   check(await box('IOP (mmHg) OD').inputValue() === '16', 'keeping the value on file puts it back');
@@ -95,9 +95,16 @@ async function apiLogin(seeded) {
   let slow = 1; await page.route(`**/api/encounters/${E}`, async (r) => { if (slow-- > 0) { const a = await r.fetch(); await sleep(2500); await r.fulfill({ response: a }).catch(() => {}); } else await r.continue(); });
   await page.route(`**/api/encounters/${E}/findings`, async (r) => { await sleep(500); await r.continue(); });
   await allergy.locator('button.link').click(); await box('Substance (e.g. sulfa)').fill('penicillin'); await allergy.locator('button.primary').click(); await sleep(400);
-  await box('EOM').fill('full OU'); await save(); await box('VA uncorrected OD').fill('20/50'); await shown('Saved'); await sleep(2600);
-  check(await box('EOM').inputValue() === 'full OU' && await box('VA uncorrected OD').inputValue() === '20/50', 'late answers never blank a box');
+  await box('EOM').fill('full OU'); await save(); await sleep(150);
+  check(await box('EOM').isDisabled(), 'nothing can be typed while a save is under way'); await shown('Saved'); await sleep(2600);
+  check(await box('EOM').inputValue() === 'full OU', 'a late answer never blanks a box');
   await page.unroute(`**/api/encounters/${E}`); await page.unroute(`**/api/encounters/${E}/findings`);
+
+  // the server stored the value but its answer was lost: emptying the box afterwards must not pass for "nothing to save"
+  await page.route(`**/api/encounters/${E}/findings`, async (r) => { await r.fetch(); await r.abort(); }, { times: 1 });
+  await box('VA uncorrected OS').fill('20/60'); await save(); await sleep(800); await box('VA uncorrected OS').fill('');
+  await page.click('button:has-text("Save and send to doctor")'); await shown('on file 20/60');
+  check((await file()).va_sc_os === '20/60', 'a value whose save was never answered is asked about'); await page.click('button:has-text("Keep what is on file")'); await shown('Saved');
   asked = 0;
   await page.click('button:has-text("Save and send to doctor")'); await page.waitForURL(/worklist/);
   check(asked === 0 && (await api(`/encounters/${E}`, { token: doc })).intake_done_at, 'handed over without a needless question');

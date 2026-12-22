@@ -12,6 +12,7 @@ const FIELDS: [string, string, string][] = [
   ["iop", "IOP (mmHg)", "e.g. 16"], ["pupils", "Pupils", "e.g. PERRL, no APD"],
 ];
 const KEYS = FIELDS.flatMap(([k]) => [`${k}_od`, `${k}_os`]);
+const UNKNOWN = "\0";   // never equal to what a box holds
 const labelOf = (k: string) => { const f = FIELDS.find(([n]) => k.startsWith(n)); return f ? `${f[1]} ${k.slice(-2).toUpperCase()}` : k.toUpperCase(); };
 
 export default function Intake() {
@@ -35,7 +36,7 @@ export default function Intake() {
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => void (id && load()), [id]);
 
-  const [sending, setSending] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);   // an allergy, medication or problem typed below and not saved yet
   const unsaved = adding || Object.entries(v).some(([k, x]) => x.trim() !== (saved.current[k] ?? ""));
   useEffect(() => {   // leaving (J / K, a link, closing the tab) with something typed and not saved asks first
@@ -43,6 +44,9 @@ export default function Intake() {
     const f = (e: BeforeUnloadEvent) => e.preventDefault();
     addEventListener("beforeunload", f); return () => removeEventListener("beforeunload", f);
   }, [unsaved]);
+
+  // No answer from the server: the values may be on file or not, so those boxes count as unsaved until a save says so.
+  const unsure = (x: any, keys: object) => { if (!(x?.status < 500)) for (const k in keys) saved.current[k] = UNKNOWN; };
 
   async function save(v0 = v): Promise<boolean> {
     const body: Record<string, string | null> = {};
@@ -59,8 +63,9 @@ export default function Intake() {
       setMsg({ text: "Saved", cls: "ok" }); await load();
       return true;
     } catch (x: any) {
+      unsure(x, body);
       if (x.detail?.conflicts) setConflicts(x.detail.conflicts);
-      else if (Array.isArray(x.detail)) setMsg({ cls: "bad", text: "Nothing saved yet. " + x.detail.map((d: any) =>
+      else if (Array.isArray(x.detail)) setMsg({ cls: "bad", text: "Not saved yet. " + x.detail.map((d: any) =>
         `${labelOf(d.loc?.[1] ?? "")} "${d.input}": ${String(d.msg).replace(/^Value error, /, "")}`).join(" · ") });
       else setMsg({ text: errText(x), cls: "bad" });
       return false;
@@ -70,9 +75,11 @@ export default function Intake() {
   async function answer(replace: boolean) {
     const c = conflicts!, next = { ...v };
     if (replace) {
-      try { await api(`/encounters/${id}/findings?confirm=true`, { method: "PUT", body: Object.fromEntries(Object.entries(c).map(([k, x]) => [k, x.new || null])) }); }
-      catch (x) { return setMsg({ text: errText(x), cls: "bad" }); }
-    } else for (const k in c) saved.current[k] = next[k] = c[k].on_file;
+      try { await api(`/encounters/${id}/findings`, { method: "PUT", body: { ...Object.fromEntries(Object.entries(c).map(([k, x]) => [k, x.new || null])),
+        replaces: Object.fromEntries(Object.entries(c).map(([k, x]) => [k, x.on_file])) } }); }
+      catch (x: any) { unsure(x, c); if (x.detail?.conflicts) setConflicts(x.detail.conflicts);   // changed again meanwhile: ask again
+        return setMsg({ text: errText(x), cls: "bad" }); }
+    } else for (const k in c) { next[k] = c[k].on_file; saved.current[k] = UNKNOWN; }   // sent back: if it changed meanwhile, that is asked
     setV(next);
     if (await save(next)) setMsg({ text: "Saved", cls: "ok" });
   }
@@ -86,13 +93,16 @@ export default function Intake() {
   const filled = KEYS.filter((k) => (v[k] ?? "").trim()).length;
   const ini = `${enc.first_name?.[0] ?? ""}${enc.last_name?.[0] ?? ""}`;
   const age = enc.dob ? Math.floor((Date.now() - new Date(enc.dob).getTime()) / 3.15576e10) : null;
+  const lock = async (f: () => Promise<unknown>) => { setBusy(true); try { await f(); } finally { setBusy(false); } };   // nothing can be typed while saving
   const send = async () => {
-    setSending(true);   // nothing can be typed while the visit is handed over
     if (await save()) {
       if (adding) setMsg({ text: "Not sent yet: something typed under allergies, medications or problems below is not saved. Save or cancel it first.", cls: "bad" });
       else await done();
     }
-    setSending(false);
+  };
+  const type = (k: string, x: string) => {
+    setV((cur) => ({ ...cur, [k]: x }));
+    if (conflicts?.[k]) setConflicts(null);   // the question was about the value before: the next save asks again
   };
   // one box per eye, the same four measurements in each (2 x 2), so the technician fills OD then OS without crossing
   const eyeBox = (e: "od" | "os") => (
@@ -101,7 +111,7 @@ export default function Intake() {
         {FIELDS.map(([k, label, ph]) => (
           <label key={k} className="fld">{label.replace("VA ", "Vision ").replace(" (mmHg)", "")}
             <span className="inw"><input value={v[`${k}_${e}`] ?? ""} placeholder={ph} disabled={locked} aria-label={`${label} ${e.toUpperCase()}`}
-              inputMode={k === "iop" ? "numeric" : "text"} onChange={(ev) => setV({ ...v, [`${k}_${e}`]: ev.target.value })} />{k === "iop" && <span className="u">mmHg</span>}</span></label>))}
+              inputMode={k === "iop" ? "numeric" : "text"} onChange={(ev) => type(`${k}_${e}`, ev.target.value)} />{k === "iop" && <span className="u">mmHg</span>}</span></label>))}
       </div></div>);
   return (
     <Shell crumb={<><span>Intake</span><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b></>}
@@ -109,22 +119,22 @@ export default function Intake() {
       <div className="ph"><div className="who2p"><span className="pav" aria-hidden="true">{ini}</span>
         <div><h1 className="nm">{enc.last_name}, {enc.first_name}</h1>
           <div className="meta">{age != null && `${age} y · `}DOB {enc.dob} · {enc.chief_complaint ?? "no reason given"}</div></div></div>
-        <div className="r"><button onClick={() => save()} disabled={locked || sending}>Save</button>
-          <button className="primary" onClick={send} disabled={locked || sending}>Save and send to doctor</button></div></div>
+        <div className="r"><button onClick={() => lock(() => save())} disabled={locked || busy}>Save</button>
+          <button className="primary" onClick={() => lock(send)} disabled={locked || busy}>Save and send to doctor</button></div></div>
       <div className="bar" role="progressbar" aria-label="Measurements filled" aria-valuemin={0} aria-valuemax={KEYS.length} aria-valuenow={filled} style={{ margin: "4px 0 22px" }}><i style={{ width: `${(100 * filled) / KEYS.length}%` }} /></div>
       {enc.status === "cancelled" && <CancelledView enc={enc} />}
       <Msg m={msg} />
-      <fieldset disabled={sending} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <div className="grid2c">{eyeBox("od")}{eyeBox("os")}</div>
       <label className="fld" style={{ marginTop: 14 }}>Motility (EOM), both eyes
-        <input value={v.eom ?? ""} placeholder="e.g. full OU" disabled={locked} aria-label="EOM" onChange={(ev) => setV({ ...v, eom: ev.target.value })} /></label>
+        <input value={v.eom ?? ""} placeholder="e.g. full OU" disabled={locked} aria-label="EOM" onChange={(ev) => type("eom", ev.target.value)} /></label>
       {conflicts && (
         <div className="callout" role="alert" style={{ marginTop: 16 }}>
           <b>Different from what is already on file:</b>
           {Object.entries(conflicts).map(([k, c]) => <div key={k}>{k.replace(/_/g, " ").toUpperCase()}: on file <b>{c.on_file}</b>, you entered <b>{c.new || "nothing (emptied)"}</b></div>)}
           <div className="row" style={{ marginTop: 10, gap: 8 }}>
-            <button className="primary mini" onClick={() => answer(false)}>Keep what is on file</button>
-            <button className="mini" onClick={() => answer(true)}>Replace with my values (both kept in the audit log)</button>
+            <button className="primary mini" disabled={busy} onClick={() => lock(() => answer(false))}>Keep what is on file</button>
+            <button className="mini" disabled={busy} onClick={() => lock(() => answer(true))}>Replace with my values (both kept in the audit log)</button>
           </div>
         </div>
       )}

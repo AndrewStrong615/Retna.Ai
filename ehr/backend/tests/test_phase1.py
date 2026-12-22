@@ -132,6 +132,10 @@ def test_emptying_a_measurement_asks_like_replacing_it(env):
     r = c.put(url, headers=tech, json={"iop_od": None})
     assert r.status_code == 409 and r.json()["detail"]["conflicts"] == {"iop_od": {"on_file": "24", "new": ""}}
     assert c.put(url, headers=tech, json={"iop_od": None, "iop_os": None}, params={"confirm": True}).json()["iop_od"] is None
+    assert c.put(url, headers=tech, json={"iop_od": 24}).status_code == 200
+    r = c.put(url, headers=tech, json={"iop_od": 30, "replaces": {"iop_od": "28"}})   # changed since the person was asked
+    assert r.status_code == 409 and c.get(url[:-9], headers=tech).json()["findings"]["iop_od"] == 24
+    assert c.put(url, headers=tech, json={"iop_od": None, "replaces": {"iop_od": "24"}}).json()["iop_od"] is None
     assert c.put(url, headers=tech, json={"iop_od": None}).status_code == 200   # already empty: nothing to ask
 
 

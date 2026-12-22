@@ -628,6 +628,10 @@ class FindingsIn(BaseModel):
     plan_text: str | None = None
 
 
+class FindingsPut(FindingsIn):
+    replaces: dict[str, str] = {}   # field -> the value on file the person saw and chose to replace
+
+
 @app.post("/encounters", status_code=201)
 def create_encounter(body: EncounterIn, user=Depends(auth.require_role(*CLINICAL)),
                      conn=conn_for):
@@ -739,25 +743,29 @@ def context(conn, e) -> dict:
 
 
 @app.put("/encounters/{encounter_id}/findings")
-def put_findings(encounter_id: UUID, body: FindingsIn, confirm: bool = False,
+def put_findings(encounter_id: UUID, body: FindingsPut, confirm: bool = False,
                  user=Depends(auth.require_role("provider", "technician")), conn=conn_for):
     """Partial save. A measurement already on file is never silently replaced by a different value, or emptied:
-    the call returns 409 with both values, and goes through only with confirm=true (the audit log keeps both)."""
+    the call returns 409 with both values, and goes through only if `replaces` names the value on file, as the person was shown it, or with
+    confirm=true (the audit log keeps both)."""
     data = body.model_dump(exclude_unset=True)
+    replaces = data.pop("replaces", {})
     if not data:
         raise HTTPException(422, "no fields")
     if user["role"] == "technician" and set(data) - VITALS:
         raise HTTPException(403, "technicians enter vitals only: " + ", ".join(sorted(VITALS)))
-    old = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
-    clash = {k: {"on_file": old[k], "new": v} for k, v in data.items()
-             if k in VITALS and old.get(k) is not None and str(old[k]) != str(v)}
-    if clash and not confirm:
-        raise HTTPException(409, {"conflicts": {k: {kk: "" if vv is None else str(vv) for kk, vv in c.items()} for k, c in clash.items()}})
+    # first, because it also locks the visit: two saves at once are compared one after the other
     e = conn.execute("UPDATE encounters SET status = 'in-progress' WHERE encounter_id = %s "
                      "AND status IN ('queued', 'in-progress') RETURNING encounter_id",
                      (encounter_id,)).fetchone()
     if not e:
         raise HTTPException(409, "encounter not found, already signed or cancelled")
+    old = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
+    clash = {k: {"on_file": old[k], "new": v} for k, v in data.items()
+             if k in VITALS and old.get(k) is not None and str(old[k]) != str(v)
+             and replaces.get(k) != str(old[k])}
+    if clash and not confirm:
+        raise HTTPException(409, {"conflicts": {k: {kk: "" if vv is None else str(vv) for kk, vv in c.items()} for k, c in clash.items()}})
     cols = [sql.Identifier(k) for k in data]
     q = sql.SQL("INSERT INTO clinical_findings (encounter_id, clinic_id, {cols}) "
                 "VALUES (%(eid)s, current_clinic(), {vals}) ON CONFLICT (encounter_id) "
