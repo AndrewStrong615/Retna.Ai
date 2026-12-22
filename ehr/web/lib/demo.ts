@@ -384,7 +384,7 @@ function medAsk(on: Row[], plan: { line: Row; old: Row | null }[], text: string,
   for (const row of on) {
     const by = plan.filter((c) => !c.old && related(row, c.line) && !(row.eye !== c.line.eye && [row.eye, c.line.eye].every((e) => e === "OD" || e === "OS")));
     if (by.length && !plan.some((c) => c.old === row) && !out.some((q) => q.row === row) && !meds.some((m) => continues(row, m)))
-      out.push({ row, why: `Newly prescribed: ${by.map((c) => medLabel(c.line)).join("; ")}. Does it replace this one?` });
+      out.push({ row, why: `Does the new ${by.map((c) => medLabel({ name: c.line.name, eye: c.line.eye })).join(" or ")} replace it?` });
   }
   return out;
 }

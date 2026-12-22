@@ -2,7 +2,7 @@
 // Treatments given (injections, lasers): what this note will record, what the physician needs at the door, and the chart's own list.
 import { useId, useState } from "react";
 import { api, errText } from "@/lib/api";
-import { byEye, daysBetween, details, doneToday, drugMissing, EYE_WORDS, isInjection, NEEDS_DRUG, span, what, type Done, type Given } from "@/lib/encounter/treatments";
+import { byEye, daysBetween, details, doneToday, drugMissing, drugOffers, EYE_WORDS, isInjection, NEEDS_DRUG, span, what, type Done, type Given } from "@/lib/encounter/treatments";
 import type { Note } from "@/lib/encounter/model";
 import { day, EYE } from "./Shell";
 
@@ -10,25 +10,42 @@ const DRUGS = ["aflibercept 2 mg (Eylea)", "aflibercept 8 mg (Eylea HD)", "faric
   "pegcetacoplan (Syfovre)", "avacincaptad pegol (Izervay)", "triamcinolone (Triesence)", "dexamethasone implant (Ozurdex)", "fluocinolone implant (Iluvien)"];
 const NAMES = ["Intravitreal injection", "Panretinal laser (PRP)", "Focal laser", "Laser trabeculoplasty (SLT)", "Laser iridotomy", "YAG capsulotomy", "Cataract surgery", "Vitrectomy"];
 
+export const setTreatment = (n: Note, i: number, v: Partial<Done>): Note => ({ ...n, treatments: details(doneToday(n).map((r, j) => (j === i ? { ...r, ...v } : r))) });
+
+// The signing window's question for one injection: a button per drug that was named, or any other one typed in. Pressed again, the answer is taken back.
+export function DrugQuestion({ row, heard, past, onDrug, onDone }: { row: Done; heard?: string[]; past?: Given[]; onDrug: (drug: string | null) => void; onDone: () => void }) {
+  const list = useId(), offers = drugOffers(row, heard, past), [typing, setTyping] = useState(!offers.length);
+  return (
+    <div className="ask" role="group" aria-label={`Which drug: ${row.name}, ${EYE_WORDS[row.eye]}`} data-testid={`ask-drug-${row.eye}`}>
+      <span className="q"><b>{row.name}</b> {EYE(row.eye)} Which drug?</span>
+      <span className="answers">
+        {offers.map(({ drug, last }) => <button key={drug} aria-pressed={!typing && row.drug === drug} onClick={(e) => { if (e.detail > 1) return; setTyping(false); onDrug(!typing && row.drug === drug ? null : drug); onDone(); }}>{drug}{last && <span className="small"> · as on {day(last)}</span>}</button>)}
+        {typing ? <><datalist id={list}>{DRUGS.map((d) => <option key={d} value={d} />)}</datalist>
+          <input list={list} value={row.drug ?? ""} placeholder="Name of the drug" aria-label={`Drug, ${row.name} ${row.eye}`} maxLength={120} onChange={(e) => onDrug(e.target.value || null)} onBlur={onDone} autoFocus={offers.length > 0} /></>
+          : <button onClick={() => { setTyping(true); onDrug(null); }}>Another…</button>}
+      </span>
+    </div>);
+}
+
 // In the note: one line per eye and procedure. The procedure and its eye come from the codes below; the drug is the one thing a code cannot say.
 export function DoneToday({ note, upd, editable, past }: { note: Note; upd: (fn: (n: Note) => Note) => void; editable: boolean; past?: Given[] }) {
   const list = useId(), rows = doneToday(note);
   if (!rows.length) return null;
-  const set = (i: number, v: Partial<Done>) => upd((n) => ({ ...n, treatments: details(doneToday(n).map((r, j) => (j === i ? { ...r, ...v } : r))) }));
+  const set = (i: number, v: Partial<Done>) => upd((n) => setTreatment(n, i, v));
   return (
     <section className="sec donetoday" aria-label="Done today" data-testid="done-today">
       <div className="sechead"><h2>Done today</h2></div>
       <datalist id={list}>{DRUGS.map((d) => <option key={d} value={d} />)}</datalist>
       {rows.map((r, i) => {
-        const needs = NEEDS_DRUG.includes(r.code), last = past?.find((t) => t.eye === r.eye && t.drug && isInjection(t)), said = note.drugs_heard ?? [];
+        const needs = NEEDS_DRUG.includes(r.code), offers = drugOffers(r, note.drugs_heard, past);
         return <div key={`${r.code}${r.eye}${i}`} className="rowx"><span style={{ minWidth: 150 }}><b>{r.name}</b> {EYE(r.eye)}</span>
           {needs && <><input list={list} value={r.drug ?? ""} placeholder="Which drug was it?" className={r.drug ? "" : "hot"} aria-label={`Drug, ${r.name} ${r.eye}`} disabled={!editable} maxLength={120}
               onChange={(e) => set(i, { drug: e.target.value || null })} style={{ flex: 2, minWidth: 190 }} data-testid={`drug-${r.eye}`} />
             <input value={r.lot ?? ""} placeholder="Lot no. (optional)" aria-label={`Lot number, ${r.name} ${r.eye}`} disabled={!editable} maxLength={60} onChange={(e) => set(i, { lot: e.target.value || null })} style={{ flex: 1, minWidth: 110 }} />
-            {!r.drug && editable && <span className="small">{said.length > 0 && <span className="muted">Named in the dictation: </span>}{said.map((d) => <button key={d} className="link" onClick={() => set(i, { drug: d })}>{d}</button>)}
-              {last && !said.includes(last.drug!) && <button className="link" onClick={() => set(i, { drug: last.drug })}>Same as {day(last.done_on)}: {last.drug}</button>}</span>}</>}
+            {!r.drug && editable && <span className="small">{offers.some((o) => !o.last) && <span className="muted">Named in the dictation: </span>}
+              {offers.map((o) => <button key={o.drug} className="link" onClick={() => set(i, { drug: o.drug })}>{o.last ? `Same as ${day(o.last)}: ` : ""}{o.drug}</button>)}</span>}</>}
         </div>; })}
-      <p className="muted small">Goes on the treatment history when you sign.{rows.some((r) => NEEDS_DRUG.includes(r.code) && !r.drug) ? " Without the drug, a technician is asked to add it." : ""} To change the procedure or the eye, use the codes below.</p>
+      <p className="muted small">Goes on the treatment history when you sign.{rows.some((r) => NEEDS_DRUG.includes(r.code) && !r.drug) ? " You are asked for the drug when you sign." : ""} To change the procedure or the eye, use the codes below.</p>
     </section>);
 }
 

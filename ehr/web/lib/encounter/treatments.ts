@@ -31,6 +31,14 @@ export function editProcedure<T extends Src>(n: T, i: number, modifiers: string[
 }
 export const details = (rows: Done[]): Detail[] => rows.map(({ code, eye, drug, lot }) => ({ code, eye, drug: drug || null, lot: lot || null }));
 
+// Which procedures (by position) still need their drug, and the answers to offer: every drug the dictation named, then the one this eye got last time.
+// Offered only, never chosen: "she was given Avastin before" names a drug that was not given today.
+export const drugsOpen = (rows: Done[]): number[] => rows.flatMap((r, i) => (NEEDS_DRUG.includes(r.code) && !r.drug ? [i] : []));
+export function drugOffers(r: Done, heard: string[] | undefined, past: Given[] | undefined): { drug: string; last?: string }[] {
+  const said = heard ?? [], last = past?.find((t) => t.eye === r.eye && t.drug && isInjection(t));
+  return [...said.map((drug) => ({ drug })), ...(last && !said.includes(last.drug!) ? [{ drug: last.drug!, last: last.done_on }] : [])];
+}
+
 // Typed names count too ("Avastin injection"). An injection beside or behind the eye is another matter, and so are a lens implant and a stent.
 export const isInjection = (t: { name: string }) => /inject|(intravitreal|ozurdex|iluvien|yutiq|susvimo|dexamethasone|fluocinolone).*implant/i.test(t.name) && !/subconj|sub-?\s?tenon|retrobulbar|peribulbar|periocular|lid|botox/i.test(t.name);
 export const drugMissing = (t: { name: string; code?: string | null; drug: string | null }) => !t.drug && (NEEDS_DRUG.includes(t.code ?? "") || /inject/i.test(t.name));

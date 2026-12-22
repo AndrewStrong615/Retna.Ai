@@ -2,12 +2,17 @@
 // Persistent action bar. It shows the ONE readiness answer (lib/encounter/readiness.ts) that the review panel shows too: what is unsaved,
 // what is left before signing and how to get to it. "Ready to sign" appears only when nothing known blocks signing; the server still
 // re-checks at Sign and its refusal is always shown. It never shows a save or a signature the server has not confirmed.
-// The sign dialog summarizes the material content being signed: diagnoses, assessment, plan, orders, prescriptions, follow-up.
+// The sign dialog asks what only the physician can answer (which drug was injected, what leaves the medication list), one line and one press each, and
+// says what signing will DO: diagnoses and every code billed, treatments done, prescriptions, orders, follow-up. The assessment and plan are
+// the physician's own words on the page behind it: one press away, not repeated.
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal";
 import { dialogOpen, setBusy } from "@/lib/keys";
-import { doneToday, NEEDS_DRUG } from "@/lib/encounter/treatments";
+import { doneToday, drugsOpen } from "@/lib/encounter/treatments";
+import { claimCodes } from "@/lib/encounter/model";
+import { DrugQuestion, setTreatment } from "@/components/Treatments";
 import { EyeB } from "./Header";
+import "./signing.css";
 import { medList, type MedList } from "@/lib/encounter/adapter";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 
@@ -71,6 +76,8 @@ const noRepeat = (e: React.KeyboardEvent) => { if (e.repeat && (e.key === "Enter
 
 export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const [dlg, setDlgState] = useState(false);
+  // Injections without a drug when the dialog opened: they stay in the questions after the answer, so a wrong press can be put right there.
+  const [drugAsks, setDrugAsks] = useState<number[]>([]), [drugSaid, setDrugSaid] = useState(false), [words, setWords] = useState(false);
   // The medication list after signing, asked of the server each time the dialog opens; the answers are the physician's, never filled in.
   const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, MedAnswer>>({}), [settled, setSettled] = useState(false);
   useEffect(() => {
@@ -91,16 +98,19 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   // Sign pressed before the list was here: it signs if the list has nothing to show, else the physician sees it first and presses again.
   const pressed = useRef(false);
   useEffect(() => {
-    if (dlg && ml && pressed.current && r.ready && !submitting && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length)) signNow();
+    if (dlg && ml && pressed.current && canSign && !submitting && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length)) signNow();
     pressed.current = false;
   }, [ml, mlErr, dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   // pressed again, an answer is taken back
   const medButtons = (q: { med_id: string; eye: string }, stays: boolean) => MED_ANSWERS.filter(([a]) => a === "stays" ? stays : q.eye === "OU" || a === "all").map(([a, t]) =>
-    <button key={a} className="mini" aria-pressed={ans[q.med_id] === a} style={ans[q.med_id] === a ? { outline: "2px solid currentColor" } : undefined}
-      onClick={() => setAns(({ [q.med_id]: was, ...rest }) => (was === a ? rest : { ...rest, [q.med_id]: a }))}>{ans[q.med_id] === a ? "✓ " : ""}{t}</button>);
+    <button key={a} aria-pressed={ans[q.med_id] === a}
+      onClick={(e) => { if (e.detail < 2) setAns(({ [q.med_id]: was, ...rest }) => (was === a ? rest : { ...rest, [q.med_id]: a })); }}>{t}</button>);
   const sent = useRef(false), spaceOnSign = useRef(false);
-  const setDlg = (v: boolean) => { if (v) { sent.current = false; spaceOnSign.current = false; } setDlgState(v); };
+  const setDlg = (v: boolean) => { if (v) { sent.current = false; spaceOnSign.current = false; setDrugAsks(w.note ? drugsOpen(doneToday(w.note)) : []); setDrugSaid(false); setWords(false); } setDlgState(v); };
   const r = w.readiness, submitting = w.sign.status === "submitting";
+  // A drug answered here is being saved: Sign may be pressed meanwhile. doSign saves first and signs only what the server has reviewed (useEncounter).
+  const savingAnswer = drugSaid && w.checking && !submitting && ["modified", "saving"].includes(w.status) && r.blockers.every((b) => b.group === "state");
+  const canSign = r.ready || savingAnswer;
   // Ctrl+Enter (Cmd+Enter on a Mac) opens the sign summary, only when signing is possible (the same rule as the button).
   useEffect(() => {
     // Inside an open dialog (this one or another) it does nothing: Enter on the dialog's own Sign button is the confirmation.
@@ -110,12 +120,15 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
       if (w.open && r.ready) { e.preventDefault(); setDlg(true); void w.refreshChart(); }
     };
     window.addEventListener("keydown", on); return () => window.removeEventListener("keydown", on);
-  }, [w.open, r.ready, submitting]);
+  }, [w.open, r.ready, submitting, w.note]);
   // while a signature is on its way, navigation shortcuts wait (lib/keys.ts)
   useEffect(() => { setBusy(submitting); return () => setBusy(false); }, [submitting]);
   if (!w.enc) return null;
   const signed = !w.open, n = w.note;
   const work = r.blockers.filter((b) => b.group !== "state").length;
+  const rows = n ? doneToday(n) : [], drugs = drugAsks.filter((i) => rows[i]);
+  const asks = drugs.length + (ml ? ml.questions.length + (ml.unclear.length ? 1 : 0) : 0);
+  const left = drugs.filter((i) => !rows[i].drug).length + (ml ? ml.questions.filter((q) => !(q.med_id in ans)).length + (ml.unclear.length && !settled ? 1 : 0) : 0);
   const fu = (w.enc.context?.recalls ?? []).filter((x: any) => w.fulfil?.has(x.recall_id));
   return (
     <div className="actions" role="region" aria-label="Encounter actions" data-testid="actions">
@@ -127,7 +140,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
             {!r.ready && <span className={work ? "warn" : ""} data-testid="blocked-reason">{r.headline}</span>}
             {r.ready && <span className="ok" data-testid="ready">Ready to sign.</span>}
             {work > 0 && <button className="link" onClick={() => goToFirst(w)} data-testid="next-blocker">Go to first</button>}
-            {n && <><span className="g" aria-hidden="true">·</span><span className="g codes" title="Visit code and diagnoses on the claim">{[n.billing.visit_code.code, ...n.billing.icd10_codes.map((d) => d.code)].filter(Boolean).join(" · ")}{!r.blockers.some((b) => b.group === "billing") && " ✓"}</span></>}</>}
+            {n && <><span className="g" aria-hidden="true">·</span><span className="g codes" title="Codes on the claim">{[...claimCodes(n.billing), ...n.billing.icd10_codes.map((d) => d.code)].filter(Boolean).join(" · ")}{!r.blockers.some((b) => b.group === "billing") && " ✓"}</span></>}</>}
       </div>
       {!signed && <>
         <button className="primary" disabled={!r.ready || submitting} onClick={() => { setDlg(true); void w.refreshChart(); }} onKeyDown={noRepeat} data-testid="review-sign" aria-describedby={r.ready ? undefined : "sign-why"}>{submitting ? "Signing…" : "Review & sign"}<span className="kbd" aria-hidden="true">{MAC ? "⌘↵" : "Ctrl ↵"}</span></button>
@@ -138,35 +151,37 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
         <Modal label="Review and sign" onClose={() => setDlg(false)} testId="sign-dialog" narrow attrs={{ "data-encounter": w.enc.encounter_id, "data-patient": w.enc.patient_id }}>
           <h2>Sign this note?</h2>
           <p className="muted small" style={{ marginTop: 2 }}>{w.enc.last_name}, {w.enc.first_name} · DOB {w.enc.dob} · visit {w.enc.date_of_service}</p>
+          {asks > 0 && <section className="asks" aria-label="Questions before signing" data-testid="sign-asks" data-tablast>
+            {drugs.map((i) => <DrugQuestion key={`d${i}`} row={rows[i]} heard={n.drugs_heard} past={w.enc.context?.treatments} onDrug={(drug) => { setDrugSaid(true); w.upd((x) => setTreatment(x, i, { drug })); }} onDone={w.flush} />)}
+            {ml?.questions.map((q) => <div key={q.med_id} className="ask" role="group" aria-label={`${q.label}: does it stay on the list?`} data-testid="med-question">
+              <span className="q"><b>{q.label}</b> <span className="why">{q.why}</span></span>
+              <span className="answers">{medButtons(q, true)}</span></div>)}
+            {ml && ml.unclear.length > 0 && <div role="group" aria-label="Which medication does the plan stop?" data-testid="med-unclear" className="ask">
+              <span className="q"><b>Which medication is meant?</b> <span className="why">{ml.unclear.map((x) => `“${x}”`).join(" ")}</span></span>
+              {ml.others.map((q) => <div key={q.med_id} className="row"><span>{q.label}</span><span className="answers">{medButtons(q, false)}</span></div>)}
+              <span className="answers"><button aria-pressed={settled} onClick={(e) => { if (e.detail < 2) setSettled(!settled); }}>{ml.others.some((q) => q.med_id in ans) ? "That is all it means" : "None on this list"}</button></span></div>}
+            {left > 0 && <p className="muted small" data-testid="asks-left">{left === asks ? "No answer" : `${left} without an answer`}: staff will ask you later.</p>}
+          </section>}
           <dl className="signsum">
             <dt>Diagnoses</dt><dd data-testid="sum-dx">{n.billing.icd10_codes.length ? n.billing.icd10_codes.map((d) => <div key={d.code}><b className="code">{d.code}</b> {d.description} {d.eye && d.eye !== "NA" && <EyeB eye={d.eye} />}{w.fromHistory.includes(d.code) && <span className="warn small" data-testid="sum-dx-history"> · added by you from the problem list</span>}</div>) : <span className="bad">none</span>}</dd>
-            <dt>Assessment</dt><dd>{n.findings.assessment_text || <span className="bad">none</span>}</dd>
-            {n.findings.plan_text && <><dt>Plan</dt><dd>{n.findings.plan_text}</dd></>}
-            {n.medications.length > 0 && <><dt>Prescriptions</dt><dd>{n.medications.map((m, i) => <div key={i}>{m.name} {m.eye !== "NA" && <EyeB eye={m.eye} />} {m.sig}</div>)}</dd></>}
-            {(mlErr || ml && ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length > 0) && <><dt>Medication list</dt><dd data-testid="sum-meds" data-tablast>
-              {mlErr && <span className="warn">Could not be checked. The prescriptions are added to the list; staff will be asked about lines they may replace and about anything the plan stops.</span>}
+            {rows.length > drugs.length && <><dt>Done today</dt><dd data-testid="sum-done">{rows.map((t, i) => !drugs.includes(i) && <div key={i}>{t.name} {t.eye !== "NA" && <EyeB eye={t.eye} />} {t.drug && <b>{t.drug}</b>}</div>)}</dd></>}
+            {(n.medications.length > 0 || mlErr || ml && ml.changes.length + ml.same.length > 0) && <><dt>Medications</dt><dd data-testid="sum-meds">
+              {!ml && n.medications.map((m, i) => <div key={i}>{m.name} {m.eye !== "NA" && <EyeB eye={m.eye} />} {m.sig}</div>)}
+              {mlErr && <span className="warn">The medication list could not be checked. The prescriptions are added to it; staff will be asked about lines they may replace and about anything the plan stops.</span>}
               {ml?.changes.map((c, i) => <div key={i}>{c.from ? <><s>{c.from}</s> → <b>{c.to}</b></> : <>New: <b>{c.to}</b></>}</div>)}
-              {ml && ml.same.length > 0 && <div className="muted small" data-testid="med-same">Goes on as it is on the list, nothing is sent to the pharmacy: {ml.same.join("; ")}</div>}
-              {ml?.questions.map((q) => <div key={q.med_id} role="group" aria-label={`${q.label}: does it stay on the list?`} data-testid="med-question" style={{ marginTop: 4 }}>
-                <b>{q.label}</b> is on the list. <span className="muted small">{q.why}</span>
-                <div className="row">{medButtons(q, true)}{!(q.med_id in ans) && <span className="muted small">No answer: staff will ask you.</span>}</div></div>)}
-              {ml && ml.unclear.length > 0 && <div role="group" aria-label="Which medication does the plan stop?" data-testid="med-unclear" style={{ marginTop: 6 }}>
-                <b>Which medication is meant?</b> <span className="muted small">{ml.unclear.map((x) => `“${x}”`).join(" ")}</span>
-                {ml.others.map((q) => <div key={q.med_id} className="row"><span>{q.label}</span>{medButtons(q, false)}</div>)}
-                <div className="row"><button className="mini" aria-pressed={settled} style={settled ? { outline: "2px solid currentColor" } : undefined} onClick={() => setSettled(!settled)}>{settled ? "✓ " : ""}{ml.others.some((q) => q.med_id in ans) ? "That is all it means" : "None on this list"}</button>
-                  {!settled && <span className="muted small">No answer: staff will ask you.</span>}</div></div>}
+              {ml && ml.same.length > 0 && <div className="muted" data-testid="med-same">No change, nothing sent to the pharmacy: {ml.same.join("; ")}</div>}
             </dd></>}
             {n.orders.length > 0 && <><dt>Orders</dt><dd>{n.orders.map((o, i) => <div key={i}>{o.title} {o.eye && o.eye !== "NA" && <EyeB eye={o.eye} />}</div>)}</dd></>}
-            {doneToday(n).length > 0 && <><dt>Done today</dt><dd data-testid="sum-done">{doneToday(n).map((t, i) => <div key={i}>{t.name} {t.eye !== "NA" && <EyeB eye={t.eye} />} {t.drug ? <b>{t.drug}</b> : NEEDS_DRUG.includes(t.code) && <span className="warn">drug not said: a technician will be asked</span>}</div>)}</dd></>}
             <dt>Follow-up</dt><dd>{n.follow_up || <span className="muted">none set</span>}{fu.length > 0 && <div className="muted small">Completes: {fu.map((x: any) => x.reason || "follow-up").join(", ")}</div>}</dd>
-            <dt>Visit code</dt><dd><b className="code">{n.billing.visit_code.code}</b>{n.billing.procedures.length > 0 && <> · {n.billing.procedures.map((p) => p.code + (p.modifiers.length ? "-" + p.modifiers.join("-") : "")).join(", ")}</>}</dd>
+            <dt>Codes</dt><dd data-testid="sum-codes">{claimCodes(n.billing).map((c, i) => <b key={i} className="code cl">{c}</b>)}</dd>
           </dl>
-          <p className="muted small">{w.rows.filter((x) => x.state === "confirmed").length} flagged item(s) confirmed by you · {w.edits} correction{w.edits === 1 ? "" : "s"}.
-            {r.recheck.length > 0 && ` The server will re-check ${r.recheck.length} earlier problem${r.recheck.length > 1 ? "s" : ""}.`} The server checks the note again; if anything is still open it will refuse and tell you.</p>
-          {!r.ready && !submitting && <p className="warn" role="status" data-testid="dialog-blocked">Cannot sign yet: {r.headline}</p>}
+          <div className="again" data-tablast><button className="link" aria-expanded={words} onClick={() => setWords(!words)} data-testid="sum-words">{words ? "Hide" : "Show"} assessment and plan</button>
+            {words && <><p><b>Assessment:</b> {n.findings.assessment_text}</p><p><b>Plan:</b> {n.findings.plan_text || "none"}</p></>}</div>
+          {r.recheck.length > 0 && <p className="muted small">The server will re-check {r.recheck.length} earlier problem{r.recheck.length > 1 ? "s" : ""}.</p>}
+          {!canSign && !submitting && <p className="warn" role="status" data-testid="dialog-blocked">Cannot sign yet: {r.headline}</p>}
           {/* Sign comes first in the Tab order (Tab, then Enter); row-reverse keeps it on the right */}
           <div className="row" style={{ justifyContent: "flex-start", flexDirection: "row-reverse" }}>
-            <button className="primary" disabled={submitting || !r.ready}
+            <button className="primary" disabled={submitting || !canSign}
               onKeyDown={(e) => { if (e.key === " " && !e.repeat) spaceOnSign.current = true; if (e.key === "Enter" && (e.ctrlKey || e.metaKey || e.altKey)) e.preventDefault(); else noRepeat(e); }}
               onKeyUp={(e) => { if (e.key === " ") { if (!spaceOnSign.current) e.preventDefault(); spaceOnSign.current = false; } }}
               onBlur={() => { spaceOnSign.current = false; }}

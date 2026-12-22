@@ -104,7 +104,8 @@ async function confirmAll(p) {
   await doc.goto(`${WEB}/visit?id=${E2}`); await doc.waitForSelector('[data-testid=done-today]'); await confirmAll(doc);
   check(await doc.inputValue('[data-testid=drug-OD]') === '' && /Same as [^:]+: faricimab \(Vabysmo\)/.test(await doc.locator('[data-testid=done-today]').innerText()), 'a drug nobody named is left empty, the last one is only offered');
   await doc.locator('[data-testid=review-sign]:not([disabled])').click();
-  check(/drug not said/.test(await doc.locator('[data-testid=sum-done]').innerText()), 'and the signing dialog says that it is missing'); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  const ask = doc.locator('[data-testid=ask-drug-OD]'); await ask.waitFor();
+  check(await ask.locator('[aria-pressed=true]').count() === 0 && /No answer: staff will ask you later/.test(await doc.locator('[data-testid=sign-asks]').innerText()), 'the signing window asks for it, with nothing chosen in advance'); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
   const asked = async () => (await api('/tasks', { token: tech })).filter((x) => x.patient_id === P && /Which drug was given/.test(x.title)).length;
   check(await asked() === 1 && /drug not recorded/.test(await doc.locator('[data-testid=signed-treatment]').innerText()), 'the note says so and a technician is asked');
   await t.goto(`${WEB}/patient?id=${P}`); const row = box.locator('.item', { hasText: 'signed visit' }).first();
@@ -114,6 +115,28 @@ async function confirmAll(p) {
   await doc.reload(); await doc.waitForSelector('[data-testid=signed-treatment]');
   check(/aflibercept \(added after signing\)/.test(await doc.locator('[data-testid=signed-treatment]').innerText()), 'the signed note marks it as added afterwards');
   check(await box.locator('.item', { hasText: 'signed visit' }).locator('button', { hasText: 'Entered by mistake' }).count() === 0, 'a technician cannot take off what the physician signed');
+
+  // ---- the drug was dictated and nobody touched the note: the signing window asks, one press answers it and Sign can follow at once
+  const E4 = await visit('Macula subretinal fluid OD. Assessment: wet AMD OD. Injected Eylea OD today. Plan: return in 6 weeks.');
+  await doc.goto(`${WEB}/visit?id=${E4}`); await doc.waitForSelector('[data-testid=done-today]'); await confirmAll(doc);
+  // an iPad held upright: nothing the physician must read is cut off, and Enter in a one-line field stays one line
+  await doc.setViewportSize({ width: 820, height: 1180 }); const fu = doc.locator('#fu');
+  await fu.fill('6 weeks for OCT and injection in the right eye, sooner with new distortion, a new blind spot or pain; bring the glasses and the drop list along');
+  await fu.press('Enter');
+  check(!/\n/.test(await fu.inputValue()) && await fu.evaluate((x) => x.scrollHeight <= x.clientHeight + 2 && x.clientHeight > 45), 'a long follow-up is shown in full on an upright iPad');
+  check((await doc.locator('.note textarea').evaluateAll((all) => all.filter((x) => x.checkVisibility() && (x.scrollWidth > x.clientWidth + 1 || x.scrollHeight > x.clientHeight + 3)).map((x) => x.value))).length === 0, 'and so is every other field of the note');
+  await doc.setViewportSize({ width: 1440, height: 900 });
+  await doc.locator('[data-testid=review-sign]:not([disabled])').click(); await ask.waitFor();
+  check(await ask.locator('[aria-pressed=true]').count() === 0 && !/not said/.test(await doc.locator('[data-testid=sign-dialog]').innerText()), 'a dictated drug is offered, never chosen, and the window does not claim it was not said');
+  await doc.keyboard.press('Tab'); check(await doc.evaluate(() => document.activeElement.dataset.testid) === 'confirm-sign', 'Sign is still the first Tab stop');
+  await shot(doc, 'treatments_sign');
+  const eylea = ask.locator('button', { hasText: 'aflibercept' }).first();
+  await eylea.dblclick(); check(await eylea.getAttribute('aria-pressed') === 'true', 'a double press is one answer');
+  await eylea.click(); check(await eylea.getAttribute('aria-pressed') === 'false' && /No answer/.test(await doc.locator('[data-testid=sign-asks]').innerText()), 'pressed again, the answer is taken back');
+  await ask.locator('button', { hasText: 'Another' }).click(); await ask.locator('input').fill('ranibizumab');
+  await eylea.click(); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  check(/aflibercept/.test(await doc.locator('[data-testid=signed-treatment]').innerText()) && /^OD aflibercept/.test((await chart())[0]) && await asked() === 0, 'the last answer is signed and on the chart, and nobody is asked again');
+  check(/67028/.test(await doc.locator('[data-testid=signed-codes]').innerText()), 'the signed note shows every code billed');
 
   // ---- a planned injection is not a given one
   const E3 = await visit('Macula subretinal fluid OD. Assessment: wet AMD OD. Plan: inject faricimab OD next week. Return in 6 weeks.');

@@ -233,6 +233,16 @@ def test_a_stop_is_carried_out_only_when_answered(env, h):
     assert not tasks(env, pid, "rx") and not tasks(env, pid, "clinical")                   # another clinic's prescriptions; everything answered
 
 
+def test_the_window_asks_in_one_line_and_the_task_keeps_the_directions(env, h):
+    eid, pid, body = visit(env, h, "Start Cosopt twice a day right eye. Stop latanoprost once this bottle is empty.", {"name": "dorzolamide-timolol", "eye": "OD", "sig": "twice a day"})
+    put(env, h, pid, name="timolol 0.5%", eye="OD", sig="every morning"); put(env, h, pid, name="latanoprost", eye="OU", sig="qhs")
+    why = {q["label"]: q["why"] for q in preview(env, h, eid, body)["questions"]}
+    assert why["timolol 0.5% OD every morning"] == "Does the new dorzolamide-timolol OD replace it?"
+    assert "once this bottle is empty" in why["latanoprost OU qhs"]                          # a condition the physician dictated is never shortened away
+    signed(env, h, eid, body)
+    assert any("Newly prescribed: dorzolamide-timolol OD twice a day" in t["detail"] for t in tasks(env, pid, "clinical"))
+
+
 def test_an_unanswered_stop_becomes_a_task(env, h):
     eid, pid, body = visit(env, h, "Stop timolol.")
     put(env, h, pid, name="timolol", eye="OU", sig="bid")

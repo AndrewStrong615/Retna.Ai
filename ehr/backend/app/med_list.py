@@ -309,14 +309,15 @@ def unclear(active: list[dict], text: str | None) -> list[str]:
 
 
 def questions(active: list[dict], changed: list[dict], text: str | None, meds: list) -> list[dict]:
-    """What the physician is asked about the list before signing: {"row", "why"}. The answer: it stays, or it (or one of its eyes) is stopped."""
+    """What the physician is asked about the list before signing: {"row", "why"}, and "ask" where the signing window needs fewer words than a task (the new directions stand there already). The answer: it stays, or it (or one of its eyes) is stopped."""
     gone = {c["old"]["med_id"] for c in changed if c["old"]}
     out = {q["row"]["med_id"]: {"row": q["row"], "why": f"The plan: \u201c{q['quote']}\u201d"} for q in stops(active, text) if q["row"]["med_id"] not in gone}
     kept = {r["med_id"] for r in same(active, meds)}
     for r in active:
-        by = [label(c["line"]) for c in changed if not c["old"] and drugs(r["name"]) & drugs(c["line"]["name"]) and _same_eye(r["eye"], c["line"]["eye"]) and not _elsewhere(r, c["line"])]
+        by = [c["line"] for c in changed if not c["old"] and drugs(r["name"]) & drugs(c["line"]["name"]) and _same_eye(r["eye"], c["line"]["eye"]) and not _elsewhere(r, c["line"])]
         if by and r["med_id"] not in gone | kept | out.keys():
-            out[r["med_id"]] = {"row": r, "why": f"Newly prescribed: {'; '.join(by)}. Does it replace this one?"}
+            out[r["med_id"]] = {"row": r, "why": f"Newly prescribed: {'; '.join(map(label, by))}. Does it replace this one?",
+                                "ask": f"Does the new {' or '.join(dict.fromkeys(label({'name': x['name'], 'eye': x['eye']}) for x in by))} replace it?"}
     return list(out.values())
 
 

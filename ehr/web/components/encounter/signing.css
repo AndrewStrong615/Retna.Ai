@@ -1,0 +1,37 @@
+/* The signing window, the note's one-line fields and the signed note (Actions.tsx, Note.tsx, Signed.tsx). The page around them: encounter.css. */
+
+/* open questions: one line each, the answers beside it (below it when there is no room) */
+.ws .asks { border-left: 3px solid var(--amber-line); background: var(--amber-bg); border-radius: 8px; padding: 6px 12px 8px; margin: 12px 0 14px; font-size: 14.5px; }
+.ws .asks .ask { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 7px 0; }
+.ws .asks .ask + .ask { border-top: 1px solid var(--amber-line); }
+.ws .asks .q { flex: 1 1 200px; min-width: 0; }
+.ws .asks .q .why { display: block; font-size: 13px; color: var(--ink2); margin: 0; }
+.ws .asks .answers { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ws .asks .answers button { min-height: 38px; padding: 5px 12px; font-size: 14px; background: #fff; border: 1px solid #cfd4dc; border-radius: 9px; text-align: left; }
+.ws .asks .answers button[aria-pressed=true] { background: #1d2025; border-color: #1d2025; color: #fff; }
+.ws .asks .answers input { min-height: 38px; width: 190px; }
+.ws .asks > p { margin: 4px 0 0; }
+@media (pointer: coarse) { .ws .asks .answers button, .ws .asks .answers input { min-height: 44px; } }
+.ws .signsum .cl + .cl { margin-left: 10px; }
+.ws .again { margin: 0 0 12px -4px; } .ws .again p { margin: 4px 0 0; font-size: 14.5px; white-space: pre-wrap; }
+
+/* a one-line field that grows instead of cutting its text off */
+.ws textarea.line { display: block; resize: none; overflow: hidden; field-sizing: content; line-height: 1.4; }
+.ws table.exam textarea.line { width: 100%; min-height: 32px; padding: 6px 4px; border-color: transparent; background: transparent; font-size: 15px; }
+.ws .paper table.exam textarea.line { font-size: 13.5px; }
+.ws table.exam textarea.line:hover:not(:disabled) { border-color: var(--line); background: var(--surface); }
+.ws table.exam textarea.line::placeholder { color: #855512; font-style: italic; font-size: 13px; opacity: 1; }
+.ws table.exam td.empty textarea.line { background: repeating-linear-gradient(135deg, transparent 0 6px, rgba(233, 190, 92, .10) 6px 7px); }
+.ws table.exam textarea.line.edited { border-color: rgba(15, 118, 110, .45); background: var(--teal-tint); }
+.ws table.exam textarea.line:disabled { color: var(--ink); opacity: 1; }
+.ws .fu textarea.line { flex: 1; min-width: 160px; min-height: 40px; padding: 8px 10px; }
+.ws .rowx textarea.line { min-height: 40px; padding: 8px 10px; }
+.ws .note details.extras > summary .sumv { white-space: normal; overflow: visible; }
+
+/* the signed note: which eye is which, on every row of the page */
+.ws table.signedexam { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.ws table.signedexam th, .ws table.signedexam td { text-align: left; vertical-align: top; padding: 7px 8px; border-bottom: 1px solid var(--line2); overflow-wrap: anywhere; }
+.ws table.signedexam thead th { font-size: 12px; font-weight: 650; color: var(--muted); }
+.ws table.signedexam thead th:first-child { width: 30%; }
+.ws table.signedexam tbody th { font-weight: 400; color: var(--muted); }
+@supports (field-sizing: content) { .ws .paper table.exam textarea.line.hot { width: auto; max-width: 100%; } }
