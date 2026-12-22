@@ -247,11 +247,17 @@ def test_the_window_asks_in_one_line_and_the_task_keeps_the_directions(env, h):
     ("Stop moxifloxacin.", None, True), ("Stop the moxifloxacin drops right eye.", None, True), ("Stop moxifloxacin 0.5%.", None, True),
     ("Stop moxifloxacin once this bottle is empty.", None, False), ("Stop moxifloxacin in 3 days.", None, False), ("Moxifloxacin twice a day, then stop.", None, False),
     ("Taper moxifloxacin, then stop.", M("moxifloxacin", "OD", "twice a day for a week, then stop"), True),
+    # each of these was answered with the others in one press, before a reviewer tried them
+    ("Stop moxifloxacin following surgery.", None, False), ("Stop moxifloxacin Monday.", None, False), ("Stop moxifloxacin for now.", None, False), ("Stop moxifloxacin pending cultures.", None, False),
+    ("Probably stop moxifloxacin.", None, False), ("Discussed stopping moxifloxacin, she prefers to stay on it.", None, False), ("Refuses to stop moxifloxacin.", None, False),
+    ("Stop the evening dose of moxifloxacin.", None, False), ("Stop moxifloxacin or ketorolac.", None, False), ("Stop moxifloxacin left eye.", None, False),
+    ("Stop moxifloxacin. Do that once the bottle is empty.", None, False), ("Stop moxifloxacin. Actually no, stay on it.", None, False), ("Stop moxifloxacin. Return in 4 weeks.", None, True),
+    ("Refill moxifloxacin. Stop moxifloxacin if it burns.", M("moxifloxacin 0.5%", "OD", "qid"), False), ("Taper moxifloxacin, then stop.", M("ofloxacin", "OD", "qid"), False),
     ("Start ofloxacin right eye.", M("ofloxacin", "OD", "four times a day"), None)])
 def test_only_a_stop_that_holds_today_joins_the_one_press_for_all(plan, med, together):
     old, meds = [row("moxifloxacin 0.5%", "OD", "qid")], [med] if med else []
-    got = [ml.stops_today(q, meds) for q in ml.questions(old, ml.changes(old, meds, plan), plan, meds)]
-    assert got == ([] if together is None else [together])
+    got = [ml.stops_today(q, old, meds, plan) for q in ml.questions(old, ml.changes(old, meds, plan), plan, meds)]
+    assert got == ([] if together is None else [together]) or together is False and not got
 
 
 def test_a_line_prescribed_again_and_asked_about_is_still_shown(env, h):

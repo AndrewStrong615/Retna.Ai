@@ -3,6 +3,7 @@
 // Says it, never blocks signing (they stay on Tasks until read). It asks the server nothing: the scans on this page already know.
 import { useEffect, useReducer, useState } from "react";
 import { openReads, SCANS_CHANGED, unreadScans, unsaved } from "@/components/ScanReads";
+import { noRepeat } from "@/lib/keys";
 import { SignScans } from "./SignScans";
 
 /** Redraws when the page's scans change; the visit's number of unread scans. */
@@ -17,7 +18,7 @@ export function ScanHint({ encounterId, onGo }: { encounterId: string; onGo?: ()
   if (!n) return null;
   // One line whatever happens meanwhile: a line that appears, wraps or goes would move the buttons below it under the finger.
   return (
-    <section className="scanask" aria-label="Scans not read yet" data-tablast>
+    <section className="scanask" aria-label="Scans not read yet" data-tablast onKeyDown={noRepeat}>
       <p className={now ? "warn" : "ok"} data-testid="scan-hint">{!now ? "Every scan of this visit is read." : now === 1 ? "1 scan of this visit is not read yet." : `${now} scans of this visit are not read yet.`}{now > 0 && atFirst.typed && !props ? " What you typed for a scan is not saved." : ""} <button type="button" className="link" onClick={() => { onGo?.(); setTimeout(() => document.getElementById("scans")?.scrollIntoView({ block: "start" })); }}>Show on the page</button></p>
       {props && <SignScans {...props} />}
     </section>);

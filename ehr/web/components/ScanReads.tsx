@@ -73,12 +73,13 @@ export function useScanWords(encounterId: string, on: boolean, again?: unknown) 
 export type ReadsProps = { words: Scans; studies: any[]; encounterId: string; live?: Record<string, any>; treated?: string[]; reload: () => Promise<unknown>; late?: boolean; stale?: string };
 /** The unread scans with their words, and the one save for all of them: the page (ScanReads) and the signing window (encounter/SignScans.tsx) show the same.
  *  stale = why the dictated words are not those of the note on the screen right now ("" = they are): then only what the physician typed may be saved.
- *  signing = the window's one press, which also takes the one exam finding of a scan the dictation was silent about (scans.ts quick). */
+ *  signing = the window: `one` is what its button "Use my exam findings" would choose for a scan (scans.ts quick). */
 export function useReads({ words, studies, encounterId, live, treated, reload, stale }: ReadsProps, signing = false) {
   const { urls, get } = useLinks();
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const [seen, setSeen] = useState<Record<string, boolean>>({});        // instance id -> its picture is on the screen (false: it could not be loaded)
   const [busy, setBusy] = useState(false), [msg, setMsg] = useState("");
+  useEffect(() => { window.addEventListener(SCANS_CHANGED, redraw); return () => window.removeEventListener(SCANS_CHANGED, redraw); }, []);     // a save begun elsewhere (the signing window, closed since) holds these buttons too
   const first = useRef(new Map<string, number>());      // signing window: the pictures each scan had when the window showed it
   const put = (id: string, x: Partial<Kept>) => { kept.set(id, { ...kept.get(id), visit: encounterId, ...x }); redraw(); };
   const rows = inOrder(words.studies.map((w) => ({ ...w, study: studies.find((s) => s.study_id === w.study_id) })).filter((r) => r.study && r.study.read_status === "none" && stored(r.study).length && done.get(r.study_id) !== r.study.image_revision), treated ?? words.treated)
@@ -87,11 +88,10 @@ export function useReads({ words, studies, encounterId, live, treated, reload, s
       // a picked button whose words are no longer offered, or whose finding or note was corrected since: the box goes back to what is offered now
       const beside = JSON.stringify([words.note, r.exam.map((x) => (live ? live[x.field] || null : x.text))]);
       const gone = k.from !== undefined && (k.beside !== beside || k.text !== o.text && !chips.some((c) => c.text === k.text));
-      const one = signing && !stale && (gone || k.text === undefined) ? quick(r, o) : null;
-      const text = one ? one.text : gone ? o.text : k.text ?? o.text;
+      const text = gone ? o.text : k.text ?? o.text;
       if (signing && !first.current.has(r.study_id)) first.current.set(r.study_id, r.study.image_revision);
       const eyes = [...new Set<string>(imgs.map((i: any) => i.laterality))].sort();
-      return { ...r, beside, chips, one, key: r.study_id, name: `${kind(r.kind)} ${r.eye}`, o, k, imgs, gone, text, now: r.study.image_revision,
+      return { ...r, beside, chips, one: signing && !stale && !text.trim() ? quick(r, o) : null, key: r.study_id, name: `${kind(r.kind)} ${r.eye}`, o, k, imgs, gone, text, now: r.study.image_revision,
         pairs: eyes.map((eye) => ({ eye, imgs: imgs.filter((i: any) => i.laterality === eye), prior: lastTime<any>(studies, r.study, eye, words.date_of_service) })),
         more: ["failed", "uploading"].map((st) => [st, r.study.instances.filter((i: any) => i.status === st).length] as const).filter(([, n]) => n),
         viewer: imgs.some((i: any) => urls[i.instance_id] && !urls[i.instance_id].error && !urls[i.instance_id].view_url),
@@ -139,7 +139,7 @@ export function useReads({ words, studies, encounterId, live, treated, reload, s
     await Promise.race([reload(), new Promise((ok) => setTimeout(ok, 8000))]);      // a list that never answers must not keep the boxes closed
     setBusy(false);
   }
-  return { rows, ready, waiting, broken, loading, empty, Lost, msg, busy, save, put, urls, get, saw: (id: string, ok: boolean) => setSeen((s) => (s[id] === ok ? s : { ...s, [id]: ok })) };
+  return { rows, ready, waiting, broken, loading, empty, Lost, msg, busy: busy || saving, save, put, urls, get, saw: (id: string, ok: boolean) => setSeen((s) => (s[id] === ok ? s : { ...s, [id]: ok })) };
 }
 export const readsSaving = () => saving;
 

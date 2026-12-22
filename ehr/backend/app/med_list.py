@@ -321,17 +321,30 @@ def questions(active: list[dict], changed: list[dict], text: str | None, meds: l
     return list(out.values())
 
 
-# A stop that does not happen today, or not for certain: "then twice a day, then stop", "stop it once the bottle is empty"
-_LATER = re.compile(r"\d|\b(?:then|after\w*|until|till|once|when\w*|if|unless|finish\w*|taper\w*|wean\w*|complet\w*|hours?|days?|weeks?|months?|tomorrow|tonight|next|later|soon|in|at|by|before|except|but|only|may|might|can|could|consider\w*|empty|runs?|gone)\b", re.I)
+# "Stop moxifloxacin.", "Discontinue the ketorolac drops right eye today.": besides the drug, only these words. Everything else (when, if, perhaps, a dose, a wish) is a question of its own.
+_PLAIN_STOP = re.compile(r"\W*(?:plan\W+)?(?:stop|discontinue|d/?c)\b(?:\W+(?:the|her|his|their|and|eye|drops?|ointment|today|now|od|os|(?:in )?(?:the )?(?:right|left)(?: eye)?))*\W*", re.I)
+_GOES_ON = re.compile(r"\W*(?:return|rtc|follow|start|stop|discontinue|begin|continue|taper|see|recheck|repeat|order|refer|schedule|inject\w*|oct|artificial|warm|lid)\b(?!\W+(?:it|them|that|this|both|these|those)\b)", re.I)
 
 
-def stops_today(q: dict, meds: list) -> bool:
-    """May this question be answered with the others in one press ("take all of these off the list")? Only for a plain stop in the plan, or when the
-    same drug is prescribed anew in this note, so that its schedule stays on the list. Any other one is answered on its own."""
-    if "ask" in q:
+def stops_today(q: dict, active: list[dict], meds: list, text: str | None) -> bool:
+    """May this question be answered together with others in one press ("Take ... off the list")? Only a plain stop of a line for one eye, in the plan's own
+    words, which nothing else in the plan qualifies; or a taper that is prescribed anew in this note for the same drug and eye, so that the drug stays on the list."""
+    row, plan, spoken = q["row"], text or "", q["why"].removeprefix("The plan: ").strip("\u201c\u201d")
+    if "ask" in q or row["eye"] not in ("OD", "OS"):
         return False
-    named = drugs(q["row"]["name"])
-    return not _LATER.search(re.sub(r"\b[\d.]+\s?%", "", q["why"].removeprefix("The plan: "))) or any(named & drugs(_get(m, "name")) and _same_eye(q["row"]["eye"], _get(m, "eye")) for m in meds)
+    if re.match(r"\W*(?:plan\W+)?taper\b", spoken, re.I):
+        kept = {r["med_id"] for r in same(active, meds)}
+        return row["med_id"] not in kept and any(drugs(row["name"]) == drugs(_get(m, "name")) and _get(m, "eye") == row["eye"] for m in meds)
+    rest = spoken.lower()
+    for word in sorted({w for r in active for w in [*re.findall(r"[a-z][a-z-]+", r["name"].lower()), *(b for b in _RELATED if drugs(b) & drugs(r["name"]))]}, key=len, reverse=True):
+        rest = re.sub(rf"\b{re.escape(word)}\b", " ", rest)
+    if not _PLAIN_STOP.fullmatch(re.sub(r"\b\d*\.?\d+\s?%", " ", rest)) or not sr.sides(spoken) <= {row["eye"]}:
+        return False
+    parts = [plan[a:b] for a, b in sr.sentences(plan)]
+    at = [i for i, x in enumerate(parts) if spoken in x]
+    if len(at) != 1 or any(drugs(row["name"]) & _words(x, _RELATED) for i, x in enumerate(parts) if i != at[0]):
+        return False                                     # the drug is spoken of twice: "Stop timolol. Refill timolol."
+    return at[0] + 1 == len(parts) or bool(_GOES_ON.match(parts[at[0] + 1]))      # not "Do that once the bottle is empty.", "Actually no."
 
 
 def rx_title(line, failed=False) -> str:

@@ -41,6 +41,8 @@ def test_the_drugs_that_were_named_are_the_offered_answers():
     ("Last Eylea left eye was six weeks ago.", [("Eylea", ["OS"], True)]),
     ("Injected Avastin right eye, Eylea left eye.", [("Avastin", ["OD"], False), ("Eylea", ["OS"], False)]),
     ("Stop Avastin, start Eylea.", [("Avastin", [], True), ("Eylea", [], False)]),
+    ("Persistent fluid despite monthly Avastin OS, now Vabysmo.", [("Avastin", ["OS"], True), ("Vabysmo", ["OS"], False)]),
+    ("Injected Avastin, sorry, Eylea, right eye.", [("Avastin", ["OD"], True), ("Eylea", ["OD"], False)]),
     ("Injected OD today.", None)])
 def test_the_sentences_above_the_drug_buttons(text, want):
     """They are shown as they were said; eyes and past only sort the buttons, so a wrong one can hide nothing."""

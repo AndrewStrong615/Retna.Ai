@@ -18,10 +18,11 @@ check(offer(scan({ kind: 'visual_field', exam: [exam('full', { label: 'Visual fi
 { const o = offer(scan()); check(o.text === '' && o.chips[0].text === 'Macula: trace fluid', 'an exam finding is only a button: the exam may be flat where the scan shows fluid'); }
 check(offer(scan({ exam: [exam('trace fluid', { held: true })] })).chips.length === 0, 'a finding the review still asks about is not offered');
 check(offer(scan({ maybe: ['OCT macula stable'] })).text === '' && offer(scan({ maybe: ['OCT macula stable'] })).chips[0].text === 'OCT macula stable', 'words that could not be placed are a button only');
-// the signing window's one press for all scans
+// the signing window's button "Use my exam findings": what it would choose
 { const q = (w, live) => quick(w, offer(w, live))?.text ?? null, two = [exam('dry'), exam('attached', { field: 'periphery_os', label: 'Periphery' })];
-  check(q(said) === 'Left eye trace fluid', 'one press takes the words that stand in the box');
-  check(q(scan({ silent: true })) === 'Macula: trace fluid' && q(scan()) === null, 'the one exam finding counts only when nothing at all was said about this kind of scan');
+  check(q(said) === null, 'a scan whose words stand there needs no exam finding');
+  check(q(scan({ silent: true })) === 'Macula: trace fluid' && q(scan()) === null, 'only the one exam finding of a scan nobody said anything about');
+  check(q(scan({ silent: true, eye: 'OU' })) === null, 'a finding of one eye is never the read of a scan of both');
   check(q(scan({ silent: true, exam: two })) === null && q(scan({ silent: true, exam: [two[0], { ...two[1], held: true }] })) === null, 'two findings, or a second one still in question: a press of its own');
   check(q(scan({ silent: true, exam: [exam('trace fluid', { held: true })] })) === null && q(scan({ silent: true, exam: [exam(null, { drafted: null })] })) === null, 'a finding in question, or none: nothing');
   check(q(scan({ silent: true, maybe: ['OCT macula stable'] })) === null && q(said, { macula_os: 'dry' }) === null, 'unsure words, or words corrected since: nothing'); }

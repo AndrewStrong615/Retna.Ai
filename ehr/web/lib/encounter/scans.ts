@@ -26,10 +26,10 @@ export function offer(w: ScanWords, live?: Record<string, any>, own = true): { t
   return { text, from: pick?.from ?? "", chips: chips.filter((c) => c.text !== text), note };
 }
 
-/** The words the signing window's one press "These are my reads" takes for a scan: those that stand in its box, or, when the dictation said nothing at all
- *  about this kind of scan (silent), its one exam finding. Several findings, or words the server could not place, need a press of their own. */
+/** What the signing window's button "Use my exam findings" chooses for a scan (it is never chosen without that press): its one exam finding, when nothing at all
+ *  was said about this kind of scan (silent). Not for a scan of both eyes, which a finding of one eye does not describe. */
 export const quick = (w: ScanWords, o: ReturnType<typeof offer>): Chip | null =>
-  o.text ? { from: o.from, text: o.text } : w.silent && o.chips.length === 1 && w.exam.filter((x) => x.text || x.drafted).length === 1 ? o.chips[0] : null;
+  !o.text && w.silent && w.eye !== "OU" && o.chips.length === 1 && w.exam.filter((x) => x.text || x.drafted).length === 1 ? o.chips[0] : null;
 
 type Pic = { status: string; laterality: string }; type Study = { study_id: string; kind: string; encounter_id: string | null; study_at: string | null; study_local: string | null; created_at: string; instances: Pic[] };
 const day = (s: Study) => String(s.study_at ?? s.study_local ?? s.created_at).slice(0, 10), dated = (s: Study) => !!(s.study_at ?? s.study_local);

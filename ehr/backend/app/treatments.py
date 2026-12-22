@@ -52,14 +52,15 @@ def heard(text: str) -> list[str]:
 
 
 # Words around a drug's name that speak of another day's drug. They only decide which button stands LAST: nothing is hidden, nothing is chosen.
-_BEFORE_IT = re.compile(r"\b(?:from|instead of|in place of|rather than|(?:stop|discontinu|fail)\w*|off|last|previous\w*|prior|after|since|history of|was on|not|never|declin\w*|refus\w*)\W+(?:(?:the|her|his|their|on|of|with|to)\W+)*$", re.I)
-_SWAPPED = re.compile(r"\b(?:switch|chang|replac|swap)\w*\W+(?:(?!(?:to|with|for|by)\b)\w+\W+){0,4}$", re.I)
-_AFTER_IT = re.compile(r"^\W*(?:\w+\W+){0,5}?(?:ago|fail(?:ed|ing)|(?:was |were |is )?(?:stopped|discontinued)|did(?: not|n'?t) (?:work|help)|last (?:visit|time|week|month|year)|in (?:19|20)\d\d|before|previously)\b", re.I)
+_BEFORE_IT = re.compile(r"\b(?:from|instead of|in place of|rather than|despite|response to|allerg\w* to|(?:inflammation|reaction|uveitis|vasculitis) (?:with|to|from)|no longer|used to be|treated with|status post|s/p|(?:stop|discontinu|fail)\w*|off|last|previous\w*|prior|after|since|history of|was on|not?|never|declin\w*|refus\w*)\W+(?:(?:the|her|his|their|on|of|with|to|monthly|several|multiple|more|\d+|one|two|three|four|five|six)\W+)*$", re.I)
+_SWAPPED = re.compile(r"\b(?:switch|chang|replac|swap|transition|convert)\w*\W+(?:(?!(?:to|with|for|by)\b)\w+\W+){0,4}$", re.I)
+_AFTER_IT = re.compile(r"^\W*(?:\w+\W+){0,5}?(?:ago|fail(?:ed|ing)|(?:was |were |is )?(?:stopped|discontinued)|did(?: not|n'?t) (?:work|help)|last (?:visit|time|week|month|year)|in (?:19|20)\d\d|before|previously|denied|not covered|sorry|no wait|correction|scratch that|i mean|i meant)\b", re.I)
+_GIVEN = re.compile(r"\b(?:inject\w*|gave|given|got|used|administered|performed|placed)\b", re.I)
 
 
 def drug_quotes(text: str) -> list[dict]:
-    """The sentences that name a drug, shown above the buttons, with how each name stands in them: {"text", "drugs": [{"drug", "eyes", "past"}]}.
-    `eyes` and `past` only sort the buttons (web/lib/encounter/treatments.ts drugOffers), so that the drug just stopped is not the first one offered."""
+    """The sentences that name a drug, shown above the buttons, with how each name stands in them: {"text", "drugs": [{"drug", "eyes", "past", "given"}]}.
+    `eyes`, `past` and `given` only sort the buttons (web/lib/encounter/treatments.ts drugOffers), so that the drug just stopped is not the first one offered."""
     out, named = [], _mentions(text)
     for a, b in sr.sentences(text):
         here, drugs = [m for m in named if a <= m[0] < b], []
@@ -68,7 +69,7 @@ def drug_quotes(text: str) -> list[dict]:
             before, after = text[here[n - 1][1] if n else a:s], text[e:here[n + 1][0] if n + 1 < len(here) else b]
             part = next((text[x:y] for x, y in parts if x <= s < y), text[a:b])
             past = _BEFORE_IT.search(before) or _AFTER_IT.match(after) or _SWAPPED.search(before) and re.match(r"\W*(?:(?:od|os|ou|the|in|right|left|both|eyes?)\W+)*(?:to|with|for|by)\b", after, re.I)
-            drugs.append({"drug": label, "eyes": sorted(sr.sides(part) or sr.sides(text[a:b])), "past": bool(past)})
+            drugs.append({"drug": label, "eyes": sorted(sr.sides(part) or sr.sides(text[a:b])), "past": bool(past), "given": not past and bool(_GIVEN.search(part))})
         if drugs:
             out.append({"text": text[a:b].strip()[:400], "drugs": drugs})
     return out

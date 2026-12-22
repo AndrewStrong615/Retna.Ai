@@ -59,9 +59,11 @@ def test_words_about_this_scan_stand_in_its_box(text, want):
 @pytest.mark.parametrize("text, silent", [
     ("Macula OD dry.", "mp"), ("Macula OD dry. OCT macula done today both eyes.", "mp"), ("Macula OD dry. Plan: repeat OCT macula in 4 weeks.", "mp"), ("Macula OD dry. Return in 4 weeks with OCT.", "mp"),
     ("Macula OD dry. OCT macula left eye worse.", "p"), ("Macula OD dry. OCTs look worse.", ""), ("Macula OD dry. OCT reviewed.", "p"), ("Macula OD dry. OCT not done today.", "p"),
-    ("Macula OD dry. Both scans are worse.", ""), ("Macula OD dry. Imaging shows new fluid.", ""), ("Macula OD dry. I went over the pictures, some change.", ""), ("Macula OD dry. Fundus photo shows a new hemorrhage.", "m")])
+    ("Macula OD dry. Both scans are worse.", ""), ("Macula OD dry. Imaging shows new fluid.", ""), ("Macula OD dry. I went over the pictures, some change.", ""), ("Macula OD dry. Fundus photo shows a new hemorrhage.", "m"),
+    ("Macula OD dry. Repeat OCT with new fluid right eye.", "p"), ("Macula OD dry. We see her fluid is back on OCT.", "p"), ("Macula OD dry. Central subfield thickness is up to 398.", ""), ("Macula OD dry. Spectralis shows new cysts.", ""),
+    ("Macula OD dry. The O.C.T. is worse.", ""), ("Macula OD dry.\nTechnician: The OCT shows new fluid.", "p")])
 def test_silent_only_when_nothing_was_said_about_this_kind_of_scan(text, silent):
-    """Then alone may the one exam finding be read with the signing window's single press (web/lib/encounter/scans.ts quick)."""
+    """Then alone does the signing window's button "Use my exam findings" count this scan in (web/lib/encounter/scans.ts quick)."""
     got = {o["study_id"]: o["silent"] for o in scan_reads.offers(S("mR", "pR"), text, {}, {})}
     assert got == {"mR": "m" in silent, "pR": "p" in silent}
     assert not any(o["silent"] for o in scan_reads.offers(S("mR", "pR"), text, {}, {}, mine=False))

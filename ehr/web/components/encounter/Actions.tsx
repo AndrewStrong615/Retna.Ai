@@ -7,14 +7,14 @@
 // the physician's own words on the page behind it: one press away, not repeated.
 import { useEffect, useRef, useState } from "react";
 import { Modal } from "./Modal";
-import { dialogOpen, setBusy } from "@/lib/keys";
+import { dialogOpen, noRepeat, setBusy } from "@/lib/keys";
 import { doneToday, drugsOpen } from "@/lib/encounter/treatments";
 import { claimCodes } from "@/lib/encounter/model";
 import { DrugQuestion, setTreatment } from "@/components/Treatments";
 import { EyeB } from "./Header";
 import { ScanHint, useUnread } from "./ScanHint";
 import { readsSaving } from "@/components/ScanReads";
-import { dueWords } from "@/lib/time";
+import { dateWords, dueWords } from "@/lib/time";
 import "./signing.css";
 import { medList, type MedList } from "@/lib/encounter/adapter";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
@@ -76,17 +76,15 @@ const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator
 type MedAnswer = "all" | "OD" | "OS" | "stays";
 const MED_ANSWERS: [MedAnswer, string][] = [["all", "Take it off the list"], ["OD", "Stop OD, OS goes on"], ["OS", "Stop OS, OD goes on"], ["stays", "It stays"]];
 type Due = { ids: string[]; reason: string; say: string };
-/** Due by now or within two weeks, and not ticked: grouped, because one missed appointment can leave several with the same reason. */
+/** Not ticked, and due by now (one line for each reason, with every date) or within two weeks (a line of its own). */
 function dueNow(w: E): Due[] {
-  const ctx = w.enc.context, last = new Date(+new Date(w.enc.date_of_service + "T12:00:00Z") + 14 * 86400000).toISOString().slice(0, 10), out = new Map<string, Due>();
-  for (const r of ctx?.recalls ?? []) if (r.status === "due" && String(r.due_on).slice(0, 10) <= last && !w.fulfil?.has(r.recall_id)) {
-    const reason = r.reason || "follow-up", at = out.get(reason);
-    if (at) at.ids.push(r.recall_id); else out.set(reason, { ids: [r.recall_id], reason, say: dueWords(r, ctx.alerts).say });
-  }
+  const ctx = w.enc.context, day = w.enc.date_of_service, last = new Date(+new Date(day + "T12:00:00Z") + 14 * 86400000).toISOString().slice(0, 10), out = new Map<string, Due>();
+  for (const r of ctx?.recalls ?? []) { const on = String(r.due_on).slice(0, 10), reason = r.reason || "follow-up", key = on <= day ? reason : r.recall_id, at = out.get(key);
+    if (r.status !== "due" || on > last || w.fulfil?.has(r.recall_id)) continue;
+    if (at) { at.ids.push(r.recall_id); at.say += ` and ${dateWords(on)}`; } else out.set(key, { ids: [r.recall_id], reason, say: dueWords(r, ctx.alerts).say }); }
   return [...out.values()];
 }
 const and = (x: string[]) => x.length < 2 ? x.join("") : `${x.slice(0, -1).join(", ")} and ${x[x.length - 1]}`;
-const noRepeat = (e: React.KeyboardEvent) => { if (e.repeat && (e.key === "Enter" || e.key === " ")) e.preventDefault(); };
 
 export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const [dlg, setDlgState] = useState(false);
@@ -175,7 +173,6 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
         <Modal label="Review and sign" onClose={() => setDlg(false)} testId="sign-dialog" narrow attrs={{ "data-encounter": w.enc.encounter_id, "data-patient": w.enc.patient_id }}>
           <h2>Sign this note?</h2>
           <p className="muted small" style={{ marginTop: 2 }}>{w.enc.last_name}, {w.enc.first_name} · DOB {w.enc.dob} · visit {w.enc.date_of_service}</p>
-          {(ml || mlErr) && <ScanHint encounterId={w.enc.encounter_id} onGo={() => setDlg(false)} />}
           {(asks > 0 || (ml || mlErr) && due.length > 0) && <section className="asks" aria-label="Questions before signing" data-testid="sign-asks" data-tablast onKeyDown={noRepeat}>
             {drugs.length > 0 && quotes.length > 0 && <p className="heard" data-testid="drug-quotes">Said at this visit: {quotes.map((q, i) => <q key={i}>{q}</q>)}</p>}
             {drugs.map((i) => <DrugQuestion key={`d${i}`} row={rows[i]} quotes={n.drug_quotes} heard={n.drugs_heard} past={w.enc.context?.treatments} onDrug={(drug) => { setAnswered(true); w.upd((x) => setTreatment(x, i, { drug })); }} onDone={w.flush} />)}
@@ -188,11 +185,12 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
               <span className="q"><b>Which medication is meant?</b> <span className="why">{ml.unclear.map((x) => `“${x}”`).join(" ")}</span></span>
               {ml.others.map((q) => <div key={q.med_id} className="row"><span>{q.label}</span><span className="answers">{medButtons(q, false)}</span></div>)}
               <span className="answers"><button aria-pressed={settled} onClick={(e) => { if (e.detail < 2) setSettled(!settled); }}>{ml.others.some((q) => q.med_id in ans) ? "That is all it means" : "None on this list"}</button></span></div>}
-            {due.map((d) => <div key={d.reason} className="ask" role="group" aria-label={`Follow-up due: ${d.reason}`} data-testid="due-question">
-              <span className="q"><b>Follow-up due: {d.reason}</b> <span className="why">{d.say}{d.ids.length > 1 ? `, ${d.ids.length} times` : ""}. Unless it was done today, the front desk books it.</span></span>
+            {due.map((d) => <div key={d.ids[0]} className="ask" role="group" aria-label={`Follow-up due: ${d.reason}`} data-testid="due-question">
+              <span className="q"><b>Follow-up due: {d.reason}</b> <span className="why">{d.say}. Unless it was done today, the front desk books it.</span></span>
               <span className="answers"><button aria-pressed={isDone(d)} data-testid="due-done" onClick={(e) => { if (e.detail > 1) return; setAnswered(true); const g = new Set(w.fulfil ?? []), off = isDone(d); for (const x of d.ids) off ? g.delete(x) : g.add(x); w.setFulfil(g); w.flush(); }}>Done at this visit</button></span></div>)}
             {asks > 0 && <p className="muted small" data-testid="asks-left">{!left ? "All answered." : `${left === asks ? "No answer" : `${left} without an answer`}: staff will ask you later.`}</p>}
           </section>}
+          {(ml || mlErr) && <ScanHint encounterId={w.enc.encounter_id} onGo={() => setDlg(false)} />}
           <dl className="signsum">
             <dt>Diagnoses</dt><dd data-testid="sum-dx">{n.billing.icd10_codes.length ? n.billing.icd10_codes.map((d) => <div key={d.code}><b className="code">{d.code}</b> {d.description} {d.eye && d.eye !== "NA" && <EyeB eye={d.eye} />}{w.fromHistory.includes(d.code) && <span className="warn small" data-testid="sum-dx-history"> · added by you from the problem list</span>}</div>) : <span className="bad">none</span>}</dd>
             {rows.length > (asks ? drugs.length : 0) && <><dt>Done today</dt><dd data-testid="sum-done">{rows.map((t, i) => !(asks && drugs.includes(i)) && <div key={i}>{t.name} {t.eye !== "NA" && <EyeB eye={t.eye} />} {t.drug && <b>{t.drug}</b>}</div>)}</dd></>}
