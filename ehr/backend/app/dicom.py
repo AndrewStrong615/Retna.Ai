@@ -26,7 +26,8 @@ SUPPORTED = {"OP": "ophthalmic photography", "OPT": "ophthalmic tomography (OCT)
              "OPM": "ophthalmic mapping", "XC": "external camera photo", "OT": "other", "SC": "secondary capture"}
 # A study's declared type and the modalities its files may have (an OCT study also holds its OP reference image).
 KIND_MODALITIES = {"fundus_photo": {"OP", "XC", "SC", "OT"}, "oct_macula": {"OPT", "OP", "SC", "OT"},
-                   "oct_nerve": {"OPT", "OP", "SC", "OT"}, "visual_field": {"OPV", "OPM", "SC", "OT"}}
+                   "oct_nerve": {"OPT", "OP", "SC", "OT"}, "visual_field": {"OPV", "OPM", "SC", "OT"},
+                   "outside_report": set()}
 LATERALITY = {"R": "OD", "L": "OS", "B": "OU", "U": "unknown"}
 UID = re.compile(r"^[0-9]+(\.[0-9]+)*$")
 MAX_PIXELS = 60_000_000          # decompression-bomb guard for photos and previews
@@ -48,6 +49,8 @@ def sniff(data: bytes) -> str | None:
         return "image/jpeg"
     if data[:8] == b"\x89PNG\r\n\x1a\n":
         return "image/png"
+    if data[:5] == b"%PDF-":
+        return "application/pdf"
     return None
 
 
@@ -307,16 +310,23 @@ def _inspect_photo(data, kind):
             "preview": None, "preview_note": None}
 
 
+def _inspect_pdf(data):
+    if b"%%EOF" not in data[-4096:]:
+        raise Refused("this PDF is incomplete (its end is missing): scan or download it again")
+    return {"format": "pdf", "laterality": None, "metadata": {}, "identity": {}, "preview": None, "preview_note": "PDF"}
+
+
 def inspect(data: bytes, declared_type: str) -> dict:
     """Validate an upload. Returns format, laterality from the file (None for photos), metadata, the file's identity
     fields (compare with identity(), then discard), preview PNG or None + note, sha256 and size."""
     if not data:
         raise Refused("empty file")
     real = sniff(data)
-    if declared_type not in ("application/dicom", "image/jpeg", "image/png"):
-        raise Refused("only DICOM (application/dicom), JPEG and PNG files are accepted", 415)
+    if declared_type not in ("application/dicom", "image/jpeg", "image/png", "application/pdf"):
+        raise Refused("only DICOM (application/dicom), JPEG, PNG and PDF files are accepted", 415)
     if real != declared_type:
         raise Refused("file content does not match its declared type", 415)
-    out = _inspect_dicom(data) if real == "application/dicom" else _inspect_photo(data, real.split("/")[1])
+    out = (_inspect_dicom(data) if real == "application/dicom" else _inspect_pdf(data) if real == "application/pdf"
+           else _inspect_photo(data, real.split("/")[1]))
     out.update(sha256=hashlib.sha256(data).hexdigest(), size=len(data), content_type=real)
     return out

@@ -1187,7 +1187,8 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     """Say what happened to a task. done / not-done close it (who, when and what stay on file); waiting (sent, booked, no
     answer yet) keeps it open with the note and a date to look again. An order, referral or prescription that was not
     done goes back to the physicians, and so does a clinical question (an overridden alert): nobody else would tell them.
-    A referral is done when its report is back, not when it was sent: a physician then gets the task to read it.
+    A referral is done when its report is back, not when it was sent: a physician then gets the task to read it, unless the
+    report itself was filed (/tasks/{id}/report), which is on their unread list until it is read.
     They are also told when something urgent is put on hold, or something is put off again after LONG_WAIT_DAYS."""
     if (body.outcome == "waiting") != (body.check_on is not None):
         raise HTTPException(422, "check_on goes with outcome 'waiting', and only with it")
@@ -1197,6 +1198,8 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     said = " ".join(body.resolution.split())   # one line, so a note cannot look like somebody else's dated entry
     mine = "WHERE task_id = %s AND status = 'open' AND (role = %s OR %s = 'admin') RETURNING *"
     key = (task_id, user["role"], user["role"])
+    # the study before the task, as removing a page does: a report cannot disappear while its referral is being closed
+    conn.execute("SELECT 1 FROM imaging_studies WHERE study_id = (SELECT report_study_id FROM tasks WHERE task_id = %s) FOR SHARE", (task_id,))
     if body.outcome == "waiting":
         t = conn.execute("UPDATE tasks SET due_on = %s, detail = concat_ws(E'\n', detail, concat(current_date, ' ', (SELECT "
                          "full_name FROM users WHERE user_id = %s), ': ', %s::text)) " + mine,
@@ -1218,7 +1221,13 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical")
     title = "Still waiting" if held else ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
              {"not-done": "Not done"} if t["kind"] in ("order", "rx", "clinical") else {}).get(body.outcome)
-    if title and t["role"] != "provider":
+    if t["report_study_id"]:
+        imaging.sweep(conn)   # an upload cut off long ago must not hold the referral open for good
+    pages = {r["status"] for r in conn.execute("SELECT status FROM imaging_instances WHERE study_id = %s", (t["report_study_id"],)).fetchall()}
+    if body.outcome == "done" and "uploading" in pages:
+        raise HTTPException(409, imaging.STILL_STORING)   # rolls the closing back
+    filed = body.outcome == "done" and "stored" in pages
+    if title and t["role"] != "provider" and not filed:
         who = conn.execute("SELECT (SELECT full_name FROM users WHERE user_id = %s) AS closer, (SELECT u.full_name FROM encounters "
                            "e JOIN users u ON u.user_id = e.provider_id WHERE e.encounter_id = %s) AS physician",
                            (user["sub"], t["encounter_id"])).fetchone()
