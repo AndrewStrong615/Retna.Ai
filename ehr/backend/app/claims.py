@@ -3,6 +3,7 @@
   GET  /claims/{id}          one claim with every version of it, for the biller
   POST /claims/{id}/correct  replace a claim that is in review, rejected, failed, denied, paid or long unanswered with a corrected one
   POST /claims/{id}/still-waiting  the payer was asked and has not decided: ask again on a chosen day
+  POST /claims/{id}/close    nothing more will be billed (denial accepted, or not needed): off the list, with a reason (migration 022)
   POST /claims/{id}/answer   the physician says whether the visit supports codes they never signed
 
 A correction never edits: it creates a new claim row (status 'review', approved like any other) and freezes the old one.
@@ -25,6 +26,8 @@ from .textcheck import required_text
 
 CORRECTABLE = ("review", "rejected", "error", "denied", "paid")
 SIDES = ("RT", "LT", "50", "E1", "E2", "E3", "E4")   # E1-E4: which eyelid
+LATE_ANSWER = [f"Late answer to a replaced claim: {x}" for x in ("paid", "denied")]   # titles of tasks made by /remit
+ASK_PAYER = "Ask the payer about the earlier claim"   # made when a claim is closed, ended by /remit
 ASK = "Confirm codes for a corrected claim"   # title of the provider's task (also in web/app/tasks/page.tsx)
 
 
@@ -75,10 +78,10 @@ def auth_on_file(conn, patient_id, dos, lines) -> str | None:
     return None
 
 
-def close_tasks(conn, user, encounter_id, resolution):
+def close_tasks(conn, user, encounter_id, resolution, keep=""):
     conn.execute("UPDATE tasks SET status = 'done', done_at = now(), done_by = %s, resolution = %s WHERE encounter_id = %s "
-                 "AND status = 'open' AND (kind IN ('claim-review', 'claim-rejected') OR (kind = 'clinical' AND title = %s))",
-                 (user["sub"], resolution, encounter_id, ASK))
+                 "AND status = 'open' AND title <> ALL(%s) AND (kind IN ('claim-review', 'claim-rejected') OR (kind = 'clinical' AND title = %s))",
+                 (user["sub"], resolution, encounter_id, list(keep), ASK))
 
 
 @app.get("/claims/{claim_id}", dependencies=[Depends(auth.require_role("biller", "admin", "provider"))])
@@ -88,8 +91,8 @@ def get_claim(claim_id: UUID, conn=conn_for):
                      "USING (encounter_id, clinic_id) WHERE claim_id = %s", (claim_id,)).fetchone()
     if not c:
         raise HTTPException(404, "claim not found")
-    versions = conn.execute("SELECT b.*, u.full_name AS corrected_by_name FROM billing_claims b LEFT JOIN users u "
-                            "ON u.user_id = b.corrected_by WHERE encounter_id = %s ORDER BY b.created_at, "
+    versions = conn.execute("SELECT b.*, u.full_name AS corrected_by_name, x.full_name AS closed_by_name FROM billing_claims b "
+                            "LEFT JOIN users u ON u.user_id = b.corrected_by LEFT JOIN users x ON x.user_id = b.closed_by WHERE encounter_id = %s ORDER BY b.created_at, "
                             "b.superseded_at NULLS LAST", (c["encounter_id"],)).fetchall()
     audit.read(conn, "billing_claims", versions, "claim_id")
     return {**c, "versions": versions, "payer_number": _payer_number(conn, c), "payer_processed": any(map(_processed, versions)),
@@ -121,9 +124,11 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         raise HTTPException(409, f"a claim that is {status} cannot be corrected yet: wait for the clearinghouse or payer to answer")
 
     # Did the payer take the earlier claim? Then this one must replace it by the payer's number, or it is a duplicate.
-    versions = conn.execute("SELECT clearinghouse_status, paid_amount, payer_claim_number FROM billing_claims WHERE encounter_id = %s",
+    versions = conn.execute("SELECT clearinghouse_status, paid_amount, payer_claim_number, posted_at FROM billing_claims WHERE encounter_id = %s",
                             (old["encounter_id"],)).fetchall()
     numbers = {v["payer_claim_number"] for v in versions}
+    decided = [v for v in versions if v["posted_at"] and v["payer_claim_number"]]
+    latest = max(decided, key=lambda v: v["posted_at"])["payer_claim_number"] if decided else None
     unsure = status == "error" or old["late"]
     # the number of an EARLIER version says nothing about whether this one arrived
     if unsure and not body.not_on_file and body.payer_claim_number in {None, old["original_ref"], *numbers}:
@@ -133,8 +138,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     processed = any(map(_processed, versions))
     # A replacement that was rejected on the way still replaces the claim the payer processed before it.
     # So does one that never arrived: "not on file" is about the claim that failed or was not answered, not about the one before.
-    known = _payer_number(conn, old)
-    ref = body.payer_claim_number or (known if processed or unsure else None)
+    ref = body.payer_claim_number or (_payer_number(conn, old) if processed or unsure else None)
     if processed and not ref:
         raise HTTPException(422, "the payer's claim number (on the remittance) is needed to replace a claim it has processed")
     if old["original_ref"] and not ref and not body.not_on_file:
@@ -159,8 +163,8 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     lines = [c.model_dump() for c in body.cpt_codes]
     reasons = ["corrected claim: approve before it is sent"] + b.ncci_flags + \
         list(dict.fromkeys(scribe.claim_warnings(b, old["dos"])))
-    if ref and known in numbers - {None, ref}:
-        reasons.append(f"replaces payer claim {ref}, but the payer's last answer has the number {known}")
+    if ref and latest and ref != latest:
+        reasons.append(f"replaces payer claim {ref}, but the payer's last answer has the number {latest}")
     if body.prior_auth_number and body.prior_auth_number != auth_on_file(conn, old["patient_id"], old["dos"], lines):
         reasons.append(f"prior authorization {body.prior_auth_number} is not the one on file for these codes and eye")
 
@@ -203,10 +207,46 @@ def still_waiting(claim_id: UUID, body: StillWaitingIn, user=Depends(auth.requir
         raise HTTPException(422, "check_on must be from tomorrow to 60 days ahead")
     c = conn.execute("UPDATE billing_claims b SET check_on = %s, status_detail = concat_ws(E'\n', status_detail, concat(current_date, "
                      "' ', (SELECT full_name FROM users WHERE user_id = %s), ': ', %s::text)) WHERE claim_id = %s AND "
-                     "claim_late(b) RETURNING *", (body.check_on, user["sub"], " ".join(body.note.split()), claim_id)).fetchone()
+                     "claim_late(b) AND closed_at IS NULL RETURNING *", (body.check_on, user["sub"], " ".join(body.note.split()), claim_id)).fetchone()
     if not c:
         raise HTTPException(409, "only a claim the payer is late to answer can be put off; reload the list")
     audit.event(conn, "AMEND", "billing_claims", claim_id, {"check_on": str(body.check_on)})
+    return c
+
+
+class CloseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: required_text(3, 500)
+
+
+def unanswered(conn, encounter_id):
+    """Replaced versions that reached the payer, or may have, and were never decided: when the last went out, or None.
+    submitted_at too: claims sent before migration 008 have no last_attempt_at."""
+    return conn.execute("SELECT max(submitted_at)::date AS sent, patient_id FROM billing_claims JOIN encounters USING "
+                        "(encounter_id, clinic_id) WHERE encounter_id = %s AND superseded_at IS NOT NULL AND posted_at IS NULL "
+                        "AND coalesce(last_attempt_at, submitted_at) IS NOT NULL AND clearinghouse_status IN ('submitted', "
+                        "'accepted', 'error') GROUP BY patient_id", (encounter_id,)).fetchone()
+
+
+@app.post("/claims/{claim_id}/close")
+def close_claim(claim_id: UUID, body: CloseIn, user=Depends(auth.require_role("biller", "admin")), conn=conn_for):
+    """No more billing for this visit. The claim keeps its status, and /correct brings it back as a new claim."""
+    c = conn.execute("UPDATE billing_claims b SET closed_at = now(), closed_by = %s, closed_reason = %s WHERE claim_id = %s AND "
+                     "closed_at IS NULL AND superseded_at IS NULL AND (clearinghouse_status IN ('review', 'rejected', 'error', "
+                     "'denied') OR claim_late(b)) RETURNING *", (user["sub"], body.reason, claim_id)).fetchone()
+    if not c:
+        raise HTTPException(409, "this claim is already closed or replaced, is paid, or is still on its way; reload the list")
+    # sent, and maybe with the payer as well as the earlier one it answered late: that warning still stands
+    close_tasks(conn, user, c["encounter_id"], f"claim closed: {body.reason}", keep=LATE_ANSWER if c["last_attempt_at"] or c["submitted_at"] else ())
+    # an earlier version the payer never answered was only visible through this one
+    # (even when the payer decided this one: a replacement denied as a duplicate means it has the first)
+    old = unanswered(conn, c["encounter_id"])
+    if old:
+        _task(conn, old["patient_id"], c["encounter_id"], "claim-rejected", ASK_PAYER, None, "biller",
+              due=dt.date.today() + dt.timedelta(days=14), detail=f"The visit's last claim was closed ({body.reason}), but an earlier one"
+              f"{f', sent {old["sent"]},' if old['sent'] else ''} was never answered. If the payer has it, post the answer from the claim's "
+              "History (Claims page, Closed). If not, and it should still be billed, correct the closed claim.")
+    audit.event(conn, "AMEND", "billing_claims", claim_id, {"closed": True, "from": c["clearinghouse_status"]})
     return c
 
 
@@ -227,7 +267,7 @@ def answer_codes(claim_id: UUID, body: AnswerIn, user=Depends(auth.require_role(
         raise HTTPException(404, "claim not found")
     if str(c["provider_id"]) != user["sub"]:
         raise HTTPException(409, "only the provider who signed the visit can answer for its codes")
-    if c["superseded_at"] or c["clearinghouse_status"] != "review" or sorted(body.codes) != unsigned_codes(conn, c):
+    if c["superseded_at"] or c["closed_at"] or c["clearinghouse_status"] != "review" or sorted(body.codes) != unsigned_codes(conn, c):
         raise HTTPException(409, "this claim changed or no longer waits for these codes; reload it")
     if body.supported:
         _amendment(conn, user, c["encounter_id"], {"text": body.text, "billing_codes": sorted(_keys(c).elements())})

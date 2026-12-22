@@ -29,12 +29,14 @@ export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: b
               ? `Corrected ${new Date(v.created_at).toLocaleString()} by ${v.corrected_by_name ?? "billing"}: ${v.correction_reason}${v.original_ref ? ` · replaces payer claim ${v.original_ref}` : ""}`
               : `From the signed visit, ${new Date(v.created_at).toLocaleString()}`}{v.prior_auth_number && ` · prior auth ${v.prior_auth_number}`}</div>
             {v.submitted_at && <div className="muted">Sent {new Date(v.submitted_at).toLocaleString()}, clearinghouse reference {v.clearinghouse_ref ?? "none"}</div>}
+            {v.closed_at && <div>Closed {new Date(v.closed_at).toLocaleString()} by {v.closed_by_name ?? "billing"}: {v.closed_reason}</div>}
             {v.check_on && <div className="muted" style={{ whiteSpace: "pre-line" }}>{v.status_detail}</div>}
-            {v.superseded_at && ["submitted", "accepted", "error"].includes(v.clearinghouse_status) && billing() && <button className="mini" onClick={() => late(v.claim_id)}>The payer answered this one after all: post 835</button>}
+            {(v.superseded_at || (v.closed_at && v.clearinghouse_status === "error")) && ["submitted", "accepted", "error"].includes(v.clearinghouse_status) && billing() && <button className="mini" onClick={() => late(v.claim_id)}>The payer answered this one after all: post 835</button>}
           </li>))}
       </ol>
       {err && <div className="alert bad" role="alert">{err}</div>}
-      {edit && !c.superseded_at && (c.late || CORRECTABLE.includes(c.clearinghouse_status)) && billing() && <Form c={c} onDone={onDone} />}
+      {edit && !c.superseded_at && (c.late || CORRECTABLE.includes(c.clearinghouse_status)) && billing() && <><Form c={c} onDone={onDone} />
+        {!c.closed_at && c.clearinghouse_status !== "paid" && <CloseClaim id={id} onDone={onDone} />}</>}
       {edit && role() === "provider" && c.waiting_for_confirmation.length > 0 && <Answer c={c} onDone={onDone} />}
     </div>
   );
@@ -56,6 +58,25 @@ export function StillWaiting({ id, onDone }: { id: string; onDone: (text: string
       <label style={{ flex: "1 1 240px" }}>What the payer said<input autoFocus required minLength={3} maxLength={500} value={note} placeholder="e.g. received, still in process" onChange={(e) => setNote(e.target.value)} /></label>
       <label>Ask again on<input type="date" required min={ahead(2)} max={ahead(59)} value={on} onChange={(e) => setOn(e.target.value)} /></label>
       <button className="primary mini" disabled={busy}>Keep waiting</button>
+      {err && <div className="alert bad" role="alert">{err}</div>}
+    </form>
+  );
+}
+
+function CloseClaim({ id, onDone }: { id: string; onDone: (text: string) => void }) {
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr("");
+    try { await api(`/claims/${id}/close`, { body: { reason } }); onDone("Claim closed. It stays in the Closed list, and correcting it there bills it again."); }
+    catch (x) { setErr(errText(x)); setBusy(false); }
+  };
+  return (
+    <form onSubmit={save} data-testid="close-form" style={{ display: "grid", gap: 8, marginTop: 20 }}>
+      <h2 style={{ margin: 0 }}>Or close it: nothing more will be billed</h2>
+      <div className="row"><label style={{ flex: "1 1 240px" }}>Why<input required minLength={3} maxLength={500} value={reason} placeholder="e.g. denial is right, or the earlier claim was paid" onChange={(e) => setReason(e.target.value)} /></label>
+        <button disabled={busy}>Close claim</button></div>
       {err && <div className="alert bad" role="alert">{err}</div>}
     </form>
   );

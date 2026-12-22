@@ -565,6 +565,9 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   (`/remit` on the replaced row), and then the unsent replacement is refused at approval until corrected (SQL `claim_outdated`, also
   checked at resend and by the worker right before sending). A claim not sent
   for a day is flagged (`stuck`: worker down?). `tests/test_unanswered_claims.py`.
+  Closing (migration 022, 2026-12-22): `POST /claims/{id}/close` (reason) ends a claim in review, rejected, error, denied or late: status and
+  history stay, `closed_at` takes it off every work list, it can never be sent again (trigger), `/correct` bills it as a new claim, a late
+  835 is still posted. If an earlier version was never answered, closing makes a biller task to ask the payer in 14 days. `tests/test_close_claims.py`.
   Omission check (2026-12-21, `app/coverage.py`): the other direction of review. Every prescription, order, referral, procedure,
   return visit and abnormal finding in the PHYSICIAN's words that the draft lost becomes a blocking item (code `not_in_draft`,
   kind `uncertain`), whatever made the draft; "Add to note" files the words, "Leave it out" confirms; `signing.review_submission`
