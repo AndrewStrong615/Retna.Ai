@@ -983,6 +983,9 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                             "WHERE recall_id = %s AND patient_id = %s AND status IN ('due', 'scheduled') RETURNING recall_id",
                             (encounter_id, user["sub"], rid, pid)).fetchone():
             raise HTTPException(422, {"problems": [f"recall {rid} is not an open recall of this patient"]})
+    # The recall this visit was booked from, if the physician left it open: it needs a new appointment.
+    conn.execute("UPDATE recalls SET status = 'due' WHERE status = 'scheduled' AND recall_id IN "
+                 "(SELECT recall_id FROM appointments WHERE encounter_id = %s)", (encounter_id,))
     for a_id, msg in stop_acked.items():   # an overridden allergy/drug alert: clinical staff confirm before dispensing
         _task(conn, pid, encounter_id, "clinical", "Alert overridden at signing: " + msg, None, "technician",
               detail="The physician acknowledged this decision-support alert and kept the medication. Confirm with "
@@ -1013,9 +1016,9 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     due = recall_due(body.follow_up) or recall_due(body.findings.plan_text)
     if due:
         reason = (body.findings.assessment_text or "follow-up")[:200]
-        conn.execute("INSERT INTO recalls (clinic_id, patient_id, due_on, reason) VALUES (current_clinic(), %s, %s, %s)",
-                     (pid, due, reason))
-        _task(conn, pid, encounter_id, "follow-up", f"Book follow-up by {due}: {reason}", None, "frontdesk", due)
+        # the recall itself is the front desk's work item (GET /recalls) until it is booked, completed or closed
+        conn.execute("INSERT INTO recalls (clinic_id, patient_id, encounter_id, due_on, reason) "
+                     "VALUES (current_clinic(), %s, %s, %s, %s)", (pid, encounter_id, due, reason))
     else:
         _task(conn, pid, encounter_id, "follow-up", "No return interval in the signed plan", None, "frontdesk",
               detail="The signed note names no follow-up interval. Check the plan text; if a return visit is expected, "
@@ -1247,14 +1250,16 @@ def create_appointment(body: AppointmentIn, user=Depends(auth.require_role(*FRON
 
 
 @app.get("/appointments", dependencies=[Depends(auth.require_role(*FRONT))])
-def list_appointments(day: dt.date | None = None, conn=conn_for):
-    """The day's schedule with each patient's latest insurance check (today's, if any)."""
+def list_appointments(day: dt.date | None = None, unresolved: bool = False, conn=conn_for):
+    """The day's schedule with each patient's latest insurance check (today's, if any). unresolved=true: instead, the
+    past appointments nobody checked in, marked missed or cancelled (12 hours old: no time zone calls today past)."""
     rows = conn.execute(
         "SELECT a.*, p.first_name, p.last_name, p.dob, el.active AS insurance_active, el.copay "
         "FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
         "LEFT JOIN LATERAL (SELECT active, copay FROM eligibility_checks x WHERE x.patient_id = a.patient_id "
         "  AND x.checked_at::date = current_date ORDER BY checked_at DESC LIMIT 1) el ON true "
-        "WHERE a.starts_at::date = coalesce(%s, current_date) ORDER BY a.starts_at", (day,)).fetchall()
+        "WHERE CASE WHEN %s THEN a.status = 'scheduled' AND a.starts_at < now() - interval '12 hours' "
+        "  ELSE a.starts_at::date = coalesce(%s, current_date) END ORDER BY a.starts_at", (unresolved, day)).fetchall()
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "appointments", rows, "appointment_id")
 
@@ -1291,10 +1296,19 @@ class AppointmentStatus(BaseModel):
 
 @app.post("/appointments/{appointment_id}/status", dependencies=[Depends(auth.require_role(*FRONT))])
 def appointment_status(appointment_id: UUID, body: AppointmentStatus, conn=conn_for):
+    """A missed or cancelled appointment goes on the follow-up list: the recall it was booked from needs booking again,
+    or, booked without one, it gets one. The front desk rebooks it or closes it with a reason."""
     a = conn.execute("UPDATE appointments SET status = %s WHERE appointment_id = %s AND status = 'scheduled' "
                      "RETURNING *", (body.status, appointment_id)).fetchone()
     if not a:
         raise HTTPException(409, "only a scheduled appointment can be marked no-show or cancelled")
+    if a["recall_id"]:
+        conn.execute("UPDATE recalls SET status = 'due' WHERE recall_id = %s AND status = 'scheduled'", (a["recall_id"],))
+    else:
+        a = conn.execute(
+            "WITH r AS (INSERT INTO recalls (clinic_id, patient_id, due_on, reason) VALUES (current_clinic(), %s, %s, %s) "
+            "RETURNING recall_id) UPDATE appointments SET recall_id = (SELECT recall_id FROM r) WHERE appointment_id = %s "
+            "RETURNING *", (a["patient_id"], a["starts_at"].date(), a["reason"] or "missed appointment", appointment_id)).fetchone()
     return a
 
 
@@ -1398,30 +1412,78 @@ def _open_encounter(conn, encounter_id):
 
 
 @app.get("/recalls", dependencies=[Depends(auth.require_role(*FRONT))])
-def list_recalls(status: str = "due", conn=conn_for):
-    rows = conn.execute("SELECT r.*, p.first_name, p.last_name FROM recalls r JOIN patients p USING (patient_id, clinic_id) "
-                        "WHERE r.status = %s ORDER BY r.due_on", (status,)).fetchall()
+def list_recalls(status: Literal["due", "scheduled", "done", "closed"] = "due", conn=conn_for):
+    """status=due is the front desk's follow-up list: everything a signed plan or a missed appointment left to book.
+    With what is needed to act: phone, the last booking and what became of it, and an upcoming appointment of the same
+    patient that was booked without naming this follow-up."""
+    rows = conn.execute(
+        "SELECT r.*, p.first_name, p.last_name, p.phone, last.status AS last_status, last.starts_at AS last_starts_at, "
+        "coalesce(last.provider_id, e.provider_id) AS provider_id, nxt.appointment_id AS other_appointment_id, "
+        "nxt.starts_at AS other_starts_at, nxt.reason AS other_reason "
+        "FROM recalls r JOIN patients p USING (patient_id, clinic_id) "
+        "LEFT JOIN encounters e ON e.encounter_id = r.encounter_id "
+        "LEFT JOIN LATERAL (SELECT status, starts_at, provider_id FROM appointments a WHERE a.recall_id = r.recall_id "
+        "  ORDER BY a.created_at DESC LIMIT 1) last ON true "
+        "LEFT JOIN LATERAL (SELECT appointment_id, starts_at, reason FROM appointments a WHERE a.patient_id = r.patient_id "
+        "  AND a.recall_id IS NULL AND a.status = 'scheduled' AND a.starts_at > now() ORDER BY a.starts_at LIMIT 1) nxt "
+        "  ON r.status = 'due' "
+        "WHERE r.status = %s ORDER BY r.due_on, r.created_at", (status,)).fetchall()
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "recalls", rows, "recall_id")
 
 
 class ScheduleRecall(BaseModel):
-    starts_at: dt.datetime
+    starts_at: dt.datetime | None = None
     provider_id: UUID | None = None
+    appointment_id: UUID | None = None   # instead of a new one: an appointment the patient already has
 
 
 @app.post("/recalls/{recall_id}/schedule", status_code=201)
 def schedule_recall(recall_id: UUID, body: ScheduleRecall, user=Depends(auth.require_role(*FRONT)),
                     conn=conn_for):
+    if (body.starts_at is None) == (body.appointment_id is None):
+        raise HTTPException(422, "give either starts_at (a new appointment) or appointment_id (one already booked)")
     r = conn.execute("UPDATE recalls SET status = 'scheduled' WHERE recall_id = %s AND status = 'due' RETURNING *",
                      (recall_id,)).fetchone()
     if not r:
         raise HTTPException(409, "recall not found or already scheduled")
-    first = conn.execute("SELECT user_id FROM users WHERE role = 'provider' ORDER BY full_name LIMIT 1").fetchone()
-    pid = body.provider_id or (user["sub"] if user["role"] == "provider" else first and first["user_id"])
+    if body.appointment_id:
+        a = conn.execute("UPDATE appointments SET recall_id = %s WHERE appointment_id = %s AND patient_id = %s "
+                         "AND recall_id IS NULL AND status = 'scheduled' AND starts_at > now() RETURNING *",
+                         (recall_id, body.appointment_id, r["patient_id"])).fetchone()
+        if not a:
+            raise HTTPException(409, "that is not an upcoming appointment of this patient, or it belongs to another follow-up")
+        return a
+    # the doctor who last had this follow-up; only without one, the first of the clinic
+    last = conn.execute("SELECT coalesce((SELECT provider_id FROM appointments WHERE recall_id = %s ORDER BY created_at DESC "
+                        "LIMIT 1), (SELECT provider_id FROM encounters WHERE encounter_id = %s), (SELECT user_id FROM users "
+                        "WHERE role = 'provider' ORDER BY full_name LIMIT 1)) AS id", (recall_id, r["encounter_id"])).fetchone()
+    pid = body.provider_id or (user["sub"] if user["role"] == "provider" else last["id"])
     return conn.execute("INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, recall_id) "
                         "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
                         (r["patient_id"], _provider(conn, user, pid), body.starts_at, r["reason"], recall_id)).fetchone()
+
+
+class CloseRecall(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    reason: required_text(3, 300)
+
+
+@app.post("/recalls/{recall_id}/close")
+def close_recall(recall_id: UUID, body: CloseRecall, user=Depends(auth.require_role(*FRONT)), conn=conn_for):
+    """End a follow-up without a visit (moved away, declined): who, when and why stay on file. One a physician asked for
+    goes back to the physicians' tasks, so a patient who stops coming is never only the front desk's knowledge."""
+    r = conn.execute("UPDATE recalls SET status = 'closed', closed_reason = %s, done_at = now(), done_by = %s "
+                     "WHERE recall_id = %s AND status = 'due' RETURNING *", (body.reason, user["sub"], recall_id)).fetchone()
+    if not r:
+        raise HTTPException(409, "follow-up not found, already closed, or booked (cancel the appointment first)")
+    if r["encounter_id"] and user["role"] != "provider":
+        by = conn.execute("SELECT u.full_name, e.date_of_service FROM encounters e JOIN users u ON u.user_id = e.provider_id "
+                          "WHERE e.encounter_id = %s", (r["encounter_id"],)).fetchone()
+        _task(conn, r["patient_id"], r["encounter_id"], "follow-up", f"Follow-up closed without a visit: {body.reason}",
+              None, "provider", detail=f"Due {r['due_on']} for {r['reason']}, ordered by {by['full_name']} on "
+                                       f"{by['date_of_service']}. Decide whether the patient needs contacting.")
+    return r
 
 
 @app.post("/claims/{claim_id}/remit", dependencies=[Depends(auth.require_role("biller", "admin"))])

@@ -103,12 +103,11 @@ def test_patient_day_end_to_end(env, tmp_path, monkeypatch):
     rx = next(m for m in chart["medications"] if m["name"].startswith("latanoprost"))
     assert rx["erx_status"] == "not-sent"
     kinds = {t["kind"]: t for t in chart["tasks"]}
-    assert set(kinds) == {"rx", "order", "follow-up"} and kinds["order"]["role"] == "technician"
+    assert set(kinds) == {"rx", "order"} and kinds["order"]["role"] == "technician"
     assert chart["recalls"][0]["due_on"] == str(dt.date.today() + dt.timedelta(days=42))
     versions = [(n["kind"], n["version"]) for n in c.get(f"/encounters/{eid}", headers=doc).json()["notes"]]
     assert versions == [("ai_draft", 1), ("signed", 2)]
-    desk_tasks = c.get("/tasks", headers=desk).json()
-    assert any(t["patient_id"] == pid and t["kind"] == "follow-up" for t in desk_tasks)
+    assert any(r["patient_id"] == pid for r in c.get("/recalls", headers=desk).json())   # the desk's follow-up list
 
     # 20-23. clean claim went straight to the queue (clinic policy); 837 -> test clearinghouse -> 999 + 277CA
     cid = s["claim"]["claim_id"]

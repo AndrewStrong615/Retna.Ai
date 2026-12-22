@@ -133,9 +133,9 @@ async function bookAndCheckIn(desk, recallId) {
     check(!(await a1.isChecked()), 'visit 1: the physician can untick A');
     await dictateAndSign();
     check(signBodies.length === 1 && same(signBodies[0].fulfilled_recalls, []), 'visit 1: sign request sent fulfilled_recalls = []');
-    check(same(recallRow(A), afterBookA), 'visit 1: A unchanged in PostgreSQL (still scheduled, every column)');
+    check(same(recallRow(A), { ...afterBookA, status: 'due' }), 'visit 1: A left open goes back to the follow-up list (due), every other column unchanged');
     check(same(recallRow(B), beforeB0), 'visit 1: B unchanged in PostgreSQL (still due, every column)');
-    check(audit(A).length === auditA1 && audit(B).length === auditB1, 'visit 1: no audit row written for A or B');
+    check(audit(A).length === auditA1 + 1 && audit(B).length === auditB1, 'visit 1: one audit row for A (back to due), none for B');
     const s1 = sql(`SELECT status, signed_by FROM encounters WHERE encounter_id = ${lit(enc1)}`)[0];
     check(s1.status === 'signed' && s1.signed_by === providerId, 'visit 1: encounter signed by the provider');
     const n1 = sql(`SELECT content FROM notes WHERE encounter_id = ${lit(enc1)} AND kind = 'signed'`);

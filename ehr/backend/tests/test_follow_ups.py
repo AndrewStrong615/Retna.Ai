@@ -1,0 +1,213 @@
+"""Follow-ups after signing cannot get lost (migration 017): a signed plan is traced through completion, a missed and a
+cancelled appointment, a visit that did not complete it, a forgotten appointment and a closed follow-up. At every step it
+is on the front desk's list (GET /recalls), booked, completed by a visit, or closed with a reason."""
+import datetime as dt
+import pathlib
+import shutil
+import tempfile
+import threading
+
+import psycopg
+import pytest
+from fastapi.testclient import TestClient
+
+from app import main, migrate, seed
+from tests.test_integrity import h, new_visit, owner_rows, queue, sign  # noqa: F401
+from tests.test_migrations import fresh_db, privileges, schema
+from tests.test_phase1 import env, pytestmark  # noqa: F401
+
+SOON = lambda days=7: (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=days)).isoformat()
+
+
+def desk_list(env, h, pid):
+    return [r for r in env["client"].get("/recalls", headers=h["frontdesk"]).json() if r["patient_id"] == pid]
+
+
+def signed_plan(env, h):
+    """A visit signed with 'return 1 year' -> (patient, visit, its follow-up)."""
+    eid, pid, _, body = new_visit(env["client"], h)
+    assert sign(env["client"], h, eid, body).status_code == 200
+    [r] = desk_list(env, h, pid)
+    return pid, eid, r
+
+
+def book(env, h, rid, **body):
+    r = env["client"].post(f"/recalls/{rid}/schedule", headers=h["frontdesk"], json=body or {"starts_at": SOON()})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def status(env, h, appt, s):
+    r = env["client"].post(f"/appointments/{appt['appointment_id']}/status", headers=h["frontdesk"], json={"status": s})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_one_work_item_with_what_the_desk_needs(env, h):
+    pid, eid, r = signed_plan(env, h)
+    assert r["encounter_id"] == eid and r["status"] == "due" and "phone" in r and r["last_status"] is None
+    # the follow-up is listed once: no second "Book follow-up" task that could be ticked off without booking
+    assert not owner_rows(env, "SELECT 1 FROM tasks WHERE patient_id = %s AND kind = 'follow-up'", pid)
+
+
+@pytest.mark.parametrize("how", ["no-show", "cancelled"])
+def test_missed_or_cancelled_booking_returns_to_the_list(env, h, how):
+    pid, _, r = signed_plan(env, h)
+    appt = book(env, h, r["recall_id"])
+    assert desk_list(env, h, pid) == []
+    status(env, h, appt, how)
+    [back] = desk_list(env, h, pid)
+    assert back["recall_id"] == r["recall_id"] and back["due_on"] == r["due_on"] and back["last_status"] == how
+    book(env, h, r["recall_id"])                                                    # and can be booked again
+    assert desk_list(env, h, pid) == []
+
+
+def test_rebooking_keeps_the_doctor(env, h):
+    """Without a named provider the follow-up goes to the doctor who signed the plan, not the first one by name."""
+    pid, _, r = signed_plan(env, h)
+    owner_rows(env, "INSERT INTO users (clinic_id, email, full_name, role, password_hash) SELECT clinic_id, "
+                    "gen_random_uuid() || '@demo.example', 'Aaa First By Name', 'provider', 'x' FROM patients "
+                    "WHERE patient_id = %s RETURNING user_id", pid)
+    assert book(env, h, r["recall_id"])["provider_id"] == r["provider_id"]
+
+
+def test_visit_that_left_the_follow_up_open_returns_it(env, h):
+    c = env["client"]
+    pid, _, r = signed_plan(env, h)
+    appt = book(env, h, r["recall_id"])
+    eid = c.post(f"/appointments/{appt['appointment_id']}/check-in", headers=h["frontdesk"]).json()["encounter"]["encounter_id"]
+    note = c.post(f"/encounters/{eid}/process", headers=h["provider"],
+                  json={"transcript": "Lens OS 2+ NS. Assessment: cataract OS. Plan: return 1 year."}).json()
+    body = {k: note[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}
+    assert desk_list(env, h, pid) == []                                             # booked and being seen
+    assert sign(c, h, eid, body).status_code == 200                                 # the physician did not tick it
+    rows = {x["recall_id"]: x for x in desk_list(env, h, pid)}
+    assert rows[r["recall_id"]]["last_status"] == "checked-in" and len(rows) == 2   # plus the new visit's own
+
+
+@pytest.mark.parametrize("how", ["no-show", "cancelled"])
+def test_appointment_booked_without_a_follow_up_gets_one_when_missed(env, h, how):
+    c = env["client"]
+    _, pid, _, _ = new_visit(c, h)
+    prov = c.get("/providers", headers=h["frontdesk"]).json()[0]["user_id"]
+    appt = c.post("/appointments", headers=h["frontdesk"], json={
+        "patient_id": pid, "provider_id": prov, "starts_at": SOON(1), "reason": "flashes OD"}).json()
+    a = status(env, h, appt, how)
+    [r] = desk_list(env, h, pid)
+    assert (r["recall_id"], r["reason"], r["last_status"], r["provider_id"]) == (a["recall_id"], "flashes OD", how, prov)
+    again = c.post(f"/appointments/{appt['appointment_id']}/status", headers=h["frontdesk"], json={"status": how})
+    assert again.status_code == 409 and len(desk_list(env, h, pid)) == 1            # a double click adds nothing
+
+
+def test_forgotten_appointments_are_listed_until_someone_says_what_happened(env, h):
+    c = env["client"]
+    pid, _, r = signed_plan(env, h)
+    appt = book(env, h, r["recall_id"], starts_at=SOON(-2))
+    today = book(env, h, signed_plan(env, h)[2]["recall_id"], starts_at=(
+        dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=3)).isoformat())
+    past = [a["appointment_id"] for a in c.get("/appointments?unresolved=true", headers=h["frontdesk"]).json()]
+    assert appt["appointment_id"] in past and today["appointment_id"] not in past
+    status(env, h, appt, "no-show")
+    assert appt["appointment_id"] not in [a["appointment_id"] for a in
+                                          c.get("/appointments?unresolved=true", headers=h["frontdesk"]).json()]
+    assert len(desk_list(env, h, pid)) == 1
+
+
+def test_use_an_appointment_the_patient_already_has(env, h):
+    c = env["client"]
+    pid, _, r = signed_plan(env, h)
+    other_pid, _, other = signed_plan(env, h)
+    mk = lambda p, days: c.post("/appointments", headers=h["provider"], json={"patient_id": p, "starts_at": SOON(days)}).json()
+    appt, past, theirs = mk(pid, 5), mk(pid, -5), mk(other_pid, 5)
+    assert desk_list(env, h, pid)[0]["other_appointment_id"] == appt["appointment_id"]
+    url = f"/recalls/{r['recall_id']}/schedule"
+    for bad in (theirs, past):
+        assert c.post(url, headers=h["frontdesk"], json={"appointment_id": bad["appointment_id"]}).status_code == 409
+        assert len(desk_list(env, h, pid)) == 1                                     # refused: still on the list
+    for bad in ({}, {"appointment_id": appt["appointment_id"], "starts_at": SOON()}):
+        assert c.post(url, headers=h["frontdesk"], json=bad).status_code == 422
+    assert book(env, h, r["recall_id"], appointment_id=appt["appointment_id"])["recall_id"] == r["recall_id"]
+    assert desk_list(env, h, pid) == []
+    status(env, h, appt, "cancelled")
+    assert [x["recall_id"] for x in desk_list(env, h, pid)] == [r["recall_id"]]      # the same one, not a second
+
+
+def test_closing_needs_a_reason_and_reaches_the_physicians(env, h):
+    c = env["client"]
+    pid, eid, r = signed_plan(env, h)
+    url = f"/recalls/{r['recall_id']}/close"
+    for bad in ({}, {"reason": "  "}, {"reason": "​ x"}):
+        assert c.post(url, headers=h["frontdesk"], json=bad).status_code == 422
+    book_ = book(env, h, r["recall_id"])
+    assert c.post(url, headers=h["frontdesk"], json={"reason": "moved away"}).status_code == 409   # booked: cancel first
+    status(env, h, book_, "cancelled")
+    assert c.post(url, headers=h["frontdesk"], json={"reason": " moved away "}).status_code == 200
+    assert desk_list(env, h, pid) == []
+    row = owner_rows(env, "SELECT * FROM recalls WHERE recall_id = %s", r["recall_id"])[0]
+    assert row["status"] == "closed" and row["closed_reason"] == "moved away" and row["done_by"] and row["done_at"]
+    mine = [t for t in c.get("/tasks", headers=h["provider"]).json() if t["patient_id"] == pid]
+    assert len(mine) == 1 and "moved away" in mine[0]["title"] and mine[0]["encounter_id"] == eid
+    assert c.post(url, headers=h["frontdesk"], json={"reason": "moved away"}).status_code == 409
+    for q in ("UPDATE recalls SET status = 'due' WHERE recall_id = %s", "DELETE FROM recalls WHERE recall_id = %s"):
+        with pytest.raises(psycopg.errors.CheckViolation):
+            owner_rows(env, q, r["recall_id"])                                      # history, in the database too
+    open_ = signed_plan(env, h)[2]["recall_id"]
+    with pytest.raises(psycopg.errors.CheckViolation):
+        owner_rows(env, "UPDATE recalls SET status = 'closed' WHERE recall_id = %s", open_)
+
+
+def test_two_people_booking_and_closing_at_once(env, h):
+    pid, _, r = signed_plan(env, h)
+    out = []
+
+    def go(path, body):
+        with TestClient(main.app) as tc:
+            out.append(tc.post(f"/recalls/{r['recall_id']}/{path}", headers=h["frontdesk"], json=body).status_code)
+    ts = [threading.Thread(target=go, args=a) for a in (("schedule", {"starts_at": SOON()}),) * 2 + (("close", {"reason": "declined"}),)]
+    [t.start() for t in ts]
+    [t.join(30) for t in ts]
+    assert sorted(x // 100 for x in out) == [2, 4, 4], out
+    n = owner_rows(env, "SELECT count(*) AS n FROM appointments WHERE recall_id = %s", r["recall_id"])[0]["n"]
+    st = owner_rows(env, "SELECT status FROM recalls WHERE recall_id = %s", r["recall_id"])[0]["status"]
+    assert (st, n) in (("scheduled", 1), ("closed", 0))
+
+
+def test_upgrade_brings_lost_follow_ups_back(env):
+    url = fresh_db("ehr_fu_upgrade")
+    with tempfile.TemporaryDirectory() as d:
+        for f in sorted(migrate.DIR.glob("*.sql")):
+            if f.name < "017":
+                shutil.copy(f, pathlib.Path(d) / f.name)
+        real, migrate.DIR = migrate.DIR, pathlib.Path(d)
+        try:
+            migrate.migrate(url)
+        finally:
+            migrate.DIR = real
+    seed.seed(url)
+    with psycopg.connect(url) as c:
+        pid, clinic, prov = c.execute("SELECT p.patient_id, p.clinic_id, u.user_id FROM patients p JOIN users u "
+                                      "USING (clinic_id) WHERE u.role = 'provider' LIMIT 1").fetchone()
+        def recall(reason, appt=None, enc=None):
+            rid = c.execute("INSERT INTO recalls (clinic_id, patient_id, due_on, reason, status) VALUES (%s, %s, current_date, "
+                            "%s, 'scheduled') RETURNING recall_id", (clinic, pid, reason)).fetchone()[0]
+            e = enc and c.execute("INSERT INTO encounters (clinic_id, patient_id, provider_id, status) VALUES (%s, %s, %s, %s) "
+                                  "RETURNING encounter_id", (clinic, pid, prov, enc)).fetchone()[0]
+            if appt:
+                c.execute("INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, status, recall_id, "
+                          "encounter_id) VALUES (%s, %s, %s, now(), %s, %s, %s)", (clinic, pid, prov, appt, rid, e))
+        recall("missed", "no-show"), recall("seen", "checked-in", "signed"), recall("nothing booked")
+        recall("booked", "scheduled"), recall("in clinic", "checked-in", "in-progress")
+        for title in ("Book follow-up by 2027-01-01: POAG", "No return interval in the signed plan"):
+            c.execute("INSERT INTO tasks (clinic_id, patient_id, kind, title, role) VALUES (%s, %s, 'follow-up', %s, "
+                      "'frontdesk')", (clinic, pid, title))
+    migrate.migrate(url)
+    with psycopg.connect(url) as c:
+        assert dict(c.execute("SELECT reason, status FROM recalls").fetchall()) == {
+            "missed": "due", "seen": "due", "nothing booked": "due", "booked": "scheduled", "in clinic": "scheduled"}
+        assert sorted(x[0] for x in c.execute("SELECT status FROM tasks WHERE kind = 'follow-up'")) == ["cancelled", "open"]
+    fresh = fresh_db("ehr_fu_fresh")
+    migrate.migrate(fresh)
+    assert schema(url) == schema(fresh) and privileges(url) == privileges(fresh)
+    with psycopg.connect(env["owner"].replace("/ehr_test", "/postgres"), autocommit=True) as c:
+        for db_ in ("ehr_fu_upgrade", "ehr_fu_fresh"):
+            c.execute(f"DROP DATABASE IF EXISTS {db_} WITH (FORCE)")

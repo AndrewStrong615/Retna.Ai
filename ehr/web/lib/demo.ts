@@ -416,8 +416,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
 
   // scheduling
   if (path.startsWith("/appointments") && p.length === 1 && method === "GET") {
-    const d = q.get("day") ?? today();
-    return db.appointments.filter((a) => ymd(new Date(a.starts_at)) === d).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((a) => {
+    const d = q.get("day") ?? today(), late = new Date(Date.now() - 12 * 36e5).toISOString();
+    return db.appointments.filter((a) => (q.get("unresolved") === "true" ? a.status === "scheduled" && a.starts_at < late : ymd(new Date(a.starts_at)) === d)).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((a) => {
       const el = [...db.eligibility].reverse().find((x) => x.patient_id === a.patient_id && x.checked_at.slice(0, 10) === today());
       return { ...withName(db, a), insurance_active: el?.active ?? null, copay: el?.copay ?? null };
     });
@@ -434,6 +434,10 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
   if (p[0] === "appointments" && p[2] === "status") {
     const a = db.appointments.find((x) => x.appointment_id === p[1] && x.status === "scheduled") ?? fail("only a scheduled appointment can be marked no-show or cancelled", 409);
+    // As the API: a missed or cancelled appointment goes on the follow-up list.
+    const r = db.recalls.find((x) => x.recall_id === a.recall_id);
+    if (r) { if (r.status === "scheduled") r.status = "due"; }
+    else { a.recall_id = uid(); db.recalls.push({ recall_id: a.recall_id, patient_id: a.patient_id, encounter_id: null, due_on: ymd(new Date(a.starts_at)), reason: a.reason ?? "missed appointment", status: "due", created_at: now() }); }
     return done(Object.assign(a, { status: body.status }));
   }
 
@@ -453,7 +457,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const al = alerts(pid, db, []);
     if (el && !el.active) al.push({ id: "elig", severity: "warn", message: "insurance not active at last check", source: `eligibility ${el.checked_at.slice(0, 10)}` });
     return { ...e, findings: db.findings[p[1]] ?? null, prescriptions: [], imaging: [], notes: db.notes.filter((n) => n.encounter_id === p[1]).sort((a, b) => a.version - b.version),
-      context: { ...l, previous, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: false })),
+      context: { ...l, previous, recalls: db.recalls.filter((r) => r.patient_id === pid && ["due", "scheduled"].includes(r.status)).map((r) => ({ ...r, booked_for_this_visit: db.appointments.some((a) => a.recall_id === r.recall_id && a.encounter_id === p[1]) })),
         open_tasks: db.tasks.filter((t) => t.patient_id === pid && t.status === "open"), eligibility: el, alerts: al, rules_version: RULES } };
   }
   if (p[2] === "findings") {
@@ -518,6 +522,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
         db.problems.push({ problem_id: uid(), patient_id: pid, encounter_id: p[1], code: d.code, description: d.description, eye: d.eye, status: "active", source: "signed visit", recorded_at: now() });
     db.recalls.filter((r) => fulfilled.includes(r.recall_id))
       .forEach((r) => Object.assign(r, { status: "done", fulfilled_by_encounter: p[1], done_at: now(), done_by: me.sub }));
+    const from = db.appointments.find((a) => a.encounter_id === p[1])?.recall_id;   // booked from it, left open: book again
+    db.recalls.filter((r) => r.recall_id === from && r.status === "scheduled").forEach((r) => (r.status = "due"));
     for (const m of body.medications ?? []) {
       if (db.medications.some((x) => x.patient_id === pid && x.status === "active" && x.name.toLowerCase() === m.name.toLowerCase() && x.eye === m.eye)) continue;
       db.medications.push({ med_id: uid(), patient_id: pid, encounter_id: p[1], ...m, status: "active", erx_status: "not-sent", source: "signed visit", recorded_at: now() });
@@ -528,8 +534,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const due = recallDue(body.follow_up) ?? recallDue(body.findings.plan_text);
     if (due) {
       const reason = (body.findings.assessment_text ?? "follow-up").slice(0, 200);
-      db.recalls.push({ recall_id: uid(), patient_id: pid, due_on: due, reason, status: "due", created_at: now() });
-      task(db, pid, p[1], "follow-up", `Book follow-up by ${due}: ${reason}`, null, "frontdesk", due);
+      db.recalls.push({ recall_id: uid(), patient_id: pid, encounter_id: p[1], due_on: due, reason, status: "due", created_at: now() });
     } else task(db, pid, p[1], "follow-up", "No return interval in the signed plan", null, "frontdesk", null,
       "The signed note names no follow-up interval. Check the plan; book a return visit if one is expected, otherwise close with 'none needed per plan'.");
     const b = body.billing, reasons = [...b.ncci_flags];
@@ -603,6 +608,30 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       claims_without_manual_touch: avg(db.claims.map((c) => +(!c.approved_by && !c.review_reasons?.length))),
       visits_with_technician_data: avg(s.map((e) => +(db.findings[e.encounter_id]?.iop_od != null || db.findings[e.encounter_id]?.va_sc_od != null))) };
   }
-  if (path === "/recalls") return db.recalls.filter((r) => r.status === (q.get("status") ?? "due")).map((r) => withName(db, r));
+  if (path.startsWith("/recalls") && p.length === 1) {
+    return db.recalls.filter((r) => r.status === (q.get("status") ?? "due")).sort((a, b) => a.due_on.localeCompare(b.due_on)).map((r) => {
+      const last = db.appointments.filter((a) => a.recall_id === r.recall_id).at(-1);
+      const nxt = db.appointments.filter((a) => a.patient_id === r.patient_id && !a.recall_id && a.status === "scheduled" && a.starts_at > now())
+        .sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0];
+      return { ...withName(db, r), phone: pat(r.patient_id).phone, last_status: last?.status ?? null, last_starts_at: last?.starts_at ?? null, provider_id: PROVIDER,
+        other_appointment_id: nxt?.appointment_id ?? null, other_starts_at: nxt?.starts_at ?? null, other_reason: nxt?.reason ?? null };
+    });
+  }
+  if (p[0] === "recalls") {
+    const r = db.recalls.find((x) => x.recall_id === p[1] && x.status === "due") ?? fail("follow-up not found, already closed, or booked", 409);
+    if (p[2] === "close") {
+      const reason = String(body.reason ?? "").trim();
+      if (reason.length < 3) fail("say why no visit is needed", 422);
+      Object.assign(r, { status: "closed", closed_reason: reason, done_at: now(), done_by: me.sub });
+      if (r.encounter_id && role !== "provider") task(db, r.patient_id, r.encounter_id, "follow-up", `Follow-up closed without a visit: ${reason}`, null, "provider", null,
+        `Due ${r.due_on} for ${r.reason}. Decide whether the patient needs contacting.`);
+      return done(r);
+    }
+    const a = body.appointment_id ? db.appointments.find((x) => x.appointment_id === body.appointment_id && x.patient_id === r.patient_id && !x.recall_id && x.status === "scheduled") ?? fail("not an upcoming appointment of this patient", 409)
+      : { appointment_id: uid(), patient_id: r.patient_id, provider_id: body.provider_id ?? PROVIDER, starts_at: body.starts_at, reason: r.reason, status: "scheduled", encounter_id: null };
+    if (!body.appointment_id) db.appointments.push(a);
+    r.status = "scheduled"; a.recall_id = r.recall_id;
+    return done(a);
+  }
   fail("not in the demo", 404);
 }
