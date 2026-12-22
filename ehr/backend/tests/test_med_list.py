@@ -139,6 +139,12 @@ def test_a_stop_without_a_line_is_never_silent(plan):
     assert ml.unclear(LIST, plan) == [plan.split('. ')[-1].rstrip(".")] and ml.unclear([], plan) == []
 
 
+@pytest.mark.parametrize("plan,want", [("IOP high on latanoprost. Switch to Rocklatan and stop moxi.", "latanoprost"), ("Stop latanoprost and stop moxi.", "latanoprost"),
+                                       ("Switch latanoprost to Rocklatan and stop moxi.", "latanoprost"), ("Discontinue the following: latanoprost, moxi.", "latanoprost")])
+def test_a_line_found_never_hides_a_stop_of_another(plan, want):
+    assert [q["row"]["name"] for q in ml.stops(LIST, plan)] == [want] and len(ml.unclear(LIST, plan)) == 1
+
+
 @pytest.mark.parametrize("plan", ["Stop smoking, continue all drops.", "Hold contact lenses until all staining resolved.", "Finished all testing today, continue timolol.", "Continue timolol. Return 3 months.",
                                   "Don't stop timolol.", "Stop contact lens wear.", "Change timolol to bid.", "Change follow up to 3 months.", "IOP high on timolol. Change to bid.", "Switch to progressive glasses.", "Continue latanoprost, hold off on laser."])
 def test_what_is_no_drug_asks_nothing(plan):

@@ -205,6 +205,11 @@ def _new_drug(after: str) -> bool:
     return any(re.search("[a-z]{3}", w) for w in _directions(sr.CONC.sub(" ", after)) if not re.fullmatch(r"f\d|q\w+h|prn|for\w+|\w+drop", w))
 
 
+def _looks_back(s: str, end: int, verb) -> bool:
+    """Is a stop verb about the drug that ends at `end`, before it: "timolol: stop", "timolol was discontinued given her asthma"?"""
+    return bool(_ALONE.match(s[verb.end():]) or re.search(r"(?:ed|held|no longer|d/?c'?d)$", verb.group(), re.I) and re.fullmatch(r"\W*(?:\w+\W+){0,3}", s[end:verb.start()] + " "))
+
+
 def _stopped(s: str, start: int, end: int) -> bool:
     """Does this sentence stop, or swap away, the drug named at start:end? The verb nearest before it decides, else the one after it."""
     verb = ([v for v in _VERB.finditer(s) if v.end() <= start] or [None])[-1]
@@ -217,7 +222,7 @@ def _stopped(s: str, start: int, end: int) -> bool:
         if re.search(r"\bfor\b|\bfrom\s+$", between) or not _TO.search(between) and (not to or _new_drug(rest[to.end():])):
             return True
     if nxt and nxt["stop"]:                                      # "timolol was discontinued given her asthma"; "timolol, stop the ointment" is unclear()'s
-        return bool(_ALONE.match(s[nxt.end():]) or re.search(r"(?:ed|held|no longer|d/?c'?d)$", nxt.group(), re.I) and re.fullmatch(r"\W*(?:\w+\W+){0,3}", s[end:nxt.start()] + " "))
+        return _looks_back(s, end, nxt)
     return bool(nxt and nxt["swap"] and (to := _TO.search(s, nxt.end())) and _new_drug(s[to.end():]))
 
 
@@ -230,8 +235,11 @@ def _sentences(text: str | None) -> tuple[list[str], list[str]]:
 
 def _unknown_beside(s: str, start: int, end: int, named: list) -> bool:
     """"Stop moxi and ketorolac": a word in the enumeration that no line is called by."""
-    first, at = min(named)[0], start
-    for part in [*re.split(r"(\s*(?:,|&|\+|/|\band\b|\bplus\b)\s*)", re.split(r"[(:]|\b(?:because|due|for|until|if|when|since|given|as|after|before|at|to|with|from|by|but)\b", s[start:end])[0])]:
+    first = min(named)[0]
+    if (colon := s.find(":", start, first)) >= 0:                # "stop the following: ..."
+        start = colon + 1
+    at = start
+    for part in [*re.split(r"(\s*(?:,|&|\+|/|\band\b|\bplus\b|\bthen\b)\s*)", re.split(r"[(:]|\b(?:because|due|for|until|if|when|since|given|as|after|before|at|to|with|from|by|but)\b", s[start:end])[0])]:
         words = [w for w in re.findall(r"[a-z]{3,}", part.lower()) if w not in _FILLER | _FORM | _VAGUE | _EYES.keys() | {"both", "her", "his", "their", "all", "now", "today", "also", "using", "taking", "then", "following"}]
         if words and not any(at <= a < at + len(part) for a, _ in named) and (at < first or len(words) == 1 and not _TO_DO.match(words[0])):
             return True
@@ -249,12 +257,12 @@ def _read(active: list[dict], text: str | None) -> tuple[list[dict], list[str]]:
         for r, _, word in rows:                                  # "stop tears", "stop timolol" when only the combination is on the list
             spans[r["med_id"]] = spans[r["med_id"]] or [m.span() for m in word.finditer(s) if not any(a <= m.start() and m.end() <= b for a, b in taken)]
         hit, quote, every = {k for k, v in spans.items() if any(_stopped(s, *x) for x in v)}, sentence, False
-        verbs = [*_VERB.finditer(s)]
+        verbs, switched = [*_VERB.finditer(s)], set()
         for v, nxt in zip(verbs, [*verbs[1:], None]):
             if v["swap"] and not hit and (to := _TO.match(s, v.end() + 1)) and not _NO_DRUG.match(s, to.end()) and (   # "IOP high on Lumigan. Switch to Rocklatan."
                     set(re.findall(r"[a-z]+", s[to.end():].lower())) & _DRUG_WORDS or re.match("switch|swap|transition|convert", v.group(), re.I) and _new_drug(s[to.end():])):
-                hit, quote = before[1] - {k for k, w in spans.items() if w}, f"{before[0]}. {sentence}".lstrip(". ")
-                if not hit:
+                switched, quote = before[1] - {k for k, w in spans.items() if w}, f"{before[0]}. {sentence}".lstrip(". ")
+                if not switched:
                     lost.append(sentence[:300])
             if not v["stop"]:
                 continue
@@ -268,10 +276,13 @@ def _read(active: list[dict], text: str | None) -> tuple[list[dict], list[str]]:
             plain = "".join(c for i, c in enumerate(what, v.end()) if not any(a <= i < b for a, b in named))
             if not re.fullmatch(_FIRM, v.group(), re.I) or _NO_DRUG.match(what):
                 continue
-            if not hit and before[1] and _IT.match(s, v.start()):   # "Not controlled on timolol. Stop it."
+            said = any(b <= v.start() and not any(b <= x.start() < v.start() for x in verbs) and _looks_back(s, b, v) for k in hit for _, b in spans[k])   # "timolol: stop"
+            it = _IT.match(s, v.start())
+            if not hit and before[1] and it:   # "Not controlled on timolol. Stop it."
                 hit, quote = before[1], f"{before[0]}. {sentence}"
-            elif _CLASS.search(plain) or not named and not hit or named and _unknown_beside(s, v.end(), v.end() + len(what), named):
+            elif _CLASS.search(plain) or not named and not said and not (it and hit) or named and _unknown_beside(s, v.end(), v.end() + len(what), named):
                 lost.append(sentence[:300])
+        hit = hit | switched
         if any(spans.values()):
             before = (sentence, {k for k, v in spans.items() if v})
         eyes = sr.sides(s)

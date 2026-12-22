@@ -90,7 +90,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   // Sign pressed before the list was here: it signs if the list has nothing to show, else the physician sees it first and presses again.
   const pressed = useRef(false);
   useEffect(() => {
-    if (dlg && ml && pressed.current && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length)) signNow();
+    if (dlg && ml && pressed.current && r.ready && !submitting && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length)) signNow();
     pressed.current = false;
   }, [ml, mlErr, dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   // pressed again, an answer is taken back
