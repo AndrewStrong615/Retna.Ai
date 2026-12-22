@@ -119,7 +119,7 @@ def _encounter(conn, encounter_id, user, lock: bool):
 
 def _open(e):
     if e["status"] not in ("queued", "in-progress"):
-        raise _err(409, "encounter_signed", "this visit is signed: its ambient sessions are closed")
+        raise _err(409, "encounter_signed", "this visit is signed or cancelled: its ambient sessions are closed")
 
 
 def _session(conn, sid, user, lock: bool):

@@ -1,6 +1,6 @@
 // A visit left unsigned overnight, on the REAL stack (next start + FastAPI + PostgreSQL; run by e2e/real_stack.sh): it leaves
 // the day list, so the physician's worklist lists it separately until it is signed. A technician does not see that list,
-// and a failed check says so instead of looking like "nothing open".
+// and a failed check says so instead of looking like "nothing open". One opened by mistake is cancelled with a reason.
 const { chromium } = require('playwright');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
@@ -79,5 +79,22 @@ async function apiLogin(seeded) {
   await api(`/encounters/${E}/sign`, { token: prov, body: { draft_version: note.version, ...Object.fromEntries(['findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, note.content[k]])) } });
   await page.goto(WEB + '/worklist'); await page.waitForSelector('[data-testid=wl-row], [data-testid=empty-day]'); await page.waitForTimeout(1500);
   check(await row.count() === 0, 'once signed it is gone');
+
+  // opened by mistake: the technician measured something meanwhile, so the physician is told before it is cancelled
+  const M = (await api('/encounters', { token: prov, body: { patient_id: P.patient_id, chief_complaint: 'opened twice' } })).encounter_id;
+  await page.goto(WEB + '/visit?id=' + M);
+  await page.click('[data-testid=cancel-open]');
+  check(await page.locator('[data-testid=cancel-confirm]').isDisabled(), 'cancelling needs a reason');
+  await api(`/encounters/${M}/findings`, { method: 'PUT', token: await apiLogin('technician@demo.example'), body: { iop_od: 18 } });
+  await page.click('button:has-text("Duplicate visit")'); await page.click('[data-testid=cancel-confirm]');
+  await page.waitForSelector('[data-testid=cancel-has]');
+  check(/already has measurements/.test(await page.innerText('[data-testid=cancel-has]')) && (await api(`/encounters/${M}`, { token: prov })).status === 'in-progress', 'what it already holds is named first, and nothing has changed yet');
+  if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT.replace('.png', '-cancel.png'), fullPage: true });
+  await page.click('[data-testid=cancel-confirm]');
+  await page.waitForURL((u) => u.pathname.startsWith('/worklist')); await page.waitForSelector('[data-testid=wl-row], [data-testid=empty-day]');
+  check(await page.locator('[data-testid=wl-row]', { hasText: 'opened twice' }).count() === 0, 'cancelled: it is off the day list');
+  await page.goto(WEB + '/visit?id=' + M); await page.waitForSelector('[data-testid=cancelled-visit]');
+  check(/Duplicate visit/.test(await page.innerText('[data-testid=cancelled-visit]')) && await page.locator('[data-testid=cancel-open], button:has-text("Add amendment")').count() === 0, 'the visit itself still opens, read-only, with the reason');
+  if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT.replace('.png', '-cancelled.png'), fullPage: true });
   await browser.close(); console.log(`${count} checks passed`);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -15,7 +15,7 @@ const hm = (s?: string | null) => clock(s);
 export function Header({ enc, open, secs, provider }: { enc: any; open: boolean; secs: number; provider: boolean }) {
   const ctx = enc.context, f = enc.findings ?? {};
   const age = ageOn(enc.dob);
-  const status = !open ? (enc.status === "billed" ? "Signed · billed" : "Signed") : enc.intake_done_at ? "Intake complete" : "Intake not finished";
+  const status = enc.status === "cancelled" ? "Cancelled" : !open ? (enc.status === "billed" ? "Signed · billed" : "Signed") : enc.intake_done_at ? "Intake complete" : "Intake not finished";
   const changes = changesSince(f, ctx.previous);
   // the four numbers a physician reads first, as tiles (2026-12-18 redesign); the rest stays on one small line below them
   const delta = (eye: string, iop: boolean) => changes.find((c) => c.eye === eye && (iop ? c.label.startsWith("IOP") : c.label.startsWith("VA")));

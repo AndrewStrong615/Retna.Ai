@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import { api, DEMO, errText, link } from "@/lib/api";
 import { Msg } from "@/components/Shell";
+import { CLOSED } from "@/components/CancelVisit";
 
 export const KINDS: Record<string, string> = { fundus_photo: "Fundus photo", oct_macula: "OCT macula", oct_nerve: "OCT nerve", visual_field: "Visual field" };
 const EYE_WORDS: Record<string, string> = { OD: "OD · right eye", OS: "OS · left eye", OU: "OU · both eyes", unknown: "Eye unknown", NA: "Eye n/a" };
@@ -127,7 +128,7 @@ export function ImagingPanel({ pid, encounterId, canUpload, canRemove, compact }
                   <ImageTile i={i} urls={urls} get={get} />
                   {i.status === "stored" && <div className="row" style={{ gap: 4 }}>
                     <label className="row" style={{ gap: 4 }}><input type="checkbox" checked={pick.includes(i.instance_id)} onChange={() => toggle(i.instance_id)} /> Compare</label>
-                    {canRemove && !(s.encounter_status === "signed" || s.encounter_status === "billed") && <button className="link" onClick={() => remove(i.instance_id)}>Remove</button>}
+                    {canRemove && !CLOSED.includes(s.encounter_status) && <button className="link" onClick={() => remove(i.instance_id)}>Remove</button>}
                   </div>}
                 </div>))}
             </div>}
@@ -181,7 +182,7 @@ function Upload({ pid, encounterId, studies, form, setForm, done }: { pid: strin
   const set = (k: string, v: any) => setForm({ ...form, [k]: v });
   const type = file ? ctypeOf(file) : "";
   const photo = type === "image/jpeg" || type === "image/png";
-  const choosable = studies.filter((s) => !["signed", "billed"].includes(s.encounter_status));
+  const choosable = studies.filter((s) => !CLOSED.includes(s.encounter_status));
 
   async function send(confirmation?: string) {
     if (!file) return;

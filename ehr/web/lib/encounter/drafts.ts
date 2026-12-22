@@ -12,7 +12,7 @@ export type SDecision = { item_id: string; decision: DecisionKind; fingerprint: 
 export type ServerReview = { items: SItem[]; decisions: SDecision[]; open_items: Item[]; assessment_missing: boolean };
 export type Working = { revision: number; source_draft_version: number; content: Content; review_decisions: SDecision[]; updated_at: string; updated_by: string };
 export type DraftBody = { encounter_id: string; encounter_status: string; latest_source_draft_version: number | null; working: Working | null; stale_source: boolean; review: ServerReview | null; replayed?: boolean };
-export type ConflictCode = "revision_conflict" | "source_draft_changed" | "already_signed" | "request_id_reused" | "invalid_review_decisions" | "working_revision_stale" | "review_required" | "forbidden" | "no_ai_draft" | "not_found";
+export type ConflictCode = "revision_conflict" | "source_draft_changed" | "already_signed" | "visit_cancelled" | "request_id_reused" | "invalid_review_decisions" | "working_revision_stale" | "review_required" | "forbidden" | "no_ai_draft" | "not_found";
 export type DraftError = { code: ConflictCode | "network" | "server" | "unavailable"; message: string; retryable: boolean; current_revision?: number; working?: Working | null; latest_source_draft_version?: number; problems?: string[]; review?: { items: SItem[]; rejected_acknowledgements?: { item_id: string; reason: string }[] } };
 
 
@@ -26,7 +26,7 @@ export const uuid = () => {
 export function toError(x: any): DraftError {
   const d = x?.detail, status: number | undefined = x?.status;
   if (d && typeof d === "object" && typeof d.code === "string") {
-    const map: Record<string, ConflictCode> = { revision_conflict: "revision_conflict", source_draft_changed: "source_draft_changed", already_signed: "already_signed", request_id_reused: "request_id_reused",
+    const map: Record<string, ConflictCode> = { revision_conflict: "revision_conflict", source_draft_changed: "source_draft_changed", already_signed: "already_signed", visit_cancelled: "visit_cancelled", request_id_reused: "request_id_reused",
       invalid_review_decisions: "invalid_review_decisions", review_required: "review_required", working_revision_stale: "working_revision_stale", not_encounter_provider: "forbidden", no_ai_draft: "no_ai_draft", encounter_not_found: "not_found" };
     return { code: map[d.code] ?? "server", message: d.message ?? "The server refused the request.", retryable: false, current_revision: d.current_revision, working: d.working, latest_source_draft_version: d.latest_source_draft_version, problems: d.problems, review: d.review };
   }
