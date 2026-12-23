@@ -4,7 +4,7 @@
 -- A name as it is compared: small letters, no accents, spaces, hyphens, apostrophes or dots ("O’Brien-Núñez" = "obriennunez"). Marks of other scripts stay.
 CREATE FUNCTION plain_name(t text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
   SELECT translate(replace(replace(replace(regexp_replace(lower(normalize(t, NFKD)), '[\u0300-\u036f]', '', 'g'), 'ß', 'ss'), 'æ', 'ae'), 'œ', 'oe'),
-                   'øłđı' || E' \t\'’‘`´ʻʼ.,-‐‑–', 'oldi') $$;
+                   'øłđıς' || E' \t\'’‘`´ʻʼ.,-‐‑–', 'oldiσ') $$;
 ALTER TABLE patients ADD COLUMN name_key text GENERATED ALWAYS AS (plain_name(first_name) || ' ' || plain_name(last_name)) STORED;
 CREATE INDEX appointments_patient ON appointments (patient_id, starts_at DESC);
 

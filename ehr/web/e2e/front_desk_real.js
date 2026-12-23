@@ -79,6 +79,8 @@ const shot = (page, name) => process.env.E2E_SHOTS && page.screenshot({ path: `$
   const twin = await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Aaron', last_name: last, dob: '1933-03-04' } });
   await page.keyboard.press('Control+k'); await page.locator('.palette input').fill(last); await page.keyboard.press('Enter'); await page.locator('.palette button', { hasText: 'Aaron' }).waitFor(); await page.waitForTimeout(400);
   check(page.url().includes(G.patient_id) && await page.locator('.palette').count() === 1, 'two people fit: Enter pressed before the answer opens neither'); await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k'); await page.locator('.palette input').fill(`Aaron M ${last}`); await page.keyboard.press('Enter'); await page.locator('.palette button', { hasText: 'Aaron' }).waitFor(); await page.waitForTimeout(400);
+  check(page.url().includes(G.patient_id), 'nor one whose chart does not hold the middle initial that was typed'); await page.keyboard.press('Escape');
   await page.route('**/api/patients/search', (route) => route.abort()); await page.keyboard.press('Control+k'); await page.locator('.palette input').fill(last);
   await page.waitForSelector('text=did not answer'); check(!(await page.locator('.palette >> text=No match').count()), 'a search that failed is not "No match"'); await page.keyboard.press('Escape'); await page.unroute('**/api/patients/search');
 

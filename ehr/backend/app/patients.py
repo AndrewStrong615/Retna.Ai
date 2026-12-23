@@ -29,7 +29,7 @@ ROW = ("p.patient_id, p.clinic_id, p.first_name, p.last_name, p.dob, p.sex, p.ph
 
 NICKNAMES = [set(g.split()) for g in """
 abigail abby|albert al bert|alexander alex sandy|alexandra alex sandra|andrew andy drew|anthony tony|barbara barb babs|benjamin ben benny|catherine katherine kathryn cathy kathy kate katie kay
-charles charlie chuck|christina christine chris tina|christopher chris|cynthia cindy|daniel dan danny|david dave|deborah debra deb debbie|donald don donnie|dorothy dot dottie|edward ed eddie ted
+muhammad mohammad mohammed mohamed md|alejandro alex|charles charlie chuck|christina christine chris tina|christopher chris|cynthia cindy|daniel dan danny|david dave|deborah debra deb debbie|donald don donnie|dorothy dot dottie|edward ed eddie ted
 eleanor ellie nell|elizabeth liz beth betty betsy eliza lisa libby|eugene gene|frances fran|francis frank|francisco paco pancho|frederick fred|george geo|gerald jerry|gregory greg|guadalupe lupe lupita
 guillermo memo|harold hal harry|henry hank harry|ignacio nacho|james jim jimmy jamie jas|janet jan|jeffrey jeff|jennifer jen jenny|jessica jess|jesus chuy|john jack johnny jon|jonathan jon|jose pepe
 joseph joe joey|joshua josh|judith judy|kenneth ken kenny|lawrence larry|leonard leo len lenny|margaret maggie meg peggy marge|maria ma|mary molly polly|matthew matt|michael mike mick|nancy nan
@@ -46,7 +46,7 @@ _BETWEEN = re.compile(r"[\s,;:/()\[\]{}\"“”.&*#+|<>=!‐‑–-]+")
 
 def plain(t: str) -> str:
     """The same as plain_name() in the database (a test compares them)."""
-    return re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", t).lower()).replace("ß", "ss").replace("æ", "ae").replace("œ", "oe").translate(_ALIKE)
+    return re.sub("[\u0300-\u036f]", "", unicodedata.normalize("NFKD", t).lower()).replace("ß", "ss").replace("æ", "ae").replace("œ", "oe").replace("ς", "σ").translate(_ALIKE)
 
 
 def _split(text: str) -> list[str]:
@@ -82,7 +82,7 @@ def _dates(y, m, d, today) -> list[dt.date]:
 
 def read_query(q: str, today: dt.date) -> dict:
     """{"words", "dates": one list of possible days per date typed, "numbers": digits of a phone number, "eight": (digits, days) = either}: everything typed has to fit.
-    "hints" (Mrs., Jr., a single digit) only decide who stands first: the chart may not hold them."""
+    "hints" (Mrs., Jr., a single digit) only decide who stands first: the chart may not hold them. "whole": all of it as one word."""
     dates, numbers, eight, hints = [], [], [], []
     q = "".join(c for c in unicodedata.normalize("NFKC", q) if unicodedata.category(c) != "Cf")       # full-width digits, invisible characters out of a copied e-mail
     for rx, order in ((ISO, (1, 2, 3)), (US, (3, 1, 2)), (MONTH_FIRST, (3, 1, 2)), (DAY_FIRST, (3, 2, 1))):
@@ -102,7 +102,7 @@ def read_query(q: str, today: dt.date) -> dict:
     q = NUMBER.sub(number, EIGHT.sub(both, EXTENSION.sub(" ", q)))
     words = _split(q)
     sure = [w for w in words if w not in TITLES | SUFFIXES | LABELS] or ([] if dates or numbers or eight else words)
-    return {"words": sure, "dates": dates, "numbers": numbers, "eight": eight, "hints": [*hints, *(w for w in words if w not in sure and w not in LABELS)]}
+    return {"words": sure, "dates": dates, "numbers": numbers, "eight": eight, "hints": [*hints, *(w for w in words if w not in sure)], "whole": plain(q).replace(" ", "")}
 
 
 DIGITS = "regexp_replace(coalesce(p.phone, ''), '\\D', '', 'g')"
@@ -110,14 +110,23 @@ DIGITS = "regexp_replace(coalesce(p.phone, ''), '\\D', '', 'g')"
 
 def search(conn, q: str) -> list[dict]:
     """Any part of a name in any order (a former name too), a birthday, a phone number, or several of them together. Names that START with what was typed first.
-    Nobody found: once more without a middle initial, with the long or short form of each name (Bob = Robert) and with both names written as one word."""
+    Nobody found: once more without a middle initial, with the long or short form of each name (Bob = Robert) and with both names written as one word.
+    `loose`: something typed is not on that chart (Baby Boy 1, Jr., a middle initial), so a person has to look before it is opened."""
     want = read_query(q[:200], db.today(conn))
     if q.strip() and not any(want[k] for k in ("words", "dates", "numbers", "eight")):      # "1", "12": a number still being typed fits everybody
         return []
     words = want["words"][:8]
     rows = _search(conn, want, words, LIMIT if q.strip() else 100)
-    words = [w for w in words if len(w) > 1 or not w.isascii()]
-    return rows if rows or not words else _search(conn, want, words, LIMIT, wide=True)
+    shorter = [w for w in words if len(w) > 1 or not w.isascii()]
+    wide = not rows and bool(shorter)
+    if wide:
+        rows = _search(conn, want, shorter, LIMIT, wide=True)
+    says, initials = {h for h in want["hints"] if h not in TITLES | LABELS}, {w for w in words if len(w) == 1}
+
+    def loose(r):
+        on = [*_split(r["first_name"]), *_split(r["last_name"])]
+        return wide or bool(says - set(on)) or any(not any(w.startswith(i) for w in on) for i in initials)
+    return [{**r, "loose": True} if loose(r) else r for r in rows]
 
 
 def _search(conn, want, words, limit, wide=False):
@@ -139,6 +148,9 @@ def _search(conn, want, words, limit, wide=False):
         where.append(f"({DIGITS} LIKE '%%' || %(e{n})s || '%%' OR p.dob = ANY(%(f{n})s::date[]))")
     order = [f"p.name_key LIKE ANY(%(b{n})s)" for n in range(len(words))]
     order = [f"({' AND '.join(order)}) DESC"] if order else []
+    if want["whole"]:       # "J.R.", "Max Born", "Sr. Teresa": exactly what was typed comes before everything that was read into it
+        args |= {"all": like(want["whole"]) + "%", "all2": "% " + like(want["whole"]) + "%"}
+        order.insert(0, "(replace(p.name_key, ' ', '') LIKE %(all)s OR p.name_key LIKE %(all2)s) DESC")
     for n, w in enumerate(want["hints"][:4]):
         args[f"h{n}"] = "%" + like(w) + "%"
         order.append(f"p.name_key LIKE %(h{n})s DESC")
@@ -163,31 +175,34 @@ def typos(a: str, b: str, most: int) -> int:
 
 
 def _name(a: str, b: str) -> int:
-    """Two first names, or two last names, as they were typed: 2 the same (without title, middle initial), 1 can be the same (a typing slip, a short form, some of the
-    words of a longer name, Jr. or not), 0 another name."""
-    (a, jr), (b, jr2) = _words(a), _words(b)
+    """Two first names, or two last names, as they were typed: 2 the same (without title, or with a middle initial only one of them has), 1 can be the same (a typing slip,
+    a short form, some of the words of a longer name, Jr. or not, another initial), 0 another name."""
+    (a, jr, i), (b, jr2, i2) = _words(a), _words(b)
     if not a or not b:       # "-" or "." where nobody knew the name
         return 0
     x, y = "".join(a), "".join(b)
     if x == y:
-        return 2 if jr == jr2 else 1
+        return 2 if jr == jr2 and not (i and i2 and i != i2) else 1
     short, long = sorted((x, y), key=len)
     if len(short) == 1:
         return int(long.startswith(short))
-    if set(a) <= set(b) or set(b) <= set(a):       # Van An = An, de la Cruz = Cruz, in any order
+    whole = [{w for w in n if len(w) > 1 or not w.isascii()} or set(n) for n in (a, b)]
+    if whole[0] <= whole[1] or whole[1] <= whole[0]:       # Van An = An, de la Cruz = Cruz, in any order
         return 1
     if len(short) >= 3 and (long.startswith(short) or long.endswith(short)):
         return 1
-    if any(a[0] in g and b[0] in g for g in NICKNAMES):
+    if a[0] != b[0] and (a[1:] == b[1:] or not a[1:] or not b[1:]) and any(a[0] in g and b[0] in g for g in NICKNAMES):       # Peggy Ann = Margaret; not Mary Ann = Mary Beth
         return 1
     most = 0 if len(short) < 3 else 1 if len(short) < 7 else 2
     return int(typos(x, y, most) <= most)
 
 
-def _words(name: str) -> tuple[list[str], set[str]]:
+def _words(name: str) -> tuple[list[str], set[str], list[str]]:
+    """The words of a name, its Jr. / Sr., and its middle initials (a single letter that does not stand first: O Brien, J Carlos)."""
     words = _split(name)
     keep = [w for w in words if w not in TITLES | SUFFIXES] or words
-    return [w for w in keep if len(w) > 1 or not w.isascii()] or ["".join(keep)] if keep else [], {w for w in words if w in SUFFIXES and w not in keep}
+    initials = [w for w in keep[1:] if len(w) == 1 and w.isascii() and len(keep[0]) > 1]
+    return [w for w in keep if w not in initials], {w for w in words if w in SUFFIXES and w not in keep}, initials
 
 
 def slips(day: dt.date) -> set[dt.date]:
@@ -331,7 +346,7 @@ def correct(patient_id: UUID, body: Correction, conn=conn_for):
     insurance = None
     if p["insurance_payer_id"] and conn.execute("SELECT 1 FROM eligibility_checks WHERE patient_id = %s AND checked_at::date = current_date LIMIT 1", (patient_id,)).fetchone():
         try:
-            with conn.transaction():
+            with conn.transaction():      # shortcut: the payer is asked while the lock on new charts is held; ask after the commit once a real, slow payer is connected
                 insurance = "active" if check_eligibility(conn, patient_id)["active"] else "not active"
         except HTTPException:
             insurance = "could not be checked"

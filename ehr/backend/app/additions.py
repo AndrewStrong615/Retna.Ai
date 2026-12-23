@@ -611,7 +611,7 @@ def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role
     content = {**draft_out(conn, e, new_ai, masked(whole), ms), "added": {**came, "from": ai_row["version"]}}
     version = conn.execute("SELECT coalesce(max(version), 0) + 1 AS v FROM notes WHERE encounter_id = %s", (encounter_id,)).fetchone()["v"]
     new_row = conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) VALUES (current_clinic(), %s, %s, 'ai_draft', %s, %s, %s, %s) "
-                           "RETURNING version, transcript, content", (encounter_id, version, whole, Jsonb(content), scribe.label(), user["sub"])).fetchone()
+                           "RETURNING version, transcript, content, created_at", (encounter_id, version, whole, Jsonb(content), scribe.label(), user["sub"])).fetchone()
     saved = mine.model_dump(mode="json")
     # Which earlier answers still stand: the new note judged as if it were the old draft, so only a changed value, chart value or message makes a difference.
     then = pd.review_state(conn, e, {**new_row, "version": ai_row["version"]}, saved, row["review_decisions"], row["revision"])

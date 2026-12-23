@@ -7,6 +7,7 @@ URLs and ages over 89. Pattern matching cannot catch everything (e.g. a relative
 name), so this is one layer; the LLM vendor still needs a BAA.
 """
 import re
+import unicodedata
 
 MONTHS = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
 PATTERNS = [
@@ -52,14 +53,35 @@ NAMES = ", ".join(f"concat_ws(E'\\n', p.{n}, (SELECT string_agg(DISTINCT c.{n}, 
                   for n in ("first_name", "last_name"))
 
 
+def names_then(conn, patient_id, at) -> tuple:
+    """(first names, last names, birthday) for mask(), as they stood at a moment: a draft is compared with its dictation masked the way it was when the draft was made.
+    Masked with a chart corrected since, "[PATIENT] Lopez" in a quote is no longer what the dictation says."""
+    rows = conn.execute("SELECT first_name, last_name, dob, corrected_at FROM patient_corrections WHERE patient_id = %s ORDER BY corrected_at", (patient_id,)).fetchall()
+    now = conn.execute("SELECT first_name, last_name, dob FROM patients WHERE patient_id = %s", (patient_id,)).fetchone()
+    then = next((r for r in rows if r["corrected_at"] > at), now)
+    known = [then, *(r for r in rows if r["corrected_at"] <= at)]
+    return "\n".join(r["first_name"] for r in known), "\n".join(r["last_name"] for r in known), then["dob"]
+
+
+def _spellings(names: str) -> set[str]:
+    """Patterns for a name, for each part of a longer one ("Mrs. Garcia" of a Garcia Lopez), with either apostrophe and without its accents."""
+    out = set()
+    for name in names.split("\n"):
+        words = [w for w in re.split(r"[^\w'’]+", name) if w]
+        parts = [w for w in words if len(w) > 2 and w.lower() not in ("jr", "sr", "iii")] if len(words) > 1 else []
+        for n in (" ".join(words), " ".join(w for w in words if w.lower() not in ("jr", "sr", "ii", "iii", "iv")), *parts):
+            for x in (n, "".join(c for c in unicodedata.normalize("NFKD", n) if not unicodedata.combining(c))):
+                if len(x) > 1:
+                    out.add(re.sub(r"['’]", "['’]", re.escape(x).replace("\\ ", r"[\s.-]+")))
+    return out
+
+
 def mask(text: str, first_name: str = "", last_name: str = "", dob=None) -> str:
     out = text
     for pat, tag in PATTERNS[:2]:  # e-mails/URLs first, before a name inside them is masked
         out = re.sub(pat, tag, out, flags=re.IGNORECASE)
-    for name in sorted({*first_name.split("\n"), *last_name.split("\n")}, key=len, reverse=True):      # "Smith-Jones" before "Smith", or "-Jones" stays
-        words = [re.escape(w) for w in re.split(r"[\s-]+", name) if w]                                  # "Garcia Lopez" is also written Garcia-Lopez
-        if len(name) > 1 and words:
-            out = re.sub(rf"\b{r'[\s-]+'.join(words)}\b", "[PATIENT]", out, flags=re.IGNORECASE)
+    for name in sorted(_spellings(first_name) | _spellings(last_name), key=lambda x: (-len(x), x)):      # "Smith-Jones" before "Smith", or "-Jones" stays
+        out = re.sub(rf"\b{name}\b", "[PATIENT]", out, flags=re.IGNORECASE)
     if dob:  # the exact DOB in the ways it is said or typed
         for form in dob_forms(dob):
             out = re.sub(r"\b" + re.escape(form) + r"\b", "[DOB]", out, flags=re.IGNORECASE)

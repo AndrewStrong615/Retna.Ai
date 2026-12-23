@@ -79,13 +79,25 @@ def test_short_forms_numbers_and_seven_digits(env, h):
     ids = lambda q: [r["patient_id"] for r in find(env, h, q)]      # noqa: E731
     for q in ("Bob Tabbert", "tabbert jr", "Robert Tabbert Sr", "972-555-7788", "555-7788"):
         assert ids(q) == [robert], q
+    loose = lambda q: [bool(r.get("loose")) for r in find(env, h, q)]      # noqa: E731
+    assert loose("Baby Boy 1 Garzon") == [False, True] and loose("Robert Tabbert Jr") == [False] == loose("Mr. Robert Tabbert")
+    assert loose("Robert Tabbert Sr") == loose("Robert M Tabbert") == loose("Robert E Tabbert") == loose("Bob Tabbert") == [True]          # seen first, then opened: somebody else can be meant
     assert ids("Baby Boy 1 Garzon") == [one, two] and ids("garzon baby boy 2") == [two, one]          # the number says who stands first
     assert ids("王小明") == ids("小明王") == [ming] and ids("minjun kimm") == ids("Kimm Min Jun") == [min_jun]
 
 
+def test_a_name_that_looks_like_something_else_stands_first(env, h):
+    new = lambda f, n, d: register(env, h, confirm=True, first_name=f, last_name=n, dob=d)["patient_id"]      # noqa: E731
+    for n, (f, last) in enumerate([("Jorge", "Aardal"), ("Maxine", "Abel"), ("Teresa", "Abbas"), ("Max", "Abt")]):
+        new(f, last, f"194{n}-02-03")
+    for q, f, last in (("J.R.", "J.R.", "Ewing"), ("Max Born", "Max", "Born"), ("Sr. Teresa", "Sr. Teresa", "Zoll"), ("ΝΙΚΟΣ ΣΤΑΥΡΟΣ", "Νίκος", "Σταύρος")):
+        p = new(f, last, str(next(BIRTHDAYS)))
+        assert find(env, h, q)[0]["patient_id"] == p, q
+
+
 def test_names_are_compared_the_same_way_here_and_in_the_database(env):
     with owner(env) as c:
-        for n in ("José Ángel", "Núñez-O’Brien", "St. John", "Łukasz", "Weiß", "Ægir", "Øystein", "İpek", "सीता", "Nguyễn Văn Hoà", "O'Neil, Jr.", "\ttab", "王", "Петров"):
+        for n in ("José Ángel", "Núñez-O’Brien", "St. John", "Łukasz", "Weiß", "Ægir", "Øystein", "İpek", "सीता", "Nguyễn Văn Hoà", "O'Neil, Jr.", "\ttab", "王", "Петров", "ΣΤΑΥΡΟΣ", "Σταύρος"):
             assert patients.plain(n) == c.execute("SELECT plain_name(%s)", (n,)).fetchone()[0], n
 
 
@@ -127,9 +139,18 @@ Bob J|Smith|1950-05-06 = Robert|Smith|1950-05-05; Peggy Ann|Jones|1944-02-03 = M
 Chuy|Garza|1964-02-03 = Jesus|Garza|1964-02-04; Ma. Elena|Garcia|1970-02-02 = Maria Elena|Garcia Ruiz|1970-02-02; Jose|de la Cruz|1970-02-12 = Jose|Cruz|1970-02-02
 Jose|Cruz Reyes|1970-02-03 = Jose|Reyes Cruz|1970-02-02; Maria Garcia|Lopez|1970-02-12 = Maria|Garcia Lopez|1970-02-02; Nguyen|Van An|1970-02-02 = An|Nguyen|1970-02-02
 Nguyen Van|An|1970-02-02 = Van An|Nguyen|1970-02-02; Thi Hoa|Nguyen|1970-02-03 = Hoa|Nguyen|1970-02-02; Le|Thi Ha|1970-02-02 = Ha|Le|1970-02-02
-Xiao Wei|Li|1970-02-02 = Li|Xiaowei|1970-02-02; Ian|St. John|1944-02-03 = Ian|Saint John|1944-02-04; Rene|Ægir|1960-01-12 = Rene|Aegir|1960-01-22"""
+Xiao Wei|Li|1970-02-02 = Li|Xiaowei|1970-02-02; Ian|St. John|1944-02-03 = Ian|Saint John|1944-02-04; Rene|Ægir|1960-01-12 = Rene|Aegir|1960-01-22
+Mary|O Brien|1944-02-03 = Mary|O'Brien|1970-07-07; Robert|Smith|1950-05-05 = Robert A|Smith|1980-01-02; J Carlos|Perez|1970-02-12 = Juan Carlos|Perez|1970-02-02"""
 OTHERS = """Robert|Smith Jr|1980-05-05 = Robert|Smith|1950-01-12; Maria Elena|Garcia|1980-05-05 = Maria|Garcia|1950-01-12; Mary|Williams|1990-05-06 = Mark|Williams|1970-02-12
-Hoa|Nguyen|1970-02-02 = Hanh|Nguyen|1970-02-12; Min|Kim|1970-02-02 = Jun|Kim|1970-02-12; Linda|Smith|1970-02-02 = Thomas|Baker|1970-02-02; -|Smith|1970-02-02 = -|Baker|1980-05-01"""
+Hoa|Nguyen|1970-02-02 = Hanh|Nguyen|1970-02-12; Min|Kim|1970-02-02 = Jun|Kim|1970-02-12; Linda|Smith|1970-02-02 = Thomas|Baker|1970-02-02; -|Smith|1970-02-02 = -|Baker|1980-05-01
+Robert B|Smith|1948-01-02 = Robert A|Smith|1970-06-07; Petra|St. Clair|1970-02-02 = Olaf|St. John|1970-02-02"""
+PHONE = [("Jose Antonio", "Jose Luis"), ("Mary Beth", "Mary Ann"), ("John Paul", "John Henry")]
+
+
+@pytest.mark.parametrize("one, two", PHONE)
+def test_sisters_and_brothers_on_one_phone_are_not_asked_about(one, two):
+    a, b = (dict(first_name=f, last_name="Garza", dob=d, phone="2145551111") for f, d in ((one, dt.date(1970, 2, 2)), (two, dt.date(1974, 9, 11))))
+    assert patients.alike(a, b) == (0, "")
 
 
 @pytest.mark.parametrize("pair, same", [(p.strip(), x == SAME) for x in (SAME, OTHERS) for p in x.replace("\n", ";").split(";")])
@@ -316,14 +337,14 @@ def test_signed_notes_stay_and_former_names_are_masked(env, h):
     assert deid.mask(both[0].split()[1] + ", once " + said, *both).count("[PATIENT]") == 2 and old not in deid.mask(said, *both)
 
 
-def test_the_right_name_said_before_the_chart_is_corrected(env, h):
-    """The quotes of the draft hold the name as it was said. Masked with the corrected chart, they still are what was dictated."""
+@pytest.mark.parametrize("how", ["other name", "longer name", "birthday"])
+def test_a_correction_between_draft_and_signature_asks_nothing(env, h, how):
+    """The quotes of the draft were masked with the chart as it was. Compared with a dictation masked later, "nobody said it"."""
     c, p = env["client"], fresh(env, h, first="Gina")
-    right = some_name("Stein")
+    right = {"other name": some_name("Stein"), "longer name": p["last_name"] + " Lopez", "birthday": p["last_name"] + f" born {dt.date.fromisoformat(p['dob']):%B %d, %Y}"}[how]
     e = c.post("/encounters", headers=h["provider"], json={"patient_id": p["patient_id"]}).json()["encounter_id"]
     n = c.post(f"/encounters/{e}/process", headers=h["provider"], json={"transcript": f"Gina {right} reports blurry vision OS. {right} has cornea clear OU. Lens OS 2+ NS per Mrs. {right}. Assessment: cataract OS for {right}. Plan: observe."}).json()
-    assert any(right in x["quote"] for x in n["evidence"])
-    correct(env, h, p, last_name=right)
+    correct(env, h, p, **({"dob": day_after(p)} if how == "birthday" else {"last_name": right}))
     s = c.post(f"/encounters/{e}/sign", headers=h["provider"], json={k: n[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")})
     assert s.status_code == 200, s.text
 
@@ -331,6 +352,13 @@ def test_the_right_name_said_before_the_chart_is_corrected(env, h):
 def test_a_long_former_name_is_masked_whole():
     assert deid.mask("Maria Garcia Lopez is here, Mrs. Garcia-Lopez", "Maria", "Garcia\nGarcia Lopez") == "[PATIENT] [PATIENT] is here, Mrs. [PATIENT]"
     assert deid.mask("Smith-Jones is here", "", "Smith\nSmith-Jones\n-\n- -") == "[PATIENT] is here"
+
+
+@pytest.mark.parametrize("chart, said", [(("Robert", "Tabbert Jr."), "Robert Tabbert Jr. and Mr. Tabbert"), (("Ana", "Garcia Lopez"), "Mrs. Garcia, Mrs. Lopez and Garcia-Lopez"), (("Rose", "O’Brien"), "O'Brien and O’Brien"),
+                                         (("José", "Núñez"), "Jose Nunez and José Núñez"), (("Mary Ann", "Lee"), "Mary Lee")])
+def test_every_way_of_saying_the_name_is_masked(chart, said):
+    left = deid.mask(said, *chart)
+    assert not [w for w in ("Tabbert", "Garcia", "Lopez", "Brien", "Nunez", "Núñez", "José", "Jose", "Mary", "Lee") if w in left], left
 
 
 def test_another_doctor_with_the_patients_name_stays_in_the_letter(env, h):

@@ -142,7 +142,7 @@ class ScribeResult(BaseModel):
     follow_up: str | None = None
 
     def mask_again(self, mask):
-        """A stored draft beside its dictation, masked today: a name corrected since is masked there too, so the quotes have to follow or "nobody said it"."""
+        """The quotes of a stored draft beside words masked today (additions.py): a name corrected since is masked there too."""
         for e in self.evidence:
             e.quote = mask(e.quote)
         return self

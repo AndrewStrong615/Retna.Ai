@@ -35,8 +35,8 @@ export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patie
   }, [q]);
 
   // one press, one visit: what a press starts (a walk-in's visit, the next page) can take a moment
-  async function pick(p: Patient) {
-    if (busy) return;
+  async function pick(p: Patient, registered = false) {
+    if (busy && !registered) return;
     setBusy(true); typed.current = false;
     await onPick(p);
     setTimeout(() => setBusy(false), 1500);
@@ -47,7 +47,8 @@ export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patie
     const body = { ...Object.fromEntries(Object.entries(form!).filter(([, v]) => v !== "")), ...(confirm && { seen: dups.map((d) => d.patient_id) }) };   // the yes is about these charts, not about one made meanwhile
     try {
       const p = await api<Patient>("/patients" + (confirm ? "?confirm_new=true" : ""), { body });
-      typed.current = false; setForm(null); setDups([]); onPick(p);
+      typed.current = false; setForm(null); setDups([]); setQ("");
+      return void pick(p, true);
     } catch (x: any) {
       if (x.detail?.possible_duplicates) setDups(x.detail.possible_duplicates);
       else setErr(errText(x));
@@ -63,7 +64,7 @@ export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patie
     <div className="picker">
       <div className="row">
         <input style={{ flex: 1, minWidth: 220 }} placeholder="Name, phone number or birthday (1/22/1960)" value={q} autoComplete="off" autoFocus={action === "Book"}
-          onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !form && found.q === q && found.rows.length === 1) pick(found.rows[0]); }} aria-label="Search patients" />
+          onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !form && found.q === q && found.rows.length === 1 && !found.rows[0].loose) pick(found.rows[0]); }} aria-label="Search patients" />
         <button disabled={busy} onClick={() => { typed.current = false; setErr(""); setDups([]); setForm(form ? null : { ...EMPTY, ...startForm(q) }); }}>{form ? "Cancel" : "New patient"}</button>
       </div>
       {err && <p className="bad" role="alert">{err}</p>}

@@ -1225,7 +1225,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                     (encounter_id,)).fetchone():
         raise HTTPException(409, "an imaging read of this visit is out of date (its images changed after it was read): "
                                  "re-review the images and read the study again, then sign")
-    draft = conn.execute("SELECT version, transcript, content FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' "
+    draft = conn.execute("SELECT version, transcript, content, created_at FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' "
                          "ORDER BY version DESC LIMIT 1", (encounter_id,)).fetchone()
     if not draft:
         raise HTTPException(422, {"problems": ["structure the dictation first: there is no draft to sign"]})
@@ -1244,8 +1244,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     if problems:
         raise HTTPException(422, {"problems": problems})
     ai = scribe.ScribeResult(**{k: draft["content"][k] for k in scribe.ScribeResult.model_fields if k in draft["content"]})
-    masked = deid.mask(draft["transcript"], e["first_name"], e["last_name"], e["dob"])
-    ai.mask_again(lambda t: deid.mask(t, e["first_name"], e["last_name"], e["dob"]))
+    masked = deid.mask(draft["transcript"], *deid.names_then(conn, pid, draft["created_at"]))
     on_file = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
     conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (pid,))   # two visits of one patient signed at once: one list after the other
     lists = chart_lists(conn, pid, active_only=True)

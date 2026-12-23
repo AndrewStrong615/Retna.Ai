@@ -243,7 +243,7 @@ function Find({ me, close }: { me: Role; close: () => void }) {
     ...NAV[me].filter(([, l]) => !s || l.toLowerCase().includes(s)).map(([h, l]) => ({ group: "Go to", label: l, path: h })),
   ];
   const pick = (n: number) => { if (items[n] && mayLeave()) go(items[n].path); };
-  useEffect(() => { if (enter && pts.q === q) { setEnter(false); if (pts.rows.length < 2) pick(0); } }, [enter, pts]);   // several people: nobody has seen yet who stands first
+  useEffect(() => { if (enter && pts.q === q) { setEnter(false); if (pts.rows.length < 2 && !pts.rows[0]?.loose) pick(0); } }, [enter, pts]);   // several people, or one who is not quite what was typed: nobody has seen yet who stands there
   return (
     <div className="scrim" onClick={close}>
       <div className="palette" role="dialog" aria-modal="true" aria-label="Search" onClick={(e) => e.stopPropagation()}>
