@@ -105,6 +105,9 @@ def _doubts(conn, encounter_id, rows) -> str | None:
         out.append(f"next to the treatment it says {_quoted(said)}: did the clinic pay for the drug, and was the whole dose given?")
     if lots := [t["lot"] for t in rows if not _plain_lot(t["lot"])]:
         out.append(f"the lot number reads {_quoted(lots)}: did the clinic pay for this drug?")
+    off = _taken_off(conn, encounter_id)
+    if said := [t["removed_reason"] for t in off if drug_words.doubt([t["removed_reason"] or ""])]:
+        out.append(f"a treatment of this visit was taken off the chart: {_quoted(said)}. Did the clinic pay for this drug?")
     labels = {x for t in rows if t["product"] for x in (t["product"][4], VOLUME.get(t["product"][2], "0.05 ml")) if x}
     names = [t["drug"] for t in rows if t["drug"]]
     if later := _amendments(conn, encounter_id):                         # of a long one, the sentence that speaks of the drug
@@ -113,6 +116,11 @@ def _doubts(conn, encounter_id, rows) -> str | None:
     if said := drug_words.doubt([n.get("transcript") or "", n.get("findings") or {}], labels, names):
         out.append(f"the note says {_quoted([said[:160]])}: did the clinic pay for the drug, and was the whole dose given?")
     return " Also: ".join(out) or None
+
+
+def _taken_off(conn, encounter_id) -> list[dict]:
+    return conn.execute("SELECT t.drug, t.removed_at, t.removed_reason FROM treatments t JOIN encounters e USING (patient_id, clinic_id) WHERE e.encounter_id = %s AND t.removed_at IS NOT NULL "
+                        "AND (t.encounter_id = e.encounter_id OR t.encounter_id IS NULL AND t.done_on = e.date_of_service)", (encounter_id,)).fetchall()
 
 
 def _quoted(texts) -> str:
@@ -127,15 +135,34 @@ def _amendments(conn, encounter_id) -> list[str]:
     return [r["text"] or "" for r in conn.execute("SELECT content->>'text' AS text FROM notes WHERE encounter_id = %s AND kind = 'amendment' ORDER BY version", (encounter_id,))]
 
 
-def _basis(later, ts) -> str:
-    """What a drug line or an answer rests on: how often the physician added to the note, and what the chart says about these injections."""
-    return hashlib.md5(json.dumps([later, sorted([t["drug"] or "", "" if _plain_lot(t["lot"]) else t["lot"], t["note"] or ""] for t in ts)]).encode()).hexdigest()[:12]
+def _off(rows) -> list:
+    """The treatments of a visit that were taken off the chart, and why."""
+    return sorted([t["drug"] or "", t["removed_reason"] or ""] for t in rows if t["removed_at"])
+
+
+def _basis(later, ts, off) -> str:
+    """What a drug line or an answer rests on: how often the physician added to the note, and what the chart says about these injections and about those taken off it."""
+    return hashlib.md5(json.dumps([later, sorted([t["drug"] or "", "" if _plain_lot(t["lot"]) else t["lot"], t["note"] or ""] for t in ts), off]).encode()).hexdigest()[:12]
 
 
 def _about(x, molecule) -> bool:
-    """An answer or an open question about this drug. A name nobody can read may be it, unless it went with another kind of injection."""
+    """An answer or an open question about this drug. A name nobody can read may be it, unless it went with another kind of injection. So may a reason that names it ("wrong drug on the chart")."""
     named = _molecules(x["given"])
-    return molecule in named if named else (x.get("name") or treatments.NAMES["67028"]).lower() == treatments.NAMES["67028"].lower()
+    return molecule in named | _molecules(x.get("reason")) if named else (x.get("name") or treatments.NAMES["67028"]).lower() == treatments.NAMES["67028"].lower()
+
+
+def _drugs(claim, about=lambda x: True) -> list[dict]:
+    """Every drug this claim speaks of: billed, said not to be billed, or asked about."""
+    return [x for x in [*(x for x in claim["cpt_codes"] if "drug" in x), *claim["drugs_unbilled"], *(x for x in claim.get("to_do") or [] if x["kind"] == "drug")] if about(x)]
+
+
+def _ended(claim, older, about=lambda x: True) -> tuple[str, str] | None:
+    """(what happened, the reason given) when this claim ended the billing of a drug: closed, taken back, or corrected without the injection. `older`: the claim it replaced."""
+    if claim["closed_at"] and _drugs(claim, about):
+        return "was closed", claim["closed_reason"]
+    if claim["frequency_code"] == "8" and _drugs(claim, about):
+        return "was taken back", claim["correction_reason"]
+    return ("changed since, this injection is not on it any more", claim["correction_reason"]) if older and _drugs(older, about) and not _drugs(claim, about) else None
 
 
 def _new_here(conn, encounter_id, p, payer) -> tuple[str, bool, list[str]] | None:
@@ -145,46 +172,69 @@ def _new_here(conn, encounter_id, p, payer) -> tuple[str, bool, list[str]] | Non
     ask = "Did the clinic pay for the drug?"
     if not payer:
         return f"no insurer on the patient's chart. {ask}", True, []
-    visits = {}
-    for v in conn.execute("SELECT b.*, e.date_of_service AS dos, (SELECT count(*) FROM notes n WHERE n.encounter_id = b.encounter_id AND n.kind = 'amendment')::int AS later FROM billing_claims b JOIN encounters e USING (encounter_id, clinic_id) "
-                          "JOIN encounters now ON now.encounter_id = %s AND now.patient_id = e.patient_id WHERE e.encounter_id <> now.encounter_id ORDER BY e.date_of_service DESC, e.created_at DESC, b.created_at DESC", (encounter_id,)):
-        visits.setdefault(v["encounter_id"], []).append(v)
-    chart = {t["id"]: t for t in conn.execute("SELECT t.treatment_id::text AS id, t.encounter_id, t.drug, t.lot, t.note, t.removed_at, t.removed_reason FROM treatments t JOIN encounters now USING (patient_id, clinic_id) WHERE now.encounter_id = %s",
-                                              (encounter_id,))} if visits else {}
+    visits, about = {}, lambda x: MOLECULE.get(x["code"]) == p[1] if "code" in x else _about(x, p[1])
+    for v in conn.execute("SELECT b.*, e.encounter_id AS visit, e.date_of_service AS dos, (SELECT count(*) FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind = 'amendment')::int AS later, "
+                          # what the notes say about who supplies it, visits without an injection too
+                          "(SELECT jsonb_agg(jsonb_build_array(coalesce(n.transcript, n.content->>'text'), n.content->'findings') ORDER BY n.version) FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind IN ('signed', 'amendment') "
+                          "AND concat_ws(' ', n.transcript, n.content->'findings', n.content->>'text') ~* %s) AS notes FROM encounters now JOIN encounters e USING (patient_id, clinic_id) "
+                          "LEFT JOIN billing_claims b ON b.encounter_id = e.encounter_id WHERE now.encounter_id = %s AND e.encounter_id <> now.encounter_id ORDER BY e.date_of_service DESC, e.created_at DESC, b.created_at DESC", (drug_words.SUPPLY_SQL, encounter_id)):
+        visits.setdefault(v["visit"], []).append(v)
+    chart = conn.execute("SELECT t.treatment_id::text AS id, t.encounter_id, t.done_on, t.drug, t.lot, t.note, t.name, t.drug AS given, t.removed_at, t.removed_reason FROM treatments t JOIN encounters now USING (patient_id, clinic_id) WHERE now.encounter_id = %s",
+                         (encounter_id,)).fetchall() if visits else []
     against, seen, yes = [], set(), False                                # `seen`: marks a yes at a LATER visit was given in spite of
     for eid, versions in visits.items():                                 # the newest claim row of a visit first
-        lines = {v["claim_id"]: [x for x in v["cpt_codes"] if "drug" in x and x["code"] == p[2]] for v in versions}
-        spoke = [v for v in versions if lines[v["claim_id"]] or any(_about(x, p[1]) for x in [*v["drugs_unbilled"], *(x for x in v["to_do"] if x["kind"] == "drug")])]
-        if not spoke:
-            continue                                                     # another drug, or from before drugs were billed
-        live = next((v for v in versions if not v["superseded_at"]), versions[0])
-        told = next((v for v in versions if lines[v["claim_id"]] or any(_about(x, p[1]) for x in v["drugs_unbilled"])), None)
-        billed = lines[told["claim_id"]] if told else []
-        sent = [v for v in versions if v["clearinghouse_status"] in ("submitted", "accepted", "paid")]
-        no = next((x["reason"] for x in (told or {}).get("drugs_unbilled", ()) if _about(x, p[1])), None) or next((x["said"] for v in spoke if not told for x in v["to_do"] if x.get("said")), None)
-        opened = [x for x in live["to_do"] if x["kind"] == "drug" and _about(x, p[1]) and not x.get("first")]
-        whole = {tuple(sorted(x["drug"])): sum(y["units"] for y in billed if sorted(y["drug"]) == sorted(x["drug"])) for x in billed}
-        gone = [t for x in billed for i in x["drug"] if (t := chart.get(i, {"removed_at": True, "removed_reason": None}))["removed_at"]]
-        day, because = f"{live['dos']:%m/%d/%Y}", lambda x: f": \u201c{x[:160]}\u201d" if x else ""
-        why = "; ".join([x for x in (
-            no and f"on {day} it was not billed{because(no)}",
-            live["frequency_code"] == "8" and f"the claim of {day} was taken back{because(live['correction_reason'])}",
-            live["closed_at"] and f"the claim of {day} was closed{because(live['closed_reason'])}",
-            live not in spoke and f"the claim of {day} changed since, this injection is not on it any more{because(live['correction_reason'])}",
-            live not in sent and any(v["clearinghouse_status"] in ("rejected", "denied", "error") for v in versions if lines[v["claim_id"]]) and f"the claim of {day} was refused",
-            gone and f"the injection of {day} was taken off the chart{because(gone[0]['removed_reason'])}",
-            not gone and any(x.get("basis") != _basis(live["later"], [chart[i] for i in x["drug"]]) for x in billed) and f"the chart or the note of {day} changed since",
-            any(n != p[3] * len(ids) for ids, n in whole.items()) and f"on {day} another amount than the whole dose was billed",
-            opened and f"how this drug is billed on {day} is still open") if x])
-        if why:
-            mark = hashlib.md5(json.dumps([str(eid), why, live["later"], sorted([i, t["drug"], t["lot"], t["note"], str(t["removed_at"])] for i, t in chart.items() if t["encounter_id"] == eid)]).encode()).hexdigest()[:12]
-            against += [(why, mark)] if mark not in seen else []
+        live, day = versions[0], f"{versions[0]['dos']:%m/%d/%Y}"
+        versions = [v for v in versions if v["claim_id"]]
+        why, billed = [], []
+        if any(_drugs(v, about) for v in versions):                      # else another drug, no injection, or from before drugs were billed
+            told = next((v for v in versions if any("reason" in x or "code" in x for x in _drugs(v, about))), None)
+            billed = [x for x in _drugs(told, about) if "code" in x] if told else []
+            rows = [t for t in chart if t["encounter_id"] == eid or t["encounter_id"] is None and t["done_on"] == live["dos"]]
+            here, off = {t["id"]: t for t in rows if not t["removed_at"]}, _off(rows)
+            gone, fresh = [i for x in billed for i in x["drug"] if i not in here], bool(billed)
+            fresh = fresh and not gone and all(x.get("basis") == _basis(live["later"], [here[i] for i in x["drug"]], off) for x in billed)
+            sent = [v for v in versions if v["clearinghouse_status"] in ("submitted", "accepted", "paid")]
+            # what was said since a person last put the drug on this visit's claim
+            asked = next((i for i, v in enumerate(versions) if any(x.get("by") and "code" in x for x in _drugs(v, about))), len(versions) - 1)
+            why += [f"on {day} it was not billed{_because(x)}" for v in versions[:asked + 1] for d in _drugs(v, about) for x in ([d["reason"]] if "reason" in d else _said(d))]
+            for i, v in enumerate(versions[:asked + 1]):
+                if over := _ended(v, versions[i + 1] if i < asked else None, about):
+                    why.append(f"the claim of {day} {over[0]}{_because(over[1])}")
+            if live not in sent and any(v["clearinghouse_status"] in ("rejected", "denied", "error") and any("code" in x for x in _drugs(v, about)) for v in versions):
+                why.append(f"the claim of {day} was refused")
+            if not fresh:
+                why += [f"the injection of {day} was taken off the chart{_because(t['removed_reason'])}" for t in rows if t["removed_at"] and (t["id"] in gone or _about(t, p[1]))]
+            if billed and not fresh and not gone:
+                why.append(f"the chart or the note of {day} changed since")
+            whole = Counter()
+            for x in billed:
+                whole[x["code"], tuple(sorted(x["drug"]))] += x["units"]
+            if any(c == p[2] and n != p[3] * len(ids) for (c, ids), n in whole.items()):
+                why.append(f"on {day} another amount than the whole dose was billed")
+            if any("why" in x and not x.get("first") for x in _drugs(live, about)):
+                why.append(f"how this drug is billed on {day} is still open")
+            yes |= not why and live["payer_id"] in (None, payer) and any(x["code"] == p[2] and x.get("by") and x.get("payer") == payer for x in billed) \
+                and any(v["payer_id"] == payer and any(x.get("code") == p[2] for x in _drugs(v, about)) for v in sent)
+            answered = fresh and any(x.get("by") for x in billed)
         else:
-            yes |= any(x.get("by") for x in billed) and live["payer_id"] in (None, payer) and any(v["payer_id"] == payer and lines[v["claim_id"]] for v in sent)
-        seen |= {m for of in lines.values() for x in of for m in x.get("past") or []}
+            rows, answered = [], False
+        # whoever said yes to that day's drug read that day's note; what it says about the days to come still counts
+        why += [f"the note of {day} says{_because(x)}" for x in drug_words.supply(live["notes"] or [], lambda x: p[1] in _molecules(x) or not _molecules(x)) if not answered or drug_words.AHEAD.search(x)]
+        if why := list(dict.fromkeys(why)):
+            mark = hashlib.md5(json.dumps([str(eid), why, live["later"], sorted([t["drug"] or "", "" if _plain_lot(t["lot"]) else t["lot"], t["note"] or "", t["removed_reason"] or ""] for t in rows)]).encode()).hexdigest()[:12]
+            against += [("; ".join(why), mark)] if mark not in seen else []
+        seen |= {m for v in versions for x in _drugs(v, about) for m in x.get("past") or []}
     if against := against[:3]:
         return f"{'; '.join(x[0] for x in against)}. {ask}", False, [x[1] for x in against]
     return None if yes else (f"the first {p[0]} of this patient billed to this insurer. {ask} If yes, the next ones go by themselves", True, [])
+
+
+def _because(reason) -> str:
+    return f": \u201c{reason}\u201d" if reason else ""
+
+
+def _said(x) -> list[str]:
+    return x.get("said") if isinstance(x.get("said"), list) else [x["said"]] if x.get("said") else []
 
 
 def _given(conn, encounter_id, services) -> list[dict]:
@@ -220,7 +270,7 @@ def _given(conn, encounter_id, services) -> list[dict]:
     return out
 
 
-def drugs_given(conn, encounter_id, services, payer=None, look_back=True) -> list[dict]:
+def drugs_given(conn, encounter_id, services, payer=None) -> list[dict]:
     """The drugs of this visit's injections, one entry per drug (both eyes together: a claim may name a code once), with the line it makes or why it is asked."""
     rows = [{**t, "product": product(t["drug"]) if t["code"] == "67028" else None} for t in _given(conn, encounter_id, services)]
     if not rows:
@@ -231,14 +281,14 @@ def drugs_given(conn, encounter_id, services, payer=None, look_back=True) -> lis
     for t in rows:
         p = t["product"]
         groups.setdefault((t["amiss"], p[2] if p else (t["code"], _spelled(t["drug"]))), []).append(t)
-    out, later = [], len(_amendments(conn, encounter_id))
+    out, later, off = [], len(_amendments(conn, encounter_id)), _off(_taken_off(conn, encounter_id))
     for ts in groups.values():
         p, eyes = ts[0]["product"], [t["eye"] for t in ts]
         drug = ts[0]["drug"] if p else " / ".join(dict.fromkeys(t["drug"] for t in ts if t["drug"])) or None      # "Avastin / Avastin, sample": both are read before one press bills both
         g = {"drug": [t["id"] for t in ts], "given": drug, "name": ts[0]["name"], "eye": eyes[0] if len(set(eyes)) == 1 else "OU", "count": len(ts), "amiss": ts[0]["amiss"],
              "code": p and p[2], "units": p and p[3] * len(ts), "dose": p and p[4], "line": None, "why": ts[0]["amiss"],
              # what an answer rests on: when any of it changes, the question is asked again
-             "payer": payer, "basis": _basis(later, ts), "past": []}
+             "payer": payer, "basis": _basis(later, ts, off), "past": []}
         if g["why"]:
             pass
         elif not drug:
@@ -250,7 +300,7 @@ def drugs_given(conn, encounter_id, services, payer=None, look_back=True) -> lis
         elif len(set(eyes)) < len(eyes):
             g["why"] = "the same eye was injected twice"
         else:
-            before, unknown, g["past"] = look_back and _new_here(conn, encounter_id, p, payer) or (None, False, [])
+            before, unknown, g["past"] = _new_here(conn, encounter_id, p, payer) or (None, False, [])
             g["why"] = before if not (doubt and unknown) else None
             g["new"] = bool(before) and not doubt                          # only earlier visits speak against it, and those are looked at again next time
             g["told"] = None if unknown else before
@@ -269,8 +319,8 @@ def _spelled(drug) -> str:
 
 
 def _line(g, code, units, modifiers, words, by=None):
-    return {"code": code, "description": words[:200], "modifiers": modifiers, "units": units, "drug": g["drug"], "given": g["given"], "eye": g["eye"], "basis": g["basis"],
-            **({"by": by, "payer": g["payer"], "past": g["past"]} if by else {})}
+    return {"code": code, "description": words[:200], "modifiers": modifiers, "units": units, "drug": g["drug"], "given": g["given"], "eye": g["eye"], "basis": g["basis"], "payer": g["payer"],
+            **({"by": by, "past": g["past"]} if by else {})}
 
 
 def _holds(x, g) -> bool:
@@ -298,12 +348,16 @@ def settle(conn, c, dos) -> dict:
     lines, unbilled, to_do = [dict(x) for x in services], [], []
     groups = drugs_given(conn, c["encounter_id"], services, c.get("payer_id"))
     now = [sorted(g["drug"]) for g in groups]
-    # What a person ever answered at this visit, on this claim or an earlier version, and every drug on a version that was closed or taken back. If it was about other injections
-    # than now, or is not on this claim any more (a treatment was taken off, another insurer), nothing is billed by itself: "free sample" must not turn into a bill because the chart changed.
-    before = [c, *(conn.execute("SELECT cpt_codes, drugs_unbilled, to_do, frequency_code = '8' OR closed_at IS NOT NULL AS off, CASE WHEN closed_at IS NOT NULL THEN closed_reason WHEN frequency_code = '8' THEN correction_reason END AS ended FROM billing_claims WHERE encounter_id = %s "
-                                "ORDER BY created_at DESC", (c["encounter_id"],)).fetchall() if groups else [])]
-    told = [sorted(x["drug"]) for v in before for x in [*(x for x in v["cpt_codes"] if "drug" in x and (x.get("by") or v.get("off"))), *v["drugs_unbilled"], *(x for x in v.get("to_do") or [] if x.get("again"))]]
-    said = next((x for v in before for x in [*(x.get("reason") or x.get("said") for x in [*v["drugs_unbilled"], *(v.get("to_do") or [])]), v.get("ended") if any("drug" in x for x in v["cpt_codes"]) else None] if x), None)
+    # What a person ever answered at this visit, on this claim or an earlier version, and every drug on a version that was closed, taken back or corrected without it. If it was about other
+    # injections than now, or is not on this claim any more (a treatment was taken off, another insurer), nothing is billed by itself: "free sample" must not turn into a bill because the chart changed.
+    before = conn.execute("SELECT * FROM billing_claims WHERE encounter_id = %s ORDER BY created_at DESC", (c["encounter_id"],)).fetchall() if groups else []
+    told, said = [sorted(x["drug"]) for x in _answers(c)], [(x["given"], y) for x in _drugs(c) for y in ([x["reason"]] if "reason" in x else _said(x))]
+    for i, v in enumerate(before):
+        told += [sorted(x["drug"]) for x in _answers(v)]
+        said += [(x["given"], y) for x in _drugs(v) for y in ([x["reason"]] if "reason" in x else _said(x))]
+        if over := _ended(v, before[i + 1] if i + 1 < len(before) else None):
+            told += [sorted(x["drug"]) for x in _drugs(v) or _drugs(before[i + 1])]
+            said.append((None, over[1]))
     stale = any(x not in now for x in told)
     for g in groups:
         answered, not_ours = [x for x in c["cpt_codes"] if "drug" in x and x.get("by") and _holds(x, g)], [x for x in c["drugs_unbilled"] if _holds(x, g)]
@@ -315,10 +369,12 @@ def settle(conn, c, dos) -> dict:
             lines.append(g["line"])
         else:
             again = stale or sorted(g["drug"]) in told                   # remembered until a person answers, whatever else happens to the claim
-            then = f". Then it was: \u201c{said[:160]}\u201d" if again and said else ""
+            mine = [y for x, y in said if y and not ((a := _molecules(x)) and (b := _molecules(g["given"])) and not a & b)] if again else []      # not what was said of the other eye's drug
+            mine = list(dict.fromkeys(mine))[:3]
+            then = f". Then it was: {_quoted(mine)}" if mine else ""
             why = {"why": "it was answered before, but the claim, the treatments or the insurer changed since: say it again" + then + (f". Also: {g['told']}" if g.get("told") else "")
                    if again and (g["line"] or g.get("new")) else f"{g['why']}{then and '. It was answered before, but that has changed since'}{then}"}
-            to_do.append({"kind": "drug", **{k: g[k] for k in ("drug", "given", "name", "eye", "why")}, **why, **({"again": True, **({"said": said} if said else {})} if again else {"first": True} if g.get("new") else {})})
+            to_do.append({"kind": "drug", **{k: g[k] for k in ("drug", "given", "name", "eye", "why")}, **why, **({"again": True, **({"said": mine} if mine else {})} if again else {"first": True} if g.get("new") else {})})
     fees = prices(conn, dos)
     for x in lines:
         x["charge"] = None if (fee := fees.get(x["code"])) is None else float(fee * x.get("units", 1) * (2 if "50" in x["modifiers"] else 1))   # -50: one line for both eyes
@@ -326,6 +382,11 @@ def settle(conn, c, dos) -> dict:
     to_do = [{"kind": "price", "code": k, "words": words(k) or x["description"]} for k, x in missing.items()] + to_do
     return {"cpt_codes": lines, "modifiers": sorted({m for x in lines for m in x["modifiers"]}), "drugs_unbilled": unbilled, "to_do": to_do,
             "total_charges": sum((Decimal(str(x["charge"])) for x in lines if x["charge"] is not None), Decimal(0))}
+
+
+def _answers(c) -> list[dict]:
+    """What a person decided on this claim about a drug, or has to decide again."""
+    return [x for x in _drugs(c) if x.get("by") or "reason" in x or x.get("again")]
 
 
 def refresh(conn, claim_id) -> dict | None:
@@ -387,7 +448,7 @@ def changed_since_sent(conn, c) -> bool:
         return False
     told = [x for x in [*c["cpt_codes"], *c["drugs_unbilled"]] if "drug" in x]
     if told:
-        groups = {tuple(sorted(g["drug"])): g for g in drugs_given(conn, c["encounter_id"], [x for x in c["cpt_codes"] if "drug" not in x], c["payer_id"], look_back=False)}
+        groups = {tuple(sorted(g["drug"])): g for g in drugs_given(conn, c["encounter_id"], [x for x in c["cpt_codes"] if "drug" not in x], c["payer_id"])}
         if {tuple(sorted(x["drug"])) for x in told} != set(groups):
             return True
         for x in told:
@@ -559,21 +620,27 @@ def answer_drug(claim_id: UUID, body: DrugIn, user=Depends(auth.require_role("bi
                  (Jsonb(new["cpt_codes"]), Jsonb(new["modifiers"]), new["total_charges"], Jsonb(new["drugs_unbilled"]), Jsonb(new["to_do"]), claim_id))
     ask_admin(conn, new["to_do"])
     asked_enough(conn, user, "no waiting claim needs it any more")
-    if body.not_billed and g["given"]:
-        _doubtful_since(conn, c, g, body.not_billed)
+    if body.not_billed:
+        doubtful_since(conn, c["encounter_id"], [g], body.not_billed)
     audit.event(conn, "AMEND", "billing_claims", claim_id, {"drug": body.code or "not billed", "units": body.units, "wasted": body.wasted})
     return {**c, **new}
 
 
-def _doubtful_since(conn, c, g, reason):
-    """A person says that this drug was not the clinic's. Later claims that already left with it by themselves rest on the opposite: the biller looks at each."""
+def doubtful_since(conn, encounter_id, drugs, reason):
+    """A person says that this visit's drug was not the clinic's, or ends its billing. Later claims that already left with that drug by themselves rest on the opposite: the biller looks at each."""
     for v in conn.execute("SELECT b.encounter_id, b.cpt_codes, e.patient_id, e.date_of_service AS dos, now.date_of_service AS then FROM encounters now JOIN encounters e USING (patient_id, clinic_id) JOIN billing_claims b ON b.encounter_id = e.encounter_id "
                           "WHERE now.encounter_id = %s AND e.encounter_id <> now.encounter_id AND e.date_of_service >= now.date_of_service AND b.superseded_at IS NULL AND b.closed_at IS NULL AND b.frequency_code <> '8' "
                           "AND b.clearinghouse_status NOT IN ('review', 'rejected', 'error') AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.encounter_id = e.encounter_id AND t.status = 'open' AND t.title = %s)",
-                          (c["encounter_id"], NOT_OURS)).fetchall():
-        if any("drug" in x and not x.get("by") and MOLECULE.get(x["code"]) in _molecules(g["given"]) for x in v["cpt_codes"]):
+                          (encounter_id, NOT_OURS)).fetchall():
+        if line := next((x for x in v["cpt_codes"] if "drug" in x and not x.get("by") and any(_about({**d, "reason": reason}, MOLECULE.get(x["code"])) for d in drugs)), None):
             _task(conn, v["patient_id"], v["encounter_id"], "claim-review", NOT_OURS, None, "biller",
-                  detail=f"The claim of {v['dos']} billed {g['given']} by itself, because the clinic had paid for it before. Of {v['then']} it is now said: \u201c{reason[:300]}\u201d. If that holds for {v['dos']} too, correct that claim or take it back.")
+                  detail=f"The claim of {v['dos']} billed {line['given']} by itself, because the clinic had paid for it before. Of {v['then']} it is now said: \u201c{reason[:500]}\u201d. If that holds for {v['dos']} too, correct that claim or take it back.")
+
+
+def ended(conn, claim, older=None):
+    """The billing of a visit was closed, taken back or corrected without its injection: what was said then may hold for later claims too."""
+    if over := _ended(claim, older):
+        doubtful_since(conn, claim["encounter_id"], _drugs(claim) or _drugs(older), over[1])
 
 
 def _asked(g) -> str:

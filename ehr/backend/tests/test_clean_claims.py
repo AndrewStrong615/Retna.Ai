@@ -1160,4 +1160,4 @@ def test_dictations_of_injection_days():
         p = charges.product(drug)
         return drug_words.doubt([text], [x for x in (p[4], charges.VOLUME.get(p[2], "0.05 ml")) if x] if p else [], [drug])
     assert [x for x in said["ask"] if not asked(*x)] == [] and [(x, q) for x in said["fine"] if (q := asked(*x))] == []
-    assert len(said["ask"]) >= 300 and len(said["fine"]) >= 190                                                # these may only grow
+    assert len(said["ask"]) >= 430 and len(said["fine"]) >= 300                                                # these may only grow

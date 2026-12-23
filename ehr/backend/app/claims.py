@@ -367,6 +367,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
          "7" if ref else "1", ref, body.prior_auth_number, payer, member,
          next((p for p, x in insurers.items() if x["on_chart"]), None))).fetchone()
     charges.ask_admin(conn, new_bill["to_do"])
+    charges.ended(conn, new, old)
     close_tasks(conn, user, old["encounter_id"], "claim corrected")
     _task(conn, old["patient_id"], old["encounter_id"], "claim-review", "Approve corrected claim", None, "biller",
           detail="A corrected claim is ready. It is sent only after it is approved on the Claims page.")
@@ -419,6 +420,7 @@ def void_claim(claim_id: UUID, body: VoidIn, user=Depends(auth.require_role("bil
     close_tasks(conn, user, old["encounter_id"], "claim is being taken back", keep=LATE_ANSWER)   # a second payment, if any, is still to be sorted out
     _task(conn, old["patient_id"], old["encounter_id"], "claim-review", "Approve taking back a paid claim", None, "biller",
           detail="It is sent only after it is approved on the Claims page.")
+    charges.ended(conn, new)
     audit.event(conn, "AMEND", "billing_claims", new["claim_id"], {"replaces": str(claim_id), "from": old["clearinghouse_status"], "frequency": "8"})
     return new
 
@@ -516,6 +518,7 @@ def close_claim(claim_id: UUID, body: CloseIn, user=Depends(auth.require_role("b
               f"{f', sent {old["sent"]},' if old['sent'] else ''} was never answered. If the payer has it, post the answer from the claim's "
               "History (Claims page, Closed). If not, and it should still be billed, correct the closed claim.")
     audit.event(conn, "AMEND", "billing_claims", claim_id, {"closed": True, "from": c["clearinghouse_status"]})
+    charges.ended(conn, c)
     return c
 
 

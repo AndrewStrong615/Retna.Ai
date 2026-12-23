@@ -31,7 +31,8 @@ LOOKED_AT = re.compile(
     r"|\bset aside\b|\bput aside\b|\bused up\b|\bremained\b|\bran back\b|\bgot in\b|\bpulled away\b|\bfor the two of\b|\bboth sisters\b|\btest(?:s|ed|ing)? it against\b"
     # that it was not given today after all
     r"|\bnot (?:performed|done|given|carried out)\b|\bnothing was done\b|\bchanged (?:her|his|their|my|our) minds?\b|\brefused\b|\bthink about it\b|\bleft it alone\b|\bheld off\b|\blet['\u2019]?s wait\b|\bpostpon\w+|\bput off\b|\bskip(?:ped|ping)? (?:it|today|this)\b|\b(?:was|were) given on\b"
-    r"|\bwent in\b|\bthe rest (?:was|went|of it|of the (?:drug|dose|vial|syringe))|\babort\w*|\babandon\w*|\bincomplete\b", _I)
+    r"|\boffice (?:this morning|yesterday|earlier)\b|\bgo through with\b|\bnever finished\b|\bget one\b|\bdemo\b|\bloaner\b|\bcoordinator\b|\bfilled (?:at|by|through|with)\b|\bjumped\b|\blost (?:most|some|half|part|all|a |the |it)|\bhalf in\b|\bother half\b|\bstocks?\b|\badministering\b|\bmedicaid (?:sent|dropped|supplies|supplied)"
+    r"|\bdropped (?:it|this|them) off\b|\bours\b|\bourselves\b|\bto buy\b|\bwe buy\b|\b(?:last|this past) (?:week|month) (?:with|at|by)\b|\bwent in\b|\bthe rest (?:was|went|of it|of the (?:drug|dose|vial|syringe))|\babort\w*|\babandon\w*|\bincomplete\b", _I)
 
 # Asked about whatever else the sentence says: whose drug it was, or where and when it was given. Harmless words can say that.
 ALWAYS = re.compile(rf"\bus(?:ed|ing) (?:the |her |his |their )*(?:own |patient'?s? |other |last )|\bus(?:ed|ing) (?:her|his|their) (?:{_NAMES}|drug|medic\w+|vial|syringe)|(?:drug|medication|medicine|{_NAMES}) (?:was |is |were )?with (?:her|him|them|the patient|patient)\b"
@@ -39,7 +40,14 @@ ALWAYS = re.compile(rf"\bus(?:ed|ing) (?:the |her |his |their )*(?:own |patient'
                     rf"|\b(?:hospital|insurance)(?:'s)? (?:{_NAMES})|(?:{_NAMES}) (?:of another|(?:by|through|via) (?:her |his |the |their )?(?:medical |health )?(?:insurance|hospital))\b"
                     rf"|\b(?:yesterday|days? ago)\b|\b(?:patient|she|he) (?:did|does|could|would) not (?:have|get|receive|tolerate|want)\b"
                     rf"|\bnot (?:performed|given|carried out)\b|\bnothing was done\b|\bchanged (?:her|his|their|my|our) minds?\b|\brefused\b|\bthink about it\b|\bwas to be (?:given|injected|done)\b|\b(?:was|were) given on\b"
-                    rf"|\bobtained via\b|\bat another\b|\bgiven to (?:the|her|his) (?!right|left|eye|other)", _I)
+                rf"|\b(?:in|at) (?:dr\.? )?\w+(?:'s)? (?:office|clinic) (?:this|last|on|before|earlier)\b|\b(?:last|this past) (?:week|month) (?:with|at|by)\b|\bobtained via\b|\bat another\b|\bgiven to (?:the|her|his) (?!right|left|eye|other)", _I)
+# Read in the notes of OTHER visits: who supplies the drug from now on may be said at a check-up (charges._new_here). It only ever adds a question.
+_SUPPLY = (r"pharmac(?:y|ies|ist)|samples?|ship(?:s|ped|ping|ment)?|mail(?:s|ed)?|suppl(?:y|ies|ied)|assistance|foundation|manufacturer|donat(?:ed|ion|es)|enrolled|sponsors?|"
+           r"buy(?:s|ing)?|bought|pay(?:s|ing)?|paid|brings?|brought|deliver(?:s|ed|y)|white[- ]bag\w*|brown[- ]bag\w*|free|replacement|program|loaner|accredo|caremark|optum")
+SUPPLY_SQL = rf"\y(?:{_SUPPLY})\y"
+_SUPPLIED = re.compile(rf"\b(?:{_SUPPLY})\b", _I)
+_DRUG = re.compile(rf"{_NAMES}|\binjections?\b|\bshots?\b|\bdrug\b", _I)
+AHEAD = re.compile(r"\b(?:next|from (?:now|then|here|today|this)|going forward|future|starting|start(?:s|ing)? (?:with|in)|will|until|always|all (?:her|his|their|the)|every|each|after (?:this|today)|henceforth|hereafter|the others?|from \w+ on)\b|'ll\b", _I)
 _N = r"(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|sixteen|a|the|first|second|third|fourth|fifth|sixth|next|last|past)"
 _THING = r"(?:drug|medication|vabysmo|eylea|faricimab|aflibercept|needle|vial|syringe|it)"
 # Harmless as a whole, although a word in it would not be: each is taken out before the words are looked at.
@@ -68,7 +76,7 @@ OK = [re.compile(p, _I) for p in (
     r"\bno (?:trouble|problems at all|new complaints)\b", r"\b(?:hardly|barely) felt it\b", r"\bhold(?=(?:ing)? (?:at|steady at) (?:every )?\d)", rf"\bnumber {_N}\b|\bnumber (?:1[0-9]|thirteen|fourteen|fifteen|seventeen|eighteen|nineteen|twenty)\b", rf"\bafter {_N} (?:shots|injections)\b",
     r"\bpressures? (?:was |were |is |of )?\d{1,2} and \d{1,2}\b", r"\b(?:pressure )?held with a cotton tip\b", r"\bpressure (?:spiked|rose|went up) to \d{1,2}\b", r"\bdown to \d{1,2}\b", r"\binjection only(?= visit\b| right eye\b| left eye\b)", r"\bkeep it dry\b",
     r"\b(?:performed |given |injected |done )?by me\b", r"\bor two\b(?=[.,;]?$)", r"\bstretch the (?:injections|interval) out\b", r"\bin a row\b", r"\ba little\b(?=,|\.| sore| red| pain| scratch)", r"\bmedically necessary\b", r"\bdoing (?:great|well|fine|better)\b", r"\bso far\b", r"\bkeep going\b",
-    r"\bfilter needle\b", r"\b(?:st|it|sn|in) quadrant\b", r"\bwould not go away\b", r"\b(?:height|thickness)(?: was)? \d{2,3}(?: microns| um)?\b", r"\bversus\b", r"\b(?:patient|pt|she|he)(?: was| is)? brought in by (?:her|his) (?:daughter|son|wife|husband|sister|brother|mother|father|family|caregiver)\b", r"\bpreservative[- ]free\b")]
+    r"\bfilter needle\b", r"\b(?:st|it|sn|in) quadrant\b", r"\bwould not go away\b", r"\b(?:height|thickness)(?: was)? \d{2,3}(?: microns| um)?\b", r"\bversus\b", r"\b(?:patient|pt|she|he)(?: was| is)? brought in by (?:her|his) (?:daughter|son|wife|husband|sister|brother|mother|father|family|caregiver)\b", r"\bpreservative[- ]free\b", r"\bper (?:the )?(?:protocol of )?treat[- ]and[- ]extend(?: protocol)?\b", r"\bhand motions?\b")]
 
 PLAIN = frozenset("""
 a about above acetate active activity acuity add added advanced after afternoon afterward afterwards again agent agents agreed agrees air akten all allergies allergy also alternatives am amd amsler an and anesthesia anesthetic
@@ -104,7 +112,7 @@ treatments triamcinolone tuesday tx tylenol type ulcer unchanged uncomplicated u
 visit visits visual vitamins vitrectomy vitreous vmt walked walking wants warfarin warning was wave waves we we'll wednesday week weekly weeks well were wet wet-amd when wife wiggle will wiped wish wishes wishing with without
 worse worsened worsening worsens would written year years yesterday yet you your
 using went observed drawn slowly removed position o'clock dosing doses exp valid small swab cotton initiated instilled inspected midvitreous restart restarted restarting stretch
-administered ahead bleed burned burning cavity dilate dilation enlarging evening five great helping hold pleasant quick quickly easy easily read reassured scratchiness shorten shortened shortening six slowly svoa tiny tip tired woman man lady gentleman writing fourth fifth tenth gauge filter shot shots medications
+administered ahead bleed burned burning cavity dilate dilation enlarging evening five great helping hold pleasant quick quickly easy easily read reassured scratchiness shorten shortened shortening six slowly svoa tiny tip tired woman man lady gentleman writing fourth fifth tenth gauge filter shot shots medications comes nicely uneventful uneventfully numbed underwent pre-injection preinjection
 """.split())
 
 _WORD = re.compile(r"[^\W_]+(?:['\u2019-][^\W_]+)*|[^\s\w.,;:()\"“”'’!/&+-]")
@@ -146,6 +154,12 @@ def doubt(texts, labels=(), given=()) -> str | None:
                 if ALWAYS.search(said) and LOOKED_AT.search(said) or _another(said, given) or LOOKED_AT.search(said) and not _harmless(said, amounts):
                     return said
     return None
+
+
+def supply(texts, about) -> list[str]:
+    """The sentences that speak both of this drug (`about`) and of somebody who supplies or pays."""
+    return [said for text in _strings(list(texts)) for line in text.splitlines() for a, b in sr.sentences(line)
+            if _SUPPLIED.search(re.sub(r"\b(?:pain[- ]free|free of)\b", " ", said := line[a:b].strip(), flags=_I)) and _DRUG.search(said) and about(said)]
 
 
 def _harmless(said, amounts) -> bool:
