@@ -4,7 +4,7 @@
 // 2. lib/encounter/model.ts addDictated: an eye is filled in only when the words name exactly one.
 import assert from "node:assert/strict";
 import { WhisperTranscriber } from "../lib/ambient/transcriber.ts";
-import { addDictated, addLabel, addWays, dropDiagnosis, newerChart, planEnough } from "../lib/encounter/model.ts";
+import { addDictated, addLabel, addWays, asksEye, dropDiagnosis, newerChart, planEnough } from "../lib/encounter/model.ts";
 
 let mic, tick, worker, answer = () => "";
 globalThis.window = { setInterval: (f) => { tick = f; return 1; } };
@@ -84,8 +84,8 @@ const tests = {
     const item = (said, what = "a prescription") => [{ findings: { plan_text: "Observe." }, orders: [], medications: [], follow_up: null },
       { kind: "uncertain", field: "medications[timolol]", code: "not_in_draft", message: `Timolol: ${what} was dictated (${said}) but is not in the draft` }];
     const add = (...a) => addDictated(...item(...a)), label = (...a) => addLabel(...item(...a));
-    assert.equal(label('"Start timolol twice a day in the left eye."'), "Prescribe timolol, left eye");
-    assert.equal(label('"Start timolol twice a day."'), "Prescribe timolol, no eye given");
+    assert.equal(label('"Start timolol twice a day in the left eye."'), "Prescribe timolol, left eye: “Start timolol twice a day in the left eye.”");
+    assert.equal(label('"Start timolol twice a day."'), "Prescribe timolol, no eye given: “Start timolol twice a day.”");
     assert.equal(label('"Stop timolol."', "a stopped medication"), "Add to plan text only");
     assert.equal(label('"Switch timolol to brimonidine twice a day."', "a medication"), "Add to plan text only");
     let n = add('"Start timolol twice a day in the left eye."');
@@ -95,6 +95,44 @@ const tests = {
     for (const x of [add('"Stop timolol."', "a stopped medication"), add('"Switch timolol to brimonidine twice a day."', "a medication")]) {
       assert.equal(x.medications.length, 0); assert.match(x.findings.plan_text, /^Observe; .*timolol/);
     }
+  },
+  "a drug the server read: one button prescribes exactly the line it shows, the other files plan text, and an eye that was not said is asked for"() {
+    const note = (plan_text = "") => ({ findings: { plan_text }, orders: [], medications: [], follow_up: null, billing: { procedures: [], icd10_codes: [], diagnostics: [], visit_code: {} } });
+    const it = (said, rx, own) => ({ kind: "uncertain", field: "medications[x]", code: "not_in_draft", message: `X: a medication was dictated ("${said}") but is not in the draft`, rx: rx && [{ words: "", keeps: false, oral: false, also: "", ...rx }], own: [{ words: said, eye: "NA", also: "", ...own }] });
+    const labels = (...a) => addWays(...a).map((w) => w.label);
+    const moxi = it("Moxifloxacin every hour right eye around the clock.", { name: "moxifloxacin", eye: "OD", sig: "every hour around the clock" });
+    assert.deepEqual(labels(note(), moxi), ["Prescribe moxifloxacin, right eye: every hour around the clock", "Add to plan text only"]);
+    assert.deepEqual(addWays(note(), moxi)[0].note, { ...note(), medications: [{ name: "moxifloxacin", eye: "OD", sig: "every hour around the clock" }] });
+    assert.deepEqual(addWays(note(), moxi)[1].note, note("Moxifloxacin every hour right eye around the clock."));
+    assert.equal(asksEye(moxi), false);
+    // the plan holds the words already: prescribe them, or keep them as text
+    assert.deepEqual([labels(note("Moxifloxacin every hour right eye around the clock."), moxi), planEnough(note("Moxifloxacin every hour right eye around the clock."), moxi)], [["Prescribe moxifloxacin, right eye: every hour around the clock"], true]);
+    // no eye said: Right / Left / Both on the card; the label and the line follow the pick; a tablet has no eye
+    const pred = it("Prednisolone four times a day.", { name: "prednisolone", eye: "NA", sig: "four times a day" });
+    assert.equal(asksEye(pred), true); assert.equal(labels(note(), pred)[0], "Prescribe prednisolone, no eye given: four times a day");
+    assert.equal(labels(note(), pred, "", "OS")[0], "Prescribe prednisolone, left eye: four times a day"); assert.equal(addWays(note(), pred, "", "OS")[0].note.medications[0].eye, "OS");
+    const doxy = it("Doxycycline 100 mg twice a day.", { name: "doxycycline 100 mg", eye: "NA", sig: "twice a day", oral: true });
+    assert.equal(asksEye(doxy), false); assert.equal(labels(note(), doxy, "", "OS")[0], "Prescribe doxycycline 100 mg: twice a day");
+    // advice of the same sentence that nobody else asks about goes into the plan with either press, once, and the button says so
+    const tears = it("Artificial tears four times a day both eyes, warm compresses twice a day.", { name: "artificial tears", eye: "OU", sig: "four times a day", also: "warm compresses twice a day" });
+    const [a, b] = addWays(note("Observe."), tears);
+    assert.equal(a.label, "Prescribe artificial tears, both eyes: four times a day · in the plan: “warm compresses twice a day”"); assert.equal(a.note.findings.plan_text, "Observe; warm compresses twice a day.");
+    assert.deepEqual([b.label, b.note.findings.plan_text], ["Add to plan text only", "Observe; Artificial tears four times a day both eyes, warm compresses twice a day."]);
+    assert.equal(labels(note("Artificial tears four times a day both eyes, warm compresses twice a day."), tears)[0], "Prescribe artificial tears, both eyes: four times a day");
+    // speech without full stops: only the item's own words
+    const long = it("She had an episode in the right eye, cornea OS clear, assessment, uveitis, plan, cyclopentolate twice a day left eye, labs.", undefined, { words: "cyclopentolate twice a day left eye", eye: "OS" });
+    assert.deepEqual([labels(note(), long), addWays(note(), long)[0].note.findings.plan_text], [["Add to plan text only"], "cyclopentolate twice a day left eye"]);
+    const labs = { ...long, field: "orders[blood tests]", own: [{ words: "labs", eye: "NA" }] };
+    assert.deepEqual(addDictated(note(), labs).orders, [{ kind: "test", title: "labs", eye: "NA" }]);
+  },
+  "a treatment beside another one: the eye in its own words, unless something behind it may correct it"() {
+    const said = "Panretinal laser completed in the left eye today, 800 spots, and Avastin injected in the right eye, both tolerated well.";
+    const n = { findings: {}, orders: [], medications: [], billing: { procedures: [] } }, i = { kind: "uncertain", field: "procedures[intravitreal injection]", code: "not_in_draft", message: `X: a procedure was dictated ("${said}") but is not in the draft`, own: [{ words: "Avastin injected in the right eye, both tolerated well.", eye: "OD" }] };
+    assert.equal(asksEye(i), false); assert.ok(addWays(n, i, said).some((w) => w.label === "Intravitreal injection done today, right eye"));
+    for (const after of [" Correction, left eye.", " Sorry, the other eye.", " Left eye."]) assert.equal(asksEye(i, said + after), true, after);
+    assert.equal(asksEye({ ...i, own: undefined }, said), true);
+    assert.equal(asksEye({ ...i, message: i.message.replace("800 spots", "sorry, right eye") }, said), true);
+    const [w] = addWays(n, { ...i, own: undefined }, said, "OS"); assert.match(w.label, /left eye$/);
   },
   "a treatment the draft missed: done today or still to be done, each button says exactly what it files"() {
     const note = (over = {}) => ({ findings: { plan_text: "" }, orders: [], medications: [], follow_up: null, billing: { visit_code: {}, procedures: [], diagnostics: [], icd10_codes: [] }, ...over });

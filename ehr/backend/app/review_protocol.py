@@ -22,7 +22,7 @@ lists come from signing.py, alerts from cds.alerts. This file only identifies, b
 import hashlib
 import json
 
-from . import coverage, said_findings, scribe, signing
+from . import coverage, own_words, said_findings, scribe, signing
 
 EXAM_FIELDS = set(scribe.Exam.model_fields)
 
@@ -33,9 +33,9 @@ def _h(*parts, n=16) -> str:
 
 def evaluate(*, encounter_id, source_version: int, working_revision: int | None, ai: scribe.ScribeResult, masked: str,
              on_file: dict, findings: scribe.Exam, billing: scribe.Billing, orders, medications, follow_up,
-             stops: list[dict], acks: list[tuple[str, str]], legacy_ids=(), carried=()) -> dict:
+             stops: list[dict], acks: list[tuple[str, str]], legacy_ids=(), carried=(), on_list=()) -> dict:
     """Review the exact submitted note. acks: [(item_id, fingerprint)] confirmations to judge. legacy_ids: bare ids
-    from the old protocol (only passed when the caller allows them). Returns
+    from the old protocol (only passed when the caller allows them). on_list: the patient's active medication rows. Returns
       items      every current item, structured (see `public`)
       open       the blocking items nothing valid confirms
       accepted   {item_id: how} confirmations that count
@@ -53,6 +53,7 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         r0 = signing.review_final(ai, findings, masked, on_file, [])
     fdict = findings.model_dump()
     codes = {}   # item id -> machine name of the discrepancy ("not_in_draft"), so a screen can word its button for it
+    said = coverage.physician_words(masked)
     raw = []   # (id, kind, field, message, content, category, tech)
     for i in r0["items"]:
         field = i["field"]
@@ -80,8 +81,12 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         n = used[row[0]] = used.get(row[0], 0) + 1
         uniq.append(row if n == 1 else (f"{row[0]}~{n}", *row[1:]))
     raw = uniq
-    items = []
+    items, held = [], []      # held: "continue latanoprost at bedtime both eyes", in the plan and on the patient's list exactly so: nothing to ask
     for item_id, kind, field, message, content, category, tech in raw:
+        more = own_words.extras(field, message, said) if codes.get(item_id) == coverage.CODE and category != "ambient" else {}
+        if own_words.on_the_list(more, on_list, findings.plan_text):
+            held.append(item_id)
+            continue
         blocking = kind in scribe.BLOCKING or kind == "alert" or category == "ambient"
         actions = (["confirm", "correct", "remove"] if kind != "alert" else ["confirm", "remove"]) if blocking else []
         if category == "ambient":
@@ -90,8 +95,9 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
                       "fingerprint": _h(str(encounter_id), source_version, item_id, content, tech, message),
                       "source_draft_version": source_version, "working_revision": working_revision, "category": category,
                       "actions": actions, "code": codes.get(item_id)})
+        items[-1].update(more)        # the item's own words and the line one press may prescribe: no part of the fingerprint (they follow from the message)
         if field == said_findings.FIELD:      # what one press may put into the exam; no part of the fingerprint (it follows from the message)
-            items[-1]["lines"], items[-1]["rest"] = said_findings.lines(coverage.physician_words(masked), findings, said_findings.quoted(message))
+            items[-1]["lines"], items[-1]["rest"] = said_findings.lines(said, findings, said_findings.quoted(message))
     if r0["required"]:
         items.append({"item_id": "required:assessment_text", "kind": "required", "field": "assessment_text",
                       "message": r0["required"][0], "blocking": True, "fingerprint": _h("required", str(encounter_id)),
@@ -116,7 +122,7 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
                 accepted.setdefault(it["item_id"], "legacy-unbound")
     rejected = [x for x in rejected if x["item_id"] not in accepted]
     if sub:
-        r = sub(ai, findings, masked, on_file, list(accepted), medications=medications, orders=orders, billing=billing,
+        r = sub(ai, findings, masked, on_file, [*accepted, *held], medications=medications, orders=orders, billing=billing,
                 follow_up=follow_up)
     else:
         r = signing.review_final(ai, findings, masked, on_file, list(accepted))   # ignores ids it has no item for

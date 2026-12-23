@@ -3,7 +3,8 @@
 // The two scenarios an independent reviewer reproduced are here as permanent regressions, plus the rules that keep a corrected
 // draft from being held back by a stale message.
 import { dueWords } from '../lib/time.ts';
-import { readinessOf, billingRequirements, serverProblemReqs, snapshotOf, RECHECK, reviewInputs } from '../lib/encounter/readiness.ts';
+import { readFileSync } from 'node:fs';
+import { askedSide, LATERAL, readinessOf, billingRequirements, serverProblemReqs, snapshotOf, RECHECK, reviewInputs } from '../lib/encounter/readiness.ts';
 import { doneToday, drugsOpen, drugOffers, drugSaid } from '../lib/encounter/treatments.ts';
 import { carry, changedSince, claimCodes, madeUnder, reworded, saidSince } from '../lib/encounter/model.ts';
 
@@ -212,4 +213,14 @@ check(billingRequirements(billing(Array.from({ length: 13 }, (_, i) => ({ code: 
     check(names('OD', heard, []) === 'Avastin,Vabysmo,Eylea', 'without the sentences: in the order they were named'); }
   check(drugOffers(rows[0], undefined, undefined).length === 0, 'nothing known: nothing offered');
 }
+// A procedure without its side is never "Ready to sign", whether or not a server has said so before; the review's own card about it is not doubled.
+{ const inj = (mods, code = '67028') => ({ code, description: 'x', modifiers: mods }), R = (procs, openReview = []) => readinessOf(base(note(billing(undefined, procs)), { openReview }));
+  const server = JSON.parse(readFileSync(new URL('../../backend/app/coding_data/demo-2026.json', import.meta.url))).lateral_procedures;
+  check(JSON.stringify([...LATERAL].sort()) === JSON.stringify([...server].sort()), 'the screen knows exactly the procedures that need a side on the server');
+  for (const c of LATERAL) check(!R([inj([], c)]).ready && R([inj(['RT'], c)]).ready, `${c}: without a side not ready, with one ready`);
+  check(R([inj([], '65855')]).blockers[0].field === 'procedure:0' && R([inj([], '92134')]).ready, 'the card knows the line; other codes need no side');
+  const ask = { id: 'x', kind: 'laterality', field: 'procedures[67028-]', message: '67028 (an intravitreal injection) has no side; dictated for OS' };
+  check(askedSide(ask.message) === '67028' && askedSide('67028-RT: dictated for OS') === null, 'which item asks for a side');
+  const both = R([inj([])], [ask]); check(!both.ready && both.blockers.length === 1 && both.counts.review === 1, 'one card, not two, while the review asks for the same side');
+  check(R([inj([]), inj([], '66821')], [ask]).blockers.length === 2, 'another procedure without a side keeps its own'); }
 console.log(`ALL OK (readiness unit, ${n} checks)`);

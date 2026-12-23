@@ -19,7 +19,7 @@ import difflib
 import re
 from functools import lru_cache
 
-from . import returns, scribe_review as sr
+from . import own_words, returns, scribe_review as sr
 from .ambient import lexicon as L
 
 CODE = "not_in_draft"
@@ -462,6 +462,11 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     for f, what, words in coverage_more.unfiled(text, orders, filed, asked, billing or result.billing):
         if not any(missing for missing, *_ in out.get(f, [])):
             out[f] = [(True, what, words)]
+    # any drug of the spoken plan that the screen could offer as a prescription, whatever its wording: also one the lists above do not know
+    for f, words in own_words.in_the_plan(text):
+        n = f[f.index("[") + 1:-1]
+        if not any(missing for k in (n, *n.split("-")) for missing, *_ in out.get(f"medications[{k}]", [])) and not own_words.names(n, filed["meds"]) and not own_words.names(n, asked):
+            out[f] = [(True, "a medication", words)]
     title = lambda f: "Follow-up" if f == "follow_up" else (n := f[f.index("[") + 1:-1])[0].upper() + n[1:]  # noqa: E731
     items = []
     for f, said in out.items():

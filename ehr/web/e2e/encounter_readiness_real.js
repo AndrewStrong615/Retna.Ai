@@ -173,18 +173,17 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
   await page.click('#extras > summary').catch(() => {}); await page.waitForSelector('#proc-side-1');
   check(await page.locator('[id^=proc-side-]').count() === 2, 'S6: the draft has two 67028 lines (OD and OS)');
   await page.selectOption('#proc-side-1', ''); await page.locator('#proc-side-1').blur(); await saved(); await page.waitForTimeout(600);
-  // the browser does not know 67028 is lateral until the server says so: the server (final authority) refuses the signature
-  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=sign-rejected]', { timeout: 20000 });
-  await page.waitForTimeout(600); s = await screen();
-  check(status(E6).status !== 'signed' && /67028 needs exactly one of/.test(await page.innerText('[data-testid=sign-rejected]')), 'S6: the server refused: 67028 needs exactly one side');
-  check(notReady(s) && s.reqs.includes('modifier') && /line 2 of 2/.test(s.text), `S6: NOT ready although line 1 (67028-RT) is valid; the requirement names line 2 of 2 ("${s.reason}")`);
+  // the screen knows that 67028 needs a side: it says so at once, on a card with the eyes, and not only after the server refused the signature
+  s = await screen();
+  const which = page.locator('[data-testid=review-item][data-open=true], [data-testid=requirement]', { has: page.getByTestId('eye-pick') });
+  check(notReady(s) && status(E6).status !== 'signed' && await page.locator('[data-testid=review-sign]').isDisabled(), `S6: NOT ready although line 1 (67028-RT) is valid ("${s.reason}")`);
+  check(await which.count() === 1 && /67028.*(has no side|line 2 of 2)/s.test(await which.innerText()) && await which.getByTestId('confirm-item').count() === 0, 'S6: one card asks for the side of the line without one; "Confirm as dictated" is not an answer');
   await page.screenshot({ path: `${SHOTS}/readiness_6_duplicate_procedure_blocked.png` });
   await page.selectOption('#proc-side-0', 'LT'); await page.locator('#proc-side-0').blur(); await saved(); await page.waitForTimeout(600);
   check(notReady(await screen()), 'S6: editing the OTHER (valid) line does not clear it');
   await page.selectOption('#proc-side-0', 'RT'); await saved();
-  await page.click('[data-testid=requirement][data-fix=modifier] [data-testid=open-codes]');
-  check(await page.waitForFunction(() => document.activeElement?.id === 'proc-side-1', null, { timeout: 3000 }).then(() => true).catch(() => false), 'S6: "Choose the side" puts the cursor on line 2\'s side');
-  await page.selectOption('#proc-side-1', 'LT'); await page.locator('#proc-side-1').blur(); await saved(); await page.waitForTimeout(1200);
+  await which.getByTestId('eye-pick').getByRole('button', { name: 'Left' }).click(); await saved(); await page.waitForTimeout(1200);
+  check(await page.inputValue('#proc-side-0') === 'RT' && await page.inputValue('#proc-side-1') === 'LT', 'S6: "Left" on the card gives line 2 its side and leaves line 1 alone');
   check(!(await screen()).ready && await page.locator('[data-testid=review-item][data-open=true]').count() >= 1, 'S6: the server re-opens its review of the changed procedure lines (the physician confirms them again)');
   for (let k = 0; k < 4 && await page.locator('[data-testid=review-item][data-open=true] [data-testid=confirm-item]').count(); k++) { await page.locator('[data-testid=review-item][data-open=true] [data-testid=confirm-item]').first().click(); await saved(); await page.waitForTimeout(700); }
   await ready();

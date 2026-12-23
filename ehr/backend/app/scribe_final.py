@@ -122,7 +122,11 @@ def review_lists(ai, *, medications, orders, billing, follow_up, transcript: str
     out: list[dict] = []
     # medications
     same = _unchanged_meds(medications, ai.medications)
+    named = sr.sides(transcript)
     for i in _fields_unchanged(sr.medication_issues(medications, transcript), same, "medications"):
+        # nobody said the eye of these drops, so the physician picked it: asked again only when the whole visit was about the other eye
+        if i["code"] == "eye_not_dictated" and ({"OD", "OS"} if i["bound"]["eye"] == "OU" else {i["bound"]["eye"]}) <= named:
+            continue
         out.append(_item(i, edited=True))
     # a drafted medication the dictation clearly started that the final list no longer has: information only
     # (a renamed line, e.g. drops -> ointment, is reported by its own item, not as a removal)

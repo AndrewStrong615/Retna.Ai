@@ -102,7 +102,7 @@ def review_state(conn, e, ai_row, content: dict, decisions: list[dict], working_
         masked=masked, on_file=on_file, findings=c.findings, billing=c.billing, orders=c.orders,
         medications=c.medications, follow_up=c.follow_up, stops=stops,
         acks=[(d["item_id"], d["fingerprint"]) for d in decisions if d["decision"] in ("confirm", "correct")],
-        carried=review_protocol.carried(ai_row["content"]))
+        carried=review_protocol.carried(ai_row["content"]), on_list=lists["medications"])
     present = {i["item_id"] for i in rv["items"]}
     out = []
     for d in decisions:
