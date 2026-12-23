@@ -184,7 +184,13 @@ def test_every_doubtful_sentence_is_shown_not_only_the_first(env, h, clinic, fir
     assert not auto(c) and why(c).count(fact[:-1]) == 1
 
 
-@pytest.mark.parametrize("extra", ["Bring her back in six weeks with the Vabysmo.", "Bring her back in six weeks, the study covers the Vabysmo.", "Return in six weeks with the Vabysmo.",
+def test_a_long_sentence_is_shown_whole(env, h, clinic, first_time, tmp_path):
+    pid = proven(env, h, clinic, tmp_path)
+    long = "vabysmo right eye today " + "and the macula looks better than last time " * 20 + "and we used a free sample from the rep"
+    assert why(visit(clinic, h, "Vabysmo", AMD.format("Vabysmo") + " " + long, pid=pid)[2]["claim"]).count("free sample from the rep") == 1
+
+
+@pytest.mark.parametrize("extra", ["Accredo ships it, bring her back in six weeks for the next injection.", "Bring her back in six weeks with the Vabysmo.", "Bring her back in six weeks, the study covers the Vabysmo.", "Return in six weeks with the Vabysmo.",
                                    "Bring her back in six weeks and she is to have the Vabysmo in hand."])
 def test_she_brings_it_next_time_said_at_a_checkup(env, h, clinic, first_time, tmp_path, extra):
     pid = proven(env, h, clinic, tmp_path)

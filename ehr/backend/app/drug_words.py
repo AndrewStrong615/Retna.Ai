@@ -36,18 +36,20 @@ LOOKED_AT = re.compile(
 
 # The whole sentence, or nothing: "Daughter brought her for the injection with her Vabysmo." is something else.
 _KIN = "(?:daughter|son|wife|husband|sister|brother|mother|father|family|caregiver|transport|driver)"
-_BROUGHT = (rf"^(?:(?:her |his |the )?{_KIN} (?:will )?(?:brings?|brought) (?:her|him|the patient)(?: in| back| here)?|(?:patient|pt|she|he)(?: was| is)? brought in by (?:her|his) {_KIN})"
+_BROUGHT = (rf"^(?:(?:her |his |the )?{_KIN} (?:will )?(?:brings?|brought|drove) (?:her|him|the patient)(?: in| back| here)?|(?:patient|pt|she|he)(?: was| is)? brought in by (?:her|his) {_KIN})"
             r"(?: (?:to|for) (?:the|her|his|every|each|today'?s?)(?: next| second| third)? (?:injections?|shots?|visits?|appointments?))?(?: today)?\W*$")
 # Whose it was, in words that are harmless one by one: "Injected the Vabysmo she had with her.", "Her insurance ordered the Vabysmo."
 _THE_DRUG = rf"(?:{_NAMES}|drug|medic(?:ation|ine)|vial|syringe)\b"
 _IT = rf"(?:{_NAMES}|drug|medic\w+|vial|syringe|injections?)"
 _WHO = "(?:patient|pt|she|he)(?: herself| himself)?"
-_SOON = r"(?: today)?(?: every\b| q ?\d| \d+ | (?:two|three|four|five|six|eight|ten|twelve) (?:weeks|months)| injections?\b| last (?:week|month|visit)| in (?:january|february|march|april|may|june|july|august|september|october|november|december))"
+_MONTHS = "january|february|march|april|may|june|july|august|september|october|november|december"
+_SOON = (r"(?: injections?\b(?! (?:with|at|here|from|through|by|in (?:her|his|a))\b)|(?: today)? (?:every (?:\w+ )?(?:weeks?|months?|visit)|q ?\d+ ?(?:w|weeks?)?|(?:\d+|two|three|four|five|six|eight|ten|twelve) (?:weeks|months) ago|last (?:week|month|visit)"
+         rf"|in (?:{_MONTHS}))\W*$)")
 # "After the injection she had mild pain." is about the eye
 _FELT = (r" (?:(?:no|mild|some|slight|moderate|transient|brief|minor|a|little|few|more|new|less|better|good|great|only|significant) )*(?:pain|sore\w*|redness|irritation|burning|floaters?|discomfort|scratchiness|tearing|blurr\w*|vision|light perception|"
-         r"counting fingers|hand motions?|hemorrhage|bleeding|pressure|headache|issues?|problems?|complaints?|complications?|symptoms?|improvement|was \d|20/\d)")
+         r"counting fingers|hand motions?|hemorrhage|bleeding|pressure|headache|issues?|problems?|complaints?|complications?|symptoms?|improvement|was (?:\d+|\w+) (?:weeks|months|days) ago|20/\d)")
 _FOR_THE_EYE = (r" (?:right|left(?! ?-?over)|both|wet|dry|amd|armd|nvamd|exudative|neovascular|macular?|diabet\w+|dme|csme|cnvm?|retin\w+|edema|brvo|crvo|rvo|vein|branch|central|eyes?|age|proliferative|myopi[ac]|active|persistent|recurrent|"
-                r"residual|subretinal|intraretinal|swelling|fluid|condition|disease|loading|(?:first|second|third|fourth|fifth|sixth|next|last) (?:visit|injection|dose|appointment)|few|month|year|\d|(?:two|three|four|six|eight) (?:weeks|months|injections))\b")
+                r"residual|subretinal|intraretinal|swelling|fluid|condition|disease|loading|(?:first|second|third|fourth|fifth|sixth|next|last) (?:visit|injection|dose|appointment)(?=\W*$)|other eye|few|month|year|\d|(?:two|three|four|six|eight) (?:weeks|months|injections))\b")
 _WHOSE = (rf"{_IT} (?:that |which )?(?:she|he|they|(?:her|his) \w+|(?:the )?patient) (?:has|had|have|got|gets|keeps|kept|orders?|ordered|obtain\w*|owns?)\b(?!{_FELT})"
           rf"|{_IT} (?:is |was )?(?:(?:labell?ed|recorded|meant|intended|marked|reserved) )?(?:of|for) (?:her|his|another|a different|dr|the other)\b(?!{_FOR_THE_EYE})"
           rf"|\b(?:insurance|insurer|plan|va|hospital|pharmacy|friend|{_KIN[3:-1]}|(?:her|his) doctor|other doctor) (?:has |had |will |\w+ and )*(?:has|had|keeps?|kept|orders?|ordered|gives?|gave|gets?|got|obtain\w*|purchase\w*|buys?|bought|sends?|sent) (?:(?:her|him|the|it|this|us|his|their) )*{_IT}"
@@ -55,7 +57,7 @@ _WHOSE = (rf"{_IT} (?:that |which )?(?:she|he|they|(?:her|his) \w+|(?:the )?pati
           rf"|\b{_WHO} (?:has |had )?(?:orders?|ordered|obtain\w*|purchase\w*) (?:(?:her|his) (?:own )?{_IT}|(?:the |this )?{_IT} (?:herself|himself|here|at home|with (?:her|him)))|\b{_WHO} (?:has )?(?:obtained|purchased) "
           rf"|{_IT} (?:was |were |is |are )?(?:purchased|ordered|obtained) by (?:the |her |his )?(?!us\b|me\b|our\b|clinic\b|office\b)\w+|{_IT} (?:\w+ )?by (?:her|his) {_KIN}\b"
           rf"|{_IT} (?:was |is )(?:the )?(?:patient's|hers)\b|\bpatient's (?:own )?{_THE_DRUG}(?! (?:injections?|list))|\bthe (?:last|rest) of (?:her|his) {_THE_DRUG}"
-          rf"|\b(?:return|back|rtc|visit)\b[^.]*\bwith (?:the|her|his) {_THE_DRUG}\W*$|\b(?:herself|himself|themselves)\b(?! (?:agree[sd]|consent\w*|understands?|understood|asked|wants|elect\w*|reports|denies|had no))")
+          rf"|\b{_WHO} (?:has|had|keeps?|kept) it (?:with|at|here|in (?:her|his))\b|\bdr \w+ (?:injected|gave|did) [^.]*\blast (?:week|month)\b|\b(?:return|back|rtc|visit)\b[^.]*\bwith (?:the|her|his) {_THE_DRUG}\W*$|\b(?:herself|himself|themselves)\b(?! (?:agree[sd]|consent\w*|understands?|understood|asked|wants|elect\w*|reports|denies|had no))")
 # Asked about whatever else the sentence says: whose drug it was, or where and when it was given. Harmless words can say that.
 ALWAYS = re.compile(rf"{_WHOSE}|^(?:and|plus|with|also) (?:the |her |his ){_THE_DRUG}\W*$|\bus(?:ed|ing) (?:the |her |his |their )*(?:own |patient'?s? |other |last )|\bus(?:ed|ing) (?:her|his|their) (?:{_NAMES}|drug|medic\w+|vial|syringe)|(?:drug|medication|medicine|{_NAMES}) (?:was |is |were )?with (?:her|him|them|the patient|patient)\b"
                     rf"|\bhad (?:the |her |his |their )?(?:own )?(?:drug|medication|{_NAMES}) with\b|\b(?:obtained|received|ordered|got|gotten|bought|came|sent) (?:through|by|from|with) |\bat (?:the |a |an |her |his )?(?:hospital|other|outside|different)\b|\bother (?:office|clinic|hospital|doctor)\b"
@@ -70,22 +72,21 @@ _SUPPLY = (r"pharmac(?:y|ies|ist)|samples?|ship(?:s|ped|ping|ment)?|mail(?:s|ed)
            r"br(?:ings?|inging|ought)|reps?|representatives?|gifts?|gifted|(?:gave|gives?|giving|left|leaves?) us|compan(?:y|ies)|genentech|regeneron|roche|novartis|apellis|astellas|from home|(?:her|his|their|patient'?s?) own")
 SUPPLY_SQL = rf"\y(?:{_SUPPLY}|has|had|have|got|gets?|gives?|gave|keeps?|kept|orders?|ordered|obtain\w*|owns?|purchase\w*|of|for|with|by|hers|patient's|herself|himself|themselves)\y"
 _SUPPLIED = re.compile(rf"\b(?:{_SUPPLY})\b|{_WHOSE}", _I)
-_DRUG = re.compile(rf"{_NAMES}|\binjections?\b|\bshots?\b|\bdrug\b", _I)
+_DRUG = re.compile(rf"{_NAMES}|\binjections?\b|\bshots?\b|\bdrug\b|\baccredo\b|\bcaremark\b|\boptum\b", _I)          # these ship nothing else
 # "Medicine" and "dose" may be her drops; beside these words they are asked about all the same
 _LOOSE, _FROM_OUTSIDE = re.compile(r"\b(?:medicines?|medications?|doses?|vials?|syringes?)\b", _I), re.compile(r"\b(?:donat\w+|ship\w*|deliver\w*|foundation|no charge|no cost|free|assistance|manufacturer|sponsor\w*|white[- ]bag\w*)\b", _I)
-# At the end of a sentence only: "Bring her back in six weeks with the Vabysmo." is something else
-_BACK = (r"\bbring (?:her|him|(?:the )?patient) back in (?:\d+|two|three|four|five|six|eight|ten|twelve)(?:(?: to |-| or )(?:\d+|two|three|four|five|six|eight|ten|twelve))? (?:days|weeks|months)(?: instead of \w+)?"
+# The whole sentence again: "Bring her back in six weeks with the Vabysmo." and "Accredo ships it, bring her back in six weeks." are something else
+_BACK = (r"^(?:(?:and |so |please |we |will |we'll )*)bring (?:her|him|(?:the )?patient) back in (?:\d+|two|three|four|five|six|eight|ten|twelve)(?:(?: to |-| or )(?:\d+|two|three|four|five|six|eight|ten|twelve))? (?:days|weeks|months)(?: instead of \w+)?"
          rf"(?: for (?:the |her |his |a |another )?(?:next |repeat )?(?:(?:{_NAMES}) ?(?:injections?)?|injections?|shots?|visit|recheck|exam|oct))?\W*$")
-_TEARS = (r"\b(?:samples? of|given|gave|some|refresh|systane) (?:(?:artificial|lubricating|preservative[- ]free) )*(?:tears? |drops? )*samples?(?= |\.|,|$)(?! (?:of )?(?:the )?(?:drug|vabysmo|eylea|medication|vial|syringe))(?= of (?:artificial |preservative[- ]free |lubricating )*tears|\.?$)",
-          r"\b(?:given |gave )?samples of (?:artificial |preservative[- ]free |lubricating |refresh |systane )*(?:tears|refresh|systane|eye ?lid wipes)(?: given)?\b", r"\b(?:artificial tears?|refresh|systane|tears?) samples?(?: given)?\b",
-          r"\b(?:blood|urine) samples?\b", r"\bnot (?:from )?a sample\b")
+# Samples of tears, named as such: "given samples" alone may be the drug, and so may "Vabysmo and artificial tears samples"
+_TEAR = r"(?:(?:artificial|lubricating|preservative[- ]free|refresh|systane) )*(?:tears?|refresh|systane|eye ?lid wipes)(?: drops)?"
+_TEARS = (rf"(?<!and )(?<!or )(?<!with )(?<!artificial )(?<!lubricating )(?<!free )(?<!plus )\b{_TEAR} samples?(?: (?:were )?given)?\b(?! (?:and|or|with|plus)\b)", rf"(?<!and )(?<!or )\bsamples? of {_TEAR}\b(?! (?:and|or|with|plus)\b)")
 # Taken out before the words are looked at. Only what cannot stand for the drug itself: the rest of the sentence is still read
 _NOT_THE_DRUG = re.compile(r"\b(?:fluid|pain|symptom|disease|inflammation|infection|preservative|lesion|leakage|blood|hemorrhage|recurrence|glasses|smoke|tobacco)[- ]free\b|\bfree of (?!charge|cost)|\binsurance company\b"
-                          r"|\b(?:flu|influenza|covid|shingles|pneumonia|tetanus|rsv|steroid|cortisone|knee|insulin|b12) (?:shot|injection|vaccine)s?\b|" + _BACK + "|" + "|".join(_TEARS) + "|" + _BROUGHT, _I)
+                          r"|\b(?:flu|influenza|covid|shingles|pneumonia|tetanus|rsv|steroid|cortisone|knee|insulin|b12) (?:shot|injection|vaccine)s?\b|" + _BACK + r"|, not a sample\W*$|" + "|".join(_TEARS) + "|" + _BROUGHT, _I)
 # Why a claim was ended, when it surely has nothing to do with the drug: made of these words only
 _PAPERWORK = frozenset("""a an and appeal appealed appealing at authorization balance by claim claims code coded codes coding corrected correction coverage date day days deadline deductible denial denied diagnosis duplicate ended error filed filing
 file for icd in insurance insurer is it late limit modifier network no not of on or out past payer prior referral small terminated the timely to too twice typing typo visit was window worth wrong""".split())
-_MONTHS = "january|february|march|april|may|june|july|august|september|october|november|december"
 AHEAD = re.compile(r"\b(?:next|from (?:now|then|here|today|this)|going forward|future|starting|beginning|as of|effective|once|as soon as|when|new year|holidays|upcoming|later|soon|until|will|always|all (?:her|his|their|the)|(?:every|each) (?:time|visit|injection|dose|month)"
                    rf"|after (?:this|today|the)|henceforth|hereafter|takes? over|our last|last (?:own|one)|the others?|from \w+ on|(?:in|from|by|since) (?:{_MONTHS}))\b|'ll\b", _I)
 _N = r"(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|sixteen|a|the|first|second|third|fourth|fifth|sixth|next|last|past)"
@@ -98,7 +99,7 @@ OK = [re.compile(p, _I) for p in (
     r"\bempty (?:vial|syringe)(?: (?:was|were))? (?:discarded|thrown away)\b", r"\bsingle[- ](?:use|dose) (?:prefilled )?(?:vial|syringe)\b", r"\bprefilled syringe\b", r"\bpfs\b",
     r"\bno (?:\w+ )?(?:complications?|reflux|issues?|problems?|pain|signs?(?: of \w+)?|infection|endophthalmitis|contraindications?|bleeding|hemorrhage|active infection|allerg(?:y|ies)|side effects?|adverse (?:events?|reactions?)|inflammation|iop spike)\b",
     r"\bwithout (?:any )?(?:\w+ )?(?:complications?|issues?|incident|difficulty|problems?|pain|reflux)\b", r"\b(?:minimal|slight|trace|mild) (?:vitreous )?reflux(?: of vitreous)?\b", r"\buncomplicated(?:ly)?\b",
-    *_TEARS, r"\bdiabetes (?:is )?controlled on partial dose insulin\b", r"\bdiscarded (?:the |her |his )?old glasses\b",
+    *_TEARS, r"\b(?:blood|urine) samples?\b", r"\bnot (?:from )?a sample\b", r"\bdiabetes (?:is )?controlled on partial dose insulin\b", r"\bdiscarded (?:the |her |his )?old glasses\b",
     r"\bpredniso(?:lo)?ne at a lower dose(?: now)?\b", r"\b(?:on )?(?:a |her |his )?(?:reduced|lower) (?:predniso(?:lo)?ne|steroid|insulin|metformin) dose\b",
     rf"(?:\b[\d.]+ ?(?:to|-) ?)?\b[\d.]+ ?(?:mm|millimet\w+)\b(?: (?:posterior|back|behind|from|to|off)\b)?(?: (?:to|from)\b)?(?: the)?(?: limbus)?", r"\bfrom (?:the )?limbus\b",
     r"\b(?:\d ?(?:%|percent) )?(?:subconj\w* )?lidocaine(?: \d ?(?:%|percent))?(?:,? [\d.]+ ?(?:ml|cc))?\b", r"\b[\d.]+ ?(?:ml|cc) (?:of )?(?:\d ?(?:%|percent) )?lidocaine\b", r"\b(?:5|10) ?(?:%|percent) (?:betadine|povidone[- ]iodine)\b",
@@ -110,11 +111,11 @@ OK = [re.compile(p, _I) for p in (
     r"\b[1-4] ?(?:\+|plus)", r"\b(?:did|does|do|has|have) not (?:respond|work|help|worked|responded)\b", r"\b(?:is |was |are )?not (?:working|covered|responding|controlled|enough|dry|better|improving)\b", r"\bdoesn['\u2019]t (?:work|help)\b",
     rf"\b(?:(?:{_NAMES})(?: has| had)?|she|he|patient|pt|has|had|having) failed\b", rf"\bfailed (?=(?:{_NAMES})|therapy|treatment|step|drops)", r"\b(?:twice|once) (?:a day|daily|a week)\b", r"\btype [12]\b",
     rf"\bfrom (?=(?:{_NAMES})\b)", r"\bnot (?:in )?(?:the )?(?:left|right|other|fellow)(?: eye)?\b", r"\b(?:is |was )?not (?:gone|resolved|active|involved|affected)\b", r"\b\d{3,4} spots\b", r"\b(?:she |he |patient )?(?:cancelled|canceled|skipped|missed) (?:her |his |the )?last (?:visit|appointment|time|month|injection)\b",
-    r"\bafter (?:skipping|missing) (?:a|her|his|one) (?:month|visit|dose|injection)\b", r"\b(?:iop|pressure) (?:was |is |of )?\d{1,2}\b", r"\bunder (?=(?:topical|subconjunctival|subconj|sterile|local|aseptic) )", r"\b(?:first|last|next) one\b", r"\brust ring\b", r"\bsub-tenon's\b", r"\bsurgery\b", r"\bdr\.? (?!sen[dt]|suppl|g[ai]ve|gift|bought|buys|sampl|provid|pa(?:id|ys)|br[io]|mail|donat|got|ha[sd]\b|order|ship|purchas|obtain|deliver|cover|hand|loan|lent|own\b|s\b)[a-z]+\b", r"\bvitreous sample was not needed\b", r"\b(?:entire |remaining )?overfill (?:was )?discarded\b", r"\bfree of (?:fluid|pain|complications?)\b", r"\b(?:went|going|go) ahead with\b", r"\bsome (?:\w+ )?(?:fluid|blood|heme|swelling|leakage|scratchiness|burning|redness|irritation|pain|soreness|discomfort)\b", r"\bunder the (?:fovea|retina|macula|conjunctiva|lid)\b",
+    r"\bafter (?:skipping|missing) (?:a|her|his|one) (?:month|visit|dose|injection)\b", r"\b(?:iop|pressure) (?:was |is |of )?\d{1,2}\b", r"\bunder (?=(?:topical|subconjunctival|subconj|sterile|local|aseptic) )", r"\b(?:first|last|next) one\b", r"\brust ring\b", r"\bsub-tenon's\b", r"\bsurgery\b", r"\bdr\.? (?!wast|left|half|free|disc|spill|part|sen[dt]|suppl|g[ai]ve|gift|bought|buys|sampl|provid|pa(?:id|ys)|br[io]|mail|donat|got|ha[sd]\b|order|ship|purchas|obtain|deliver|cover|hand|loan|lent|own\b|s\b)[a-z]+\b(?!'s| (?:ha[sd]|have|will|g[aio]ve?|gets?|got|did|does|sen[dt]|br[io]|order|keeps?|kept|own))", r"\bvitreous sample was not needed\b", r"\b(?:entire |remaining )?overfill (?:was )?discarded\b", r"\bfree of (?:fluid|pain|complications?)\b", r"\b(?:went|going|go) ahead with\b", r"\bsome (?:\w+ )?(?:fluid|blood|heme|swelling|leakage|scratchiness|burning|redness|irritation|pain|soreness|discomfort)\b", r"\bunder the (?:fovea|retina|macula|conjunctiva|lid)\b",
     r"\bno (?:trouble|problems at all|new complaints)\b", r"\b(?:hardly|barely) felt it\b", r"\bhold(?=(?:ing)? (?:at|steady at) (?:every )?\d)", rf"\bnumber {_N}\b|\bnumber (?:1[0-9]|thirteen|fourteen|fifteen|seventeen|eighteen|nineteen|twenty)\b", rf"\bafter {_N} (?:shots|injections)\b",
     r"\bpressures? (?:was |were |is |of )?\d{1,2} and \d{1,2}\b", r"\b(?:pressure )?held with a cotton tip\b", r"\bpressure (?:spiked|rose|went up) to \d{1,2}\b", r"\bdown to \d{1,2}\b", r"\binjection only(?= visit\b| right eye\b| left eye\b)", r"\bkeep it dry\b",
     r"\b(?:performed |given |injected |done )?by me\b", r"\bor two\b(?=[.,;]?$)", r"\bstretch the (?:injections|interval) out\b", r"\bin a row\b", r"\ba little\b(?=,|\.| sore| red| pain| scratch)", r"\bmedically necessary\b", r"\bdoing (?:great|well|fine|better)\b", r"\bso far\b", r"\bkeep going\b",
-    r"\bfilter needle\b", r"\b(?:st|it|sn|in) quadrant\b", r"\bwould not go away\b", r"\b(?:height|thickness)(?: was)? \d{2,3}(?: microns| um)?\b", r"\bversus\b", r"\bpreservative[- ]free\b", r"\bper (?:the )?(?:protocol of )?treat[- ]and[- ]extend(?: protocol)?\b", r"\bhand motions?\b",
+    r"\bfilter needle\b", r"\b(?:loading|maintenance) phase\b", r"\bsees (?:better|worse|well|the same)\b", r"\b(?:st|it|sn|in) quadrant\b", r"\bwould not go away\b", r"\b(?:height|thickness)(?: was)? \d{2,3}(?: microns| um)?\b", r"\bversus\b", r"\bpreservative[- ]free\b", r"\bper (?:the )?(?:protocol of )?treat[- ]and[- ]extend(?: protocol)?\b", r"\bhand motions?\b",
     r"\b(?:fluid|pain|symptom|recurrence)[- ]free\b", _BROUGHT)]
 
 PLAIN = frozenset("""
@@ -151,7 +152,7 @@ treatments triamcinolone tuesday tx tylenol type ulcer unchanged uncomplicated u
 visit visits visual vitamins vitrectomy vitreous vmt walked walking wants warfarin warning was wave waves we we'll wednesday week weekly weeks well were wet wet-amd when wife wiggle will wiped wish wishes wishing with without
 worse worsened worsening worsens would written year years yesterday yet you your
 using went observed drawn slowly removed position o'clock dosing doses exp valid small swab cotton initiated instilled inspected midvitreous restart restarted restarting stretch
-administered ahead bleed burned burning cavity dilate dilation enlarging evening five great helping hold pleasant quick quickly easy easily read reassured scratchiness shorten shortened shortening six slowly svoa tiny tip tired woman man lady gentleman writing fourth fifth tenth gauge filter perception phase drove sees shot shots medications comes nicely uneventful uneventfully numbed underwent pre-injection preinjection
+administered ahead bleed burned burning cavity dilate dilation enlarging evening five great helping hold pleasant quick quickly easy easily read reassured scratchiness shorten shortened shortening six slowly svoa tiny tip tired woman man lady gentleman writing fourth fifth tenth gauge filter perception shot shots medications comes nicely uneventful uneventfully numbed underwent pre-injection preinjection
 """.split())
 
 _WORD = re.compile(r"[^\W_]+(?:['\u2019-][^\W_]+)*|[^\s\w.,;:()\"“”'’!/&+-]")
