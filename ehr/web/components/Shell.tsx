@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { clock } from "@/lib/time";
 import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
+import { byPatient } from "@/lib/late";
 import { coverRestored } from "@/lib/cover";
 import { mayLeave, shortcutBlocked } from "@/lib/keys";
 
@@ -106,7 +107,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         one("recalls", r === "frontdesk" || r === "admin", "/recalls", (x) => setCount((c) => ({ ...c, recalls: x.length })));
         one("past", r === "frontdesk" || r === "admin", "/appointments?unresolved=true", (x) => setCount((c) => ({ ...c, past: x.length })));
         one("unread", r === "provider", "/imaging/unread", (x) => setCount((c) => ({ ...c, unread: x.length })));   // on Tasks too
-        one("overlooked", r === "provider", "/tasks/overlooked", (x) => setCount((c) => ({ ...c, overlooked: x.length })));   // on Tasks too
+        one("overlooked", r === "provider", "/tasks/overlooked", (x) => setCount((c) => ({ ...c, overlooked: byPatient(x).length })));   // on Tasks too, one row per patient
         one("claims", has("/claims"), "/claims/count", (x) => setCount((c) => ({ ...c, "/claims": x.attention })));
         one("appts", has("/schedule"), `/appointments?day=${day}`, (x) => setCount((c) => ({ ...c, "/schedule": x.filter((a: any) => a.status === "scheduled").length })));
       };

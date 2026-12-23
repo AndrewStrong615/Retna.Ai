@@ -118,6 +118,7 @@ async function login(email) {   // secret read from the test database: another s
     await silent.waitFor();
     const unbooked = doc.getByTestId('overlooked').locator('.li', { hasText: last }).filter({ hasText: 'Return visit not booked' });
     check((await unbooked.innerText()).includes('front desk') && (await unbooked.innerText()).includes('214-555-0143'), 'so is the return visit nobody booked, with the phone number');
+    check(await doc.getByTestId('overlooked').locator('.li', { hasText: last }).count() === 1, 'one row for the patient, with the order and the return visit on it');
     check((await silent.innerText()).includes('ESR') && (await silent.innerText()).includes('technician') && (await silent.innerText()).includes('urgent'), 'an urgent blood test nobody touched since yesterday is on the physician\'s page, with who has it');
     const item = doc.getByTestId('unread-images').locator('.li', { hasText: last });
     await item.waitFor();

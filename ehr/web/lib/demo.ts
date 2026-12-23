@@ -424,7 +424,8 @@ function checkIn(db: Db, a: Row) {
 }
 const recallDue = (plan: string | null | undefined, visit: string) => {   // counted from the visit date, as the API (which books both when a plan names a next-day and a later return)
   if (/\b(return|follow[- ]?up|f\/?u|rtc|re-?check|come back|see (me|us|you))\b[^.;,\n\d]{0,60}?\btomorrow\b/i.test(plan ?? "")) return ymd(new Date(new Date(visit + "T12:00:00").getTime() + 864e5));
-  const m = (plan ?? "").match(/(\d+)\s*(day|week|wk|month|mo|year|yr)s?\b/i);
+  // "refer if not better in 2 days": the day of a condition (backend/app/returns.py has the full list of wordings)
+  const m = (plan ?? "").replace(/\bif (?:not better|not improved|no better|worse) (?:in|after|within) \d+ \w+/gi, " ").match(/(\d+)\s*(day|week|wk|month|mo|year|yr)s?\b/i);
   if (!m) return null;
   const days = Number(m[1]) * ({ day: 1, week: 7, wk: 7, month: 30, mo: 30, year: 365, yr: 365 } as Record<string, number>)[m[2].toLowerCase()];
   const d = new Date(visit + "T12:00:00"); d.setDate(d.getDate() + days);
@@ -879,13 +880,20 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       return l ? Math.min(days + Math.min(14, days), t.kind === "referral" ? 14 : 9999) : 14;
     };
     const coming = (a: Row) => a.status === "scheduled" && ymd(new Date(a.starts_at)) >= today();
-    const recalls = db.recalls.filter((r) => r.encounter_id && (r.status === "due" || (r.status === "scheduled" && !db.appointments.some((a) => a.recall_id === r.recall_id
-      && (coming(a) || (a.status === "checked-in" && ["queued", "in-progress"].includes(db.encounters.find((e) => e.encounter_id === a.encounter_id)?.status))))))).map((r) => {
+    const booked = (r: Row) => r.status === "scheduled" && db.appointments.some((a) => a.recall_id === r.recall_id
+      && (coming(a) || (a.status === "checked-in" && ["queued", "in-progress"].includes(db.encounters.find((e) => e.encounter_id === a.encounter_id)?.status))));
+    // an order "at next visit" is not late while that visit is still to come (VISIT_AHEAD and scan_orders.py)
+    const ahead = (t: Row) => {
+      if (t.kind !== "order" || t.urgent || t.due_on || !/^(?:repeat )?(?:visual fields?|hvf|oct(?: macula| nerve| optic nerve)?|fundus photos?|dilated exam)(?: ou| od| os| (?:both|right|left) eyes?)? (?:at |on )?(?:the )?next visit\.?$/i.test(t.title)) return false;
+      const by = db.encounters.find((e) => e.encounter_id === t.encounter_id), r = db.recalls.filter((x) => x.encounter_id === t.encounter_id && ["due", "scheduled"].includes(x.status)).sort((a, b) => a.due_on.localeCompare(b.due_on))[0];
+      return !!r && !!by && (booked(r) || waits(db, r)[1] >= today()) && !db.encounters.some((e) => e.patient_id === t.patient_id && e.status !== "cancelled" && e.date_of_service > by.date_of_service && e.date_of_service < today());
+    };
+    const recalls = db.recalls.filter((r) => r.encounter_id && (r.status === "due" || (r.status === "scheduled" && !booked(r)))).map((r) => {
       const [days, last] = waits(db, r);
       const next = db.appointments.filter((a) => a.patient_id === r.patient_id && coming(a)).map((a) => ymd(new Date(a.starts_at))).sort()[0];
       return { ...r, last, kind: "recall", title: `Return visit not booked: ${r.reason ?? "follow-up"}`, role: "frontdesk", urgent: days <= 3, detail: [db.patients.find((x) => x.patient_id === r.patient_id)?.phone, next && `has an appointment on ${next}, not booked for this`].filter(Boolean).join(" · ") } as Row;
     }).filter((r) => r.last < today());
-    return [...recalls, ...db.tasks.filter((t) => t.status === "open" && t.role !== "provider" && ["order", "referral", "rx", "clinical"].includes(t.kind) && from(t) < ymd(addDays(-after(t))))]
+    return [...recalls, ...db.tasks.filter((t) => t.status === "open" && t.role !== "provider" && ["order", "referral", "rx", "clinical"].includes(t.kind) && from(t) < ymd(addDays(-after(t))) && !ahead(t))]
       .sort((a, b) => Number(b.urgent ?? false) - Number(a.urgent ?? false) || from(a).localeCompare(from(b))).map((t) => withName(db, t));
   }
   if (path.startsWith("/tasks") && p.length === 1) {

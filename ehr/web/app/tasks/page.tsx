@@ -9,6 +9,7 @@ import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { FollowUps } from "@/components/FollowUps";
 import { KINDS } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
+import { byPatient, sameWords } from "@/lib/late";
 
 // Answered on the Claims page, which closes the task. The title is ASK in backend/app/claims.py.
 const toClaims = (t: any) => t.kind === "claim-review" || t.title === "Confirm codes for a corrected claim";
@@ -93,20 +94,22 @@ export default function Tasks() {
             <div className="m"><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${s.patient_id}`)}>{s.last_name}, {s.first_name}</a> · {s.signed_visit ? `visit of ${day(s.signed_visit)}${s.read_outdated_at ? "" : ", signed without a read"}` : `filed ${day(s.created_at)}`}{s.read_outdated_at ? " · images changed after the read" : ""}{s.description ? ` · ${s.description}` : ""}{s.note ? `: ${s.note}` : ""}</div></div>
             <div className="r">{s.urgent && <span className="pill bad">urgent</span>}<button className="primary mini" aria-label={`Read ${KINDS[s.kind] ?? s.kind} ${s.eye} of ${s.last_name}, ${s.first_name}`} onClick={() => go(`/imaging?id=${s.study_id}`)}>Read</button></div></div>))}</div>
       </section>;
-  const silent = (some: any[], title: string) => some.length > 0 && <section aria-label={title} data-testid="overlooked" style={{ marginBottom: 26 }}>
+  const people = byPatient(late);
+  const silent = (some: any[][], title: string) => some.length > 0 && <section aria-label={title} data-testid="overlooked" style={{ marginBottom: 26 }}>
         <h2>{title}</h2>
         <p className="muted sm">Still open with your staff after the day it was wanted or put off to. Ask them, or call the patient. Each leaves this list when they close it, book it or choose a new day.</p>
-        <div className="qlist">{some.map((t) => (
-          <div key={t.task_id ?? t.recall_id} className="li"><div style={{ flex: 1, minWidth: 0 }}><b>{t.title}</b> {EYE(t.eye, t.title)}
-            <div className="m" style={{ whiteSpace: "pre-line" }}><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> <LanguageChip p={t} /> · {t.role === "frontdesk" ? "front desk" : t.role} · {t.due_on ? `overdue since ${t.due_on}` : `open since ${day(t.created_at)}`}{t.detail && t.kind !== "rx" ? ` · ${t.detail}` : ""}</div></div>
-            <div className="r">{t.urgent && <span className="pill bad">urgent</span>}<span className="pill">{t.kind}</span></div></div>))}</div>
+        <div className="qlist">{some.map((of) => (
+          <div key={of[0].patient_id} className="li"><div style={{ flex: 1, minWidth: 0 }}>{sameWords(of).map(([t, ...more], i) => (
+            <div key={t.task_id ?? t.recall_id} style={i ? { marginTop: 8 } : undefined}><b>{t.title}</b> {EYE(t.eye, t.title)} {t.urgent && <span className="pill bad">urgent</span>}
+              <div className="m" style={{ whiteSpace: "pre-line" }}>{i === 0 && <><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> <LanguageChip p={t} /> · </>}
+                {t.role === "frontdesk" ? "front desk" : t.role} · {[t, ...more].map((x) => (x.due_on ? `overdue since ${x.due_on}` : `open since ${day(x.created_at)}`)).join(", ")}{t.detail && t.kind !== "rx" ? ` · ${t.detail}` : ""}</div></div>))}</div></div>))}</div>
       </section>;
   const others = <>
       {desk && <FollowUps />}
       {unreadErr && <p className="bad" role="alert">Could not check for unread images: {unreadErr}</p>}
       {toRead(unread.filter((s) => !s.urgent), "Images and reports to read")}
       {lateErr && <p className="bad" role="alert">Could not check for overdue orders and return visits: {lateErr}</p>}
-      {silent(late.filter((t) => !t.urgent), "Overdue with the staff")}
+      {silent(people.filter((x) => !x.some((t) => t.urgent)), "Overdue with the staff")}
   </>;
   const list = (
       <div className="qlist">
@@ -137,9 +140,9 @@ export default function Tasks() {
       </div>);
   return (
     <Shell crumb={<b>Tasks</b>}>
-      <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length + unread.length + late.length} for you · made`} by signed visits and the system</div></div></div>
+      <div className="ph"><div><h1>Tasks</h1><div className="sub">{desk ? "Made" : `${rows.length + unread.length + people.length} for you · made`} by signed visits and the system</div></div></div>
       <Msg m={msg} />
-      {silent(late.filter((t) => t.urgent), "Urgent and overdue with the staff")}
+      {silent(people.filter((x) => x.some((t) => t.urgent)), "Urgent and overdue with the staff")}
       {toRead(unread.filter((s) => s.urgent), "Urgent: images and reports to read")}
       {/* keys: moving the lists keeps what is being typed in them */}
       {(urgent ? ["tasks", "others"] : ["others", "tasks"]).map((k) => k === "others" ? <div key={k}>{others}</div>
