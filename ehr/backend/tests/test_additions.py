@@ -218,6 +218,13 @@ def test_a_sentence_that_says_more_than_the_interval_is_never_rewritten(plan):
     assert (c["new"], c["plan_new"]) == ("Return in 3 months", None) and c["item"][1].startswith("added_words[")      # and the question outlives the new value
 
 
+def test_an_interval_that_stands_twice_in_the_plan_is_left_to_the_physician():
+    def edit(n):
+        n.findings.plan_text = "Return 6 months. Follow up 6 months."
+    c = add("Return 3 months.", edit=edit)[2]["choices"][0]
+    assert c["plan"] and c["plan_new"] is None and c["item"][1].startswith("added_words[")
+
+
 def test_the_return_visit_is_changed_not_the_test_with_the_same_interval():
     def edit(n):
         n.findings.plan_text = "Repeat OCT nerve OU in 6 months. Return 6 months."
@@ -243,6 +250,65 @@ def test_a_drug_question_survives_the_next_drug():
     assert any("three times daily" in i.message for i in n.review) and any("three times daily" in c["say"] for c in came["choices"])
     n, _, _ = twice("Start timolol OD three times daily.", "Start timolol OS once daily.", answered=True)      # answered: not asked again in our name
     assert not any((i.field or "").startswith("added_words[") and "three times daily" in i.message for i in n.review)
+
+
+def steps(*said, base=BASE, edits=None, answered=()):
+    """Several additions in a row, each on the note the one before left. edits: {step: change made by hand before it}; answered: steps whose questions were answered."""
+    ai = scribe.structure(base, {})
+    mine, came, words, done = pd.DraftContent(**{k: v for k, v in ai.model_dump().items() if k in pd.DraftContent.model_fields}), {}, base, set()
+    for n, s in enumerate(said):
+        if edits and n in edits:
+            edits[n](mine)
+        if n - 1 in answered:
+            done |= {":".join(c["item"]) for c in came["choices"]}
+        ai, mine, came = A.merge(ai, mine, scribe.structure(s, {}), earlier=words, added=s, whole=words + "\n" + s, baseline={}, before=came, answered=done)
+        words += "\n" + s
+    return ai, mine, came
+
+
+def test_the_newest_directions_replace_the_older_question():
+    n, _, came = steps("Start timolol OD three times daily.", "Start timolol OD once daily.")
+    assert ["once daily" in c["say"] for c in came["choices"]] == [True] and not any("say \"timolol OD three times daily" in i.message for i in n.review)
+
+
+def test_a_line_the_physician_removed_is_not_asked_about_again():
+    def gone(m):
+        m.medications = [x for x in m.medications if x.name != "timolol"]
+    n, _, came = steps("Start timolol OD three times daily.", "Start timolol OS once daily.", edits={1: gone})
+    assert not any("the note says \"timolol OD twice daily" in i.message for i in n.review)
+
+
+def test_an_answered_finding_is_not_asked_about_again():
+    n, _, came = steps("Macula OD hemorrhage.", "Macula OD edema.", answered=(0,))
+    assert not any("hemorrhage\"" in i.message for i in n.review if i.field == "macula_od") and [c["new"] for c in came["choices"]] == ["edema"]
+
+
+def test_a_third_finding_has_a_question_of_its_own():
+    _, _, came = steps("Cornea OD 2+ SPK.", "Cornea OD pterygium.", "Cornea OD scar.")
+    assert len(came["choices"]) == 3 == len({tuple(c["item"]) for c in came["choices"]})
+
+
+@pytest.mark.parametrize("answered", [(), (0,)])
+def test_an_open_stop_survives_the_next_drug(answered):
+    ai, mine, came = steps("Stop timolol.")
+    ids = {f"{i.kind}:{i.field}" for i in ai.review} if answered else set()
+    n, m, _ = A.merge(ai, mine, scribe.structure("Start timolol OS once daily.", {}), earlier=BASE + "\nStop timolol.", added="Start timolol OS once daily.", whole=BASE + "\nStop timolol.\nStart timolol OS once daily.",
+                      baseline={}, before=came, answered=ids)
+    assert any("the dictation stops or holds it" in i.message for i in n.review) is not bool(answered) and len(m.medications) == 3
+
+
+def test_a_deleted_code_never_comes_back_by_itself():
+    base = "Assessment: glaucoma suspect OD. Plan: observe."
+    ai = scribe.structure(base, {})
+    ai.billing.icd10_codes = [scribe.Diagnosis(code="H40.001", description="Preglaucoma, unspecified, right eye", eye="OD")]
+    ai.billing.procedures = [scribe.Code(code="67028", description="Intravitreal injection", modifiers=["RT"])]
+    mine = pd.DraftContent(**{k: v for k, v in ai.model_dump().items() if k in pd.DraftContent.model_fields})
+    mine.billing.icd10_codes, mine.billing.procedures = [], []
+    more = scribe.structure("Iris OD normal.", {})
+    more.billing.icd10_codes = [scribe.Diagnosis(code="H40.011", description="Open angle with borderline findings, right eye", eye="OD")]
+    more.billing.procedures = [scribe.Code(code="67028", description="Intravitreal injection", modifiers=["RT", "59"])]
+    _, m, came = A.merge(ai, mine, more, earlier=base, added="Iris OD normal.", whole=base + "\nIris OD normal.", baseline={}, before={})
+    assert not m.billing.icd10_codes and not m.billing.procedures and {c["list"] for c in came["choices"]} == {"icd10_codes", "procedures"}
 
 
 @pytest.mark.parametrize("words, field, value", [("Papilloma both lids OU.", "lids_od", "papilloma"), ("Chalazion on both lids OS.", "lids_od", "chalazion"), ("Cornea guttata both sides.", "cornea_od", "guttata")])
