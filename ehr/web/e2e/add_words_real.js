@@ -120,13 +120,26 @@ async function apiLogin(seeded) {
       check(await sign.isDisabled() && await doubt.getByTestId('use-new').count() === 0, '"sorry, the left eye" is asked about, nothing is guessed');
       await doubt.getByTestId('confirm-item').click(); await signable();
 
+      // a new interval stands in the follow-up field and in the plan: both values are shown, and one press changes both places
+      await say('Return 3 months.'); await add.click(); await added(7); await t('both-values').waitFor(); await page.waitForFunction(() => !document.querySelector('[data-testid=use-new]')?.disabled);
+      check(/6 months.*said now: .*3 months/is.test(await t('both-values').innerText()) && /6 months/.test(await t('plan-says').innerText()) && /6 months/.test(await page.locator('#fu').inputValue()), 'another return visit: both values, and what the plan says');
+      await shot('followup'); await t('use-new').click(); await signable();
+      check(/3 months/.test(await page.locator('#fu').inputValue()) && /3 months/.test(await page.locator('#f-plan_text').inputValue()) && !/6 months/.test(await page.locator('#f-plan_text').inputValue()), 'the follow-up and the plan both say 3 months');
+      // a longer sentence of the plan is the physician's to change: the question stays until it is answered
+      await page.locator('#f-plan_text').fill('Return 3 months with a field and dilation.'); await say('Return 4 months.'); await add.click(); await added(8); await t('plan-says').waitFor();
+      await page.waitForFunction(() => !document.querySelector('[data-testid=use-new]')?.disabled); await t('use-new').click(); await page.waitForTimeout(1500);
+      check(/4 months/.test(await page.locator('#fu').inputValue()) && await sign.isDisabled() && /still says/.test(await t('plan-says').innerText()) && await t('edit-plan').count() === 1, 'the plan still says 3 months: it says so and stays open');
+      await page.locator('#f-plan_text').fill('Return 4 months with a field and dilation.'); await page.waitForTimeout(1500); if (await t('confirm-item').count()) await t('confirm-item').first().click(); await signable();
+      // nothing new is only said when nothing came and nothing is asked
+      await say('Cornea OU clear.'); await add.click(); await added(9); await signable(); check(/says it already/.test(await t('added').innerText()), 'said twice: the note says it already');
+
       // ---- 5. failures
       await page.route('**/add-words', (r) => r.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ detail: { scribe_error: 'refused', message: 'The AI service refused.', retryable: false } }) }));
       await say('Order visual field OU.'); await add.click(); await t('add-error').waitFor(); await page.unroute('**/add-words');
-      check(/visual field/i.test(await box.inputValue()) && await page.locator('#f-lens_os').inputValue() === '3+ NS' && await page.locator('#f-lens_os').isEnabled() && notes(E) === 6 && await sign.isDisabled(), 'a server that fails: the note, the words and the question stay');
+      check(/visual field/i.test(await box.inputValue()) && await page.locator('#f-lens_os').inputValue() === '3+ NS' && await page.locator('#f-lens_os').isEnabled() && notes(E) === 9 && await sign.isDisabled(), 'a server that fails: the note, the words and the question stay');
       let lost = 0; await page.route('**/add-words', async (r) => { if (lost++) return r.continue(); await r.fetch(); await r.abort(); });
-      await add.click(); await added(7); await signable(); await page.unroute('**/add-words');
-      check(lost === 2 && notes(E) === 7 && saved().orders.filter((o) => /visual field/i.test(o.title)).length === 1, 'an answer that got lost is asked for again: the order is there once');
+      await add.click(); await added(10); await signable(); await page.unroute('**/add-words');
+      check(lost === 2 && notes(E) === 10 && saved().orders.filter((o) => /visual field/i.test(o.title)).length === 1, 'an answer that got lost is asked for again: the order is there once');
 
       // ---- the way back stays: starting over, and leaving words out
       await say('Uses a cane.'); check(await t('more-again').isEnabled() && await t('more-out').isEnabled(), 'making the note again and leaving the words out are still there');

@@ -5,8 +5,9 @@ Before, one forgotten sentence meant making the whole note again, which threw aw
 - Only the NEW words are structured (the earlier dictation goes along as context), so nothing that stands in the note can be reworded by a second run.
 - What they bring goes into free places: an empty finding, a new line, the end of the plan. Whatever already stands there is never overwritten: the
   physician sees both and answers (a blocking review item, code CODE, enforced by /sign like every other).
-- A sentence that may take something back ("sorry, the left eye", "cancel that"), names something the note already holds, or found no place, is asked
-  about in its own words. This only ever ADDS questions: silence needs a sentence that plainly landed in a free place.
+- A sentence is silent only if every word of it plainly landed: `doubts` looks for what it can account for, not for words that look dangerous. Everything
+  else ("sorry, the left eye", "stop the drops", "not the other one", a clause nobody filed) is asked about in its own words.
+- What the physician took out does not come back because a model repeats the earlier dictation.
 - The new AI draft is the old one plus the additions, stored with the WHOLE dictation, so every review check reads all of it. The physician's working copy
   gets the same additions. An earlier answer stays only while the server computes the same item for it: same value, same chart value, same message.
 """
@@ -19,20 +20,36 @@ from fastapi import Depends
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import auth, coverage, deid, diagnoses, directions, physician_drafts as pd, returns, scribe, scribe_review as sr, treatments
+from . import auth, coverage, deid, diagnoses, directions, order_details, physician_drafts as pd, returns, scribe, scribe_review as sr, signing, treatments
 from .ambient import lexicon as L
 from .main import _not_closed, _own_open_encounter, app, conn_for, draft_out, run_scribe, scribe_input
 
 CODE = "added_words"
 TEXTS = ("assessment_text", "plan_text")
 I = re.I
-# Words that point back at the note. REFERS counts always; BACK only when the sentence did not land as an exam finding ("No cells or flare").
-REFERS = re.compile(diagnoses.FIX.pattern + r"|\b(?:cancel|instead|wrong|mistake\w*|incorrect|swap\w*|switch\w*|replace\w*|revers\w+|opposite|undo|forget|ignore|disregard|remove|delete|"
-                    r"strike|take (?:out|off|back)|other|same|former|latter|previous|earlier|above|before|as well|too|only)\b", I)
+# Words that point back at the note or change something. BACK is fine where the filed value says it itself ("No cells or flare").
+REFERS = re.compile(diagnoses.FIX.pattern + r"|\b(?:cancel\w*|instead|in place|rather than|wrong|mistake\w*|incorrect|swap\w*|switch\w*|replac\w*|revers\w+|opposite|undo|forget|ignore|disregard|remov\w*|"
+                    r"delet\w*|strike|take (?:out|off|back)|other|same|former|latter|previous\w*|earlier|above|before|as well|too|only|both|another|again|still|but|except|because|since|if|unless|until)\b", I)
 BACK = re.compile(r"\b(?:no|not|never|none|without|nothing|it|its|that|this|these|those|them|one|ones|skip|leave|longer|change\w*|make)\b|n['’]t\b", I)
+CHANGE = re.compile(r"\b(?:stop\w*|discontinu\w*|quit\w*|hold\w*|taper\w*|wean\w*|paus\w*|postpon\w*|defer\w*|delay\w*|cut|reduc\w*|increas\w*|decreas\w*|lower|raise|finish\w*|resum\w*|restart\w*|skip\w*|"
+                    r"sooner|later|wait\w*|off|down|drop(?:ped|ping)?|up to|half|double|continu\w*|keep|chang\w*|adjust\w*|extend\w*|shorten\w*)\b", I)
+# "the drops", "her steroid", "laser": what a note's lines are called without their names
+GENERIC = re.compile(r"\b(?:drops?|gtts?|meds?|medicines?|medications?|steroids?|antibiotics?|regimen|treatments?|therapy|injections?|shots?|laser|surgery|imaging|scans?|tests?|testing|referrals?|orders?|appointments?|visits?)\b", I)
+NAMED = re.compile(r"\b(?:the|all|any|her|his|their|current|present|existing)\s+(?:\w+\s+)?" + GENERIC.pattern[2:], I)
 FILLER = re.compile(r"(?:\W*\b(?:ok(?:ay)?|um+|uh+|so|and|also|alright|all right|good|great|thanks?|thank you|that(?:'s| is| will be) (?:all|it|everything)|done)\b)*\W*", I)
 OPENS = re.compile(r"^\W*(?:(?:" + diagnoses.FIX.pattern + r")\W*)+", I)
-SAID = set("also please add note her his him their have get will want like need again plan assessment impression".split())
+SAID = set("also please add note her him his their have get will want like need again plan assessment impression".split())
+# Words that carry nothing a note would miss
+SMALL = set("""a an the and of in on at to for with is are was were has have had be been i we she he her him his their they patient pt also please add note there see seen saw found noticed shows show showing
+    plan assessment impression diagnosis diagnoses finding findings exam start starts started order refer referral get obtain schedule send set up prescribe begin perform performed done given gave will would should
+    want need needs right left od os ou eye eyes bilateral as well my me us our just forgot mention mentioned okay ok um uh so patient's today's return follow back come recheck visit appointment day days week weeks month months year years""".split())
+LABELS = {"lids": "lid lids eyelid eyelids lash lashes", "conjunctiva": "conjunctiva conj conjunctival", "cornea": "cornea corneal", "anterior_chamber": "anterior chamber ac", "iris": "iris", "lens": "lens lenses",
+          "vitreous": "vitreous vitreal", "macula": "macula macular maculae", "optic_nerve": "optic nerve nerves disc discs cup ratio", "vessels": "vessel vessels vascular", "periphery": "periphery peripheral retina",
+          "pupils": "pupil pupils", "visual_fields": "visual field fields confrontation", "eom": "motility extraocular muscles movements eom"}
+# Assessments that speak of one thing: a second one beside the first can contradict it
+KIN = [re.compile(x, I) for x in (r"glauc|hypertens|suspect|cupping", r"catarac|phaki|intraocular lens|\biol\b|sclero|capsul", r"macul|\bamd\b|drusen|neovasc|edema|\bdme\b", r"retinopath|diabet",
+                                  r"iritis|uveitis|inflam", r"kerat|ulcer|abrasion|cornea", r"dry eye|bleph|meibom", r"detach|\btear\b|\bhole\b")]
+WELL = re.compile(r"\b(?:healthy|normal|resolv\w*|unremarkable|improv\w*|wors\w*|stable|better|gone|clear\w*|history|post|likely|possib\w*|probab\w*|rule|versus|vs)\b", I)
 
 
 @dataclass
@@ -56,19 +73,35 @@ def _join(old, new) -> str:
     return f"{old.strip().rstrip('.;')}. {new}" if (old or "").strip() else new
 
 
+def _parts(text) -> list[str]:
+    return [p for x in re.split(r"[.;,\n]+", text or "") if (p := " ".join(sr.words(x)))]
+
+
 def _holds(old, new) -> bool:
-    return f" {' '.join(sr.words(new or ''))} " in f" {' '.join(sr.words(old or ''))} "
+    """Every part of `new` stands in `old` as a part of its own ("start Diamox" is not in "do not start Diamox")."""
+    return bool(_parts(new)) and set(_parts(new)) <= set(_parts(old))
 
 
 def new_words(now: str, was: str) -> str | None:
-    """What was said after `was`, or None when the earlier dictation itself was changed."""
-    now, was = _flat(now), _flat(was)
-    return now[len(was) + 1:] if was and now.startswith(was + " ") else None
+    """What was said after `was` (with its line breaks), or None when the earlier dictation itself was changed."""
+    was, n = (was or "").split(), 0
+    for m in re.finditer(r"\S+", now or ""):
+        if n == len(was):
+            return now[m.start():].strip() if was else None
+        if m[0] != was[n]:
+            return None
+        n += 1
+    return None
 
 
 def _meet(a: str, b: str) -> bool:
     """Two lines that can be about one eye (OU and "no eye given" are about both)."""
     return a == b or bool({a, b} & {"OU", "NA"})
+
+
+def _apart(a: str, b: str) -> bool:
+    """Two different tests of one family: "OCT macula" and "OCT optic nerve"."""
+    return any(x and y and not x & y for _, ctx, names, _ in order_details.GROUPS for x, y in [(order_details._names(names, a), order_details._names(names, b))] if not ctx or ctx.search(a) and ctx.search(b))
 
 
 def _tests(title: str) -> set[str]:
@@ -80,54 +113,78 @@ LISTS = {
     "medications": (lambda n: n.medications, lambda a, b: a.eye == b.eye and _same(a.name, b.name) and _same(a.sig, b.sig),
                     lambda a, b: _meet(a.eye, b.eye) and directions.same_drug(a.name, b.name), lambda m: f"{m.name} {m.eye} {m.sig}"),
     "orders": (lambda n: n.orders, lambda a, b: (a.kind, a.eye) == (b.kind, b.eye) and _same(a.title, b.title),
-               lambda a, b: _meet(a.eye, b.eye) and (_same(a.title, b.title) or bool(_tests(a.title) and _tests(a.title) == _tests(b.title))), lambda o: o.title + (f" ({o.eye})" if o.eye != "NA" else "")),
+               lambda a, b: _meet(a.eye, b.eye) and not _apart(a.title, b.title) and (_same(a.title, b.title) or bool(_tests(a.title) and _tests(a.title) == _tests(b.title))), lambda o: o.title + (f" ({o.eye})" if o.eye != "NA" else "")),
     "procedures": (lambda n: n.billing.procedures, lambda a, b: a.code == b.code and sorted(a.modifiers) == sorted(b.modifiers),
                    lambda a, b: a.code == b.code, lambda c: f"{c.description or c.code} {'-'.join([c.code, *c.modifiers])}"),
     "diagnostics": (lambda n: n.billing.diagnostics, lambda a, b: a.code == b.code, lambda a, b: False, lambda c: f"{c.description or c.code} {c.code}"),
-    "icd10_codes": (lambda n: n.billing.icd10_codes, lambda a, b: (a.code, a.eye) == (b.code, b.eye), lambda a, b: a.code[:3] == b.code[:3],
+    "icd10_codes": (lambda n: n.billing.icd10_codes, lambda a, b: (a.code, a.eye) == (b.code, b.eye), lambda a, b: a.code[:3] == b.code[:3] and _meet(a.eye, b.eye),
                     lambda d: f"{d.code} {d.description}" + (f" ({d.eye})" if d.eye != "NA" else "")),
 }
 
 
-def compare(mine, more: scribe.ScribeResult, added: str, earlier: str) -> Steps:
-    """What of `more` (the new words, structured) fits into the note as the physician has it, and what meets something that stands there."""
-    st, said = Steps(), scribe._norm(added)
+def _name(kind: str, x) -> str:
+    return x.name if kind == "medications" else x.title if kind == "orders" else x.description or x.code
+
+
+def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scribe.ScribeResult) -> Steps:
+    """What of `more` (the new words, structured) fits into the note as the physician has it, and what meets something that stands there. A model may
+    report the earlier dictation once more: what the old draft held already counts only if the new words name it."""
+    st, said, stems = Steps(), scribe._norm(added), _stems(added)
     quotes: dict[str, list[str]] = {}
     for e in more.evidence:
         quotes.setdefault(e.field, []).append(scribe._norm(e.quote))
     for k, new in more.findings.model_dump().items():
-        old, qs = getattr(mine.findings, k), quotes.get(k, [])
+        old, qs, first = getattr(mine.findings, k), quotes.get(k, []), getattr(ai.findings, k)
         if not new or k not in TEXTS and qs and not any(q in said for q in qs) and any(q in scribe._norm(earlier) for q in qs):
             continue                                                     # nothing, or the earlier dictation read out again
-        new = new if k in TEXTS else OPENS.sub("", new) or new            # "Sorry, 3+ NS" is filed without the "sorry": the sentence is asked about
         if k in TEXTS:
-            if not _holds(old, new):
-                st.texts[k] = new
-        elif not old or _same(old, new):
+            kept = [t for a, z in sr.sentences(new) if (t := new[a:z].strip()) and len(_stems(t) & stems) * 2 >= len(_stems(t)) and not _holds(old, t)]
+            if kept:
+                st.texts[k] = " ".join(kept)
+            continue
+        if not qs and _same(first, new) and not _label(k) & set(sr.words(added)):
+            continue
+        new = OPENS.sub("", new) or new                                  # "Sorry, 3+ NS" is filed without the "sorry": the sentence is asked about
+        if _same(old, new) and first and not _same(first, new):
+            continue                                                     # the physician's own value already (typed, or taken from an earlier question): the draft's differs, and that is answered
+        if not old or _same(old, new):
             st.findings[k] = new
         else:
-            st.conflicts.append({"field": k, "old": old, "new": new})
-    stems = _stems(added)
-    for name, (of, same, rival, _) in LISTS.items():
+            st.conflicts.append({"field": k, "old": old, "new": new, "was": old, "say": new})
+    for name, (of, same, rival, say) in LISTS.items():
         for new in of(more):
-            if name == "orders" and not _stems(new.title) & stems:       # an order of the earlier dictation, repeated
-                continue
+            again = [x for x in of(ai) if same(x, new)]
+            if (again or any(rival(x, new) for x in of(ai))) and not (_stems(_name(name, new)) & stems or _things(_name(name, new)) & _things(added)):
+                continue                                                 # the earlier dictation, repeated
             if any(same(x, new) for x in of(mine)):
                 st.lines.setdefault(name, []).append(new)                # already there: the draft gets it too, the note does not change
                 continue
             old = [x for x in of(mine) if rival(x, new)]
-            if old:
+            if old or again:                                             # again: the physician took it out
                 st.conflicts.append({"list": name, "old": old[0].model_dump() if len(old) == 1 else None, "new": new.model_dump(),
-                                     "was": "; ".join(LISTS[name][3](x) for x in old), "say": LISTS[name][3](new)})
+                                     "was": "; ".join(say(x) for x in old) or "nothing (you took it out)", "say": say(new)})
             else:
                 st.lines.setdefault(name, []).append(new)
     if new := more.follow_up:
-        a, b = returns.named_visits(mine.follow_up, field=True), returns.named_visits(new, field=True)
-        if not (mine.follow_up or "").strip() or _same(mine.follow_up, new):
+        a, b, had = returns.named_visits(mine.follow_up, field=True), returns.named_visits(new, field=True), (mine.follow_up or "").strip()
+        if _same(ai.follow_up, new) and len(_stems(new) & stems) * 2 < len(_stems(new)) or _same(had, new) or _holds(had, new) or b and a == b:
+            pass                                                         # repeated, or it stands there (other words around it: doubts)
+        elif not had and not _same(ai.follow_up, new):
             st.follow_up = new
-        elif not (_holds(mine.follow_up, new) or b and a == b):
-            st.conflicts.append({"field": "follow_up", "old": mine.follow_up, "new": new})
+        else:
+            st.conflicts.append({"field": "follow_up", "old": mine.follow_up, "new": new, "was": had or "nothing (you took it out)", "say": new})
+    # What a question shows is not written into the plan at the same time: "Keep" would leave the refused words there.
+    if plan := st.texts.get("plan_text"):
+        asked = [c["say"] for c in st.conflicts if c.get("list") in ("medications", "orders") or c.get("field") == "follow_up"]
+        plan = " ".join(plan[a:z].strip() for a, z in sr.sentences(plan) if not any(_stems(plan[a:z]) & _stems(x) and (_things(plan[a:z]) & _things(x) or returns.named_visits(x, field=True) and returns.named_visits(plan[a:z], field=True)) for x in asked))
+        st.texts["plan_text"] = plan
+        if not plan:
+            del st.texts["plan_text"]
     return st
+
+
+def _label(k: str) -> set[str]:
+    return set(LABELS.get(re.sub(r"_(?:od|os)$", "", k), "").split())
 
 
 def apply(note, st: Steps, more=None):
@@ -157,29 +214,78 @@ def _things(text: str) -> set[str]:
     return {n for n, rx in L.MED_RE if rx.search(text)} | {n for n, rx in coverage.ORDER_RX if rx.search(text)} | ({"referral"} if re.search(r"\breferr?(?:al|ed|ing)?\b", text, I) else set())
 
 
-def doubts(added: str, more: scribe.ScribeResult, mine, st: Steps) -> list[str]:
-    """The sentences of the new words that need the physician's eye: everything that did not plainly land in a free place."""
-    f, out = more.findings.model_dump(), []
-    exam = [(e.field, scribe._norm(e.quote)) for e in more.evidence if f.get(e.field) and e.field not in TEXTS]
-    asked = {c["field"] for c in st.conflicts if "field" in c}
-    lines = [LISTS[n][3](x) for n in ("medications", "orders") for x in LISTS[n][0](more)]
-    texts = [t for t in (*lines, f["assessment_text"], f["plan_text"], more.follow_up) if t]
-    codes = [LISTS[n][3](x) for n in ("procedures", "diagnostics", "icd10_codes") for x in LISTS[n][0](more)]
-    note = " ; ".join([mine.findings.assessment_text or "", mine.findings.plan_text or "", mine.follow_up or "",
-                       *(LISTS[n][3](x) for n in ("medications", "orders", "procedures", "diagnostics") for x in LISTS[n][0](mine))])
-    known = _things(note) - _things(" ; ".join([*lines, *codes]))
+def _eyes(text: str) -> set[str]:
+    out = set()
+    for rx, eyes in ((r"\b(?:od|right)\b", {"OD"}), (r"\b(?:os|left)\b", {"OS"}), (r"\b(?:ou|both eyes|bilateral\w*|each eye|either eye)\b", {"OD", "OS"})):
+        if re.search(rx, text, I):
+            out |= eyes
+    return out
+
+
+def _tokens(text: str) -> set[str]:
+    return {w.rstrip("+")[:5] for w in sr.words(re.sub(r"(?<=[a-z])/", " ", text, flags=I)) if len(w) > 1 or w.isdigit()}
+
+
+def doubts(added: str, more: scribe.ScribeResult, mine, st: Steps, earlier: str) -> list[str]:
+    """The sentences of the new words that need the physician's eye: every one that is not wholly accounted for by what was filed (or is shown in a question)."""
+    small, out = {w[:5] for w in SMALL}, []
+    shown = st.conflicts
+    exam = [(k, v) for k, v in [*st.findings.items(), *((c["field"], c["new"]) for c in shown if c.get("field") not in (None, "follow_up")),
+                                    *((k, v) for k, v in more.findings.model_dump().items() if v and k not in TEXTS and _same(getattr(mine.findings, k), v))]]
+    quotes = [(e.field, e.quote) for e in more.evidence]
+    # (words, eyes, what kind) of everything the new words brought, where it now stands or is asked about
+    pool = [(_tokens(v) | {w[:5] for w in _label(k)}, {k[-2:].upper()} if k[-3:] in ("_od", "_os") else _eyes(v), "exam", v) for k, v in exam]
+    new = {n: st.lines.get(n, []) for n in LISTS}
+    for n, xs in new.items():
+        for x in xs:
+            eye = getattr(x, "eye", None) or {"RT": "OD", "LT": "OS", "50": "OU"}.get(next(iter(x.modifiers), ""), "NA") if hasattr(x, "modifiers") else x.eye
+            pool.append((_tokens(LISTS[n][3](x)), {"OD", "OS"} if eye == "OU" else {eye} - {"NA"} or _eyes(LISTS[n][3](x)), n, LISTS[n][3](x)))
+    pool += [(_tokens(c["say"]), _eyes(c["say"]) | ({"OD", "OS"} if (c["new"] if c.get("list") else {}).get("eye") == "OU" else {(c["new"] if c.get("list") else {}).get("eye")}) - {None, "NA"}, "asked", c["say"])
+             for c in shown if c.get("list") or c.get("field") == "follow_up"]
+    for k in TEXTS:
+        t = getattr(more.findings, k)
+        pool += [(_tokens(p), _eyes(p), k, p) for a, z in sr.sentences(t or "") for p in [t[a:z]] if _holds(st.texts.get(k), p) or _holds(getattr(mine.findings, k), p)]
+    if more.follow_up and (st.follow_up or _same(mine.follow_up, more.follow_up)):
+        pool.append((_tokens(more.follow_up), _eyes(more.follow_up), "follow_up", more.follow_up))
+    elif more.follow_up and returns.named_visits(mine.follow_up, field=True) == returns.named_visits(more.follow_up, field=True):
+        pool.append((_tokens(mine.follow_up or "") & _tokens(more.follow_up), set(), "follow_up", mine.follow_up or ""))
+    lines = [(n, x) for n in ("medications", "orders", "procedures", "diagnostics") for x in LISTS[n][0](mine)]
+    note = " ; ".join([mine.findings.assessment_text or "", mine.findings.plan_text or "", mine.follow_up or "", *(LISTS[n][3](x) for n, x in lines)])
+    # names that may be said although the note holds them: the line is there as said, stands for the other eye, or a question shows both
+    may = set().union(*(_things(_name(n, x)) for n in ("medications", "orders", "diagnostics") for x in new[n] if any(m == n and set() < _things(_name(n, x)) <= _things(_name(m, y)) for m, y in lines)),
+                      *(_things(c["say"].split(" in place")[0]) for c in shown if c.get("list")))
+    sigs = " ; ".join(m.sig.replace(m.name, " ") for m in more.medications)
+    before = set(treatments.heard(earlier))
+    dx = " ; ".join([mine.findings.assessment_text or "", *(d.description for d in mine.billing.icd10_codes)])
     for a, z in sr.sentences(added):
         s = added[a:z].strip()
-        n, stems = scribe._norm(s), _stems(s)
-        if FILLER.fullmatch(s):
+        if not s or FILLER.fullmatch(s):
             continue
-        here = [k for k, q in exam if q and (q in n or n in q)]
-        placed = bool(here) or any(stems and len(stems & _stems(t)) * 2 >= len(stems) for t in texts) or any(
-            stems & _stems(t) for t in codes) or bool(more.billing.procedures and (treatments.heard(s) or re.search(r"\binject|\blaser", s, I)))
-        shown = bool(asked & set(here)) or "follow_up" in asked and _holds(s, more.follow_up) or any(
-            c.get("list") and stems & _stems(c["say"]) for c in st.conflicts)
-        rest = diagnoses.FIX.sub(" ", s) if shown else s                 # "Actually, lens OS 3+": the question about the lens shows it already
-        if not placed or REFERS.search(rest) or not here and BACK.search(rest) or _things(s) & known:
+        rest = OPENS.sub("", s) if any(_tokens(c["say"]) & _tokens(s) - small for c in shown) else s      # "Actually, lens OS 3+": the question about the lens shows it already
+        toks = _tokens(rest) - small
+        mine_ = [x for x in pool if x[0] & toks]
+        have = set().union(*(x[0] for x in mine_))
+        # a finding may be worded otherwise than it was said ("two plus nuclear sclerosis"): the part of the sentence that names it, as cited
+        for part in re.split(r"[,;]|\b(?:and|but)\b", rest):
+            if any(x[2] == "exam" and x[0] & _tokens(part) for x in mine_) and any(_tokens(part) <= _tokens(q) for _, q in quotes) and not _things(part) and not GENERIC.search(part):
+                have |= _tokens(part)
+        have |= {w[:5] for w in sr.words(rest) if treatments.heard(w)} if any(x[2] in ("procedures", "asked") for x in mine_) else set()
+        if any(x[2] == "procedures" for x in mine_):
+            have |= {"today", "injec"}
+        exact = _tokens(" ".join(x[3] for x in mine_ if x[2] == "exam"))
+        fresh = [x for x in mine_ if x[2] == "medications"]
+        sig = _tokens(" ".join(x[3] for x in fresh))
+        ask_ = (toks - have                                                                       # a word that is nowhere
+                or _eyes(rest) - set().union(*(x[1] for x in mine_))                              # an eye nothing was filed for
+                or REFERS.search(rest)
+                or any(not (_tokens(m[0]) <= exact) for m in BACK.finditer(rest))
+                or any(not (fresh and _tokens(m[0]) <= sig) for m in CHANGE.finditer(rest))
+                or (NAMED if fresh else GENERIC).search(rest) and lines and not any(x[2] in ("procedures", "asked") for x in mine_) and not any(GENERIC.search(_name("orders", o)) for o in new["orders"])
+                or _things(rest) & _things(note) - may or _things(sigs) & _things(rest) & _things(note)
+                or set(treatments.heard(rest)) - before and any(n == "procedures" for n, _ in lines) and new["procedures"]
+                or any(x[2] == "assessment_text" for x in mine_) and dx.strip(" ;") and (WELL.search(rest) or (_tokens(rest) - small) & _tokens(dx) or any(k.search(rest) and k.search(dx) for k in KIN))
+                and not _holds(mine.findings.assessment_text, rest) and not (_eyes(rest) and _eyes(dx) and not _eyes(rest) & _eyes(dx)))
+        if ask_:
             out.append(s)
     return out
 
@@ -196,57 +302,80 @@ def ask(items: list[scribe.ReviewItem], kind: str, fld: str, message: str) -> No
     items[at] = items[at].model_copy(update={"message": " | ".join(parts), "code": ",".join(dict.fromkeys(codes))})
 
 
-def question(st: Steps, unclear: list[str], review: list[scribe.ReviewItem], news: set, asked: set, ai, mine, taken: dict) -> list[dict]:
+VERB = re.compile(r"^\W*(?:(?:plan|please|we will|i will|will|to)\W+)*(?:(?:start|begin|continue|use|order|obtain|get|refer(?:\s+to)?|schedule|repeat|return|follow[- ]up|recheck)\b\W*(?:in\s+)?)?", I)
+
+
+def _in_plan(c: dict, plan: str) -> dict:
+    """The sentence of the plan that says the old value too: taking the new one must not leave it there unseen. plan_new: that sentence with the new
+    value, only when it says nothing else (a longer one is the physician's to edit)."""
+    fld, lst = c.get("field"), c.get("list")
+    if fld not in (None, "follow_up") or lst not in (None, "medications", "orders"):
+        return {}
+    title = lambda v, x: v.get("title") if lst == "orders" and v else x      # noqa: E731
+    was, say = title(c["old"], c["was"]), title(c.get("new"), c["say"])
+    bare = lambda t: sr.words(VERB.sub("", t, count=1))      # noqa: E731
+    for a, z in sr.sentences(plan):
+        t = plan[a:z].strip().rstrip(".;")
+        if not (returns.named_visits(t, field=True) if fld else _things(t) & _things(c["say"])) or set(bare(t)) <= set(sr.words(say)):
+            continue                                                     # about something else, or as true of the new value
+        return {"plan": t, "plan_new": VERB.match(t)[0] + VERB.sub("", say, count=1) if c["old"] and bare(t) == bare(was) else None}
+    return {}
+
+
+def question(st: Steps, unclear: list[str], review: list[scribe.ReviewItem], stands, asked: set, ai, taken: dict, plan: str) -> list[dict]:
     """Put the open points into the review; returns the choices behind them for the screen's buttons ({kind, field} names the item).
-    asked: the messages that were there before. news: ids of the items the other checks raised about the new words. Where one of them asks about the same thing already, the choice is
-    attached to it instead of asking twice."""
+    asked: the messages that were there before. stands(kind, field) -> the item as the physician will see it for the note as it is now, if there is one:
+    where one of the other checks asks about the same thing already, the choice is attached to that question instead of asking twice."""
     picks = []
     for c in st.conflicts:
-        fld, lst = c.get("field"), c.get("list")
+        fld, lst, item = c.get("field"), c.get("list"), None
+        there = _in_plan(c, plan)
+        clear = not there or there["plan_new"] is not None             # otherwise the question must outlive the new value, and other checks' questions do not
         if fld and fld != "follow_up":
-            msg = f"{fld}: the note says \"{c['old']}\", the words added later say \"{c['new']}\""
+            msg = said = f"{fld}: the note says \"{c['old']}\", the words added later say \"{c['new']}\""
+            for n in range(2, 99):                       # the same words once more, after an answer: a question of its own
+                if msg not in asked:
+                    break
+                msg = f"{said} (said {n} times)"
             also = lambda m: m.startswith(f"{fld}: also dictated \"") and m not in asked      # noqa: E731,B023
             at = next((n for n, i in enumerate(review) if (i.kind, i.field) == ("uncertain", fld) and any(map(also, i.message.split(" | ")))), None)
-            if at is None:
-                kind = "contradiction"
-                ask(review, kind, fld, msg)
-            else:                                    # the same words, asked about with less on the screen: one question
-                kind = "uncertain"
+            if at is not None and stands("uncertain", fld):                                    # the same words, asked about with less on the screen
+                item = ("uncertain", fld)
                 review[at] = review[at].model_copy(update={"message": " | ".join([msg, *(m for m in review[at].message.split(" | ") if not also(m))]), "code": CODE})
-        else:
-            kind, fld = "contradiction", None
-            if c.get("field") == "follow_up" and any((i.kind, i.field) in news and i.code == coverage.CODE and i.field == "follow_up" for i in review):
-                kind, fld = "uncertain", "follow_up"
-            elif lst == "medications" and c["old"]:
-                old, keys = scribe.MedDraft(**c["old"]), {}
-                line = {sr.item_key(m.name, keys): m for m in ai.medications}
-                key = next((k for k, m in line.items() if m == old), None)      # the physician's line is the draft's own: its questions are about what stands there
-                fld = next((i.field for i in review if key and i.kind == kind and (i.kind, i.field) in news and i.field == f"medications[{key}]"), None)
-            if fld is None:
-                label = "Follow-up" if "field" in c else c["new"].get("name") or c["new"].get("title") or c["new"].get("description") or c["new"]["code"]
-                fld = f"added_words[{sr.item_key(label, taken)}]"
-                ask(review, kind, fld, f"{label[:50]}: the note says \"{c.get('was') or c['old']}\", the words added later say \"{c.get('say') or c['new']}\"")
-        picks.append({"item": [kind, fld], **{k: c[k] for k in ("field", "list", "old", "new") if k in c}})
+            else:
+                item = ("contradiction", fld)
+                ask(review, *item, msg)
+        elif fld:
+            if clear and (i := stands("uncertain", "follow_up")) and i.code == coverage.CODE and i.message not in asked and c["old"]:
+                item = ("uncertain", "follow_up")
+        elif lst == "medications" and c["old"] and clear:
+            old, keys = scribe.MedDraft(**c["old"]), {}
+            key = next((k for k, m in [(sr.item_key(m.name, keys), m) for m in ai.medications] if m == old), None)      # the draft's own line: its questions are about what stands there
+            if key and (i := stands("contradiction", f"medications[{key}]")) and i.message not in asked:
+                item = ("contradiction", f"medications[{key}]")
+        if item is None:
+            label = "Follow-up" if fld else _name(lst, scribe.MedDraft(**c["new"]) if lst == "medications" else type("X", (), {"title": c["new"].get("title"), "description": c["new"].get("description"), "code": c["new"].get("code")}))
+            item = ("contradiction", f"added_words[{sr.item_key(label, taken)}]")
+            ask(review, *item, f"{label[:50]}: the note says \"{c['was']}\", the words added later say \"{c['say']}\"")
+        picks.append({"item": list(item), "was": c["was"], "say": c["say"], **there, **{k: c[k] for k in ("field", "list", "old", "new") if k in c}})
     for s in unclear:
-        if not re.search(r"[,;]|\band\b", s, I) and any((i.kind, i.field) in news and "stopped_in_dictation" in (i.code or "") and s in i.message for i in review):
+        if not re.search(r"[,;]|\band\b", s, I) and any("stopped_in_dictation" in (i.code or "") and s in i.message and i.message not in asked and stands(i.kind, i.field) for i in review):
             continue                                 # "Stop latanoprost.": the line it stops asks already, in these words
         ask(review, "uncertain", f"added_words[{sr.item_key(s, taken)}]", f"Check the note: “{s}” may change what was said before, or has no place in the note yet")
     return picks
 
 
-def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: str, added: str, whole: str, baseline: dict, before: dict):
+def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: str, added: str, whole: str, baseline: dict, before: dict, on_file: dict | None = None):
     """The two notes with the additions: (AI draft, physician's copy, what came in). Texts are de-identified. before: content["added"] of the old draft."""
-    st = compare(mine, more, added, earlier)
+    st = compare(mine, more, added, earlier, ai)
     new_ai, new_mine = apply(ai, st, more), apply(mine, st)
     # Items the provider reported itself are kept; what the checks computed is computed again, on the whole dictation. Questions of an earlier
     # addition come back last: scribe.review must not take them for its own.
     old_checks = scribe.review(ai.model_copy(update={"review": []}), earlier, baseline)
     computed = {(i.kind, i.field, i.message) for i in old_checks}
-    before_ids = {(i.kind, i.field) for i in ai.review}
     earlier_mine = [i for i in ai.review if CODE in (i.code or "").split(",")]
-    new_ai.review = [i for i in ai.review if (i.kind, i.field, i.message) not in computed and i not in earlier_mine] + [i for i in more.review if i.kind != "missing"]
+    new_ai.review = [i for i in ai.review if (i.kind, i.field, i.message) not in computed and i not in earlier_mine]
     review = scribe.review(new_ai, whole, baseline)
-    news = {(i.kind, i.field) for i in review if i.kind in scribe.BLOCKING} - before_ids
     asked = {m for i in (*ai.review, *old_checks) for m in i.message.split(" | ")}
     for i in earlier_mine:                                   # in the words the physician saw and may have answered; only what is new joins them
         at = next((n for n, x in enumerate(review) if (x.kind, x.field) == (i.kind, i.field)), None)
@@ -257,14 +386,24 @@ def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: 
     for k, fld, msg in sr.check_truncated(ai, earlier):      # a dictation that broke off in the middle of a word is still broken there when words follow
         ask(review, k, fld, msg)
     taken: dict = {}
-    for i in earlier_mine:
+    for i in review:
         if m := re.fullmatch(r"added_words\[(.+)#(\d+)\]", i.field or ""):
             taken[m[1]] = max(taken.get(m[1], 0), int(m[2]))
-    picks = question(st, doubts(added, more, mine, st), review, news, asked, ai, mine, taken)
+    # What the model itself reports about the new words. One id is one question, so a report whose id is taken (or that names no field) gets its own.
+    for i in more.review:
+        if i.kind in scribe.BLOCKING and not any(i.message in x.message.split(" | ") for x in review if x.message not in asked):
+            own = i.field in scribe.Exam.model_fields and i.field not in TEXTS and not any((x.kind, x.field) == (i.kind, i.field) for x in review)
+            ask(review, i.kind, i.field if own else f"added_words[{sr.item_key(i.message, taken)}]", i.message)
     new_ai.review = review
+    state = {(i["kind"], i["field"]): i for i in signing.review_submission(new_ai, new_mine.findings, whole, on_file or {}, [], medications=new_mine.medications, orders=new_mine.orders,
+                                                                           billing=new_mine.billing, follow_up=new_mine.follow_up)["items"]}
+    seen = {i.message for i in ai.review}
+    picks = question(st, doubts(added, more, mine, st, earlier), review, lambda k, f: next((i for i in review if (i.kind, i.field) == (k, f)), None) if (k, f) in state else None,
+                     asked, ai, taken, new_mine.findings.plan_text or "")
     came = [{"list": n, "say": LISTS[n][3](x)} for n, xs in st.lines.items() for x in xs if not any(LISTS[n][1](x, y) for y in LISTS[n][0](mine))]
     fields = [k for k in (*st.findings, *st.texts) if getattr(new_mine.findings, k) != getattr(mine.findings, k)] + (["follow_up"] if new_mine.follow_up != mine.follow_up else [])
-    return new_ai, new_mine, {"words": added, "fields": fields, "lines": came,
+    nothing = not (fields or came or picks or any(i.kind in scribe.BLOCKING and i.message not in seen for i in review))      # the note says it already
+    return new_ai, new_mine, {"words": added, "nothing": nothing, "fields": fields, "lines": came,
                               "choices": [p for p in before.get("choices", []) if p["item"] not in [q["item"] for q in picks]] + picks}
 
 
@@ -307,6 +446,7 @@ def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role
     if not added:
         raise pd._err(422, "dictation_changed", "the earlier dictation itself was changed: make the note again")
     earlier, said, whole = masked(ai_row["transcript"]), masked(added), ai_row["transcript"].rstrip() + "\n" + added
+    on_file = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
     t0 = time.perf_counter()
     more = run_scribe(said, {**baseline, "earlier dictation, already in the note (context for the new words only)": earlier})
     ms = round((time.perf_counter() - t0) * 1000)
@@ -314,7 +454,7 @@ def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role
     ai_row, row = latest()                                               # again under the lock
     old = ai_row["content"]
     ai = scribe.ScribeResult(**{k: old[k] for k in scribe.ScribeResult.model_fields if k in old})
-    new_ai, mine, came = merge(ai, pd.DraftContent(**row["content"]), more, earlier=earlier, added=said, whole=masked(whole), baseline=baseline, before=old.get("added") or {})
+    new_ai, mine, came = merge(ai, pd.DraftContent(**row["content"]), more, earlier=earlier, added=said, whole=masked(whole), baseline=baseline, before=old.get("added") or {}, on_file=on_file)
     new_ai._served_by = more._served_by
     scribe.check(mine.billing, e["date_of_service"])                     # fills in the NCCI notes of the new lines
     content = {**draft_out(conn, e, new_ai, masked(whole), ms), "added": {**came, "from": ai_row["version"]}}

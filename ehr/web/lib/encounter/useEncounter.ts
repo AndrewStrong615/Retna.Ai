@@ -16,7 +16,7 @@ import { errText, leaveTo, role, type Role } from "@/lib/api";
 import { useReturn } from "@/lib/useReturn";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
-import { BLOCKING, carry, changedSince, isEmpty, madeUnder, newerChart, recordingOf, reworded, saidSince, type Findings, type Item, type Note } from "./model";
+import { choiceOf, planSays, BLOCKING, carry, changedSince, isEmpty, madeUnder, newerChart, recordingOf, reworded, saidSince, type Findings, type Item, type Note } from "./model";
 import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
 
 export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
@@ -63,6 +63,7 @@ export function useEncounter(id: string) {
   const [notice, setNotice] = useState("");
   const [external, setExternal] = useState<Req[]>([]);   // ambient blockers (identity hold, live recording), fed by the workspace
   const alive = useRef(true), genSeq = useRef(0), signing = useRef(false);
+  const making = useRef(false); making.current = gen.status === "processing";
   const noteRef = useRef(note); noteRef.current = note;
   const decRef = useRef(decisions); decRef.current = decisions;
   const fulfilRef = useRef(fulfil); fulfilRef.current = fulfil;
@@ -253,10 +254,11 @@ export function useEncounter(id: string) {
   useEffect(() => {
     if (mode !== "on" || !open) return;
     const t = setInterval(async () => {
-      if (saving.current || signing.current || conflictRef.current || document.visibilityState !== "visible") return;
+      const g = genSeq.current;
+      if (making.current || saving.current || signing.current || conflictRef.current || document.visibilityState !== "visible") return;
       try {
         const b = await dr.getDraft(id, true);
-        if (!alive.current || saving.current || signing.current || conflictRef.current) return;
+        if (!alive.current || saving.current || signing.current || conflictRef.current || g !== genSeq.current) return;   // g: this window made or added to the note meanwhile
         if (unsure.current && ["signed", "billed"].includes(b.encounter_status)) signedNow(srv.signedText(sent.current, screen()));
         else if (["signed", "billed", "cancelled"].includes(b.encounter_status)) setConflict({ kind: "signed" });
         else if (b.latest_source_draft_version != null && noteRef.current?.draft_version != null && b.latest_source_draft_version > noteRef.current.draft_version) { setConflict({ kind: "source", working: b.working, latestSource: b.latest_source_draft_version }); setStatus("conflict"); }
@@ -318,12 +320,12 @@ export function useEncounter(id: string) {
 
   // ---- words said after the note was made: added to it, nothing else changes (backend/app/additions.py) -----------------------------
   // Everything on screen is saved first, so the server adds to exactly this note. What fails leaves the note and the words where they are.
-  const [addError, setAddError] = useState(""), [adding, setAdding] = useState(false);
+  const [failed, setFailed] = useState({ why: "", said: "" }), [adding, setAdding] = useState(false);
   const addWords = useCallback(async () => {
     const said = saidSince(transcript, made);
     if (modeRef.current !== "on" || !said || changedSince(transcript, made) || recordingOf(base) || gen.status === "processing" || signing.current || conflictRef.current || !openRef.current) return;
-    const mine = ++genSeq.current, t0 = performance.now(), stop = (why: string) => { if (alive.current && mine === genSeq.current) { setGen({ status: "idle" }); setAdding(false); setAddError(why); } };
-    setGen({ status: "processing" }); setAddError(""); setAdding(true);
+    const mine = ++genSeq.current, t0 = performance.now(), stop = (why: string) => { if (alive.current && mine === genSeq.current) { setGen({ status: "idle" }); setAdding(false); setFailed({ why, said }); } };
+    setGen({ status: "processing" }); setFailed({ why: "", said: "" }); setAdding(true);
     if (!await saveNow() || seqRef.current !== savedSeqRef.current) return stop(conflictRef.current ? "" : "Your latest edits could not be saved, so the words were not added yet. Try again.");
     try {
       const r = await dr.addWords(id, { transcript, draft_version: noteRef.current!.draft_version!, working_revision: revisionRef.current });
@@ -339,6 +341,7 @@ export function useEncounter(id: string) {
       const e = dr.toError(x), code = x?.detail?.code;
       if (code === "revision_conflict") { setConflict({ kind: "revision", working: e.working, current: e.current_revision }); setStatus("conflict"); return stop(""); }
       if (code === "source_draft_changed") { setConflict({ kind: "source", working: e.working, latestSource: e.latest_source_draft_version }); setStatus("conflict"); return stop(""); }
+      if (x?.status === 409 && !code) { setConflict({ kind: "signed" }); setStatus("conflict"); return stop(""); }   // signed or cancelled meanwhile
       stop(dr.unknown(x) ? "The server did not answer, so it is not known yet whether these words were added. Try again: they are never added twice."
         : x?.detail?.scribe_error ? `The words could not be added. ${x.detail.message}` : x?.status === 404 && !code ? "This server cannot add words to a note yet: make the note again." : `The words could not be added. ${errText(x)}`);
     }
@@ -398,6 +401,7 @@ export function useEncounter(id: string) {
   const changed = !!since && changedSince(transcript, made), instead = changed ? reworded(transcript, made) : "";
   const fromRecording = !!recordingOf(base);   // then new words are written into the note by hand (model.recordingOf)
   const more: Req[] = since ? [{ id: "clinical:dictated_more", group: "clinical", fix: "dictation", message: changed ? "The dictation was changed after this note was made" + (instead ? `: “${instead}”` : ".") : `Not in this note yet: “${since}”` + (fromRecording ? " This note was made from the conversation: write into it what belongs there." : "") }] : [];
+  const addError = failed.said === since ? failed.why : "";                      // about those words only
   const canAdd = open && provider && !!note && mode === "on" && !changed && !fromRecording && !conflict;   // otherwise the words are added by making the note again
   // what a new draft would replace, also when it was corrected before this page was opened (the count of this window's edits forgets that)
   const corrections = note && base ? dr.diffContent(dr.contentOf(note, []), dr.contentOf(base, [])).length : 0;
@@ -437,8 +441,9 @@ export function useEncounter(id: string) {
     const next = noteRef.current && change(noteRef.current);
     if (!editable || signing.current || !inSync || !next) return;
     mutate(() => next);
-    const at = seqRef.current;
-    if (!await saveNow() || seqRef.current !== at || !alive.current) return;   // edited meanwhile: the question stays open
+    const c = choiceOf(next, r), want = JSON.stringify(dr.contentOf(next, []));
+    if (c && planSays(next, c)) return;                                         // the plan still says the old value: that is the physician's to settle, so the question stays
+    if (!await saveNow() || !alive.current || JSON.stringify(dr.contentOf(noteRef.current!, [])) !== want) return;   // edited meanwhile: the question stays open
     const it = reviewRef.current?.items.find((i) => i.item_id === r.id);
     if (!it || it.message !== r.message || !it.actions.includes("correct")) return;
     const ds = [...decRef.current.filter((x) => x.item_id !== r.id), { item_id: r.id, decision: "correct" as const, fingerprint: it.fingerprint, scope: scopeOf(noteRef.current, r.id) }];

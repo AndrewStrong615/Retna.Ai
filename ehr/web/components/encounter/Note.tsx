@@ -9,7 +9,7 @@ import { shortcutBlocked } from "@/lib/keys";
 // Each entry keeps its source reachable ("Source": the dictated words or "edited by you") without a badge on every row. Editing never
 // resolves a warning: the physician confirms each one, and the server re-checks at Sign.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { addDictated, dropDiagnosis, addLabel, ADDED_WORDS, choiceOf, claimCodes, intoPlan, keepBoth, NOT_IN_DRAFT, EXAM, isEmpty, KIND_WORDS, MEASURED, useNew as withNew, type Added, type Findings, type Note } from "@/lib/encounter/model";
+import { addDictated, dropDiagnosis, addLabel, ADDED_WORDS, choiceOf, claimCodes, intoPlan, keepBoth, NOT_IN_DRAFT, EXAM, isEmpty, planSays, KIND_WORDS, MEASURED, useNew as withNew, type Added, type Findings, type Note } from "@/lib/encounter/model";
 import { icdFormatOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { EYE } from "@/components/Shell";
@@ -227,16 +227,22 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
     <section className={"sec review " + (left || reqs.length ? "need" : calm ? "calm" : "")} aria-labelledby="rv-h" data-testid="review" id="before-signing">
       <div className="sechead"><h2 id="rv-h" data-testid="review-title">{title}</h2>
         <span className="src" title={"What produced this draft: " + (note.simulated ? "a keyword parser, not AI" : note.model)}>{note.simulated ? "Simulated draft · not AI" : "AI draft · from dictation"} · v{note.draft_version}</span></div>
-      {calm && <p className="muted small" style={{ margin: 0 }}>{total ? "Every flagged item is confirmed." : "The draft raised nothing to confirm."} {review && mode === "on" ? "The server confirms nothing is left open." : ""}</p>}
-      {came && (came.length > 0 || !rows.some((r) => r.code?.includes(ADDED_WORDS))) && <p className="came" role="status" data-testid="added">
+      {calm && !speaking.length && <p className="muted small" style={{ margin: 0 }}>{total ? "Every flagged item is confirmed." : "The draft raised nothing to confirm."} {review && mode === "on" ? "The server confirms nothing is left open." : ""}</p>}
+      {came && (came.length > 0 || note.added!.nothing) && <p className="came" role="status" data-testid="added">
         {came.length ? <><b>Added to the note:</b> {came.join(" · ")}</> : <>Nothing new in “{note.added!.words}”: the note says it already.</>}</p>}
       {rows.map((r) => {
         const isF = !!r.field && FIELD_RX.test(r.field) && r.category === "finding", cur = r.field ? note.findings[r.field] : undefined, was = r.field ? baseline[r.field] : undefined;
         const changed = isF && r.field ? edited(r.field) : false;
         const done = r.state === "confirmed";
         const drop = dropDiagnosis(note, r);
-        const pick = choiceOf(note, r), fresh = pick && withNew(note, pick), both = pick && keepBoth(note, pick), plan = intoPlan(note, r), later = !!pick || r.code?.includes(ADDED_WORDS);
+        const pick = choiceOf(note, r), fresh = pick && withNew(note, pick), both = pick && keepBoth(note, pick), plan = intoPlan(note, r), later = !!pick || r.code?.includes(ADDED_WORDS), still = pick && planSays(note, pick);
+        const now = pick && (pick.field === "follow_up" ? note.follow_up : pick.field ? note.findings[pick.field] : pick.was);
+        // another check asks about the words added last: "Confirm as dictated" would not say which of the two
+        const quotes = [...r.message.matchAll(/[“"]([^”"]{6,})[”"]/g)].some((m) => note.added?.words.includes(m[1]));
+        // the same procedure for the other side is usually a second one, not a correction
+        const two = !!both && pick.list === "procedures";
         const canAct = editable && !(mode === "on" && !(w.inSync && r.fingerprint));
+        const bothB = both && <button className={fresh && !two ? "" : "primary"} disabled={!canAct} onClick={() => w.take(r, (n) => keepBoth(n, pick))} data-testid="keep-both">{pick.old ? "Keep both" : "Add the new one"}</button>;
         return (
           <div key={r.id} className={"rv " + (done ? "done" : "")} data-kind={r.kind} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
             <div className="rvbody"><span className="kind">{KIND_WORDS[r.kind] ?? "Review"}</span>
@@ -245,17 +251,21 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
                 const title = head && r.field && head.toLowerCase() === r.field.toLowerCase() ? label(r.field) : head || (r.field ? label(r.field) : "");
                 return <>{title && <div className="msg">{title.charAt(0).toUpperCase() + title.slice(1)}</div>}<div className={title ? "body" : "msg"}>{body.charAt(0).toUpperCase() + body.slice(1)}</div></>;
               })()}
-              {isF && <div className="muted small">{changed ? <>Your entry: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b> · draft said: {isEmpty(was) ? "(nothing)" : String(was)}</> : <>Current: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b></>}</div>}
+              {pick && !done && !r.message.includes(`"${pick.say}"`) && <div className="muted small" data-testid="both-values">In the note: <b>{now || "(empty)"}</b> · said now: <b>{pick.say}</b></div>}
+              {still && !done && <div className="warn small" data-testid="plan-says">{pick.plan_new && fresh ? "The plan says it too and changes with it" : "The plan still says"}: “{still}”</div>}
+              {isF && !pick && <div className="muted small">{changed ? <>Your entry: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b> · draft said: {isEmpty(was) ? "(nothing)" : String(was)}</> : <>Current: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b></>}</div>}
               {STATE_WORDS[r.state] && <div className={r.state === "reopened" ? "warn small" : "muted small"} data-testid="item-state">{STATE_WORDS[r.state]}{done && r.decision ? ` (${r.decision === "remove" ? "removed" : r.decision === "correct" ? "your correction" : "as dictated"})` : ""}</div>}
               {evidence(r.field) && <details className="why"><summary>Inspect evidence</summary>Dictated: “{evidence(r.field)}”</details>}</div>
             <div className="acts">
               {done ? <button onClick={() => undecide(r)} disabled={!editable} data-testid="undo-confirm">Undo</button> : <>
-                {fresh && <button className="primary" disabled={!canAct} onClick={() => w.take(r, (n) => withNew(n, pick))} data-testid="use-new">Use {brief(pick.new, "the new one")}</button>}
-                {both && <button className={fresh ? "" : "primary"} disabled={!canAct} onClick={() => w.take(r, (n) => keepBoth(n, pick))} data-testid="keep-both">{pick.old ? "Keep both" : "Add the new one"}</button>}
+                {two && bothB}
+                {fresh && <button className={two ? "" : "primary"} disabled={!canAct} onClick={() => w.take(r, (n) => withNew(n, pick))} data-testid="use-new">Use {brief(pick.new, "the new one")}</button>}
+                {!two && bothB}
+                {still && !pick.plan_new && <button disabled={!editable} onClick={() => focus("plan_text", "finding")} data-testid="edit-plan">Edit the plan</button>}
                 {plan && <button disabled={!canAct} onClick={() => w.take(r, (n) => intoPlan(n, r))} data-testid="into-plan">Add to plan text</button>}
                 {!pick && addDictated(note, r) && <button className="primary" disabled={!canAct} onClick={() => { w.upd((n) => addDictated(n, r) ?? n); w.flush(); }} data-testid="add-dictated">{addLabel(note, r)}</button>}
                 {drop && <button className={r.kind === "laterality" ? "" : "primary"} disabled={!canAct} onClick={() => { w.upd((n) => dropDiagnosis(n, r)?.note ?? n); w.flush(); }} data-testid="drop-dx">Remove {drop.code}</button>}
-                {r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className={r.code === NOT_IN_DRAFT || drop || later ? "" : "primary"} disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{fresh || both ? `Keep ${brief(pick!.old, "what the note says")}` : changed ? "Confirm my correction" : later ? "The note is right" : r.code === NOT_IN_DRAFT ? "Leave it out" : drop ? `Keep ${drop.code}` : "Confirm as dictated"}</button> : null}
+                {r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className={r.code === NOT_IN_DRAFT || drop || later ? "" : "primary"} disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{fresh || both ? `Keep ${brief(now, "what the note says")}` : changed ? "Confirm my correction" : later ? "The note is right" : r.code === NOT_IN_DRAFT ? "Leave it out" : drop ? `Keep ${drop.code}` : quotes ? "Keep as it is" : "Confirm as dictated"}</button> : null}
                 {r.field === "assessment_text" && r.kind === "required"
                   ? <button className="primary" disabled={!editable} onClick={() => focus("assessment_text", "finding")} data-testid="fix-assessment">Write assessment</button>
                   : !drop && !(later && !isF) && (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => (r.code === NOT_IN_DRAFT && !isF ? focus(/^findings/.test(r.field ?? "") ? "assessment_text" : "plan_text") : focus(r.field, r.category))} data-testid="edit-item">{isF ? "Edit field" : "Edit below"}</button>}

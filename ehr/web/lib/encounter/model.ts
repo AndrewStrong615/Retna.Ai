@@ -24,6 +24,7 @@ export function carry(transcript: string, made: string, now: string): string {
   const more = saidSince(transcript, made), flat = (s: string) => ` ${s.replace(/\s+/g, " ").trim()} `;
   if (!more || flat(now).includes(flat(transcript))) return now;
   if (flat(now) === flat(made)) return transcript;   // the same dictation: nothing to replace
+  if (now.trim() && flat(transcript).startsWith(flat(now))) return transcript;   // the server's words and then more (added words whose answer got lost)
   if (!now.trim() && changedSince(transcript, made)) return "";
   return now.trim() ? now.trimEnd() + "\n" + more : more;
 }
@@ -51,17 +52,20 @@ export const madeUnder = (made: string, was: Parameters<typeof recordingOf>[0], 
 // ---- Words added after the note was made ------------------------------------------------------------------------------
 // The server puts them into free places only. Where something else stands already it asks, and `choices` holds both values of that question.
 type ListName = "medications" | "orders" | "procedures" | "diagnostics" | "icd10_codes";
-export type Choice = { item: [string, string]; field?: string; list?: ListName; old: any; new: any };
-export type Added = { words: string; fields: string[]; lines: { list: ListName; say: string }[]; choices: Choice[] };
+export type Choice = { item: [string, string]; field?: string; list?: ListName; old: any; new: any; was: string; say: string; plan?: string; plan_new?: string | null };
+export type Added = { words: string; nothing: boolean; fields: string[]; lines: { list: ListName; say: string }[]; choices: Choice[] };
 export const ADDED_WORDS = "added_words";
 export const choiceOf = (n: Note, i: { kind: string; field: string | null }) => n.added?.choices.find((c) => c.item[0] === i.kind && c.item[1] === i.field) ?? null;
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const linesOf = (n: Note, l: ListName): any[] => (l === "medications" || l === "orders" ? n[l] : n.billing[l]);
 const withLines = (n: Note, l: ListName, v: any[]): Note => (l === "medications" || l === "orders" ? { ...n, [l]: v } : { ...n, billing: { ...n.billing, [l]: v } });
-/** The note with the new value in the place of the old one; null when what stands there is no longer what the question was about. */
-export function useNew(n: Note, c: Choice): Note | null {
-  if (c.field === "follow_up") return n.follow_up === c.old ? { ...n, follow_up: c.new } : null;
-  if (c.field) return n.findings[c.field] === c.old ? { ...n, findings: { ...n.findings, [c.field]: c.new } } : null;
+/** The sentence of the plan that still says the old value, while it stands there ("" = none). */
+export const planSays = (n: Note, c: Choice) => (c.plan && n.findings.plan_text?.includes(c.plan) ? c.plan : "");
+/** The note with the new value in the place of the old one, also in the plan where a sentence says just that; null when there is nothing to replace (any more). */
+export function useNew(note: Note, c: Choice): Note | null {
+  const n = c.plan_new && planSays(note, c) ? { ...note, findings: { ...note.findings, plan_text: note.findings.plan_text!.replace(c.plan!, () => c.plan_new!) } } : note;
+  if (c.field === "follow_up") return n.follow_up === c.new ? null : { ...n, follow_up: c.new };
+  if (c.field) return n.findings[c.field] === c.new ? null : { ...n, findings: { ...n.findings, [c.field]: c.new } };
   const at = c.list && c.old ? linesOf(n, c.list).findIndex((x) => same(x, c.old)) : -1;
   return at < 0 ? null : withLines(n, c.list!, linesOf(n, c.list!).map((x, j) => (j === at ? c.new : x)));
 }

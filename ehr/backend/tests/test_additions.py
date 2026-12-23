@@ -86,6 +86,142 @@ def test_words_that_point_back_or_found_no_place_are_asked_about(words):
     assert mine.findings.lens_os == "2+ NS" and mine.orders and mine.medications
 
 
+# Sentences of the first independent review: each has a part that lands plainly and a part that does not, or changes something without naming a line.
+@pytest.mark.parametrize("words", """Plan: stop the drops.
+Plan: hold the steroid.
+Plan: defer SLT.
+Plan: come back sooner.
+Plan: cut the drops to once daily.
+Plan: skip the injection.
+Start brimonidine OD twice daily in place of timolol.
+start brimonidine OD twice a day and stop the timolol
+Order visual field OU and drop the OCT.
+Order an MRI of the brain, no OCT needed.
+Lens OD 2+ NS, not OS.
+Macula OS drusen, hold the drops
+OCT looks worse on the left.
+Return in 6 months, sooner if flashes.
+Assessment: pseudophakia OS.
+Assessment: no cataract.
+Assessment: macular degeneration OU, cataract resolved.
+She stopped the timolol herself last week.
+Injected Avastin OS today and gave her samples of Xiidra.
+Iris OS normal but lens worse.
+Continue latanoprost only in the right eye.""".splitlines())
+def test_a_part_that_did_not_land_is_never_silent(words):
+    assert add(words)[3], words
+
+
+@pytest.mark.parametrize("words", """Refer to low vision.
+Order OCT optic nerve OU.
+Lens OD 1+ NS. Iris OS normal.
+No cells or flare OU.
+Iris OU normal. Vitreous OU clear.
+Injected Avastin OS today.
+Start prednisolone OS four times daily.
+Plan: start prednisolone OS four times daily.
+Also note, lens OD trace NS.
+Periphery OU flat, no tears.
+Assessment: cataract OD.
+Return 6 months.""".splitlines())
+def test_a_plain_sentence_is_not_asked_about(words):
+    assert not add(words)[3], words
+
+
+def test_a_question_another_check_no_longer_asks_does_not_swallow_ours():
+    def later(n):
+        n.follow_up = "Return 8 months"
+    ai, mine, came, asked = add("Return 1 week for pressure check.", edit=later)      # the omission check is silent: the physician changed that field
+    assert mine.follow_up == "Return 8 months" and came["choices"][0]["old"] == "Return 8 months" and asked
+
+    def removed(n):
+        n.medications = [m for m in n.medications if m.name != "latanoprost"]
+    _, _, _, asked = add("Stop latanoprost.", edit=removed)
+    assert any((i.field or "").startswith("added_words[") for i in asked), asked
+
+
+def reported(quotes, review=(), **k):
+    """What a model could answer for the new words (the parser of the tests never repeats the earlier dictation)."""
+    more = scribe.structure("", {})
+    more.review = [scribe.ReviewItem(**x) for x in review]
+    more.evidence = [scribe.Evidence(field=f, quote=q) for f, q in quotes]
+    for f, v in k.pop("findings", {}).items():
+        setattr(more.findings, f, v)
+    for f, v in k.items():
+        setattr(more, f, v)
+    return more
+
+
+def add_reported(added, more, edit=None):
+    ai = scribe.structure(BASE, {})
+    ai.review = scribe.review(ai, BASE, {})
+    mine = pd.DraftContent(**{k: v for k, v in ai.model_dump().items() if k in pd.DraftContent.model_fields})
+    if edit:
+        edit(mine)
+    old = {(i.kind, i.field, i.message) for i in ai.review}
+    n, m, came = A.merge(ai, mine, more, earlier=BASE, added=added, whole=BASE + "\n" + added, baseline={}, before={})
+    return m, came, [i for i in n.review if (i.kind, i.field, i.message) not in old and i.kind in scribe.BLOCKING]
+
+
+def test_what_was_taken_out_does_not_come_back_because_a_model_repeats_it():
+    def edit(n):
+        n.medications, n.orders, n.follow_up, n.findings.lens_os = [], [], None, None
+    ai = scribe.structure(BASE, {})
+    more = reported([("iris_os", "Iris OS normal.")], findings={"iris_os": "normal", "lens_os": "2+ NS", "assessment_text": "cataract OS", "plan_text": "continue latanoprost OU at bedtime. Return 6 months"},
+                    medications=ai.medications, orders=[scribe.Order(kind="imaging", title="Macular OCT both eyes", eye="OU")], follow_up="Return 6 months")
+    mine, came, asked = add_reported("Iris OS normal.", more, edit)
+    assert came["fields"] == ["iris_os"] and not came["lines"] and not came["choices"] and not asked
+    assert mine.medications == [] and mine.orders == [] and mine.follow_up is None and mine.findings.lens_os is None
+    # named again: not filed, not lost, asked
+    more = reported([], medications=[ai.medications[0]])
+    mine, came, asked = add_reported("Start timolol OD twice daily.", more, edit)
+    assert mine.medications == [] and came["choices"][0]["old"] is None and asked
+
+
+def test_a_question_the_model_reports_itself_is_never_dropped():
+    w = "Lens OS is worse, three plus."
+    more = reported([("lens_os", w)], [dict(kind="uncertain", field="lens_os", message="Is it 3+ or 2+?"), dict(kind="uncertain", field=None, message="Which eye?")], findings={"lens_os": "3+ NS"})
+    _, came, asked = add_reported(w, more)
+    said = " ".join(i.message for i in asked)
+    assert "Is it 3+ or 2+?" in said and "Which eye?" in said and "3+ NS" in said and len({(i.kind, i.field) for i in asked}) == len(asked)
+
+
+def test_an_order_the_model_worded_otherwise_is_filed():
+    _, came, _ = add_reported("Get an MRI of the brain and orbits.", reported([], orders=[scribe.Order(kind="imaging", title="MRI brain/orbits", eye="NA")]))
+    assert came["lines"] == [{"list": "orders", "say": "MRI brain/orbits"}]
+
+
+def test_the_same_contradiction_said_again_asks_again():
+    note, mine, first, asked = add("Lens OS 3+ NS.")
+    words = BASE + "\nLens OS 3+ NS."
+    n, _, came = A.merge(note, mine, scribe.structure("Lens OS 3+ NS.", {}), earlier=words, added="Lens OS 3+ NS.", whole=words + "\nLens OS 3+ NS.", baseline={}, before=first)
+    was = {i.message for i in note.review}
+    assert [i for i in n.review if i.message not in was and "3+ NS" in i.message] and len(came["choices"]) == 2
+
+
+@pytest.mark.parametrize("words, plan, new", [
+    ("Return 3 months.", "Return 6 months", "Return 3 months"),
+    ("Start latanoprost OU twice daily.", "continue latanoprost OU at bedtime", "continue latanoprost OU twice daily"),
+])
+def test_a_choice_says_what_the_plan_still_says(words, plan, new):
+    _, _, came, _ = add(words)
+    assert (came["choices"][0]["plan"], came["choices"][0]["plan_new"]) == (plan, new)
+
+
+def test_a_longer_sentence_of_the_plan_is_shown_but_never_rewritten():
+    def edit(n):
+        n.findings.plan_text = "Return 6 months with a visual field and dilation."
+    _, mine, came, asked = add("Return 3 months.", edit=edit)
+    c = came["choices"][0]
+    assert c["plan"].startswith("Return 6 months with") and c["plan_new"] is None and c["item"][1].startswith("added_words[")      # a question that stays until it is answered
+    assert mine.findings.plan_text == "Return 6 months with a visual field and dilation."
+
+
+def test_new_words_keep_their_lines():
+    assert A.new_words("a b.\nPlan:\n- start x\n- y", "a  b.") == "Plan:\n- start x\n- y"
+    assert A.new_words("a c. more", "a b.") is None and A.new_words("a b.", "a b.") is None
+
+
 def test_corrections_stay_and_a_corrected_finding_is_compared_with_the_correction():
     def edit(n):
         n.findings.lens_os, n.findings.assessment_text = "3+ NS", "Dense cataract, left eye."
