@@ -91,6 +91,9 @@ WORDINGS = [(re.compile(rf"\b(?:{a})(?!\w)", I), b) for a, b in (
     (r"cotton wool spots?|(?:sub|pre|intra)-?retinal h[a]?em\w*|retinal h[a]?emorrhages?", " retinal hemorrhage "),
     (r"choroidal n(?:e|ae)v(?:us|i)", " benign neoplasm choroid "),
     (r"hypertensive retinopathy", " hypertensive retinopathy "),
+    # an operation is no disease of its own
+    (r"(?<!after )(?<!s/p )(?<!following )(?<!post )cataract (?:surgery|extraction|removal)(?=[^.;]*\b(?:next|soon|plan\w*|schedul\w*|ready|upcoming|tomorrow|discuss\w*|recommend\w*|when|interested|wishes|wants|elects|book\w*)\b)|(?:schedul\w*|ready|plan\w*|book\w*|proceed\w*|candidate) (?:for |with )?(?:the )?cataract (?:surgery|extraction|removal)", " age-related nuclear cataract "),
+    (r"(?:scleral )?buckles?\b", " "), (r"glaucoma (?:drainage )?(?:device|implant|valve|tube)s?|tube shunts?", " "), (r"infected bleb|bleb infection|blebitis", " postprocedural blebitis "), (r"bleb leaks?|leaking bleb|leak(?:ing)? (?:from|at) (?:the )?bleb", " other postprocedural complications eye adnexa "), (r"\bblebs?\b", " "),
     # glaucoma
     (r"physiologic\w* cupping", " "),
     (r"(?:possible|probable|suspected|questionable|rule out|r/o|likely) (?:[\w-]+ ){0,3}?glaucoma|glaucoma suspects?|suspects? for glaucoma|suspicious (?:optic )?(?:nerves?|discs?|cups?|cupping)|large (?:c/d|cups?|cup[- ]to[- ]disc)(?: ratio)?|(?:optic )?(?:disc|nerve) cupping|cupping", " glaucoma suspect "),
@@ -120,6 +123,8 @@ WORDINGS = [(re.compile(rf"\b(?:{a})(?!\w)", I), b) for a, b in (
     (r"(?:nuclear(?: scler\w+)?|nsc?|nuclear sclerotic)(?: (?:age[- ]related )?cataracts?)?", " age-related nuclear cataract "),
     (r"aphaki\w+", " aphakia "),
     (r"traumatic cataract", " unspecified traumatic cataract "),
+    (r"cataract (?:surgery|extraction|removal)", " "),
+    (r"(?:hyper)?\bmature cataracts?|white cataracts?", " other age-related cataract "),
     (r"(?:(?:senile|visually significant|significant|early|mild|immature|age[- ]related) )?cataracts?(?! surgery)", " age-related nuclear cataract "),
     # surface, lids, tear film
     (r"dry eyes?(?: (?:disease|syndrome))?|d\.?e\.?[ds]|kcs|keratoconjunctivitis sicca|aqueous deficien\w+|evaporative(?: dry eyes?)?|sicca", " dry eye syndrome "),
@@ -168,6 +173,7 @@ WORDINGS = [(re.compile(rf"\b(?:{a})(?!\w)", I), b) for a, b in (
     (r"ebmd|abmd|map[- ]dot\w*(?:[- ]fingerprint)?(?: dystrophy)?|(?:anterior|epithelial) basement membrane dystrophy", " epithelial juvenile corneal dystrophy "),
     (r"(?:atrophic )?macular scars?", " macula scars posterior pole "), (r"corneal scars?", " corneal scar opacity "), (r"(?:pseudophakic |aphakic )?bullous keratopathy", " bullous keratopathy "), (r"corneal o?edema", " corneal edema "),
     (r"(?:failed|failing|rejected) (?:pkp?|dmek|dsaek|corneal (?:transplant|graft))|(?:corneal )?graft failure", " corneal transplant failure "), (r"(?:corneal )?graft rejection", " corneal transplant rejection "), (r"corneal transplant|pkp?|dmek|dsaek", " corneal transplant status "),
+    (r"stargardt\S*(?: \w+)?|macular dystrophy", " other dystrophies primarily involving sensory retina "),
     # inflammation
     (r"endophthalmitis", " unspecified purulent endophthalmitis "),
     (r"traumatic (?:iritis|uveitis|iridocyclitis)", " primary acute iridocyclitis "), (r"choroidal (?:effusion|detachment)s?", " unspecified choroidal detachment "), (r"pars planitis|intermediate uveitis", " posterior cyclitis "),
@@ -331,12 +337,14 @@ _OUT = re.compile(r"\b(?:no|none|without|not|den(?:y|ies|ied)|negative for|free 
                   r"mother|father|mom|mum|dad|brother|sister|siblings?|parents?|aunt|uncle|cousin|wife|husband|grand\w+|son|daughter|family(?! history glaucoma)|(?:fellow|other) eye had|previous(?:ly)?|"
                   r"h/o|versus|vs|instead of|allerg(?:y|ic) to|(?:had|prior|s/p|status post)(?: \w+){0,2} surgery for|return|returning|wait(?:ing)? (?:on|for|in)|hold off|defer\w*|monitor for|watch for)\b(?:(?!\b(?:now|currently|today)\b).)*", I)
 # ... and what takes back the words before it
-_GONE = re.compile(r"\b(?:(?:was|were|been) considered|ruled out|excluded|unlikely|doubtful|versus|not (?:found|seen|present|suspected|likely)|(?:has |have |now |is |completely |fully )*(?<!not )(?<!yet )(?<!nearly )(?<!almost )(?<!mostly )(?<!partially )(?<!partly )(?<!% )resolved(?! OD| OS| (?:in |on )?(?:the )?(?:right|left)))\b", I)
+_GONE = re.compile(r"\b(?:(?:was|were|been) considered|ruled out|excluded|unlikely|doubtful|versus|not (?:found|seen|present|suspected|likely)|(?:has |have |now |is |completely |fully )*(?<!not )(?<!yet )(?<!nearly )(?<!almost )(?<!mostly )(?<!partially )(?<!partly )(?<!% )(?:resolved|healed|gone|(?:excised|removed|treated) (?:last (?:year|month)|(?:\w+ )?(?:years?|months?) ago|in (?:19|20)\d\d))(?! OD| OS| (?:in |on )?(?:the )?(?:right|left)))\b", I)
 _EYE = r"(?:(?:right|left)(?: (?:eye|(?:upper|lower)(?: (?:eye)?lid)?))?|OD|OS)\b"
 _SORRY = r"[\s,.;:-]*\b(?:oh |no,? )?(?:sorry|oops|correction|scratch that|no,? wait|excuse me|i meant?|actually|make that|no(?=,))\b[\s,.:;-]*"
+_OTHER = re.compile(r"\b(?:(?:in |on )?(?:the |his |her |their )?(?:fellow|other|contralateral|opposite) (?:eye|side)|contralateral)\b(?! had\b)", I)
 _LEVEL = r"(?:mild|moderate|severe|early|intermediate|advanced)\b"
 SPOKEN = [(re.compile(a, f), b) for a, b, f in (                                   # the same words, written out
     (r"\b[RL]\s?[<>]\s?[RL]\b", "both eyes", 0), (r"\bR(?= [a-z])(?! eye)", "right", 0), (r"\bL(?= [a-z])(?! eye)", "left", 0), (r"\b(?:upper (?:and|&) lower|all (?:four|4)) (?:eye)?lids?\b", "upperlower eyelids", I),
+    (rf"\bpatch\w*(?: of)?(?: the)? {_EYE}", " ", I), (rf",?\s*(?:worse|more|greater)(?: (?:in|on))?(?: the)? {_EYE}(?=[^.;]*\b(?:both eyes|bilateral|OU)\b)", " ", I),      # the eye treated, the eye that is only worse
     (r"\b([RL])([UL])L\b", lambda m: f"{'right' if m[1] in 'Rr' else 'left'} {'upper' if m[2] in 'Uu' else 'lower'} eyelid", I),
     (r"\bo\.\s?([dsu])\b\.?", lambda m: "O" + m[1].upper(), I), (r"\b(?:RE|R\.? eye)\b(?!:)", "right eye", 0), (r"\b(?:LE|L\.? eye)\b", "left eye", 0), (r"\b([rl])t\.?(?= (?:eye|upper|lower|lid))", lambda m: "right" if m[1] in "Rr" else "left", I),
     (r"\bmod\b\.?", "moderate", I), (r"\bsev\b\.?", "severe", I), (r"\badv\b\.?", "advanced", I), (r"\bw/(?=\s?[a-z])(?!o\b)\s?|\bw (?=(?:c?s?dme|me|cme|edema|macular)\b)", "with ", I), (r"\bvs\.", "versus", I),
@@ -354,6 +362,12 @@ def _spoken(text: str) -> str:
     """Short forms written out, and what was corrected in the same breath corrected ("cataract right eye, sorry, left eye")."""
     for rx, to in SPOKEN:
         text = rx.sub(to, text)
+    while m := _OTHER.search(text):                                          # "wet AMD right eye. Fellow eye dry AMD"
+        one = lambda t: [min(e) for x in re.finditer(sr.SIDE.pattern, t, I) if len(e := sr.sides(x[0])) == 1]       # noqa: E731
+        eye = [*one(text[m.end():])[:1], *one(text[:m.start()])][-1:]                                     # the one named last before it, else the first after it
+        text = text[:m.start()] + ({"OD": "left eye", "OS": "right eye"}[eye[0]] if eye else " ") + text[m.end():]
+    if re.search(r"\b(?:wet|exudative|neovascular) (?:amd|armd|age|macular)|\bn[- ]?amd\b", text, I):          # "wet AMD, inactive CNV": one disease
+        text = re.sub(r"\b((?:in)?active) (?:cnvm?\b|choroidal neovascular\w+)", r"\1", text, flags=I)
 
     def again(m):
         before = set(re.findall(r"\w+", text[:m.end(2)].lower())) | set("that should be its it s is the in i meant mean make on".split())
@@ -404,7 +418,7 @@ def _parts(text: str) -> list[tuple[str, set[str]]]:
         out: list[list[tuple[str, set[str]]]] = []
         for ca, cb in sr.clauses(text[sa:sb]):
             if m := _GONE.search(clause := text[sa:sb][ca:cb]):
-                if out and not _bare(clause[:m.start()]) and "resolved" in m[0].lower():
+                if out and not _bare(clause[:m.start()]) and re.search("resolved|healed|gone|excised|removed|treated", m[0], I):
                     out.pop()                                                # "corneal abrasion, resolved"
                 continue
             for piece in _cuts(clause):
@@ -480,6 +494,10 @@ def for_assessment(text: str, n: int = 6) -> tuple[list[Diagnosis], int]:
     opened, then, every, one = [], [], sr.sides(text), "type 1 diabetes" in _official(text)
     for words, eyes in _parts(text):
         order = left = _bare(words.replace("type 2", "type 1") if one else words)
+        if "me" in order and "retinopathy" not in order and any(w.startswith("diabet") for w in order):   # "diabetes with macular edema"
+            order = left = [*order, *_bare("unspecified diabetic retinopathy")]
+        if _known(order) == {"me"}:                                          # macular edema and no cause of it
+            opened += [r for t in ("retinal edema", "cystoid macular degeneration") for _, f, _ in _best(_bare(t), 1) for r in _rows(f, eyes or every)]
         named = []
         for _ in range(4):
             found = _best(left, 4)
@@ -487,7 +505,7 @@ def for_assessment(text: str, n: int = 6) -> tuple[list[Diagnosis], int]:
                 break
             top, best, hit = found[0]
             # what a code says and nobody said (macular edema, which lid, glaucoma beside pseudoexfoliation) is offered, not claimed
-            sure = not ((best.kinds & {"me", "upper", "lower"} | best.phrases[0] & {"glaucoma"}) - set(order))
+            sure = not ((best.kinds & {"me", "upper", "lower"} | best.phrases[0] & {"glaucoma", "proliferative"}) - set(order))
             if sure:
                 named.append((min(map(order.index, hit)), best))
             else:
@@ -495,6 +513,8 @@ def for_assessment(text: str, n: int = 6) -> tuple[list[Diagnosis], int]:
             then += [r for score, f, _ in found[1:] if score > 0.55 * top for r in _rows(f, eyes or every)]
             gone = set().union(*(p for p in best.phrases if p & hit))
             left = [w for w in left if w not in gone]
+        if "glaucoma" in order and "stage" in {KIND.get(w) for w in order} and named and named[0][1].code == "H40.9":      # which glaucoma was not said
+            opened += [r for _, f, _ in _best([*order, "primary", "open", "angle"], 1) for r in _rows(f, eyes or every)]
         for _, f in sorted(named, key=lambda x: x[0]):                                              # in the order they were said
             claimed.setdefault(f, set()).update(eyes or every)
     first = [r for f, eyes in claimed.items() for r in _rows(f, eyes)]
@@ -540,7 +560,8 @@ def for_words(q: str, assessment: str = "", n: int = 9) -> list[Diagnosis]:
     if re.fullmatch(r"[A-Z]\d[0-9A-Z]?\.?[0-9A-Z]{0,4}", code, I):
         bare = code.upper().replace(".", "")
         if found := [Diagnosis(code=c, description=x, eye=eye_of(x)) for c, x in names.items() if c.replace(".", "").startswith(bare)][:n]:
-            return found
+            said = {d.code: d.eye for d in for_assessment(assessment)[0]}                           # "Z96.1" names no eye; the assessment may
+            return [d.model_copy(update={"eye": said.get(d.code, "NA")}) if d.eye == "NA" else d for d in found]
     text = _official(q := _spelled(_spoken(q)))
     words = _bare(text)
     half = "" if text != q or not words else words[-1]

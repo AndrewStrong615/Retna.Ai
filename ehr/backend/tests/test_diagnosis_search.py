@@ -227,9 +227,29 @@ def test_the_same_code_for_each_eye_is_one_for_both():
 
 
 def test_what_nobody_said_is_offered_not_claimed():
-    for said in ("CRVO right eye", "Chalazion right eye", "Dry AMD left eye, excuse me, wet AMD left eye"):
+    for said in ("Sickle cell retinopathy", "Macular edema right eye", "CRVO right eye", "Chalazion right eye", "Dry AMD left eye, excuse me, wet AMD left eye"):
         rows, named = ds.for_assessment(said)
         assert rows and not named, said
+
+
+@pytest.mark.parametrize("said, rows", [
+    ("Wet AMD right eye, active. Fellow eye dry AMD, intermediate.", ["H35.3211 OD", "H35.3122 OS"]), ("Fellow eye has lattice degeneration. PVD right eye.", ["H35.412 OS", "H43.811 OD"]),
+    ("Patching left eye for amblyopia right eye", ["H53.001 OD"]), ("Dry eye, worse in the left eye, both eyes affected", ["H04.123 OU"]), ("Scheduled for cataract surgery right eye", ["H25.11 OD"]),
+    ("Cataract surgery right eye went well", []), ("Scleral buckle right eye, retina flat", []), ("Bleb left eye healthy", []), ("Corneal ulcer left eye, healed", []), ("Corneal ulcer left eye, not healed", ["H16.002 OS"]),
+    ("Pterygium left eye, excised last year", []), ("Chalazion left upper lid, excised today", ["H00.14 OS"]), ("Wet AMD right eye, inactive CNV", ["H35.3212 OD"]), ("Macular dystrophy Stargardt", ["H35.53 NA"]),
+    ("Diabetes with macular edema right eye", ["E11.311 NA"])])
+def test_the_third_reviewers_findings(said, rows):
+    got, named = ds.for_assessment(said)
+    assert [f"{r.code} {r.eye}" for r in got[:named]] == rows
+
+
+def test_a_glaucoma_without_its_kind_still_offers_its_stage():
+    assert "H40.1123" in codes(ds.for_assessment("Severe glaucoma left eye")[0])
+
+
+def test_a_typed_code_that_names_no_eye_takes_the_eye_of_the_assessment():
+    assert [(r.code, r.eye) for r in ds.for_words("Z96.1", "Cataract right eye. Pseudophakia left eye.")] == [("Z96.1", "OS")]
+    assert ds.for_words("Z96.1", "Dry eye.")[0].eye == "NA"
 
 
 @pytest.mark.parametrize("q, right", [("T2DM", "E11.9"), ("T1DM", "E10.9"), ("catarct", "H25"), ("glaucma left", "H40"), ("chalazion lll", "H00.15"), ("epiret", "H35.37"), ("H25.11 cataract", "H25.11"), ("bleph", "H01.0")])

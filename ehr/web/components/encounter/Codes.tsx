@@ -26,8 +26,9 @@ export function DxPick({ w, id }: { w: E; id: string }) {
   const fresh = got?.key === key, own = typedCode(q), rows = empty || !got ? [] : got.codes;
   // a code the list does not have, typed with its name: offered when the list has nothing for it, or cannot be reached
   const mine = own && (fresh ? !rows.some((r) => r.code.startsWith(own.code)) : failed) ? own : null;
-  // the code with the same eye: "Z96.1 left eye" is not ticked while the note holds it for the right eye, and a press then changes the eye
-  const has = (d: Diagnosis) => note.billing.icd10_codes.some((c) => c.code === d.code && c.eye === d.eye);
+  // the code with the same eye: "Z96.1 left eye" is not ticked while the note holds it for the right eye, and a press then changes the eye.
+  // A code that names no eye is the one the note holds, whichever eye stands there: Enter must not take that eye away.
+  const has = (d: Diagnosis) => note.billing.icd10_codes.some((c) => c.code === d.code && (d.eye === "NA" || c.eye === d.eye));
   const press = (d: Diagnosis) => { const on = has(d); w.upd((n) => { const rest = n.billing.icd10_codes.filter((c) => c.code !== d.code); return { ...n, billing: { ...n.billing, icd10_codes: on ? rest : rest.length < n.billing.icd10_codes.length ? n.billing.icd10_codes.map((c) => c.code === d.code ? d : c) : [...rest, d] } }; }); };
   // the second half of a double click is no press of its own
   const row = (d: Diagnosis) => <li key={d.code}><button className="dxrow" aria-pressed={has(d)} disabled={!editable || !fresh && d !== mine} onKeyDown={noRepeat} onClick={(e) => { if (e.detail < 2) press(d); }} data-testid="dx-offer" data-code={d.code}>
