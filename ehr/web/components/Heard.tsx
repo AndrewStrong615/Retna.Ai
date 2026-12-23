@@ -15,20 +15,22 @@ export function Heard({ dict, text, from = 0, note, setText, box, off }: { dict:
   const wrote = all.filter(({ w }) => !w.eye), eyes = all.filter(({ w }) => w.eye);
   // once the note is made only what stands in it counts, and what was said since
   const holds = note ? JSON.stringify([note.findings, note.follow_up, note.medications, note.orders]).toLowerCase() : "";
-  const strange = dict.strange(text).filter((u) => !note || u.start >= from || holds.includes(u.word.toLowerCase()));
+  const old = (u: Unknown) => !!note && u.start < (from || Infinity);   // a dictation changed since: `from` is 0, and only the note counts until it is made again
+  const strange = dict.strange(text).filter((u) => !old(u) || holds.includes(u.word.toLowerCase())).filter((u, i, all) => all.findIndex((x) => x.word.toLowerCase() === u.word.toLowerCase()) === i);
   if (!open.length && !wrote.length && !eyes.length && !strange.length) return null;
   const go = (u: Unknown) => {
-    const low = u.word.toLowerCase(), b = box(), inNote = note && u.start < from ? [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input")].find((e) => e !== b && !e.disabled && e.value.toLowerCase().includes(low)) : null;
-    const el = inNote ?? b; if (!el) return;
-    const at = inNote ? el.value.toLowerCase().indexOf(low) : u.start;
-    el.closest("details")?.setAttribute("open", ""); el.focus(); el.setSelectionRange(at, at + u.word.length); el.scrollIntoView({ block: "center" });
+    const low = u.word.toLowerCase(), b = box(), inNote = old(u) ? [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input")].find((e) => e !== b && !e.disabled && e.value.toLowerCase().includes(low)) : null;
+    const at = inNote ? inNote.value.toLowerCase().indexOf(low) : u.start;
+    show(inNote ?? b, at, at + low.length);
   };
   const back = ({ w, at }: (typeof all)[number]) => { const t = put(text, { start: at!, end: at! + w.name.length }, w.heard); dict.keep(placeKey(t, at!, at! + w.heard.length), w); setText(t); };
   const play = (audio: Float32Array) => {
     void sound.current?.close(); const ctx = (sound.current = new AudioContext()), b = ctx.createBuffer(1, audio.length, 16000), s = ctx.createBufferSource();
     b.copyToChannel(new Float32Array(audio), 0); s.buffer = b; s.connect(ctx.destination); s.start();
   };
-  const type = (q: Question) => { const b = box(); if (b) { b.focus(); b.setSelectionRange(q.start, q.end); } };
+  // the caret first: on focus the browser scrolls to it, and a long text shows the place
+  const show = (el: HTMLInputElement | HTMLTextAreaElement | null | undefined, start: number, end: number) => { if (!el) return; el.closest("details")?.setAttribute("open", ""); el.setSelectionRange(start, start); el.blur(); el.focus(); el.setSelectionRange(start, end); el.scrollIntoView({ block: "center" }); };
+  const type = (q: Question) => show(box(), q.start, q.end);
   return (
     <ul className="heard" data-testid="heard">
       {open.map((q) => q.kind === "missing"
