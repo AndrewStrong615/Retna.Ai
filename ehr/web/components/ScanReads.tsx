@@ -35,6 +35,7 @@ let saving = false;
 export const unreadScans = new Map<string, number>();       // visit -> its scans nobody has read, for the signing window
 export const openReads = new Map<string, ReadsProps>();     // visit -> what the page's list of unread scans was drawn from, for the same window (encounter/SignScans.tsx)
 export const loadingScans = new Set<string>();              // visits whose scans or dictated words are on their way to the page (encounter/Imaging.tsx)
+export const unknownScans = new Set<string>();              // visits of which the page does not know yet whether a scan is unread
 /** The page has its scans with the words of the newest note, or did not get them in time: the signing window draws its list once, so it waits for this. */
 export const scansHere = (id: string, ms = 4000) => new Promise<void>((ok) => {
   const end = () => { clearTimeout(slow); window.removeEventListener(SCANS_CHANGED, look); ok(); }, look = () => { if (!loadingScans.has(id)) end(); }, slow = setTimeout(end, ms);
@@ -69,6 +70,7 @@ export function useScanWords(encounterId: string, on: boolean, again?: unknown) 
   key.current = again;
   const load = async () => {
     if (!on) return;
+    setErr("");       // what is being fetched now has not failed: the signing window waits for it
     const mine = ++seq.current, at = key.current;
     try { const x = await getScanWords(encounterId); if (mine === seq.current) { setW(x); setGot(at); setErr(""); unreadScans.set(encounterId, x.studies.length); window.dispatchEvent(new Event(SCANS_CHANGED)); } }
     catch (x) { if (mine === seq.current) setErr(errText(x)); }

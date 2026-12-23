@@ -290,6 +290,30 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await page.click('[data-testid=sign-back]'); await page.unroute('**/scan-words');
   await page.locator('[data-testid=review-sign]:not([disabled])').click(); await page.getByTestId('scan-hint').waitFor();
   check(/trace fluid/.test(await says()), 'opened again, it has them'); await page.click('[data-testid=sign-back]');
+  // opening reads the chart again, and that can fetch the words anew: the list of medications must not draw the window in the middle of it
+  const later = (ms) => async (x) => { await new Promise((k) => setTimeout(k, ms)); await x.continue().catch(() => {}); }, box1 = page.locator('[data-testid=dictation] textarea');
+  const confirmAll = async () => { for (const c of await page.locator('[data-testid=review-item][data-open=true] [data-testid=confirm-item]').all()) await c.click(); };
+  const chart = (u) => u.pathname === `/api/encounters/${E}`;
+  await page.route(chart, (x) => x.abort());                    // the chart that comes with the new note is lost: the page still counts one note
+  await dictate(page, 'OCT macula left eye trace fluid, stable. Assessment: wet AMD OS. Plan: return in 4 weeks.');
+  await page.waitForFunction(() => /stable/.test(document.querySelector('[data-testid=scan-text]')?.value ?? '')); await confirmAll();
+  await page.unroute(chart); let again = 0; await page.route('**/scan-words', async (x) => { again++; await later(1500)(x); }); await page.route('**/medication-list', later(600));
+  await page.locator('[data-testid=review-sign]:not([disabled])').click(); await page.getByTestId('scan-hint').waitFor();
+  check(again === 1 && /trace fluid, stable/.test(await says()), 'words fetched again while the window opens: it waits for them too');
+  await page.click('[data-testid=sign-back]'); await page.unroute('**/scan-words'); await page.unroute('**/medication-list');
+  // the words of one note could not be loaded; those of the next one are only slow
+  await page.route('**/scan-words', (x) => x.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"down"}' }));
+  await dictate(page, 'OCT macula left eye trace fluid, better. Assessment: wet AMD OS. Plan: return in 4 weeks.');
+  await page.waitForSelector('text=Your dictated words could not be loaded'); await page.unroute('**/scan-words'); await page.route('**/scan-words', later(3000));
+  await box1.fill('OCT macula left eye trace fluid, much better. Assessment: wet AMD OS. Plan: return in 4 weeks.'); const made = page.waitForResponse((r) => r.url().endsWith('/process')); await page.click('[data-testid=structure]'); await made; await confirmAll();
+  await page.locator('[data-testid=review-sign]:not([disabled])').click(); await page.getByTestId('scan-hint').waitFor();
+  check(/much better/.test(await says()), 'an earlier failure does not end the wait'); await page.click('[data-testid=sign-back]'); await page.unroute('**/scan-words');
+  // the page never learned about its scans: the window says so, and a Sign pressed early does not go through unseen
+  await page.route('**/scan-words', () => {}); await page.reload(); await page.waitForSelector('[data-testid=note]'); await confirmAll();
+  await page.locator('[data-testid=review-sign]:not([disabled])').click(); await page.getByTestId('confirm-sign').click(); await page.getByTestId('scan-hint').waitFor();
+  await page.waitForTimeout(500);
+  check(/could not be loaded: one of them may not be read/.test(await page.getByTestId('scan-hint').innerText()) && (await api(`/encounters/${E}`, { token: prov })).status !== 'signed', 'scans that never came: said so, and nothing is signed by a press made before that');
+  await page.click('[data-testid=sign-back]'); await page.unroute('**/scan-words');
   }
 
   // ---- 3d. the scans are read in the signing window: small pictures, the words beside them, one press for all, nothing before it

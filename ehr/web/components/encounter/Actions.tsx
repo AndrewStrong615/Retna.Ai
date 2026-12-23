@@ -13,7 +13,7 @@ import { claimCodes } from "@/lib/encounter/model";
 import { DrugQuestion, setTreatment } from "@/components/Treatments";
 import { EyeB } from "./Header";
 import { ScanHint, useUnread } from "./ScanHint";
-import { chosenReads, readsSaving, scansHere } from "@/components/ScanReads";
+import { chosenReads, readsSaving, scansHere, unknownScans } from "@/components/ScanReads";
 import { dateWords, dueWords } from "@/lib/time";
 import "./signing.css";
 import { medList, type MedList } from "@/lib/encounter/adapter";
@@ -101,8 +101,9 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
     // Signing waits for the list, not for a server that does not answer. A list that comes later is not shown any more: nothing may move under a finger.
     const slow = setTimeout(() => { if (on) { on = false; setMlErr(true); } }, 5000);
     // The scans come at the same moment: a window opened right after the note was made said "Nothing was said about this scan", because the words were still on their way.
-    const scans = scansHere(w.enc.encounter_id), at = (then: () => void) => scans.then(() => { clearTimeout(slow); if (on) then(); });
-    medList(w.enc.encounter_id, w.note).then((x) => at(() => setMl(x)), () => at(() => setMlErr(true)));
+    // Asked when the list is here, not at opening: opening reads the chart again, which can fetch the words anew.
+    const id = w.enc.encounter_id, until = performance.now() + 4000, at = (then: () => void) => scansHere(id, Math.max(0, until - performance.now())).then(() => { clearTimeout(slow); if (on) then(); });
+    medList(id, w.note).then((x) => at(() => setMl(x)), () => at(() => setMlErr(true)));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   const signNow = () => {
@@ -115,7 +116,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   // Sign pressed before the list was here: it signs if there is nothing to ask and the list has nothing to show, else the physician sees it first and presses again.
   const pressed = useRef(false);
   useEffect(() => {
-    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !unread && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length)) signNow();
+    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length)) signNow();
     pressed.current = false;
   }, [ml, mlErr, dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   // pressed again, an answer is taken back
