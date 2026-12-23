@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { cutNow, faintLevel, FPS, FRAME, lastPause, levels, nobody, pauseAt, RATE, speechLevel, spoken } from "./speech/cut.ts";
 import { fill, mark, MISSING, questions, type Wrote } from "./speech/open.ts";
 import { wordList } from "./speech/prompt.ts";
+import { tidy } from "./speech/tidy.ts";
 
 const NO_ANSWER_MS = 90000;   // the speech engine said nothing at all for this long while words are due: it hangs
 
@@ -43,6 +44,7 @@ export function useDictation(onCommit: (text: string) => void) {
   const leave = useRef(kept); leave.current = kept;
   const [noisy, setNoisy] = useState(false), still = useRef(0);   // a loud room in which no voice stands out: nothing is written, so the page says it
   const [wrote, setWrote] = useState<Wrote[]>([]);
+  const unfinished = useRef(false);                       // the last piece did not end its sentence
   const shown = useRef("");                               // the grey text on the screen
   const look = useRef<{ id: number; end: number; ms: number; at: number; text?: string; doubt?: boolean } | null>(null);   // the last preview: up to which frame, and its answer
   const busy = useRef(false);
@@ -55,7 +57,7 @@ export function useDictation(onCommit: (text: string) => void) {
   const ready = useRef(false);
 
   const see = (t: string) => { shown.current = t; setPartial(t); };
-  // One finished piece goes into the dictation: names from this patient's chart written, passages without words marked.
+  // One finished piece goes into the dictation: its form tidied, names from this patient's chart written, passages without words marked.
   const write = ({ audio: sound, text, lost, said: began }: Piece) => {
     const words = text ?? "", sounds: Record<string, Float32Array> = {};
     let out = "", from = 0;
@@ -65,7 +67,8 @@ export function useDictation(onCommit: (text: string) => void) {
     }
     out = (out + words.slice(from)).replace(/ +/g, " ").replace(/ ,/g, ",").trim();
     if (!out) return;
-    const named = fill(out, chart.current, leave.current);
+    const named = fill(tidy(out, unfinished.current), chart.current, leave.current);
+    unfinished.current = !/[.;?!]$/.test(out);
     if (named.wrote.length) setWrote((w) => [...w, ...named.wrote]);
     if (Object.keys(sounds).length) setClips((c) => ({ ...c, ...sounds }));
     onCommit(named.text);
