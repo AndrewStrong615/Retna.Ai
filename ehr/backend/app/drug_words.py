@@ -34,29 +34,36 @@ LOOKED_AT = re.compile(
     r"|\boffice (?:this morning|yesterday|earlier)\b|\bgo through with\b|\bnever finished\b|\bget one\b|\bdemo\b|\bloaner\b|\bcoordinator\b|\bfilled (?:at|by|through|with)\b|\bjumped\b|\blost (?:most|some|half|part|all|a |the |it)|\bhalf in\b|\bother half\b|\bstocks?\b|\badministering\b|\bmedicaid (?:sent|dropped|supplies|supplied)"
     r"|\bdropped (?:it|this|them) off\b|\bours\b|\bourselves\b|\bto buy\b|\bwe buy\b|\b(?:last|this past) (?:week|month) (?:with|at|by)\b|\bwent in\b|\bthe rest (?:was|went|of it|of the (?:drug|dose|vial|syringe))|\babort\w*|\babandon\w*|\bincomplete\b", _I)
 
+# The whole sentence, or nothing: "Daughter brought her for the injection with her Vabysmo." is something else.
+_KIN = "(?:daughter|son|wife|husband|sister|brother|mother|father|family|caregiver|transport|driver)"
+_BROUGHT = (rf"^(?:(?:her |his |the )?{_KIN} (?:will )?(?:brings?|brought) (?:her|him|the patient)(?: in| back| here)?|(?:patient|pt|she|he)(?: was| is)? brought in by (?:her|his) {_KIN})"
+            r"(?: (?:to|for) (?:the|her|his|every|each|today'?s?)(?: next| second| third)? (?:injections?|shots?|visits?|appointments?))?(?: today)?\W*$")
+# Whose it was, in words that are harmless one by one: "Injected the Vabysmo she had with her.", "Her insurance ordered the Vabysmo."
+_IT = rf"(?:{_NAMES}|drug|medic\w+|vial|syringe|injections?)"
+_WHOSE = (rf"{_IT} (?:that |which )?(?:she|he|they|(?:her|his) \w+|(?:the )?patient) (?:has|had|have|got|gets|keeps|kept|orders?|ordered|obtain\w*|owns?)\b|{_IT} (?:is |was )?(?:of|for) (?:her|his|another|a different|dr|the other) ?(?!right|left|eyes?|macular?|diabet\w+|wet|amd|retin\w+)\w*"
+          rf"|\b(?:insurance|insurer|plan|va|hospital|pharmacy|{_KIN[3:-1]}|(?:her|his) doctor|other doctor) (?:has |had |will )?(?:orders?|ordered|gives?|gave|gets?|got|obtain\w*|purchase\w*|buys?|bought|sends?|sent) (?:(?:her|him|the|it|this|us|his|their) )*{_IT}"
+          rf"|\b(?:patient|pt|she|he) (?:has|had|gets?|got|orders?|ordered|obtain\w*|purchase\w*) (?:(?:her|his) (?:own )?{_IT}|(?:the |this )?{_IT} (?:herself|himself|here|at home|with (?:her|him)|today with (?:her|him)))|\b(?:patient|pt|she|he) (?:has )?(?:obtained|purchased) "
+          rf"|{_IT} (?:was |were |is |are )?(?:purchased|ordered|obtained) by (?:the |her |his )?(?!us\b|me\b|our\b|clinic\b|office\b)\w+|\b(?:herself|himself|themselves)\b")
 # Asked about whatever else the sentence says: whose drug it was, or where and when it was given. Harmless words can say that.
-ALWAYS = re.compile(rf"\bus(?:ed|ing) (?:the |her |his |their )*(?:own |patient'?s? |other |last )|\bus(?:ed|ing) (?:her|his|their) (?:{_NAMES}|drug|medic\w+|vial|syringe)|(?:drug|medication|medicine|{_NAMES}) (?:was |is |were )?with (?:her|him|them|the patient|patient)\b"
+ALWAYS = re.compile(rf"{_WHOSE}|\bus(?:ed|ing) (?:the |her |his |their )*(?:own |patient'?s? |other |last )|\bus(?:ed|ing) (?:her|his|their) (?:{_NAMES}|drug|medic\w+|vial|syringe)|(?:drug|medication|medicine|{_NAMES}) (?:was |is |were )?with (?:her|him|them|the patient|patient)\b"
                     rf"|\bhad (?:the |her |his |their )?(?:own )?(?:drug|medication|{_NAMES}) with\b|\b(?:obtained|received|ordered|got|gotten|bought|came|sent) (?:through|by|from|with) |\bat (?:the |a |an |her |his )?(?:hospital|other|outside|different)\b|\bother (?:office|clinic|hospital|doctor)\b"
                     rf"|\b(?:hospital|insurance)(?:'s)? (?:{_NAMES})|(?:{_NAMES}) (?:of another|(?:by|through|via) (?:her |his |the |their )?(?:medical |health )?(?:insurance|hospital))\b"
                     rf"|\b(?:yesterday|days? ago)\b|\b(?:patient|she|he) (?:did|does|could|would) not (?:have|get|receive|tolerate|want)\b"
                     rf"|\bnot (?:performed|given|carried out)\b|\bnothing was done\b|\bchanged (?:her|his|their|my|our) minds?\b|\brefused\b|\bthink about it\b|\bwas to be (?:given|injected|done)\b|\b(?:was|were) given on\b"
                 rf"|\b(?:in|at) (?:dr\.? )?\w+(?:'s)? (?:office|clinic) (?:this|last|on|before|earlier)\b|\b(?:last|this past) (?:week|month) (?:with|at|by)\b|\bobtained via\b|\bat another\b|\bgiven to (?:the|her|his) (?!right|left|eye|other)", _I)
-# The whole sentence, or nothing: "Daughter brought her for the injection with her Vabysmo." is something else.
-_BROUGHT = (r"^(?:(?:her |his |the )?(?:daughter|son|wife|husband|sister|brother|family|caregiver|transport|driver|patient was|she was|he was) )(?:will )?(?:brings?|brought)(?: her| him| the patient)?(?: in| back| here)? (?:to|for) "
-            r"(?:the|her|his|every|each|today'?s?)(?: next| second| third)? (?:injections?|shots?|visits?|appointments?)(?: today)?\W*$")
 # Read in the notes of OTHER visits: who supplies the drug from now on may be said at a check-up (charges._new_here). It only ever adds a question.
 _SUPPLY = (r"pharmac(?:y|ies|ist)|samples?|ship(?:s|ped|ping|ment)?|mail(?:s|ed)?|suppl(?:y|ies|ied|ying)|assistance|foundation|manufacturer|donat(?:ed|ion|es|ing)|enrolled|sponsors?|"
            r"buy(?:s|ing)?|bought|pay(?:s|ing)?|paid|deliver(?:s|ed|y|ing)?|white[- ]bag\w*|brown[- ]bag\w*|free|replac(?:e|es|ing|ement)|program|loaner|accredo|caremark|optum|\w+rx|"
            r"provid(?:e|es|ed|ing)|furnish\w*|sen(?:d|ds|ding|t)|handl(?:e|es|ing)|arrang(?:e|es|ed|ing)|takes? over|no (?:charge|cost)|not (?:bill|charge)|"
            r"br(?:ings?|inging|ought)|reps?|representatives?|gifts?|gifted|(?:gave|gives?|giving|left|leaves?) us|compan(?:y|ies)|genentech|regeneron|roche|novartis|apellis|astellas|from home|(?:her|his|their|patient'?s?) own")
-SUPPLY_SQL = rf"\y(?:{_SUPPLY})\y"
-_SUPPLIED = re.compile(rf"\b(?:{_SUPPLY})\b", _I)
+SUPPLY_SQL = rf"\y(?:{_SUPPLY}|has|had|have|got|gets?|gives?|gave|keeps?|kept|orders?|ordered|obtain\w*|owns?|purchase\w*|of|for|herself|himself|themselves)\y"
+_SUPPLIED = re.compile(rf"\b(?:{_SUPPLY})\b|{_WHOSE}", _I)
 _DRUG = re.compile(rf"{_NAMES}|\binjections?\b|\bshots?\b|\bdrug\b", _I)
 # "Medicine" and "dose" may be her drops; beside these words they are asked about all the same
 _LOOSE, _FROM_OUTSIDE = re.compile(r"\b(?:medicines?|medications?|doses?|vials?|syringes?)\b", _I), re.compile(r"\b(?:donat\w+|ship\w*|deliver\w*|foundation|no charge|no cost|free|assistance|manufacturer|sponsor\w*|white[- ]bag\w*)\b", _I)
 # Taken out before the words are looked at. Only what cannot stand for the drug itself: the rest of the sentence is still read
 _NOT_THE_DRUG = re.compile(r"\b(?:fluid|pain|symptom|disease|inflammation|infection|preservative|lesion|leakage|blood|hemorrhage|recurrence|glasses|smoke|tobacco)[- ]free\b|\bfree of (?!charge|cost)|\binsurance company\b"
-                          r"|\b(?:flu|influenza|covid|shingles|pneumonia|tetanus|rsv|steroid|cortisone|knee|insulin|b12) (?:shot|injection|vaccine)s?\b|\bbr(?:ings?|inging|ought) (?:her|his|the|their|a) (?:insurance |new )?(?:cards?|list|glasses)\b|" + _BROUGHT, _I)
+                          r"|\b(?:flu|influenza|covid|shingles|pneumonia|tetanus|rsv|steroid|cortisone|knee|insulin|b12) (?:shot|injection|vaccine)s?\b|\bbring (?:her|him|the patient) back in (?:\d+|two|three|four|five|six|eight|ten|twelve) (?:days|weeks|months)\b|" + _BROUGHT, _I)
 # Why a claim was ended, when it surely has nothing to do with the drug: made of these words only
 _PAPERWORK = frozenset("""a an and appeal appealed appealing at authorization balance by claim claims code coded codes coding corrected correction coverage date day days deadline deductible denial denied diagnosis duplicate ended error filed filing
 file for icd in insurance insurer is it late limit modifier network no not of on or out past payer prior referral small terminated the timely to too twice typing typo visit was window worth wrong""".split())
@@ -91,7 +98,7 @@ OK = [re.compile(p, _I) for p in (
     r"\bno (?:trouble|problems at all|new complaints)\b", r"\b(?:hardly|barely) felt it\b", r"\bhold(?=(?:ing)? (?:at|steady at) (?:every )?\d)", rf"\bnumber {_N}\b|\bnumber (?:1[0-9]|thirteen|fourteen|fifteen|seventeen|eighteen|nineteen|twenty)\b", rf"\bafter {_N} (?:shots|injections)\b",
     r"\bpressures? (?:was |were |is |of )?\d{1,2} and \d{1,2}\b", r"\b(?:pressure )?held with a cotton tip\b", r"\bpressure (?:spiked|rose|went up) to \d{1,2}\b", r"\bdown to \d{1,2}\b", r"\binjection only(?= visit\b| right eye\b| left eye\b)", r"\bkeep it dry\b",
     r"\b(?:performed |given |injected |done )?by me\b", r"\bor two\b(?=[.,;]?$)", r"\bstretch the (?:injections|interval) out\b", r"\bin a row\b", r"\ba little\b(?=,|\.| sore| red| pain| scratch)", r"\bmedically necessary\b", r"\bdoing (?:great|well|fine|better)\b", r"\bso far\b", r"\bkeep going\b",
-    r"\bfilter needle\b", r"\b(?:st|it|sn|in) quadrant\b", r"\bwould not go away\b", r"\b(?:height|thickness)(?: was)? \d{2,3}(?: microns| um)?\b", r"\bversus\b", r"\b(?:patient|pt|she|he)(?: was| is)? brought in by (?:her|his) (?:daughter|son|wife|husband|sister|brother|mother|father|family|caregiver)\b", r"\bpreservative[- ]free\b", r"\bper (?:the )?(?:protocol of )?treat[- ]and[- ]extend(?: protocol)?\b", r"\bhand motions?\b",
+    r"\bfilter needle\b", r"\b(?:st|it|sn|in) quadrant\b", r"\bwould not go away\b", r"\b(?:height|thickness)(?: was)? \d{2,3}(?: microns| um)?\b", r"\bversus\b", r"\bpreservative[- ]free\b", r"\bper (?:the )?(?:protocol of )?treat[- ]and[- ]extend(?: protocol)?\b", r"\bhand motions?\b",
     r"\b(?:fluid|pain|symptom|recurrence)[- ]free\b", _BROUGHT)]
 
 PLAIN = frozenset("""

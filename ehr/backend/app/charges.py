@@ -215,10 +215,11 @@ def _new_here(conn, encounter_id, p, payer) -> tuple[str, bool, list[str], bool]
                 why.append(f"how this drug is billed on {day} is still open")
             yes |= not why and live["payer_id"] in (None, payer) and any(x["code"] == p[2] and x.get("by") and x.get("payer") == payer for x in billed) \
                 and any(v["payer_id"] == payer and any(x.get("code") == p[2] for x in _drugs(v, about)) for v in sent)
+            answered = fresh and any(x.get("by") for x in billed)
         else:
-            rows, fresh = [], False
-        # that day's note was read for that day's drug, by a person or word for word (_doubts); what it says about the days to come still counts
-        why += [f"the note of {day} says{_because(x)}" for x in drug_words.supply(live["notes"] or [], lambda x: p[1] in _molecules(x) or not _molecules(x)) if not fresh or drug_words.AHEAD.search(x)]
+            rows, answered = [], False
+        # whoever said yes to that day's drug read that day's note; what it says about the days to come still counts
+        why += [f"the note of {day} says{_because(x)}" for x in drug_words.supply(live["notes"] or [], lambda x: p[1] in _molecules(x) or not _molecules(x)) if not answered or drug_words.AHEAD.search(x)]
         if why := list({x.lower().rstrip(".\u201d "): x for x in reversed(why)}.values())[::-1]:
             mark = hashlib.md5(json.dumps([str(eid), why, live["later"], sorted([t["drug"] or "", "" if _plain_lot(t["lot"]) else t["lot"], t["note"] or "", t["removed_reason"] or ""] for t in rows)]).encode()).hexdigest()[:12]
             if mark not in seen:
