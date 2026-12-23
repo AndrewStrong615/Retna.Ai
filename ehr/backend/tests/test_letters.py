@@ -156,7 +156,7 @@ def test_a_test_named_beside_the_letter_stays_an_order(title):
 
 @pytest.mark.parametrize("text, want, refused", [
     ("Letter to Dr. Lee, retina.", [("dr. lee", "retina")], set()), ("Letter to Dr. Lee in rheumatology.", [("dr. lee", "rheumatology")], set()), ("Letter to Dr. Lee (rheumatology).", [("dr. lee", "rheumatology")], set()),
-    ("Letter to Dr. Lee, retinal detachment repaired.", [("dr. lee", None)], set()), ("Send note to retina.", [("retina", None)], set()), ("Letter to neuro-ophthalmology.", [("neuro-ophthalmology", None)], set()),
+    ("Letter to Dr. Lee, retinal detachment repaired.", [("dr. lee", None)], set()), ("Send note to retina.", [("retina", None)], set()), ("Letter to retina and glaucoma.", [("retina", None), ("glaucoma", None)], set()), ("Letter to PCP and glaucoma follow-up in 3 months.", [("primary care", None)], set()), ("Letter to neuro-ophthalmology.", [("neuro-ophthalmology", None)], set()),
     ("Patient notes changes to retina.", [], set()), ("Send a letter to her PCP after all.", [("primary care", None)], set()), ("Letter to PCP later today.", [("primary care", None)], set()),
     ("The letter to primary care should have gone to Dr. Kim.", [("dr. kim", None)], {"primary care"}), ("The letter to primary care went to the wrong doctor, it should go to Dr. Kim.", [("dr. kim", None)], {"primary care"}),
     ("Letter to PCP, no other letters.", [("primary care", None)], set()), ("Letter to PCP. No other letters needed.", [("primary care", None)], set()), ("Letter to PCP, no further letters.", [("primary care", None)], set()),
@@ -224,7 +224,7 @@ CORRECTIONS = {"ask": [
     "Eye exam normal, no need to write to Kim.", "Follow-up with Shah, not Lee.", "Eye care is now with Kim.", "The assessment is not final.", "Assessment is wrong, will rewrite tomorrow.",
     "The OCT was from another patient.", "Eye exam above was dictated by mistake.", "Take HIV out of the assessment.", "Keep the glaucoma diagnosis between us.",
     "Her husband must not find out about the vision loss.", "Kim no longer follows her glaucoma.", "Not before the visual field is repeated.", "Assessment void.", "OS: stop.",
-    "Primary open-angle glaucoma in both eyes, severe stage.", "Has a new primary.", "New primary.", "Has no primary.", "No cc primary.", "No cc.", "Drop the cc.", "Should not be cc.",
+    "Primary open-angle glaucoma in both eyes, severe stage.", "Has a new primary.", "Not the OD.", "Not the VA.", "Drop retina.", "New primary.", "Has no primary.", "No cc primary.", "No cc.", "Drop the cc.", "Should not be cc.",
     "The correction is not done.", "Not primary.", "Has a new primary, White.",
 ], "refuse": [
     "No letter to PCP, the patient declined.", "Don't send a letter to Dr. Kim.", "No letter to PCP needed.", "No letter to PCP.", "Cancel the letter to PCP.", "Do not send the letter to PCP.",
@@ -684,6 +684,25 @@ def test_a_correction_nobody_understood_holds_the_letter_and_the_front_desk_asks
     for text in ("LETTER TO NP NOT NEEDED.", "LETTER TO PA CANCELLED.", "Letter to NP Jones Cancelled."):
         eid, *_ = visit(c, h, plan("letter to PCP and letter to her nurse practitioner"), patient=LEE)
         assert amend(text) == 201 and all(x.startswith(ASK) for x in titles()), text
+
+    # the same words twice are no request: the odd letter the first one left behind makes no name known
+    for asked, texts in (("letter to PCP and Dr. Kim", ("Letter to PCP and Dr. Kim cancelled.",) * 2), ("letter to PCP and Dr. Kim", ("Letter to Dr. Kim cancelled.", "Letter to PCP and Dr. Kim cancelled.")),
+                         ("letter to PCP", ("Letter to Dr. Lee cancelled.",) * 2), ("letter to PCP", ("LETTER TO PCP AND NP SMITH CANCELLED.",) * 2)):
+        for closed in (False, True):
+            eid, *_ = visit(c, h, plan(asked), patient=LEE)
+            assert amend(texts[0]) == 201
+            for t in tasks(c, h, eid) if closed else []:
+                if "cancelled" in t["title"].lower():
+                    assert c.post(f"/tasks/{t['task_id']}/done", headers=h["frontdesk"], json={"outcome": "not-done", "resolution": "no such doctor"}).status_code == 200
+            assert amend(texts[1]) == 201 and ASK + PCP in titles() and all(x.startswith(ASK) for x in titles()), (texts, closed)
+    eid, *_ = visit(c, h, plan("letter to PCP and Dr. Kim"), patient=LEE)                                            # a doctor of the signed note can still be asked for in plain words
+    assert amend("Hold the letters.") == amend("Letter to Dr. Kim after all.") == 201 and titles() == [ASK + PCP, "Letter to Dr. Kim"]
+    # an eye word that is also whom a letter of this visit is for
+    for asked, text in (("letter to PCP and cornea", "Should be retina, not cornea."), ("letter to glaucoma", "Not glaucoma."), ("letter to PCP and the referring OD", "Not the OD."), ("letter to PCP and Dr. White", "Not White."), ("letter to PCP and Dr. Kim", "Drop both.")):
+        eid, *_ = visit(c, h, plan(asked), patient=LEE)
+        assert titles() and amend(text) == 201 and all(x.startswith(ASK) for x in titles()), text
+    eid, *_ = visit(c, h, plan("letter to PCP"), patient=LEE)
+    assert amend("Glaucoma OD is severe, not moderate. Cornea OS is clear.") == 201 and titles() == [PCP]
 
     # whom it is for, how many, when, whether: all of it is asked, for every letter of the visit
     for text in ("No letter to Dr. Anne Lee.", "No letter to Dr. Bob Lee.", "No letter to her endocrinologist.", "Not Lee but Shah.", "Cancel both letters.", "Only the letter to PCP.", "Neither PCP nor Dr. Kim should get a letter.",
