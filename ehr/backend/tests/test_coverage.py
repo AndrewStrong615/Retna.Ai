@@ -1,12 +1,18 @@
 """coverage.py: what the physician said that the draft does not hold. Pure tests on synthetic text."""
 import pytest
 
-from app import coverage, scribe, signing
+from app import coverage, said_findings, scribe, signing
 from tests.test_scribe_review import draft, med
 
 
+def asked_about(items):
+    """[(field, message)]. The exam question stands for each finding that is named in the words it quotes."""
+    out = [(f, m) for _, f, m in items]
+    return out + [(f"findings[{n}]", m) for f, m in out if f == said_findings.FIELD for n, rx in coverage.LESION_RX if any(rx.search(q) for q in said_findings.quoted(m))]
+
+
 def fields(text, ai=None, **kw):
-    return {f for _, f, _ in coverage.unfiled(ai or draft(assessment="x"), text, **kw)}
+    return {f for f, _ in asked_about(coverage.unfiled(ai or draft(assessment="x"), text, **kw))}
 
 
 def order(title, eye="OS", kind="imaging"):
@@ -113,9 +119,9 @@ def order(title, eye="OS", kind="imaging"):
 ])
 def test_a_lost_instruction_or_finding_is_a_blocking_item_with_the_words(text, field):
     got = coverage.unfiled(draft(assessment="x"), text)
-    assert field in {f for _, f, _ in got}
-    kind, _, msg = next(x for x in got if x[1] == field)
-    assert kind in scribe.BLOCKING and text.split(". ")[0] in msg          # the words themselves (the first sentence, if two)
+    msg = dict(asked_about(got))[field]
+    assert all(kind in scribe.BLOCKING for kind, *_ in got)
+    assert text.split(". ")[0] in msg or said_findings.FIELD in {f for _, f, m in got if m == msg}          # the words themselves (the first sentence, if two)
 
 
 @pytest.mark.parametrize("text", [

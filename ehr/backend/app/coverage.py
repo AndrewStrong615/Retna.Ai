@@ -92,6 +92,8 @@ COUNSEL = re.compile(r"\b(?:risks?(?:(?: and|,)? benefits)? (?:of|for|including|
                      r"(?:watch|look)(?: out)? for)\b(?!.*\b(?:injected|performed|did|there is|there are|has|have|with|from|after|(?:of|in) (?:the|this|your))\b)", I)
 COMPLICATIONS = {"detachment", "hemorrhage"}      # what consent talk names; "precautions for the hyphema" is about a hyphema that is there
 SPEAKS = re.compile(r"\b(injected|performed|done|od|os|ou|eyes?|is|are|was|has|have|shows?|we|i|there|will|today)\b", I)      # a clause of its own, not one more word of a list
+# an instruction next to a finding that nothing else asks about: "disc edema left eye, MRI brain and orbits". The question that quotes the whole sentence stays
+CARE_BESIDE = re.compile(r"\b(?:mri|ct|b.?scan|ultrasound|inject|laser|tap|paracentesis|sutures?|bandage|saline|start|stop|continue|resume|refer|cultures?|cultured|vitrectomy|patch|admit|blepharitis)\b", I)
 LESION_RX = [(n, re.compile(rf"\b(?:{p})\b", I)) for n, p in LESIONS]
 
 
@@ -310,6 +312,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     """(kind, field, message) for every instruction or abnormal finding the physician spoke that the note does not hold.
     The keyword arguments replace the draft's own lists with the ones being signed. flagged: messages already asking the
     physician about something (a blocking item that names it is enough; it is not asked twice)."""
+    from . import coverage_more, normal_exam, said_findings           # here, not at the top: they read this module's word lists
     findings = findings or result.findings
     medications = result.medications if medications is None else medications
     orders = result.orders if orders is None else orders
@@ -318,6 +321,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     text = physician_words(transcript)
     spoken = {v for _, v in sr.intervals(text)}
     asked = " ; ".join(flagged)
+    unheld = said_findings.lost(text, findings)            # what the exam question quotes, with the structure and the eye
     out: dict[str, list[tuple[bool, str, str]]] = {}      # field -> [(is it missing?, what, words)]
 
     def heard(field, missing, what, words):
@@ -438,17 +442,23 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
         if when and not moved and (back or returns.named_visits(main)):          # "Annual exam in 1 year." names a visit without "return"
             back_again(main, sent)          # a condition may stand between two visits: "in 2 weeks, sooner if it hurts, then in 6 months"
         # --- abnormal findings
+        flat, to = " ".join(sent.split()), 0
+        shown = [m.span() for q in unheld for m in re.finditer(re.escape(q), flat)]
+        elsewhere = any(missing and words.startswith(sent) for f, L in out.items() if not f.startswith("findings[") for missing, _, words in L)
         for k, clause in enumerate(live):
+            to = main.find(clause, to)                     # where this clause stands in the sentence
             if PAST.search(clause) or REFUSED.search(clause) and not STILL_THERE.search(clause) \
                     or sr.PLANNED.search(clause) and not sr.NOW.search(clause):
                 continue
             for n, rx in LESION_RX:
                 said = [m for m in rx.finditer(clause) if not (n in COMPLICATIONS and taught(live, k, m.start())) and not ABSENT_BEFORE.search(clause[:m.start()])
                         and not ABSENT_AFTER.match(clause[m.end():])]
+                # the exam question says more: the structure, the eye, and one press files it
+                if elsewhere or not any(CARE_BESIDE.search(c) and not said_findings.STRUCTURE.search(c) for c in (*live[max(0, k - 1):k], *live[k + 1:k + 2])):
+                    said = [m for m in said if not any(a <= (at := len(" ".join(main[:to + m.end()].split()))) <= b for a, b in shown)]
                 if said and not rx.search(asked) and not _finding_filed(rx, sr.sides(clause) or sr.sides(sent), findings):
                     heard(f"findings[{n}]", True, "a finding", sent)
     # weaker wordings only ever add a question about something nothing above asked about
-    from . import coverage_more, normal_exam, said_findings           # here, not at the top: they read this module's word lists
     for f, what, words in coverage_more.unfiled(text, orders, filed, asked, billing or result.billing):
         if not any(missing for missing, *_ in out.get(f, [])):
             out[f] = [(True, what, words)]
@@ -461,5 +471,9 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             items.append(("uncertain", f, f"{title(f)}: {lost[-1][1]} was dictated ({quotes}) but is not in the draft"))
     # "exam normal except ...": a lost exception, and a sentence nothing could be filled in from
     items += normal_exam.questions(text, findings, {f for _, f, _ in items}, result.billing.icd10_codes)
-    # findings said one by one ("cornea clear both eyes"): what neither the provider nor fill() could place
-    return items + said_findings.question(text, findings, " ; ".join([asked, *(m for *_, m in items)]))
+    # findings said one by one ("cornea clear both eyes"): what neither the provider nor fill() could place. Another finding, or a procedure, that is
+    # asked about with the same sentence does not stand for it
+    rx = {f"findings[{n}]": r for n, r in LESION_RX}
+    exam = re.compile("|".join([rf"(?i:{said_findings.PART})", r"(?i:\b(?:macular|corneal|retina))", *(f"(?i:{r.pattern})" for _, r in LESION_RX)]))
+    words = [q for q in unheld if q not in asked and not any(q in m and (rx[f].search(q) if f in rx else f.startswith("findings[") or not exam.search(q)) for _, f, m in items)]
+    return items + ([said_findings.ask(words)] if words else [])

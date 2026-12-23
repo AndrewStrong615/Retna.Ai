@@ -43,7 +43,8 @@ async function apiLogin(seeded) {
     return (await api('/encounters', { token: prov, body: { patient_id: p.patient_id } })).encounter_id;
   };
   // as the speech engine writes it: misheard and without full stops where one belongs
-  const SAID = 'Antireure chamber deep and quiet both eyes. Lens 2 plus nuclear sclerosis both eyes. Macular right eye intermediate drusen, no fluid. Pterygium nasal. Optic nerve, 0.3 pink and shark both eyes. Assessment: dry macular degeneration both eyes. Plan: return in six months.';
+  // (two eyes compete for the chamber, so it is asked; "both eyes" alone is chosen)
+  const SAID = 'Antireure chamber deep and quiet both eyes, right eye. Lens 2 plus nuclear sclerosis both eyes. Macular right eye intermediate drusen, no fluid. Pterygium nasal. Optic nerve, 0.3 pink and shark both eyes. Assessment: dry macular degeneration both eyes. Plan: return in six months.';
   const browser = await chromium.launch();
   let page;
   try {

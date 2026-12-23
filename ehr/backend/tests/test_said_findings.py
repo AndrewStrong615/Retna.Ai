@@ -333,6 +333,11 @@ def test_an_exam_the_provider_left_empty_is_filled_with_nothing_extra(name):
     assert not [(k, got[k]) for k in got if not want.get(k)]
 
 
+@pytest.mark.parametrize("text", ["Right eye and left eye antireure chamber deep and quiet. Lens clear both eyes.", "Left eye and right eye antireure chamber deep and quiet. Lens clear both eyes."])
+def test_a_misheard_finding_between_two_eyes_is_still_quoted(text):
+    assert "antireure chamber deep and quiet" in " ".join(said_findings.lost(text, filled(text)[0].findings))
+
+
 # ---- what one press may file --------------------------------------------------------------------------------------------------------
 def offered(text, **have):
     d, _ = filled(text)
@@ -346,7 +351,7 @@ def offered(text, **have):
     ("Macular right eye intermediate drusen, no fluid.", {("macula", "OD", "intermediate drusen, no fluid")}),
     ("Anterior chamber's deep and quiet, both eyes.", {("anterior_chamber", "OU", "deep and quiet")}),
     ("Pterygium nasal.", {("conjunctiva", "?OD/OS", "Pterygium nasal")}),
-    ("Antireure chamber deep and quiet both eyes.", {("anterior_chamber", "?OD/OS", "deep and quiet")}),      # a strange word before it: the eye is asked, too
+    ("Antireure chamber deep and quiet both eyes.", {("anterior_chamber", "OU", "deep and quiet")}),      # a strange word before it, but "both eyes" was said
 ])
 def test_a_spoken_line_is_offered(text, want):
     assert filled(text)[1] == {}, "nothing is filed without the press"
@@ -427,7 +432,7 @@ def test_a_full_field_is_never_offered():
     # one eye taken: the other alone is not offered for words without an eye, they were most likely about the first
     assert offered("Pterygium nasal.", conjunctiva_od="white") == (set(), ["Pterygium nasal"])
     assert offered("Lens's right eye 2 plus nuclear sclerosis. Posterior capsule hazy.")[0] == {("lens", "OD", "2 plus nuclear sclerosis")}
-    assert offered("Antireure chamber deep and quiet both eyes.", anterior_chamber_od="1+ cell")[0] == {("anterior_chamber", "?OS", "deep and quiet")}
+    assert offered("Antireure chamber deep and quiet both eyes.", anterior_chamber_od="1+ cell")[0] == {("anterior_chamber", "OS", "deep and quiet")}
     assert offered("Pterygium nasal.", conjunctiva_od="white", conjunctiva_os="white")[0] == set()
     assert not [x for x in offered("Macular right eye intermediate drusen.", macula_od="flat")[0]]
 
@@ -510,6 +515,111 @@ def test_a_plan_about_the_eye_is_no_correction():
 
 def test_angle_words_are_never_the_vitreous():
     assert not [x for x in offered("Angle open four plus pigment both eyes.")[0] if x[0] == "vitreous"]
+
+
+def asked(text):
+    """What the review shows for a dictation the note holds nothing of: the exam question's lines, its unplaced quotes, and the fields of the other questions."""
+    items = coverage.unfiled(empty(assessment_text="x"), text)
+    words = [q for _, f, m in items if f == said_findings.FIELD for q in said_findings.quoted(m)]
+    got, rest = said_findings.lines(text, empty().findings, words)
+    return [(x["structure"], x["eye"] or "?", x["words"]) for x in got], rest, {f for _, f, _ in items} - {said_findings.FIELD}
+
+
+@pytest.mark.parametrize("text, want", [
+    ("Diabetic retinopathy follow up, macula OD center involving edema with hard exudates, macula OS microaneurysms, no edema. Periphery both eyes scattered dot blot hemorrhages, no neovascularization.",
+     [("macula", "OD", "center involving edema with hard exudates"), ("macula", "OS", "microaneurysms, no edema"), ("periphery", "OU", "scattered dot blot hemorrhages, no neovascularization")]),
+    ("Macula OS trace subretinal fluid, less than last time. Macula OD dry, few drusen.", [("macula", "OS", "trace subretinal fluid, less than last time"), ("macula", "OD", "dry, few drusen")]),
+    ("Referred for suspicious nerves. Optic nerve OD 0.7 with a disc hemorrhage at 7 o'clock, optic nerve OS 0.6.", [("optic_nerve", "OD", "0.7 with a disc hemorrhage at 7 o'clock"), ("optic_nerve", "OS", "0.6")])])
+def test_a_lesion_is_shown_as_a_line_of_its_eye(text, want):
+    got, rest, others = asked(text)
+    assert got == want and not rest and not others
+
+
+@pytest.mark.parametrize("text, line", [
+    ("Antirior, chamber quiet, both eyes.", ("anterior_chamber", "OU", "quiet")), ("Lids mild, meibomian, gland dysfunction both eyes.", ("lids", "OU", "mild, meibomian gland dysfunction")),
+    ("Macula flat both eyes, nurse healthy, 0.3 both eyes.", ("macula", "OU", "flat")), ("Cornea trace inferior staining both eyes, tear breakup time 5 seconds.", ("cornea", "OU", "trace inferior staining")),
+    ("Pressure 14 right, 15 left, cornea clear OU, lens 1 plus and SOU, macula, flat OU, OCT-nerf today is stable.", ("macula", "OU", "flat"))])
+def test_both_eyes_that_were_said_are_not_asked_for(text, line):
+    assert line in eyed(text)[0] and not [x for x in offered(text)[0] if x[1][0] == "?" and x[0] == line[0]]
+
+
+@pytest.mark.parametrize("text", [
+    "Chambr quiet right eye, chambr trace cell left eye.", "Macula right eye drusen, sorry, left eye.", "Lens clear right eye, 2 plus NS other eye.", "Macula drusen right eye left eye.",
+    "Left eye, lens clear, periphery horseshoe tear at 2 for the OD, lens clear, periphery attached."])
+def test_two_eyes_that_compete_are_never_chosen(text):
+    assert not [x for x in asked(text)[0] if x[1] != "?" and re.search("drusen|tear|cell|NS", x[2]) and x[1] != {"Chambr": "OS"}.get(text.split()[0])]
+
+
+@pytest.mark.parametrize("text", [
+    "Rule out, macula hole right eye, retinal tear right eye.", "Negative for corneal edema right eye, macular edema right eye.", "Risks. Retinal detachment right eye.", "Warning signs. New floaters. Retinal tear right eye.",
+    "At the March visit, cornea clear right eye, macula edema right eye, periphery lattice right eye.", "In the hospital, chamber hyphema right eye, vitreous hemorrhage right eye.", "Problem list: lattice both eyes. Macular hole right eye.",
+    "Call for signs of infection, corneal ulcer right eye, hypopyon right eye.", "He wants to know about corneal scar left eye, macular hole right eye.", "Lens 2 plus NS right eye no 3 plus right eye."])
+def test_a_lesion_nobody_saw_today_is_quoted_not_offered(text):
+    got, rest, others = asked(text)
+    assert not got and (rest or others)
+
+
+@pytest.mark.parametrize("text, words, other", [
+    ("Macular edema right eye, Avastin injected in the right eye today.", "Macular edema right eye", "procedures[intravitreal injection]"),
+    ("Horseshoe tear at 10 OD, refer to retina.", "Horseshoe tear at 10 OD", "orders[referral]")])
+def test_an_instruction_in_the_same_sentence_does_not_hide_the_finding(text, words, other):
+    got, rest, others = asked(text)
+    assert other in others and (got or any(words in q for q in rest))
+
+
+def test_a_misheard_structure_is_held_by_its_words_only():
+    text = "Macula flat both eyes, nurse healthy, 0.3 both eyes."
+    flat = both(macula="flat")
+    assert said_findings.lost(text, empty(**flat).findings) and not said_findings.lost(text, empty(**flat, **both(optic_nerve="healthy, 0.3")).findings)
+
+
+@pytest.mark.parametrize("text", [
+    "Corneal ulcer left eye, I don't see it.", "Corneal infiltrate right eye, I do not see one.", "Vitreous hemorrhage left eye, not that I can see.", "Macular edema left eye, OCT shows none.", "Macular edema left eye, but OCT is dry.",
+    "Retinal tear left eye. No retinal tear left eye.", "Retinal tear left eye. No tear today.", "Macular edema left eye. OCT shows none today.", "Macular hole right eye. Hole closed on OCT.", "Corneal ulcer left eye. Today the left cornea is clear.",
+    "Macular edema both eyes, the left one resolved.", "Retinal tear both eyes, left eye old and lasered.", "Macular hole left eye, says the optometrist.", "Retinal detachment right eye, status post scleral buckle, attached.",
+    "Corneal ulcer right eye. It is the left eye that has the ulcer.", "Corneal ulcer right eye. My mistake, left eye.", "Macular edema, not the left eye.", "Macula hemorrhage left eye. I don't see any.", "In the past, corneal ulcer left eye.",
+    "At age twelve, corneal ulcer left eye.", "His wife, macular hole left eye.", "Vitrectomy next week for vitreous hemorrhage."])
+def test_a_finding_taken_back_in_the_next_words_is_not_offered(text):
+    got, rest, others = asked(text)
+    assert not got and (rest or others) and not [v for v in filled(text)[1].values() if re.search("ulcer|edema|tear|hole|hemorrhage|detachment", v)]
+
+
+@pytest.mark.parametrize("text", [
+    "Disc edema left eye, MRI brain and orbits.", "Vitreous hemorrhage left eye, B scan ordered.", "Macular edema left eye, inject Eylea.", "Stop aspirin, hyphema right eye.", "Corneal ulcer right eye, blepharitis both eyes."])
+def test_an_instruction_nobody_else_asks_about_stays_in_the_question(text):
+    assert any(text in m for _, _, m in coverage.unfiled(empty(assessment_text="x"), text))
+
+
+@pytest.mark.parametrize("text", ["Right so macular edema.", "Right there is a macular hole.", "Right we have corneal edema.", "Right so cornea scar.", "Retinal tear, lattice both eyes.", "Macular edema, ERM both eyes.", "Pressure 32 right eye, corneal edema, left eye fine."])
+def test_an_eye_nobody_said_is_not_chosen(text):
+    assert not [x for x in asked(text)[0] if x[1] != "?"] and not filled(text)[1]
+
+
+@pytest.mark.parametrize("text", [
+    "Right eye and left eye corneal edema.", "Right eye, left eye, macular edema.", "Left and right eye macular edema.", "In the right eye and in the left eye there is macular edema.", "Vitreous hemorrhage, right eye and left corneal ulcer.",
+    "Lens clear, in the right eye and left hypopyon."])
+def test_two_eyes_before_one_finding_are_asked_about(text):
+    assert {x[1] for x in asked(text)[0]} == {"?"} and not filled(text)[1]
+
+
+@pytest.mark.parametrize("text", [
+    "Right eye corneal edema, hypopyon, right eye, macular hole, left eye.", "Left eye corneal scar, lens clear, both eyes, macular hole, right eye."])
+def test_an_eye_said_after_the_finding_wins_over_the_one_at_the_beginning(text):
+    assert ("macula", "?", "macular hole") in asked(text)[0]
+
+
+@pytest.mark.parametrize("after", ["B scan shows no detachment.", "We are not going to inject today.", "The pain resolved.", "Symptoms are gone."])
+def test_a_denial_of_something_else_leaves_the_finding(after):
+    assert filled("Vitreous hemorrhage right eye. " + after)[1] == {"vitreous_od": "hemorrhage"}
+
+
+def test_a_finding_beside_an_eye_called_normal_is_never_lost():
+    """Several questions had the same field, and scribe.review keeps one of them: the detachment was gone without a word."""
+    said = ["Disc is swollen right eye", "Retinal detachment inferiorly right eye", "Diffuse hemorrhages in all four quadrants right eye", "Macula has cystoid edema right eye"]
+    text = ". ".join(said) + ". The left fundus is normal."
+    r = empty(assessment_text="x")
+    items = scribe.review(r, text, {})
+    assert all(any(q in i.message for i in items) for q in said), items
 
 
 def test_in_the_running_ehr(env, h):  # noqa: F811
