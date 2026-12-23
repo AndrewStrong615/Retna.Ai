@@ -22,7 +22,7 @@ const visits = (some: any[]) => some.reduce((out: any[], s) => {
 }, []);
 type How = "done" | "waiting" | "not-done";
 const ymd = (d: Date) => d.toLocaleDateString("en-CA");   // YYYY-MM-DD, local
-const ASKED = ["order", "referral", "rx", "clinical"];   // a physician must hear if it was not done
+const ASKED = ["order", "referral", "rx", "clinical", "letter"];   // a physician must hear if it was not done
 // A referral ends when its report is back (a physician then gets the task to read it), not when it was sent: that is Waiting.
 type Words = Record<"button" | "ask" | "hint" | "saved" | "save", Record<How, string>>;
 const REF: Words = {
@@ -119,9 +119,10 @@ export default function Tasks() {
             <div className="r">
               {t.urgent && <span className="pill bad">urgent</span>}<span className="pill">{t.kind}</span>
               {t.kind === "follow-up" && <button className="mini" onClick={() => go("/schedule")}>Book</button>}
+              {t.letter_id && <button className="primary mini" aria-label={`Open the letter of ${t.last_name}, ${t.first_name}`} onClick={() => go(`/letter?id=${t.letter_id}`)}>Open letter</button>}
               {t.kind === "claim-rejected" && <button className="mini" onClick={() => go("/claims")}>Claims</button>}
               {toClaims(t) ? <button className="primary mini" onClick={() => go("/claims")}>{t.kind === "claim-review" ? "Review" : "Answer"}</button> : <>
-                {(["not-done", "waiting", "done"] as How[]).filter((h) => h !== "not-done" || ASKED.includes(t.kind)).map((h) => (
+                {(["not-done", "waiting", "done"] as How[]).filter((h) => h === "done" ? t.kind !== "letter" : h !== "not-done" || ASKED.includes(t.kind)).map((h) => (
                   <button key={h} className={(h === "done" ? "primary " : "") + "mini"} aria-label={`${words(t.kind).button[h]}… ${t.title}`} aria-expanded={open?.id === t.task_id && open!.how === h} onClick={() => start(t, h)}>{words(t.kind).button[h]}…</button>))}</>}
             </div>
             {open?.id === t.task_id && <form style={{ flexBasis: "100%" }} className="row" onSubmit={(e) => { e.preventDefault(); void save(); }}>

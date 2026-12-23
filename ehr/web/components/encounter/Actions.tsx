@@ -93,9 +93,9 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
   const [due, setDue] = useState<Due[]>([]);
   const unread = useUnread(w.enc?.encounter_id);     // also redraws while reads are being saved
   // The medication list after signing, asked of the server each time the dialog opens; the answers are the physician's, never filled in.
-  const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, MedAnswer>>({}), [settled, setSettled] = useState(false);
+  const [ml, setMl] = useState<MedList | null>(null), [mlErr, setMlErr] = useState(false), [ans, setAns] = useState<Record<string, MedAnswer>>({}), [settled, setSettled] = useState(false), [lettersOff, setLettersOff] = useState<string[]>([]);
   useEffect(() => {
-    setMl(null); setMlErr(false); setAns({}); setSettled(false);
+    setMl(null); setMlErr(false); setAns({}); setSettled(false); setLettersOff([]);
     if (!dlg || !w.note || !w.enc) return;
     let on = true;
     // Signing waits for the list, not for a server that does not answer. A list that comes later is not shown any more: nothing may move under a finger.
@@ -111,12 +111,12 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
     // the visit in the address bar, on screen and in this dialog must be the same one, or nothing is signed
     if (new URLSearchParams(location.search).get("id") !== w.enc.encounter_id) { setDlg(false); w.setNotice("This window now shows another visit. Nothing was signed."); return; }
     sent.current = true; setDlg(false); w.doSign(ml ? { shown: ml.shown, unclear_settled: settled, answers: [...ml.questions, ...(ml.unclear.length ? ml.others : [])].filter((q) => q.med_id in ans).map((q) => {
-      const a = ans[q.med_id]; return { med_id: q.med_id, stop: a !== "stays", eye: a === "OD" || a === "OS" ? a : null }; }) } : undefined);
+      const a = ans[q.med_id]; return { med_id: q.med_id, stop: a !== "stays", eye: a === "OD" || a === "OS" ? a : null }; }) } : undefined, ml?.letters && lettersOff);
   };
   // Sign pressed before the list was here: it signs if there is nothing to ask and the list has nothing to show, else the physician sees it first and presses again.
   const pressed = useRef(false);
   useEffect(() => {
-    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length)) signNow();
+    if (dlg && ml && pressed.current && canSign && !submitting && !drugAsks.length && !due.length && !unread && !unknownScans.has(w.enc.encounter_id) && !(ml.changes.length + ml.questions.length + ml.same.length + ml.unclear.length) && !ml.letters?.some((l) => !l.said)) signNow();   // a letter nobody dictated is seen first
     pressed.current = false;
   }, [ml, mlErr, dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   // pressed again, an answer is taken back
@@ -222,6 +222,8 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
             </dd></>}
             {n.orders.length > 0 && <><dt>Orders</dt><dd>{n.orders.map((o, i) => <div key={i}>{o.title} {o.eye && o.eye !== "NA" && <EyeB eye={o.eye} />}</div>)}</dd></>}
             <dt>Follow-up</dt><dd>{n.follow_up || <span className="muted">none set</span>}{fu.length > 0 && <div className="muted small">Completes: {fu.map((x: any) => x.reason || "follow-up").join(", ")}</div>}</dd>
+            {!!ml?.letters?.length && <><dt>Letter</dt><dd data-testid="sum-letters" data-tablast>{ml.letters.map((l) => { const off = lettersOff.includes(l.key), who = `To ${l.label}${l.name ? ` (${l.name})` : ""}`; return <div key={l.key}>{off ? <s>{who}</s> : who} <span className="muted small">· {off ? "will not be written" : "the front desk prints it"}</span>{" "}
+              <button className="link" aria-label={`${off ? "Put back" : "Take off"} the letter to ${l.label}`} onKeyDown={noRepeat} onClick={(e) => { if (e.detail < 2) setLettersOff(off ? lettersOff.filter((k) => k !== l.key) : [...lettersOff, l.key]); }}>{off ? "Put it back" : "Take it off"}</button></div>; })}</dd></>}
             <dt>Codes</dt><dd data-testid="sum-codes"><b className="code">{claimCodes(n.billing).join(" · ")}</b></dd>
           </dl>
           <div className="again" data-tablast><button className="link" aria-expanded={words} onClick={() => setWords(!words)} data-testid="sum-words">{words ? "Hide" : "Show"} assessment and plan</button>

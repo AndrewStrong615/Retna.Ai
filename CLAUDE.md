@@ -758,6 +758,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   form ("20/25 -2", "CF 3 FT": `main._va`; the line is the first word, which the reviews compare). `ehr/web/e2e/intake_real.js`.
   The page also writes the visit's reason (`chief_complaint` in the same PUT: kept on the encounter, 409 if someone changed it meanwhile), confrontation
   fields and the time of the dilating drops.
+  Letters to other doctors (2026-12-23, migration 039, `app/letters.py`, `/letter?id=`): "letter to primary care" in the plan (or, if the note says nothing about it, in the dictation) used to do nothing. Now signing writes the
+  letter, and once one for a referring doctor who is new on file. The signing window has one line per letter ("Take it off"; `letters_off`, None = this client showed none: only dictated ones are written). One front desk task (kind 'letter'):
+  they check the name, print it and say how it went (`POST /letters/{id}/sent`), which closes the task; the app sends nothing. The text is only what was signed (note, technician's numbers in it, treatments still on the chart), no codes, no
+  answers about billing; it is made anew at every opening until it has gone, then `content` is what was printed. `version` is a hash of its words: one printed before a correction is refused. An amendment after it went makes a corrected letter
+  (`note_corrected`, letters locked first). Another name said than the one on file: nothing is filled in. `asked()` = wordings; the first of plan, follow-up, orders, dictation that speaks of a letter to that doctor decides. Letters to a school, DMV or
+  insurer are not written. The public demo has none. `tests/test_letters.py`, `ehr/web/e2e/letters_real.js`.
   Withdrawn images (2026-12-22, migration 029): `/imaging/instances/{id}/remove` on a signed visit (provider only) sets `withdrawn`: final, no link serves it,
   file kept, note untouched, provider task; a read made on it goes out of date and is redone (or the study closed without a read) after signing.
   `released` (migration 030): a study whose last image is gone no longer holds its DICOM/accession numbers, so the file can be filed for the right patient.

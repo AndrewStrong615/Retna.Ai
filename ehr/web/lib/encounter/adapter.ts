@@ -11,9 +11,11 @@ export const structure = (id: string, transcript: string) => api<Note>(`/encount
 export const checkMeds = (id: string, medications: Note["medications"]) => api<any[]>(`/encounters/${id}/check-meds`, { body: { medications } });
 // What signing will do to the patient's medication list, and what only the physician can say (backend/app/med_list.py). Saves nothing.
 export type MedList = { shown: string[]; changes: { from: string | null; to: string }[]; questions: { med_id: string; label: string; eye: string; why: string }[];
-  same: string[]; unclear: string[]; others: { med_id: string; label: string; eye: string }[] };
+  same: string[]; unclear: string[]; others: { med_id: string; label: string; eye: string }[]; letters?: Letter[] };
+// A letter signing writes (backend/app/letters.py): asked for in the plan or the dictation (`said`), or the first one to a referring doctor on file. The public demo has none.
+export type Letter = { key: string; label: string; name: string | null; said: string | null };
 export type MedListSeen = { shown: string[]; answers: { med_id: string; stop: boolean; eye: "OD" | "OS" | null }[]; unclear_settled: boolean };
-export const medList = (id: string, n: Note) => api<MedList>(`/encounters/${id}/medication-list`, { body: { medications: n.medications, assessment_text: n.findings.assessment_text ?? null, plan_text: n.findings.plan_text ?? null } });
+export const medList = (id: string, n: Note) => api<MedList>(`/encounters/${id}/medication-list`, { body: { medications: n.medications, assessment_text: n.findings.assessment_text ?? null, plan_text: n.findings.plan_text ?? null, follow_up: n.follow_up ?? null, orders: n.orders } });
 export const sign = (id: string, body: unknown) => api(`/encounters/${id}/sign`, { body });
 // A signature whose answer never arrived (no connection, or a gateway or server error) may still have been stored. Ask, giving a slow server a
 // moment: "signed", "cancelled", "open" (nothing signed) or "unknown" (the server does not answer). A visit can only be signed once, so signing again is safe.
