@@ -11,6 +11,7 @@ from tests.test_integrity import h, new_visit  # noqa: F401
 from tests.test_needless_questions import VISITS, draft
 from tests.test_normal_exam import empty
 from tests.test_phase1 import env, pytestmark  # noqa: F401
+from tests.test_physician_drafts import save
 
 
 def filled(text, d=None):
@@ -332,6 +333,58 @@ def test_an_exam_the_provider_left_empty_is_filled_with_nothing_extra(name):
     assert not [(k, got[k]) for k in got if not want.get(k)]
 
 
+# ---- what one press may file --------------------------------------------------------------------------------------------------------
+def offered(text, **have):
+    d, _ = filled(text)
+    for k, v in have.items():
+        setattr(d.findings, k, v)
+    got, rest = said_findings.lines(text, d.findings, said_findings.lost(text, d.findings))
+    return {(x["structure"], x["eye"] or "?" + "/".join(x["eyes"]), x["words"]) for x in got}, rest
+
+
+@pytest.mark.parametrize("text, want", [
+    ("Macular right eye intermediate drusen, no fluid.", {("macula", "OD", "intermediate drusen, no fluid")}),
+    ("Anterior chamber's deep and quiet, both eyes.", {("anterior_chamber", "OU", "deep and quiet")}),
+    ("Pterygium nasal.", {("conjunctiva", "?OD/OS", "Pterygium nasal")}),
+    ("Antireure chamber deep and quiet both eyes.", {("anterior_chamber", "?OD/OS", "deep and quiet")}),      # a strange word before it: the eye is asked, too
+])
+def test_a_spoken_line_is_offered(text, want):
+    assert filled(text)[1] == {}, "nothing is filed without the press"
+    assert offered(text)[0] == want
+
+
+@pytest.mark.parametrize("text, never", [
+    ("Macular right eye flat. She says the right one is blurry, scar there.", "flat"),                         # normal beside something abnormal
+    ("In January macular right eye flat.", "flat"), ("Before surgery macular right eye edema.", "edema"),       # another day
+    ("Mother's macular right eye drusen.", "drusen"), ("Macular right eye possible drusen.", "possible drusen"),
+    ("Vitelliform lesion right eye.", "lesion"), ("Macular right eye flat, same OS.", "same"),
+    ("Assessment: macular right eye edema.", "edema"), ("We discussed it, assessment, macular right eye edema.", "edema"),
+])
+def test_what_is_not_offered(text, never):
+    assert not [x for x in offered(text)[0] if never in x[2] and not x[1].startswith("?")], offered(text)
+
+
+def test_an_unplaced_finding_is_quoted_beside_the_lines():
+    got, rest = offered("Macular right eye intermediate drusen. Optic nerve, 0.3 pink and shark both eyes.")
+    assert got == {("macula", "OD", "intermediate drusen")} and rest == ["Optic nerve, 0.3 pink and shark both eyes"]
+
+
+def test_a_full_field_is_never_offered():
+    assert offered("Pterygium nasal.", conjunctiva_od="white")[0] == {("conjunctiva", "?OS", "Pterygium nasal")}
+    assert offered("Pterygium nasal.", conjunctiva_od="white", conjunctiva_os="white")[0] == set()
+    assert not [x for x in offered("Macular right eye intermediate drusen.", macula_od="flat")[0]]
+
+
+@pytest.mark.parametrize("name", list(VISITS))
+def test_pressing_the_lines_of_a_correct_visit_writes_nothing_extra(name):
+    """Every exam field emptied: what is offered with an eye goes only where the correct note has something too."""
+    v, want = VISITS[name], draft(VISITS[name]).findings.model_dump()
+    got, _ = said_findings.lines(v["say"], empty().findings, said_findings.lost(v["say"], empty().findings))
+    for x in got:
+        for e in {"OU": ("od", "os"), None: ()}.get(x["eye"], ((x["eye"] or "").lower(),)):
+            assert want.get("eom" if x["structure"] == "eom" else f"{x['structure']}_{e}"), x
+
+
 def test_long_and_odd_input_is_quick():
     for text in ["cornea clear " * 3000, "Cornea clear both eyes. " * 1500, "and " * 8000, "2+ cell, " * 2500, "Lens " + " " * 20000 + "x", "cornea clear lens clear " * 1500, "x" * 30000, "no scar " * 4000, "All the same OS. Lens 2+ NS OD. " * 600,
                  "".join(f"Vitreous {i}+ cell right eye. Chamber {i}+ cell right eye. " for i in range(600))]:
@@ -346,6 +399,15 @@ def test_in_the_running_ehr(env, h):  # noqa: F811
     eid, _, note, body = new_visit(c, h, said)
     assert note["findings"]["periphery_od"] == "Horseshoe tear in the superotemporal periphery" and note["findings"]["cornea_os"] == "clear"
     assert not [i for i in note["review"] if i["field"] == said_findings.FIELD]
+    # what one press may file comes with the question; after it the question holds only what is left, and its answer still counts
+    eid, _, note, body = new_visit(c, h, "Macular right eye intermediate drusen. Optic nerve, 0.3 pink and shark both eyes. Assessment: dry AMD OD. Plan: observe. Return in one year.")
+    asked = lambda r: next(i for i in r.json()["review"]["items"] if i["field"] == said_findings.FIELD)      # noqa: E731
+    first = asked(save(c, h, eid, body))
+    assert first["lines"] == [{"structure": "macula", "eye": "OD", "words": "intermediate drusen"}] and len(first["rest"]) == 1
+    then = asked(save(c, h, eid, body, expected=1, edit={"macula_od": "intermediate drusen"}))
+    assert (then["lines"], then["rest"], then["item_id"]) == ([], first["rest"], first["item_id"])
+    left_out = save(c, h, eid, body, expected=2, edit={"macula_od": "intermediate drusen"}, decisions=[{"item_id": then["item_id"], "fingerprint": then["fingerprint"], "decision": "confirm"}])
+    assert left_out.status_code == 200 and not left_out.json()["review"]["open_items"], left_out.text
     # one that could not be placed holds the signature until the physician has looked at it
     eid, _, note, body = new_visit(c, h, "Lens 2+ nuclear sclerosis right eye, sorry, left eye. Assessment: cataract OS. Plan: observe. Return in one year.")
     refused = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json=body)

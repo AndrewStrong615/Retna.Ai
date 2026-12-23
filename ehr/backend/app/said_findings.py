@@ -18,6 +18,7 @@ Rules:
 import re
 import textwrap
 from dataclasses import dataclass, replace
+from difflib import get_close_matches
 from functools import lru_cache
 
 from . import agreement, coverage as cov, exam_details as ed, normal_exam as ne, scribe_review as sr
@@ -129,6 +130,16 @@ SCANNED = {*ne._RET, "optic_nerve", "visual_fields"}
 EXAM = re.compile(r"\b(?:exam\w*|slit lamp|dilated|confrontation)\b", I)
 CUP = re.compile(r"(?<![\d.])0?\.\d+")
 CONJ_INJECTED = re.compile(r"\b(conj\w*(?: \w+){0,2}) injected\b", I)      # "injected" of a conjunctiva is a finding, of a drug it is not
+# "assessment" spoken inside a sentence. Not "her last assessment", "no plan for surgery"
+SPOKEN_HEAD = re.compile(r"(?:(?<=[,;] )|(?<!\bmy )(?<!\bour )(?<!\bthe )(?<!\ban )(?<!\bthis )(?<!\bthat )(?<!\bher )(?<!\bhis )(?<!\blast )(?<!\bprevious )(?<!\bprior )(?<!\bfurther )(?<!\bnew )(?<!\bsame )(?<!\btreatment )(?<!\bbackup )(?<!\bin )(?<!'s )(?<!\bfirst )(?<!\boriginal )(?<!\brisk )(?<!\bvisual )(?<!\bretinal )(?<!\bclinical )(?<!\bfor )(?<!\bof )(?<!\bno )(?<!\bafter )(?<!\bsince )(?<!\bon )(?<= ))(?:assessment(?: and plan)?|impression|plan)(?= ?[,:])", I)
+# Words that make it another day's: "On Monday", "as a child", "before surgery"
+NOT_TODAY = re.compile(rf"{DATE.pattern}|{NOT_NOW.pattern}|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day|\b(?:january|february|april|june|july|august|september|october|november|december)\b|\b(?:child\w*|pre-?op\w*|before|history|hx|yesterday)\b|"
+                       r"\bthen\b(?= (?:it|he|she|they)\b)", I)
+# For lines() alone: short sentences that are no remark about a finding. "Horifery attached.", "Corniclear." (misheard, and fine), "No hemorrhages, both eyes.", "Shield at night."
+HARMLESS = re.compile(r"^\W*(?!un|ab|non|in)\w+(?:clear|quiet|flat|normal)\W*$|^\W*(?:(?!(?:barely|hardly|less|not|never|almost|partly|was|were|except|only|maybe)\b)\w+ (?:is |are )?(?:(?:clear|quiet|deep|flat|dry|attached|healthy|pink|sharp|normal|white|clean|intact|full|open|round|reactive)\b(?:,| and)?\W*)+)?$", I)
+CARE = re.compile(r"\b(?:shield|see (?:me|him|her|you|them)|follow|return|come back|call|night|tonight|tomorrow|sle(?:ep|pt)|wear|doing|days?|weeks?|months?)\b", I)
+GRADE_LAST = re.compile(r", (?:\d ?(?:\+|plus)|trace|mild|moderate|dense)$", I)      # "cornea clear, 2 plus, lens yellow": whose?
+SO_THEN = re.compile(r"^\W*(?:(?:and|so|then|now|also|okay|ok|well)\b[ ,]*)+(?:(?:an?|the)\b *)?", I)
 # "left" = still there, "right" = exactly or yes: no eye. "Trace cell left in the chamber", "a tear right at 12", "all right, cornea clear"
 NO_SIDE = re.compile(r"(?<!the )(?<!his )(?<!her )(?<!on )\b(?:left|right)(?= (?:in|on|at|over|under|behind|along|around|next|beside|near|above|below|through)\b)|"
                      r"(?<=\ball )right\b|^\W*right(?=,)|(?<=[.;] )right(?=,)|\b(?:no|not any|any|few|little|trace|some|only|bit of) (?:[\w+-]+ ){1,3}(?P<rest>left)(?=\W*(?:[.,;]|$))", I)
@@ -152,6 +163,7 @@ class Finding:
     sure: bool = False
     rows: tuple = ()                 # (name, how a note may hold it) of each abnormality
     headed: bool = False             # its eye comes from a "Left eye:" further up
+    line: str = ""                   # may it be offered as one line to press? "sure", "ask" (which eye, or are all the words its own?) or "" (only quoted)
     aside: str = ""                  # no finding itself, but fill() must respect it: "abnormal" (something else said about the structure) or "all" (exam in doubt)
 
 
@@ -296,6 +308,7 @@ def _starts_with_eye(words: str) -> bool:
 def _grouped(text: str, clean: str, s: int, e: int, before) -> tuple[list[list], bool]:
     """The pieces of one sentence, those about the same finding put together: [start, end, structures, eyes, is the structure and the eye sure]; one
     without structures that is only an eye leads those after it. And: was every word of the sentence about something known?
+    The last two of a piece are for lines() alone: is the structure sure, is the eye?
     before: (structures, eyes) of the sentence before."""
     pieces = _pieces(text, clean, s, e)
     parts: list[list] = []
@@ -304,12 +317,12 @@ def _grouped(text: str, clean: str, s: int, e: int, before) -> tuple[list[list],
     end = clean[slice(*pieces[-1][:2])] if pieces else ""
     trailing = bool(sr.sides(end)) and (bool(EYE_ONLY.match(end)) or not _starts_with_eye(end))          # "cornea clear, both eyes, lens clear, both eyes"
     loose = False                                                 # did the last part take in a piece without an eye after its own eye?
-    for a, b, cut in pieces:
+    for n, (a, b, cut) in enumerate(pieces):
         words, eyes, last = clean[a:b], frozenset(sr.sides(text[a:b])), parts[-1] if parts else None
         fams, rows = _names(words), _hits(words)
         own = tuple(dict.fromkeys(f for *_, fs in rows for f in fs))
         if loose and eyes and last[3] != eyes and not STRUCTURE.search(words) and not _starts_with_eye(words):      # "flat OD, a tear at 2, detachment OS": whose tear?
-            last[4] = False
+            last[4] = last[5] = False
         if fams and last and fams == last[2] and fams[0] in MEASURED and not eyes:          # "pupils round and reactive, no APD"
             last[1] = b
             continue
@@ -317,27 +330,30 @@ def _grouped(text: str, clean: str, s: int, e: int, before) -> tuple[list[list],
             last[4] = False                                       # "macula drusen OD, discussed AREDS": another matter, the finding stands
             continue
         if fams:
-            parts.append([a, b, fams, eyes, cut and bool(STRUCTURE.search(words))])
+            parts.append([a, b, fams, eyes, cut and bool(STRUCTURE.search(words)), cut, True])
         elif EYE_ONLY.match(words):
             if leading:
-                parts.append([a, b, (), eyes, True])
+                parts.append([a, b, (), eyes, True, True, True])
             elif last and not last[3]:
-                last[1], last[3], last[4] = b, eyes, last[4] and trailing
+                follows = n + 1 < len(pieces) and sr.sides(text[slice(*pieces[n + 1][:2])])      # "cornea clear, both eyes, lens 2+ NS OD": what follows has an eye of its own
+                last[1], last[3], last[4], last[6] = b, eyes, last[4] and trailing, last[6] and bool(trailing or follows)
             elif last and eyes != last[3]:
-                last[4] = False                                   # "cornea clear right eye, left eye": of what?
+                last[4] = last[6] = False                                   # "cornea clear right eye, left eye": of what?
         elif last and last[2] and (not own or set(own) & set(last[2])):
             if eyes and last[3] and eyes != last[3]:
-                parts.append([a, b, last[2], eyes, last[4] and bool(own or last[2] == ("optic_nerve",) and CUP.search(words) or all(agreement.is_normal(_value(words), f) for f in last[2]))])
+                parts.append([a, b, last[2], eyes, *(k and bool(own or last[2] == ("optic_nerve",) and CUP.search(words) or all(agreement.is_normal(_value(words), f) for f in last[2])) for k in last[4:6]), True])
+                last[6] = last[6] and parts[-1][5]                 # "microaneurysms in the right eye and then in the left"
             else:                                                 # "nerves pink, the left one pale": one eye named late may not be for all of it
                 loose = bool(last[3]) and not eyes
+                last[6] = last[6] and (bool(last[3]) or len(eyes) != 1) and not ne._unknown(agreement.ABSENT.sub(" ", words)) - KNOWN - agreement.NORMAL
                 last[1], last[3], last[4] = b, last[3] or eyes, last[4] and (bool(last[3]) or len(eyes) != 1)
                 continue
         elif rows:
-            parts.append([a, b, own if len(own) == 1 else (), eyes, False])
+            parts.append([a, b, own if len(own) == 1 else (), eyes, False, True, True])
         elif not last and before and opening and eyes and eyes != before[1] and before[0]:                # "Optic nerve 0.5 right eye. Left eye 0.7."
             told = _value(words)                                 # "Left eye quiet." may be the whole eye's
             if CUP.search(words) and before[0] == ("optic_nerve",) or told and not (re.fullmatch("quiet|white", told, I) and set(before[0]) - {"anterior_chamber", "conjunctiva"}) and all(agreement.is_normal(told, f) for f in before[0]):
-                parts.append([a, b, before[0], eyes, bool(CUP.search(words))])
+                parts.append([a, b, before[0], eyes, bool(CUP.search(words)), True, True])
             else:
                 whole = False
         elif eyes or len(words) > LONG or DATE.search(words) or ne._unknown(OPENING.sub("", words)) - KNOWN - agreement.NORMAL:                              # "Goal, macula dry OS"
@@ -385,29 +401,82 @@ def _clear_words(value: str, words: str, fams: tuple, rows: tuple) -> bool:
     return bool(normal or says) and all(set(fams) & places for places in where.values())
 
 
+def _headings(text: str, spans: list) -> tuple[list[tuple[int, int]], set[int]]:
+    """Speech without full stops: "macula flat both eyes, assessment, dry eye": the rest of that sentence is no exam finding. The sentences cut
+    there, and where those begin that are not the exam. Only that sentence: "OD edema, plan, Eylea. OS drusen."."""
+    out, heads = [], set()
+    for s, e in spans:
+        for m in SPOKEN_HEAD.finditer(text, s, e):
+            if text[s:m.start()].strip(" ,"):
+                out.append((s, m.start()))
+                s = m.start()
+                heads.add(s)
+        out.append((s, e))
+    return out, heads
+
+
+def _heard(words: str) -> str:
+    """The form speech gives to plain words: "left-eye-conjunctiva is white", "anterior chamber's quiet", "Antireure chamber deep and quiet"."""
+    w = re.sub(r"-(?=(?:right|left|both|eyes?)\b)|(?<=\beye)-|(?<=\beyes)-", " ", words, flags=I)
+    w = re.sub(rf"\b({PART})'s\b", r"\1", re.sub(rf"\bmacular (?={EYE_WORD}\b)", "macula ", w, flags=I), flags=I)
+    w = re.sub(rf"^\W*\w+: *(?={PART})", "", SO_THEN.sub("", w), flags=I)      # "SLE: cornea clear"
+    m = re.match(r"\W*(\w+) (?=chambers?\b|nerves?\b|dis[ck]s?\b)", w, I)      # only what sounds like the name's own first word: a "cloudy" cornea is no slip
+    return w[m.end():] if m and get_close_matches(m[1].lower(), ("anterior", "optic"), 1, 0.55) else w
+
+
+def _line(value: str, words: str, lead_in: str, fams: tuple, rows: tuple, eyes: frozenset, eye_sure: bool) -> str:
+    """May these words be offered as one line of the exam ("sure"), only with the question which eye ("ask"), or not at all ("")? lead_in: what
+    was said just before them in the sentence. "Want dry macula right eye": a strange word before the structure is no plain finding."""
+    seats: dict[str, set] = {}                                    # where each abnormality may sit
+    for *_, n, _, fs in _hits(words):
+        seats.setdefault(n, set()).update(fs, ne._RET if set(fs) & set(ne._RET) else ())
+    first, _, near = lead_in.rstrip(" ,;:").rpartition(",")      # "In January, macula flat"
+    odd = lambda w: ne._unknown(agreement.ABSENT.sub(" ", w)) - KNOWN - agreement.NORMAL      # noqa: E731
+    if (not fams or not value or len(value) > 200 or re.fullmatch(PART, value, I) or ne.DANGLING.search(value) or GRADE_LAST.search(value) or _joined(words, fams[0]) or any(not set(fams) & at for n, at in seats.items() if n not in ne.LOOSE | {"fluid"})
+            or NOT_TODAY.search(near + " " + COMPARED.sub(" ", words)) or MAYBE.search(near) or MAYBE.search(COMPARED.sub(" ", words)) or AGAIN.search(words) or len(CUP.findall(value)) > 1):
+        return ""
+    if not STRUCTURE.search(words) and not re.search(r"\b(?:macular|corneal|(?:sub)?conjunctival|peripheral)\b", words, I) and seats and (set(seats) <= ne.LOOSE | {"fluid", "defect"} or odd(words)):      # "a lesion", "sutural opacities": of what?
+        return ""
+    says = rows or all(agreement.is_normal(value, f) for f in fams) or fams == ("optic_nerve",) and CUP.search(value) or SIGN & set(ne._plain(value).split()) or re.match(r"(?:no|without) ", value, I) or not odd(value) and FINE.search(value) and not NOT.search(value)
+    if not says or len(fams) > 1 and rows:
+        return ""
+    clear = eyes and eye_sure and _one_eye(words) and len(ne.EYE_PHRASE.findall(words)) < 2 and not sr.sides(value) and not odd(words[:m.start()] if (m := STRUCTURE.search(words)) else words) and (first or not odd(near))
+    return "sure" if clear else "ask"
+
+
 @lru_cache(64)
-def read(text: str) -> tuple[Finding, ...]:
-    """The findings of today's exam. text: the physician's words."""
+def read(text: str, loose: bool = False) -> tuple[Finding, ...]:
+    """The findings of today's exam. text: the physician's words. loose: for what is only asked about or offered. It also reads sentences
+    that speech ran together; fill() never does."""
     raw = text                                                    # what is quoted; `text` has the same length
     text = NO_SIDE.sub(lambda m: m[0][:-4] + "    " if m["rest"] else " " * len(m[0]), text)
     blank = lambda m: " " * len(m[0])      # noqa: E731
+    if loose and "," in text:                                     # "meibomian, gland dysfunction": speech put a comma into the name
+        whole = text.replace(",", " ")
+        inside = {i for a, b, *_ in _hits(whole) for i in range(a, b) if text[i] == ","}
+        text = "".join(" " if i in inside else c for i, c in enumerate(text))
     clean = ne._blank_relatives(SINCE_SURGERY.sub(blank, ne.SOUNDS_LIKE.sub(blank, text)))
-    spans = sr.sentences(text)
+    spans, off = _headings(text, sr.sentences(text)) if loose else (sr.sentences(text), ())
     swept = [st.sentence for st in ne.read(text)]
     heads = {k for s, e in spans if (m := INTRO.match(text[s:e]) or HEAD.match(text[s:e])) and (m.re is INTRO or m["colon"]) for k in ("r", "l") if m[k]}
     out: list[Finding] = []
-    judged, before, head, testing, fronted, elsewhere, latest = False, None, frozenset(), False, False, False, 0
+    judged, before, head, testing, fronted, elsewhere, latest, concluding = False, None, frozenset(), False, False, False, 0, False
     if MIXED_UP.search(text):
         out.append(Finding((), frozenset(), "", aside="all"))
     for i, (s, e) in enumerate(spans):
         sent, after = text[s:e], text[slice(*spans[i + 1])] if i + 1 < len(spans) else ""
         flat = " ".join(raw[s:e].split())
+        concluding = concluding and not _names(sent) and not _hits(sent)      # "Assessment, cataract. Right eye more than left. She wants surgery."
+        if s in off:
+            before, concluding = None, True
+            continue
         judged = bool(ne.SECTION.match(sent) or judged and not re.match(r"\W*(?:(?:slit lamp|dilated|fundus|eye) )?exam(?:ination)?\b", sent, I))
         opening = HEAD.match(sent)
         eye = frozenset({"OD"} if opening["r"] else {"OS"}) if opening else frozenset()
         if opening and opening["colon"]:                          # "Right eye: ..." holds for what follows, where the other eye has its own
             head = eye if heads == {"r", "l"} else frozenset()
         test = (ne._a_test(sent) or bool(TEST.search(sent))) and "confrontation" not in sent.lower()
+        carried = testing and not EXAM.search(sent)
         testing, fronted = test or testing and not EXAM.search(sent) and (fronted or not set(_names(sent)) - SCANNED), bool(FRONT_TEST.match(sent)) or fronted and testing
         any_eye = bool(sr.sides(sent))
         if intro := INTRO.match(sent):                            # "Now the right eye. The cornea is clear."
@@ -433,7 +502,7 @@ def read(text: str) -> tuple[Finding, ...]:
         if again:                                                 # "Lens 2+ NS OD. Same OS.", "Left eye: same." = everything of the right eye
             first = out if opening and opening["colon"] or head or re.search(r"\b(?:all|both|everything)\b", sent, I) else out[latest:]
             there = frozenset(sr.sides(sent)) or frozenset(head) or frozenset(("OD", "OS")) - (first[-1].eyes if first else set())
-            out += [replace(x, eyes=there - x.eyes, sure=False, headed=False, quote=f"{x.quote}. {flat.rstrip('.;')}") for x in first[-40:] if x.quote and there - x.eyes and not AGAIN.search(x.quote)]      # no copies of copies
+            out += [replace(x, eyes=there - x.eyes, sure=False, headed=False, line="", quote=f"{x.quote}. {flat.rstrip('.;')}") for x in first[-40:] if x.quote and there - x.eyes and not AGAIN.search(x.quote)]      # no copies of copies
             if not _names(sent) and not _hits(sent):
                 continue
         parts, whole = _grouped(text, clean, s, e, before)
@@ -447,7 +516,8 @@ def read(text: str) -> tuple[Finding, ...]:
             # "Macula flat both eyes. Hmm, the right one is a little thick.", "Break at 10 o'clock.": of which structure? What was called normal is only asked about
             if any_eye and not title and (nameless and not talk or _remark(sent)) or not any_eye and not talk and (REMARK.match(sent) or strange):
                 graded = any_eye and re.search(r"\d\+", sent)      # "The left is more like 3+."
-                out = [replace(x, sure=False) if not x.rows or graded or k >= latest else x for k, x in enumerate(out)]
+                harmless = concluding or EYE_ONLY.match(sent) or HARMLESS.match(agreement.ABSENT.sub(" ", ne.EYE_PHRASE.sub(" ", sent))) or not any_eye and CARE.search(sent)
+                out = [replace(x, sure=False, line=x.line if harmless else "") if not x.rows or graded or k >= latest else x for k, x in enumerate(out)]
                 if any_eye and re.search(r"\blooks?\b", sent, I):     # said before the structure as well: "The left looks gray in the center. Macula flat both eyes."
                     out.append(Finding(tuple(ne.WHOLE), frozenset(sr.sides(sent)), "", "", aside="abnormal"))
         latest = len(out)
@@ -457,7 +527,14 @@ def read(text: str) -> tuple[Finding, ...]:
         # "Right eye cornea scar lens clear left eye cornea clear lens clear": each eye holds until the next one
         leading = bool(opening) and _style(clean[s:e]) == "before" and all(HEAD.match(clean[p[0]:p[1]]) for p in named)
         both = len(named) == 1 and named[0] is parts[-1] and len(named[0][3]) == 2
-        for a, b, fams, eyes, placed in parts:
+        at_test = (m := TEST.search(sent)) and s + max(sent.rfind(c, 0, m.start()) for c in ",;") if loose else None      # "macula OD edema, OCT macula today": the edema was seen before the test is named
+        upto = s
+        # "2+ NS, lens right eye, 1+ NS, lens left eye": the finding stands in front of its structure
+        # or "OD: K clear, lens 2+ NS OS: K clear": where does the first eye end?
+        ahead = loose and bool(HEAD.match(sent) and HEAD.match(sent)["colon"] and re.search(rf"\w\W+{EYE_WORD}(?: eye)?\s*:", sent[HEAD.match(sent).end():], I)) or loose and not STRUCTURE.search(clean[slice(*parts[0][:2])] if parts else "") and any(STRUCTURE.search(clean[a:b]) and sr.sides(clean[a:b]) and not _value(clean[a:b]) for a, b, _ in _pieces(text, clean, s, e)[1:])
+        for a, b, fams, eyes, placed, home_sure, eye_sure in parts:
+            said_to, upto = upto, b
+            before_it = bool(at_test) and at_test >= s and b <= at_test and not carried
             own_words, words = raw[a:b], clean[a:b]
             if not fams and EYE_ONLY.match(words):
                 lead = eyes
@@ -470,7 +547,7 @@ def read(text: str) -> tuple[Finding, ...]:
             hits = [h for h in _hits(words) if not TREATS.search(words[:h[0]])]
             rows, kinds = _rows(hits, words), {h[2] for h in hits}
             fam = fams[0] if len(fams) == 1 else ""
-            value = _value(" ".join(own_words.replace('"', " ").split()))
+            value = _value(" ".join((_heard(own_words) if loose else own_words).replace('"', " ").split()))
             measured, structure, cup = bool(fams) and set(fams) <= set(MEASURED), bool(STRUCTURE.search(words)), len(words) < LONG and fam == "optic_nerve" and bool(CUP.search(words))
             normal = bool(value) and all(agreement.is_normal(value, f) for f in fams) or measured and not rows and _known(words, fam)
             at, headed = eyes, False
@@ -485,7 +562,7 @@ def read(text: str) -> tuple[Finding, ...]:
             # Not a finding of today's exam. fill() still must not write "flat" where one of these was said
             bare = ne.EYE_PHRASE.sub(" ", words)
             seen_first = rows and eyes and not TEST.search(sent[:b - s]) and TEST_DONE.search(sent[b - s:])      # "CME OS, OCT done"
-            scan = testing and not seen_first and (not rows or any(n not in NOT_ON_SCANS and (n in ("defect", "leak") or set(fs) & SCANNED) for *_, n, _, fs in hits))
+            scan = testing and not before_it and not seen_first and (not rows or any(n not in NOT_ON_SCANS and (n in ("defect", "leak") or set(fs) & SCANNED) for *_, n, _, fs in hits))
             told = bool(ELSE.search(CONJ_INJECTED.sub(r"\1", NOW.sub(" ", COMPARED.sub(" ", words)))))
             past = bool(NOT_NOW.search(sr.NOW.sub(" ", COMPARED.sub(" ", words))))
             labelled = rows and not kinds <= {"injection", "injected eye"} and (LABEL.match(bare) or re.search(r"\d\+|\btrace\b", words))
@@ -493,10 +570,10 @@ def read(text: str) -> tuple[Finding, ...]:
             by_the_way = rows and eyes and not kinds <= ne.COMPLAINT | ne.DIAGNOSES | {"cataract"} and not ELSE.search(BESIDE.sub(" ", NOW.sub(" ", COMPARED.sub(" ", words))))
             disease = (rows or DISEASE.search(words)) and kinds <= ne.DIAGNOSES
             needle = rows and not structure and not placed and ("injection" in kinds and "injected eye" not in kinds or ne.ANY_MED.search(words))      # "Eylea injection OS"
-            if test and not seen_first or taken_back or talk or past or needle or scan and not structure or told and not by_the_way or disease and not LABEL.match(bare):      # "glaucoma check": a disease, not what was seen
+            if test and not before_it and not seen_first or taken_back or talk or past or needle or scan and not structure or told and not by_the_way or disease and not LABEL.match(bare):      # "glaucoma check": a disease, not what was seen
                 places = {f for *_, n, _, fs in hits if n not in ne.DIAGNOSES | {"injection"} for f in (structure and set(fs) & set(fams) or ((*fs, *ne._RET) if set(fs) & set(ne._RET) else fs))}
                 places = places or eyes and disease and any(set(y.families) & set(fams) for y in out) and fams      # "Macula flat both eyes. The left one has wet macular degeneration."
-                if structure and not test and not normal:         # "The posterior capsule is hazy.": the lens, wherever else haze may be
+                if structure and (not test or before_it) and not normal:         # "The posterior capsule is hazy.": the lens, wherever else haze may be
                     places = {*(places or ()), *fams}
                 if places:
                     out.append(Finding(tuple(places), at, "", aside="abnormal"))
@@ -508,7 +585,13 @@ def read(text: str) -> tuple[Finding, ...]:
                 continue
             sure = bool(at and fams and placed and not scan and not doubtful and not told and words == own_words and (fam != "eom" or len(at) == 2) and _one_eye(own_words)
                         and len(ne.EYE_PHRASE.findall(own_words)) < 2 and _clear_words(value, words, fams, rows))
-            if not rows and not sure and (normal or not value) and (measured or not all(_known(words, f) for f in fams)):
+            # "Macula flat, no edema. Both eyes.": the pause is only the speaker's
+            late = loose and an_eye and not any_eye and not at and b == parts[-1][1] and re.fullmatch(r"\W*(?:(?:in|on|of) )?both eyes\W*", after, I)
+            at = frozenset(("OD", "OS")) if late else at
+            value = SO_THEN.sub("", value) if loose else value
+            line = _line(value, words, clean[said_to:a], fams, rows, at, eye_sure) if loose and home_sure and not ahead and words == own_words and not (scan or told or corrected or elsewhere or an_eye and not late or KIN.search(sent) or sr.CORRECTION.search(after[:40])
+                                                                          or ne.TAKEN_BACK.search(sent + " " + after) or sr.TAKEN_BACK.search(text[e:]) or ne.THAT_WAS.match(after) or ne.ELSEWHERE.search(sent) or cov.NOT_MINE.search(sent)) else ""
+            if not line and not rows and not sure and (normal or not value) and (measured or not all(_known(words, f) for f in fams)):
                 out.append(Finding(fams, at, "", aside="abnormal"))
                 continue                                          # nothing abnormal, and not understood: not worth a question
             if corrected or sr.CORRECTION.search(after[:40]) or an_eye:          # "left eye. Oops, right eye.": the eye named last
@@ -516,7 +599,7 @@ def read(text: str) -> tuple[Finding, ...]:
                 if not corrected:
                     quote += ". " + " ".join(after.split()).rstrip(".;")
                 at = frozenset(sr.sides(moved[2])) if moved and not _names(moved[0]) and not _hits(moved[0]) else frozenset() if corrected else at
-            out.append(Finding(fams, at, quote, value, sure, rows, headed))
+            out.append(Finding(fams, at, quote, value, sure, rows, headed, line))
             home = set(fams if structure or placed else ())
             home |= set(ne._RET) if home & set(ne._RET) else set()
             known_here = {n for *_, n, _, fs in hits if set(fs) & home}
@@ -524,7 +607,7 @@ def read(text: str) -> tuple[Finding, ...]:
                 out.append(Finding(tuple(beyond), at, "", aside="abnormal"))      # "rubeosis at the pupil margin": nothing normal is filed for the iris
     # "Right eye: 20/20. Left eye: 20/40. Cornea clear.": the cornea is the left eye's only where the right eye has one of its own
     out = list(dict.fromkeys(out))
-    return tuple(replace(x, sure=False) if x.headed and not any(y.quote and y.eyes and y.eyes.isdisjoint(x.eyes) and set(x.families) <= set(y.families) for y in out) else x for x in out)
+    return tuple(replace(x, sure=False, line=x.line and "ask") if x.headed and not any(y.quote and y.eyes and y.eyes.isdisjoint(x.eyes) and set(x.families) <= set(y.families) for y in out) else x for x in out)
 
 
 def _says(ways: tuple, v: str) -> bool:
@@ -576,8 +659,64 @@ def fill(result, transcript: str, evidence) -> None:
 
 def lost(text: str, findings) -> list[str]:
     """The words of every finding of today's exam that the note does not hold."""
-    note, found = {k: v for k, v in findings.model_dump().items() if v and k not in ("assessment_text", "plan_text")}, read(text)
+    note, found = {k: v for k, v in findings.model_dump().items() if v and k not in ("assessment_text", "plan_text")}, read(text, True)
     return list(dict.fromkeys(x.quote for x in found if _gone(x, note, found)))
+
+
+def _fine(x: Finding) -> bool:
+    """Is it a normal finding?"""
+    return bool(x.value) and not x.rows and (all(agreement.is_normal(x.value, f) for f in x.families) or bool(FINE.search(x.value)) and not NOT.search(x.value))
+
+
+def lines(text: str, findings, words: list[str]) -> tuple[list[dict], list[str]]:
+    """What one press may file of the findings a question quotes (words), each into its own EMPTY field, exactly as shown:
+    {structure, eye: "OD" | "OS" | "OU", words}; eye None = the physician picks one of `eyes`. And the quotes no line stands for."""
+    note, found = {k: v for k, v in findings.model_dump().items() if v and k not in ("assessment_text", "plan_text")}, read(text, True)
+    cells: dict[tuple, list] = {}      # (structure, eye) -> the findings said of it
+    asks, rest, mixed = [], [], MIXED_UP.search(text)
+
+    def against(x: Finding) -> str:
+        """What else was said that speaks against a "normal" of x: "all" (the exam is in doubt), "here" (something abnormal, or not understood, that may sit there)."""
+        for y in found:
+            if y is x or y.eyes and x.eyes and not y.eyes & x.eyes or y.aside == "abnormal" and x.rows:
+                continue
+            places = {*y.families, *(f for *_, fs in _hits(y.quote) for f in ((*fs, *ne._RET) if set(fs) & set(ne._RET) else fs) if not (y.families and STRUCTURE.search(y.quote)))}
+            if y.aside == "all" and (not places or places & set(x.families)):
+                return "all"
+            if _fine(x) and not _fine(y) and (y.aside != "all") and (places & set(x.families) or not places and not y.aside):
+                return "here"
+        return ""
+
+    for x in found:
+        if x.quote not in words or not _gone(x, note, found):
+            continue
+        other = against(x)
+        sure = x.line == "sure" and other != "all"
+        put = [(f, e) for f in x.families for e in (sorted(x.eyes) if sure else ("OD", "OS"))]
+        free = [c for c in put if not note.get("eom" if c[0] == "eom" else f"{c[0]}_{c[1].lower()}")]
+        if not x.line or mixed or other == "here" or not free or "eom" in x.families and not (sure and len(x.eyes) == 2):
+            rest.append(x.quote)
+        elif sure:
+            for c in free:
+                cells.setdefault(c, []).append(x)
+            if len(free) < len(put) and any(_gone(replace(x, eyes=frozenset({e})), note, found) for f, e in put if (f, e) not in free):
+                rest.append(x.quote)
+        else:
+            asks.append((x, free))
+    out: list[dict] = []
+    for (fam, eye), xs in cells.items():
+        said = "; ".join(v for v in dict.fromkeys(x.value for x in xs) if not any(v != x.value and v in x.value for x in xs))
+        if twin := next((o for o in out if (o["structure"], o["words"]) == (fam, said)), None):
+            twin["eye"] = "OU"
+        else:
+            out.append({"structure": fam, "eye": eye, "words": said})
+    for x, free in asks:
+        for fam in x.families:
+            if eyes := [e for f, e in free if f == fam and (f, e) not in cells]:
+                out.append({"structure": fam, "eye": None, "eyes": eyes, "words": x.value})
+            else:
+                rest.append(x.quote)
+    return out, list(dict.fromkeys(rest))
 
 
 def several(sentence: str) -> bool:

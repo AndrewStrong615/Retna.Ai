@@ -28,7 +28,9 @@ export function carry(transcript: string, made: string, now: string): string {
   if (!now.trim() && changedSince(transcript, made)) return "";
   return now.trim() ? now.trimEnd() + "\n" + more : more;
 }
-export type Item = { kind: string; field: string | null; message: string; code?: string | null };
+export type Item = { kind: string; field: string | null; message: string; code?: string | null; lines?: ExamLine[]; rest?: string[] };
+/** One finding the server understood in dictated words (backend/app/said_findings.lines), word for word as it would be filed. eye null: the physician picks one of `eyes`. */
+export type ExamLine = { structure: string; eye: "OD" | "OS" | "OU" | null; eyes?: ("OD" | "OS")[]; words: string };
 export type Alert = { id: string; severity: string; message: string; source: string };
 export type Findings = Record<string, string | null>;
 export type Note = {
@@ -103,6 +105,18 @@ export const BLOCKING = ["uncertain", "contradiction", "unsupported", "lateralit
 // says they belong, unchanged and visible for editing; the server then reviews the result like any other edit. A lost finding is
 // not copied (the words may hold a spoken correction): the physician writes it.
 export const NOT_IN_DRAFT = "not_in_draft";
+/** One press on that question files the lines it shows, each into its own EMPTY field. eyes[i] = the eye picked for a line that came without one; no eye, not filed. */
+export function fileLines(n: Note, lines: ExamLine[], eyes: (string | undefined)[]): Note {
+  const put: Findings = {};
+  lines.forEach((l, i) => {
+    const eye = l.eye ?? eyes[i];
+    for (const e of eye === "OU" ? ["od", "os"] : eye ? [eye.toLowerCase()] : []) {
+      const k = l.structure === "eom" ? "eom" : `${l.structure}_${e}`;
+      if (isEmpty(n.findings[k]) && !put[k]?.split("; ").includes(l.words)) put[k] = put[k] ? `${put[k]}; ${l.words}` : l.words;
+    }
+  });
+  return { ...n, findings: { ...n.findings, ...put } };
+}
 // "a prescription": the server found one plain instruction for one known drug (coverage._plain_rx). Every other wording (stopped,
 // switched, avoided, conditional, two drugs in one sentence) goes to the plan as words.
 const isRx = (i: Item) => /^medications/.test(i.field ?? "") && / a prescription was dictated \("/.test(i.message) && !i.message.includes('" and "');
