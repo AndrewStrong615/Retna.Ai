@@ -123,32 +123,112 @@ export function fileLines(n: Note, lines: ExamLine[], eyes: (string | undefined)
 // switched, avoided, conditional, two drugs in one sentence) goes to the plan as words.
 const isRx = (i: Item) => /^medications/.test(i.field ?? "") && / a prescription was dictated \("/.test(i.message) && !i.message.includes('" and "');
 // The button says exactly what the click files, so the decision to prescribe is the physician's, not the text matching's.
-export function addLabel(n: Note, i: Item): string {
+export function addLabel(n: Note, i: Item, transcript = ""): string {
   if (!/^medications/.test(i.field ?? "")) return "Add to note";
-  const m = isRx(i) ? addDictated(n, i)?.medications.at(-1) : null;
+  const m = isRx(i) ? addDictated(n, i, transcript)?.medications.at(-1) : null;
   return m ? `Prescribe ${m.name}, ${{ OD: "right eye", OS: "left eye", OU: "both eyes" }[m.eye] ?? "no eye given"}` : "Add to plan text only";
 }
-export function addDictated(n: Note, i: Item): Note | null {
-  const kind = i.field?.replace(/\[.*$/, ""), name = i.field?.match(/\[(.*)\]$/)?.[1] ?? "", said = i.message.match(/ was dictated \("(.*)"\) but is not in the draft/)?.[1];
-  if (i.code !== NOT_IN_DRAFT || !said) return null;
-  const each = said.split('" and "'), all = each.join(" ");   // one item can show two sentences (one per eye): each becomes its own order
-  const join = (a: string | null | undefined, sep: string) => (a?.trim() ? a.trim().replace(/[.;]$/, "") + sep + all : all);
-  if (kind === "follow_up") return { ...n, follow_up: join(n.follow_up, "; ") };
-  const rx = isRx(i);
-  if (kind === "medications" && !rx) return { ...n, findings: { ...n.findings, plan_text: join(n.findings.plan_text, "; ") } };
-  if (!rx && kind !== "orders" && kind !== "procedures") return null;
-  // An eye is filled in only when the words name exactly one ("right away" is not an eye). Two eyes in one sentence can be a spoken
-  // correction or two different things: the eye stays open and the physician picks it.
-  const eye = (w: string) => {
-    const r = /\b((?<=\b(the|on|in|of) )right|right(?! (away|now|after|before)\b)|od)\b/i.test(w), l = /\b(left|os)\b/i.test(w), both = /\b(both|ou|bilateral|each eye)\b/i.test(w);
-    return (r && l) || (both && (r || l)) ? "NA" : both ? "OU" : r ? "OD" : l ? "OS" : "NA";
-  };
+// An eye is filled in only when the words name exactly one ("right away" is not an eye). Two eyes in one sentence can be a spoken
+// correction or two different things: the eye stays open and the physician picks it.
+// "The patient left with her daughter" names no eye. after: the dictated words behind the sentence, which may correct it ("Correction, left eye.").
+const WENT = /\b(patient|pt|she|he|they|who|refills?|doses?|drops?|none|nothing|samples?|had|has|have) left\b(?! (eye|upper|lower|lid|macula|cornea|lens|side|and right))|\bleft (the (clinic|office|room|building)|with (her|his|their|a|an|the)|in (good|stable)|home|before|early|after|on time)\b/gi;
+const AGAIN = /\b(correction|correct that|sorry|oops|pardon|excuse me|mistake|my bad|hold on|wait|actually|i mean|meant|i said|misspoke|other eye|should (be|say|have been)|fix that|change (that|it)|make (that|it)|scratch|strike|wrong eye|rather|(it|that) was (the |left|right|o[ds]\b)|(it|that)'?s (the )?(left|right|o[ds]))\b/i;
+const ONLY_EYE = /^(?=.*\b(left|right|od|os|ou|both)\b)(\W*\b(left|right|od|os|ou|both|eyes?|the|no|not|and|um|uh|oh|well|one|it|its|that|that's|was|is|side|only|just|today|now|we|i|did|done|injected|treated|in)\b)+\W*$/i;      // "Left.", "No, left eye.", "The left, not the right."
+const eyeSaid = (said: string, after = "") => {
+  const next = after.match(/[^.;\n]*\w[^.;\n]*/g)?.slice(0, 2) ?? [];
+  const w = [said, ...next.filter((x) => AGAIN.test(x) || ONLY_EYE.test(x) || /,\s*(the )?(left|right|o[ds])( eye)?\W*$/i.test(x))].join(" ").replace(WENT, " ");
+  const r = /\b((?<=\b(the|on|in|of) )right|right(?! (away|now|after|before)\b)|od)\b/i.test(w), l = /\b(left|os)\b/i.test(w), both = /\b(both|ou|bilateral|each eye)\b/i.test(w);
+  return (r && l) || (both && (r || l)) ? "NA" : both ? "OU" : r ? "OD" : l ? "OS" : "NA";
+};
+// Whole sentences only ("|" = where one ends): "Do not stop timolol." does not hold "Stop timolol.", nor does "Stop timolol 0.25%."
+const plain = (s: string | null | undefined) => `| ${(s ?? "").replace(/\?/g, " asked ").replace(/[.;]+(?=\s|$)/g, "|").toLowerCase().replace(/[^a-z0-9%.|]+/g, " ").replace(/[\s|]*\|[\s|]*/g, " | ").replace(/^[\s|]+|[\s|]+$/g, "")} |`;
+// Or what follows a spoken ", plan,", when the item's drug or treatment is named there and only an assessment stands in front ("Stop timolol, plan, recheck" is not in the plan).
+const inPlan = (n: Note, words: string, i: Item) => {
+  const item = i.field?.match(/\[(.*)\]$/)?.[1];
+  const [, head, tail] = words.match(/^(.*?)\bplan\s*[,:](.*)$/i) ?? [];
+  const only = !!item && !!tail && tail.toLowerCase().includes(item) && /^\W*(assessment|impression)\b/i.test(head) && !head.toLowerCase().includes(item) && !/\b(stop\w*|start\w*|begin|off|quit|hold|held|increas\w*|decreas\w*|add|give\w*|gave|switch\w*|chang\w*|replac\w*|continue|use|refer|order|schedule|done|did|placed|performed|injected|removed|treated|today|times|daily)\b/i.test(head);
+  return [words, only ? tail : ""].some((w) => /\w/.test(w) && plain(n.findings.plan_text).includes(plain(w)));
+};
+/** The dictated sentences a not_in_draft item quotes (two when it is about both eyes), without the heading "Plan:"; [] for any other item. */
+const quoted = (i: Item): string[] => i.code !== NOT_IN_DRAFT ? [] : (i.message.match(/ was dictated \("(.*)"\) but is not in the draft/)?.[1] ?? "").split('" and "').map((w) => w.replace(/^\W*(?:the )?plan\s*(?:[:,]|is\b)\s*/i, "")).filter(Boolean);
+/** These words at the end of the plan; a sentence the plan holds already is not written a second time (null = it holds them all). */
+function planWith(n: Note, i: Item, each: string[]): Note | null {
+  const more = each.filter((w) => !inPlan(n, w, i)).join(" "), plan = n.findings.plan_text?.trim();
+  return more ? { ...n, findings: { ...n.findings, plan_text: plan ? plan.replace(/[.;]$/, "") + "; " + more : more } } : null;
+}
+/** What was dictated right behind these words ("" when they are not found). */
+const behind = (transcript: string, w: string) => { const flat = (x: string) => x.replace(/\s+/g, " ").trim(), t = flat(transcript), k = t.indexOf(flat(w)); return k < 0 ? "" : t.slice(k + flat(w).length); };
+export function addDictated(n: Note, i: Item, transcript = ""): Note | null {
+  const kind = i.field?.replace(/\[.*$/, ""), name = i.field?.match(/\[(.*)\]$/)?.[1] ?? "", each = quoted(i);   // one item can show two sentences (one per eye): each becomes its own order
+  if (!each.length) return null;
+  if (kind === "follow_up") return { ...n, follow_up: n.follow_up?.trim() ? n.follow_up.trim().replace(/[.;]$/, "") + "; " + each.join(" ") : each.join(" ") };
   // A prescription line, not plan text: only the list gets the allergy check, the chart entry and the pharmacy task.
-  if (rx) return { ...n, medications: [...n.medications, ...each.map((sig) => ({ name, eye: eye(sig), sig }))] };
+  if (isRx(i)) return { ...n, medications: [...n.medications, ...each.map((sig) => ({ name, eye: eyeSaid(sig, behind(transcript, sig)), sig }))] };
+  if (kind === "medications") return planWith(n, i, each);
+  if (kind !== "orders") return null;
   // "an order for the left eye was dictated": the draft has the other eye already and the item names the one that is missing.
   const missing = each.length === 1 ? i.message.match(/ for the (left|right) eye was dictated \("/)?.[1] : undefined;
-  const type = kind === "procedures" ? "procedure" : name === "referral" ? "referral" : /a1c|blood|carotid|mri|ct scan|biopsy/.test(name) ? "test" : "imaging";
-  return { ...n, orders: [...n.orders, ...each.map((title) => ({ kind: type, title, eye: missing ? (missing === "left" ? "OS" : "OD") : eye(title) }))] };
+  const type = name === "referral" ? "referral" : /a1c|blood|carotid|mri|ct scan|biopsy/.test(name) ? "test" : "imaging";
+  return { ...n, orders: [...n.orders, ...each.map((w) => ({ kind: type, title: title(w), eye: missing ? (missing === "left" ? "OS" : "OD") : eyeSaid(w, behind(transcript, w)) }))] };
+}
+const title = (w: string) => w.replace(/[.;\s]+$/, "");
+
+// ---- A procedure the draft missed: done today, or still to be done? The words cannot prove it, so both are offered, each button says exactly what it
+// files, and the words only decide which one stands first. Done = the procedure's code (the drug question, the treatment history and the claim follow).
+const VEGF = /intravitreal|eylea|aflibercept|avastin|bevacizumab|lucentis|ranibizumab|vabysmo|faricimab/i;
+const NUMBING = /\b(sub-?\s?conj\w*|sub-?\s?tenon\S*|retro-?\s?bulbar|peri-?\s?bulbar) (\w+ )?(lidocaine|xylocaine|marcaine|an(a)?esthe\w+|block)\b/gi;   // not the treatment
+const PROCEDURE: [RegExp, string, string][] = [   // the app's own names (backend/app/treatments.py NAMES); more special wordings first
+  [/iridotom|\blpi\b|\byag pi\b/i, "66761", "Laser iridotomy"], [/vitreolysis|retinopexy|barrier|\b(tears?|holes?|lattice)\b/i, "", ""], [/capsulotom|\byag\b/i, "66821", "YAG capsulotomy"],
+  [/\bslt\b|trabeculoplasty/i, "65855", "Laser trabeculoplasty (SLT)"], [/\bprp\b|pan-?\s?retinal/i, "67228", "Panretinal laser (PRP)"], [/\b(focal|grid)\b/i, "67210", "Focal laser"],
+  [/cataract (surgery|extraction)|phaco|lens replacement/i, "66984", "Cataract surgery"]];
+const INJECTION: [RegExp, string, string][] = [
+  [/sub-?\s?conj\w* (injection of )?(avastin|bevacizumab)|(into|under) the (sub-?\s?)?conj|sub-?\s?conjunctivally/i, "68200", "Subconjunctival injection"], [VEGF, "67028", "Intravitreal injection"],
+  [/\b(lids?|eyelids?|botox|botulinum|chalazi\w+|styes?|peribulbar|periocular|forehead|brow|lesion|filler|intracameral|5-?\s?fu|bleb|fluorescein|insulin|flu|covid|vaccin\w+|b-?12|allergy|epidural|knee|shoulder|hip|back|joint|arm)\b/i, "", ""],   // not into the vitreous: no code of ours
+  [/sub-?\s?conj/i, "68200", "Subconjunctival injection"], [/tenon/i, "67515", "Sub-Tenon injection"], [/retro-?\s?bulbar/i, "67500", "Retrobulbar injection"], [/inject|\bshot\b/i, "67028", "Intravitreal injection"]];
+/** Which of them the item asks about: its own name decides ("prior cataract surgery, inject today" is about the injection), the words only the kind of laser or injection. */
+const rowOf = (i: Item, w: string) => {
+  const f = i.field ?? "", said = w.replace(NUMBING, " ").replace(/\b(prior|previous|patent|old) (\w+ )?(prp|yag|slt|lpi|iridotomy|capsulotomy|laser)\b/gi, " ");
+  return /injection\]/.test(f) ? INJECTION.find(([rx]) => rx.test(said)) : /photocoag/.test(f) ? PROCEDURE.slice(0, 6).find(([rx]) => rx.test(said))
+    : /yag/i.test(f) ? PROCEDURE.slice(/\byag\b[^,.;]*(iridotom|lpi|\bpi\b|vitreolysis)|(iridotom|lpi)[^,.;]*\byag\b/i.test(said) ? 0 : 2).find(([rx]) => rx.test(said)) : PROCEDURE.find(([rx]) => rx.test(f));
+};
+const codeOf = (i: Item, w: string) => { const p = rowOf(i, w); return p?.[1] ? { code: p[1], description: p[2] + (p[1] === "66761" && /\byag\b/i.test(w) ? " (YAG)" : "") } : null; };
+// Which answer stands first. "Done" only when its own part of the sentence holds nothing but known words ("Consent signed today for cataract surgery" does not) and
+// nothing in this sentence or the next one speaks against it. Neither is ever highlighted: the physician reads both.
+const DID = /\b(done|did|performed|completed|injected|given|gave|administered|placed|inserted|removed|treated|lasered)\b/gi;
+const PLAIN_DONE = new Set(`today now right left both eye eyes od os ou bilateral the a an in into to of for with was were is has been we i our this her his patient tolerated well without no complication
+  complications difficulty incident issues problems trouble uneventfully successfully dose milligrams number first second third fourth fifth injection injections inject intravitreal laser surgery extraction peripheral selective
+  panretinal photocoagulation spots shots mg ml cc fluid edema swelling dme amd wet neovascular topical anesthesia under kenalog triamcinolone macular leakage phaco phacoemulsification yag slt lpi prp punctal plug plugs lower upper lid lids foreign body retinopexy barrier focal grid tear`.split(/\s+/));
+const NOT_SURE = /\b(history|hpi|instead|reschedul\w*|pending|waiting|no show|out of stock|observed|skip\w*|we will|authoriz\w*|cancel\w*|declin\w*|refus\w*|defer\w*|postpon\w*|hold|holding|held|not|\w+n't|yesterday|unable|abort\w*|if|approved|pre-?op\w*|consent signed)\b|\?/i;
+const LATER = /\b(will|tomorrow|later|schedule\w*|book|order|needs?|should|recommend\w*|consider\w*|repeat|to be|going to|next (\w+day|week|month|year|visit)|(in|for) [\w-]+ (days?|weeks?|months?))\b/i;
+const looksDone = (i: Item, said: string, after = ""): boolean => {
+  const rx = rowOf(i, said)?.[0] ?? /laser|plugs?|foreign body/i, part = said.replace(NUMBING, " ").split(/[,;:]|\b(?:and|then|but)\b/), k = part.findIndex((x) => rx.test(x));   // "cataract surgery right eye, biometry today"
+  const w = part.slice(k, k + 1 + +/^\W*(it was |was )?(done|given|performed|completed|injected|tolerated)/i.test(part[k + 1] ?? "")).join(" ").replace(WENT, " ");
+  const did = w.search(DID) >= 0, now = /\b(today|now)\b/i.test(w), shot = /injection\]/.test(i.field ?? "");
+  const rest = w.replace(new RegExp(`\\w*(?:${rx.source})\\w*`, "gi"), " ").replace(new RegExp(VEGF.source, "gi"), " ").replace(DID, " ").toLowerCase().match(/[a-z']+/g) ?? [];
+  return (shot ? now || did && !/\b(today|now)\b/i.test(said) : did && now) && !LATER.test(w) && !NOT_SURE.test([said, ...(after.match(/[^.;\n]*\w[^.;\n]*/)?.slice(0, 1) ?? []).filter((x) => !ONLY_EYE.test(x))].join(" ")) && rest.every((x) => x.length < 2 || PLAIN_DONE.has(x) || rx.test(x));
+};
+const SIDE: Record<string, string[]> = { OD: ["RT"], OS: ["LT"], OU: ["50"], NA: [] }, IN_EYE: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both eyes" };
+/** Every answer to "was dictated but is not in the draft" that files something: what the button says, and the note after the press. */
+export function addWays(n: Note, i: Item, transcript = ""): { label: string; note: Note }[] {
+  if (!i.field?.startsWith("procedures")) { const note = addDictated(n, i, transcript); return note ? [{ label: addLabel(n, i, transcript), note }] : []; }
+  const each = quoted(i), first = each.map((w) => looksDone(i, w, behind(transcript, w))), out: { label: string; note: Note }[] = [];
+  for (const way of each.length ? [first, first.map(() => first[0]), first.map(() => !first[0])] : []) {
+    const say: string[] = []; let note: Note | null = n;
+    each.forEach((w, k) => {
+      const eye = eyeSaid(w, behind(transcript, w)), c = codeOf(i, w);
+      if (!note) return;
+      if (!way[k]) { note = { ...note, orders: [...note.orders, { kind: "procedure", title: title(w), eye }] }; say.push(`To be done: order, ${IN_EYE[eye] ?? "no eye given"}`); }
+      else if (c) { note = sideTaken(note.billing.procedures, c.code, SIDE[eye][0] ?? "") ? note : { ...note, billing: { ...note.billing, procedures: [...note.billing.procedures, { ...c, modifiers: SIDE[eye] }] } }; say.push(`${c.description} done today, ${IN_EYE[eye] ?? "eye to choose"}`); }
+      else { note = planWith(note, i, [w]); say.push("Done today: add to plan text only"); }
+    });
+    if (note && !out.some((o) => o.label === say.join(" · "))) out.push({ label: say.join(" · "), note });
+  }
+  return out;
+}
+/** Is there nothing left to file, because the plan holds the sentence and that is all this press could add? */
+export function planEnough(n: Note, i: Item): boolean {
+  const each = quoted(i);
+  return each.length > 0 && each.every((w) => inPlan(n, w, i)) && (/^medications/.test(i.field ?? "") ? !isRx(i) : /^procedures/.test(i.field ?? "") && each.every((w) => looksDone(i, w) && !codeOf(i, w)));
 }
 // A question about a drafted diagnosis ("diagnoses[h35.3211-od#1]"): the note without that code, or null when it is not one or is gone.
 export function dropDiagnosis(n: Note, i: { field: string | null }): { note: Note; code: string } | null {

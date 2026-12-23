@@ -697,7 +697,13 @@ def order_issues(orders, transcript: str) -> list[dict]:
         def add(kind, code, msg, **more):
             out.append({"kind": kind, "field": field, "code": code, "message": msg, "bound": {**base, **more}})
         ot = _wanted(o)
+        # a title without the heading it was dictated under ("Plan: OCT left eye." -> "OCT left eye") still belongs to that sentence, not to an earlier one;
+        # that only told a result ("OCT right eye showed fluid.", "... went well."). One that asks for something or says it was done is still compared, and
+        # a bare "Plan: refer to retina." names no eye and answers for none.
+        planned = (sides(o.title) or o.kind == "test") and re.search(r"\bplan\s*(?:[:,]|is\b)\s*" + r"\s+".join(map(re.escape, o.title.rstrip(" .;").split())) + r"\s*(?:[.;\n]|$)", transcript, re.I)
         said = _same_words(spans, transcript, ot)
+        if planned and _is_finding(o, re.sub(r"\bwent (?:very )?well\b", "normal", said[0], flags=re.I)):
+            said = _same_words(spans, transcript, ot | {"plan"})
         best = said[0] if said else None
         if ot and best is None:
             add("unsupported", "not_in_dictation", f"order \"{o.title}\": nothing like it in the dictation")
@@ -745,6 +751,8 @@ PROC_WORDS = {
 # "we talked about LPI" is still asked about.
 SPOKEN = {"66761": re.compile(r"\blpi\b|\biridotomy\b", re.I), "65855": re.compile(r"\bslt\b|\btrabeculoplasty\b", re.I),
           "67228": re.compile(r"\bprp\b|\bpan-?\s?retinal (?:laser|photocoagulation)\b", re.I)}
+# only for the wording of the question: said under another name, so never "not mentioned"
+OTHER_NAME = {**SPOKEN, **dict.fromkeys(("66821", "66761"), re.compile(r"\byag\b|\blpi\b|\biridotomy\b", re.I)), **dict.fromkeys(("67028", "68200", "67515"), re.compile(r"\binject\w*|\bkenalog\b|\btriamcinolone\b", re.I))}
 # The whole clause may hold nothing else: "pressure check done today after SLT left eye", "consent for SLT done today" bill no laser
 LASER_WORDS = set("""selective laser peripheral panretinal pan retinal photocoagulation trabeculoplasty iridotomy slt lpi prp fill performed done completed was
     we i the a in on to of today successfully uneventfully degrees spots shots at o clock""".split()) | EYE_WORDS - {"ocular"}
@@ -777,6 +785,21 @@ def in_plan(text: str, at: int) -> bool:
 WENT_WELL = re.compile(r"(?<=\W)(?:without|with no|no)(?: any| a| an)?(?: immediate| obvious| apparent)? (?:complications?|difficult(?:y|ies)|incidents?|issues?|problems?)\b", re.I)
 WAS_DONE = re.compile(r"\b(?:performed|done|completed|injected|given|administered|placed|inserted|removed)\b", re.I)
 NOT_YET = re.compile(r"\b(?:can|could|will|would|to be|should|may|might|if|when|usually|typically|often|not|want\w*|explain\w*|elsewhere|yesterday|tomorrow|(?:by|at) (?:the|her|his|an?|another|outside))\b", re.I)
+
+
+# Only talk, papers or another day: "consent signed today for cataract surgery" is no surgery done today
+CALLED_OFF = re.compile(r"\b(?:yesterday|last (?:mon|tues|wednes|thurs|fri|satur|sun)day|cancel\w*|holding(?! pressure)|on hold|held for|skip\w*)\b", re.I)
+PAPERS = re.compile(r"\b(?:biometry|pre-?op\w*|approved|authoriz\w*|recommend\w*|consent\w*|discuss\w*|talked|counsel\w*|clearance)\b", re.I)
+PAPERS_DONE = re.compile(r"^\W*(?:the )?(?:biometry|consent|counsel\w*|discussion|pre-?op (?:visit|exam|testing|measurements?))\b(?!.*\bthen\b)", re.I)
+
+
+def _not_today(clause: str) -> bool:
+    """"Avastin injected today" and "Eylea today as discussed" are plainly done today, whatever else the clause says."""
+    now = NOW.search(clause)
+    if now and WAS_DONE.search(clause):
+        return bool(PAPERS_DONE.search(clause))
+    talk = PAPERS.search(re.sub(r"\b(?:as|with|after) (?:\w+ )?(?:recommended|discussed|consent\w*)\b", " ", clause, flags=re.I))
+    return bool(CALLED_OFF.search(clause) or now and talk and not (clause[:now.start()].strip(" .,;:") and now.start() < talk.start()))
 
 
 def went_well(clause: str) -> str:
@@ -829,11 +852,12 @@ def procedure_issues(billing, transcript: str) -> list[dict]:
                      if rx.search(RED_EYE.sub(" ", transcript[s + a:s + b]))]
             mine = [transcript[a:b] for a, b in spots]
             if mine and not any((NOW.search(t) or not (HIST.search(t) or PLANNED.search(t) or in_plan(transcript, z) and not DONE.search(t)))
-                                and not NEGATED.search(went_well(t)) for t, (_, z) in zip(mine, spots)):
+                                and not NEGATED.search(went_well(t)) and not (name == "procedures" and _not_today(t)) for t, (_, z) in zip(mine, spots)):
                 add("unsupported", "not_done_today", f"{c.code} {c.description}: the dictation only mentions it as history, plan or not done (\"{mine[0].strip()}\")",
                     dictated=mine[0].strip())
             elif not mine:
-                add("unsupported", "not_in_dictation", f"{c.code} {c.description}: not mentioned in the dictation")
+                add("unsupported", "not_in_dictation", f"{c.code} {c.description}: "
+                    + ("dictated under another name, please check that it was done today in this eye" if c.code in OTHER_NAME and OTHER_NAME[c.code].search(transcript) else "not mentioned in the dictation"))
             if mine:                        # also next to "not done today": confirming that one must not hide a wrong side
                 eye = next((e for m_, e in (("RT", "OD"), ("LT", "OS"), ("50", "OU")) if m_ in c.modifiers), None)
                 said = set().union(*(sides(t) for t in mine))

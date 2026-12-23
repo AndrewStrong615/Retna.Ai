@@ -72,6 +72,28 @@ def _bare(main: str) -> bool:
     return not RESULT.search(rest) and all(w in BARE or w.isdigit() for w in re.findall(r"[a-z0-9-]+", rest.lower()))
 
 
+# "Moxifloxacin and ketorolac four times a day in the left eye.": drugs with their dosing and no verb. Up to the last dose every word is one of these.
+DOSING = cov.RX_WORDS | {"and", "then", "plus", "also", "oral", "topical", "new", "a.m", "p.m", "am", "pm"}
+STRENGTH = re.compile(r"\b\d+(?:\.\d+)?\s?(?:%|mg\b|percent\b|milligrams?\b)", I)
+# Asked only where something is being prescribed: after an assessment, right after another instruction about a drug, or with a course of its own.
+JUDGEMENT = re.compile(r"\b(?:assessment|impression)\b", I)
+COURSE = re.compile(r"\bfor (?:the next )?(?:an?|\d+|one|two|three|four|five|six|seven|eight|ten|fourteen)(?: (?:to|or) \w+)? (?:more )?(?:days?|weeks?|months?)\b|\bday course\b|\baround the clock\b|\bwhile awake\b|\bthen (?:stop|taper|once|twice|\w+ times|\d+ mg)\b", I)
+TOOK = re.compile(r"\b(?:since|stopped|finished|completed|ran out|from|years?|quit|already|until (?:last|yesterday)|last (?:week|month|visit)|by (?:her|his|their|the|dr))\b", I)
+UNCHANGED = re.compile(r"\b(?:stable|no change|unchanged|same|well controlled|controlled|at (?:goal|target)|current|complian\w*|side effects?|urgent care|emergency)\b", I)      # beside it: what the patient takes already
+ABOUT_IT = re.compile(r"\W*(?:(?:in|the|both|left|right|eyes?|od|os|ou)\W+)*(?:is|are|was|were|has|have|had|seems?|works?|working|helps?|controls?|tolerat\w+)\b", I)      # "Latanoprost at bedtime is working well."
+# these headings open no list of what the patient takes already ("Medications: latanoprost at bedtime. Timolol twice a day." does)
+JUDGED = re.compile(r"^\W*(?:assessment|impression|exam|slit|fundus|dilated|findings|objective)", I)
+
+
+def _dosed(main: str) -> list[str]:
+    doses = [m.end() for m in sr.FREQ.finditer(main)]
+    if not doses or not L.ANY_MED.search(main) or ABOUT_IT.match(main[doses[-1]:]) or TOOK.search(main[doses[-1]:]) or re.match(r"\W*(?:still |now |currently )?on\b", main, I):
+        return []
+    head = main[:doses[-1]]
+    rest = L.ANY_MED.sub(" ", sr.FREQ.sub(" ", STRENGTH.sub(" ", head)))
+    return [n for n, rx in L.MED_RE if rx.search(head)] if all(w in DOSING for w in re.findall(r"[a-z0-9'.]*[a-z0-9]", rest.lower())) else []
+
+
 def _role(lead: str) -> str:
     """Of the drug right after these words: "goes" (swap A for .., .. instead of A and B), "comes", or "" (not said: "instead of switching to A")."""
     if over := [m.end() for m in OVER.finditer(lead)]:
@@ -145,15 +167,21 @@ def _procedures(main: str, filed):
 def unfiled(text: str, orders, filed: dict[str, str], asked: str, billing):
     """(field, what, the words) for each instruction in these weaker wordings that the note does not hold. `filed` and `asked` are coverage.py's."""
     billed = {CODES.get(c.code) for c in [*billing.procedures, *billing.diagnostics]}
-    in_plan = False                  # what follows "Plan:" is the plan too, until another heading
-    spans = [text[s:e] for s, e in sr.sentences(text)]
+    in_plan = listed = judged = told = False      # what follows "Plan:" is the plan too, until another heading; listed = what the patient takes already is being told
+    spans, last = [text[s:e] for s, e in sr.sentences(text)], []
     for i, sent in enumerate(spans):
         in_plan = bool(cov.PLAN_HEAD.search(sent) or re.match(r"\W*plan\W*$", sent, I) or in_plan and not HEADING.search(sent))
+        judged = judged or bool(JUDGEMENT.search(sent))
+        told = bool(TOLD.search(sent) and L.ANY_MED.search(sent)) or told and not HEADING.search(sent)
+        listed = not in_plan and not told and not JUDGED.search(sent) and not JUDGEMENT.search(sent) and bool(listed or HEADING.search(sent) or L.ANY_MED.search(sent) and WORKING.search(sent))
         cond = cov.CONDITION.search(sent)
         main = sent[:cond.start()] if cond else sent
         if cov.QUESTION.search(sent) or cov.LONG_AGO.search(main) or cov.NOT_MINE.search(main) or NOT_OURS.search(main) \
                 or i + 1 < len(spans) and cov._taken_back(sent, spans[i + 1]):
             continue
+        if in_plan or not listed and (judged or told or COURSE.search(main)) and not UNCHANGED.search(" ".join(spans[max(0, i - 1):i + 2])):
+            last += [(f"medications[{n}]", "a medication", " ".join(sent.split())) for n in _dosed(main)
+                     if n not in (filed["meds"] + asked).lower() and not dict(L.MED_RE)[n].search(filed["meds"])]
         found = [*_medications(main, in_plan, filed), *_orders(main, in_plan, filed, billed), *_procedures(main, filed)]
         if any(SEND_TO.search(c) and not cov.REFUSED.search(c) for c in _clauses(main)):
             to = cov._services(sent)
@@ -162,3 +190,4 @@ def unfiled(text: str, orders, filed: dict[str, str], asked: str, billing):
         for field, what in found:
             if field[field.index("[") + 1:-1] not in asked.lower():
                 yield field, what, " ".join(sent.split())
+    yield from last      # behind the rest: one question per drug, and "Come off timolol" must not give way to "Timolol twice a day"
