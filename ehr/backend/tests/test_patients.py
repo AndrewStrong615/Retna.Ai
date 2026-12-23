@@ -95,6 +95,33 @@ def test_a_name_that_looks_like_something_else_stands_first(env, h):
         assert find(env, h, q)[0]["patient_id"] == p, q
 
 
+@pytest.mark.parametrize("chart, typed", [("Joanna|Smithson", "Ann Smith"), ("Christian|Leeman", "Ian Lee"), ("Robert|Tabbert Jr.", "T Tabbert; Robert J Tabbert; Robert T Tabbert"), ("Grace Marie|Okafor", "Grace O Okafor; Grace Marie M Okafor"),
+                                          ("Robert|Aldous", "Bob Aldous")])
+def test_enter_does_not_open_somebody_who_was_not_typed(chart, typed):
+    first, last = chart.split("|")
+    for q in typed.split("; "):
+        want = patients.read_query(q, dt.date(2026, 12, 23))
+        assert not patients._fits(dict(first_name=first, last_name=last, phone=None, former_names=None), want, want["words"]), q
+
+
+@pytest.mark.parametrize("chart, typed", [("Grace Marie|Okafor", "Grace M Okafor; Okafor, Grace M; G Okafor; Dr. Okafor; okafor grace; Marie; 1/22/1960; 214-555-7788; Grace Formerly"), ("J.R.|Ewing", "J.R. Ewing; J R Ewing; JR Ewing"), ("Rose|O'Brien", "O Brien; OBrien; Rose O Brien; O’Brien Rose"),
+                                          ("Ana|Nunez-Vega", "NunezVega; Vega; Ana Nunez Vega"), ("Jo Ann|Li", "JoAnn Li; Jo Ann"), ("王小|明", "王小明"), ("小明|王", "王小明"), ("Robert|Tabbert Jr.", "Robert Tabbert Jr; Tabbert"), ("Max|Born", "Max Born")])
+def test_enter_opens_the_only_one_who_was_typed(chart, typed):
+    first, last = chart.split("|")
+    for q in typed.split("; "):
+        want = patients.read_query(q, dt.date(2026, 12, 23))
+        assert patients._fits(dict(first_name=first, last_name=last, phone="(214) 555-7788", former_names=["Grace Formerly"] if first == "Grace Marie" else None), want, want["words"]), q
+
+
+SECOND_WORD = "Mary Beth=Mary Elizabeth; Mary Kate=Mary Katherine; Mary Sue=Mary Susan; Maria Lupe=Maria Guadalupe; Maria Gpe=Maria Guadalupe; Jose Fco=Jose Francisco; Kate Ann=Katherine Anne; Pepe Luiz=Jose Luis; Ma Elena=Maria Helena; Bill Jim=William James; Betsy Jo=Elizabeth Josephine; J Robert=Bob"
+
+
+@pytest.mark.parametrize("pair", SECOND_WORD.split("; "))
+def test_the_second_word_of_a_first_name_can_be_a_short_form_too(pair):
+    a, b = (dict(first_name=f, last_name="Miller", dob=d, phone=None) for f, d in zip(pair.split("="), (dt.date(1970, 2, 2), dt.date(1970, 2, 12))))
+    assert patients.alike(a, b)[0] and patients.alike(b, a)[0]
+
+
 def test_names_are_compared_the_same_way_here_and_in_the_database(env):
     with owner(env) as c:
         for n in ("José Ángel", "Núñez-O’Brien", "St. John", "Łukasz", "Weiß", "Ægir", "Øystein", "İpek", "सीता", "Nguyễn Văn Hoà", "O'Neil, Jr.", "\ttab", "王", "Петров", "ΣΤΑΥΡΟΣ", "Σταύρος"):
@@ -349,16 +376,36 @@ def test_a_correction_between_draft_and_signature_asks_nothing(env, h, how):
     assert s.status_code == 200, s.text
 
 
+def test_signing_window_and_signature_know_the_same_letters_after_a_correction(env, h):
+    """The window masked the dictation with the new name (Dr. Garza was the patient then), the signature with the one of the draft: 409 every time."""
+    c, p = env["client"], fresh(env, h, first="Nora")
+    doctor = some_name("Garza")
+    e = c.post("/encounters", headers=h["provider"], json={"patient_id": p["patient_id"]}).json()["encounter_id"]
+    n = c.post(f"/encounters/{e}/process", headers=h["provider"], json={"transcript": f"Letter to Dr. {doctor} today. Cornea clear OU. Lens OS 2+ NS. Assessment: cataract OS. Plan: observe."}).json()
+    correct(env, h, p, last_name=doctor)
+    listed = c.post(f"/encounters/{e}/medication-list", headers=h["provider"], json={"medications": n["medications"], "assessment_text": n["findings"]["assessment_text"], "plan_text": n["findings"]["plan_text"], "follow_up": n["follow_up"], "orders": n["orders"]}).json()
+    keys = [x["key"] for x in listed["letters"]]
+    assert len(keys) == 1
+    s = c.post(f"/encounters/{e}/sign", headers=h["provider"], json={**{k: n[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}, "letters": {"shown": keys, "on": keys}})
+    assert s.status_code == 200, s.text
+
+
 def test_a_long_former_name_is_masked_whole():
-    assert deid.mask("Maria Garcia Lopez is here, Mrs. Garcia-Lopez", "Maria", "Garcia\nGarcia Lopez") == "[PATIENT] [PATIENT] is here, Mrs. [PATIENT]"
+    assert deid.mask("Maria Garcia Lopez is here, Mrs. Garcia-Lopez", "Maria", "Garcia\nGarcia Lopez") == "[PATIENT] is here, Mrs. [PATIENT]"
     assert deid.mask("Smith-Jones is here", "", "Smith\nSmith-Jones\n-\n- -") == "[PATIENT] is here"
 
 
-@pytest.mark.parametrize("chart, said", [(("Robert", "Tabbert Jr."), "Robert Tabbert Jr. and Mr. Tabbert"), (("Ana", "Garcia Lopez"), "Mrs. Garcia, Mrs. Lopez and Garcia-Lopez"), (("Rose", "O’Brien"), "O'Brien and O’Brien"),
-                                         (("José", "Núñez"), "Jose Nunez and José Núñez"), (("Mary Ann", "Lee"), "Mary Lee")])
+@pytest.mark.parametrize("chart, said", [(("Robert", "Tabbert Jr."), "Robert Tabbert Jr. and Mr. Tabbert"), (("Ana", "Garcia Lopez"), "Mrs. Garcia, Ms Lopez, Ana Lopez and Garcia-Lopez"), (("Rose", "O’Brien"), "O'Brien and O’Brien"),
+                                         (("José", "Núñez"), "Jose Nunez, José Núñez, Nun\u0303ez and Nu\u0301n\u0303ez"), (("Mary Ann", "Lee"), "Mary Lee"), (("सीता", "राम"), "सीता राम")])
 def test_every_way_of_saying_the_name_is_masked(chart, said):
     left = deid.mask(said, *chart)
-    assert not [w for w in ("Tabbert", "Garcia", "Lopez", "Brien", "Nunez", "Núñez", "José", "Jose", "Mary", "Lee") if w in left], left
+    assert not [w for w in ("Tabbert", "Garcia", "Lopez", "Brien", "Nunez", "Núñez", "José", "Jose", "Mary", "Lee", "ez", "राम", "सीता") if w in left], left
+
+
+@pytest.mark.parametrize("chart, said", [(("Ann", "Green Field"), "Order visual field both eyes, green drops"), (("Ona", "Field-Moss"), "Order visual field OD"), (("Sarah", "Day-Lewis"), "one drop twice a day"), (("Ann", "White-Smith"), "Conjunctiva white and quiet"),
+                                         (("Mary Drop", "Lee"), "one drop twice a day"), (("Maria", "Garcia Lopez"), "Letter to Dr. Garcia. Seen by Doctor Lopez"), (("C.F.", "Li"), "C.F. at 3 feet")])
+def test_one_word_of_a_longer_name_takes_nothing_else_out(chart, said):
+    assert deid.mask(said, *chart) == said
 
 
 def test_another_doctor_with_the_patients_name_stays_in_the_letter(env, h):

@@ -30,7 +30,7 @@ ROW = ("p.patient_id, p.clinic_id, p.first_name, p.last_name, p.dob, p.sex, p.ph
 NICKNAMES = [set(g.split()) for g in """
 abigail abby|albert al bert|alexander alex sandy|alexandra alex sandra|andrew andy drew|anthony tony|barbara barb babs|benjamin ben benny|catherine katherine kathryn cathy kathy kate katie kay
 muhammad mohammad mohammed mohamed md|alejandro alex|charles charlie chuck|christina christine chris tina|christopher chris|cynthia cindy|daniel dan danny|david dave|deborah debra deb debbie|donald don donnie|dorothy dot dottie|edward ed eddie ted
-eleanor ellie nell|elizabeth liz beth betty betsy eliza lisa libby|eugene gene|frances fran|francis frank|francisco paco pancho|frederick fred|george geo|gerald jerry|gregory greg|guadalupe lupe lupita
+eleanor ellie nell|elizabeth liz beth betty betsy eliza lisa libby|eugene gene|frances fran|francis frank|francisco paco pancho fco|frederick fred|george geo|gerald jerry|gregory greg|guadalupe lupe lupita gpe
 guillermo memo|harold hal harry|henry hank harry|ignacio nacho|james jim jimmy jamie jas|janet jan|jeffrey jeff|jennifer jen jenny|jessica jess|jesus chuy|john jack johnny jon|jonathan jon|jose pepe
 joseph joe joey|joshua josh|judith judy|kenneth ken kenny|lawrence larry|leonard leo len lenny|margaret maggie meg peggy marge|maria ma|mary molly polly|matthew matt|michael mike mick|nancy nan
 nicholas nick|pamela pam|patricia pat patty tricia trish|patrick pat|peter pete|philip phillip phil|raymond ray|rebecca becky|richard rich rick dick|robert bob rob bobby robbie bert|roberto beto
@@ -118,15 +118,31 @@ def search(conn, q: str) -> list[dict]:
     words = want["words"][:8]
     rows = _search(conn, want, words, LIMIT if q.strip() else 100)
     shorter = [w for w in words if len(w) > 1 or not w.isascii()]
-    wide = not rows and bool(shorter)
-    if wide:
-        rows = _search(conn, want, shorter, LIMIT, wide=True)
-    says, initials = {h for h in want["hints"] if h not in TITLES | LABELS}, {w for w in words if len(w) == 1}
+    rows = rows or (_search(conn, want, shorter, LIMIT, wide=True) if shorter else [])
+    return [r if _fits(r, want, words) else {**r, "loose": True} for r in rows]
 
-    def loose(r):
-        on = [*_split(r["first_name"]), *_split(r["last_name"])]
-        return wide or bool(says - set(on)) or any(not any(w.startswith(i) for w in on) for i in initials)
-    return [{**r, "loose": True} if loose(r) else r for r in rows]
+
+def _fits(r: dict, want: dict, typed: list[str]) -> bool:
+    """Every word that was typed begins a word of this name (or of a former one), each its own: "Ann Smith" is not Joanna Smithson, the J in Robert J Tabbert not the Jr."""
+    if any(len(n) == 10 and n not in re.sub(r"\D", "", r["phone"] or "") for n in want["numbers"]):
+        return False
+    says = {h for h in want["hints"] if h not in TITLES | LABELS}
+    for first, last in [(r["first_name"], r["last_name"]), *((n, "") for n in r["former_names"] or [])]:
+        first, last = _split(first), _split(last)
+        on, one = [w for w in (*first, *last)], ["".join(first + last), "".join(last + first), "".join(last)]
+        if says - {*on, *one, "".join(first)}:
+            continue
+        if any(x.startswith("".join(typed)) for x in one):       # O Brien = O'Brien, Jo Ann = JoAnn, 王小明
+            return True
+        left = [w for w in on if w not in SUFFIXES]
+        for w in sorted(typed, key=len, reverse=True):
+            hit = next((x for x in left if x.startswith(w)), None)
+            if hit is None:
+                break
+            left.remove(hit)
+        else:
+            return True
+    return False
 
 
 def _search(conn, want, words, limit, wide=False):
@@ -177,32 +193,41 @@ def typos(a: str, b: str, most: int) -> int:
 def _name(a: str, b: str) -> int:
     """Two first names, or two last names, as they were typed: 2 the same (without title, or with a middle initial only one of them has), 1 can be the same (a typing slip,
     a short form, some of the words of a longer name, Jr. or not, another initial), 0 another name."""
-    (a, jr, i), (b, jr2, i2) = _words(a), _words(b)
+    (a, jr), (b, jr2) = _words(a), _words(b)
     if not a or not b:       # "-" or "." where nobody knew the name
         return 0
-    x, y = "".join(a), "".join(b)
-    if x == y:
-        return 2 if jr == jr2 and not (i and i2 and i != i2) else 1
+    long_a, long_b = ([w for w in n if len(w) > 1 or not w.isascii()] or n for n in (a, b))
+    i, i2 = (set(n) - set(m) for n, m in ((a, long_a), (b, long_b)))       # initials
+    x, y = "".join(long_a), "".join(long_b)
+    if "".join(a) == "".join(b) or x == y:       # O Brien = O'Brien, Grace M = Grace
+        return 2 if jr == jr2 and (not i or not i2 or i == i2) else 1
     short, long = sorted((x, y), key=len)
     if len(short) == 1:
         return int(long.startswith(short))
-    whole = [{w for w in n if len(w) > 1 or not w.isascii()} or set(n) for n in (a, b)]
-    if whole[0] <= whole[1] or whole[1] <= whole[0]:       # Van An = An, de la Cruz = Cruz, in any order
+    if set(long_a) <= set(long_b) or set(long_b) <= set(long_a):       # Van An = An, de la Cruz = Cruz, in any order
         return 1
     if len(short) >= 3 and (long.startswith(short) or long.endswith(short)):
         return 1
-    if a[0] != b[0] and (a[1:] == b[1:] or not a[1:] or not b[1:]) and any(a[0] in g and b[0] in g for g in NICKNAMES):       # Peggy Ann = Margaret; not Mary Ann = Mary Beth
+    if (len(long_a) == len(long_b) or min(len(long_a), len(long_b)) == 1) and all(map(_word, long_a, long_b)):       # Mary Beth = Mary Elizabeth, Peggy Ann = Margaret; not Mary Ann = Mary Beth
         return 1
-    most = 0 if len(short) < 3 else 1 if len(short) < 7 else 2
-    return int(typos(x, y, most) <= most)
+    return int(_slip(x, y))
 
 
-def _words(name: str) -> tuple[list[str], set[str], list[str]]:
-    """The words of a name, its Jr. / Sr., and its middle initials (a single letter that does not stand first: O Brien, J Carlos)."""
+def _slip(x: str, y: str) -> bool:
+    short = min(len(x), len(y))
+    most = 0 if short < 3 else 1 if short < 7 else 2
+    return typos(x, y, most) <= most
+
+
+def _word(x: str, y: str) -> bool:
+    return any(x in g and y in g for g in NICKNAMES) or _slip(x, y) or min(len(x), len(y)) > 1 and (x.startswith(y) or y.startswith(x))       # Jo = Josephine
+
+
+def _words(name: str) -> tuple[list[str], set[str]]:
+    """The words of a name, and its Jr. / Sr."""
     words = _split(name)
     keep = [w for w in words if w not in TITLES | SUFFIXES] or words
-    initials = [w for w in keep[1:] if len(w) == 1 and w.isascii() and len(keep[0]) > 1]
-    return [w for w in keep if w not in initials], {w for w in words if w in SUFFIXES and w not in keep}, initials
+    return keep, {w for w in words if w in SUFFIXES and w not in keep}
 
 
 def slips(day: dt.date) -> set[dt.date]:

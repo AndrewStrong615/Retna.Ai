@@ -17,7 +17,9 @@ export function startForm(q: string): { first_name: string; last_name: string; d
     if (Y >= 1900 && day.getUTCMonth() === M - 1 && day.getUTCDate() === D) dob = day.toISOString().slice(0, 10);
     return " ";
   };
+  let jr = "";      // it belongs to the last name: Robert Tabbert Jr. and Tabbert, Robert Jr. are the same
   const rest = q
+    .replace(new RegExp(`(?<!\\p{L})(?:dob|born|birthday|tel|phone|cell)[.:]?\\s*(?=[\\d(+]|${MONTH} \\d)`, "giu"), " ")
     .replace(/(?<!\d)(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/, (_, y, m, d) => date(y, m, d))
     .replace(/(?<!\d)(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4}|\d{2})(?!\d)/, (_, m, d, y) => date(y, m, d))
     .replace(/(?<!\d)(\d{2})(\d{2})((?:19|20)\d{2})(?!\d)|(?<!\d[ -]?)(\d{1,2}) (\d{1,2}) ((?:19|20)\d{2})(?!\d)/, (_, m, d, y, m2, d2, y2) => date(y ?? y2, m ?? m2, d ?? d2))
@@ -25,11 +27,11 @@ export function startForm(q: string): { first_name: string; last_name: string; d
     .replace(new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)? ${MONTH},? (\\d{4})(?!\\d)`, "iu"), (_, d, m, y) => date(y, nth(m), d))
     .replace(/(?<=\d)\s*,?\s*(?:ext\.?|x)\s*\d+/i, " ")
     .replace(/\+?[\d(][\d\s().+/-]*/g, (n) => { if (n.replace(/\D/g, "").length >= 7) phone = n.trim(); return " "; })
-    .replace(/(?<!\p{L})(?:mrs?|ms|miss|dr|dob|born|tel|phone|cell)(?!\p{L})[.:]?/giu, " ")
-    .trim();
+    .replace(/(?<!\p{L})(?:mrs?|ms|miss|dr|dob)(?!\p{L})[.:]?/giu, " ")
+    .trim().replace(/(?<=\p{L}.*[\s,])(jr|sr|ii|iii|iv)(?!\p{L})\.?/iu, (w) => { jr = " " + w; return " "; })
+    .trim().replace(/,$/, "");
   const comma = rest.split(",").map((x) => x.trim()), words = rest.split(/\s+/).filter(Boolean);
-  const jr = words.length > 2 && /^(jr|sr|ii|iii|iv)\.?$/i.test(words.at(-1)!) ? words.splice(-2).join(" ") : "";   // Robert | Tabbert Jr.
-  const [first, last] = jr ? [words.join(" "), jr] : rest.includes(",") ? [comma.slice(1).join(" "), comma[0]] : words.length > 1 ? [words.slice(0, -1).join(" "), words.at(-1)!] : ["", words[0] ?? ""];
+  const [first, last] = rest.includes(",") ? [comma.slice(1).join(" "), comma[0]] : words.length > 1 ? [words.slice(0, -1).join(" "), words.at(-1)!] : ["", words[0] ?? ""];
   const name = (s: string) => s.split(/\s+/).filter(Boolean).map(cap).join(" ");
-  return { first_name: name(first), last_name: name(last), dob, phone };
+  return { first_name: name(first), last_name: name(last + jr), dob, phone };
 }

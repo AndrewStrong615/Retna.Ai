@@ -1079,8 +1079,7 @@ def check_meds(encounter_id: UUID, body: MedCheck, user=Depends(auth.require_rol
     """Decision support for the medication drafts as the physician edits them (same rules as /sign)."""
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
-    said = conn.execute("SELECT transcript FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version DESC LIMIT 1", (encounter_id,)).fetchone()
-    masked = deid.mask(said["transcript"], e["first_name"], e["last_name"], e["dob"]) if said else ""      # the same words /sign reads
+    masked = _latest_draft(conn, e)["transcript"]      # the same words /sign reads
     return [a for a in said_risks.alerts(lists, masked, [m.model_dump() for m in body.medications])
             if a["severity"] == "stop"]
 
@@ -1104,8 +1103,8 @@ def _send_rx(user, line) -> str:
 
 def _latest_draft(conn, e):
     """The newest AI draft, its dictation with the patient's name and date of birth masked, as the draft was made from it."""
-    d = conn.execute("SELECT transcript, content FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version DESC LIMIT 1", (e["encounter_id"],)).fetchone() or {"transcript": "", "content": {}}
-    return {**d, "transcript": deid.mask(d["transcript"] or "", e["first_name"], e["last_name"], e["dob"])}
+    d = conn.execute("SELECT transcript, content, created_at FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version DESC LIMIT 1", (e["encounter_id"],)).fetchone()
+    return {**d, "transcript": deid.mask(d["transcript"] or "", *deid.names_then(conn, e["patient_id"], d["created_at"]))} if d else {"transcript": "", "content": {}}
 
 
 class MedListIn(BaseModel):
