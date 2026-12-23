@@ -1535,7 +1535,7 @@ def amend(encounter_id: UUID, body: AmendIn, user=Depends(auth.require_role("pro
     letters.note_corrected(conn, encounter_id, body.text)
     if charges.amended(conn, encounter_id, body.text):
         pid = conn.execute("SELECT patient_id FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()["patient_id"]
-        _task(conn, pid, encounter_id, "claim-review", "Claim bills a drug the physician has since written about", None, "biller",
+        _task(conn, pid, encounter_id, "claim-review", "The physician added to a note whose claim bills a drug", None, "biller",
               detail=f"Added to the signed note: \u201c{body.text[:300]}\u201d. If the clinic did not pay for the drug, or less was given, correct the claim or take it back.")
     return n
 
@@ -1712,11 +1712,22 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
     return t
 
 
+class ApproveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    state: str | None = Field(None, max_length=40)       # the claim as it was shown (charges.state)
+
+
 @app.post("/claims/{claim_id}/approve", dependencies=[Depends(auth.require_role("biller", "admin"))])
-def approve_claim(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.current_user), conn=conn_for):
+def approve_claim(claim_id: UUID, background: BackgroundTasks, body: ApproveIn = ApproveIn(), user=Depends(auth.current_user), conn=conn_for):
     """Biller clears a claim from the review queue; it then goes to the clearinghouse like a clean one. A corrected
     claim with codes the physician never signed waits until they confirm them in an amendment (claims.py)."""
+    seen = conn.execute("SELECT * FROM billing_claims WHERE claim_id = %s", (claim_id,)).fetchone()
+    if body.state and body.state != charges.state(seen):
+        raise HTTPException(409, charges.CHANGED)
     fresh = charges.refresh(conn, claim_id)
+    if fresh and any(fresh[k] != seen[k] for k in ("cpt_codes", "to_do", "drugs_unbilled", "total_charges")):
+        # returned, not raised: the claim keeps what it was just brought up to date with, so that the next look shows it
+        return JSONResponse({"detail": charges.open_questions(fresh) or f"{charges.CHANGED}. It is ${fresh['total_charges']:.2f} now"}, status_code=409)
     c = conn.execute("SELECT * FROM billing_claims WHERE claim_id = %s FOR UPDATE", (claim_id,)).fetchone()
     if c and conn.execute("SELECT claim_outdated(b) AS x FROM billing_claims b WHERE claim_id = %s", (claim_id,)).fetchone()["x"]:
         raise HTTPException(409, "the payer has meanwhile decided the claim this one replaces: correct this claim, so that it "
@@ -1829,6 +1840,7 @@ def claims(user=Depends(auth.current_user), conn=conn_for):
                         "ORDER BY b.created_at DESC").fetchall()
     for r in rows:
         r["waiting_for_confirmation"] = claims_mod.unsigned_codes(conn, r) if r["clearinghouse_status"] == "review" and not r["closed_at"] else []
+        r["state"] = charges.state(r)
         r["can_answer"] = user["role"] == "provider" and bool(r["waiting_for_confirmation"]) and str(r["provider_id"]) == user["sub"]
     return audit.read(conn, "billing_claims", rows, "claim_id")
 
@@ -2347,6 +2359,8 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
                             (f" (if this visit belongs to {c['payer_id']}, correct the claim)" if c["payer_id"] else ""))
     if c and (free := charges.unpriced(c, conn.execute("SELECT date_of_service AS d FROM encounters WHERE encounter_id = %s", (c["encounter_id"],)).fetchone()["d"])):
         raise HTTPException(409, f"there is no price for {', '.join(free)}: it would go out at $0. Correct the claim, and it takes the price from the price list")
+    if c and c["last_attempt_at"] and c["frequency_code"] != "8" and charges.changed_since_sent(conn, c):
+        raise HTTPException(409, "the chart changed after this claim was sent (a treatment was taken off, or the physician added to the note): correct the claim, and it asks what is billed now")
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', "
                      "attempts = 0, next_attempt_at = now(), last_error = NULL "   # a person's resubmit: full retries again
                      "WHERE claim_id = %s AND clearinghouse_status IN ('rejected', 'error') AND superseded_at IS NULL AND closed_at IS NULL "

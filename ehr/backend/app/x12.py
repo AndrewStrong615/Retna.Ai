@@ -14,13 +14,14 @@ SEG, ELEM, COMP = "~", "*", ":"
 ANY_DRUG = ("J3490", "J3590", "J7999")   # "not otherwise classified": the line must name the drug
 
 
-def line_charge(line: dict, fees: dict) -> float:
-    """Raises when nobody priced it. Lines from before migration 041 carry no charge: they keep the fee they always had, if there was one."""
+def line_charge(line: dict, fees: dict, back=False) -> float:
+    """Raises when nobody priced it. Lines from before migration 041 carry no charge: they keep the fee they always had, if there was one.
+    `back`: a claim that takes a paid one back repeats what was sent, at $0 too."""
     if "charge" in line:
         if line["charge"] is None:
             raise ValueError(f"no price for {line['code']}")
         return float(line["charge"])
-    if line["code"] not in fees and line["code"] != "99024":
+    if line["code"] not in fees and line["code"] != "99024" and not back:
         raise ValueError(f"no price for {line['code']}")
     return float(fees.get(line["code"], 0))
 
@@ -56,7 +57,7 @@ def build_837p(c: dict, control: int, sender_id: str = "AETHERISEHR", receiver_i
     eyes = [coding.eye({"icd10": names}, x) for x in c["icd10_codes"][:12]]
     lines = c["cpt_codes"]
     total = f"{float(c['total_charges']):.2f}"
-    charge = [line_charge(x, c["fees"]) for x in lines]
+    charge = [line_charge(x, c["fees"], c["frequency_code"] == "8") for x in lines]
     if f"{sum(charge):.2f}" != total and c["frequency_code"] != "8":
         raise ValueError(f"the lines come to {sum(charge):.2f}, the claim says {total}")
 

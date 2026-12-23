@@ -27,7 +27,7 @@ ALTER TABLE billing_claims
 
 -- What the physician signed, or the biller corrected: every line that is no drug, without its charge. Modifier 25 ("the exam was separate") may still be set by the biller.
 CREATE FUNCTION claim_service_lines(lines jsonb) RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
-  SELECT coalesce(jsonb_agg(l - 'charge' || jsonb_build_object('modifiers', coalesce(l->'modifiers', '[]') - '25') ORDER BY n), '[]') FROM jsonb_array_elements(lines) WITH ORDINALITY AS x(l, n) WHERE NOT l ? 'drug' $$;
+  SELECT coalesce(jsonb_agg(l - 'charge' || jsonb_build_object('modifiers', coalesce(l->'modifiers', '[]') - '25' - '57') ORDER BY n), '[]') FROM jsonb_array_elements(lines) WITH ORDINALITY AS x(l, n) WHERE NOT l ? 'drug' $$;
 
 -- as in 037, except: while a claim still waits for the biller and was never sent, its charges may follow the price list and its drug lines may be decided
 CREATE OR REPLACE FUNCTION claim_content_fixed() RETURNS trigger LANGUAGE plpgsql AS $$

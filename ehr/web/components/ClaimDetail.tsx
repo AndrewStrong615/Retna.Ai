@@ -37,7 +37,7 @@ export function ClaimDetail({ id, edit, onDone, onChange, onClose }: { id: strin
           </li>))}
       </ol>
       {err && <div className="alert bad" role="alert">{err}</div>}
-      {billing() && c.drugs?.map((d: any) => <Drug key={d.drug.join()} id={id} d={d} onSaved={async () => { await load(); onChange(); }} />)}
+      {billing() && c.drugs?.map((d: any) => <Drug key={d.drug.join()} id={id} d={d} state={c.state} onSaved={async () => { await load(); onChange(); }} onLost={setErr} />)}
       {edit && !c.superseded_at && (c.late || CORRECTABLE.includes(c.clearinghouse_status)) && billing() && <><Form c={c} onDone={onDone} />
         {c.self_pay && <BillPatient c={c} onDone={onDone} />}
         {!c.closed_at && c.clearinghouse_status !== "paid" && <CloseClaim id={id} onDone={onDone} />}
@@ -47,11 +47,13 @@ export function ClaimDetail({ id, edit, onDone, onChange, onClose }: { id: strin
   );
 }
 
+export const sentence = (s: string) => s[0].toUpperCase() + s.slice(1) + (/[.?]$/.test(s) ? "" : ".");
+
 // How an injected drug is billed. A dose the chart settles is there already; everything else is asked, and last time's answer only stands ready.
-function Drug({ id, d, onSaved }: { id: string; d: any; onSaved: () => Promise<void> }) {
+function Drug({ id, d, state, onSaved, onLost }: { id: string; d: any; state: string; onSaved: () => Promise<void>; onLost: (text: string) => void }) {
   const [edit, setEdit] = useState(!d.lines.length && !d.not_billed);
   const give = d.lines.find((l: any) => !l.modifiers.includes("JW")), waste = d.lines.find((l: any) => l.modifiers.includes("JW"));
-  const from = give ? { code: give.code, units: give.units, single_dose: give.modifiers.includes("JZ") || !!waste } : d.last_time ?? { code: d.code ?? "", units: "", single_dose: d.code ? true : null };
+  const from = give ? { code: give.code, units: give.units, single_dose: give.modifiers.includes("JZ") || !!waste } : d.last_time ?? { code: d.code ?? "", units: d.units ?? "", single_dose: d.code ? true : null };
   const [f, setF] = useState<any>({ ...from, wasted: waste?.units ?? 0 });
   const [no, setNo] = useState(d.not_billed ?? "");
   const [busy, setBusy] = useState(false);
@@ -59,8 +61,8 @@ function Drug({ id, d, onSaved }: { id: string; d: any; onSaved: () => Promise<v
   const eye = ({ OD: ", right eye", OS: ", left eye", OU: ", both eyes" } as Record<string, string>)[d.eye] ?? "";
   const save = async (e: React.FormEvent, body: any) => {
     e.preventDefault(); setBusy(true); setErr("");
-    try { await api(`/claims/${id}/drug`, { body: { drug: d.drug, given: d.given, ...body } }); await onSaved(); setEdit(false); }
-    catch (x) { setErr(errText(x)); if ((x as any)?.status === 409) await onSaved(); }   // the chart changed: show what it says now
+    try { await api(`/claims/${id}/drug`, { body: { drug: d.drug, given: d.given, state, ...body } }); await onSaved(); setEdit(false); }
+    catch (x) { setErr(errText(x)); if ((x as any)?.status === 409) { await onSaved(); onLost(errText(x)); } }   // the chart or the claim changed: show what it says now, and why
     setBusy(false);
   };
   return (
@@ -68,18 +70,18 @@ function Drug({ id, d, onSaved }: { id: string; d: any; onSaved: () => Promise<v
       <div><b>{d.given ?? "Drug not on the chart"}</b>{eye} <span className="muted">({d.name})</span>
         {!edit && <> · {d.not_billed ? `not billed: ${d.not_billed}` : <span className="mono">{codeText({ cpt_codes: d.lines })}</span>} <button type="button" className="mini" onClick={() => setEdit(true)}>Change</button></>}</div>
       {edit && <>
-        {d.why && <div className="warn">{d.why[0].toUpperCase() + d.why.slice(1)}.</div>}
+        {d.why && <div className="warn">{sentence(d.why)}</div>}
         {d.given && !d.amiss && <form className="row" onSubmit={(e) => save(e, { code: f.code.trim().toUpperCase(), units: Number(f.units), wasted: Number(f.wasted), single_dose: f.single_dose })}>
           <label style={{ width: 110 }}>Drug code<input required pattern="[A-Za-z][0-9]{4}" title="A letter and four digits, such as J9035" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} /></label>
           <label style={{ width: 110 }}>Units given<input type="number" required min={1} max={9999} step={1} value={f.units} onChange={(e) => setF({ ...f, units: e.target.value })} /></label>
           <label style={{ width: 130 }}>Units thrown away<input type="number" required min={0} max={9999} step={1} value={f.wasted} onChange={(e) => setF({ ...f, wasted: e.target.value })} /></label>
           <label>It came from<select required value={f.single_dose == null ? "" : String(f.single_dose)} onChange={(e) => setF({ ...f, single_dose: e.target.value === "true" })}>
             <option value="" disabled>choose…</option><option value="true">a single-dose vial or syringe</option><option value="false">a vial for several doses</option></select></label>
-          <button className="primary mini" disabled={busy}>Bill it this way</button></form>}
+          <button className="mini" disabled={busy}>The clinic paid for it: bill it this way</button></form>}
         {d.last_time && !give && <div className="muted">Filled in as billed last time to this insurer. Check it.</div>}
         {d.dose && <div className="muted">The chart says {d.eye === "OU" ? `${d.dose} in each eye` : d.dose}: {d.units} units{d.unit && ` of ${d.unit}`} in all.</div>}
         <form className="row" onSubmit={(e) => save(e, { not_billed: no })}>
-          <label style={{ flex: "1 1 240px" }}>Or it is not billed, because<input required minLength={3} maxLength={300} value={no} placeholder="e.g. a sample, or sent by a specialty pharmacy" onChange={(e) => setNo(e.target.value)} /></label>
+          <label style={{ flex: "1 1 240px" }}>{d.given && !d.amiss ? "Or it" : "It"} is not billed, because<input required minLength={3} maxLength={300} value={no} placeholder="e.g. a sample, or sent by a specialty pharmacy" onChange={(e) => setNo(e.target.value)} /></label>
           <button className="mini" disabled={busy}>Do not bill it</button></form></>}
       {err && <div className="alert bad" role="alert">{err}</div>}
     </div>

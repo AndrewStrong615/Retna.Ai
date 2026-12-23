@@ -65,7 +65,10 @@ def fill_treatment(treatment_id: UUID, body: FillIn, user=Depends(auth.require_r
         raise HTTPException(409, "not found, or already recorded: if it is wrong, take the treatment off with a reason and enter it again")
     if body.drug:
         _asked(conn, user, t, f"recorded on the chart: {t['drug']}")
-        charges.chart_changed(conn, t)        # the claim that waits gets its drug line
+    # the claim that waits gets its drug line, or its question: "SAMPLE A123" is a lot number too
+    if charges.chart_changed(conn, t) and body.lot and not charges._plain_lot(t["lot"]):
+        _task(conn, t["patient_id"], t["encounter_id"], "claim-review", "Claim bills a drug whose lot number needs a look", t["eye"] if t["eye"] != "NA" else None, "biller",
+              detail=f"{t['name']}, {t['drug']}, {t['done_on']}: the lot number added later reads \u201c{t['lot']}\u201d. If the clinic did not pay for the drug, correct the claim or take it back.")
     return t
 
 

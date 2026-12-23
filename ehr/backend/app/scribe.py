@@ -295,13 +295,20 @@ def claim_warnings(billing: Billing, dos: dt.date | None = None) -> list[str]:
     out = [f"ICD-10 {d.code} is not on the list of eye diagnosis codes valid on {dos or dt.date.today()}: check the code" for d in billing.icd10_codes if d.code not in names]
     out += [f"{d.code} is a code for {e}, but {d.eye} is picked next to it" for d, e in of
             if d.code in names and "NA" not in (e, d.eye) and e != d.eye]
-    if billing.visit_code.code in r["visit_codes"] and billing.visit_code.code != "99024" and not {"25", "57"} & set(billing.visit_code.modifiers) \
-            and (done := sorted({p.code for p in billing.procedures if treatments.SURGERY.fullmatch(p.code)})):
-        out.append(f"{billing.visit_code.code} on the same day as {', '.join(done)}: {EXAM_SEPARATE}")
+    done = sorted({p.code for p in billing.procedures if treatments.SURGERY.fullmatch(p.code)})
+    if billing.visit_code.code in r["visit_codes"] and billing.visit_code.code != "99024" and (m := exam_modifier(done)) and m not in billing.visit_code.modifiers:
+        out.append(f"{billing.visit_code.code} on the same day as {', '.join(done)}: {EXAM_SEPARATE.format(m)}")
     return out + side
 
 
-EXAM_SEPARATE = "insurers refuse the exam unless it was a separate piece of work. If the note shows that, add modifier 25; if not, take the exam off"
+EXAM_SEPARATE = "insurers refuse the exam unless it was separate work. If the physician says it was, add modifier {}; if not, take the exam off"
+# Surgery with 90 days of follow-up in its fee: the exam that decided on it takes 57 there, 25 beside everything smaller.
+MAJOR = re.compile(r"66821|6698[24789]|6699[01]|670(?:31|36|39|4[0-3])|671(?:07|08|13)|6617[0249]|6618[03]|65820|66711")
+
+
+def exam_modifier(codes) -> str | None:
+    codes = [c for c in codes if treatments.SURGERY.fullmatch(c)]
+    return "57" if any(MAJOR.fullmatch(c) for c in codes) else "25" if codes else None
 
 
 POST_OP = re.compile(r"\bpost-?\s?op(?:erative)?\b|\b(?:days?|weeks?|months?) (?:after|out from|status post|s/p) (?:\w+ ){0,4}?surgery\b", re.I)

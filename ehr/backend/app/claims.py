@@ -196,7 +196,7 @@ def get_claim(claim_id: UUID, conn=conn_for):
         raise HTTPException(404, "claim not found")
     versions = _versions(conn, c["encounter_id"])
     audit.read(conn, "billing_claims", versions, "claim_id")
-    return {**c, "versions": versions, "payer_number": _payer_number(conn, c), "payer_processed": any(_processed(v) for v in _standing(versions) if _same_insurer(v, c["payer_id"])),
+    return {**c, "state": charges.state(c), "versions": versions, "payer_number": _payer_number(conn, c), "payer_processed": any(_processed(v) for v in _standing(versions) if _same_insurer(v, c["payer_id"])),
             "insurer_changed": bool(insurer_changed(c, insurers := _insurers(conn, versions, c["patient_id"]))),
             "insurers": [{"payer_id": p, **x, "number": _payer_number(conn, {**c, "payer_id": p}),
                           "billed": any(v["payer_id"] == p for v in _standing(versions)), "open_elsewhere": _open_elsewhere(versions, p),
@@ -241,15 +241,22 @@ class CorrectIn(BaseModel):
 
 @app.post("/claims/{claim_id}/exam-separate")
 def exam_separate(claim_id: UUID, user=Depends(auth.require_role("biller", "admin")), conn=conn_for):
-    """Modifier 25 on the visit code: the biller read in the note that the exam was more than the check before the procedure. Never set by itself."""
+    """Modifier 25 (57 beside a surgery with 90 days of follow-up) on the visit code: a person says that the exam was separate work. Never set by itself."""
     c = charges.refresh(conn, claim_id)
     if not c or c["frequency_code"] == "8":
         raise HTTPException(409, "only a claim that waits for review can be changed here; correct it instead")
     visits = coding.resource(c["dos"])["visit_codes"]
-    lines = [{**x, "modifiers": x["modifiers"] + ["25"]} if x["code"] in visits and x["code"] != "99024" and "25" not in x["modifiers"] else x for x in c["cpt_codes"]]
-    if lines == c["cpt_codes"]:
-        raise HTTPException(409, "there is no visit code on this claim that lacks modifier 25")
-    audit.event(conn, "AMEND", "billing_claims", claim_id, {"modifier": "25"})
+    m = scribe.exam_modifier(x["code"] for x in c["cpt_codes"])
+    exam = next((x for x in c["cpt_codes"] if x["code"] in visits and x["code"] != "99024"), None)
+    if not m or not exam:
+        raise HTTPException(409, "this claim has no exam beside a procedure")
+    if m in exam["modifiers"]:
+        return c                                                         # the second half of a double click
+    kept = [x for x in exam["modifiers"] if x not in ("25", "57")]
+    if len(kept) > 3:
+        raise HTTPException(409, f"{exam['code']} has four modifiers already: correct the claim")
+    lines = [{**x, "modifiers": [m, *kept]} if x is exam else x for x in c["cpt_codes"]]
+    audit.event(conn, "AMEND", "billing_claims", claim_id, {"modifier": m})
     return conn.execute("UPDATE billing_claims SET cpt_codes = %s, modifiers = %s WHERE claim_id = %s RETURNING *",
                         (Jsonb(lines), Jsonb(sorted({m for x in lines for m in x["modifiers"]})), claim_id)).fetchone()
 
@@ -522,6 +529,7 @@ class AnswerIn(BaseModel):
 def answer_codes(claim_id: UUID, body: AnswerIn, user=Depends(auth.require_role("provider")), conn=conn_for):
     """Yes: the text becomes an amendment that carries the codes, and the biller can approve the claim. No: nothing is
     added to the note, and the biller gets a task with the answer. Neither sends the claim."""
+    charges.steady(conn)
     c = conn.execute("SELECT b.*, e.patient_id, e.provider_id FROM billing_claims b JOIN encounters e USING (encounter_id, "
                      "clinic_id) WHERE claim_id = %s FOR UPDATE OF b", (claim_id,)).fetchone()
     if not c:
@@ -533,6 +541,7 @@ def answer_codes(claim_id: UUID, body: AnswerIn, user=Depends(auth.require_role(
     if body.supported:
         _amendment(conn, user, c["encounter_id"], {"text": body.text, "billing_codes": sorted(_keys(c).elements())})
         conn.execute("UPDATE billing_claims SET status_detail = NULL WHERE claim_id = %s", (claim_id,))
+        charges.refresh(conn, claim_id)                                  # what the physician added may speak of the drug
     else:   # shown on the Claims page, where the claim would otherwise only look like it is still waiting
         conn.execute("UPDATE billing_claims SET status_detail = %s WHERE claim_id = %s",
                      (f"Physician did not support {', '.join(body.codes)}: {body.text}", claim_id))

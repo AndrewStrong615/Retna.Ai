@@ -7,7 +7,7 @@ Billing a free sample, a drug somebody else paid for, or a whole dose that was n
 import re
 
 from . import scribe_review as sr
-from .treatments import DRUGS
+from .treatments import DRUGS, heard
 
 _I = re.I
 _NAMES = "|".join(rx.pattern for rx, _ in DRUGS)
@@ -19,9 +19,17 @@ LOOKED_AT = re.compile(
     r"|\bpharmacy[- ](?:supplied|provided|sent|delivered|paid|billed)|\bmanufacturer\w*|(?<!insurance )\bcompany\b|\breps?\b|\brepresentative|\bgenentech|\bregeneron|\broche\b|\bnovartis|\bapellis|\bastellas"
     r"|\biveric|\ballergan\b|\babbvie|\bbiogen|\bsandoz|\bamgen|\bno (?:cost|charge)|\bwithout (?:cost|charge)|\bfree (?:of (?:cost|charge)|goods|medic\w+|treatment|one)|\bfor free\b|\bdonat\w+|\bcredit(?:ed)?\b|\bloaned|\bborrowed"
     r"|\breplacement\b|\breplaced by\b|\bprogram\b|\b(?:brought|sent|mailed|shipped|delivered|supplied|provided|gave|paid for|covered|bought|donated) (?:it|this|these|them|one|us|her own|his own|their own)\b"
+    r"|\b(?:medication|medicine)\b|\bprocedure (?:was|had to|could|not)\b|\bbox\b|\bplunger\b|\breflux\b|\bbiosimilar|\boptum\b|\bcvs\b|\bwalgreens\b|\bwalmart\b|\bkaiser\b|\bexpress scripts\b|\bresearch\b|\bsponsor|\bgrant\b|\bgratis\b"
+    r"|\bj-?codes?\b|\b(?:bill|charge)(?:s|d)? (?:the|it|for|only|her|his|administration|medication|drug)\b|\b(?:not|no need to|only|n['\u2019]t) (?:bill|charge)|\bonly (?:charge|bill|the procedure|administration)|\bpaid (?:by|cash|for)\b|\bpharmacy benefit"
+    r"|\bbelongs? to\b|\bpicked (?:it |this )?up\b|\bsupplied\b|\b(?:it|this|this one|syringe|vial)(?: was| is|'s)? provided by|\bprovided the (?:drug|medic\w+)|\bshipped\b|\bordered through\b|\blast patient\b|\bnot all of\b|\bpart of it\b|\bsome of (?:it|the)\b|\bcame (?:back )?out\b|\bran down\b|\bjammed\b"
+    r"|\bmade it in\b|\bpulled out\b|\bdropped the\b|\bstopped early\b|\bbefore finishing\b|\bended up\b|\bsmall amount\b(?! of (?:\w+ )?(?:fluid|blood|hemorrhage|exudates?))|\bcovered by the\b|\bbilled by\b|\bcharity\b|\bbuy and bill\b|\bcopay card\b|\bthrough the hospital\b|\bhospital (?:drug|supply|stock)\b"
     r"|\bthrew\b|\bthrown\b|\bwast(?:e|ed|age|ing)\b|\bdiscard\w*|\bspill\w*|\bleak\w* out|\brefluxed|\bhalfway|\bhalf (?:of|the|a|was|went|dose|vial)|\bpartial (?:dose|vial|inject\w*)|\b(?:reduced|lower|incomplete|split)(?: \w+)? dose"
     r"|\bwent in\b|\bthe rest (?:was|went|of it|of the (?:drug|dose|vial|syringe))|\babort\w*|\babandon\w*|\bincomplete\b", _I)
 
+# Asked about whatever else the sentence says: whose drug it was, or where and when it was given. Harmless words can say that.
+ALWAYS = re.compile(rf"\bus(?:ed|ing) (?:the |her |his |their )*(?:own |patient'?s? |other |last )|\bus(?:ed|ing) (?:her|his|their) (?:{_NAMES}|drug|medic\w+|vial|syringe)|(?:drug|medication|medicine|{_NAMES}) (?:was |is |were )?with (?:her|him|them|the patient|patient)\b"
+                    rf"|\bhad (?:the |her |his |their )?(?:own )?(?:drug|medication|{_NAMES}) with\b|\b(?:obtained|received|ordered|got|gotten|bought|came|sent) (?:through|by|from|with) |\bat (?:the |a |an |her |his )?(?:hospital|other|outside|different)\b|\bother (?:office|clinic|hospital|doctor)\b"
+                    rf"|\b(?:yesterday|days? ago)\b|\b(?:patient|she|he) (?:did|does|could|would) not (?:have|get|receive|tolerate|want)\b", _I)
 _N = r"(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|sixteen|a|the|first|second|third|fourth|fifth|sixth|next|last|past)"
 _THING = r"(?:drug|medication|vabysmo|eylea|faricimab|aflibercept|needle|vial|syringe|it)"
 # Harmless as a whole, although a word in it would not be: each is taken out before the words are looked at.
@@ -37,12 +45,13 @@ OK = [re.compile(p, _I) for p in (
     r"\b(?:blood|urine) samples?\b", r"\bnot a sample\b", r"\bnot from a sample\b", r"\bdiabetes (?:is )?controlled on partial dose insulin\b", r"\bdiscarded (?:the |her |his )?old glasses\b",
     r"\bpredniso(?:lo)?ne at a lower dose(?: now)?\b", r"\b(?:on )?(?:a |her |his )?(?:reduced|lower) (?:predniso(?:lo)?ne|steroid|insulin|metformin) dose\b",
     rf"(?:\b[\d.]+ ?(?:to|-) ?)?\b[\d.]+ ?(?:mm|millimet\w+)\b(?: (?:posterior|back|behind|from|to|off)\b)?(?: (?:to|from)\b)?(?: the)?(?: limbus)?", r"\bfrom (?:the )?limbus\b",
-    r"\b(?:\d ?(?:%|percent) )?(?:subconj\w* )?lidocaine(?: \d ?(?:%|percent))?(?: [\d.]+ ?(?:ml|cc))?\b", r"\b[\d.]+ ?(?:ml|cc) (?:of )?(?:\d ?(?:%|percent) )?lidocaine\b", r"\b(?:5|10) ?(?:%|percent) (?:betadine|povidone[- ]iodine)\b",
+    r"\b(?:\d ?(?:%|percent) )?(?:subconj\w* )?lidocaine(?: \d ?(?:%|percent))?(?:,? [\d.]+ ?(?:ml|cc))?\b", r"\b[\d.]+ ?(?:ml|cc) (?:of )?(?:\d ?(?:%|percent) )?lidocaine\b", r"\b(?:5|10) ?(?:%|percent) (?:betadine|povidone[- ]iodine)\b",
     r"\b(?:3[0-3]|27) ?-?(?:gauge|ga?)\b(?: (?:half|1/2)[- ]inch\b)?(?: needles?)?", r"\blots?(?: numbers?| no\.?| #)?:? ?(?:is |was )?(?:recorded|logged|documented|(?=[a-z0-9-]*\d)[a-z0-9-]{4,})\b",
     rf"\b(?:every|q|each|in|at|after|to|of|for|x|within|over|by|from|now|extend\w*(?: to)?|interval(?: of| to)?)? ?{_N}(?: ?(?:-|to|or) ?{_N})?[- ]?(?:weeks?|wks?|w|months?|mos?|days?|hours?|years?|yrs?|minutes?|times?|visits?|microns?|um)\b(?: (?:ago|apart|from now|later|interval|old))?",
     r"\b(?:injections?|dose|shot|eylea|vabysmo|avastin|lucentis|number|no\.?|#) ?(?:number |no\.? ?|# ?)?\d{1,3}\b(?: of \d{1,2})?(?! ?(?:mg|ml|cc|mcg|units|of|vials?|syringes?|%|\.\d|/))", r"#\d{1,3}\b", r"\b\d{1,3}(?:st|nd|rd|th)\b",
-    r"\b(?:first|second|third|fourth|fifth|sixth) (?:of \w+ )?(?:loading |monthly )?(?:injections?|doses?|shots?|eylea|vabysmo|avastin|lucentis)\b", r"\bx ?(?:[3-9]|\d\d)\b", r"\b20/\d{2,3}\b", r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b", r"\b20[12]\d\b",
-    r"\b[1-4] ?(?:\+|plus)", r"\b(?:did|does|do|has|have) not (?:have|tolerate|respond|work|help|worked|responded)\b", r"\b(?:is |was |are )?not (?:working|covered|responding|controlled|enough|dry|better|improving)\b", r"\bdoesn['\u2019]t (?:work|help)\b",
+    r"\bat (?:the )?(?:1[0-2]|[1-9]) o'?clock\b", r"\bdrawn up\b", r"\b(?:flu|covid|shingles|steroid|cortisone|knee) shot\b", r"\b(?:one|two|three|four|five|six|[1-6]) (?:monthly )?loading (?:doses|injections)\b",
+    r"\b(?:first|second|third|fourth|fifth|sixth) (?:of \w+ )?(?:monthly )?(?:loading )?(?:injections?|doses?|shots?|eylea|vabysmo|avastin|lucentis)\b", r"\bx ?(?:[3-9]|\d\d)\b", r"\b20/\d{2,3}\b", r"\b(?!(?:1/2|1/3|2/3|1/4|3/4)(?![/\d]))\d{1,2}/\d{1,2}(?:/\d{2,4})?\b(?! of)", r"\b20[12]\d\b",
+    r"\b[1-4] ?(?:\+|plus)", r"\b(?:did|does|do|has|have) not (?:respond|work|help|worked|responded)\b", r"\b(?:is |was |are )?not (?:working|covered|responding|controlled|enough|dry|better|improving)\b", r"\bdoesn['\u2019]t (?:work|help)\b",
     rf"\b(?:(?:{_NAMES})(?: has| had)?|she|he|patient|pt|has|had|having) failed\b", rf"\bfailed (?=(?:{_NAMES})|therapy|treatment|step|drops)", r"\b(?:twice|once) (?:a day|daily|a week)\b", r"\btype [12]\b",
     rf"\bfrom (?=(?:{_NAMES})\b)", r"\bnot (?:in )?(?:the )?(?:left|right|other|fellow)(?: eye)?\b", r"\b(?:is |was )?not (?:gone|resolved|active|involved|affected)\b", r"\b\d{3,4} spots\b", r"\b(?:she |he |patient )?(?:cancelled|canceled|skipped|missed) (?:her |his |the )?last (?:visit|appointment|time|month|injection)\b",
     r"\bafter (?:skipping|missing) (?:a|her|his|one) (?:month|visit|dose|injection)\b", r"\b(?:iop|pressure) (?:was |is |of )?\d{1,2}\b", r"\bunder (?=(?:topical|subconjunctival|subconj|sterile|local|aseptic) )", r"\b(?:first|last|next) one\b", r"\brust ring\b", r"\bsub-tenon's\b", r"\bsurgery\b", r"\bdr\.? [a-z]+\b", r"\bvitreous sample was not needed\b", r"\b(?:entire |remaining )?overfill (?:was )?discarded\b", r"\bfree of (?:fluid|pain|complications?)\b", r"\bpreservative[- ]free\b")]
@@ -51,7 +60,7 @@ PLAIN = frozenset("""
 a about above acetate active activity acuity add added advanced after afternoon afterward afterwards again agent agents agreed agrees air akten all allergies allergy also alternatives am amd amsler an and anesthesia anesthetic
 anesthetics anesthetized angiogram angiography another answer answered anterior anti anti-vegf antibiotic antibiotics antiseptic antivegf anxious any aphakic appear appears applied approved april are area areds areds2 around
 artery artificial as aseptic asked asks aspirin assessment assistant assisted at atrophy august auth authorization authorized back bandage baseline be because bedtime been before began behind benefit benefits best betadine better
-between bevacizumab bid bilateral bilaterally biosimilar bleb bleeding blepharitis block blood body both branch break breakfast breaks brimonidine brvo bss but by caliper calipers call calls can care cataract cc cell center
+between bevacizumab bid bilateral bilaterally bleb bleeding blepharitis block blood body both branch break breakfast breaks brimonidine brvo bss but by caliper calipers call calls can care cataract cc cell center
 central chair chamber change changed check checked checks chronic clean cleaned cleansed clear clearly clinic closed cnv cnvm combined come comfortable complete completed complication complications condition conditions confirmed
 conj conjunctiva conjunctival conjunctivitis consent consented consenting consider continue continued continues continuing controlled conversion cornea corneal cortical counseled counseling count counted counting counts crvo csme cup
 cupping curtain cyst cystic cystoid cysts daily date daughter day days december decided decrease deep degeneration demonstrated demonstrates denied denies dermatochalasis detachment detachments developed diabetes diabetic
@@ -80,6 +89,7 @@ through thursday tid time timeout times timolol to today today's together tolera
 treatments triamcinolone tuesday tx tylenol type ulcer unchanged uncomplicated uncontrolled understands understood unlikely until use used usual uveitic uveitis va vascular vegf vein verbal verified very vessel vessels via vision
 visit visits visual vitamins vitrectomy vitreous vmt walked walking wants warfarin warning was wave waves we we'll wednesday week weekly weeks well were wet wet-amd when wife wiggle will wiped wish wishes wishing with without
 worse worsened worsening worsens would written year years yesterday yet you your
+using went observed drawn slowly removed position o'clock dosing doses exp valid small swab cotton initiated instilled inspected midvitreous restart restarted stretch fourth fifth tenth gauge filter shot shots medications
 """.split())
 
 _WORD = re.compile(r"[^\W_]+(?:['\u2019-][^\W_]+)*|[^\s\w.,;:()\"“”'’!/&+-]")
@@ -96,15 +106,25 @@ def _strings(x):
             yield from _strings(v)
 
 
-def doubt(texts, labels=()) -> str | None:
+OTHERWISE = {"dexamethasone", "methotrexate", "vancomycin", "ceftazidime", "ganciclovir", "foscarnet"}                     # also drops and pills
+
+
+def _another(said, given) -> bool:
+    """A drug is named that is not one of those on the chart ("Eylea injected", and Vabysmo was pressed). The molecule alone is the same drug."""
+    return bool(given) and any(x not in OTHERWISE and not any(x == g or g.startswith(x + " ") and "(" in g for g in given) for x in heard(said))
+
+
+def doubt(texts, labels=(), given=()) -> str | None:
     """The first sentence of these texts (strings, or anything that holds strings) that nobody can be sure about; None: they say nothing that speaks against the bill.
-    `labels`: what the package of each drug given says it holds ("6 mg", "0.05 ml"); any other amount is asked about."""
+    `labels`: what the package of each drug given says it holds ("6 mg", "0.05 ml"); any other amount is asked about.
+    `given`: the drugs on the chart; a sentence that names another one is asked about."""
+    given = [y for g in given for y in heard(g)]
     amounts = [re.compile(rf"(?<![\d.])0?{re.escape(v.lstrip('0'))}0? ?{u}s?\b", _I) for label in labels for v, unit in [label.lower().split()] for u in ({"mg": r"(?:mg|milligram)", "ml": r"(?:ml|cc|millilit(?:er|re))"}[unit],)]
     for text in _strings(list(texts)):
         for line in text.splitlines():
             for a, b in sr.sentences(line):
                 said = line[a:b].strip()
-                if LOOKED_AT.search(said) and not _harmless(said, amounts):
+                if ALWAYS.search(said) and LOOKED_AT.search(said) or _another(said, given) or LOOKED_AT.search(said) and not _harmless(said, amounts):
                     return said
     return None
 
