@@ -7,9 +7,8 @@
 // `pending` = words may still arrive: the microphone is on (or being opened, or the model is loading), or a committed segment has no text yet.
 // Whoever signs, makes the note or leaves must wait for it: the last words come AFTER Stop.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { cutAt, FPS, FRAME, lastPause, levels, pauseAt, RATE, speechLevel, spoken } from "./speech/cut.ts";
-import { mark, MISSING, put, questions } from "./speech/open.ts";
-import { findNames } from "./speech/names.ts";
+import { cutNow, faintLevel, FPS, FRAME, lastPause, levels, nobody, pauseAt, RATE, speechLevel, spoken } from "./speech/cut.ts";
+import { fill, mark, MISSING, questions, type Wrote } from "./speech/open.ts";
 import { wordList } from "./speech/prompt.ts";
 
 const NO_ANSWER_MS = 90000;   // the speech engine said nothing at all for this long while words are due: it hangs
@@ -25,9 +24,8 @@ function resample(x: Float32Array, from: number): Float32Array {
   return out;
 }
 
-export type Wrote = { heard: string; name: string };
 type Lost = { at: number; from: number; to: number };
-type Piece = { audio: Float32Array; text: string | null; lost: Lost[]; said: number; limit: number; seen?: boolean };   // said = when it began; seen = a preview answers for it
+type Piece = { audio: Float32Array; text: string | null; lost: Lost[]; said: number; limit: number; faint: number; seen?: boolean };   // said = when it began; seen = a preview answers for it
 
 export function useDictation(onCommit: (text: string) => void) {
   const [status, setStatus] = useState<"idle" | "loading" | "listening" | "error">("idle");
@@ -42,10 +40,10 @@ export function useDictation(onCommit: (text: string) => void) {
   const chart = useRef<string[]>([]), words = useRef("");
   const [clips, setClips] = useState<Record<string, Float32Array>>({});   // the sound of passages without words, by their mark; in memory only
   const [kept, setKept] = useState<Set<string>>(new Set());   // "leave as it is"
-  const voice = useRef(0);                                // how loud this person speaks: quieter sounds without words are the room, not a lost passage
+  const leave = useRef(kept); leave.current = kept;
   const [wrote, setWrote] = useState<Wrote[]>([]);
   const shown = useRef("");                               // the grey text on the screen
-  const look = useRef<{ id: number; end: number; ms: number; at: number; text?: string; lost?: Lost[] } | null>(null);   // the last preview: up to which frame, and its answer
+  const look = useRef<{ id: number; end: number; ms: number; at: number; text?: string; doubt?: boolean } | null>(null);   // the last preview: up to which frame, and its answer
   const busy = useRef(false);
   const seq = useRef(0);
   const due = useRef(new Map<number, Piece>());   // committed segments in the order they were spoken; text null = none yet
@@ -57,23 +55,19 @@ export function useDictation(onCommit: (text: string) => void) {
 
   const see = (t: string) => { shown.current = t; setPartial(t); };
   // One finished piece goes into the dictation: names from this patient's chart written, passages without words marked.
-  const write = ({ audio: sound, text, lost, said: began, limit }: Piece) => {
-    const lv = levels(sound), loudness = (from: number, to: number) => { const v = lv.slice(Math.floor(from * FPS), Math.ceil(to * FPS)).filter((x) => x > limit).sort((a, b) => a - b); return v[Math.floor(v.length * 0.8)] ?? 0; };
-    const words = text ?? "", all = loudness(0, Infinity);
-    if (words) voice.current = Math.max(voice.current * 0.8, all);
-    let out = "", from = 0; const sounds: Record<string, Float32Array> = {};
+  const write = ({ audio: sound, text, lost, said: began }: Piece) => {
+    const words = text ?? "", sounds: Record<string, Float32Array> = {};
+    let out = "", from = 0;
     for (const l of lost) {
-      if (loudness(l.from, l.to) < 0.25 * voice.current) continue;
       const m = mark(began + l.from * 1000);
       out += words.slice(from, l.at) + ` ${m} `; from = l.at; sounds[MISSING.exec(m)![1]] = sound.slice(Math.max(0, Math.floor((l.from - 0.7) * RATE)), Math.ceil((l.to + 0.7) * RATE));
     }
     out = (out + words.slice(from)).replace(/ +/g, " ").replace(/ ,/g, ",").trim();
     if (!out) return;
-    const names = findNames(out.replace(new RegExp(MISSING, "g"), (m) => ".".repeat(m.length)), chart.current).filter((n) => n.known);
-    for (const n of [...names].reverse()) out = put(out, n, n.options[0]);
-    if (names.length) setWrote((w) => [...w, ...names.map((n) => ({ heard: n.heard, name: n.options[0] }))]);
+    const named = fill(out, chart.current, leave.current);
+    if (named.wrote.length) setWrote((w) => [...w, ...named.wrote]);
     if (Object.keys(sounds).length) setClips((c) => ({ ...c, ...sounds }));
-    onCommit(out);
+    onCommit(named.text);
   };
   const settle = () => {
     for (const [id, p] of due.current) {   // in the order they were spoken
@@ -83,17 +77,22 @@ export function useDictation(onCommit: (text: string) => void) {
     setWaiting(due.current.size); alarm(); see("");
   };
 
-  // Every sign of life from the worker starts the clock again; it only runs while words are due.
-  const alarm = () => { if (watch.current) clearTimeout(watch.current); watch.current = due.current.size ? window.setTimeout(() => fail("the speech engine does not answer"), NO_ANSWER_MS) : null; };
-  // The speech engine is gone: stop listening and say so, also that words are missing when they are. The box still takes typing.
+  // The clock runs while words are due, and only a sign of life from the worker (`again`) starts it anew: who keeps speaking must not hide that nobody writes.
+  const alarm = (again = false) => {
+    if (watch.current && (again || !due.current.size)) { clearTimeout(watch.current); watch.current = null; }
+    if (!watch.current && due.current.size) watch.current = window.setTimeout(() => fail("the speech engine does not answer"), NO_ANSWER_MS);
+  };
+  // The speech engine is gone: stop listening and say so. Every piece it owes gets a mark with its sound; what was already on the screen is kept. The box still takes typing.
   const fail = (why: string) => {
-    const lost = due.current.size > 0 || segment.current.length > 0;
-    if (shown.current) onCommit(`${shown.current} ${mark(Date.now())}`);   // what was already on the screen is kept, and the place marked
+    const limit = speechLevel(room.current), faint = faintLevel(room.current), rest = flatten(), grey = shown.current;
+    const owed = [...due.current.values()]; if (!nobody(levels(rest), limit, faint)) owed.push({ audio: rest, text: null, lost: [], limit, faint, said: Date.now() - (rest.length / RATE) * 1000 });
+    owed.forEach((p, i) => { if (p.text === null) { p.text = i === owed.length - 1 ? grey : ""; p.lost = [{ at: p.text.length, from: 0, to: p.audio.length / RATE }]; } write(p); });
+    const lost = owed.length > 0;
     run.current++; busy.current = false; ready.current = false; segment.current = [];
     stopAudio();
     worker.current?.terminate(); worker.current = null;
-    due.current.clear(); setWaiting(0); alarm(); see("");
-    setError(why + (lost ? ". Your last words may be missing" : "")); setStatus("error");
+    due.current.clear(); setWaiting(0); alarm(); see(""); look.current = null; loud.current = [];
+    setError(why + (lost ? ". Your last words are missing: see below" : "")); setStatus("error");
   };
 
   const getWorker = useCallback(() => {
@@ -101,7 +100,7 @@ export function useDictation(onCommit: (text: string) => void) {
       worker.current = new Worker(new URL("./whisper.worker.ts", import.meta.url), { type: "module" });
       worker.current.onmessage = (e) => {
         const m = e.data;
-        alarm();
+        alarm(true);
         if (m.type === "error") {
           fail(/fetch|network|load/i.test(m.message) ? "the speech model could not be loaded (check the connection to the server)" : m.message);
         }
@@ -113,8 +112,8 @@ export function useDictation(onCommit: (text: string) => void) {
         if (m.type === "text") {
           busy.current = false;
           const p = due.current.get(m.id), l = look.current;
-          if (l && l.id === m.id) { l.ms = performance.now() - l.at; l.text = m.text; l.lost = m.lost ?? []; }
-          if (p?.seen && m.lost?.length) { p.seen = false; ask(m.id, p.audio, p.limit, true); }   // the preview missed something: listen again, properly
+          if (l && l.id === m.id) { l.ms = performance.now() - l.at; l.text = m.text; l.doubt = m.doubt; }
+          if (p?.seen && m.doubt) { p.seen = false; ask(m.id, p.audio, p.limit, p.faint, true); }   // the preview missed something: listen again, properly
           else if (p) { p.text = m.text; p.lost = m.lost ?? []; settle(); }
           else if (!due.current.size && l?.id === m.id) see(m.text);
         }
@@ -133,16 +132,16 @@ export function useDictation(onCommit: (text: string) => void) {
     return out;
   };
 
-  const ask = (id: number, samples: Float32Array, limit: number, final: boolean) => {
+  const ask = (id: number, samples: Float32Array, limit: number, faint: number, final: boolean) => {
     busy.current = true; const audio = samples.slice();   // a copy: the sound is kept until its words are there
-    worker.current!.postMessage({ id, audio, prompt: words.current, limit, final }, [audio.buffer]);
+    worker.current!.postMessage({ id, audio, prompt: words.current, limit, faint, final }, [audio.buffer]);
   };
   // Hears the growing segment again (a preview), or commits its first `frames` (all of it by default).
   const send = (commit: boolean, frames = Infinity) => {
-    const all = flatten(), limit = speechLevel(room.current), l = look.current, lv = loud.current;
+    const all = flatten(), limit = speechLevel(room.current), faint = faintLevel(room.current), l = look.current, lv = loud.current;
     if (!commit) {   // only when the engine has nothing else to do, and not so often that the last words would have to wait for it. It ends in a pause, so that the piece can be cut there and this answer kept.
       if (busy.current || !ready.current || (l && performance.now() - l.at < 1.5 * l.ms)) return;
-      const heard = l?.end ?? 0; frames = lastPause(lv, limit);
+      const heard = l?.end ?? 0; frames = lastPause(lv, faint);
       if (spoken(lv, limit, heard, frames) < 0.3) { if (spoken(lv, limit, heard) < (heard ? 5 : 1.5)) return; frames = lv.length; }   // no pause for a while: up to now
     }
     const cut = Math.min(all.length, frames * FRAME), end = Math.min(lv.length, frames);
@@ -151,16 +150,16 @@ export function useDictation(onCommit: (text: string) => void) {
       const rest = all.slice(cut);
       segment.current = rest.length ? [rest] : []; loud.current = levels(rest); look.current = null;
       // silence is not sent: the model invents words for it. A last short word is speech.
-      if (spoken(levels(samples), limit) < 0.06 && !(samples.length < RATE / 2 && samples.some((x) => Math.abs(x) > 0.02))) { if (!due.current.size) see(""); return; }
-      const p: Piece = { audio: samples, text: null, lost: [], limit, said: Date.now() - (all.length / RATE) * 1000 };
-      if (l && l.end <= end && spoken(lv, limit, l.end, end) < 0.06) {   // a preview has already heard every word of it (or is about to): no second pass, no second wait
+      if (nobody(levels(samples), limit, faint) && !(samples.length < RATE / 2 && samples.some((x) => Math.abs(x) > 0.02))) { if (!due.current.size) see(""); return; }
+      const p: Piece = { audio: samples, text: null, lost: [], limit, faint, said: Date.now() - (all.length / RATE) * 1000 };
+      if (l && l.end <= end && spoken(lv, faint, l.end, end) < 0.06) {   // a preview has already heard every word of it (or is about to): no second pass, no second wait
         p.seen = l.text == null;
         if (p.seen) { due.current.set(l.id, p); setWaiting(due.current.size); alarm(); return; }
-        if (!l.lost!.length) { p.text = l.text ?? ""; due.current.set(l.id, p); settle(); return; }
+        if (!l.doubt) { p.text = l.text ?? ""; due.current.set(l.id, p); settle(); return; }
       }
       due.current.set(id, p); setWaiting(due.current.size); alarm();
     } else look.current = { id, end, ms: 0, at: performance.now() };
-    ask(id, samples, limit, commit);
+    ask(id, samples, limit, faint, commit);
   };
 
   const hearing = (x: Float32Array, from: number) => {
@@ -175,12 +174,12 @@ export function useDictation(onCommit: (text: string) => void) {
     return out;
   };
   const tick = () => {
-    const lv = loud.current, limit = speechLevel(room.current);
-    if (spoken(lv, limit) < 0.06 && lv.length > 2 * FPS) {   // nobody has spoken yet: keep only the last second
+    const lv = loud.current, limit = speechLevel(room.current), faint = faintLevel(room.current);
+    if (lv.length > 2 * FPS && nobody(lv, limit, faint, 0.5)) {   // nobody has spoken yet: keep only the last second
       const all = flatten(), keep = all.slice((lv.length - FPS) * FRAME); segment.current = [keep]; loud.current = levels(keep); look.current = null; return;
     }
-    const cut = cutAt(lv, limit), at = look.current?.end ?? 0;
-    if (cut) send(true, at >= 7 * FPS && pauseAt(lv, limit, at) >= 0.2 ? at : cut);   // rather at the pause up to which the words are already there
+    const cut = cutNow(lv, limit, faint), at = look.current?.end ?? 0;
+    if (cut) send(true, at >= 7 * FPS && pauseAt(lv, faint, at) >= 0.2 ? at : cut);   // rather at the pause up to which the words are already there
     else send(false);
   };
 

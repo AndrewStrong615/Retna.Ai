@@ -1,10 +1,11 @@
 // Drug names in dictated text. The speech engine writes many of them by ear ("Latin operas", "brimminating"). This file finds
 // such places and says which known name they sound like. It never decides alone what the physician meant:
-//   - `known`:  the name is on this patient's chart, and no other known drug sounds nearly as close. The page writes it in, shows
-//               what was heard, and one press puts that back.
+//   - `known`:  the name is on this patient's chart, sounds almost the same, no other known name (names here and in other.ts) comes near, and what was heard is no
+//               ordinary English. The page writes it in, shows what was heard, and one press puts that back.
 //   - otherwise the page asks: the names that fit (at most three), or keep the words as heard.
 // Pure text, no browser, no server, nothing leaves the device. Checks: e2e/speech_unit.mjs.
 
+import { OTHER } from "./other.ts";
 import { WORDS } from "./words.ts";
 
 // Eye drugs, generic and brand. A name missing here is simply never offered (the words stay as heard).
@@ -45,16 +46,32 @@ export function alike(a: string, b: string): number {
   return size ? 1 - row[b.length] / size : 0;
 }
 
+const EYLEA = /^(?:e[iy]?|a[iey]|i)l(?:[ei]|ee|[ei]y|ie|y)a$/i;   // too short for sounds: "Ilea", "Eilia", "Aylia"
 // ---- finding the places ----------------------------------------------------------------------------------------------------------------
 export type Place = { start: number; end: number; heard: string; options: string[]; known: boolean };   // options: nearest first
-const ALL = DRUGS.map((name) => ({ name, key: sound(name) }));
+const ALL = [...DRUGS.map((name) => ({ name, key: sound(name), eye: true })), ...OTHER.map((name) => ({ name, key: sound(name), eye: false })).filter((d) => d.key.length > 4)];
 const lower = (s: string) => s.toLowerCase();
-const PARTS = new Set(DRUGS.flatMap((d) => lower(d).split(" ")));
+const PARTS = new Set([...DRUGS.flatMap((d) => lower(d).split(" ")), ...OTHER.map(lower)]);   // written correctly: nothing to do
+const AUTO = 0.8, CLEAR = 0.12;   // written without asking only when this alike, and this much more alike than every other name
+// One slip of the tongue apart from another name (prednisone / prednisolone): never written without asking, however well it fits.
+export const TWINS = new Set(DRUGS.filter((d) => ALL.some((o) => lower(o.name) !== lower(d) && alike(sound(d), o.key) >= 0.85)));
+/** Known names in what the chart says ("Latanoprost 0.005% ophthalmic solution" -> latanoprost), whole words only: "Ciprofloxacin" is not ofloxacin. */
+const WHOLE = DRUGS.map((d) => [d, new RegExp(`\\b${d}\\b`, "i")] as const);
+export const chartNames = (chart: string[]) => WHOLE.filter(([, re]) => chart.some((c) => re.test(c))).map(([d]) => d);
+const rank = new Map<string, { name: string; score: number; eye: boolean }[]>();   // the same sounds come back at every key press
+function nearest(key: string) {
+  let r = rank.get(key);
+  if (!r) { if (rank.size > 20000) rank.clear(); rank.set(key, r = ALL.map((d) => ({ name: d.name, eye: d.eye, score: alike(key, d.key) })).filter((d) => d.score > 0.45).sort((a, b) => b.score - a.score)); }
+  return r;
+}
 // Words that are never part of a misheard name: instructions, doses, eyes.
 const FIXED = new Set(("stop start stopped started continue keep using use take taking takes took refill taper add begin switch switched hold increase decrease restart resume give gave given inject injected tolerating tolerated prescribe the to "
-  + "right left both eye eyes od os ou once twice three four five daily day days week weeks month months every at bedtime night morning hours milligram milligrams mg percent drop drops ointment gel injection implant and or because plan assessment them they it this that she he him her his with without").split(" "));
+  + "right left both eye eyes od os ou once twice three four five six seven eight nine ten daily day days week weeks month months every at bedtime night morning hours milligram milligrams mg percent drop drops ointment gel injection implant and or because plan assessment them they it this that she he him her his with without no not now out off too ok okay only").split(" "));
+// Small words that a misheard name may hold in its middle but not at its edge ("There is a", "attack in").
+const EDGE = new Set("is in as by was were are be been has have had of at for from uses used".split(" "));
+const NAMED = /\b(?:doctor|dr|professor|nurse|mr|mrs|ms|miss)\.?\s+(?:[a-z]+\s+)?$/i;   // a person
 // Everyday eye words that sound like a brand (Acular, Vyzulta, Avastin, AREDS, Zylet): never asked about.
-const EYE_WORDS = new Set("macula macular visual vision visit visits lid lids shield pciol slit brvo".split(" "));
+const EYE_WORDS = new Set("macula macular visual vision visit visits lid lids shield pciol slit brvo entropion ectropion trichiasis polycarbonate microtropia exotropia esotropia autofluorescence hemoglobin haemoglobin angiogram interval bulb bulbs lasik prk rheumatology observation cherry attack attacks above terminal shorten shortens shortening".split(" "));
 const BEFORE = /\b(?:stop(?:ped|ping)?|start(?:ed|ing)?|continu(?:e|ed|ing)|keep(?: \w+)?|using|use|uses|on|tak(?:e|es|ing)|took|refill(?:ed)?|taper(?:ed|ing)?|add(?:ed)?|begin|began|switch(?:ed)? (?:\w+ ){0,3}(?:to|from)|hold|restart(?:ed)?|resume|g[ai]ve(?:n)?|inject(?:ed)?|intravitreal|prescribed?|allerg(?:ic|y) to|like|tolerat(?:e|es|ed|ing)|increase|decrease|with|then)(?: (?:the|her|his|their|on|an?|some|more|back|today))*\s*$/i;
 const AFTER = /^\s*,?\s*(?:\d|(?:ointment|drops?|gel|injection|implant|vitamins?|acetate|once|twice|one|two|three|four|five|six|every|nightly|daily|weekly|at (?:bedtime|night)|q[a-z]*|b\.?i\.?d|t\.?i\.?d|milligrams?|mgs?|percent|point)\b|(?:both|right|left) eyes?,? (?:once|twice|every|at|daily|today|\w+ times)|(?:(?:was|is) (?:not covered|denied|too expensive)|(?:has )?caused|burns))/i;
 const GLUED = /^(stop|start|add|refill|begin|hold|taper|continue)(?=[a-z]{6})/i;   // "Addorzolamide": the instruction must survive
@@ -62,7 +79,7 @@ const GLUED = /^(stop|start|add|refill|begin|hold|taper|continue)(?=[a-z]{6})/i;
 /** Places in `text` that sound like a drug name but are not one. `chart` = names on this patient's chart (medications, treatments, allergies). */
 export function findNames(text: string, chart: string[] = []): Place[] {
   const words = [...text.matchAll(/[A-Za-z][A-Za-z'’]*/g)].map((m) => ({ w: lower(m[0]), at: m.index, end: m.index + m[0].length }));
-  const mine = new Set(ALL.filter((d) => chart.some((c) => lower(c).includes(lower(d.name)))).map((d) => d.name));
+  const mine = new Set(chartNames(chart));
   const found: (Place & { score: number })[] = [];
   for (let i = 0; i < words.length; i++) for (let n = 1; n <= 4 && i + n <= words.length; n++) {
     const last = words[i + n - 1];
@@ -72,18 +89,21 @@ export function findNames(text: string, chart: string[] = []): Place[] {
     const glued = n === 1 ? GLUED.exec(last.w) : null;
     if (glued) start += glued[0].length;
     const heard = text.slice(start, end), key = sound(heard);
-    if (key.length < 4) continue;
-    const strong = !!glued || BEFORE.test(text.slice(Math.max(0, start - 60), start)) || AFTER.test(text.slice(end, end + 60));
+    if (n === 1 && EYLEA.test(heard)) { found.push({ start, end, heard, options: ["Eylea"], known: mine.has("Eylea") && BEFORE.test(text.slice(Math.max(0, start - 60), start)), score: 1 }); continue; }
+    if (key.length < 4 || EDGE.has(last.w) || last.w === "a" || last.w === "an" || (n > 1 && EDGE.has(words[i].w))) continue;
+    const ahead = text.slice(Math.max(0, start - 60), start), after = AFTER.exec(text.slice(end, end + 60));
+    if (NAMED.test(ahead)) continue;
     const ordinary = !glued && words.slice(i, i + n).every((x) => WORDS.has(x.w.replace(/['’].*$/, "")) || WORDS.has(x.w.replace(/(?:s|es|ed|d|ing|ly)$/, "")));
+    const strong = !!glued || BEFORE.test(ahead) || (!!after && !(ordinary && /\d/.test(after[0])));   // "above 5 mm": a number alone does not make an ordinary word a drug
     if (ordinary && !strong) continue;
-    const near = ALL.map((d) => ({ name: d.name, score: alike(key, d.key) })).sort((a, b) => b.score - a.score || +mine.has(b.name) - +mine.has(a.name));
-    const best = near[0].score;
-    if (best < (ordinary ? 0.74 : strong ? 0.62 : 0.78)) continue;
+    const near = nearest(key).filter((d) => d.eye || !ordinary), best = near[0]?.score ?? 0;   // near[0] = the nearest name of all
+    // Only an eye drug makes a question, or a very near other name where a medicine is spoken of; the other names always take part in the answer.
+    if (!((near.find((d) => d.eye)?.score ?? 0) >= (ordinary ? 0.74 : strong ? 0.62 : 0.78) || (strong && key.length > 5 && best >= 0.8))) continue;
     const chartName = near.find((x) => mine.has(x.name));
     // a longer name that begins like it is as likely: "dorzol" may be Durezol or the start of dorzolamide
-    const longer = key.length >= 5 ? ALL.filter((d) => d.key.length > key.length && d.key.startsWith(key)).map((d) => d.name) : [];
-    const known = longer.every((d) => d === chartName?.name) && !!chartName && chartName.score >= 0.74 && near.every((x) => mine.has(x.name) && x.score < chartName.score || x === chartName || x.score <= chartName.score - 0.12);
-    const options = near.filter((x) => x.score >= Math.min(best - 0.1, chartName && chartName.score >= 0.62 ? chartName.score : 1)).slice(0, 3).map((x) => x.name);
+    const longer = key.length >= 5 ? ALL.filter((d) => d.eye && d.key.length > key.length && d.key.startsWith(key)).map((d) => d.name) : [];
+    const known = strong && !ordinary && !!chartName && !TWINS.has(chartName.name) && chartName.score >= AUTO && longer.every((d) => d === chartName.name) && near.every((x) => x === chartName || x.score <= chartName.score - CLEAR);
+    const options = near.filter((x) => x.score >= Math.min(best - 0.1, chartName && chartName.score >= 0.62 ? chartName.score : 1)).sort((a, b) => b.score + +mine.has(b.name) * 0.05 - a.score - +mine.has(a.name) * 0.05).slice(0, 3).map((x) => x.name);
     for (const d of longer) if (!options.includes(d) && options.length < 3) options.push(d);
     found.push({ start, end, heard, options: known ? [chartName!.name] : options, known, score: best + n * 0.001 });
   }

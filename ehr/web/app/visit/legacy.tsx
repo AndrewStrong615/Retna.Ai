@@ -264,7 +264,7 @@ export default function Visit() {
 
   // Background structuring while the physician talks: a provisional preview, never stored and never signable.
   useEffect(() => {
-    if (!open || me !== "provider" || note || transcript.trim().length < 25) return;
+    if (!open || me !== "provider" || note || transcript.trim().length < 25 || whisper.asks(transcript).length) return;   // not with an open question about the words
     const t = setTimeout(() => api<Note>(`/encounters/${id}/process?provisional=true`, { body: { transcript } })
       .then((n) => setProv(n.provisional ? n : null)).catch(() => {}), 1500);
     return () => clearTimeout(t);

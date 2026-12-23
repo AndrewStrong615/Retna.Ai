@@ -2,7 +2,8 @@
 // that answers when the test says so; what it really hears is tested in speech_real.js, when a passage counts as lost in speech_unit.mjs.
 //  1. speech without words: a mark in the text and a question; no note is made before it is answered (also when "make the note" was pressed while speaking);
 //  2. a misheard drug that is on this patient's chart is written, with what was heard and a way back; 3. any other one is asked about, never written;
-//  4. an engine that dies keeps the words that were already on the screen and marks the place; 5. typed words are not touched.
+//  4. an engine that dies, never loads or never answers keeps the words that were already on the screen and marks every place without words; 5. typed words are not
+//  touched; 6. "Put back" changes the place that was written, not the same name dictated elsewhere; 7. "Try again" is no way past an open question.
 // Synthetic patient only. Run: NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1|0 E2E_REBUILD=1 E2E_SCRIPTS=speech_questions_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -13,6 +14,7 @@ const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.
 const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
 const EARS = () => {
   window.__posts = []; window.__mics = [];
+  const later = window.setTimeout; window.setTimeout = (f, ms, ...a) => later(f, ms === 90000 ? 4000 : ms, ...a);   // the wait for a silent engine, shortened
   const real = navigator.mediaDevices?.getUserMedia.bind(navigator.mediaDevices);
   if (real) navigator.mediaDevices.getUserMedia = async (c) => { const s = await real(c); window.__mics.push(s); return s; };
   window.__micOn = () => window.__mics.some((s) => s.getTracks().some((t) => t.readyState === 'live'));
@@ -22,7 +24,7 @@ const EARS = () => {
     terminate() { this.gone = true; }
   };
   window.__ready = () => window.__ears.onmessage({ data: { type: 'ready' } });
-  window.__hear = (id, text, lost) => window.__ears.onmessage({ data: { type: 'text', id, text, lost } });
+  window.__hear = (id, text, lost) => window.__ears.onmessage({ data: { type: 'text', id, text, lost: lost ?? [], doubt: !!lost?.length } });
 };
 const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
 function own(seeded) {   // a fresh copy of a seeded account with a known TOTP secret (as encounter_readiness_real.js)
@@ -81,19 +83,41 @@ async function apiLogin(seeded) {
     check(await box.inputValue() === 'Lens clear both eyes. Macula flat both eyes. Return in one year.' && await ask.count() === 0 && await make.isEnabled(), 'typed in its place: answered');
 
     // ---- 2. and 3. names
-    await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await mic.click(); await page.waitForTimeout(200); await answer('Continue Latin operas at bedtime. Start dorzol three times a day.', []); await wrote.waitFor();
-    check(/Continue latanoprost at bedtime\. Start dorzol three/.test(await box.inputValue()) && /heard .Latin operas/.test(await wrote.innerText()), 'the drug on the chart is written, and what was heard is shown');
+    await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await mic.click(); await page.waitForTimeout(200); await answer('Continue latanaprost at bedtime. Start dorzol three times a day.', []); await wrote.waitFor();
+    check(/Continue latanoprost at bedtime\. Start dorzol three/.test(await box.inputValue()) && /heard .latanaprost/.test(await wrote.innerText()), 'the drug on the chart is written, and what was heard is shown');
     check(await name.count() === 1 && /Start\s+.dorzol.\s+three times a day/.test(await name.innerText()) && await name.locator('button:has-text("dorzolamide")').count() === 1 && await name.locator('button:has-text("Durezol")').count() === 1, 'a name that may be two drugs is asked about: ' + await name.innerText());
     check(await make.isDisabled(), 'first the question, then the note');
-    await wrote.locator('button').click(); check(/Continue Latin operas at bedtime/.test(await box.inputValue()) && await wrote.count() === 0 && await name.count() === 1, '"Put back" puts back what was heard, and does not ask again');
+    await wrote.locator('button').click(); check(/Continue latanaprost at bedtime/.test(await box.inputValue()) && await wrote.count() === 0 && await name.count() === 1, '"Put back" puts back what was heard, and does not ask again');
     await page.screenshot({ path: `${SHOTS}/speech_questions_${isNew ? 'new' : 'old'}.png` }).catch(() => {});
     await name.locator('button:has-text("dorzolamide")').click(); check(/Start dorzolamide three times a day/.test(await box.inputValue()) && await name.count() === 0 && await make.isEnabled(), 'one press writes it');
+
+    // ---- 6. the same name twice: one written by the page, one dictated correctly
+    await box.fill(''); await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await mic.click(); await page.waitForTimeout(200); await answer('Stop lattanoprost right eye. Continue latanoprost left eye.', []); await wrote.waitFor();
+    check(/^Stop latanoprost right eye\. Continue latanoprost left eye\.$/.test(await box.inputValue()), 'written from the chart');
+    await wrote.locator('button').click(); check(await box.inputValue() === 'Stop lattanoprost right eye. Continue latanoprost left eye.', '"Put back" hits the place that was written: ' + await box.inputValue());
+
+    // ---- 4a. never loads: eight seconds spoken meanwhile are marked, with their sound. 4b. never answers although somebody keeps speaking
+    await box.fill('Lens clear both eyes.'); await page.evaluate(() => { window.__node = null; }); await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(8, 0.2)); await page.waitForTimeout(700);
+    await page.evaluate(() => window.__ears.onmessage({ data: { type: 'error', message: 'could not load the speech model: fetch failed' } })); await ask.first().waitFor();
+    check(/^Lens clear both eyes\. \[words missing/.test(await box.inputValue()) && await make.isDisabled() && await ask.first().locator('button:has-text("Play")').count() === 1, 'the model never loads: what was said is marked and can be listened to');
+    while (await ask.count()) await ask.first().locator('button:has-text("Nothing missing")').click();
+    await speak(); const t0 = Date.now(); while (Date.now() - t0 < 9000 && await page.evaluate(() => window.__micOn())) { await page.evaluate(() => { window.__sound(4.2, 0.2); window.__sound(1.4, 0); }); await page.waitForTimeout(400); }
+    check(Date.now() - t0 < 8000 && await page.getByText('does not answer').count() > 0 && await ask.count() > 1 && await make.isDisabled(), 'an engine that never answers is noticed while the physician keeps speaking; every piece is marked: ' + await ask.count());
+    while (await ask.count()) await ask.first().locator('button:has-text("Nothing missing")').click();
+    check(await box.inputValue() === 'Lens clear both eyes.', 'all answered');
 
     // ---- 1b. "make the note" pressed while speaking: a question that comes with the last words stops it
     await box.fill('Lens clear both eyes. Macula flat both eyes. Assessment: healthy eyes. Plan: return in one year.'); await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await page.waitForTimeout(400); await make.click(); await page.waitForTimeout(200);
     await answer('Pressure is fine.', [{ at: 17, from: 1.5, to: 3 }]); await ask.waitFor(); await page.waitForTimeout(800);
     check((await drafts()).length === 0 && await make.isDisabled(), 'pressed while speaking: no note is made of words with a gap');
     await ask.locator('button:has-text("Nothing missing")').click(); check(!/missing/.test(await box.inputValue()), 'nothing was missing: the mark is gone');
+    if (isNew) {   // ---- 7.
+      const good = await box.inputValue(); await page.route('**/process*', (route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":{"scribe_error":"x","message":"not now","retryable":true}}' }));
+      await make.click(); const again = page.locator('[data-testid=gen-failed] button'); await again.waitFor(); await box.fill(good + ' [words missing 09:04:07 Macula'); 
+      check(await ask.count() === 1 && await again.isDisabled(), 'making the note failed: "Try again" is no way past a question, also not with half a mark'); await box.fill(good); await page.unroute('**/process*');
+    }
+    const refused = await fetch(`${WEB}/api/encounters/${E}/process`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + prov }, body: JSON.stringify({ transcript: 'Lens clear. [words missing 09:04:07]' }) });
+    check(refused.status === 422, 'the server makes no note of it either');
     await make.click(); for (let i = 0; i < 40 && !(await drafts()).length; i++) await page.waitForTimeout(250);
     check((await drafts()).length === 1 && !/words missing/.test((await drafts())[0].transcript), 'then the note is made');
 

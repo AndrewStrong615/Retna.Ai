@@ -17,6 +17,13 @@ export function speechLevel(history: number[]): number {
   return Math.max(0.0015, Math.min(Math.max(floor * 3, top * 0.08), floor + 0.22 * (top - floor)));
 }
 
+/** A lower limit for one question only: may somebody have spoken here, away from the microphone or in a low voice? Two seconds of that without words are told (hear.ts). */
+export function faintLevel(history: number[]): number {
+  const limit = speechLevel(history); if (!history.length) return limit;
+  const s = [...history].sort((a, b) => a - b), floor = s[Math.floor(s.length * 0.08)], top = s[Math.floor(s.length * 0.92)];
+  return Math.min(limit, Math.max(0.0015, floor * 2.2, top * 0.02));
+}
+
 export const spoken = (lv: number[], limit: number, from = 0, to = lv.length) => { let n = 0; for (let i = Math.max(0, from); i < Math.min(lv.length, to); i++) if (lv[i] > limit) n++; return n / FPS; };
 
 /** The quietest moment between two frames: within the quietest 0.2 s. */
@@ -43,6 +50,12 @@ export function cutAt(lv: number[], limit: number): number {
   }
   return best || (secs >= 27 ? quietest(lv, 12 * FPS, lv.length - FPS) : 0);
 }
+
+/** Nobody spoke in this piece. A second of low speech is somebody away from the microphone, not nobody. */
+export const nobody = (lv: number[], limit: number, faint: number, low = 1) => spoken(lv, limit) < 0.06 && spoken(lv, faint) < low;
+
+/** cutAt with a voice that has gone low: a pause is where nobody speaks, not even softly. Only when a noisy room leaves none of those, a pause between loud words will do. */
+export const cutNow = (lv: number[], limit: number, faint: number): number => cutAt(lv, faint) || (lv.length >= 14 * FPS ? cutAt(lv, limit) : 0);
 
 /** Length in seconds of the pause around a frame (0 = somebody speaks there). */
 export function pauseAt(lv: number[], limit: number, frame: number): number {

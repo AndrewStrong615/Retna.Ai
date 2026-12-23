@@ -1013,6 +1013,8 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     provisional=true (while the physician is still talking): the draft is returned for display only, marked
     provisional, and nothing is stored, so it can never be signed. Otherwise it is stored as a note version with the
     original dictation; no clinical field changes until /sign."""
+    if re.search(r"words missing \d\d:\d\d:\d\d", body.transcript, re.I):   # the page's mark for speech without words (web/lib/speech/open.ts)
+        raise HTTPException(422, "some dictated words were not written down: type them in, or say that nothing is missing, then make the note")
     e = _own_open_encounter(conn, encounter_id, user, lock=False)   # no lock across the (slow) AI call: see below
     audit.read(conn, "patients", [e], "patient_id")   # name/DOB read to mask them
     f = conn.execute("SELECT va_sc_od, va_sc_os, va_cc_od, va_cc_os, iop_od, iop_os FROM clinical_findings "

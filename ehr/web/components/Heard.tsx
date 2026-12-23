@@ -2,13 +2,13 @@
 // Under the dictated text: what needs a decision before a note is made of it (lib/speech/open.ts), one row each, and the names that were written from the
 // patient's chart although something else was heard, with a way back. Nothing to say = nothing on the page. Used by both visit screens.
 import { useRef } from "react";
-import { put, type Question } from "@/lib/speech/open";
+import { placeOf, put, type Question } from "@/lib/speech/open";
 import type { useDictation } from "@/lib/useDictation";
 
 type Dict = ReturnType<typeof useDictation>;
 export function Heard({ dict, text, from = 0, setText, box, off }: { dict: Dict; text: string; from?: number; setText: (t: string) => void; box: () => HTMLTextAreaElement | null; off?: boolean }) {
   const sound = useRef<AudioContext | null>(null);
-  const open = dict.asks(text, from), wrote = dict.wrote.filter((w) => text.slice(from).includes(w.name));
+  const open = dict.asks(text, from), wrote = dict.wrote.map((w) => ({ w, at: placeOf(text, w) })).filter(({ w, at }) => at !== null && (at < 0 ? text.slice(from).includes(w.name) : at >= from));
   if (!open.length && !wrote.length) return null;
   const play = (audio: Float32Array) => {
     void sound.current?.close(); const ctx = (sound.current = new AudioContext()), b = ctx.createBuffer(1, audio.length, 16000), s = ctx.createBufferSource();
@@ -18,15 +18,16 @@ export function Heard({ dict, text, from = 0, setText, box, off }: { dict: Dict;
   return (
     <ul className="heard" data-testid="heard">
       {open.map((q) => q.kind === "missing"
-        ? <li key={q.time} className="ask" role="alert" data-testid="heard-missing"><span><b>Some words were not written down</b> ({q.time})</span>
+        ? <li key={"m" + q.start} className="ask" role="alert" data-testid="heard-missing"><span><b>Some words were not written down</b> {q.time && ` (${q.time})`}</span>
             {dict.clips[q.time] && <button onClick={() => play(dict.clips[q.time])}>Play</button>}
             <button onClick={() => type(q)} disabled={off}>Type them</button>
             <button onClick={() => setText(put(text, q, ""))} disabled={off}>Nothing missing</button></li>
         : <li key={"n" + q.start} className="ask" data-testid="heard-name"><span>{q.before}<b>“{q.heard}”</b>{q.after}: which drug?</span>
             {q.options.map((o) => <button key={o} onClick={() => setText(put(text, q, o))} disabled={off}>{o}</button>)}
             <button onClick={() => dict.keep(q.heard)} disabled={off}>Leave as it is</button></li>)}
-      {wrote.map((w, i) => <li key={"w" + i} data-testid="heard-wrote"><span>Wrote <b>{w.name}</b> (on the chart), heard “{w.heard}”</span>
-        <button onClick={() => { const at = text.lastIndexOf(w.name); dict.keep(w.heard, w); setText(put(text, { start: at, end: at + w.name.length }, w.heard)); }} disabled={off}>Put back</button></li>)}
+      {wrote.map(({ w, at }, i) => <li key={"w" + i} data-testid="heard-wrote"><span>Wrote <b>{w.name}</b> (on the chart), heard “{w.heard}”</span>
+        {at! >= 0 ? <button onClick={() => { dict.keep(w.heard, w); setText(put(text, { start: at!, end: at! + w.name.length }, w.heard)); }} disabled={off}>Put back</button>
+          : <span className="muted small">If that is wrong, change it in the text.</span>}</li>)}
     </ul>
   );
 }

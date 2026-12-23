@@ -1,6 +1,6 @@
 // Speech-to-text that runs entirely in the browser (WebAssembly); audio never leaves the device. The model and the engine come from this app itself
 // (public/speech/, put there by speech_files.mjs); only the public demo takes them from their public home.
-// In: { id, audio?, prompt?, limit?, final? }. Out: loading / ready / text { id, text, lost } / error. `lost` = speech that got no words (lib/speech/hear.ts).
+// In: { id, audio?, prompt?, limit?, faint?, final? }. Out: loading / ready / busy (still at it) / text { id, text, lost, doubt } / error. `lost` = speech that got no words (lib/speech/hear.ts).
 import * as lib from "@huggingface/transformers";
 import { RATE, levels, speechLevel } from "./speech/cut";
 import { load } from "./speech/engine";
@@ -17,14 +17,14 @@ let model: Promise<Decode> | null = null;
 const getModel = () => model ??= load(lib, { device: "wasm", progress_callback: (p: any) => { if (p.status === "progress") self.postMessage({ type: "loading", progress: p.progress }); } })
   .then((m) => { self.postMessage({ type: "ready", device: "wasm" }); return m; }, (e) => { model = null; throw new Error(`could not load the speech model: ${e?.message ?? e}`); });
 
-type Ask = { id: number; audio?: Float32Array; prompt?: string; limit?: number; final?: boolean };
+type Ask = { id: number; audio?: Float32Array; prompt?: string; limit?: number; faint?: number; final?: boolean };
 self.onmessage = async ({ data }: MessageEvent<Ask>) => {
   try {
-    const decode = await getModel();
+    const engine = await getModel(), decode: Decode = async (a, p) => { const r = await engine(a, p); self.postMessage({ type: "busy" }); return r; };
     if (!data.audio) return; // warm-up message
     let audio = data.audio;
     if (audio.length < RATE / 2) { audio = new Float32Array(RATE / 2); audio.set(data.audio); }   // one short word: lengthened with silence
-    const { text, lost } = await hear(decode, audio, data.prompt ?? "", data.limit ?? speechLevel(levels(audio)), data.final !== false);
-    self.postMessage({ type: "text", id: data.id, text, lost });
+    const { text, lost, doubt } = await hear(decode, audio, data.prompt ?? "", data.limit ?? speechLevel(levels(audio)), data.final !== false, data.faint);
+    self.postMessage({ type: "text", id: data.id, text, lost, doubt });
   } catch (err: any) { self.postMessage({ type: "error", message: String(err?.message ?? err) }); }
 };
