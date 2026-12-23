@@ -4,7 +4,7 @@
 // 2. lib/encounter/model.ts addDictated: an eye is filled in only when the words name exactly one.
 import assert from "node:assert/strict";
 import { WhisperTranscriber } from "../lib/ambient/transcriber.ts";
-import { addDictated, addLabel, dropDiagnosis, newerChart } from "../lib/encounter/model.ts";
+import { addDictated, addLabel, addWays, dropDiagnosis, newerChart, planEnough } from "../lib/encounter/model.ts";
 
 let mic, tick, worker, answer = () => "";
 globalThis.window = { setInterval: (f) => { tick = f; return 1; } };
@@ -77,8 +77,8 @@ const tests = {
       message: 'Oct: an order was dictated ("OCT of the right eye." and "OCT of the left eye.") but is not in the draft' }).orders;
     const missing = addDictated({ findings: {}, orders: [], follow_up: null }, { kind: "uncertain", field: "orders[oct]", code: "not_in_draft",
       message: 'Oct: an order for the left eye was dictated ("Order OCT OD. Also OS.") but is not in the draft' }).orders;
-    assert.deepEqual(missing.map((o) => [o.title, o.eye]), [["Order OCT OD. Also OS.", "OS"]]);
-    assert.deepEqual(two.map((o) => [o.title, o.eye]), [["OCT of the right eye.", "OD"], ["OCT of the left eye.", "OS"]]);
+    assert.deepEqual(missing.map((o) => [o.title, o.eye]), [["Order OCT OD. Also OS", "OS"]]);
+    assert.deepEqual(two.map((o) => [o.title, o.eye]), [["OCT of the right eye", "OD"], ["OCT of the left eye", "OS"]]);
   },
   "a lost prescription becomes a prescription line; a stopped or switched one stays words in the plan"() {
     const item = (said, what = "a prescription") => [{ findings: { plan_text: "Observe." }, orders: [], medications: [], follow_up: null },
@@ -95,6 +95,67 @@ const tests = {
     for (const x of [add('"Stop timolol."', "a stopped medication"), add('"Switch timolol to brimonidine twice a day."', "a medication")]) {
       assert.equal(x.medications.length, 0); assert.match(x.findings.plan_text, /^Observe; .*timolol/);
     }
+  },
+  "a treatment the draft missed: done today or still to be done, each button says exactly what it files"() {
+    const note = (over = {}) => ({ findings: { plan_text: "" }, orders: [], medications: [], follow_up: null, billing: { visit_code: {}, procedures: [], diagnostics: [], icd10_codes: [] }, ...over });
+    const it = (said, name = "intravitreal injection") => ({ kind: "uncertain", field: `procedures[${name}]`, code: "not_in_draft", message: `X: a procedure was dictated (${said}) but is not in the draft` });
+    const labels = (said, name, n = note()) => addWays(n, it(`"${said}"`, name)).map((w) => w.label);
+    const DONE = "Intravitreal injection done today, right eye", LATER = "To be done: order, right eye";
+    // what each press files, and nothing else
+    const [done, later] = addWays(note(), it('"Plan: Avastin right eye today."'));
+    assert.deepEqual([done.label, later.label], [DONE, LATER]);
+    assert.deepEqual(done.note, note({ billing: { ...note().billing, procedures: [{ code: "67028", description: "Intravitreal injection", modifiers: ["RT"] }] } }));
+    assert.deepEqual(later.note, note({ orders: [{ kind: "procedure", title: "Avastin right eye today", eye: "OD" }] }));
+    // the words only decide which one stands first: both are always there
+    for (const said of ["Avastin injected right eye.", "Eylea OD today, return 4 weeks.", "Plan, Avastin OD today, schedule a visual field.", "Eylea given in the right eye today."]) assert.deepEqual(labels(said), [DONE, LATER], said);
+    for (const said of ["Plan: Avastin right eye.", "Avastin right eye next week.", "Will inject the right eye.", "OCT done today, Avastin right eye next week."]) assert.deepEqual(labels(said), [LATER, DONE], said);
+    // "done" stands first only when nothing in its own part of the sentence is unknown and nothing around it speaks against it
+    const first = (said, name, t) => { const [w] = addWays(note(), it(`"${said}"`, name), t); return /^To be/.test(w.label) ? "later" : "done"; };
+    for (const [said, name] of [["Avastin right eye today."], ["Injection given right eye."], ["Eylea 2 mg injected right eye today, lid speculum placed, betadine, tolerated well."], ["YAG capsulotomy performed right eye today.", "YAG capsulotomy"], ["Cataract surgery right eye done today.", "cataract surgery"]]) assert.equal(first(said, name), "done", said);
+    for (const [said, after] of [["Eylea today right eye, but she has a stye, so next week instead."], ["Eylea injection today right eye, blood pressure too high, will reschedule."], ["Eylea OD today, needle phobia, observed instead."], ["Eylea today right eye, consent pending."], ["Eylea today right eye.", " Patient declined."],
+      ["Eylea injection today right eye.", " We did not do it because of the stye."], ["Eylea injection right eye today.", " Rescheduled because of blepharitis."], ["Eylea injected right eye, doing well today."], ["Avastin given right eye, returns today with less fluid."], ["Interval history: Avastin given left eye."]])
+      assert.equal(first(said, undefined, "Wet AMD. " + said + (after ?? "")), "later", said);
+    for (const [said, name] of [["Consent signed today for cataract surgery right eye.", "cataract surgery"], ["Discussed cataract surgery left eye today, she wants to proceed.", "cataract surgery"], ["Cataract surgery right eye done yesterday, vision 20/40 today.", "cataract surgery"],
+      ["Biometry done today for cataract surgery left eye.", "cataract surgery"], ["YAG capsulotomy left eye approved today by insurance.", "YAG capsulotomy"], ["Focal laser discussed today right eye.", "laser photocoagulation"], ["Holding Eylea today right eye because the macula is dry."],
+      ["Avastin today cancelled because of the conjunctivitis right eye."], ["Dr. Lee injected Avastin right eye last Friday, today no pain."], ["Eylea right eye: today she is at week 8, macula dry, observe."], ["Avastin right eye."], ["We will inject the right eye today."]]) assert.equal(first(said, name), "later", said);
+    // an eye corrected in the next sentence, or a patient who left, is no eye
+    for (const [said, after, want] of [["Eylea in the right eye today.", " Correction, left eye. Return in 6 weeks.", "eye to choose"], ["Eylea in the right eye today.", " Oops, the left eye.", "eye to choose"], ["Eylea in the right eye today.", " Left.", "eye to choose"],
+      ["Eylea in the right eye today.", " That should be left eye.", "eye to choose"], ["Eylea in the right eye today.", " Tolerated well. Sorry, left eye.", "eye to choose"], ["Eylea in the right eye today.", " I said right, it was left.", "eye to choose"], ["Eylea in the right eye today.", " My mistake, left eye.", "eye to choose"], ["Eylea in the right eye today.", " That was left eye.", "eye to choose"], ...["Wait, left eye.", "Actually, left eye.", "Excuse me, left eye.", "That's left eye.", "It's the left eye.", "No wait, we did the left eye.", "Um, no, left eye today.", "Tolerated well. No wait, left.", "Tolerated well. Left eye, not right.", "I got that backwards, left eye."].map((x) => ["Eylea in the right eye today.", " " + x, "eye to choose"]),
+      ["Eylea in both eyes today.", " Only the right eye.", "eye to choose"], ["Eylea in the right eye today.", " Left eye cornea clear.", "right eye"], ["Eylea in the right eye today.", " The left, not the right.", "eye to choose"],
+      ["Eylea in the right eye today.", " Left eye stable.", "right eye"], ["Eylea in the right eye today.", " Observe left eye.", "right eye"], ["Eylea in the right eye today.", " Left eye is stable and dry, no treatment needed there.", "right eye"], ["Eylea given today, patient left in good condition.", "", "eye to choose"], ["Eylea right eye today, she left with her daughter.", "", "right eye"]])
+      assert.equal(addWays(note(), it(`"${said}"`), "Wet AMD. " + said + after)[0].label, "Intravitreal injection done today, " + want, said + after);
+    // the code: the drug wins over the lid speculum and the numbing, a retinal tear is no focal laser, "YAG" is not always a capsulotomy
+    const what = (said, name) => addWays(note(), it(`"${said}"`, name)).map((w) => w.label).find((l) => !/^To be/.test(l)).split(" done today")[0];
+    for (const [said, name, want] of [["Avastin given right eye today after subconjunctival lidocaine.", , "Intravitreal injection"], ["CNV lesion left eye active, Eylea today.", , "Intravitreal injection"], ["Avastin injected into the subconjunctival space right eye today.", , "Subconjunctival injection"], ["Focal laser photocoagulation performed left eye today, prior PRP.", "laser photocoagulation", "Focal laser"], ["Intracameral injection of moxifloxacin today.", , "Done today: add to plan text only"], ["Insulin injection this morning.", , "Done today: add to plan text only"],
+      ["Laser retinopexy around the focal retinal tear left eye done today.", "laser photocoagulation", "Done today: add to plan text only"], ["YAG peripheral iridotomy right eye done today.", "YAG capsulotomy", "Laser iridotomy (YAG)"], ["YAG laser vitreolysis today.", "YAG capsulotomy", "Done today: add to plan text only"]]) assert.equal(what(said, name), want, said);
+    // no sure eye: none is filled in, the code list asks for it
+    assert.deepEqual(addWays(note(), it('"Avastin today, right eye, sorry, left eye."'))[0], { label: "Intravitreal injection done today, eye to choose", note: note({ billing: { ...note().billing, procedures: [{ code: "67028", description: "Intravitreal injection", modifiers: [] }] } }) });
+    // the item's own name decides what was done, not another treatment in the same sentence
+    assert.equal(labels("Wet AMD OS, prior cataract surgery OU, inject today.")[0], "Intravitreal injection done today, eye to choose");
+    assert.equal(labels("SLT right eye done today.", "selective laser trabeculoplasty")[0], "Laser trabeculoplasty (SLT) done today, right eye");
+    assert.equal(labels("PRP right eye done today.", "laser photocoagulation")[0], "Panretinal laser (PRP) done today, right eye");
+    // nothing we have a code for: the words go into the plan, never a wrong code
+    for (const [said, name] of [["Kenalog injected into the right lower lid today."], ["Laser retinopexy right eye done today.", "laser photocoagulation"], ["Foreign body removed right eye today.", "foreign body removal"]]) assert.deepEqual(labels(said, name), ["Done today: add to plan text only", LATER], said);
+    // a code that stands there already is not filed twice
+    const has = note({ billing: { ...note().billing, procedures: [{ code: "67028", description: "Intravitreal injection", modifiers: ["RT"] }] } });
+    assert.equal(addWays(has, it('"Avastin right eye today."'))[0].note.billing.procedures.length, 1);
+    // one item, two sentences: one eye today, the other later
+    const two = addWays(note(), it('"Avastin right eye today." and "Avastin left eye next week."'))[0];
+    assert.equal(two.label, `${DONE} · To be done: order, left eye`);
+    assert.deepEqual([two.note.billing.procedures.length, two.note.orders.map((o) => o.eye)], [1, ["OS"]]);
+  },
+  "a sentence the plan holds is not written a second time, and an order carries no heading"() {
+    const n = (plan_text) => ({ findings: { plan_text }, orders: [], medications: [], follow_up: null, billing: { procedures: [] } });
+    const stop = { kind: "uncertain", field: "medications[timolol]", code: "not_in_draft", message: 'Timolol: a stopped medication was dictated ("Plan: Stop timolol.") but is not in the draft' };
+    assert.equal(addDictated(n("Observe."), stop).findings.plan_text, "Observe; Stop timolol.");
+    assert.equal(addDictated(n("Stop timolol; return in 3 months."), stop), null); assert.equal(planEnough(n("Stop timolol; return in 3 months."), stop), true);
+    for (const plan of ["", "Do not stop timolol.", "Stop timolol 0.25% only.", "Stop. Timolol.", "Refused\nStop timolol.", "Stop timolol?"]) assert.equal(planEnough(n(plan), stop), false, plan);
+    assert.equal(planEnough(n("Stop timolol 0.5%; tears."), { ...stop, message: stop.message.replace("Plan: Stop timolol.", "Assessment, dry eye, plan, stop timolol 0.5%.") }), true);
+    // what stood in front of a spoken ", plan," is not in the plan
+    for (const said of ["Assessment: glaucoma both eyes. Stop timolol both eyes, plan, visual field and recheck.", "Assessment, glaucoma, stop timolol, plan, visual field and recheck.", "Stop the Cosopt, plan, visual field and recheck."]) assert.equal(planEnough(n("visual field and recheck."), { ...stop, message: stop.message.replace("Plan: Stop timolol.", said) }), false, said);
+    const order = { ...stop, field: "orders[oct]", message: 'Oct: an order was dictated ("Plan: OCT macula both eyes.") but is not in the draft' };
+    assert.deepEqual(addDictated(n("OCT macula both eyes."), order).orders, [{ kind: "imaging", title: "OCT macula both eyes", eye: "OU" }]);
+    assert.equal(planEnough(n("OCT macula both eyes."), order), false);      // an order is work for somebody: the plan alone is not enough
   },
   "a ticked follow-up stays visible when another visit completed it": () => {
     const chart = (...ids) => ({ context: { recalls: ids.map((recall_id) => ({ recall_id })), allergies: [] } }), ids = (e) => e.context.recalls.map((r) => r.recall_id);
