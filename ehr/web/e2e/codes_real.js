@@ -77,6 +77,8 @@ async function apiLogin(seeded) {
       await search.fill('H99.9'); await card.getByText('Not in the list of eye codes').waitFor(); await search.fill('H99.9 Invented thinning, left eye'); await offer('H99.9').click();
       check(/OS/.test(await offer('H99.9').innerText()) && /H99\.9/.test(await chosen()), '2. a code that is not on the list is taken with the name typed after it');
       await offer('H99.9').click();
+      await search.fill('pseudophakia right eye'); await offer('Z96.1').click(); await search.fill('Z96.1'); await search.press('Enter'); await page.waitForTimeout(700);
+      await search.fill('pseudophakia right eye'); await page.waitForTimeout(700); check(await offer('Z96.1').getAttribute('aria-pressed') === 'true', '2. the bare code and Enter leave the eye that is on the note'); await offer('Z96.1').click();
       await page.route('**/api/diagnosis-codes', (r) => r.abort()); await search.fill('chalazion'); await card.getByText('could not be reached').waitFor();
       await search.fill('H99.8 Other thinning, right eye'); await card.getByText('could not be reached').waitFor(); await offer('H99.8').click(); check(/H99\.8/.test(await chosen()), '3. meanwhile a code can be typed with its name'); await offer('H99.8').click(); await search.fill('chalazion'); await card.getByText('could not be reached').waitFor();
       await page.unroute('**/api/diagnosis-codes'); await card.getByText('Try again').click(); await offer('H00.14').waitFor(); check(true, '3. a list that cannot be reached says so and comes back');
