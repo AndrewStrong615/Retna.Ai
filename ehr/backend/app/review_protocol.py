@@ -22,7 +22,7 @@ lists come from signing.py, alerts from cds.alerts. This file only identifies, b
 import hashlib
 import json
 
-from . import scribe, signing
+from . import coverage, said_findings, scribe, signing
 
 EXAM_FIELDS = set(scribe.Exam.model_fields)
 
@@ -90,6 +90,8 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
                       "fingerprint": _h(str(encounter_id), source_version, item_id, content, tech, message),
                       "source_draft_version": source_version, "working_revision": working_revision, "category": category,
                       "actions": actions, "code": codes.get(item_id)})
+        if field == said_findings.FIELD:      # what one press may put into the exam; no part of the fingerprint (it follows from the message)
+            items[-1]["lines"], items[-1]["rest"] = said_findings.lines(coverage.physician_words(masked), findings, said_findings.quoted(message))
     if r0["required"]:
         items.append({"item_id": "required:assessment_text", "kind": "required", "field": "assessment_text",
                       "message": r0["required"][0], "blocking": True, "fingerprint": _h("required", str(encounter_id)),
