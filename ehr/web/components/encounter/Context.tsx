@@ -2,33 +2,43 @@
 // What came before this visit: the last visit and its plan, treatments per eye, and what is still open. Before there is a note it stands in
 // the middle of the page (`wide`), because that is what the physician reads at the door; with a note it moves beside it.
 // Problems, medications and allergies are in the header, once. The whole record is one link away.
+import { Fragment } from "react";
 import { EYE } from "@/components/Shell";
 import { link } from "@/lib/api";
 import { dateWords, dueWords } from "@/lib/time";
 import { byEye, daysBetween, span } from "@/lib/encounter/treatments";
 import { TreatmentHistory } from "@/components/Treatments";
 
+// this and the next are also on the full chart (DoctorChart.tsx)
+export const LastVisit = ({ last, ago }: { last: any; ago: number }) => (
+  <section aria-labelledby="ctx-last" className="last"><h3 id="ctx-last">Last visit<span className="when">{dateWords(last.date_of_service)} · {ago ? `${span(ago)} ago` : "earlier today"}</span></h3>
+    <p className="as">{last.assessment_text || <span className="muted">No assessment on file.</span>}</p>
+    {last.plan_text && <p><b>Plan</b> {last.plan_text}</p>}
+    {(last.amendments ?? []).map((a: any) => <p key={a.at} data-testid="ctx-amended"><b>Amended {dateWords(a.at)}:</b> {a.text}</p>)}
+    {last.provider && <p className="src">{last.provider}</p>}
+  </section>);
+
+export function FollowUps({ recalls, alerts }: { recalls: any[]; alerts: { id: string }[] }) {
+  // one line per reason with its dates: the same follow-up missed twice reads as one thing
+  const due = new Map<string, Map<string, boolean>>();
+  for (const r of recalls) { const why = r.reason || "Follow-up", d = dueWords(r, alerts); due.set(why, (due.get(why) ?? new Map()).set(d.say, d.late)); }
+  return (
+    <section aria-labelledby="ctx-fu" className="line"><h3 id="ctx-fu">Follow-ups</h3>
+      {[...due].map(([why, days]) => <div key={why} className="item">{why} {[...days].map(([say, late]) => <Fragment key={say}><b className={late ? "late" : undefined}>{say}</b> </Fragment>)}</div>)}
+    </section>);
+}
+
 export function Context({ enc, wide, recalls }: { enc: any; wide?: boolean; recalls: boolean }) {
   const ctx = enc.context, last = ctx.previous[0];
   const treated = byEye(ctx.treatments, enc).length > 0, stopped: any[] = ctx.stopped_medications ?? [];
   const ago = last && daysBetween(last.date_of_service, enc.date_of_service);
-  // one line per reason with its dates: the same follow-up missed twice reads as one thing
-  const due = new Map<string, Map<string, boolean>>();
-  for (const r of ctx.recalls) { const why = r.reason || "Follow-up", d = dueWords(r, ctx.alerts); due.set(why, (due.get(why) ?? new Map()).set(d.say, d.late)); }
   const tasks = ctx.open_tasks.filter((t: any) => t.role !== "biller");   // claims are the biller's work, nothing to decide in the room
   return (
     <section className={"ctx" + (wide ? " wide" : "")} aria-label="Before this visit" data-testid="context">
-      {last && <section aria-labelledby="ctx-last" className="last"><h3 id="ctx-last">Last visit<span className="when">{dateWords(last.date_of_service)} · {ago ? `${span(ago)} ago` : "earlier today"}</span></h3>
-        <p className="as">{last.assessment_text || <span className="muted">No assessment on file.</span>}</p>
-        {last.plan_text && <p><b>Plan</b> {last.plan_text}</p>}
-        {(last.amendments ?? []).map((a: any) => <p key={a.at} data-testid="ctx-amended"><b>Amended {dateWords(a.at)}:</b> {a.text}</p>)}
-        <p className="src">{last.provider}</p>
-      </section>}
+      {last && <LastVisit last={last} ago={ago} />}
       {treated && <section aria-labelledby="ctx-tr" data-testid="ctx-treatments"><h3 id="ctx-tr">Treatments</h3><TreatmentHistory rows={ctx.treatments} visit={enc} /></section>}
       {/* once there is a note, "completed by this visit" sits next to its follow-up field (Note.tsx) */}
-      {recalls && ctx.recalls.length > 0 && <section aria-labelledby="ctx-fu" className="line"><h3 id="ctx-fu">Follow-ups</h3>
-        {[...due].map(([why, days]) => <div key={why} className="item">{why} {[...days].map(([say, late]) => <b key={say} className={late ? "late" : undefined}>{say}</b>)}</div>)}
-      </section>}
+      {recalls && ctx.recalls.length > 0 && <FollowUps recalls={ctx.recalls} alerts={ctx.alerts} />}
       {tasks.length > 0 && <section aria-labelledby="ctx-open" className="line"><h3 id="ctx-open">Still open</h3>
         {tasks.map((t: any) => <div key={t.task_id} className="item">{t.title} <span className="src">{t.role} · since {dateWords(t.created_at)}</span></div>)}
       </section>}

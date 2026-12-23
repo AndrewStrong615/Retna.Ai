@@ -94,7 +94,7 @@ export function TreatmentsBox({ pid, rows, onChange, provider }: { pid: string; 
   const send = async (path: string, body: object, then: () => void) => { setErr(""); setBusy(true); try { await api(path, { body }); then(); onChange(); } catch (x) { setErr(errText(x)); } setBusy(false); };
   const off = (t: Given) => { const reason = prompt(`Take "${what(t)}", ${EYE_WORDS[t.eye].toLowerCase()}, ${day(t.done_on)} off the list? It stays on file as a mistake. Why?`); if (reason) send(`/treatments/${t.treatment_id}/remove`, { reason }, () => {}); };
   return (
-    <div className="lists" data-testid="treatments"><datalist id={drugs}>{DRUGS.map((d) => <option key={d} value={d} />)}</datalist><datalist id={names}>{NAMES.map((d) => <option key={d} value={d} />)}</datalist>
+    <fieldset className="lists" data-testid="treatments" disabled={busy} aria-busy={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}><datalist id={drugs}>{DRUGS.map((d) => <option key={d} value={d} />)}</datalist><datalist id={names}>{NAMES.map((d) => <option key={d} value={d} />)}</datalist>
       <div className="row between"><h3>Treatments</h3><button className="link" onClick={() => setAdd(add ? null : { name: "Intravitreal injection", eye: "" })}>{add ? "Cancel" : "Add an earlier one"}</button></div>
       {err && <p className="bad" role="alert">{err}</p>}
       {add && <div className="row" style={{ flexWrap: "wrap", marginBottom: 8 }}>
@@ -103,7 +103,7 @@ export function TreatmentsBox({ pid, rows, onChange, provider }: { pid: string; 
         <input type="date" value={add.done_on ?? ""} aria-label="Date given" onChange={(e) => setAdd({ ...add, done_on: e.target.value })} style={{ width: 150 }} />
         <input list={drugs} value={add.drug ?? ""} placeholder="Drug" aria-label="Drug" onChange={(e) => setAdd({ ...add, drug: e.target.value })} style={{ flex: 2, minWidth: 140 }} />
         <input value={add.note ?? ""} placeholder="Where, how many before" aria-label="Note" onChange={(e) => setAdd({ ...add, note: e.target.value })} style={{ flex: 2, minWidth: 140 }} />
-        <button className="primary" disabled={busy || !add.name.trim() || !add.done_on || !add.eye} onClick={() => send(`/patients/${pid}/treatments`, add, () => setAdd(null))}>Save</button></div>}
+        <button className="primary" disabled={!add.name.trim() || !add.done_on || !add.eye} onClick={() => send(`/patients/${pid}/treatments`, add, () => setAdd(null))}>Save</button></div>}
       {!rows.length && <p className="muted">None recorded. Injections, lasers and surgery of a signed visit appear here by themselves.</p>}
       {rows.map((t) => <div key={t.treatment_id} className={"item" + (t.removed_at ? " struck" : "")}><b>{day(t.done_on)}</b> {EYE(t.eye)} {what(t)}{t.lot && <span className="muted"> lot {t.lot}</span>} {t.note && <span className="muted">{t.note}</span>}
         <span className="src"> {t.source === "signed visit" ? "signed visit" : `entered by ${t.recorded_by_name ?? t.source}`}{t.removed_at && ` · taken off ${day(t.removed_at)}: ${t.removed_reason}`}</span>
@@ -111,7 +111,7 @@ export function TreatmentsBox({ pid, rows, onChange, provider }: { pid: string; 
         {!t.removed_at && (provider || t.source !== "signed visit") && <button className="link" onClick={() => off(t)}>Entered by mistake</button>}
         {fill?.id === t.treatment_id && <div className="row">{!t.drug && <input list={drugs} value={fill.drug} placeholder="Drug" aria-label="Drug given" onChange={(e) => setFill({ ...fill, drug: e.target.value })} />}
           {!t.lot && <input value={fill.lot} placeholder="Lot number" aria-label="Lot number" onChange={(e) => setFill({ ...fill, lot: e.target.value })} />}
-          <button className="primary" disabled={busy || !fill.drug.trim() && !fill.lot.trim()} onClick={() => send(`/treatments/${t.treatment_id}/fill`, { drug: fill.drug || null, lot: fill.lot || null }, () => setFill(null))}>Save</button>
+          <button className="primary" disabled={!fill.drug.trim() && !fill.lot.trim()} onClick={() => send(`/treatments/${t.treatment_id}/fill`, { drug: fill.drug || null, lot: fill.lot || null }, () => setFill(null))}>Save</button>
           <button className="link" onClick={() => setFill(null)}>Cancel</button></div>}</div>)}
-    </div>);
+    </fieldset>);
 }

@@ -29,6 +29,7 @@ def test_a_walk_in_is_filed_and_billed_under_the_clinics_day(env, h, zone):
     eid, _, _, body = new_visit(c, h)
     row = {e["encounter_id"]: e for e in c.get("/encounters", headers=h["provider"]).json()}[eid]
     assert row["date_of_service"] == today
+    assert {c.get(f"/patients/{row['patient_id']}", headers=h[who]).json()["today"] for who in ("provider", "frontdesk")} == {today}   # the chart counts from it
     assert eid not in {e["encounter_id"] for e in c.get("/encounters/unsigned", headers=h["provider"]).json()}
     r = sign(c, h, eid, body)
     assert r.status_code == 200, r.text

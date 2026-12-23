@@ -12,46 +12,50 @@ export const saidNone = (lists: any, list: "allergies" | "medications") => (list
 export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, onTyping }: { pid: string; lists: Lists; onChange: () => void; edit?: boolean; canStop?: boolean; onTyping?: (unsaved: boolean) => void }) {
   const [add, setAdd] = useState<"" | "allergies" | "medications" | "problems">("");
   const [v, setV] = useState<Record<string, string>>({});
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
   const typing = !!add && !!(v.a?.trim() || v.b?.trim());
   useEffect(() => onTyping?.(typing), [typing]);
-  async function save() {
-    setErr("");
+  async function send(path: string, body: object, then?: () => void) {
+    setErr(""); setBusy(true);
+    try { await api(path, { body }); then?.(); onChange(); } catch (x) { setErr(errText(x)); }
+    setBusy(false);
+  }
+  function save() {
     const body = add === "allergies" ? { substance: v.a, reaction: v.b || undefined }
       : add === "medications" ? { name: v.a, sig: v.b || undefined, eye: v.eye || "NA" }
       : { description: v.a, code: v.b ? v.b.toUpperCase() : undefined, eye: v.eye || "NA" };
-    try { await api(`/patients/${pid}/${add}`, { body }); setAdd(""); setV({}); onChange(); } catch (x) { setErr(errText(x)); }
+    void send(`/patients/${pid}/${add}`, body, () => { setAdd(""); setV({}); });
   }
-  async function stop(m: any) {
+  function stop(m: any) {
     const reason = prompt(`${m.name}${m.eye && m.eye !== "NA" ? ` ${m.eye}` : ""} comes off the list. Why? (for example: finished, burns and the patient quit, never took it)`);
-    if (!reason) return;
-    try { await api(`/medications/${m.med_id}/stop`, { body: { reason } }); setErr(""); onChange(); } catch (x) { setErr(errText(x)); }
+    if (reason) void send(`/medications/${m.med_id}/stop`, { reason });
   }
-  async function off(a: any) {
+  function off(a: any) {
     const reason = prompt(`Take the allergy to ${a.substance} off the list? Prescriptions will no longer be checked against it. Why was it wrong?`);
-    if (!reason) return;
-    try { await api(`/allergies/${a.allergy_id}/remove`, { body: { reason } }); setErr(""); onChange(); } catch (x) { setErr(errText(x)); }
+    if (reason) void send(`/allergies/${a.allergy_id}/remove`, { reason });
   }
-  async function end(p: any, outcome: "resolved" | "mistake") {
+  function end(p: any, outcome: "resolved" | "mistake") {
     const before = (lists.problems ?? []).filter((x) => x.replaced_by === p.problem_id).map((x) => x.description).join(", ");   // the server puts these back
     const reason = prompt(outcome === "resolved" ? `${p.description} is resolved? How is it known? (for example: cataract removed 12 March)` : `${p.description} was entered by mistake? Prescriptions will no longer be checked against it.${before ? ` "${before}" goes back on the list.` : ""} Why was it wrong?`);
-    if (!reason) return;
-    try { await api(`/problems/${p.problem_id}/end`, { body: { outcome, reason } }); setErr(""); onChange(); } catch (x) { setErr(errText(x)); }
+    if (reason) void send(`/problems/${p.problem_id}/end`, { outcome, reason });
   }
-  async function asked(list: "allergies" | "medications", shown: string[]) {
-    setErr("");
-    try { await api(`/patients/${pid}/asked`, { body: { list, shown } }); onChange(); } catch (x) { setErr(errText(x)); }
-  }
+  const asked = (list: "allergies" | "medications", shown: string[]) => void send(`/patients/${pid}/asked`, { list, shown });
   // under each list: when it was last gone through with the patient, and the button that records it
   const review = (list: "allergies" | "medications", shown: string[], none: string) => {
     const a = lists.asked?.[list], known = shown.length ? (a?.holds ? a : null) : saidNone(lists, list);
     return <div className="row between">
-      <span className="muted">{shown.length ? (known ? `Checked with the patient ${a.asked_on} (${a.by}).` : a ? "Changed since it was last checked with the patient." : "Not checked with the patient yet.")
+      <span className={edit || shown.length || known ? "muted" : "warn"}>{shown.length ? (known ? `Checked with the patient ${a.asked_on} (${a.by}).` : a ? "Changed since it was last checked with the patient." : "Not checked with the patient yet.")
         : known ? `${none}: asked ${a.asked_on} (${a.by}).` : a?.mentioned ? "None recorded, but a note since speaks of an allergy: read it and ask the patient." : "None recorded: ask the patient."}</span>
       {edit && !known?.today && add !== list && <button className="mini" onClick={() => asked(list, shown)}>{shown.length ? "Checked with the patient" : `Patient says: ${none.toLowerCase()}`}</button>}
     </div>;
   };
-  const src = (r: any) => <span className="src">{r.source} · {day(r.recorded_at)}</span>;
+  // edit={false}: to read. Where an entry came from and what is over wait behind Edit or one line
+  const over = (list: any[], word: (over: any[]) => string, row: (x: any) => React.ReactNode) => edit ? list.map(row) : <>{list.filter((x) => x.status === "active").map(row)}
+    {list.some((x) => x.status !== "active") && <details><summary>{word(list.filter((x) => x.status !== "active"))}</summary>{list.filter((x) => x.status !== "active").map(row)}</details>}</>;
+  // a drug that was only changed is still being taken: it is not named among the stopped ones
+  const gone = (l: any[]) => { const off = l.filter((m) => !m.replaced_by), n = l.length - off.length;
+    return [off.length && `Stopped: ${off.map((m) => m.name + (["OD", "OS", "OU"].includes(m.eye) ? ` ${m.eye}` : "")).join(", ")}`, n && `${n} changed`].filter(Boolean).join(" · "); };
+  const src = (r: any) => edit && <span className="src">{r.source} · {day(r.recorded_at)}</span>;
   const head = (k: typeof add, label: string) => (
     <div className="row between"><h3>{label}</h3>{edit && <button className="link" onClick={() => (setAdd(add === k ? "" : k), setV({}))}>{add === k ? "Cancel" : "Add"}</button>}</div>
   );
@@ -64,8 +68,8 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
       <button className="primary" disabled={!v.a} onClick={save}>Save</button>
     </div>
   );
-  return (
-    <div className="lists">
+  return (   // one save at a time, and nothing can be typed into a form that is being saved
+    <fieldset className="lists" disabled={busy} aria-busy={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       {err && <p className="bad">{err}</p>}
       <section>
         {head("allergies", "Allergies")}
@@ -77,7 +81,7 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
       <section>
         {head("medications", "Medications")}
         {add === "medications" && form("Medication", "Directions (sig)", true)}
-        {lists.medications.map((m) => (
+        {over(lists.medications, gone, (m) => (
             <div key={m.med_id} className={"item" + (m.status === "stopped" ? " struck" : "")}>
               <b>{m.name}</b> {EYE(m.eye)} {m.sig} {src(m)}
               {m.status === "stopped" && <span className="src"> · {m.replaced_by ? "changed" : "stopped"} {day(m.stopped_at)}{!m.replaced_by && m.stopped_reason ? `: ${m.stopped_reason}` : ""}</span>}
@@ -90,10 +94,10 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
         {head("problems", "Problems / diagnoses")}
         {add === "problems" && form("Problem", "ICD-10 (optional)", true)}
         {lists.problems.length === 0 ? <p className="muted">None recorded.</p> :
-          lists.problems.map((p) => <div key={p.problem_id} className={"item" + (p.status === "active" ? "" : " struck")}>{p.description} {EYE(p.eye)} <span className="muted">{p.code}</span> {src(p)}
+          over(lists.problems, (l) => `${l.length} ended`, (p) => <div key={p.problem_id} className={"item" + (p.status === "active" ? "" : " struck")}>{p.description} {EYE(p.eye)} <span className="muted">{p.code}</span> {src(p)}
             {p.status !== "active" && <span className="src"> · {({ resolved: "resolved", mistake: "entered by mistake", replaced: "replaced" } as Record<string, string>)[p.status]}{p.ended_at ? ` ${day(p.ended_at)}: ${p.ended_reason}` : ""}</span>}
             {edit && canStop && p.status === "active" && <><button className="link" onClick={() => end(p, "resolved")}>Resolved</button><button className="link" onClick={() => end(p, "mistake")}>Entered by mistake</button></>}</div>)}
       </section>}
-    </div>
+    </fieldset>
   );
 }
