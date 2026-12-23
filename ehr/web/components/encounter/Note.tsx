@@ -194,11 +194,11 @@ export function NoteReview({ w, add }: { w: E; add: Adding }) {
 }
 
 // Does the field hold what was said? Its words, without the structure and the eye in front ("Macular right eye intermediate drusen" / "intermediate drusen, no fluid").
-const held = (field: string, said: string) => { const f = field.toLowerCase(), w = said.toLowerCase().split(/[\s,;]+/).filter(Boolean); return !!f && w.length > 1 && f.includes(w.at(-1)!) && w.slice(-2).every((x) => f.includes(x)); };
+const held = (name: string, field: string, said: string) => { const f = field.toLowerCase(), w = said.toLowerCase().split(/[\s,;]+/).filter(Boolean); return !!f && (w.every((x) => name.split("_").includes(x)) || w.length > 1 && f.includes(w.at(-1)!) && w.slice(-2).every((x) => f.includes(x))); };
 // What the server noticed and does not ask about. Words dictated and filed nowhere are left out here only when a question above quotes them already, or when their exam field holds them since.
 const unasked = (soft: { field: string | null; message: string }[], rows: { message: string }[], put: (k: string) => string) => [...new Set(soft.flatMap((i) => {
   const said = i.message.match(/dictated \("(.+)"\) but not in the note$/)?.[1];
-  return said && i.field && held(put(i.field), said) ? [] : !said ? i.message.replace(/^[a-z]+(?:_[a-z]+)+: /, "") : rows.some((r) => r.message.includes(said)) ? [] : `Also dictated, not in the note: “${said}”`;
+  return said && i.field && held(i.field, put(i.field), said) ? [] : !said ? i.message.replace(/^[a-z]+(?:_[a-z]+)+: /, "") : rows.some((r) => r.message.includes(said)) ? [] : `Also dictated, not in the note: “${said}”`;
 }))];
 
 // Findings that were dictated and are not in the note, as the server understood them: structure, eye and words exactly as one press files them. A line whose

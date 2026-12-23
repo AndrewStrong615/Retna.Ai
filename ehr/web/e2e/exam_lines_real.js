@@ -94,6 +94,7 @@ async function apiLogin(seeded) {
       check(await page.evaluate(() => !/^f-/.test(document.activeElement?.id ?? '')), 'the cursor stands in no field while the eye is not known');
       for (const e of ['od', 'os']) { await field('optic_nerve_' + e).fill('0.3, pink and sharp'); await field('optic_nerve_' + e).blur(); }
       await steady().catch(() => {}); await shot('after');
+      check(!/“Optic nerve”/.test((await t('unasked').allInnerTexts()).join(' ')), 'a structure that is filled in is not called missing');
       if (await card.count()) await card.getByTestId('confirm-item').click();
       await page.waitForFunction(() => !document.querySelector('[data-testid=review-item][data-open=true]')); await open(); await t('note').waitFor();
       check(await val('macula_od') === 'intermediate drusen, no fluid' && await val('conjunctiva_os') === 'Pterygium nasal', 'opened again: the same');
