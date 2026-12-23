@@ -599,7 +599,7 @@ def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role
     _not_closed(conn.execute("SELECT status FROM encounters WHERE encounter_id = %s FOR UPDATE", (encounter_id,)).fetchone())
     ai_row, row = latest()                                               # again under the lock
     old = ai_row["content"]
-    ai = scribe.ScribeResult(**{k: old[k] for k in scribe.ScribeResult.model_fields if k in old})
+    ai = scribe.ScribeResult(**{k: old[k] for k in scribe.ScribeResult.model_fields if k in old}).mask_again(masked)
     new_ai, mine, came = merge(ai, pd.DraftContent(**row["content"]), more, earlier=earlier, added=said, whole=masked(whole), baseline=baseline, before=old.get("added") or {}, on_file=on_file,
                               answered=_answered(pd.review_state(conn, e, ai_row, row["content"], row["review_decisions"], row["revision"])))
     new_ai._served_by = more._served_by

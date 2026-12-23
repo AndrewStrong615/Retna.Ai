@@ -46,12 +46,15 @@ def find(env, h, q, role="frontdesk"):
 
 @pytest.mark.parametrize("q", ["Grace Okafor", "okafor grace", "Grace", "OKAF", "kafor", "Okafor, Grace", "okafor,gr", "01/22/1960", "1/22/1960", "1-22-1960", "1/22/60", "1.22.1960",
                                "01221960", "1960-01-22", "22/1/1960", "214-555-0112", "(214) 555-0112", "2145550112", "+1 214 555 0112", "1-214-555-0112", "0112", "5550112",
-                               "okafor 1/22/1960", "Grace 0112", "1960-01-22 grace okafor"])
+                               "okafor 1/22/1960", "Grace 0112", "1960-01-22 grace okafor",
+                               "Mrs. Okafor", "Dr Okafor", "Grace M. Okafor", "Okafor Jr", "Jan 22 1960", "January 22nd, 1960", "22 Jan 1960", "1 22 1960", "DOB 1/22/1960", "(Okafor)", "Okafor/Grace",
+                               "Okafor.Grace", "Okafor\u200b", "214-555-0112 ext 12", "2145550112 x9", "graceokafor", "Okafor 1", "２１４５５５０１１２"])
 def test_grace_is_found(env, h, grace, q):
     assert grace["patient_id"] in [r["patient_id"] for r in find(env, h, q)], q
 
 
-@pytest.mark.parametrize("q", ["Grace Smithers", "01/23/1960", "13/45/1960", "1999-99-99", "214-555-0113", "1/22/1961", "okafor 1/22/1961", "4", "?", "%", "_", "\\", "Gr_ce", "Okafor 9999"])
+@pytest.mark.parametrize("q", ["Grace Smithers", "01/23/1960", "13/45/1960", "1999-99-99", "214-555-0113", "1/22/1961", "okafor 1/22/1961", "4", "?", "%", "_", "\\", "Gr_ce", "Okafor 9999", "ʼ", "Mrs", "12", "Jan 23 1960", "1 23 1960",
+                               "Grace M. Smithers", "Al"])
 def test_and_nobody_else(env, h, grace, q):
     assert find(env, h, q) == [], q
 
@@ -66,6 +69,24 @@ def test_accents_apostrophes_and_order(env, h):
         assert ids(q) == [a["patient_id"]], q
     assert ids("obrien") == [b["patient_id"], c["patient_id"], a["patient_id"]] or ids("obrien")[0] == b["patient_id"]     # names that begin so come first
     assert ids("सीता") == [d["patient_id"]] and ids("सती") == []
+
+
+def test_short_forms_numbers_and_seven_digits(env, h):
+    new = lambda **b: register(env, h, confirm=True, **b)["patient_id"]      # noqa: E731
+    robert = new(first_name="Robert", last_name="Tabbert Jr.", dob="1950-05-05", phone="555-7788")
+    one, two = (new(first_name=f"Baby Boy {n}", last_name="Garzon", dob="2026-12-01") for n in (1, 2))
+    ming, min_jun = new(first_name="小明", last_name="王", dob="1980-08-08"), new(first_name="Min-jun", last_name="Kimm", dob="1990-09-09")
+    ids = lambda q: [r["patient_id"] for r in find(env, h, q)]      # noqa: E731
+    for q in ("Bob Tabbert", "tabbert jr", "Robert Tabbert Sr", "972-555-7788", "555-7788"):
+        assert ids(q) == [robert], q
+    assert ids("Baby Boy 1 Garzon") == [one, two] and ids("garzon baby boy 2") == [two, one]          # the number says who stands first
+    assert ids("王小明") == ids("小明王") == [ming] and ids("minjun kimm") == ids("Kimm Min Jun") == [min_jun]
+
+
+def test_names_are_compared_the_same_way_here_and_in_the_database(env):
+    with owner(env) as c:
+        for n in ("José Ángel", "Núñez-O’Brien", "St. John", "Łukasz", "Weiß", "Ægir", "Øystein", "İpek", "सीता", "Nguyễn Văn Hoà", "O'Neil, Jr.", "\ttab", "王", "Петров"):
+            assert patients.plain(n) == c.execute("SELECT plain_name(%s)", (n,)).fetchone()[0], n
 
 
 def test_what_a_row_shows(env, h, grace):
@@ -99,6 +120,43 @@ def test_a_near_match_is_asked_about(env, h, grace, b, why):
     [m] = [r for r in d if r["patient_id"] == grace["patient_id"]]
     assert why in m["why"], m["why"]
     assert m["dob"] == "1960-01-22" and m["phone"]
+
+
+SAME = """Grace M|Okafor|1960-02-23 = Grace|Okafor|1960-01-22; Mrs. Grace|Okafor|1960-01-21 = Grace|Okafor|1960-01-22; Robert|Smith Jr.|1950-05-15 = Robert|Smith|1950-05-05
+Bob J|Smith|1950-05-06 = Robert|Smith|1950-05-05; Peggy Ann|Jones|1944-02-03 = Margaret|Jones|1944-02-13; Betsy|Jones|1944-02-03 = Elizabeth|Jones|1944-02-13
+Chuy|Garza|1964-02-03 = Jesus|Garza|1964-02-04; Ma. Elena|Garcia|1970-02-02 = Maria Elena|Garcia Ruiz|1970-02-02; Jose|de la Cruz|1970-02-12 = Jose|Cruz|1970-02-02
+Jose|Cruz Reyes|1970-02-03 = Jose|Reyes Cruz|1970-02-02; Maria Garcia|Lopez|1970-02-12 = Maria|Garcia Lopez|1970-02-02; Nguyen|Van An|1970-02-02 = An|Nguyen|1970-02-02
+Nguyen Van|An|1970-02-02 = Van An|Nguyen|1970-02-02; Thi Hoa|Nguyen|1970-02-03 = Hoa|Nguyen|1970-02-02; Le|Thi Ha|1970-02-02 = Ha|Le|1970-02-02
+Xiao Wei|Li|1970-02-02 = Li|Xiaowei|1970-02-02; Ian|St. John|1944-02-03 = Ian|Saint John|1944-02-04; Rene|Ægir|1960-01-12 = Rene|Aegir|1960-01-22"""
+OTHERS = """Robert|Smith Jr|1980-05-05 = Robert|Smith|1950-01-12; Maria Elena|Garcia|1980-05-05 = Maria|Garcia|1950-01-12; Mary|Williams|1990-05-06 = Mark|Williams|1970-02-12
+Hoa|Nguyen|1970-02-02 = Hanh|Nguyen|1970-02-12; Min|Kim|1970-02-02 = Jun|Kim|1970-02-12; Linda|Smith|1970-02-02 = Thomas|Baker|1970-02-02; -|Smith|1970-02-02 = -|Baker|1980-05-01"""
+
+
+@pytest.mark.parametrize("pair, same", [(p.strip(), x == SAME) for x in (SAME, OTHERS) for p in x.replace("\n", ";").split(";")])
+def test_who_can_be_one_person(pair, same):
+    a, b = ({"first_name": f, "last_name": n, "dob": dt.date.fromisoformat(d), "phone": None} for f, n, d in (x.split("|") for x in pair.split(" = ")))
+    assert bool(patients.alike(a, b)[0]) == bool(patients.alike(b, a)[0]) == same, pair
+
+
+def test_registered_again_as_it_was_before_the_correction(env, h):
+    """The other desk still has the old card: her corrected chart, with the allergies, is the one to use."""
+    p = fresh(env, h, first="Wilhelmine")
+    correct(env, h, p, last_name=some_name("Zuber"), dob=day_after(p), confirm=True)
+    q = register(env, h, ok=409, first_name="Wilhelmine", last_name=p["last_name"], dob=p["dob"])["possible_duplicates"]
+    assert [(r["patient_id"], r["why"]) for r in q] == [(p["patient_id"], "same name, same birthday (before a correction)")]
+
+
+def test_a_yes_counts_only_for_the_charts_that_were_shown(env, h):
+    """Two clicks on "someone else", or a second desk meanwhile: the chart made first is a new question."""
+    a = fresh(env, h, first="Yvonne", dob="1948-08-08")
+    b = dict(first_name="Yvonne", last_name=a["last_name"], dob="1948-08-09")
+    seen = [r["patient_id"] for r in register(env, h, ok=409, **b)["possible_duplicates"]]
+    new = register(env, h, confirm=True, **b, seen=seen)
+    again = register(env, h, ok=409, confirm=True, **b, seen=seen)["possible_duplicates"]
+    assert {r["patient_id"] for r in again} == {a["patient_id"], new["patient_id"]}
+    c = fresh(env, h, first="Ottilie")
+    d = correct(env, h, c, ok=409, first_name="Yvonne", last_name=a["last_name"], dob="1948-08-08", confirm=True, seen=[a["patient_id"]])
+    assert new["patient_id"] in [r["patient_id"] for r in d["possible_duplicates"]]
 
 
 @pytest.mark.parametrize("b", [
@@ -143,7 +201,7 @@ def test_typos(a, b, n):
 
 def change(p, reason="misspelled at registration", **new):
     was = {k: p[k] for k in ("first_name", "last_name", "dob")} | {"sex": p.get("sex") or "U"}
-    extra = {k: new.pop(k) for k in ("confirm",) if k in new}
+    extra = {k: new.pop(k) for k in ("confirm", "seen") if k in new}
     return {**was, **new, "was": was, "reason": reason, **extra}
 
 
@@ -256,6 +314,45 @@ def test_signed_notes_stay_and_former_names_are_masked(env, h):
         assert old in kept[0][0]
         both = o.execute(f"SELECT {deid.NAMES} FROM patients p WHERE patient_id = %s", (p["patient_id"],)).fetchone()
     assert deid.mask(both[0].split()[1] + ", once " + said, *both).count("[PATIENT]") == 2 and old not in deid.mask(said, *both)
+
+
+def test_the_right_name_said_before_the_chart_is_corrected(env, h):
+    """The quotes of the draft hold the name as it was said. Masked with the corrected chart, they still are what was dictated."""
+    c, p = env["client"], fresh(env, h, first="Gina")
+    right = some_name("Stein")
+    e = c.post("/encounters", headers=h["provider"], json={"patient_id": p["patient_id"]}).json()["encounter_id"]
+    n = c.post(f"/encounters/{e}/process", headers=h["provider"], json={"transcript": f"Gina {right} reports blurry vision OS. {right} has cornea clear OU. Lens OS 2+ NS per Mrs. {right}. Assessment: cataract OS for {right}. Plan: observe."}).json()
+    assert any(right in x["quote"] for x in n["evidence"])
+    correct(env, h, p, last_name=right)
+    s = c.post(f"/encounters/{e}/sign", headers=h["provider"], json={k: n[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")})
+    assert s.status_code == 200, s.text
+
+
+def test_a_long_former_name_is_masked_whole():
+    assert deid.mask("Maria Garcia Lopez is here, Mrs. Garcia-Lopez", "Maria", "Garcia\nGarcia Lopez") == "[PATIENT] [PATIENT] is here, Mrs. [PATIENT]"
+    assert deid.mask("Smith-Jones is here", "", "Smith\nSmith-Jones\n-\n- -") == "[PATIENT] is here"
+
+
+def test_another_doctor_with_the_patients_name_stays_in_the_letter(env, h):
+    c = env["client"]
+    p = register(env, h, confirm=True, first_name="Gina", last_name="Leeson", dob="1963-06-01", primary_care_name="Dr. Shah")
+    e = c.post("/encounters", headers=h["provider"], json={"patient_id": p["patient_id"]}).json()["encounter_id"]
+    n = c.post(f"/encounters/{e}/process", headers=h["provider"], json={"transcript": "Lens OS 2+ NS. Assessment: cataract OS. Plan: observe. Continue care with Dr. Leeson. Letter to primary care."}).json()
+    assert c.post(f"/encounters/{e}/sign", headers=h["provider"], json={k: n[k] for k in ("draft_version", "findings", "billing", "orders", "medications", "follow_up")}).status_code == 200
+    with owner(env) as o:
+        [(letter,)] = o.execute("SELECT letter_id FROM letters WHERE encounter_id = %s", (e,)).fetchall()
+    correct(env, h, p, last_name="Whitcombe")
+    text = c.get(f"/letters/{letter}", headers=h["frontdesk"]).text
+    assert "Continue care with Dr. Leeson" in text and "Dr. Whitcombe" not in text and "Gina Whitcombe" in text
+
+
+def test_an_odd_old_chart_can_be_corrected(env, h):
+    with owner(env) as o:
+        clinic = o.execute("SELECT clinic_id FROM users WHERE email = 'frontdesk@demo.example'").fetchone()[0]
+        odd = [o.execute("INSERT INTO patients (clinic_id, first_name, last_name, dob) VALUES (%s, %s, %s, %s) RETURNING patient_id::text", (clinic, f, some_name(), d)).fetchone()[0]
+               for f, d in ((" ", "1950-01-01"), ("Zero\u200b", "1951-02-02"), ("Old", "1899-01-03"))]
+    for i in odd:
+        correct(env, h, env["client"].get(f"/patients/{i}", headers=h["frontdesk"]).json(), first_name="Good", confirm=True)
 
 
 def test_todays_insurance_check_is_asked_again(env, h):

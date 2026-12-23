@@ -56,9 +56,10 @@ def mask(text: str, first_name: str = "", last_name: str = "", dob=None) -> str:
     out = text
     for pat, tag in PATTERNS[:2]:  # e-mails/URLs first, before a name inside them is masked
         out = re.sub(pat, tag, out, flags=re.IGNORECASE)
-    for name in (*first_name.split("\n"), *last_name.split("\n")):
-        if len(name) > 1:
-            out = re.sub(rf"\b{re.escape(name)}\b", "[PATIENT]", out, flags=re.IGNORECASE)
+    for name in sorted({*first_name.split("\n"), *last_name.split("\n")}, key=len, reverse=True):      # "Smith-Jones" before "Smith", or "-Jones" stays
+        words = [re.escape(w) for w in re.split(r"[\s-]+", name) if w]                                  # "Garcia Lopez" is also written Garcia-Lopez
+        if len(name) > 1 and words:
+            out = re.sub(rf"\b{r'[\s-]+'.join(words)}\b", "[PATIENT]", out, flags=re.IGNORECASE)
     if dob:  # the exact DOB in the ways it is said or typed
         for form in dob_forms(dob):
             out = re.sub(r"\b" + re.escape(form) + r"\b", "[DOB]", out, flags=re.IGNORECASE)

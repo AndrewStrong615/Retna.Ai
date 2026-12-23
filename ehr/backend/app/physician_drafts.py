@@ -92,6 +92,7 @@ def review_state(conn, e, ai_row, content: dict, decisions: list[dict], working_
     from .main import chart_lists
     ai = scribe.ScribeResult(**{k: ai_row["content"][k] for k in scribe.ScribeResult.model_fields if k in ai_row["content"]})
     masked = deid.mask(ai_row["transcript"], e["first_name"], e["last_name"], e["dob"])
+    ai.mask_again(lambda t: deid.mask(t, e["first_name"], e["last_name"], e["dob"]))
     on_file = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (e["encounter_id"],)).fetchone() or {}
     c = DraftContent(**content)
     lists = chart_lists(conn, e["patient_id"], active_only=True)

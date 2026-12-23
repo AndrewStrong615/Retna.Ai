@@ -407,6 +407,7 @@ class PatientIn(Demographics):
     first_name: required_text(1, 100)
     last_name: required_text(1, 100)
     dob: dt.date
+    seen: list[UUID] | None = Field(None, max_length=50)       # with confirm_new: the charts the front desk was shown and said no to
 
 
 @app.post("/patients", status_code=201, dependencies=[Depends(auth.require_role(*FRONT))])
@@ -415,11 +416,10 @@ def create_patient(body: PatientIn, confirm_new: bool = False, conn=conn_for):
     the chart on file, with its allergies, instead of making a second one (confirm_new=true: a different person)."""
     patients_mod.one_at_a_time(conn)
     patients_mod.born(conn, body.dob)
-    if not confirm_new:
-        same = patients_mod.near(conn, body.model_dump())
-        if same:
-            raise HTTPException(409, {"possible_duplicates": patients_mod.as_json(same)})
-    data = body.model_dump(exclude_none=True)
+    same = patients_mod.questions(conn, body.model_dump(), confirm_new, body.seen)
+    if same:
+        raise HTTPException(409, {"possible_duplicates": patients_mod.as_json(same)})
+    data = body.model_dump(exclude_none=True, exclude={"seen"})
     cols = [sql.Identifier(k) for k in data]
     return patients_mod.shown(conn.execute(sql.SQL("INSERT INTO patients (clinic_id, {c}) VALUES (current_clinic(), {v}) RETURNING *").format(
         c=sql.SQL(", ").join(cols), v=sql.SQL(", ").join(sql.Placeholder(k) for k in data)), data).fetchone())
@@ -1245,6 +1245,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         raise HTTPException(422, {"problems": problems})
     ai = scribe.ScribeResult(**{k: draft["content"][k] for k in scribe.ScribeResult.model_fields if k in draft["content"]})
     masked = deid.mask(draft["transcript"], e["first_name"], e["last_name"], e["dob"])
+    ai.mask_again(lambda t: deid.mask(t, e["first_name"], e["last_name"], e["dob"]))
     on_file = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
     conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (pid,))   # two visits of one patient signed at once: one list after the other
     lists = chart_lists(conn, pid, active_only=True)
