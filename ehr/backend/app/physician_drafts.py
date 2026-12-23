@@ -95,12 +95,11 @@ def review_state(conn, e, ai_row, content: dict, decisions: list[dict], working_
     on_file = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (e["encounter_id"],)).fetchone() or {}
     c = DraftContent(**content)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
-    stops = [a for a in said_risks.alerts(lists, masked, [m.model_dump() for m in c.medications])
-             if a["severity"] == "stop"]
+    alerts = said_risks.alerts(lists, masked, [m.model_dump() for m in c.medications])
     rv = review_protocol.evaluate(
         encounter_id=e["encounter_id"], source_version=ai_row["version"], working_revision=working_revision, ai=ai,
         masked=masked, on_file=on_file, findings=c.findings, billing=c.billing, orders=c.orders,
-        medications=c.medications, follow_up=c.follow_up, stops=stops,
+        medications=c.medications, follow_up=c.follow_up, stops=alerts,
         acks=[(d["item_id"], d["fingerprint"]) for d in decisions if d["decision"] in ("confirm", "correct")],
         carried=review_protocol.carried(ai_row["content"]), on_list=lists["medications"])
     present = {i["item_id"] for i in rv["items"]}
