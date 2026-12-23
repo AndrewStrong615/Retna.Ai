@@ -6,7 +6,7 @@ import { api, errText, link, role } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
 import "./summary.css";
 
-const STATUS: Record<string, string> = { "Ask us": "ASK US", Stop: "STOP" };
+const STATUS: Record<string, string> = { "Ask us": "ASK US", "Read this": "READ THIS", Stop: "STOP" };
 
 function List({ title, lines }: { title: string; lines: (string | null | undefined)[] }) {
   const some = lines.filter(Boolean);
@@ -17,9 +17,11 @@ export default function SummaryPage() {
   const [s, setS] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
-  const id = useRef(""), version = useRef(""), kept = useRef(false);
+  const id = useRef(""), version = useRef(""), paper = useRef<HTMLElement>(null);
+  // only a page that was just written down as printed comes out of the printer (see summary.css): from the browser's own menu it would be the page as it was when it was opened
+  const ready = (on: boolean) => paper.current?.classList.toggle("ready", on);
   const load = async () => {
-    try { const x = await api(`/encounters/${id.current}/summary`); version.current = x.content.version; setS(x); }
+    try { const x = await api(`/encounters/${id.current}/summary`); if (x.content.version !== version.current) ready(false); version.current = x.content.version; setS(x); }
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   };
   // what the patient gets is written down before the paper comes out; a page that has changed meanwhile is not printed
@@ -29,15 +31,14 @@ export default function SummaryPage() {
   };
   useEffect(() => {
     id.current = new URLSearchParams(location.search).get("id") ?? ""; void load();
-    const before = () => { if (!kept.current && version.current) void keep(); };      // printed from the browser's own menu
-    const after = () => { kept.current = false; };
-    window.addEventListener("beforeprint", before); window.addEventListener("afterprint", after);
-    return () => { window.removeEventListener("beforeprint", before); window.removeEventListener("afterprint", after); };
+    const after = () => { ready(false); };
+    window.addEventListener("afterprint", after);
+    return () => window.removeEventListener("afterprint", after);
   }, []);
   const print = async () => {
     if (busy) return;
     setBusy(true); setMsg(null);
-    if (await keep()) { kept.current = true; window.print(); kept.current = false; await load(); }
+    if (await keep()) { ready(true); window.print(); await load(); }
     setBusy(false);
   };
   if (!s) return <Shell crumb={<b>Take-home page</b>}>{msg ? <Msg m={msg} /> : <p className="muted">Loading...</p>}</Shell>;
@@ -52,7 +53,8 @@ export default function SummaryPage() {
         <div className="row summaryacts"><button className="primary" disabled={busy} onClick={() => void print()}>Print</button>
           <span className="muted" data-testid="printed">{s.printed ? `Last printed on ${s.printed.on} by ${s.printed.by}.` : "Written from the signed note. Not printed yet."}</span></div>
       </div>
-      <article className="summary" aria-label="The take-home page" data-testid="summary">
+      <p className="paperonly">Nothing was printed. Press the Print button on the page: it checks that the page is still right.</p>
+      <article ref={paper} className="summary" aria-label="The take-home page" data-testid="summary">
         <header><div><b>{c.clinic}</b>{c.address && <div>{c.address}</div>}</div>{c.phone && <b className="phone">{c.phone}</b>}</header>
         <h1>Your eye visit on {c.visit}</h1>
         <p className="who">{c.patient}, born {c.dob}. Seen by {c.physician}.{c.interpreter && <> <b>Interpreter needed: {c.interpreter}.</b></>}</p>
@@ -65,6 +67,7 @@ export default function SummaryPage() {
                 <td>{m.status === "Stop" ? <b>Do not use it any more</b> : m.how}{m.corrected && <div className="was"><b>Read the correction above first.</b></div>}{m.was && <div className="was">{m.was}</div>}</td><td className="st">{STATUS[m.status] ?? m.status}</td></tr>)}</tbody></table>
               : <p>No medicine is listed for this visit. If your doctor spoke of one, ask us before you leave.</p>}
             {c.also_named.length > 0 && <p><b>Your doctor&apos;s plan also speaks of {c.also_named.join(", ")}. Ask us before you leave whether to use it, and how.</b></p>}
+            {c.more_in_plan.length > 0 && <p><b>Your doctor&apos;s plan also says: {c.more_in_plan.join(" ")}</b> If you are not sure which medicine that is, ask us before you leave.</p>}
             {c.which_stops && <p><b>One of your medicines is stopped. Ask us which one before you leave.</b></p>}
             {c.other_medicines.length > 0 && <p>Also on your list, not changed by us: {c.other_medicines.join(", ")}.</p>}</>}
         </section>

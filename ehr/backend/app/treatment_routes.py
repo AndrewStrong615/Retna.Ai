@@ -44,6 +44,8 @@ def add_treatment(patient_id: UUID, body: TreatmentIn, user=Depends(auth.require
                          (patient_id, body.name, eye, body.drug, body.lot, body.done_on, body.note, user["role"], user["sub"])).fetchone()
             for eye in eyes]
     charges.chart_changed(conn, rows[0])                      # one entered again after a mistake: the claim of that day, if it waits, takes its drug
+    summary.changed(conn, patient_id, [r["encounter_id"] for r in conn.execute("SELECT encounter_id FROM encounters WHERE patient_id = %s AND date_of_service = %s AND status IN ('signed', 'billed')",
+                                                                               (patient_id, body.done_on)).fetchall()])
     return rows
 
 
@@ -90,7 +92,7 @@ def remove_treatment(treatment_id: UUID, body: RemoveTreatment, user=Depends(aut
     _asked(conn, user, t, f"taken off the chart: {body.reason}")
     if t["encounter_id"]:
         letters.note_corrected(conn, t["encounter_id"])   # a letter that named it has gone out
-        summary.changed(conn, t["patient_id"], t["encounter_id"])
+        summary.changed(conn, t["patient_id"], [t["encounter_id"]])
     if any(str(treatment_id) in x["drug"] for x in charges.chart_changed(conn, t)):
         _task(conn, t["patient_id"], t["encounter_id"], "claim-review", "Claim bills a drug that was taken off the chart", t["eye"] if t["eye"] != "NA" else None, "biller",
               detail=f"{t['name']}, {t['drug']}, {t['done_on']}: taken off the chart as wrong ({body.reason}), but the visit's claim had already been approved with that drug. Correct the claim, or take it back.")

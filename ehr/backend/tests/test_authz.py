@@ -42,7 +42,7 @@ POLICY = {
     ("GET", "/encounters/{encounter_id}/summary"): FRONT,         # the page the patient takes home: test_summary
     ("POST", "/encounters/{encounter_id}/summary/printed"): FRONT,
     ("GET", "/clinic/details"): FRONT | {"biller"},
-    ("PUT", "/clinic/details"): {"admin"},
+    ("PATCH", "/clinic/details"): {"admin"},
     ("POST", "/treatments/{treatment_id}/remove"): CLIN,             # one of a signed note: provider only
     ("POST", "/encounters"): CLIN,
     ("POST", "/encounters/{encounter_id}/intake-done"): {"technician", "provider"},

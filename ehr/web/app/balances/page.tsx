@@ -58,12 +58,16 @@ const DETAILS = [["name", "Clinic name", 60], ["phone", "Phone", 40], ["address_
 
 function ClinicDetails() {
   const [d, setD] = useState<any>(null);
+  const [old, setOld] = useState<any>({});
   const [m, setM] = useState<{ text: string; cls: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => void api("/clinic/details").then(setD).catch((x) => setM({ text: errText(x), cls: "bad" })), []);
+  useEffect(() => void api("/clinic/details").then((x) => { setD(x); setOld(x); }).catch((x) => setM({ text: errText(x), cls: "bad" })), []);
   const save = async (e: React.FormEvent) => {
-    e.preventDefault(); setBusy(true); setM(null);
-    try { setD(await api("/clinic/details", { method: "PUT", body: d })); setM({ text: "Saved.", cls: "ok" }); } catch (x) { setM({ text: errText(x), cls: "bad" }); }
+    e.preventDefault(); setM(null);
+    const body = Object.fromEntries(DETAILS.map(([k]) => [k, d[k]]).filter(([k, v]) => v !== old[k]));      // only what was changed: another administrator may have corrected the rest
+    if (!Object.keys(body).length) return setM({ text: "Nothing was changed.", cls: "ok" });
+    setBusy(true);
+    try { const x = await api("/clinic/details", { method: "PATCH", body }); setD(x); setOld(x); setM({ text: "Saved.", cls: "ok" }); } catch (x) { setM({ text: errText(x), cls: "bad" }); }
     setBusy(false);
   };
   return (

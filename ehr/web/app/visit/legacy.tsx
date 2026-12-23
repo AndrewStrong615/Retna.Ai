@@ -687,7 +687,7 @@ export default function Visit() {
                 <div key={n.note_id} className="alert warn"><b>Amendment v{n.version}</b> {new Date(n.created_at).toLocaleString()}: {n.content.text}</div>))}
               {signedNote?.transcript && <details><summary className="muted">Original dictation</summary><pre>{signedNote.transcript}</pre></details>}
               {me === "provider" && <div className="row" style={{ marginTop: 10 }}>
-                <input style={{ flex: 1 }} value={amend} onChange={(e) => setAmend(e.target.value)} placeholder="Add an amendment (the signed version stays as it is)" aria-label="Amendment" />
+                <input style={{ flex: 1 }} value={amend} onChange={(e) => setAmend(e.target.value)} placeholder="Add an amendment (the signed version stays; the patient gets these words on paper)" aria-label="Amendment" />
                 <button onClick={addAmendment} disabled={!amend.trim()}>Add amendment</button></div>}
             </section>
           )}

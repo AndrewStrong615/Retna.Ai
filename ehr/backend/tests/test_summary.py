@@ -28,22 +28,42 @@ def test_a_plan_keeps_what_can_mean_something_else():
     assert summary.plain("HS keratitis OS, treat bid. PO box on file.") == "HS keratitis OS, treat twice a day. PO box on file."
 
 
-@pytest.mark.parametrize("left", ["ac", "gtt", "q4", "ut dict", "hs", "pc", "tbd"])
-def test_an_abbreviation_nobody_knows_is_found(left):
-    assert summary._SHORT.search(f"1 drop {left}")
+@pytest.mark.parametrize("sig, eye, left", [
+    ("1 drop ac", True, ["ac"]), ("1 drop q4", True, ["q4"]), ("ut dict", True, ["ut", "dict"]), ("every hour WA", True, ["wa"]), ("1 tab OD", False, ["od"]), ("1 tab bid ud", False, ["ud"]), ("taper as directed", True, ["directed"]),
+    ("1 gtt OD bid", True, []), ("1 drop twice a day in the right eye", True, []), ("250 mg po every 12 hrs", False, []), ("qid x 1w, then bid x 2 weeks, then stop", True, []), ("1/2 inch ribbon qhs", True, [])])
+def test_what_a_patient_may_not_understand_is_found(sig, eye, left):
+    assert summary._odd(summary.plain(sig, True), eye) == left
 
 
-@pytest.mark.parametrize("plain", ["1 drop twice a day in the right eye", "250 mg by mouth every 12 hrs", "OD at 8 pm", "quickly, a quarter tablet"])
-def test_plain_words_are_not(plain):
-    assert not summary._SHORT.search(plain)
+@pytest.mark.parametrize("sig, want", [("1 drop p.r.n. u.d.", "1 drop as needed u.d."), ("b.i.d. Stop on Friday", "twice a day. Stop on Friday"), ("bid for HS keratitis", "twice a day for HS keratitis"), ("1gtt qid", "1 drop four times a day")])
+def test_dots_and_letters_that_mean_two_things(sig, want):
+    assert summary.plain(sig, True) == want
 
 
-@pytest.mark.parametrize("plan, drug, want", [
-    ("Start timolol 0.5% every morning.", "timolol 0.5%", "New"), ("Continue latanoprost at bedtime.", "latanoprost", "Continue"), ("Keep using Xalatan.", "latanoprost", "Prescribed today"),
-    ("Continue timolol OD, start timolol OS.", "timolol", "Prescribed today"), ("Timolol twice a day.", "timolol", "Prescribed today"), ("Start Cosopt. Continue timolol.", "timolol", "Continue"),
-    ("Do not continue timolol, start brimonidine.", "brimonidine", "New"), ("", "timolol", "Prescribed today")])
-def test_new_or_continued_only_when_the_plan_says_so(plan, drug, want):
-    assert summary._says(plan, drug) == want
+def on(name, eye="OU", sig="bid"):
+    return {"name": name, "eye": eye, "sig": sig}
+
+
+@pytest.mark.parametrize("sentence, line", [
+    ("Continue latanoprost at bedtime both eyes.", on("latanoprost", sig="qhs")), ("Continue latanoprost.", on("latanoprost 0.005%")), ("Continue latanoprost and timolol twice a day.", on("timolol")), ("Refill Xalatan.", on("latanoprost")),
+    ("She will continue timolol as before.", on("timolol")), ("Continue timolol right eye.", on("timolol", "OD")), ("Continue latanoprost, timolol, and dorzolamide.", on("dorzolamide", sig="tid")), ("Continue AREDS 2.", on("AREDS 2", "NA")),
+    ("Continue PF.", on("PF", "OD", "qid")), ("Continue latanoprost, start timolol.", on("latanoprost", sig="qhs"))])
+def test_a_plan_that_goes_on_with_a_medicine(sentence, line):
+    assert summary._goes_on(sentence, line)
+
+
+@pytest.mark.parametrize("sentence, line", [
+    ("Continue latanoprost and timolol twice a day.", on("latanoprost", sig="qhs")), ("Continue timolol unless she wheezes.", on("timolol")), ("Continue timolol right eye.", on("timolol")), ("Continue timolol 0.5%.", on("timolol 0.25%")),
+    ("Cut PF to bid.", on("PF", "OD", "qid")), ("Do not continue timolol.", on("timolol")), ("Continue timolol three times a day.", on("timolol")), ("Continue timolol until the surgery.", on("timolol")), ("Continue to hold timolol.", on("timolol")),
+    ("Continue off timolol.", on("timolol")), ("Continue without timolol.", on("timolol")), ("Continue latanoprost, stop timolol.", on("timolol")), ("Continue timolol, start timolol left eye.", on("timolol", "OD")), ("No timolol for now.", on("timolol")),
+    ("Continue timolol taper.", on("timolol")), ("Timolol twice a day.", on("timolol"))])
+def test_a_plan_that_may_change_it(sentence, line):
+    assert not summary._goes_on(sentence, line)
+
+
+@pytest.mark.parametrize("sig, days", [("qid x 1 week, then bid x 1 week, then stop", 14), ("bid", None), ("bid for 2-3 weeks", 21), ("once a day for a month", 31), ("for 10 days then as needed", None), ("qid for the next two weeks", 14), ("for 1 week, then once a day", None)])
+def test_how_long_directions_last(sig, days):
+    assert summary._days(sig) == days
 
 
 # ---------- through the API ----------
@@ -132,7 +152,7 @@ def test_stopped_in_one_eye_and_altogether(env, h):
     eid, _ = visit(c, h, meds=[("timolol", "OU", "bid"), ("ketorolac", "OS", "qid")], plan="Stop timolol right eye. Stop ketorolac. Return in 1 year.", answers={"timolol": "OD", "ketorolac": "all"})
     t = table(page(c, h, eid))
     assert t["timolol", "right eye"]["status"] == "Stop" and t["timolol", "right eye"]["how"] == ""
-    assert t["timolol", "left eye"]["status"] == "Continue" and t["timolol", "left eye"]["how"] == "twice a day" and t["timolol", "left eye"]["was"] == "this eye only"
+    assert t["timolol", "left eye"]["status"] == "Changed" and t["timolol", "left eye"]["how"] == "twice a day" and t["timolol", "left eye"]["was"] == "before: both eyes, twice a day"
     assert t["ketorolac", "left eye"]["status"] == "Stop" and len(t) == 3
 
 
@@ -149,13 +169,203 @@ def test_a_question_nobody_answered_is_not_an_instruction(env, h):
     assert len(told(c, h, eid)) == 1
 
 
-def test_the_answer_that_it_goes_on_is_news_too(env, h):
+@pytest.mark.parametrize("outcome, words", [("done", "The answer is known now"), ("not-done", "Ask us before you leave")])
+def test_a_question_that_was_closed_while_the_line_still_stands(env, h, outcome, words):
+    """"Yes, it is stopped" typed into the task and not into the list, or nobody was reached: neither makes "no change" of it."""
     c = env["client"]
     eid, _ = visit(c, h, meds=[("timolol", "OU", "bid")], plan="Stop timolol. Return in 1 year.")
     printed(c, h, eid)
     t = next(t for t in c.get("/tasks", headers=h["technician"]).json() if t["encounter_id"] == eid and t["title"].startswith("Medication list"))
-    assert c.post(f"/tasks/{t['task_id']}/done", headers=h["technician"], json={"resolution": "it goes on"}).status_code == 200
-    assert table(page(c, h, eid))["timolol", "both eyes"]["status"] == "No change" and len(told(c, h, eid)) == 1
+    assert c.post(f"/tasks/{t['task_id']}/done", headers=h["technician"], json={"resolution": "Dr says yes, it is stopped", "outcome": outcome}).status_code == 200
+    s = page(c, h, eid)
+    m = table(s)["timolol", "both eyes"]
+    assert m["status"] == "Ask us" and words in m["how"] and len(told(c, h, eid)) == (outcome == "done")
+    assert any("closed with \u201cDr says yes, it is stopped\u201d" in x for x in s["tell"]) == (outcome == "done")
+
+
+ASKED, PRED = None, "prednisolone acetate 1%"
+
+
+@pytest.mark.parametrize("meds, rx, plan, answers, want", [
+    # the plan speaks of a medicine and nobody changed the list: the doctor's words, never "no change"
+    ([("timolol", "OU", "bid")], [], "Increase timolol to three times a day.", {}, {("timolol", ""): "Read this"}),
+    ([("timolol", "OU", "bid")], [], "No timolol until she sees her cardiologist.", {}, {("timolol", ""): "Read this"}),
+    ([("latanoprost", "OD", "qhs")], [], "Use latanoprost in both eyes from now on.", {}, {("latanoprost", ""): "Read this"}),
+    ([("ketorolac", "OS", "qid")], [], "Stop ketorolac in two weeks.", {"ketorolac": False}, {("ketorolac", ""): "Read this"}),
+    ([(PRED, "OD", "qid")], [(PRED, "OD", "as directed")], "Taper prednisolone to three times a day.", {}, {(PRED, ""): "Read this"}),
+    ([("PF", "OD", "qid")], [], "Cut PF to twice a day.", {}, {("PF", ""): "Read this"}),
+    # by its class only: which one is meant, the page cannot say
+    ([(PRED, "OD", "qid")], [], "Cut the steroid drop to twice a day.", {}, {(PRED, "right eye"): "On your list"}),
+    ([("latanoprost", "OU", "qhs")], [], "Start the antibiotic drop four times a day.", {}, {("latanoprost", "both eyes"): "On your list"}),
+    ([("latanoprost", "OU", "qhs")], [], "Start preservative free tears four times a day.", {}, {("latanoprost", "both eyes"): "No change"}),
+    ([("latanoprost", "OU", "qhs")], [], "Continue current drops.", {}, {("latanoprost", "both eyes"): "No change"}),
+    # a stop beside a line that goes on
+    ([("timolol", "OU", "bid")], [("timolol", "OS", "qd")], "Timolol once a day left eye.", {"timolol": "OD"}, {("timolol", "left eye"): "Ask us", ("timolol", "right eye"): "Stop"}),
+    ([(PRED, "OD", "qid")], [(PRED, "OD", "3-2-1 weekly taper")], "Taper prednisolone 3-2-1.", {PRED: "all"}, {(PRED, "right eye"): "Changed"}),
+    ([("timolol 0.25%", "OU", "bid")], [("timolol 0.5%", "OU", "bid")], "Increase timolol to 0.5%.", {}, {("timolol 0.5%", "both eyes"): "Changed"}),
+    ([("timolol", "OU", "bid")], [("brimonidine", "OU", "bid")], "Replace timolol with brimonidine.", ASKED, {("timolol", "both eyes"): "Ask us", ("brimonidine", "both eyes"): "Prescribed today"}),
+    ([("timolol 0.5%", "OU", "bid"), ("dorzolamide 2%", "OU", "tid")], [("Cosopt", "OU", "bid")], "Switch timolol and dorzolamide to Cosopt twice a day.", {"timolol 0.5%": "all", "dorzolamide 2%": "all"},
+     {("Cosopt", "both eyes"): "Prescribed today", ("timolol 0.5%", "both eyes"): "Stop", ("dorzolamide 2%", "both eyes"): "Stop"}),
+    # the eye
+    ([("latanoprost", "NA", "qhs")], [], "Pressure fine.", {}, {("latanoprost", "which eye? ask us before you leave"): "No change"}),
+    ([("latanoprost", "NA", "1 drop right eye qhs")], [], "Pressure fine.", {}, {("latanoprost", "right eye"): "No change"}),
+    ([("timolol", "OD", "1 gtt OS bid")], [], "Pressure fine.", {}, {("timolol", "which eye? ask us before you leave"): "No change"}),
+])
+def test_what_the_table_says(env, h, meds, rx, plan, answers, want):
+    s = page(env["client"], h, visit(env["client"], h, meds=meds, rx=rx, plan=f"{plan} Return in 1 month.", answers=answers)[0])
+    got = {k: m["status"] for k, m in table(s).items()}
+    assert got == want, s["content"]["medicines"]
+    for m in s["content"]["medicines"]:
+        if m["status"] == "Read this":
+            assert plan in m["how"] and m["was"].startswith("until now:") and any(plan in x and "Ask the physician" in x for x in s["tell"])
+    assert (s["content"]["more_in_plan"] == [plan]) == ("steroid" in plan or "antibiotic" in plan or "tears" in plan)
+
+
+def test_the_strength_that_changed_is_named(env, h):
+    m, = page(env["client"], h, visit(env["client"], h, meds=[("timolol 0.25%", "OU", "bid")], rx=[("timolol 0.5%", "OU", "bid")], plan="Increase timolol to 0.5%. Return in 1 month.", answers={})[0])["content"]["medicines"]
+    assert m["was"] == "before: timolol 0.25%, twice a day"
+
+
+def test_continue_with_nothing_on_file_is_no_direction(env, h):
+    s = page(env["client"], h, visit(env["client"], h, rx=[("latanoprost", "OU", "continue")], plan="Continue latanoprost. Return in 1 month.")[0])
+    assert "ask us" in s["content"]["medicines"][0]["how"] and any("no directions are written down" in x for x in s["tell"])
+
+
+def stop(c, h, env, pid, name, eye=None):
+    m = next(m for m in on_list(env, pid) if m["name"] == name and eye in (None, m["eye"]))
+    assert c.post(f"/medications/{m['med_id']}/stop", headers=h["technician"], json={"reason": "by phone"}).status_code == 200
+
+
+def add(c, h, pid, *m):
+    assert c.post(f"/patients/{pid}/medications", headers=h["technician"], json=dict(zip(("name", "eye", "sig"), m))).status_code == 201
+
+
+def test_a_line_that_stood_there_twice(env, h):
+    c = env["client"]
+    eid, pid = visit(c, h, meds=[("latanoprost", "OU", "qhs"), ("latanoprost", "OU", "qhs")], plan="Pressure fine. Return in 1 year.")
+    assert [m["status"] for m in page(c, h, eid)["content"]["medicines"]] == ["No change"]
+    printed(c, h, eid)
+    stop(c, h, env, pid, "latanoprost")                                              # entered twice by mistake: the patient still uses it
+    assert [m["status"] for m in page(c, h, eid)["content"]["medicines"]] == ["No change"] and not told(c, h, eid)
+
+
+def test_two_lines_that_do_not_agree(env, h):
+    c = env["client"]
+    s = page(c, h, visit(c, h, meds=[("timolol", "OU", "bid"), ("timolol", "OU", "qd")], plan="Pressure fine. Return in 1 year.")[0])
+    assert [m["status"] for m in s["content"]["medicines"]] == ["Ask us", "Ask us"] and any("more than once for the same eye" in x for x in s["tell"])
+
+
+def test_a_course_that_is_over(env, h):
+    c = env["client"]
+    _, pid = visit(c, h, rx=[("moxifloxacin", "OD", "qid for 1 week, then stop"), ("prednisolone acetate 1%", "OD", "qid x 1 week, then bid x 6 weeks")], plan="Moxifloxacin and prednisolone. Return in 4 weeks.")
+    owner_rows(env, "UPDATE medications SET recorded_at = recorded_at - interval '35 days' WHERE patient_id = %s RETURNING med_id", pid)
+    t = {m["name"]: m["status"] for m in page(c, h, visit(c, h, plan="Doing well. Return in 1 year.", pid=pid)[0])["content"]["medicines"]}
+    assert t == {"moxifloxacin": "Ask us", "prednisolone acetate 1%": "No change"}
+
+
+def test_long_directions_do_not_hide_the_question(env, h):
+    c = env["client"]
+    _, pid = visit(c, h, rx=[("prednisolone acetate 1%", "OD", "four times a day for one week, then three times a day for one week, then twice a day for one week, " + "keeping the eye closed for two minutes each time, " * 5)], plan="Prednisolone. Return in 1 week.")
+    m, = page(c, h, visit(c, h, plan="Stop prednisolone, pressure 38. Return in 1 week.", pid=pid)[0])["content"]["medicines"]
+    assert m["status"] == "Ask us"
+
+
+def test_a_question_from_the_visit_before_is_still_open(env, h):
+    c = env["client"]
+    _, pid = visit(c, h, meds=[("timolol", "OU", "bid")], plan="Stop timolol. Return in 1 week.")
+    m, = page(c, h, visit(c, h, plan="Pressure fine. Return in 1 year.", pid=pid)[0])["content"]["medicines"]
+    assert m["status"] == "Ask us"
+
+
+def test_a_medicine_that_came_after_the_visit(env, h):
+    c = env["client"]
+    eid, pid = visit(c, h, rx=[("timolol", "OD", "bid")], plan="Start timolol twice a day right eye. Return in 1 year.")
+    printed(c, h, eid)
+    stop(c, h, env, pid, "timolol")
+    add(c, h, pid, "timolol", "OS", "bid")
+    assert {k[1]: m["status"] for k, m in table(page(c, h, eid)).items()} == {"left eye": "Added later", "right eye": "Stop"} and len(told(c, h, eid)) == 1
+
+
+def test_a_patient_who_is_here_again_gets_a_new_page_anyway(env, h):
+    c = env["client"]
+    eid, pid = visit(c, h)
+    printed(c, h, eid)
+    new_visit(c, h, CATARACT, pid=pid)                                                # today's visit, not signed yet: the technician goes through the list
+    add(c, h, pid, "latanoprost", "OU", "qhs")
+    assert not told(c, h, eid)
+
+
+def test_one_eye_at_the_visit_and_the_other_later(env, h):
+    c = env["client"]
+    eid, pid = visit(c, h, meds=[("timolol", "OU", "bid")], plan="Stop timolol right eye. Return in 1 year.", answers={"timolol": "OD"})
+    printed(c, h, eid)
+    stop(c, h, env, pid, "timolol")
+    assert {k[1]: m["status"] for k, m in table(page(c, h, eid)).items()} == {"left eye": "Stop", "right eye": "Stop"} and len(told(c, h, eid)) == 1
+
+
+def test_an_earlier_visit_that_is_signed_last(env, h):
+    c = env["client"]
+    a, pid, _, body = new_visit(c, h, CATARACT)
+    b, _ = visit(c, h, pid=pid)
+    printed(c, h, b)
+    owner_rows(env, "UPDATE encounters SET date_of_service = date_of_service - 1 WHERE encounter_id = %s RETURNING 1", a)
+    assert sign_confirming(c, h["provider"], a, body).status_code == 200
+    assert len(told(c, h, a)) == 1
+
+
+def test_a_stop_reaches_the_patient_who_has_only_the_older_page(env, h):
+    c = env["client"]
+    a, pid = visit(c, h, rx=[("timolol", "OD", "bid"), ("moxifloxacin", "OD", "qid")], plan="Start timolol and moxifloxacin right eye. Return in 1 week.")
+    printed(c, h, a)
+    b, _ = visit(c, h, plan="Pressure fine. Return in 1 year.", pid=pid)                # nobody printed this one
+    add(c, h, pid, "aspirin", "NA", "81 mg qd")
+    assert not told(c, h, b)
+    stop(c, h, env, pid, "timolol")
+    stop(c, h, env, pid, "moxifloxacin")
+    assert len(told(c, h, b)) == 1
+
+
+def test_a_correction_of_the_visit_before_stands_on_the_newest_page(env, h):
+    c = env["client"]
+    a, pid = visit(c, h, rx=[("timolol", "OD", "bid")], plan="Start timolol twice a day right eye. Return in 1 week.")
+    b, _ = visit(c, h, plan="Pressure fine. Return in 1 year.", pid=pid)
+    printed(c, h, b)
+    c.post(f"/encounters/{a}/amend", headers=h["provider"], json={"text": "Timolol is for the left eye."})
+    s = page(c, h, b)["content"]
+    assert "about your visit on" in s["corrections"][0]["day"] and s["medicines"][0]["corrected"] and len(told(c, h, b)) == 1
+    # the desk has told them; nothing new since
+    t, = told(c, h, b)
+    assert c.post(f"/tasks/{t['task_id']}/done", headers=h["frontdesk"], json={"resolution": "phoned"}).status_code == 200
+    add(c, h, pid, "metformin", "NA", "500 mg bid")
+    assert not told(c, h, b)
+    s = page(c, h, b)
+    assert any("Read it before you hand this over" in x for x in s["tell"])
+
+
+def test_a_diagnosis_that_was_a_mistake_leaves_every_page(env, h):
+    c = env["client"]
+    both = []
+    pid = None
+    for _ in range(2):
+        eid, pid, _, body = new_visit(c, h, CATARACT, pid=pid)
+        assert sign_confirming(c, h["provider"], eid, body).status_code == 200
+        printed(c, h, eid)
+        both.append(eid)
+    prob = owner_rows(env, "SELECT problem_id FROM problems WHERE patient_id = %s", pid)[0]["problem_id"]
+    assert c.post(f"/problems/{prob}/end", headers=h["provider"], json={"outcome": "mistake", "reason": "never had it"}).status_code == 200
+    assert all(page(c, h, e)["content"]["diagnoses"] == [] and len(told(c, h, e)) == 1 for e in both)
+
+
+def test_a_treatment_entered_again_is_on_the_page(env, h):
+    c = env["client"]
+    eid, pid, _, body = new_visit(c, h, CATARACT)
+    body["billing"] = {**body["billing"], "procedures": [{"code": "67028", "description": "Intravitreal injection", "modifiers": ["RT"]}]}
+    assert sign_confirming(c, h["provider"], eid, body).status_code == 200
+    t = owner_rows(env, "SELECT * FROM treatments WHERE encounter_id = %s", eid)[0]
+    assert c.post(f"/treatments/{t['treatment_id']}/remove", headers=h["provider"], json={"reason": "other eye"}).status_code == 200
+    r = c.post(f"/patients/{pid}/treatments", headers=h["provider"], json={"done_on": str(dt.date.today()), "eye": "OS", "name": t["name"]})
+    assert r.status_code == 201, r.text
+    assert [d["name"] for d in page(c, h, eid)["content"]["done"]] == ["Intravitreal injection, left eye"]
 
 
 def test_missing_directions_and_eyes_are_said(env, h):
@@ -165,7 +375,7 @@ def test_missing_directions_and_eyes_are_said(env, h):
     t = {m["name"]: m for m in s["content"]["medicines"]}
     assert "ask us" in t["brimonidine 0.2% drops"]["eye"] and "ask us" in t["brimonidine 0.2% drops"]["how"] and "ask us" in t["dorzolamide"]["how"]
     said = " ".join(s["tell"])
-    assert "brimonidine 0.2% drops: no directions" in said and "moxifloxacin: the eye is not written down" in said and "\u201cac\u201d is an abbreviation" in said
+    assert "brimonidine 0.2% drops: no directions" in said and "moxifloxacin: the eye is not written down" in said and "\u201cac\u201d in the directions may not be clear" in said
 
 
 @pytest.mark.parametrize("plan, also", [
@@ -295,7 +505,7 @@ def test_only_signed_visits_and_only_who_may(env, h):
     import psycopg
     from app import db
     clinic, user = owner_rows(env, "SELECT clinic_id, user_id FROM users WHERE email = 'admin@demo.example'")[0].values()
-    for q in ("UPDATE visit_summaries SET printed_at = now()", "DELETE FROM visit_summaries"):
+    for q in ("UPDATE visit_summaries SET made_at = now()", "DELETE FROM visit_summaries"):
         with pytest.raises(psycopg.errors.InsufficientPrivilege), db.scoped(clinic, user) as conn:
             conn.execute(q)
     assert owner_rows(env, "SELECT count(*) AS n FROM audit_logs WHERE table_name = 'visit_summaries' AND action = 'CREATE'")[0]["n"] >= 1
@@ -333,7 +543,7 @@ def test_the_38_whole_visits(env, h, v):
     p = page(c, h, eid)["content"]
     assert p["plan"] == v["p"] and p["diagnoses"] and len(p["done"]) == sum(2 if x[2] == "50" else 1 for x in v["proc"])
     for name, eye, sig in v["meds"]:
-        assert any(med_list.drugs(m["name"]) == med_list.drugs(name) and m["eye"] == summary.EYES.get(eye, "") and m["how"] == ("as before" if sig == "continue" else sig) for m in p["medicines"]), (name, p["medicines"])
+        assert any(med_list.drugs(m["name"]) == med_list.drugs(name) and m["eye"] in (summary.EYES.get(eye, ""), *(["which eye? " + summary.ASK] if eye == "NA" else [])) and (sig in m["how"] or sig == "continue" and summary.ASK in m["how"]) for m in p["medicines"]), (name, p["medicines"])
     assert all(any(o[1] in x for x in p["orders"]) for o in v["orders"])
 
 
@@ -345,19 +555,28 @@ GOOD = {"name": "Demo Eye Clinic", "address_line": "1 Demo Way", "city": "Dallas
 def test_an_administrator_enters_the_clinic(env, h):
     c = env["client"]
     eid, _ = visit(c, h)
-    r = c.put("/clinic/details", headers=h["admin"], json={**GOOD, "name": "  North Eye  ", "state": "tx", "phone": "214.555.0199 x12"})
+    r = c.patch("/clinic/details", headers=h["admin"], json={**GOOD, "name": "  North Eye  ", "state": "tx", "phone": "214.555.0199 x12"})
     assert r.status_code == 200 and r.json() == {**GOOD, "name": "North Eye", "phone": "(214) 555-0199 ext. 12"}
     p = page(c, h, eid)["content"]
     assert p["clinic"] == "North Eye" and p["phone"] == "(214) 555-0199 ext. 12"
     for who in ("provider", "technician", "frontdesk", "biller"):
-        assert c.put("/clinic/details", headers=h[who], json=GOOD).status_code == 403
+        assert c.patch("/clinic/details", headers=h[who], json=GOOD).status_code == 403
         assert c.get("/clinic/details", headers=h[who]).json()["name"] == "North Eye"
     assert owner_rows(env, "SELECT name FROM clinics WHERE name = 'Other Eye Clinic'")               # nobody else's
     assert owner_rows(env, "SELECT detail FROM audit_logs WHERE action = 'ADMIN' AND table_name = 'clinics' ORDER BY log_id DESC LIMIT 1")[0]["detail"]["name"] == ["Demo Eye Clinic", "North Eye"]
-    assert c.put("/clinic/details", headers=h["admin"], json=GOOD).status_code == 200
+    assert c.patch("/clinic/details", headers=h["admin"], json=GOOD).status_code == 200
 
 
 @pytest.mark.parametrize("wrong", [{"phone": "555-0100"}, {"phone": "call us"}, {"state": "Texas"}, {"state": "T1"}, {"zip": "7520"}, {"zip": "\u0667\u0665\u0662\u0660\u0661"}, {"name": " "}, {"address_line": ""},
-                                   {"city": "D\0"}, {"tax_id": "1"}, {"name": "x" * 61}])
+                                   {"city": "D\0"}, {"tax_id": "1"}, {"name": "x" * 61}, {"name": "Clinique \u00c9toile"}, {"city": "A*B"}, {"name": "..."}])
 def test_details_that_cannot_be_right(env, h, wrong):
-    assert env["client"].put("/clinic/details", headers=h["admin"], json={**GOOD, **wrong}).status_code == 422
+    assert env["client"].patch("/clinic/details", headers=h["admin"], json={**GOOD, **wrong}).status_code == 422
+
+
+def test_two_administrators_do_not_undo_each_other(env, h):
+    c = env["client"]
+    assert c.patch("/clinic/details", headers=h["admin"], json={"phone": "2145550177"}).status_code == 200
+    assert c.patch("/clinic/details", headers=h["admin"], json={"name": "O\u2019Neil Eye"}).json() == {**GOOD, "phone": "(214) 555-0177", "name": "O'Neil Eye"}
+    assert c.patch("/clinic/details", headers=h["admin"], json={}).status_code == 422
+    assert c.patch("/clinic/details", headers=h["admin"], json={"phone": None}).status_code == 422
+    assert c.patch("/clinic/details", headers=h["admin"], json=GOOD).status_code == 200

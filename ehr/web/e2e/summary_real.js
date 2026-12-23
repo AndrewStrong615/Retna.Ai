@@ -13,7 +13,6 @@ const PASSWORD = 'demo-password-1234';
 let count = 0;
 const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); count++; console.log('ok  ' + msg); };
 const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const secrets = {}, users = {};
 function own(seeded) {   // a fresh copy of a seeded account with a known TOTP secret (as encounter_readiness_real.js)
   if (!users[seeded]) {
@@ -114,10 +113,14 @@ async function confirmAll(p) {
 
   // ---- from the patient's page, and printed with the browser's own menu
   await f.goto(`${WEB}/patient?id=${P}`); await f.getByRole('button', { name: /Print last visit/ }).click(); await paper.waitFor();
-  const kept = () => Number(execFileSync('psql', [OWNER, '-Atc', `SELECT count(*) FROM visit_summaries WHERE encounter_id = ${lit(E)}`]).toString());
-  const n = kept(); await f.evaluate(() => { window.dispatchEvent(new Event('beforeprint')); window.dispatchEvent(new Event('afterprint')); });
-  for (let i = 0; i < 40 && kept() === n; i++) await sleep(100);
-  check(kept() === n + 1, 'a page printed from the browser menu is kept too');
+  // ---- from the browser's own menu the page would be the one that was opened, whatever happened since: nothing comes out
+  await f.reload(); await paper.waitFor(); await f.emulateMedia({ media: 'print' });
+  check(!(await paper.isVisible()) && await f.getByText('Nothing was printed. Press the Print button').isVisible(), 'printed from the browser menu: a sheet that says to use the button');
+  if (process.env.E2E_SHOTS) {      // a long list goes on to a second sheet and starts on the first
+    await f.evaluate(() => { document.querySelector('.summary').classList.add('ready'); const b = document.querySelector('.summary tbody'), r = [...b.rows]; for (let i = 0; i < 12; i++) r.forEach((x) => b.append(x.cloneNode(true))); });
+    require('fs').writeFileSync(`${process.env.E2E_SHOTS}/summary_long.pdf`, await f.pdf({ format: 'Letter' }));
+  }
+  await f.emulateMedia({ media: 'screen' });
 
   // ---- the clinic's own details
   const a = await signIn(browser, 'admin@demo.example'); await a.goto(`${WEB}/balances`); const box = a.getByTestId('clinic-details'); await box.getByLabel('Phone').waitFor();
@@ -127,7 +130,7 @@ async function confirmAll(p) {
   check(await box.getByLabel('Phone').inputValue() === '(214) 555-0142', 'saved'); await shot(a, 'summary_clinic');
   await f.reload(); await paper.waitFor(); check(/Demo Eye Clinic North/.test(await paper.innerText()) && /\(214\) 555-0142/.test(await paper.innerText()), 'and it stands on the page');
   await f.goto(`${WEB}/balances`); await f.getByRole('heading', { level: 1 }).waitFor(); check(!(await f.getByTestId('clinic-details').count()), 'only an administrator has the box');
-  await api('/clinic/details', { method: 'PUT', token: await apiLogin('admin@demo.example'), body: { name: 'Demo Eye Clinic', address_line: '1 Demo Way', city: 'Dallas', state: 'TX', zip: '75201', phone: '(214) 555-0100' } });
+  await api('/clinic/details', { method: 'PATCH', token: await apiLogin('admin@demo.example'), body: { name: 'Demo Eye Clinic', phone: '(214) 555-0100' } });
 
   await browser.close();
   console.log(`\nsummary_real: ${count} checks passed`);
