@@ -14,7 +14,9 @@ Rules:
 - An assessment or plan of another doctor, a relative or another day (NOT_TODAY, in the words before the heading) is passed over, with its plan.
 - Orders that end an assessment without a "plan" are left out of it and not moved into the plan: coverage.py asks when one is lost. Orders in
   the middle stay, so a problem list keeps every problem.
-- A plan is not filled in when signing would book a visit from it that nobody asked for ("ointment for two weeks").
+- No list of words knows every way to retell an old visit, so the order decides too: today's exam comes before today's assessment. When exam
+  findings follow it, nothing is filled in.
+- Never the assessment without the plan that was said after it: nobody would notice. Then neither.
 """
 import re
 
@@ -32,13 +34,17 @@ OTHER = re.compile(r"\W*(?:(?:the|slit lamp|dilated|fundus|eye|past|medical|ocul
 # whose or which day's: the last words before the heading introduce somebody else's or an older one. A mere mention ("MRI normal.", "Referred by Dr. Patel.") does not
 _WHO = r"(?:dr\b\.? \w+|(?:\w+ )?doctor|resident|optometr\w+|ophthalmolog\w+|neurolog\w+|pcp|er|emergency(?: room)?|urgent care|hospital)(?:'s)?"
 _ALONE = r"(?:^|[.;\n]\W*)"                                # it opens its sentence
-NOT_TODAY = re.compile(r"(?<!of )(?<!to )\b(?:notes?|letter|reports?|summary|records?)\b(?! (?:reviewed|requested|to|sent)\b)|\b(?:outside|er|hospital) records\b|"
+NOT_TODAY = re.compile(r"(?<!of )(?<!to )\b(?:notes?|letter|reports?|summary|records?)\b(?! (?:to|sent)\b)|\b(?:outside|er|hospital) records\b|"
                        rf"\b{_WHO} (?:saw|examined|evaluated) (?:her|him|them)\b|"
                        rf"\b(?:seen|told|treated|evaluated|diagnosed) (?:in|at|by|with) (?:(?:the|her|his|their|an|a|another|other) )*{_WHO}|\bin (?:the )?(?:er|emergency room|hospital)\W*$|"
                        r"\b(?:wrote|says|said|reads)\W*$|\bis (?:also )?my patient\W*$|\bfamily history(?:\W+\w+)?\W*$|"
                        rf"{_ALONE}(?:(?:at|on|from|the|her|his) )*(?:last|previous|prior) (?:time|visit|exam)\b(?!.*\b(?:today|now)\b)|"
                        rf"{_ALONE}(?:yesterday|previously|earlier|last|previous|(?:in|from) \w+|(?:\w+ )?\w+ (?:day|week|month|year)s? ago)\W*$", I)
 SCANNED = re.compile(r"\b(?:mri|ct|radiology|x-?ray|path(?:ology)?)\b", I)                         # "The MRI came back. Impression, ..."
+OWNED = re.compile(r"\b(?:assessment|impression|diagnosis)\b", I)
+_SEEN = rf"(?:{said_findings.PART}|vision|acuity)"
+EXAMINED = re.compile(rf"(?:[.;,\n]\s*|\btoday (?:the )?|\bnow )(?:(?:on|in|the|and|both|right|left|today|now) )*{_SEEN}\b[^.;,\n]{{0,40}}?\b(?:clear|flat|normal|quiet|sharp|full|attached|intact|unremarkable|white|pink|round|reactive|deep|swollen|dendrite|"
+                      rf"drusen|trace|\d+)\b|\b(?:today|now) (?:(?:the|her|his) )?(?:{_SEEN}|pressures?|iop)\b|\b(?:pressures?|iop)(?: (?:is|was|today|now|both eyes|right eye|left eye|od|os|ou))* \d+\b(?! (?:hour|day|week|month|minute|after|later))", I)
 EYE = re.compile(rf"(?:{_ALONE}|,\s*)(?:(?:right|left) eye|od|os)\W*$", I)
 TEST = re.compile(r"\b(?:oct|octa|fields?|b-?scan|angiogra\w+|photos?|topograph\w*|biopsy)\b", I)      # "OCT today, impression, fluid. ... Assessment, ...": the test's result
 NEXT = re.compile(r"\W*next patient\b", I)
@@ -48,7 +54,6 @@ SAME = re.compile(r"\W*(?:(?:as|see) (?:above|before)|(?:the )?same|unchanged)\W
 LISTED = re.compile(r"\b(?:(?:discussed|reviewed|explained|went over) (?:(?:the|her|his) )?(?:assessment|diagnosis|findings)|site|insurance)\W*$", I)      # "discussed the diagnosis, plan, alternatives": talk about a plan
 AGAIN = re.compile(sr.CORRECTION.pattern + r"|\b(?:(?:strike|delete|ignore|cancel|forget|change|redo|erase) that|disregard|start (?:again|over)|redo|never ?mind|misspoke|oops|whoops|wrong|changed (?:her|his|their|my) mind)\b", I)
 ITEM = re.compile(r"\W*(?:(?:number|problem) \w+|\d+[.)]?)(?=\W|$)", I)                     # "2. ERM OD": the next problem of an "assessment and plan"
-FINE = re.compile(r"\b(?:clear|flat|normal|quiet|sharp|full|attached|intact|unremarkable|white)\b", I)
 FILLER = re.compile(r"(?:[.,;]\s*(?:okay|ok|uh|um|all ?right|and))+\W*$", I)
 STATED = re.compile(r"\W*\w+ of\b|.*\b(?:was|were|is|has|have|had|showed|shows|going)\b", I)      # "Repeat field was worse.", "Return of fluid": no order
 ORDERED = re.compile(coverage_more.OPEN + r"(?:start|begin|stop|discontinue|hold|continue|resume|restart|use|take|add|increase|decrease|taper|switch|prescribe|refill|order|schedule|repeat|get|obtain|refer|send|"
@@ -75,10 +80,9 @@ def _headings(text: str, seen: bool = False) -> list[tuple[str, int, int, str]]:
     return out
 
 
-def read(text: str, exam=()) -> dict[str, str]:
-    """What was said behind each heading; a kind that is not sure is left out. exam: the quotes behind the exam findings; a normal one is no assessment."""
+def read(text: str) -> dict[str, str]:
+    """What was said behind each heading; a kind that is not sure is left out."""
     heads, out, begun, others, eyes = _headings(text), {"assessment_text": [], "plan_text": []}, None, False, 0
-    exam = {" ".join(sr.words(q)) for q in exam if FINE.search(q)}
     if any(re.match(r"\W*assessment", text[at:], I) for _, at, _, _ in heads):
         heads = [h if not (re.match(r"\W*impression", text[h[1]:], I) and TEST.search(" ".join(text[:h[1]].split()[-6:]))) else ("other", h[1], h[1], "") for h in heads]
     for n, (kind, at, begin, before) in enumerate(heads):
@@ -91,6 +95,10 @@ def read(text: str, exam=()) -> dict[str, str]:
         if kind != "plan" or begun is None and not others:                         # a plan goes with the assessment before it
             near = len(ahead) - len("".join(re.findall(r"\S+\s*", ahead)[-6:]))
             others = any(m.end() > near for m in NOT_TODAY.finditer(ahead)) or bool(re.match(r"\W*impression", text[at:], I) and SCANNED.search(ahead[near:]))
+        if kind == "plan" and begun is None and OWNED.search(text[at - len(ahead):at]):
+            others = True                                      # "Dr. Patel's impression: tear. Plan: laser.": no heading of ours, so no plan of ours
+        if others and kind == "plan" and begun is not None:
+            return {}                                          # a report quoted between today's assessment and the plan: never drop the plan alone
         if others or kind == "plan" and begun is None and LISTED.search(before):
             continue
         eyes += bool(EYE.search(ahead))
@@ -99,7 +107,7 @@ def read(text: str, exam=()) -> dict[str, str]:
                 return {}                                      # "assessment, plan, and risks": talk about them
             continue
         said = re.sub(rf"^\W*{_NAME}", "", body, flags=I)
-        if NO_HEADING.match(said) or kind != "plan" and SAME.match(said):
+        if NO_HEADING.match(said) and (kind != "plan" or begun is None) or kind != "plan" and SAME.match(said):
             continue
         begun = at if begun is None else begun
         parts: dict[str, list[str]] = {"assessment_text": [], "plan_text": []}
@@ -109,8 +117,6 @@ def read(text: str, exam=()) -> dict[str, str]:
             if kind == "both" and ITEM.match(s):
                 into = "assessment_text"
             if into == "assessment_text" and parts[into]:
-                if " ".join(sr.words(s)) in exam and said_findings.LABEL.match(s):
-                    continue                                   # "Cornea clear both eyes." said later: it stands in the exam
                 if ORDERED.match(s) and not STATED.match(s) and not (kind == "assessment" and heads[n + 1:n + 2] and heads[n + 1][0] == "plan"):
                     if kind == "both":
                         into = "plan_text"
@@ -122,10 +128,12 @@ def read(text: str, exam=()) -> dict[str, str]:
         for k, said in parts.items():
             if said:
                 out[k].append(FILLER.sub("", " ".join(said)).strip(" \t\n,;:.-–—"))
+    if begun is not None and EXAMINED.search(text[begun:]):
+        return {}                                              # today's exam comes before today's assessment: this one was retold ("She went to urgent care Saturday, assessment, ...")
     if eyes and any(len(x) > 1 for x in out.values()):
         return {}                                              # "Right eye: Assessment: ... Left eye: Assessment: ...": which eye a line means would be lost
     if any(len(x) > 1 for x in out.values()) and AGAIN.search(text[begun:]):
-        out = {k: x if len(x) == 1 else [] for k, x in out.items()}
+        return {}
     return {k: "\n".join(x) for k, x in out.items() if any(x)}
 
 
@@ -149,10 +157,7 @@ def _return_only(follow_up: str, note: str, plan: str) -> str:
 
 def fill(result, transcript: str) -> None:
     f = result.findings
-    exam = [e.quote for e in result.evidence if e.field not in ("assessment_text", "plan_text")]
-    for k, said in read(cov.physician_words(transcript), exam).items():
-        if k == "plan_text" and not result.follow_up and set(returns.return_days(None, said)) - set(returns.named_visits(said)) - {1, 2}:
-            continue                                           # "ointment for two weeks": signing would book a visit in 2 weeks that nobody asked for
+    for k, said in read(cov.physician_words(transcript)).items():
         if not (getattr(f, k) or "").strip():
             setattr(f, k, said)
     if result.follow_up and f.plan_text:

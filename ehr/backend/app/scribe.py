@@ -491,7 +491,7 @@ def _mock(text):
                 if all(d.code != code for d in dx):
                     dx.append(Diagnosis(code=code, description=desc, eye=side or "NA"))
     if "assessment_text" in exam:      # all of it: "Assessment: dry AMD. Stable." lost its second sentence
-        exam["assessment_text"] = spoken_headings.read(coverage.physician_words(text), [e.quote for e in ev]).get("assessment_text") or exam["assessment_text"]
+        exam["assessment_text"] = spoken_headings.read(coverage.physician_words(text)).get("assessment_text") or exam["assessment_text"]
     elements = sum(1 for k in exam if k[:-3] in EXAM)
     visit = "92014" if elements >= 6 else "92012"
     return ScribeResult(findings=Exam(**exam), billing=Billing(

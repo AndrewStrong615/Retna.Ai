@@ -158,10 +158,10 @@ def test_long_and_odd_input_is_quick():
     ("Assessment, dry eye. Medications, metformin, lisinopril. Plan, tears.", ("dry eye", "tears")),
     ("Assessment, cataract OD, plan, continue drops. Lens OD surgery next week.", ("cataract OD", "continue drops. Lens OD surgery next week")),
     ("Okay, assessment, dry eye. Okay, plan, tears until then.", ("dry eye", "tears until then")),
-    ("Assessment, glaucoma. Start again. Assessment, ocular hypertension. Plan, observe.", (None, "observe")),
+    ("Assessment, glaucoma. Start again. Assessment, ocular hypertension. Plan, observe.", (None, None)),
 ])
 def test_read_after_review(said, want):
-    got = sh.read(said, ["Lens OD surgery next week"])
+    got = sh.read(said)
     assert (got.get("assessment_text"), got.get("plan_text")) == want
 
 
@@ -192,10 +192,11 @@ def test_one_corrected_word_does_not_make_the_plan_the_physicians_own():
     assert not {"orders[oct]", "orders[referral]"} & {f for _, f, _ in coverage.unfiled(d, said, findings=own)}
 
 
-@pytest.mark.parametrize("plan", ["lid scrubs, erythromycin ointment at bedtime for two weeks", "surgery in 3 weeks at the surgery center", "no heavy lifting for 1 week"])
-def test_a_filled_plan_books_no_visit_nobody_asked_for(plan):
+@pytest.mark.parametrize("plan", ["lid scrubs, erythromycin ointment at bedtime for two weeks", "no heavy lifting for 1 week",
+                                  "prednisolone four times a day for one week, then twice a day for one week, then stop"])
+def test_a_plan_with_only_a_drug_course_is_kept_word_for_word(plan):
     d = scribe.structure(f"Lids crusted OU, assessment, blepharitis both eyes, plan, {plan}.", {})
-    assert d.follow_up or returns.return_days(d.follow_up, d.findings.plan_text) == []
+    assert d.findings.plan_text == plan
 
 
 @pytest.mark.parametrize("said", ["come in tomorrow for a pressure check, then return in 3 months", "tears, if no better, return in 2 weeks", "unless the pain stops, return in 2 days"])
@@ -250,3 +251,23 @@ def test_a_new_drug_beside_another_ones_stop_is_still_asked_about(plan, drug):
     d = scribe.structure(said, {})
     d.medications = []
     assert f"medications[{drug}]" in {f for _, f, _ in coverage.unfiled(d, said)}
+
+
+# ---------- what the fourth reviewer found: every list of ways to retell an old visit has holes, so the order decides ----------
+@pytest.mark.parametrize("said, want", [
+    ("She went to urgent care Saturday, assessment, conjunctivitis right eye, plan, moxifloxacin. Today cornea dendrite right eye, assessment, herpes keratitis right eye, plan, valacyclovir.", {}),
+    ("The letter from Dr. Patel dated November 3 says that she had flashes, assessment, retinal tear, plan, laser. Macula flat. Assessment, vitreous detachment. Plan, observe.", {}),
+    ("She saw Dr. Patel on Monday. Assessment: retinal tear right eye. Plan: laser. Today vision 20/25, macula flat both eyes.", {}),
+    ("Previous assessment: ocular hypertension. Plan: observe. Pressure 28 both eyes. Assessment: glaucoma both eyes. Plan: start latanoprost.",
+     {"assessment_text": "glaucoma both eyes", "plan_text": "start latanoprost"}),
+    ("ER note reviewed, assessment, corneal ulcer, plan, moxifloxacin. Today cornea clear both eyes, assessment, dry eye both eyes, plan, tears.",
+     {"assessment_text": "dry eye both eyes", "plan_text": "tears"}),
+    # never the assessment alone when a plan was said after it
+    ("Cornea clear both eyes, assessment, papilledema both eyes, CT, impression, normal, plan, refer to neurology today.", {}),
+    ("Cornea clear OU, assessment, chalazion, plan, steroid injection. Cancel that. Plan, compresses.", {}),
+    ("Cornea clear OU, assessment, dry eye, plan, and I discussed this with her, tears.", {"assessment_text": "dry eye", "plan_text": "and I discussed this with her, tears"}),
+    # numbers in a plan or an assessment are no exam
+    ("Lens clear OU, assessment, angle closure, plan, pressure 30 after one hour, laser today, pressure in 6 months.", {"assessment_text": "angle closure", "plan_text": "pressure 30 after one hour, laser today, pressure in 6 months"}),
+])
+def test_todays_exam_comes_before_todays_assessment(said, want):
+    assert sh.read(said) == want

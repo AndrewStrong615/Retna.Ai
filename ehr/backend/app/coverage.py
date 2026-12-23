@@ -274,6 +274,9 @@ def _two_visits(a: str, b: str) -> bool:
     return bool(y) and not (m and len(sr.words(b[:m.start()])) < 2) and any(not any(returns.same_visit(i, j) for j in y) for i in x)
 
 
+NEW_ONE = re.compile(r"\b(?:every (?:morning|night|evening)|b\.?i\.?d|instead|new|trial|samples?|taper)\b", I)      # beside FREQ: this drug is being given
+
+
 def _added(draft: str, plan: str) -> str:
     """The words the plan has and the draft's plan had not. Correcting one misheard word must not make the whole plan the physician's own."""
     old, new = ([(w.strip(".,;:").lower(), w) for w in x.split()] for x in (draft, plan))
@@ -390,7 +393,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             cues = [c.group(0) for c in MED_CUE.finditer(lead)] or [clause]
             said = clause[:m.start()] if m else ""
             # "stop brimonidine, timolol twice a day": that stop is another drug's
-            stop_here = bool(STOPS.search(cues[-1])) and (bool(MED_CUE.search(said)) or not sr.FREQ.search(clause)) and not KEEP_ON.search(clause) and not NOT_THAT_ONE.search(lead)
+            stop_here = bool(STOPS.search(cues[-1])) and (bool(MED_CUE.search(said)) or not (sr.FREQ.search(clause) or NEW_ONE.search(clause))) and not KEEP_ON.search(clause) and not NOT_THAT_ONE.search(lead)
             where = filed["meds"] + (" ; " + filed["plan"] if stop_here else "")
             have = rx.search(where) or n in where.lower()          # a brand name may be filed under its generic name
             heard(f"medications[{n}]", not have and not rx.search(asked), "a stopped medication" if stop_here else "a prescription" if _plain_rx(n, rx, sent, after, text) else "a medication", sent)
