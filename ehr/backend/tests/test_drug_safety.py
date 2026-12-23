@@ -162,12 +162,14 @@ CASES = json.loads((pathlib.Path(__file__).parent / "drug_safety_cases.json").re
 
 
 def test_the_reviewers_cases_stay_right():
-    """About 1,400 cases two reviewers wrote to break it (their "gaps" are listed in the file: known and still wrong)."""
+    """About 2,000 cases three reviewers wrote to break it (their "gaps" are listed in the file: known and still wrong)."""
     wrong = [c for c in CASES["chart"] if ({"stop": "s", "info": "i"}.get(level(c[1], c[2] or None, c[3] or None, (c[4], c[5]) if c[4] or c[5] else None), "n")) not in c[0].split("/")]
     for want, drug, text in CASES["said"]:
         stops = any(a["severity"] == "stop" for a in said_risks.alerts(EMPTY, text, [{"name": drug, "eye": "OU", "sig": "BID"}]))
         wrong += [] if stops == (want == "S") else [[want, drug, text]]
-    assert wrong == [] and len(CASES["chart"]) + len(CASES["said"]) > 1400
+    for text, meds in CASES["visits"]:
+        wrong += [x["message"] for x in said_risks.alerts(EMPTY, text, [{"name": n, "eye": e, "sig": g} for n, e, g in meds]) if x["severity"] == "stop"]
+    assert wrong == [] and len(CASES["chart"]) + len(CASES["said"]) > 1900
 
 
 def chart(allergies=(), problems=()):
@@ -193,7 +195,7 @@ def chart(allergies=(), problems=()):
     (chart(), "Dendritic ulcer right eye. Uveitis left eye.", "Pred Forte", "OS", ""),
     (chart(), "Dendritic ulcer right eye. Dendritic ulcer left eye as well.", "Pred Forte", "OS", "stop"),
     (chart(), "Narrow angles both eyes. LPI done in the right eye.", "atropine", "OS", "stop"),
-    (chart(), "Narrow angles both eyes. LPI patent both eyes.", "atropine", "OS", ""),
+    (chart(), "Narrow angles both eyes. LPI patent both eyes.", "atropine", "OS", "info"),
 ])
 def test_what_was_said_beside_the_chart(on_file, said, drug, eye, want):
     levels = {a["severity"] for a in said_risks.alerts(on_file, said, [{"name": drug, "eye": eye, "sig": "BID"}])}
@@ -211,3 +213,10 @@ def test_half_filled_records_do_not_break_it():
     med = [{"name": "timolol", "eye": None, "sig": None}]
     assert cds.alerts([{"substance": None}, {"substance": "timolol", "reaction": 5}], [{"code": "j45909", "description": None}, {"code": None}], [*med, {"name": None}])
     assert diseases.groups({"code": "N184", "description": None}) == {"kidney"}
+
+
+def test_a_drug_whose_disease_warnings_were_not_read_says_so():
+    asthma = [{"code": "J45.909", "description": "Asthma", "eye": "NA", "status": "active"}]
+    assert ["only" in a["message"] for a in cds.alerts([], asthma, [{"name": "propranolol 40 mg", "eye": "NA", "sig": "BID"}])] == [True]
+    assert cds.alerts([], [], [{"name": "propranolol 40 mg", "eye": "NA", "sig": "BID"}]) == [] == cds.on_the_list([], asthma, [{"name": "propranolol 40 mg", "eye": "NA"}])
+    assert cds.NOT_COMPARED <= set(cds.DRUGS)

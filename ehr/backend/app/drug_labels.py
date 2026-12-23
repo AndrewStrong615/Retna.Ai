@@ -252,6 +252,11 @@ hypertonic saline, balanced salt, areds, preservision, ocuvite, icaps, vitamin, 
 lid scrub, lid scrubs, lid wipes, baby shampoo, warm compress, warm compresses, cold compress, cold compresses, cool compress, cool compresses, lid hygiene, bandage contact lens, contact lens, contact lenses, eye shield, shield, patch,
 punctal plug, punctal plugs, serum tears, autologous serum, lacrisert, eye wash, eyewash, bruder mask, eye mask, heat mask, nutratear, optase, amsler grid"""
 
+# Medicines for the rest of the body whose disease warnings were not read: the screen says that only the allergies were checked.
+NOT_COMPARED = """metoprolol, atenolol, propranolol, carvedilol, bisoprolol, nadolol, clonidine, prednisone, methylprednisolone, hydrocortisone, clarithromycin, sulfadiazine, sulfasalazine, rifampin,
+metronidazole, linezolid, ivermectin, voriconazole, fluconazole, amphotericin, ibuprofen, naproxen, indomethacin, meloxicam, celecoxib, aspirin, acetaminophen, adalimumab, infliximab, chloroquine,
+hydroxychloroquine, diphenhydramine, hydroxyzine, diazepam, lorazepam, tramadol, oxycodone, hydrocodone, codeine, mannitol, glycerin, gabapentin, amitriptyline"""
+
 # Words that say this bottle holds no benzalkonium, whatever the usual product does.
 NO_BAK = r"\b(?:pf|preservative free|preservativefree|nonpreserved|non preserved|unpreserved|without preservatives?|ocudose|alphagan|xelpros|iyuzeh|acuvail|omidria|ointment|oint|ung|tablets?|tabs?|capsules?|caps?|pills?|oral|mg(?! ml)|z pac?k|zithromax|levaquin|avelox|toradol|sprix|zyrtec|dextenza|dexycu|ozurdex|durysta|decadron|catapres|qlosi|bactrim|septra)\b"
 
@@ -294,7 +299,7 @@ RISKS = [
     ("beta blocker", "heart", "stop", "the label rules out beta blocker drops in slow heartbeat, second or third degree heart block and heart failure", _L + "timolol-ophthalmic.html"),
     ("beta blocker", "myasthenia", "info", "beta blocker drops can add to the muscle weakness", _L + "timolol-ophthalmic.html"),
     ("carbonic tablets", "kidney", "stop", "the label rules it out in marked kidney disease", _L + "acetazolamide-tablets.html"),
-    ("carbonic tablets", "kidney, unstaged", "stop", "the label rules it out in marked kidney disease, and the chart does not say the stage", _L + "acetazolamide-tablets.html"),
+    ("carbonic tablets", "kidney, unstaged", "stop", "the label rules it out in marked kidney disease, and the stage is not stated", _L + "acetazolamide-tablets.html"),
     ("carbonic tablets", "kidney, moderate", "info", "the label rules it out once kidney disease is marked: check the kidney function", _L + "acetazolamide-tablets.html"),
     ("carbonic tablets", "liver", "stop", "the label rules it out in marked liver disease or cirrhosis (risk of hepatic encephalopathy)", _L + "acetazolamide-tablets.html"),
     ("carbonic tablets", "adrenal", "stop", "the label rules it out in adrenal gland failure", _L + "acetazolamide-tablets.html"),
@@ -317,7 +322,7 @@ RISKS = [
     ("steroid drops", "corneal ulcer", "info", "the label rules out steroid drops while a purulent infection is not treated yet", _L + "pred-forte.html"),
     # US label of cyclopentolate; for atropine, tropicamide and phenylephrine the labels of the UK, Canada or New Zealand
     ("dilating", "narrow angle", "stop", "it can close a narrow angle that has not been treated; labels rule it out", _L + "cyclopentolate.html"),
-    ("dilating", "narrow angle, eased", "info", "it can close a narrow angle; the chart says the angle was treated", _L + "cyclopentolate.html"),
+    ("dilating", "narrow angle, eased", "info", "it can close a narrow angle; this one is noted as treated", _L + "cyclopentolate.html"),
     ("prostaglandin", "iritis", "info", "the label asks for caution in uveitis or iritis: it can add to the inflammation", "https://pdf.hres.ca/dpd_pm/00036953.PDF"),
     ("miotic", "iritis", "info", "not recommended while the iris is inflamed", _L + "vuity.html"),
     ("tetracycline", "pregnancy", "stop", "it can harm the baby's teeth and bones", _L + "doxycycline.html"),

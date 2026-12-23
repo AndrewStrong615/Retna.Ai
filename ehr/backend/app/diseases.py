@@ -5,7 +5,7 @@ reads the dictation with it. A problem list line warns unless it plainly is not 
 import re
 from functools import lru_cache
 
-_KIDNEY = (r"ckd(?:[1-5][ab]?)?|crf|esrd|eskd|aki|on hd|hd (?:mwf|tts)|(?<!retinal )dialysis|kidneys? (?:are |is )?failing|ha?emodialysis|"
+_KIDNEY = (r"ckd(?:[1-5][ab]?)?|crf|esrd|esrf|eskd|aki|on hd|hd (?:mwf|tts)|(?<!retinal )dialysis|kidneys? (?:are |is )?failing|ha?emodialysis|"
            r"(?:chronic |acute |end[- ]stage |diabetic )?(?<!polycystic )(?:kidney|renal) (?:disease|failure|insufficiency|impairment|dysfunction|injury)")
 _CORNEA = r"(?:kerat(?!itis sicca|oconjunctivitis sicca|osis|ometry|oconus)\w+|cornea\w*|conjunctivitis|blepharoconjunctivitis|epithelial|epitheliitis|dendrit\w+|geographic ulcer|ulcer\w*)"
 _HERPES = r"(?:(?<!genital )(?<!oral )(?:herpi?e(?:s|tic|sviral)|hsv))"
@@ -14,9 +14,9 @@ _GERM = r"(?:fung(?:al|us)|mycotic|fusarium|aspergillus|candida\w*|mycobacteri\w
 _BLOCK = r"(?:heart|av|a-v|a\.v\.|atrio-?ventricular|sa|s-a|sino-?atrial) ?-?block|avb"
 # group -> (ICD-10 prefixes, words, words that count only as capitals, does it concern one eye only)
 DISEASES = {
-    "lung": (("J45", "J44", "J43"), r"ast?h?a?ma\w*|copd|emphysema|chronic (?:obstructive|bronchitis)|reactive airways?(?: disease)?", "RAD", False),
+    "lung": (("J45", "J44", "J43", "J98.01"), r"ast?h?a?ma\w*|copd|emphysema|chronic (?:obstructive|bronchitis)|obstructive (?:lung|airways?) disease|bronchospasm|reactive airways?(?: disease)?", "RAD", False),
     "heart": (("R00.1", "I49.5", "I44.1", "I44.2", "I44.30", "I45.5", "I50", "I09.81", "I11.0", "I13.0", "I13.2", "R57.0"),
-              rf"{_BLOCK}|mobitz|wenckebach|bradycardi\w+|slow (?:heart ?beat|heart ?rate|heart|pulse)|heart (?:is|was) (?:too |very )?slow|(?:heart ?beat|heart ?rate|pulse) (?:is |was )?(?:very |too |quite )?(?:slow|low)|sick sinus|tachy-?brady\w*|low heart ?rate|sinus node dysfunction|"
+              rf"{_BLOCK}|mobitz|wenckebach|bradycardi\w+|slow (?:heart ?beat|heart ?rate|heart|pulse)|heart (?:is|was) (?:too |very )?slow|(?:heart ?beat|heart ?rate|pulse) (?:is |was )?(?:very |too |quite )?(?:slow|low)|(?:second|third|2nd|3rd)[- ]degree (?:\w+ )?block|sinus brady|brady to|sick sinus|tachy-?brady\w*|low heart ?rate|sinus node dysfunction|"
               r"(?:heart|cardiac|ventricular)(?: disease)? fail(?:ure|iure|ing)|chf|hf[pr]ef|hfmref|cardiogenic shock", "HF|CHB|SSS", False),
     "kidney": (("N18.4", "N18.5", "N18.6", "N17", "N19", "Z99.2", "I12.0", "I13.11", "I13.2"), _KIDNEY, "", False),
     "kidney, unstaged": (("N18.9",), "", "", False),
@@ -29,11 +29,11 @@ DISEASES = {
     "myasthenia": (("G70.0",), r"myasthen\w+|ocular mg", "", False),
     "brain pressure": (("G93.2",), r"pseudotumor(?: cerebri)?|(?:idiopathic |benign )?intracranial hypertension", "IIH", False),
     "pregnancy": (("O09", "O1", "O2", "O3", "O4", "O98", "O99", "O9A", "Z32.01", "Z33.1", "Z34", "Z3A"),
-                  r"(?<!unwanted )pregn[ae]nt(?! women| people| patients)|pregnancy(?!\W(?:test|risk|prevention|induced))|pregnancy test\W+(?:is |was |came back |result )*positive|positive pregnancy test|gravid|expecting (?:a baby|in (?:january|february|march|april|may|june|july|august|september|october|november|december)|twins)|having a baby|currently expecting|prenatal care|"
+                  r"(?<!unwanted )pregn[ae]nt(?! women| people| patients)|pregnancy(?!\W(?:test|risk|prevention|induced))|pregnancy test\W+(?:is |was |came back |result )*positive|positive pregnancy test|gravid|expecting (?:a baby|in (?:january|february|march|april|may|june|july|august|september|october|november|december)|twins)|having a baby|currently expecting|prenatal care|currently \d+ ?w(?:ee)?ks?|\d+ ?w(?:ee)?ks? (?:along|pregnant)|g\d ?p\d at \d+ w(?:ee)?ks?|"
                   r"\d+ ?w(?:ee)?ks?(?: of)? gestation\w*|(?:first|second|third|1st|2nd|3rd) trimester", "IUP", False),
     "infected cornea": (("B00.52", "B00.53", "H16.06", "B60.13", "A18.52"),
                         rf"(?<!pseudo)(?<!pseudo-)dendrit(?:es?|ic (?:kerat\w+|ulcer\w*|lesions?|epithel\w+|staining|figure|pattern))|{_HERPES}{_GAP}{_CORNEA}|{_CORNEA}{_GAP}{_HERPES}|(?:ocular|eye|cornea\w*) {_HERPES}|"
-                        rf"{_HERPES} (?:\w+ )?(?:eye|ocular|od|os|ou)(?! (?:iritis|uveitis))|hsk|hsv k|{_HERPES} (?:simplex )?(?:infection )?(?:of|in) the (?:eye|cornea)|kerat\w+,? dendritic|{_GERM} (?:kerat\w+|(?:corneal )?ulcer\w*|corneal \w+|(?:infection )?(?:of|in) the cornea)|(?:cultures?|scrapings?) (?:(?!negative|no|not)\w+ ){{0,3}}{_GERM}", "", True),
+                        rf"{_HERPES} (?:\w+ )?(?:eye|ocular|od|os|ou)(?! (?:iritis|uveitis))|keratomycosis|hsk|hsv k|{_HERPES} (?:simplex )?(?:infection )?(?:of|in) the (?:eye|cornea)|kerat\w+,? dendritic|{_GERM} (?:kerat\w+|(?:corneal )?ulcer\w*|corneal \w+|(?:infection )?(?:of|in) the cornea)|(?:cultures?|scrapings?) (?:(?!negative|no|not)\w+ ){{0,3}}{_GERM}", "", True),
     "infected cornea, eased": (("B00.50", "B00.51", "B00.59"), rf"{_HERPES} (?:\w+ ){{0,2}}(?:iritis|uveitis|iridocyclitis)", "", True),
     "corneal ulcer": (("H16.00", "H16.01", "H16.02", "H16.03", "H16.07"), r"pseudomonas (?:corneal )?ulcer|(?<!marginal )(?<!sterile )(?<!catarrhal )(?<!fungal )(?<!mycotic )corneal ulcer\w*|(?:bacterial|infectious|microbial) keratitis", "", True),
     "narrow angle": (("H40.03", "H40.06", "H40.2"), r"narrow[- ]angles?|narrow (?:\w+ )?angles?|angles?,? (?:(?!not|open|no|never)\w+ ){0,3}(?:narrow|closed|occludable)|gonio\w*\W+(?:\w+ )?narrow|angle[- ]closure|closed[- ]angle|"
@@ -45,18 +45,20 @@ LUNG = "lung"
 _FIND = {g: [re.compile(rf"(?<!\w)(?:{w})(?!\w)", flag) for w, flag in ((words, re.I), (short, 0)) if w] for g, (_, words, short, _) in DISEASES.items()}
 
 _FIRST_BEFORE = re.compile(r"(?:first|1st|1)[- ](?:degree|deg)\W+(?:\w+\W+)?$", re.I)
-_FIRST_AFTER = re.compile(r"\W{1,3}(?:first|1st)[- ](?:degree|deg)\b", re.I)
+_FIRST_AFTER = re.compile(r"[^.;]{1,25}(?:first|1st)[- ](?:degree|deg)\b|,? 1\b(?!\d)", re.I)
 _STAGES = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
 _N = r"([1-5]|iv|v|i{1,3}|one|two|three|four|five)[ab]?\b"
 _STAGE_AFTER = re.compile(rf"\W{{0,3}}(?:with )?(?:stage|grade|g)?\W{{0,2}}{_N}", re.I)
 _STAGE_LATER = re.compile(rf"\bstage {_N}", re.I)
 _STAGE_BEFORE = re.compile(rf"(?:stage|grade)\W{{0,2}}{_N} (?:of )?(?:chronic )?$", re.I)
-_OLD = re.compile(r"(?<!not )(?<!never )\b(?:history|hx|h/o|s/p|status post|old|prior|previous|past|resolved|healed|inactive|quiescent|scar\w*|stromal|disciform|interstitial|endothel\w+|immune)\b(?!\W+(?:\w+\W+)?(?:zoster|shingles|trauma))", re.I)
+_OLD = re.compile(r"(?<!not )(?<!never )\b(?:history|hx|h/o|s/p|status post|remote|old|prior|previous|past|resolved|healed|inactive|quiescent|scar\w*|stromal|disciform|interstitial|endothel\w+|immune)\b(?!\W+(?:\w+\W+)?(?:zoster|shingles|trauma))", re.I)
 _LIVE = re.compile(r"(?<!no )(?<!in)\b(?:active|recurr\w+|acute|epithelial|new)\b(?! (?:years|months))", re.I)
 _SHINGLES = re.compile(r"\b(?:zoster|vzv|hzo|shingles)\b", re.I)
-_OPENED = re.compile(r"\b(?:iridotom\w+|iridectom\w+|lpis?|pi|pseudophak\w+|aphak\w+|[ap]?ciol|ceiol|ce/ ?(?:pc)?iol|lensectom\w+|cataract (?:surgery|extraction))\b", re.I)
-_PLANNED_BEFORE = re.compile(r"\b(?:need\w*|schedul\w+|declin\w+|plan\w*|refus\w+|recommend\w*|pending|await\w+|consider\w*|discuss\w*|will|without|no|not|never|before|closed|for)\b[^,;.]*$", re.I)
-_PLANNED_AFTER = re.compile(r"^[^,;.]{0,25}\b(?:need\w*|schedul\w+|declin\w+|plan\w*|refus\w+|recommend\w*|pending|advised|discuss\w*|tomorrow|next|closed|soon|not patent)\b|^ (?:today )?for\b", re.I)
+_OPENED = re.compile(r"\b(?:iridotom\w+|iridectom\w+|lpis?|pi|pseudophak\w+|aphak\w+|[ap]?ciol|ceiol|ce/ ?(?:pc)?iol|lensectom\w+|phaco\w*|cataract (?:surgery|extraction))\b", re.I)
+_PLANNED = re.compile(r"\b(?:need\w*|schedul\w+|declin\w+|plan\w*|refus\w+|recommend\w*|pending|await\w+|consider\w*|discuss\w*|explain\w*|offer\w*|advis\w+|talk\w*|option|would like|wants?|will|to be|without|no|not|never|before|closed|tomorrow|next|soon|today for|here for|in for|if|would|could|should|best|occluded)\b", re.I)
+_DONE = re.compile(r"\b(?:s/p|status post|done|patent|open|post|had|has had|underwent|after|following|performed|working|functional|previous|prior|old|with|in place|treated|since|ago|last (?:week|month|year)|(?:19|20)\d\d|pseudophak\w+|aphak\w+|[ap]?ciol|ceiol)\b", re.I)
+KIN = r"(?:grand)?(?:mother|father|mom|mum|dad|ma|pa|sister|brother|son|daughter|aunt|uncle|cousin|wife|husband|spouse|parents?|siblings?|twin|child(?:ren)?|kids?)(?:'s)?"
+_KIN = re.compile(rf"\b{KIN}\b", re.I)
 _RIGHT, _LEFT = re.compile(r"\b(?:od|ou|bilateral|both (?:eyes|angles|corneas)|right (?:eyes?|cornea|angle|and left))\b", re.I), re.compile(r"\b(?:os|ou|bilateral|both (?:eyes|angles|corneas)|left (?:eyes?|cornea|angle|and right)|right and left)\b", re.I)
 
 
@@ -65,20 +67,24 @@ def sides(text: str) -> frozenset:
     return frozenset(e for e, r in (("OD", _RIGHT), ("OS", _LEFT)) if r.search(text))
 
 
-def opened(words: str) -> frozenset | None:
-    """The eyes whose narrow angle was opened (iridotomy, or the lens is out): a set, empty = no eye was named; None = nothing was done yet."""
+def opened(words: str, told: bool = False) -> frozenset | None:
+    """The eyes whose narrow angle was opened (iridotomy, or the lens is out): a set, empty = no eye was named; None = nothing was done yet.
+    On a problem list "narrow angles, LPI" says enough; in a dictation (`told`) it could be the plan, so there it must be said to be done."""
     done = None
-    for m in _OPENED.finditer(words):
-        if not _PLANNED_BEFORE.search(words[max(0, m.start() - 40):m.start()]) and not _PLANNED_AFTER.search(words[m.end():m.end() + 40]):
-            before, after = re.split(r"[.;\n]", words[max(0, m.start() - 60):m.start()])[-1], re.split(r"[.;\n]", words[m.end():m.end() + 60])[0]
-            done = (done or frozenset()) | (sides(after) or sides(before))
+    for line in re.split(r"[.;\n]", words):
+        parts = re.split(r",|\bbut\b|\band (?=(?:the )?(?:left|right|lpi)\b)", line)
+        for part in parts:
+            m = _OPENED.search(part)
+            if m and not _PLANNED.search(part) and not _KIN.search(part) and (_DONE.search(part) or not told or re.search(r"\bin the past\b", line, re.I)):
+                bare = frozenset({"right": "OD", "left": "OS"}[x.lower()] for x in re.findall(r"\b(right|left)\b", part, re.I))
+                done = (done or frozenset()) | (sides(part) or bare or sides(line))
     return done
 
 
-def named(words: str) -> list[tuple[str, int, int]]:
+def named(words: str, told: bool = False) -> list[tuple[str, int, int]]:
     """[(group, start, end)] for every disease these words name, denied or not."""
     out, old = [], bool(_OLD.search(words)) and not _LIVE.search(words)
-    shingles, lpi, eyes_named = not re.search(r"simplex|hsv|hsk", words, re.I) and bool(_SHINGLES.search(words)), opened(words), sides(words)
+    shingles, lpi, eyes_named = not re.search(r"simplex|hsv|hsk", words, re.I) and bool(_SHINGLES.search(words)), opened(words, told), sides(words)
     for g, finders in _FIND.items():
         for m in (m for r in finders for m in r.finditer(words)):
             here, a, b = g, m.start(), m.end()
@@ -87,7 +93,7 @@ def named(words: str) -> list[tuple[str, int, int]]:
                 continue                                                      # the labels start at the second degree
             if g == "kidney":
                 d = re.search(r"\d", m[0])
-                n = "" if re.search(r"dialysis|esrd|eskd|aki|crf|hd", m[0], re.I) else d and d[0] or (_STAGE_BEFORE.search(near) or _STAGE_AFTER.match(after) or _STAGE_LATER.search(after) or [0, ""])[1].lower()
+                n = "" if re.search(r"dialysis|esrd|esrf|eskd|aki|crf|hd", m[0], re.I) else d and d[0] or (_STAGE_BEFORE.search(near) or _STAGE_AFTER.match(after) or _STAGE_LATER.search(after) or [0, ""])[1].lower()
                 n = _STAGES.get(n) or int(n or 0)
                 n = 3 if n and "through" in near else n
                 if n:
@@ -104,10 +110,11 @@ def named(words: str) -> list[tuple[str, int, int]]:
     return out
 
 
-# Only a denial, or a relative, right in front of the disease says it is not the patient's; every other wording warns ("Never smoker, asthma",
-# "not well controlled asthma", "Mother reports asthma").
-_NOT_THEIRS = re.compile(r"(?:^|[,;.:(\n])\s*(?:no|not|not (?:yet )?on|denies|negative for|neg for|no known|no evidence of|(?:no |denies |no known )?(?:history|h/o|hx) of (?<!^history of )(?<![,;.:(\n] history of )|no h/o|no hx(?: of)?|"
-                         r"(?:no )?(?:family|fam) (?:history|h/o|hx)(?: of)?|fhx?(?: of)?|(?:mother|father|sister|brother|son|daughter|mom|dad)(?: has| had| with)?|no longer(?: has| have)?)\s*:?\s+(?:\w+(?: \w+)? (?:or|nor) |\w+ ?/ ?)?$|\b(?:without|not|non)[ -]+$", re.I)
+# Only a denial, or a relative, right in front of the disease (or a relative right behind it) says it is not the patient's; every other wording
+# warns ("Never smoker, asthma", "not well controlled asthma", "Mother reports asthma").
+_NO = r"(?:(?:pt|patient|she|he) )?(?:no|not|not (?:yet )?on|denies|negative for|neg for|no known|no evidence of|(?:no |denies |no known )(?:(?:past|personal|prior|family or personal) )?(?:history|h/o|hx)(?: of)?|(?:no )?(?:family|fam) (?:history|h/o|hx)(?: of)?|fhx?(?: of)?|no longer(?: has| have)?)"
+_NOT_THEIRS = re.compile(rf"(?:^|[,;.:(\n])\s*(?:{_NO}|(?:(?:his|her|maternal|paternal) )?{KIN}(?: has| had| with| on)?)\s*:?\s+(?:any |active |known )?(?:\w+(?: \w+)? (?:or|nor) |\w+ ?/ ?)?$|\b(?:without|not|non)[ -]+$", re.I)
+_THEIRS_NOT = re.compile(rf"\W{{1,3}}(?:(?:in|on) )?(?:(?:his|her|the|maternal|paternal) )?(?:family|{KIN})\W*(?:$|[,;.])", re.I)
 _HAS_IT = re.compile(r"\W+(?:\w+\W+)?(?:attack|flare|exacerbation|symptom|med|inhaler|treatment|episode)", re.I)   # "no asthma attacks lately": the asthma is theirs
 _RULED_OUT = re.compile(r"\W{0,3}(?:was |were |is |has been |have been )?(?:ruled out|excluded(?! from))\b", re.I)
 
@@ -119,7 +126,7 @@ def _groups(code: str, words: str) -> frozenset:
     if not code.startswith(("Z80", "Z81", "Z82", "Z83", "Z84")):              # a code for the family's diseases
         for g, a, b in named(words):
             before = words[max(0, a - 80):a]
-            if _RULED_OUT.match(words, b) or _NOT_THEIRS.search(before) and not _HAS_IT.match(words, b) or g == "pregnancy" and re.search(r"\b(?:history|hx|h/o|prior|previous|past|ectopic|complications?)\b", before, re.I):
+            if _RULED_OUT.match(words, b) or _THEIRS_NOT.match(words, b) or _NOT_THEIRS.search(before) and not _HAS_IT.match(words, b) or g == "pregnancy" and re.search(r"\b(?:history|hx|h/o|prior|previous|past|ectopic|complications?)\b", before, re.I):
                 continue
             exact.add(g)
     # the words may say it more exactly than the code: "Anatomical narrow angle, LPI done", "History of herpes keratitis"

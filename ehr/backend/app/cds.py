@@ -64,6 +64,7 @@ def _table() -> tuple[dict[str, Drug], dict[str, frozenset]]:
 
 
 DRUGS, NAMES = _table()
+NOT_COMPARED = {x.strip() for x in labels.NOT_COMPARED.split(",")}
 OTHER = {" ".join(_words(x)) for x in labels.OTHER.split(",")}
 _LONGEST = max(len(n.split()) for n in {*NAMES, *OTHER})
 _FAMILY = {f: re.compile(rf"\b(?:{words})\b") for f, (_, words) in labels.FAMILIES.items()}
@@ -243,7 +244,7 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
         sig = str(m.get("sig") or "")
         if _ONLY_STOPS.fullmatch(sig):
             continue
-        stopping = re.match(r"\W*(?:stop|discontinue|hold)\b", sig, re.I)
+        stopping = re.match(r"\W*(?:stop|discontinue|hold)\b", sig, re.I) and not re.search(r"\b(?:then|restart|resume|until|for \d+)\b", sig, re.I)
         for a in allergies:
             level, why = allergy_match(name, a["substance"], a.get("reaction"), a.get("severity"))
             if not level or a.get("said") and stopping:       # "a rash from brimonidine, stop it": nothing to warn about
@@ -266,6 +267,9 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
                                   "rules": RULES_VERSION, "why": why},
                         "message": f"{name} with {p.get('description') or p.get('code')}: {why}" + (f" (said today: \u201c{p['said']}\u201d; not on the problem list)" if p.get("said") else ""),
                         "source": f"today's dictation; {RULES_VERSION}" if p.get("said") else f"problem list; {RULES_VERSION}"})
+        only = sorted(read(name).ingredients & NOT_COMPARED)
+        if only and any(diseases.groups(p) for p in problems):
+            out.append({"id": f"cds:allergies-only:{key}#{n}", "severity": "info", "message": f"{name}: checked for allergies only, not against the problem list.", "source": RULES_VERSION})
         if name.strip() and not known(name):       # silence would look like "checked and fine"
             out.append({"id": f"cds:unknown:{key}#{n}", "severity": "info", "message": f"Not checked for allergies and diseases: \u201c{name}\u201d is not in the drug list.",
                         "source": RULES_VERSION})
