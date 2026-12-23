@@ -10,6 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { cutNow, faintLevel, FPS, FRAME, lastPause, levels, nobody, pauseAt, RATE, speechLevel, spoken } from "./speech/cut.ts";
 import { fill, mark, MISSING, questions, type Wrote } from "./speech/open.ts";
 import { wordList } from "./speech/prompt.ts";
+import { tidy } from "./speech/tidy.ts";
 
 const NO_ANSWER_MS = 90000;   // the speech engine said nothing at all for this long while words are due: it hangs
 
@@ -55,7 +56,7 @@ export function useDictation(onCommit: (text: string) => void) {
   const ready = useRef(false);
 
   const see = (t: string) => { shown.current = t; setPartial(t); };
-  // One finished piece goes into the dictation: names from this patient's chart written, passages without words marked.
+  // One finished piece goes into the dictation: its form tidied, names from this patient's chart written, passages without words marked.
   const write = ({ audio: sound, text, lost, said: began }: Piece) => {
     const words = text ?? "", sounds: Record<string, Float32Array> = {};
     let out = "", from = 0;
@@ -65,7 +66,7 @@ export function useDictation(onCommit: (text: string) => void) {
     }
     out = (out + words.slice(from)).replace(/ +/g, " ").replace(/ ,/g, ",").trim();
     if (!out) return;
-    const named = fill(out, chart.current, leave.current);
+    const named = fill(tidy(out), chart.current, leave.current);
     if (named.wrote.length) setWrote((w) => [...w, ...named.wrote]);
     if (Object.keys(sounds).length) setClips((c) => ({ ...c, ...sounds }));
     onCommit(named.text);

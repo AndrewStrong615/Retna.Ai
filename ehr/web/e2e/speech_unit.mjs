@@ -7,6 +7,7 @@ import { echoes, hear, keepsWords, loops } from '../lib/speech/hear.ts';
 import { DRUGS, findNames, sound as key, alike } from '../lib/speech/names.ts';
 import { fill, mark, MISSING, placeKey, placeOf, put, questions } from '../lib/speech/open.ts';
 import { wordList } from '../lib/speech/prompt.ts';
+import { tidy } from '../lib/speech/tidy.ts';
 let n = 0; const check = (ok, msg) => { if (!ok) { console.error('FAILED: ' + msg); process.exit(1); } n++; };
 const eq = (a, b, msg) => check(JSON.stringify(a) === JSON.stringify(b), `${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`);
 
@@ -119,4 +120,30 @@ for (const t of [`Continue dorzolamite ${mark(0)} Lens clear.`, `Lens clear. ${m
 { const m = mark(0), t = `OD 20/40, ${m}, OS 20/25`; eq(put(t, questions(t, [], new Set())[0], ''), 'OD 20/40, OS 20/25', 'between two commas'); }
 for (const t of ['Lens clear. [words missing 09:04:07 Macula flat.', 'Lens clear. words missing 09:04:07] Macula flat.', '[words missing 9:04:07]']) eq(questions(t, [], new Set()).map((q) => q.kind), ['missing'], 'half a mark is still a question: ' + t);
 eq(questions('He notices words missing when he reads.', [], new Set()), [], 'the same words in a sentence are none');
+// ---- the form of what was heard (tidy.ts). Left: written by the speech engine
+for (const [heard, want] of [
+  ['pressure today 14 right, 15 left, angles open, cornea clear OU, lens 1 plus an SOU, optic nervo d.6 cup.', 'pressure today 14 right, 15 left, angles open. Cornea clear OU, lens 1 plus an SOU, optic nervo d 0.6 cup.'],
+  ['lensod3 plus nuclear sclerosis, OS2 plus nuclear sclerosis, macula flat both eyes, nerves healthy, .3 both eyes, assessment, visually significant cataract.', 'lens OD 3+ nuclear sclerosis, OS 2+ nuclear sclerosis. Macula flat both eyes. Nerves healthy, 0.3 both eyes. Assessment: visually significant cataract.'],
+  ['ACOD trace cell, IOLOD well centered, assessment.', 'AC OD trace cell. IOL OD well centered. Assessment:'], ['Cornea-O-S hazy, lens O.D. clear', 'Cornea OS hazy. Lens OD clear'],
+  ['Optic nerve point, 3-pink, and sharp both eyes.', 'Optic nerve 0.3-pink, and sharp both eyes.'], ['nerve-point-three both eyes', 'nerve 0.3 both eyes'], ['Cup to disc point 6 right, zero point seven left.', 'Cup to disc 0.6 right, 0.7 left.'],
+  ['optic nerve OD.8 with inferior notch, OS.5.', 'optic nerve OD 0.8 with inferior notch, OS 0.5.'], ['OS-0.7 cup', 'OS 0.7 cup'], ['discs.2 both eyes', 'discs 0.2 both eyes'], ['Start timolol.5% every morning', 'Start timolol 0.5% every morning'],
+  ['Cornea clear both eyes, impression, blepharitis, both eyes, plan. Lid scrubs.', 'Cornea clear both eyes. Impression: blepharitis, both eyes. Plan: Lid scrubs.'],
+]) { eq(tidy(heard), want, 'tidied'); eq(tidy(want), want, 'tidy stays tidy'); }
+for (const s of [   // could mean something else: as heard
+  'at that point 3 weeks ago the nerve was fine', 'the nerve looks fine, at this point 2 drops a day', 'nerve point three five', 'disc point 3 mm away', 'OD-2.50 plus 1.25 axis 90', 'OS -0.75', '20/30 plus 2', 'AREDS 2 plus lutein', 'macula flat OS.2 plus sclerosis',
+  'We went over the assessment, plan, and risks.', 'no change in the plan, continue drops', 'Her last A1C7.1', 'Stable.3 months',
+  'No change in cornea OD, lens OD or macula OD', 'No corneal scar, lens opacity both eyes, or edema', 'Cornea, lens clear both eyes', 'Right eye, cornea clear, lens clear', 'cornea clear, lens clear both eyes',   // a full stop would cut off the "no" or the eye
+  'Lens clear right eye, sorry, lens clear left eye', 'Last year cornea clear both eyes, lens 1+ both eyes', 'Possible lens OD opacity, macula OD edema', 'If the cornea is clear both eyes, lens OD next',
+]) eq(tidy(s), s, 'left alone');
+{ // Never another word, value, eye or drug, on every invented sentence of the project, also as the engine might write them
+  const bare = (s) => s.toLowerCase().replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine)\b/g, (w) => 'zero one two three four five six seven eight nine'.split(' ').indexOf(w)).replace(/\bplus\b/g, '+').replace(/\.(?!\d)/g, ' ')
+    .replace(/-(?=0?\.\d cup)|-(?!\d|\.)/g, ' ').replace(/\bpoint\b/g, '§').replace(/[\s,:]+/g, '').replace(/0?§/g, '.').replace(/(?<!\d)0(?=\.)/g, '');
+  const all = new Set(), walk = (x) => { if (typeof x === 'string') all.add(x.replace(/\s+/g, ' ').trim()); else if (x && typeof x === 'object') Object.values(x).forEach(walk); };
+  for (const f of ['whole_visits', 'coverage_floor', 'scan_sentences']) walk(JSON.parse(readFileSync(new URL(`../../backend/tests/${f}.json`, import.meta.url))));
+  let changed = 0;
+  for (const s of all) for (const x of [s, s.replace(/[.;:] (?=[A-Z])/g, ', ').replace(/(\d)\+/g, '$1 plus').replace(/\b0\.(\d)/g, 'point $1'), s.replace(/\b0\.(\d)/g, '.$1').replace(/ (O[DSU]) (?=\d)/g, ' $1').replace(/ (?=O[DSU]\b)/g, '')]) {
+    const t = tidy(x); changed += +(t !== x); eq(bare(t), bare(x), 'only the form of "' + x + '"'); eq(tidy(t), t, 'twice the same');
+  }
+  check(all.size > 1500 && changed > 300, `sentences read: ${all.size}, tidied: ${changed}`);
+}
 console.log(`ok  ${n} checks of dictated speech`);
