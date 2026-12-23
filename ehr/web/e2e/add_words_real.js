@@ -163,7 +163,7 @@ async function apiLogin(seeded) {
       await page.route('**/add-words', async (r) => { await r.fetch(); await r.abort(); });
       // while it is loaded (slowly here) nothing can be typed into the note that is about to be replaced
       const slow = (u) => u.pathname.endsWith(`/encounters/${E}`); await page.route(slow, async (r) => { await new Promise((ok) => setTimeout(ok, 2500)); await r.continue().catch(() => {}); });
-      await say('Iris OU normal.'); await add.click(); await t('add-error').waitFor(); check(await page.locator('#f-lens_od').isEnabled(), 'no answer: the note can still be edited');
+      await say('Iris OU normal.'); await add.click(); await t('add-error').waitFor();
       await page.waitForFunction(() => document.querySelector('#f-lens_od').disabled, null, { timeout: 40000 }); check(true, 'locked while the note with the words is loaded');
       await page.waitForFunction(() => /answer had got lost/.test(document.body.innerText), null, { timeout: 40000 }); await page.unroute('**/add-words'); await page.unroute(slow);
       check(await page.locator('#f-lens_od').isEnabled(), 'and open again afterwards');

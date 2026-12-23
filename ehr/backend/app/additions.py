@@ -140,6 +140,22 @@ def _name(kind: str, x) -> str:
     return x.name if kind == "medications" else x.title if kind == "orders" else x.description or x.code
 
 
+_NORM = r"(?:entirely |completely |all )?(?:normal|unremarkable|within normal limits|wnl)(?: (?:in |for )?(?:both eyes|ou|bilaterally))?"
+THE_REST = re.compile(rf"(?:and )?(?:(?:the )?(?:rest|remainder) of (?:the|his|her) (?:eye )?exam(?:ination)?(?: is| was)?(?: otherwise)? {_NORM}|(?:the )?(?:(?:eye |dilated |fundus |slit lamp )?exam(?:ination)?|(?:anterior|posterior) segment|fundus|slit lamp)(?: is| was)? otherwise(?: is)? {_NORM}|"
+                      rf"otherwise,? (?:the )?(?:eye )?exam(?:ination)?(?: is| was)? {_NORM}|(?:(?:everything|all) else|all other findings)(?: is| are| was| were| looks)? {_NORM})(?:,? except(?: for)? .*)?", I)
+
+
+def _only_the_rest(quote: str, said: str) -> bool:
+    """Does "normal" mean the rest only? Not beside another "normal" ("macula OD normal and the rest is normal" may correct what stands there)."""
+    around = next((said[a:z] for a, z in sr.sentences(said) if quote in said[a:z]), None)
+    return bool(THE_REST.fullmatch(quote.strip(" .;,"))) and around is not None and not re.search(rf"{normal_exam.NORMAL.pattern}|{normal_exam.VAGUE.pattern}", around.replace(quote, " ", 1), I)
+
+
+def _plainly_normal(finding: str, structure: str) -> bool:
+    """"clear" beside "normal" is no contradiction; a flat chamber or a cup of 0.9 may be one."""
+    return agreement.is_normal(finding, structure) and not re.search(r"\d", finding) and not (structure == "anterior_chamber" and re.search(r"\bflat\b", finding, I))
+
+
 def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scribe.ScribeResult) -> Steps:
     """What of `more` (the new words, structured) fits into the note as the physician has it, and what meets something that stands there. A model may
     report the earlier dictation once more: what the old draft held already counts only if the new words name it."""
@@ -148,9 +164,11 @@ def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scrib
     for e in more.evidence:
         quotes.setdefault(e.field, []).append(scribe._norm(e.quote))
     swept = normal_exam.covered(more)                                    # "normal" from one sentence about many structures
-    probe = ai.model_copy(deep=True, update={"findings": mine.findings.model_copy()})      # and what it fills when the earlier dictation is read with it
+    # and what it fills when the earlier dictation is read with it, then also the assessment as the physician has it (typed by hand)
+    heard, typed = (ai.model_copy(deep=True, update={"findings": mine.findings.model_copy()}) for _ in range(2))
     if swept:
-        normal_exam.fill(probe, earlier.rstrip() + "\n" + added, scribe.Evidence)
+        normal_exam.fill(heard, earlier.rstrip() + "\n" + added, scribe.Evidence)
+        normal_exam.fill(typed, f"{earlier.rstrip()}\nAssessment: {mine.findings.assessment_text or ''}\n{added}", scribe.Evidence)
     for k, new in more.findings.model_dump().items():
         old, qs, first = getattr(mine.findings, k), quotes.get(k, []), getattr(ai.findings, k)
         if not new or k not in TEXTS and qs and not any(q in said for q in qs) and any(q in scribe._norm(earlier) for q in qs):
@@ -162,9 +180,11 @@ def compare(mine, more: scribe.ScribeResult, added: str, earlier: str, ai: scrib
             continue
         if not qs and _same(first, new) and not _label(k) & set(sr.words(added)):
             continue
-        if old and k in swept and (agreement.is_normal(old, sr.family(k)) or any(normal_exam.ELSE.search(q) for q in qs)):
+        if old and k in swept and (_plainly_normal(old, sr.family(k)) or any(_only_the_rest(q, said) for q in qs)):
             continue                                                     # "Exam normal" beside "clear"; "the rest of the exam is normal": what stands there is not the rest
-        if not old and k in swept and getattr(probe.findings, k) != "normal":
+        if not old and k in swept and getattr(typed.findings, k) != "normal":
+            if first or getattr(heard.findings, k) == "normal":          # taken out by hand, or against the assessment typed by hand: both are asked about
+                st.conflicts.append({"field": k, "old": "", "new": new, "was": "nothing", "say": new})
             continue                                                     # "Trace cell right eye." was said before: it stays empty and normal_exam asks
         new = OPENS.sub("", new) or new                                  # "Sorry, 3+ NS" is filed without the "sorry": the sentence is asked about
         if _same(old, new) and first and not _same(first, new):
@@ -395,7 +415,7 @@ def question(st: Steps, unclear: list[tuple[str, bool]], review: list[scribe.Rev
         there = _in_plan(c, plan)
         clear = not there or there["plan_new"] is not None             # otherwise the question must outlive the new value, and other checks' questions do not
         if fld and fld != "follow_up":
-            msg = said = f"{fld}: the note says \"{c['old']}\", the words added later say \"{c['new']}\""
+            msg = said = f"{fld}: the note says \"{c['old'] or 'nothing'}\", the words added later say \"{c['new']}\""
             for n in range(2, 99):                       # the same words once more, after an answer: a question of its own
                 if msg not in asked:
                     break

@@ -329,6 +329,15 @@ def test_the_rest_is_normal_fills_what_is_empty_and_asks_nothing(words):
     assert not came["choices"] and not [i.message for i in n.review if i.kind in scribe.BLOCKING]
 
 
+@pytest.mark.parametrize("words", ["Dilated exam otherwise normal.", "Anterior segment otherwise normal both eyes.", "All other findings normal."])
+def test_otherwise_normal_leaves_what_stands_there(words):
+    assert not steps(words)[2]["choices"]
+
+
+def test_a_finding_beside_the_rest_does_not_bring_back_what_stands_there():
+    assert not steps("Pupils OD 4 mm, the rest of the exam is normal.")[2]["choices"]
+
+
 def test_exam_normal_is_asked_about_only_where_the_note_says_something_abnormal():
     _, m, came = steps("Exam normal both eyes.")
     assert {c["field"] for c in came["choices"]} == {"lens_os", "macula_od"} and m.findings.cornea_od == "clear" and m.findings.iris_od == "normal"
@@ -340,6 +349,29 @@ def test_exam_normal_is_asked_about_only_where_the_note_says_something_abnormal(
 def test_normal_is_not_written_over_something_said_before_that_the_note_lacks(base, field):
     n, m, _ = steps("The rest of the exam is normal.", base=base)
     assert getattr(m.findings, field) is None and m.findings.iris_od == "normal" and [i for i in n.review if i.kind in scribe.BLOCKING]
+
+
+@pytest.mark.parametrize("words, field", [("Macula OD normal and the rest of the exam is normal.", "macula_od"), ("Lens OS normal, otherwise exam normal.", "lens_os"), ("The rest of the exam is normal, macula OD normal.", "macula_od")])
+def test_a_structure_named_beside_the_rest_is_not_the_rest(words, field):
+    n, m, came = steps(words)
+    assert field in {c.get("field") for c in came["choices"]} | {i.field for i in n.review} and getattr(m.findings, field) != "normal"
+
+
+@pytest.mark.parametrize("base, words, field", [("Anterior chamber OD flat. Assessment: PVD OS. Plan: Return 1 day.", "Slit lamp exam normal both eyes.", "anterior_chamber_od"),
+                                                ("Optic nerve OS 0.9 cup. Assessment: glaucoma OS. Plan: observe.", "Dilated exam normal both eyes.", "optic_nerve_os")])
+def test_a_flat_chamber_or_a_large_cup_is_not_plainly_normal(base, words, field):
+    assert field in {c.get("field") for c in steps(words, base=base)[2]["choices"]}
+
+
+def test_normal_for_a_finding_taken_out_by_hand_or_against_a_typed_assessment_is_asked_about():
+    def out(m):
+        m.findings.macula_od = None
+    def typed(m):
+        m.findings.assessment_text = "wet AMD OS"
+    _, m, came = steps("Dilated exam normal right eye.", edits={0: out})
+    assert m.findings.macula_od is None and [(c["was"], c["new"]) for c in came["choices"] if c["field"] == "macula_od"] == [("nothing", "normal")]
+    _, m, came = steps("The rest of the exam is normal.", base="Cornea OU clear. Return 6 months.", edits={0: typed})
+    assert m.findings.macula_os is None and "macula_os" in {c["field"] for c in came["choices"]} and m.findings.iris_os == "normal"
 
 
 def test_exam_normal_except_keeps_its_exception():
