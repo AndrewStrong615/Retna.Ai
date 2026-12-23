@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 import { diffContent, type Content } from "./drafts";
 import type { Note } from "./model";
 
-export const getEncounter = (id: string) => api(`/encounters/${id}`);
+export const getEncounter = (id: string, background = false) => api(`/encounters/${id}`, { background });
 export const getImaging = (patientId: string) => api(`/patients/${patientId}/imaging`);
 export const structure = (id: string, transcript: string) => api<Note>(`/encounters/${id}/process`, { body: { transcript } });
 // ICD-10 codes by words, or the best matches for the assessment (backend/app/diagnosis_search.py). Offers only: nothing is stored.

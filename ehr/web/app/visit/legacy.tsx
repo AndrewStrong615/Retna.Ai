@@ -217,8 +217,8 @@ export default function Visit() {
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => void (id && load()), [id]);
   // the chart around the note can change while this page is open (an allergy added at the front desk): read again on coming back; the note is not touched
-  const refreshChart = () => { const mine = ++chartSeq.current; return openNow.current ? api(`/encounters/${id}`).then((e) => { if (openNow.current && mine === chartSeq.current && e.encounter_id === idRef.current && ["queued", "in-progress"].includes(e.status)) setEnc((old: any) => newerChart(old, e, fulfilRef.current)); }).catch(() => {}) : undefined; };
-  useReturn(refreshChart);
+  const refreshChart = (background = false) => { const mine = ++chartSeq.current; return openNow.current ? api(`/encounters/${id}`, { background }).then((e) => { if (openNow.current && mine === chartSeq.current && e.encounter_id === idRef.current && ["queued", "in-progress"].includes(e.status)) setEnc((old: any) => newerChart(old, e, fulfilRef.current)); }).catch(() => {}) : undefined; };
+  useReturn(() => void refreshChart());
   useEffect(() => { noteRef.current = note; }, [note]);
   useEffect(() => { idRef.current = id; }, [id]);
   const open = enc && ["queued", "in-progress"].includes(enc.status);

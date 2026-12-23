@@ -68,8 +68,15 @@ def test_the_newest_comparable_visit_counts():
     ({"va_cc_od": "20/200"}, {"va_sc_od": "20/20"}, {"va_cc_od": "20/200"}, "vision 20/200 right eye, was 20/20 without glasses on Nov 3, 2026"),
     ({"va_sc_od": "CF"}, {"va_cc_od": "20/20"}, {"va_sc_od": "20/400"}, "vision CF right eye, was 20/20 with glasses on Nov 3, 2026"),
     ({"va_sc_od": "HM"}, {"va_cc_od": "20/20"}, {"va_sc_od": "HM"}, "vision HM right eye, was 20/20 with glasses on Nov 3, 2026"),
+    # bad without glasses last week says nothing about today with them: a short-sighted patient, measured once without
+    ({"va_cc_od": "20/200"}, {"va_sc_od": "20/200"}, {"va_cc_od": "20/20"}, "vision 20/200 right eye, was 20/20 on Nov 3, 2026"),
+    ({"va_cc_od": "CF 3 FT"}, {"va_sc_od": "20/400"}, {"va_cc_od": "20/20"}, "vision CF 3 FT right eye, was 20/20 on Nov 3, 2026"),
+    ({"va_cc_od": "HM"}, {"va_sc_od": "CF"}, {"va_cc_od": "20/20"}, "vision HM right eye, was 20/20 on Nov 3, 2026"),
+    ({"va_cc_od": "20/200", "va_sc_od": "20/400"}, {"va_sc_od": "20/400"}, {"va_cc_od": "20/20", "va_sc_od": "20/400"}, "vision 20/200 right eye, was 20/20 on Nov 3, 2026"),
     # known since last week: a better value years ago is not news
-    ({"va_cc_od": "20/200"}, {"va_sc_od": "20/200"}, {"va_cc_od": "20/20"}, None),
+    ({"va_cc_od": "20/200"}, {"va_cc_od": "20/200"}, {"va_cc_od": "20/20"}, None),
+    ({"va_sc_od": "20/200"}, {"va_sc_od": "20/200", "va_cc_od": "20/20"}, {"va_sc_od": "20/20"}, None),
+    ({"va_cc_od": "HM"}, {"va_sc_od": "HM"}, {}, None),
     ({"va_sc_od": "HM"}, {"va_cc_od": "HM"}, {"va_sc_od": "20/40"}, None),
 ])
 def test_an_old_visit_never_hides_a_newer_one(now, newer, older, says):
@@ -88,7 +95,7 @@ def test_ordinary_visits_are_not_urgent():
 @pytest.mark.parametrize("p", [{"code": "H40.033", "description": "x"}, {"code": "H40.2231", "description": "x"}, {"code": None, "description": "Narrow angles OU"},
                                {"description": "narrow (occludable) angles"}, {"description": "Primary angle-closure suspect"}, {"description": "angle closure glaucoma"},
                                {"description": "anatomically narrow anterior chamber angles"}, {"description": "Angles are narrow"}, {"description": "PACG left eye"}, {"description": "plateau iris"},
-                               *({"description": d} for d in ("Closed angle glaucoma", "closed angles", "closed-angle glaucoma", "Shallow anterior chamber", "NAG OS", "ACG", "PACS", "PAC OU", "occludable angles", "Narrow angles, no symptoms"))])
+                               *({"description": d} for d in ("Closed angle glaucoma", "closed angles", "closed-angle glaucoma", "Shallow anterior chamber", "NAG OS", "ACG", "PACS", "PAC OU", "AACG OS", "CACG", "APAC", "PACD", "Acute glaucoma attack left eye", "iris bombe", "narrow A/C", "shallow AC", "occludable angles", "Narrow angles, no symptoms"))])
 def test_narrow_angles_are_said_before_drops(p):
     assert len(urgent.before_drops([], [p])) == 1
 
@@ -103,7 +110,7 @@ def test_drops_say_nothing_for_ordinary_charts():
 
 
 @pytest.mark.parametrize("name", ["Mydfrin", "Altafrin", "Tropicacyl", "Mydcombi", "AK-Pentolate", "Pentolair", "Isopto Hyoscine", "phenylepherine", "Phenylephrin", "tropicimide",
-                                  "Tropic-amide", "dilated drops", "pupil drops", "mydriatics", "cyclopentalate", "Neosynephrin", "drops for dilation"])
+                                  "Tropic-amide", "dilated drops", "pupil drops", "mydriatics", "cyclopentalate", "Neosynephrin", "drops for dilation", "dialating drops", "dilitation", "eye drop", "eye-drops", "Mydrin-P", "cyclogel", "tropicomide", "tropacamide", "phenyl ephrine"])
 def test_names_of_dilating_drops(name):
     assert urgent.before_drops([{"substance": name}], []) == [f"Allergy to {name}"]
 

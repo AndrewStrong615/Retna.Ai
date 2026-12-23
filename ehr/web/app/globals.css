@@ -412,3 +412,6 @@ html[data-covered]::before { content: attr(data-covered); position: fixed; inset
 .urgline button { margin-left: auto; } .urgline.noted { background: none; padding: 0 2px; font-size: 14px; } .urgline.noted span { color: var(--muted); }
 /* the technician's: under the boxes it belongs to, but never below the edge of the screen */
 .urgnow { position: sticky; bottom: 12px; z-index: 5; margin-top: 14px; box-shadow: 0 8px 24px rgba(20,25,35,.14); } @media (max-width: 900px) { .urgnow { bottom: 76px; } }
+/* it must not lie over the box that is typed in next: moving on with Tab scrolls that box clear of it; on a phone it is two lines */
+html:has(.urgnow) { scroll-padding-bottom: 260px; }
+@media (max-width: 600px) { .urgnow { padding: 8px 12px; } .urgnow .more { display: none; } .urgnow .row { margin-top: 4px !important; } }

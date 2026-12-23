@@ -862,7 +862,7 @@ def get_encounter(encounter_id: UUID, user=Depends(auth.current_user), conn=conn
                      (encounter_id,)).fetchone()
     if not e:
         raise HTTPException(404, "encounter not found")
-    e = urgent.mark(conn, [e])[0]
+    e = urgent.mark(conn, [e], own=False)[0]
     if e["urgent"]:
         e["urgent"]["for"] = _their_patient(conn, encounter_id, user)   # another physician's patient: only they can note it
     audit.read(conn, "patients", [e], "patient_id")

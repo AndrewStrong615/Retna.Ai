@@ -7,3 +7,7 @@ export const waitsFirst = (e: any): boolean => !!e.urgent?.first;
 export const nextUrgent = (rows: any[], me: string | null) => rows.find((e) => waitsFirst(e) && !e.left_unseen && (!me || e.provider_id === me));
 // The sidebar has read today's visits again (detail: the rows). An open visit listens for news about its own patient (components/UrgentLine.tsx).
 export const VISITS = "aetheris:visits";
+// Runs f now, or once the finger or mouse button is up: a line put in between press and release moves the button away, and the press is lost.
+let down = false;
+if (typeof window !== "undefined") { addEventListener("pointerdown", () => { down = true; }, true); for (const up of ["pointerup", "pointercancel"]) addEventListener(up, () => { down = false; }, true); addEventListener("blur", () => { down = false; }); }
+export const whenFree = (f: () => void) => { if (!down) f(); else { const t = setInterval(() => { if (!down) { clearInterval(t); f(); } }, 50); } };

@@ -89,8 +89,33 @@ const login = async (email) => {
   await t.setViewportSize({ width: 390, height: 844 }); await t.evaluate(() => scrollTo(0, 0)); await t.waitForTimeout(300);
   const low = await t.locator('[data-testid=urgent]').boundingBox(), bar = await t.locator('.side').boundingBox();
   check(low.y > 0 && low.y + low.height <= bar.y, 'U1: on a phone it stands above the menu bar, without scrolling ' + JSON.stringify([low, bar]));
-  await shot(t, '1b_phone'); await t.setViewportSize({ width: 1440, height: 900 });
+  await shot(t, '1b_phone');
+  const hidden = [];
+  for (let i = 0; i < 9; i++) {   // on with Tab: the box being typed in is never under the red line
+    await t.keyboard.press('Tab'); await t.waitForTimeout(80);
+    const over = await t.evaluate(() => { const a = document.activeElement, r = a.getBoundingClientRect(), x = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return a.tagName === 'INPUT' && x?.closest('[data-testid=urgent]') ? a.getAttribute('aria-label') : null; });
+    if (over) hidden.push(over);
+  }
+  check(!hidden.length, 'U1: and never covers the box that is typed in next ' + JSON.stringify(hidden));
+  await t.setViewportSize({ width: 1440, height: 900 });
   await box('IOP (mmHg) OS').fill('16');
+  // a slow answer about the right eye counts although the left one is being typed already
+  await box('IOP (mmHg) OD').fill('18'); await box('VA uncorrected OD').focus(); await t.waitForTimeout(500);
+  await t.route('**/urgent-check', async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });
+  await box('IOP (mmHg) OD').fill('57'); await box('IOP (mmHg) OS').click(); await box('IOP (mmHg) OS').fill('17');
+  await t.waitForSelector('[data-testid=urgent]:has-text("pressure 57 right eye")');
+  check(true, 'U1: a late answer still counts for the number that was not touched since');
+  await t.unroute('**/urgent-check');
+  // the line must not push a button away between press and release
+  await box('IOP (mmHg) OD').fill('18'); await box('VA uncorrected OD').focus(); await t.waitForTimeout(500);
+  await box('IOP (mmHg) OD').fill('58');
+  const drop = await t.locator('button:has-text("Dilating drops given now")').boundingBox();
+  await t.mouse.move(drop.x + 20, drop.y + drop.height / 2); await t.mouse.down(); await t.waitForTimeout(250); await t.mouse.up();
+  await t.waitForSelector('button:has-text("Not given")');
+  await t.waitForSelector('[data-testid=before-drops]:has-text("Drops were given. Tell the doctor")');
+  check(true, 'U1: a press on "Dilating drops given now" right after 58 is not lost');
+  await t.click('button:has-text("Not given")');
+  await box('IOP (mmHg) OD').fill('18'); await box('IOP (mmHg) OS').fill('16'); await box('VA uncorrected OD').focus(); await t.waitForTimeout(500);
   await box('VA uncorrected OD').fill('HM'); await box('IOP (mmHg) OD').fill('58');
   await t.click('button:has-text("Save and send to doctor")');   // straight from the box
   await t.waitForSelector('.msg.bad:has-text("not sent yet")');
@@ -155,6 +180,13 @@ const login = async (email) => {
   check(await d.locator('[data-testid=urgent] button:has-text("Noted")').count() === 1, 'U8: "Noted" on the old number shows the new one instead');
   await d.click('[data-testid=urgent] button:has-text("Noted")'); await d.waitForSelector('[data-testid=urgent].noted:has-text("noted by Dr. Lena Hart")');
   check(true, 'U8: noted, with the name');
+  // signed in another window: the page does not read the chart again and again
+  let reads = 0; const read = (r) => { if (r.method() === 'GET' && r.url().endsWith('/encounters/' + open8.e)) reads++; };
+  await api(`/encounters/${open8.e}/findings?confirm=true`, { method: 'PUT', token: T.tec, body: { iop_od: 75 } });
+  await d.waitForSelector('[data-testid=urgent]:has-text("pressure 75 right eye")', { timeout: 26000 });
+  execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `UPDATE encounters SET status = 'signed', signed_at = now() WHERE encounter_id = ${lit(open8.e)}`]);
+  d.on("request", read); await d.waitForTimeout(22000); d.off("request", read);
+  check(reads === 0, 'U8: a visit signed elsewhere is not read again and again: ' + reads);
 
   // U6: another doctor's
   const other = await visit('Other', 'Red eye', 'doc2', { iop_od: 44, iop_os: 15 });

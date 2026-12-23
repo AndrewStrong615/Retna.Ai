@@ -43,24 +43,25 @@ def _vision(f: dict, eye: str, earlier: list[dict]):
     if not seen:
         return None
     best = min(seen, key=lambda k: now[k])
-    was = lambda p, k: _logmar(p.get(f"{k}_{eye}"))   # noqa: E731
     text = f"vision {f[f'{best}_{eye}']} {EYES[eye]}"
-    # The newest visit that can be compared: measured the same way (with or without glasses), or the other way where that still tells something.
-    # Glasses do not make vision worse, and leaving them off seldom turns letters into fingers. An older visit never hides a newer one.
-    other = KINDS if now["va_cc"] is not None or _low(now[best]) else ()
+    # From the newest visit back, until one settles it: far better then (urgent), or as bad then (known). What can be compared:
+    # - with glasses today: with glasses then; and good vision without them then is a loss too, but bad vision without them then says nothing;
+    # - only without glasses today: without them then; and, where today no letter is read, with them then (leaving them off seldom does that).
     for p in earlier:
-        kinds = [k for k in seen if was(p, k) is not None] or [k for k in other if was(p, k) is not None]
-        if kinds:
-            break
-    else:
-        first = not any(was(p, k) is not None for p in earlier for k in KINDS)
-        return (f"{best}_{eye}", f"{text}, no earlier signed vision to compare", None) if first and _low(now[best]) else None
-    k = max(kinds, key=lambda k: now[best] - was(p, k))
-    lost = now[best] - was(p, k)
-    if lost < LINES_LOST / 10 - 1e-9 and not (now[best] == NO_LETTERS["NLP"] and lost > 0):
-        return None
-    d, how = p["date_of_service"], "" if k == best else " with glasses" if k == "va_cc" else " without glasses"
-    return f"{best}_{eye}", f"{text}, was {p[f'{k}_{eye}']}{how} on {d:%b} {d.day}, {d.year}{' (that note was amended later)' if p.get('amended') else ''}", p
+        was = {k: _logmar(p.get(f"{k}_{eye}")) for k in KINDS}
+        same = "va_cc" if now["va_cc"] is not None else "va_sc"
+        k = same if was[same] is not None else "va_sc" if same == "va_cc" else "va_cc"
+        if was[k] is None or (k == "va_cc" != same and not _low(now[best])):
+            continue
+        lost = now[best] - was[k]
+        if lost >= LINES_LOST / 10 - 1e-9 or (now[best] == NO_LETTERS["NLP"] and lost > 0):
+            d, how = p["date_of_service"], "" if k == best else " with glasses" if k == "va_cc" else " without glasses"
+            return f"{best}_{eye}", f"{text}, was {p[f'{k}_{eye}']}{how} on {d:%b} {d.day}, {d.year}{' (that note was amended later)' if p.get('amended') else ''}", p
+        if k == same or k == "va_cc":
+            return None
+    if _low(now[best]) and not any(p.get(f"{k}_{eye}") for p in earlier for k in KINDS):
+        return f"{best}_{eye}", f"{text}, no earlier signed vision to compare", None
+    return None
 
 
 def reasons(f: dict | None, earlier: list[dict]) -> list[dict]:
@@ -107,17 +108,18 @@ def _earlier(conn, visits):
     return out
 
 
-def _judge(conn, encounter_id, f, earlier):
+def _judge(conn, encounter_id, f, earlier, own=True):
     found = reasons(f, earlier)
     # the values stand in the text: whoever reads it has seen this visit's measurements, and those of the visit it is compared with
-    shown = [{"encounter_id": encounter_id, **{k: f.get(k) for k in MEASURED}}] if found else []
+    shown = [{"encounter_id": encounter_id, **{k: f.get(k) for k in MEASURED}}] if found and own else []
     audit.read(conn, "clinical_findings", shown + [{k: p[k] for k in ("encounter_id", *MEASURED)} for p in (r.pop("was") for r in found) if p], "encounter_id")
     return found
 
 
-def mark(conn, rows: list[dict]) -> list[dict]:
+def mark(conn, rows: list[dict], own=True) -> list[dict]:
     """Each open visit gets `urgent`: None, or {reasons, first, noted_by, noted_at}. first: it goes before everybody else, which ends when a
-    physician has noted these values or worse ones (POST /encounters/{id}/urgent-noted). Shown on lists and on the visit itself."""
+    physician has noted these values or worse ones (POST /encounters/{id}/urgent-noted). Shown on lists and on the visit itself.
+    own=False: the caller shows (and logs) this visit's measurements itself."""
     ids = [e["encounter_id"] for e in rows if e["status"] in ("queued", "in-progress")]
     found = {f["encounter_id"]: f for f in conn.execute(
         f"SELECT f.encounter_id, {', '.join('f.' + k for k in MEASURED)}, u.full_name AS noted_by FROM clinical_findings f JOIN encounters e USING (encounter_id, clinic_id) "
@@ -127,7 +129,7 @@ def mark(conn, rows: list[dict]) -> list[dict]:
     for e in rows:
         f, why = found.get(e["encounter_id"]), []
         if f:
-            why = _judge(conn, e["encounter_id"], f, earlier.get(e["encounter_id"], []))
+            why = _judge(conn, e["encounter_id"], f, earlier.get(e["encounter_id"], []), own)
         noted = _known(e["urgent_noted"], why)
         out.append({**e, "urgent": {"reasons": why, "first": not noted, "noted_by": f["noted_by"] if noted else None,
                                     "noted_at": e["urgent_noted_at"] if noted else None} if why else None})
@@ -169,10 +171,10 @@ def note(conn, user, encounter_id, seen: list[str]) -> bool:
 # Said, never refused: the technician asks the physician. One line too many costs a question, so words count beside the codes.
 _NARROW_CODES = ("H40.03", "H40.06", "H40.2")
 _NARROW = re.compile(r"\bnarrow\w*\W+(?:\w+\W+){0,2}angle|\bangles?\W+(?:\w+\W+){0,3}(?:narrow|clos(?:ure|ed|ing)\b|occlud)|\bangle-?\s?closure|\bclosed\W+angle|"
-                     r"\boccludable|plateau iris|\bshallow\W+(?:\w+\W+)?(?:anterior chamber|AC\b)|\bP?ACG\b|(?-i:\bPACS\b|\bNAG\b|\bPAC\b(?! \(?prem))", re.I)
+                     r"\boccludable|plateau iris|\b(?:narrow|shallow)\W+(?:\w+\W+)?(?:anterior chamber|AC\b|A/C)|\b[ACPS]?ACG\b|iris bomb|acute glaucoma|glaucoma attack|(?-i:\bPACS\b|\bPACD\b|\bAPAC\b|\bNAG\b|\bPAC\b(?! \(?prem))", re.I)
 _OPEN = re.compile(r"\b(?:not|no|non|without)\b[\s-]*(?:narrow\w*|occlud\w+|angle[\s-]?closure)(?:\W+angles?)?", re.I)
-_DROPS = re.compile(r"trop[ei]c+[ai]m[ai]de?|tropic-?amide|tropicacyl|myd(?:r[iy]a|fr|com)|altafrin|phenyl\w*ph?e?rin|neo-?\s?syneph|cyclopent|pentolat|pentolair|cyclogyl|cyclomydril|homatrop|atropin|hyoscine|"
-                    r"paremyd|hydroxyamphet|scopolamin|dilat(?:ing|ion|ed?\b)|pupil\w* drops?|eye ?drops|benzalkonium|\bBAK\b|preservative", re.I)
+_DROPS = re.compile(r"trop[aeio]c+[aio]m[ai]de?|tropic-?amide|tropicacyl|myd(?:r[iy]|fr|com)|altafrin|phenyl[\s-]?\w*ph?e?rin|neo-?\s?syneph|cyclopent|pentolat|pentolair|cyclog[ye]l|cyclomydril|homatrop|atropin|hyoscine|"
+                    r"paremyd|hydroxyamphet|scopolamin|d[iy]a?l[ai]t(?:ing|ion|ation|ed?\b)|pupil\w* drops?|eye[ -]?drops?|benzalkonium|\bBAK\b|preservative", re.I)
 
 
 def _narrow(words):

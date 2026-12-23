@@ -9,7 +9,7 @@ import { CancelledView, CLOSED } from "@/components/CancelVisit";
 import { ChartLists } from "@/components/ChartLists";
 import { ImagingPanel } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
-import { say } from "@/lib/urgent";
+import { say, whenFree } from "@/lib/urgent";
 
 const FIELDS: [string, string, string][] = [
   ["va_sc", "VA uncorrected", "20/25-2, CF 3 ft, HM, LP"], ["va_cc", "VA corrected", "20/20-1 ..."],
@@ -20,6 +20,7 @@ const KEYS = FIELDS.flatMap(([k]) => [`${k}_od`, `${k}_os`]);
 const MEASURED = KEYS.filter((k) => k.startsWith("va_") || k.startsWith("iop"));
 // as typed: the server reads the number or refuses it by name (Number("16 ta") became null here and erased the pressure)
 const asTyped = (k: string, val: string) => (k.startsWith("iop") ? val.replace(/mm\s*hg/i, "") : val).trim() || null;
+const about = (field: string, k: string) => field.slice(0, 2) === k.slice(0, 2) && field.slice(-2) === k.slice(-2);   // the same measurement of the same eye
 const UNKNOWN = "\0";   // never equal to what a box holds
 const EXTRA = ["eom", "chief_complaint", "dilation_time"];
 const clock = (s: string) => new Date(s.replace(" ", "T")).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -61,8 +62,9 @@ export default function Intake() {
     const body = Object.fromEntries(MEASURED.filter((k) => (vNow.current[k] ?? "").trim() !== (saved.current[k] ?? "")).map((k) => [k, asTyped(k, vNow.current[k] ?? "")]));
     if (JSON.stringify(body) === askedFor.current) return;   // a box was only passed through
     askedFor.current = JSON.stringify(body);
-    const n = ++asked.current;
-    api(`/encounters/${id}/urgent-check`, { body }).then((r) => { if (n === asked.current) heard(r.urgent); }).catch(() => { askedFor.current = ""; });   // no answer: saving says it
+    const n = ++asked.current, then = { ...vNow.current };   // a late answer still counts for every number that was not typed over meanwhile
+    const current = (r: any) => !MEASURED.some((k) => about(r.field, k) && (vNow.current[k] ?? "") !== (then[k] ?? ""));
+    api(`/encounters/${id}/urgent-check`, { body }).then((r) => whenFree(() => { if (n === asked.current) heard(r.urgent.filter(current)); })).catch(() => { askedFor.current = ""; });   // no answer: saving says it
   };
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);   // the "Add images" form is open
@@ -139,10 +141,9 @@ export default function Intake() {
   };
   const type = (k: string, x: string) => {
     setV((cur) => ({ ...cur, [k]: x }));
-    if (MEASURED.includes(k)) {   // what was said about the old number goes at once, and a late answer about it counts no more; leaving the box asks again
-      asked.current++; askedFor.current = "";
-      const about = (f: string) => f.slice(0, 2) === k.slice(0, 2) && f.slice(-2) === k.slice(-2);
-      setHot((h) => (h.reasons.some((r) => about(r.field)) ? { ...h, reasons: h.reasons.filter((r) => !about(r.field)) } : h));
+    if (MEASURED.includes(k)) {   // what was said about the old number goes at once; leaving the box asks again
+      askedFor.current = "";
+      setHot((h) => (h.reasons.some((r) => about(r.field, k)) ? { ...h, reasons: h.reasons.filter((r) => !about(r.field, k)) } : h));
     }
     if (conflicts?.[k]) setConflicts(null);   // the question was about the value before: the next save asks again
   };
@@ -182,8 +183,8 @@ export default function Intake() {
       {!locked && hot.reasons.length > 0 && (
         <div className="callout r urgnow" role="alert" data-testid="urgent">
           <b>Urgent: {say(hot)}</b>
-          <div>{!onFileNow ? "Not sure? Measure again. If it is right, tell the doctor now. Once saved, this patient stands on top of the doctor's list."
-            : enc.urgent?.noted_by ? `${enc.urgent.noted_by} has seen this.` : "Tell the doctor now. This patient stands on top of the doctor's list."}</div>
+          <div className="more">{!onFileNow ? "Not sure? Measure again. If it is right, tell the doctor now. Once saved, this patient stands on top of the doctor's list."
+            : enc.urgent?.noted_by && say(enc.urgent) === filed ? `${enc.urgent.noted_by} has seen this.` : "Tell the doctor now. This patient stands on top of the doctor's list."}</div>
           {!onFileNow && <div className="row" style={{ marginTop: 8 }}><button className="primary mini" onClick={() => lock(() => save())}>Save now</button></div>}
         </div>)}
       <label className="fld" style={{ marginTop: 14 }}>Motility (EOM), both eyes

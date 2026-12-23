@@ -8,13 +8,14 @@ import { clock } from "@/lib/time";
 import { say, VISITS } from "@/lib/urgent";
 
 const state = (u: any) => `${say(u)}|${u?.first ?? ""}`;
-export function UrgentLine({ enc, provider, refresh }: { enc: any; provider: boolean; refresh: () => void }) {
+export function UrgentLine({ enc, provider, refresh }: { enc: any; provider: boolean; refresh: (background?: boolean) => unknown }) {
   const text = say(enc.urgent), [busy, setBusy] = useState(false), [err, setErr] = useState("");
   const now = useRef({ enc, refresh }); now.current = { enc, refresh };
   useEffect(() => {
     const news = (ev: Event) => {
       const row = (ev as CustomEvent).detail.find((e: any) => e.encounter_id === now.current.enc.encounter_id);
-      if (row && state(row.urgent) !== state(now.current.enc.urgent)) now.current.refresh();
+      // (signed or cancelled in another window: not news of this kind)
+      if (row && ["queued", "in-progress"].includes(row.status) && state(row.urgent) !== state(now.current.enc.urgent)) now.current.refresh(true);
     };
     addEventListener(VISITS, news);
     return () => removeEventListener(VISITS, news);
