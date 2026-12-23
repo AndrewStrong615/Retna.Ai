@@ -58,12 +58,24 @@ export function Header({ enc, open, secs, provider, refresh }: { enc: any; open:
 // Per eye: the numbers a physician reads first, each with its change since the newest earlier visit that has the same measurement.
 // Differences are plain numbers: nothing is coloured or called better or worse, that is the physician's to say.
 // "20/25 -2": the line large, the letters missed (or the distance of "CF 3 FT") small beside it, never apart from it
-const Value = ({ v, unit, urgent }: { v: string; unit: string; urgent?: boolean }) => { const at = v.indexOf(" ");
-  return <b className={urgent ? "urgv" : undefined}><span className="v">{at < 0 ? v : v.slice(0, at)}{at >= 0 && <i>{v.slice(at)}</i>}</span>{unit && <i> {unit}</i>}</b>; };
+const Value = ({ v, unit, urgent, over }: { v: string; unit: string; urgent?: boolean; over?: boolean }) => { const at = v.indexOf(" ");
+  return <b className={urgent ? "urgv" : over ? "overv" : undefined}><span className="v">{at < 0 ? v : v.slice(0, at)}{at >= 0 && <i>{v.slice(at)}</i>}</span>{unit && <i> {unit}</i>}</b>; };
+// Only for glaucoma (backend/app/pressure.py): the target the physician named last, in signed words, and the highest pressure measured here. The one judgement
+// is "above target", and the target is the physician's own. `unsure`: newer words about a target that could not be read for sure; they are shown, and nothing is compared.
+type Goal = { target: { mmhg: number; text: string; said: string; on: string } | null; unsure: { said: string; on: string } | null; highest: { mmhg: number; on: string; amended: boolean } | null };
+const above = (g: Goal | undefined, v: unknown) => !missing(v) && !!g?.target && !g.unsure && Number(v) > g.target.mmhg;
+function PressureGoal({ g, v, eye, before }: { g: Goal; v: unknown; eye: string; before: boolean }) {
+  const { target: t, unsure: u, highest: h } = g, over = above(g, v), long = u && u.said.length > 90;
+  return !t && !u && !h ? null : <p className="goal" data-testid={"goal-" + eye.toLowerCase()}>
+    {before && <span>Before this visit:</span>}
+    {t && <span className={over ? "over" : undefined} title={t.said}>{over ? "Pressure above target" : "Target pressure"} {t.text} · {dateWords(t.on)}</span>}
+    {u && <span title={u.said}>{t && "Later: "}“{long ? u.said.slice(0, 87) + "…" : u.said}” · {dateWords(u.on)}</span>}
+    {h && <span>Highest here {h.mmhg}{h.amended && " (note amended later)"} · {dateWords(h.on)}</span>}</p>;
+}
 const KINDS: [string, string][] = [["va_sc", "vision sc"], ["va_cc", "vision cc"], ["iop", "pressure"]];
 // chart: on the full chart it shows the last signed visit that measured something, not today's (DoctorChart.tsx)
 export function Measurements({ enc, chart }: { enc: any; chart?: boolean }) {
-  const f = enc.findings ?? {}, trend: any[] = enc.context.trend ?? [], el = enc.context.eligibility;
+  const f = enc.findings ?? {}, trend: any[] = enc.context.trend ?? [], el = enc.context.eligibility, goals: Record<string, Goal> | null = enc.context.pressure ?? null;
   const has = (k: string) => !missing(f[k + "_od"]) || !missing(f[k + "_os"]);
   const usual = under(["va_cc_od", "va_cc_os", "va_sc_od", "va_sc_os"], trend)?.key.slice(0, 5) ?? "va_sc";
   const shown = KINDS.filter(([k]) => k === "iop" || has(k) || (k === usual && !has("va_sc") && !has("va_cc")));   // vision that nobody measured is asked for once, the way it was measured last
@@ -94,10 +106,11 @@ export function Measurements({ enc, chart }: { enc: any; chart?: boolean }) {
       {["OD", "OS"].map((eye) => <div key={eye} className="eyecard" role="group" aria-label={eye === "OD" ? "Right eye" : "Left eye"}>
         <h2><EyeB eye={eye} /> {eye === "OD" ? "Right eye" : "Left eye"}</h2>
         <div className="vals" style={{ "--n": shown.length } as React.CSSProperties}>{shown.map(([k, label]) => { const key = `${k}_${eye.toLowerCase()}`, v = f[key];
-          return <div key={k}><span className="k">{label}</span>{missing(v) ? NR : <Value v={String(v)} unit={k === "iop" ? "mmHg" : ""} urgent={(enc.urgent?.reasons ?? []).some((r: any) => r.field === key)} />}{change(key, v)}{also[key] && last(key, also[key].key, also[key].row)}</div>; })}
+          return <div key={k}><span className="k">{label}</span>{missing(v) ? NR : <Value v={String(v)} unit={k === "iop" ? "mmHg" : ""} urgent={(enc.urgent?.reasons ?? []).some((r: any) => r.field === key)} over={k === "iop" && above(goals?.[eye], v)} />}{change(key, v)}{also[key] && last(key, also[key].key, also[key].row)}</div>; })}
           {KINDS.map(([k, label]) => { const key = `${k}_${eye.toLowerCase()}`, line = lines?.lines[key];
             return line && <Trend key={key} now={chart ? dateWords(enc.date_of_service) : undefined} line={line} eye={eye.toLowerCase() as "od" | "os"} label={label} kind={k !== "iop" && (shown.length > 2 || !(key in was)) ? label.slice(-2) : undefined}
-              treatments={given(key).filter((t) => t.done_on >= line.first.date).reverse().map((t) => `${what(t)} (${dateWords(t.done_on)})`)} />; })}</div></div>)}
+              treatments={given(key).filter((t) => t.done_on >= line.first.date).reverse().map((t) => `${what(t)} (${dateWords(t.done_on)})`)} />; })}</div>
+        {goals && <PressureGoal g={goals[eye]} v={f["iop_" + eye.toLowerCase()]} eye={eye} before={!chart && ["signed", "billed"].includes(enc.status)} />}</div>)}
     </section>
     <p className="facts" data-testid="facts">
       {chart && <b data-testid="as-of">Measured {dateWords(enc.date_of_service)}{enc.notes.length > 0 && ", note amended later"}</b>}

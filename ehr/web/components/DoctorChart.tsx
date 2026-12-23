@@ -78,7 +78,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
       {top}
       <section className="known3" aria-label="Allergies, medications, problems"><Editable name="allergies, medications and problems">{(edit) => <ChartLists pid={id} lists={p} edit={edit} onChange={load} />}</Editable></section>
       {now ? <section aria-label="Measurements" data-testid="measurements">
-        <Measurements chart enc={{ findings: now, encounter_id: now.encounter_id, date_of_service: now.date_of_service, notes: now.amended ? [{ kind: "amendment" }] : [], context: { trend: measured.slice(1), treatments: given } }} />
+        <Measurements chart enc={{ findings: now, encounter_id: now.encounter_id, date_of_service: now.date_of_service, notes: now.amended ? [{ kind: "amendment" }] : [], context: { trend: measured.slice(1), treatments: given, pressure: p.pressure } }} />
         <details><summary>All numbers, {measured.length} visit{measured.length === 1 ? "" : "s"}</summary><div className="wide" tabIndex={0} role="region" aria-label="All numbers"><table data-testid="numbers"><thead>
           <tr><th rowSpan={2} scope="col">Visit</th>{["OD", "OS"].map((e) => <th key={e} colSpan={3} scope="colgroup">{EYE_WORDS[e]}</th>)}</tr>
           <tr>{["od", "os"].flatMap((e) => NUMBERS.map(([k, l]) => <th key={k + e} scope="col">{l}</th>))}</tr></thead>

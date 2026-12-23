@@ -55,12 +55,12 @@ async function signIn(browser, seeded) {
   const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
   const patient = async (first) => (await api('/patients?confirm_new=true', { token: prov, body: { first_name: first, last_name: 'Trend' + crypto.randomBytes(3).toString('hex'), dob: '1944-02-02' } })).patient_id;
   // `onFile`: a value the entry refuses today and an older chart may still hold
-  const visit = async (pid, days, findings, done = true, onFile = '') => {
+  const visit = async (pid, days, findings, done = true, onFile = '', transcript = 'Cornea clear OU. Assessment: dry eye OU. Plan: tears.') => {
     const id = (await api('/encounters', { token: prov, body: { patient_id: pid, date_of_service: ago(days) } })).encounter_id;
     await api(`/encounters/${id}/findings`, { method: 'PUT', token: tech, body: findings });
     if (onFile) execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `UPDATE clinical_findings SET ${onFile} WHERE encounter_id = ${lit(id)}`]);
     if (done) {
-      const n = await api(`/encounters/${id}/process`, { token: prov, body: { transcript: 'Cornea clear OU. Assessment: dry eye OU. Plan: tears.' } });
+      const n = await api(`/encounters/${id}/process`, { token: prov, body: { transcript } });
       await api(`/encounters/${id}/sign`, { token: prov, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])) });
     }
     return id;
@@ -72,7 +72,7 @@ async function signIn(browser, seeded) {
   const everySize = async (who) => {
   for (const [name, w, h] of [['desktop', 1440, 900], ['ipad_landscape', 1180, 820], ['ipad_upright', 820, 1180], ['narrow', 700, 900], ['phone', 390, 844]]) {
     await doc.setViewportSize({ width: w, height: h }); await doc.waitForTimeout(200);
-    const bad = await doc.locator('.eyecard').evaluateAll((cards) => cards.flatMap((c) => { const box = c.getBoundingClientRect(), t = [...c.querySelectorAll('.k, .v, small, .trend span')].filter((e) => e.textContent).map((e) => [e.textContent, e.getBoundingClientRect()]);
+    const bad = await doc.locator('.eyecard').evaluateAll((cards) => cards.flatMap((c) => { const box = c.getBoundingClientRect(), t = [...c.querySelectorAll('.k, .v, small, .trend span, .goal span')].filter((e) => e.textContent).map((e) => [e.textContent, e.getBoundingClientRect()]);
       return [...t.filter(([, r]) => r.left < box.left || r.right > box.right + 0.5 || r.bottom > box.bottom).map(([x]) => 'outside: ' + x),
         ...t.flatMap(([x, a], i) => t.slice(i + 1).filter(([, b]) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 2 && b.top < a.bottom - 2).map(([y]) => `${x} on ${y}`))]; }));
     check(bad.length === 0, `${who} ${name}: no number is cut off or covered ${bad.join('; ')}`);
@@ -103,6 +103,20 @@ async function signIn(browser, seeded) {
   check(/20 \(.*, note amended later\)/.test(await say('pressure', 'od')) && await n(line('pressure', 'od'), '.pt.open') === 1 && /hollow dot/.test(await doc.locator('[data-testid=trend-key]').innerText()), 'a visit amended later is a hollow dot');
   // ---- the earlier visit, opened again, knows nothing of the later ones; two values are no line
   await open(amended); check(await n(doc, '.trend') === 3 && await n(line('pressure', 'os'), '.pt') === 0 && /, 20 \(this visit, note amended later\)/.test(await say('pressure', 'od')), 'an earlier visit is drawn as it stood then');
+
+  // ---- target pressure and highest pressure (backend/app/pressure.py): from the physician's own signed words, for glaucoma only
+  const goal = (eye) => doc.locator(`[data-testid=goal-${eye}]`), T = await patient('Tessa'), plan = (words) => `Cornea clear OU. Assessment: dry eye OU, ocular hypertension OU. Plan: ${words}`;
+  check(await goal('od').count() === 0, 'no glaucoma on the chart and no target: nothing extra');
+  await visit(T, 200, { iop_od: 31, iop_os: 22 }, true, '', plan('Target 18 OU. Tears.')); await visit(T, 100, { iop_od: 17, iop_os: 17 }, true, '', plan('IOP at target. Tears.'));
+  const over = await visit(T, 0, { iop_od: 21, iop_os: 18 }, false); await open(over);
+  check(/^Pressure above target 18 · .*\n?Highest here 31 · /.test(await goal('od').innerText()) && await doc.locator('.overv').count() === 1, 'above the target: said and marked, with the highest pressure measured here');
+  check(/^Target pressure 18 · .*\n?Highest here 22 · /.test(await goal('os').innerText()), 'exactly at the target is not above it');
+  await everySize('target');
+  await doc.goto(`${WEB}/patient?id=${T}`); await doc.waitForSelector('[data-testid=doctor-chart]');
+  check(/^Target pressure 18 · /.test(await goal('od').innerText()), 'the chart shows it beside the last signed numbers');
+  await visit(T, 50, { iop_od: 19, iop_os: 17 }, true, '', plan('Target low teens OU. Tears.')); await open(over);
+  check(/^Target pressure 18 · .*\n?Later: “.*Target low teens OU\.” · /.test(await goal('od').innerText()) && await doc.locator('.overv').count() === 0, 'newer words that cannot be read are shown themselves, and nothing is compared any more');
+  await everySize('target_words');
 
   // ---- wet AMD: vision falls and comes back, injections marked at their visits, long values
   const A = await patient('Amos'), a = (days, va, iop, done) => visit(A, days, { va_sc_od: '20/100 -2', va_sc_os: va, va_cc_os: va, iop_od: 15, iop_os: iop }, done);

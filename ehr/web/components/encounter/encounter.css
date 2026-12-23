@@ -494,3 +494,5 @@
 
 /* the number of an urgent measurement (the line itself: .urgline in globals.css) */
 .ws .eyecard b.urgv .v { color: #b3261a; }
+.ws .eyecard b.overv .v { color: #8a4b00; }
+.ws .eyecard .goal { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 8px 0 0; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; } .ws .eyecard .goal .over { color: #8a4b00; font-weight: 650; }
