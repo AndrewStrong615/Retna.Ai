@@ -334,8 +334,9 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     if problems:
         raise HTTPException(422, {"problems": list(dict.fromkeys(problems))})
     lines = [{k: v for k, v in c.model_dump().items() if k != "units" or v > 1} for c in body.cpt_codes]
-    # the drugs stay as they were decided, except when another insurer gets the claim: each wants them its own way, so what a person chose is asked again
-    drugs = [x for x in old["cpt_codes"] if "drug" in x and not (moved and x.get("by"))]
+    # the drugs stay as they were decided, except when another insurer gets the claim: each wants them its own way, so what a person chose is asked again.
+    # A claim that was closed or taken back may have been so because of the drug: asked again too
+    drugs = [x for x in old["cpt_codes"] if "drug" in x and not ((moved or old["closed_at"] or old["frequency_code"] == "8") and x.get("by"))]
     both = {x["code"] for x in drugs} & {x["code"] for x in lines}
     if both:
         raise HTTPException(422, {"problems": [f"{', '.join(sorted(both))} is already on the claim as the drug given at this visit: change it there"]})
