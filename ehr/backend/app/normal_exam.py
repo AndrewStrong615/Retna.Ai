@@ -69,6 +69,7 @@ SURE_SAME = re.compile(r"\b(?:unchanged|no \w* ?changes?|same)\b", I)
 
 # ---------- what makes a whole sentence uncertain ----------
 SECTION = re.compile(r"^\W*(?:physician:\s*)?(?:the )?(?:assessment|impression|plan|a/p|diagnos[ie]s)\b", I)
+SPOKEN_SECTION = re.compile(r"[,;] (?:assessment|impression)\b(?! (?:of|was|today|by)\b)", I)      # "periphery flat both eyes, assessment, healthy eye exam": what follows is no exam
 ELSEWHERE = re.compile(r"\b(?:seen|examined|evaluated|went|visited|checked|looked at)\b.*\b(?:er|emergency|urgent care|outside|elsewhere|optometr\w+|dr|doctor|hospital|walk-in|school|work)\b|"
                        r"\b(?:outside|previous|prior|last|old|her last|his last) (?:records?|exam\w*|notes?|visit|report)\b|\b(?:records?|report|notes?|letter) (?:from|shows?|says?|states?)\b|"
                        r"\bper (?:dr|the|her|his|their|patient|outside|report|er|optometr\w+)\b", I)
@@ -485,8 +486,9 @@ def read(text: str) -> list[Statement]:
             continue
         before, after = text[slice(*spans[i - 1])] if i else "", text[slice(*spans[i + 1])] if i + 1 < len(spans) else ""
         found: list[tuple[int, Statement]] = []
+        ends = s + m.start() if (m := SPOKEN_SECTION.search(sent)) else e
         for k, p in enumerate(ps):
-            if len(found) > MANY:
+            if len(found) > MANY or p.start >= ends:
                 break
             if k == 0 and out and not p.scope and (like := LIKEWISE.match(p.text)):              # "Left eye same except pterygium": the other eye's words, never copied
                 found.append((k, Statement(" ".join(p.text.split()), " ".join(sent.split()), out[-1].families, sr.sides(like[0]) or {"OD", "OS"} - out[-1].eyes or {"OD", "OS"}, clear=False)))

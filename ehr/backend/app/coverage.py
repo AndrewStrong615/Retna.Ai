@@ -502,8 +502,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     # findings said one by one ("cornea clear both eyes"): what neither the provider nor fill() could place. Another finding, or a procedure, that is
     # asked about with the same sentence does not stand for it
     rx = {f"findings[{n}]": r for n, r in LESION_RX}
-    exam = re.compile("|".join([rf"(?i:{said_findings.PART})", r"(?i:\b(?:macular|corneal|retina))", *(f"(?i:{r.pattern})" for _, r in LESION_RX)]))
-    words = [q for q in unheld if q not in asked and not any(q in m and (rx[f].search(q) if f in rx else f.startswith("findings[") or not exam.search(q)) for _, f, m in items)]
+    words = [q for q in unheld if q not in asked and not any(q in m and (rx[f].search(q) if f in rx else f.startswith("findings[") or not said_findings.exam_words(q)) for _, f, m in items)]
     items += [said_findings.ask(words)] if words else []
     items += coverage_more.injections(text, findings, filed, orders, asked, items)
     # last: a treatment given today or a drug with its own dosing that is in no entry and in no question by now

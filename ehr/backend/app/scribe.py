@@ -401,7 +401,7 @@ def _call(client, text, baseline):
 
 
 # Order matters: the first label that matches a sentence wins (e.g. "vitreous" before "retina").
-SYNONYMS = {"lids": r"lids?|lashes", "conjunctiva": r"conj(?:unctiva)?|sclera", "cornea": r"cornea|k\b",
+SYNONYMS = {"lids": r"lids?|lashes", "conjunctiva": r"conj(?:unctiva)?|sclera(?!l depress)", "cornea": r"cornea|k\b",
             "anterior_chamber": r"a/?c\b|anterior chamber|cells?|flare", "iris": r"iris",
             "lens": r"(?<!contact )lens|cataract", "vitreous": r"vitreous|pvd|floaters?", "macula": r"macula|fovea",
             "optic_nerve": r"(?:optic )?nerve|disc|c/d", "vessels": r"vessels?|arteriol|venous",
@@ -431,10 +431,13 @@ def _needle_side(sent: str, side: str | None) -> str | None:
     return named[0] if named else side if redness.without(sent) == sent else None
 
 
+EOM = re.compile(r"\b(eom|extraocular|motility)\b", re.IGNORECASE)
+
+
 def _mock(text):
     """Keyword parser: '<structure> <OD|OS|OU> <finding>.' per sentence. Demo only."""
     exam, procs, diags, dx, ev, meds, orders, follow = {}, [], [], [], [], [], [], None
-    for sent in re.split(r"(?<=[.;])\s+|\n", text):
+    for sent in re.split(r"(?<=[.;])(?<!\b[Dd]r\.)\s+|\n", text):
         s = sent.strip().rstrip(".;")
         low = s.lower()
         if not s:
@@ -478,11 +481,13 @@ def _mock(text):
         if re.search(r"fundus photo", low):
             diags.append(Code(code="92250", description="Fundus photography", modifiers=[]))
             continue
-        if re.search(r"\b(eom|extraocular|motility)\b", low):
-            exam["eom"] = re.sub(r"^\s*(eoms?|extraocular( movements)?|motility)\b", "", s, flags=re.I).strip(" ,:-") or s
+        moves = s if normal_exam.says_so(s) or not said_findings.others(s) else said_findings.of_movements(s)      # "pupils equal, motility full": its own part
+        if EOM.search(moves) and not said_findings.hearsay(s):      # one box for both eyes
+            exam["eom"] = re.sub(r"^\s*(eoms?|extraocular( movements)?|motility)\b", "", moves, flags=re.I).strip(" ,:-") or moves
             ev.append(Evidence(field="eom", quote=s))
-            continue
-        if normal_exam.says_so(s) or said_findings.several(s):      # many structures at once: left to the two fill()s
+            if moves == s:
+                continue
+        if normal_exam.says_so(s) or said_findings.several(s):      # many structures or both eyes at once: left to the two fill()s
             continue
         for key, pat in SYNONYMS.items():
             if side and re.search(rf"\b(?:{pat})", low):
