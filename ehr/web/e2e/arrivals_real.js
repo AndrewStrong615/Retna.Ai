@@ -55,13 +55,14 @@ async function apiLogin(seeded) {
   };
   const fd = await signIn('frontdesk@demo.example'), doc = await signIn('provider@demo.example');
   const row = fd.locator('tr', { hasText: last + ',' }), ymd = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const provider = (await api('/providers', { token: desk }))[0].user_id;
   const start = async (at, reason) => {
     await fd.goto(WEB + '/schedule'); await fd.click('button:has-text("+ Book appointment")');
     await fd.fill('[aria-label="Search patients"]', last); await fd.click(`.picker .li:has-text("${last},")`);
+    await fd.getByLabel('Provider').selectOption(provider);   // several doctors here and none has seen this patient: the page asks which one
     await fd.fill('input[type=datetime-local]', at); await fd.fill('label:has-text("Reason") input', reason);
     await fd.click('.card button.primary:text-is("Book")');
   };
-  const provider = (await api('/providers', { token: desk }))[0].user_id;
   // booked for the day after tomorrow; the page moves it to today
   await api('/appointments', { token: desk, body: { patient_id: P.patient_id, provider_id: provider, starts_at: ymd(2) + 'T10:00:00Z', reason: 'AMD follow-up' } });
   await start(ymd(2) + 'T15:00', 'flashes'); await fd.waitForSelector('text=Already booked that day');
@@ -100,7 +101,7 @@ async function apiLogin(seeded) {
   await fd.getByLabel('Preferred language').fill('Spanish'); await fd.getByLabel('Interpreter').selectOption('true');
   await fd.getByLabel('First name').fill('Luz');
   await fd.click('button:text-is("Register")'); await chip(fd, '.card h2');
-  await fd.fill('input[type=datetime-local]', ymd(0) + 'T23:25'); await fd.click('.card button.primary:text-is("Book")');
+  await fd.getByLabel('Provider').selectOption(provider); await fd.fill('input[type=datetime-local]', ymd(0) + 'T23:25'); await fd.click('.card button.primary:text-is("Book")');
   // registered a second time by mistake: the chart on file is offered with its interpreter
   await fd.click('button:has-text("+ Book appointment")'); await fd.click('button:has-text("New patient")');
   await fd.getByLabel('First name').fill('Luz'); await fd.getByLabel('Last name').fill(last + 'z'); await fd.getByLabel('Date of birth').fill('1960-01-01');

@@ -10,23 +10,20 @@ import { ChartLists, saidNone } from "@/components/ChartLists";
 import { deskWork, DoctorChart, ScanName, ScanState } from "@/components/DoctorChart";
 import { ImagingPanel } from "@/components/Imaging";
 import { TreatmentsBox } from "@/components/Treatments";
-import { LanguageChip, LanguageFields } from "@/components/Language";
+import { LanguageChip } from "@/components/Language";
+import { Before, CONTACT, PatientDetails } from "@/components/PatientDetails";
 
 type Ev = { at: string; kind: string; title: React.ReactNode; detail?: React.ReactNode };
 
 export default function Chart() {
   const [id, setId] = useState("");
   const [p, setP] = useState<any>(null);
-  const [edit, setEdit] = useState<Record<string, string> | null>(null);
+  const [edit, setEdit] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   useEffect(() => setId(qs("id")), []);
   const load = () => api(`/patients/${id}`).then(setP).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => void (id && load()), [id]);
 
-  async function saveDemo() {
-    try { await api(`/patients/${id}`, { method: "PATCH", body: Object.fromEntries(Object.entries(edit!).map(([k, v]) => [k, v || null])) }); setEdit(null); load(); }
-    catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
-  }
   if (!p) return <Shell><p className="muted">Loading...</p><Msg m={msg} /></Shell>;
 
   // The front desk and billers get only their sections (CHART_SECTIONS in main.py): a missing one is left out, never shown as empty.
@@ -44,9 +41,6 @@ export default function Chart() {
     ...(p.claims ?? []).map((c: any) => ({ at: c.created_at ?? "", kind: "claim", title: <>Claim ${c.total_charges} <span className="pill">{c.clearinghouse_status}</span> {c.denial_code ?? ""}{c.superseded_at ? " (replaced by a corrected claim)" : c.self_pay_amount != null ? " (billed to the patient)" : c.closed_at ? " (closed)" : ""}</> })),
   ].filter((x) => x.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 
-  const F: [string, string][] = [["phone", "Phone"], ["email", "Email"], ["address_line", "Address"], ["city", "City"], ["state", "State"], ["zip", "ZIP"],
-    ["emergency_contact", "Emergency contact"], ["insurance_payer_id", "Payer ID"], ["insurance_member_id", "Member ID"],
-    ["primary_care_name", "Primary care doctor"], ["primary_care_contact", "Primary care address or fax"], ["referring_name", "Referring doctor"], ["referring_contact", "Referring doctor's address or fax"]];
   // Measurements over time, from the signed notes, dated by the visit (a note can be signed days later). Not measured is a gap, never a zero.
   const F0 = ["iop_od", "iop_os", "va_sc_od", "va_cc_od", "va_sc_os", "va_cc_os"] as const;
   const measured = (p.notes ?? []).filter((n: any) => n.kind === "signed" && F0.some((k) => n.content?.findings?.[k] != null))
@@ -64,10 +58,8 @@ export default function Chart() {
     .map((q: any) => [10 + (580 * q.i) / Math.max(iop.length - 1, 1), 110 - (Math.min(Math.max(q.v, 5), 35) - 5) * 3.3]);
   // the physician sees what is open and due with the medical story (DoctorChart); the biller's items and what is over stay in the boxes
   const doctor = role() === "provider", recalls = (p.recalls ?? []).filter((r: any) => !doctor || !["due", "scheduled"].includes(r.status));
-  const form = edit && <div className="box" style={{ marginBottom: 16 }}><h3>Contact and insurance details</h3><div className="grid">{F.map(([k, l]) => <label key={k}>{l}<input value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></label>)}
-          <LanguageFields v={edit as any} set={(x) => setEdit({ ...edit, ...x })} /></div>
-          <p /><button className="primary" onClick={saveDemo}>Save</button></div>;
-  const contact = <p className="muted" style={{ margin: "0 0 16px" }}>{[...F, ["language", "Language"]].filter(([k]) => p[k]).map(([k, l]) => `${l}: ${p[k]}`).join(" · ") || "No contact details yet."}</p>;
+  const form = edit && <PatientDetails p={p} reload={load} close={() => setEdit(false)} done={(said) => { setEdit(false); setMsg(said); load(); }} />;
+  const contact = <p className="muted" style={{ margin: "0 0 16px" }}>{[...CONTACT, ["language", "Language"]].filter(([k]) => p[k]).map(([k, l]) => `${l}: ${p[k]}`).join(" · ") || "No contact details yet."}</p>;
   const timeline = <div className="qlist">
           {ev.length === 0 && <p className="empty">Nothing yet.</p>}
           {ev.map((e, i) => <div key={i} className="li"><span className="tm" style={{ width: 84 }}>{day(e.at)}</span><div style={{ minWidth: 0 }}><b>{e.kind}</b> <span className="m">·</span> {e.title}{e.detail}</div></div>)}
@@ -83,8 +75,8 @@ export default function Chart() {
           <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}</>;
   return (
     <Shell wide crumb={<><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>{p.last_name}, {p.first_name}</b></>}
-      right={role() !== "biller" && <button className="mini" onClick={() => setEdit(edit ? null : Object.fromEntries([...F.map(([k]) => k), "language", "needs_interpreter"].map((k) => [k, String(p[k] ?? "")])))}>{edit ? "Cancel" : "Edit details"}</button>}>
-      {doctor ? <DoctorChart p={p} id={id} load={load} top={<>{form}<Msg m={msg} /></>}>
+      right={role() !== "biller" && !edit && <button className="mini" onClick={() => { setMsg(null); setEdit(true); }}>Edit details</button>}>
+      {doctor ? <DoctorChart p={p} id={id} load={load} top={<><Before p={p} />{form}<Msg m={msg} /></>}>
         <details className="fold" data-testid="fold-rest"><summary>Closed orders and follow-ups, appointments, claims, insurance, contact</summary>{contact}<div className="boxes">{boxes}</div>{timeline}</details>
       </DoctorChart> : <div className="chartlay"><div style={{ minWidth: 0 }}>
         <div className="who2p"><span className="pav" aria-hidden="true">{p.first_name?.[0]}{p.last_name?.[0]}</span>
@@ -97,7 +89,8 @@ export default function Chart() {
           {(p.problems ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.problem_id} className="chip">{x.description}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.code ? ` · ${x.code}` : ""}</span>)}
           {(p.medications ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.med_id} className="chip">{x.name}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.sig ? ` ${x.sig}` : ""}</span>)}
         </div>
-        {form ?? contact}
+        <Before p={p} />
+        {form || contact}
         <Msg m={msg} />
         {hidden.length > 0 && <p className="muted" style={{ margin: "0 0 16px" }}>Your role does not see this patient&apos;s {hidden.join(", ")}.</p>}
         {p.notes && <div className="box" style={{ marginBottom: 16 }}><h3>Eye pressure over time <span className="r"><span className="od">OD</span> blue · <span className="os">OS</span> purple · line at 21</span></h3>
