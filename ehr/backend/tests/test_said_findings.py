@@ -185,6 +185,56 @@ def test_the_eye_named_before_holds_until_the_next_one():
     assert got == {**both(cornea="clear"), "lens_od": "cataract, 3+ nuclear", "lens_os": "clear", "macula_od": "drusen", "macula_os": "flat"}
 
 
+@pytest.mark.parametrize("text,want", [
+    ("Right eye shows a cup to disc of 0.5 and a swollen macula.", {"optic_nerve_od": "cup to disc of 0.5", "macula_od": "swollen"}),
+    ("Left eye has a white conjunctiva and an ulcerated cornea.", {"conjunctiva_os": "white", "cornea_os": "ulcerated"}),
+    ("Right eye has a flat macula and a cup of 0.4.", {"macula_od": "flat", "optic_nerve_od": "cup of 0.4"}),
+    ("Right eye cornea has a scar chamber is quiet left eye cornea clear chamber quiet.",
+     {"cornea_od": "scar", "anterior_chamber_od": "quiet", "cornea_os": "clear", "anterior_chamber_os": "quiet"}),
+    ("Dilated: vitreous clear, macula flat OU.", both(vitreous="clear", macula="flat")),
+])
+def test_words_in_front_of_their_structure(text, want):
+    assert filled(text)[1] == want
+
+
+@pytest.mark.parametrize("text", [
+    "Quiet conjunctiva clear cornea deep chamber flat iris clear lens OU.",           # was filed one structure too early: "chamber flat"
+    "0.3 cup flat macula normal vessels attached periphery OU.",
+    "C/D of 0.4 and flat macula both eyes.", "Cornea clear with deep and quiet chamber OU.", "Lens 2+ NS and 0.4 cup OS.",
+    "Chamber deep with trace vitreous cell OD.", "Left eye has a scar and an implant.", "Left eye has a nevus and a clear lens.",
+    "Nerve 0.4 and drusen OS.", "Vessels normal and drusen OS.", "Left eye has a scar lens clear.", "Right and left upper lid ptosis.",
+    "Trace corneal edema right eye after cataract surgery.", "Right upper and left lower lid chalazia.",
+])
+def test_asked_when_it_is_open_which_structure_the_words_belong_to(text):
+    d, got = filled(text)
+    assert not got and question(d, text)
+
+
+@pytest.mark.parametrize("text,field", [
+    ("Macula flat OU. CME OD.", "macula_od"), ("Vitreous clear OU. VH OS.", "vitreous_os"), ("Periphery flat OU. RD OD.", "periphery_od"),
+    ("Conjunctiva white and quiet OU. SCH OS.", "conjunctiva_os"),
+])
+def test_an_abbreviation_is_a_finding(text, field):
+    d, got = filled(text)
+    assert field not in got and question(d, text)
+    d, _ = filled(text, empty(**{field: "flat"}))
+    assert question(d, text)
+
+
+def test_the_same_in_the_other_eye():
+    d, got = filled("Lens 2+ NS OD. Same OS.")
+    assert got == {"lens_od": "2+ NS"} and question(d, "Lens 2+ NS OD. Same OS.")
+
+
+@pytest.mark.parametrize("text", [
+    "Left eye: chamber 1+ cell, vitreous clear, nerve 0.4, macula drusen, vessels normal, periphery lattice.",
+    "OD: cornea inferior SPK, AC deep, lens 2+ NS.",
+])
+def test_a_filed_finding_is_not_blamed_for_its_neighbours_words(text):
+    d, _ = filled(text)
+    assert not [i for i in scribe.review(d, text, {}) if i.field.startswith(("findings", "macula", "optic", "cornea", "anterior", "periphery"))]
+
+
 def test_one_question_for_all_of_them_until_the_note_holds_every_one():
     text = "Lens 2+ nuclear sclerosis right eye, sorry, left eye. The nerves are pink, the left one a little pale."
     d = empty(assessment_text="cataract")
