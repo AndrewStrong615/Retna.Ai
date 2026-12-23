@@ -5,6 +5,9 @@ import { cutAt, cutNow, faintLevel, FPS, FRAME, lastPause, levels, nobody, pause
 import { align } from '../lib/speech/engine.ts';
 import { echoes, hear, keepsWords, loops } from '../lib/speech/hear.ts';
 import { DRUGS, findNames, sound as key, alike } from '../lib/speech/names.ts';
+import { eyeWord, eyeWords } from '../lib/speech/eyewords.ts';
+import { NEAR } from '../lib/speech/near.ts';
+import { WORDS as ENGLISH } from '../lib/speech/words.ts';
 import { fill, mark, MISSING, placeKey, placeOf, put, questions } from '../lib/speech/open.ts';
 import { wordList } from '../lib/speech/prompt.ts';
 import { tidy } from '../lib/speech/tidy.ts';
@@ -159,4 +162,29 @@ eq(tidy('Retina flat. Macula dry, plan, observe.', true), 'Retina flat. Macula d
   }
   check(all.size > 1500 && changed > 300, `sentences read: ${all.size}, tidied: ${changed}`);
 }
+// ---- misheard eye words (eyewords.ts). Left: written by the speech engine for several voices
+const eye = (t) => fill(t, [], new Set()).text;
+for (const [heard, want] of [['Antirior chamber deep, intermediate dreusen both eyes.', 'Anterior chamber deep, intermediate drusen both eyes.'], ['few microanerisms, no edimer', 'few microaneurysms, no edema'], ['2 plus cholorets', '2 plus collarettes'], ['Caratoconus, neobascularization', 'Keratoconus, neovascularization'],
+  ['hypopion and sineresis', 'hypopyon and syneresis'], ['interetinal fluid', 'intraretinal fluid'], ['blephritis, uvetes, chalazian', 'blepharitis, uveitis, chalazion'], ['anterior chamber hosterior', 'anterior chamber posterior'], ['Vitreous clear. Macula flap both eyes.', 'Vitreous clear. Macula flat both eyes.'], ['Macula flap. Lens clear', 'Macula flat. Lens clear'],
+  ['corny clear both eyes', 'cornea clear both eyes'], ['Conjunctiva quite both eyes. Cornea clear', 'Conjunctiva quiet both eyes. Cornea clear'], ['AC deep and quite, lens clear', 'AC deep and quiet, lens clear'], ['Vitrius clear', 'Vitreous clear'], ['without retinal tier', 'without retinal tear'], ['Interior chamber deep', 'Anterior chamber deep'], ['conjunctive a clear', 'conjunctiva clear'], ['the ansler grid', 'the Amsler grid']]) eq(eye(heard), want, 'eye word');
+for (const t of [   // something else may be meant or hidden: as heard
+  'nomeculopathy', 'nomakulopathy', 'noneovascularization', 'nogotata', 'corneod clear', 'maculos dry', 'maculou flat', 'peripheralod', 'a hole, maculon', 'macularon', 'glaucomos', 'lensod', 'immacular', 'conjunctivatrace injection', 'esotropa', 'isotropia', 'hipertropia', 'ectropian', 'manproliferative', 'uritis', 'eberretnal',
+  'macroanerism', 'retinaskisis', 'retinitus', 'scleritus', 'episcleritus', 'conjunctivis quiet', 'papilitis', 'choroiditus',
+  'Macula flap closed after the peel.', 'Lifted the macular flap in surgery', 'The conjunctiva is quite injected.', 'Deep and quite narrow', 'The LASIK flap is clear.', 'corners of the lids', 'cornet player', 'Doctor Carney called', 'Doctor Cornia called', 'She saw Cornia yesterday', 'a tier two drug', 'interior decorator', 'heart disease and exudates',
+  // found by a reviewer: the opposite, another word, a hidden eye or word, a sentence that goes on after a pause, a real flap, names
+  'Good retinal retachment left eye.', 'vitreous atachment', 'Right cornea scar, corneos clear.', 'Exudateos trace', 'The conjunctiva is quite', 'Conjunctiva is quite, um, injected.', 'AC deep and quite, quite inflamed', 'ILM peel with macular flap OD.',
+  'Peripherio, D-flat', 'Corneose clear', 'Corneo S clear', 'Conjunctival hiphemia, no discharge', 'Conjunctival hyphremia', 'Enferior chamber', 'Enterior rectus recession', 'Surgical iridetomy', 'Optic nerve glycoma on MRI', 'Deratitis on the lids',
+  'Macula flap in the right eye.', 'Interior chambers of the heart', 'Hole closed. Macula flap both eyes.', 'Doctor Corny is clear on this.', 'heart exudates on echo', 'Giant papils right upper lid.', 'Papuls on both upper lids.', 'Seborrheic keratotis right lower lid', 'Perimery done today', 'Cacification of the cornea', 'Regenaration',
+  'She had corana virus in March', 'The retinahole is sealed.', 'peripherno', 'glaucomno', 'Edelma is here with her daughter.', 'Referred by John Schurmer.',
+  'retinol cream', 'No attachment of the vitreous', 'Uses Ciloxan', 'Start ketorolak', 'the regeneration of the nerve', 'visuals', 'critical', "cornia's"]) eq(eyeWords(t), [], 'left alone: ' + t);
+for (const s of [...NEAR, ...ENGLISH, ...DRUGS]) eq(eyeWord(s), null, 'a real word is never written over');
+for (const f of ['whole_visits', 'coverage_floor', 'scan_sentences']) { const walk = (x) => { if (typeof x === 'string') eq(eyeWords(x), [], 'nothing to correct in typed text: ' + x); else if (x && typeof x === 'object') Object.values(x).forEach(walk); }; walk(JSON.parse(readFileSync(new URL(`../../backend/tests/${f}.json`, import.meta.url)))); }
+{ // never a number, an eye, a "no" or a drug: only the one word changes, and "Put back" gives the text back
+  const t = 'No dreusen OD, 2 plus antirior cell OS, no edimer. Continue latanaprost, right eye.', f = fill(t, ['latanoprost'], new Set()); eq(f.text, 'No drusen OD, 2 plus anterior cell OS, no edema. Continue latanoprost, right eye.', 'words only'); eq(f.wrote.map((w) => w.eye), [true, true, true, false], 'eye words and drugs are told apart');
+  let x = f.text; for (const w of f.wrote) { const at = placeOf(x, w); check(at >= 0, 'found after its neighbour was put back: ' + w.name); x = put(x, { start: at, end: at + w.name.length }, w.heard); } eq(x, t, 'all put back');
+  { const g = fill('Right eye: use timolal twice a day. Left eye: use timolol twice a day.', ['timolol'], new Set()).wrote[0];
+    eq(placeOf('Right eye: use timolol once a day. Left eye: use timolol twice a day.', g), -1, 'edited beside it: never the other eye'); eq(placeOf('Left eye: use timolol twice a day.', g), -1, 'its sentence is gone: never the other eye'); }
+  eq(fill('Intermediate dreusen both eyes.', [], new Set([placeKey('Intermediate dreusen both eyes.', 13, 20)])).wrote, [], 'once put back it is not written again'); }
+for (const [a, b] of [['Lidsnormal, conjunctivatrace injection, nomacular edema', 'Lids normal, conjunctiva trace injection, no macular edema'], ['conjunctivaOS quiet, Nogutata, wetmacular degeneration', 'conjunctiva OS quiet, Nogutata, wet macular degeneration']]) eq(tidy(a), b, 'two words run together');
+{ const t0 = performance.now(); eyeWords('zzcornia vlachomat dreusenic '.repeat(400)); const t1 = performance.now(); check(t1 - t0 < 3000, 'a long passage of unknown words: ' + Math.round(t1 - t0)); }
 console.log(`ok  ${n} checks of dictated speech`);

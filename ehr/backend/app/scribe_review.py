@@ -285,6 +285,7 @@ def check_time(field: str, value: str, quotes: list[str], transcript: str) -> li
 
 IOP_SENT = re.compile(r"\b(iop|pressures?|intraocular|tension|tonometry)\b", re.I)
 UNIT_AFTER = re.compile(r"^\s*(?:days?|weeks?|wks?|months?|mos?|years?|yrs?|hours?|hrs?|percent|%|times|drops?|mg|minutes)\b", re.I)
+GRADE_AFTER = re.compile(r"^\s*(?:\+|plus\b)", re.I)        # "15 left, cornea clear, lens 1 plus": 1 is a grade, no pressure
 COMPARE = re.compile(r"\b(higher|lower|more|less|than|difference|above|below|greater|compared)\b", re.I)
 
 
@@ -327,12 +328,16 @@ def dictated_iop(transcript: str) -> dict[str, list[float]]:
         for n in nums:
             before = [x for x in marks if prev_end <= x[0] and x[1] <= n.start() and x[0] not in claimed and _near(sent, x[1], n.start())]
             after = [x for x in marks if n.end() <= x[0] and x[0] not in claimed and _near(sent, n.end(), x[0])]
+            # a grade still takes its eye ("4+ injection OD, pressure 9 right"), but not the pressure's ("lens 4 plus, pressure right 30")
+            grade = float(n.group()) <= 4 and GRADE_AFTER.match(sent[n.end():])
+            if grade:
+                after = [x for x in after if not IOP_SENT.search(sent[n.end():x[0]])]
             pick = before[-1] if before else after[0] if after else None
             if pick:
                 claimed.add(pick[0])
-                for eye in pick[2]:
+                for eye in () if grade else pick[2]:
                     got[eye].append(float(n.group()))
-            else:
+            elif not grade:
                 unsided.append(float(n.group()))
             prev_end = n.end()
         if len(unsided) >= 2 and not any(got.values()):
