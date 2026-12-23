@@ -15,6 +15,7 @@ Rules:
 - It is pattern matching over known wording, so silence is NOT proof that nothing was dropped.
 """
 import datetime as dt
+import difflib
 import re
 from functools import lru_cache
 
@@ -273,15 +274,23 @@ def _two_visits(a: str, b: str) -> bool:
     return bool(y) and not (m and len(sr.words(b[:m.start()])) < 2) and any(not any(returns.same_visit(i, j) for j in y) for i in x)
 
 
+NEW_ONE = re.compile(r"\b(?:every (?:morning|night|evening)|b\.?i\.?d|instead|new|trial|samples?|taper)\b", I)      # beside FREQ: this drug is being given
+
+
+def _added(draft: str, plan: str) -> str:
+    """The words the plan has and the draft's plan had not. Correcting one misheard word must not make the whole plan the physician's own."""
+    old, new = ([(w.strip(".,;:").lower(), w) for w in x.split()] for x in (draft, plan))
+    ops = difflib.SequenceMatcher(None, [w for w, _ in old], [w for w, _ in new], autojunk=False).get_opcodes() if draft != plan else []
+    return " ; ".join(" ".join(w for _, w in new[c:d]) for op, _, _, c, d in ops if op in ("insert", "replace"))
+
+
 def _filed(result, medications, orders, billing, follow_up, findings) -> dict[str, str]:
     """Where each kind of thing counts as filed. The draft's own plan text is not enough for a prescription or an order: one
     fact's quote ("start A and B") can carry the words of another fact that was lost. Words the PHYSICIAN added to the plan are."""
     lines = [*billing.procedures, *billing.diagnostics]
     f = {k: v for k, v in findings.model_dump().items() if v}
     done = " ; ".join(c.description for c in lines)
-    typed = f.get("plan_text", "")
-    for part in filter(None, (p.strip() for p in (result.findings.plan_text or "").split(";"))):
-        typed = typed.replace(part.rstrip("."), " ", 1)          # once: the physician may have added the same words
+    typed = _added(result.findings.plan_text or "", f.get("plan_text", ""))
     return {"meds": " ; ".join([*(m.name for m in medications), typed]), "plan": f"{f.get('plan_text', '')} ; {follow_up or ''}",
             "orders": " ; ".join([*(o.title for o in orders), done, typed]), "follow_up": follow_up or "",
             "next": " ; ".join([*(o.title for o in orders), typed, follow_up or ""])}
@@ -381,8 +390,10 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             clause = told[0]
             m = rx.search(clause)
             lead = main[:main.find(clause) + (m.start() if m else len(clause))]          # "stop timolol and start brimonidine": the verb nearest before the drug
-            cues = [c.group(0) for c in MED_CUE.finditer(lead)] or [main]
-            stop_here = bool(STOPS.search(cues[-1])) and not KEEP_ON.search(clause) and not NOT_THAT_ONE.search(lead)
+            cues = [c.group(0) for c in MED_CUE.finditer(lead)] or [clause]
+            said = clause[:m.start()] if m else ""
+            # "stop brimonidine, timolol twice a day": that stop is another drug's
+            stop_here = bool(STOPS.search(cues[-1])) and (bool(MED_CUE.search(said)) or not (sr.FREQ.search(clause) or NEW_ONE.search(clause))) and not KEEP_ON.search(clause) and not NOT_THAT_ONE.search(lead)
             where = filed["meds"] + (" ; " + filed["plan"] if stop_here else "")
             have = rx.search(where) or n in where.lower()          # a brand name may be filed under its generic name
             heard(f"medications[{n}]", not have and not rx.search(asked), "a stopped medication" if stop_here else "a prescription" if _plain_rx(n, rx, sent, after, text) else "a medication", sent)

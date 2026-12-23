@@ -134,6 +134,9 @@ CORRECTION = re.compile(
     r"recheck that|on second look|rather|that'?s the (?:left|right)|no,)", re.I)
 
 
+TO_WAIT = re.compile(r"\b(?:to|can|will|would rather|'ll) wait\b", re.I)      # "she wants to wait": a decision about surgery, no correction
+
+
 def hedged(text: str, quote: str, eye: str | None) -> str | None:
     """A hedge word that applies to this finding: in the quote or in its dictated sentence, not one aimed at the other eye."""
     spot = locate(text, quote)
@@ -918,7 +921,7 @@ def check_superseded(field: str, value: str, quotes: list[str], transcript: str)
     aimed_elsewhere = bool(eye) and len(said) > 1 and all(r[2] and eye not in r[2] for r in hit)
     if regions and spots and all(_inside(sp, regions) for sp in spots) and not aimed_elsewhere:
         out.append(("contradiction", field, f"{field}: the dictation corrects this afterwards (\"{' '.join(quotes[0].split())}\")"))
-    m = CORRECTION.search(value)
+    m = CORRECTION.search(TO_WAIT.sub(lambda w: "-" * len(w[0]), value))
     # A bare leading marker ("Correction, wet AMD left eye") over words that are themselves the last, standing statement is
     # only a stray label: the content is right, so it is not worth a blocking interruption. A marker in the middle of a
     # value, or one whose value also carries the retracted words, still is.

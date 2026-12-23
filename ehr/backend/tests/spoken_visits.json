@@ -1,0 +1,86 @@
+[
+ {
+  "name": "dry AMD, stable",
+  "say": "Follow up for macular degeneration. She feels her vision is stable, no new distortion. Cornea clear both eyes. Antireure chamber deep and quiet both eyes. Lens 2 plus nuclear sclerosis both eyes. Macular right eye intermediate drusen, no fluid. Macula left eye intermediate drusen. No fluid, optic nerve, 0.3 pink and shark both eyes. Assessment: intermediate, dry, macular degeneration both eyes. Stable. Plan: continue AREDS vitamins, amsler grid daily, return in six months.",
+  "assessment": "intermediate, dry, macular degeneration both eyes. Stable",
+  "plan": "continue AREDS vitamins, amsler grid daily, return in six months"
+ },
+ {
+  "name": "glaucoma on drops",
+  "say": "Glocomachec, gnomas drops, pressure today 14 right, 15 left, angles open, cornea clear OU, lens 1 plus, and SOU, optic nervo d 0.6 cup. OS 0.7 cup, with inferior thinning. macula, flat OU, OCT-nerf today is stable compared to last year. Assessment: primary open angle glaucoma, moderate. Both eyes, at target pressure, clam, continue latanoprost at bedtime both eyes, visual field, at next visit, return in four months.",
+  "assessment": "primary open angle glaucoma, moderate. Both eyes, at target pressure",
+  "plan": "continue latanoprost at bedtime both eyes, visual field, at next visit, return in four months"
+ },
+ {
+  "name": "wet AMD injection",
+  "say": "Here for her injection, last Ilea left I was six weeks ago, macula ostrace, subretinal fluid, less than last time, macula oddry, few drusen, oct macula done today, both eyes, assessment, What macular degeneration left I, responding. We injected Eylea in the left eye today without complication. Return in six weeks for OCT and injection left I.",
+  "assessment": "What macular degeneration left I, responding. We injected Eylea in the left eye today without complication",
+  "plan": null
+ },
+ {
+  "name": "diabetic yearly, no retinopathy",
+  "say": "Annual diabetic eye exam, Type 2 diabetes for 10 years, last a 1C7.1, no visual complaints, lids and lashes normal both eyes, conjunctiva white, and quiet both eyes. Corniclear both eyes. Iris normal, no neovascularization. Both eyes. Lens trace, nuclear sclerosis both eyes. Vitreous clear both eyes. Macula flat, no edema. Both eyes. Nerve 0.3 both eyes. Vessels normal both eyes. Horifery attached. No hemorrhages, both eyes. Assessment: Type 2 diabetes without retinopathy. Plan: good sugar control, letter to primary care, return in one year for a dilated exam.",
+  "assessment": "Type 2 diabetes without retinopathy",
+  "plan": "good sugar control, letter to primary care, return in one year for a dilated exam"
+ },
+ {
+  "name": "cataract evaluation",
+  "say": "She is having trouble with glare while driving at night. cornea clear, no guttata, both eyes, lens OD 3 plus nuclear sclerosis, OS 2 plus nuclear sclerosis, macula flat both eyes, nerves healthy, 0.3 both eyes, assessment, visually significant cataract. Right eye more than left. We discussed risks and benefits of surgery and she wants to proceed with the right eye. Plan: schedule cataract surgery right eye. Biometry today. Return for the preop visit in two weeks.",
+  "assessment": "visually significant cataract. Right eye more than left. We discussed risks and benefits of surgery and she wants to proceed with the right eye",
+  "plan": "schedule cataract surgery right eye. Biometry today. Return for the preop visit in two weeks"
+ },
+ {
+  "name": "post-op week one",
+  "say": "1 week after cataract surgery, right eye, no pain, vision much better, cornea OD clear, wound sealed, AC OD trace cell, ILOD well centered assessment, Doing well one week after cataract surgery, right eye. Plan: stop the moxifloxacin, taper prednisolone to three times a day for a week, then twice a day for a week. Then once a day for a week, then stop or turn in three weeks.",
+  "assessment": "Doing well one week after cataract surgery, right eye",
+  "plan": "stop the moxifloxacin, taper prednisolone to three times a day for a week, then twice a day for a week. Then once a day for a week, then stop or turn in three weeks"
+ },
+ {
+  "name": "dry eye",
+  "say": "Burning and gritty feeling in both eyes, worse in the evening, lids mild, meibomian, gland dysfunction both eyes, conjunctiva quiet both eyes, cornea trace, inferior, staining both eyes, tear breakup, time 5 seconds, lens clear both eyes, assessment, Dry eye syndrome with meibomian gland dysfunction, both eyes. Plan: preservative free artificial tears four times a day both eyes. Warm compresses twice a day. Return in three months, sooner if worse.",
+  "assessment": "Dry eye syndrome with meibomian gland dysfunction, both eyes",
+  "plan": "preservative free artificial tears four times a day both eyes. Warm compresses twice a day. Return in three months, sooner if worse"
+ },
+ {
+  "name": "PVD, flashes",
+  "say": "New floater and flashes in the left eye since Saturday. No curtain. Visual fields full. Vitreous OS posterior vitreous detachment. No pigment, periphery OS attached, no tear, or hole on scleral depression, vitreous OD syneresis, periphery OD flat, macula normal both eyes, assessment, Acute posterior vitreous detachment left eye without retinal tear. Plan: retinal detachment warnings given, call right away with more floaters. Flashes, or a curtain. Return in four weeks for a repeat-dilated exam.",
+  "assessment": "Acute posterior vitreous detachment left eye without retinal tear",
+  "plan": "retinal detachment warnings given, call right away with more floaters. Flashes, or a curtain. Return in four weeks for a repeat-dilated exam"
+ },
+ {
+  "name": "diabetic retinopathy with DME",
+  "say": "Diabetic retinopathy follow-up, macula OD center involving edema with hard exudates, macula OS microaneurysms, no edema, periphery both eyes scattered dot blot hemorrhages, no neovascularization, OCT macula today shows central thickness 380 on the right. Normal on the left. Assessment: moderate nonproliferative diabetic retinopathy both eyes, with macular edema right eye. Plan: Avastin right eye today. Done without complication. Return in four weeks with OCT.",
+  "assessment": "moderate nonproliferative diabetic retinopathy both eyes, with macular edema right eye",
+  "plan": "Avastin right eye today. Done without complication. Return in four weeks with OCT"
+ },
+ {
+  "name": "blepharitis",
+  "say": "Itchicrostylids for a month, no change in vision, lids 2 plus collarettes, both upper lids, conjunctiva trace injection, both eyes, cornea clear both eyes, anterior chamber, quiet both eyes. Impression: blepharitis, both eyes. Plan: Lid scrubs twice daily, earthermice and ointment at bedtime both eyes for two weeks. Follow up in six weeks.",
+  "assessment": "blepharitis, both eyes",
+  "plan": "Lid scrubs twice daily, earthermice and ointment at bedtime both eyes for two weeks. Follow up in six weeks"
+ },
+ {
+  "name": "chalazion, hedged return",
+  "say": "Bump on the left upper lid for three weeks. Left upper lid has a firm non-tender chalazion. Right lids are normal. cornea clear on both sides. Impression: Chalazion left upper lid. Plan: warm compressives four times a day. Come back in about four to six weeks if it hasn't gone away and we can drain it.",
+  "assessment": "Chalazion left upper lid",
+  "plan": "warm compressives four times a day. Come back in about four to six weeks if it hasn't gone away and we can drain it"
+ },
+ {
+  "name": "post-op day one",
+  "say": "Post-opt-A1 from catabec surgery on the left. She slept well, no pain. Left cornea has mild edema, the wound is sealed. Left anterior chamber 1 plus cell. The implant is in good position on the left. Pressure 19 on the left. Doing great on day 1. Continue the prednisolone, moxifloxacin, and ketorolac four times a day in the left eye. Shield at night. See me in a week.",
+  "assessment": null,
+  "plan": null
+ },
+ {
+  "name": "diabetic, mild NPDR",
+  "say": "He's here for his yearly diabetic check. Sugars have been okay. Both lenses have early cataract. Both maculas are flat without edema. There are a few microaneurysms in the periphery of the right eye and then in the left. Nerves look healthy in both eyes. Assessment is mild non-proliferative diabetic retinopathy in the right eye, no macular edema. No retinopathy on the left. Keep the A1C under 7. I'll see him again in 9 months.",
+  "assessment": "mild non-proliferative diabetic retinopathy in the right eye, no macular edema. No retinopathy on the left. Keep the A1C under 7",
+  "plan": null
+ },
+ {
+  "name": "subconj hemorrhage",
+  "say": "Woke up with a red-right eye, no pain, no trauma. He takes aspirin, conjunctiva-right-eye-temporal-subconjunctival hemorrhage, left-eye-conjunctiva is white. Both corneas clear, anterior chamber's quiet, assessment, subconjunctival hemorrhage right eye, reassured, it should clear in two weeks. Follow up only if it comes back.",
+  "assessment": "subconjunctival hemorrhage right eye, reassured, it should clear in two weeks",
+  "plan": null
+ }
+]
