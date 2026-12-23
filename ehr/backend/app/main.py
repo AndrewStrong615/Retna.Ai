@@ -20,12 +20,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg import sql
 from psycopg.types.json import Jsonb
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
 
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, logsafe, med_list, problem_list, said_risks, scan_orders, scribe, scribe_review, signing, storage, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, logsafe, med_list, problem_list, said_risks, scan_orders, scribe, scribe_review, signing, storage, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text
@@ -751,8 +751,8 @@ class FindingsIn(BaseModel):
     vitreous_os: str | None = None
     vessels_od: str | None = None
     vessels_os: str | None = None
-    iop_od: int | None = Field(None, ge=0, le=80)
-    iop_os: int | None = Field(None, ge=0, le=80)
+    iop_od: int | None = Field(None, ge=0, le=99)
+    iop_os: int | None = Field(None, ge=0, le=99)
     dilation_time: dt.datetime | None = None
     lids_od: str | None = None
     lids_os: str | None = None
@@ -824,11 +824,12 @@ PATIENT_LEFT = (f"({LEFT_UNSEEN} AND e.intake_done_at IS NULL AND NOT EXISTS (SE
 def list_encounters(day: dt.date | None = None, conn=conn_for):
     """Worklist: one day's encounters (default today) with patient names. Cancelled ones, and empty ones of
     patients who left unseen, are in the chart only."""
-    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, {LEFT_UNSEEN} AS left_unseen FROM encounters e "
-                        "JOIN patients p USING (patient_id, clinic_id) "
+    rows = conn.execute(f"SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, u.full_name AS provider, {LEFT_UNSEEN} AS left_unseen FROM encounters e "
+                        "JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id "
                         "WHERE e.date_of_service = coalesce(%s, current_date) AND e.status <> 'cancelled' "
                         f"AND NOT {PATIENT_LEFT} ORDER BY e.created_at",
                         (day,)).fetchall()
+    rows = urgent.mark(conn, rows)
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")
 
@@ -848,18 +849,22 @@ def unsigned_encounters(user=Depends(auth.require_role("provider")), conn=conn_f
                         f"WHERE (e.provider_id = %s OR {GONE}) AND e.status IN ('queued', 'in-progress') AND e.date_of_service < current_date "
                         f"AND NOT {PATIENT_LEFT}"
                         "ORDER BY e.date_of_service, e.created_at", (user["sub"],)).fetchall()
+    rows = urgent.mark(conn, rows)
     audit.read(conn, "patients", rows, "patient_id")
     return audit.read(conn, "encounters", rows, "encounter_id")
 
 
 @app.get("/encounters/{encounter_id}", dependencies=[Depends(auth.require_role(*CLINICAL))])
-def get_encounter(encounter_id: UUID, conn=conn_for):
+def get_encounter(encounter_id: UUID, user=Depends(auth.current_user), conn=conn_for):
     e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, u.full_name AS cancelled_by_name FROM encounters e "
                      "JOIN patients p USING (patient_id, clinic_id) LEFT JOIN users u ON u.user_id = e.cancelled_by "
                      "WHERE encounter_id = %s",
                      (encounter_id,)).fetchone()
     if not e:
         raise HTTPException(404, "encounter not found")
+    e = urgent.mark(conn, [e], own=False)[0]
+    if e["urgent"]:
+        e["urgent"]["for"] = _their_patient(conn, encounter_id, user)   # another physician's patient: only they can note it
     audit.read(conn, "patients", [e], "patient_id")
     f = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s",
                      (encounter_id,)).fetchone()
@@ -924,7 +929,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig,
+    return {**lists, "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]),
             "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
@@ -964,7 +969,56 @@ def put_findings(encounter_id: UUID, body: FindingsPut, confirm: bool = False,
         cols=sql.SQL(", ").join(cols),
         vals=sql.SQL(", ").join(sql.Placeholder(k) for k in data),
         sets=sql.SQL(", ").join(sql.SQL("{c} = EXCLUDED.{c}").format(c=c) for c in cols))
-    return conn.execute(q, {**data, "eid": encounter_id}).fetchone()
+    return {**conn.execute(q, {**data, "eid": encounter_id}).fetchone(), "urgent": urgent.saved(conn, encounter_id)}
+
+
+class Measured(BaseModel):   # as typed
+    model_config = ConfigDict(extra="forbid")
+    iop_od: str | int | None = None
+    iop_os: str | int | None = None
+    va_sc_od: str | None = None
+    va_sc_os: str | None = None
+    va_cc_od: str | None = None
+    va_cc_os: str | None = None
+
+
+@app.post("/encounters/{encounter_id}/urgent-check", dependencies=[Depends(auth.require_role("provider", "technician"))])
+def urgent_check(encounter_id: UUID, body: Measured, conn=conn_for):
+    """Is what was just typed urgent? Saves nothing: the technician hears it while the patient still sits at the machine. A box that cannot be
+    read counts as empty (saving names it), so that it never silences the others."""
+    _open_encounter(conn, encounter_id)
+    values = {}
+    for k, v in body.model_dump(exclude_unset=True).items():
+        try:
+            values[k] = getattr(FindingsIn.model_validate({k: v}), k)
+        except ValidationError:
+            values[k] = None
+    return {"urgent": urgent.typed(conn, encounter_id, values)}
+
+
+def _their_patient(conn, encounter_id, user) -> str | None:
+    """The name of the visit's physician if that is somebody else who still works here."""
+    u = conn.execute("SELECT u.user_id, u.full_name, u.role = 'provider' AND u.disabled_at IS NULL AS here FROM encounters e JOIN users u ON u.user_id = e.provider_id "
+                     "WHERE e.encounter_id = %s", (encounter_id,)).fetchone()
+    return u["full_name"] if u["here"] and str(u["user_id"]) != user["sub"] else None
+
+
+class UrgentNoted(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    seen: list[str] = Field(min_length=1, max_length=4)   # the reasons as the physician read them
+
+
+@app.post("/encounters/{encounter_id}/urgent-noted", dependencies=[Depends(auth.require_role("provider"))])
+def urgent_noted(encounter_id: UUID, body: UrgentNoted, user=Depends(auth.current_user), conn=conn_for):
+    """The visit's physician knows: the patient goes back to the usual order, the reason stays visible. A worse value measured later is urgent again.
+    Nobody else can take the patient off that physician's list, unless their account can no longer sign."""
+    _open_encounter(conn, encounter_id)
+    doctor = _their_patient(conn, encounter_id, user)
+    if doctor:
+        raise HTTPException(403, f"This is {doctor}'s patient: only they can note it. Tell them.")
+    if not urgent.note(conn, user, encounter_id, body.seen):
+        raise HTTPException(409, "measured again meanwhile: look at the visit once more")
+    return {"ok": True}
 
 
 # ---------- the 45-second visit: process dictation, review, sign ----------
@@ -1242,8 +1296,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     active = lists["medications"]
     if body.medication_list and body.medication_list.shown != {m["med_id"] for m in active}:
         raise HTTPException(409, {"code": "medication_list_changed", "message": MED_LIST_CHANGED})
-    stops = [a for a in said_risks.alerts(lists, masked, [m.model_dump() for m in body.medications])
-             if a["severity"] == "stop"]
+    alerts = said_risks.alerts(lists, masked, [m.model_dump() for m in body.medications])
+    stops = [a for a in alerts if a["severity"] == "stop"]
     # Review of the EXACT submitted note (review_protocol.py): a confirmation counts only for the value it was made
     # about. Saved confirmations of the current working draft count too, but only where their fingerprint still equals
     # the server's fingerprint for the submitted content. Bare `acknowledged` ids are the old protocol: ignored once a
@@ -1256,7 +1310,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     rv = review_protocol.evaluate(
         encounter_id=encounter_id, source_version=draft["version"], working_revision=wd["revision"] if live_wd else None,
         ai=ai, masked=masked, on_file=on_file, findings=body.findings, billing=body.billing, orders=body.orders,
-        medications=body.medications, follow_up=body.follow_up, stops=stops, acks=acks, legacy_ids=legacy,
+        medications=body.medications, follow_up=body.follow_up, stops=alerts, acks=acks, legacy_ids=legacy,
         carried=review_protocol.carried(draft["content"]), on_list=active)
     r = rv["r"]
     if rv["open"]:
@@ -1363,8 +1417,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     _late_booking_over(conn, user, *fulfilled, *(r["recall_id"] for r in left_open))
     _reminders_met(conn, user, pid)                                           # a diagnosis signed just now may be what one asks for
     new_allergies, new_problems = said_risks.not_on_chart({**lists, "problems": on_list}, masked)      # the next visit's drug check reads only the chart
-    for title, said, ask in [*((said_risks.ALLERGY_TASK + a["substance"], a["said"], "record it on the chart (with the reaction)") for a in new_allergies),
-                             *((said_risks.LUNG_TASK + p["description"], p["said"], "add it to the problem list (it matters for beta blocker drops)") for p in new_problems)]:
+    for title, said, ask in said_risks.reminders(new_allergies, new_problems):
         # said again while the first reminder is open: that one stays, with its age
         if not conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, 'Said again on ' || current_date || ': \u201c' || %s || '\u201d') WHERE patient_id = %s AND kind = 'clinical' "
                             "AND role = 'technician' AND title = %s AND status = 'open' RETURNING 1", (said, pid, title)).fetchone():
@@ -1997,7 +2050,7 @@ def check_in(appointment_id: UUID, seen: bool | None = None, user=Depends(auth.c
                            (a["patient_id"], a["provider_id"], a["reason"])).fetchone()
     conn.execute("UPDATE appointments SET status = 'checked-in', encounter_id = %s WHERE appointment_id = %s",
                  (enc["encounter_id"], appointment_id))
-    enc.pop("chief_complaint")   # clinical text, as in the desk's chart
+    enc = {k: v for k, v in enc.items() if k != "chief_complaint" and not k.startswith("urgent_noted")}   # clinical text and measurements, as in the desk's chart
     return {"encounter": enc, "eligibility": elig, "joined": joined}
 
 

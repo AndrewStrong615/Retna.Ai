@@ -35,7 +35,7 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
              on_file: dict, findings: scribe.Exam, billing: scribe.Billing, orders, medications, follow_up,
              stops: list[dict], acks: list[tuple[str, str]], legacy_ids=(), carried=(), on_list=()) -> dict:
     """Review the exact submitted note. acks: [(item_id, fingerprint)] confirmations to judge. legacy_ids: bare ids
-    from the old protocol (only passed when the caller allows them). on_list: the patient's active medication rows. Returns
+    from the old protocol (only passed when the caller allows them). stops: cds.alerts for the submitted medications (only severity "stop" blocks). on_list: the patient's active medication rows. Returns
       items      every current item, structured (see `public`)
       open       the blocking items nothing valid confirms
       accepted   {item_id: how} confirmations that count
@@ -61,8 +61,8 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         codes[i.get("id") or f"{i['kind']}:{field or '-'}"] = i.get("code")
         raw.append((i.get("id") or f"{i['kind']}:{field or '-'}", i["kind"], field, i["message"], content,
                     i.get("category", "finding"), on_file.get(field)))
-    for a in stops:
-        raw.append((a["id"], "alert", None, a["message"], a.get("bound", a["message"]), "alert", None))
+    for a in stops:      # what a label rules out is blocking; a caution, or a drug that could not be checked, is one quiet line ("note")
+        raw.append((a["id"], "alert" if a.get("severity", "stop") == "stop" else "note", None, a["message"], a.get("bound", a["message"]), "alert", None))
     # Ambient drafts (app/ambient_ehr.py): the engine's blocking issues were stored with the AI draft. Unlike the scribe's
     # items they cannot be recomputed from the dictation here, so they are carried from the stored draft and judged like
     # any other item (value-bound to this draft version). Identity holds are carried as NOT confirmable: only the

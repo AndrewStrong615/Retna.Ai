@@ -231,13 +231,13 @@ export function useEncounter(id: string) {
   // The chart around the note (allergies, measurements, images' owner) can change while this screen is open: read again on coming back to the
   // window, with every new draft and when the signing window opens. The note is never touched. Sign re-checks allergies on the server anyway.
   const chartSeq = useRef(0);
-  const refreshChart = useCallback(async (): Promise<any> => {
+  const refreshChart = useCallback(async (background = false): Promise<any> => {   // background: the page asks by itself, nobody is at work
     const mine = ++chartSeq.current;   // a slower, older answer never replaces a newer one
     const still = () => alive.current && openRef.current && !signing.current;
     if (!still()) return;
-    try { const e = await srv.getEncounter(id); if (still() && mine === chartSeq.current && e.encounter_id === id && ["queued", "in-progress"].includes(e.status)) setEnc((old: any) => newerChart(old, e, fulfilRef.current)); return e; } catch { /* what is shown stays */ }
+    try { const e = await srv.getEncounter(id, background); if (still() && mine === chartSeq.current && e.encounter_id === id && ["queued", "in-progress"].includes(e.status)) setEnc((old: any) => newerChart(old, e, fulfilRef.current)); return e; } catch { /* what is shown stays */ }
   }, [id]);
-  useReturn(refreshChart);
+  useReturn(() => void refreshChart());
   // the coding problems /process reported for an AI draft, bound to that draft's own codes
   // a side-modifier message says the code is a lateral procedure: that stays true for this visit, so a fresh draft that
   // no longer reports it (because it was fixed) keeps the rule live for every line of that code

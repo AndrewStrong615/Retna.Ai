@@ -107,7 +107,7 @@ def test_tech_handoff_and_audit(env):
               json={"va_sc_od": "20/25", "va_sc_os": "20/60", "iop_od": 15, "iop_os": 17})
     assert r.status_code == 200, r.text
     assert c.put(f"/encounters/{eid}/findings", headers=tech, json={"plan_text": "x"}).status_code == 403
-    assert c.put(f"/encounters/{eid}/findings", headers=tech, json={"iop_od": 99}).status_code == 422
+    assert c.put(f"/encounters/{eid}/findings", headers=tech, json={"iop_od": 100}).status_code == 422   # up to 99 since migration 043: some devices read that far
     assert c.put(f"/encounters/{eid}/findings", headers=doc,
                  json={"lens_os": "2+ NS"}).json()["iop_os"] == 17   # partial update keeps vitals
     got = c.get(f"/encounters/{eid}", headers=doc).json()

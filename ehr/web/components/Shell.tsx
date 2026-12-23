@@ -13,6 +13,7 @@ import { byPatient } from "@/lib/late";
 import { coverRestored } from "@/lib/cover";
 import { mayLeave, shortcutBlocked } from "@/lib/keys";
 import { born } from "@/lib/people";
+import { nextUrgent, say, VISITS, waitsFirst } from "@/lib/urgent";
 
 // Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
 const ICON: Record<string, string> = {
@@ -47,6 +48,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
   const [me, setMe] = useState<Role | null>(null);
   const MOD = useMod();
   const [name, setName] = useState("");
+  const [uid, setUid] = useState<string | null>(null);
   const [here, setHere] = useState("");
   const [count, setCount] = useState<Record<string, number>>({});
   const [find, setFind] = useState(false);
@@ -61,8 +63,8 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
   // (that promise never settles); 503, network failure or no answer throws, which here means "down".
   const verify = async (): Promise<Role | null> => {
     try {
-      const r = await api<{ role: Role; full_name?: string | null }>("/auth/me");
-      setName(r.full_name ?? "");
+      const r = await api<{ user_id: string; role: Role; full_name?: string | null }>("/auth/me");
+      setName(r.full_name ?? ""); setUid(r.user_id);
       return r.role;
     } catch {
       return null;
@@ -103,7 +105,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         api<any>(path, { background: true }).then((x) => { if (n === sent[k] && n > (seen[k] ?? 0)) { seen[k] = n; use(x); } }).catch(() => {});
       };
       const load = () => {
-        one("enc", has("/worklist"), "/encounters", (x) => { setEncs(x); setCount((c) => ({ ...c, "/worklist": x.filter(r === "technician" ? waiting : ready).length })); });
+        one("enc", has("/worklist"), "/encounters", (x) => { setEncs(x); dispatchEvent(new CustomEvent(VISITS, { detail: x })); setCount((c) => ({ ...c, "/worklist": x.filter(r === "technician" ? waiting : ready).length })); });
         one("tasks", true, "/tasks", (x) => setCount((c) => ({ ...c, "/tasks": x.length })));
         // the front desk's follow-ups to book are on its Tasks page too (components/FollowUps.tsx)
         one("recalls", r === "frontdesk" || r === "admin", "/recalls", (x) => setCount((c) => ({ ...c, recalls: x.length })));
@@ -149,8 +151,10 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
   // the red "now" line goes before the first visit checked in after this moment
   const nowAt = today.findIndex((e) => new Date(e.created_at).getTime() > Date.now());
   // the patient waiting for THIS role (provider: intake done; technician: intake not done), longest-checked-in first
-  const next = me === "provider" || me === "technician" ? today.find(tech ? waiting : ready) : undefined;
-  const mins = (e: any) => { const t = tech ? e.created_at : e.intake_done_at; return t ? Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000)) : null; };
+  // (a physician's own urgent patient goes first, also while the technician still has them; not the one already open)
+  const urgent = me === "provider" ? nextUrgent(today.filter((e) => e.encounter_id !== openId), uid) : undefined;
+  const next = urgent ?? (me === "provider" || me === "technician" ? today.find(tech ? waiting : (e) => ready(e) && !(waitsFirst(e) && e.encounter_id !== openId)) : undefined);
+  const mins = (e: any) => { const t = tech ? e.created_at : e.intake_done_at ?? (e === urgent ? e.created_at : null); return t ? Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 60000)) : null; };
   const seen = today.filter((e) => ["signed", "billed"].includes(e.status)).length;
   const stateOf = (e: any) => (["signed", "billed"].includes(e.status) ? "signed" : e.intake_done_at ? "ready for doctor" : "in intake");
 
@@ -161,13 +165,13 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         <button className="find" onClick={() => setFind(true)}><Icon d="search" size={14} /> <span className="lg">Search or jump to…</span><span className="nw">Search</span> <kbd>{MOD}K</kbd></button>
         {me && NAV[me].map(([href, label]) => (
           <a key={href} href={link(href)} className={here === href ? "on" : ""} aria-current={here === href ? "page" : undefined}>
-            <Icon d={href} size={16} /> <span>{label}</span>{n(href) ? <em aria-label={`${n(href)} waiting`}>{n(href)}</em> : null}
+            <Icon d={href} size={16} /> <span>{label}</span>{n(href) || (urgent && href === "/worklist") ? <em className={urgent && href === "/worklist" ? "urg" : ""} aria-label={`${n(href)} waiting${urgent && href === "/worklist" ? ", urgent" : ""}`}>{n(href) || "!"}</em> : null}
           </a>
         ))}
         {next && next.encounter_id !== openId && here !== "/worklist" && (
-          <a className="upnext" href={link(pathOf(next))} data-testid="side-next">
-            <small>{tech ? "Next for intake" : "Up next"}{mins(next) != null && ` · waiting ${mins(next)} min`}</small>
-            <b>{next.last_name}, {next.first_name}</b><span>{next.chief_complaint || "visit"}</span><i aria-hidden="true">Open →</i>
+          <a className={"upnext" + (next === urgent ? " urg" : "")} href={link(pathOf(next))} data-testid="side-next">
+            <small>{tech ? "Next for intake" : next === urgent ? "Urgent" : "Up next"}{mins(next) != null && ` · waiting ${mins(next)} min`}</small>
+            <b>{next.last_name}, {next.first_name}</b><span>{next === urgent ? say(next.urgent) : next.chief_complaint || "visit"}</span><i aria-hidden="true">Open →</i>
           </a>)}
         {today.length > 0 && (
           <div className="day" aria-label="Today's patients">
@@ -180,7 +184,7 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
                 <a href={link(pathOf(e))} className={"slot " + (e.encounter_id === openId ? "cur" : dotOf(e) === "done" ? "done" : "")}
                   aria-current={e.encounter_id === openId ? "page" : undefined}>
                   <span className="tm">{time(e.created_at)}</span>
-                  <span><b>{e.last_name}, {e.first_name}</b><small>{e.chief_complaint || stateOf(e)}</small></span>
+                  <span><b>{e.last_name}, {e.first_name}</b>{e.urgent ? <small className={waitsFirst(e) ? "urgt" : ""}>{say(e.urgent)}</small> : <small>{e.chief_complaint || stateOf(e)}</small>}</span>
                   <i className={"sdot " + dotOf(e)} title={stateOf(e)} aria-label={stateOf(e)} />
                 </a>
               </div>
@@ -200,6 +204,8 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
         </div>
       </nav>
       <div className="pane">
+        {/* narrow screens have no sidebar card: the urgent patient stands above the page there */}
+        {urgent && here !== "/worklist" && <a className="urgbar" href={link(pathOf(urgent))} data-testid="urgent-bar"><b>Urgent: {urgent.last_name}, {urgent.first_name}</b> {say(urgent.urgent)}</a>}
         <div className="topbar"><span className="crumb">{crumb ?? <b>{title ?? (me && NAV[me].find(([h]) => h === here)?.[1]) ?? ""}</b>}</span>{right && <span className="tr">{right}</span>}</div>
         <main className={wide ? "wide" : ""}>
           {state === "ok" ? <>{title && <h1>{title}</h1>}{children}</> : state === "checking" ? (
