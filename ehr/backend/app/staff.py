@@ -4,6 +4,7 @@ Nobody ever sets or learns another person's password. An administrator adds an a
 to hand over in person; the person types it on the sign-in page (/auth/setup), chooses a password and scans the authenticator key,
 and only then (/auth/setup/finish) is anything saved and the code used up. Nothing is e-mailed. Every rule about who may
 change whom is in the database functions; routes are registered on main.app, as in payments.py."""
+import json
 import re
 from typing import Annotated, Literal
 from uuid import UUID
@@ -59,6 +60,10 @@ class Correction(BaseModel):
     role: Role = None
 
 
+def _as_typed(o):
+    return json.dumps(o, ensure_ascii=False)   # half a character is then refused like everywhere else (main._no_text)
+
+
 TAKEN = "This email address cannot be used: it already signs in to an account. Look for it in the list, also under closed accounts, or use another address"
 REFUSED = {"not_allowed": (403, "an administrator cannot do this to their own account"), "no_user": (404, "no such user"), "email_taken": (409, TAKEN),
            "bad_role": (422, "unknown role"), "closed": (409, "This account is closed: reopen it first")}
@@ -101,7 +106,7 @@ def edit_staff(user_id: UUID, body: Correction, user=Depends(auth.current_user),
     role = changes.pop("role", None)
     got = [conn.execute("SELECT auth_set_role(%s, %s) AS r", (user_id, role)).fetchone()["r"]] if role else []
     if changes:
-        got.append(conn.execute("SELECT staff_edit(%s, %s) AS r", (user_id, Jsonb(changes))).fetchone()["r"])
+        got.append(conn.execute("SELECT staff_edit(%s, %s) AS r", (user_id, Jsonb(changes, dumps=_as_typed))).fetchone()["r"])
     for r in got:
         _ok(r)
     return {"user_id": str(user_id), "changed": "ok" in got}

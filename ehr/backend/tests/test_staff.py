@@ -403,6 +403,10 @@ def test_odd_input_is_refused_without_repeating_it(env, boss):
     raw = lambda body: c.post("/auth/setup", content=body, headers={"Content-Type": "application/json"})  # noqa: E731
     assert raw('{"email": "a@b.example", "code": "\\ud800"}').status_code == 422
     assert raw('{"email": "a\\ud800@b.example", "code": "x"}').status_code == 422
+    who = uid(env, email)
+    assert c.patch(f"/users/{who}", headers={**h, "Content-Type": "application/json"}, content='{"full_name": "ab\\ud800cd"}').status_code == 422
+    assert c.patch(f"/users/{who}", headers=h, json={"full_name": "Zoë Núñez 陈"}).json()["changed"] is True
+    assert owner(env, "SELECT full_name FROM users WHERE user_id = %s", who) == [("Zoë Núñez 陈",)]
     token = {"Authorization": "Bearer " + s["setup_token"]}
     for path, body in (("/auth/setup/finish", {"password": NEW}), ("/auth/setup/finish", {"password": NEW, "code": NEW}), ("/auth/setup", {"code": NEW}),
                        ("/auth/setup", {"email": "x", "code": NEW * 5}), ("/auth/login", {"password": NEW})):

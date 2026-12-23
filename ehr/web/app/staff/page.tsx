@@ -118,7 +118,7 @@ const Left = ({ u }: { u: any }) => (!u.open_visits && !u.booked ? null
     {u.booked > 0 && <p style={{ margin: u.open_visits ? "6px 0 0" : 0 }}><b>{plural(u.booked, "patient is", "patients are")} booked with {u.full_name}.</b> Give them another doctor on the Schedule.</p>}</div>);
 
 function Manage({ u, send, onClose, onCode, onDone }: { u: any; send: Send; onClose: () => void; onCode: (p: Fields, r: any) => void; onDone: (text: string) => void }) {
-  const was: Fields = { full_name: u.full_name, email: u.email, npi: u.npi ?? "", role: u.role };
+  const [was] = useState<Fields>({ full_name: u.full_name, email: u.email, npi: u.npi ?? "", role: u.role });   // as opened: the list may be read again behind this window
   const [f, setF] = useState<Fields>(was);
   const [step, setStep] = useState<"" | "reset" | "close">("");
   const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
