@@ -34,7 +34,7 @@ _REFERRING = (r"(?:referring (?:\w+ )?(?:doctor|dr|physician|provider|optometris
               r"(?:her|him|them|the patient))")
 _FIELD = r"(?:p[ae]?ediatric|retinal?|glaucoma|corneal?|uveitis|vitreoretinal|oculoplastics?|cataract|neuro|vascular|transplant|diabetes|kidney|dialysis|heart|sleep|headache|pain|wound|infectious disease)"
 _OTHER = (rf"(?:(?:{_FIELD} )?(?:endocrinolog|cardiolog|rheumatolog|neurolog|nephrolog|oncolog|dermatolog|pulmonolog|hematolog|gyn[ae]?ecolog|urolog|optometr|ophthalmolog)(?:ist|y)|allergist|p[ae]?ediatrician|psychiatrist|"
-          rf"neuro-?ophthalmolog(?:ist|y)|obstetrician|podiatr(?:ist|y)|(?:{_FIELD} )?(?:surgeon|specialist)|(?:{_FIELD}|co-?managing|regular eye|eye|other|outside) (?:doctor|clinic|cent(?:er|re)|team|service|department|group|od|md|optometrist|ophthalmologist)|nursing home|"
+          rf"neuro-?ophthalmolog(?:ist|y)|obstetrician|podiatr(?:ist|y)|(?:{_FIELD} )?(?:surgeon|specialist)|(?!{_FIELD} od\b)(?:{_FIELD}|co-?managing|regular eye|eye|other|outside) (?:doctor|clinic|cent(?:er|re)|team|service|department|group|od|md|optometrist|ophthalmologist)|nursing home|"
           r"infectious disease|ent|endo|ob(?:-?gyn)?|(?:np|nurse practitioner|pa)(?-i:(?: [A-Z][\w-]+){1,2})?|(?<=(?:.her|.his|your) )(?:own )?(?:doctor|physician|provider)|(?<=their )(?:own )?(?:doctor|physician|provider))")
 _SERVICE = r"(?:retina|cornea|glaucoma|uveitis|oculoplastics|neuro)(?: (?:at|service|clinic)\b| \w+ (?:clinic|associates)\b|(?=\W*$|[.,;)]| (?:about|re|regarding|and|for|with|today)\b))"      # "Dr. Lee, retina", "letter to retina"
 _OF = r"(?:(?:both|the|her|his|their|your|a|an|new|patient'?s|pt'?s) ){0,3}"
@@ -325,28 +325,34 @@ def write(conn, pid, encounter_id, a, corrects=None) -> UUID:
 
 
 _ASK = "Ask the physician first: "
-# In a correction nobody sees a line to take off, and every list of ways to say "do not send it" was broken by the next reviewer. So a correction leaves the letters alone only if every sentence of
-# it speaks of the eyes (`_ABOUT_EYES`) and of nothing that could be about a letter, secrecy or a doctor (`_TOUCHES`), and only two exact wordings are understood, when they are the whole correction:
-# "Letter to PCP too." and "No letter to PCP.". Everything else holds the letters of the visit until the physician was asked. A needless question is cheap here.
-_A_DOCTOR = re.compile(rf"\b{_WHO}", re.I)
-_TOUCHES = re.compile(r"\b(?:letters?|ltrs?|correspond\w*|messages?|notes?|reports?|summar(?:y|ies)|records?|cop(?:y|ies|ied)|cc|send\w*|sent|unsent|resend|mail\w*|e-?mail\w*|fax\w*|post(?:ed)?|forward\w*|print\w*|address\w*|envelopes?|"
-                      r"shar(?:e|es|ed|ing)|releas\w+|disclos\w+|inform\w*|notif\w+|tell|telling|told|contact\w*|communicat\w+|involv\w+|consent\w*|permission|authori[sz]\w+|privacy|private\w*|confiden\w+|secret|"
-                      r"object(?:s|ed|ing|ion)|(?:go|goes|going|gone|went) (?:out|to)|hold|held|wait|delay\w*|postpone\w*|cancel\w*|withdr[ae]w\w*|revok\w+|retract\w*|disregard|ignore|discard|scrap|wrong (?:patient|chart|person|doctor|visit|one)|"
-                      r"want(?:s|ed)?|ask(?:s|ed)?|request\w*|prefer\w*|discuss\w*|outside|only|until|unless|yet|do not|don't|never|please|mention\w*|includ\w+|omit\w*|leave|remove[ds]?|strike|delete[ds]?|give|pass|hipaa|draft|finali[sz]e\w*|entered|belongs?|"
-                      r"nobody|no one|anyone|anybody|both(?! eyes)|instead|rather than|replace[ds]?|dr|drs|doctors?|md|physicians?|providers?|pcp|primary(?![ -]open|[ -]angle)|family(?! history)|(?:her|his|their|referring|outside) od|internists?|specialists?|surgeons?|optometrists?|\w+olog(?:ist|ists|y)|clinics?|practices?|offices?)\b", re.I)
-_NO_DOCTOR = re.compile(r"\bod\b|\bprimary(?=[ -](?:open|angle))", re.I)                             # "glaucoma OD" is an eye, not the glaucoma clinic's optometrist
-_ABOUT_EYES = re.compile(r"\b(?:eyes?|o[dsu]|bilateral\w*|vision|visual|acuity|iop|pressures?|pupils?|lids?|conjunctiv\w+|corneal?|anterior chamber|iris|lens|cataracts?|iol|vitre\w+|optic|disc|cup\w*|macular?|retinal?|"
-                         r"fundus|periphery|angles?|fields?|oct|glaucoma\w*|amd|n?pdr|edema|h[ae]*morrhages?|uveitis|injections?|drops|laser|surgery|allerg\w+|assessment|follow-?up|return|(?:once|twice|times) (?:a day|daily)|daily|nightly|at bedtime)\b", re.I)
+# In a correction nobody sees a line to take off, and seven reviews broke every list of ways to say "do not send it" ("Kim does not need the OCT", "The assessment is not final"). So a correction leaves
+# the letters alone only if every word of it is one of these: a pressure, an eye, a finding. Two exact wordings are understood when they are the whole correction: "Letter to PCP too." and
+# "No letter to PCP.". Everything else holds the letters of the visit until the physician was asked: a needless question is cheap. Never add a word here that can be said of a letter or a person.
+_SMALL_WORDS = set("""the a an and in of on is was were are had has not no than with but should read be instead less more new old given done performed once twice three four times day at
+    right left both open clear normal abnormal deep""".split())
+_EYE_WORDS = set("""mild moderate severe trace minimal stage grade early late dense small large eye eyes od os ou bilateral upper lower central superior inferior nasal temporal anterior posterior
+    vision visual acuity va corrected uncorrected correction cc sc iop pressure pressures mmhg pupil pupils round reactive apd field fields angle angles narrow
+    lid lids lashes conjunctiva cornea corneal chamber cell cells flare iris lens vitreous optic nerve nerves disc discs cup cupping ratio macula macular retina retinal fundus vessels periphery
+    quiet flat pink sharp intact attached dry wet white red pale swollen
+    cataract cataracts nuclear cortical subcapsular sclerosis pseudophakia pseudophakic aphakic iol implant glaucoma ocular hypertension primary suspect amd armd degeneration geographic atrophy drusen
+    diabetic retinopathy nonproliferative proliferative npdr pdr edema dme hemorrhage hemorrhages exudate exudates fluid subretinal intraretinal membrane epiretinal hole tear detachment occlusion vein artery
+    branch uveitis iritis keratitis conjunctivitis blepharitis ulcer abrasion edge pterygium guttae guttata
+    injection injections laser drop drops tablet mg percent daily bedtime nightly morning evening
+    timolol latanoprost bimatoprost travoprost tafluprost dorzolamide brinzolamide brimonidine netarsudil acetazolamide prednisolone dexamethasone ketorolac moxifloxacin ofloxacin erythromycin
+    faricimab aflibercept ranibizumab bevacizumab vabysmo eylea avastin lucentis""".split())
 _ELSE = r"(?!.*\b(?:new|other|another|outside|own|both)\b)"                                          # "her new PCP" is not the one on file
 _ONE_MORE = re.compile(rf"{_ELSE}(?:(?:please|also) )*(?:(?:send|write) )?(?:an? )?letter to {_WHO}(?:(?:,? and|,) (?:to )?{_WHO})?(?:,? (?:too|also|as well|please|after all|today))*[.! ]*", re.I)
 _NOT_THIS = re.compile(rf"{_ELSE}(?:please )?(?:no|cancel(?: the)?|stop the|(?:do not|don't) (?:send|write)(?: the| a)?) letter to (?P<to>{_WHO})(?: needed)?(?:,? please|,? (?:the )?(?:patient|pt|she|he) (?:declined|refused))?[.! ]*", re.I)
 
 
 def _correction(s: str) -> str | None:
-    """What one sentence of a correction does: 'ask' or 'refuse' (the exact wordings), 'hold', or None: it is about the eyes."""
+    """What one sentence of a correction does: 'ask' or 'refuse' (the exact wordings), 'hold', or None: every word is about the eyes."""
     if _ONE_MORE.fullmatch(s):
         return "ask" if (got := read(s)[0]) and not any(a["off"] for a in got) else "hold"
-    return "refuse" if _NOT_THIS.fullmatch(s) else "hold" if not _ABOUT_EYES.search(s) or _TOUCHES.search(s) or _A_DOCTOR.search(_NO_DOCTOR.sub(" ", s)) else None
+    if _NOT_THIS.fullmatch(s):
+        return "refuse"
+    words = set(re.findall(r"[^\W\d_][\w']*", s.lower()))
+    return None if words <= _SMALL_WORDS | _EYE_WORDS and words & _EYE_WORDS and "?" not in s else "hold"
 
 
 def _ask_first(conn, task_id, said: str) -> None:
@@ -374,6 +380,8 @@ def note_corrected(conn, encounter_id, text: str = "") -> None:
         does = "hold"
     doubt, back, new = (text[:400], [], []) if does == "hold" else (None, back, some if does == "ask" else [])
     every = _addressed(conn, pid, read(text)[0]) if does else []
+    if doubt and rows and not live and not every:                                                    # all were taken back: "She now agrees to the letter to PCP."
+        every = _addressed(conn, pid, [{"key": "letter", "label": "another doctor", "named": None, "role": None, "said": doubt, "off": True}])
     for r in back:
         conn.execute("UPDATE tasks SET status = 'cancelled', done_at = now(), done_by = current_app_user(), resolution = 'The physician took this letter back in a correction of the note.' "
                      "WHERE task_id = %s AND status = 'open'", (r["task_id"],))

@@ -172,7 +172,7 @@ def test_and_plain_ones_refuse_it(text):
 
 
 @pytest.mark.parametrize("text", ["She has communicated with her PCP about blood pressure.", "Critical result communicated to Dr. Smith at 3 pm.", "Patient encouraged to communicate with PCP.", "Findings were communicated to Dr. Lee yesterday.",
-                                  "Loses two letters to glaucoma."])
+                                  "Loses two letters to glaucoma.", "Update glaucoma OD to severe stage.", "Findings for cataract OD were entered under OS."])
 def test_telling_somebody_is_no_letter(text):
     assert letters.asked(text) == []
 
@@ -181,30 +181,31 @@ CORRECTIONS = {"ask": [
     "Letter to PCP please.", "Also a letter to Dr. Kim.", "Please write a letter to cardiology.", "Letter to PCP and Dr. Kim.", "Letter to PCP.", "Letter to PCP after all.",
     "Letter to Dr. Kim too.",
 ], "hold": [
-    "Don't forget the letter to PCP.", "Do not forget to send the letter to PCP.", "Send the letter to her new PCP, Dr. Shah.", "Stop timolol, letter to PCP.", "Letter to PCP, no other letters.",
-    "Also send a letter to her primary care doctor about the new hemorrhage in the left eye.", "Copy the letter to Dr. Kim as well.", "Letter to PCP re: A1c 9.2.", "Notify PCP of findings.",
-    "Send letter to Dr. Kim instead.", "Do not send the letter to PCP until the A1c is back.", "Do not send the letter until I have reviewed it.", "Do not send the letter to PCP yet.",
-    "Hold the letter to PCP until the A1c is back.", "Do not fax the letter to PCP, mail it instead.", "Hold letter to PCP for now.", "No letter to PCP until after surgery.",
-    "Letter to PCP should not go out until the A1c is back.", "Patient does not want her PCP to know.", "Patient does not want PCP involved.", "Patient does not want her PCP to see this.",
-    "Patient does not want her PCP to have her records.", "Patient asked us not to involve her PCP.", "Dr. Lee is no longer her PCP.", "Patient has a new PCP, Dr. Kim.",
-    "Patient changed PCP to Dr. Kim.", "Dr. Lee is no longer her doctor.", "Patient's new PCP is Dr. Kim.", "Patient objects to the letter to PCP.",
-    "Patient changed her mind about the letter to PCP.", "Patient is against the letter to PCP.", "Patient does not want this shared with her PCP.", "PCP is Dr. Kim, not Dr. Lee.",
-    "Letter to PCP. Do not send it yet.", "Patient withdrew consent to share with her PCP.", "Patient revoked permission to contact her PCP.", "Delay the letter to PCP.",
-    "Send the letter to PCP only after the patient signs the release.", "The letter is not needed.", "Patient does not want her PCP informed.", "Do not cancel the letter to PCP.",
-    "Do not hold the letter to PCP.", "Patient did not decline the letter to PCP.", "There is no letter to PCP in the plan, please add one.", "No letter to PCP has gone out, please send it.",
-    "Do not send letter to PCP by fax.", "Do not send the letter to PCP without my signature.", "Do not send the letter to PCP to the old address.", "No letters except to PCP.",
-    "Patient does not want us to discuss this with her PCP.", "Do not discuss this with her PCP.", "Keep this from her PCP.", "Patient transferred care from Dr. Lee to Dr. Kim.",
-    "Patient now follows with Dr. Kim for primary care.", "Primary care is now with Dr. Kim.", "Patient is no longer with Dr. Lee.", "Do not send it.", "Do not send anything yet.",
-    "Letter to PCP should be held.", "Letter to PCP held.", "Defer the letter to PCP.", "Discard the letter to PCP.", "Ignore the letter to PCP.", "Letter to PCP can be skipped.",
-    "Letter to PCP pending labs.", "Send letter to PCP pending patient consent.", "Letter to PCP next month.", "I need to review the letter to PCP.", "Send nothing to PCP.",
-    "Nothing to be sent to PCP.", "Patient does not want her doctor to know.", "PCP should be Dr. Kim.", "PCP: Dr. Kim.", "Patient now sees Dr. Kim for primary care.",
-    "Patient switched to Dr. Kim.", "Dr. Lee has retired.", "No letter needed at the moment.", "Letter to PCP should not be sent.", "No letter needed.", "Patient declined the letter to PCP.",
-    "The patient declined the letter.", "Cancel all letters.", "Patient told to follow up with PCP in 2 weeks, not 4 weeks.", "PCP told her to stop aspirin.",
-    "Updated medication list per PCP: no metformin.", "Patient was told by Dr. Lee she has no glaucoma.", "Informed consent was obtained by Dr. Lee, not Dr. Kim.",
-    "Patient was told to see her PCP for blood pressure, not cardiology.", "Cultures were not sent.", "Prescription was not sent.", "Do not send for MRI.",
-    "Patient was instructed not to share eye drops.", "Cataract surgery with Dr. Lee is now scheduled for June, not May.", "PCP was informed by phone.", "Dr. Lee informed.",
-    "The optic nerve was read by Dr. Lee as 0.6.", "Discussed with Dr. Lee, no change in plan.", "A1c was 7.2 per PCP, not 9.2.", "Follow-up is with Dr. Lee, not me.",
-    "Refer to Dr. Kim instead of Dr. Lee.", "Timolol was stopped by her primary care doctor, not by us.", "Vision OS 20/40, missed 2 letters, not 20/40.", "Letter from PCP reviewed, no change.",
+    "Should not be done.", "Don't forget the letter to PCP.", "Do not forget to send the letter to PCP.", "Send the letter to her new PCP, Dr. Shah.", "Stop timolol, letter to PCP.",
+    "Letter to PCP, no other letters.", "Also send a letter to her primary care doctor about the new hemorrhage in the left eye.", "Copy the letter to Dr. Kim as well.",
+    "Letter to PCP re: A1c 9.2.", "Notify PCP of findings.", "Send letter to Dr. Kim instead.", "Do not send the letter to PCP until the A1c is back.",
+    "Do not send the letter until I have reviewed it.", "Do not send the letter to PCP yet.", "Hold the letter to PCP until the A1c is back.", "Do not fax the letter to PCP, mail it instead.",
+    "Hold letter to PCP for now.", "No letter to PCP until after surgery.", "Letter to PCP should not go out until the A1c is back.", "Patient does not want her PCP to know.",
+    "Patient does not want PCP involved.", "Patient does not want her PCP to see this.", "Patient does not want her PCP to have her records.", "Patient asked us not to involve her PCP.",
+    "Dr. Lee is no longer her PCP.", "Patient has a new PCP, Dr. Kim.", "Patient changed PCP to Dr. Kim.", "Dr. Lee is no longer her doctor.", "Patient's new PCP is Dr. Kim.",
+    "Patient objects to the letter to PCP.", "Patient changed her mind about the letter to PCP.", "Patient is against the letter to PCP.", "Patient does not want this shared with her PCP.",
+    "PCP is Dr. Kim, not Dr. Lee.", "Letter to PCP. Do not send it yet.", "Patient withdrew consent to share with her PCP.", "Patient revoked permission to contact her PCP.",
+    "Delay the letter to PCP.", "Send the letter to PCP only after the patient signs the release.", "The letter is not needed.", "Patient does not want her PCP informed.",
+    "Do not cancel the letter to PCP.", "Do not hold the letter to PCP.", "Patient did not decline the letter to PCP.", "There is no letter to PCP in the plan, please add one.",
+    "No letter to PCP has gone out, please send it.", "Do not send letter to PCP by fax.", "Do not send the letter to PCP without my signature.",
+    "Do not send the letter to PCP to the old address.", "No letters except to PCP.", "Patient does not want us to discuss this with her PCP.", "Do not discuss this with her PCP.",
+    "Keep this from her PCP.", "Patient transferred care from Dr. Lee to Dr. Kim.", "Patient now follows with Dr. Kim for primary care.", "Primary care is now with Dr. Kim.",
+    "Patient is no longer with Dr. Lee.", "Do not send it.", "Do not send anything yet.", "Letter to PCP should be held.", "Letter to PCP held.", "Defer the letter to PCP.",
+    "Discard the letter to PCP.", "Ignore the letter to PCP.", "Letter to PCP can be skipped.", "Letter to PCP pending labs.", "Send letter to PCP pending patient consent.",
+    "Letter to PCP next month.", "I need to review the letter to PCP.", "Send nothing to PCP.", "Nothing to be sent to PCP.", "Patient does not want her doctor to know.",
+    "PCP should be Dr. Kim.", "PCP: Dr. Kim.", "Patient now sees Dr. Kim for primary care.", "Patient switched to Dr. Kim.", "Dr. Lee has retired.", "No letter needed at the moment.",
+    "Letter to PCP should not be sent.", "No letter needed.", "Patient declined the letter to PCP.", "The patient declined the letter.", "Cancel all letters.",
+    "Patient told to follow up with PCP in 2 weeks, not 4 weeks.", "PCP told her to stop aspirin.", "Updated medication list per PCP: no metformin.",
+    "Patient was told by Dr. Lee she has no glaucoma.", "Informed consent was obtained by Dr. Lee, not Dr. Kim.", "Patient was told to see her PCP for blood pressure, not cardiology.",
+    "Cultures were not sent.", "Prescription was not sent.", "Do not send for MRI.", "Patient was instructed not to share eye drops.",
+    "Cataract surgery with Dr. Lee is now scheduled for June, not May.", "PCP was informed by phone.", "Dr. Lee informed.", "The optic nerve was read by Dr. Lee as 0.6.",
+    "Discussed with Dr. Lee, no change in plan.", "A1c was 7.2 per PCP, not 9.2.", "Follow-up is with Dr. Lee, not me.", "Refer to Dr. Kim instead of Dr. Lee.",
+    "Timolol was stopped by her primary care doctor, not by us.", "Vision OS 20/40, missed 2 letters, not 20/40.", "Letter from PCP reviewed, no change.",
     "Patient declined referral to endocrinology.", "Do not send it out.", "Do not send this out yet.", "Do not send it at all.", "Do not send without my approval.", "Do not send my note.",
     "Patient does not want this sent.", "We will not send anything.", "It should not be sent.", "Do not send it today.", "Do not send it anymore.", "Do not send if she objects.",
     "Do not send any records.", "Do not share the diagnosis.", "Nothing should be sent out.", "Patient asked that nothing be sent.", "Cancel both letters.", "Cancel one of the letters.",
@@ -218,15 +219,18 @@ CORRECTIONS = {"ask": [
     "Patient would like to keep this between us.", "Patient does not want this to get out.", "Patient opted out.", "Please do not finalize until I review.", "Draft only.",
     "This belongs to a different patient.", "Wrong visit.", "This whole visit was entered in error.", "It is no longer needed.", "Neither is needed.", "Remove item 3 from the plan.",
     "Nothing to cards please.", "Rheum does not need this.", "Do not mention her pregnancy.", "Do not include the HIV status.", "Not yet.", "Stop.", "Not Lee but Shah.",
-    "Findings for glaucoma OD were entered under OS.", "Letter to PCP cancelled.", "Drop the one to Kim.",
+    "Findings for glaucoma OD were entered under OS.", "Letter to PCP cancelled.", "Drop the one to Kim.", "Update glaucoma OD to severe stage.", "Family history of glaucoma in her mother.",
+    "Return in 4 weeks, not 4 months.", "Assessment should read severe glaucoma OD.", "Stop latanoprost in the right eye.", "Return in 3 months, not 6.", "Kim does not need the OCT.",
+    "Eye exam normal, no need to write to Kim.", "Follow-up with Shah, not Lee.", "Eye care is now with Kim.", "The assessment is not final.", "Assessment is wrong, will rewrite tomorrow.",
+    "The OCT was from another patient.", "Eye exam above was dictated by mistake.", "Take HIV out of the assessment.", "Keep the glaucoma diagnosis between us.",
+    "Her husband must not find out about the vision loss.", "Kim no longer follows her glaucoma.", "Not before the visual field is repeated.", "Assessment void.", "OS: stop.",
 ], "refuse": [
     "No letter to PCP, the patient declined.", "Don't send a letter to Dr. Kim.", "No letter to PCP needed.", "No letter to PCP.", "Cancel the letter to PCP.", "Do not send the letter to PCP.",
     "Stop the letter to PCP.", "No letter to PCP please.", "Please cancel the letter to her primary care doctor.", "Don't send the letter to PCP.",
 ], "nothing": [
-    "Glaucoma OD is severe, not moderate.", "Update glaucoma OD to severe stage.", "Timolol is twice a day, not once.", "IOP was 18 OD and 21 OS.", "Family history of glaucoma in her mother.",
-    "Primary open-angle glaucoma in both eyes, severe stage.", "Return in 4 weeks, not 4 months.", "The cataract is in the right eye.", "No injection was given.",
-    "Assessment should read severe glaucoma OD.", "Stop latanoprost in the right eye.", "Cupping is 0.7, not 0.5.", "Right eye pressure was 18, not 28.", "Return in 3 months, not 6.",
-    "No retinal detachment in the left eye.", "Injection was in the left eye, not the right.",
+    "The pressure was 40, not 14.", "No injection was given.", "OS not OD.", "Epiretinal membrane OS is mild.", "Timolol OS twice a day, not once.", "Glaucoma OD is severe, not moderate.",
+    "Timolol is twice a day, not once.", "IOP was 18 OD and 21 OS.", "Primary open-angle glaucoma in both eyes, severe stage.", "The cataract is in the right eye.", "No injection was given.",
+    "Cupping is 0.7, not 0.5.", "Right eye pressure was 18, not 28.", "No retinal detachment in the left eye.", "Injection was in the left eye, not the right.",
 ]}
 
 
@@ -667,7 +671,11 @@ def test_a_correction_nobody_understood_holds_the_letter_and_the_front_desk_asks
     assert amend("Letter to PCP after all.") == 201 and titles() == [CORRECTED]
 
     eid, *_ = visit(c, h, CATARACT.replace("letter to primary care, ", ""), patient=LEE)                               # and with no letter yet
-    assert amend("Letter to PCP Dr. Lee cancelled.") == 201 and all(x.startswith(ASK) for x in titles())
+    assert amend("Update glaucoma OD to severe stage.") == 201 and titles() == [] and amend("Letter to PCP Dr. Lee cancelled.") == 201 and all(x.startswith(ASK) for x in titles())
+
+    for text in ("She now agrees to the letter to PCP.", "PCP should get it after all.", "Dr. Kim should have a copy too."):         # after all were taken back: nothing asked for is lost
+        eid, *_ = visit(c, h, CATARACT, patient=LEE)
+        assert amend("No letter to PCP, the patient declined.") == 201 and titles() == [] and amend(text) == 201 and len(titles()) == 1 and titles()[0].startswith(ASK), text
 
     # whom it is for, how many, when, whether: all of it is asked, for every letter of the visit
     for text in ("No letter to Dr. Anne Lee.", "No letter to Dr. Bob Lee.", "No letter to her endocrinologist.", "Not Lee but Shah.", "Cancel both letters.", "Only the letter to PCP.", "Neither PCP nor Dr. Kim should get a letter.",
@@ -676,7 +684,7 @@ def test_a_correction_nobody_understood_holds_the_letter_and_the_front_desk_asks
         assert amend(text) == 201 and {ASK + PCP, ASK + "Letter to Dr. Kim"} <= set(titles()) and all(x.startswith(ASK) for x in titles()), text
     eid, *_ = visit(c, h, plan("letter to PCP and Dr. Kim"), patient=LEE)                                            # the exact wordings touch only the one they name
     assert amend("No letter to Dr. Kim, the patient declined.") == 201 and titles() == [PCP]
-    assert amend("Letter to cardiology too.") == amend("Update glaucoma OD to severe stage.") == 201 and titles() == ["Letter to cardiology", PCP]
+    assert amend("Letter to cardiology too.") == amend("Glaucoma OD is severe, not moderate.") == 201 and titles() == ["Letter to cardiology", PCP]
     assert amend("Letter to nephrology if the A1c is abnormal.") == 201 and ASK + "Letter to nephrology" in titles()
 
     # the exact wordings count only when they are the whole correction, and only for a doctor who is known; two doctors with one surname are asked about
