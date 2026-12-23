@@ -166,6 +166,30 @@ def test_wordings_of_the_last_review(text, want, refused):
     assert ([(a["key"], a["role"]) for a in got], no) == (want, refused) and not any(a["off"] for a in got)
 
 
+@pytest.mark.parametrize("text", ["Letter to PCP. Do not send it yet.", "Letter to PCP. Do not send the letter yet.", "Letter to PCP can wait.", "Letter to PCP only if the A1c is over 9.", "Patient withdrew consent to share with her PCP.",
+                                  "Delay the letter to PCP.", "Pull the letter to PCP.", "Send the letter to PCP only after the patient signs the release.", "Patient revoked permission to contact her PCP."])
+def test_other_ways_to_stop_a_letter_hold_it(text):
+    assert letters._doubt(text)
+
+
+@pytest.mark.parametrize("text", ["Letter to PCP should not be sent.", "Stop the letter to PCP.", "Withdraw the letter to PCP.", "Letter to PCP was a mistake.", "Letter to PCP was entered in error.", "The letter to PCP should not go out."])
+def test_and_plain_ones_refuse_it(text):
+    assert letters.read(text) == ([], {"primary care"})
+
+
+@pytest.mark.parametrize("text", ["A1c was 7.2 per PCP, not 9.2.", "Vision OS 20/40, missed 2 letters, not 20/40.", "Follow-up is with Dr. Lee, not me.", "Discussed with Dr. Lee, no change in plan.", "Refer to Dr. Kim instead of Dr. Lee.",
+                                  "Timolol was stopped by her primary care doctor, not by us.", "Return to the glaucoma clinic in 3 months, not 6.", "Letter from PCP reviewed, no change.", "Patient declined referral to endocrinology.",
+                                  "Stop timolol, letter to PCP.", "PCP was informed by phone."])
+def test_an_ordinary_correction_holds_nothing(text):
+    assert not letters._doubt(text)
+
+
+@pytest.mark.parametrize("text", ["She has communicated with her PCP about blood pressure.", "Critical result communicated to Dr. Smith at 3 pm.", "Patient encouraged to communicate with PCP.", "Findings were communicated to Dr. Lee yesterday.",
+                                  "Loses two letters to glaucoma."])
+def test_telling_somebody_is_no_letter(text):
+    assert letters.asked(text) == []
+
+
 @pytest.mark.parametrize("text, doubt", [("The letter is not needed.", True), ("The patient does not want the letter sent.", True), ("Patient does not want her PCP informed.", True), ("Patient asks that we not send anything to her PCP.", True),
                                          ("Patient does not want this shared with her PCP.", True), ("Do not send the letter yet.", True), ("PCP is Dr. Kim, not Dr. Lee.", True), ("Her primary care doctor is now Dr. Kim.", True), ("Send to Dr. Kim instead of PCP.", True), ("Letter to PCP was mailed to the wrong address.", True),
                                          ("Right eye pressure was 18, not 28.", False), ("No retinal detachment was seen.", False), ("Cancel the letter to PCP.", False), ("Letter to Dr. Kim too.", False), ("Letter to PCP, no other letters.", False)])
@@ -590,6 +614,22 @@ def test_a_correction_nobody_understood_holds_the_letter_and_the_front_desk_asks
     assert send(c, h, first, letter(c, h, first)["content"]["version"]).status_code == 200
     assert amend("Patient does not want her PCP informed.") == 201
     assert [t["title"] for t in tasks(c, h, eid)] == ["Ask the physician first: Corrected letter to primary care: Dr. Ann Lee"]
+
+    t, = tasks(c, h, eid)                                                                                            # it was not to go: the next typo does not bring it back
+    assert c.post(f"/tasks/{t['task_id']}/done", headers=h["frontdesk"], json={"outcome": "not-done", "resolution": "The physician said no."}).status_code == 200
+    assert amend("Right eye pressure was 18, not 28.") == 201
+    assert [t["title"] for t in tasks(c, h, eid)] == ["Ask the physician first: Corrected letter to primary care: Dr. Ann Lee"]
+    assert amend("No letter to PCP.") == amend("Left eye pressure was 17.") == 201 and not tasks(c, h, eid)
+    assert amend("Letter to PCP after all.") == 201
+    assert [t["title"] for t in tasks(c, h, eid)] == ["Corrected letter to primary care: Dr. Ann Lee"]
+
+    for text in ("Letter to PCP can wait.", "Letter to PCP. Do not send it yet.", "The letter should go to Dr. Kim."):                                     # held, and a hold is not lifted by another doubt
+        eid, *_ = visit(c, h, CATARACT, patient=LEE)
+        assert amend(text) == amend("Delay the letter to PCP.") == 201
+        assert all(t["title"].startswith("Ask the physician first: ") for t in tasks(c, h, eid)), text
+    for text in ("Stop the letter to PCP.", "Letter to PCP should not be sent."):
+        eid, *_ = visit(c, h, CATARACT, patient=LEE)
+        assert amend("Patient does not want her PCP informed.") == amend(text) == 201 and not tasks(c, h, eid), text
 
     eid, *_ = visit(c, h, CATARACT, patient=LEE)                                                                     # "instead" about a drop is not about the letter
     assert amend("Brimonidine was started instead of timolol. Letter to Dr. Kim too.") == amend("Contact cardiology if the EKG is abnormal.") == 201
