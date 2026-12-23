@@ -652,6 +652,27 @@ def test_an_exam_of_another_day_in_the_same_breath_is_only_quoted(text):
     assert not got and rest and not filled(text)[1]
 
 
+# found by a reviewer: an old exam, or the first days of this one, told in the same breath as the complaint
+@pytest.mark.parametrize("text", [
+    "Red painful left eye since Monday, chamber OS 1 plus cell, pred forte started, chamber OS trace cell.", "Painful left eye since Monday, cornea OS ulcer, cornea OS clear.",
+    "Red left eye since Monday, chamber OS 2 plus cell. Slit lamp, chamber OS quiet.",
+    "Painful left eye since Monday, cornea OS abrasion at onset, conjunctiva OS injected.", "Painful left eye since Monday, cornea OS abrasion at first, conjunctiva OS injected.",
+    "Painful left eye since Monday, cornea OS abrasion, she recovered, conjunctiva OS white.", "Iritis started two years ago in the left eye, chamber OS 2 plus cell, iris OS synechiae, cornea OS KP.",
+    "Red right eye since Sunday, urgent care, conjunctiva OD injected, cornea OD abrasion.", "Red right eye since Sunday, conjunctiva OD injected, cornea OD abrasion by the ER.",
+    "Red right eye since Sunday, conjunctiva OD injected, cornea OD abrasion, that was on Monday.", "Red right eye since Sunday, at presentation cornea OD ulcer, chamber OD hypopyon.",
+    "Two attacks last year, one in the right eye, chamber OD 2 plus cell, iris OD synechiae, cornea OD KP.", "Hit in the right eye last year, chamber OD hyphema, iris OD tear, periphery OD flat.",
+    "Hit in the right eye last week, chamber OD hyphema, cornea OD clear, lens OD clear, macula OD flat. Hyphema gone.", "Her boy has a red right eye since Sunday, conjunctiva OD injected, cornea OD clear.",
+    "Red right eye since Sunday, cornea OD ulcer can happen, conjunctiva OD injected."])
+def test_an_earlier_exam_gives_itself_away(text):
+    got, rest = eyed(text)
+    assert not got and rest and not filled(text)[1]
+
+
+def test_the_exam_named_as_such_is_todays():
+    got, rest = eyed("Red painful left eye since Monday, cornea OS ulcer, chamber OS hypopyon. Exam: cornea OS scar.")
+    assert got == [("cornea", "OS", "scar")] and [x for x in rest if "ulcer" in x] and [x for x in rest if "hypopyon" in x]
+
+
 def test_what_is_said_of_today_after_a_past_exam_does_not_reach_back():
     text = "Yesterday cornea abrasion right eye, chamber trace cell right eye, today healed."
     assert not filled(text)[1] and not eyed(text)[0]
@@ -661,7 +682,8 @@ def test_what_is_said_of_today_after_a_past_exam_does_not_reach_back():
 
 def test_flush_is_redness_of_the_eye_and_no_rinsing():
     assert filled("Conjunctiva OS 2 plus flush.")[1] == {"conjunctiva_os": "2 plus flush"} and filled("Conjunctiva OU no flush.")[1]["conjunctiva_od"] == "no flush"
-    assert not filled("Conjunctiva OD flush with saline.")[1] and not eyed("Conjunctiva OD flush with saline.")[0]
+    for text in ("Conjunctiva OD flush with saline.", "Conjunctiva OD flush until neutral.", "Conjunctiva OD flush twice.", "Lens OD flush.", "Punctal plug OD flush.", "Wound flush OD, cornea."):
+        assert not filled(text)[1] and not [x for x in eyed(text)[0] if "flush" in x[2]], text
 
 
 def test_in_the_running_ehr(env, h):  # noqa: F811
