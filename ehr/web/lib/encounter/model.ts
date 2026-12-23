@@ -132,14 +132,16 @@ export function addLabel(n: Note, i: Item, transcript = ""): string {
 // correction or two different things: the eye stays open and the physician picks it.
 // "The patient left with her daughter" names no eye. after: the dictated words behind the sentence, which may correct it ("Correction, left eye.").
 const WENT = /\b(patient|pt|she|he|they|who|refills?|doses?|drops?|none|nothing|samples?|had|has|have) left\b(?! (eye|upper|lower|lid|macula|cornea|lens|side|and right))|\bleft (the (clinic|office|room|building)|with (her|his|their|a|an|the)|in (good|stable)|home|before|early|after|on time)\b/gi;
-const AGAIN = /^\W*(correction|sorry|oops|actually|no|not|wait|i mean|i meant|i misspoke|make that|scratch|strike|rather|excuse me|that is|that's)\b/i;
+const AGAIN = /\b(correction|correct that|sorry|oops|pardon|mistake|my bad|hold on|i mean|meant|i said|misspoke|other eye|should (be|say|have been)|fix that|change (that|it)|make (that|it)|scratch|strike|wrong eye|rather|(it|that) was (the |left|right|o[ds]\b)|that's the|actually (it|the|that|left|right))\b/i;
+const ONLY_EYE = /^(?=.*\b(left|right|od|os|ou|both)\b)(\W*\b(left|right|od|os|ou|both|eyes?|the|no|not|and|um|uh|one|it|was|is|side)\b)+\W*$/i;      // "Left.", "No, left eye.", "The left, not the right."
 const eyeSaid = (said: string, after = "") => {
-  const next = after.match(/^\W*[^.;\n]*/)?.[0] ?? "", w = (said + (AGAIN.test(next) || /\b(left|right|od|os|ou)\b/i.test(next) && next.trim().split(/\s+/).length <= 4 ? " " + after.split(/\s+/).slice(0, 14).join(" ") : "")).replace(WENT, " ");
+  const next = after.match(/[^.;\n]*\w[^.;\n]*/g)?.slice(0, 2) ?? [];
+  const w = [said, ...next.filter((x, k) => AGAIN.test(x) || !k && ONLY_EYE.test(x))].join(" ").replace(WENT, " ");
   const r = /\b((?<=\b(the|on|in|of) )right|right(?! (away|now|after|before)\b)|od)\b/i.test(w), l = /\b(left|os)\b/i.test(w), both = /\b(both|ou|bilateral|each eye)\b/i.test(w);
   return (r && l) || (both && (r || l)) ? "NA" : both ? "OU" : r ? "OD" : l ? "OS" : "NA";
 };
 // Whole sentences only ("|" = where one ends): "Do not stop timolol." does not hold "Stop timolol.", nor does "Stop timolol 0.25%."
-const plain = (s: string | null | undefined) => `| ${(s ?? "").replace(/[.;]+(?=\s|$)|(?<!:\s*)\n(?=\W*[A-Z0-9])/g, "|").toLowerCase().replace(/[^a-z0-9%.|]+/g, " ").replace(/[\s|]*\|[\s|]*/g, " | ").replace(/^[\s|]+|[\s|]+$/g, "")} |`;
+const plain = (s: string | null | undefined) => `| ${(s ?? "").replace(/\?/g, " asked ").replace(/[.;]+(?=\s|$)/g, "|").toLowerCase().replace(/[^a-z0-9%.|]+/g, " ").replace(/[\s|]*\|[\s|]*/g, " | ").replace(/^[\s|]+|[\s|]+$/g, "")} |`;
 const inPlan = (n: Note, words: string) => [words, words.replace(/^.*\bplan\s*[,:]/i, "")].some((w) => /\w/.test(w) && plain(n.findings.plan_text).includes(plain(w)));   // or what follows a spoken ", plan,"
 /** The dictated sentences a not_in_draft item quotes (two when it is about both eyes), without the heading "Plan:"; [] for any other item. */
 const quoted = (i: Item): string[] => i.code !== NOT_IN_DRAFT ? [] : (i.message.match(/ was dictated \("(.*)"\) but is not in the draft/)?.[1] ?? "").split('" and "').map((w) => w.replace(/^\W*(?:the )?plan\s*(?:[:,]|is\b)\s*/i, "")).filter(Boolean);
@@ -183,28 +185,27 @@ const rowOf = (i: Item, w: string) => {
   return /injection\]/.test(f) ? INJECTION.find(([rx]) => rx.test(said)) : /photocoag/.test(f) ? PROCEDURE.slice(0, 6).find(([rx]) => rx.test(said))
     : /yag/i.test(f) ? PROCEDURE.slice(/\byag\b[^,.;]*(iridotom|lpi|\bpi\b|vitreolysis)|(iridotom|lpi)[^,.;]*\byag\b/i.test(said) ? 0 : 2).find(([rx]) => rx.test(said)) : PROCEDURE.find(([rx]) => rx.test(f));
 };
-const codeOf = (i: Item, w: string) => { const p = rowOf(i, w); return p?.[1] ? { code: p[1], description: p[2] } : null; };
-// "done" only when its own part of the sentence holds nothing but known words: "Consent signed today for cataract surgery", "Holding Eylea today" stay "".
+const codeOf = (i: Item, w: string) => { const p = rowOf(i, w); return p?.[1] ? { code: p[1], description: p[2] + (p[1] === "66761" && /\byag\b/i.test(w) ? " (YAG)" : "") } : null; };
+// Which answer stands first. "Done" only when its own part of the sentence holds nothing but known words ("Consent signed today for cataract surgery" does not) and
+// nothing in this sentence or the next one speaks against it. Neither is ever highlighted: the physician reads both.
 const DID = /\b(done|did|performed|completed|injected|given|gave|administered|placed|inserted|removed|treated|lasered)\b/gi;
 const PLAIN_DONE = new Set(`today now right left both eye eyes od os ou bilateral the a an in into to of for with was were is has been we i our this her his patient tolerated well without no complication
   complications difficulty incident issues problems trouble uneventfully successfully dose milligrams number first second third fourth fifth injection injections inject intravitreal laser surgery extraction peripheral selective
   panretinal photocoagulation spots shots mg ml cc fluid edema swelling dme amd wet neovascular topical anesthesia under kenalog triamcinolone macular leakage phaco phacoemulsification yag slt lpi prp punctal plug plugs lower upper lid lids foreign body retinopexy barrier focal grid tear`.split(/\s+/));
-const NOT_SURE = /\b(cancel\w*|declin\w*|refus\w*|defer\w*|postpon\w*|hold|holding|held|not|\w+n't|yesterday|unable|abort\w*|if|approved|pre-?op\w*|consent signed)\b|\?/i;
+const NOT_SURE = /\b(history|hpi|instead|reschedul\w*|pending|waiting|no show|out of stock|observed|skip\w*|we will|authoriz\w*|cancel\w*|declin\w*|refus\w*|defer\w*|postpon\w*|hold|holding|held|not|\w+n't|yesterday|unable|abort\w*|if|approved|pre-?op\w*|consent signed)\b|\?/i;
 const LATER = /\b(will|tomorrow|later|schedule\w*|book|order|needs?|should|recommend\w*|consider\w*|repeat|to be|going to|next (\w+day|week|month|year|visit)|(in|for) [\w-]+ (days?|weeks?|months?))\b/i;
-const looksDone = (i: Item, said: string): "done" | "later" | "" => {
+const looksDone = (i: Item, said: string, after = ""): boolean => {
   const rx = rowOf(i, said)?.[0] ?? /laser|plugs?|foreign body/i, part = said.replace(NUMBING, " ").split(/[,;:]|\b(?:and|then|but)\b/), k = part.findIndex((x) => rx.test(x));   // "cataract surgery right eye, biometry today"
   const w = part.slice(k, k + 1 + +/^\W*(it was |was )?(done|given|performed|completed|injected|tolerated)/i.test(part[k + 1] ?? "")).join(" ").replace(WENT, " ");
   const did = w.search(DID) >= 0, now = /\b(today|now)\b/i.test(w), shot = /injection\]/.test(i.field ?? "");
-  if (LATER.test(w)) return now ? "" : "later";      // "we will inject today" can be either
   const rest = w.replace(new RegExp(`\\w*(?:${rx.source})\\w*`, "gi"), " ").replace(new RegExp(VEGF.source, "gi"), " ").replace(DID, " ").toLowerCase().match(/[a-z']+/g) ?? [];
-  return (shot ? did || now : did && now) && !NOT_SURE.test(said) && rest.every((x) => x.length < 2 || PLAIN_DONE.has(x) || rx.test(x)) ? "done" : "";
+  return (shot ? now || did && !/\b(today|now)\b/i.test(said) : did && now) && !LATER.test(w) && !NOT_SURE.test([said, ...(after.match(/[^.;\n]*\w[^.;\n]*/)?.slice(0, 1) ?? []).filter((x) => !ONLY_EYE.test(x))].join(" ")) && rest.every((x) => x.length < 2 || PLAIN_DONE.has(x) || rx.test(x));
 };
 const SIDE: Record<string, string[]> = { OD: ["RT"], OS: ["LT"], OU: ["50"], NA: [] }, IN_EYE: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both eyes" };
-/** Every answer to "was dictated but is not in the draft" that files something: what the button says, the note after the press, and whether the words plainly
- *  say so (`sure`: only then does the first one look like the answer). */
-export function addWays(n: Note, i: Item, transcript = ""): { label: string; note: Note; sure: boolean }[] {
-  if (!i.field?.startsWith("procedures")) { const note = addDictated(n, i, transcript); return note ? [{ label: addLabel(n, i, transcript), note, sure: true }] : []; }
-  const each = quoted(i), looks = each.map((w) => looksDone(i, w)), sure = looks.every(Boolean), first = looks.map((x) => x === "done"), out: { label: string; note: Note; sure: boolean }[] = [];
+/** Every answer to "was dictated but is not in the draft" that files something: what the button says, and the note after the press. */
+export function addWays(n: Note, i: Item, transcript = ""): { label: string; note: Note }[] {
+  if (!i.field?.startsWith("procedures")) { const note = addDictated(n, i, transcript); return note ? [{ label: addLabel(n, i, transcript), note }] : []; }
+  const each = quoted(i), first = each.map((w) => looksDone(i, w, behind(transcript, w))), out: { label: string; note: Note }[] = [];
   for (const way of each.length ? [first, first.map(() => first[0]), first.map(() => !first[0])] : []) {
     const say: string[] = []; let note: Note | null = n;
     each.forEach((w, k) => {
@@ -214,14 +215,14 @@ export function addWays(n: Note, i: Item, transcript = ""): { label: string; not
       else if (c) { note = sideTaken(note.billing.procedures, c.code, SIDE[eye][0] ?? "") ? note : { ...note, billing: { ...note.billing, procedures: [...note.billing.procedures, { ...c, modifiers: SIDE[eye] }] } }; say.push(`${c.description} done today, ${IN_EYE[eye] ?? "eye to choose"}`); }
       else { note = planWith(note, [w]); say.push("Done today: add to plan text only"); }
     });
-    if (note && !out.some((o) => o.label === say.join(" · "))) out.push({ label: say.join(" · "), note, sure });
+    if (note && !out.some((o) => o.label === say.join(" · "))) out.push({ label: say.join(" · "), note });
   }
   return out;
 }
 /** Is there nothing left to file, because the plan holds the sentence and that is all this press could add? */
 export function planEnough(n: Note, i: Item): boolean {
   const each = quoted(i);
-  return each.length > 0 && each.every((w) => inPlan(n, w)) && (/^medications/.test(i.field ?? "") ? !isRx(i) : /^procedures/.test(i.field ?? "") && each.every((w) => looksDone(i, w) === "done" && !codeOf(i, w)));
+  return each.length > 0 && each.every((w) => inPlan(n, w)) && (/^medications/.test(i.field ?? "") ? !isRx(i) : /^procedures/.test(i.field ?? "") && each.every((w) => looksDone(i, w) && !codeOf(i, w)));
 }
 // A question about a drafted diagnosis ("diagnoses[h35.3211-od#1]"): the note without that code, or null when it is not one or is gone.
 export function dropDiagnosis(n: Note, i: { field: string | null }): { note: Note; code: string } | null {

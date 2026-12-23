@@ -47,6 +47,7 @@ def test_it_is_asked_about(said, fields):
     # what the patient takes already, told before anything is judged or prescribed
     "Glaucoma follow-up. Latanoprost at bedtime both eyes. IOP 14 both eyes.", "On timolol twice a day both eyes.", "Diabetic exam. Metformin twice daily.", "Hydroxychloroquine 200 mg twice a day for eight years.",
     "Medications: lisinopril. Metoprolol. Latanoprost nightly.", "Assessment: glaucoma. Timolol 0.5% twice a day both eyes, stopped in March because of bradycardia.", "Assessment: uveitis. Prednisone 10 mg daily from the rheumatologist.",
+    "Assessment: glaucoma both eyes, stable. Latanoprost at bedtime both eyes.", "Assessment: glaucoma. Latanoprost nightly both eyes, same as before.", "Seen in urgent care. Erythromycin ointment four times a day for five days.",
     "Latanoprost at bedtime is working well.", "Medications: latanoprost at bedtime. Timolol twice a day.", "She uses latanoprost at night. Timolol twice a day.",
     "OCT today is stable.", "OCT macula both eyes. No fluid.", "Visual field today reliable and full.", "No need for a visual field.",
     "She has not had a visual field in 2 years.", "Visual field deferred to next visit.", "She will do well with an OCT later.",
@@ -219,7 +220,9 @@ def test_talk_papers_and_other_days_bill_no_procedure(code, name, said):
     assert [i["code"] for i in scribe_review.procedure_issues(_billed(code, name, "RT"), said)] == ["not_done_today"]
 
 
-@pytest.mark.parametrize("said", ["Risks and benefits discussed, Eylea injected right eye today.", "Consent obtained and Avastin injected right eye today.", "Avastin right eye today."])
+@pytest.mark.parametrize("said", ["Risks and benefits discussed, Eylea injected right eye today.", "Consent obtained and Avastin injected right eye today.", "Avastin right eye today.",
+    "Preop Avastin injected right eye today for vitrectomy next week.", "Eylea injection right eye today as recommended.", "Eylea injection right eye today and return precautions discussed.", "Eylea injection right eye today with informed consent.",
+    "Eylea right eye today and counseled on endophthalmitis signs.", "Vision dropped yesterday so Avastin injected right eye today.", "Eylea approved and given right eye today.", "Eylea injected right eye today since she cancelled last time."])
 def test_a_treatment_done_today_is_not_questioned(said):
     assert not scribe_review.procedure_issues(_billed("67028", "Intravitreal injection", "RT"), said)
 
@@ -230,3 +233,11 @@ def test_an_order_without_its_heading_still_belongs_to_the_plan():
     for title in ("cataract surgery right eye", "Plan: cataract surgery right eye."):
         assert not scribe_review.order_issues([order(title, "OD")], said)
         assert [i["code"] for i in scribe_review.order_issues([order(title, "OS")], said)] == ["eye_mismatch"]
+
+
+@pytest.mark.parametrize("said, title, kind", [
+    ("Retinal tear left eye, refer to retina today for the left eye. Assessment: retinal tear. Plan: refer to retina.", "refer to retina", "referral"),
+    ("She needs OCT macula left eye. Assessment: macular edema. Plan: OCT macula.", "OCT macula", "imaging"),
+])
+def test_a_bare_line_of_the_plan_does_not_answer_for_the_eye_said_before(said, title, kind):
+    assert "eye_mismatch" in [i["code"] for i in scribe_review.order_issues([scribe.Order(kind=kind, title=title, eye="OD")], said)]

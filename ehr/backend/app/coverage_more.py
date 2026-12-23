@@ -79,6 +79,7 @@ STRENGTH = re.compile(r"\b\d+(?:\.\d+)?\s?(?:%|mg\b|percent\b|milligrams?\b)", I
 JUDGEMENT = re.compile(r"\b(?:assessment|impression)\b", I)
 COURSE = re.compile(r"\bfor (?:the next )?(?:an?|\d+|one|two|three|four|five|six|seven|eight|ten|fourteen)(?: (?:to|or) \w+)? (?:more )?(?:days?|weeks?|months?)\b|\bday course\b|\baround the clock\b|\bwhile awake\b|\bthen (?:stop|taper|once|twice|\w+ times|\d+ mg)\b", I)
 TOOK = re.compile(r"\b(?:since|stopped|finished|completed|ran out|from|years?|quit|already|until (?:last|yesterday)|last (?:week|month|visit)|by (?:her|his|their|the|dr))\b", I)
+UNCHANGED = re.compile(r"\b(?:stable|no change|unchanged|same|well controlled|controlled|at (?:goal|target)|current|complian\w*|side effects?|urgent care|emergency)\b", I)      # beside it: what the patient takes already
 ABOUT_IT = re.compile(r"\W*(?:(?:in|the|both|left|right|eyes?|od|os|ou)\W+)*(?:is|are|was|were|has|have|had|seems?|works?|working|helps?|controls?|tolerat\w+)\b", I)      # "Latanoprost at bedtime is working well."
 # these headings open no list of what the patient takes already ("Medications: latanoprost at bedtime. Timolol twice a day." does)
 JUDGED = re.compile(r"^\W*(?:assessment|impression|exam|slit|fundus|dilated|findings|objective)", I)
@@ -181,7 +182,7 @@ def unfiled(text: str, orders, filed: dict[str, str], asked: str, billing):
         if cov.QUESTION.search(sent) or cov.LONG_AGO.search(main) or cov.NOT_MINE.search(main) or NOT_OURS.search(main) \
                 or i + 1 < len(spans) and cov._taken_back(sent, spans[i + 1]):
             continue
-        found = [*_medications(main, in_plan, in_plan or not listed and bool(judged or told or COURSE.search(main)), filed), *_orders(main, in_plan, filed, billed), *_procedures(main, filed)]
+        found = [*_medications(main, in_plan, in_plan or not listed and bool(judged or told or COURSE.search(main)) and not UNCHANGED.search(" ".join(spans[max(0, i - 1):i + 2])), filed), *_orders(main, in_plan, filed, billed), *_procedures(main, filed)]
         if any(SEND_TO.search(c) and not cov.REFUSED.search(c) for c in _clauses(main)):
             to = cov._services(sent)
             if not (any(w in filed["orders"].lower() for w in to) if to else re.search(r"refer|consult|send", filed["orders"], I)):
