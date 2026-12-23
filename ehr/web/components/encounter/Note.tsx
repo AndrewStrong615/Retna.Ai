@@ -193,10 +193,12 @@ export function NoteReview({ w, add }: { w: E; add: Adding }) {
   return <ReviewPanel w={w} add={add} onCodes={onCodes} problems={picks} missingBase={missingBase} />;
 }
 
+// Does the field hold what was said? Its words, without the structure and the eye in front ("Macular right eye intermediate drusen" / "intermediate drusen, no fluid").
+const held = (field: string, said: string) => { const f = field.toLowerCase(), w = said.toLowerCase().split(/[\s,;]+/).filter(Boolean); return !!f && w.length > 1 && f.includes(w.at(-1)!) && w.slice(-2).every((x) => f.includes(x)); };
 // What the server noticed and does not ask about. Words dictated and filed nowhere are left out here only when a question above quotes them already, or when their exam field holds them since.
-const unasked = (soft: { field: string | null; message: string }[], rows: { message: string }[], put: (k: string) => string[]) => [...new Set(soft.flatMap((i) => {
+const unasked = (soft: { field: string | null; message: string }[], rows: { message: string }[], put: (k: string) => string) => [...new Set(soft.flatMap((i) => {
   const said = i.message.match(/dictated \("(.+)"\) but not in the note$/)?.[1];
-  return said && i.field && put(i.field).some((v) => said.toLowerCase().includes(v)) ? [] : !said ? i.message.replace(/^[a-z]+(?:_[a-z]+)+: /, "") : rows.some((r) => r.message.includes(said)) ? [] : `Also dictated, not in the note: “${said}”`;
+  return said && i.field && held(put(i.field), said) ? [] : !said ? i.message.replace(/^[a-z]+(?:_[a-z]+)+: /, "") : rows.some((r) => r.message.includes(said)) ? [] : `Also dictated, not in the note: “${said}”`;
 }))];
 
 // Findings that were dictated and are not in the note, as the server understood them: structure, eye and words exactly as one press files them. A line whose
@@ -262,7 +264,8 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
         const quotes = [...r.message.matchAll(/[“"]([^”"]{6,})[”"]/g)].some((m) => note.added?.words.includes(m[1]));
         // the same procedure for the other side is usually a second one, not a correction
         const two = !!both && pick.list === "procedures";
-        const lines = r.lines ?? [], ek = (l: ExamLine) => `${note.draft_version} ${r.id} ${l.structure} ${l.words}`, eyes = lines.map((l) => canPick(l).find((e) => e === eyeOf[ek(l)])),   // a pick counts only while that eye is still on offer
+        const lines = r.lines ?? [], ek = (i: number) => [note.draft_version, r.id, lines[i].structure, lines[i].words, lines.slice(0, i).filter((l) => l.structure === lines[i].structure && l.words === lines[i].words).length].join(" "),
+          eyes = lines.map((l, i) => canPick(l).find((e) => e === eyeOf[ek(i)])),   // a pick counts only while that eye is still on offer
            ready = lines.filter((l, i) => l.eye ?? eyes[i]).length;
         const canAct = editable && !(mode === "on" && !(w.inSync && r.fingerprint));
         const bothB = both && <button className={fresh && !two ? "" : "primary"} disabled={!canAct} onClick={() => w.take(r, (n) => keepBoth(n, pick))} data-testid="keep-both">{pick.old && here !== null ? "Keep both" : "Add the new one"}</button>;
@@ -277,7 +280,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
                 const k = r.message.indexOf(": "), head = k > 0 && k < 60 ? r.message.slice(0, k) : "", body = head ? r.message.slice(k + 2) : r.message;
                 const title = head && r.field && head.toLowerCase() === r.field.toLowerCase() ? label(r.field) : head || (r.field ? label(r.field) : "");
                 if (lines.length + (r.rest?.length ?? 0) > 0 && !done) return <><div className="msg">Exam: said, not in the note yet</div><ExamLines lines={lines} rest={r.rest ?? []} eyes={eyes} disabled={!canAct}
-                  pick={(i, e) => setEyeOf((m) => ({ ...m, [ek(lines[i])]: m[ek(lines[i])] === e ? undefined : e }))} /></>;
+                  pick={(i, e) => setEyeOf((m) => ({ ...m, [ek(i)]: m[ek(i)] === e ? undefined : e }))} /></>;
                 return <>{title && <div className="msg">{title.charAt(0).toUpperCase() + title.slice(1)}</div>}<div className={title ? "body" : "msg"}>{body.charAt(0).toUpperCase() + body.slice(1)}</div></>;
               })()}
               {pick && !done && (!r.message.includes(`"${pick.say}"`) || !r.message.includes(`"${here}"`)) && <div className="muted small" data-testid="both-values">In the note now: <b>{here === null ? "that line was changed or removed" : here || "(nothing)"}</b> · said: <b>{pick.say}</b></div>}
@@ -311,7 +314,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
         {readiness.blockers.some((b) => b.fix === "recheck") && editable && <button className="link" onClick={w.recheckAtSign} data-testid="recheck">Nothing to change here: check again when I sign</button>}</div>}
       {readiness.recheck.map((r) => <p key={r.id} className="muted small" data-testid="recheck-item">Reported for an earlier version, checked again when you sign: {r.message}</p>)}
       {mode === "off" && <p className="muted small" style={{ margin: "6px 0 0" }} title="This server does not keep working drafts yet: confirmations live on this screen and the server re-checks everything at Sign.">Kept on this screen until you sign; the server re-checks at Sign.</p>}
-      {unasked(w.softItems, rows, (k) => isEmpty(baseline[k]) ? (note.findings[k] ?? "").toLowerCase().split("; ").flatMap((v) => v.split(", ")).filter(Boolean) : []).map((line) => <p key={line} className="muted small" style={{ margin: "4px 0 0" }} data-testid="unasked">{line}</p>)}
+      {unasked(w.softItems, rows, (k) => isEmpty(baseline[k]) ? note.findings[k] ?? "" : "").map((line) => <p key={line} className="muted small" style={{ margin: "4px 0 0" }} data-testid="unasked">{line}</p>)}
       {complete && <span className="sr" data-testid="review-complete">complete</span>}
     </section>);
 }

@@ -450,6 +450,68 @@ def test_long_and_odd_input_is_quick():
         assert time.time() - t < 10, text[:30]
 
 
+def eyed(text, **have):
+    got, rest = offered(text, **have)
+    return [x for x in got if x[1][0] != "?"], rest
+
+
+@pytest.mark.parametrize("text", [
+    "No cell, flare, or KP right eye.", "Both eyes, chamber deep and quiet, no cell, flare, or KP, iris normal.", "No breaks, holes, or lattice both eyes.", "No tears, holes or lattice right eye.",
+    "There are no retinal tears, vitreous cells, or disc edema right eye.", "No corneal KP, lid blepharitis, or iris nodules both eyes.", "No evidence of macular edema, retinal detachment, or vitreous hemorrhage right eye.",
+    "Left eye has no corneal scar, cataract, or macular drusen.", "Chamber deep and quiet right eye, no cell, KP, or flare."])
+def test_a_no_is_for_the_whole_list(text):
+    r = filled(text)[1]
+    assert not any(re.search(r"KP|flare|holes|edema|nodules|hemorrhage|drusen|cataract", v) and not re.search(r"\bno\b", v, re.I) for v in r.values()), r
+    got, rest = offered(text)
+    assert not [x for x in got if re.search(r"KP|flare|holes|edema|nodules|hemorrhage|drusen|cataract", x[2]) and not re.search(r"\bno\b", x[2], re.I)], got
+
+
+@pytest.mark.parametrize("text, line", [
+    ("Macula right eye drusen, no fluid, macula left eye fluid.", ("macula", "OS", "fluid")), ("No corneal staining right eye, corneal staining left eye two plus.", ("cornea", "OS", "corneal staining two plus")),
+    ("No tear right eye, lattice right eye.", ("periphery", "OD", "lattice"))])
+def test_and_ends_where_something_new_begins(text, line):
+    assert line in eyed(text)[0] or filled(text)[1].get(f"{line[0]}_{line[1].lower()}") == line[2]
+
+
+@pytest.mark.parametrize("text, never", [
+    ("Past ocular history, amblyopia left eye, corneal abrasion right eye, chalazion left upper lid. Cornea clear both eyes.", "abrasion|chalazion"),
+    ("Last month he had iritis left eye, posterior synechiae left eye, trace cell left eye. Today chamber quiet both eyes.", "synechiae|cell"),
+    ("Post op, last week cornea two plus edema right eye, chamber two plus cell right eye, this week cornea clear right eye, chamber trace cell right eye.", "two plus"),
+    ("On Monday cornea abrasion right eye, chamber trace cell right eye.", "."), ("In January cornea clear right eye, macula edema right eye, nerve 0.4 right eye.", "."),
+    ("Return precautions for retinal detachment left eye, vitreous hemorrhage left eye.", "."), ("Goal, cornea clear right eye, macula dry right eye.", "."), ("We want cornea clear right eye, macula dry right eye.", "."),
+    ("The optometrist reported macula drusen left eye, disc 0.8 left eye.", ".")])
+def test_another_day_or_a_goal_is_so_for_the_whole_sentence(text, never):
+    r, (got, _) = filled(text)[1], eyed(text)
+    assert not [v for v in [*r.values(), *(x[2] for x in got)] if re.search(never, v)], (r, got)
+
+
+def test_the_words_annual_exam_are_no_other_day():
+    assert ("lids", "OU", "normal") in eyed("Annual diabetic eye exam, no complaints, lids and lashes normal both eyes, cornea clear both eyes.")[0]
+
+
+@pytest.mark.parametrize("text", [
+    "Right eye, cornea scar, lens 2 plus NS, opposite eye, cornea clear, lens PCIOL.", "Right eye, cornea scar, macula drusen, second eye, lens PCIOL, periphery lattice.", "Right eye, cornea scar, lens 2 plus NS, contralateral, lens PCIOL."])
+def test_the_opposite_eye_is_not_the_first_one(text):
+    r, (got, _) = filled(text)[1], eyed(text)
+    assert "PCIOL" not in str(r.get("lens_od", "")) and not [x for x in got if x[1] == "OD" and "PCIOL" in x[2]], (r, got)
+
+
+@pytest.mark.parametrize("fix", [
+    "Excuse me, left eye.", "Wrong side, it is the left.", "Or rather the left eye.", "I should have said left.", "Let me fix that, left eye.", "Please change right to left.", "Switch the right and the left.", "Delete the edema.", "Disregard."])
+def test_a_late_correction_in_other_words(fix):
+    text = "Macula edema right eye. Assessment DME. " + fix
+    assert not filled(text)[1].get("macula_od") and not eyed(text)[0]
+
+
+def test_a_plan_about_the_eye_is_no_correction():
+    for plan in ("Switch the left eye to latanoprost.", "Call the retina clinic about the right eye.", "Change to one drop at night."):
+        assert filled("Macula edema right eye. Assessment DME right eye. Plan observe. " + plan)[1]["macula_od"] == "edema"
+
+
+def test_angle_words_are_never_the_vitreous():
+    assert not [x for x in offered("Angle open four plus pigment both eyes.")[0] if x[0] == "vitreous"]
+
+
 def test_in_the_running_ehr(env, h):  # noqa: F811
     c = env["client"]
     said = "Cornea clear chamber deep and quiet both eyes. Horseshoe tear in the superotemporal periphery of the right eye. Assessment: retinal tear OD. Plan: observe. Return in one week."
