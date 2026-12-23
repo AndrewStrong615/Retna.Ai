@@ -122,18 +122,21 @@ for (const t of ['Lens clear. [words missing 09:04:07 Macula flat.', 'Lens clear
 eq(questions('He notices words missing when he reads.', [], new Set()), [], 'the same words in a sentence are none');
 // ---- the form of what was heard (tidy.ts). Left: written by the speech engine
 for (const [heard, want] of [
-  ['pressure today 14 right, 15 left, angles open, cornea clear OU, lens 1 plus an SOU, optic nervo d.6 cup.', 'pressure today 14 right, 15 left, angles open. Cornea clear OU, lens 1 plus an SOU, optic nervo d 0.6 cup.'],
-  ['lensod3 plus nuclear sclerosis, OS2 plus nuclear sclerosis, macula flat both eyes, nerves healthy, .3 both eyes, assessment, visually significant cataract.', 'lens OD 3+ nuclear sclerosis, OS 2+ nuclear sclerosis. Macula flat both eyes. Nerves healthy, 0.3 both eyes. Assessment: visually significant cataract.'],
-  ['ACOD trace cell, IOLOD well centered, assessment.', 'AC OD trace cell. IOL OD well centered. Assessment:'], ['Cornea-O-S hazy, lens O.D. clear', 'Cornea OS hazy. Lens OD clear'],
+  ['pressure today 14 right, 15 left, angles open, cornea clear OU, lens 1 plus an SOU, optic nervo d.6 cup.', 'pressure today 14 right, 15 left. Angles open, cornea clear OU, lens 1 plus an SOU, optic nervo d 0.6 cup.'],
+  ['lensod3 plus nuclear sclerosis, OS2 plus nuclear sclerosis, macula flat both eyes, nerves healthy, .3 both eyes, assessment, visually significant cataract.', 'lens OD 3 plus nuclear sclerosis, OS 2 plus nuclear sclerosis, macula flat both eyes, nerves healthy, 0.3 both eyes. Assessment: visually significant cataract.'],
+  ['ACOD trace cell, IOLOD well centered, assessment.', 'AC OD trace cell, IOL OD well centered. Assessment:'], ['Cornea-O-S hazy, vision O-D 20/40', 'Cornea OS hazy, vision OD 20/40'], ['Pressure OD14, OS15.', 'Pressure OD 14, OS 15.'],
   ['Optic nerve point, 3-pink, and sharp both eyes.', 'Optic nerve 0.3-pink, and sharp both eyes.'], ['nerve-point-three both eyes', 'nerve 0.3 both eyes'], ['Cup to disc point 6 right, zero point seven left.', 'Cup to disc 0.6 right, 0.7 left.'],
   ['optic nerve OD.8 with inferior notch, OS.5.', 'optic nerve OD 0.8 with inferior notch, OS 0.5.'], ['OS-0.7 cup', 'OS 0.7 cup'], ['discs.2 both eyes', 'discs 0.2 both eyes'], ['Start timolol.5% every morning', 'Start timolol 0.5% every morning'],
-  ['Cornea clear both eyes, impression, blepharitis, both eyes, plan. Lid scrubs.', 'Cornea clear both eyes. Impression: blepharitis, both eyes. Plan: Lid scrubs.'],
+  ['Cornea clear both eyes, impression, blepharitis, both eyes, plan. Lid scrubs.', 'Cornea clear both eyes. Impression: blepharitis, both eyes. Plan: Lid scrubs.'], ['No glaucoma, assessment, ocular hypertension both eyes.', 'No glaucoma. Assessment: ocular hypertension both eyes.'],
+  ['[words missing 09:14:07], plan, continue timolol.', '[words missing 09:14:07]. Plan: continue timolol.'],
 ]) { eq(tidy(heard), want, 'tidied'); eq(tidy(want), want, 'tidy stays tidy'); }
 for (const s of [   // could mean something else: as heard
-  'at that point 3 weeks ago the nerve was fine', 'the nerve looks fine, at this point 2 drops a day', 'nerve point three five', 'disc point 3 mm away', 'OD-2.50 plus 1.25 axis 90', 'OS -0.75', '20/30 plus 2', 'AREDS 2 plus lutein', 'macula flat OS.2 plus sclerosis',
-  'We went over the assessment, plan, and risks.', 'no change in the plan, continue drops', 'Her last A1C7.1', 'Stable.3 months',
-  'No change in cornea OD, lens OD or macula OD', 'No corneal scar, lens opacity both eyes, or edema', 'Cornea, lens clear both eyes', 'Right eye, cornea clear, lens clear', 'cornea clear, lens clear both eyes',   // a full stop would cut off the "no" or the eye
-  'Lens clear right eye, sorry, lens clear left eye', 'Last year cornea clear both eyes, lens 1+ both eyes', 'Possible lens OD opacity, macula OD edema', 'If the cornea is clear both eyes, lens OD next',
+  'at that point 3 weeks ago the nerve was fine', 'the nerve looks fine, at this point 2 drops a day', 'nerve point three five', 'disc point 3 mm away', 'nerve point, 2 cotton wool spots', 'OD-2.50 plus 1.25 axis 90', 'OS -0.75', 'minus 2 .25', 'Pressure OD.15', '20/30 plus 2',
+  'macula flat OS.2 plus sclerosis', 'Nerves normal, return OU.6, months', 'Her last A1C7.1', 'Stable.3 months', 'healed.90%', 'Lidos cream applied', 'Discos and ACOs',
+  'We went over the assessment, plan, and risks.', 'Discussed the diagnosis, plan, follow-up.', 'no change in the plan, continue drops', 'If the pressure is up, plan, laser.', 'Depending on the OCT, plan, inject or observe.', 'On the last visit, impression, early cataract.', 'plan. She agrees.',
+  // a full stop in here would give a finding to the other eye, or cut off an order, an exception or a doubt
+  'Right eye, cornea clear, macula flat, left eye, cornea hazy, macula edema.', 'Order OCT, macula both eyes', 'Normal both eyes except, macula drusen right eye', 'No corneal scar, lens opacity both eyes, or edema', 'Possible lens OD opacity, macula OD edema', 'Lens clear right eye, sorry, lens clear left eye',
+  'Pressure 14 right, 15 left, cornea clear, sorry, pressure 15 right.', 'Pressure 14 right, 15 left, lids normal at the last visit',
 ]) eq(tidy(s), s, 'left alone');
 { // Never another word, value, eye or drug, on every invented sentence of the project, also as the engine might write them
   const bare = (s) => s.toLowerCase().replace(/\b(zero|one|two|three|four|five|six|seven|eight|nine)\b/g, (w) => 'zero one two three four five six seven eight nine'.split(' ').indexOf(w)).replace(/\bplus\b/g, '+').replace(/\.(?!\d)/g, ' ')
