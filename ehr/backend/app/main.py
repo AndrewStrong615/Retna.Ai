@@ -1445,6 +1445,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
          if cover and cover["active"] is False else []) + \
         ([] if auto["auto_submit_clean_claims"] else ["clinic policy: every claim reviewed"])
     # the clinic's prices, the injected drug as its own line, and what the biller must answer first (charges.py)
+    charges.steady(conn)
     bill = charges.settle(conn, {"encounter_id": encounter_id, "frequency_code": "1", "cpt_codes": [c.model_dump() for c in lines], "drugs_unbilled": []}, dos)
     ask = charges.open_questions(bill)
     claim = conn.execute(
@@ -1532,6 +1533,10 @@ def amend(encounter_id: UUID, body: AmendIn, user=Depends(auth.require_role("pro
         raise HTTPException(409, "only the signing provider can amend a signed note")
     n = _amendment(conn, user, encounter_id, {"text": body.text})
     letters.note_corrected(conn, encounter_id, body.text)
+    if charges.amended(conn, encounter_id, body.text):
+        pid = conn.execute("SELECT patient_id FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()["patient_id"]
+        _task(conn, pid, encounter_id, "claim-review", "Claim bills a drug the physician has since written about", None, "biller",
+              detail=f"Added to the signed note: \u201c{body.text[:300]}\u201d. If the clinic did not pay for the drug, or less was given, correct the claim or take it back.")
     return n
 
 
@@ -2340,6 +2345,8 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
     if c and claims_mod.chart_empty(conn, c) and not (c["payer_id"] and c["replaces_claim_id"] and not c["chart_payer_id"]):
         raise HTTPException(409, claims_mod.NO_INSURER_VOID if c["frequency_code"] == "8" else claims_mod.NO_INSURER +
                             (f" (if this visit belongs to {c['payer_id']}, correct the claim)" if c["payer_id"] else ""))
+    if c and (free := charges.unpriced(c, conn.execute("SELECT date_of_service AS d FROM encounters WHERE encounter_id = %s", (c["encounter_id"],)).fetchone()["d"])):
+        raise HTTPException(409, f"there is no price for {', '.join(free)}: it would go out at $0. Correct the claim, and it takes the price from the price list")
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', "
                      "attempts = 0, next_attempt_at = now(), last_error = NULL "   # a person's resubmit: full retries again
                      "WHERE claim_id = %s AND clearinghouse_status IN ('rejected', 'error') AND superseded_at IS NULL AND closed_at IS NULL "

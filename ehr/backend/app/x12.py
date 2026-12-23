@@ -15,11 +15,13 @@ ANY_DRUG = ("J3490", "J3590", "J7999")   # "not otherwise classified": the line 
 
 
 def line_charge(line: dict, fees: dict) -> float:
-    """Raises when nobody priced it. Lines from before migration 041 carry no charge: they keep the fee they always had."""
+    """Raises when nobody priced it. Lines from before migration 041 carry no charge: they keep the fee they always had, if there was one."""
     if "charge" in line:
         if line["charge"] is None:
             raise ValueError(f"no price for {line['code']}")
         return float(line["charge"])
+    if line["code"] not in fees and line["code"] != "99024":
+        raise ValueError(f"no price for {line['code']}")
     return float(fees.get(line["code"], 0))
 
 

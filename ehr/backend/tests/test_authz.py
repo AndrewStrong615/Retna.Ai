@@ -109,6 +109,7 @@ POLICY = {
     ("GET", "/clinic/prices"): {"biller", "admin"},   # app/charges.py: test_clean_claims
     ("PUT", "/clinic/prices"): {"admin"},
     ("POST", "/claims/{claim_id}/drug"): {"biller", "admin"},
+    ("POST", "/claims/{claim_id}/exam-separate"): {"biller", "admin"},
     ("POST", "/users/{user_id}/unlock"): {"admin"},
     ("POST", "/users/{user_id}/disabled"): {"admin"},
     ("POST", "/users/{user_id}/role"): {"admin"},                 # own clinic, never oneself: tested in test_roles

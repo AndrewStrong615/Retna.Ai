@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, redness, said_findings, scribe_review, spoken_headings
+from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, redness, said_findings, scribe_review, spoken_headings, treatments
 
 PROMPT_VERSION = "scribe-prompt 2026-12-22.1"   # stored with every draft; bump when PROMPT changes
 
@@ -295,7 +295,13 @@ def claim_warnings(billing: Billing, dos: dt.date | None = None) -> list[str]:
     out = [f"ICD-10 {d.code} is not on the list of eye diagnosis codes valid on {dos or dt.date.today()}: check the code" for d in billing.icd10_codes if d.code not in names]
     out += [f"{d.code} is a code for {e}, but {d.eye} is picked next to it" for d, e in of
             if d.code in names and "NA" not in (e, d.eye) and e != d.eye]
+    if billing.visit_code.code in r["visit_codes"] and billing.visit_code.code != "99024" and not {"25", "57"} & set(billing.visit_code.modifiers) \
+            and (done := sorted({p.code for p in billing.procedures if treatments.SURGERY.fullmatch(p.code)})):
+        out.append(f"{billing.visit_code.code} on the same day as {', '.join(done)}: {EXAM_SEPARATE}")
     return out + side
+
+
+EXAM_SEPARATE = "insurers refuse the exam unless it was a separate piece of work. If the note shows that, add modifier 25; if not, take the exam off"
 
 
 POST_OP = re.compile(r"\bpost-?\s?op(?:erative)?\b|\b(?:days?|weeks?|months?) (?:after|out from|status post|s/p) (?:\w+ ){0,4}?surgery\b", re.I)

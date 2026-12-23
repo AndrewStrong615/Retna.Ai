@@ -108,9 +108,9 @@ async function apiLogin(email) {
     await form.getByLabel('What was wrong').fill('Injection was in the right eye');
     await form.locator('button:has-text("Save corrected claim")').click();
     await page.waitForSelector('text=waits for the physician to confirm');
-    const approve = row.locator('button:has-text("Approve and submit")');
+    const approve = row.locator('button:has-text("Approve and submit"):enabled');
     await row.locator('text=Waiting for Demo Provider to confirm: 67028-RT').waitFor();
-    check(await approve.isDisabled(), 'the claim cannot be approved while the note does not support it');
+    check(await approve.count() === 0, 'the claim cannot be approved while the note does not support it');
     await page.screenshot({ path: `${SHOTS}/claims_3_waiting.png`, fullPage: true });
     check(sql(`SELECT 1 FROM tasks WHERE encounter_id = ${lit(e)} AND role = 'provider' AND status = 'open' AND detail LIKE '%67028-RT%'`).length === 1, 'the physician has a task naming the code');
     // the physician answers from their task list
@@ -127,7 +127,15 @@ async function apiLogin(email) {
     await doc.getByLabel('What was done, or why not').fill('Correction: the injection was given in the right eye.');
     await doc.screenshot({ path: `${SHOTS}/claims_4_answer.png`, fullPage: true });
     await doc.click('button:has-text("Yes: amend the note and confirm")'); await doc.waitForSelector('text=Amendment added');
-    await page.reload(); await row.locator('button:has-text("Approve and submit"):enabled').click();
+    await page.reload(); await row.locator("text=not on the patient's chart").waitFor();
+    check(await approve.count() === 0, 'the chart still has the injection in the left eye: the claim waits');
+    const [{ treatment_id: old, name, done_on }] = sql(`SELECT * FROM treatments WHERE encounter_id = ${lit(e)}`);
+    await api(`/treatments/${old}/remove`, { token: prov, body: { reason: 'It was the right eye' } });
+    await api(`/patients/${p.patient_id}/treatments`, { token: prov, body: { name, eye: 'OD', done_on } });
+    await page.reload(); await row.locator('button:has-text("Drug")').click();
+    await page.getByLabel('Or it is not billed, because').fill('a sample'); await page.click('button:has-text("Do not bill it")');
+    await approve.waitFor();
+    await approve.click();
     await page.waitForSelector('text=approve done');
     check(['pending', 'queued'].includes(claims()[2].clearinghouse_status), 'after the physician confirms, the biller can approve it');
     check(notes() === signedNote, 'the signed note is unchanged');

@@ -1,0 +1,116 @@
+"""May the drug of this visit be billed without asking? What the note says about it (charges.py asks here).
+
+Billing a free sample, a drug somebody else paid for, or a whole dose that was not given is a false claim, and there is no end to the ways of saying so ("Threw away the rest.",
+"The rep left us two."). So the rule is turned round: every sentence that speaks of the drug, or has a word that smells of it (LOOKED_AT), must be made of known harmless words only
+(OK, PLAIN). Anything else is quoted to the biller, who answers with one press. To stop a needless question add a WORD that cannot carry such a meaning, never a looser rule.
+"""
+import re
+
+from . import scribe_review as sr
+from .treatments import DRUGS
+
+_I = re.I
+_NAMES = "|".join(rx.pattern for rx, _ in DRUGS)
+LOOKED_AT = re.compile(
+    rf"{_NAMES}|\binject\w*|\bintravit\w*|\bdrugs?\b|\bvials?\b|\bsyringes?\b|\bdos(?:e|es|ing)\b|\d ?(?:ml|cc|mcg|millilit\w+)\b|\bshots?\b|\bneedle (?:came|clog|slip|bent|bend|broke)"
+    # words that speak of who paid, or of a dose that was not whole, wherever they stand
+    r"|\bsamples?\b|\bcomplimentary\b|\bcompassionate\b|\bcourtesy\b|\bfoundation\b|\bassistance\b|\bexpanded access\b|\btrials?\b|\benrolled\b|\bmasked\b|\bprotocol\b|\bstudy (?:eye|visit|arm|sponsor|site)"
+    r"|\b(?:in|for|part of) (?:a|the|this|our) study\b|\bbag+ed\b|\b\w+bagged\b|\bbagging\b|\bspecialty\b|\baccredo\b|\bcaremark\b|\bfrom (?:her|his|their|the|a) (?:\w+ )?pharmacy\b|\b(?:by|from) (?:the )?pharmacy\b"
+    r"|\bpharmacy[- ](?:supplied|provided|sent|delivered|paid|billed)|\bmanufacturer\w*|(?<!insurance )\bcompany\b|\breps?\b|\brepresentative|\bgenentech|\bregeneron|\broche\b|\bnovartis|\bapellis|\bastellas"
+    r"|\biveric|\ballergan\b|\babbvie|\bbiogen|\bsandoz|\bamgen|\bno (?:cost|charge)|\bwithout (?:cost|charge)|\bfree (?:of (?:cost|charge)|goods|medic\w+|treatment|one)|\bfor free\b|\bdonat\w+|\bcredit(?:ed)?\b|\bloaned|\bborrowed"
+    r"|\breplacement\b|\breplaced by\b|\bprogram\b|\b(?:brought|sent|mailed|shipped|delivered|supplied|provided|gave|paid for|covered|bought|donated) (?:it|this|these|them|one|us|her own|his own|their own)\b"
+    r"|\bthrew\b|\bthrown\b|\bwast(?:e|ed|age|ing)\b|\bdiscard\w*|\bspill\w*|\bleak\w* out|\brefluxed|\bhalfway|\bhalf (?:of|the|a|was|went|dose|vial)|\bpartial (?:dose|vial|inject\w*)|\b(?:reduced|lower|incomplete|split)(?: \w+)? dose"
+    r"|\bwent in\b|\bthe rest (?:was|went|of it|of the (?:drug|dose|vial|syringe))|\babort\w*|\babandon\w*|\bincomplete\b", _I)
+
+_N = r"(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|sixteen|a|the|first|second|third|fourth|fifth|sixth|next|last|past)"
+_THING = r"(?:drug|medication|vabysmo|eylea|faricimab|aflibercept|needle|vial|syringe|it)"
+# Harmless as a whole, although a word in it would not be: each is taken out before the words are looked at.
+OK = [re.compile(p, _I) for p in (
+    r"\bno (?:\w+ )?(?:waste|wastage|drug wast\w+|drug was wast\w+|drug discarded|drug thrown away)\b", r"\bnothing (?:was )?(?:wasted|discarded|thrown away)\b", r"\bnone wasted\b",
+    r"\b(?:the )?(?:entire|whole|full|complete)(?: labell?ed)? (?:contents?|dose|vial|amount)(?: (?:was|were|of the (?:drug|vial|syringe)))?(?: (?:used|given|injected|administered|delivered))?(?=[\s,.;]|$)",
+    r"\b(?:the |used )?(?:speculum|needles?|sharps?)(?: and (?:the )?(?:speculum|needles?|empty (?:vial|syringe)|sharps?))?(?: (?:was|were))? (?:discarded|disposed(?: of)?)(?: (?:safely|properly|in(?:to)? (?:the )?sharps(?: container)?))?\b",
+    r"\bempty (?:vial|syringe)(?: (?:was|were))? (?:discarded|thrown away)\b", r"\bsingle[- ](?:use|dose) (?:prefilled )?(?:vial|syringe)\b", r"\bprefilled syringe\b", r"\bpfs\b",
+    r"\bno (?:\w+ )?(?:complications?|reflux|issues?|problems?|pain|signs?(?: of \w+)?|infection|endophthalmitis|contraindications?|bleeding|hemorrhage|active infection|allerg(?:y|ies)|side effects?|adverse (?:events?|reactions?)|inflammation|iop spike)\b",
+    r"\bwithout (?:any )?(?:\w+ )?(?:complications?|issues?|incident|difficulty|problems?|pain|reflux)\b", r"\b(?:minimal|slight|trace|mild) (?:vitreous )?reflux(?: of vitreous)?\b", r"\buncomplicated(?:ly)?\b",
+    r"\b(?:samples? of|given|gave|some|refresh|systane) (?:(?:artificial|lubricating|preservative[- ]free) )*(?:tears? |drops? )*samples?(?= |\.|,|$)(?! (?:of )?(?:the )?(?:drug|vabysmo|eylea|medication|vial|syringe))(?= of (?:artificial |preservative[- ]free |lubricating )*tears|\.?$)",
+    r"\b(?:given |gave )?samples of (?:artificial |preservative[- ]free |lubricating |refresh |systane )*(?:tears|refresh|systane|eye ?lid wipes)(?: given)?\b", r"\b(?:artificial tears?|refresh|systane|tears?) samples?(?: given)?\b",
+    r"\b(?:blood|urine) samples?\b", r"\bnot a sample\b", r"\bnot from a sample\b", r"\bdiabetes (?:is )?controlled on partial dose insulin\b", r"\bdiscarded (?:the |her |his )?old glasses\b",
+    r"\bpredniso(?:lo)?ne at a lower dose(?: now)?\b", r"\b(?:on )?(?:a |her |his )?(?:reduced|lower) (?:predniso(?:lo)?ne|steroid|insulin|metformin) dose\b",
+    rf"(?:\b[\d.]+ ?(?:to|-) ?)?\b[\d.]+ ?(?:mm|millimet\w+)\b(?: (?:posterior|back|behind|from|to|off)\b)?(?: (?:to|from)\b)?(?: the)?(?: limbus)?", r"\bfrom (?:the )?limbus\b",
+    r"\b(?:\d ?(?:%|percent) )?(?:subconj\w* )?lidocaine(?: \d ?(?:%|percent))?(?: [\d.]+ ?(?:ml|cc))?\b", r"\b[\d.]+ ?(?:ml|cc) (?:of )?(?:\d ?(?:%|percent) )?lidocaine\b", r"\b(?:5|10) ?(?:%|percent) (?:betadine|povidone[- ]iodine)\b",
+    r"\b(?:3[0-3]|27) ?-?(?:gauge|ga?)\b(?: (?:half|1/2)[- ]inch\b)?(?: needles?)?", r"\blots?(?: numbers?| no\.?| #)?:? ?(?:is |was )?(?:recorded|logged|documented|(?=[a-z0-9-]*\d)[a-z0-9-]{4,})\b",
+    rf"\b(?:every|q|each|in|at|after|to|of|for|x|within|over|by|from|now|extend\w*(?: to)?|interval(?: of| to)?)? ?{_N}(?: ?(?:-|to|or) ?{_N})?[- ]?(?:weeks?|wks?|w|months?|mos?|days?|hours?|years?|yrs?|minutes?|times?|visits?|microns?|um)\b(?: (?:ago|apart|from now|later|interval|old))?",
+    r"\b(?:injections?|dose|shot|eylea|vabysmo|avastin|lucentis|number|no\.?|#) ?(?:number |no\.? ?|# ?)?\d{1,3}\b(?: of \d{1,2})?(?! ?(?:mg|ml|cc|mcg|units|of|vials?|syringes?|%|\.\d|/))", r"#\d{1,3}\b", r"\b\d{1,3}(?:st|nd|rd|th)\b",
+    r"\b(?:first|second|third|fourth|fifth|sixth) (?:of \w+ )?(?:loading |monthly )?(?:injections?|doses?|shots?|eylea|vabysmo|avastin|lucentis)\b", r"\bx ?(?:[3-9]|\d\d)\b", r"\b20/\d{2,3}\b", r"\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b", r"\b20[12]\d\b",
+    r"\b[1-4] ?(?:\+|plus)", r"\b(?:did|does|do|has|have) not (?:have|tolerate|respond|work|help|worked|responded)\b", r"\b(?:is |was |are )?not (?:working|covered|responding|controlled|enough|dry|better|improving)\b", r"\bdoesn['\u2019]t (?:work|help)\b",
+    rf"\b(?:(?:{_NAMES})(?: has| had)?|she|he|patient|pt|has|had|having) failed\b", rf"\bfailed (?=(?:{_NAMES})|therapy|treatment|step|drops)", r"\b(?:twice|once) (?:a day|daily|a week)\b", r"\btype [12]\b",
+    rf"\bfrom (?=(?:{_NAMES})\b)", r"\bnot (?:in )?(?:the )?(?:left|right|other|fellow)(?: eye)?\b", r"\b(?:is |was )?not (?:gone|resolved|active|involved|affected)\b", r"\b\d{3,4} spots\b", r"\b(?:she |he |patient )?(?:cancelled|canceled|skipped|missed) (?:her |his |the )?last (?:visit|appointment|time|month|injection)\b",
+    r"\bafter (?:skipping|missing) (?:a|her|his|one) (?:month|visit|dose|injection)\b", r"\b(?:iop|pressure) (?:was |is |of )?\d{1,2}\b", r"\bunder (?=(?:topical|subconjunctival|subconj|sterile|local|aseptic) )", r"\b(?:first|last|next) one\b", r"\brust ring\b", r"\bsub-tenon's\b", r"\bsurgery\b", r"\bdr\.? [a-z]+\b", r"\bvitreous sample was not needed\b", r"\b(?:entire |remaining )?overfill (?:was )?discarded\b", r"\bfree of (?:fluid|pain|complications?)\b", r"\bpreservative[- ]free\b")]
+
+PLAIN = frozenset("""
+a about above acetate active activity acuity add added advanced after afternoon afterward afterwards again agent agents agreed agrees air akten all allergies allergy also alternatives am amd amsler an and anesthesia anesthetic
+anesthetics anesthetized angiogram angiography another answer answered anterior anti anti-vegf antibiotic antibiotics antiseptic antivegf anxious any aphakic appear appears applied approved april are area areds areds2 around
+artery artificial as aseptic asked asks aspirin assessment assistant assisted at atrophy august auth authorization authorized back bandage baseline be because bedtime been before began behind benefit benefits best betadine better
+between bevacizumab bid bilateral bilaterally biosimilar bleb bleeding blepharitis block blood body both branch break breakfast breaks brimonidine brvo bss but by caliper calipers call calls can care cataract cc cell center
+central chair chamber change changed check checked checks chronic clean cleaned cleansed clear clearly clinic closed cnv cnvm combined come comfortable complete completed complication complications condition conditions confirmed
+conj conjunctiva conjunctival conjunctivitis consent consented consenting consider continue continued continues continuing controlled conversion cornea corneal cortical counseled counseling count counted counting counts crvo csme cup
+cupping curtain cyst cystic cystoid cysts daily date daughter day days december decided decrease deep degeneration demonstrated demonstrates denied denies dermatochalasis detachment detachments developed diabetes diabetic
+diagnosis did diffuse diffusely dilated disc discussed discussing discussion disease dme doctor done dorzolamide dr drape draped drive driver driving drop drops drug drusen dry dry-amd due during each early edema education elected
+elects elevated eliquis emergency end endophthalmitis epithelial epithelium erm erythromycin every exam explained extend extended extending exudate exudates exudative eye eyelid eyelids eyes fa family father february feel feels
+few field fields file fine finger fingers first fixed flashes flat floaters fluid fluorescein flushed focal follow follow-up followed following for foreign formed found fovea friday friend fu full function fundus ga gave gel
+general geographic get gets getting given gives giving glaucoma glaucomatous go good got grid had hand handout happy has have he he's heme hemorrhage hemorrhages her here herself high him himself his history hole holidays home
+hospital hour hours husband hypertension hypertensive hypopyon i i'll ice icg if image images imaging immediate immediately implant implanted implants impression improved improvement improves improving in inactive included
+including increase increased indicated infection inferior inferiorly inferonasal inferonasally inferotemporal inferotemporally inflammation information informed inject injected injecting injection injections injects inserted
+instructions insulin insurance intermediate interval into intraocular intraretinal intravit intravitreal intravitreally iodine iol iop irf iris iritis irrigated irrigation is it it's its ivi january july june keep label labeled
+labelled lamp large laser lash lashes last latanoprost later lattice le leakage leaking left lens lesion lesions lid lidocaine lids light like likely limbus lisinopril list loading log logged long longer look looks loosely loss
+lot lots loupe lt macroaneurysm macula macular maintain maintained maintaining maintenance march margin marked marker marking may measured medication membrane metformin microns microscope mild mildly millimeter millimeters minimal
+minute minutes mm mmhg moderate moderately monday monitor month monthly months more morning mother motion movement moxifloxacin much myopia myopic myself nasal nasally near need needed needs neovascular neovascularization nerve
+nevus new next nightly nonproliferative normal note noted november now npdr ns nuclear number numbered numbing nurse nvamd observation observe obtained occlusion occlusions oct oct-a octa october od of office ofloxacin ointment ok
+okay old on ongoing opted optic options or order ordered os other ou our outcome ozempic pain panretinal paracentesis pars patch patent patient pciol pdr per performed perfused perfusing perfusion peribulbar peripheral periphery
+permit persistent persists ph phakic pharmacologic photo photos physician pigment pigmentary pinhole placed plan plana planning plavix please plus port possible post post-injection posterior posteriorly postinjection postoperative
+povidone pre-op precautions prednisolone preop preoperative prep preparation prepped present pressure previous previously primary prior prn procedure proceed proceeded proceeding proliferative proparacaine prp pseudophakic pt
+pulsating pupil pvd qhs qid quadrant questions quiet rd re reading received recent recently recheck recommend recommendation recommended recorded recurred recurrence recurrent recurs red redness reduce refer reorder repeat
+repeated repeating reported reporting reports resolved resolves resolving respond responded responding responds response retina retina's retinal retinas retinopathy retrobulbar return returned returns reviewed reviewing right
+rinse rinsed risk risks room rop routine rt rtc rvo rxed s safe safely saline same says sc scan scans schedule scheduled scheduling sclera scleral sclerosis sclerotic second see seen segment september series severe she she'll
+she's shield should showing shown shows side signed signs since sister site sites six skin slightly slit smooth smoothly so son soon sore speak specialist speculum spots srf stability stable standard start started starting stated
+states status stay stays step step-therapy sterile sterilely sterilized steroid steroids still strict stye sub-tenon sub-tenons subcapsular subconj subconjunctival subconjunctivally subfoveal subretinal subtenon subtenons
+successful successfully successfulness sudden sugar superior superiorly superonasal superonasally superotemporal superotemporally supine suprachoroidal suprachoroidally swelling switch switched symptoms t&e tae takes taking talked
+tap tear tears tech technician technique temporal temporally tenderness tetracaine tetravisc than that the their them themselves then therapy there these they thickening thicker thickness think thinking thinks thinner third this
+through thursday tid time timeout times timolol to today today's together tolerate tolerated tolerating tomorrow tono-pen topical topically total trace traction treat treat-and-extend treatandextend treated treating treatment
+treatments triamcinolone tuesday tx tylenol type ulcer unchanged uncomplicated uncontrolled understands understood unlikely until use used usual uveitic uveitis va vascular vegf vein verbal verified very vessel vessels via vision
+visit visits visual vitamins vitrectomy vitreous vmt walked walking wants warfarin warning was wave waves we we'll wednesday week weekly weeks well were wet wet-amd when wife wiggle will wiped wish wishes wishing with without
+worse worsened worsening worsens would written year years yesterday yet you your
+""".split())
+
+_WORD = re.compile(r"[^\W_]+(?:['\u2019-][^\W_]+)*|[^\s\w.,;:()\"“”'’!/&+-]")
+
+
+def _strings(x):
+    if isinstance(x, str):
+        yield x
+    elif isinstance(x, dict):
+        for v in x.values():
+            yield from _strings(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _strings(v)
+
+
+def doubt(texts, labels=()) -> str | None:
+    """The first sentence of these texts (strings, or anything that holds strings) that nobody can be sure about; None: they say nothing that speaks against the bill.
+    `labels`: what the package of each drug given says it holds ("6 mg", "0.05 ml"); any other amount is asked about."""
+    amounts = [re.compile(rf"(?<![\d.])0?{re.escape(v.lstrip('0'))}0? ?{u}s?\b", _I) for label in labels for v, unit in [label.lower().split()] for u in ({"mg": r"(?:mg|milligram)", "ml": r"(?:ml|cc|millilit(?:er|re))"}[unit],)]
+    for text in _strings(list(texts)):
+        for line in text.splitlines():
+            for a, b in sr.sentences(line):
+                said = line[a:b].strip()
+                if LOOKED_AT.search(said) and not _harmless(said, amounts):
+                    return said
+    return None
+
+
+def _harmless(said, amounts) -> bool:
+    left = said.lower().replace("\u2019", "'")
+    for rx in (*OK, *amounts, *(rx for rx, _ in DRUGS)):
+        left = rx.sub(" ", left)
+    return all(w.endswith("'s") and w[:-2] in PLAIN or w in PLAIN or all(p in PLAIN for p in w.split("-")) for w in _WORD.findall(left))

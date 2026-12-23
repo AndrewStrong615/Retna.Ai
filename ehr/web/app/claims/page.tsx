@@ -9,6 +9,8 @@ import { usd } from "@/components/Account";
 
 const CLS: Record<string, string> = { accepted: "ok", paid: "ok", rejected: "bad", denied: "bad", error: "bad", review: "warn", pending: "warn", queued: "warn", submitting: "warn" };
 
+const SEPARATE = /add modifier 25/, has25 = (r: any) => r.cpt_codes.some((c: any) => c.modifiers.includes("25"));   // the exam beside a procedure (scribe.EXAM_SEPARATE)
+
 export default function Claims() {
   const [rows, setRows] = useState<any[]>([]);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
@@ -19,11 +21,11 @@ export default function Claims() {
   const moving = rows.some((r) => ["pending", "queued", "submitting"].includes(r.clearinghouse_status) && Date.now() - Date.parse(r.next_attempt_at ?? r.created_at) < 120000);
   useEffect(() => void load(), []);
   useEffect(() => { const t = setInterval(() => load(true), moving ? 5000 : 60000); return () => clearInterval(t); }, [moving]);
-  const act = async (id: string, what: string) => {
-    try { await api(`/claims/${id}/${what}`, { method: "POST" }); setMsg({ text: `Claim ${id.slice(0, 8)}: ${what} done`, cls: "ok" }); load(); }
+  const act = async (id: string, what: string, said = `${what} done`) => {
+    try { await api(`/claims/${id}/${what}`, { method: "POST" }); setMsg({ text: `Claim ${id.slice(0, 8)}: ${said}`, cls: "ok" }); load(); }
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   };
-  const show = (id: string, edit: boolean, wait = false) => { setTab(t); setOpen({ id, edit, wait }); };   // stay on this tab: a poll must not close a half-filled form
+  const show = (id: string, edit: boolean, wait = false) => { setTab(t); setOpen((o) => ({ id, edit: edit || (o?.id === id && o.edit), wait: wait || (o?.id === id && !!o.wait) })); };   // stay on this tab, and never close a half-filled form
   const review = rows.filter((r) => r.clearinghouse_status === "review" && !r.closed_at);
   const GROUPS: [string, (r: any) => boolean][] = [
     ["Needs review", (r) => (r.clearinghouse_status === "review" && !r.closed_at) || r.stuck],
@@ -61,7 +63,7 @@ export default function Claims() {
                 {r.overdue && <div className="warn">No answer from the payer{r.submitted_at && ` since ${r.submitted_at.slice(0, 10)}`}: ask them</div>}
                 {r.stuck && <div className="warn">Not sent for more than a day: ask your administrator whether the billing worker is running</div>}
                 {!r.overdue && !r.closed_at && r.check_on && ["submitted", "accepted"].includes(r.clearinghouse_status) && <div>Ask the payer again on {r.check_on}</div>}
-                {r.review_reasons?.filter((x: string) => r.no_insurer || !x.startsWith("no insurance on file")).map((x: string) => <div key={x}>{x}</div>)}
+                {r.review_reasons?.filter((x: string) => (r.no_insurer || !x.startsWith("no insurance on file")) && !(SEPARATE.test(x) && has25(r))).map((x: string) => <div key={x}>{x}{SEPARATE.test(x) && r.clearinghouse_status === "review" && !r.closed_at && billing() && <> <button className="mini" onClick={() => act(r.claim_id, "exam-separate", "modifier 25 added")}>It was separate: add 25</button></>}</div>)}
                 <span className="muted">{r.ack_999 && <div>999: {r.ack_999}</div>}{r.ack_277ca && <div>277CA: {r.ack_277ca}</div>}
                   {r.paid_amount != null && <div>paid ${r.paid_amount}, patient owes ${r.patient_responsibility}</div>}
                   {r.denial_code && <div className="bad">denied {r.denial_code}</div>}{r.status_detail && <div style={{ whiteSpace: "pre-line" }}>{r.status_detail}</div>}</span></td>
@@ -75,7 +77,7 @@ export default function Claims() {
                 {r.can_answer && <button className="primary mini" onClick={() => show(r.claim_id, true)}>Answer</button>}
                 <button className="mini" onClick={() => show(r.claim_id, false)}>History</button></span></td>
             </tr>
-            {open?.id === r.claim_id && <tr><td colSpan={7}>{open!.wait && <StillWaiting id={r.claim_id} onDone={(text) => { setOpen(null); setMsg({ text, cls: "ok" }); load(); }} />}<ClaimDetail key={r.claim_id + open!.edit} id={r.claim_id} edit={open!.edit} onChange={load} onClose={() => setOpen(null)}
+            {open?.id === r.claim_id && <tr><td colSpan={7}>{open!.wait && <StillWaiting id={r.claim_id} onDone={(text) => { setOpen(null); setMsg({ text, cls: "ok" }); load(); }} />}<ClaimDetail key={r.claim_id} id={r.claim_id} edit={open!.edit} onChange={load} onClose={() => setOpen(null)}
               onDone={(text) => { setOpen(null); setMsg({ text, cls: "ok" }); setTab(0); load(); }} /></td></tr>}</Fragment>))}
         </tbody>
       </table>

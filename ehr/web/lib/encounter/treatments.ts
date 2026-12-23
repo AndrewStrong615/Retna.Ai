@@ -8,7 +8,7 @@ export type Given = { treatment_id: string; encounter_id: string | null; code: s
   source: string; recorded_by_name?: string; filled_at?: string | null; removed_at?: string | null; removed_by_name?: string; removed_reason?: string | null; va?: string | null; iop?: number | null };
 
 const SURGERY = /^(6[5-8]\d{3}|0253T|0449T|0465T|0671T)$/, SIDES: Record<string, string[]> = { RT: ["OD"], LT: ["OS"], "50": ["OD", "OS"], E1: ["OS"], E2: ["OS"], E3: ["OD"], E4: ["OD"] };
-export const NEEDS_DRUG = ["67028", "68200", "67515", "67500", "67027", "0465T"];
+export const NEEDS_DRUG = ["67028", "68200", "67515", "67516", "67500", "67027", "0465T"];
 export const EYE_WORDS: Record<string, string> = { OD: "Right eye", OS: "Left eye", NA: "No eye recorded" };
 
 type Src = Pick<Note, "billing" | "treatments">;

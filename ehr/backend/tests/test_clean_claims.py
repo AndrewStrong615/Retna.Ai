@@ -1,12 +1,15 @@
 """Ordinary claims go by themselves (app/charges.py, migration 041): the clinic's prices, the injected drug as its own line, diagnosis codes from the CDC's list.
 A claim never goes out at $0 because nobody had a price, and never with a drug the chart does not name. Synthetic patients, stub clearinghouse, real PostgreSQL."""
 import datetime as dt
+import json
+import pathlib
 import random
+from concurrent.futures import ThreadPoolExecutor
 
 import psycopg
 import pytest
 
-from app import charges, coding, config, scribe, treatments, worker, x12
+from app import charges, coding, config, drug_words, scribe, treatments, worker, x12
 from tests.review_util import sign_confirming
 from tests.test_claim_corrections import body_of, correct, segments
 from tests.test_claim_outbox import claim_row
@@ -43,7 +46,7 @@ def price(env, h, k, v, who="admin", **body):
     return env["client"].put("/clinic/prices", headers=h[who], json={"code": k, "words": f"service {k}", "price": v, **body})
 
 
-def visit(c, h, drug, text=None, add=(), findings=None, billing=None):
+def visit(c, h, drug, text=None, add=(), findings=None, billing=None, separate=True, lot=None):
     """Sign an injection visit; `drug` = what the physician pressed for each injection (None: nobody said)."""
     eid, pid, note, body = new_visit(c, h, text or AMD.format("faricimab"), tech={"va_sc_od": "20/60", "iop_od": 17})
     for x in add:
@@ -52,7 +55,9 @@ def visit(c, h, drug, text=None, add=(), findings=None, billing=None):
     body["billing"].update(billing or {})
     drugs = drug if isinstance(drug, list) else [drug] * 9
     done = treatments.done([scribe.Code(**p) for p in body["billing"]["procedures"]])
-    body["treatments"] = [{"code": r["code"], "eye": r["eye"], "drug": d} for r, d in zip(done, drugs)]
+    if done and separate:
+        body["billing"]["visit_code"]["modifiers"] = ["25"]                                       # the exam was a piece of work of its own
+    body["treatments"] = [{"code": r["code"], "eye": r["eye"], "drug": d, "lot": lot} for r, d in zip(done, drugs)]
     r = sign_confirming(c, h["provider"], eid, body)
     assert r.status_code == 200, r.text
     return eid, pid, r.json()
@@ -68,7 +73,7 @@ def drug_lines(claim):
 
 def say(env, h, claim, who="biller", **body):
     box = env["client"].get(f"/claims/{claim['claim_id']}", headers=h[who]).json()["drugs"]
-    return env["client"].post(f"/claims/{claim['claim_id']}/drug", headers=h[who], json={"drug": box[0]["drug"], **({"single_dose": True} if "code" in body else {}), **body})
+    return env["client"].post(f"/claims/{claim['claim_id']}/drug", headers=h[who], json={"drug": box[0]["drug"], "given": box[0]["given"], **({"single_dose": True} if "code" in body else {}), **body})
 
 
 def one(env, h, claim):
@@ -81,7 +86,9 @@ def one(env, h, claim):
     ("aflibercept (Eylea)", ("J0178", 2)), ("Eylea", ("J0178", 2)), ("eylea 2 mg", ("J0178", 2)), ("Eylea 2mg/0.05mL", ("J0178", 2)), ("aflibercept 8 mg (Eylea HD)", ("J0177", 8)),
     ("Eylea HD", ("J0177", 8)), ("EYLEA-HD 8 mg", ("J0177", 8)), ("faricimab (Vabysmo)", ("J2777", 60)), ("faricimab", ("J2777", 60)), ("Vabysmo 6 mg", ("J2777", 60)),
     ("brolucizumab (Beovu)", ("J0179", 6)), ("pegcetacoplan (Syfovre)", ("J2781", 15)), ("avacincaptad pegol (Izervay)", ("J2782", 20)), ("dexamethasone implant (Ozurdex)", ("J7312", 7)),
-    ("fluocinolone implant (Iluvien)", ("J7313", 19)), ("fluocinolone implant (Yutiq)", ("J7314", 18)), ("ranibizumab (Byooviz)", ("Q5124", 5)), ("aflibercept (Pavblu)", ("Q5147", 2))])
+    ("fluocinolone implant (Iluvien)", ("J7313", 19)), ("fluocinolone implant (Yutiq)", ("J7314", 18)), ("ranibizumab (Byooviz)", ("Q5124", 5)), ("aflibercept (Pavblu)", ("Q5147", 2)),
+    ("Vabysmo 6.0 mg", ("J2777", 60)), ("faricimab-svoa", ("J2777", 60)), ("aflibercept-jbvf (Yesafili)", ("Q5155", 2)), ("Eylea HD 8 mg/0.07 mL", ("J0177", 8)), ("Vabysmo\u2122", ("J2777", 60)),
+    ("Syfovre 15 mg/0.1 mL", ("J2781", 15)), ("Ozurdex 0.7 mg", ("J7312", 7)), ("Vabysmo .05 cc", ("J2777", 60))])
 def test_a_named_single_dose_product_is_known(said, want):
     p = charges.product(said)
     assert (p[2], p[3]) == want
@@ -89,7 +96,8 @@ def test_a_named_single_dose_product_is_known(said, want):
 
 @pytest.mark.parametrize("said", ["aflibercept", "aflibercept 2 mg", "aflibercept 8 mg", "ranibizumab (Lucentis)", "Lucentis 0.3 mg", "ranibizumab (Cimerli)", "bevacizumab (Avastin)", "Eylea 8 mg", "Eylea HD 2 mg",
                                   "Eylea 1 mg", "Eylea 12 mg", "Eylea 0.2 mg", "half Eylea", "Eylea or Vabysmo", "not Eylea", "Eylea sample", "Vabysmo and Ozurdex", "dexamethasone", "dexamethasone implant",
-                                  "Vabysmo 3 mg", "Vabysmo x2", "triamcinolone (Kenalog)", "ranibizumab implant (Susvimo)", "Eyelea", "", None])
+                                  "Vabysmo 3 mg", "Vabysmo x2", "triamcinolone (Kenalog)", "ranibizumab implant (Susvimo)", "Eyelea", "", None,
+                                  "Vabysmo 0.025 mL", "Eylea 2 mg 0.1 mL", "Eylea 0.07 mL", "Syfovre 0.05 mL", "Ozurdex 0.05 mL", "Vabysmo?", "Vabysmo \u00bd", "Vabysmo 0.5 mL", "Eylea 2.05 mL", "\u0395ylea"])
 def test_anything_else_is_asked(said):
     assert charges.product(said) is None
 
@@ -307,7 +315,8 @@ def test_a_correction_keeps_the_drug_and_needs_no_second_yes_for_it(env, h, clin
     # the drug typed in a second time is refused; one the chart does not hold needs the physician's yes, units and all
     assert correct(env, h, r.json()["claim_id"], **body_of(claim, cpt_codes=plain + [code("J2777")])).status_code == 422
     r = correct(env, h, r.json()["claim_id"], **body_of(claim, cpt_codes=plain + [{**code("J9035"), "units": 5}]))
-    assert r.json()["waiting_for_confirmation"] == ["J9035 x5"] and r.json()["cpt_codes"][-2]["charge"] == 376.25
+    assert r.json()["waiting_for_confirmation"] == ["J9035 x5"] and r.json()["cpt_codes"][-1]["charge"] == 376.25
+    assert drug_lines(r.json()) == [] and "already names J9035" in r.json()["to_do"][0]["why"]                # two drugs for one injection: somebody has to look
     # without the injection there is no drug to bill
     r = correct(env, h, r.json()["claim_id"], **body_of(claim, cpt_codes=[x for x in plain if x["code"] != "67028"]))
     assert drug_lines(r.json()) == [] and r.json()["to_do"] == []
@@ -323,7 +332,9 @@ def test_a_claim_from_before_is_priced_once_and_sent_ones_keep_their_fee(env, h,
         conn.execute("ALTER TABLE billing_claims ENABLE TRIGGER USER")
     assert approve(env, h, cid).status_code == 409                                                          # not at $0, as it would have gone before
     assert [x["code"] for x in next(r for r in c.get("/claims", headers=h["biller"]).json() if r["claim_id"] == cid)["to_do"]] == ["92083"]
-    assert x12.line_charge({"code": "92012"}, {"92012": 110}) == 110 and x12.line_charge({"code": "92083"}, {}) == 0
+    assert x12.line_charge({"code": "92012"}, {"92012": 110}) == 110 and x12.line_charge({"code": "99024"}, {}) == 0
+    with pytest.raises(ValueError):
+        x12.line_charge({"code": "92083"}, {})                                                              # never at $0, an old claim neither
     with pytest.raises(ValueError):
         x12.line_charge({"code": "92083", "charge": None}, {"92083": 5})
 
@@ -384,3 +395,216 @@ def test_another_clinic_sees_and_changes_nothing(env, h, clinic):
         for stmt in ("UPDATE clinic_prices SET price = 1", "DELETE FROM clinic_prices"):
             with pytest.raises(psycopg.errors.InsufficientPrivilege), conn.transaction():
                 conn.execute(stmt)
+
+
+# ---------- what the note says about the drug ----------
+
+ASK = """Used a sample of Vabysmo.|Drug from specialty pharmacy.|Patient's own drug.|Vial was supplied by the pharmacy.|Patient brought her own Vabysmo from home.|She brought the drug with her.|Drug mailed to us by CVS Specialty.|Drug from Accredo.
+The company gave us this vial at no charge.|Vabysmo at no cost from Genentech.|Free Vabysmo from Genentech.|Complimentary dose from the manufacturer.|Given under the Genentech Patient Foundation.|Patient assistance program drug.|Starter dose from the rep.
+Drug rep gave us the vial.|Enrolled in the LUCERNE trial, masked injection.|Study injection given per protocol.|Part of a trial.|Expanded access drug.|Compassionate use.|White bagged.|Whitebagged drug.|Bagged drug from the payer pharmacy.|VA supplied drug.
+Drug was billed by the pharmacy.|Pharmacy-supplied drug.|Drug bought by patient.|Injection was stopped halfway because of pain.|Only 0.02 mL went in.|Only half was injected.|Half of it went in.|Needle came out early, most of the drug was lost.
+Drug leaked out onto the conjunctiva.|Most of the drug refluxed.|Syringe broke, only some drug delivered.|Injection could not be completed.|First syringe was dropped, a second one was used.|Threw away the rest.|Injected 3 mg.|Gave 0.03 mL.
+Replaced by the manufacturer.|Credit from Genentech for the bad syringe.|We attempted, but no drug entered the eye.|Injection abandoned.|Injection was cancelled.|Actually we used Eylea instead.|Patient declined the injection after prep.
+No Vabysmo was given.|The full dose was not given.|The rep left it for us.|Her insurance pharmacy sent it.|Vabysmo donated by a colleague.|Used her Vabysmo, the clinic did not buy it.|Vabysmo injected, about 3 units short.|Injected Vabysmo x2.""".replace("\n", "|").split("|")
+FINE = """Tolerated well without complication.|Lot number recorded.|Vabysmo lot B1234A5.|Needle discarded in sharps.|Speculum and needle discarded.|No drug wasted.|No wastage.|Entire contents used, no waste.|Remaining overfill discarded.|Not a sample.|Patient given samples of artificial tears.
+Gave samples of preservative-free tears.|Refresh samples given.|Betadine prep, lid speculum, 4 mm from limbus.|Subconjunctival lidocaine given.|Injection number 12.|Benefits verified, authorization on file.|Temporal quadrant, 30 gauge needle.|Slight reflux of vitreous.
+Sent by Dr. Jones for wet AMD.|Patient was brought in by her daughter.|OCT was provided by the referring office.|A vitreous sample was not needed.|Injected Vabysmo 6 mg in 0.05 mL, 3.5 mm posterior to the limbus.|The right eye was switched from Avastin to Vabysmo and injected today.
+Avastin failed.|Prescription sent to her pharmacy.|Rest of the exam is normal.|Discharge instructions given.|Macula free of fluid.|Consent signed after risks, benefits and alternatives were discussed.|Return in 8 weeks for another injection.|She is here for her Vabysmo injection, last one 6 weeks ago.
+Eylea #4 today.|Third loading dose given.|Single-dose vial, prefilled syringe.|Injected without difficulty, optic nerve perfused, patient counts fingers.""".replace("\n", "|").split("|")
+
+
+def test_a_note_that_may_speak_of_a_sample_or_half_a_dose_is_asked_about():
+    """Billing a drug nobody paid for is a false claim, so only known harmless words let a drug go by itself."""
+    doubt = lambda x: drug_words.doubt([x], ("6 mg", "0.05 ml"))          # noqa: E731
+    assert [x for x in ASK if not doubt(x)] == []
+    assert [x for x in FINE if doubt(x)] == []
+    assert drug_words.doubt([{"plan_text": "Return.", "notes": ["Fine.", {"x": "Used a sample."}]}]) == "Used a sample."
+
+
+def test_ordinary_whole_visits_raise_no_doubt():
+    """The 38 correct visits of whole_visits.json: what is asked about needlessly there costs a biller's press at every clinic."""
+    asked = {v["name"]: d for v in json.loads((pathlib.Path(__file__).parent / "whole_visits.json").read_text()) if (d := drug_words.doubt([v["say"]], ("2 mg", "6 mg", "0.05 ml", "1.25 mg")))}
+    assert asked == {}
+
+
+def test_a_lot_number_that_says_sample_is_asked_about(env, h, clinic):
+    s = visit(clinic, h, "Vabysmo", lot="SAMPLE A123")[2]
+    assert drug_lines(s["claim"]) == [] and "SAMPLE A123" in s["claim"]["to_do"][0]["why"]
+
+
+def test_an_amendment_about_the_drug_reaches_the_biller(env, h, clinic):
+    def amend(eid, text):
+        assert clinic.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": text}).status_code in (200, 201)
+        return [t["title"] for t in clinic.get("/tasks", headers=h["biller"]).json() if t["encounter_id"] == eid and "has since written" in t["title"]]
+    eid, _, s = visit(clinic, h, "Vabysmo")
+    assert s["claim"]["clearinghouse_status"] == "pending" and amend(eid, "Glaucoma is moderate, not severe.") == []
+    assert len(amend(eid, "The Vabysmo was a free sample.")) == 1                                              # approved: a person has to correct it
+    eid, _, s = visit(clinic, h, "Vabysmo", add=["92083"])                                                     # waits for a price
+    assert drug_lines(s["claim"]) and amend(eid, "The Vabysmo was a free sample.") == []
+    assert drug_lines(one(env, h, s["claim"])) == [] and "free sample" in one(env, h, s["claim"])["to_do"][-1]["why"]
+
+
+# ---------- an answer is never forgotten, an eye never mixed up ----------
+
+BOTH = {"procedures": [code("67028", ["50"])], "icd10_codes": [{"code": "H35.3231", "description": "", "eye": "OU"}]}
+
+
+def given(c, h, pid, **want):
+    return [t for t in c.get(f"/patients/{pid}", headers=h["technician"]).json()["treatments"] if all(t[k] == v for k, v in want.items())]
+
+
+def services(claim):
+    return [{k: x[k] for k in ("code", "description", "modifiers")} for x in claim["cpt_codes"] if "drug" not in x]
+
+
+def off(c, h, t, why="mistake"):
+    assert c.post(f"/treatments/{t['treatment_id']}/remove", headers=h["provider"], json={"reason": why}).status_code == 200
+
+
+def test_not_billed_never_becomes_a_bill_because_the_chart_changed(env, h, clinic):
+    _, pid, s = visit(clinic, h, "Vabysmo", billing=BOTH, add=["92083"])
+    assert say(env, h, s["claim"], not_billed="two samples from the company").json()["to_do"][0]["kind"] == "price"
+    off(clinic, h, given(clinic, h, pid, eye="OS")[0], "only the right eye")
+    for k in (50, 51):                                                                                         # and it stays a question however often it is looked at
+        now = one(env, h, s["claim"])
+        assert drug_lines(now) == [] and [x["kind"] for x in now["to_do"] if x["kind"] == "drug"] == ["drug", "drug"]
+        price(env, h, "92083", k)
+
+
+def test_a_drug_filled_in_later_does_not_undo_the_answer_about_the_other_eye(env, h, clinic):
+    _, pid, s = visit(clinic, h, ["Vabysmo", None], billing=BOTH)
+    od = next(d for d in one(env, h, s["claim"])["drugs"] if d["given"])
+    assert clinic.post(f"/claims/{s['claim']['claim_id']}/drug", headers=h["biller"], json={"drug": od["drug"], "given": "Vabysmo", "not_billed": "a sample"}).status_code == 200
+    t = given(clinic, h, pid, drug=None)[0]
+    assert clinic.post(f"/treatments/{t['treatment_id']}/fill", headers=h["technician"], json={"drug": "Vabysmo"}).status_code == 200
+    now = one(env, h, s["claim"])
+    assert drug_lines(now) == [] and "answered before" in now["to_do"][0]["why"]
+
+
+def test_the_answer_outlives_a_code_taken_off_and_put_back(env, h, clinic):
+    _, _, s = visit(clinic, h, "Vabysmo", add=["92083"])
+    claim = s["claim"]
+    say(env, h, claim, not_billed="a sample")
+    r = correct(env, h, claim["claim_id"], **body_of(claim, cpt_codes=[x for x in services(claim) if x["code"] != "67028"])).json()
+    r = correct(env, h, r["claim_id"], **body_of(claim, cpt_codes=services(claim))).json()
+    assert drug_lines(r) == [] and "answered before" in r["to_do"][-1]["why"]
+
+
+def test_the_drug_follows_the_eye_that_is_billed(env, h, clinic):
+    _, _, s = visit(clinic, h, "Vabysmo", billing=BOTH, add=["92083"])
+    claim = s["claim"]
+    assert drug_lines(claim) == [("J2777", 120, ["JZ"], 4620.0)]
+    right = [x if x["code"] != "67028" else {**x, "modifiers": ["RT"]} for x in services(claim)]
+    r = correct(env, h, claim["claim_id"], **body_of(claim, cpt_codes=right)).json()
+    assert drug_lines(r) == [("J2777", 60, ["JZ"], 2310.0)] and "left eye, which this claim does not bill" in r["to_do"][-1]["why"]
+    left = one(env, h, r)["drugs"][-1]
+    assert clinic.post(f"/claims/{r['claim_id']}/drug", headers=h["biller"], json={"drug": left["drug"], "given": "Vabysmo", "code": "J2777", "units": 60, "single_dose": True}).status_code == 409
+    assert clinic.post(f"/claims/{r['claim_id']}/drug", headers=h["biller"], json={"drug": left["drug"], "given": "Vabysmo", "not_billed": "the left eye was not injected"}).status_code == 200
+
+
+def test_an_injection_on_the_claim_and_not_on_the_chart_is_asked_about(env, h, clinic):
+    eid, pid, s = visit(clinic, h, "aflibercept (Eylea)", add=["92083"])
+    off(clinic, h, given(clinic, h, pid)[0], "it was Vabysmo")
+    now = one(env, h, s["claim"])
+    assert drug_lines(now) == [] and "not on the patient's chart" in now["to_do"][-1]["why"]
+    today = now["date_of_service"]
+    r = clinic.post(f"/patients/{pid}/treatments", headers=h["provider"], json={"name": "Intravitreal injection", "eye": "OD", "done_on": str(today), "drug": "Vabysmo"})
+    assert r.status_code == 201 and drug_lines(one(env, h, s["claim"])) == [("J2777", 60, ["JZ"], 2310.0)]        # entered again: the claim takes it
+    off(clinic, h, r.json()[0])
+    assert drug_lines(one(env, h, s["claim"])) == []
+
+
+def test_a_drug_already_on_the_claim_is_not_billed_twice(env, h, clinic):
+    s = visit(clinic, h, "Vabysmo", add=["J2777"])[2]
+    assert drug_lines(s["claim"]) == [] and "already names J2777" in s["claim"]["to_do"][-1]["why"]
+    assert say(env, h, s["claim"], code="J2777", units=60).status_code == 409
+
+
+def test_the_answer_is_about_the_drug_that_was_shown(env, h, clinic):
+    _, pid, s = visit(clinic, h, None, add=["92083"])
+    box = one(env, h, s["claim"])["drugs"][0]
+    clinic.post(f"/treatments/{given(clinic, h, pid)[0]['treatment_id']}/fill", headers=h["technician"], json={"drug": "Lucentis"})
+    r = clinic.post(f"/claims/{s['claim']['claim_id']}/drug", headers=h["biller"], json={"drug": box["drug"], "given": box["given"], "not_billed": "nobody knows which"})
+    assert r.status_code == 409 and "changed" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("drug, answer, status", [
+    ("bevacizumab (Avastin)", {"code": "J9035", "units": 1250}, 422), ("Zirabev", {"code": "Q5118", "units": 1}, 200), ("Avastn", {"code": "J9035", "units": 1}, 200), ("Vabsymo", {"code": "J2777", "units": 60}, 200),
+    ("ranibizumab (Lucentis)", {"code": "J2778", "units": 5}, 200), ("ranibizumab (Lucentis)", {"code": "J2778", "units": 5, "wasted": 1}, 422), ("Lucentis", {"code": "J9035", "units": 1}, 422)])
+def test_units_nobody_can_use_up_and_other_molecules_are_refused(env, h, clinic, drug, answer, status):
+    r = say(env, h, visit(clinic, h, drug)[2]["claim"], **answer)
+    assert r.status_code == status, r.text
+
+
+# ---------- prices, once more ----------
+
+def test_a_corrected_price_says_which_waiting_visits_keep_the_old_one(env, h):
+    c = env["client"]
+    price(env, h, "92132", 6450)
+    _, _, s = visit(c, h, None, "Cornea clear OU. Assessment: dry eye OU. Plan: return 1 year.", add=["92132"])
+    with psycopg.connect(env["owner"]) as conn:
+        conn.execute("ALTER TABLE encounters DISABLE TRIGGER USER")
+        conn.execute("UPDATE encounters SET date_of_service = date_of_service - 3 WHERE encounter_id = %s", (s["claim"]["encounter_id"],))
+        conn.execute("ALTER TABLE encounters ENABLE TRIGGER USER")
+        day = conn.execute("SELECT date_of_service FROM encounters WHERE encounter_id = %s", (s["claim"]["encounter_id"],)).fetchone()[0]
+    r = price(env, h, "92132", 64.5).json()
+    assert (r["claims"], r["kept"], r["kept_from"]) == (0, 1, str(day)), r
+    r = price(env, h, "92132", 64.5, effective_from=str(day)).json()
+    assert (r["claims"], r["kept"]) == (1, 0) and one(env, h, s["claim"])["cpt_codes"][-1]["charge"] == 64.5
+
+
+def test_the_task_for_a_price_ends_when_nobody_needs_it(env, h, clinic):
+    asked = lambda: [t for t in clinic.get("/tasks", headers=h["admin"]).json() if t["title"] == "Enter a price for J2779"]   # noqa: E731
+    claim = visit(clinic, h, "Lucentis")[2]["claim"]
+    assert say(env, h, claim, code="J2779", units=5).json()["to_do"][0]["code"] == "J2779" and len(asked()) == 1            # a slip: the port implant's code
+    assert say(env, h, claim, code="J2778", units=5).json()["to_do"] == [] and asked() == []
+
+
+def test_visits_signed_at_once_ask_for_a_price_once(env, h):
+    c, ready = env["client"], []
+    for _ in range(4):
+        eid, _, _, body = new_visit(c, h, "Cornea clear OU. Assessment: dry eye OU. Plan: return 1 year.")
+        body["billing"]["diagnostics"].append(code("92025"))
+        ready.append((eid, body))
+    with ThreadPoolExecutor(4) as ex:
+        assert [r.status_code for r in ex.map(lambda x: sign_confirming(c, h["provider"], *x), ready)] == [200] * 4
+    assert len([t for t in c.get("/tasks", headers=h["admin"]).json() if t["title"] == "Enter a price for 92025"]) == 1
+
+
+def test_one_line_for_both_eyes_is_charged_for_both(env, h, clinic):
+    price(env, h, "67028", 200)
+    two, single = visit(clinic, h, "Vabysmo", billing=BOTH)[2]["claim"], visit(clinic, h, "Vabysmo")[2]["claim"]
+    charge = lambda x: next(l["charge"] for l in x["cpt_codes"] if l["code"] == "67028")   # noqa: E731, E741
+    assert (charge(two), charge(single)) == (400.0, 200.0)
+
+
+def test_an_old_claim_without_a_price_is_not_sent_again_at_zero(env, h):
+    c = env["client"]
+    claim = visit(c, h, None, "Cornea clear OU. Assessment: dry eye OU. Plan: return 1 year.", add=["92083"])[2]["claim"]
+    with psycopg.connect(env["owner"]) as conn:
+        conn.execute("ALTER TABLE billing_claims DISABLE TRIGGER USER")
+        conn.execute("UPDATE billing_claims SET to_do = '[]', clearinghouse_status = 'rejected', submitted_at = now(), last_attempt_at = now(), cpt_codes = (SELECT jsonb_agg(l - 'charge') FROM "
+                     "jsonb_array_elements(cpt_codes) l) WHERE claim_id = %s", (claim["claim_id"],))
+        conn.execute("ALTER TABLE billing_claims ENABLE TRIGGER USER")
+    r = c.post(f"/claims/{claim['claim_id']}/resubmit", headers=h["biller"])
+    assert r.status_code == 409 and "no price for 92083" in r.json()["detail"] and one(env, h, claim)["self_pay"]["no_fee"] == ["92083"]
+
+
+# ---------- an exam on the day of a procedure ----------
+
+def test_an_exam_beside_an_injection_waits_until_somebody_says_it_was_separate(env, h, clinic, tmp_path):
+    claim = visit(clinic, h, "Vabysmo", separate=False)[2]["claim"]
+    assert claim["clearinghouse_status"] == "review" and any("modifier 25" in x for x in claim["review_reasons"])
+    assert clinic.post(f"/claims/{claim['claim_id']}/exam-separate", headers=h["provider"]).status_code == 403
+    r = clinic.post(f"/claims/{claim['claim_id']}/exam-separate", headers=h["biller"])
+    assert r.status_code == 200 and r.json()["cpt_codes"][0]["modifiers"] == ["25"] and r.json()["total_charges"] == claim["total_charges"], r.text
+    assert clinic.post(f"/claims/{claim['claim_id']}/exam-separate", headers=h["biller"]).status_code == 409
+    assert approve(env, h, claim["claim_id"]).status_code == 200                                               # no second yes from the physician for it
+    assert worker.process(claim["clinic_id"], claim["claim_id"], CountingHouse(tmp_path)) == "accepted"
+    assert any(x[0] == "SV1" and x[1].endswith(":25") for x in segments(tmp_path, claim["claim_id"]))
+    assert visit(clinic, h, "Vabysmo")[2]["claim"]["clearinghouse_status"] == "pending"                         # signed with it: goes by itself
+
+
+def test_general_diagnoses_do_not_hold_an_eye_claim():
+    for c in ("E78.5", "Z79.01", "I48.91", "L40.9", "Z87.891"):
+        assert scribe.claim_warnings(scribe.Billing(visit_code=code("92012"), procedures=[], diagnostics=[], ncci_flags=[], icd10_codes=[{"code": c, "description": "", "eye": "NA"}]), dt.date(2026, 12, 1)) == [], c

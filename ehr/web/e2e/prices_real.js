@@ -98,7 +98,8 @@ async function apiLogin(email) {
     await boss.screenshot({ path: `${SHOTS}/prices_2_list.png`, fullPage: true });
     await form.locator('button:has-text("Save")').click();
     await boss.locator('text=/, [1-9][0-9]* ready to approve/').waitFor(); await boss.locator('text=J2777: $38.50').waitFor();
-    check(await boss.locator('.callout').count() === 0, 'nothing waits for a price any more');
+    await boss.locator('.callout button:has-text("J2777")').waitFor({ state: 'detached' });
+    check(true, 'the page says so at once when a price is there');
 
     await page.goto(WEB + '/claims');
     await row(avastin).locator('button:has-text("Drug…")').click();
@@ -115,6 +116,8 @@ async function apiLogin(email) {
     await box.locator('text=not billed: sent by a specialty pharmacy').waitFor();
     await page.waitForFunction((n) => { const r = [...document.querySelectorAll('tr')].find((x) => x.textContent.includes(n)); return [...(r?.querySelectorAll('button') ?? [])].find((b) => b.textContent === 'Approve and submit')?.disabled === false; }, avastin.last);
     check(true, 'the answer opens the way to approval');
+    for (const v of [vabysmo, avastin]) { await row(v).locator('button:has-text("add 25")').click(); await row(v).locator('text=92012-25').waitFor(); }
+    check(await page.locator('button:has-text("add 25")').count() === 0, 'one press says that the exam beside the injection was separate work');
     for (const v of [field, vabysmo, avastin]) { await send(v).click(); await send(v).waitFor({ state: 'detached' }); }
     for (let i = 0; i < 6 && [plain, field, vabysmo, avastin].some((v) => v.claim().clearinghouse_status !== 'accepted'); i++) work();
     check([plain, field, vabysmo, avastin].every((v) => v.claim().clearinghouse_status === 'accepted'), 'all four were accepted by the stub clearinghouse');

@@ -218,7 +218,7 @@ def _self_pay(conn, claim, versions) -> dict | None:
     # may have arrived, and nobody decided it: a person must ask first, or the insurer pays as well. Rejected too: "duplicate" means an earlier try arrived
     unsure = any(_went_out(v) for v in versions)
     return {"unsure": unsure, "charges": claim["total_charges"], "discount": off, "open": charges.open_questions(claim),
-            "no_fee": [c["code"] for c in claim["cpt_codes"] if c.get("charge", 0) is None],
+            "no_fee": [c["code"] for c in claim["cpt_codes"] if c.get("charge", 0) is None] or charges.unpriced(claim, claim["date_of_service"]),
             "amount": ((claim["total_charges"] or Decimal(0)) * (100 - off) / 100).quantize(Decimal("0.01"), ROUND_HALF_UP),
             "insurer": conn.execute("SELECT coalesce(payer_key(insurance_payer_id), 'member ' || nullif(btrim(insurance_member_id), '')) AS x FROM patients WHERE patient_id = %s", (claim["patient_id"],)).fetchone()["x"]}
 
@@ -237,6 +237,21 @@ class CorrectIn(BaseModel):
     send_to: str | None = Field(None, max_length=80)   # which insurer; needed when the chart's changed since the claim was sent
     member_id: str | None = Field(None, max_length=80)   # only for an insurer that is no longer on the chart
     not_on_file: bool = False   # "I checked: neither the clearinghouse nor the payer has the claim this one replaces"
+
+
+@app.post("/claims/{claim_id}/exam-separate")
+def exam_separate(claim_id: UUID, user=Depends(auth.require_role("biller", "admin")), conn=conn_for):
+    """Modifier 25 on the visit code: the biller read in the note that the exam was more than the check before the procedure. Never set by itself."""
+    c = charges.refresh(conn, claim_id)
+    if not c or c["frequency_code"] == "8":
+        raise HTTPException(409, "only a claim that waits for review can be changed here; correct it instead")
+    visits = coding.resource(c["dos"])["visit_codes"]
+    lines = [{**x, "modifiers": x["modifiers"] + ["25"]} if x["code"] in visits and x["code"] != "99024" and "25" not in x["modifiers"] else x for x in c["cpt_codes"]]
+    if lines == c["cpt_codes"]:
+        raise HTTPException(409, "there is no visit code on this claim that lacks modifier 25")
+    audit.event(conn, "AMEND", "billing_claims", claim_id, {"modifier": "25"})
+    return conn.execute("UPDATE billing_claims SET cpt_codes = %s, modifiers = %s WHERE claim_id = %s RETURNING *",
+                        (Jsonb(lines), Jsonb(sorted({m for x in lines for m in x["modifiers"]})), claim_id)).fetchone()
 
 
 @app.post("/claims/{claim_id}/correct", status_code=201)

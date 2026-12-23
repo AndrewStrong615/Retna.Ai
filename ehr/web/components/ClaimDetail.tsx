@@ -59,8 +59,8 @@ function Drug({ id, d, onSaved }: { id: string; d: any; onSaved: () => Promise<v
   const eye = ({ OD: ", right eye", OS: ", left eye", OU: ", both eyes" } as Record<string, string>)[d.eye] ?? "";
   const save = async (e: React.FormEvent, body: any) => {
     e.preventDefault(); setBusy(true); setErr("");
-    try { await api(`/claims/${id}/drug`, { body: { drug: d.drug, ...body } }); await onSaved(); setEdit(false); }
-    catch (x) { setErr(errText(x)); }
+    try { await api(`/claims/${id}/drug`, { body: { drug: d.drug, given: d.given, ...body } }); await onSaved(); setEdit(false); }
+    catch (x) { setErr(errText(x)); if ((x as any)?.status === 409) await onSaved(); }   // the chart changed: show what it says now
     setBusy(false);
   };
   return (
@@ -69,7 +69,7 @@ function Drug({ id, d, onSaved }: { id: string; d: any; onSaved: () => Promise<v
         {!edit && <> · {d.not_billed ? `not billed: ${d.not_billed}` : <span className="mono">{codeText({ cpt_codes: d.lines })}</span>} <button type="button" className="mini" onClick={() => setEdit(true)}>Change</button></>}</div>
       {edit && <>
         {d.why && <div className="warn">{d.why[0].toUpperCase() + d.why.slice(1)}.</div>}
-        {d.given && <form className="row" onSubmit={(e) => save(e, { code: f.code.trim().toUpperCase(), units: Number(f.units), wasted: Number(f.wasted), single_dose: f.single_dose })}>
+        {d.given && !d.amiss && <form className="row" onSubmit={(e) => save(e, { code: f.code.trim().toUpperCase(), units: Number(f.units), wasted: Number(f.wasted), single_dose: f.single_dose })}>
           <label style={{ width: 110 }}>Drug code<input required pattern="[A-Za-z][0-9]{4}" title="A letter and four digits, such as J9035" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} /></label>
           <label style={{ width: 110 }}>Units given<input type="number" required min={1} max={9999} step={1} value={f.units} onChange={(e) => setF({ ...f, units: e.target.value })} /></label>
           <label style={{ width: 130 }}>Units thrown away<input type="number" required min={0} max={9999} step={1} value={f.wasted} onChange={(e) => setF({ ...f, wasted: e.target.value })} /></label>
