@@ -9,6 +9,11 @@ import { carry, changedSince, claimCodes, madeUnder, reworded, saidSince } from 
 
 let n = 0;
 const check = (ok, msg) => { if (!ok) { console.error('FAILED: ' + msg); process.exit(1); } n++; console.log('ok  ' + msg); };
+// Which visit screen a build opens (lib/encounter/flag.ts): the new one unless the build asks for the old one.
+for (const [set, want] of [[undefined, true], ['', true], ['1', true], ['0', false]]) {
+  if (set === undefined) delete process.env.NEXT_PUBLIC_ENCOUNTER_WORKSPACE; else process.env.NEXT_PUBLIC_ENCOUNTER_WORKSPACE = set;
+  check((await import(`../lib/encounter/flag.ts?${set}`)).WORKSPACE_ENABLED === want, `visit screen of a build with the variable ${set === undefined ? 'unset' : `"${set}"`}: ${want ? 'new' : 'old'}`);
+}
 const billing = (icd = [{ code: 'H25.13', description: 'Age-related nuclear cataract, bilateral', eye: 'OU' }], procedures = []) =>
   ({ visit_code: { code: '92014', description: 'Eye exam, established', modifiers: [] }, procedures, diagnostics: [], icd10_codes: icd, ncci_flags: [] });
 const note = (b = billing(), problems = [], assessment = 'cataract OU') => ({ sent_to_llm: '', model: 'mock', draft_version: 1, simulated: true, findings: { assessment_text: assessment, plan_text: 'return 1 year' },

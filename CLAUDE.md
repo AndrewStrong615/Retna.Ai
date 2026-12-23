@@ -676,7 +676,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   questions; same list and same save as the page (`useReads`, handed over through `openReads`). "These are my reads" takes the words that stand there in full beside a loaded picture; words that need a
   press of their own (exam findings always, unsure eye) are buttons, and Sign saves the ones pressed and says how many (`chosenReads`; one refused = nothing is signed). Tried and taken out: exam
   findings counted as reads, and one button for all of them. "Macula flat" was stored for a scan just described as worse, and no list of scan words was ever complete. A scan of both eyes without
-  certain words is read on the page. The list is frozen at opening: words or pictures that change meanwhile are not taken. A medication list that comes late (over 0.3 s) ignores presses for 0.7 s.
+  certain words is read on the page. The list is frozen at opening: words or pictures that change meanwhile are not taken. So the window waits for the scans
+  and the words of the newest note first (`scansHere`, <= 4 s, together with the medication list): opened right after the note was made it said "Nothing was said about this scan" for good. A medication list that comes late (over 0.3 s) ignores presses for 0.7 s.
   Above the drug buttons stands the sentence that names the drug (`treatments.drug_quotes`); its `eyes` / `given` / `past` only SORT the buttons, never hide or choose. Every stop
   keeps a press of its own: one button for all drops "the plan stops today" was built three times with ever stricter text rules and broken three times ("Stop timolol 0.25%" took the 0.5% off
   too; "all changes begin next Monday" in the assessment). Do not bring it back. A signature that is waiting for reads is over as soon as anything else is pressed or the window is closed. A due follow-up nobody ticked is one line with its date and one button.
@@ -709,7 +710,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   Visit page (2026-12-22, `components/encounter/`, DESIGN.md): before a note the middle holds the last visit, treatments and scans, afterwards the note; each fact stands on the page
   once. `EncounterImaging` keeps ONE place in the tree (never remounted by a draft or by signing). Problem names are shown whole (cutting at the comma lost the eye and the stage).
   Which visit screen (2026-12-22): `/visit` has two, the new workspace and the old page (`app/visit/legacy.tsx`). `DEFAULT` in `web/lib/encounter/flag.ts` says which one a normal build
-  opens: still the OLD one, until andrew says yes to the switch ("The switch" in ENCOUNTER_WORKSPACE.md). Every GitHub group builds the new screen, "old visit screen" the old one; a browser script
+  opens: the NEW one since andrew's yes of 2026-12-22 ("The switch" in ENCOUNTER_WORKSPACE.md; the old one is one press away). Every GitHub group builds the new screen, "old visit screen" the old one; a browser script
   that opens a visit works on both through `e2e/visit.js`. Scans are added on the technician's page ("Add scans" on the visit opens it), not on the visit itself.
   Words dictated after the note was made were signed over in silence on both screens; now they hold the signature until the note is made again or they are left out (`model.saidSince`), and leaving asks.
   Leaving a page with something unsaved: register the question with `keys.askBeforeLeaving(() => question or "")`; it is then asked once by every way out (links, J / K, search, sign out, closing). Never add a `beforeunload` handler
@@ -758,7 +759,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   open?" should test for 'queued'/'in-progress', not for "not signed". `components/CancelVisit.tsx`, `tests/test_cancelled_visits.py`.
   GitHub checks (2026-12-22): `ehr-ci.yml` runs the real-stack browser scripts in groups side by side (its `matrix`), each with its own database; a new `web/e2e/*.js` must be
   named in a group (the web job fails otherwise). Backend: `run_tests.sh` deals the test files over the servers in `EHR_TEST_ADMIN_URLS`; locally the same script, or plain `pytest`. A newer push cancels the
-  older run of the same pull request. The physician workspace and listening mode are switched on only in those test builds.
+  older run of the same pull request. Listening mode is switched on only in those test builds.
   Worker role (migration 009, PR 68 review): the worker connects as `ehr_worker` (`WORKER_DATABASE_URL`), the only role
   that may call `claim_jobs_due` (revoked from `ehr_app`); column grants only, RLS-bound like the API.
   PR 65 review (2026-12-10, migration 006): everything of a signed visit locked in the DB (findings incl. INSERT, Rx,

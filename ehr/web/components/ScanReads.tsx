@@ -16,7 +16,7 @@ import "./scans.css";
 export type Scans = { encounter_id: string; transcript: string; note: number; mine: boolean; status: string; patient_id: string; date_of_service: string; treated: string[]; studies: ScanWords[] };
 export const SCANS_CHANGED = "aetheris:scans";   // unreadScans has a new count: heard by components/encounter/ScanHint.tsx
 /** p, or an error marked `late` after ms: a request nobody answers must not lock the page. */
-const within = (ms: number, p: Promise<any>): Promise<any> => Promise.race([p, new Promise((_, no) => setTimeout(() => no(Object.assign(new Error("no answer"), { late: true })), ms))]);
+const within = (ms: number, p: Promise<any>): Promise<any> => Promise.race([p, new Promise((_, no) => setTimeout(() => no(Object.assign(new Error("the server did not answer"), { late: true })), ms))]);
 export const getScanWords = (encounterId: string) => api<Scans>(`/encounters/${encounterId}/scan-words`);
 const stored = (s: any) => s.instances.filter((i: any) => i.status === "stored");
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
@@ -34,6 +34,13 @@ const done = new Map<string, number>();          // saved here, for this set of 
 let saving = false;
 export const unreadScans = new Map<string, number>();       // visit -> its scans nobody has read, for the signing window
 export const openReads = new Map<string, ReadsProps>();     // visit -> what the page's list of unread scans was drawn from, for the same window (encounter/SignScans.tsx)
+export const loadingScans = new Set<string>();              // visits whose scans or dictated words are on their way to the page (encounter/Imaging.tsx)
+export const unknownScans = new Set<string>();              // visits of which the page does not know yet whether a scan is unread
+/** The page has its scans with the words of the newest note, or did not get them in time: the signing window draws its list once, so it waits for this. */
+export const scansHere = (id: string, ms = 4000) => new Promise<void>((ok) => {
+  const end = () => { clearTimeout(slow); window.removeEventListener(SCANS_CHANGED, look); ok(); }, look = () => { if (!loadingScans.has(id)) end(); }, slow = setTimeout(end, ms);
+  window.addEventListener(SCANS_CHANGED, look); look();
+});
 export const readHere = (id: string) => done.has(id);
 /** The words pressed by hand in the signing window and not saved yet: Sign, which says how many, saves them first (encounter/Actions.tsx). save: "" = all of them are on file, else why not; `still` = is that press still valid? */
 export const chosenReads = { n: 0, save: async (still: () => boolean): Promise<string> => "" };
@@ -63,8 +70,9 @@ export function useScanWords(encounterId: string, on: boolean, again?: unknown) 
   key.current = again;
   const load = async () => {
     if (!on) return;
+    setErr("");       // what is being fetched now has not failed: the signing window waits for it
     const mine = ++seq.current, at = key.current;
-    try { const x = await getScanWords(encounterId); if (mine === seq.current) { setW(x); setGot(at); setErr(""); unreadScans.set(encounterId, x.studies.length); window.dispatchEvent(new Event(SCANS_CHANGED)); } }
+    try { const x = await within(20000, getScanWords(encounterId)); if (mine === seq.current) { setW(x); setGot(at); setErr(""); unreadScans.set(encounterId, x.studies.length); window.dispatchEvent(new Event(SCANS_CHANGED)); } }
     catch (x) { if (mine === seq.current) setErr(errText(x)); }
   };
   useEffect(() => { void load(); return () => { seq.current++; }; }, [encounterId, on, again]);   // eslint-disable-line react-hooks/exhaustive-deps

@@ -1,7 +1,7 @@
 # Physician encounter workspace (production integration, step 1)
 
 The merged preview (`ehr/prototypes/physician-encounter/`, PR 74) brought into the real Next.js app, on real data, behind a flag.
-The classic visit screen is still the default (see "The switch"). Nothing here decides anything clinical: review items, laterality, coding, alerts and
+It is the default visit screen since 2026-12-22 (see "The switch"); the classic one is one press away. Nothing here decides anything clinical: review items, laterality, coding, alerts and
 signing are the server's (`/process`, `/sign`); the browser arranges them.
 
 ## Turn it on (and off)
@@ -9,17 +9,17 @@ signing are the server's (`/process`, `/sign`); the browser arranges them.
 | | |
 |---|---|
 | Choose | build with `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1` (this workspace) or `=0` (the classic screen; so is any value but `1`); Next inlines it at build time (`next build` or `next dev`) |
-| Default | unset = `DEFAULT` in `lib/encounter/flag.ts`, today `"0"`. `/visit?id=...&view=workspace` does NOT turn it on in a classic build |
+| Default | unset = `DEFAULT` in `lib/encounter/flag.ts`: `"1"`, this workspace. `/visit?id=...&view=workspace` does NOT turn it on in a classic build |
 | Fall back | with the workspace on, "Use the old visit screen" at the foot of a visit (`&view=classic`) opens the classic screen, and "Use the new visit screen" at its top leads back |
 | Route | the same `/visit?id=<encounter>`; auth, roles, sessions and RLS are untouched (same `api()` client, no new endpoints) |
 
 Files: `app/visit/page.tsx` (switch), `app/visit/legacy.tsx` (the old page, moved with `git mv`, unchanged),
 `components/encounter/*` (UI + `encounter.css`, all scoped under `.ws`), `lib/encounter/*` (flag, types/helpers, adapter, `useEncounter`).
 
-## The switch (prepared 2026-12-22; made only with andrew's yes)
+## The switch (made 2026-12-22 with andrew's yes)
 
-1. `lib/encounter/flag.ts`: `DEFAULT` `"0"` -> `"1"`. Nothing else in the app changes. To go back: `"0"` again, or build with `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=0`.
-2. Say so in the table above, in `CLAUDE.md` and in the comment of `.github/workflows/pages.yml`. No test or workflow changes: every CI build names its screen, and both screens are tested.
+1. Done: `lib/encounter/flag.ts` `DEFAULT` `"0"` -> `"1"`. Nothing else in the app changed. To go back: `"0"` again, or build with `NEXT_PUBLIC_ENCOUNTER_WORKSPACE=0`.
+2. Both screens are tested. The CI group "workspace" names no screen, so it tests what a normal build opens; every other group names its screen.
 3. The classic screen stays one press away for one cycle. Then remove `app/visit/legacy.tsx`, the flag, the CI group "old visit screen" and the classic branches of the scripts that use `e2e/visit.js`.
 
 What the classic screen does that the new one does differently:
