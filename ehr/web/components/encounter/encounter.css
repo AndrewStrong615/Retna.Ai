@@ -497,6 +497,6 @@
 .ws .eyecard b.overv .v { color: #8a4b00; }
 .ws .eyecard .goal { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 8px 0 0; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; } .ws .eyecard .goal .over { color: #8a4b00; font-weight: 650; }
 .ws .eyecard .goal form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex-basis: 100%; } .ws .eyecard .goal input { width: 52px; }
-.ws .eyecard .goal button, .ws .goalwords button { font-size: 12.5px; padding: 4px 10px; min-height: 32px; } .ws .eyecard .goal button.link { padding: 0; min-height: 24px; }
-@media (pointer: coarse) { .ws .eyecard .goal button, .ws .goalwords button { min-height: 44px; } .ws .eyecard .goal button.link { min-height: 40px; } }
-.ws .goalwords { margin: 8px 2px 0; font-size: 12.5px; color: var(--ink2); overflow-wrap: anywhere; } .ws :is(.goal, .goalwords) .err { color: #b3261a; }
+.ws .eyecard .goal button { font-size: 12.5px; padding: 4px 10px; min-height: 32px; } .ws .eyecard .goal button.link { padding: 0; min-height: 24px; }
+@media (pointer: coarse) { .ws .eyecard .goal button { min-height: 44px; } .ws .eyecard .goal button.link { min-height: 40px; } }
+.ws .goalwords p { margin: 8px 2px 0; font-size: 12.5px; color: var(--ink2); overflow-wrap: anywhere; } .ws .goal .err { color: #b3261a; }
