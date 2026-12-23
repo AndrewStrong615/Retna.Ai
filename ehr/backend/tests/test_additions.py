@@ -196,7 +196,7 @@ def test_the_same_contradiction_said_again_asks_again():
     words = BASE + "\nLens OS 3+ NS."
     n, _, came = A.merge(note, mine, scribe.structure("Lens OS 3+ NS.", {}), earlier=words, added="Lens OS 3+ NS.", whole=words + "\nLens OS 3+ NS.", baseline={}, before=first)
     was = {i.message for i in note.review}
-    assert [i for i in n.review if i.message not in was and "3+ NS" in i.message] and len(came["choices"]) == 2
+    assert [i for i in n.review if i.message not in was and "3+ NS" in i.message] and len(came["choices"]) == 1
 
 
 @pytest.mark.parametrize("words, plan, new", [
@@ -208,13 +208,94 @@ def test_a_choice_says_what_the_plan_still_says(words, plan, new):
     assert (came["choices"][0]["plan"], came["choices"][0]["plan_new"]) == (plan, new)
 
 
-def test_a_longer_sentence_of_the_plan_is_shown_but_never_rewritten():
+@pytest.mark.parametrize("old, new", [
+    ("return 6 months with visual field and dilation", "return 3 months with visual field and dilation"),
+    ("continue latanoprost OU qHS, return 6 months", "continue latanoprost OU qHS, return 3 months"),
+    ("warm compresses and return in 6 months for dilation", "warm compresses and return in 3 months for dilation"),
+])
+def test_a_new_interval_never_drops_the_rest_of_the_sentence(old, new):
     def edit(n):
-        n.findings.plan_text = "Return 6 months with a visual field and dilation."
-    _, mine, came, asked = add("Return 3 months.", edit=edit)
+        n.findings.plan_text = n.follow_up = old
+    c = add("Return in 3 months.", edit=edit)[2]["choices"][0]
+    assert (c["new"], c["plan"], c["plan_new"]) == (new, old, new)
+
+
+def test_a_sentence_of_the_plan_that_says_more_is_shown_but_never_rewritten():
+    def edit(n):
+        n.findings.plan_text = "Return 6 months with a visual field."
+    _, mine, came, asked = add("Return 1 week for a pressure check.", edit=edit)
     c = came["choices"][0]
     assert c["plan"].startswith("Return 6 months with") and c["plan_new"] is None and c["item"][1].startswith("added_words[")      # a question that stays until it is answered
-    assert mine.findings.plan_text == "Return 6 months with a visual field and dilation."
+    assert mine.findings.plan_text == "Return 6 months with a visual field."
+
+
+def test_the_plan_sentence_shown_is_the_one_that_says_the_old_value():
+    def edit(n):
+        n.findings.plan_text = "Dr. Smith will see in 2 weeks. Return 6 months."
+    c = add("Return in 6 weeks.", edit=edit)[2]["choices"][0]
+    assert (c["plan"], c["plan_new"]) == ("Return 6 months", "Return 6 weeks")
+
+
+FULL = "Conjunctiva OU white. Iris OU normal. Macula OS flat. Lens OU 1+ NS. Assessment: cataract OU. Plan: observe. Return 2 months."
+
+
+# Second independent review
+@pytest.mark.parametrize("words", """Vitreous OU clear with macula edema OS.
+Cornea OU clear with dense cataract OS.
+Cornea OU clear and lens OU clear.
+Lids OU clear with lens opacity OS.
+Assessment: sarcoidosis, lens OS PSC.
+Order chest x-ray and start Diamox 250 mg.
+Refer to retina OS and start acyclovir.
+Start brimonidine OS twice daily and valacyclovir 1 gram three times daily.
+Plan: no treatment.""".splitlines())
+def test_one_structure_in_the_field_of_another_and_two_instructions_in_one_line_are_asked_about(words):
+    assert add(words, base=FULL)[3], words
+
+
+@pytest.mark.parametrize("base, words", [(FULL.replace("Conjunctiva OU white. ", ""), "Conjunctiva OU white, iris rubeosis OS."), ("Lens OD PCIOL. Assessment: pseudophakia right eye.", "Schedule cataract surgery OD.")])
+def test_what_the_other_fields_of_the_note_say_counts(base, words):
+    assert add(words, base=base)[3], words
+
+
+@pytest.mark.parametrize("base, words", [
+    (FULL, "Assessment: dry eye both eyes."), (FULL, "Start prednisolone OD four times daily for one week."), (FULL, "Return in 8 weeks."), (BASE, "Continue latanoprost OU at bedtime."),
+    (FULL, "Plan: observe."), (BASE, "Schedule cataract surgery OS.")])
+def test_everyday_words_are_not_asked_about(base, words):
+    assert not add(words, base=base)[3], words
+
+
+def test_what_was_taken_out_does_not_come_back_in_other_words():
+    base = "Cornea OU clear. Assessment: iritis OD. Plan: observe. Refer to rheumatology. Return in 3 months."
+    ai = scribe.structure(base, {})
+    mine = pd.DraftContent(**{k: v for k, v in ai.model_dump().items() if k in pd.DraftContent.model_fields})
+    mine.orders, mine.follow_up, mine.findings.plan_text = [], None, "Observe."
+    more = reported([("iris_od", "Iris OD normal.")], findings={"iris_od": "normal"}, orders=[scribe.Order(kind="referral", title="Rheumatology referral", eye="NA")], follow_up="3 month follow-up")
+    _, m, came = A.merge(ai, mine, more, earlier=base, added="Iris OD normal.", whole=base + "\nIris OD normal.", baseline={}, before={})
+    assert m.orders == [] and m.follow_up is None and came["fields"] == ["iris_od"]
+
+
+def test_an_order_the_new_words_do_not_name_is_not_filed_by_itself():
+    mine, came, asked = add_reported("Iris OD normal.", reported([("iris_od", "Iris OD normal.")], findings={"iris_od": "normal"}, orders=[scribe.Order(kind="imaging", title="Chest CT", eye="NA")]))
+    assert len(mine.orders) == 1 and came["choices"][0]["old"] is None and asked
+
+
+def test_a_word_that_only_begins_like_a_small_one_is_not_small():
+    w = "Conjunctiva OS ulcer, perforated."
+    assert add_reported(w, reported([("conjunctiva_os", w)], findings={"conjunctiva_os": "ulcer"}))[2]
+
+
+def test_a_newer_value_takes_the_place_of_the_older_question():
+    words = BASE + "\nLens OS 3+ NS."
+    note, mine, first, _ = add("Lens OS 3+ NS.")
+    n, _, came = A.merge(note, mine, scribe.structure("Lens OS 4+ NS.", {}), earlier=words, added="Lens OS 4+ NS.", whole=words + "\nLens OS 4+ NS.", baseline={}, before=first)
+    (item,) = [i for i in n.review if i.field == "lens_os"]
+    assert "4+ NS" in item.message and "3+ NS" not in item.message and [c["say"] for c in came["choices"]] == ["4+ NS"]
+
+
+def test_only_words_without_a_place_are_offered_for_the_plan():
+    assert A.NO_PLACE in add("She smokes.")[3][0].message
+    assert not any(A.NO_PLACE in i.message for i in add("Stop the drops.")[3])
 
 
 def test_new_words_keep_their_lines():

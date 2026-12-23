@@ -63,6 +63,7 @@ export function useEncounter(id: string) {
   const [notice, setNotice] = useState("");
   const [external, setExternal] = useState<Req[]>([]);   // ambient blockers (identity hold, live recording), fed by the workspace
   const alive = useRef(true), genSeq = useRef(0), signing = useRef(false);
+  const lostAdd = useRef(0), loadRef = useRef<() => Promise<void>>(async () => {});      // the draft whose added words were sent without an answer
   const making = useRef(false); making.current = gen.status === "processing";
   const noteRef = useRef(note); noteRef.current = note;
   const decRef = useRef(decisions); decRef.current = decisions;
@@ -261,6 +262,9 @@ export function useEncounter(id: string) {
         if (!alive.current || saving.current || signing.current || conflictRef.current || g !== genSeq.current) return;   // g: this window made or added to the note meanwhile
         if (unsure.current && ["signed", "billed"].includes(b.encounter_status)) signedNow(srv.signedText(sent.current, screen()));
         else if (["signed", "billed", "cancelled"].includes(b.encounter_status)) setConflict({ kind: "signed" });
+        // the answer to this window's own words got lost, but they arrived: load that note, unless something was typed since (then it is a conflict like any other)
+        else if (lostAdd.current && b.working && b.latest_source_draft_version === lostAdd.current + 1 && noteRef.current?.draft_version === lostAdd.current && seqRef.current === savedSeqRef.current && b.working.source_draft_version === b.latest_source_draft_version) {
+          lostAdd.current = 0; await loadRef.current(); setRescued([]); setNotice("The words were added; only the answer had got lost."); }
         else if (b.latest_source_draft_version != null && noteRef.current?.draft_version != null && b.latest_source_draft_version > noteRef.current.draft_version) { setConflict({ kind: "source", working: b.working, latestSource: b.latest_source_draft_version }); setStatus("conflict"); }
         else if (b.working && b.working.revision > revisionRef.current) { setConflict({ kind: "remote", working: b.working, current: b.working.revision }); setStatus("conflict"); }
       } catch { /* a poll that fails says nothing */ }
@@ -320,9 +324,11 @@ export function useEncounter(id: string) {
 
   // ---- words said after the note was made: added to it, nothing else changes (backend/app/additions.py) -----------------------------
   // Everything on screen is saved first, so the server adds to exactly this note. What fails leaves the note and the words where they are.
+  const [addedAt, setAddedAt] = useState(-1);                                       // the change counter right after an addition: "nothing new" is only true until the next edit
   const [failed, setFailed] = useState({ why: "", said: "" }), [adding, setAdding] = useState(false);
   const addWords = useCallback(async () => {
     const said = saidSince(transcript, made);
+    if (!said && modeRef.current === "on") return setNotice("No new words were heard, so nothing was added.");
     if (modeRef.current !== "on" || !said || changedSince(transcript, made) || recordingOf(base) || gen.status === "processing" || signing.current || conflictRef.current || !openRef.current) return;
     const mine = ++genSeq.current, t0 = performance.now(), stop = (why: string) => { if (alive.current && mine === genSeq.current) { setGen({ status: "idle" }); setAdding(false); setFailed({ why, said }); } };
     setGen({ status: "processing" }); setFailed({ why: "", said: "" }); setAdding(true);
@@ -334,7 +340,7 @@ export function useEncounter(id: string) {
       const a = applyWorking({ ...r.draft, sent_to_llm: r.draft.sent_to_llm ?? "" }, r.working!, r);
       noteRef.current = a.n; setNote(a.n); setBase(r.draft); setMade(transcript); decRef.current = a.ds; setDecisions(a.ds);
       setServerProblems((cur) => withSides(cur, draftProblems(r.draft))); setSign({ status: "idle" }); setStaleSource(null); pending.current = null;
-      seqRef.current++; savedSeqRef.current = seqRef.current; setSeq(seqRef.current); setReviewSeq(seqRef.current); setStatus("saved"); setGen({ status: "idle" }); setAdding(false);
+      seqRef.current++; savedSeqRef.current = seqRef.current; setSeq(seqRef.current); setReviewSeq(seqRef.current); setAddedAt(seqRef.current); setStatus("saved"); setGen({ status: "idle" }); setAdding(false);
       void refreshChart();
     } catch (x: any) {
       if (!alive.current || mine !== genSeq.current) return;
@@ -342,7 +348,8 @@ export function useEncounter(id: string) {
       if (code === "revision_conflict") { setConflict({ kind: "revision", working: e.working, current: e.current_revision }); setStatus("conflict"); return stop(""); }
       if (code === "source_draft_changed") { setConflict({ kind: "source", working: e.working, latestSource: e.latest_source_draft_version }); setStatus("conflict"); return stop(""); }
       if (x?.status === 409 && !code) { setConflict({ kind: "signed" }); setStatus("conflict"); return stop(""); }   // signed or cancelled meanwhile
-      stop(dr.unknown(x) ? "The server did not answer, so it is not known yet whether these words were added. Try again: they are never added twice."
+      if (dr.unknown(x)) lostAdd.current = noteRef.current!.draft_version!;
+      stop(dr.unknown(x) ? "The server did not answer, so it is not known yet whether these words were added. They are never added twice."
         : x?.detail?.scribe_error ? `The words could not be added. ${x.detail.message}` : x?.status === 404 && !code ? "This server cannot add words to a note yet: make the note again." : `The words could not be added. ${errText(x)}`);
     }
   }, [id, transcript, made, base, gen.status, saveNow]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -410,7 +417,7 @@ export function useEncounter(id: string) {
   // ---- signing readiness: the ONE answer the panel, the action bar and the Sign button all show (readiness.ts) ----------------------
   const saveBlocked = mode === "on" && (status === "failed" || status === "saving" || status === "modified") ? (status === "failed" ? "Your edits could not be saved. Retry the save." : "Saving your latest edit…") : null;
   const readiness = readinessOf({ note, provider: me === "provider", open, generating: gen.status === "processing", checking: checking && status !== "failed", conflict: !!conflict, stale: sign.status === "stale",
-    submitting: sign.status === "submitting", saveBlocked, openReview: ri.openReview, assessmentMissing: ri.assessmentMissing, serverProblems, fulfilled: [...(fulfil ?? [])], external: [...external, ...more] });
+    submitting: sign.status === "submitting", adding, saveBlocked, openReview: ri.openReview, assessmentMissing: ri.assessmentMissing, serverProblems, fulfilled: [...(fulfil ?? [])], external: [...external, ...more] });
   // "Check again when I sign": the physician believes a server-reported problem no longer applies (e.g. something outside this note changed).
   // The message stays visible as "re-checked when you sign"; the server decides at Sign.
   const recheckAtSign = () => setServerProblems((cur) => cur.map((p) => ({ ...p, snapshot: RECHECK })));
@@ -434,14 +441,19 @@ export function useEncounter(id: string) {
     const ds = [...decRef.current.filter((x) => x.item_id !== r.id), d]; decRef.current = ds; setDecisions(ds); touch();
     if (mode === "on") setTimeout(() => saveNow(), 0);
   };
-  const undecide = (r: ReviewRow) => { if (!editable || signing.current) return; const ds = decRef.current.filter((x) => x.item_id !== r.id); decRef.current = ds; setDecisions(ds); touch(); if (mode === "on") setTimeout(() => saveNow(), 0); };
+  const undecide = (r: ReviewRow) => { if (!editable || signing.current) return;
+    const t = took.current.get(r.id), n = noteRef.current; took.current.delete(r.id);
+    if (t && n && t.before.draft_version === n.draft_version && JSON.stringify(dr.contentOf(n, [])) === t.after) mutate((x) => ({ ...x, ...dr.noteOnly(t.before) }));
+    const ds = decRef.current.filter((x) => x.item_id !== r.id); decRef.current = ds; setDecisions(ds); touch(); if (mode === "on") setTimeout(() => saveNow(), 0); };
   // A question with both values (words added later against the note): one press changes the note and answers that question, but only once the server has
   // reviewed the note with exactly this change and still asks the same.
+  const took = useRef(new Map<string, { before: Note; after: string }>());         // so that Undo takes back what the press changed, not only the answer
   const take = async (r: ReviewRow, change: (n: Note) => Note | null) => {
-    const next = noteRef.current && change(noteRef.current);
+    const before = noteRef.current, next = before && change(before);
     if (!editable || signing.current || !inSync || !next) return;
     mutate(() => next);
     const c = choiceOf(next, r), want = JSON.stringify(dr.contentOf(next, []));
+    took.current.set(r.id, { before: before!, after: want });
     if (c && planSays(next, c)) return;                                         // the plan still says the old value: that is the physician's to settle, so the question stays
     if (!await saveNow() || !alive.current || JSON.stringify(dr.contentOf(noteRef.current!, [])) !== want) return;   // edited meanwhile: the question stays open
     const it = reviewRef.current?.items.find((i) => i.item_id === r.id);
@@ -554,11 +566,11 @@ export function useEncounter(id: string) {
   const retrySave = () => { retries.current = 0; saveNow(); };
   // a moment for the screen to know that it is saved: then only words that really are nowhere are asked about on the way out
   const saveAndExit = async () => { const ok = await saveNow(); if (ok) { await new Promise((r) => setTimeout(r, 50)); if (alive.current) leaveTo("/worklist"); } return ok; };
-  const reloadLatest = loadServerVersion;
+  const reloadLatest = loadServerVersion; loadRef.current = loadServerVersion;
 
   const addAmendment = async (text: string) => { await srv.amend(id, text); await load(false); };
   return { me, provider, enc, loadError, open, secs, transcript, setText, onCommit, setListening, tm, note, baseline, edits, gen, sign, fulfil, setFulfil,
-    rescued, setRescued, next, editable, setField, upd, structure, addWords, addError, adding, canAdd, take, doSign, reloadLatest, load, refreshChart, addAmendment,
+    rescued, setRescued, next, editable, setField, upd, structure, addWords, addError, adding, canAdd, saidMore: !!since, justAdded: seq === addedAt, take, doSign, reloadLatest, load, refreshChart, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
     readiness, recheckAtSign, finalizeBasis, setExternal, leaveOut, changed, fromRecording, corrections, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };

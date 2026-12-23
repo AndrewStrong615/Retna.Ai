@@ -52,10 +52,11 @@ export const madeUnder = (made: string, was: Parameters<typeof recordingOf>[0], 
 // ---- Words added after the note was made ------------------------------------------------------------------------------
 // The server puts them into free places only. Where something else stands already it asks, and `choices` holds both values of that question.
 type ListName = "medications" | "orders" | "procedures" | "diagnostics" | "icd10_codes";
-export type Choice = { item: [string, string]; field?: string; list?: ListName; old: any; new: any; was: string; say: string; plan?: string; plan_new?: string | null };
+export type Choice = { item: [string, string]; field?: string; list?: ListName; old: any; new: any; message: string; was: string; say: string; plan?: string; plan_new?: string | null };
 export type Added = { words: string; nothing: boolean; fields: string[]; lines: { list: ListName; say: string }[]; choices: Choice[] };
 export const ADDED_WORDS = "added_words";
-export const choiceOf = (n: Note, i: { kind: string; field: string | null }) => n.added?.choices.find((c) => c.item[1] === i.field && (c.item[0] === i.kind || i.field === "follow_up")) ?? null;   // two checks can ask about one return visit
+export const choiceOf = (n: Note, i: { kind: string; field: string | null; message: string }) =>
+  n.added?.choices.find((c) => c.item[0] === i.kind && c.item[1] === i.field && i.message.split(" | ").includes(c.message)) ?? null;   // message: another question about that line later on is not this one
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const linesOf = (n: Note, l: ListName): any[] => (l === "medications" || l === "orders" ? n[l] : n.billing[l]);
 const withLines = (n: Note, l: ListName, v: any[]): Note => (l === "medications" || l === "orders" ? { ...n, [l]: v } : { ...n, billing: { ...n.billing, [l]: v } });
@@ -69,11 +70,21 @@ export function useNew(note: Note, c: Choice): Note | null {
   const at = c.list && c.old ? linesOf(n, c.list).findIndex((x) => same(x, c.old)) : -1;
   return at < 0 ? null : withLines(n, c.list!, linesOf(n, c.list!).map((x, j) => (j === at ? c.new : x)));
 }
+/** What the note holds now where the question is about; "" = nothing there, null = the line it was about is gone or was changed. */
+export const nowSays = (n: Note, c: Choice): string | null => (c.field === "follow_up" ? n.follow_up ?? "" : c.field ? n.findings[c.field] ?? "" : c.old && !linesOf(n, c.list!).some((x) => same(x, c.old)) ? null : c.was);
+/** The words added last, as far as they still stand in the note as they came. */
+export const stillAdded = (n: Note, base: Findings): { fields: string[]; lines: string[] } => ({
+  fields: (n.added?.fields ?? []).filter((k) => (k === "follow_up" ? n.follow_up : n.findings[k]) && (k === "follow_up" || k.endsWith("_text") || n.findings[k] === base[k])),
+  lines: (n.added?.lines ?? []).filter((x) => linesOf(n, x.list).some((l) => sayLine(x.list, l) === x.say)).map((x) => x.say) });
+/** A line in the words of additions.LISTS (server): how an added line is found again. */
+export const sayLine = (l: ListName, x: any): string => { const eye = x.eye && x.eye !== "NA" ? ` (${x.eye})` : "";
+  return l === "medications" ? `${x.name} ${x.eye} ${x.sig}` : l === "orders" ? x.title + eye : l === "icd10_codes" ? `${x.code} ${x.description}${eye}` : `${x.description || x.code} ${[x.code, ...(l === "procedures" ? x.modifiers ?? [] : [])].join("-")}`; };
 /** The note with the new line beside the old one (lists only). */
 export const keepBoth = (n: Note, c: Choice): Note | null => (!c.list || linesOf(n, c.list).some((x) => same(x, c.new)) ? null : withLines(n, c.list, [...linesOf(n, c.list), c.new]));
-/** "Check the note: “…”": those words at the end of the plan, as the physician said them. */
+/** "Check the note: “…” has no place": those words at the end of the plan, as the physician said them. Words that may change something (stop the drops)
+ *  are not offered for it: in the plan they would change nothing. */
 export function intoPlan(n: Note, i: Item): Note | null {
-  const said = i.message.match(/^Check the note: “(.*)” may change/)?.[1], plan = n.findings.plan_text?.trim() ?? "";
+  const said = i.message.match(/^Check the note: “(.*)” has no place/)?.[1], plan = n.findings.plan_text?.trim() ?? "";
   return !said || plan.includes(said) ? null : { ...n, findings: { ...n.findings, plan_text: plan ? plan.replace(/[.;]$/, "") + ". " + said : said } };
 }
 

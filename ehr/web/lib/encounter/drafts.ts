@@ -54,9 +54,12 @@ export async function addWords(id: string, body: { transcript: string; draft_ver
   }
 }
 
-export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const sorted = (v: any): any => (Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+export const sameJson = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));      // the database returns keys in its own order
 // The part of a note a working draft keeps.
 export const contentOf = (n: Note, fulfilled: string[]): Content => ({ findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications, follow_up: n.follow_up, fulfilled_recalls: fulfilled, treatments: details(doneToday(n)) });
+/** The parts of a note contentOf reads, to put an earlier state back. */
+export const noteOnly = (n: Note) => ({ findings: n.findings, billing: n.billing, orders: n.orders, medications: n.medications, follow_up: n.follow_up, treatments: n.treatments });
 // Field-by-field difference between two contents, for showing a conflict without merging it.
 export function diffContent(mine: Content, theirs: Content): { field: string; mine: string; theirs: string }[] {
   const out: { field: string; mine: string; theirs: string }[] = [];

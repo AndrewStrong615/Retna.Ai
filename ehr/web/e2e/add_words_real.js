@@ -122,24 +122,49 @@ async function apiLogin(seeded) {
 
       // a new interval stands in the follow-up field and in the plan: both values are shown, and one press changes both places
       await say('Return 3 months.'); await add.click(); await added(7); await t('both-values').waitFor(); await page.waitForFunction(() => !document.querySelector('[data-testid=use-new]')?.disabled);
-      check(/6 months.*said now: .*3 months/is.test(await t('both-values').innerText()) && /6 months/.test(await t('plan-says').innerText()) && /6 months/.test(await page.locator('#fu').inputValue()), 'another return visit: both values, and what the plan says');
+      check(/6 months.*said: .*3 months/is.test(await t('both-values').innerText()) && /6 months/.test(await t('plan-says').innerText()) && /6 months/.test(await page.locator('#fu').inputValue()), 'another return visit: both values, and what the plan says');
       await shot('followup'); await t('use-new').click(); await signable();
       check(/3 months/.test(await page.locator('#fu').inputValue()) && /3 months/.test(await page.locator('#f-plan_text').inputValue()) && !/6 months/.test(await page.locator('#f-plan_text').inputValue()), 'the follow-up and the plan both say 3 months');
-      // a longer sentence of the plan is the physician's to change: the question stays until it is answered
-      await page.locator('#f-plan_text').fill('Return 3 months with a field and dilation.'); await say('Return 4 months.'); await add.click(); await added(8); await t('plan-says').waitFor();
-      await page.waitForFunction(() => !document.querySelector('[data-testid=use-new]')?.disabled); await t('use-new').click(); await page.waitForTimeout(1500);
-      check(/4 months/.test(await page.locator('#fu').inputValue()) && await sign.isDisabled() && /still says/.test(await t('plan-says').innerText()) && await t('edit-plan').count() === 1, 'the plan still says 3 months: it says so and stays open');
-      await page.locator('#f-plan_text').fill('Return 4 months with a field and dilation.'); await page.waitForTimeout(1500); if (await t('confirm-item').count()) await t('confirm-item').first().click(); await signable();
+      // the rest of a longer sentence stays, and Undo takes back what the press changed
+      const LONG = 'Return 3 months with a field and dilation.', plan = page.locator('#f-plan_text'), fu = page.locator('#fu');
+      await plan.fill(LONG); await say('Return 4 months.'); await add.click(); await added(8); await t('plan-says').waitFor();
+      check(/would then say “Return 4 months with a field and dilation”/.test(await t('plan-says').innerText()), 'the card shows what the plan will say');
+      await page.waitForFunction(() => !document.querySelector('[data-testid=use-new]')?.disabled); await t('use-new').click(); await signable();
+      check(await plan.inputValue() === 'Return 4 months with a field and dilation.' && /4 months/.test(await fu.inputValue()), 'only the interval changed');
+      if (await t('undo-confirm').count() > 0 && await item('Follow-up').count()) { await item('Follow-up').last().getByTestId('undo-confirm').click(); await page.waitForTimeout(1200);
+        check(await plan.inputValue() === LONG && /3 months/.test(await fu.inputValue()), 'Undo puts the earlier words back'); await page.waitForFunction(() => !document.querySelector('[data-testid=use-new]')?.disabled); await t('use-new').click(); await signable(); }
       // nothing new is only said when nothing came and nothing is asked
       await say('Cornea OU clear.'); await add.click(); await added(9); await signable(); check(/says it already/.test(await t('added').innerText()), 'said twice: the note says it already');
+
+      await page.locator('#f-cornea_od').fill('2+ SPK'); check(await t('added').count() === 0, 'and that is not said any more once the note was edited'); await signable();
+      // "stop the drops" in the plan would not stop the prescription: it is not offered; the lists are. A line changed by hand is not called by its old name
+      await say('Stop the drops.'); await add.click(); await added(10); await item('Stop the drops').waitFor();
+      check(await item('Stop the drops').getByTestId('into-plan').count() === 0 && await item('Stop the drops').getByTestId('open-lists').count() === 1, 'words that change something are never only put into the plan');
+      await item('Stop the drops').getByTestId('open-lists').click(); check(await page.getByLabel('Directions').first().isVisible(), 'the prescriptions open');
+      await item('Stop the drops').getByTestId('confirm-item').click(); await signable();
+      await say('Start timolol OD three times daily.'); await add.click(); await added(11); await item('three times daily').last().waitFor(); await page.getByLabel('Directions').first().fill('four times daily'); await page.waitForTimeout(1500);
+      check(await t('use-new').count() === 0 && !/Keep “timolol/.test(await t('review').innerText()), 'the old directions are gone: no button names them');
+      const settle = async () => { for (let i = 0; i < 4; i++) { await page.waitForTimeout(1200); const o = page.locator('[data-testid=review-item][data-open=true]'); if (await o.count()) await o.first().getByTestId('confirm-item').click(); } await signable(); };
+      await settle(); await page.getByLabel('Directions').first().fill('OD once daily'); await page.waitForTimeout(1500);
+      check(await t('use-new').count() === 0 && await t('keep-both').count() === 0, 'another question about that line does not get the buttons of an earlier one'); await settle();
 
       // ---- 5. failures
       await page.route('**/add-words', (r) => r.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ detail: { scribe_error: 'refused', message: 'The AI service refused.', retryable: false } }) }));
       await say('Order visual field OU.'); await add.click(); await t('add-error').waitFor(); await page.unroute('**/add-words');
-      check(/visual field/i.test(await box.inputValue()) && await page.locator('#f-lens_os').inputValue() === '3+ NS' && await page.locator('#f-lens_os').isEnabled() && notes(E) === 9 && await sign.isDisabled(), 'a server that fails: the note, the words and the question stay');
+      check(/visual field/i.test(await box.inputValue()) && await page.locator('#f-lens_os').inputValue() === '3+ NS' && await page.locator('#f-lens_os').isEnabled() && notes(E) === 11 && await sign.isDisabled(), 'a server that fails: the note, the words and the question stay');
       let lost = 0; await page.route('**/add-words', async (r) => { if (lost++) return r.continue(); await r.fetch(); await r.abort(); });
-      await add.click(); await added(10); await signable(); await page.unroute('**/add-words');
-      check(lost === 2 && notes(E) === 10 && saved().orders.filter((o) => /visual field/i.test(o.title)).length === 1, 'an answer that got lost is asked for again: the order is there once');
+      await add.click(); await added(12); await signable(); await page.unroute('**/add-words');
+      check(lost === 2 && notes(E) === 12 && saved().orders.filter((o) => /visual field/i.test(o.title)).length === 1, 'an answer that got lost is asked for again: the order is there once');
+
+      // every answer lost: the words arrived all the same, and the note with them is loaded by itself, with the corrections
+      await page.route('**/add-words', async (r) => { await r.fetch(); await r.abort(); });
+      await say('Iris OU normal.'); await add.click(); await page.waitForFunction(() => /answer had got lost/.test(document.body.innerText), null, { timeout: 40000 }); await page.unroute('**/add-words');
+      check(/normal/.test(await page.locator('#f-iris_od').inputValue()) && await page.locator('#f-macula_od').inputValue() === 'Few hard drusen' && notes(E) === 13 && !/Re-enter/.test(await page.locator('body').innerText()), 'all answers lost: the note with the words is loaded, corrections and all');
+      await signable();
+      // speaking, but nothing is heard
+      await t('dict-toggle').click(); await page.waitForFunction(() => window.__micOn()); await page.evaluate(() => window.__ready()); await page.waitForTimeout(1500); await add.waitFor(); const posts = await page.evaluate(() => window.__posts.length);
+      await add.click(); await page.waitForFunction((n) => window.__posts.length > n || !window.__micOn(), posts); await page.waitForTimeout(500); await page.evaluate(() => window.__posts.length && window.__hear(window.__posts.at(-1), ''));
+      await page.waitForFunction(() => /No new words were heard/.test(document.body.innerText)); check(notes(E) === 13, 'nothing heard: it says so and adds nothing'); await signable();
 
       // ---- the way back stays: starting over, and leaving words out
       await say('Uses a cane.'); check(await t('more-again').isEnabled() && await t('more-out').isEnabled(), 'making the note again and leaving the words out are still there');
