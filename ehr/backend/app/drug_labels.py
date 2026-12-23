@@ -12,7 +12,7 @@ COMBINED: a brand with several ingredients. OTHER: lines of a plan with nothing 
 
 DRUGS = """
 timolol, timolol maleate | timoptic, betimol, istalol, blocadren | beta blocker | beta blocker, lung | bak | Timoptic
-levobunolol | betagan, akbeta | beta blocker | beta blocker, lung | bak | Betagan
+levobunolol | betagan, akbeta | beta blocker | beta blocker, lung | bak, sulfite | Betagan
 carteolol | ocupress | beta blocker | beta blocker, lung | bak | Ocupress
 metipranolol | optipranolol | beta blocker | beta blocker, lung | bak | OptiPranolol
 betaxolol | betoptic | beta blocker | beta blocker, betaxolol | bak | Betoptic S
@@ -39,8 +39,8 @@ netarsudil | rhopressa | | | bak | Rhopressa
 pilocarpine | isopto carpine, pilopine, vuity, qlosi | | miotic | bak | Isopto Carpine
 echothiophate | phospholine | | miotic | | Phospholine Iodide
 aceclidine | vizz | | miotic | | Vizz
-prednisolone, pred, prednisolone acetate, prednisolone phosphate | pred forte, pred mild, omnipred, econopred, inflamase | corticosteroid | steroid drops | bak, sulfite | Pred Forte
-dexamethasone | maxidex, decadron, dextenza, dexycu, ozurdex | corticosteroid | steroid drops | bak | Maxidex
+prednisolone, pred, prednisolone acetate, prednisolone phosphate | pred forte, predforte, pred mild, omnipred, econopred, inflamase | corticosteroid | steroid drops | bak, sulfite | Pred Forte
+dexamethasone, dexameth, dex | maxidex, decadron, dextenza, dexycu, ozurdex | corticosteroid | steroid drops | bak | Maxidex
 difluprednate | durezol | corticosteroid | steroid drops | | Durezol
 loteprednol | lotemax, alrex, inveltys, eysuvis | corticosteroid | steroid drops | bak | Lotemax
 fluorometholone | fml, flarex | corticosteroid | steroid drops | bak | FML
@@ -50,42 +50,45 @@ prednisone | deltasone, rayos | corticosteroid | | | prednisone tablets
 methylprednisolone | medrol, solu medrol, depo medrol | corticosteroid | | | Medrol
 triamcinolone | kenalog, triesence, xipere, triamcinolone acetonide | corticosteroid | | | Triesence
 hydrocortisone, cortisone | cortef | corticosteroid | | | Cortef
+budesonide | pulmicort, rhinocort | corticosteroid | | | budesonide
+fluticasone | flonase, flovent | corticosteroid | | | fluticasone
+mometasone | nasonex | corticosteroid | | | mometasone
 fluocinolone | iluvien, yutiq, retisert | corticosteroid | | | Iluvien
-moxifloxacin | vigamox, moxeza, avelox | fluoroquinolone | | | Vigamox
-ofloxacin | ocuflox, floxin | fluoroquinolone | | bak | Ocuflox
-ciprofloxacin, cipro | ciloxan | fluoroquinolone | | bak | Ciloxan
-gatifloxacin | zymar, zymaxid | fluoroquinolone | | bak | Zymaxid
-besifloxacin | besivance | fluoroquinolone | | bak | Besivance
-levofloxacin | levaquin, quixin, iquix | fluoroquinolone | | bak | Quixin
-tobramycin | tobrex | aminoglycoside | | bak | Tobrex
-gentamicin, gentamycin | garamycin, gentak, genoptic | aminoglycoside | | bak | gentamicin ophthalmic
+moxifloxacin, moxi | vigamox, moxeza, avelox | fluoroquinolone | fluoroquinolone | | Vigamox
+ofloxacin, oflox | ocuflox, floxin | fluoroquinolone | fluoroquinolone | bak | Ocuflox
+ciprofloxacin, cipro | ciloxan | fluoroquinolone | fluoroquinolone | bak | Ciloxan
+gatifloxacin | zymar, zymaxid | fluoroquinolone | fluoroquinolone | bak | Zymaxid
+besifloxacin | besivance | fluoroquinolone | fluoroquinolone | bak | Besivance
+levofloxacin | levaquin, quixin, iquix | fluoroquinolone | fluoroquinolone | bak | Quixin
+tobramycin, tobra | tobrex | aminoglycoside | | bak | Tobrex
+gentamicin, gentamycin, gent | garamycin, gentak, genoptic | aminoglycoside | | bak | gentamicin ophthalmic
 neomycin | | aminoglycoside | | | Maxitrol
 amikacin | | aminoglycoside | | | amikacin
 streptomycin | | aminoglycoside | | | streptomycin
-erythromycin | ilotycin, romycin | macrolide | | | erythromycin ophthalmic
-azithromycin | azasite, zithromax, z pak, zpak, z pack | macrolide | | bak | AzaSite
+erythromycin, erythro | ilotycin, romycin | macrolide | | | erythromycin ophthalmic
+azithromycin, azithro | azasite, zithromax, z pak, zpak, z pack | macrolide | | bak | AzaSite
 clarithromycin | biaxin | macrolide | | | Biaxin
-doxycycline | vibramycin, periostat, oracea, doryx, lymepak, vibra tabs | tetracycline | tetracycline | | doxycycline
-minocycline | minocin, solodyn | tetracycline | tetracycline | | minocycline
-tetracycline | achromycin | tetracycline | tetracycline | | tetracycline
+doxycycline, doxy | vibramycin, periostat, oracea, doryx, lymepak, vibra tabs | tetracycline | tetracycline | | doxycycline
+minocycline, mino | minocin, solodyn | tetracycline | tetracycline | | minocycline
+tetracycline, tcn | achromycin | tetracycline | tetracycline | | tetracycline
 sulfacetamide, sulfacetamide sodium | bleph 10, bleph, sulamyd | sulfa | | bak | Bleph-10
-sulfamethoxazole, smx, smz | | sulfa | | | Bactrim
+sulfamethoxazole, smx, smz | | sulfa | sulfa tablets | | Bactrim
 sulfadiazine | silvadene | sulfa | | | sulfadiazine
 sulfasalazine | azulfidine | sulfa | | | Azulfidine
-trimethoprim, tmp | | | | | Polytrim
+trimethoprim, tmp | | | | bak | Polytrim
 polymyxin, polymyxin b | | | | | Polytrim
 bacitracin | ak tracin | | | | bacitracin ophthalmic
 gramicidin | | | | | Neosporin
 chloramphenicol | chloroptic | | | | chloramphenicol
 clindamycin | cleocin | | | | Cleocin
-vancomycin | vancocin | | | | vancomycin
+vancomycin, vanco | vancocin | | | | vancomycin
 rifampin | rifadin | | | | rifampin
 metronidazole | flagyl | | | | Flagyl
 linezolid | zyvox | | | | Zyvox
 lotilaner | xdemvy | | | | Xdemvy
 ivermectin | stromectol | | | | Stromectol
-penicillin, penicillin v, penicillin g | veetids, bicillin | penicillin | | | penicillin V
-amoxicillin | amoxil | penicillin | | | Amoxil
+penicillin, penicillin v, penicillin g, pen vk, pen v, pencilin, penicilin, pencillin | veetids, bicillin | penicillin | | | penicillin V
+amoxicillin, amox | amoxil | penicillin | | | Amoxil
 clavulanate, clavulanic acid | | | | | Augmentin
 ampicillin | | penicillin | | | ampicillin
 dicloxacillin | | penicillin | | | dicloxacillin
@@ -110,16 +113,16 @@ natamycin | natacyn | | | bak | Natacyn
 voriconazole | vfend | | | | Vfend
 fluconazole | diflucan | | | | Diflucan
 amphotericin, amphotericin b | fungizone | | | | amphotericin B
-ketorolac | acular, acuvail, toradol, sprix | nsaid | | bak | Acular
+ketorolac | acular, acuvail, toradol, sprix | nsaid | ketorolac tablets | bak | Acular
 bromfenac | prolensa, bromsite, bromday, xibrom | nsaid | | bak, sulfite | Prolensa
 nepafenac | nevanac, ilevro | nsaid | | bak | Ilevro
 diclofenac | voltaren, cataflam | nsaid | | | Voltaren Ophthalmic
 flurbiprofen | ocufen | nsaid | | thimerosal | Ocufen
-ibuprofen | advil, motrin | nsaid | | | ibuprofen
+ibuprofen, ibuprophen | advil, motrin | nsaid | | | ibuprofen
 naproxen | aleve, naprosyn, anaprox | nsaid | | | naproxen
 indomethacin | indocin | nsaid | | | indomethacin
 meloxicam | mobic | nsaid | | | meloxicam
-celecoxib | celebrex | nsaid | | | Celebrex
+celecoxib | celebrex | nsaid, sulfa | | | Celebrex
 aspirin, acetylsalicylic acid, asa | ecotrin, bufferin, excedrin | nsaid | | | aspirin
 acetaminophen, paracetamol | tylenol | | | | Tylenol
 olopatadine | pataday, patanol, pazeo | | | bak | Pataday
@@ -133,9 +136,9 @@ cetirizine | zerviate, zyrtec | | | bak | Zerviate
 cromolyn | crolom, opticrom | | | bak | cromolyn ophthalmic
 nedocromil | alocril | | | bak | Alocril
 lodoxamide | alomide | | | bak | Alomide
-naphazoline | naphcon, visine, clear eyes, opcon | | | bak | Naphcon-A
+naphazoline | naphcon, clear eyes, opcon | | decongestant | bak | Naphcon-A
 pheniramine | | | | | Naphcon-A
-tetrahydrozoline | | | | bak | Visine
+tetrahydrozoline | visine | | decongestant | bak | Visine
 cyclosporine, ciclosporin, cyclosporin | restasis, cequa, verkazia, vevye, klarity c | | | | Restasis
 lifitegrast | xiidra | | | | Xiidra
 perfluorohexyloctane | miebo | | | | Miebo
@@ -149,7 +152,9 @@ homatropine | isopto homatropine | | dilating | bak | homatropine ophthalmic
 tropicamide | mydriacyl | | dilating | bak | Mydriacyl
 scopolamine, hyoscine | isopto hyoscine | | dilating | bak | scopolamine ophthalmic
 phenylephrine | mydfrin, neo synephrine, altafrin | | dilating | bak | phenylephrine ophthalmic
-oxymetazoline | upneeq | | | | Upneeq
+oxymetazoline | upneeq | | decongestant | | Upneeq
+benoxinate | | ester anesthetic | | | Fluress
+chloroprocaine | iheezo, clorotekal | ester anesthetic | | | Iheezo
 proparacaine | alcaine, ophthetic | ester anesthetic | | bak | Alcaine
 tetracaine | altacaine, tetravisc | ester anesthetic | | | tetracaine ophthalmic
 benzocaine | | ester anesthetic | | | benzocaine
@@ -157,9 +162,9 @@ procaine | novocain, novocaine | ester anesthetic | | | Novocain
 lidocaine | xylocaine, akten | amide anesthetic | | | Akten
 bupivacaine | marcaine | amide anesthetic | | | Marcaine
 mepivacaine | carbocaine | amide anesthetic | | | Carbocaine
-fluorescein | fluress, ak fluor, fluorescite | | | | AK-Fluor
-indocyanine, icg | | | | | indocyanine green
-povidone iodine, povidone, iodine, iodides | betadine | | | | Betadine Ophthalmic
+fluorescein | ak fluor, fluorescite | | | | AK-Fluor
+indocyanine, indocyanine green, icg | | iodide dye | | | indocyanine green
+povidone iodine, povidone, iodine, iodides | betadine | iodine | | | Betadine Ophthalmic
 aflibercept | eylea, pavblu, yesafili, opuviz, ahzantive, enzeevu | | | | Eylea
 ranibizumab | lucentis, byooviz, cimerli, susvimo | | | | Lucentis
 bevacizumab | avastin, mvasi, zirabev | | | | Avastin
@@ -169,16 +174,32 @@ pegcetacoplan | syfovre | | | | Syfovre
 avacincaptad | izervay | | | | Izervay
 verteporfin | visudyne | | | | Visudyne
 teprotumumab | tepezza | | fetal harm | | Tepezza
-methotrexate | trexall, rheumatrex, otrexup | | fetal harm | | methotrexate
+methotrexate, mtx | trexall, rheumatrex, otrexup | | fetal harm, methotrexate | | methotrexate
 mycophenolate, mycophenolic acid | cellcept, myfortic | | fetal harm | | CellCept
-azathioprine | imuran | | | | Imuran
+azathioprine | imuran | | fetal harm | | Imuran
 adalimumab | humira | | | | Humira
 infliximab | remicade | | | | Remicade
-hydroxychloroquine | plaquenil | | | | Plaquenil
+chloroquine | aralen | aminoquinoline | | | Aralen
+hydroxychloroquine, hcq | plaquenil | aminoquinoline | | | Plaquenil
 tacrolimus | protopic | | | | tacrolimus
 chlorhexidine | | | | | chlorhexidine
 polyhexamethylene, phmb | | | | | PHMB
 propamidine | brolene | | | | Brolene
+hydroxyamphetamine | | | | | Paremyd
+phentolamine | ryzumvi | | | | Ryzumvi
+diphenhydramine | benadryl | | | | Benadryl
+loratadine | claritin | | | | Claritin
+fexofenadine | allegra | | | | Allegra
+hydroxyzine | atarax, vistaril | | | | hydroxyzine
+diazepam | valium | | | | Valium
+lorazepam | ativan | | | | Ativan
+tramadol | ultram | | | | tramadol
+oxycodone | percocet, roxicodone | | | | oxycodone
+hydrocodone | vicodin, norco, lortab | | | | hydrocodone
+codeine | | | | | codeine
+mannitol | osmitrol | | | | Osmitrol
+glycerin | | | | | glycerin
+mitomycin | mitosol | | | | Mitosol
 gabapentin | neurontin | | | | gabapentin
 amitriptyline | elavil | | | | amitriptyline
 """
@@ -207,6 +228,18 @@ co trimoxazole = sulfamethoxazole + trimethoprim
 smx tmp = sulfamethoxazole + trimethoprim
 cotrimoxazole = sulfamethoxazole + trimethoprim
 augmentin = amoxicillin + clavulanate
+fluress = fluorescein + benoxinate
+paremyd = tropicamide + hydroxyamphetamine
+mydcombi = tropicamide + phenylephrine
+neo poly = neomycin + polymyxin
+pred moxi = prednisolone + moxifloxacin
+carbonic anhydrase inhibitors = acetazolamide + methazolamide + dorzolamide + brinzolamide
+carbonic anhydrase inhibitor = acetazolamide + methazolamide + dorzolamide + brinzolamide
+dilating drops = tropicamide + phenylephrine + cyclopentolate
+dilation drops = tropicamide + phenylephrine + cyclopentolate
+dilating eye drops = tropicamide + phenylephrine + cyclopentolate
+mydriatics = tropicamide + phenylephrine + cyclopentolate
+cais = acetazolamide + methazolamide + dorzolamide + brinzolamide
 cyclomydril = cyclopentolate + phenylephrine
 omidria = phenylephrine + ketorolac
 visine a = naphazoline + pheniramine
@@ -217,40 +250,43 @@ OTHER = """artificial tear, artificial tears, tears, lubricant, lubricating, lub
 hypotears, tears naturale, celluvisc, carboxymethylcellulose, hyaluronate, hyaluronic, polyethylene glycol, propylene glycol, mineral oil, petrolatum, white petrolatum, saline, muro, muro 128, sodium chloride,
 hypertonic saline, balanced salt, areds, preservision, ocuvite, icaps, vitamin, vitamins, multivitamin, lutein, zeaxanthin, omega 3, omega, fish oil, flaxseed, hypochlorous, avenova, ocusoft, cliradex, tea tree,
 lid scrub, lid scrubs, lid wipes, baby shampoo, warm compress, warm compresses, cold compress, cold compresses, cool compress, cool compresses, lid hygiene, bandage contact lens, contact lens, contact lenses, eye shield, shield, patch,
-punctal plug, punctal plugs, serum tears, autologous serum, lacrisert, eye wash, eyewash"""
+punctal plug, punctal plugs, serum tears, autologous serum, lacrisert, eye wash, eyewash, bruder mask, eye mask, heat mask, nutratear, optase, amsler grid"""
 
 # Words that say this bottle holds no benzalkonium, whatever the usual product does.
-NO_BAK = r"\b(?:pf|preservative free|preservativefree|nonpreserved|non preserved|unpreserved|without preservatives?|ocudose|alphagan|xelpros|iyuzeh|acuvail|omidria|ointment|oint|ung|tablets?|tabs?|capsules?|caps?|pills?|oral|mg)\b"
+NO_BAK = r"\b(?:pf|preservative free|preservativefree|nonpreserved|non preserved|unpreserved|without preservatives?|ocudose|alphagan|xelpros|iyuzeh|acuvail|omidria|ointment|oint|ung|tablets?|tabs?|capsules?|caps?|pills?|oral|mg(?! ml)|z pac?k|zithromax|levaquin|avelox|toradol|sprix|zyrtec|dextenza|dexycu|ozurdex|durysta|decadron|catapres|qlosi|bactrim|septra)\b"
 
 # Another member of the family is as good as the drug itself ("stop": the labels rule it out or warn of the same reaction) or worth a line ("info").
 #   family: (level, words that mean the whole family)
 FAMILIES = {
-    "sulfa": ("stop", r"sulfa(?!te\b|tes\b)[a-z]*|sulfonamides?|sulfur|sulfas"),                         # labels of the carbonic anhydrase inhibitors and of Bleph-10
-    "penicillin": ("stop", r"penicillins?|pcns?|[a-z]+cillins?"),
-    "cephalosporin": ("stop", r"cephalosporins?|cef[a-z]{3,}|ceph[a-z]{3,}"),
-    "fluoroquinolone": ("stop", r"(?:fluoro)?quinolones?|[a-z]+floxacins?"),                                # "to other quinolones" (Vigamox)
-    "macrolide": ("stop", r"macrolides?|[a-z]+thromycins?"),                                              # "any macrolide or ketolide" (azithromycin)
-    "aminoglycoside": ("stop", r"aminoglycosides?"),                                                     # cross-sensitivity (Tobrex); ruled out for the injections
+    "sulfa": ("stop", r"sulfa(?!te\b|tes\b)[a-z]*|sulfonamides?|sulf[ue]r|sulfas"),                         # labels of the carbonic anhydrase inhibitors and of Bleph-10
+    "penicillin": ("stop", r"penicillins?|pcns?|pnc|cillins?|unasyn|zosyn|[a-z]+cillins?"),
+    "cephalosporin": ("stop", r"cephalosporins?|cef[a-z]{3,}|ceph[a-z]{3,}|ceclor|omnicef|ceftin|rocephin"),
+    "fluoroquinolone": ("stop", r"(?:fluoro|flouro)?quinolones?|[a-z]+floxacins?|ciprofloxin|factive"),                                # "to other quinolones" (Vigamox)
+    "macrolide": ("stop", r"macrolides?|mycins?|[a-z]+thromycins?"),                                              # "any macrolide or ketolide" (azithromycin)
+    "aminoglycoside": ("stop", r"aminoglycosides?|mycins"),                                                     # cross-sensitivity (Tobrex); ruled out for the injections
     "tetracycline": ("stop", r"tetracyclines?|[a-z]+cyclines"),                                           # "any of the tetracyclines" (doxycycline)
     "nsaid": ("stop", r"nsaids?|anti ?inflammator(?:y|ies)"),                                              # aspirin and other NSAIDs (Acular)
     "corticosteroid": ("stop", r"(?:cortico)?steroids?|cortisones?"),                                      # "to other corticosteroids" (Pred Forte)
-    "beta blocker": ("info", r"beta ?blockers?"),
+    "beta blocker": ("info", r"beta ?(?:adrenergic )?blockers?|bbs?"),
     "acyclovir": ("stop", r"(?!x)x"),                                                                      # "valacyclovir or acyclovir" (Valtrex)
     "penciclovir": ("stop", r"(?!x)x"),                                                                    # "famciclovir or penciclovir" (Famvir)
     "ganciclovir": ("stop", r"(?!x)x"),                                                                    # "ganciclovir or valganciclovir" (Valcyte)
-    "latanoprost": ("stop", r"(?!x)x"),                                                                    # Vyzulta turns into latanoprost
+    "latanoprost": ("stop", r"prostaglandins?(?: analogs?)?"),                                                                    # Vyzulta turns into latanoprost
     "clonidine": ("stop", r"(?!x)x"),                                                                      # "or to clonidine" (Iopidine)
-    "ester anesthetic": ("info", r"[a-z]*caines|numbing (?:drops?|medicines?)"),
-    "amide anesthetic": ("info", r"[a-z]*caines|numbing (?:drops?|medicines?)"),
+    "aminoquinoline": ("stop", r"aminoquinolines?"),                                                       # Plaquenil: known allergy to 4-aminoquinolines
+    "iodine": ("info", r"(?!x)x"), "iodide dye": ("info", r"(?!x)x"),
+    "ester anesthetic": ("info", r"[a-z]*caines|caine|local an[a]?esthetics?|numbing (?:drops?|medicines?)"),
+    "amide anesthetic": ("info", r"[a-z]*caines|caine|local an[a]?esthetics?|numbing (?:drops?|medicines?)"),
 }
 # Two families whose labels only say "with caution": one quiet line.
-CAUTION = [({"penicillin", "cephalosporin"}, "the labels ask for caution: some people react to both"),
+CAUTION = [({"iodine", "iodide dye"}, "the label asks for caution with an iodide allergy: the dye contains sodium iodide"),
+           ({"penicillin", "cephalosporin"}, "the labels ask for caution: some people react to both"),
            ({"acyclovir", "penciclovir"}, "a related antiviral; people have reacted to both"),
            ({"acyclovir", "ganciclovir"}, "a related antiviral; people have reacted to both")]
 IN_THE_BOTTLE = {"bak": ("benzalkonium chloride", r"benzalkonium|bak|bac|preservatives?|preserved"), "thimerosal": ("thimerosal", r"thimerosal|thiomersal|preservatives?|preserved"),
                  "sulfite": ("a sulfite", r"(?:meta)?(?:bi)?sulfites?")}
 
-# risk class | disease (cds.DISEASES) | stop = the label rules it out, info = one quiet line | what the label says | label
+# risk class ("oral ..." = only as a tablet) | disease (diseases.DISEASES) | stop = the label rules it out, info = one quiet line | what the label says | label
 _L = "https://www.drugs.com/pro/"
 RISKS = [
     ("lung", "lung", "stop", "non-selective beta blocker drops can cause bronchospasm in asthma/COPD", _L + "timolol-ophthalmic.html"),
@@ -258,17 +294,29 @@ RISKS = [
     ("beta blocker", "heart", "stop", "the label rules out beta blocker drops in slow heartbeat, second or third degree heart block and heart failure", _L + "timolol-ophthalmic.html"),
     ("beta blocker", "myasthenia", "info", "beta blocker drops can add to the muscle weakness", _L + "timolol-ophthalmic.html"),
     ("carbonic tablets", "kidney", "stop", "the label rules it out in marked kidney disease", _L + "acetazolamide-tablets.html"),
+    ("carbonic tablets", "kidney, unstaged", "stop", "the label rules it out in marked kidney disease, and the chart does not say the stage", _L + "acetazolamide-tablets.html"),
     ("carbonic tablets", "kidney, moderate", "info", "the label rules it out once kidney disease is marked: check the kidney function", _L + "acetazolamide-tablets.html"),
     ("carbonic tablets", "liver", "stop", "the label rules it out in marked liver disease or cirrhosis (risk of hepatic encephalopathy)", _L + "acetazolamide-tablets.html"),
     ("carbonic tablets", "adrenal", "stop", "the label rules it out in adrenal gland failure", _L + "acetazolamide-tablets.html"),
     ("carbonic tablets", "salts", "stop", "the label rules it out with low sodium, low potassium or hyperchloremic acidosis", _L + "acetazolamide-tablets.html"),
     ("carbonic tablets", "pregnancy", "info", "only if the benefit justifies the risk to the baby", _L + "acetazolamide-tablets.html"),
     ("carbonic drops", "kidney", "info", "the label does not recommend it in severe kidney disease", _L + "cosopt.html"),
+    ("oral fluoroquinolone", "myasthenia", "stop", "boxed warning: tablets of this family can make the muscle weakness much worse", _L + "levofloxacin.html"),
+    ("oral ketorolac tablets", "kidney", "stop", "the label rules the tablets out in marked kidney disease", _L + "toradol.html"),
+    ("sulfa tablets", "kidney", "stop", "the label asks for a lower dose or none in severe kidney disease", _L + "bactrim.html"),
+    ("sulfa tablets", "liver", "stop", "the label rules it out in marked liver damage", _L + "bactrim.html"),
+    ("sulfa tablets", "pregnancy", "info", "the label asks for caution: it can affect the baby", _L + "bactrim.html"),
+    ("methotrexate", "liver", "stop", "it can damage the liver further; labels rule it out in chronic liver disease", _L + "methotrexate.html"),
+    ("methotrexate", "kidney", "info", "the kidneys clear it: the label asks for a lower dose or another drug", _L + "methotrexate.html"),
+    ("tetracycline", "brain pressure", "info", "the label warns of raised pressure in the head", _L + "doxycycline.html"),
+    ("decongestant", "narrow angle", "info", "the label asks for caution: it can close a narrow angle", _L + "upneeq.html"),
     ("antiviral tablets", "kidney", "info", "the label asks for a lower dose in kidney disease", _L + "valacyclovir.html"),
+    ("antiviral tablets", "kidney, moderate", "info", "the label asks for a lower dose in kidney disease", _L + "valacyclovir.html"),
     ("steroid drops", "infected cornea", "stop", "steroid drops can make it much worse: the label rules them out in herpes simplex (dendritic), fungal and mycobacterial infection of the cornea", _L + "pred-forte.html"),
     ("steroid drops", "infected cornea, eased", "info", "steroid drops can bring a herpes infection of the cornea back", _L + "pred-forte.html"),
     ("steroid drops", "corneal ulcer", "info", "the label rules out steroid drops while a purulent infection is not treated yet", _L + "pred-forte.html"),
-    ("dilating", "narrow angle", "stop", "the label rules it out in narrow angles that have not been treated: it can close the angle", _L + "cyclopentolate.html"),
+    # US label of cyclopentolate; for atropine, tropicamide and phenylephrine the labels of the UK, Canada or New Zealand
+    ("dilating", "narrow angle", "stop", "it can close a narrow angle that has not been treated; labels rule it out", _L + "cyclopentolate.html"),
     ("dilating", "narrow angle, eased", "info", "it can close a narrow angle; the chart says the angle was treated", _L + "cyclopentolate.html"),
     ("prostaglandin", "iritis", "info", "the label asks for caution in uveitis or iritis: it can add to the inflammation", "https://pdf.hres.ca/dpd_pm/00036953.PDF"),
     ("miotic", "iritis", "info", "not recommended while the iris is inflamed", _L + "vuity.html"),

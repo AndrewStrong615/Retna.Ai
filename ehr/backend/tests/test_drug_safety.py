@@ -5,7 +5,7 @@ import pathlib
 
 import pytest
 
-from app import cds, said_risks
+from app import cds, diseases, said_risks
 from app import drug_labels as labels
 from tests.review_util import confirm_items
 from tests.test_integrity import TEXT, h, new_visit, owner_rows  # noqa: F401
@@ -110,7 +110,7 @@ def test_the_medication_list_shows_only_what_a_label_rules_out():
 def test_the_table_is_whole():
     assert all(len(line.split("|")) == 6 and line.split("|")[-1].strip() for line in labels.DRUGS.strip().splitlines())      # every row names its label
     risks = {r for d in cds.DRUGS.values() for r in d.risks}
-    assert risks == {r[0] for r in labels.RISKS} and {r[1] for r in labels.RISKS} <= set(cds.DISEASES) and all(r[2] in ("stop", "info") and r[4].startswith("https://") for r in labels.RISKS)
+    assert risks == {r[0].removeprefix("oral ") for r in labels.RISKS} and {r[1] for r in labels.RISKS} <= set(diseases.DISEASES) and all(r[2] in ("stop", "info") and r[4].startswith("https://") for r in labels.RISKS)
     assert {f for d in cds.DRUGS.values() for f in d.families} == set(labels.FAMILIES) and {b for d in cds.DRUGS.values() for b in d.bottle} == set(labels.IN_THE_BOTTLE)
     assert all(x in cds.DRUGS for names in cds.NAMES.values() for x in names)
     for brand, generic in cds.BRANDS.items():                                # med_list.py's shorter list says the same
@@ -156,3 +156,58 @@ def test_long_and_odd_input_is_quick(words):
     said_risks.alerts(EMPTY, (words * 20000)[:20000], [{"name": "timolol", "eye": "OU", "sig": "BID"}])
     cds.alerts([{"substance": (words * 2000)[:2000], "recorded_at": "2026"}], [{"description": (words * 2000)[:2000]}], [{"name": (words * 200)[:200]}])
     assert time.perf_counter() - t < 3
+
+
+CASES = json.loads((pathlib.Path(__file__).parent / "drug_safety_cases.json").read_text())
+
+
+def test_the_reviewers_cases_stay_right():
+    """About 1,400 cases two reviewers wrote to break it (their "gaps" are listed in the file: known and still wrong)."""
+    wrong = [c for c in CASES["chart"] if ({"stop": "s", "info": "i"}.get(level(c[1], c[2] or None, c[3] or None, (c[4], c[5]) if c[4] or c[5] else None), "n")) not in c[0].split("/")]
+    for want, drug, text in CASES["said"]:
+        stops = any(a["severity"] == "stop" for a in said_risks.alerts(EMPTY, text, [{"name": drug, "eye": "OU", "sig": "BID"}]))
+        wrong += [] if stops == (want == "S") else [[want, drug, text]]
+    assert wrong == [] and len(CASES["chart"]) + len(CASES["said"]) > 1400
+
+
+def chart(allergies=(), problems=()):
+    return {"allergies": [{"substance": s, "reaction": r, "recorded_at": "2026-01-01"} for s, r in allergies],
+            "problems": [{"code": None, "description": d, "eye": e, "status": "active"} for d, e in problems]}
+
+
+@pytest.mark.parametrize("on_file, said, drug, eye, want", [
+    # the chart knows less than what was said: it does not hide it
+    (chart([("penicillin", "hives")]), "Allergic to Keflex.", "Keflex", "OU", "stop"),
+    (chart([("timolol", "rash")]), "Allergic to beta blockers.", "Betagan", "OU", "stop"),
+    (chart([("Cipro", "nausea")]), "Cipro gave her hives last year.", "Vigamox", "OU", "stop"),
+    (chart(problems=[("CKD stage 3", "NA")]), "He is on dialysis now.", "Diamox", "OU", "stop"),
+    (chart(problems=[("Old herpes keratitis scar", "NA")]), "New dendritic ulcer.", "Pred Forte", "OU", "stop"),
+    (chart(problems=[("Anatomical narrow angle", "OD")]), "Narrow angle left eye now too.", "atropine", "OS", "stop"),
+    (chart(problems=[("Narrow angles, LPI done", "OU")]), "Angle closure again, LPI closed.", "atropine", "OU", "stop"),
+    # the chart says it more exactly: that wins
+    (chart([("Cipro", "nausea")]), "She is allergic to Cipro.", "Vigamox", "OU", "info"),
+    (chart(problems=[("CKD stage 2", "NA")]), "History of CKD.", "Diamox", "OU", ""),
+    (chart(problems=[("Narrow angles, LPI done", "OU")]), "Narrow angles.", "atropine", "OU", "info"),
+    # only the eye that was named
+    (chart(), "Narrow angle left eye.", "atropine", "OD", ""),
+    (chart(), "Dendritic ulcer right eye. Uveitis left eye.", "Pred Forte", "OS", ""),
+    (chart(), "Dendritic ulcer right eye. Dendritic ulcer left eye as well.", "Pred Forte", "OS", "stop"),
+    (chart(), "Narrow angles both eyes. LPI done in the right eye.", "atropine", "OS", "stop"),
+    (chart(), "Narrow angles both eyes. LPI patent both eyes.", "atropine", "OS", ""),
+])
+def test_what_was_said_beside_the_chart(on_file, said, drug, eye, want):
+    levels = {a["severity"] for a in said_risks.alerts(on_file, said, [{"name": drug, "eye": eye, "sig": "BID"}])}
+    assert ("stop" if "stop" in levels else "info" if levels else "") == want
+
+
+@pytest.mark.parametrize("said, wants", [
+    ("Rule out myasthenia gravis.", 0), ("Myasthenia gravis on Mestinon.", 1), ("Dr. Brady sent her.", 0), ("CKD stage 3.", 0), ("She has CKD.", 1), ("He is on dialysis three times a week.", 1), ("His father has heart failure.", 0),
+])
+def test_reminders_for_the_technician(said, wants):
+    assert len(said_risks.reminders(*said_risks.not_on_chart(EMPTY, said))) == wants
+
+
+def test_half_filled_records_do_not_break_it():
+    med = [{"name": "timolol", "eye": None, "sig": None}]
+    assert cds.alerts([{"substance": None}, {"substance": "timolol", "reaction": 5}], [{"code": "j45909", "description": None}, {"code": None}], [*med, {"name": None}])
+    assert diseases.groups({"code": "N184", "description": None}) == {"kidney"}

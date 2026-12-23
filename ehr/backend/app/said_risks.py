@@ -11,18 +11,19 @@ from __future__ import annotations
 import re
 
 from . import cds
+from . import diseases as dx
 from . import scribe_review as sr
 
 I = re.I
-SAME = {"pcn": "penicillin", "sulpha": "sulfa", "sulfas": "sulfa", "sulfonamide": "sulfa", "sulfonamides": "sulfa", "penicillins": "penicillin", "nsaids": "nsaid",
+SAME = {"pcn": "penicillin", "sulpha": "sulfa", "sulfas": "sulfa", "sulfonamide": "sulfa", "sulfonamides": "sulfa", "sulphonamide": "sulfa", "sulphonamides": "sulfa", "steroids": "steroid", "sulfites": "sulfite", "bak": "benzalkonium", "penicillins": "penicillin", "nsaids": "nsaid",
         "quinolone": "fluoroquinolone", "quinolones": "fluoroquinolone", "fluoroquinolones": "fluoroquinolone", "cephalosporins": "cephalosporin", "blockers": "blocker",
         "macrolides": "macrolide", "aminoglycosides": "aminoglycoside", "tetracyclines": "tetracycline"}
 _DRUGS = {*cds.NAMES, *cds.BRANDS} - {"clear eyes"}                      # "clear eyes" is also what an exam finds
-FAMILIES = {"sulfa", "penicillin", "cephalosporin", "fluoroquinolone", "macrolide", "aminoglycoside", "tetracycline", "nsaid", "beta blocker"}
+FAMILIES = {"sulfa", "penicillin", "cephalosporin", "fluoroquinolone", "macrolide", "aminoglycoside", "tetracycline", "nsaid", "beta blocker", "steroid"}
 KNOWN = {*_DRUGS, *FAMILIES, *(
     "iodine betadine povidone fluorescein latex aspirin codeine morphine neomycin neosporin tetracycline doxycycline minocycline erythromycin azithromycin zithromax "
     "clindamycin vancomycin bacitracin tobramycin gentamicin prednisone prednisolone atropine cyclopentolate tropicamide phenylephrine lidocaine proparacaine "
-    "tetracaine benzalkonium preservative preservatives olopatadine pataday ketotifen pilocarpine tylenol acetaminophen thimerosal adhesive gabapentin lisinopril").split()}
+    "tetracaine benzalkonium preservative preservatives olopatadine pataday ketotifen pilocarpine tylenol acetaminophen thimerosal adhesive sulfite gabapentin lisinopril").split()}
 TWO = {k for k in KNOWN if " " in k}
 
 _TOKEN = re.compile(r"[a-z][a-z'\u2019-]*|\d+|[,:;()/.?]", I)
@@ -37,18 +38,20 @@ ALLERGY = re.compile(r"\b(?:allerg(?:y|ies|ic)|intoleran(?:t|ce)|(?<!corneal )(?
                      rf"|\b{PERSON}(?:'s|'m| is| am| are)? (?:very |really )?sensitive(?= to\b)"
                      r"|\b(?:(?:bad|severe|adverse|terrible|awful|skin|serious|had a|has a|have a|having a) reactions?|hives|rash|anaphylaxis|broke out|breaks? out)(?= (?:in hives )?(?:to|from|with|after|when)\b)", I)
 CANNOT = re.compile(r"\b(?:can'?t|cannot|can not) (?:take|tolerate)\b", I)
-LUNGS = re.compile(r"\b(?:asthma|asthmatic|copd|emphysema|chronic obstructive)\b", I)
 # who or what it is about starts anew here: "do not use timolol as he has asthma", "no surgery, allergic to sulfa"
 ANEW = re.compile(rf"\b(?:but|except|because|since|however|though|given (?:his|her|the|their))\b|(?<!if )(?<!when )(?<!unless )\b{PERSON}(?:'s|'m)? (?:also )?(?:has|is|had|have|am|are|gets?|uses|does have)\b(?! not?\b)|\b{PERSON}(?:'s|'m) "
                   r"|\b(?:daughter|son|wife|husband|mother|mom|father|dad|sister|brother) (?:\w+ )?(?:says?|said|reports?|reported|told|thinks|states|mentions)\b", I)
 NOT = re.compile(r"\b(?:no|not(?! only)|never|den(?:y|ies|ied)|without|isn'?t|aren'?t|doesn'?t|don'?t|hasn'?t|haven'?t|outgrew|ruled? out|negative for|free of|if|risks?|watch for|in case|"
                  r"contraindicated|avoid\w*|might|could|may|can(?!['\u2019])|causes?|side effects?|dangerous|worsen\w*|screen\w*|ask\w*|evaluate\w*|test\w* for)\b", I)
-KIN = re.compile(r"\b(?:mother|mom|father|dad|sister|brother|son|daughter|wife|husband|aunt|uncle|grand\w+|cousin|friend|family|parents?|siblings?|child(?:ren)?|anyone)\b", I)
+KIN = re.compile(r"\b(?:mother|mom|father|dad|sister|brother|son|daughter|wife|husband|aunt|uncle|grand\w+|cousin|friend|family|parents?|siblings?|child(?:ren)?|anyone|anybody|someone)\b", I)
 NONE_AFTER = re.compile(r"^(?: (?:and|or) \w+)?[\s:-]*(?:no\b|ruled out|none|denie[sd]|negative|not |nkda|(?:are|is|was|were) (?:none|negative|not|denied|ruled))", I)
 KIN_AFTER = re.compile(r"^[^,.;]*\b(?:in|for|with) (?:(?:the|her|his|my|your) )?(?:mother|mom|father|dad|sister|brother|son|daughter|family|aunt|uncle|grand\w+)\b", I)
 SPEAKER = re.compile(r"^\s*(?:doctor|dr|physician|patient|technician|tech|nurse|family|interpreter|other|unknown|speaker \d+)\s*:\s*", I)
+# "Daughter: Mom has heart failure": when a relative speaks, "Mom" is the patient
+KIN_SPEAKS = re.compile(r"^\s*(?:(?:her|his|the|patient'?s) )?(?:daughter|son|wife|husband|mother|mom|father|dad|sister|brother|spouse|partner|family)\s*:\s*", I)
+THE_PATIENT = re.compile(r"\b(?:my |our )?(?:mother|mom|mommy|father|dad|husband|wife|son|daughter|sister|brother)\b", I)
 TREATED = re.compile(r"\b(?:take|taking|use|using|used|better|worse|flare\w*|spring|season\w*|help\w*)\b", I)      # "Do you use anything for the allergies?" "Pataday."
-ANSWER_YES = re.compile(r"^\W*(?:um|uh|oh|well)?\W*(?:yes|yeah|yep|yup|yah|correct|right|that'?s (?:right|correct)|mm-?hmm|uh-?huh|i am|i do|she (?:is|does)|he (?:is|does)|definitely)\b", I)
+ANSWER_YES = re.compile(r"^\W*(?:um|uh|oh|well)?\W*(?:yes|yeah|yep|yup|yah|correct|right|that'?s (?:right|correct)|mm-?hmm|uh-?huh|i am|i do|she (?:is|does)|he (?:is|does)|definitely|unfortunately|sure (?:do|does|is|am)|i'?m afraid so|absolutely|of course|(?:my|the) \w+ (?:said|says) (?:yes|so)|since|for (?:\d+|many|a few|about) |(?:\w+ )?times a (?:day|week))\b(?! not\b)", I)
 
 
 def _names(tokens: list[str], i: int) -> tuple[str, int]:
@@ -94,11 +97,12 @@ def _denied(before: str, after: str, cue: str = "") -> bool:
 
 def _statements(text: str):
     """(sentence, what it answers). A question alone states nothing; with "yes" after it, it does."""
-    spans = [SPEAKER.sub("", text[s:e]).strip() for s, e in sr.sentences(text)]
+    spans = [text[s:e] for s, e in sr.sentences(text)]
+    spans = [(THE_PATIENT.sub("the patient", KIN_SPEAKS.sub("", x)) if KIN_SPEAKS.match(x) else SPEAKER.sub("", x)).strip() for x in spans]
     for i, sent in enumerate(spans):
         if not sent.endswith("?"):
             yield sent, spans[i - 1] if i and spans[i - 1].endswith("?") else spans[i - 2] if i > 1 and spans[i - 2].endswith("?") and ANSWER_YES.match(spans[i - 1]) and len(spans[i - 1]) < 25 else ""
-        elif i + 1 < len(spans) and ANSWER_YES.match(spans[i + 1]) and not NOT.search(sent) and not KIN.search(sent):
+        elif i + 1 < len(spans) and ANSWER_YES.match(spans[i + 1]) and not NOT.search(sent) and not KIN.search(sent) or any(re.search(r"\byour (?:\w+ )?$", sent[:a], I) for _, a, _ in dx.named(sent)):
             yield sent, ""
 
 
@@ -131,6 +135,8 @@ def allergies(text: str) -> list[dict]:
             if re.match(r"allerg(?:y|ies)|sensitivity|intolerance", m[0], I) and not re.match(r"\s*(?:eye )?(?:drops?|pills?)\b", after, I):         # "a sulfa allergy", "penicillin and sulfa allergies"
                 words = _TOKEN.findall(before[-120:])
                 names, i = [], len(words) - 1
+                if i > 0 and _names(words, i - 1)[1] == 2:                    # "beta blocker allergy"
+                    names, i = [_names(words, i - 1)[0]], i - 2
                 while i >= 0 and (words[i].lower() in ("and", "or", "/", "drug", "eye") or _names(words, i)[0]):
                     names += [_names(words, i)[0]] if _names(words, i)[0] else []
                     i -= 1
@@ -150,17 +156,65 @@ def allergies(text: str) -> list[dict]:
 
 
 # The diseases that count when they are said, how a reminder names them, and why the technician should record them. No reminder ("") for
-# pregnancy (on a problem list it would warn long after the birth) nor for the eye itself (the visit's own diagnosis does that).
+# what passes (a pregnancy on the problem list would warn long after the birth) nor for the eye itself (the visit's own diagnosis does that).
 SPOKEN = {
     "lung": ("asthma or COPD", "it matters for beta blocker drops"),
     "heart": ("slow heartbeat, heart block or heart failure", "it matters for beta blocker drops"),
     "kidney": ("severe kidney disease", "it matters for acetazolamide and methazolamide"),
+    "kidney, unstaged": ("kidney disease", "its stage matters for acetazolamide and methazolamide"),
     "liver": ("severe liver disease", "it matters for acetazolamide and methazolamide"),
-    "myasthenia": ("myasthenia gravis", "it matters for beta blocker drops"),
-    "pregnancy": ("pregnancy", ""), "infected cornea": ("herpes, fungal or similar infection of the cornea", ""), "narrow angle": ("narrow angle", ""),
+    "adrenal": ("adrenal insufficiency", "it matters for acetazolamide and methazolamide"),
+    "myasthenia": ("myasthenia gravis", "it matters for beta blocker drops and some antibiotic tablets"),
+    "salts": ("low sodium or potassium", ""), "pregnancy": ("pregnancy", ""),
+    "infected cornea": ("herpes, fungal or similar infection of the cornea", ""), "narrow angle": ("narrow angle", ""),
 }
-TALK = re.compile(r"\b(?:get|gets|getting|become|becomes|becoming|been|were) pregnan|pregnancy\b", I)      # "do not get pregnant on this"
-RIGHT, LEFT = re.compile(r"\b(?:right|od|both|ou|bilateral)\b", I), re.compile(r"\b(?:left|os|both|ou|bilateral)\b", I)
+# From here on it is the patient's own again: "not on timolol because of asthma", "no change in her COPD"
+_OWN_AGAIN = re.compile(rf"\b(?:due to|because|secondary to|personal history of|but|except(?: for)?|other than|apart from|besides|since|however|though|although|has a history of|it(?:'s| is))\b(?! not\b)|\b(?:his|her|my|your|patient's)(?: \w+)?\s+(?=\S*$)|"
+                        r"(?<!if )(?<!when )(?<!unless )\b(?:she|he|i|they|patient|pt|you|the patient)(?:'s|'ve)? (?:also |now |already |then |still )*(?:has|is|had|have|does have|do have|am|are|gets?|uses)\b(?! not?\b)", I)
+_DENIES = re.compile(r"\b(?:no|not(?! only)|never|den(?:y|ies|ied|ying)|without|isn'?t|aren'?t|doesn'?t|don'?t|didn'?t|hasn'?t|haven'?t|wasn'?t|cannot|can'?t|outgrew|ruled out|excluded|negative for|free of|nor|neither|absence of|rather than|instead of|misdiagnosed with)\b", I)
+# a "no" that is about something else: "no improvement of the ulcer", "not well controlled asthma", "no inhaler for COPD"
+_OTHER_NO = re.compile(r"\b(?:no|not|never|without|isn'?t|hasn'?t|doesn'?t|don'?t)\b (?:[\w-]+ ){0,2}?(?:improve\w*|change|better|well|controlled|heal\w*|resolv\w*|inhalers?|oxygen|o2|hospitali\w+|admi\w+|flares?|exacerbations?|increase\w*|worse\w*|compliant|takes?|taking|use|using|treatment|meds?|medications?)\b(?! or\b| nor\b|/)", I)
+_ABOUT = re.compile(r"\b(?:if|unless|in case|risks?|watch(?:ing)? for|call(?: us| me)? (?:for|if)|contraindicat\w+|avoid\w*(?: \w+){0,2} (?:in|with|if)|(?:use|using|give|take|taking) (?:it|this|that|them) (?:with|in)|"
+                    r"(?:can|could|may|might) (?:cause|lead|trigger|worsen|make|reactivate|develop|slow|lower|get|become|result)|should (?:he|she|they|you)|causes?|leads? to|side effects?|dangerous|worsens?|(?:signs?|symptoms?) of|precautions?|works? (?:in|at|for|with)|"
+                    r"(?:screen\w*|test\w*|check\w*) for|ask\w* (?:about|if|whether)|counsel\w*|warn(?:ed|ing)?|(?:discussed|advised|explained|reviewed|went over|talked about)|(?:people|patients|persons|those|someone|anyone|anybody) with|to (?:prevent|exclude|rule out)|"
+                    r"never (?:been )?(?:told|diagnosed))\b", I)
+_ABOUT_AFTER = re.compile(r"^[^,.;]*\b(?:is|are|as) (?:an? |the )?(?:possible |known |rare |common )?(?:side effects?|risks?|reasons?)\b|^\W+was a misdiagnosis|^\W*(?:nurse|questionnaire)\b", I)
+_WITH_THEM = re.compile(r"\b(?:here|comes?|came|lives?|living|accompanied|brought(?: in)?|seen|in|today) (?:with|by) (?:(?:his|her|the|their|a) )?\w+|\bgrand\w+ of (?=\w+)", I)
+_KIN = re.compile(r"\b(?:mother|mom|father|dad|sister|brother|son|daughter|wife|husband|aunt|uncle|grand\w+|cousin|friend|parents?|siblings?|child(?:ren)?|kids?|anyone|roommate|neighbou?r|partner|boyfriend|"
+                  r"girlfriend|boss|coworker|cat|dog|nurse|fetus|baby)\b(?!'?s? (?:says?|said|reports?|reported|told|thinks|states|mentions)\b)", I)
+_AFTER = re.compile(r"^(?:\W+(?:and|or)\W+\w+(?: \w+)?)?\W*(?:(?:is|was|are|were|has been|have been|had been) )?(?:(?:considered|suspected) (?:and|but) )?(?:no|none|neither|denie[sd]|negative|absent|unlikely|excluded|ruled out|not (?:present|seen|found|noted|suspected))"
+                    r"\W*(?:$|[,;.)]|\b(?:by|today|on|at|in|with|present)\b)", I)
+_KIN_HAS_IT = re.compile(r"^[^,.;]*\b(?:in|on) (?:(?:the|her|his|my|your) )?(?:\w+ side|mother|mom|father|dad|sister|brother|son|daughter|family|aunt|uncle|grand\w+)\b|^\W*runs in", I)
+_UNSURE = re.compile(r"\b(?:consider\w*|possib\w+|rule out|r/o|work-?up|suspect\w*|concern\w* for|question of|evaluate for|questionable|maybe)\b", I)
+
+
+def _not_theirs(sent: str, a: int, b: int) -> bool:
+    """Is the disease named at sent[a:b] denied, somebody else's, or only talked about? A "no" holds inside its own part between commas, and
+    across commas only in a list ("Denies asthma, COPD, or heart failure"). When unsure the answer is no: a warning too many is one press."""
+    before, after = sent[max(0, a - 400):a], sent[b:b + 200]
+    if _AFTER.match(after) or _KIN_HAS_IT.match(after) or _ABOUT_AFTER.match(after):
+        return True
+    before = _WITH_THEM.sub(" ", re.sub(r",\s*(?=who\b)", " ", before))
+    cut = max([m.end() for m in _OWN_AGAIN.finditer(before)] + [m.end() for m in re.finditer(";", before)], default=0)
+    head = before[:cut]
+    if re.search(r"\b(?:never (?:been )?(?:told|diagnosed)|outgr[eo]w\w*)\b[^,;]*$", head, I):
+        return True
+    if re.search(rf"\b(?:his|her|my|your)(?: \w+)?\s+$", head, I) and _KIN.search(re.split(r"[,;]", head)[-1]):      # "her mother has asthma" is not caught by "her"
+        return True
+    before = before[cut:]
+    if _ABOUT.search(before) or re.search(r"\b(?:family|fam)\.? (?:history|hx)(?: is| was)?(?: positive| significant| notable)? ?(?:of|for|with|includes|:)|\bfhx?\b", before + head[-30:], I):
+        return True
+    parts = [_OTHER_NO.sub(" ", x) for x in re.split("[,:]", before)]
+    if _KIN.search(parts[-1]) or _DENIES.search(parts[-1]) and not (dx._HAS_IT.match(after) and not re.search(r"\bhistory\b|angle", parts[-1] + sent[a:b], I)):
+        return True
+    for n in range(len(parts) - 2, -1, -1):                                   # a list that began with "no": every item is short
+        if any(len(x.split()) > 5 for x in parts[n + 1:]):
+            return False
+        no = _DENIES.search(parts[n])
+        if no:
+            rest = ",".join(parts[n + 1:]) + sent[a:b] + after
+            return no[0].lower() != "without" and bool(re.search(r"^[^;.]*?\b(?:or|nor)\b", rest) or dx.named(parts[n]) or no[0].lower().startswith("den"))
+    return False
 
 
 def lungs(text: str) -> str:
@@ -168,39 +222,76 @@ def lungs(text: str) -> str:
     return diseases(text).get("lung", ("", None))[0]
 
 
+_PREGNANCY_NOW = re.compile(r"^\W*(?:now |at |of |is )?(?:about )?(?:\d|(?:week|in week|first|second|third|confirmed|positive|1st|2nd|3rd)\b)", I)
+
+
 def diseases(text: str) -> dict[str, tuple[str, str | None]]:
-    """{group: (the words, the one eye they name or None)}: diseases of cds.DISEASES the patient is said to have."""
+    """{group: (the words, the one eye they name or None)}: diseases of diseases.DISEASES the patient is said to have."""
     out: dict[str, tuple[str, str | None]] = {}
     for sent, _ in _statements(text):
-        for group, a, b in cds.said_in(sent):
-            if group not in SPOKEN or group in out or group == "lung" and not LUNGS.match(sent, a) or group == "pregnancy" and TALK.search(sent[max(0, a - 25):b]):
+        everywhere = dx.sides(sent)
+        for group, a, b in dx.named(sent):
+            if group not in SPOKEN and not group.startswith("kidney") or out.get(group, ("", "OD"))[1] is None:      # said before, of either eye
                 continue
-            if _denied(sent[max(0, a - 400):a], sent[b:b + 200]):
+            before = sent[max(0, a - 40):a]
+            if group == "pregnancy" and (re.search(r"\b(?:get|gets|getting|become|becomes|becoming|were|(?<!out she )(?<!out i )was)\W+$|\b(?:if|when|before|unless) (?:you|she|they|i)(?:'re| are| is|'s)?\W+$", before, I) or re.match(r"\W+(?:last|before|\w+ (?:years?|months) ago|in \d{4})\b", sent[b:], I) or re.search(r"\bbeen\W+$", before, I) and not re.match(r"\W+(?:for|since)\b", sent[b:])
+                                         or sent[a:b].lower() == "pregnancy" and not _PREGNANCY_NOW.match(sent[b:])):
+                continue                                                      # "do not get pregnant on this", "been pregnant twice", "during her pregnancy"
+            if group == "narrow angle" and re.match(r"\W+(?:risk|symptoms?|(?:warning )?signs?|precautions?)\b", sent[b:], I) or group == "kidney" and re.search(r"\boff\W+$", before, I):
+                continue
+            if _not_theirs(sent, a, b):
                 continue
             eye = None
-            if cds.DISEASES[group][2] and bool(RIGHT.search(sent)) != bool(LEFT.search(sent)):
-                eye = "OD" if RIGHT.search(sent) else "OS"
-            out[group] = (_quote(sent[max(0, a - 60):]), eye)
-    return out
+            if dx.DISEASES[group][3]:
+                left, right = re.split(r"[,;]", sent[:a])[-1], re.split(r"[,;]", sent[b:])[0]
+                eye = "".join(dx.sides(left + sent[a:b] + right) or everywhere)
+            eye = eye if eye in ("OD", "OS") else None
+            if group in out:
+                out[group] = (out[group][0], eye if eye == out[group][1] else None)
+            else:
+                out[group] = (_quote(sent[max(0, a - 60):]), eye)
+    if len([g for g in out if g.startswith("kidney")]) > 1:
+        out.pop("kidney, unstaged", None)
+    done = dx.opened(text) if "narrow angle" in out else None                # an iridotomy told in another sentence
+    if done is not None and (not done or ({out["narrow angle"][1]} if out["narrow angle"][1] else {"OD", "OS"}) <= done):
+        del out["narrow angle"]
+    return {g: v for g, v in out.items() if g in SPOKEN}
 
 
-def _covered(said: str, chart: list[dict]) -> bool:
-    """Does the chart already warn about every drug that this allergy would? Tobramycin on the chart does not cover "allergic to Tobradex"."""
-    hits = {*([] if said in FAMILIES else [said]), *(d for d in _DRUGS if cds._matches_allergy(d, said))}
-    return all(any(cds._matches_allergy(d, a["substance"]) for a in chart) for d in hits)
+_LEVEL = {"": 0, "info": 1, "stop": 2}
+
+
+def _covered(said: str, chart: list[dict], quote: str = "") -> bool:
+    """Does the chart already warn as much, about every drug, as this allergy would? Tobramycin on the chart does not cover "allergic to
+    Tobradex", penicillin does not cover "allergic to Keflex", and "Cipro (nausea)" does not cover "Cipro gave her hives"."""
+    real = bool(quote and _REACT & {w.lower() for w in _TOKEN.findall(quote)})
+    level = lambda d, a: _LEVEL[cds.allergy_match(d, a["substance"], a.get("reaction") if real else None, a.get("severity"))[0]]  # noqa: E731
+    for d in {*([] if said in FAMILIES else [said]), *_DRUGS}:
+        want = _LEVEL[cds.allergy_match(d, said)[0]]
+        if want and max((level(d, a) for a in chart), default=0) < want:
+            return False
+    return True
+
+
+def _holds(p: dict, group: str, eye: str | None, words: str = "") -> bool:
+    """Does this line of the problem list already say what was said? A line that says it more exactly (the kidney's stage, an iridotomy) does."""
+    here = dx.groups(p)
+    if group == "kidney, unstaged":
+        return any(g.startswith("kidney") for g in here)
+    return (group in here or group == "narrow angle" and "narrow angle, eased" in here and not re.search(r"\b(?:again|recurr\w+|closed|occluded|acute)\b", words, I)) and (not dx.DISEASES[group][3] or eye is None or eye in dx.eyes(p))
 
 
 def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
     """(allergies, problems) said today and not covered by the chart, shaped like its records for cds.alerts."""
     new = [{"allergy_id": "said" + a["substance"].replace(" ", ""), "reaction": None, "severity": None, "said": a["quote"], "substance": a["substance"]}
-           for a in allergies(text) if not _covered(a["substance"], lists["allergies"])]
-    ill = []
+           for a in allergies(text) if not _covered(a["substance"], lists["allergies"], a["quote"])]
+    found = []
     for group, (words, eye) in diseases(text).items():
-        if not any(cds.has(p, group) for p in lists["problems"]):
+        if not any(_holds(p, group, eye, words) for p in lists["problems"]):
             name, why = SPOKEN[group]
-            ill.append({"problem_id": "saidlungs" if group == "lung" else "said" + group.replace(" ", ""), "code": None, "group": group, "description": name, "eye": eye,
-                        "status": "active", "said": words, "why": why})
-    return new, ill
+            found.append({"problem_id": "saidlungs" if group == "lung" else "said" + re.sub(r"\W", "", group), "code": None, "group": group, "description": name, "eye": eye,
+                          "status": "active", "said": words, "why": "" if _UNSURE.search(words) else why})
+    return new, found
 
 
 ALLERGY_TASK, DISEASE_TASK = "Allergy mentioned, not on the chart: ", "Mentioned, not on the problem list: "
@@ -216,7 +307,7 @@ def recorded(title: str, lists: dict) -> bool:
     """Is what this reminder asks for on the chart now?"""
     if title.startswith(ALLERGY_TASK):
         return _covered(title.removeprefix(ALLERGY_TASK), lists["allergies"])
-    return any(title == DISEASE_TASK + name and any(cds.has(p, group) for p in lists["problems"]) for group, (name, _) in SPOKEN.items())
+    return any(title == DISEASE_TASK + name and any(_holds(p, group, None) or group == "kidney" and _holds(p, "kidney, unstaged", None) for p in lists["problems"]) for group, (name, _) in SPOKEN.items())
 
 
 def alerts(lists: dict, text: str, meds: list[dict]) -> list[dict]:

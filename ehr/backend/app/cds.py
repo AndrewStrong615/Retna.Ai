@@ -11,6 +11,7 @@ import re
 from functools import lru_cache
 from typing import NamedTuple
 
+from . import diseases
 from . import drug_labels as labels
 
 RULES_VERSION = "aetheris-demo-cds 2026-12-23a"
@@ -31,9 +32,12 @@ BRANDS = {
 
 # ---------- reading a drug name or an allergy as somebody typed it ----------
 
+_TABLET = re.compile(r"\b(?:tablets?|tabs?|capsules?|caps|pills?|oral(?:ly)?|po|by mouth|levaquin|avelox|toradol|sprix|\d+ ?(?:mg|g|gm|gram)s?(?! ?/ ?ml)|ds)\b", re.I)
+
+
 def _words(text: str) -> list[str]:
     """Lower case words; "PF" stays a word, "Bleph-10" becomes two, "sulph" is written "sulf"."""
-    return re.findall(r"[a-z]+|\d+", (text or "").lower().replace("sulph", "sulf"))
+    return re.findall(r"[a-z]+|\d+", (text or "").lower().replace("sulph", "sulf").replace("\u03b2", "beta "))
 
 
 class Drug(NamedTuple):
@@ -64,23 +68,26 @@ OTHER = {" ".join(_words(x)) for x in labels.OTHER.split(",")}
 _LONGEST = max(len(n.split()) for n in {*NAMES, *OTHER})
 _FAMILY = {f: re.compile(rf"\b(?:{words})\b") for f, (_, words) in labels.FAMILIES.items()}
 _BOTTLE = {b: re.compile(rf"\b(?:{words})\b") for b, (_, words) in labels.IN_THE_BOTTLE.items()}
-_TOLERATED = re.compile(r"\b(?:tolerat|ok(?:ay)? with|fine with|can take|but not|not allergic|takes)\w*.*", re.I | re.S)       # "penicillin, tolerates Keflex"
 # in many names, so sharing one of them says nothing
 _COMMON = set("""drop drops eye eyes ophthalmic ointment solution suspension emulsion tablet tablets capsule capsules oral topical cream sodium acetate phosphate sulfate maleate
-    hydrochloride tromethamine generic brand drug drugs medication medications medicine medicines allergy allergies allergic reaction free preservative preserved with from once twice daily
+    hydrochloride tromethamine tartrate fumarate bromide nitrate chloride potassium citrate monohydrate forte release extended injection patch ophth soln gtts generic brand drug drugs medication medications medicine medicines allergy allergies allergic reaction free preservative preserved with from once twice daily
     three four times every hours both right left acid vitamin vitamins extra strength plus high dose""".split())
+
+
+_TOO_WIDE = {"vitamin", "vitamins", "multivitamin", "patch", "eye patch", "shield", "eye shield", "saline", "tears"}
 
 
 class Read(NamedTuple):
     ingredients: frozenset      # "Cosopt" -> dorzolamide, timolol
     families: frozenset         # a whole family was named: "sulfa drugs", "NSAIDs", a "...floxacin" that is not in the table
-    harmless: bool              # artificial tears, vitamins, warm compresses
-    words: frozenset
+    others: frozenset           # artificial tears, vitamins, warm compresses
+    unknown: frozenset          # words that are in no list
 
 
+@lru_cache(maxsize=4096)
 def _one_letter_off(word: str) -> frozenset:
     """"moxifloxicin": one letter wrong, missing, extra or swapped in a long name, and only one drug fits."""
-    if len(word) < 7:
+    if not 6 < len(word) < 25:
         return frozenset()
     near = {n for i in range(len(word) + 1) for n in (word[:i] + word[i + 1:], *(word[:i] + c + word[i:] for c in "abcdefghijklmnopqrstuvwxyz"),
                                                       *(word[:i] + c + word[i + 1:] for c in "abcdefghijklmnopqrstuvwxyz"), word[:i] + word[i + 1:i + 2] + word[i:i + 1] + word[i + 2:])}
@@ -90,13 +97,13 @@ def _one_letter_off(word: str) -> frozenset:
 
 @lru_cache(maxsize=4096)
 def read(text: str) -> Read:
-    words, i, ingredients, harmless, rest = _words(text), 0, set(), False, []
+    words, i, ingredients, others, rest = _words(text), 0, set(), set(), []
     while i < len(words):
         for n in range(min(_LONGEST, len(words) - i), 0, -1):
             phrase = " ".join(words[i:i + n])
             if phrase in NAMES or phrase in OTHER:
                 ingredients |= NAMES.get(phrase, frozenset())
-                harmless |= phrase in OTHER
+                others |= {phrase} & OTHER
                 i += n
                 break
         else:
@@ -106,166 +113,108 @@ def read(text: str) -> Read:
     families = {f for f, r in _FAMILY.items() if r.search(left)}
     if not families:
         for w in rest:
-            ingredients |= _one_letter_off(w)
-    return Read(frozenset(ingredients), frozenset(families), harmless, frozenset(w for w in words if len(w) > 3 and w not in _COMMON))
+            near = _one_letter_off(w)
+            ingredients |= near
+            rest = [x for x in rest if x != w] if near else rest
+    return Read(frozenset(ingredients), frozenset(families), frozenset(others), frozenset(w for w in rest if len(w) > 3 and w not in _COMMON and not any(r.search(w) for r in _FAMILY.values())))
 
 
 def known(drug: str) -> bool:
+    """Is every drug of this line in the table? "timolol / Zyxadrine" is not."""
     r = read(drug)
-    return bool(r.ingredients or r.families or r.harmless)
+    parts = [read(x) for x in re.split(r"\s*(?:[/+&]|\band\b|(?<=[a-z]{4})-(?=[a-z]{4}))\s*", drug.lower())]
+    return bool(r.ingredients or r.families or r.others) and not any(len(w) > 5 for x in parts if not (x.ingredients or x.families or x.others) for w in x.unknown)
 
 
-# A reaction that is a side effect in every word: another drug of the family is no danger then, only worth a line.
-_NO_ALLERGY = re.compile(r"(?:(?:gi|stomach|gastric|upset|nausea|nauseated|nauseous|vomiting|diarrhea|diarrhoea|constipation|heartburn|insomnia|jittery|jitters|bloating|cramps|"
-                         r"intolerance|and|or|with|mild|severe|just|only|issues|problems)\b\W*)+", re.I)
+_TOLERATED = re.compile(r"\b(?:tolerates|tolerated|tolerating|ok(?:ay)? with|fine with|can take|(?:is |was )?not allergic to|(?:denies|no|no known) (?:known )?allerg(?:y|ies) to|denies|without (?:any )?(?:problems?|issues?|reactions?)|ruled out|was not confirmed)\b", re.I)
+_BADLY = re.compile(r"\b(?:not|never|cannot|can'?t|couldn'?t|didn'?t|doesn'?t|unable|poorly|badly|barely|hardly)\b(?! allergic)", re.I)
 
 
-def allergy_match(drug: str, substance: str, reaction: str | None = None) -> tuple[str, str]:
+def _as_typed(substance: str) -> tuple[Read, Read]:
+    """(what the patient reacts to, what the same line says is fine): "penicillin, tolerates Keflex", "cannot tolerate timolol"."""
+    bad, fine = [], []
+    for part in re.split(r"[,;.()\n]|\bbut\b|\b(?=tolerates\b)(?<!not )", substance or "", flags=re.I):
+        ok = None if _BADLY.search(part) else _TOLERATED.search(part)
+        (fine if ok else bad).append(part)
+    return read(" , ".join(bad)), read(" , ".join(fine))
+
+
+# A reaction that is a side effect in every word, at least one of them by name: the rest of the family is no danger then, only worth a line.
+_UPSET = r"(?:gi|g\.i\.|stomach|gastric|abdominal|tummy)\W+(?:upset|pain|ache|cramps|issues|problems|distress|intolerance)|upset (?:stomach|gi)|stomachache|n ?[/&] ?v(?:/d)?|(?:acid )?reflux|nausea|nauseated|nauseous|vomiting|diarrh?o?ea|constipation|heartburn|indigestion|insomnia|jitter(?:y|s)|bloating"
+_NO_ALLERGY = re.compile(rf"(?:(?:{_UPSET}|and|or|with|mild|just|only)\b\W*)*(?:{_UPSET})\b\W*(?:(?:{_UPSET}|and|or|with|mild|just|only)\b\W*)*", re.I)
+
+
+def _families(r: Read) -> set:
+    return {f for x in r.ingredients for f in DRUGS[x].families} | r.families
+
+
+@lru_cache(maxsize=8192)
+def allergy_match(drug: str, substance: str, reaction: str | None = None, severity: str | None = None) -> tuple[str, str]:
     """("stop" | "info" | "", what the two have in common when the names do not show it)."""
-    d, s, fine = read(drug), read(_TOLERATED.sub("", substance or "")), _TOLERATED.search(substance or "")
-    families = lambda r: {f for x in r.ingredients for f in DRUGS[x].families} | r.families  # noqa: E731
-    if fine and (families(read(fine[0])) & families(d) or read(fine[0]).ingredients & d.ingredients):
-        return "", ""
+    d, (s, fine) = read(drug or ""), _as_typed(substance)
+    ours, theirs = _families(d), _families(s)
     same = d.ingredients & s.ingredients
+    if not same and (_families(fine) & ours or fine.ingredients & d.ingredients):
+        return "", ""
     if same:
         hidden = sorted(x for x in same if x not in (drug or "").lower())
         return "stop", f"it contains {' and '.join(hidden)}" if hidden and len(d.ingredients) > 1 else f"it is {hidden[0]}" if hidden else ""
-    if d.words & s.words:
+    if d.unknown & s.unknown or (d.others & s.others) - _TOO_WIDE:
         return "stop", ""
-    mild = bool(reaction and _NO_ALLERGY.fullmatch(reaction.strip()))
-    if s.families & families(d):
+    typed = re.search(r"\(([^)]*)\)?|[-\u2013:] ([^,;]*)$", substance or "")                # "aspirin (GI upset)", "aspirin - nausea"
+    said = str(reaction or "") or (typed and (typed[1] or typed[2])) or ""
+    mild = bool(_NO_ALLERGY.fullmatch(said.strip())) and (severity or "").lower() != "severe"
+    if s.families & ours:
         return "info" if mild else "stop", ""
     if not re.search(labels.NO_BAK, " ".join(_words(drug))):
         for b, r in _BOTTLE.items():
             if r.search(" ".join(_words(substance))) and any(b in DRUGS[x].bottle for x in d.ingredients):
                 return "stop", f"it usually contains {labels.IN_THE_BOTTLE[b][0]}"
     level, why = "", ""
-    for f in sorted(families(s) & families(d)):
-        found = "info" if mild else labels.FAMILIES[f][0]
+    for f in sorted(theirs & ours):
         if level != "stop":
-            level, why = found, f"both are in the {f} family"
+            level, why = "info" if mild else labels.FAMILIES[f][0], f"both are in the {f} family"
     for pair, text in labels.CAUTION:
         a, b = sorted(pair)
-        if not level and (a in families(d) and b in families(s) or b in families(d) and a in families(s)):
+        if not level and (a in ours and b in theirs or b in ours and a in theirs):
             level, why = "info", text
     return level, why
+
+
+has = diseases.has
 
 
 def _matches_allergy(drug: str, substance: str) -> bool:
     return bool(allergy_match(drug, substance)[0])
 
 
-# ---------- the diseases ----------
+# ---------- the diseases (diseases.py) ----------
 
-_LUNG_WORDS = r"ast?h?ma\w*|copd|emphysema|chronic (?:obstructive|bronchitis)|reactive airway\w*"
-_KIDNEY = r"ckd(?:[1-5][ab]?)?|esrd|eskd|aki|dialysis|ha?emodialysis|(?:chronic |acute |end[- ]stage )?(?:kidney|renal) (?:disease|failure|insufficiency|impairment|dysfunction|injury)"
-_HERPES = r"(?:herpe\w+|hsv)(?:[- ](?:simplex|type|virus|1|2|i|ii|viral|epithelial|stromal|corneal|dendritic|geographic|disciform|necrotizing|interstitial|recurrent|active|of|the|in|both|left|right))*"
-# group -> (ICD-10 prefixes, words, does it concern one eye only)
-DISEASES = {
-    "lung": (("J45", "J44", "J43"), _LUNG_WORDS, False),
-    "heart": (("R00.1", "I49.5", "I44.1", "I44.2", "I44.30", "I45.5", "I50", "I11.0", "I13.0", "I13.2", "R57.0"),
-              r"(?:heart|av|a-v|a\.v\.|atrio-?ventricular|sa|s-a|sino-?atrial) ?-?block|mobitz|wenckebach|brady(?:cardi\w+)?|slow (?:heart ?beat|heart ?rate|heart|pulse)|sick sinus|sinus node dysfunction|"
-              r"(?:heart|cardiac|ventricular) failure|chf|hf[pr]ef|hfmref|cardiogenic shock", False),
-    "kidney": (("N18.4", "N18.5", "N18.6", "N18.9", "N17", "N19", "Z99.2", "I12.0", "I13.11", "I13.2"), _KIDNEY, False),
-    "kidney, moderate": (("N18.3",), r"(?!x)x", False),
-    "liver": (("K74.3", "K74.4", "K74.5", "K74.6", "K70.3", "K70.4", "K71.7", "K72", "K76.7"),
-              r"cirrho\w+|(?:liver|hepatic) (?:failure|encephalopathy)|(?:severe|marked|advanced|end[- ]stage|decompensated) (?:liver|hepatic) \w+", False),
-    "adrenal": (("E27.1", "E27.2", "E27.3", "E27.4"), r"addison\w*|adrenal (?:gland )?(?:insufficiency|failure|crisis)|adrenocortical insufficiency|hypoadrenalism", False),
-    "salts": (("E87.1", "E87.6", "E87.2"), r"hyponatr\w+|hypokal\w+|low (?:sodium|potassium)(?! diet)|hyperchlor\w+|metabolic acidosis", False),
-    "myasthenia": (("G70.0",), r"myasthen\w+", False),
-    "pregnancy": (("O0", "O1", "O2", "O3", "O4", "O6", "O7", "O9A", "Z33.1", "Z34", "Z3A"), r"pregnan(?:t|cy)(?! (?:test|women|people))|(?:first|second|third|1st|2nd|3rd) trimester", False),
-    "infected cornea": (("B00.52", "B00.53", "H16.06", "B60.13", "A18.52"),
-                        rf"dendrit\w+(?= (?:kerat|ulcer|lesion|epithel|cornea)|\W|$)|{_HERPES} (?:kerat\w+|eye|ocular|cornea\w*|ulcer\w*|conjunctivitis|epitheli\w+)|(?:ocular|corneal|eye) (?:{_HERPES})|hsk|"
-                        r"(?:fung(?:al|us)|mycotic|fusarium|aspergillus|candida\w*|mycobacteri\w+|acanthamoeba\w*) (?:kerat\w+|(?:corneal )?ulcer\w*|corneal \w+)", True),
-    "infected cornea, eased": (("B00.50", "B00.51", "B00.59"), rf"{_HERPES} (?:iritis|uveitis|iridocyclitis|anterior uveitis)", True),
-    "corneal ulcer": (("H16.00", "H16.01", "H16.02", "H16.03", "H16.07"), r"(?<!marginal )(?<!sterile )(?<!catarrhal )corneal ulcer\w*|(?:bacterial|infectious|microbial) keratitis", True),
-    "narrow angle": (("H40.03", "H40.06", "H40.2"), r"(?:anatomic\w* )?narrow[- ]angles?|narrow (?:\w+ )?angles?|angles? (?:is |are |was |were )?(?:very )?(?:narrow|closed|occludable)|(?:acute |chronic |primary )*angle[- ]closure|"
-                     r"closed[- ]angle|closed angle|pacg?|pacs|occludable", True),
-    "narrow angle, eased": ((), r"(?!x)x", True),
-    "iritis": (("H20.0", "H20.1", "H20.2", "H20.9", "H44.11"), r"iritis|uveitis|iridocyclitis", True),
-}
-LUNG = "lung"
-_WORDS = {g: re.compile(rf"\b(?:{w})(?!\w)", re.I) for g, (_, w, _) in DISEASES.items()}
-# Only these exact openings say it is not the patient's; every other wording warns ("Never smoker, asthma", "not well controlled asthma").
-_NOT_THEIRS = re.compile(r"(?:^|[,;.:(])\s*(?:no|not|not on|not yet on|denies|no known|no history of|denies history of|family history of|no family history of|family hx of)\s+$|\bwithout\s+$", re.I)
-_HAS_IT = re.compile(r"\W+(?:\w+\W+)?(?:attack|flare|exacerbation|symptom|med|inhaler|treatment|episode)", re.I)   # "no asthma attacks lately": the asthma is theirs
-_RULED_OUT = re.compile(r"\W{0,3}(?:was |were |is |has been )?(?:ruled out|excluded)\b", re.I)
-_FIRST_DEGREE = re.compile(r"(?:first|1st|1)[- ](?:degree|deg)\W+(?:\w+\W+)?$", re.I)
-_STAGE = re.compile(r"\b(?:stage|ckd|grade)\W{0,2}(?:stage\W{0,2}|g)?([1-5]|iv|v|i{1,3}|one|two|three|four|five)[ab]?\b", re.I)
-_STAGES = {"i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5}
-_OLD = re.compile(r"\b(?:history|hx|h/o|old|prior|previous|past|resolved|healed|inactive|quiescent|scar\w*|stromal|disciform|interstitial|endothel\w+|immune)\b", re.I)
-_LIVE = re.compile(r"\b(?:active|recurr\w+|new|acute|epithelial|today|current)\b", re.I)
-_OPENED = re.compile(r"\b(?:iridotom\w+|iridectom\w+|lpis?|pis?|patent|treated|pseudophak\w+|iols?|phaco\w*|(?:after|had) cataract surgery)\b", re.I)
-_NOT_YET = re.compile(r"\b(?:need\w*|schedul\w+|declin\w+|plan\w*|refus\w+|recommend\w*|pending|await\w+|consider\w*|discuss\w*|will|without|no|not|never|before|closed)\b", re.I)
-_SHINGLES = re.compile(r"\b(?:zoster|vzv|hzo|shingles)\b", re.I)
-
-
-def said_in(words: str) -> list[tuple[str, int, int]]:
-    """[(group, start, end)] for every disease these words name, denied or not."""
-    out, stages, text = [], [int(x) if x.isdigit() else _STAGES[x.lower()] for x in _STAGE.findall(words)], words.lower()
-    old, opened = bool(_OLD.search(words)) and not _LIVE.search(words), bool(_OPENED.search(words)) and not _NOT_YET.search(words)
-    shingles = "simplex" not in text and bool(_SHINGLES.search(words))
-    for g, r in _WORDS.items():
-        for m in r.finditer(words):
-            here = g
-            if g == "heart" and _FIRST_DEGREE.search(words[max(0, m.start() - 30):m.start()]) and "block" in m[0].lower():
-                continue                                                      # the labels start at the second degree
-            if g == "kidney" and re.search(r"ckd|kidney|renal", m[0], re.I) and not re.search(r"failure|end.stage|injury", m[0], re.I):
-                mild = re.search(r"\bmild\b", words[max(0, m.start() - 12):m.start()], re.I)
-                here = "kidney" if max(stages, default=0) > 3 and "through" not in text else "kidney, moderate" if 3 in stages or "through" in text else "" if stages or mild else g
-            if g == "infected cornea" and shingles:
-                continue                                                      # shingles of the eye is treated with steroid drops
-            if g == "infected cornea" and re.search(r"herpe|hsv|hsk|dendr", m[0], re.I) and old:
-                here = "infected cornea, eased"
-            if g == "narrow angle" and opened:
-                here = "narrow angle, eased"
-            if here:
-                out.append((here, m.start(), m.end()))
-    return out
-
-
-@lru_cache(maxsize=4096)
-def _groups(code: str, words: str) -> frozenset:
-    found = {g for g, (prefixes, _, _) in DISEASES.items() if prefixes and code.startswith(prefixes)}
-    if not code.startswith(("Z80", "Z81", "Z82", "Z83", "Z84")):              # a code for the family's diseases
-        for g, a, b in said_in(words):
-            if _RULED_OUT.match(words, b) or _NOT_THEIRS.search(words[max(0, a - 60):a]) and not _HAS_IT.match(words, b):
-                continue
-            found.add(g)
-    # what the words say more exactly than the code: "Anatomical narrow angle, LPI done", "History of herpes keratitis", "CKD stage 2"
-    for g in ("infected cornea", "narrow angle"):
-        if {g, g + ", eased"} <= found and any(x == g + ", eased" for x, *_ in said_in(words)) and not any(x == g for x, *_ in said_in(words)):
-            found.discard(g)
-    return frozenset(found)
-
-
-def has(p: dict, group: str) -> bool:
-    """Is this active problem one of these diseases? By its code or by its words: staff may type a problem without a code."""
-    return group in groups(p)
-
-
-def groups(p: dict) -> frozenset:
-    if p.get("status", "active") != "active":
-        return frozenset()
-    return frozenset([p["group"]]) if p.get("group") else _groups((p.get("code") or "").upper(), p.get("description") or "")
-
-
-def _disease_risk(m: dict, p: dict) -> tuple[str, str]:
-    """("stop" | "info" | "", why) for one medication line and one problem."""
-    has_, found = groups(p), []
-    if not has_:
+def _disease_risk(m: dict, p: dict, problems: list[dict]) -> tuple[str, str]:
+    """("stop" | "info" | "", why) for one medication line and one line of the problem list."""
+    here, found = diseases.groups(p), []
+    if not here:
         return "", ""
-    classes = {c for x in read(m["name"]).ingredients for c in DRUGS[x].risks}
-    elsewhere = {m.get("eye"), p.get("eye")} == {"OD", "OS"}                    # the other eye's narrow angle or ulcer
+    name = m.get("name") or ""
+    classes = {c for x in read(name).ingredients for c in DRUGS[x].risks}
+    drug_eye = {"OD": {"OD"}, "OS": {"OS"}}.get(m.get("eye"), {"OD", "OS"})
+    elsewhere = m.get("eye") in ("OD", "OS") and not drug_eye & diseases.eyes(p)                    # the other eye's narrow angle or ulcer
+    if "kidney, unstaged" in here and any(g.startswith("kidney") and g != "kidney, unstaged" for q in problems for g in diseases.groups(q)):
+        here = here - {"kidney, unstaged"}                                    # another line of the list says the stage
+    if "narrow angle" in here and classes & {"dilating"} and not p.get("said"):          # what was said today was compared with the chart before
+        done = [q for q in problems if diseases.opened(q.get("description") or "") is not None or str(q.get("code") or "").startswith("Z96.1")]
+        if drug_eye & diseases.eyes(p) <= {e for q in done if q is not p and q.get("status", "active") == "active" for e in diseases.eyes(q)}:
+            here = here - {"narrow angle"} | {"narrow angle, eased"}          # an iridotomy, or the lens is out, on a line of its own
     for c, g, level, why, _ in labels.RISKS:
-        if c in classes and g in has_ and not (elsewhere and DISEASES[g][2]) and (level, why) not in found:
+        tablet_only = c.startswith("oral ")
+        if (c in classes or tablet_only and c[5:] in classes and _TABLET.search(name)) and g in here and not (elsewhere and diseases.DISEASES[g][3]) and (level, why) not in found:
             found.append((level, why))
     stops = [w for lv, w in found if lv == "stop"]
     return ("stop", "; ".join(stops)) if stops else ("info", "; ".join(w for _, w in found)) if found else ("", "")
 
 
 # A line that only takes the drug away needs no warning. Whole wording: "stop after one week" still starts it.
-_ONLY_STOPS = re.compile(r"\W*(?:please )?(?:stop|discontinue|d/c|hold)(?: (?:it|this|using|taking|now|today|completely|the|drops?|in|both|right|left|eyes?|od|os|ou))*\W*", re.I)
+_ONLY_STOPS = re.compile(r"\W*(?:please )?(?:stop(?:ped)?|discontinued?|d/?c'?d?|hold|held)(?: (?:it|this|using|taking|now|today|immediately|completely|for now|the|drops?|in|both|right|left|eyes?|od|os|ou|permanently))*(?: (?:due to|because of) [^,;.]*)?\W*", re.I)
 
 
 def _rid(rec: dict, col: str, fallback) -> str:
@@ -286,7 +235,7 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
     out = []
     seen: dict[str, int] = {}
     for m in meds:
-        name = m["name"]
+        name = m.get("name") or ""
         # Identity of a medication line = its drug name + its occurrence among same-named lines (#1, #2): two lines of
         # the same drug are two lines (a reorder renumbers and asks again, never silently moves a confirmation).
         key = name.lower().strip()[:40]
@@ -296,7 +245,7 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
             continue
         stopping = re.match(r"\W*(?:stop|discontinue|hold)\b", sig, re.I)
         for a in allergies:
-            level, why = allergy_match(name, a["substance"], a.get("reaction"))
+            level, why = allergy_match(name, a["substance"], a.get("reaction"), a.get("severity"))
             if not level or a.get("said") and stopping:       # "a rash from brimonidine, stop it": nothing to warn about
                 continue
             # Identity of an alert = type + medication line + the SOURCE RECORD (allergy_id), so two allergy
@@ -307,15 +256,15 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
                                   "rules": RULES_VERSION},
                         "message": (f"{name}: allergy to {a['substance']} said today, not on the chart (\u201c{a['said']}\u201d)" if a.get("said") else
                                     f"{name}: documented allergy to {a['substance']}" + (f" ({a['reaction']})" if a.get("reaction") else "")) + (f"; {why}" if why else ""),
-                        "source": f"today's dictation; {RULES_VERSION}" if a.get("said") else f"allergy list, recorded {str(a['recorded_at'])[:10]}; {RULES_VERSION}"})
+                        "source": f"today's dictation; {RULES_VERSION}" if a.get("said") else f"allergy list, recorded {str(a.get('recorded_at'))[:10]}; {RULES_VERSION}"})
         for p in problems:
-            level, why = _disease_risk(m, p)
+            level, why = _disease_risk(m, p, problems)
             if not level or p.get("said") and stopping:
                 continue
             out.append({"id": f"cds:disease:{key}#{n}:{_rid(p, 'problem_id', p.get('code'))}", "severity": level,
                         "bound": {"med": m, "record": {k: p.get(k) for k in ("code", "description", "eye", "status")},
                                   "rules": RULES_VERSION, "why": why},
-                        "message": f"{name} with {p['description']}: {why}" + (f" (said today: \u201c{p['said']}\u201d; not on the problem list)" if p.get("said") else ""),
+                        "message": f"{name} with {p.get('description') or p.get('code')}: {why}" + (f" (said today: \u201c{p['said']}\u201d; not on the problem list)" if p.get("said") else ""),
                         "source": f"today's dictation; {RULES_VERSION}" if p.get("said") else f"problem list; {RULES_VERSION}"})
         if name.strip() and not known(name):       # silence would look like "checked and fine"
             out.append({"id": f"cds:unknown:{key}#{n}", "severity": "info", "message": f"Not checked for allergies and diseases: \u201c{name}\u201d is not in the drug list.",
