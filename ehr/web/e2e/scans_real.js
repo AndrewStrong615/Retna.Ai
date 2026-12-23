@@ -492,7 +492,7 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await save(page).click();
   await page.getByTestId('scans-done').waitFor();
   check(reads([tR])[tR] === 'Right eye dry' && reads([tL])[tL] === 'Left eye trace fluid', 'one press records both');
-  await page.goto(`${WEB}/tasks`); await page.getByRole('heading', { name: 'Tasks' }).waitFor(); await page.waitForLoadState('networkidle');
+  await page.goto(`${WEB}/tasks`); await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor(); await page.waitForLoadState('networkidle');
   check(await row.count() === 0, 'and the row is gone');
 
   // ---- 5. the classic visit screen leads to the same page
