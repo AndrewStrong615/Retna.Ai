@@ -521,7 +521,11 @@ def _finish(user, study_id, iid, replaces):
             audit.event(conn, "UPDATE", "imaging_instances", replaces, {"replaced_by": str(iid)})
         conn.execute("UPDATE imaging_instances SET status = 'stored', updated_at = now() WHERE instance_id = %s", (iid,))
         s = studies(conn, "s.study_id = %s", (study_id,))[0]
-        scan_orders.settle(conn, s["patient_id"], user["sub"])
+        try:
+            with conn.transaction():
+                scan_orders.settle(conn, s["patient_id"], user["sub"])
+        except psycopg.errors.DeadlockDetected:
+            pass   # the order stays open for a person; the image must not be lost over it
         return s
 
 

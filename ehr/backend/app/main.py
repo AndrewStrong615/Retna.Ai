@@ -1399,7 +1399,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         _task(conn, pid, encounter_id, "clinical", "Medication list: which medication does the plan stop?", None, "technician",
               detail="The plan: " + " ".join(f"\u201c{q}\u201d" for q in unclear) + " No line of the patient's list was recognised in it, and nobody said at signing. Ask the physician; "
                      "if one is stopped, press Stop on the chart. Close with the answer.")
-    for o in sorted(body.orders, key=lambda o: (o.kind, o.title)):   # sorted: two signings at once lock the same tasks in the same order
+    for o in sorted(body.orders, key=lambda o: scan_orders.lock_key(o.title)):   # sorted: two signings (or an upload) at once lock the same tasks in the same order
         if wanted and o.kind != "referral" and letters.only_a_letter(o.title):   # the letter has its own task, or the physician took it off
             continue
         soon = order_due(o.title, body.findings.plan_text, dos)
@@ -1585,10 +1585,10 @@ LATE_AFTER = "r.due_on + least(30, greatest(0, r.due_on - e.date_of_service) / 4
 BOOKED = ("EXISTS (SELECT 1 FROM appointments a LEFT JOIN encounters v ON v.encounter_id = a.encounter_id WHERE a.recall_id = r.recall_id AND "
           "(a.status = 'checked-in' AND v.status IN ('queued', 'in-progress') OR a.status = 'scheduled' AND a.starts_at::date >= current_date))")
 # The visit after the one that ordered task t is still to come: the patient has not been back, and the nearest return that visit ordered is booked or
-# can still be booked in time. Without such a return nothing says when the next visit is, so the order is asked about like any other.
+# can still be booked in time. Without such a return, or once it was closed without a visit, nothing says when the next visit is: asked about like any other.
 VISIT_AHEAD = (f"(NOT EXISTS (SELECT 1 FROM encounters e JOIN encounters o ON o.encounter_id = t.encounter_id WHERE e.patient_id = t.patient_id AND e.date_of_service > o.date_of_service "
-               f"AND e.date_of_service < current_date AND e.status <> 'cancelled' AND NOT {PATIENT_LEFT}) AND coalesce((SELECT r.status = 'scheduled' AND {BOOKED} OR {LATE_AFTER} >= current_date "
-               "FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) WHERE r.encounter_id = t.encounter_id AND r.status IN ('due', 'scheduled') ORDER BY r.due_on LIMIT 1), false))")
+               f"AND e.date_of_service < current_date AND e.status <> 'cancelled' AND NOT {PATIENT_LEFT}) AND coalesce((SELECT r.status <> 'closed' AND (r.status = 'scheduled' AND {BOOKED} OR {LATE_AFTER} >= current_date) "
+               "FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) WHERE r.encounter_id = t.encounter_id AND r.status <> 'done' ORDER BY r.due_on LIMIT 1), false))")
 
 
 @app.get("/tasks/overlooked", dependencies=[Depends(auth.require_role("provider"))])
