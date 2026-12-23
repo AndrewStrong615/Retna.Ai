@@ -368,11 +368,6 @@ def _in_plan(c: dict, plan: str) -> dict:
     return {"plan": t, "plan_new": new if sum(returns.named_visits(x[0], field=True) == returns.named_visits(was, field=True) for x in back) < 2 else None}          # said twice: one press would leave the other sentence
 
 
-def _done(kind: str, fld: str, answered) -> bool:
-    """Was that question answered? The id of a question about a changed line has a digest at its end (scribe_final)."""
-    return any(a == f"{kind}:{fld}" or a.startswith(f"{kind}:{fld}#") for a in answered)
-
-
 def _kind(finding: str) -> set[str]:
     """What a finding is, without its grade: 3+ NS and 4+ NS are the same thing."""
     return {w for w in sr.words(finding) if not w[0].isdigit()}
@@ -394,7 +389,7 @@ def question(st: Steps, unclear: list[tuple[str, bool]], review: list[scribe.Rev
                     break
                 msg = f"{said} (said {n} times)"
             # an earlier question of ours about this finding is over once it was answered or the note holds its value, never because the note changed otherwise
-            over = lambda i, m: ours(m) and (_done(i.kind, i.field, answered) or _holds(c["old"], ours(m)))      # noqa: E731,B023
+            over = lambda i, m: ours(m) and (f"{i.kind}:{i.field}|{m}" in answered or _holds(c["old"], ours(m)))      # noqa: E731,B023
             ours = lambda m: (x := re.match(rf'{fld}: the note says ".*", the words added later say "(.*)"', m)) and x[1]      # noqa: E731,B023
             # what this question says better: the same words, asked about by another check; and an earlier question of ours about the same thing (3+ NS, now
             # 4+ NS). Another finding there (2+ SPK, now a pterygium) stays a question of its own.
@@ -433,9 +428,21 @@ def question(st: Steps, unclear: list[tuple[str, bool]], review: list[scribe.Rev
     return picks
 
 
+def _same_directions(a: dict, b: dict) -> bool:
+    """The same strength and schedule, only written another way; a length or strength only one of them has is a difference."""
+    one, two = f"{a['name']} {a['sig']}", f"{b['name']} {b['sig']}"
+    return directions.only_other_words(one, two) and directions.only_other_words(two, one)
+
+
+def _answered(state: dict) -> set[str]:
+    """Which questions were answered: by their own words (one line can have several), or by id where the line is gone and with it the question."""
+    done, there = {d["item_id"] for d in state["decisions"] if d["status"] == "resolved"}, {i["item_id"] for i in state["items"]}
+    return {f"{i['kind']}:{i['field']}|{m}" for i in state["items"] if i["item_id"] in done for m in i["message"].split(" | ")} | {d["item_id"] for d in state["decisions"] if d["item_id"] not in there}
+
+
 def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: str, added: str, whole: str, baseline: dict, before: dict, on_file: dict | None = None, answered: set = frozenset()):
     """The two notes with the additions: (AI draft, physician's copy, what came in). Texts are de-identified. before: content["added"] of the old draft.
-    answered: ids of the review items that have been answered."""
+    answered: "kind:field|message" of the questions that have been answered, and the ids of answered ones about a line that is gone."""
     st = compare(mine, more, added, earlier, ai)
     new_ai, new_mine = apply(ai, st, more), apply(mine, st)
     # Items the provider reported itself are kept; what the checks computed is computed again, on the whole dictation. Questions of an earlier
@@ -446,6 +453,8 @@ def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: 
     new_ai.review = [i for i in ai.review if (i.kind, i.field, i.message) not in computed and i not in earlier_mine]
     review = scribe.review(new_ai, whole, baseline)
     asked = {m for i in (*ai.review, *old_checks) for m in i.message.split(" | ")}
+    came_in = [p["item"] for p in before.get("choices", []) if p.get("list") and p["item"][1].startswith(CODE) and any(x.model_dump() == p["new"] for x in LISTS[p["list"]][0](new_mine))]
+    earlier_mine = [i for i in earlier_mine if [i.kind, i.field] not in came_in]      # said once more, and filed this time
     for i in earlier_mine:                                   # in the words the physician saw and may have answered; only what is new joins them
         at = next((n for n, x in enumerate(review) if (x.kind, x.field) == (i.kind, i.field)), None)
         if at is None:
@@ -473,14 +482,14 @@ def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: 
     def over(p: dict) -> bool:
         """Answered, the note holds the new value (also in other words), or later words say another value for the same thing. Nothing else ends a question."""
         new, lst = p["new"], p.get("list")
-        if _done(*p["item"], answered):
+        if ":".join(p["item"]) + "|" + p["message"] in answered or ":".join(p["item"]) in answered:
             return True
         if not lst:
             visit = p["field"] == "follow_up"
             return _holds(new_mine.follow_up if visit else getattr(new_mine.findings, p["field"]), new) or any(q.get("field") == p["field"] and (visit or _kind(q["new"]) == _kind(new)) for q in picks)
         drug = lambda x: x["eye"] == new["eye"] and directions.same_drug(x["name"], new["name"])      # noqa: E731
         if lst == "medications":
-            return any(x == new or drug(x) and directions.only_other_words(x["sig"], new["sig"]) for x in (y.model_dump() for y in new_mine.medications)) or any(q.get("list") == lst and drug(q["new"]) for q in picks)
+            return any(x == new or drug(x) and _same_directions(x, new) for x in (y.model_dump() for y in new_mine.medications)) or any(q.get("list") == lst and drug(q["new"]) for q in picks)
         return any(x.model_dump() == new for x in LISTS[lst][0](new_mine)) or any(q.get("list") == lst and q["old"] == p["old"] and q["new"].get("eye") == new.get("eye") for q in picks)
     for p in before.get("choices", []):
         if not p.get("message") or over(p) or any((i.kind, i.field) == tuple(p["item"]) and p["message"] in i.message.split(" | ") for i in review):
@@ -497,7 +506,7 @@ def merge(ai: scribe.ScribeResult, mine, more: scribe.ScribeResult, *, earlier: 
     lines = {(m.name, m.eye) for m in mine.medications}
     for i in old_checks:
         stop = [m for m in i.message.split(" | ") if "stops or holds it" in m]
-        if stop and not _done(i.kind, i.field, answered) and not any(stop[0] in x.message for x in review):
+        if stop and f"{i.kind}:{i.field}|{stop[0]}" not in answered and not any(stop[0] in x.message for x in review):
             keys: dict = {}
             if any(f"medications[{sr.item_key(m.name, keys)}]" == i.field and (m.name, m.eye) in lines for m in ai.medications):
                 ask(review, "contradiction", f"added_words[{sr.item_key(stop[0].split(':')[0], taken)}]", stop[0])
@@ -559,7 +568,7 @@ def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role
     old = ai_row["content"]
     ai = scribe.ScribeResult(**{k: old[k] for k in scribe.ScribeResult.model_fields if k in old})
     new_ai, mine, came = merge(ai, pd.DraftContent(**row["content"]), more, earlier=earlier, added=said, whole=masked(whole), baseline=baseline, before=old.get("added") or {}, on_file=on_file,
-                              answered={d["item_id"] for d in pd.review_state(conn, e, ai_row, row["content"], row["review_decisions"], row["revision"])["decisions"] if d["status"] == "resolved"})
+                              answered=_answered(pd.review_state(conn, e, ai_row, row["content"], row["review_decisions"], row["revision"])))
     new_ai._served_by = more._served_by
     try:
         pd.DraftContent(**mine.model_dump())

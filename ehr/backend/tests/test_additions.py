@@ -235,7 +235,7 @@ def test_the_return_visit_is_changed_not_the_test_with_the_same_interval():
 def twice(first, second, base=BASE, answered=()):
     note, mine, came, _ = add(first, base=base)
     words = base + "\n" + first
-    n, m, again = A.merge(note, mine, scribe.structure(second, {}), earlier=words, added=second, whole=words + "\n" + second, baseline={}, before=came, answered={":".join(came["choices"][0]["item"])} if answered else set())
+    n, m, again = A.merge(note, mine, scribe.structure(second, {}), earlier=words, added=second, whole=words + "\n" + second, baseline={}, before=came, answered={":".join(came["choices"][0]["item"]) + "|" + came["choices"][0]["message"]} if answered else set())
     return n, m, again
 
 
@@ -260,7 +260,7 @@ def steps(*said, base=BASE, edits=None, answered=()):
         if edits and n in edits:
             edits[n](mine)
         if n - 1 in answered:
-            done |= {":".join(c["item"]) for c in came["choices"]}
+            done |= {":".join(c["item"]) + "|" + c["message"] for c in came["choices"]}
         ai, mine, came = A.merge(ai, mine, scribe.structure(s, {}), earlier=words, added=s, whole=words + "\n" + s, baseline={}, before=came, answered=done)
         words += "\n" + s
     return ai, mine, came
@@ -299,6 +299,38 @@ def test_an_open_finding_outlives_a_change_of_the_field(first, second, value, th
     assert any("1+ PSC" in i.message for i in n.review if i.kind in scribe.BLOCKING)
 
 
+@pytest.mark.parametrize("first", ["Start timolol OD twice daily for two weeks.", "Start timolol 0.5% OD twice daily.", "Start timolol OD twice daily as needed."])
+def test_a_length_strength_or_as_needed_is_not_taken_for_the_same_directions(first):
+    n, _, came = steps(first, "Start timolol OS once daily.")
+    assert any(i.field.startswith("added_words[") for i in n.review) and any(c["say"].startswith("timolol") and "OD" in c["say"] for c in came["choices"])
+
+
+def test_one_answer_does_not_close_another_question_about_the_same_line():
+    ai, mine, came = steps("Stop timolol.")
+    one = {"contradiction:medications[timolol#1]|timolol: filed directions differ from the dictation"}
+    n, _, _ = A.merge(ai, mine, scribe.structure("Start timolol OS once daily.", {}), earlier=BASE + "\nStop timolol.", added="Start timolol OS once daily.", whole=BASE + "\nStop timolol.\nStart timolol OS once daily.", baseline={}, before=came, answered=one)
+    assert any("stops or holds it" in i.message for i in n.review)
+
+
+def test_the_same_stop_for_two_lines_needs_two_answers():
+    base = BASE + " Start timolol OS once daily."
+    ai, mine, came = steps("Stop timolol.", base=base)
+    stops = [f"{i.kind}:{i.field}|{i.message}" for i in ai.review if "stops or holds" in i.message]
+    n, _, _ = A.merge(ai, mine, scribe.structure("Start timolol OU three times daily.", {}), earlier=base + "\nStop timolol.", added="Start timolol OU three times daily.",
+                      whole=base + "\nStop timolol.\nStart timolol OU three times daily.", baseline={}, before=came, answered={stops[0]})
+    assert len(stops) == 2 and any("stops or holds it" in i.message for i in n.review)
+
+
+def test_answers_are_read_by_the_words_of_the_question():
+    state = {"items": [{"item_id": "a#1", "kind": "k", "field": "a", "message": "x | y"}, {"item_id": "b", "kind": "k", "field": "b", "message": "z"}], "decisions": [{"item_id": "a#1", "status": "resolved"}, {"item_id": "gone", "status": "reopened"}, {"item_id": "b", "status": "reopened"}]}
+    assert A._answered(state) == {"k:a|x", "k:a|y", "gone"}
+
+
+def test_a_line_filed_after_all_is_not_asked_about_as_missing():
+    n, m, _ = steps("Start timolol OD three times daily.", "Start timolol OS once daily.", "Start timolol OD three times daily.", "Iris OD normal.", edits={1: sig("timolol", None)})
+    assert [x.sig for x in m.medications if x.name == "timolol" and x.eye == "OD"] == ["three times daily"] and not any('says "nothing"' in i.message or 'says \\"nothing' in i.message for i in n.review)
+
+
 def test_a_stop_is_not_asked_about_a_line_that_came_after_it():
     n, m, _ = steps("Stop timolol.", "Start timolol OD once daily.", edits={1: sig("timolol", None)})
     assert not any("stops or holds" in i.message for i in n.review) and len(m.medications) == 2
@@ -317,7 +349,7 @@ def test_a_third_finding_has_a_question_of_its_own():
 @pytest.mark.parametrize("answered", [(), (0,)])
 def test_an_open_stop_survives_the_next_drug(answered):
     ai, mine, came = steps("Stop timolol.")
-    ids = {f"{i.kind}:{i.field}#0123456789" for i in ai.review} if answered else set()
+    ids = {f"{i.kind}:{i.field}|{i.message}" for i in ai.review} if answered else set()
     n, m, _ = A.merge(ai, mine, scribe.structure("Start timolol OS once daily.", {}), earlier=BASE + "\nStop timolol.", added="Start timolol OS once daily.", whole=BASE + "\nStop timolol.\nStart timolol OS once daily.",
                       baseline={}, before=came, answered=ids)
     assert any("the dictation stops or holds it" in i.message for i in n.review) is not bool(answered) and len(m.medications) == 3
