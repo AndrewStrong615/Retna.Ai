@@ -61,7 +61,7 @@ function Drug({ id, d, state, onSaved, onLost }: { id: string; d: any; state: st
   const eye = ({ OD: ", right eye", OS: ", left eye", OU: ", both eyes" } as Record<string, string>)[d.eye] ?? "";
   const save = async (e: React.FormEvent, body: any) => {
     e.preventDefault(); setBusy(true); setErr("");
-    try { await api(`/claims/${id}/drug`, { body: { drug: d.drug, given: d.given, state, ...body } }); await onSaved(); setEdit(false); }
+    try { await api(`/claims/${id}/drug`, { body: { drug: d.drug, given: d.given, asked: d.asked, state, ...body } }); await onSaved(); setEdit(false); }
     catch (x) { setErr(errText(x)); if ((x as any)?.status === 409) { await onSaved(); onLost(errText(x)); } }   // the chart or the claim changed: show what it says now, and why
     setBusy(false);
   };

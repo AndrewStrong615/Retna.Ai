@@ -334,8 +334,9 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
     if problems:
         raise HTTPException(422, {"problems": list(dict.fromkeys(problems))})
     lines = [{k: v for k, v in c.model_dump().items() if k != "units" or v > 1} for c in body.cpt_codes]
-    # the drugs stay as they were decided, except when another insurer gets the claim: each wants them its own way, so what a person chose is asked again
-    drugs = [x for x in old["cpt_codes"] if "drug" in x and not (moved and x.get("by"))]
+    # the drugs stay as they were decided, except when another insurer gets the claim: each wants them its own way, so what a person chose is asked again.
+    # A claim that was closed or taken back may have been so because of the drug: asked again too
+    drugs = [x for x in old["cpt_codes"] if "drug" in x and not ((moved or old["closed_at"] or old["frequency_code"] == "8") and x.get("by"))]
     both = {x["code"] for x in drugs} & {x["code"] for x in lines}
     if both:
         raise HTTPException(422, {"problems": [f"{', '.join(sorted(both))} is already on the claim as the drug given at this visit: change it there"]})
@@ -366,6 +367,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
          "7" if ref else "1", ref, body.prior_auth_number, payer, member,
          next((p for p, x in insurers.items() if x["on_chart"]), None))).fetchone()
     charges.ask_admin(conn, new_bill["to_do"])
+    charges.ended(conn, new, old)
     close_tasks(conn, user, old["encounter_id"], "claim corrected")
     _task(conn, old["patient_id"], old["encounter_id"], "claim-review", "Approve corrected claim", None, "biller",
           detail="A corrected claim is ready. It is sent only after it is approved on the Claims page.")
@@ -418,6 +420,7 @@ def void_claim(claim_id: UUID, body: VoidIn, user=Depends(auth.require_role("bil
     close_tasks(conn, user, old["encounter_id"], "claim is being taken back", keep=LATE_ANSWER)   # a second payment, if any, is still to be sorted out
     _task(conn, old["patient_id"], old["encounter_id"], "claim-review", "Approve taking back a paid claim", None, "biller",
           detail="It is sent only after it is approved on the Claims page.")
+    charges.ended(conn, new)
     audit.event(conn, "AMEND", "billing_claims", new["claim_id"], {"replaces": str(claim_id), "from": old["clearinghouse_status"], "frequency": "8"})
     return new
 
@@ -458,6 +461,7 @@ def bill_patient(claim_id: UUID, body: BillPatientIn, user=Depends(auth.require_
                        (user["sub"], body.reason, bill["amount"], claim_id)).fetchone()
     close_tasks(conn, user, c["encounter_id"], "visit billed to the patient")
     audit.event(conn, "AMEND", "billing_claims", claim_id, {"self_pay": str(bill["amount"]), "discount": bill["discount"], "insurer_on_chart": bool(bill["insurer"]), "not_on_file": body.not_on_file})
+    charges.ended(conn, new)
     return new
 
 
@@ -515,6 +519,7 @@ def close_claim(claim_id: UUID, body: CloseIn, user=Depends(auth.require_role("b
               f"{f', sent {old["sent"]},' if old['sent'] else ''} was never answered. If the payer has it, post the answer from the claim's "
               "History (Claims page, Closed). If not, and it should still be billed, correct the closed claim.")
     audit.event(conn, "AMEND", "billing_claims", claim_id, {"closed": True, "from": c["clearinghouse_status"]})
+    charges.ended(conn, c)
     return c
 
 
