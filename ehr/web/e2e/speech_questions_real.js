@@ -134,7 +134,9 @@ async function apiLogin(seeded) {
     await page.evaluate((id) => window.__hear(id, 'Also add timolol'), shown); await page.locator('.partial').waitFor(); await page.evaluate(() => window.__ears.onmessage({ data: { type: 'error', message: 'boom' } }));
     await ask.waitFor(); check(/Also add timolol \[words missing/.test(await box.inputValue()), 'the engine dies: the words on the screen are kept, and the place is marked');
     check(await page.locator(isNew ? '[data-testid=review-sign]' : 'button:has-text("Review & Sign")').first().isDisabled(), 'and nothing is signed over it');
+    const more = page.getByTestId('more-add'); if (isNew) check(await more.isDisabled(), '"Add to the note" waits for the answer too');
     await ask.locator('button:has-text("Nothing missing")').click(); check(await ask.count() === 0, 'answered');
+    if (isNew) check(await more.isEnabled(), 'then the words can be added to the note');
     check(!errs.length, 'no page error ' + errs.join('; '));
   } catch (e) { await page.screenshot({ path: SHOTS + '/speech_questions_fail.png' }).catch(() => {}); console.log((await box0(page)).slice(0, 1500)); throw e; } finally { await browser.close(); }
 })().catch((e) => { console.error(e.message); process.exit(1); });

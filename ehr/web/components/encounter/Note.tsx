@@ -9,7 +9,7 @@ import { shortcutBlocked } from "@/lib/keys";
 // Each entry keeps its source reachable ("Source": the dictated words or "edited by you") without a badge on every row. Editing never
 // resolves a warning: the physician confirms each one, and the server re-checks at Sign.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { addDictated, dropDiagnosis, addLabel, claimCodes, NOT_IN_DRAFT, EXAM, isEmpty, KIND_WORDS, MEASURED, type Findings, type Note } from "@/lib/encounter/model";
+import { addDictated, dropDiagnosis, addLabel, ADDED_WORDS, choiceOf, claimCodes, intoPlan, keepBoth, NOT_IN_DRAFT, EXAM, isEmpty, nowSays, planSays, sayLine, stillAdded, KIND_WORDS, MEASURED, useNew as withNew, type Added, type Findings, type Note } from "@/lib/encounter/model";
 import { icdFormatOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { EYE } from "@/components/Shell";
@@ -50,6 +50,11 @@ const GROUP_WORDS: Record<string, string> = { billing: "Billing", clinical: "Req
 const LIST = /^(procedures|diagnostics|medications|orders|diagnoses)\[([^\]#]+)(?:#\d+)?\]$/;
 const label = (f: string) => f === "ambient.correction" ? "spoken correction" : LIST.test(f) ? f.replace(LIST, (_, k, v) => `${k === "diagnoses" ? "diagnosis" : k.replace(/s$/, "")} ${v.toUpperCase()}`) : f.replace(/_(od|os)$/, (_, e) => " " + e.toUpperCase()).replace(/_/g, " ");
 
+const SPEAKING = "What you are saying now is not in this note yet.";
+const New = () => <span className="newtag" title="Added to the note from what you said last">new</span>;
+// one value on a button: short ones in full, a long one stands in the question above it
+const brief = (v: unknown, or: string) => typeof v === "string" && v.length <= 26 ? `“${v}”` : or;
+
 export function NoteColumn({ w }: { w: E }) {
   const { note, baseline, setField, upd, editable } = w;
   const [all, setAll] = useState(false);
@@ -63,6 +68,9 @@ export function NoteColumn({ w }: { w: E }) {
   const flagged = new Set(w.rows.filter((r) => r.state !== "confirmed" && r.field).map((r) => r.field!));
   const exam = EXAM.filter(([k]) => all || note.findings[`${k}_od`] || note.findings[`${k}_os`] || flagged.has(`${k}_od`) || flagged.has(`${k}_os`));
   const edited = (k: string) => (note.findings[k] ?? null) !== (baseline[k] ?? null);
+  // what the words added last brought in, while it stands there as it came
+  const came = (k: string) => !!note.added?.fields.includes(k) && !edited(k);
+  const cameLine = (list: Added["lines"][number]["list"], x: any) => note.added?.lines.some((a) => a.list === list && a.say === sayLine(list, x)) ? <New /> : null;
   // hover text for an exam value: where it came from (the dictated words, or "edited by you")
   const srcText = (k: string) => edited(k) ? `Edited by you${isEmpty(baseline[k]) ? "; the draft had nothing here" : `; the draft said “${baseline[k]}”`}`
     : note.evidence.filter((e) => e.field === k).map((e) => `Dictated: “${e.quote}”`).join(" | ") || (isEmpty(note.findings[k]) ? "Not examined (nothing dictated)" : "From the draft");
@@ -93,7 +101,7 @@ export function NoteColumn({ w }: { w: E }) {
             <tr><th scope="row">{lab}</th>
               {["od", "os"].map((e) => { const key = `${k}_${e}`, empty = isEmpty(note.findings[key]);
                 return <td key={e} className={empty ? "empty" : ""}><Line id={"f-" + key} value={note.findings[key] ?? ""} placeholder="not examined" disabled={!editable} aria-label={`${lab} ${e.toUpperCase()}`}
-                  className={flagged.has(key) ? "hot" : edited(key) ? "edited" : ""} onText={(v) => setField(key, v)} onBlur={w.flush} title={srcText(key)} />
+                  className={flagged.has(key) ? "hot" : edited(key) ? "edited" : ""} onText={(v) => setField(key, v)} onBlur={w.flush} title={srcText(key)} />{came(key) && <New />}
                   {sources && (edited(key) || note.evidence.some((x) => x.field === key)) && <Source k={key} note={note} baseline={baseline} edited={edited(key)} />}</td>; })}
             </tr></Fragment>))}</tbody></table>}
         {note.findings.eom && <p className="small"><b>Motility:</b> {note.findings.eom}</p>}
@@ -103,12 +111,12 @@ export function NoteColumn({ w }: { w: E }) {
         <div className="sechead"><h2 id="ap-h">Assessment &amp; plan</h2></div>
         <div className="ap">
           {(["assessment_text", "plan_text"] as const).map((k) => (
-            <div key={k}><label htmlFor={"f-" + k} className="flabel">{k === "assessment_text" ? "Assessment" : "Plan"}</label>
+            <div key={k}><label htmlFor={"f-" + k} className="flabel">{k === "assessment_text" ? "Assessment" : "Plan"}</label>{note.added?.fields.includes(k) && <New />}
               <textarea id={"f-" + k} className={(edited(k) ? "edited " : "") + (k === "assessment_text" && w.readiness.blockers.some((b) => b.fix === "assessment") ? "hot" : "")} value={note.findings[k] ?? ""}
                 placeholder={k === "assessment_text" ? "No assessment yet" : "No plan yet"} disabled={!editable} onChange={(e) => setField(k, e.target.value)} onBlur={w.flush} />
               {(edited(k) || note.evidence.some((x) => x.field === k)) && <Source k={k} note={note} baseline={baseline} edited={edited(k)} />}</div>))}
         </div>
-        <div className="fu"><label htmlFor="fu" className="flabel">Follow-up</label>
+        <div className="fu"><label htmlFor="fu" className="flabel">Follow-up</label>{note.added?.fields.includes("follow_up") && <New />}
           <Line id="fu" value={note.follow_up ?? ""} placeholder="e.g. return 6 weeks" disabled={!editable} onText={(v) => upd((n) => ({ ...n, follow_up: v || null }))} onBlur={w.flush} /></div>
         {(w.enc?.context?.recalls ?? []).length > 0 && <div className="recalls" role="group" aria-label="Follow-ups due">
           <span className="flabel">Follow-ups due</span>
@@ -128,7 +136,7 @@ export function NoteColumn({ w }: { w: E }) {
         <h3>Diagnoses (ICD-10)</h3>
         {note.billing.icd10_codes.length === 0 && <p className="warn" data-testid="no-dx">No diagnosis code. A claim needs at least one.</p>}
         <table className="codes"><tbody>
-          {note.billing.icd10_codes.map((d, i) => <tr key={"x" + i}><td className="code">{d.code}{!icdFormatOk(d.code) && <span className="chip bad">not ICD-10</span>}</td><td>{d.description}</td><td>{d.eye && d.eye !== "NA" ? <EyeB eye={d.eye} /> : ""}</td>
+          {note.billing.icd10_codes.map((d, i) => <tr key={"x" + i}><td className="code">{d.code}{!icdFormatOk(d.code) && <span className="chip bad">not ICD-10</span>}</td><td>{d.description}{cameLine("icd10_codes", d)}</td><td>{d.eye && d.eye !== "NA" ? <EyeB eye={d.eye} /> : ""}</td>
             <td><button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, icd10_codes: n.billing.icd10_codes.filter((_, j) => j !== i) } }))} data-testid="remove-dx" aria-label={`Remove ${d.code}`}>Remove</button></td></tr>)}
         </tbody></table>
         {editable && <div className="adddx" role="group" aria-label="Add a diagnosis code">
@@ -156,12 +164,12 @@ export function NoteColumn({ w }: { w: E }) {
 
         <h3>Prescriptions and orders</h3>
         {note.medications.map((m, i) => (
-          <div key={"m" + i} className="rowx"><span className="chip">Rx</span>
+          <div key={"m" + i} className="rowx"><span className="chip">Rx</span>{cameLine("medications", m)}
             <Line style={{ flex: 2, minWidth: 140 }} value={m.name} aria-label="Medication" disabled={!editable} onText={(v) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, name: v } : x) }))} />
             <select style={{ width: 84 }} value={m.eye} aria-label="Eye" disabled={!editable} onChange={(e) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, eye: e.target.value } : x) }))}>{["OD", "OS", "OU", "NA"].map((x) => <option key={x}>{x}</option>)}</select>
             <Line style={{ flex: 2, minWidth: 140 }} value={m.sig} aria-label="Directions" disabled={!editable} onText={(v) => upd((n) => ({ ...n, medications: n.medications.map((x, j) => j === i ? { ...x, sig: v } : x) }))} />
             <button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, medications: n.medications.filter((_, j) => j !== i) }))}>Remove</button></div>))}
-        {note.orders.map((o, i) => <div key={"o" + i} className="rowx"><span className="chip">{o.kind}</span><span style={{ flex: 1 }}>{o.title}</span>{EYE(o.eye)}
+        {note.orders.map((o, i) => <div key={"o" + i} className="rowx"><span className="chip">{o.kind}</span><span style={{ flex: 1 }}>{o.title}{cameLine("orders", o)}</span>{EYE(o.eye)}
           <button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, orders: n.orders.filter((_, j) => j !== i) }))}>Remove</button></div>)}
         {!note.medications.length && !note.orders.length && <p className="muted small">No orders or prescriptions drafted.</p>}
         <details><summary className="muted small">What was sent for structuring (de-identified)</summary><pre style={{ whiteSpace: "pre-wrap" }}>{note.sent_to_llm}</pre></details>
@@ -173,7 +181,10 @@ export function NoteColumn({ w }: { w: E }) {
 // ---- Before signing ------------------------------------------------------------------------------------------------------------
 // Rendered beside the note (the margin of the paper, 2026-12-18 redesign), so it computes its own inputs and opens the codes section
 // (details#extras, controlled by NoteColumn through onToggle) through the DOM.
-export function NoteReview({ w }: { w: E }) {
+/** go: put the words said after the note was made into it (a running microphone is stopped first); live: words may still arrive; waiting: on its way. */
+export type Adding = { go: () => void; live: boolean; unclear: boolean; waiting: boolean };   // unclear = the dictated words still hold an open question
+
+export function NoteReview({ w, add }: { w: E; add: Adding }) {
   const { note } = w;
   if (!note) return null;
   const problems: any[] = (w.enc?.context?.problems ?? []).filter((p: any) => p.code && icdFormatOk(p.code) && !note.billing.icd10_codes.some((c) => c.code === p.code));
@@ -184,10 +195,10 @@ export function NoteReview({ w }: { w: E }) {
     if (d && !d.open) d.open = true;
     setTimeout(() => { d?.scrollIntoView({ block: "center" }); (document.getElementById(focus) as HTMLElement | null)?.focus(); }, 30);
   };
-  return <ReviewPanel w={w} onCodes={onCodes} problems={picks} missingBase={missingBase} />;
+  return <ReviewPanel w={w} add={add} onCodes={onCodes} problems={picks} missingBase={missingBase} />;
 }
 
-function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
+function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Adding; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
   // keys 1, 2, 3 press the first, second, third button of the first open review card (the hint is drawn next to each button)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -204,21 +215,34 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
   const focus = (f: string | null, cat?: string) => { if (f?.startsWith("diagnoses[") || cat && cat !== "finding" && cat !== "alert") { onCodes("extras"); return; } const el = f ? document.getElementById("f-" + f) : null; if (el) { (el as HTMLElement).focus(); el.scrollIntoView({ block: "center" }); } };
   const left = w.openCount, total = rows.length;
   const reqs = readiness.blockers.filter((b) => b.group !== "review" && b.group !== "state");
+  // still speaking, nothing written down yet: the button is there already, so one forgotten sentence is "speak, then add"
+  const speaking: Req[] = add.live && w.canAdd && !reqs.some((b) => b.fix === "dictation") ? [{ id: "clinical:dictated_more", group: "clinical", fix: "dictation", message: SPEAKING }] : [];
+  const now = note.added && !w.saidMore && !add.live && stillAdded(note, baseline);      // while more is being said, the last addition is old news
+  const came = now ? [...now.fields.map((k) => label(k.replace(/_text$/, ""))), ...now.lines] : [];
   const complete = !checking && left === 0 && mode !== "unknown";
   const rejected = w.sign.status === "rejected" ? w.sign : null;
-  const title = checking ? "Review (checking your latest edit…)" : left ? <>Needs you <span className="n">{left}</span></> : reqs.length ? `Before signing: ${reqs.length} to fix` : total ? "Review complete" : "Nothing flagged";
+  const title = checking ? "Review (checking your latest edit…)" : left ? <>Needs you <span className="n">{left}</span></> : reqs.length + speaking.length ? `Before signing: ${reqs.length + speaking.length} to fix` : total ? "Review complete" : "Nothing flagged";
   const calm = !checking && !left && !reqs.length && !rejected && !readiness.recheck.length;
   return (
     <section className={"sec review " + (left || reqs.length ? "need" : calm ? "calm" : "")} aria-labelledby="rv-h" data-testid="review" id="before-signing">
       <div className="sechead"><h2 id="rv-h" data-testid="review-title">{title}</h2>
         <span className="src" title={"What produced this draft: " + (note.simulated ? "a keyword parser, not AI" : note.model)}>{note.simulated ? "Simulated draft · not AI" : "AI draft · from dictation"} · v{note.draft_version}</span></div>
-      {calm && <p className="muted small" style={{ margin: 0 }}>{total ? "Every flagged item is confirmed." : "The draft raised nothing to confirm."} {review && mode === "on" ? "The server confirms nothing is left open." : ""}</p>}
+      {calm && !speaking.length && <p className="muted small" style={{ margin: 0 }}>{total ? "Every flagged item is confirmed." : "The draft raised nothing to confirm."} {review && mode === "on" ? "The server confirms nothing is left open." : ""}</p>}
+      {(came.length > 0 || now && note.added!.nothing && w.justAdded) && <p className="came" role="status" data-testid="added">
+        {came.length ? <><b>Added to the note:</b> {came.join(" · ")}</> : <>Nothing new in “{note.added!.words}”: the note says it already.</>}</p>}
       {rows.map((r) => {
         const isF = !!r.field && FIELD_RX.test(r.field) && r.category === "finding", cur = r.field ? note.findings[r.field] : undefined, was = r.field ? baseline[r.field] : undefined;
         const changed = isF && r.field ? edited(r.field) : false;
         const done = r.state === "confirmed";
         const drop = dropDiagnosis(note, r);
+        const pick = choiceOf(note, r), fresh = pick && withNew(note, pick), both = pick && keepBoth(note, pick), plan = intoPlan(note, r), later = !!pick || r.code?.includes(ADDED_WORDS), still = pick && planSays(note, pick);
+        const here = pick && nowSays(note, pick);      // null: that line is gone or was changed by hand meanwhile
+        // another check asks about the words added last: "Confirm as dictated" would not say which of the two
+        const quotes = [...r.message.matchAll(/[“"]([^”"]{6,})[”"]/g)].some((m) => note.added?.words.includes(m[1]));
+        // the same procedure for the other side is usually a second one, not a correction
+        const two = !!both && pick.list === "procedures";
         const canAct = editable && !(mode === "on" && !(w.inSync && r.fingerprint));
+        const bothB = both && <button className={fresh && !two ? "" : "primary"} disabled={!canAct} onClick={() => w.take(r, (n) => keepBoth(n, pick))} data-testid="keep-both">{pick.old && here !== null ? "Keep both" : "Add the new one"}</button>;
         return (
           <div key={r.id} className={"rv " + (done ? "done" : "")} data-kind={r.kind} data-testid="review-item" data-open={!done} data-state={r.state} data-item={r.id}>
             <div className="rvbody"><span className="kind">{KIND_WORDS[r.kind] ?? "Review"}</span>
@@ -227,23 +251,31 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
                 const title = head && r.field && head.toLowerCase() === r.field.toLowerCase() ? label(r.field) : head || (r.field ? label(r.field) : "");
                 return <>{title && <div className="msg">{title.charAt(0).toUpperCase() + title.slice(1)}</div>}<div className={title ? "body" : "msg"}>{body.charAt(0).toUpperCase() + body.slice(1)}</div></>;
               })()}
-              {isF && <div className="muted small">{changed ? <>Your entry: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b> · draft said: {isEmpty(was) ? "(nothing)" : String(was)}</> : <>Current: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b></>}</div>}
+              {pick && !done && (!r.message.includes(`"${pick.say}"`) || !r.message.includes(`"${here}"`)) && <div className="muted small" data-testid="both-values">In the note now: <b>{here === null ? "that line was changed or removed" : here || "(nothing)"}</b> · said: <b>{pick.say}</b></div>}
+              {still && !done && <div className="warn small" data-testid="plan-says">{pick.plan_new && fresh ? <>The plan would then say “{pick.plan_new}” instead of “{still}”</> : <>The plan still says: “{still}”</>}</div>}
+              {isF && !pick && <div className="muted small">{changed ? <>Your entry: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b> · draft said: {isEmpty(was) ? "(nothing)" : String(was)}</> : <>Current: <b>{isEmpty(cur) ? "(empty)" : String(cur)}</b></>}</div>}
               {STATE_WORDS[r.state] && <div className={r.state === "reopened" ? "warn small" : "muted small"} data-testid="item-state">{STATE_WORDS[r.state]}{done && r.decision ? ` (${r.decision === "remove" ? "removed" : r.decision === "correct" ? "your correction" : "as dictated"})` : ""}</div>}
               {evidence(r.field) && <details className="why"><summary>Inspect evidence</summary>Dictated: “{evidence(r.field)}”</details>}</div>
             <div className="acts">
               {done ? <button onClick={() => undecide(r)} disabled={!editable} data-testid="undo-confirm">Undo</button> : <>
-                {addDictated(note, r) && <button className="primary" disabled={!canAct} onClick={() => { w.upd((n) => addDictated(n, r) ?? n); w.flush(); }} data-testid="add-dictated">{addLabel(note, r)}</button>}
+                {two && bothB}
+                {fresh && <button className={two ? "" : "primary"} disabled={!canAct} onClick={() => w.take(r, (n) => withNew(n, pick))} data-testid="use-new">Use {brief(pick.new, "the new one")}</button>}
+                {!two && bothB}
+                {still && !pick.plan_new && <button disabled={!editable} onClick={() => focus("plan_text", "finding")} data-testid="edit-plan">Edit the plan</button>}
+                {plan && <button disabled={!canAct} onClick={() => w.take(r, (n) => intoPlan(n, r))} data-testid="into-plan">Add to plan text only</button>}
+                {!pick && addDictated(note, r) && <button className="primary" disabled={!canAct} onClick={() => { w.upd((n) => addDictated(n, r) ?? n); w.flush(); }} data-testid="add-dictated">{addLabel(note, r)}</button>}
+                {later && !pick && !plan && r.code?.includes(ADDED_WORDS) && !isF && <button disabled={!editable} onClick={() => onCodes("extras")} data-testid="open-lists">Edit orders and prescriptions</button>}
                 {drop && <button className={r.kind === "laterality" ? "" : "primary"} disabled={!canAct} onClick={() => { w.upd((n) => dropDiagnosis(n, r)?.note ?? n); w.flush(); }} data-testid="drop-dx">Remove {drop.code}</button>}
-                {r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className={r.code === NOT_IN_DRAFT || drop ? "" : "primary"} disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{changed ? "Confirm my correction" : r.code === NOT_IN_DRAFT ? "Leave it out" : drop ? `Keep ${drop.code}` : "Confirm as dictated"}</button> : null}
+                {r.actions.includes(changed ? "correct" : "confirm") || r.actions.includes("confirm") ? <button className={r.code === NOT_IN_DRAFT || drop || later ? "" : "primary"} disabled={!canAct || r.state === "checking"} onClick={() => decide(r, changed ? "correct" : "confirm")} data-testid="confirm-item">{fresh || both ? here === null || !here ? "The note is right" : `Keep ${brief(here, "what the note says")}` : changed ? "Confirm my correction" : later ? "The note is right" : r.code === NOT_IN_DRAFT ? "Leave it out" : drop ? `Keep ${drop.code}` : quotes ? "Keep as it is" : "Confirm as dictated"}</button> : null}
                 {r.field === "assessment_text" && r.kind === "required"
                   ? <button className="primary" disabled={!editable} onClick={() => focus("assessment_text", "finding")} data-testid="fix-assessment">Write assessment</button>
-                  : !drop && (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => (r.code === NOT_IN_DRAFT && !isF ? focus(/^findings/.test(r.field ?? "") ? "assessment_text" : "plan_text") : focus(r.field, r.category))} data-testid="edit-item">{isF ? "Edit field" : "Edit below"}</button>}
+                  : !drop && !(later && !isF) && (isF || r.actions.includes("correct")) && <button disabled={!editable} onClick={() => (r.code === NOT_IN_DRAFT && !isF ? focus(/^findings/.test(r.field ?? "") ? "assessment_text" : "plan_text") : focus(r.field, r.category))} data-testid="edit-item">{isF ? "Edit field" : "Edit below"}</button>}
                 {isF && changed && <button disabled={!editable} onClick={() => restore(r.field!)} data-testid="restore-item">Restore draft value</button>}
                 {r.actions.includes("remove") && r.category === "finding" && !isEmpty(cur) && <button disabled={!canAct} onClick={() => decide(r, "remove")} data-testid="remove-item">Remove this finding</button>}
               </>}
             </div>
           </div>); })}
-      {reqs.filter((b) => !(rejected && b.group === "server")).map((b, i, all) => <Requirement key={b.id} b={b} w={w} onCodes={onCodes} problems={problems} missingBase={missingBase}
+      {[...speaking, ...reqs].filter((b) => !(rejected && b.group === "server")).map((b, i, all) => <Requirement key={b.id} b={b} w={w} add={add} onCodes={onCodes} problems={problems} missingBase={missingBase}
         recheckShown={!!rejected || all.slice(0, i).some((x) => x.fix === "recheck")} />)}
       {rejected && <div className="rejected" role="alert" data-testid="sign-rejected"><b>The server did not sign this note.</b>
         {rejected.code === "review_required" ? <span> {rejected.problems?.length ?? 0} review item{rejected.problems?.length === 1 ? " is" : "s are"} still open (listed above).</span>
@@ -256,11 +288,12 @@ function ReviewPanel({ w, onCodes, problems, missingBase }: { w: E; onCodes: (fo
     </section>);
 }
 
-function Requirement({ b, w, onCodes, problems, missingBase, recheckShown }: { b: Req; w: E; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[]; recheckShown: boolean }) {
+function Requirement({ b, w, add, onCodes, problems, missingBase, recheckShown }: { b: Req; w: E; add: Adding; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[]; recheckShown: boolean }) {
   const ed = w.editable;
   return (
-    <div className="rv req" data-testid="requirement" data-group={b.group} data-fix={b.fix}>
+    <div className="rv req" data-testid="requirement" data-group={b.group} data-fix={b.message === SPEAKING ? "speaking" : b.fix}>
       <div className="rvbody"><span className={"kind " + b.group}>{GROUP_WORDS[b.group]}</span><div className="msg">{b.message}</div>
+        {b.fix === "dictation" && w.addError && <div className="bad small" role="alert" data-testid="add-error">{w.addError}</div>}
         {b.fix === "add_diagnosis" && <div className="muted small" data-testid="today-assessment">Today's assessment: {w.note?.findings.assessment_text ? <q>{w.note.findings.assessment_text}</q> : <i>not written yet</i>}</div>}
         {b.fix === "add_diagnosis" && problems.length > 0 && <HistoryPicks problems={problems} w={w} />}</div>
       <div className="acts">
@@ -268,8 +301,9 @@ function Requirement({ b, w, onCodes, problems, missingBase, recheckShown }: { b
         {b.fix === "add_diagnosis" && <>
           {missingBase.length > 0 && <button className="primary" disabled={!ed} onClick={w.restoreDiagnoses} data-testid="restore-dx" title="Codes the draft made from today's dictation, which you removed">Restore {missingBase.map((d) => d.code).join(", ")} <span className="origin">· today's draft</span></button>}
           <button className={missingBase.length ? "" : "primary"} disabled={!ed} onClick={() => onCodes("add-dx-code")} data-testid="add-dx-open">Enter a code</button></>}
-        {b.fix === "dictation" && <>
-          {!w.fromRecording && <button className="primary" disabled={!ed} onClick={() => { const el = document.querySelector<HTMLButtonElement>("[data-testid=structure]"); if (el) { el.scrollIntoView({ block: "center" }); el.click(); } else if (!w.corrections || confirm("This makes a new draft and replaces your corrections.")) void w.structure(); }} data-testid="more-again">Make the note again</button>}
+        {b.fix === "dictation" && w.canAdd && <button className="primary" disabled={!ed || add.unclear} title={add.unclear ? "First answer the questions under the dictated text" : undefined} onClick={add.go} data-testid="more-add">{add.waiting ? "Adding…" : "Add to the note"}</button>}
+        {b.fix === "dictation" && b.message !== SPEAKING && <>
+          {!w.fromRecording && <button className={w.canAdd ? "link" : "primary"} disabled={!ed} onClick={() => { const el = document.querySelector<HTMLButtonElement>("[data-testid=structure]"); if (el) { el.scrollIntoView({ block: "center" }); el.click(); } else if (!w.corrections || confirm("This makes a new draft and replaces your corrections.")) void w.structure(); }} data-testid="more-again">Make the note again</button>}
           <button disabled={!ed} onClick={w.leaveOut} data-testid="more-out">{w.changed ? "Keep the note as it is" : w.fromRecording ? "Done with these words" : "Leave these words out"}</button></>}
         {b.fix === "codes" && <button disabled={!ed} onClick={() => onCodes("extras")} data-testid="open-codes">Open codes</button>}
         {b.fix === "modifier" && <button disabled={!ed} onClick={() => onCodes(b.field?.startsWith("procedure:") ? "proc-side-" + b.field.slice(10) : "extras")} data-testid="open-codes">{b.field?.startsWith("procedure:") ? "Choose the side" : "Open codes"}</button>}

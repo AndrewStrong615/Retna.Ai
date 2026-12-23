@@ -37,7 +37,10 @@ What the classic screen does that the new one does differently:
 | A late image on a signed visit | from the chart |
 
 The same on both: words dictated after the note was made ("Not in this note yet") hold the signature until the note is made again or they are left out, and
-leaving the page asks first (`lib/encounter/model.ts` `saidSince`, `e2e/visit_words_real.js`). The new screen says the visit's day when it is not today's.
+leaving the page asks first (`lib/encounter/model.ts` `saidSince`, `e2e/visit_words_real.js`). On the new screen "Add to the note" puts only those words in
+(`POST /encounters/{id}/add-words`, `backend/app/additions.py`; `useEncounter.addWords`): corrections and answers stay, what came in is marked "new", and where the words meet something else in the
+note both values stand in one question ("Use the new one" / "Keep"). It is offered while dictating too, so a forgotten sentence is two presses: speak, add. Not on the old screen, not in the public
+demo and not for a note made from a recorded conversation (`e2e/add_words_real.js`). The new screen says the visit's day when it is not today's.
 Leaving asks once, the same question by every way out (`lib/keys.ts`: links, J / K, search, signing out, closing the tab; on an iPad, where Safari never asks by itself, only
 for links and shortcuts). A session that ended covers the chart without a question, and the sign-in page says that unsaved words are gone. `useDictation().pending` = words may still
 arrive (microphone on, model loading, last words being written down): it holds the signature and "make the note" waits for it; an engine silent for 90 s is given up, and said so.
