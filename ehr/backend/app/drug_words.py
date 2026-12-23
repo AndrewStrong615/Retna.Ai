@@ -42,12 +42,20 @@ ALWAYS = re.compile(rf"\bus(?:ed|ing) (?:the |her |his |their )*(?:own |patient'
                     rf"|\bnot (?:performed|given|carried out)\b|\bnothing was done\b|\bchanged (?:her|his|their|my|our) minds?\b|\brefused\b|\bthink about it\b|\bwas to be (?:given|injected|done)\b|\b(?:was|were) given on\b"
                 rf"|\b(?:in|at) (?:dr\.? )?\w+(?:'s)? (?:office|clinic) (?:this|last|on|before|earlier)\b|\b(?:last|this past) (?:week|month) (?:with|at|by)\b|\bobtained via\b|\bat another\b|\bgiven to (?:the|her|his) (?!right|left|eye|other)", _I)
 # Read in the notes of OTHER visits: who supplies the drug from now on may be said at a check-up (charges._new_here). It only ever adds a question.
-_SUPPLY = (r"pharmac(?:y|ies|ist)|samples?|ship(?:s|ped|ping|ment)?|mail(?:s|ed)?|suppl(?:y|ies|ied)|assistance|foundation|manufacturer|donat(?:ed|ion|es)|enrolled|sponsors?|"
-           r"buy(?:s|ing)?|bought|pay(?:s|ing)?|paid|brings?|brought|deliver(?:s|ed|y)|white[- ]bag\w*|brown[- ]bag\w*|free|replacement|program|loaner|accredo|caremark|optum")
+_SUPPLY = (r"pharmac(?:y|ies|ist)|samples?|ship(?:s|ped|ping|ment)?|mail(?:s|ed)?|suppl(?:y|ies|ied|ying)|assistance|foundation|manufacturer|donat(?:ed|ion|es|ing)|enrolled|sponsors?|"
+           r"buy(?:s|ing)?|bought|pay(?:s|ing)?|paid|deliver(?:s|ed|y|ing)?|white[- ]bag\w*|brown[- ]bag\w*|free|replac(?:e|es|ing|ement)|program|loaner|accredo|caremark|optum|\w+rx|"
+           r"provid(?:e|es|ed|ing)|furnish\w*|sen(?:d|ds|ding|t)|handl(?:e|es|ing)|arrang(?:e|es|ed|ing)|takes? over|no (?:charge|cost)|not (?:bill|charge)|"
+           r"br(?:ings?|inging|ought) (?:it|them|her|his|their|the|own|along)")
 SUPPLY_SQL = rf"\y(?:{_SUPPLY})\y"
 _SUPPLIED = re.compile(rf"\b(?:{_SUPPLY})\b", _I)
 _DRUG = re.compile(rf"{_NAMES}|\binjections?\b|\bshots?\b|\bdrug\b", _I)
-AHEAD = re.compile(r"\b(?:next|from (?:now|then|here|today|this)|going forward|future|starting|start(?:s|ing)? (?:with|in)|will|until|always|all (?:her|his|their|the)|every|each|after (?:this|today)|henceforth|hereafter|the others?|from \w+ on)\b|'ll\b", _I)
+# "Medicine" and "dose" may be her drops; beside these words they are asked about all the same
+_LOOSE, _FROM_OUTSIDE = re.compile(r"\b(?:medicines?|medications?|doses?|vials?|syringes?)\b", _I), re.compile(r"\b(?:donat\w+|ship\w*|deliver\w*|foundation|no charge|no cost|free|assistance|manufacturer|sponsor\w*|white[- ]bag\w*)\b", _I)
+_NOT_THE_DRUG = re.compile(r"\b(?:pain|fluid|symptom|disease|inflammation|infection|preservative|lesion|leak(?:age)?|blood|hemorrhage|complication|hassle|trouble|recurrence|glasses|spectacle|steroid|drop|smoke|tobacco)s?[- ]free\b|\bfree of (?!charge|cost)|\b(?:flu|influenza|covid|shingles|pneumonia|tetanus|rsv|steroid|cortisone|knee|insulin|b12) (?:shot|injection|vaccine)s?\b|\bbuy[- ]and[- ]bill\b"
+                          r"|\bbr(?:ings?|inging|ought) (?:her|him|the patient) (?:in|here|back|to|for|today)\b|\bbr(?:ings?|inging|ought) (?:her|his|the|their|a) (?:\w+ )?(?:cards?|list|glasses|bottles?|drops)\b", _I)
+_MONTHS = "january|february|march|april|may|june|july|august|september|october|november|december"
+AHEAD = re.compile(r"\b(?:next|from (?:now|then|here|today|this)|going forward|future|starting|beginning|as of|effective|once|as soon as|when|new year|holidays|upcoming|later|soon|until|will|always|all (?:her|his|their|the)|(?:every|each) (?:time|visit|injection|dose|month)"
+                   rf"|after (?:this|today|the)|henceforth|hereafter|takes? over|our last|last (?:own|one)|the others?|from \w+ on|(?:in|from|by|since) (?:{_MONTHS}))\b|'ll\b", _I)
 _N = r"(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|sixteen|a|the|first|second|third|fourth|fifth|sixth|next|last|past)"
 _THING = r"(?:drug|medication|vabysmo|eylea|faricimab|aflibercept|needle|vial|syringe|it)"
 # Harmless as a whole, although a word in it would not be: each is taken out before the words are looked at.
@@ -76,7 +84,8 @@ OK = [re.compile(p, _I) for p in (
     r"\bno (?:trouble|problems at all|new complaints)\b", r"\b(?:hardly|barely) felt it\b", r"\bhold(?=(?:ing)? (?:at|steady at) (?:every )?\d)", rf"\bnumber {_N}\b|\bnumber (?:1[0-9]|thirteen|fourteen|fifteen|seventeen|eighteen|nineteen|twenty)\b", rf"\bafter {_N} (?:shots|injections)\b",
     r"\bpressures? (?:was |were |is |of )?\d{1,2} and \d{1,2}\b", r"\b(?:pressure )?held with a cotton tip\b", r"\bpressure (?:spiked|rose|went up) to \d{1,2}\b", r"\bdown to \d{1,2}\b", r"\binjection only(?= visit\b| right eye\b| left eye\b)", r"\bkeep it dry\b",
     r"\b(?:performed |given |injected |done )?by me\b", r"\bor two\b(?=[.,;]?$)", r"\bstretch the (?:injections|interval) out\b", r"\bin a row\b", r"\ba little\b(?=,|\.| sore| red| pain| scratch)", r"\bmedically necessary\b", r"\bdoing (?:great|well|fine|better)\b", r"\bso far\b", r"\bkeep going\b",
-    r"\bfilter needle\b", r"\b(?:st|it|sn|in) quadrant\b", r"\bwould not go away\b", r"\b(?:height|thickness)(?: was)? \d{2,3}(?: microns| um)?\b", r"\bversus\b", r"\b(?:patient|pt|she|he)(?: was| is)? brought in by (?:her|his) (?:daughter|son|wife|husband|sister|brother|mother|father|family|caregiver)\b", r"\bpreservative[- ]free\b", r"\bper (?:the )?(?:protocol of )?treat[- ]and[- ]extend(?: protocol)?\b", r"\bhand motions?\b")]
+    r"\bfilter needle\b", r"\b(?:st|it|sn|in) quadrant\b", r"\bwould not go away\b", r"\b(?:height|thickness)(?: was)? \d{2,3}(?: microns| um)?\b", r"\bversus\b", r"\b(?:patient|pt|she|he)(?: was| is)? brought in by (?:her|his) (?:daughter|son|wife|husband|sister|brother|mother|father|family|caregiver)\b", r"\bpreservative[- ]free\b", r"\bper (?:the )?(?:protocol of )?treat[- ]and[- ]extend(?: protocol)?\b", r"\bhand motions?\b",
+    r"\b(?:fluid|pain|symptom|recurrence)[- ]free\b", r"\b(?:(?:her |his |the )?(?:daughter|son|wife|husband|sister|brother|family|caregiver|transport|driver) )?(?:will )?(?:brings?|brought) (?:her|him|the patient) (?:(?:in|back) )?(?:to|for) (?=(?:the|her|his|every|each|an?|next|today)\b)")]
 
 PLAIN = frozenset("""
 a about above acetate active activity acuity add added advanced after afternoon afterward afterwards again agent agents agreed agrees air akten all allergies allergy also alternatives am amd amsler an and anesthesia anesthetic
@@ -158,8 +167,19 @@ def doubt(texts, labels=(), given=()) -> str | None:
 
 def supply(texts, about) -> list[str]:
     """The sentences that speak both of this drug (`about`) and of somebody who supplies or pays."""
-    return [said for text in _strings(list(texts)) for line in text.splitlines() for a, b in sr.sentences(line)
-            if _SUPPLIED.search(re.sub(r"\b(?:pain[- ]free|free of)\b", " ", said := line[a:b].strip(), flags=_I)) and _DRUG.search(said) and about(said)]
+    out = []
+    for text in _strings(list(texts)):
+        for line in text.splitlines():
+            for a, b in sr.sentences(line):
+                said, left = line[a:b].strip(), _NOT_THE_DRUG.sub(" ", line[a:b])
+                if _SUPPLIED.search(left) and (_DRUG.search(left) or _LOOSE.search(left) and _FROM_OUTSIDE.search(left)) and about(said):
+                    out.append(said)
+    return out
+
+
+def speaks(reason) -> bool:
+    """These words of a biller may be about the drug or about who paid for it."""
+    return bool(LOOKED_AT.search(reason) or ALWAYS.search(reason) or _SUPPLIED.search(_NOT_THE_DRUG.sub(" ", reason)))
 
 
 def _harmless(said, amounts) -> bool:

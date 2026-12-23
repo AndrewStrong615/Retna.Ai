@@ -142,7 +142,7 @@ def _off(rows) -> list:
 
 def _basis(later, ts, off) -> str:
     """What a drug line or an answer rests on: how often the physician added to the note, and what the chart says about these injections and about those taken off it."""
-    return hashlib.md5(json.dumps([later, sorted([t["drug"] or "", "" if _plain_lot(t["lot"]) else t["lot"], t["note"] or ""] for t in ts), off]).encode()).hexdigest()[:12]
+    return hashlib.md5(json.dumps([later, sorted([t["drug"] or "", "" if _plain_lot(t["lot"]) else t["lot"], t["note"] or ""] for t in ts), *([off] if off else [])]).encode()).hexdigest()[:12]
 
 
 def _about(x, molecule) -> bool:
@@ -165,13 +165,13 @@ def _ended(claim, older, about=lambda x: True) -> tuple[str, str] | None:
     return ("changed since, this injection is not on it any more", claim["correction_reason"]) if older and _drugs(older, about) and not _drugs(claim, about) else None
 
 
-def _new_here(conn, encounter_id, p, payer) -> tuple[str, bool, list[str]] | None:
-    """Why the clinic may not have paid for this drug, as far as the patient's other visits tell: (reason, nothing is known yet, marks), or None.
+def _new_here(conn, encounter_id, p, payer) -> tuple[str, bool, list[str], bool] | None:
+    """Why the clinic may not have paid for this drug, as far as the patient's other visits tell: (reason, nothing is known yet, marks, somebody said something), or None.
     None needs both: a person said yes for this drug and insurer at a visit whose claim went out, and NO other visit speaks against it, whichever was first and whatever became of its claim. A drug
     line written by itself proves nothing. What speaks against it is over only once a person who was shown it said yes again: that answer keeps its mark (`past`)."""
     ask = "Did the clinic pay for the drug?"
     if not payer:
-        return f"no insurer on the patient's chart. {ask}", True, []
+        return f"no insurer on the patient's chart. {ask}", True, [], False
     visits, about = {}, lambda x: MOLECULE.get(x["code"]) == p[1] if "code" in x else _about(x, p[1])
     for v in conn.execute("SELECT b.*, e.encounter_id AS visit, e.date_of_service AS dos, (SELECT count(*) FROM notes n WHERE n.encounter_id = e.encounter_id AND n.kind = 'amendment')::int AS later, "
                           # what the notes say about who supplies it, visits without an injection too
@@ -181,7 +181,7 @@ def _new_here(conn, encounter_id, p, payer) -> tuple[str, bool, list[str]] | Non
         visits.setdefault(v["visit"], []).append(v)
     chart = conn.execute("SELECT t.treatment_id::text AS id, t.encounter_id, t.done_on, t.drug, t.lot, t.note, t.name, t.drug AS given, t.removed_at, t.removed_reason FROM treatments t JOIN encounters now USING (patient_id, clinic_id) WHERE now.encounter_id = %s",
                          (encounter_id,)).fetchall() if visits else []
-    against, seen, yes = [], set(), False                                # `seen`: marks a yes at a LATER visit was given in spite of
+    against, seen, yes, spoken = [], set(), False, False                                # `seen`: marks a yes at a LATER visit was given in spite of
     for eid, versions in visits.items():                                 # the newest claim row of a visit first
         live, day = versions[0], f"{versions[0]['dos']:%m/%d/%Y}"
         versions = [v for v in versions if v["claim_id"]]
@@ -220,13 +220,15 @@ def _new_here(conn, encounter_id, p, payer) -> tuple[str, bool, list[str]] | Non
             rows, answered = [], False
         # whoever said yes to that day's drug read that day's note; what it says about the days to come still counts
         why += [f"the note of {day} says{_because(x)}" for x in drug_words.supply(live["notes"] or [], lambda x: p[1] in _molecules(x) or not _molecules(x)) if not answered or drug_words.AHEAD.search(x)]
-        if why := list(dict.fromkeys(why)):
+        if why := list({x.lower().rstrip(".\u201d "): x for x in reversed(why)}.values())[::-1]:
             mark = hashlib.md5(json.dumps([str(eid), why, live["later"], sorted([t["drug"] or "", "" if _plain_lot(t["lot"]) else t["lot"], t["note"] or "", t["removed_reason"] or ""] for t in rows)]).encode()).hexdigest()[:12]
-            against += [("; ".join(why), mark)] if mark not in seen else []
+            if mark not in seen:
+                against.append(("; ".join(why), mark))
+                spoken |= any(not x.endswith((" was refused", " is still open")) for x in why)
         seen |= {m for v in versions for x in _drugs(v, about) for m in x.get("past") or []}
     if against := against[:3]:
-        return f"{'; '.join(x[0] for x in against)}. {ask}", False, [x[1] for x in against]
-    return None if yes else (f"the first {p[0]} of this patient billed to this insurer. {ask} If yes, the next ones go by themselves", True, [])
+        return f"{'; '.join(x[0] for x in against)}. {ask}", False, [x[1] for x in against], spoken
+    return None if yes else (f"the first {p[0]} of this patient billed to this insurer. {ask} If yes, the next ones go by themselves", True, [], False)
 
 
 def _because(reason) -> str:
@@ -300,10 +302,11 @@ def drugs_given(conn, encounter_id, services, payer=None) -> list[dict]:
         elif len(set(eyes)) < len(eyes):
             g["why"] = "the same eye was injected twice"
         else:
-            before, unknown, g["past"] = _new_here(conn, encounter_id, p, payer) or (None, False, [])
+            before, unknown, g["past"], spoken = _new_here(conn, encounter_id, p, payer) or (None, False, [], False)
             g["why"] = before if not (doubt and unknown) else None
             g["new"] = bool(before) and not doubt                          # only earlier visits speak against it, and those are looked at again next time
             g["told"] = None if unknown else before
+            g["quiet"] = g["new"] and not spoken                           # nobody said anything against it: another claim was refused, or waits
         if doubt:
             g["why"] = g["why"] + (" " if g["why"][-1] == "?" else ". ") + f"Also: {doubt}" if g["why"] else doubt
         if not g["why"]:
@@ -442,21 +445,25 @@ def state(c) -> str | None:
     return c and hashlib.md5(json.dumps([c[k] for k in ("cpt_codes", "icd10_codes", "to_do", "drugs_unbilled", "total_charges", "clearinghouse_status")], sort_keys=True, default=str).encode()).hexdigest()
 
 
-def changed_since_sent(conn, c) -> bool:
-    """The chart moved after this claim last went out: a treatment was taken off, or a drug on it would not be billed this way (or by itself) any more."""
+def changed_since_sent(conn, c) -> str | None:
+    """Why this claim may not go out again as it is: a treatment was taken off, or a drug on it would not be billed this way (or by itself) any more. That another claim was refused (often for
+    the same wrong member ID) or still waits is no reason."""
+    moved = "the chart changed after this claim was sent (a treatment was taken off, or the physician added to the note)"
     if c["frequency_code"] == "8":                                       # taking a claim back repeats what was paid, whatever the chart says now
-        return False
+        return None
     told = [x for x in [*c["cpt_codes"], *c["drugs_unbilled"]] if "drug" in x]
     if told:
         groups = {tuple(sorted(g["drug"])): g for g in drugs_given(conn, c["encounter_id"], [x for x in c["cpt_codes"] if "drug" not in x], c["payer_id"])}
         if {tuple(sorted(x["drug"])) for x in told} != set(groups):
-            return True
+            return moved
         for x in told:
             g = groups[tuple(sorted(x["drug"]))]
-            if not _holds(x, g) or "code" in x and g["amiss"] if x.get("by") else not g["line"]:
-                return True
-    return conn.execute("SELECT EXISTS (SELECT 1 FROM treatments WHERE encounter_id = %(e)s AND removed_at > %(at)s) AS x",
-                        {"e": c["encounter_id"], "at": c["last_attempt_at"]}).fetchone()["x"]
+            if "code" in x and x.get("payer") not in (None, g["payer"]):
+                return "the patient's insurer changed, and the drug on this claim was meant for the one before"
+            if not _holds(x, g) or "code" in x and g["amiss"] if x.get("by") else not g["line"] and not g.get("quiet"):
+                return moved if x.get("by") or not g.get("told") else f"about the drug on this claim something else was said since: {g['told']}"
+    return moved if conn.execute("SELECT EXISTS (SELECT 1 FROM treatments WHERE encounter_id = %(e)s AND removed_at > %(at)s) AS x",
+                                 {"e": c["encounter_id"], "at": c["last_attempt_at"]}).fetchone()["x"] else None
 
 
 def open_questions(c) -> str | None:
@@ -639,7 +646,7 @@ def doubtful_since(conn, encounter_id, drugs, reason):
 
 def ended(conn, claim, older=None):
     """The billing of a visit was closed, taken back or corrected without its injection: what was said then may hold for later claims too."""
-    if over := _ended(claim, older):
+    if (over := _ended(claim, older)) and drug_words.speaks(over[1] or ""):                       # "filed too late" says nothing about the drug
         doubtful_since(conn, claim["encounter_id"], _drugs(claim) or _drugs(older), over[1])
 
 

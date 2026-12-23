@@ -461,6 +461,7 @@ def bill_patient(claim_id: UUID, body: BillPatientIn, user=Depends(auth.require_
                        (user["sub"], body.reason, bill["amount"], claim_id)).fetchone()
     close_tasks(conn, user, c["encounter_id"], "visit billed to the patient")
     audit.event(conn, "AMEND", "billing_claims", claim_id, {"self_pay": str(bill["amount"]), "discount": bill["discount"], "insurer_on_chart": bool(bill["insurer"]), "not_on_file": body.not_on_file})
+    charges.ended(conn, new)
     return new
 
 
