@@ -136,7 +136,9 @@ stage included): one press takes a code, another press gives it back. Typing loo
 - Nothing is filed without a press. Enter takes a code only when there is no doubt (the code itself, or one row left). No eye said = every eye is offered, none is chosen.
 - Rows that are being replaced cannot be pressed, so a press never lands on a row that just moved. The card stays after the first press (ticked, "Done" puts it away): a second diagnosis is one press too.
 - The box stands in the card that asks for the diagnosis, so the codes section no longer opens by itself for it (two boxes for one answer). It is in the codes section as well.
-- The visit code is a choice; a missed test is one press, a missed procedure asks for its eye before it is added. Names are the app's own words, never the AMA's. What was not dictated is asked
+- The visit code is a choice; a missed procedure asks for its eye, a missed test for "Add": choosing alone adds nothing, because the arrow keys walk through the list too. Names are the app's own words, never the AMA's. What was not dictated is asked
   about once by the server, and a changed or added code goes to billing review, as before.
 - Vision and pressure stand on the eye cards only; in the exam table they appear when the dictation said another number. The grey "Note: vitreous_os: ..." lines are gone: the question above
-  quotes the same words. Dictated words that no question quotes still get one plain line.
+  quotes the same words. Everything else the server noticed and does not ask about still gets one plain line.
+- The second half of a double click is no press, and nothing above the rows appears or goes when a code is taken ("Restore" stands below them): two reviewers filed a second, wrong code that way.
+- What a code says and nobody said (macular edema with a vein occlusion, which lid) stands under "More codes", never first as if it had been said.

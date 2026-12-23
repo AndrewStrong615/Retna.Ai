@@ -2,7 +2,7 @@
 //  1. a note without a diagnosis: the match for today's assessment stands ready, ONE press and no typing makes it ready to sign; nothing is filed before that press;
 //  2. another press gives it back; words, the start of a code, and a code with its own name can be typed; Enter takes a code only when there is no doubt;
 //  3. a code list that cannot be reached says so, and works again after "Try again";
-//  4. vision and pressure do not stand twice, no grey database lines; the visit code is a choice; a missed procedure asks for its eye, a missed test is one press;
+//  4. vision and pressure do not stand twice, no grey database lines; the visit code is a choice; a missed procedure asks for its eye, choosing alone adds nothing;
 //  5. all of it is in the signed note and on the claim, held for the biller. Desktop, then an upright iPad.
 // Synthetic patients only. Run: E2E_REBUILD=1 E2E_SCRIPTS=codes_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
@@ -64,26 +64,27 @@ async function apiLogin(seeded) {
       check(!/pressure|Vision|mmHg/i.test(await t('exam').innerText()), '4. vision and pressure do not stand a second time in the exam');
       check(/20\/40/.test(await page.locator('[data-testid=workspace], main').first().innerText()), '4. they do stand on the eye cards');
       if (process.env.E2E_SHOTS) await page.screenshot({ path: `${SHOTS}/codes_${name}_1_ready.png`, fullPage: false });
-      await offer('H43.812').click(); await signable();
-      check(await offer('H43.812').getAttribute('aria-pressed') === 'true' && /H43\.812/.test(await chosen()), '1. ONE press and nothing typed: the code is on the note, eye included, and it can be signed');
+      await offer('H43.812').dblclick(); await signable();
+      check(await offer('H43.812').getAttribute('aria-pressed') === 'true' && /H43\.812/.test(await chosen()), '1. ONE press and nothing typed: the code is on the note, eye included, and it can be signed (a double click is one press)');
       await offer('H43.812').click(); await page.waitForFunction(() => document.querySelector('[data-testid=review-sign]').disabled);
       check(!/H43/.test(await chosen()), '2. another press gives it back');
       await search.fill('dry eye'); await offer('H04.122').waitFor();
       check(!await offer('H04.121').count(), "2. typed words look for the eye of today's assessment");
       await search.fill('dry eye both'); await offer('H04.123').waitFor(); await search.fill('H25.1'); await offer('H25.13').waitFor(); await search.press('Enter'); await page.waitForTimeout(400);
       check(!/H25/.test(await chosen()), '2. Enter with several codes in the list takes none');
-      await search.fill('h25.12'); await page.waitForFunction(() => document.querySelectorAll('.dxcard .dxrow').length === 1); await page.waitForFunction(() => !document.querySelector('.dxcard .dxrow').disabled); await search.press('Enter');
-      await page.waitForFunction(() => /H25\.12/.test(document.querySelector('#extras .sumv').textContent)); check(true, '2. Enter takes the code that was typed in full');
+      await search.fill('h25.12'); await search.press('Enter');
+      await page.waitForFunction(() => /H25\.12/.test(document.querySelector('#extras .sumv').textContent)); check(true, '2. Enter takes the code that was typed in full, also when the list has not answered yet');
       await search.fill('H99.9'); await card.getByText('Not in the list of eye codes').waitFor(); await search.fill('H99.9 Invented thinning, left eye'); await offer('H99.9').click();
       check(/OS/.test(await offer('H99.9').innerText()) && /H99\.9/.test(await chosen()), '2. a code that is not on the list is taken with the name typed after it');
       await offer('H99.9').click();
       await page.route('**/api/diagnosis-codes', (r) => r.abort()); await search.fill('chalazion'); await card.getByText('could not be reached').waitFor();
+      await search.fill('H99.8 Other thinning, right eye'); await card.getByText('could not be reached').waitFor(); await offer('H99.8').click(); check(/H99\.8/.test(await chosen()), '3. meanwhile a code can be typed with its name'); await offer('H99.8').click(); await search.fill('chalazion'); await card.getByText('could not be reached').waitFor();
       await page.unroute('**/api/diagnosis-codes'); await card.getByText('Try again').click(); await offer('H00.14').waitFor(); check(true, '3. a list that cannot be reached says so and comes back');
       await search.fill(''); await offer('H43.812').click(); await t('dx-close').click(); check(await card.count() === 0, '1. "Done" puts the card away');
       await page.locator('#extras > summary').click(); await t('visit-code').selectOption('92014'); await t('add-service-code').selectOption('66821');
       check(!/66821/.test(await chosen()), '4. a procedure waits for its eye'); await t('add-service-LT').click();
       await t('add-service-code').selectOption('66821'); check(await t('add-service-LT').isDisabled() && await t('add-service-50').isDisabled() && await t('add-service-RT').isEnabled(), '4. the same side cannot be billed twice');
-      await t('add-service-code').selectOption('92134'); await page.waitForFunction(() => /66821-LT.*92134/.test(document.querySelector('#extras .sumv').textContent)); check(!await t('add-service-LT').count(), '4. a test is one press, without an eye');
+      await t('add-service-code').focus(); await t('add-service-code').selectOption('92134'); await page.waitForTimeout(300); check(!/92134/.test(await chosen()), '4. choosing a test does not bill it (the arrow keys walk through the list)'); await t('add-service-test').click(); check(await t('add-service-code').evaluate((e) => e === document.activeElement), '4. the keyboard stays at the list'); await page.waitForFunction(() => /66821-LT.*92134/.test(document.querySelector('#extras .sumv').textContent)); check(!await t('add-service-LT').count(), '4. a test needs no eye');
       if (process.env.E2E_SHOTS) { await page.locator('#extras').scrollIntoViewIfNeeded(); await page.screenshot({ path: `${SHOTS}/codes_${name}_2_section.png` }); }
       for (let i = 0; i < 8 && await sign.isDisabled(); i++) { await page.locator('[data-testid=review-item][data-open=true] [data-testid=confirm-item]').first().click({ timeout: 4000 }).catch(() => {}); await page.waitForTimeout(700); }
       await signable(); await sign.click(); check(/92014/.test(await page.locator('[role=dialog]').innerText()), '5. the signing window lists the codes'); await t('confirm-sign').click(); await t('signed-banner').waitFor();

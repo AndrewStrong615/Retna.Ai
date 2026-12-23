@@ -19,6 +19,8 @@ B02.32	Zoster iridocyclitis	Zoster ocular disease
 B02.33	Zoster keratitis	Herpes zoster keratoconjunctivitis|Zoster ocular disease
 B02.34	Zoster scleritis	Zoster ocular disease
 B02.39	Other herpes zoster eye disease	Zoster blepharitis|Zoster ocular disease
+B07.8	Other viral warts	Common wart|Flat wart|Verruca plana
+B08.1	Molluscum contagiosum	
 B30.0	Keratoconjunctivitis due to adenovirus	Epidemic keratoconjunctivitis|Shipyard eye
 B30.1	Conjunctivitis due to adenovirus	Acute adenoviral follicular conjunctivitis|Swimming-pool conjunctivitis
 B30.2	Viral pharyngoconjunctivitis	
@@ -33,6 +35,8 @@ B60.11	Meningoencephalitis due to Acanthamoeba (culbertsoni)	Acanthamebiasis
 B60.12	Conjunctivitis due to Acanthamoeba	Acanthamebiasis
 B60.13	Keratoconjunctivitis due to Acanthamoeba	Acanthamebiasis
 B60.19	Other acanthamebic disease	Acanthamebiasis
+B88.01	Infestation by Demodex mites	Demodex brevis infestation|Demodex folliculorum infestation
+B88.09	Other acariasis	Acarine dermatitis|Dermatitis due to Dermanyssus gallinae|Dermatitis due to Liponyssoides sanguineus|Trombiculosis
 C43.10	Malignant melanoma of unspecified eyelid, including canthus	Malignant melanoma of eyelid, including canthus
 C43.111	Malignant melanoma of right upper eyelid, including canthus	Malignant melanoma of right eyelid, including canthus|Malignant melanoma of eyelid, including canthus
 C43.112	Malignant melanoma of right lower eyelid, including canthus	Malignant melanoma of right eyelid, including canthus|Malignant melanoma of eyelid, including canthus
@@ -158,6 +162,7 @@ D86.85	Sarcoid myocarditis
 D86.86	Sarcoid arthropathy	Polyarthritis in sarcoidosis
 D86.87	Sarcoid myositis	
 D86.89	Sarcoidosis of other sites	Hepatic granuloma|Uveoparotid fever [Heerfordt]
+D86.9	Sarcoidosis, unspecified	
 E05.00	Thyrotoxicosis with diffuse goiter without thyrotoxic crisis or storm	Exophthalmic or toxic goiter NOS|Graves' disease|Toxic diffuse goiter
 E05.01	Thyrotoxicosis with diffuse goiter with thyrotoxic crisis or storm	Exophthalmic or toxic goiter NOS|Graves' disease|Toxic diffuse goiter
 E05.90	Thyrotoxicosis, unspecified without thyrotoxic crisis or storm	Hyperthyroidism NOS
@@ -488,6 +493,7 @@ G51.31	Clonic hemifacial spasm, right
 G51.32	Clonic hemifacial spasm, left	
 G51.33	Clonic hemifacial spasm, bilateral	
 G51.39	Clonic hemifacial spasm, unspecified	
+G51.4	Facial myokymia	
 G70.00	Myasthenia gravis without (acute) exacerbation	Myasthenia gravis NOS
 G70.01	Myasthenia gravis with (acute) exacerbation	Myasthenia gravis in crisis
 G90.2	Horner's syndrome	Bernard syndrome|Cervical sympathetic dystrophy or paralysis
@@ -3170,11 +3176,15 @@ H59.819	Chorioretinal scars after surgery for detachment, unspecified eye
 H59.88	Other intraoperative complications of eye and adnexa, not elsewhere classified	
 H59.89	Other postprocedural complications and disorders of eye and adnexa, not elsewhere classified	
 I10	Essential (primary) hypertension	
+L03.213	Periorbital cellulitis	Preseptal cellulitis|Cellulitis and acute lymphangitis of face|Cellulitis and acute lymphangitis of face and neck
 L12.1	Cicatricial pemphigoid	Benign mucous membrane pemphigoid
+L57.0	Actinic keratosis	Keratosis NOS|Senile keratosis|Solar keratosis
 L71.0	Perioral dermatitis	
 L71.1	Rhinophyma	
 L71.8	Other rosacea	
 L71.9	Rosacea, unspecified	
+L72.0	Epidermal cyst	
+L82.1	Other seborrheic keratosis	Seborrheic keratosis NOS
 M05.9	Rheumatoid arthritis with rheumatoid factor, unspecified	
 M06.9	Rheumatoid arthritis, unspecified	
 M31.5	Giant cell arteritis with polymyalgia rheumatica	
@@ -3193,7 +3203,9 @@ M35.0A	Sjögren syndrome with glomerular disease	Sicca syndrome
 M35.0B	Sjögren syndrome with vasculitis	Sicca syndrome
 M35.0C	Sjögren syndrome with dental involvement	Sicca syndrome
 M35.09	Sjögren syndrome with other organ involvement	Sicca syndrome
+M35.2	Behçet's disease	
 M45.9	Ankylosing spondylitis of unspecified sites in spine	Rheumatoid arthritis of spine
+P39.1	Neonatal conjunctivitis and dacryocystitis	Neonatal chlamydial conjunctivitis|Ophthalmia neonatorum NOS
 Q10.0	Congenital ptosis	
 Q10.1	Congenital ectropion	
 Q10.2	Congenital entropion	

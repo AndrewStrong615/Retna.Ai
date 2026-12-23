@@ -1,5 +1,8 @@
 """ICD-10 codes by words (app/diagnosis_search.py): the right code stands among the first five for today's assessment, nothing the assessment denies is
 offered, and a code taken from the list, a changed visit code and an added procedure all sign and reach the claim, held for the biller."""
+import json
+import pathlib
+import re
 import time
 
 import pytest
@@ -21,7 +24,7 @@ FRESH = [
     ("Pinguecula both eyes, not inflamed.", "H11.153"),
     ("Bilateral dermatochalasis, upper lids.", "H02.831 H02.834"),
     ("Ptosis left upper lid, involutional.", "H02.402 H02.422 H02.432 H02.412"),
-    ("Graves disease with proptosis both eyes.", "E05.00"),
+    ("Graves disease with proptosis both eyes.", "H05.833"),
     ("Herpes zoster ophthalmicus left side with keratitis.", "B02.33"),
     ("Herpes simplex keratitis, dendritic, right eye.", "B00.52"),
     ("Optic neuritis left eye, likely demyelinating.", "H46.12 H46.8 H46.02"),
@@ -58,7 +61,7 @@ FRESH = [
     ("Proliferative diabetic retinopathy left eye, stable. Moderate NPDR right eye with DME.", "E11.3552 E11.3592 E11.3311"),
     ("Severe NPDR, both eyes, no DME.", "E11.3493"),
     ("Type 1 diabetes, mild nonproliferative retinopathy, both eyes, no macular edema.", "E10.3293"),
-    ("Neovascular glaucoma right eye, severe.", "H40.51X3"),
+    ("Neovascular glaucoma right eye, severe.", "H40.841"),
     ("Macular edema after cataract surgery left eye.", "H59.032"),
     ("Cystoid macular edema right eye.", "H35.351"),
     ("Drusen of the optic disc both eyes.", "H47.323"),
@@ -191,3 +194,50 @@ def test_an_unknown_field_or_a_huge_question_is_refused(env, h):  # noqa: F811
     c = env["client"]
     assert c.post("/diagnosis-codes", headers=h["provider"], json={"q": "x" * 201}).status_code == 422
     assert c.post("/diagnosis-codes", headers=h["provider"], json={"patient": "x"}).status_code == 422
+
+
+# 1139 assessments two reviewers wrote to break the search, with the beginnings of the codes they know to be right ("~" = any one character). The numbers may only get better.
+SENTENCES = json.loads((pathlib.Path(__file__).parent / "diagnosis_sentences.json").read_text(encoding="utf-8"))
+
+
+def test_the_reviewers_sentences():
+    first, five, wrongly = 0, 0, []
+    for v in SENTENCES:
+        rows, named = ds.for_assessment(v["a"])
+        got = codes(rows)
+        rx = [re.compile("|".join(re.escape(c).replace(r"\~", ".").replace("~", ".") for c in g)) for g in v["right"]]
+        fine = [re.compile(re.escape(c).replace(r"\~", ".").replace("~", ".")) for c in v["fine"]]
+        first += bool(got) and any(x.match(got[0]) for x in rx + fine)
+        five += bool(rx) and all(any(x.match(c) for c in got[:5]) for x in rx)
+        wrongly += [(v["a"], c) for c in got[:named] if v["never"] and c.startswith(tuple(v["never"]))]
+    assert first >= 1016 and five >= 1031 and not wrongly, (first, five, wrongly)
+
+
+@pytest.mark.parametrize("said, codes_", [
+    ("POAG severe OD mild OS", ["H40.1113", "H40.1121"]), ("OD cataract OS PVD", ["H25.11", "H43.812"]), ("1) Cataract OD 2) PVD OS", ["H25.11", "H43.812"]), ("POAG right eye moderate left eye severe", ["H40.1112", "H40.1123"]),
+    ("Chalazion LUL", ["H00.14"]), ("Mod NPDR OD", ["E11.3391"]), ("PDR OD, severe NPDR OS with macular edema in both eyes", ["E11.3511", "E11.3412"]), ("Moderate NPDR OD. DME OD.", ["E11.3311"]),
+    ("Pseudophakia right eye. Pseudophakia left eye with PCO.", ["Z96.1", "H26.492"]), ("Cataract right eye. Sorry, that should be left eye.", ["H25.12"]), ("PVD OS (not OD)", ["H43.812"]), ("Mild NPDR OD, none OS", ["E11.3291"])])
+def test_first_and_in_this_order(said, codes_):
+    rows, named = ds.for_assessment(said)
+    assert codes(rows)[:len(codes_)] == codes_ and named == len(codes_)
+
+
+def test_the_same_code_for_each_eye_is_one_for_both():
+    assert [(r.code, r.eye) for r in ds.for_assessment("Pseudophakia right eye. Pseudophakia left eye.")[0]][:1] == [("Z96.1", "OU")]
+
+
+def test_what_nobody_said_is_offered_not_claimed():
+    for said in ("CRVO right eye", "Chalazion right eye", "Dry AMD left eye, excuse me, wet AMD left eye"):
+        rows, named = ds.for_assessment(said)
+        assert rows and not named, said
+
+
+@pytest.mark.parametrize("q, right", [("T2DM", "E11.9"), ("T1DM", "E10.9"), ("catarct", "H25"), ("glaucma left", "H40"), ("chalazion lll", "H00.15"), ("epiret", "H35.37"), ("H25.11 cataract", "H25.11"), ("bleph", "H01.0")])
+def test_typed(q, right):
+    assert ds.for_words(q)[0].code.startswith(right)
+
+
+def test_a_very_long_assessment_answers_in_time():
+    t = time.perf_counter()
+    ds.for_assessment("poag, " * 3300)
+    assert time.perf_counter() - t < 5

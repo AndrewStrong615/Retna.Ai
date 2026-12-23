@@ -61,7 +61,7 @@ export function NoteColumn({ w }: { w: E }) {
   const [all, setAll] = useState(false);
   const [sources, setSources] = useState(false);   // "Show sources" in the exam: one line per value, off by default to keep the grid dense
   const [codesOpen, setCodesOpen] = useState(false);
-  const can = useBillingCodes(codesOpen);
+  const { can, retry } = useBillingCodes(codesOpen);
   const codesRef = useRef<HTMLDetailsElement>(null);
   const billingBlocked = w.readiness.blockers.some((b) => b.group === "billing" && b.fix !== "add_diagnosis");   // a missing diagnosis is picked in its own card
   useEffect(() => { if (billingBlocked) setCodesOpen(true); }, [billingBlocked]);   // a billing requirement opens the codes by itself (never closes them)
@@ -153,7 +153,7 @@ export function NoteColumn({ w }: { w: E }) {
           {note.billing.diagnostics.map((d, i) => <tr key={"d" + i}><td className="code">{d.code}</td><td>{d.description}</td><td className="muted">imaging</td>
             <td><button className="link" disabled={!editable} onClick={() => upd((n) => ({ ...n, billing: { ...n.billing, diagnostics: n.billing.diagnostics.filter((_, j) => j !== i) } }))}>Remove</button></td></tr>)}
         </tbody></table>
-        <AddService w={w} can={can} />
+        <AddService w={w} can={can} retry={retry} />
         {note.billing.ncci_flags.map((x) => <p key={x} className="warn small">NCCI: {x} (the claim will go to billing review)</p>)}
 
         <h3>Prescriptions and orders</h3>
@@ -192,9 +192,11 @@ export function NoteReview({ w, add }: { w: E; add: Adding }) {
   return <ReviewPanel w={w} add={add} onCodes={onCodes} problems={picks} missingBase={missingBase} />;
 }
 
-// Words that were dictated and filed nowhere, when no question above quotes them already (it nearly always does).
-const unasked = (soft: { field: string | null; message: string }[], rows: { message: string }[]) =>
-  [...new Set(soft.flatMap((i) => i.message.match(/dictated \("(.+)"\) but not in the note$/)?.[1] ?? []))].filter((said) => !rows.some((r) => r.message.includes(said)));
+// What the server noticed and does not ask about. Words dictated and filed nowhere are left out here only when a question above quotes them already.
+const unasked = (soft: { field: string | null; message: string }[], rows: { message: string }[]) => [...new Set(soft.flatMap((i) => {
+  const said = i.message.match(/dictated \("(.+)"\) but not in the note$/)?.[1];
+  return !said ? i.message.replace(/^[a-z]+(?:_[a-z]+)+: /, "") : rows.some((r) => r.message.includes(said)) ? [] : `Also dictated, not in the note: “${said}”`;
+}))];
 
 function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Adding; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
   // keys 1, 2, 3 press the first, second, third button of the first open review card (the hint is drawn next to each button)
@@ -283,7 +285,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
         {readiness.blockers.some((b) => b.fix === "recheck") && editable && <button className="link" onClick={w.recheckAtSign} data-testid="recheck">Nothing to change here: check again when I sign</button>}</div>}
       {readiness.recheck.map((r) => <p key={r.id} className="muted small" data-testid="recheck-item">Reported for an earlier version, checked again when you sign: {r.message}</p>)}
       {mode === "off" && <p className="muted small" style={{ margin: "6px 0 0" }} title="This server does not keep working drafts yet: confirmations live on this screen and the server re-checks everything at Sign.">Kept on this screen until you sign; the server re-checks at Sign.</p>}
-      {unasked(w.softItems, rows).map((said) => <p key={said} className="muted small" style={{ margin: "4px 0 0" }} data-testid="unasked">Also dictated, not in the note: “{said}”</p>)}
+      {unasked(w.softItems, rows).map((line) => <p key={line} className="muted small" style={{ margin: "4px 0 0" }} data-testid="unasked">{line}</p>)}
       {complete && <span className="sr" data-testid="review-complete">complete</span>}
     </section>);
 }
@@ -299,8 +301,8 @@ function Diagnosis({ need, w, problems, missingBase }: { need?: Req; w: E; probl
     <div className="rv dxcard" data-testid={need ? "requirement" : "dx-card"} data-group="billing" data-fix="add_diagnosis">
       <div className="rvbody">{need ? <><span className="kind billing">Billing</span><div className="msg">{need.message}</div></> : <div className="sechead"><b>Diagnosis codes</b><button className="link" onClick={() => setOpen(false)} data-testid="dx-close">Done</button></div>}
         <div className="muted small" data-testid="today-assessment">Today's assessment: {said ? <q>{said}</q> : <i>not written yet</i>}</div>
-        {need && missingBase.length > 0 && <button className="primary" disabled={!w.editable} onClick={w.restoreDiagnoses} data-testid="restore-dx" title="Codes the draft made from today's dictation, which you removed">Restore {missingBase.map((d) => d.code).join(", ")} <span className="origin">· today's draft</span></button>}
         <DxPick w={w} id="dx-search" />
+        {need && missingBase.length > 0 && <button className="primary" disabled={!w.editable} onClick={w.restoreDiagnoses} data-testid="restore-dx" title="Codes the draft made from today's dictation, which you removed">Restore {missingBase.map((d) => d.code).join(", ")} <span className="origin">· today's draft</span></button>}
         {problems.length > 0 && <HistoryPicks problems={problems} w={w} />}</div>
     </div>);
 }
