@@ -190,3 +190,17 @@ export function newerChart(old: any, e: any, ticked: Set<string> | null | undefi
   const kept = (old?.context?.recalls ?? []).filter((r: any) => ticked?.has(r.recall_id) && !now.some((x) => x.recall_id === r.recall_id));
   return kept.length ? { ...e, context: { ...e.context, recalls: [...now, ...kept] } } : e;
 }
+
+// ---- codes the physician picks (components/encounter/Codes.tsx) ----
+export type Diagnosis = Note["billing"]["icd10_codes"][number];
+/** "H18.891 Corneal thinning, right eye": a code that is not on the eye list, typed with its name. The eye is what the name says. */
+export function typedCode(q: string): Diagnosis | null {
+  const m = q.trim().match(/^([a-z]\d[0-9a-z](?:\.[0-9a-z]{1,4})?)\s+(\S.*)$/i);
+  if (!m) return null;
+  const eye = (rx: RegExp) => rx.test(m[2]), od = eye(/\b(right|od)\b/i), os = eye(/\b(left|os)\b/i);
+  return { code: m[1].toUpperCase(), description: m[2].trim(), eye: eye(/\b(both|bilateral|ou)\b/i) || (od && os) ? "OU" : od ? "OD" : os ? "OS" : "NA" };
+}
+/** Is this procedure billed for that side already? Both eyes (50) and one of them cannot stand beside each other. */
+export const sideTaken = (lines: Code[], code: string, mod: string) => lines.some((p) => p.code === code && (mod === "50" || !p.modifiers.length || p.modifiers.some((m) => m === mod || m === "50")));
+export const addProcedure = <T extends Pick<Note, "billing">>(n: T, c: { code: string; description: string }, mod: string): T =>
+  sideTaken(n.billing.procedures, c.code, mod) ? n : { ...n, billing: { ...n.billing, procedures: [...n.billing.procedures, { ...c, modifiers: [mod] }] } };

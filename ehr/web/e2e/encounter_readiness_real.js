@@ -87,7 +87,7 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
   check(notReady(s), `S1 dry AMD: NOT ready; no "Ready to sign" or "Nothing flagged" anywhere on screen; Review & sign disabled (title "${s.title}")`);
   check(/billing requirement/.test(s.reason) && s.reqs.includes('add_diagnosis'), `S1: the action bar names the billing requirement ("${s.reason}") and the panel offers the fix`);
   check(!/is needed to bill/.test(s.text) && /Add at least one ICD-10 diagnosis/.test(s.text), 'S1: one clear instruction, not the raw server message next to "Ready"');
-  check(await page.$eval('#extras', (d) => d.open) && await page.locator('[data-testid=no-dx]').count() === 1, 'S1: the codes section opened by itself and says no diagnosis code is there');
+  check(await page.locator('[data-testid=requirement] [data-testid=dx-search]').count() === 1 && !await page.$eval('#extras', (d) => d.open), 'S1: the requirement holds the search box itself (2026-12-23; before, the codes section opened with three empty fields)');
   await page.screenshot({ path: `${SHOTS}/readiness_1_dry_amd_blocked.png` });
   check(signPosts.length === 0, 'S1: no signature request was sent while a known blocker existed');
   const savedDx = (E) => (sql(`SELECT content->'billing'->'icd10_codes' AS c FROM physician_drafts WHERE encounter_id = ${lit(E)} ORDER BY revision DESC LIMIT 1`)[0]?.c ?? []).length;
@@ -111,10 +111,8 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
 
   // ---- Scenario 1b: same, the physician types a code instead ------------------------------------------------------------------
   const E1b = await mkE('dry AMD typed'); await open(E1b); await structure(DRY_AMD);
-  await page.click('[data-testid=add-dx-open]');
-  check(await page.waitForFunction(() => document.activeElement?.id === 'add-dx-code', null, { timeout: 3000 }).then(() => true).catch(() => false), 'S1b: "Enter a code" puts the cursor in the code box');
-  await page.keyboard.type('h35.3131'); await page.fill('[data-testid=add-dx-desc]', 'Nonexudative AMD, bilateral, early dry stage');
-  await page.click('[data-testid=add-dx]'); await saved(); await leaveOut(); await ready();
+  await page.click('[data-testid=requirement] [data-testid=dx-search]'); await page.keyboard.type('h35.3131');
+  await page.waitForFunction(() => { const b = document.querySelectorAll('[data-testid=requirement] [data-testid=dx-offer]'); return b.length === 1 && !b[0].disabled; }); await page.keyboard.press('Enter'); await saved(); await leaveOut(); await ready();
   check((await screen()).ready, 'S1b: a typed code (format checked, upper-cased) clears the requirement');
   await signNow(); check(/H35\.3131/.test(signedCodes(E1b)), 'S1b: signed with the typed code');
 

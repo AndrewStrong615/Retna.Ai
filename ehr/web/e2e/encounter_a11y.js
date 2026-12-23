@@ -59,7 +59,8 @@ async function apiLogin(seeded) { const email = own(seeded); const r = await api
   await page.fill('#tx', 'Macula OU drusen. Assessment: dry AMD OU. Plan: return 6 months.'); await page.click('[data-testid=structure]');
   await page.waitForSelector('[data-testid=requirement]', { timeout: 20000 }); await page.waitForTimeout(1000);
   results.push(await scan('billing requirement'));
-  await page.click('[data-testid=add-dx-open]'); await page.waitForFunction(() => document.activeElement?.id === 'add-dx-code'); await page.keyboard.type('H35.3131'); await page.fill('[data-testid=add-dx-desc]', 'Nonexudative AMD'); await page.click('[data-testid=add-dx]');
+  await page.locator('[data-testid=dx-offer][data-code="H35.3130"]').waitFor(); results.push(await scan('diagnosis codes offered')); await page.focus('[data-testid=dx-search]'); await page.keyboard.type('H35.3131');
+  await page.waitForFunction(() => { const b = document.querySelectorAll('[data-testid=dx-offer]'); return b.length === 1 && !b[0].disabled; }); await page.keyboard.press('Tab'); await page.keyboard.press('Enter');
   await page.waitForSelector('[data-testid=ready]', { timeout: 20000 }); await page.click('[data-testid=review-sign]'); await page.waitForSelector('[data-testid=sign-dialog]');
   await page.evaluate(() => Promise.all(document.getAnimations().filter((x) => x.effect.getComputedTiming().endTime !== Infinity).map((x) => x.finished.catch(() => null))));   // its colours are measured once it has faded in
   results.push(await scan('sign dialog', '[data-testid=sign-dialog]'));

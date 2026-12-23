@@ -12,6 +12,7 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toStr
 
 type Row = Record<string, any>;
 import { doneToday, NEEDS_DRUG } from "./encounter/treatments";
+import { DEMO_SERVICES, demoCodes } from "./demo_codes";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
   "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[] };
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
@@ -218,7 +219,7 @@ const NAMES_A_TIME = /\b(?:in|after|before|at|next|every|each|within|by|on|until
 const ORDER = /\b(?:order|schedule|get|obtain|refer)\b/i;
 const FOLLOW = /\b(?:return|follow[- ]?up|rtc|recheck|see (?:her|him|them|back))\b/i;
 const HEDGE = /\b(possibl[ey]|maybe|probabl[ey]|questionabl[ey]|i think|not sure|unclear|r\/o|rule out|cannot rule out|vs\.?|versus)\b|\?/i;
-const FEES: Record<string, number> = { "92012": 110, "92014": 165, "67028": 110, "92134": 45, "92133": 42, "92250": 60 };
+const FEES: Record<string, number> = { "92012": 110, "92014": 165, "67028": 110, "67210": 520, "67228": 560, "66821": 310, "92134": 45, "92133": 42, "92250": 60 };
 const NCCI: [string[], string][] = [
   [["92134", "92250"], "92134 (OCT retina) + 92250 (fundus photo) same day: NCCI pair, usually only one is paid"],
   [["92133", "92134"], "92133 (OCT nerve) + 92134 (OCT retina) same day: mutually exclusive"],
@@ -668,6 +669,8 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   const leftUnseen = (e: Row) => db.appointments.some((a) => a.encounter_id === e.encounter_id && a.status === "left") && !db.notes.some((n) => n.encounter_id === e.encounter_id);
   const gone = (e: Row) => leftUnseen(e) && !e.intake_done_at && !db.findings[e.encounter_id];   // as the API: measured, a physician still has to look
   if (p[0] === "encounters" && p.length === 1) return db.encounters.filter((e) => e.date_of_service === today() && e.status !== "cancelled" && !gone(e)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e) }));
+  if (path === "/diagnosis-codes") return demoCodes(body.q ?? "", body.assessment ?? "");
+  if (path === "/billing-codes") return DEMO_SERVICES;
   if (path === "/encounters/unsigned") return db.encounters.filter((e) => e.provider_id === me.sub && ["queued", "in-progress"].includes(e.status) && e.date_of_service < today()
     && !gone(e))
     .sort((a, b) => (a.date_of_service + a.created_at).localeCompare(b.date_of_service + b.created_at)).map((e) => ({ ...enc(e.encounter_id), left_unseen: leftUnseen(e), note_started: db.notes.some((n) => n.encounter_id === e.encounter_id) }));
