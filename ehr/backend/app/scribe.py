@@ -14,16 +14,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import agreement, coding, config, coverage, diagnoses, exam_details, order_details, scribe_review
+from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, scribe_review
 
-PROMPT_VERSION = "scribe-prompt 2026-12-10.2"   # stored with every draft; bump when PROMPT changes
+PROMPT_VERSION = "scribe-prompt 2026-12-22.1"   # stored with every draft; bump when PROMPT changes
 
 PROMPT = """You are an expert Ophthalmic Scribe and Certified Medical Coder (COA/CPC). 
 Your task is to convert raw, unstructured physician dictation into a strictly validated JSON object containing the clinical findings and billing codes.
 
 RULES:
 1. OD = Right Eye, OS = Left Eye, OU = Both Eyes. Map findings to the correct lateral fields.
-2. If a specific anatomical structure is not mentioned, return null. Do not hallucinate normal findings.
+2. If a specific anatomical structure is not mentioned, return null. Do not hallucinate normal findings. One sentence for many structures ("slit lamp exam normal both eyes except ...") names none of them: leave them null, the software fills them in. File every exception it names under its own structure and eye.
 3. Billing - Visit Code: suggest the E/M (992xx) or Eye Code (920xx) that the documented elements support. Never choose a code because it pays more; the clinic's coding rules re-check it in code.
 4. Billing - Procedures: Extract any minor procedures (e.g., Intravitreal injections 67028, lasers). You MUST append the correct -RT or -LT modifier based on the dictation.
 5. Billing - Diagnostics: Extract any imaging mentioned (e.g., OCT Retina 92134, Fundus Photo 92250) and flag mutually exclusive NCCI edits.
@@ -214,8 +214,10 @@ def review(result: ScribeResult, transcript: str, baseline: dict, *, spoken: str
     # Content checks against the words each fact cites (numbers, negation, eye, history, medications, orders,
     # follow-up, omissions, technician IOP/VA): see scribe_review.py. Deterministic; no model call.
     codes = scribe_review.list_codes(result, transcript)
+    plain = normal_exam.covered(result)      # "normal except a possible cataract": the doubt is about the cataract only
     items += [ReviewItem(kind=k, field=fld, message=m, code=codes.get((k, fld)))
-              for k, fld, m in scribe_review.draft_checks(result, transcript, baseline)]
+              for k, fld, m in scribe_review.draft_checks(result, transcript, baseline)
+              if not (fld in plain and m.startswith(f"{fld}: dictation is hedged") and " | " not in m)]
     # Every ICD-10 code against the physician's own words: possible, absent, never said, other eye (diagnoses.py).
     items += [ReviewItem(kind=i["kind"], field=i["field"], message=i["message"], code=i["code"])
               for i in diagnoses.issues(result.billing.icd10_codes, transcript if spoken is None else spoken)]
@@ -345,9 +347,9 @@ def label() -> str:
 def structure(text: str, baseline: dict) -> ScribeResult:
     if simulated() and config.mode() == "production":   # second lock behind the startup check (config.problems)
         raise ScribeError("unavailable", "the simulated scribe is refused in production", False)
-    if provider() == "anthropic":
-        return _claude(text, baseline)
-    return _mock(text)
+    result = _claude(text, baseline) if provider() == "anthropic" else _mock(text)
+    normal_exam.fill(result, text, Evidence)      # "exam normal except ...": the same for every provider
+    return result
 
 
 TIMEOUT_S = float(os.environ.get("SCRIBE_TIMEOUT_S", "60"))
@@ -467,6 +469,8 @@ def _mock(text):
             exam["eom"] = re.sub(r"^\s*(eoms?|extraocular( movements)?|motility)\b", "", s, flags=re.I).strip(" ,:-") or s
             ev.append(Evidence(field="eom", quote=s))
             continue
+        if normal_exam.says_so(s):      # many structures at once: normal_exam.fill()
+            continue
         for key, pat in SYNONYMS.items():
             if side and re.search(rf"\b(?:{pat})", low):
                 finding = re.sub(r"\b(?:OD|OS|OU)\b", "", s, flags=re.IGNORECASE)
@@ -476,7 +480,7 @@ def _mock(text):
                     exam[f"{key}_{e}"] = finding
                     ev.append(Evidence(field=f"{key}_{e}", quote=s))
                 break
-    for clause in re.split(r"[.,;]\s*", text):          # diagnoses, clause by clause so each keeps its eye
+    for clause in re.split(r"[.,;]\s*|\bexcept\b", text):          # diagnoses, clause by clause so each keeps its eye
         eye = re.search(r"\b(OD|OS|OU)\b", clause, re.IGNORECASE)
         side = eye.group(1).upper() if eye else None
         for pat, (codes, desc) in DX.items():
