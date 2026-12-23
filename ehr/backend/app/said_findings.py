@@ -1051,7 +1051,7 @@ def read(text: str, loose: bool = False) -> tuple[Finding, ...]:
             known_here = {n for *_, n, _, fs in hits if set(fs) & home}
             if beyond := {f for *_, n, _, fs in hits if n not in ne.LOOSE | known_here for f in ((*fs, *ne._RET) if set(fs) & set(ne._RET) else fs)} - set(fams):
                 out.append(Finding(tuple(beyond), at, "", aside="abnormal"))      # "rubeosis at the pupil margin": nothing normal is filed for the iris
-        if loose and any_eye and not (elsewhere or s in told_of) and (several(sent) or test and "," in sent.strip(" ,")):      # what the keyword parser left to fill() and nobody took up here
+        if loose and any_eye and not (elsewhere or s in told_of) and (several(sent) or test and "," in sent.strip(" ,")) and not only_a_scan(sent, after):      # what the keyword parser left to fill() and nobody took up here
             out += _not_heard(raw[s:e], [x.quote for x in out[latest:]])
     # "Right eye: 20/20. Left eye: 20/40. Cornea clear.": the cornea is the left eye's only where the right eye has one of its own
     if loose:                                                     # "Lens PCIOL ... Lens PCIOL": the same said twice without an eye is said of two eyes
@@ -1185,6 +1185,28 @@ LOOSE = ((re.compile(r"\bretina\b", I), ne._RET), (re.compile(r"\bfovea\b", I), 
 
 
 _DONE = re.compile(r"\b(?:fields?(?: test(?:ing)?)?|hvf|vf|exam|testing|24-2|30-2|10-2) (?:was |were )?done\b", I)      # "visual field done today right eye superior arcuate"
+
+
+A_SCAN = re.compile(r"^\W*(?:(?:on|the|today'?s?|her|his|repeat|macular?|mac|nerve) )*oct\b(?:(?: of)?(?: the)? (?:macula|mac|(?:optic )?nerves?|rnfl)\b(?: and (?:macula|(?:optic )?nerves?|rnfl)\b)?)?", I)
+
+
+# what an OCT can show, with the small words around it. "Lattice", "pale", "cell" or a cup of 0.8 is seen at the eye itself: never add such a word here
+SCAN_WORDS = frozenset(f"""{EYE_WORD[3:-1].replace("|", " ")} eye eyes the a an of in on at to is are was and with or but both also shows show showing there has it today now still remains looks appears
+    no not without any trace small tiny large mild moderate severe minimal slight slightly few some more less much very only mostly new residual persistent central centrally foveal subfoveal parafoveal superior
+    inferior nasal temporal superiorly inferiorly nasally temporally superotemporal inferotemporal shallow borderline normal unremarkable wnl abnormal stable unchanged same change better worse worsened improved
+    improving increased decreased reduced resolved progressed progression dry wet flat full intact fluid subretinal intraretinal srf irf edema cystoid cyst cysts drusen epiretinal membrane erm traction
+    vitreomacular vmt vma adhesion ped geographic atrophy thick thicker thickened thickening thin thinner thinned thinning thickness contour signal loss microns cst ellipsoid zone layer
+    layers nerve fiber rnfl gcc since from than as compared last previous prior visit time month months week weeks year ago injection mac macular lamellar recurrent early none either negative for evidence
+    preserved center involving dme cme exudation up down - +""".split())
+
+
+def only_a_scan(sentence: str, after: str = "") -> bool:
+    """Does it only read an OCT ("OCT macula OD dry, OS trace fluid")? Those words stand beside that scan, where one press saves them, and the exam has
+    no box for them. Only when a scan can show every single word of it: "OCT macula OD no fluid, OS lattice" tells an exam too. after: the text
+    behind it. A comma at the end: _after_test() cut the exam off here, unless a spoken heading follows."""
+    if not (m := A_SCAN.match(sentence)) or sentence.rstrip().endswith((",", ";")) and not re.match(r"\W*(?:assessment|impression|plan)\b", after, I):
+        return False
+    return all(w in SCAN_WORDS or re.fullmatch(r"\d{2,4}", w) for w in re.findall(r"[^\s,;:]+", sentence[m.end():].lower().rstrip(". ")))
 
 
 def _not_heard(sentence: str, heard: list[str]) -> list[Finding]:

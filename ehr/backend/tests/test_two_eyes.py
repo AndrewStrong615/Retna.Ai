@@ -194,6 +194,30 @@ def test_nothing_beside_a_test_is_lost(text, quoted, never):
     assert not filed and all(q in rest for q in quoted) and not {x[0] for x in lines} & set(never)
 
 
+@pytest.mark.parametrize("text", [      # a scan that is read out loud is no exam finding: its words stand beside the scan (scan_reads), and were asked about a second time
+    "OCT macula left eye trace fluid, stable.", "OCT macula left eye trace fluid, much better.", "OCT macula OD dry, OS trace fluid.",
+    "OCT macula both eyes dry, no fluid.", "OCT nerve OD normal, OS inferior thinning.", "OCT macula OS trace subretinal fluid, improved from last visit.",
+    "OCT macula OD geographic atrophy, OS drusen.", "OCT macula right eye no fluid, OS dry, assessment, dry AMD both eyes, plan, return in 3 months.",
+])
+def test_a_scan_read_out_loud_is_not_asked_about_as_an_exam(text):
+    text += "" if "assessment" in text else " Assessment: wet AMD OS. Plan: return in 4 weeks."
+    d = scribe.structure(text, {})
+    assert not said_findings.lost(text, d.findings) and not any(i.field == said_findings.FIELD for i in scribe.review(d, text, {}))
+
+
+@pytest.mark.parametrize("text, quoted", [      # ... but an exam finding in the same breath is
+    ("OCT macula OD dry, lens OS cloudy.", "lens OS cloudy"), ("OCT macula OD dry, OS 3 plus cell.", "OS 3 plus cell"),
+    ("OCT dry both eyes, retina tear OS.", "retina tear OS"), ("OCT done, right eye drusen, left eye atrophy.", "left eye atrophy"),
+    ("OCT macula OD dry, OS dry, disc pink OU.", "disc pink OU"), ("Macular OCT flat both eyes, macular exam shows drusen right eye.", "macular exam shows drusen right eye"),
+    # a fifth reviewer's: a first version took all of these for the scan's own words
+    ("OCT macula OD no fluid, 2 plus cell OS.", "2 plus cell OS"), ("OCT macula OD no fluid, OS abrasion.", "OS abrasion"), ("OCT macula OD no fluid, 3 plus nuclear sclerosis OS.", "3 plus nuclear sclerosis OS"),
+    ("OCT macula OD dry, tear at 2 o'clock OS.", "tear at 2 o'clock OS"), ("OCT macula OD dry, OS lattice.", "OS lattice"), ("OCT macula OD dry, OS choroidal melanoma.", "OS choroidal melanoma"),
+    ("OCT nerve OD normal, OS papilledema.", "OS papilledema"), ("OCT nerve OD normal, disc OS pale.", "disc OS pale"), ("OCT nerve OD full, disc OS 0.8.", "disc OS 0.8"),
+])
+def test_an_exam_finding_beside_a_scan_is(text, quoted):
+    assert any(quoted.lower() in q.lower() for q in said_findings.lost(text, scribe.structure(text, {}).findings))
+
+
 @pytest.mark.parametrize("text, quoted", [      # whose exam it is holds for both eyes: the fourth reviewer's; the first six were filed or offered for the second eye
     ("Dr. Patel's exam noted disc 0.7 right eye, left eye 0.4.", "disc 0.7 right eye"),
     ("Dr. Kim noted macula right eye epiretinal membrane, left eye edema.", "left eye edema"),
