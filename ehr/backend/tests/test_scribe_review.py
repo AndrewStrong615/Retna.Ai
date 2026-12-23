@@ -148,6 +148,15 @@ def test_severity_word_the_quote_contradicts_is_caught():
     ("Pressure OD 116. Pressure OS 16.", {"iop_od": 16, "iop_os": 16}, True),
     ("Pressure OS 0.5 higher than OD. Pressure OD 15.", {"iop_od": 15, "iop_os": 15}, False),    # comparison, not a reading
     ("Pressure OD 18 millimeters of mercury.", {"iop_od": 18}, False),
+    ("Pressure today 14 right, 15 left, cornea clear, lens 1 plus nuclear sclerosis both eyes.", {"iop_od": 14, "iop_os": 15}, False),      # spoken without full stops: a grade
+    ("Pressure 14 right, 15 left, lens one plus OS, AC 2+ cell OD.", {"iop_od": 14, "iop_os": 15}, False),
+    ("Pressure 14 right, 15 left, lens 1 plus both eyes.", {"iop_od": 14, "iop_os": 17}, True),        # the real conflict is still told
+    ("Pressure 24 plus right, 15 left.", {"iop_od": 14, "iop_os": 15}, True),
+    ("Lens 2 plus right, pressure 14 right, 24 left.", {"iop_od": 14, "iop_os": 24}, False),        # a grade before the pressures keeps its own eye
+    ("Lids clear, 4+ injection OD, pressure 9 right, 17 left.", {"iop_od": 17, "iop_os": 17}, True),
+    ("Lens four plus, pressure right 30, left 22.", {"iop_od": 30, "iop_os": 30}, True),            # and leaves the pressure's eye alone
+    ("Lens four plus, pressure right 30, left 22.", {"iop_od": 22, "iop_os": 22}, True),
+    ("Pressure 4 right, 15 left.", {"iop_od": 14, "iop_os": 15}, True),                             # a low pressure is one
     ("Recheck pressure in 2 weeks. Cornea OD clear.", {"iop_od": 18}, False),                      # a time, not a pressure
 ])
 def test_dictated_iop_against_technician(said, tech, flag):
