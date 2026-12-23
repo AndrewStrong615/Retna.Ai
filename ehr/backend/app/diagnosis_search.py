@@ -358,13 +358,13 @@ _LEVEL_AGAIN = re.compile(rf"\b({_LEVEL})([^.;]{{0,40}}?){_SORRY}({_LEVEL})", I)
 _TAKEN_BACK = re.compile(r"\b(?:resolved (?:in |on )?(?:the )?(?:OD|OS|right|left)|sorry|oops|correction|scratch that|no,? wait|excuse me|i meant?|make that|actually)\b", I)
 
 
-_SEES = re.compile(r"\b(?:vision|see(?:s|ing)?|sight|driv\w+|dark\w*|glare|halo\w*)\b", I)
+_SEES = re.compile(r"\b(?:vision|see(?:s|ing)?|sight|driv\w+|dark\w*|glare|halo\w*|blind\w*|nyctalop\w*|trouble|difficult\w*|problems?)\b", I)
 
 
 def _untimed(text: str) -> str:
     """"Twice a day", "post-op day 1", "one drop at night" name a time, not day blindness or night blindness. "Poor vision at night" does."""
-    text = re.sub(r"\bdays?\b(?!-?\s?blind)", " ", text, flags=I)
-    return re.sub(r"[^.;]+", lambda m: m[0] if _SEES.search(m[0]) else re.sub(r"\bnights?\b(?!-?\s?blind)", " ", m[0], flags=I), text)
+    out = lambda when, keep: lambda m: m[0] if re.search(keep, m[0], I) else re.sub(rf"\b{when}s?\b", " ", m[0], flags=I)       # noqa: E731
+    return re.sub(r"[^.;]+", out("night", _SEES.pattern), re.sub(r"[^.;]+", out("day", r"\bblind"), text))
 
 
 def _spoken(text: str) -> str:

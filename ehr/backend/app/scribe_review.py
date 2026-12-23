@@ -313,6 +313,28 @@ def _no_pressure(sent: str, n: re.Match) -> bool:
         or bool(SPOTS.match(sent[n.end():])) and (float(n.group()) > 80 or bool(LASER.search(since)))
 
 
+def _pressures(sent: str, nums: list) -> tuple[dict[str, list[float]], list[float]]:
+    """These numbers of a sentence, each to the eye next to it: ({'OD': [23], 'OS': [22]}, the numbers without an eye)."""
+    got: dict[str, list[float]] = {"OD": [], "OS": []}
+    marks, claimed, unsided, prev_end = [(m.start(), m.end(), sides(m.group(0))) for m in SIDE.finditer(sent)], set(), [], 0
+    for n in nums:
+        before = [x for x in marks if prev_end <= x[0] and x[1] <= n.start() and x[0] not in claimed and _near(sent, x[1], n.start())]
+        after = [x for x in marks if n.end() <= x[0] and x[0] not in claimed and _near(sent, n.end(), x[0])]
+        # a grade still takes its eye ("4+ injection OD, pressure 9 right"), but not the pressure's ("lens 4 plus, pressure right 30")
+        grade = float(n.group()) <= 4 and GRADE_AFTER.match(sent[n.end():])
+        if grade:
+            after = [x for x in after if not IOP_SENT.search(sent[n.end():x[0]])]
+        pick = before[-1] if before else after[0] if after else None
+        if pick:
+            claimed.add(pick[0])
+            for eye in () if grade else pick[2]:
+                got[eye].append(float(n.group()))
+        elif not grade:
+            unsided.append(float(n.group()))
+        prev_end = n.end()
+    return got, unsided
+
+
 def dictated_iop(transcript: str) -> dict[str, list[float]]:
     """Every pressure the physician says, per eye, in the order said ({'OD': [18, 16]}). A short sentence right after a
     pressure sentence ("Correction, OD 16.") is read as more pressure."""
@@ -330,9 +352,6 @@ def dictated_iop(transcript: str) -> dict[str, list[float]]:
         nums = [m for m in NUMBER.finditer(sent) if not UNIT_AFTER.match(sent[m.end():])
                 and not re.match(r"\s*(?:/|over|slash)\s*\d", sent[m.end():])
                 and not re.search(r"\d\s*(?:/|over|slash)\s*$", sent[:m.start()])]
-        # Only at the end of the sentence, where no pressure can follow: "nerve 0.4, left 24" is still asked about.
-        while nums and _no_pressure(sent, nums[-1]) and not IOP_SENT.search(sent[nums[-1].end():]):
-            nums.pop()
         marks = [(m.start(), m.end(), sides(m.group(0))) for m in SIDE.finditer(sent)]
         # "both eyes, pressure 25 and 24": one value per eye, the right one first as it is charted, not 25 in both
         if len(nums) == 2 and len(marks) == 1 and marks[0][2] == {"OD", "OS"} and marks[0][1] <= nums[0].start() \
@@ -341,23 +360,16 @@ def dictated_iop(transcript: str) -> dict[str, list[float]]:
             got["OD"].append(float(nums[0].group()))
             got["OS"].append(float(nums[1].group()))
             continue
-        claimed, unsided = set(), []
-        prev_end = 0
-        for n in nums:
-            before = [x for x in marks if prev_end <= x[0] and x[1] <= n.start() and x[0] not in claimed and _near(sent, x[1], n.start())]
-            after = [x for x in marks if n.end() <= x[0] and x[0] not in claimed and _near(sent, n.end(), x[0])]
-            # a grade still takes its eye ("4+ injection OD, pressure 9 right"), but not the pressure's ("lens 4 plus, pressure right 30")
-            grade = float(n.group()) <= 4 and GRADE_AFTER.match(sent[n.end():])
-            if grade:
-                after = [x for x in after if not IOP_SENT.search(sent[n.end():x[0]])]
-            pick = before[-1] if before else after[0] if after else None
-            if pick:
-                claimed.add(pick[0])
-                for eye in () if grade else pick[2]:
-                    got[eye].append(float(n.group()))
-            elif not grade:
-                unsided.append(float(n.group()))
-            prev_end = n.end()
+        # A cup or a count of laser spots at the end is left out only when both eyes have a pressure without it and nothing is said behind it: else it is asked about.
+        kept = list(nums)
+        while kept and _no_pressure(sent, kept[-1]):
+            kept.pop()
+        if kept != nums and not IOP_SENT.search(rest := sent[nums[len(kept)].start():]) and not SWAPPED.search(rest) and not re.search(r"\d", sent[nums[-1].end():]):
+            own, loose = _pressures(sent, kept)
+            nums = kept if all(got[x] or own[x] for x in own) and not loose else nums
+        own, unsided = _pressures(sent, nums)
+        for eye in own:
+            got[eye] += own[eye]
         if len(unsided) >= 2 and not any(got.values()):
             got.setdefault("?", []).extend(unsided)
     return got
@@ -521,7 +533,7 @@ def sig_phrase(token: str) -> str:
 # "Cut the prednisolone to once a day for a week and then stop.": a course with its end, not a stopped drug. "Keep using the latanoprost": an
 # instruction, not what she uses. The whole sentence is the physician's order about one drug (_one_drug), or the question stays.
 THEN_STOP = re.compile(r"\s*(?:plan\W+)?(?:cut|reduce|decrease|lower) (?:the |her |his )?[^.;?]* for (?:another )?(?:\d+|[a-z]+) (?:more )?(?:days?|weeks?)\W+(?:and )?then stop\W*", re.I)
-KEEP_USING = re.compile(r"\s*(?:plan\W+)?(?:please )?keep (?:using|taking) (?:the |your |her |his )?(?!.*\?)", re.I)
+KEEP_USING = re.compile(r"\s*(?:(?:(?:mild|moderate|severe)\W+)?plan\W+)?(?:please )?keep (?:using|taking) (?:the |your |her |his )?(?!.*\?)", re.I)
 STOP_MED = re.compile(r"\b(stop(?:ped)?|discontinue[d]?|d/c|hold|held|no longer|no new|off)\b", re.I)
 START_MED = re.compile(r"\b(start|begin|prescribe|continue|rx|add|resume|restart|increase|decrease|taper|switch|change)\b", re.I)
 REPORTED = re.compile(r"\b(taking|using|uses|reports|on|currently|has been|been using|compliant)\b", re.I)

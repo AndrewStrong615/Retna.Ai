@@ -195,6 +195,12 @@ async function apiLogin(seeded) {
       check((await made()).length === 1 && (await made())[0].transcript === EXAM + END, 'the assessment and the plan were said: Stop is the only press, and the note holds every word');
       await say('Also start artificial tears.'); await never(made, 1, 'words said after the note never make a second one'); check(/artificial tears/.test(await page.locator('[data-testid=requirement][data-fix=dictation]').innerText()), 'they are shown as not in the note');
       made = await fresh(); await say(EXAM + END, [], async () => { await box.click(); await page.keyboard.type('Typed. '); }); await never(made, 0, 'typed into the box while the last words arrive: no note until the button is pressed'); check(await make.isEnabled(), 'and the button is there');
+      made = await fresh(); await say(EXAM + END, [], async () => { await box.click(); }); await never(made, 0, 'the cursor stands in the text to correct it: no note, no key goes anywhere else');
+      { // the same visit in a second window, opened before the note existed
+        made = await fresh(); const id = new URL(page.url()).searchParams.get('id'); await api(`/encounters/${id}/process`, { token: prov, body: { transcript: 'Lens 2+ nuclear sclerosis both eyes. Assessment: cataract both eyes. Plan: observe.' } });
+        await say(END.trim()); await page.getByTestId('note').waitFor(); await never(made, 1, 'another window made the note meanwhile: it is shown, not replaced');
+        check(/cataract/.test(await page.locator('#f-assessment_text').inputValue()) && /vitreous detachment/.test(await box.inputValue()) && /vitreous detachment/.test(await page.locator('[data-testid=requirement][data-fix=dictation]').innerText()), 'and the words said here are kept and asked about');
+      }
       made = await fresh(); await say(EXAM + END, [{ at: 21, from: 1, to: 2.8 }]); await ask.waitFor(); await never(made, 0, 'a passage without words: the question comes first');
       await ask.locator('button:has-text("Nothing missing")').click(); await never(made, 0, 'and the answer alone makes no note either'); await make.click(); await page.getByTestId('note').waitFor();
       made = await fresh(); await box.fill(EXAM + END); await say('', []); await never(made, 0, 'nothing was heard: the typed text makes no note by itself');
@@ -202,9 +208,9 @@ async function apiLogin(seeded) {
       // ---- 12. the bar
       while (await ask.count()) await ask.first().locator('button:has-text("Nothing missing")').click();
       await box.fill('Pressure 21 right, 24 left. Optic nerve 0.8 left eye. Assessment: open angle glaucoma, blepharitis. Plan: SLT left eye next week, start timolol twice a day.'); await make.click(); await page.getByTestId('note').waitFor(); await page.getByTestId('blocked-reason').waitFor();
-      for (const width of [1100, 1280, 1440]) {
+      for (const width of [900, 1100, 1140, 1280, 1440]) {
         await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(150);
-        const r = await page.locator('.actions').evaluate((b) => ({ high: b.getBoundingClientRect().height, over: b.scrollWidth - b.clientWidth, tops: new Set([...b.querySelectorAll('button')].filter((x) => x.offsetParent).map((x) => { const y = x.getBoundingClientRect(); return Math.round((y.top + y.bottom) / 20); })).size }));
+        const r = await page.locator('.actions').evaluate((b) => ({ high: b.getBoundingClientRect().height, over: Math.max(...[b, b.querySelector('.why2')].map((x) => x.scrollWidth - x.clientWidth)), tops: new Set([...b.querySelectorAll('button')].filter((x) => x.offsetParent).map((x) => { const y = x.getBoundingClientRect(); return Math.round((y.top + y.bottom) / 20); })).size }));
         check(r.high < 80 && r.over <= 1 && r.tops === 1, `the bar is one row at ${width} px: ` + JSON.stringify(r));
       }
       check(/before signing: ./.test(await page.getByTestId('blocked-reason').textContent()), 'a screen reader still gets the whole reason: ' + await page.getByTestId('blocked-reason').textContent());

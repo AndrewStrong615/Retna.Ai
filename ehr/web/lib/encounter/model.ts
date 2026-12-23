@@ -34,8 +34,9 @@ export type Item = { kind: string; field: string | null; message: string; code?:
 export type Own = { words: string; eye: string; also?: string };
 /** The dictated drug as the medication list would hold it. oral: a tablet has no eye. */
 export type Rx = Own & { name: string; sig: string; oral?: boolean };
-/** Is this a whole visit, not a pause in the middle of one? Its assessment or its plan was said. */
-export const saidAll = (t: string) => /\b(assessment|impression|diagnosis|plan)\b/i.test(t);
+/** Is this a whole visit, not a pause in the middle of one? Its assessment or its plan was said, as a heading: "my impression of the cup", "since the last plan" and
+ *  "a new diagnosis of glaucoma" are talk. */
+export const saidAll = (t: string) => /(?:^|[.;,:\n]|\beyes?|\bo[dsu])\s*(?:assessment|impression|diagnosis|plan)\b[\s:.,;]+(?!(?:of|for|from|was|made)\b)[a-z0-9]/i.test(t);
 /** One finding the server understood in dictated words (backend/app/said_findings.lines), word for word as it would be filed. eye null: the physician picks one of `eyes` (said: its sentence, when that names an eye). */
 export type ExamLine = { structure: string; eye: "OD" | "OS" | "OU" | null; eyes?: ("OD" | "OS")[]; words: string; said?: string };
 export type Alert = { id: string; severity: string; message: string; source: string };
@@ -126,17 +127,6 @@ export function fileLines(n: Note, lines: ExamLine[], eyes: (string | undefined)
   });
   return { ...n, findings: { ...n.findings, ...put } };
 }
-// Words that say an exam found nothing, and what they are said of. Any other word in a passage (also a misheard one), and it is not surely "normal".
-const PLACE: Record<string, string> = { lid: "lids", lids: "lids", conjunctiva: "conjunctiva", cornea: "cornea", iris: "iris", lens: "lens", vitreous: "vitreous", macula: "macula", vessels: "vessels", periphery: "periphery", pupils: "pupils", fields: "visual_fields" };
-const FINE = /^(normal|clear|flat|quiet|full|round|reactive|healthy)$/, SMALL = /^(and|is|are|the|both|eyes?|o[dsu]|right|left|confrontation|visual)$/;
-const wordsOf = (t: string) => t.replace(/\b(O[DSU])(?=[a-z]{4}|[A-Z]{4})/g, "$1 ").toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? [];
-const fine = (words: string[]) => words.every((x) => PLACE[x] || FINE.test(x) || SMALL.test(x));
-/** What could not be placed says only that something is normal, and the note holds nothing else for that place: left out, no finding is lost.
- *  ("Right macula normal" beside a macula that holds drusen is a contradiction, not that.) */
-export const onlyNormal = (n: Note, rest: string[]): boolean => rest.every((q) => {
-  const words = wordsOf(q), at = words.flatMap((x) => PLACE[x] ?? []);
-  return fine(words) && words.some((x) => FINE.test(x)) && at.length > 0 && at.every((p) => fine(wordsOf(`${n.findings[p + "_od"] ?? ""} ${n.findings[p + "_os"] ?? ""}`)));
-});
 // "a prescription": the server found one plain instruction for one known drug (coverage._plain_rx). Every other wording (stopped,
 // switched, avoided, conditional, two drugs in one sentence) goes to the plan as words.
 // Only for a server that does not read the lines itself: one that does (`own`) and sent none was not sure ("Oh, she is asthmatic."), so nothing is offered.

@@ -474,6 +474,18 @@ def test_a_cup_and_a_count_of_laser_spots_are_no_pressure(said, od, os_):
 
 @pytest.mark.parametrize("said", [
     "Pressure right 22, nerve 0.4, left 24.", "Pressure 22 right, 23 left, nerve 0.4, correction, 30 left.", "Optic nerve 0.4 both eyes, pressure 30 left.",
-    "Pressure 22 right, 23 left, optic nerve 0.4 right, pressure after dilation 30 left.", "Pressure 0.4 left.", "Pressure 100 left.", "Pressure 22 right, 95 left."])
+    "Pressure 22 right, 23 left, optic nerve 0.4 right, pressure after dilation 30 left.", "Pressure 0.4 left.", "Pressure 100 left.", "Pressure 22 right, 95 left.",
+    "Pressure 30, nerve 0.4.", "Pressure 30, optic nerve 0.8 left eye.", "Left eye pressure today is 30, nerve 0.8 left.", "Pressure right eye 22, left eye has gone up to 30, nerve 0.8 left.",
+    "Pressure after SLT was 34, 100 spots left eye.", "Pressure 30 after SLT, 100 spots.", "Pressure 22 right, 23 left, nerve 0.4, sorry, left sixty.", "Pressure right 22, nerve 0.4, left 30 drops twice a day.",
+    "Pressure 22 right, 23 left, nerve 0.4 both eyes, sorry, the other way around."])
 def test_where_a_pressure_can_still_follow_the_question_stays(said):
     assert scribe_review.check_iop(said, {"iop_od": 22, "iop_os": 23})
+
+
+@pytest.mark.parametrize("said, asked", [
+    ("Glaucoma. Mild, plan, keep using the latanoprost at night both eyes.", False), ("Plan, keep using the latanoprost at night both eyes.", False),
+    ("Urgent care plan: keep using the latanoprost at night both eyes.", True), ("Glaucoma, using latanoprost at night both eyes.", True),
+    ("Mild, plan, keep using the latanoprost at night both eyes.\nPatient: I haven't been using the latanoprost for weeks, it burns.", True)])
+def test_keep_using_behind_a_spoken_plan_is_an_instruction(said, asked):
+    got = [i["code"] for i in scribe_review.medication_issues([scribe.MedDraft(name="latanoprost", eye="OU", sig="at night")], said)]
+    assert ("reported_use" in got) is asked, got

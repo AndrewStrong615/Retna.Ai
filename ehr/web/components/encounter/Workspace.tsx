@@ -71,8 +71,9 @@ function Inner({ id }: { id: string }) {
   const begun = useRef({ text: "", typed: 0 });   // the box when the microphone went on, and how often it was typed into when it went off
   const start = () => { begun.current.text = w.transcript; Object.assign(tm.current, { startAt: performance.now(), startMs: null, partialMs: null, stopAt: 0, finalMs: null }); setFinishing(false); dict.start(); };
   const stop = () => { tm.current.stopAt = performance.now(); dict.stop(); };
-  // The first note makes itself after Stop (model.saidAll). Not when nothing new was heard or the text is being corrected by hand; then the button is there, as always.
-  const stopped = () => { stop(); begun.current.typed = tm.current.manual; if (!w.note && !w.fromRecording) setFinishing("auto"); };
+  // The first note makes itself after Stop (model.saidAll). Not when nothing new was heard, somebody stands in the text to correct it, or there is a recorded
+  // conversation this would leave out; then the button is there, as always.
+  const stopped = () => { stop(); begun.current.typed = tm.current.manual; if (!w.note && !w.fromRecording && (amb.phase === "off" || !amb.session?.transcript_revision)) setFinishing("auto"); };
   useEffect(() => { if (!w.open && live) dict.stop(); }, [w.open, live]);   // signed or cancelled elsewhere: nobody is dictating any more   // eslint-disable-line react-hooks/exhaustive-deps
   // "Finish" while recording: stop, let the last words arrive, then structure. When they cannot arrive, the panel says so and the physician decides.
   const finish = () => { stop(); setFinishing("make"); };
@@ -82,8 +83,8 @@ function Inner({ id }: { id: string }) {
   useEffect(() => w.setHold(!!finishing), [finishing]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!finishing || dict.pending) return;
-    setFinishing(false); if (finishing === "auto" && (w.note || w.transcript === begun.current.text || tm.current.manual !== begun.current.typed || !saidAll(w.transcript))) return;
-    if (dict.status !== "error" && !unclear) void (finishing === "add" ? w.addWords() : w.structure());   // a question about the words themselves comes first
+    setFinishing(false); if (finishing === "auto" && (w.note || w.transcript === begun.current.text || tm.current.manual !== begun.current.typed || document.activeElement?.id === "tx" || !saidAll(w.transcript))) return;
+    if (dict.status !== "error" && !unclear) void (finishing === "add" ? w.addWords() : w.structure(undefined, undefined, finishing === "auto"));   // a question about the words themselves comes first
   }, [finishing, dict.pending, dict.status, w.structure, w.addWords]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Unsaved work is never dropped silently: every way off the page asks first (lib/keys.ts), also while a signature is on its way.
