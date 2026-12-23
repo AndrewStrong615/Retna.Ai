@@ -705,6 +705,30 @@ def test_a_plan_without_its_heading_leaves_the_lines():
         assert ("cornea", "OD", "2 mm ulcer") in eyed(said + plan)[0], plan
 
 
+# found by a third reviewer
+@pytest.mark.parametrize("text, want", [
+    ("Painful right eye since yesterday, contact lens wearer, conjunctiva OD 3 plus injection, cornea OD 2 mm ulcer, chamber OD trace cell, culture sent, moxifloxacin hourly.", [("conjunctiva", "OD", "3 plus injection"), ("cornea", "OD", "2 mm ulcer"), ("anterior_chamber", "OD", "trace cell")]),
+    ("Doing well. Chamber left eye 1 plus cell, start prednisolone four times a day, return tomorrow.", [("anterior_chamber", "OS", "1 plus cell")]),
+    ("Painful right eye since yesterday, cornea OD 2 mm ulcer, moxifloxacin hourly since yesterday, chamber OD trace cell.", []), ("Painful right eye since yesterday, cornea OD 2 mm ulcer, moxifloxacin hourly for a week, now 1 mm.", []),
+    ("Scratched left eye yesterday, cornea OS 4 mm epithelial defect. No staining.", []), ("Scratched left eye yesterday, cornea OS 4 mm abrasion. Abrasion down to 1 mm.", []),
+    ("Scratched left eye yesterday, cornea OS 4 mm epithelial defect. No infiltrate.", [("cornea", "OS", "4 mm epithelial defect")]), ("Red since Monday, right eye, left eye, conjunctiva injected, cornea clear.", [])])
+def test_treatment_at_the_end_and_a_short_later_check(text, want):
+    assert sorted(eyed(text)[0]) == sorted(want)
+
+
+def test_the_edge_of_the_cornea_is_no_retina():
+    for text in ("The left cornea is clear centrally, there is a small infiltrate in the periphery.", "Red left eye since yesterday, cornea OS clear, 1 mm infiltrate in the temporal periphery, chamber OS quiet."):
+        got, rest = offered(text)
+        assert not [x for x in got if x[0] == "periphery"] and [x for x in rest if "infiltrate" in x], text
+    assert ("periphery", "?", "tear") in [(a, b[0] if b[0] == "?" else b, c) for a, b, c in offered("The right cornea is clear, there is a tear in the periphery.")[0]]
+
+
+def test_a_foreign_body_taken_out_today_was_there():
+    text = "Metal in the right eye since this morning, cornea OD foreign body at 5 o'clock, foreign body removed at the slit lamp, chamber OD quiet, moxifloxacin four times a day."
+    assert [x for x in offered(text)[0] if x[0] == "cornea" and x[2] == "foreign body at 5 o'clock"]
+    assert not [x for x in offered("Cornea OD foreign body at 5 o'clock, removed yesterday in the ER, chamber OD quiet.")[0] if x[0] == "cornea"]
+
+
 def test_the_exam_named_as_such_is_todays():
     got, rest = eyed("Red painful left eye since Monday, cornea OS ulcer, chamber OS hypopyon. Exam: cornea OS scar.")
     assert got == [("cornea", "OS", "scar")] and [x for x in rest if "ulcer" in x] and [x for x in rest if "hypopyon" in x]
