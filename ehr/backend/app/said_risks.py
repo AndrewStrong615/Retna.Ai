@@ -1,4 +1,4 @@
-"""Allergies and lung disease said at the visit that the chart does not hold.
+"""Allergies and diseases said at the visit that the chart does not hold.
 
 The drug checks (cds.py) read the chart. "Allergic to sulfa, she had hives. Start acetazolamide." raised nothing when nobody had recorded the
 allergy yet. What was said today, by anyone in the room, is added here for the checks of this visit only: the chart itself is not changed;
@@ -15,9 +15,11 @@ from . import scribe_review as sr
 
 I = re.I
 SAME = {"pcn": "penicillin", "sulpha": "sulfa", "sulfas": "sulfa", "sulfonamide": "sulfa", "sulfonamides": "sulfa", "penicillins": "penicillin", "nsaids": "nsaid",
-        "quinolone": "fluoroquinolone", "quinolones": "fluoroquinolone", "fluoroquinolones": "fluoroquinolone", "cephalosporins": "cephalosporin", "blockers": "blocker"}
-_DRUGS = {*cds.BRANDS, *(g for v in cds.BRANDS.values() for g in v.split()), *(f for v in cds.ALLERGY_CLASSES.values() for f in v)}
-KNOWN = {*_DRUGS, *cds.ALLERGY_CLASSES, *(
+        "quinolone": "fluoroquinolone", "quinolones": "fluoroquinolone", "fluoroquinolones": "fluoroquinolone", "cephalosporins": "cephalosporin", "blockers": "blocker",
+        "macrolides": "macrolide", "aminoglycosides": "aminoglycoside", "tetracyclines": "tetracycline"}
+_DRUGS = {*cds.NAMES, *cds.BRANDS} - {"clear eyes"}                      # "clear eyes" is also what an exam finds
+FAMILIES = {"sulfa", "penicillin", "cephalosporin", "fluoroquinolone", "macrolide", "aminoglycoside", "tetracycline", "nsaid", "beta blocker"}
+KNOWN = {*_DRUGS, *FAMILIES, *(
     "iodine betadine povidone fluorescein latex aspirin codeine morphine neomycin neosporin tetracycline doxycycline minocycline erythromycin azithromycin zithromax "
     "clindamycin vancomycin bacitracin tobramycin gentamicin prednisone prednisolone atropine cyclopentolate tropicamide phenylephrine lidocaine proparacaine "
     "tetracaine benzalkonium preservative preservatives olopatadine pataday ketotifen pilocarpine tylenol acetaminophen thimerosal adhesive gabapentin lisinopril").split()}
@@ -147,18 +149,44 @@ def allergies(text: str) -> list[dict]:
     return [{"substance": n, "quote": q} for n, q in out.items()]
 
 
+# The diseases that count when they are said, how a reminder names them, and why the technician should record them. No reminder ("") for
+# pregnancy (on a problem list it would warn long after the birth) nor for the eye itself (the visit's own diagnosis does that).
+SPOKEN = {
+    "lung": ("asthma or COPD", "it matters for beta blocker drops"),
+    "heart": ("slow heartbeat, heart block or heart failure", "it matters for beta blocker drops"),
+    "kidney": ("severe kidney disease", "it matters for acetazolamide and methazolamide"),
+    "liver": ("severe liver disease", "it matters for acetazolamide and methazolamide"),
+    "myasthenia": ("myasthenia gravis", "it matters for beta blocker drops"),
+    "pregnancy": ("pregnancy", ""), "infected cornea": ("herpes, fungal or similar infection of the cornea", ""), "narrow angle": ("narrow angle", ""),
+}
+TALK = re.compile(r"\b(?:get|gets|getting|become|becomes|becoming|been|were) pregnan|pregnancy\b", I)      # "do not get pregnant on this"
+RIGHT, LEFT = re.compile(r"\b(?:right|od|both|ou|bilateral)\b", I), re.compile(r"\b(?:left|os|both|ou|bilateral)\b", I)
+
+
 def lungs(text: str) -> str:
     """The words that say the patient has asthma or COPD, or ""."""
+    return diseases(text).get("lung", ("", None))[0]
+
+
+def diseases(text: str) -> dict[str, tuple[str, str | None]]:
+    """{group: (the words, the one eye they name or None)}: diseases of cds.DISEASES the patient is said to have."""
+    out: dict[str, tuple[str, str | None]] = {}
     for sent, _ in _statements(text):
-        for m in LUNGS.finditer(sent):
-            if not _denied(sent[max(0, m.start() - 400):m.start()], sent[m.end():m.end() + 200]):
-                return _quote(sent[max(0, m.start() - 60):])
-    return ""
+        for group, a, b in cds.said_in(sent):
+            if group not in SPOKEN or group in out or group == "lung" and not LUNGS.match(sent, a) or group == "pregnancy" and TALK.search(sent[max(0, a - 25):b]):
+                continue
+            if _denied(sent[max(0, a - 400):a], sent[b:b + 200]):
+                continue
+            eye = None
+            if cds.DISEASES[group][2] and bool(RIGHT.search(sent)) != bool(LEFT.search(sent)):
+                eye = "OD" if RIGHT.search(sent) else "OS"
+            out[group] = (_quote(sent[max(0, a - 60):]), eye)
+    return out
 
 
 def _covered(said: str, chart: list[dict]) -> bool:
     """Does the chart already warn about every drug that this allergy would? Tobramycin on the chart does not cover "allergic to Tobradex"."""
-    hits = {*([] if said in cds.ALLERGY_CLASSES else [said]), *(d for d in _DRUGS if cds._matches_allergy(d, said))}
+    hits = {*([] if said in FAMILIES else [said]), *(d for d in _DRUGS if cds._matches_allergy(d, said))}
     return all(any(cds._matches_allergy(d, a["substance"]) for a in chart) for d in hits)
 
 
@@ -166,20 +194,29 @@ def not_on_chart(lists: dict, text: str) -> tuple[list[dict], list[dict]]:
     """(allergies, problems) said today and not covered by the chart, shaped like its records for cds.alerts."""
     new = [{"allergy_id": "said" + a["substance"].replace(" ", ""), "reaction": None, "severity": None, "said": a["quote"], "substance": a["substance"]}
            for a in allergies(text) if not _covered(a["substance"], lists["allergies"])]
-    asthma = lungs(text)
-    if asthma and not any(cds.has(p, cds.LUNG) for p in lists["problems"]):
-        return new, [{"problem_id": "saidlungs", "code": "J45", "description": "asthma or COPD", "eye": None, "status": "active", "said": asthma}]
-    return new, []
+    ill = []
+    for group, (words, eye) in diseases(text).items():
+        if not any(cds.has(p, group) for p in lists["problems"]):
+            name, why = SPOKEN[group]
+            ill.append({"problem_id": "saidlungs" if group == "lung" else "said" + group.replace(" ", ""), "code": None, "group": group, "description": name, "eye": eye,
+                        "status": "active", "said": words, "why": why})
+    return new, ill
 
 
-ALLERGY_TASK, LUNG_TASK = "Allergy mentioned, not on the chart: ", "Mentioned, not on the problem list: "
+ALLERGY_TASK, DISEASE_TASK = "Allergy mentioned, not on the chart: ", "Mentioned, not on the problem list: "
+
+
+def reminders(new_allergies: list[dict], new_problems: list[dict]) -> list[tuple[str, str, str]]:
+    """[(title, the words, what the technician should do)] for what not_on_chart found."""
+    return [*((ALLERGY_TASK + a["substance"], a["said"], "record it on the chart (with the reaction)") for a in new_allergies),
+            *((DISEASE_TASK + p["description"], p["said"], f"add it to the problem list ({p['why']})") for p in new_problems if p["why"])]
 
 
 def recorded(title: str, lists: dict) -> bool:
     """Is what this reminder asks for on the chart now?"""
     if title.startswith(ALLERGY_TASK):
         return _covered(title.removeprefix(ALLERGY_TASK), lists["allergies"])
-    return title.startswith(LUNG_TASK) and any(cds.has(p, cds.LUNG) for p in lists["problems"])
+    return any(title == DISEASE_TASK + name and any(cds.has(p, group) for p in lists["problems"]) for group, (name, _) in SPOKEN.items())
 
 
 def alerts(lists: dict, text: str, meds: list[dict]) -> list[dict]:

@@ -1242,8 +1242,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     active = lists["medications"]
     if body.medication_list and body.medication_list.shown != {m["med_id"] for m in active}:
         raise HTTPException(409, {"code": "medication_list_changed", "message": MED_LIST_CHANGED})
-    stops = [a for a in said_risks.alerts(lists, masked, [m.model_dump() for m in body.medications])
-             if a["severity"] == "stop"]
+    alerts = said_risks.alerts(lists, masked, [m.model_dump() for m in body.medications])
+    stops = [a for a in alerts if a["severity"] == "stop"]
     # Review of the EXACT submitted note (review_protocol.py): a confirmation counts only for the value it was made
     # about. Saved confirmations of the current working draft count too, but only where their fingerprint still equals
     # the server's fingerprint for the submitted content. Bare `acknowledged` ids are the old protocol: ignored once a
@@ -1256,7 +1256,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     rv = review_protocol.evaluate(
         encounter_id=encounter_id, source_version=draft["version"], working_revision=wd["revision"] if live_wd else None,
         ai=ai, masked=masked, on_file=on_file, findings=body.findings, billing=body.billing, orders=body.orders,
-        medications=body.medications, follow_up=body.follow_up, stops=stops, acks=acks, legacy_ids=legacy,
+        medications=body.medications, follow_up=body.follow_up, stops=alerts, acks=acks, legacy_ids=legacy,
         carried=review_protocol.carried(draft["content"]), on_list=active)
     r = rv["r"]
     if rv["open"]:
@@ -1363,8 +1363,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     _late_booking_over(conn, user, *fulfilled, *(r["recall_id"] for r in left_open))
     _reminders_met(conn, user, pid)                                           # a diagnosis signed just now may be what one asks for
     new_allergies, new_problems = said_risks.not_on_chart({**lists, "problems": on_list}, masked)      # the next visit's drug check reads only the chart
-    for title, said, ask in [*((said_risks.ALLERGY_TASK + a["substance"], a["said"], "record it on the chart (with the reaction)") for a in new_allergies),
-                             *((said_risks.LUNG_TASK + p["description"], p["said"], "add it to the problem list (it matters for beta blocker drops)") for p in new_problems)]:
+    for title, said, ask in said_risks.reminders(new_allergies, new_problems):
         # said again while the first reminder is open: that one stays, with its age
         if not conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, 'Said again on ' || current_date || ': \u201c' || %s || '\u201d') WHERE patient_id = %s AND kind = 'clinical' "
                             "AND role = 'technician' AND title = %s AND status = 'open' RETURNING 1", (said, pid, title)).fetchone():
