@@ -123,5 +123,5 @@ procaine Novocain chloroprocaine articaine Marcaine Sensorcaine Xylocaine hyalur
 carmellose carbomer hyaluronate formaldehyde lanolin ragweed tartrazine carmine gelatin Alphanate protamine selenium manganese copper sodium Adcirca
 Revatio Opsumit Tracleer Letairis Adempas Uptravi Contrave Qsymia phentermine Adipex orlistat Xenical Saxenda Belviq Plenity Austedo Ingrezza Nuplazid
 Rytary Azilect Xadago Comtan Stalevo Nourianz Gocovri Neupro Requip Radicava Rilutek Xenazine Briviact Fycompa Xcopri Vimpat Banzel Sabril Lamictal
-Trileptal Zonegran Aptiom Gabitril Zarontin Mysoline
+Trileptal Zonegran Aptiom Gabitril Zarontin Mysoline cycloserine
 `.trim().split(/\s+/);

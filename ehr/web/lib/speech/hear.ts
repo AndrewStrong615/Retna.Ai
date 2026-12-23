@@ -3,7 +3,7 @@
 // of speech between two words is a passage it dropped. Then the piece is heard again (without the word list, then in halves); what still has no words is
 // reported in `lost`, never passed over. No model in here: `decode` is the worker's (lib/whisper.worker.ts), or a test's (e2e/speech_unit.mjs).
 import { FPS, levels, quietest, RATE, spoken } from "./cut.ts";
-import { PARTS } from "./names.ts";
+import { alike, PARTS, sound } from "./names.ts";
 
 export type Token = { text: string; at: number };                            // `at` = seconds from the start of the piece
 export type Decode = (audio: Float32Array, prompt: string) => Promise<{ tokens: Token[]; full: boolean }>;   // full = it stopped because it ran out of room
@@ -35,12 +35,16 @@ export function loops(text: string): boolean {
 }
 
 const digits = (s = "") => (s.match(/\d/g) ?? []).length;
-// Words that turn an order round when they go missing.
-const KEY = new Set("stop start hold continue increase decrease add switch refer return schedule inject injected no not without never denies right left both once twice".split(" "));
-/** Hearing again must never cost a number, a drug or an order that was already there: "415" cut in the middle comes back as "450. 15". */
+// Hearing again must never cost what was already there: "415" cut in the middle comes back as "450. 15", "Discontinue timolol" as "Timolol". So every word of the first
+// hearing has to come again, in order: numbers, drugs and the words that turn an order round exactly, the others at least by their sound. Else the first one stays, with its mark.
+const SMALL = new Set("a an the and of in is are was were be been to for at on with there it that this has have had she he her his they we i you as by so or but um uh".split(" "));
+const EXACT = new Set("stop stopped start started hold continue discontinue discontinued increase decrease reduce add switch changed taper avoid restart resume refer return recheck inject injected no not never without none neither nor cannot cant dont doesnt didnt isnt wont denies off right left both once twice daily weekly od os ou".split(" "));
+const COUNT = "zero one two three four five six seven eight nine ten eleven twelve".split(" ");
 export function keepsWords(old: string, now: string): boolean {
-  const pick = (s: string) => (s.replace(/(\d),(?=\d{3})/g, "$1").toLowerCase().match(/\d+|[a-z]+/g) ?? []).filter((w) => /\d/.test(w) || KEY.has(w) || PARTS.has(w)), n = pick(now); let i = 0;
-  return pick(old).every((x) => { while (i < n.length && n[i] !== x) i++; return i++ < n.length; });
+  const pick = (s: string) => (s.replace(/(\d),(?=\d{3})/g, "$1").replace(/['’]/g, "").toLowerCase().match(/\d+|[a-z]+/g) ?? []).map((w) => (COUNT.includes(w) ? String(COUNT.indexOf(w)) : w)).filter((w) => !SMALL.has(w));
+  const fits = (a: string, b: string) => a === b || (!/\d/.test(a + b) && !EXACT.has(a) && !EXACT.has(b) && !PARTS.has(a) && alike(sound(a), sound(b)) >= 0.6);
+  const n = pick(now); let i = 0;
+  return pick(old).every((x) => { while (i < n.length && !fits(x, n[i])) i++; return i++ < n.length; });
 }
 
 type Take = { tokens: Token[]; holes: { from: number; to: number; after: number; sure: boolean }[]; missing: number };

@@ -65,10 +65,11 @@ export function edits(a: string, b: string): number {
 export type Place = { start: number; end: number; heard: string; options: string[]; known: boolean };   // options: nearest first
 const ALL = [...DRUGS.map((name) => ({ name, key: sound(name), eye: true })), ...OTHER.map((name) => ({ name, key: sound(name), eye: false })).filter((d) => d.key.length > 4)].map((d) => ({ ...d, snd: keyOf(d.key) }));
 const lower = (s: string) => s.toLowerCase();
+const JOINED = new Map(DRUGS.map((d) => [lower(d), d]));
 export const PARTS = new Set([...DRUGS.flatMap((d) => lower(d).split(" ")), ...OTHER.map(lower)]);   // written correctly: nothing to do
 const AUTO = 0.8, CLEAR = 0.12;   // written without asking only when this alike, and this much more alike than every other name
 // One slip of the tongue apart from another name (prednisone / prednisolone): never written without asking, however well it fits.
-export const twin = (d: string) => nearest(sound(d)).some((o) => lower(o.name) !== lower(d) && o.score >= 0.85);   // worked out only when asked: for all names at once it held every page load up for seconds
+export const twin = (d: string) => ALL.some((o) => lower(o.name) !== lower(d) && lower(o.name).endsWith(lower(d))) || nearest(sound(d)).some((o) => lower(o.name) !== lower(d) && o.score >= 0.85);   // or the end of a longer name (ofloxacin: moxifl-, levofl-). Worked out only when asked: for all names at once it held every page load up for seconds
 /** Known names in what the chart says ("Latanoprost 0.005% ophthalmic solution" -> latanoprost), whole words only: "Ciprofloxacin" is not ofloxacin. */
 const WHOLE = DRUGS.map((d) => [d, new RegExp(`\\b${d}\\b`, "i")] as const);
 export const chartNames = (chart: string[]) => WHOLE.filter(([, re]) => chart.some((c) => re.test(c))).map(([d]) => d);
@@ -85,7 +86,7 @@ const FIXED = new Set(("stop start stopped started continue keep using use take 
 const EDGE = new Set("is in on as by was were are be been has have had of at for from uses used".split(" "));
 const NAMED = /\b(?:doctor|dr|professor|nurse|mr|mrs|ms|miss)\.?\s+(?:[a-z]+\s+)?$/i;   // a person
 // Everyday eye words that sound like a brand (Acular, Vyzulta, Avastin, AREDS, Zylet): never asked about.
-const EYE_WORDS = new Set("macula macular visual vision visit visits lid lids shield pciol slit brvo entropion ectropion trichiasis polycarbonate microtropia exotropia esotropia autofluorescence hemoglobin haemoglobin angiogram interval bulb bulbs lasik prk rheumatology observation cherry attack attacks above terminal shorten shortens shortening examination refraction cycloplegia cortical mean deviation dialysis baby son daughter rubeosis cannulation instilled sample plus statin ipad wipes reassess snellen alcon bausch aciclovir".split(" "));
+const EYE_WORDS = new Set("macula macular visual vision visit visits lid lids shield pciol slit brvo entropion ectropion trichiasis polycarbonate microtropia exotropia esotropia autofluorescence hemoglobin haemoglobin angiogram interval bulb bulbs lasik prk rheumatology observation cherry attack attacks above terminal shorten shortens shortening examination refraction cycloplegia cortical mean deviation dialysis baby son daughter rubeosis cannulation instilled sample plus statin ipad wipes reassess snellen alcon bausch aciclovir topical lubricant lubrication lubricating combination beta blocker prostaglandin analog analogue carbonic anhydrase inhibitor agonist alpha rho kinase miotic miotics rosacea subtenon inflammation presentation nutritional cylinder serum steroid steroids antibiotic antibiotics antiviral tear tears correction hi".split(" "));
 const BEFORE = /\b(?:stop(?:ped|ping)?|start(?:ed|ing)?|continu(?:e|ed|ing)|keep(?: \w+)?|using|use|uses|on|tak(?:e|es|ing)|took|refill(?:ed)?|taper(?:ed|ing)?|add(?:ed)?|begin|began|switch(?:ed)? (?:\w+ ){0,3}(?:to|from)|hold|restart(?:ed)?|resume|g[ai]ve(?:n)?|inject(?:ed)?|intravitreal|prescribed?|allerg(?:ic|y) to|tolerat(?:e|es|ed|ing)|increase|decrease|(?:treated|managed|controlled) with)(?: (?:the|her|his|their|on|an?|some|more|back|today))*\s*$/i;
 const AFTER = /^\s*,?\s*(?:\d|(?:ointment|drops?|gel|injection|implant|vitamins?|acetate|once|twice|one|two|three|four|five|six|every|nightly|daily|weekly|at (?:bedtime|night)|q[a-z]*|b\.?i\.?d|t\.?i\.?d|milligrams?|mgs?|percent|point)\b|(?:both|right|left) eyes?,? (?:once|twice|every|at|daily|today|\w+ times)|(?:(?:was|is) (?:not covered|denied|too expensive)|(?:has )?caused|burns))/i;
 const GLUED = /^(stop|start|add|refill|begin|hold|taper|continue)(?=[a-z]{6})/i;   // "Addorzolamide": the instruction must survive
@@ -96,7 +97,7 @@ export function findNames(text: string, chart: string[] = []): Place[] {
   const mine = new Set(chartNames(chart));
   const found: (Place & { score: number })[] = [];
   for (let i = 0; i < words.length; i++) for (let n = 1; n <= 4 && i + n <= words.length; n++) {
-    const last = words[i + n - 1], whole = n > 1 && n < 4 ? DRUGS.find((d) => lower(d) === words.slice(i, i + n).map((x) => x.w).join("")) : undefined;
+    const last = words[i + n - 1], whole = n > 1 && n < 4 ? JOINED.get(words[i].w + words[i + 1].w + (n > 2 ? last.w : "")) : undefined;
     if (whole && /^[A-Za-z\s-]+$/.test(text.slice(words[i].at, last.end))) { found.push({ start: words[i].at, end: last.end, heard: text.slice(words[i].at, last.end), options: [whole], known: false, score: 1.1 }); break; }   // "hydroxy chloroquine": written apart
     if (PARTS.has(last.w) || FIXED.has(last.w) || EYE_WORDS.has(last.w)) break;
     let start = words[i].at; const end = last.end;
