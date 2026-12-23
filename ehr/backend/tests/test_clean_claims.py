@@ -1160,7 +1160,7 @@ def test_dictations_of_injection_days():
         p = charges.product(drug)
         return drug_words.doubt([text], [x for x in (p[4], charges.VOLUME.get(p[2], "0.05 ml")) if x] if p else [], [drug])
     assert [x for x in said["ask"] if not asked(*x)] == [] and [(x, q) for x in said["fine"] if (q := asked(*x))] == []
-    assert len(said["ask"]) >= 430 and len(said["fine"]) >= 300                                                # these may only grow
+    assert len(said["ask"]) >= 560 and len(said["fine"]) >= 360                                                # these may only grow
 
 
 def test_who_supplies_the_drug_said_at_a_checkup():
@@ -1169,4 +1169,4 @@ def test_who_supplies_the_drug_said_at_a_checkup():
     def heard(text):
         return drug_words.supply([text], lambda x: "faricimab" in charges._molecules(x) or not charges._molecules(x))
     assert [x for x in said["supplied"] if not heard(x)] == [] and [x for x in said["checkup"] if heard(x)] == []
-    assert len(said["supplied"]) >= 80 and len(said["checkup"]) >= 58
+    assert len(said["supplied"]) >= 145 and len(said["checkup"]) >= 118

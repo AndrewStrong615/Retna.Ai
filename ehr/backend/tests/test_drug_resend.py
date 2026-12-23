@@ -164,14 +164,32 @@ def checkup(c, h, pid, text):
     return eid, r.json()
 
 
-@pytest.mark.parametrize("extra", ["Macula fluid free, continue Vabysmo every 8 weeks.", "Her daughter will bring her for the next injection.", "Transport brings her to every injection.", "Macula is fluid free on Vabysmo.", "Husband brought her in for the injection.", ""])
+@pytest.mark.parametrize("extra", ["Macula fluid free, continue Vabysmo every 8 weeks.", "Her daughter will bring her for the next injection.", "Transport brings her to every injection.", "Macula is fluid free on Vabysmo.", "Husband brought her in for the injection.", "",
+                                   "Injection OD done, not a sample.", "Vabysmo injected OD, artificial tears samples given.", "Vabysmo for her right eye.", "After the injection she had mild pain."])
 def test_the_same_harmless_sentence_at_every_injection(env, h, clinic, first_time, tmp_path, extra):
     pid = proven(env, h, clinic, tmp_path)
     asked = []
     for i in range(5):
         s, w = yes_and_sent(env, h, clinic, pid, tmp_path, text=AMD.format("Vabysmo") + " " + extra)
         asked.append(w)
-    assert not asked[-1]
+    assert not any(asked[1:])                                            # never every second visit either
+
+
+@pytest.mark.parametrize("before", ["Vabysmo for her right eye.", "She was nervous like butter about the Vabysmo.", "After the injection she had mild pain."])
+@pytest.mark.parametrize("fact", ["The Vabysmo was a free sample from the rep.", "Half of the dose leaked out."])
+def test_every_doubtful_sentence_is_shown_not_only_the_first(env, h, clinic, first_time, tmp_path, before, fact):
+    """A yes to a harmless sentence billed the free sample of the next one."""
+    pid = proven(env, h, clinic, tmp_path)
+    c = visit(clinic, h, "Vabysmo", AMD.format("Vabysmo") + f" {before} {fact}", pid=pid)[2]["claim"]
+    assert not auto(c) and why(c).count(fact[:-1]) == 1
+
+
+@pytest.mark.parametrize("extra", ["Bring her back in six weeks with the Vabysmo.", "Bring her back in six weeks, the study covers the Vabysmo.", "Return in six weeks with the Vabysmo.",
+                                   "Bring her back in six weeks and she is to have the Vabysmo in hand."])
+def test_she_brings_it_next_time_said_at_a_checkup(env, h, clinic, first_time, tmp_path, extra):
+    pid = proven(env, h, clinic, tmp_path)
+    checkup(clinic, h, pid, f"Macula OD dry. IOP 15 OD. Assessment: wet AMD OD, stable. Plan: observe. {extra}")
+    assert not auto(visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"])
 
 
 @pytest.mark.parametrize("extra", ["Macula fluid free, continue Vabysmo every 8 weeks.", "Patient received the flu shot at the pharmacy.", "Her daughter will bring her for the next injection."])

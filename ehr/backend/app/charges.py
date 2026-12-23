@@ -97,6 +97,9 @@ def prices(conn, dos) -> dict[str, Decimal]:
 
 # ---------- the drug ----------
 
+SHOWN = 600                                                             # of one sentence: spoken without full stops, the free sample may stand at its end
+
+
 def _doubts(conn, encounter_id, rows) -> str | None:
     """Why no drug of this visit may be billed without asking. Everything is said, not only the first reason: whoever answers cannot read the note."""
     e = conn.execute("SELECT p.dob > e.date_of_service - interval '18 years' AS child FROM encounters e JOIN patients p USING (patient_id, clinic_id) WHERE encounter_id = %s", (encounter_id,)).fetchone()
@@ -111,10 +114,10 @@ def _doubts(conn, encounter_id, rows) -> str | None:
     labels = {x for t in rows if t["product"] for x in (t["product"][4], VOLUME.get(t["product"][2], "0.05 ml")) if x}
     names = [t["drug"] for t in rows if t["drug"]]
     if later := _amendments(conn, encounter_id):                         # of a long one, the sentence that speaks of the drug
-        out.append(f"the physician added to the note: {_quoted((drug_words.doubt([x], labels, names) or x)[:160] for x in later)}. Does that change what is billed?")
+        out.append(f"the physician added to the note: {_quoted(y[:SHOWN] for x in later for y in drug_words.doubts([x], labels, names) or [x])}. Does that change what is billed?")
     n = conn.execute("SELECT transcript, content->'findings' AS findings FROM notes WHERE encounter_id = %s AND kind = 'signed'", (encounter_id,)).fetchone() or {}
-    if said := drug_words.doubt([n.get("transcript") or "", n.get("findings") or {}], labels, names):
-        out.append(f"the note says {_quoted([said[:160]])}: did the clinic pay for the drug, and was the whole dose given?")
+    if said := drug_words.doubts([n.get("transcript") or "", n.get("findings") or {}], labels, names):
+        out.append(f"the note says {_quoted(x[:SHOWN] for x in said)}: did the clinic pay for the drug, and was the whole dose given?")
     return " Also: ".join(out) or None
 
 
