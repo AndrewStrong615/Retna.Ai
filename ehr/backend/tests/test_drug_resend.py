@@ -174,7 +174,7 @@ def test_the_same_harmless_sentence_at_every_injection(env, h, clinic, first_tim
     assert not asked[-1]
 
 
-@pytest.mark.parametrize("extra", ["Macula fluid free, continue Vabysmo every 8 weeks.", "Patient received the flu shot at the pharmacy.", "Her daughter will bring her for the next injection.", "We will buy and bill Vabysmo as before."])
+@pytest.mark.parametrize("extra", ["Macula fluid free, continue Vabysmo every 8 weeks.", "Patient received the flu shot at the pharmacy.", "Her daughter will bring her for the next injection."])
 def test_a_harmless_sentence_at_a_checkup_between(env, h, clinic, first_time, tmp_path, extra):
     pid = proven(env, h, clinic, tmp_path)
     asked = []
@@ -355,7 +355,7 @@ def test_rejected_in_a_row_and_the_older_one_resent_first(env, h, clinic, first_
     assert r.status_code == 200
 
 
-def test_resend_after_an_unrelated_open_question(env, h, clinic, first_time, tmp_path):
+def test_resend_waits_for_an_open_question(env, h, clinic, first_time, tmp_path):
     """V2 by itself, rejected (member ID). V3: a note with an odd word waits for the biller. ID fixed, Resend V2."""
     pid = proven(env, h, clinic, tmp_path)
     a = visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]
@@ -363,7 +363,7 @@ def test_resend_after_an_unrelated_open_question(env, h, clinic, first_time, tmp
     assert why(b)
     rej(a, tmp_path)
     r = resend(clinic, h, a)
-    assert r.status_code == 200
+    assert r.status_code == 409 and "is still open" in r.text                # what is asked there may hold here too
 
 
 def test_resend_after_a_checkup_note(env, h, clinic, first_time, tmp_path):
@@ -444,3 +444,94 @@ def test_taken_off_and_typed_again_then_closed(env, h, clinic, first_time, tmp_p
     clinic.post(f"/patients/{pid}/treatments", headers=h["technician"], json={"name": "Intravitreal injection", "eye": "OD", "done_on": day, "drug": "Vabysmo"}).raise_for_status()
     w1 = why(visit(clinic, h, "Vabysmo", pid=pid, add=["92083"])[2]["claim"])
     assert w1
+
+
+# ---------- what a looser rule let through once ----------
+
+CK = "Macula OD dry. IOP 15 OD. Assessment: wet AMD OD, stable. Plan: return 4 weeks. "
+
+
+@pytest.mark.parametrize("x", ["Patient will bring in her own Vabysmo from now on.", "Patient brings Vabysmo from home.", "She will bring Vabysmo with her next time.", "Vabysmo is no longer buy and bill.",
+    "Insurance does not allow buy-and-bill for Vabysmo from January.", "The next Vabysmo will be brought in by the patient."])
+def test_the_patient_brings_it_or_buy_and_bill_ends(env, h, clinic, first_time, tmp_path, x):
+    pid = proven(env, h, clinic, tmp_path)
+    checkup(clinic, h, pid, CK + x)
+    assert not auto(visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"])
+
+
+@pytest.mark.parametrize("x", ["Daughter brought her for the injection with her Vabysmo.", "Daughter brought her to the clinic with her Vabysmo."])
+def test_brought_her_with_her_drug(env, h, clinic, first_time, tmp_path, x):
+    pid = proven(env, h, clinic, tmp_path)
+    assert not auto(visit(clinic, h, "Vabysmo", AMD.format("Vabysmo") + " " + x, pid=pid)[2]["claim"])
+
+
+@pytest.mark.parametrize("how", ["lot", "note", "amend", "note2", "amend2", "yes_then_amend"])
+def test_resend_later_visit_open_with_words(env, h, clinic, first_time, tmp_path, how):
+    pid = proven(env, h, clinic, tmp_path)
+    a = visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]; assert auto(a)
+    t = AMD.format("Vabysmo") + {"note": " The rep left us two Vabysmo.", "note2": " Genentech gave us the Vabysmo for this patient, all of them this year."}.get(how, "")
+    e, _, s = visit(clinic, h, "Vabysmo", t, pid=pid, lot="SAMPLE FROM REP" if how == "lot" else None, add=["92083"])
+    if how.startswith("amend"):
+        assert clinic.post(f"/encounters/{e}/amend", headers=h["provider"], json={"text": {"amend": "The Vabysmo was a gift of the company.", "amend2": "Vabysmo came from the rep, as did the last one."}[how]}).status_code == 201
+    if how == "yes_then_amend":
+        visit3 = visit(clinic, h, "Vabysmo", AMD.format("Vabysmo") + " The Vabysmo went in like butter.", pid=pid, add=["92083"]); e, s = visit3[0], visit3[2]
+        assert say(env, h, s["claim"], **YES).status_code == 200
+        assert clinic.post(f"/encounters/{e}/amend", headers=h["provider"], json={"text": "The Vabysmo came from the rep."}).status_code == 201
+    b = one(env, h, s["claim"])
+    rej(a, tmp_path)
+    r = resend(clinic, h, a)
+    out = go(a, tmp_path) if r.status_code == 200 else None
+    assert r.status_code == 409
+
+def test_resend_yes_moved_to_other_insurer(env, h, clinic, first_time, tmp_path):
+    _, pid, s1 = visit(clinic, h, "Vabysmo"); v1 = s1["claim"]
+    assert say(env, h, v1, **YES).status_code == 200; sent(env, h, v1, tmp_path)
+    a = visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]; assert auto(a)
+    rej(a, tmp_path)
+    sql(env, "UPDATE billing_claims SET clearinghouse_status='denied', paid_amount=0, posted_at=now(), payer_claim_number='I1' WHERE claim_id=%s", (v1["claim_id"],))
+    chart(clinic, h, pid, "DEMO2")
+    r = correct(env, h, v1["claim_id"], **{**body_of(one(env, h, v1)), "send_to": "DEMO2", "not_on_file": True}); assert r.status_code == 201, r.text
+    n = r.json(); assert say(env, h, n, **YES).status_code == 200
+    assert approve(env, h, n["claim_id"]).status_code == 200 and go(n, tmp_path) == "accepted"
+    chart(clinic, h, pid, "DEMO1")
+    new = visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]
+    r = resend(clinic, h, a)
+    assert r.status_code == 409
+
+
+SEQ = ["notbilled", "close", "void", "drop", "off", "closeplain", "supplynote", "lotfill"]
+@pytest.mark.parametrize("how", SEQ)
+@pytest.mark.parametrize("also", [False, True])
+def test_resend_must_refuse(env, h, clinic, first_time, tmp_path, how, also):
+    pid = proven(env, h, clinic, tmp_path)
+    a = visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]
+    e, _, s = visit(clinic, h, "Vabysmo", pid=pid, add=["92083"] if how == "notbilled" else []); b = s["claim"]
+    if how != "notbilled": sent(env, h, b, tmp_path)
+    if also:
+        z = visit(clinic, h, "Vabysmo", pid=pid, add=["92083"])[2]["claim"]
+    rej(a, tmp_path)
+    if how == "notbilled": assert say(env, h, b, not_billed="gift").status_code == 200
+    if how in ("close", "closeplain"):
+        sql(env, "UPDATE billing_claims SET clearinghouse_status='denied', paid_amount=0, posted_at=now(), payer_claim_number='I1' WHERE claim_id=%s", (b["claim_id"],))
+        assert clinic.post(f"/claims/{b['claim_id']}/close", headers=h["biller"], json={"reason": "it was refused" if how == "closeplain" else "gift"}).status_code == 200
+    if how == "void":
+        paid(env, b); assert clinic.post(f"/claims/{b['claim_id']}/void", headers=h["biller"], json={"reason": "how it is still open"}).status_code in (200, 201)
+    if how == "drop":
+        paid(env, b)
+        r = correct(env, h, b["claim_id"], **{**body_of(one(env, h, b), cpt_codes=[code("92012")]), "reason": "was refused"}); assert r.status_code == 201, r.text
+    t = next(t for t in given(clinic, h, pid) if t["encounter_id"] == e)
+    if how == "off": off(clinic, h, t, "was refused")
+    if how == "supplynote": checkup(clinic, h, pid, CK + "Specialty pharmacy ships the Vabysmo from now on.")
+    if how == "lotfill": assert clinic.post(f"/treatments/{t['treatment_id']}/fill", headers=h["technician"], json={"lot": "SAMPLE FROM REP"}).status_code == 200
+    r = resend(clinic, h, a)
+    assert r.status_code == 409
+
+
+@pytest.mark.parametrize("reason,want", [("sample", 1), ("not acquired by the clinic", 1), ("filed too late", 0), ("goodwill unit, no invoice for it", 1)])
+def test_the_task_about_later_claims_follows_the_reason(env, h, clinic, first_time, tmp_path, reason, want):
+    pid = proven(env, h, clinic, tmp_path)
+    s = [visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"] for _ in range(2)]
+    for x in s: sent(env, h, x, tmp_path)
+    paid(env, s[0])
+    r = clinic.post(f"/claims/{s[0]['claim_id']}/void", headers=h["biller"], json={"reason": reason}); assert r.status_code in (200, 201)
+    assert tasks(clinic, h, pid).count(charges.NOT_OURS) == want

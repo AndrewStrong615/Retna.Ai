@@ -215,16 +215,15 @@ def _new_here(conn, encounter_id, p, payer) -> tuple[str, bool, list[str], bool]
                 why.append(f"how this drug is billed on {day} is still open")
             yes |= not why and live["payer_id"] in (None, payer) and any(x["code"] == p[2] and x.get("by") and x.get("payer") == payer for x in billed) \
                 and any(v["payer_id"] == payer and any(x.get("code") == p[2] for x in _drugs(v, about)) for v in sent)
-            answered = fresh and any(x.get("by") for x in billed)
         else:
-            rows, answered = [], False
-        # whoever said yes to that day's drug read that day's note; what it says about the days to come still counts
-        why += [f"the note of {day} says{_because(x)}" for x in drug_words.supply(live["notes"] or [], lambda x: p[1] in _molecules(x) or not _molecules(x)) if not answered or drug_words.AHEAD.search(x)]
+            rows, fresh = [], False
+        # that day's note was read for that day's drug, by a person or word for word (_doubts); what it says about the days to come still counts
+        why += [f"the note of {day} says{_because(x)}" for x in drug_words.supply(live["notes"] or [], lambda x: p[1] in _molecules(x) or not _molecules(x)) if not fresh or drug_words.AHEAD.search(x)]
         if why := list({x.lower().rstrip(".\u201d "): x for x in reversed(why)}.values())[::-1]:
             mark = hashlib.md5(json.dumps([str(eid), why, live["later"], sorted([t["drug"] or "", "" if _plain_lot(t["lot"]) else t["lot"], t["note"] or "", t["removed_reason"] or ""] for t in rows)]).encode()).hexdigest()[:12]
             if mark not in seen:
                 against.append(("; ".join(why), mark))
-                spoken |= any(not x.endswith((" was refused", " is still open")) for x in why)
+                spoken |= any(not x.endswith(" was refused") for x in why)
         seen |= {m for v in versions for x in _drugs(v, about) for m in x.get("past") or []}
     if against := against[:3]:
         return f"{'; '.join(x[0] for x in against)}. {ask}", False, [x[1] for x in against], spoken
@@ -306,7 +305,7 @@ def drugs_given(conn, encounter_id, services, payer=None) -> list[dict]:
             g["why"] = before if not (doubt and unknown) else None
             g["new"] = bool(before) and not doubt                          # only earlier visits speak against it, and those are looked at again next time
             g["told"] = None if unknown else before
-            g["quiet"] = g["new"] and not spoken                           # nobody said anything against it: another claim was refused, or waits
+            g["quiet"] = g["new"] and not unknown and not spoken           # nobody said anything against it: another claim was refused
         if doubt:
             g["why"] = g["why"] + (" " if g["why"][-1] == "?" else ". ") + f"Also: {doubt}" if g["why"] else doubt
         if not g["why"]:
@@ -446,8 +445,8 @@ def state(c) -> str | None:
 
 
 def changed_since_sent(conn, c) -> str | None:
-    """Why this claim may not go out again as it is: a treatment was taken off, or a drug on it would not be billed this way (or by itself) any more. That another claim was refused (often for
-    the same wrong member ID) or still waits is no reason."""
+    """Why this claim may not go out again as it is: a treatment was taken off, or a drug on it would not be billed this way (or by itself) any more. That another claim was refused, often for
+    the same wrong member ID, is no reason."""
     moved = "the chart changed after this claim was sent (a treatment was taken off, or the physician added to the note)"
     if c["frequency_code"] == "8":                                       # taking a claim back repeats what was paid, whatever the chart says now
         return None
@@ -646,7 +645,7 @@ def doubtful_since(conn, encounter_id, drugs, reason):
 
 def ended(conn, claim, older=None):
     """The billing of a visit was closed, taken back or corrected without its injection: what was said then may hold for later claims too."""
-    if (over := _ended(claim, older)) and drug_words.speaks(over[1] or ""):                       # "filed too late" says nothing about the drug
+    if (over := _ended(claim, older)) and not drug_words.paperwork(over[1] or ""):                 # "filed too late" says nothing about the drug
         doubtful_since(conn, claim["encounter_id"], _drugs(claim) or _drugs(older), over[1])
 
 

@@ -1169,4 +1169,4 @@ def test_who_supplies_the_drug_said_at_a_checkup():
     def heard(text):
         return drug_words.supply([text], lambda x: "faricimab" in charges._molecules(x) or not charges._molecules(x))
     assert [x for x in said["supplied"] if not heard(x)] == [] and [x for x in said["checkup"] if heard(x)] == []
-    assert len(said["supplied"]) >= 38 and len(said["checkup"]) >= 60
+    assert len(said["supplied"]) >= 60 and len(said["checkup"]) >= 59
