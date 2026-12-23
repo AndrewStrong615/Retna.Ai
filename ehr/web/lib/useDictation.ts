@@ -44,6 +44,7 @@ export function useDictation(onCommit: (text: string) => void) {
   const leave = useRef(kept); leave.current = kept;
   const [noisy, setNoisy] = useState(false), still = useRef(0);   // a loud room in which no voice stands out: nothing is written, so the page says it
   const [wrote, setWrote] = useState<Wrote[]>([]);
+  const unfinished = useRef(false);                       // the last piece did not end its sentence
   const shown = useRef("");                               // the grey text on the screen
   const look = useRef<{ id: number; end: number; ms: number; at: number; text?: string; doubt?: boolean } | null>(null);   // the last preview: up to which frame, and its answer
   const busy = useRef(false);
@@ -66,7 +67,8 @@ export function useDictation(onCommit: (text: string) => void) {
     }
     out = (out + words.slice(from)).replace(/ +/g, " ").replace(/ ,/g, ",").trim();
     if (!out) return;
-    const named = fill(tidy(out), chart.current, leave.current);
+    const named = fill(tidy(out, unfinished.current), chart.current, leave.current);
+    unfinished.current = !/[.;?!]$/.test(out);
     if (named.wrote.length) setWrote((w) => [...w, ...named.wrote]);
     if (Object.keys(sounds).length) setClips((c) => ({ ...c, ...sounds }));
     onCommit(named.text);

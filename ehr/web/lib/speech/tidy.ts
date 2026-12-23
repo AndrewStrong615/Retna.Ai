@@ -26,33 +26,33 @@ const DOT = re(`(?<=[a-z],? )(?<!\\b(?:zero|one|two|three|four|five|six|seven|ei
 const DOSE = /\b(timolol|timoptic|istalol|betaxolol|levobunolol|latanoprost|xalatan|bimatoprost|lumigan|brimonidine|alphagan|cyclosporine|restasis|loteprednol|lotemax|ketorolac|moxifloxacin|vigamox|atropine|difluprednate|durezol)(?:\.| \.)(?=(?:5|25|05|005|01|03|15) ?(?:%|percent\b)(?! of\b))|\b(brimonidine|alphagan)(?:\.| \.)(?=[12] ?(?:%|percent\b)(?! of\b))/gi;
 
 // ---- ", assessment, dry eye" -> ". Assessment: dry eye". A full stop cuts what stands before it off what follows. So never where that takes the only eye away ("right eye has an ulcer, plan,
-// refer to cornea"), in a visit dictated eye by eye, in a correction, a condition or talk, behind a bare eye, time or doubt, or in a piece that goes on mid-sentence (it starts with a small letter)
+// refer to cornea"), in a visit dictated eye by eye, in a correction, a condition or talk, behind a bare eye, time or doubt, or in a piece that goes on mid-sentence
 const HEAD = /(^|[.;?!] |, )(assessment|impression|plan)[,.:](?: (?!(?:and|or|assessment|impression|plan|risks?|benefits?|options|alternatives|through)\b)|$)/gi;
-const ONE_EYE = /\b(?:O[DS]|right|left)\b/i, ANY = /\b(?:O[DSU]|right|left|both)\b/i, BOTH = /\b(?:OU|both)\b/i, TALK = new RegExp("\\b(?:if|depending|pending|awaiting|waiting|wait|sorry|actually|correct\\w*|scratch|strike|i mean|meant|make (?:that|it)|rather|instead|mistake|oops|excuse me|low vision|unless|when|whether|until|once|should|were the"
+const ANY = /\b(?:O[DSU]|right(?! (?:away|now|after|before|at|then)\b)|left(?! (?:over|off|open)\b)|both(?= (?:eyes?|sides?|lids?|upper|lower)\b))\b/i, TALK = new RegExp("\\b(?:if|depending|pending|awaiting|waiting|wait|sorry|actually|correct\\w*|scratch|strike|i mean|meant|make (?:that|it)|rather|instead|mistake|oops|excuse me|low vision|unless|when|whether|until|once|should|were the"
   + "|as (?:long|soon) as|assuming|provided|in case|in the event|with any|only with|per|discuss\\w*|review\\w*|explain\\w*|went over|go over|talk\\w*|agree\\w*|options|risks|refer\\w*|outside|says|said|wrote|told|insurance|dr|\\w+'s|records?|report|chart|copied)\\b"
   + "|, (?:no|not|but|except|only)$|\\b(?:last|previous|prior|old|earlier|next|following) (?:visit|note|exam|time|year|month|week)\\b", "i");
 const OWN = /^[^,]*(?:, (?:the )?(?:O[DSU]|(?:right|left|both) eyes?)(?=,|$))?/i;   // "wet macular degeneration, left eye"; not ", left eye normal"
 const EXAM = /\b(?:assessment|impression|eyes?|O[DSU]|AC|IOL|OCT|lids?|conjunctiva|corneas?|chambers?|angles?|iris|lens(?:es)?|vitreous|maculas?|nerves?|discs?|cups?|vessels|periphery|retinas?|pressures?)\b/i;
 const LOOSE = /(?:^|, )(?:(?:in|at|on|by|for|from|after|before|next|then|now)\b[^,]*|(?:the )?(?:O[DS]|right|left)(?: eye)?|(?:family |past )?history|rule out|possibl[ey]|probabl[ey]|suspect\w*|previously|yesterday)$|^(?:both eyes|OU)$/i;
 const BY_EYE = /(?:^|[.;,] )(?:(?:for|in|on|and|now|then) )*(?:the )?(?:O[DS]|(?:right|left) eye),? (?:assessment|impression|plan)[,.:]|\b(assessment|impression|plan)[,.:] .*\b\1[,.:](?= |$)/i;
-const heads = (text: string) => BY_EYE.test(text) ? text : text.replace(HEAD, (all, before: string, h: string, at: number) => {
+const heads = (text: string, goesOn = false) => BY_EYE.test(text) ? text : text.replace(HEAD, (all, before: string, h: string, at: number) => {
   const said = text.slice(0, at).replace(/\b(Dr|Mr|Mrs|Ms|vs)\./g, "$1 "), from = said.search(/[^.;?!]*(?:\.\d[^.;?!]*)*$/), sentence = said.slice(from).trim();
   if (before === ", ") {
     const next = text.slice(at + all.length).split(/[.;?!](?!\d)|\b(?:assessment|impression|plan)[,.:]/i)[0].match(OWN)![0];
-    // whose eye is it? An eye named in front must be named again with what follows, or it stays one sentence. Only a heading that ends the passage behind an exam of both eyes needs none
-    const lost = ONE_EYE.test(sentence) && !ANY.test(next) && !(BOTH.test(sentence) && !next);
-    if (!EXAM.test(said) || lost || (!from && /^[a-z]/.test(text)) || TALK.test(sentence) || LOOSE.test(sentence) || /(?:assessment|impression|plan)$/i.test(sentence)) return all;
+    // whose eye is it? An eye named in front must be named again with what follows, or it stays one sentence. (Heard as "..., plan. Lid scrubs" the cut is there already.)
+    const lost = !/\.\s*$/.test(all) && ANY.test(sentence) && !ANY.test(next);
+    if (!EXAM.test(said) || lost || (!from && (goesOn || /^[a-z]/.test(text))) || TALK.test(sentence) || LOOSE.test(sentence) || /(?:assessment|impression|plan)$/i.test(sentence)) return all;
   } else if (!before && /^[a-z]/.test(h)) return all;
   return `${before ? ". " : ""}${big(h)}: `;
 }).trimEnd();
 
 const again = (t: string, rule: (t: string) => string): string => { const next = rule(t); return next === t ? t : again(next, rule); };   // one tidied cup or heading shows the next
 
-export const RULES: [string, (t: string) => string][] = [
+export const RULES: [string, (t: string, goesOn?: boolean) => string][] = [
   ["eyes", (t) => t.replace(SPELT, "O$1").replace(GLUED, (_, part, eye) => `${part} ${eye.toUpperCase()}`).replace(SHORT, "$1 $2").replace(TIED, (_, eye) => `${eye.toUpperCase()} `)],
   ["dot", (t) => t.replace(DOSE, (_, a, b) => `${a ?? b} 0.`).replace(CUP_DOT, " 0.").replace(DOT, "0.")],
   ["cup", (t) => again(t, (x) => x.replace(CUP, (_, before, gap, n) => `${before}${gap === "-" ? " " : gap}0.${num(n)}`))],
-  ["head", (t) => again(t, heads)],
+  ["head", (t, goesOn) => again(t, (x) => heads(x, goesOn))],
 ];
-/** One new passage of dictation, tidied. */
-export const tidy = (text: string): string => RULES.reduce((t, [, rule]) => rule(t), text);
+/** One new passage of dictation, tidied. `goesOn`: the passage before it did not end its sentence, so an eye named there may still count here. */
+export const tidy = (text: string, goesOn = false): string => RULES.reduce((t, [, rule]) => rule(t, goesOn), text);
