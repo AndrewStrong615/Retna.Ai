@@ -404,26 +404,25 @@ class Demographics(BaseModel):
 
 
 class PatientIn(Demographics):
-    first_name: str = Field(min_length=1)
-    last_name: str = Field(min_length=1)
+    first_name: required_text(1, 100)
+    last_name: required_text(1, 100)
     dob: dt.date
 
 
 @app.post("/patients", status_code=201, dependencies=[Depends(auth.require_role(*FRONT))])
 def create_patient(body: PatientIn, confirm_new: bool = False, conn=conn_for):
-    """Register. Same last name + date of birth already on file -> 409 with the possible matches,
-    so the front desk picks the existing chart instead of making a duplicate (confirm_new=true overrides)."""
+    """Register. Charts that can already be this person (patients.near) -> 409 with them and why, so the front desk uses
+    the chart on file, with its allergies, instead of making a second one (confirm_new=true: a different person)."""
+    patients_mod.one_at_a_time(conn)
+    patients_mod.born(conn, body.dob)
     if not confirm_new:
-        same = conn.execute("SELECT patient_id, first_name, last_name, dob, language, needs_interpreter FROM patients "
-                            "WHERE lower(last_name) = lower(%s) AND dob = %s", (body.last_name, body.dob)).fetchall()
+        same = patients_mod.near(conn, body.model_dump())
         if same:
-            audit.read(conn, "patients", same, "patient_id")
-            raise HTTPException(409, {"possible_duplicates": [{**r, "patient_id": str(r["patient_id"]),
-                                                               "dob": str(r["dob"])} for r in same]})
+            raise HTTPException(409, {"possible_duplicates": patients_mod.as_json(same)})
     data = body.model_dump(exclude_none=True)
     cols = [sql.Identifier(k) for k in data]
-    return conn.execute(sql.SQL("INSERT INTO patients (clinic_id, {c}) VALUES (current_clinic(), {v}) RETURNING *").format(
-        c=sql.SQL(", ").join(cols), v=sql.SQL(", ").join(sql.Placeholder(k) for k in data)), data).fetchone()
+    return patients_mod.shown(conn.execute(sql.SQL("INSERT INTO patients (clinic_id, {c}) VALUES (current_clinic(), {v}) RETURNING *").format(
+        c=sql.SQL(", ").join(cols), v=sql.SQL(", ").join(sql.Placeholder(k) for k in data)), data).fetchone())
 
 
 @app.patch("/patients/{patient_id}", dependencies=[Depends(auth.require_role(*FRONT))])
@@ -436,7 +435,7 @@ def update_patient(patient_id: UUID, body: Demographics, conn=conn_for):
         {**data, "pid": patient_id}).fetchone()
     if not p:
         raise HTTPException(404, "patient not found")
-    return p
+    return patients_mod.shown(p)
 
 
 class Search(BaseModel):
@@ -446,17 +445,9 @@ class Search(BaseModel):
 
 @app.post("/patients/search", dependencies=[Depends(auth.require_role(*FRONT, "biller"))])
 def search_patients(body: Search, conn=conn_for):
-    """Search by last name, 'last, first', or date of birth (YYYY-MM-DD). A POST: the name travels in the body, because
-    every server on the way writes the address of a request into its log."""
-    q = body.q.strip()
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", q):
-        rows = conn.execute("SELECT * FROM patients WHERE dob = %s ORDER BY last_name LIMIT 100", (q,)).fetchall()
-    else:
-        last, _, first = (re.sub(r"([\\%_])", r"\\\1", x.strip().lower()) for x in q.partition(","))
-        rows = conn.execute("SELECT * FROM patients WHERE clinic_id = current_clinic() AND lower(last_name) LIKE %s || '%%' "
-                            "AND lower(first_name) LIKE %s || '%%' ORDER BY last_name, first_name LIMIT 100",
-                            (last, first)).fetchall()
-    return audit.read(conn, "patients", rows, "patient_id")
+    """Any part of a name in any order, a birthday (01/22/1960) or a phone number (patients.search). A POST: the name
+    travels in the body, because every server on the way writes the address of a request into its log."""
+    return audit.read(conn, "patients", patients_mod.search(conn, body.q), "patient_id")
 
 
 # What each role may see of a chart (minimum necessary). Clinical roles: everything.
@@ -474,6 +465,7 @@ def get_patient(patient_id: UUID, user=Depends(auth.require_role(*FRONT, "biller
     if not p:
         raise HTTPException(404, "patient not found")   # also what another clinic's id gives
     audit.read(conn, "patients", [p], "patient_id")
+    patients_mod.shown(p)["corrections"] = patients_mod.corrections(conn, patient_id)
     p["today"] = db.today(conn)   # the clinic's day: what the chart counts "weeks ago" and "overdue" from
     if allowed is not None:   # non-clinical role: only its sections are queried (so only those reads are logged)
         full = _chart(conn, patient_id, user["role"])
@@ -992,7 +984,7 @@ class Dictation(BaseModel):
 def _own_open_encounter(conn, encounter_id, user, lock=True, or_gone=False):
     # lock: the encounter row is taken FOR UPDATE first, the same order as physician_drafts.py, so process, sign and
     # working-draft saves of one visit are serialized (a second signer, or a late save, then sees 'signed').
-    e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob FROM encounters e "
+    e = conn.execute(f"SELECT e.*, {deid.NAMES}, p.dob FROM encounters e "
                      "JOIN patients p USING (patient_id, clinic_id) WHERE encounter_id = %s"
                      + (" FOR UPDATE OF e" if lock else ""), (encounter_id,)).fetchone()
     if not e:
@@ -1873,10 +1865,11 @@ def create_appointment(body: AppointmentIn, confirm_second: bool = False, user=D
             audit.read(conn, "appointments", same, "appointment_id")
             raise HTTPException(409, {"message": "This patient already has an appointment that day.", "already_booked": [
                 {**r, "appointment_id": str(r["appointment_id"]), "starts_at": r["starts_at"].isoformat()} for r in same]})
-    return conn.execute(
+    a = conn.execute(
         "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason) "
         "VALUES (current_clinic(), %s, %s, %s, %s) RETURNING *",
         (body.patient_id, _provider(conn, user, body.provider_id), body.starts_at, body.reason)).fetchone()
+    return {**a, "also_then": patients_mod.also_then(conn, a)}
 
 
 class MoveIn(BaseModel):
@@ -1904,7 +1897,7 @@ def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.requi
                      (body.starts_at, _provider(conn, user, body.provider_id or a["provider_id"]), appointment_id)).fetchone()
     if a["other_day"] and m["recall_id"]:   # what the doctors were asked about the old day is over; is the new one too late?
         _late_booking_over(conn, user, m["recall_id"])
-    return {**m, "late": bool(a["other_day"]) and _booked_late(conn, user, m)}
+    return {**m, "late": bool(a["other_day"]) and _booked_late(conn, user, m), "also_then": patients_mod.also_then(conn, m)}
 
 
 @app.get("/appointments", dependencies=[Depends(auth.require_role(*FRONT))])
@@ -1914,7 +1907,8 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, conn
     doctor has to finish it). 12 hours old, so no time zone calls today past."""
     rows = conn.execute(
         "SELECT a.*, a.starts_at::date - current_date AS days_away, "   # the clinic's day, not the browser's
-        "p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, el.active AS insurance_active, el.copay, "
+        "p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, (SELECT full_name FROM users u WHERE u.user_id = a.provider_id) AS provider, "
+        "el.active AS insurance_active, el.copay, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
         "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id) AS note_started "
         "FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
@@ -2198,7 +2192,7 @@ def schedule_recall(recall_id: UUID, body: ScheduleRecall, user=Depends(auth.req
     a = conn.execute("INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, recall_id) "
                      "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
                      (r["patient_id"], _provider(conn, user, pid), body.starts_at, r["reason"], recall_id)).fetchone()
-    return {**a, "late": _booked_late(conn, user, a)}
+    return {**a, "late": _booked_late(conn, user, a), "also_then": patients_mod.also_then(conn, a)}
 
 
 LATE = "Return visit booked late (wanted "   # + the due date: tells two returns of one plan apart
@@ -2347,6 +2341,7 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
 
 # Imaging Center (Phase 2A): its routes live in app/imaging.py, which registers them on `app` and uses conn_for above.
 from . import imaging  # noqa: E402,F401
+from . import patients as patients_mod  # noqa: E402   # Finding a patient, near matches, corrections (migration 040): POST /patients/{id}/correct
 from . import treatment_routes  # noqa: E402,F401   # Injections and lasers given, per eye (migration 038)
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent

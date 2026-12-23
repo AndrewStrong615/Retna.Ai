@@ -25,6 +25,7 @@ POLICY = {
     ("GET", "/providers"): FRONT,
     ("POST", "/patients"): FRONT,
     ("PATCH", "/patients/{patient_id}"): FRONT,
+    ("POST", "/patients/{patient_id}/correct"): FRONT,                    # test_patients
     ("POST", "/patients/search"): FRONT | {"biller"},
     ("GET", "/patients/{patient_id}"): FRONT | {"biller"},
     ("POST", "/patients/{patient_id}/allergies"): FRONT,

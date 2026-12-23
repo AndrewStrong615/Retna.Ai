@@ -46,13 +46,19 @@ def dob_forms(dob) -> set[str]:
     return forms
 
 
+# A patient's names for mask(), one per line: the one on the chart and those it had before a correction (a maiden name is still said, and an
+# earlier dictation holds the misspelled one). In place of "p.first_name, p.last_name" in a query on patients p.
+NAMES = ", ".join(f"concat_ws(E'\\n', p.{n}, (SELECT string_agg(DISTINCT c.{n}, E'\\n') FROM patient_corrections c WHERE c.patient_id = p.patient_id)) AS {n}"
+                  for n in ("first_name", "last_name"))
+
+
 def mask(text: str, first_name: str = "", last_name: str = "", dob=None) -> str:
     out = text
     for pat, tag in PATTERNS[:2]:  # e-mails/URLs first, before a name inside them is masked
         out = re.sub(pat, tag, out, flags=re.IGNORECASE)
-    for name, tag in ((first_name, "[PATIENT]"), (last_name, "[PATIENT]")):
-        if name and len(name) > 1:
-            out = re.sub(rf"\b{re.escape(name)}\b", tag, out, flags=re.IGNORECASE)
+    for name in (*first_name.split("\n"), *last_name.split("\n")):
+        if len(name) > 1:
+            out = re.sub(rf"\b{re.escape(name)}\b", "[PATIENT]", out, flags=re.IGNORECASE)
     if dob:  # the exact DOB in the ways it is said or typed
         for form in dob_forms(dob):
             out = re.sub(r"\b" + re.escape(form) + r"\b", "[DOB]", out, flags=re.IGNORECASE)

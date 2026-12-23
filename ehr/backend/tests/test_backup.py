@@ -202,7 +202,7 @@ def test_damaged_images_do_not_keep_the_records_back(clinic, empty, name, change
 
 def test_a_database_file_of_another_copy_is_noticed(clinic, empty):
     one, _ = copy(clinic, "one")
-    run(clinic["owner"], "UPDATE patients SET last_name = 'Renamed' WHERE first_name = 'Ben'")
+    run(clinic["owner"], "SET app.correction_reason = 'test'; UPDATE patients SET last_name = 'Renamed' WHERE first_name = 'Ben'")
     two, _ = copy(clinic, "two")
     (one / "database.age").write_bytes((two / "database.age").read_bytes())
     with pytest.raises(backup.BackupError, match="does not belong"):
@@ -219,7 +219,7 @@ def test_a_database_in_use_is_never_overwritten(clinic):
 
 
 @pytest.mark.parametrize("change, seen", [
-    ("UPDATE patients SET dob = dob + 1 WHERE first_name = 'Cleo'", "table patients: the rows differ"),
+    ("SET app.correction_reason = 'test'; UPDATE patients SET dob = dob + 1 WHERE first_name = 'Cleo'", "table patients: the rows differ"),
     ("DELETE FROM chart_reviews; DELETE FROM patients WHERE first_name = 'Eve'", "rows instead of"),
     ("ALTER TABLE notes DISABLE ROW LEVEL SECURITY", "row security missing"),
     ("DROP POLICY tenant ON tasks", "policies missing"),
