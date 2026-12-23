@@ -380,7 +380,7 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     await page.getByTestId('scans-done').waitFor();
     check(await page.getByTestId('scan-text').count() === 0, 'late read recorded once; no second read is offered');
     await page.goto(`${WEB}/tasks`);
-    await page.getByRole('heading', { name: 'Tasks' }).waitFor();
+    await page.getByRole('heading', { name: 'Tasks', exact: true }).waitFor();
     await page.waitForLoadState('networkidle');
     check(await left.count() === 0, 'a read image of a signed visit leaves the list');
     await page.goto(`${WEB}/patient?id=${A.patient_id}`);
