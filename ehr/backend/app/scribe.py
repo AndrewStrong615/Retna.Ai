@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, said_findings, scribe_review, spoken_headings
+from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, redness, said_findings, scribe_review, spoken_headings
 
 PROMPT_VERSION = "scribe-prompt 2026-12-22.1"   # stored with every draft; bump when PROMPT changes
 
@@ -25,7 +25,7 @@ RULES:
 1. OD = Right Eye, OS = Left Eye, OU = Both Eyes. Map findings to the correct lateral fields.
 2. If a specific anatomical structure is not mentioned, return null. Do not hallucinate normal findings. One sentence for many structures ("slit lamp exam normal both eyes except ...") names none of them: leave them null, the software fills them in. File every exception it names under its own structure and eye.
 3. Billing - Visit Code: suggest the E/M (992xx) or Eye Code (920xx) that the documented elements support. Never choose a code because it pays more; the clinic's coding rules re-check it in code.
-4. Billing - Procedures: Extract any minor procedures (e.g., Intravitreal injections 67028, lasers). You MUST append the correct -RT or -LT modifier based on the dictation.
+4. Billing - Procedures: Extract any minor procedures (e.g., Intravitreal injections 67028, lasers). You MUST append the correct -RT or -LT modifier based on the dictation. "Injection" or "injected" said of the conjunctiva or sclera, or with a grade ("3 plus injection"), is redness of the eye: an exam finding, never 67028.
 5. Billing - Diagnostics: Extract any imaging mentioned (e.g., OCT Retina 92134, Fundus Photo 92250) and flag mutually exclusive NCCI edits.
 
 6. Evidence: for every finding you fill in, add an evidence item with the field name and the EXACT words from the dictation that support it. No quote, no finding.
@@ -420,6 +420,17 @@ ORDER = re.compile(r"\b(?:order|schedule|get|obtain|refer)\b", re.IGNORECASE)
 FOLLOW = re.compile(r"\b(?:return|follow[- ]?up|rtc|recheck|see (?:her|him|them|back))\b", re.IGNORECASE)
 
 
+_NOT_GIVEN = re.compile(r"\b(?:refus\w*|declin\w*|stopped|deferred|cancel\w*|hold off|on hold|denied|last (?:year|month|week|visit)|previous|ago|history|status post|s/p|if|recommend\w*|consider\w*|needs?|due|here for|"
+                        r"every|prior auth\w*|order\w*|sample|elsewhere|did not help|respond\w*|failed|improved|resolved after|on (?:eylea|avastin|lucentis|vabysmo)|after (?:her|his|the|their) last|after \w+ injections|(?:from|near the|at the) intravitreal|(?:mon|tues|wednes|thurs|fri|satur|sun)day|in (?:january|february|march|april|may|june|july|august|september|october|november|december)|gets|return \w+ for|tomorrow|to be (?:given|injected|done)|on \d+/\d+|post\W+(?:\w+\W+)?(?:injection|eylea|avastin|lucentis|vabysmo)|lids?)\b", re.IGNORECASE)
+
+
+def _needle_side(sent: str, side: str | None) -> str | None:
+    """The eye named with the treatment. Beside a red eye ("OD 3 plus injection, Avastin given") the eye of the redness is not taken for it."""
+    pieces = [sent[a:b] for a, b in scribe_review.clauses(sent)]
+    named = [m.group(1).upper() for p in pieces if redness.needle(p) and (m := re.search(r"\b(OD|OS|OU)\b", redness.without(p), re.IGNORECASE))]
+    return named[0] if named else side if redness.without(sent) == sent else None
+
+
 def _mock(text):
     """Keyword parser: '<structure> <OD|OS|OU> <finding>.' per sentence. Demo only."""
     exam, procs, diags, dx, ev, meds, orders, follow = {}, [], [], [], [], [], [], None
@@ -454,7 +465,7 @@ def _mock(text):
             kind = "referral" if re.search(r"\brefer", low) else "imaging" if re.search(r"oct|photo|field|topograph", low) else "test"
             orders.append(Order(kind=kind, title=s, eye=side or "NA"))
             continue
-        if re.search(r"inject|avastin|eylea|lucentis|vabysmo", low) and side:
+        if redness.into_the_eye(s) and not _NOT_GIVEN.search(s) and (side := _needle_side(s, side)):          # not "conjunctiva OD 3 plus injection": that is a red eye
             shot = Code(code="67028", description="Intravitreal injection", modifiers=[{"OD": "RT", "OS": "LT", "OU": "50"}[side]])
             if shot not in procs:
                 procs.append(shot)
@@ -475,6 +486,8 @@ def _mock(text):
             continue
         for key, pat in SYNONYMS.items():
             if side and re.search(rf"\b(?:{pat})", low):
+                if re.search(r"\binj", low) and (key != "conjunctiva" or len({m.lower() for m in re.findall(r"\b(?:OD|OS|OU|right|left|both)\b", s, re.IGNORECASE)}) > 1):
+                    break          # "conjunctiva quiet OD, 2+ injection OS": not all of it in the first eye; asked about instead
                 finding = re.sub(r"\b(?:OD|OS|OU)\b", "", s, flags=re.IGNORECASE)
                 finding = re.sub(rf"^\s*(?:{pat})\b", "", finding, flags=re.IGNORECASE)  # leading label only
                 finding = re.sub(r"\s+", " ", finding).strip(" ,:-") or "mentioned"

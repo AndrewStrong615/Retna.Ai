@@ -19,6 +19,7 @@ changes") are held back too; that costs the physician a look, not a false chart 
 """
 import re
 
+from .. import redness
 from . import lexicon as L
 from . import safety as S
 
@@ -112,7 +113,7 @@ def check(u_text: str, a: int, b: int, p) -> tuple[dict, list[str]]:
     elif cat == "procedure":
         # the value is a canonical name ("intravitreal injection (Eylea)"): the words must name that kind of procedure
         # and any drug in the value
-        kinds = [n for n, r in L.PROC_RE if r.search(ctx)]
+        kinds = [n for n, r in L.PROC_RE if r.search(redness.without(ctx))]      # redness of the eye names no injection
         named = [n for n in kinds if n.lower() in (p.value or "").lower() or n.split()[-1].lower() in (p.value or "").lower()]
         if not named:
             reasons.append("procedure not named in the words")

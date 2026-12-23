@@ -20,7 +20,7 @@ Not seen: a reason, a surgeon's name or "with contrast" that changed; an equal t
 import datetime as dt
 import re
 
-from . import scribe_review as sr
+from . import redness, scribe_review as sr
 
 I = re.I
 CODE = "order_detail"
@@ -340,7 +340,7 @@ def code_issues(billing, transcript: str, found: list[dict]) -> list[dict]:
                 elif not scans and not any(PART["92133"].search(t) and re.search(r"\brnfl\b", t, I) for t in text):
                     add("unsupported", "code_mismatch", f"{c.code} is {what}; no OCT was dictated")
                 continue
-            mine = [t for t in text if re.search(rf"(?<!\w)(?:{rx})(?!\w)", sr.RED_EYE.sub(" ", t), I)]
+            mine = [t for t in text if re.search(rf"(?<!\w)(?:{rx})(?!\w)", redness.without(t), I)]
             if not mine:
                 if (field, "not_in_dictation") in asked:
                     continue
