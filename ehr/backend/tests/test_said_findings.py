@@ -192,6 +192,12 @@ def test_the_eye_named_before_holds_until_the_next_one():
     ("Right eye cornea has a scar chamber is quiet left eye cornea clear chamber quiet.",
      {"cornea_od": "scar", "anterior_chamber_od": "quiet", "cornea_os": "clear", "anterior_chamber_os": "quiet"}),
     ("Dilated: vitreous clear, macula flat OU.", both(vitreous="clear", macula="flat")),
+    ("Right disc pink and a pale left disc.", {"optic_nerve_od": "pink", "optic_nerve_os": "pale"}),
+    ("Left eye macula with a hole vitreous with a hemorrhage.", {"macula_os": "hole", "vitreous_os": "hemorrhage"}),
+    ("Right eye chamber 2+ cell and flare lens clear left eye chamber quiet lens clear.",
+     {"anterior_chamber_od": "2+ cell and flare", "lens_od": "clear", "anterior_chamber_os": "quiet", "lens_os": "clear"}),
+    ("Fundus exam right eye: macula hole.", {"macula_od": "hole"}),
+    ("Right eye. Macula hole. Left eye. Macula flat.", {"macula_od": "hole", "macula_os": "flat"}),
 ])
 def test_words_in_front_of_their_structure(text, want):
     assert filled(text)[1] == want
@@ -203,11 +209,14 @@ def test_words_in_front_of_their_structure(text, want):
     "C/D of 0.4 and flat macula both eyes.", "Cornea clear with deep and quiet chamber OU.", "Lens 2+ NS and 0.4 cup OS.",
     "Chamber deep with trace vitreous cell OD.", "Left eye has a scar and an implant.", "Left eye has a nevus and a clear lens.",
     "Nerve 0.4 and drusen OS.", "Vessels normal and drusen OS.", "Left eye has a scar lens clear.", "Right and left upper lid ptosis.",
+    "Disc pink swollen macula vessels normal OD.", "Right eye: disc pink swollen macula vessels normal.",      # was macula "normal"
+    "Left eye cornea clear white lens vitreous clear.", "Vitreous clear swollen nerve vessels normal OS.", "Cornea clear with cloudy lens and macula flat OD.",
+    "Macula flat inferior retinal detachment OS.", "Vessels normal detached retina OS.", "Left eye has an open angle and a flat iris.",
     "Trace corneal edema right eye after cataract surgery.", "Right upper and left lower lid chalazia.",
 ])
 def test_asked_when_it_is_open_which_structure_the_words_belong_to(text):
     d, got = filled(text)
-    assert not got and question(d, text)
+    assert not got and [i for i in scribe.review(d, text, {}) if "is not in the draft" in i.message]
 
 
 @pytest.mark.parametrize("text,field", [
@@ -221,9 +230,24 @@ def test_an_abbreviation_is_a_finding(text, field):
     assert question(d, text)
 
 
-def test_the_same_in_the_other_eye():
-    d, got = filled("Lens 2+ NS OD. Same OS.")
-    assert got == {"lens_od": "2+ NS"} and question(d, "Lens 2+ NS OD. Same OS.")
+@pytest.mark.parametrize("text,right,missing", [
+    ("Lens 2+ NS OD. Same OS.", {"lens_od": "2+ NS"}, 1), ("Lens 2+ NS OD. The left one too.", {"lens_od": "2+ NS"}, 1),
+    ("Macula drusen OD. Same in both eyes.", {"macula_od": "drusen"}, 1), ("Macula drusen OD. Same finding in the fellow eye.", {"macula_od": "drusen"}, 1),
+    ("Right eye: Macula hole. Periphery lattice. Left eye: same.", {"macula_od": "hole", "periphery_od": "lattice"}, 2),
+    ("Right eye: lens 2+ NS. Left eye: same except posterior subcapsular cataract.", {"lens_od": "2+ NS"}, 2),
+])
+def test_the_same_in_the_other_eye(text, right, missing):
+    d, got = filled(text)
+    assert got == right and len(said_findings.quoted(question(d, text)[0].message)) == missing
+
+
+@pytest.mark.parametrize("text", ["Macula flat OD. Same drops OS.", "Angles open. VH 4 OU.", "Macula flat OD. Same OCT as last time OS."])
+def test_what_is_no_finding_of_the_other_eye(text):
+    assert not question(filled(text)[0], text)
+
+
+def test_a_finding_in_front_of_a_test_that_was_done():
+    assert question(empty(), "CME OS, OCT done.") and not question(empty(), "OCT macula: CME OS.")
 
 
 @pytest.mark.parametrize("text", [
@@ -278,7 +302,7 @@ def test_an_exam_the_provider_left_empty_is_filled_with_nothing_extra(name):
 
 
 def test_long_and_odd_input_is_quick():
-    for text in ["cornea clear " * 3000, "Cornea clear both eyes. " * 1500, "and " * 8000, "2+ cell, " * 2500, "Lens " + " " * 20000 + "x", "cornea clear lens clear " * 1500, "x" * 30000, "no scar " * 4000,
+    for text in ["cornea clear " * 3000, "Cornea clear both eyes. " * 1500, "and " * 8000, "2+ cell, " * 2500, "Lens " + " " * 20000 + "x", "cornea clear lens clear " * 1500, "x" * 30000, "no scar " * 4000, "All the same OS. Lens 2+ NS OD. " * 600,
                  "".join(f"Vitreous {i}+ cell right eye. Chamber {i}+ cell right eye. " for i in range(600))]:
         t = time.time()
         said_findings.read(text)
