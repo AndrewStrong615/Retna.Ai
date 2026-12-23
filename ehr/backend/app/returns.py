@@ -96,6 +96,10 @@ _ELSEWHERE = re.compile(r"\b(?:blood pressure|surgery appointment|(?:family|prim
 _NOT_FROM_TODAY = re.compile(r"\s*(?:after|post(?!-?op)|before|prior|since|following|history|supply|old|of\b|or (?!so\b|sooner\b|earlier\b))", re.IGNORECASE)
 _WANTED = re.compile(r"\b(?:in|at|within|schedule|book|arrange|needs?|wants?|every)(?: (?:a|an|her|his|the|you|for))*\s*$", re.IGNORECASE)
 _IF = re.compile(r"\b(?:if|unless|sooner|in case|might|may|could)\b", re.IGNORECASE)
+# "Return tomorrow. Refer to cornea if not better in two days.": exactly these two sentences, at the very end of the plan. Looser rules dropped real
+# visits in three reviews in a row ("... in 4 weeks. Repeat OCT at that visit.", "refer to our clinic if ..."): do not widen it.
+_THEN_REFER = re.compile(r"(?:\A|(?<=\. ))(?:return|come back|rtc|follow up) (tomorrow|in " + _N_UNIT + r")\. refer to (?:a |the )?(?:cornea|retina|glaucoma|neuro-?ophthalmology|oculoplastics|uveitis)(?: specialist)?"
+                         r" if (?:it is |it's |still )?not (?:better|improv(?:ed|ing)|resolved|heal(?:ed|ing)) (?:in|within) (" + _N_UNIT + r")\s*\.?\s*\Z", re.IGNORECASE)
 _PER = {"d": 1, "w": 7, "m": 30, "y": 365}
 
 
@@ -169,9 +173,16 @@ def _named_visits(text: str | None, field: bool) -> list[int]:      # kept: a di
 
 def return_days(follow_up: str | None, plan: str | None) -> list[int]:
     """The visits to put on the front desk's list, in days from the visit, nearest first. The follow-up field decides; the plan counts only
-    when that field names no interval (the physician may have changed the field and left the plan's words)."""
-    day0 = dt.date(2000, 1, 1)
+    when that field names no interval (the physician may have changed the field and left the plan's words). "Return tomorrow. Refer to cornea if not
+    better in two days" is one visit: the days of that condition are left out when the return named right before it comes no later."""
     follow_up, plan = (settled(x) if x else x for x in (follow_up, plan))
+    if (m := _THEN_REFER.search(plan or "")) and (1 if m[1].lower() == "tomorrow" else _days(m[1][3:])) <= _days(m[2]) <= 7:
+        plan = plan[:m.end(1)]
+    return _booked(follow_up, plan)
+
+
+def _booked(follow_up: str | None, plan: str | None) -> list[int]:
+    day0 = dt.date(2000, 1, 1)
     said = f"{follow_up or ''}\n{plan or ''}"
     mine = recall_due(spoken_interval(follow_up), day0)
     if scribe_review.AS_NEEDED.fullmatch(follow_up or "") and not scribe_review.names_a_visit(plan or ""):      # "only if it comes back": the plan's "should clear in 2 weeks" is no visit; any other interval may be

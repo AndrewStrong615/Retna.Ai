@@ -23,7 +23,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, logsafe, med_list, problem_list, said_risks, scribe, scribe_review, signing, storage, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, logsafe, med_list, problem_list, said_risks, scan_orders, scribe, scribe_review, signing, storage, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text
@@ -1399,7 +1399,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         _task(conn, pid, encounter_id, "clinical", "Medication list: which medication does the plan stop?", None, "technician",
               detail="The plan: " + " ".join(f"\u201c{q}\u201d" for q in unclear) + " No line of the patient's list was recognised in it, and nobody said at signing. Ask the physician; "
                      "if one is stopped, press Stop on the chart. Close with the answer.")
-    for o in sorted(body.orders, key=lambda o: (o.kind, o.title)):   # sorted: two signings at once lock the same tasks in the same order
+    for o in sorted(body.orders, key=lambda o: scan_orders.lock_key(o.title, o.eye)):   # sorted: two signings (or an upload) at once lock the same tasks in the same order
         if wanted and o.kind != "referral" and letters.only_a_letter(o.title):   # the letter has its own task, or the physician took it off
             continue
         soon = order_due(o.title, body.findings.plan_text, dos)
@@ -1581,6 +1581,14 @@ def overlooked_after(t: dict) -> int:
 
 # The last day an ordered return visit (recall r, ordered in visit e) can wait: a quarter of its interval past the due date, at most 30 days.
 LATE_AFTER = "r.due_on + least(30, greatest(0, r.due_on - e.date_of_service) / 4)"
+# An appointment of recall r still to come, or a visit that began and is not signed (that one is on GET /encounters/unsigned).
+BOOKED = ("EXISTS (SELECT 1 FROM appointments a LEFT JOIN encounters v ON v.encounter_id = a.encounter_id WHERE a.recall_id = r.recall_id AND "
+          "(a.status = 'checked-in' AND v.status IN ('queued', 'in-progress') OR a.status = 'scheduled' AND a.starts_at::date >= current_date))")
+# The visit after the one that ordered task t is still to come: the patient has not been back, and the nearest return that visit ordered is booked or
+# can still be booked in time. Without such a return, or once it was closed without a visit, nothing says when the next visit is: asked about like any other.
+VISIT_AHEAD = (f"(NOT EXISTS (SELECT 1 FROM encounters e JOIN encounters o ON o.encounter_id = t.encounter_id WHERE e.patient_id = t.patient_id AND e.date_of_service > o.date_of_service "
+               f"AND e.date_of_service < current_date AND e.status <> 'cancelled' AND NOT {PATIENT_LEFT}) AND coalesce((SELECT r.status <> 'closed' AND (r.status = 'scheduled' AND {BOOKED} OR {LATE_AFTER} >= current_date) "
+               "FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) WHERE r.encounter_id = t.encounter_id AND r.status <> 'done' ORDER BY r.due_on LIMIT 1), false))")
 
 
 @app.get("/tasks/overlooked", dependencies=[Depends(auth.require_role("provider"))])
@@ -1588,14 +1596,15 @@ def overlooked(conn=conn_for):
     """What the staff still have open past its time. Physicians hear of an order, referral or prescription that is put on hold or not
     done (task_done), but nothing would tell them that nobody touched it. Derived, no task rows: an item leaves the list as soon as the
     staff close it or choose a new date. The return visits a signed plan ordered are on it too (kind 'recall') once nobody booked them for
-    a quarter of the interval past the due date (at most 30 days); one wanted within 3 days counts as urgent, like an order."""
+    a quarter of the interval past the due date (at most 30 days); one wanted within 3 days counts as urgent, like an order. An order "at next
+    visit" is late once that visit has passed, or once nobody can be sure that it will come (VISIT_AHEAD)."""
     today = db.today(conn)
     rows = [t for t in conn.execute(
         "SELECT t.task_id, t.patient_id, t.kind, t.title, t.eye, t.role, t.urgent, t.due_on, t.created_at, t.detail, p.first_name, p.last_name, p.language, p.needs_interpreter, "
-        "coalesce(t.due_on, t.created_at::date) AS since FROM tasks t JOIN patients p USING (patient_id, clinic_id) "
+        f"coalesce(t.due_on, t.created_at::date) AS since, CASE WHEN t.kind = 'order' AND NOT t.urgent AND t.due_on IS NULL THEN {VISIT_AHEAD} END AS visit_ahead FROM tasks t JOIN patients p USING (patient_id, clinic_id) "
         "WHERE t.status = 'open' AND t.role <> 'provider' AND t.kind IN ('order', 'referral', 'rx', 'clinical', 'letter') AND coalesce(t.due_on, t.created_at::date) < current_date "
-        "ORDER BY t.urgent DESC, since, t.created_at").fetchall() if (today - t["since"]).days > overlooked_after(t)]
-    # booked = an appointment still to come, or a visit that began and is not signed (that one is on GET /encounters/unsigned).
+        "ORDER BY t.urgent DESC, since, t.created_at").fetchall() if (today - t["since"]).days > overlooked_after(t)
+        and not (t.pop("visit_ahead") and scan_orders.at_next_visit(t["title"]))]
     # An appointment the patient has for something else does not count, but the physician sees its date.
     recalls = conn.execute(
         "SELECT r.recall_id, r.patient_id, 'recall' AS kind, 'Return visit not booked: ' || coalesce(r.reason, 'follow-up') AS title, NULL AS eye, "
@@ -1604,8 +1613,7 @@ def overlooked(conn=conn_for):
         "AND a.status = 'scheduled' AND a.starts_at::date >= current_date HAVING count(*) > 0)) AS detail, p.first_name, p.last_name, p.language, p.needs_interpreter, "
         "r.due_on AS since FROM recalls r JOIN encounters e USING (encounter_id, clinic_id) JOIN patients p ON p.patient_id = r.patient_id "
         f"WHERE {LATE_AFTER} < current_date "
-        "AND (r.status = 'due' OR r.status = 'scheduled' AND NOT EXISTS (SELECT 1 FROM appointments a LEFT JOIN encounters v ON v.encounter_id = a.encounter_id "
-        "WHERE a.recall_id = r.recall_id AND (a.status = 'checked-in' AND v.status IN ('queued', 'in-progress') OR a.status = 'scheduled' AND a.starts_at::date >= current_date)))").fetchall()
+        f"AND (r.status = 'due' OR r.status = 'scheduled' AND NOT {BOOKED})").fetchall()
     audit.read(conn, "patients", rows + recalls, "patient_id")
     audit.read(conn, "recalls", recalls, "recall_id")
     audit.read(conn, "tasks", rows, "task_id")

@@ -606,6 +606,11 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   (admin; Balances page). A write-off = a `patient_payments` row with kind AND method 'writeoff' (its void keeps the method), limits in the trigger; `received` is money
   only. It names the charge it forgives (`for_claim`) and stops counting when a correction replaces that claim. No insurer on the chart at signing = claim in 'review', approval refused; `POST /claims/{id}/bill-patient` closes it with `self_pay_amount`, only if no
   insurer decided any version (a failed one: `not_on_file`); worker and `/resubmit` refuse without an insurer (`claims.no_insurer`); `/correct`, or any insurer's late answer (`self_pay_stands`), ends the charge. `tests/test_writeoffs_self_pay.py`.
+  Tasks without false alarms (2026-12-23, no migration, `app/scan_orders.py`): an order for the "next visit" is not late while that visit is still to come (`main.VISIT_AHEAD`: the ordering visit's nearest
+  return is booked or not past `LATE_AFTER`, and nobody has seen the patient since); a return never booked, closed or missed makes it late like any other. Storing a scan closes the open order for the same test and
+  every eye it names (`settle`, in a savepoint: the image is never lost over it); taking the scan off opens it again. It closes only titles whose every word is known, never urgent ones, undated scans, 10-2 fields or an
+  order repeated since the scan (`_AGAIN`): when unsure the order stays open. The doctor's late list is one row per patient (`web/lib/late.ts`, also the sidebar's number). `returns._THEN_REFER`: "Return tomorrow. Refer to cornea if
+  not better in two days." at the end of a plan books tomorrow only. That exact pair and nothing looser: three reviews in a row found real visits lost to wider rules. `tests/test_scan_orders.py`, `web/e2e/late_unit.mjs`.
   Clinic-day handoffs (2026-12-22): an order or referral signed again (same kind, eye and title) while the first is still open is not
   a second task: the first stays with its age, so it still turns up as overlooked, gets "Ordered again on", its hold ends, and any new urgency counts (not when the title
   names a time, `_NAMES_A_TIME`, or a report is filed). Booking a follow-up
@@ -778,7 +783,8 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   letter that is mentioned while nobody was understood is a line too (key 'letter'); one to a school, DMV or insurer is a line without a button ('other letter': the visit note is not written to them). `only_a_letter` drops an order, so it
   may only say yes when nothing else can be in the title. An amendment can ask for a letter or take one back. In a
   correction nobody sees a line, so it leaves the letters alone only if EVERY word of it is an eye word (`_EYE_WORDS`, `_SMALL_WORDS`: "Glaucoma OD is severe, not moderate."). Two exact wordings are understood, as the whole correction and for a doctor who is
-  known: `_ONE_MORE` "Letter to PCP too.", `_NOT_THIS` "No letter to PCP.". Everything else HOLDS every letter of the visit: "Ask the physician first: ...". Eight reviews broke every list of ways to say "do not send it": never add a word that can be said of a letter or a person. The public demo has none. `tests/test_letters.py`, `ehr/web/e2e/letters_real.js`.
+  known: `_ONE_MORE` "Letter to PCP too.", `_NOT_THIS` "No letter to PCP.". Everything else HOLDS every letter of the visit: "Ask the physician first: ...". Eight reviews broke every list of ways to say "do not send it": never add a word that can be said of a letter or a person. A word that is also a recipient of this visit holds too ("Not retina."), and a
+  name counts as known only from the chart or the signed note, never from an earlier correction ("Letter to Dr. Kim cancelled." said twice). The public demo has none. `tests/test_letters.py`, `ehr/web/e2e/letters_real.js`.
   Withdrawn images (2026-12-22, migration 029): `/imaging/instances/{id}/remove` on a signed visit (provider only) sets `withdrawn`: final, no link serves it,
   file kept, note untouched, provider task; a read made on it goes out of date and is redone (or the study closed without a read) after signing.
   `released` (migration 030): a study whose last image is gone no longer holds its DICOM/accession numbers, so the file can be filed for the right patient.

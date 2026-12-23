@@ -40,7 +40,7 @@ from fastapi.responses import Response
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, config, db, dicom, imaging_cleanup, storage
+from . import audit, auth, config, db, dicom, imaging_cleanup, scan_orders, storage
 from .textcheck import required_text, trim
 from .main import app as router, conn_for   # routes are registered on the app itself (one route table)
 
@@ -520,7 +520,13 @@ def _finish(user, study_id, iid, replaces):
                 raise ReplacedMeanwhile()
             audit.event(conn, "UPDATE", "imaging_instances", replaces, {"replaced_by": str(iid)})
         conn.execute("UPDATE imaging_instances SET status = 'stored', updated_at = now() WHERE instance_id = %s", (iid,))
-        return studies(conn, "s.study_id = %s", (study_id,))[0]
+        s = studies(conn, "s.study_id = %s", (study_id,))[0]
+        try:
+            with conn.transaction():
+                scan_orders.settle(conn, s["patient_id"], user["sub"])
+        except psycopg.errors.DeadlockDetected:
+            pass   # the order stays open for a person; the image must not be lost over it
+        return s
 
 
 @router.post("/imaging/{study_id}/instances", status_code=201)
@@ -709,6 +715,8 @@ def remove(instance_id: UUID, body: RemoveIn, request: Request, user=Depends(aut
                          "' the report was removed from the chart, get it again: ', %s::text)) WHERE report_study_id = %s AND status = 'done' "
                          "AND NOT EXISTS (SELECT 1 FROM imaging_instances WHERE study_id = %s AND status = 'stored')",
                          (" ".join(body.reason.split()), i["study_id"], i["study_id"]))
+            pid = conn.execute("SELECT patient_id FROM imaging_studies WHERE study_id = %s", (i["study_id"],)).fetchone()["patient_id"]
+            scan_orders.settle(conn, pid, user["sub"])   # an order that this scan had closed opens again too
             jobs = [r["cleanup_id"] for r in conn.execute(
                 "SELECT cleanup_id FROM imaging_object_cleanup WHERE instance_id = %s", (instance_id,)).fetchall()]
             if not signed:
