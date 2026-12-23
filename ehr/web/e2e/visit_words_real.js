@@ -191,8 +191,10 @@ async function apiLogin(seeded) {
     leave = true; await page.waitForTimeout(1500);
     await page.clock.install(); await fresh(); await mic.click(); await page.waitForFunction(() => window.__micOn()); await page.evaluate(() => window.__ready()); await page.waitForTimeout(1500); await mic.click();
     check(await sign.isDisabled(), 'a speech engine that does not answer holds the signature');
-    await page.clock.fastForward(95000); await page.getByText(/Your last words may be missing/).waitFor(); await signable();
-    check(true, 'but not for ever: after 90 seconds the page says that words may be missing');
+    await page.clock.fastForward(95000); await page.getByText(/Your last words are missing: see below/).waitFor();
+    check(/words missing \d\d:\d\d:\d\d/.test(await box.inputValue()) && await sign.isDisabled(), 'but not for ever: after 90 seconds the page says which words are missing, and they are not signed over');
+    await page.getByTestId('heard-missing').getByRole('button', { name: 'Nothing missing' }).click(); await signable();
+    check(!/words missing/.test(await box.inputValue()), 'and one press answers it');
 
     // ---- a signature on its way: nothing can be said into a note that is already being signed
     if (isNew) {

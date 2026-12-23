@@ -41,7 +41,7 @@ async function apiLogin(seeded) {
 
 // One or two words of every sentence that was spoken; a word the model may hear wrongly is not one of them.
 const SAID = ['new problem with the left eye', 'missed any drops', 'lashes', 'clear', 'deep', 'sclerosis', 'inferior thinning', 'no dis', 'flat', 'normal', 'staining in the lower third', 'by the evening',
-  'open.angle', 'too high in the right eye', 'dry eye in the left', 'continue latanoprost', 'three times a day in the right eye', 'four times a day', 'six weeks', 'pressure check'];
+  'open.angle', 'too high in the right eye', 'dry eye in the left', 'continue,? latanoprost', 'three times a day in the right eye', 'four times a day', 'six weeks', 'pressure check'];
 
 (async () => {
   const desk = await apiLogin('frontdesk@demo.example'), prov = await apiLogin('provider@demo.example'), PROV = own('provider@demo.example');
@@ -67,7 +67,7 @@ const SAID = ['new problem with the left eye', 'missed any drops', 'lashes', 'cl
     check(gone.length <= 2, `every passage is in the dictation (not found word for word: ${gone.join(' | ') || 'none'})`);
     check(!/words missing/.test(text), 'and no gap is claimed where there is none');
     check(text.trim().split(/\s+/).length > 125 && text.trim().split(/\s+/).length < 175, 'nothing twice, nothing added');
-    check(/continue latanoprost at/i.test(text), 'the drug on this patient\'s chart has its right name');
+    check(/continue,? latanoprost at/i.test(text), 'the drug on this patient\'s chart has its right name');
     check(before.length > 300, 'most of it was written down while the physician was still speaking');
     check(wait < 20, 'the last words are there soon after Stop');
     check(!errs.length, 'no page error ' + errs.join('; '));

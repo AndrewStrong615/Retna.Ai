@@ -3,9 +3,9 @@
 import { readFileSync } from 'node:fs';
 import { cutAt, cutNow, faintLevel, FPS, FRAME, lastPause, levels, nobody, pauseAt, RATE, speechLevel, spoken } from '../lib/speech/cut.ts';
 import { align } from '../lib/speech/engine.ts';
-import { echoes, hear, keepsNumbers, loops } from '../lib/speech/hear.ts';
+import { echoes, hear, keepsWords, loops } from '../lib/speech/hear.ts';
 import { DRUGS, findNames, sound as key, alike } from '../lib/speech/names.ts';
-import { fill, mark, MISSING, placeOf, put, questions } from '../lib/speech/open.ts';
+import { fill, mark, MISSING, placeKey, placeOf, put, questions } from '../lib/speech/open.ts';
 import { wordList } from '../lib/speech/prompt.ts';
 let n = 0; const check = (ok, msg) => { if (!ok) { console.error('FAILED: ' + msg); process.exit(1); } n++; };
 const eq = (a, b, msg) => check(JSON.stringify(a) === JSON.stringify(b), `${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`);
@@ -56,7 +56,10 @@ for (const s of ['Thank you.', 'you', ' Thanks for watching!', '[BLANK_AUDIO]', 
 { const m = model(say('Lens', 0, 1)), h = await hear(m, ten, 'list', 0.01, false); eq([m.calls.length, h.lost.length], [1, 1], 'a preview is heard once and says what it misses'); }
 // Numbers: a few signs, many words. Never cut, never lost by hearing again
 { const t = say('Thickness from 290 to', 0, 3), m = model([...t, { text: ' 415', at: 3 }, ...say(' microns', 4.6, 5.6)]), h = await hear(m, sound([5.5, 0.3]), 'list', 0.01); eq([h.text, h.lost, m.calls.length], ['Thickness from 290 to 415 microns', [], 1], '"four hundred and fifteen" takes its time'); }
-check(keepsNumbers('from 290 to 415 microns', 'from 290 to 415 microns and more') && !keepsNumbers('to 415 microns', 'to 450. 15 microns') && keepsNumbers('1,340 spots', '1340 spots') && !keepsNumbers('20/40 and 20/40', '20/40'), 'numbers kept');
+check(keepsWords('from 290 to 415 microns', 'from 290 to 415 microns and more') && !keepsWords('to 415 microns', 'to 450. 15 microns') && keepsWords('1,340 spots', '1340 spots') && !keepsWords('20/40 and 20/40', '20/40'), 'numbers kept');
+check(!keepsWords('Stop timolol left eye. Lens clear.', 'The lens is clear and the macula is flat') && !keepsWords('no tear', 'a tear') && keepsWords('Stop timolol left eye.', 'Please stop timolol in the left eye. Macula flat.'), 'orders, sides, "no" and drugs kept');
+{ const A = say(' Stop timolol left eye. Lens clear.', 0, 2.2), B = say(' The lens is clear and the macula is flat', 0, 3.9), h = await hear(async (a, p) => ({ full: false, tokens: p ? A : B }), sound([3.9, 0.3]), 'list', 0.01); eq([h.text, h.lost.length], ['Stop timolol left eye. Lens clear.', 1], 'a second hearing does not wipe out an order; the hole is told'); }
+{ const h = await hear(model(...Array(20).fill(async () => ({ tokens: say(' Stop timolol.', 0, 0.9), full: false }))), sound([1.1, 0.012]), '', 0.02, true, 0.005); eq(h.text, 'Stop timolol.', 'two words in a low voice are kept'); }
 { const a = [...say('fell to 415', 0, 3)], f = (x) => ({ tokens: x.length > 8 * RATE ? a : say(' fell to 450 15 microns today and so on', 0, x.length / RATE), full: false }), h = await hear(model(...Array(20).fill(async (x) => f(x))), ten, 'list', 0.01);
   check(h.text === 'fell to 415' && h.lost.length === 1, 'a second hearing that breaks a number is not taken; the gap is told: ' + JSON.stringify(h)); }
 // Short or quiet speech without words
@@ -84,6 +87,12 @@ for (const [t, c] of [['She takes atenolol 50 milligrams once daily.', 'Timolol 
   ['On clindamycin three times a day.', 'gentamicin'], ['Continue loratadine daily.', 'olopatadine'], ['Cornea clear, 1 plus cell in the anterior chamber.', 'Acular'], ['Lens clear, 20/20.', 'Acular'], ['The dose is above 5 milligrams per kilogram.', 'Beovu'],
   ['Cover test shows a 12 prism diopter esotropia.', 'Cequa'], ['There is a 2.5 millimeter infiltrate.', 'Durezol'], ['Glasses with polycarbonate lenses.', 'pilocarpine'], ['Third attack this year.', 'Yutiq'], ['Doctor Avasthi reviewed the angiogram.', 'Avastin'],
   ['Entropion of the left lower lid.', 'atropine'], ['Shorten the interval to six weeks.', 'Xalatan'], ['Continue Refresh four times a day.', 'Rhopressa']]) eq([find(t), find(t, [c])], [[], []], 'left alone: ' + t);
+// Written alone: only a slip of the pen. These were all written once, over a drug nobody said (third review); now they are asked about at most.
+for (const [t, c] of [['Pain after surgery, given Demerol once.', 'Timolol 0.5%'], ['Takes Vibramycin twice a day.', 'tobramycin'], ['Takes zileuton for asthma.', 'Xalatan'], ['On proguanil for travel.', 'Plaquenil'], ['Start cipro floxasin 500 mg twice a day.', 'Ofloxacin 0.3%'], ['Start cipro ofloxasin 500 mg.', 'Ofloxacin 0.3%'],
+  ['Start levo, ofloxasin drops.', 'Ofloxacin 0.3%'], ['Start tobra dexamethazone four times a day.', 'dexamethasone'], ['Start latanoprostin bunod nightly.', 'latanoprost'], ['On Celestone by mouth.', 'azelastine'], ['Injected Elia in the right eye.', 'Eylea'], ['Continue tim a lol twice daily.', 'timolol']]) eq(fill(t, [c], new Set()).wrote, [], 'not written: ' + t);
+for (const t of ['She lives with Elia, her daughter.', 'He came with Ilia today.', 'Lens clear, cortical changes.', 'On examination the lid is ptotic.', 'Mean deviation of minus 6.', 'He is on dialysis three times a week.', 'On Zestril and Amaryl daily.', 'Add plus one for reading.']) eq(find(t), [], 'not asked: ' + t);
+for (const t of ['Injected I Leah in the right eye.', 'Continue high lea injections every eight weeks.', 'Repeat Aylia in six weeks.']) eq(find(t).map((p) => p[1]), ['Eylea'], 'asked: ' + t);
+eq(find('Continue hydroxy chloroquine 200 mg.').map((p) => p[1]), ['hydroxychloroquine'], 'a name written apart');
 for (const [t, c] of [['Start ofloxasin drops four times a day.', 'Ciprofloxacin 500 mg'], ['Start acyclovere 400 mg.', 'valacyclovir 1 g'], ['On klendamycin three times a day.', 'gentamicin'], ['Allergic to keflux.', 'Ocuflox'], ['She is a carrier of the gene.', 'Acular']]) check(find(t, [c]).every((p) => !p[2]), 'not written, asked at most: ' + t);
 { let wrong = 0, right = 0;   // two drugs on the chart, one of them misspelled: the other one is never written
   for (const a of DRUGS) for (const b of DRUGS) if (a !== b && a.length > 6 && alike(key(a), key(b)) > 0.55) for (let i = 2; i < a.length - 1; i += 2) { const heard = a.slice(0, i) + a.slice(i + 1); if (DRUGS.some((d) => d.toLowerCase() === heard.toLowerCase())) continue;
@@ -97,10 +106,13 @@ check(!/Xiidra/.test(wordList(['Xiidra 5%'])), 'the model is not told a name tha
 // ---- open questions in the text
 { const m = mark(new Date(2026, 0, 5, 9, 4, 7).getTime()), m2 = mark(0); check(MISSING.test(m) && m !== m2 && m.includes('09:04:07'), 'each mark is its own: ' + m + m2);
   const t = `Lens clear. ${m} Start dorzol daily.`, q = questions(t, [], new Set()); eq(q.map((x) => x.kind), ['missing', 'name'], 'both are asked'); eq(put(t, q[0], ''), 'Lens clear. Start dorzol daily.', 'nothing was missing');
-  eq(questions(t, [], new Set(['dorzol'])).length, 1, '"leave as it is" counts'); eq(questions(put(t, q[0], 'Macula flat.'), [], new Set(['dorzol'])), [], 'typing the words answers it'); eq(put(`Lens clear ${m}.`, questions(`Lens clear ${m}.`, [], new Set())[0], ''), 'Lens clear.', 'before a full stop'); }
+  const left = new Set([placeKey(t, q[1].start, q[1].end)]);
+  eq(questions(t, [], left).length, 1, '"leave as it is" counts'); eq(questions(put(t, q[0], 'Macula flat.'), [], left), [], 'typing the words answers it'); eq(put(`Lens clear ${m}.`, questions(`Lens clear ${m}.`, [], new Set())[0], ''), 'Lens clear.', 'before a full stop'); }
 { const f = fill('Stop latanaprost right eye. Continue latanoprost left eye.', ['latanoprost'], new Set()); eq([f.text, f.wrote.length], ['Stop latanoprost right eye. Continue latanoprost left eye.', 1], 'written from the chart');
-  eq(placeOf(`Lens clear. ${f.text}`, f.wrote[0]), 17, 'its own place, not the same name later'); eq(placeOf('Stop it. Continue latanoprost left eye.', f.wrote[0]), 18, 'the only one left'); eq(placeOf('Stop latanoprost OD. Then latanoprost OS.', f.wrote[0]), -1, 'nobody can say which'); eq(placeOf('Lens clear.', f.wrote[0]), null, 'gone');
-  eq(fill('Stop latanaprost.', ['latanoprost'], new Set(['latanaprost'])).wrote, [], 'once put back it is not written again'); }
+  eq(placeOf(`Lens clear. ${f.text}`, f.wrote[0]), 17, 'its own place, not the same name later'); eq(placeOf('Stop it. Continue latanoprost left eye.', f.wrote[0]), -1, 'the first one was taken out by hand: the other one was never misheard'); eq(placeOf('Stop latanoprost OD. Then latanoprost OS.', f.wrote[0]), -1, 'nobody can say which'); eq(placeOf('Lens clear.', f.wrote[0]), null, 'gone');
+  eq(fill('Stop latanaprost.', ['latanoprost'], new Set([placeKey('Stop latanaprost.', 5, 16)])).wrote, [], 'once put back it is not written again'); }
+{ const t = 'On Eilia now. Injected Eilia in the right eye.', q = questions(t, [], new Set()); eq(q.length, 2, 'two places'); eq(questions(t, [], new Set([placeKey(t, q[0].start, q[0].end)])).map((x) => x.start), [q[1].start], '"leave as it is" is about one place, not about the word everywhere'); }
+{ const m = mark(0), t = `OD 20/40, ${m}, OS 20/25`; eq(put(t, questions(t, [], new Set())[0], ''), 'OD 20/40, OS 20/25', 'between two commas'); }
 for (const t of ['Lens clear. [words missing 09:04:07 Macula flat.', 'Lens clear. words missing 09:04:07] Macula flat.', '[words missing 9:04:07]']) eq(questions(t, [], new Set()).map((q) => q.kind), ['missing'], 'half a mark is still a question: ' + t);
 eq(questions('He notices words missing when he reads.', [], new Set()), [], 'the same words in a sentence are none');
 console.log(`ok  ${n} checks of dictated speech`);

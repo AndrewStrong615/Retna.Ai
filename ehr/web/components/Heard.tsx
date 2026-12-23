@@ -2,7 +2,7 @@
 // Under the dictated text: what needs a decision before a note is made of it (lib/speech/open.ts), one row each, and the names that were written from the
 // patient's chart although something else was heard, with a way back. Nothing to say = nothing on the page. Used by both visit screens.
 import { useRef } from "react";
-import { placeOf, put, type Question } from "@/lib/speech/open";
+import { placeKey, placeOf, put, type Question } from "@/lib/speech/open";
 import type { useDictation } from "@/lib/useDictation";
 
 type Dict = ReturnType<typeof useDictation>;
@@ -24,9 +24,9 @@ export function Heard({ dict, text, from = 0, setText, box, off }: { dict: Dict;
             <button onClick={() => setText(put(text, q, ""))} disabled={off}>Nothing missing</button></li>
         : <li key={"n" + q.start} className="ask" data-testid="heard-name"><span>{q.before}<b>“{q.heard}”</b>{q.after}: which drug?</span>
             {q.options.map((o) => <button key={o} onClick={() => setText(put(text, q, o))} disabled={off}>{o}</button>)}
-            <button onClick={() => dict.keep(q.heard)} disabled={off}>Leave as it is</button></li>)}
+            <button onClick={() => dict.keep(placeKey(text, q.start, q.end))} disabled={off}>Leave as it is</button></li>)}
       {wrote.map(({ w, at }, i) => <li key={"w" + i} data-testid="heard-wrote"><span>Wrote <b>{w.name}</b> (on the chart), heard “{w.heard}”</span>
-        {at! >= 0 ? <button onClick={() => { dict.keep(w.heard, w); setText(put(text, { start: at!, end: at! + w.name.length }, w.heard)); }} disabled={off}>Put back</button>
+        {at! >= 0 ? <button onClick={() => { const back = put(text, { start: at!, end: at! + w.name.length }, w.heard); dict.keep(placeKey(back, at!, at! + w.heard.length), w); setText(back); }} disabled={off}>Put back</button>
           : <span className="muted small">If that is wrong, change it in the text.</span>}</li>)}
     </ul>
   );

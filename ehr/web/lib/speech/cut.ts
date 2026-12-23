@@ -51,8 +51,8 @@ export function cutAt(lv: number[], limit: number): number {
   return best || (secs >= 27 ? quietest(lv, 12 * FPS, lv.length - FPS) : 0);
 }
 
-/** Nobody spoke in this piece. A second of low speech is somebody away from the microphone, not nobody. */
-export const nobody = (lv: number[], limit: number, faint: number, low = 1) => spoken(lv, limit) < 0.06 && spoken(lv, faint) < low;
+/** Nobody spoke in this piece. Half a second of low speech is somebody ("Stop timolol."), not nobody. */
+export const nobody = (lv: number[], limit: number, faint: number, low = 0.5) => spoken(lv, limit) < 0.06 && spoken(lv, faint) < low;
 
 /** cutAt with a voice that has gone low: a pause is where nobody speaks, not even softly. Only when a noisy room leaves none of those, a pause between loud words will do. */
 export const cutNow = (lv: number[], limit: number, faint: number): number => cutAt(lv, faint) || (lv.length >= 14 * FPS ? cutAt(lv, limit) : 0);

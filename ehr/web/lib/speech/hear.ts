@@ -3,6 +3,7 @@
 // of speech between two words is a passage it dropped. Then the piece is heard again (without the word list, then in halves); what still has no words is
 // reported in `lost`, never passed over. No model in here: `decode` is the worker's (lib/whisper.worker.ts), or a test's (e2e/speech_unit.mjs).
 import { FPS, levels, quietest, RATE, spoken } from "./cut.ts";
+import { PARTS } from "./names.ts";
 
 export type Token = { text: string; at: number };                            // `at` = seconds from the start of the piece
 export type Decode = (audio: Float32Array, prompt: string) => Promise<{ tokens: Token[]; full: boolean }>;   // full = it stopped because it ran out of room
@@ -34,11 +35,12 @@ export function loops(text: string): boolean {
 }
 
 const digits = (s = "") => (s.match(/\d/g) ?? []).length;
-const numbers = (s: string) => s.replace(/(\d),(?=\d{3})/g, "$1").match(/\d+/g) ?? [];
-/** Hearing again must never cost a number that was already there: "415" cut in the middle comes back as "450. 15". */
-export function keepsNumbers(old: string, now: string): boolean {
-  const n = numbers(now); let i = 0;
-  return numbers(old).every((x) => { while (i < n.length && n[i] !== x) i++; return i++ < n.length; });
+// Words that turn an order round when they go missing.
+const KEY = new Set("stop start hold continue increase decrease add switch refer return schedule inject injected no not without never denies right left both once twice".split(" "));
+/** Hearing again must never cost a number, a drug or an order that was already there: "415" cut in the middle comes back as "450. 15". */
+export function keepsWords(old: string, now: string): boolean {
+  const pick = (s: string) => (s.replace(/(\d),(?=\d{3})/g, "$1").toLowerCase().match(/\d+|[a-z]+/g) ?? []).filter((w) => /\d/.test(w) || KEY.has(w) || PARTS.has(w)), n = pick(now); let i = 0;
+  return pick(old).every((x) => { while (i < n.length && n[i] !== x) i++; return i++ < n.length; });
 }
 
 type Take = { tokens: Token[]; holes: { from: number; to: number; after: number; sure: boolean }[]; missing: number };
@@ -48,11 +50,11 @@ function judge(tokens: Token[], lv: number[], limit: number, faint: number, bad:
   tokens = bad ? [] : tokens.filter((t) => !/^\s*\[.*\]\s*$/.test(t.text));   // "[BLANK_AUDIO]" is no word
   const text = clean(tokens.map((t) => t.text).join(""));
   const said = plain(text).length, noise = NOISE.test(text), empty = Math.max(EMPTY, noise ? 0.35 * said : 0);   // "Thank you very much" to the patient is nothing lost; two seconds behind a "Thank you" are
-  if (!text || noise || (said < 3 && spoken(lv, limit) < 0.06)) tokens = [];   // a word or two for a sound that was hardly there: invented
+  if (!text || noise || (said < 3 && spoken(lv, faint) < 0.06)) tokens = [];   // a word or two for a sound that was hardly there: invented
   const holes: Take["holes"] = []; let missing = 0;
   for (let i = 0; i <= tokens.length; i++) {
     const from = i ? tokens[i - 1].at : 0, to = i < tokens.length ? tokens[i].at : total, s = spoken(lv, limit, Math.floor(from * FPS), Math.ceil(to * FPS)), low = spoken(lv, faint, Math.floor(from * FPS), Math.ceil(to * FPS));
-    const most = i && /^[\s.,;:!?]+$/.test(tokens[i - 1].text) && !/^\s*\d/.test(tokens[i]?.text ?? "") ? STOP : WORD;   // the point of "0.7" is spoken
+    const most = i && /^[\s.,;:!?]+$/.test(tokens[i - 1].text) && !/^\d/.test(tokens[i]?.text ?? "") ? STOP : WORD;   // the point of "0.7" is spoken
     // a number is a few signs but many words: "415" = four hundred and fifteen. And a piece without any word needs less to be told.
     const more = 0.35 * Math.max(0, digits(tokens[i - 1]?.text) + digits(tokens[i]?.text) - 1), sure = s > most.lost + more || low - s > FAINT || (!tokens.length && s > empty);
     if (sure || s > most.doubt + more || (bad && s > 0.06)) { holes.push({ from, to, after: i, sure }); missing += Math.max(s, low - s > FAINT ? low : 0); }
@@ -66,16 +68,19 @@ export async function hear(decode: Decode, audio: Float32Array, prompt: string, 
     const lv = levels(x), once = async (pr: string) => { left--; const r = await decode(x, pr), t = r.tokens.map((k) => k.text).join(""); return judge(r.tokens, lv, limit, faint, r.full || loops(t) || (!!pr && echoes(t, pr))); };
     let best = await once(p);
     if (!final || !best.holes.length || left < 1) return best;
-    if (p) { const again = await once(""); if (again.missing < best.missing && keepsNumbers(write(best), write(again))) best = again; }
+    if (p) { const again = await once(""); if (again.missing < best.missing && keepsWords(write(best), write(again))) best = again; }
     if (!best.holes.length || depth >= 2 || left < 2 || x.length < 4 * RATE) return best;
     // Halves, cut in a quiet place at the edge of the passage that got no words
     const h = best.holes.reduce((a, b) => (b.to - b.from > a.to - a.from ? b : a)), n = lv.length;
     const mid = h.from > 2 && h.from < n / FPS - 2 ? h.from : h.to > 2 && h.to < n / FPS - 2 ? h.to : n / FPS / 2;
     const cut = quietest(lv, Math.max(FPS, Math.floor((mid - 1.5) * FPS)), Math.min(n - FPS, Math.ceil((mid + 1.5) * FPS))), s = cut / FPS;
     const a = await take(x.slice(0, cut * (RATE / FPS)), p, depth + 1), b = await take(x.slice(cut * (RATE / FPS)), p, depth + 1);
-    if (a.missing + b.missing >= best.missing || !keepsNumbers(write(best), `${write(a)} ${write(b)}`)) return best;
-    return { tokens: [...a.tokens, ...b.tokens.map((t, i) => ({ text: i || !a.tokens.length ? t.text : " " + t.text.trimStart(), at: t.at + s }))],
-      holes: [...a.holes, ...b.holes.map((k) => ({ ...k, from: k.from + s, to: k.to + s, after: k.after + a.tokens.length }))], missing: a.missing + b.missing };
+    if (a.missing + b.missing >= best.missing || !keepsWords(write(best), `${write(a)} ${write(b)}`)) return best;
+    const tokens = [...a.tokens, ...b.tokens.map((t, i) => ({ text: i || !a.tokens.length ? t.text : " " + t.text.trimStart(), at: t.at + s }))];
+    const holes = [...a.holes, ...b.holes.map((k) => ({ ...k, from: k.from + s, to: k.to + s, after: k.after + a.tokens.length }))];
+    // the cut may have split one passage without words into two that are each too short to be told: look at the whole once more
+    for (const k of judge(tokens, lv, limit, faint, false).holes) if (k.sure && !holes.some((o) => o.sure && o.from < k.to && k.from < o.to)) holes.push(k);
+    return { tokens, holes: holes.sort((x, y) => x.from - y.from), missing: a.missing + b.missing };
   };
   const r = await take(audio, prompt, 0);
   // A passage is missing between two whole words: after the word that was being written

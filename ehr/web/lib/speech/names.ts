@@ -1,7 +1,8 @@
 // Drug names in dictated text. The speech engine writes many of them by ear ("Latin operas", "brimminating"). This file finds
 // such places and says which known name they sound like. It never decides alone what the physician meant:
-//   - `known`:  the name is on this patient's chart, sounds almost the same, no other known name (names here and in other.ts) comes near, and what was heard is no
-//               ordinary English. The page writes it in, shows what was heard, and one press puts that back.
+//   - `known`:  a spelling slip of a name on this patient's chart ("latanaprost"): one word, the same first letter, at most two letters off, where a drug is spoken
+//               of, among ordinary words, and no other known name (here or in other.ts) comes near. The page writes it, shows what was heard, one press puts that back.
+//               Anything looser wrote wrong drugs in three reviews in a row (Demerol -> timolol): sounding alike is only a reason to ask.
 //   - otherwise the page asks: the names that fit (at most three), or keep the words as heard.
 // Pure text, no browser, no server, nothing leaves the device. Checks: e2e/speech_unit.mjs.
 
@@ -46,12 +47,19 @@ export function alike(a: string, b: string): number {
   return size ? 1 - row[b.length] / size : 0;
 }
 
-const EYLEA = /^(?:e[iy]?|a[iey]|i)l(?:[ei]|ee|[ei]y|ie|y)a$/i;   // too short for sounds: "Ilea", "Eilia", "Aylia"
+const EYLEA = /^(?:(?:e[iy]?|a[iey]|i)l(?:[ei]|ee|[ei]y|ie|y)a|(?:i|hi|high|eye|ay) ?l(?:eah?|ia|y a))$/i;   // too short for sounds: "Ilea", "Aylia", "I Leah". Only where an injection may be meant: Elia is a daughter too
+const SHOT = /\b(?:inject(?:ed|ion)?(?: (?:of|with))?|intravitreal|continu(?:e|ed|ing)|on|treated with|received|gave|given|repeat(?:ed)?|switch(?:ed)? (?:\w+ ){0,3}(?:to|from))(?: (?:the|her|his|their|on))*\s*$/i, SHOT_AFTER = /^\s*,?\s*(?:injections?\b|every \w+ weeks|(?:(?:in|to) )?(?:the )?(?:right|left|both) eyes?\b|\d+ milligrams?|today\b)/i;
+/** How many letters differ. */
+export function edits(a: string, b: string): number {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 0; i < a.length; i++) { const next = [i + 1]; for (let j = 0; j < b.length; j++) next.push(Math.min(row[j] + +(a[i] !== b[j]), row[j + 1] + 1, next[j] + 1)); row = next; }
+  return row[b.length];
+}
 // ---- finding the places ----------------------------------------------------------------------------------------------------------------
 export type Place = { start: number; end: number; heard: string; options: string[]; known: boolean };   // options: nearest first
 const ALL = [...DRUGS.map((name) => ({ name, key: sound(name), eye: true })), ...OTHER.map((name) => ({ name, key: sound(name), eye: false })).filter((d) => d.key.length > 4)];
 const lower = (s: string) => s.toLowerCase();
-const PARTS = new Set([...DRUGS.flatMap((d) => lower(d).split(" ")), ...OTHER.map(lower)]);   // written correctly: nothing to do
+export const PARTS = new Set([...DRUGS.flatMap((d) => lower(d).split(" ")), ...OTHER.map(lower)]);   // written correctly: nothing to do
 const AUTO = 0.8, CLEAR = 0.12;   // written without asking only when this alike, and this much more alike than every other name
 // One slip of the tongue apart from another name (prednisone / prednisolone): never written without asking, however well it fits.
 export const TWINS = new Set(DRUGS.filter((d) => ALL.some((o) => lower(o.name) !== lower(d) && alike(sound(d), o.key) >= 0.85)));
@@ -68,11 +76,11 @@ function nearest(key: string) {
 const FIXED = new Set(("stop start stopped started continue keep using use take taking takes took refill taper add begin switch switched hold increase decrease restart resume give gave given inject injected tolerating tolerated prescribe the to "
   + "right left both eye eyes od os ou once twice three four five six seven eight nine ten daily day days week weeks month months every at bedtime night morning hours milligram milligrams mg percent drop drops ointment gel injection implant and or because plan assessment them they it this that she he him her his with without no not now out off too ok okay only").split(" "));
 // Small words that a misheard name may hold in its middle but not at its edge ("There is a", "attack in").
-const EDGE = new Set("is in as by was were are be been has have had of at for from uses used".split(" "));
+const EDGE = new Set("is in on as by was were are be been has have had of at for from uses used".split(" "));
 const NAMED = /\b(?:doctor|dr|professor|nurse|mr|mrs|ms|miss)\.?\s+(?:[a-z]+\s+)?$/i;   // a person
 // Everyday eye words that sound like a brand (Acular, Vyzulta, Avastin, AREDS, Zylet): never asked about.
-const EYE_WORDS = new Set("macula macular visual vision visit visits lid lids shield pciol slit brvo entropion ectropion trichiasis polycarbonate microtropia exotropia esotropia autofluorescence hemoglobin haemoglobin angiogram interval bulb bulbs lasik prk rheumatology observation cherry attack attacks above terminal shorten shortens shortening".split(" "));
-const BEFORE = /\b(?:stop(?:ped|ping)?|start(?:ed|ing)?|continu(?:e|ed|ing)|keep(?: \w+)?|using|use|uses|on|tak(?:e|es|ing)|took|refill(?:ed)?|taper(?:ed|ing)?|add(?:ed)?|begin|began|switch(?:ed)? (?:\w+ ){0,3}(?:to|from)|hold|restart(?:ed)?|resume|g[ai]ve(?:n)?|inject(?:ed)?|intravitreal|prescribed?|allerg(?:ic|y) to|like|tolerat(?:e|es|ed|ing)|increase|decrease|with|then)(?: (?:the|her|his|their|on|an?|some|more|back|today))*\s*$/i;
+const EYE_WORDS = new Set("macula macular visual vision visit visits lid lids shield pciol slit brvo entropion ectropion trichiasis polycarbonate microtropia exotropia esotropia autofluorescence hemoglobin haemoglobin angiogram interval bulb bulbs lasik prk rheumatology observation cherry attack attacks above terminal shorten shortens shortening examination refraction cycloplegia cortical mean deviation dialysis baby son daughter rubeosis cannulation instilled sample plus statin ipad wipes reassess snellen alcon bausch aciclovir".split(" "));
+const BEFORE = /\b(?:stop(?:ped|ping)?|start(?:ed|ing)?|continu(?:e|ed|ing)|keep(?: \w+)?|using|use|uses|on|tak(?:e|es|ing)|took|refill(?:ed)?|taper(?:ed|ing)?|add(?:ed)?|begin|began|switch(?:ed)? (?:\w+ ){0,3}(?:to|from)|hold|restart(?:ed)?|resume|g[ai]ve(?:n)?|inject(?:ed)?|intravitreal|prescribed?|allerg(?:ic|y) to|tolerat(?:e|es|ed|ing)|increase|decrease|(?:treated|managed|controlled) with)(?: (?:the|her|his|their|on|an?|some|more|back|today))*\s*$/i;
 const AFTER = /^\s*,?\s*(?:\d|(?:ointment|drops?|gel|injection|implant|vitamins?|acetate|once|twice|one|two|three|four|five|six|every|nightly|daily|weekly|at (?:bedtime|night)|q[a-z]*|b\.?i\.?d|t\.?i\.?d|milligrams?|mgs?|percent|point)\b|(?:both|right|left) eyes?,? (?:once|twice|every|at|daily|today|\w+ times)|(?:(?:was|is) (?:not covered|denied|too expensive)|(?:has )?caused|burns))/i;
 const GLUED = /^(stop|start|add|refill|begin|hold|taper|continue)(?=[a-z]{6})/i;   // "Addorzolamide": the instruction must survive
 
@@ -82,14 +90,15 @@ export function findNames(text: string, chart: string[] = []): Place[] {
   const mine = new Set(chartNames(chart));
   const found: (Place & { score: number })[] = [];
   for (let i = 0; i < words.length; i++) for (let n = 1; n <= 4 && i + n <= words.length; n++) {
-    const last = words[i + n - 1];
+    const last = words[i + n - 1], whole = n > 1 && n < 4 ? DRUGS.find((d) => lower(d) === words.slice(i, i + n).map((x) => x.w).join("")) : undefined;
+    if (whole && /^[A-Za-z\s-]+$/.test(text.slice(words[i].at, last.end))) { found.push({ start: words[i].at, end: last.end, heard: text.slice(words[i].at, last.end), options: [whole], known: false, score: 1.1 }); break; }   // "hydroxy chloroquine": written apart
     if (PARTS.has(last.w) || FIXED.has(last.w) || EYE_WORDS.has(last.w)) break;
     let start = words[i].at; const end = last.end;
     if (n > 1 && /[^A-Za-z'’\s-]/.test(text.slice(words[i + n - 2].end, last.at))) break;   // never across a comma, a full stop or a number
     const glued = n === 1 ? GLUED.exec(last.w) : null;
     if (glued) start += glued[0].length;
     const heard = text.slice(start, end), key = sound(heard);
-    if (n === 1 && EYLEA.test(heard)) { found.push({ start, end, heard, options: ["Eylea"], known: mine.has("Eylea") && BEFORE.test(text.slice(Math.max(0, start - 60), start)), score: 1 }); continue; }
+    if (n < 3 && EYLEA.test(heard)) { if (!NAMED.test(text.slice(0, start)) && (SHOT.test(text.slice(Math.max(0, start - 60), start)) ? !/^\s*(?:,|and\b|who\b)/.test(text.slice(end)) : !/\bwith\s*$/i.test(text.slice(0, start)) && SHOT_AFTER.test(text.slice(end)))) found.push({ start, end, heard, options: ["Eylea"], known: false, score: 1 }); continue; }
     if (key.length < 4 || EDGE.has(last.w) || last.w === "a" || last.w === "an" || (n > 1 && EDGE.has(words[i].w))) continue;
     const ahead = text.slice(Math.max(0, start - 60), start), after = AFTER.exec(text.slice(end, end + 60));
     if (NAMED.test(ahead)) continue;
@@ -102,8 +111,11 @@ export function findNames(text: string, chart: string[] = []): Place[] {
     const chartName = near.find((x) => mine.has(x.name));
     // a longer name that begins like it is as likely: "dorzol" may be Durezol or the start of dorzolamide
     const longer = key.length >= 5 ? ALL.filter((d) => d.eye && d.key.length > key.length && d.key.startsWith(key)).map((d) => d.name) : [];
-    const known = strong && !ordinary && !!chartName && !TWINS.has(chartName.name) && chartName.score >= AUTO && longer.every((d) => d === chartName.name) && near.every((x) => x === chartName || x.score <= chartName.score - CLEAR);
-    const options = near.filter((x) => x.score >= Math.min(best - 0.1, chartName && chartName.score >= 0.62 ? chartName.score : 1)).sort((a, b) => b.score + +mine.has(b.name) * 0.05 - a.score - +mine.has(a.name) * 0.05).slice(0, 3).map((x) => x.name);
+    const spelt = n === 1 && heard.length >= 7 && !!chartName && heard[0].toLowerCase() === lower(chartName.name)[0] && edits(lower(heard), lower(chartName.name)) <= 2;
+    // a strange word beside it may be the other half of another drug ("levo ofloxasin", "latanoprostin bunod")
+    const plain = (x?: (typeof words)[number], gap = "") => !x || /[^A-Za-z'’,\s-]/.test(gap) || WORDS.has(x.w) || FIXED.has(x.w) || EDGE.has(x.w) || (PARTS.has(x.w) && gap.includes(","));
+    const known = spelt && strong && !ordinary && (!!glued || plain(words[i - 1], text.slice(words[i - 1]?.end, start))) && plain(words[i + n], text.slice(end, words[i + n]?.at)) && !!chartName && !TWINS.has(chartName.name) && chartName.score >= AUTO && longer.every((d) => d === chartName.name) && near.every((x) => x === chartName || x.score <= chartName.score - CLEAR);
+    const options = near.filter((x) => x.score >= Math.min(best - 0.1, chartName && chartName.score >= 0.62 ? chartName.score : 1)).sort((a, b) => b.score + +mine.has(b.name) * 0.05 - a.score - +mine.has(a.name) * 0.05).slice(0, longer.length ? 2 : 3).map((x) => x.name);
     for (const d of longer) if (!options.includes(d) && options.length < 3) options.push(d);
     found.push({ start, end, heard, options: known ? [chartName!.name] : options, known, score: best + n * 0.001 });
   }

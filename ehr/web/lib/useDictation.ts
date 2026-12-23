@@ -39,7 +39,7 @@ export function useDictation(onCommit: (text: string) => void) {
   const room = useRef<number[]>([]);                      // ... and of the last minute, to tell speech from the noise of the room
   const chart = useRef<string[]>([]), words = useRef("");
   const [clips, setClips] = useState<Record<string, Float32Array>>({});   // the sound of passages without words, by their mark; in memory only
-  const [kept, setKept] = useState<Set<string>>(new Set());   // "leave as it is"
+  const [kept, setKept] = useState<Set<string>>(new Set());   // "leave as it is": open.ts placeKey
   const leave = useRef(kept); leave.current = kept;
   const [wrote, setWrote] = useState<Wrote[]>([]);
   const shown = useRef("");                               // the grey text on the screen
@@ -86,7 +86,8 @@ export function useDictation(onCommit: (text: string) => void) {
   const fail = (why: string) => {
     const limit = speechLevel(room.current), faint = faintLevel(room.current), rest = flatten(), grey = shown.current;
     const owed = [...due.current.values()]; if (!nobody(levels(rest), limit, faint)) owed.push({ audio: rest, text: null, lost: [], limit, faint, said: Date.now() - (rest.length / RATE) * 1000 });
-    owed.forEach((p, i) => { if (p.text === null) { p.text = i === owed.length - 1 ? grey : ""; p.lost = [{ at: p.text.length, from: 0, to: p.audio.length / RATE }]; } write(p); });
+    const first = owed.find((p) => p.text === null);   // the grey words belong to the oldest piece without an answer
+    owed.forEach((p) => { if (p.text === null) { p.text = p === first ? grey : ""; p.lost = [{ at: p.text.length, from: 0, to: p.audio.length / RATE }]; } write(p); });
     const lost = owed.length > 0;
     run.current++; busy.current = false; ready.current = false; segment.current = [];
     stopAudio();
@@ -175,7 +176,7 @@ export function useDictation(onCommit: (text: string) => void) {
   };
   const tick = () => {
     const lv = loud.current, limit = speechLevel(room.current), faint = faintLevel(room.current);
-    if (lv.length > 2 * FPS && nobody(lv, limit, faint, 0.5)) {   // nobody has spoken yet: keep only the last second
+    if (lv.length > 2 * FPS && nobody(lv, limit, faint, 0.25)) {   // nobody has spoken yet: keep only the last second
       const all = flatten(), keep = all.slice((lv.length - FPS) * FRAME); segment.current = [keep]; loud.current = levels(keep); look.current = null; return;
     }
     const cut = cutNow(lv, limit, faint), at = look.current?.end ?? 0;
@@ -227,6 +228,6 @@ export function useDictation(onCommit: (text: string) => void) {
   const tell = useCallback((names: string[]) => { chart.current = names; words.current = wordList(names); }, []);
   /** What still needs a decision in `text` from the place `from` on, before a note is made of it. */
   const asks = (text: string, from = 0) => questions(text, chart.current, kept).filter((q) => q.end > from);
-  const keep = (heard: string, undone?: Wrote) => { setKept((k) => new Set(k).add(heard.toLowerCase())); if (undone) setWrote((w) => w.filter((x) => x !== undone)); };
+  const keep = (place: string, undone?: Wrote) => { setKept((k) => new Set(k).add(place)); if (undone) setWrote((w) => w.filter((x) => x !== undone)); };
   return { status, progress, partial, error, pending, clips, wrote, tell, asks, keep, start: () => (setError(""), start()), stop };
 }
