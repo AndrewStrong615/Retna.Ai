@@ -25,6 +25,7 @@ POLICY = {
     ("GET", "/providers"): FRONT,
     ("POST", "/patients"): FRONT,
     ("PATCH", "/patients/{patient_id}"): FRONT,
+    ("POST", "/patients/{patient_id}/correct"): FRONT,                    # test_patients
     ("POST", "/patients/search"): FRONT | {"biller"},
     ("GET", "/patients/{patient_id}"): FRONT | {"biller"},
     ("POST", "/patients/{patient_id}/allergies"): FRONT,
@@ -279,6 +280,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/claims/{claim_id}/answer"): {"supported": True, "codes": ["67028-RT"], "text": "yes"},
         ("POST", "/claims/{claim_id}/correct"): {"reason": "wrong code", "icd10_codes": [{"code": "H25.12", "description": "", "eye": "OS"}],
                                                  "cpt_codes": [{"code": "92012", "description": "", "modifiers": []}]},
+        ("POST", "/patients/{patient_id}/correct"): {**{"first_name": "Any", "last_name": "Body", "dob": "1960-01-01", "sex": "U"}, "was": {"first_name": "Any", "last_name": "Body", "dob": "1960-01-01", "sex": "U"}, "reason": "misspelled"},
         ("POST", "/allergies/{allergy_id}/remove"): {"reason": "entered in error"},
         ("POST", "/problems/{problem_id}/end"): {"outcome": "mistake", "reason": "entered in error"},
         ("POST", "/recalls/{recall_id}/close"): {"reason": "moved away"},

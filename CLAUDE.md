@@ -613,9 +613,7 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   not better in two days." at the end of a plan books tomorrow only. That exact pair and nothing looser: three reviews in a row found real visits lost to wider rules. `tests/test_scan_orders.py`, `web/e2e/late_unit.mjs`.
   Clinic-day handoffs (2026-12-22): an order or referral signed again (same kind, eye and title) while the first is still open is not
   a second task: the first stays with its age, so it still turns up as overlooked, gets "Ordered again on", its hold ends, and any new urgency counts (not when the title
-  names a time, `_NAMES_A_TIME`, or a report is filed). Booking a follow-up
-  suggests the first free 20-minute time of that doctor's day (due on a weekend: the Friday before) and says who already has that time; it never
-  refuses. A claim whose patient's last insurance check was not active waits for the biller. `tests/test_clinic_day_handoffs.py`.
+  names a time, `_NAMES_A_TIME`, or a report is filed). Booking says who already has that time and never refuses (`components/BookingTime.tsx`). A claim whose patient's last insurance check was not active waits for the biller. `tests/test_clinic_day_handoffs.py`.
   837P pointers (2026-12-22): a one-eye service line points at its own eye's diagnoses; `coding.eye` reads the eye from the code's official name.
   Omission check (2026-12-21, `app/coverage.py`): the other direction of review. Every prescription, order, referral, procedure,
   return visit and abnormal finding in the PHYSICIAN's words that the draft lost becomes a blocking item (code `not_in_draft`,
@@ -855,6 +853,14 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   no appointment of its own; answer `joined`), "Walk-in" opens the visit the patient is checked in to, a second booking on one day asks
   (409 `already_booked`, `confirm_second=true`); signed before check-in: 409 `seen_by`, `?seen=`; booked doctor's account closed: 409 `doctor_left`; and `POST /appointments/{id}/move` changes the time keeping reason and follow-up (never of
   a day that is over). The page checks in only on the day itself. `tests/test_arrivals.py`, `ehr/web/e2e/arrivals_real.js`.
+  One chart per patient (2026-12-23, migration 040, `app/patients.py`): `search` takes any part of a name in any order (a former name too), a phone number and an American birthday, one box everywhere (`PatientPicker`, Ctrl K);
+  every row shows birthday and phone. `loose` = something typed is on no name of that chart (`_fits`: every typed word begins a name word of its own): Enter never opens such a row. Registration asks "Is it one of these?" (`near` / `alike`: two of
+  name, birthday, phone must speak for it; about 4 of 100 new patients in a clinic of 10,000), and a yes counts only for the charts that were `seen`. `POST /patients/{id}/correct` = name, birthday or sex with a reason; the old value stays in
+  `patient_corrections`, and signed notes, letters that went and sent claims do not change. A draft is judged with the name it was made with: mask a stored dictation with `deid.names_then`, never with today's name (false "nobody said it", or a 409 at
+  signing that never ends). `deid.mask` hides ONE word of a longer name only behind Mr. / Mrs. or beside the rest of the name: masking "Field" of "Field-Moss" everywhere lost an ordered visual field without a question, and "Dr. Garcia" is not Ms. Garcia
+  Lopez. `BookingTime` fills in the first free time of the patient's own doctor and says who has a taken one; nothing can be booked before that is known (`canBook`). `plain()` in Python and `plain_name()` in SQL must stay the same. Compare any change of
+  `alike` / `_name` old against new on pairs of names, both ways. Known gaps: two charts that exist cannot be joined; search does not find misspelled names (registration asks); a married name with a wrong birthday and no phone is not asked about.
+  `tests/test_patients.py`, `ehr/web/e2e/front_desk_real.js`, `people_unit.mjs`.
   Asked the patient (2026-12-22, migration 031): `POST /patients/{id}/asked` records who went through the allergy or medication list with the patient
   (`shown` = the entries on that screen, 409 if the list has changed). An empty list reads "none" only when `context()["asked"][list].known_none`
   (`ChartLists.saidNone`); otherwise nobody asked. "NKDA" typed as an allergy is refused. `POST /allergies/{id}/remove` (migration 032, reason) takes a mistaken one off; the row stays. `tests/test_asked.py`.

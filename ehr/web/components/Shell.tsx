@@ -3,7 +3,7 @@
 // - left sidebar with the role's areas only, each with a live count (patients ready, open tasks),
 //   so the doctor sees "what is waiting for me" without opening anything; on narrow screens it
 //   becomes a bottom tab bar (iPad portrait / phone);
-// - one search box (Ctrl K or "/" from anywhere): patients by name or DOB, today's visits, pages;
+// - one search box (Ctrl K or "/" from anywhere): patients by name, phone or birthday, today's visits, pages;
 // - 2026-12-18 redesign ("Focus + Paper", from Linear / Notion on Mobbin): under the menu, today's patients as a
 //   timeline (time, name, reason, status dot; the open one dark), J / K jump to the next / previous one.
 import { useEffect, useRef, useState } from "react";
@@ -12,6 +12,7 @@ import { api, BASE, DEMO, go, link, NAV, signOut, type Role } from "@/lib/api";
 import { byPatient } from "@/lib/late";
 import { coverRestored } from "@/lib/cover";
 import { mayLeave, shortcutBlocked } from "@/lib/keys";
+import { born } from "@/lib/people";
 
 // Small line icons (24 px grid, stroke only), hand-drawn so there is no icon dependency.
 const ICON: Record<string, string> = {
@@ -217,45 +218,50 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
   );
 }
 
-// The Ctrl K box. Typing a name ("doe", "doe, ja") or a DOB (1950-03-14) finds patients; today's
+// The Ctrl K box. Any part of a name, a phone number or a birthday (3/14/1950) finds patients; today's
 // visits and the role's pages match by name. Arrow keys + Enter, Esc closes.
 function Find({ me, close }: { me: Role; close: () => void }) {
   const [q, setQ] = useState("");
   const [encs, setEncs] = useState<any[]>([]);
-  const [pts, setPts] = useState<any[]>([]);
+  const [pts, setPts] = useState<{ q: string; rows: any[]; failed?: boolean }>({ q: "", rows: [] });   // which words these patients answer
+  const [enter, setEnter] = useState(false);   // Enter was pressed before the answer came: it opens what is found, never what stood there for earlier words
+  const newest = useRef(0);
   const [i, setI] = useState(0);
   const box = useRef<HTMLInputElement>(null);
   useEffect(() => { box.current?.focus(); api<any[]>("/encounters").then(setEncs).catch(() => {}); }, []);
   useEffect(() => {
-    if (!q.trim()) return setPts([]);
-    const t = setTimeout(() => api<any[]>("/patients/search", { body: { q } }).then(setPts).catch(() => setPts([])), 150);
+    const n = ++newest.current, got = (rows: any[], failed = false) => { if (n === newest.current) setPts({ q, rows, failed }); };
+    if (!q.trim()) return got([]);
+    const t = setTimeout(() => api<any[]>("/patients/search", { body: { q } }).then((r) => got(r)).catch(() => { got([], true); setEnter(false); }), 150);
     return () => clearTimeout(t);
   }, [q]);
-  const s = q.trim().toLowerCase();
+  const s = q.trim().toLowerCase(), words = s.split(/[\s,]+/).filter(Boolean);
   const visitPath = (e: any) => (me === "technician" && !["signed", "billed"].includes(e.status) ? "/intake?id=" : "/visit?id=") + e.encounter_id;
   const items: { group: string; label: string; sub?: string; path: string }[] = [
-    ...encs.filter((e) => !["signed", "billed"].includes(e.status) && (!s || `${e.last_name}, ${e.first_name}`.toLowerCase().includes(s)))
+    ...encs.filter((e) => !["signed", "billed"].includes(e.status) && words.every((w) => `${e.last_name} ${e.first_name}`.toLowerCase().includes(w)))
       .slice(0, 6).map((e) => ({ group: "Today's visits", label: `${e.last_name}, ${e.first_name}`, sub: e.chief_complaint ?? "", path: visitPath(e) })),
-    ...pts.slice(0, 8).map((p) => ({ group: "Patients", label: `${p.last_name}, ${p.first_name}`, sub: `DOB ${p.dob}`, path: `/patient?id=${p.patient_id}` })),
+    ...pts.rows.slice(0, 8).map((p) => ({ group: "Patients", label: `${p.last_name}, ${p.first_name}`, sub: `born ${born(p.dob)}${p.phone ? ` · ${p.phone}` : ""}${p.former_names?.length ? ` · formerly ${p.former_names.join(", ")}` : ""}`, path: `/patient?id=${p.patient_id}` })),
     ...NAV[me].filter(([, l]) => !s || l.toLowerCase().includes(s)).map(([h, l]) => ({ group: "Go to", label: l, path: h })),
   ];
   const pick = (n: number) => { if (items[n] && mayLeave()) go(items[n].path); };
+  useEffect(() => { if (enter && pts.q === q) { setEnter(false); if (pts.rows.length < 2 && !pts.rows[0]?.loose) pick(0); } }, [enter, pts]);   // several people, or one who is not quite what was typed: nobody has seen yet who stands there
   return (
     <div className="scrim" onClick={close}>
       <div className="palette" role="dialog" aria-modal="true" aria-label="Search" onClick={(e) => e.stopPropagation()}>
         <div className="row"><Icon d="search" />
-          <input ref={box} value={q} placeholder="Patient name, DOB (YYYY-MM-DD) or page" aria-label="Search"
-            onChange={(e) => { setQ(e.target.value); setI(0); }}
+          <input ref={box} value={q} placeholder="Patient name, phone, birthday or page" aria-label="Search"
+            onChange={(e) => { setQ(e.target.value); setI(0); setEnter(false); }}
             onKeyDown={(e) => {
               if (e.key === "Escape") { e.preventDefault(); close(); }
               if (e.key === "Tab") e.preventDefault();   // one field: focus stays in the search box
               if (e.key === "ArrowDown") { e.preventDefault(); setI((i + 1) % Math.max(items.length, 1)); }
               if (e.key === "ArrowUp") { e.preventDefault(); setI((i - 1 + items.length) % Math.max(items.length, 1)); }
-              if (e.key === "Enter") pick(i);
+              if (e.key === "Enter") { if (s && pts.q !== q) setEnter(true); else pick(i); }
             }} /><kbd>esc</kbd>
         </div>
         <div className="results" role="listbox">
-          {items.length === 0 && <p className="muted">{s ? "No match. Patients are found by last name, \"last, first\" or date of birth." : "Type to search."}</p>}
+          {pts.failed && pts.q === q && <p className="bad" role="alert">The search for patients did not answer. Type again to retry.</p>}
+          {items.length === 0 && !(pts.failed && pts.q === q) && <p className="muted">{!s ? "Type to search." : pts.q !== q ? "Searching…" : "No match. Patients are found by any part of the name, phone number or birthday."}</p>}
           {items.map((it, n) => (
             <div key={it.group + it.path}>
               {(n === 0 || items[n - 1].group !== it.group) && <h3>{it.group}</h3>}
@@ -267,7 +273,7 @@ function Find({ me, close }: { me: Role; close: () => void }) {
             </div>
           ))}
         </div>
-        <p className="muted hint"><span>↑↓ move</span><span>↵ open</span><span>esc close</span><span style={{ marginLeft: "auto" }}>type a DOB as YYYY-MM-DD</span></p>
+        <p className="muted hint"><span>↑↓ move</span><span>↵ open</span><span>esc close</span><span style={{ marginLeft: "auto" }}>birthday: 1/22/1960</span></p>
       </div>
     </div>
   );

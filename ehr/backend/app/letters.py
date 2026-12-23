@@ -15,7 +15,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, coverage, db
+from . import audit, auth, coverage, db, deid
 from .main import FRONT, _task, app, conn_for
 from .textcheck import required_text, trim
 
@@ -259,6 +259,16 @@ def _words(t, surname: str = "") -> str:
     return re.sub(r"\[PATIENT\](?:\s+\[PATIENT\])*", "the patient", trim(t))
 
 
+def _doctor_named_like(conn, letter) -> str:
+    """Who "Dr. [PATIENT]" is: the name as it was dictated. Not simply the patient's surname, which can have been corrected since the note was made."""
+    p = conn.execute(f"SELECT {deid.NAMES}, (SELECT count(DISTINCT c.last_name) FROM patient_corrections c WHERE c.patient_id = p.patient_id AND c.last_name <> p.last_name) AS former FROM patients p "
+                     "WHERE p.patient_id = %s", (letter["patient_id"],)).fetchone()
+    names = {n.lower(): n for n in (*p["first_name"].split("\n"), *p["last_name"].split("\n"))}
+    heard = conn.execute("SELECT string_agg(transcript, E'\n') AS t FROM notes WHERE encounter_id = %s AND kind = 'ai_draft'", (letter["encounter_id"],)).fetchone()["t"] or ""
+    said = {m.lower() for m in re.findall(rf"\b(?:Dr|Doctor)\.? ({'|'.join(re.escape(n) for n in sorted(names, key=len, reverse=True))})\b", heard, re.I)}
+    return names[said.pop()] if len(said) == 1 else "(name not clear)" if p["former"] or said else p["last_name"].split("\n")[0]
+
+
 def _apart(a: dict, b: dict) -> bool:
     """The primary care doctor and a specialist who has the same surname."""
     return "primary care" in (a["key"], b["key"]) and a["key"] != b["key"] and bool(a["role"] or b["role"])
@@ -432,7 +442,8 @@ def compose(conn, letter) -> dict:
     audit.read(conn, "notes", notes, "note_id")
     given = audit.read(conn, "treatments", conn.execute("SELECT treatment_id, name, eye, drug FROM treatments WHERE encounter_id = %s AND removed_at IS NULL ORDER BY recorded_at, name, eye",
                                                         (letter["encounter_id"],)).fetchall(), "treatment_id")      # as on the chart: a drug the staff filled in since, not one taken off as wrong
-    say = lambda t: _words(t, e["last_name"])
+    surname = _doctor_named_like(conn, letter)
+    say = lambda t: _words(t, surname)
     c = next(n for n in notes if n["kind"] == "signed")["content"]
     f = c["findings"]
     of_eye = lambda eye: f", {EYES[eye]}" if eye in EYES else ""

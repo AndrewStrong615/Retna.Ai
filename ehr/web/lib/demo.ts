@@ -13,6 +13,7 @@ const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toStr
 type Row = Record<string, any>;
 import { doneToday, NEEDS_DRUG } from "./encounter/treatments";
 import { DEMO_SERVICES, demoCodes } from "./demo_codes";
+import { find, near } from "./demo_patients";
 type Db = Record<"patients" | "encounters" | "appointments" | "eligibility" | "allergies" | "medications" | "problems" |
   "notes" | "tasks" | "recalls" | "claims", Row[]> & { findings: Record<string, Row>; meta?: { days: string[]; rules?: Row }; payments?: Row[]; treatments?: Row[]; asked?: Row[] };
 const USERS = ["provider", "technician", "frontdesk", "biller", "admin"].map((r) => ({
@@ -495,19 +496,28 @@ export async function demoApi(path: string, method: string, body: any, auth: str
 
   // patients + chart
   if (path === "/patients/search") {
-    const s: string = (body?.q ?? "").trim().toLowerCase();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return db.patients.filter((x) => x.dob === s);
-    const [last, first = ""] = s.split(",").map((x) => x.trim());
-    return db.patients.filter((x) => x.last_name.toLowerCase().startsWith(last) && x.first_name.toLowerCase().startsWith(first));
+    return find(db.patients, body?.q ?? "", (id) => [...db.encounters].reverse().find((e) => e.patient_id === id)?.provider_id ?? null);
   }
   if (p[0] === "patients" && body?.language != null && !(body.language = String(body.language).trim())) fail("language: is empty or only whitespace", 422);
   if (p[0] === "patients" && body?.needs_interpreter != null) body.needs_interpreter = String(body.needs_interpreter) === "true";   // a form sends text
   if (p[0] === "patients" && p.length === 1 && method === "POST") {
     need(role, "frontdesk", "provider", "technician", "admin");
-    const same = db.patients.filter((x) => x.last_name.toLowerCase() === String(body.last_name).toLowerCase() && x.dob === body.dob);
+    if (!String(body.first_name ?? "").trim() || !String(body.last_name ?? "").trim() || !body.dob || body.dob > today() || body.dob < "1900") fail("check the name and the birthday", 422);
+    const same = near(db.patients, body);
     if (same.length && q.get("confirm_new") !== "true") fail("possible duplicate", 409, { possible_duplicates: same });
-    const row = { patient_id: uid(), sex: "U", ...body, created_at: now() };
+    const { seen: _seen, ...data } = body, row = { patient_id: uid(), sex: "U", ...data, created_at: now() };
     db.patients.push(row); return done(row);
+  }
+  if (p[0] === "patients" && p[2] === "correct") {
+    need(role, "frontdesk", "provider", "technician", "admin");
+    const pt = pat(p[1]), old = Object.fromEntries(["first_name", "last_name", "dob", "sex"].map((k) => [k, pt[k] ?? "U"])), who = Object.fromEntries(Object.keys(old).map((k) => [k, String(body[k] ?? "").trim()]));
+    if (String(body.reason ?? "").trim().length < 3) fail("reason: write why this is changed", 422);
+    if (JSON.stringify(old) === JSON.stringify(who)) fail("nothing is different from what is on file", 422);
+    if (!who.first_name || !who.last_name || !(who.dob >= "1900" && who.dob <= today())) fail("check the name and the birthday", 422);
+    const same = near(db.patients.filter((x) => x !== pt && !near([x], pt).length), { ...who, phone: pt.phone }), other = !near([{ ...pt, phone: "" }], who).length;
+    if ((other || same.length) && !body.confirm) fail("Look again before this is saved.", 409, { message: "Look again before this is saved.", different_person: other, possible_duplicates: same });
+    (pt.corrections ??= []).unshift({ correction_id: uid(), ...old, reason: String(body.reason).trim(), corrected_at: now(), corrected_by_name: USERS.find((u) => u.role === role)!.full_name });
+    return done({ ...Object.assign(pt, who), insurance: null });
   }
   if (p[0] === "patients" && p.length === 2 && method === "PATCH") return done(Object.assign(pat(p[1]), body));
   if (p[0] === "patients" && p.length === 2) {
@@ -616,11 +626,12 @@ export async function demoApi(path: string, method: string, body: any, auth: str
   }
 
   // scheduling
+  const alsoThen = (a: Row) => db.appointments.filter((x) => x !== a && x.appointment_id !== a.appointment_id && !["cancelled", "no-show", "left"].includes(x.status) && Math.abs(Date.parse(x.starts_at) - Date.parse(a.starts_at)) < 20 * 6e4).map((x) => withName(db, x));
   if (path.startsWith("/appointments") && p.length === 1 && method === "GET") {
     const d = q.get("day") ?? today(), late = new Date(Date.now() - 12 * 36e5).toISOString();
     return db.appointments.filter((a) => (q.get("unresolved") === "true" ? (a.status === "scheduled" || (a.status === "checked-in" && !["signed", "billed"].includes(db.encounters.find((e) => e.encounter_id === a.encounter_id)!.status))) && a.starts_at < late : ymd(new Date(a.starts_at)) === d)).sort((a, b) => a.starts_at.localeCompare(b.starts_at)).map((a) => {
       const el = [...db.eligibility].reverse().find((x) => x.patient_id === a.patient_id && x.checked_at.slice(0, 10) === today());
-      return { ...withName(db, a), days_away: Math.round((Date.parse(ymd(new Date(a.starts_at))) - Date.parse(today())) / 864e5), visit_status: db.encounters.find((e) => e.encounter_id === a.encounter_id)?.status ?? null, note_started: db.notes.some((n) => n.encounter_id === a.encounter_id), insurance_active: el?.active ?? null, copay: el?.copay ?? null, balance: account(db, a.patient_id).balance };
+      return { ...withName(db, a), provider: "Dr. Demo Provider", days_away: Math.round((Date.parse(ymd(new Date(a.starts_at))) - Date.parse(today())) / 864e5), visit_status: db.encounters.find((e) => e.encounter_id === a.encounter_id)?.status ?? null, note_started: db.notes.some((n) => n.encounter_id === a.encounter_id), insurance_active: el?.active ?? null, copay: el?.copay ?? null, balance: account(db, a.patient_id).balance };
     });
   }
   if (p[0] === "appointments" && p.length === 1) {
@@ -628,7 +639,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const same = db.appointments.filter((x) => x.patient_id === body.patient_id && ["scheduled", "checked-in"].includes(x.status) && ymd(new Date(x.starts_at)) === ymd(new Date(body.starts_at)));
     if (same.length && q.get("confirm_second") !== "true") fail("This patient already has an appointment that day.", 409, { already_booked: same.map((x) => ({ ...x, provider: "Dr. Demo Provider" })) });
     const a = { appointment_id: uid(), patient_id: body.patient_id, provider_id: body.provider_id ?? PROVIDER, starts_at: body.starts_at, reason: body.reason ?? null, status: "scheduled", encounter_id: null };
-    db.appointments.push(a); return done(a);
+    db.appointments.push(a); return done({ ...a, also_then: alsoThen(a) });
   }
   if (p[0] === "appointments" && p[2] === "move") {
     const a = db.appointments.find((x) => x.appointment_id === p[1]) ?? fail("appointment not found", 404);
@@ -638,7 +649,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const r = ymd(new Date(body.starts_at)) !== ymd(new Date(a.starts_at)) && db.recalls.find((x) => x.recall_id === a.recall_id);
     Object.assign(a, { starts_at: body.starts_at, provider_id: body.provider_id ?? a.provider_id });
     if (r) lateOver(r);
-    return done({ ...a, late: r ? bookedLate(r, a) : false });
+    return done({ ...a, late: r ? bookedLate(r, a) : false, also_then: alsoThen(a) });
   }
   if (p[0] === "appointments" && p[2] === "check-in") {
     const a = db.appointments.find((x) => x.appointment_id === p[1]) ?? fail("appointment not found", 404);
@@ -1064,7 +1075,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
       : { appointment_id: uid(), patient_id: r.patient_id, provider_id: body.provider_id ?? PROVIDER, starts_at: body.starts_at, reason: r.reason, status: "scheduled", encounter_id: null };
     if (!body.appointment_id) db.appointments.push(a);
     r.status = "scheduled"; a.recall_id = r.recall_id;
-    return done({ ...a, late: bookedLate(r, a) });
+    return done({ ...a, late: bookedLate(r, a), also_then: alsoThen(a) });
   }
   fail("not in the demo", 404);
 }
