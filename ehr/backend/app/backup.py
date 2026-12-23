@@ -441,6 +441,7 @@ def _make_safe(conn, made_at, lost_images):
                  "ended_at = coalesce(ended_at, now()), end_reason = coalesce(end_reason, 'expired') "
                  "WHERE snapshot IS NOT NULL OR state IN ('recording', 'paused')")
     conn.execute("SELECT session_end(session_id, 'logout_all') FROM auth_sessions WHERE revoked_at IS NULL")
+    conn.execute("DELETE FROM signin_codes")   # a one-time code used or withdrawn since the copy would work again
     held = conn.execute("UPDATE billing_claims b SET clearinghouse_status = 'error', lease_until = NULL, status_detail = %(why)s, "
                         "last_error = %(why)s, last_attempt_at = coalesce(last_attempt_at, now()) FROM encounters e "
                         "WHERE e.encounter_id = b.encounter_id AND b.clearinghouse_status IN ('pending', 'queued', 'submitting') "

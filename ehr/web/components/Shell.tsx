@@ -22,6 +22,7 @@ const ICON: Record<string, string> = {
   "/claims": "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
   "/balances": "M3 7h18v12H3zM3 11h18M7 15h4",
   "/reports": "M4 20V10M10 20V4M16 20v-7M22 20H2",
+  "/staff": "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5M16 4.5a3.5 3.5 0 0 1 0 6M19 14.8c2 .8 3 2.6 3 5.2",
   search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5",
 };
 export const Icon = ({ d, size = 20 }: { d: string; size?: number }) => (
@@ -34,7 +35,7 @@ export function useMod() {
   useEffect(() => { if (/Mac|iPhone|iPad/.test(navigator.platform)) setM("⌘"); }, []);
   return m;
 }
-const ROLE_NAME: Record<Role, string> = { provider: "Provider", technician: "Technician", frontdesk: "Front desk", biller: "Biller", admin: "Admin" };
+export const ROLE_NAME: Record<Role, string> = { provider: "Provider", technician: "Technician", frontdesk: "Front desk", biller: "Biller", admin: "Admin" };
 // "Dr. Demo Provider" -> "DP": first letters of the first two words after a title.
 const initials = (n: string) => n.replace(/^(Dr|Mr|Ms|Mrs)\.?\s+/i, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 const ready = (e: any) => !["signed", "billed"].includes(e.status) && !e.left_unseen && !!e.intake_done_at;

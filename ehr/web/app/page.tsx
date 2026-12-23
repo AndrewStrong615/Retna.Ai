@@ -1,7 +1,10 @@
 "use client";
-// Sign in: password, then a 6-digit authenticator code (enrolled on first sign-in).
+// Sign in: password, then a 6-digit authenticator code (enrolled on first sign-in). A new or reset account starts with the
+// one-time code from the administrator instead (components/SetUp.tsx).
 import { useEffect, useState } from "react";
 import { api, DEMO, go, HOME, qs, role } from "@/lib/api";
+import { Authenticator } from "@/components/Authenticator";
+import { SetUp } from "@/components/SetUp";
 
 export default function Login() {
   const [email, setEmail] = useState("provider@demo.example");
@@ -10,8 +13,8 @@ export default function Login() {
   const [enroll, setEnroll] = useState<{ secret: string; otpauth_uri: string } | null>(null);
   const [code, setCode] = useState("");
   const [err, setErr] = useState("");
-  const [ended, setEnded] = useState(false);
-  useEffect(() => setEnded(qs("ended") === "1"), []);
+  const [ended, setEnded] = useState(false), [changed, setChanged] = useState(false), [setup, setSetup] = useState(false);
+  useEffect(() => { setEnded(qs("ended") === "1"); setChanged(qs("changed") === "1"); }, []);
 
   // The server's words, made actionable. 429 = too many attempts (the same answer for every account, real or not).
   const explain = (x: any, step: "password" | "code") =>
@@ -46,9 +49,11 @@ export default function Login() {
   }
 
   const top = (step: string) => <div className="cardtop"><span className="logo" aria-hidden="true" /><b>Aetheris</b><span className="muted sm">{step}</span></div>;
+  if (setup) return <main className="signin"><h1 className="sr">Aetheris EHR</h1><SetUp email={/@demo\.example$/.test(email) ? "" : email} top={top} back={() => { setSetup(false); setErr(""); }} /></main>;
   return (
     <main className="signin">
       <h1 className="sr">Aetheris EHR</h1>
+      {changed && !pending && <p className="msg ok" role="status">Your password was changed and every device signed out. Sign in with the new one.</p>}
       {ended && !pending && <p className="msg warn" role="status">Your session ended (signed out, timed out or ended from another device). Sign in again.{qs("lost") === "1" && " What was on the page and not saved yet is gone: check the visit you were working on."}</p>}
       {!pending ? (
         <form className="card" onSubmit={signIn}>
@@ -58,6 +63,7 @@ export default function Login() {
           <label>Email<input value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" /></label>
           <label style={{ marginTop: 12 }}>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" /></label>
           <button className="primary big" style={{ width: "100%", marginTop: 16 }}>Continue <kbd>↵</kbd></button>
+          {!DEMO && <p className="sm" style={{ marginTop: 14 }}><button type="button" className="link" style={{ padding: 0 }} onClick={() => setSetup(true)}>I have a one-time code</button><br /><span className="muted">Forgot your password or lost your phone? Your clinic&apos;s administrator gives you one.</span></p>}
           <p className="muted sm" style={{ marginTop: 16 }}>Demo accounts: frontdesk@, technician@, provider@, biller@, admin@demo.example, password demo-password-1234.{DEMO && " In this demo any password and any 6-digit code work."}</p>
         </form>
       ) : (
@@ -66,9 +72,8 @@ export default function Login() {
           {enroll ? (
             <>
               <h2 className="ttl">Set up your authenticator</h2>
-              <p className="muted lead">Every account uses a second factor. Add this key to an authenticator app (or open the link on this device), then enter the 6-digit code.</p>
-              <pre>{enroll.secret}</pre>
-              <p><a href={enroll.otpauth_uri}>Open in authenticator app</a></p>
+              <p className="muted lead">Every account uses a second factor. Scan this with an authenticator app on your phone, then enter the 6-digit code it shows.</p>
+              <Authenticator secret={enroll.secret} uri={enroll.otpauth_uri} />
             </>
           ) : <><h2 className="ttl">Enter your code</h2><p className="muted lead">Open your authenticator app and type the 6-digit code for <b style={{ color: "var(--ink)" }}>{email}</b>.</p></>}
           <label>6-digit code<input className="otp" inputMode="numeric" pattern="\d{6}" maxLength={6} value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" autoFocus /></label>

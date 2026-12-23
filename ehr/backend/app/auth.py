@@ -15,6 +15,9 @@ the code. The access JWT names its session ("sid"), and EVERY request that prese
 in PostgreSQL (current_user -> session_check): revoked, idle, past its absolute lifetime or the user disabled -> 401,
 database unreachable -> 503. A refresh token (256 random bits, only its sha256 stored) lives in an HttpOnly cookie and
 is rotated on every refresh (POST /auth/refresh); a rotated token presented again revokes the session.
+
+Accounts (migration 042, app/staff.py): an administrator adds or resets an account and hands over a one-time code; until it is
+used the account has no password at all, so check_password refuses everything.
 """
 import base64
 import datetime as dt
@@ -93,7 +96,19 @@ def issue(user, scope, session_id=None, not_after=None):
               "iat": now, "exp": exp}
     if session_id is not None:
         claims["sid"] = str(session_id)
+    if scope == "mfa_pending":
+        claims["pw"] = _password_mark(user["password_hash"])
     return jwt.encode(claims, _secret(), algorithm="HS256")
+
+
+def _password_mark(password_hash):
+    return hmac.new(_secret().encode(), b"aetheris password mark|" + (password_hash or "").encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def same_password(claims, user):
+    """Was this password-step token made with the password the account has now? If not, it opens nothing: whoever knew the old
+    password could otherwise set up their own authenticator in the minutes after an administrator reset the account."""
+    return bool(user and user["password_hash"]) and hmac.compare_digest(claims.get("pw", ""), _password_mark(user["password_hash"]))
 
 
 def decode(token, verify_exp=True):
@@ -137,6 +152,63 @@ def current_user(request: Request, creds=Depends(bearer)):
     if why is not None:
         raise HTTPException(401, SESSION_ENDED)
     return c
+
+
+CONFIRM_MINUTES = 15
+
+
+def confirmed(user=Depends(current_user)):
+    """For what gives somebody access (a new account, a one-time code, a role): this session entered a 6-digit code in the last
+    15 minutes, at sign-in or since (POST /auth/confirm). 428, not 401 or 403: nobody is signed out and nothing is forbidden."""
+    with db_required("confirmation check"), db.scoped(user["clinic"], user["sub"]) as conn:
+        ok = conn.execute("SELECT session_confirmed(%s, make_interval(mins => %s)) AS ok", (user["sid"], CONFIRM_MINUTES)).fetchone()["ok"]
+    if not ok:
+        raise HTTPException(428, {"code": "confirm", "message": "enter the 6-digit code from your own authenticator app first"})
+    return user
+
+
+# ---------- one-time codes ----------
+
+CODE_LETTERS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"   # no I, L, O, U: they are read as 1, 1, 0, V
+
+
+def new_signin_code():
+    """12 characters, 60 random bits, as K7QM-3XRD-9FTW. Guesses are limited like passwords (auth_gate)."""
+    c = "".join(secrets.choice(CODE_LETTERS) for _ in range(12))
+    return f"{c[:4]}-{c[4:8]}-{c[8:]}"
+
+
+def signin_code_hash(code: str) -> bytes:
+    """With the server's key: 60 bits could be searched by someone who holds a copy of the database, not without the key."""
+    plain = re.sub(r"[\s-]", "", code).upper().translate(str.maketrans("ILO", "110"))
+    return hmac.new(_secret().encode(), b"aetheris one-time code|" + plain.encode(), hashlib.sha256).digest()
+
+
+def setup_token(row, secret):
+    """Who may finish setting up which account, for 15 minutes. The secret is the one this browser was just shown."""
+    now = dt.datetime.now(dt.timezone.utc)
+    return jwt.encode({"sub": str(row["user_id"]), "clinic": str(row["clinic_id"]), "scope": "setup", "code": str(row["code_id"]),
+                       "totp": secret, "iat": now, "exp": now + dt.timedelta(minutes=15)}, _secret(), algorithm="HS256")
+
+
+def setup_user(creds=Depends(bearer)):
+    return _claims(creds, "setup")
+
+
+def password_problem(password, *about):
+    """Why this password is too easy, or None. about: the person's email and name."""
+    low = password.lower()
+    if len(password) < 12:
+        return "The password needs at least 12 characters"
+    if len(password) > 200:
+        return "The password is longer than 200 characters"
+    if len(set(low)) < 5:
+        return "The password repeats the same few characters"
+    words = [w for a in about if a for w in re.split(r"[^a-z0-9]+", a.lower().split("@")[0]) if len(w) > 3]
+    rest = low
+    for w in [*words, "password", "aetheris", "123456789", "qwertyuiop", "1234", "qwerty", "welcome", "clinic"]:
+        rest = rest.replace(w, "")
+    return "The password is too easy to guess: use a few words that have nothing to do with you or the clinic" if len(rest) < 6 else None
 
 
 # ---------- refresh tokens ----------

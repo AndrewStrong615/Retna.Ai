@@ -106,18 +106,24 @@ POLICY = {
     ("POST", "/claims/{claim_id}/bill-patient"): {"biller", "admin"},
     ("GET", "/clinic/billing-rules"): {"frontdesk", "biller", "admin"},
     ("PUT", "/clinic/billing-rules"): {"admin"},
+    ("GET", "/users"): {"admin"},                                 # these four: tested in test_staff
+    ("POST", "/users"): {"admin"},
+    ("PATCH", "/users/{user_id}"): {"admin"},
+    ("POST", "/users/{user_id}/reset"): {"admin"},
     ("POST", "/users/{user_id}/unlock"): {"admin"},
     ("POST", "/users/{user_id}/disabled"): {"admin"},
     ("POST", "/users/{user_id}/role"): {"admin"},                 # own clinic, never oneself: tested in test_roles
     ("GET", "/auth/me"): ALL,
+    ("POST", "/auth/password"): ALL,                              # one's own: these two tested in test_staff
+    ("POST", "/auth/confirm"): ALL,
     ("GET", "/auth/sessions"): ALL,                               # own sessions only: tested in test_sessions
     ("POST", "/auth/sessions/{session_id}/revoke"): ALL,          # own sessions only: tested in test_sessions
 }
-PUBLIC = {("POST", "/auth/login")}
+PUBLIC = {("POST", "/auth/login"), ("POST", "/auth/setup")}          # setup: needs a one-time code, tested in test_staff
 # Session routes outside the role loop (calling them would end the shared test sessions); tested in test_sessions:
 # refresh and logout take the refresh cookie (no role), logout-all any signed-in user.
 SESSION = {("POST", "/auth/refresh"), ("POST", "/auth/logout"), ("POST", "/auth/logout-all")}
-PENDING = {("POST", "/auth/mfa/enroll"), ("POST", "/auth/mfa/verify")}
+PENDING = {("POST", "/auth/mfa/enroll"), ("POST", "/auth/mfa/verify"), ("POST", "/auth/setup/finish")}
 # Image bytes: no bearer token (an <img> cannot send one); the signed link itself is checked. Tested in test_imaging.
 LINK = {("GET", "/imaging/content/{token}")}
 
@@ -279,6 +285,9 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/payments"): {"payment_id": "00000000-0000-4000-8000-000000000002", "amount": 5, "method": "cash"},
         ("POST", "/patients/{patient_id}/write-offs"): {"payment_id": "00000000-0000-4000-8000-000000000004", "amount": 5, "reason": "not mine", "claim_id": "00000000-0000-4000-8000-000000000005"},
         ("POST", "/claims/{claim_id}/bill-patient"): {"reason": "no insurance", "amount": 100, "not_insured": True},
+        ("PATCH", "/users/{user_id}"): {"full_name": "Not Theirs", "email": "not.theirs@demo.example"},
+        ("POST", "/users/{user_id}/role"): {"role": "admin"},
+        ("POST", "/users/{user_id}/disabled"): {"disabled": True},
         ("POST", "/payments/{payment_id}/void"): {"payment_id": "00000000-0000-4000-8000-000000000003", "reason": "not mine"},
     }
     sign = c.post(f"/encounters/{other['encounter_id']}/process", headers=heads["provider@other"],
@@ -370,11 +379,11 @@ def test_rls_blocks_reads_writes_and_forged_rows(env, other):
         tables = [r[0] for r in owner.execute(
             "SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' "
             "AND column_name = 'clinic_id'")]
-        # the sign-in counters (migration 010) and the sessions (011) are not readable by the API role at all, not even
+        # the sign-in counters (migration 010), the sessions (011) and the one-time codes (042) are not readable by the API role at all, not even
         # its own clinic's rows
         hidden = {t for t in tables if not owner.execute("SELECT has_table_privilege('ehr_app', %s, 'SELECT')",
                                                          (t,)).fetchone()[0]}
-        assert hidden == {"auth_attempts", "auth_sessions"}
+        assert hidden == {"auth_attempts", "auth_sessions", "signin_codes"}
         tables = [t for t in tables if t not in hidden]
         theirs = {t: owner.execute(f"SELECT count(*) FROM {t} WHERE clinic_id = %s", (other["clinic"],)).fetchone()[0]
                   for t in tables}
