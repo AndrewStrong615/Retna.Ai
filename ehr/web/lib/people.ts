@@ -10,13 +10,17 @@ const cap = (w: string) => (w === w.toLowerCase() ? w.charAt(0).toUpperCase() + 
 /** What was typed into the search, as the start of a new patient's form: nothing is typed twice. Everything stays visible in the form. */
 export function startForm(q: string): { first_name: string; last_name: string; dob: string; phone: string } {
   let dob = "", phone = "";
+  const date = (y: string, m: string, d: string) => {   // 22/1/1960: the first number is the day; 1/22/12 can be 1912 or 2012 and is left to be typed
+    const Y = y.length === 4 ? +y : 2000 + +y > new Date().getFullYear() ? 1900 + +y : 0, [M, D] = +m > 12 ? [+d, +m] : [+m, +d], day = new Date(Date.UTC(Y, M - 1, D));
+    if (Y >= 1900 && day.getUTCMonth() === M - 1 && day.getUTCDate() === D) dob = day.toISOString().slice(0, 10);
+    return " ";
+  };
   const rest = q
-    .replace(/(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)|(?<!\d)(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4})(?!\d)/, (_all, y, m, d, m2, d2, y2) => {
-      const [Y, M, D] = [y ?? y2, m ?? m2, d ?? d2].map(Number), day = new Date(Date.UTC(Y, M - 1, D));
-      if (day.getUTCMonth() === M - 1 && day.getUTCDate() === D && Y >= 1900) dob = day.toISOString().slice(0, 10);
-      return " ";
-    })
+    .replace(/(?<!\d)(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/, (_, y, m, d) => date(y, m, d))
+    .replace(/(?<!\d)(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*(\d{4}|\d{2})(?!\d)/, (_, m, d, y) => date(y, m, d))
+    .replace(/(?<!\d)(\d{2})(\d{2})((?:19|20)\d{2})(?!\d)/, (_, m, d, y) => date(y, m, d))
     .replace(/\+?[\d(][\d\s().+/-]*/g, (n) => { if (n.replace(/\D/g, "").length >= 7) phone = n.trim(); return " "; })
+    .replace(/(?<!\p{L})(?:mrs?|ms|miss|dr)(?!\p{L})\.?/giu, " ")
     .trim();
   const comma = rest.split(",").map((x) => x.trim()), words = rest.split(/\s+/).filter(Boolean);
   const [first, last] = rest.includes(",") ? [comma.slice(1).join(" "), comma[0]] : words.length > 1 ? [words.slice(0, -1).join(" "), words.at(-1)!] : ["", words[0] ?? ""];

@@ -11,6 +11,7 @@ import { deskWork, DoctorChart, ScanName, ScanState } from "@/components/DoctorC
 import { ImagingPanel } from "@/components/Imaging";
 import { TreatmentsBox } from "@/components/Treatments";
 import { LanguageChip } from "@/components/Language";
+import { born } from "@/lib/people";
 import { Before, CONTACT, PatientDetails } from "@/components/PatientDetails";
 
 type Ev = { at: string; kind: string; title: React.ReactNode; detail?: React.ReactNode };
@@ -81,7 +82,7 @@ export default function Chart() {
       </DoctorChart> : <div className="chartlay"><div style={{ minWidth: 0 }}>
         <div className="who2p"><span className="pav" aria-hidden="true">{p.first_name?.[0]}{p.last_name?.[0]}</span>
           <div><h1 className="nm">{p.last_name}, {p.first_name}</h1>
-            <div className="meta">{age != null && `${age} y · `}sex {p.sex ?? "U"} · DOB {p.dob}{p.phone ? ` · ${p.phone}` : ""} · ID {String(p.patient_id).slice(0, 8)}</div></div></div>
+            <div className="meta">{age != null && `${age} y · `}sex {p.sex ?? "U"} · DOB {born(p.dob)}{p.phone ? ` · ${p.phone}` : ""} · ID {String(p.patient_id).slice(0, 8)}</div></div></div>
         <div className="tags">
           <LanguageChip p={p} ask />
           {(p.allergies ?? []).map((x: any) => <span key={x.allergy_id} className="chip bad">Allergy · {x.substance}{x.reaction ? ` (${x.reaction})` : ""}</span>)}

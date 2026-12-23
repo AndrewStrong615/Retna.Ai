@@ -3,6 +3,7 @@
 // row per visit with what was done and seen there. Rare buttons wait behind one "Edit" per box; billing, insurance and closed items are folded in `children`.
 import { useRef, useState } from "react";
 import { link } from "@/lib/api";
+import { born } from "@/lib/people";
 import { ageOf, clock, dateWords } from "@/lib/time";
 import { daysBetween, EYE_WORDS, span, what, type Given } from "@/lib/encounter/treatments";
 import { ChartLists } from "./ChartLists";
@@ -72,7 +73,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
   return (
     <><div className="ws"><div className="paper dchart" data-testid="doctor-chart">
       <header className="head"><div className="who2"><span className="pav" aria-hidden="true">{p.first_name?.[0]}{p.last_name?.[0]}</span>
-        <div className="whom"><div className="nmline"><h1>{p.first_name} {p.last_name}</h1><span className="meta">{[p.dob && `${ageOf(p.dob)} y`, p.sex && p.sex !== "U" && `sex ${p.sex}`, `DOB ${p.dob}`, p.phone, `ID ${String(p.patient_id).slice(0, 8)}`].filter(Boolean).join(" · ")}</span></div></div></div>
+        <div className="whom"><div className="nmline"><h1>{p.first_name} {p.last_name}</h1><span className="meta">{[p.dob && `${ageOf(p.dob)} y`, p.sex && p.sex !== "U" && `sex ${p.sex}`, `DOB ${born(p.dob)}`, p.phone, `ID ${String(p.patient_id).slice(0, 8)}`].filter(Boolean).join(" · ")}</span></div></div></div>
         <LanguageChip p={p} ask /></header>
       {top}
       <section className="known3" aria-label="Allergies, medications, problems"><Editable name="allergies, medications and problems">{(edit) => <ChartLists pid={id} lists={p} edit={edit} onChange={load} />}</Editable></section>

@@ -1,8 +1,9 @@
 "use client";
 // The patient's details on the chart: who they are, how to reach them, insurance. A wrong name, birthday or sex is corrected with a reason; the
 // old value stays on file and on this page (backend/app/patients.py). Notes that are signed, letters and claims that have gone out do not change.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errText, link } from "@/lib/api";
+import { askBeforeLeaving } from "@/lib/keys";
 import { born, type Patient } from "@/lib/people";
 import { dateWords } from "@/lib/time";
 import { LanguageFields } from "@/components/Language";
@@ -27,6 +28,8 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
   const changed = (keys: readonly string[]) => keys.filter((k) => v[k].trim() !== was[k].trim());
   const who = changed(WHO), first = who.length === 1 && who[0] === "sex" && was.sex === "U";   // nobody had asked for the sex: that is no correction
   const correcting = who.length > 0 && !first;
+  useEffect(() => askBeforeLeaving(() => (changed([...WHO, ...REST]).length || reason.trim() ? "The changed details are not saved. Leave and lose them?" : "")), [v, was, reason]);
+  const words = (x: V) => `${x.first_name} ${x.last_name}, born ${born(x.dob)}, sex ${SEX[x.sex]}`;
 
   async function save(confirm = false) {
     if (busy) return;
@@ -34,7 +37,7 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
     let said: { text: string; cls: string } | null = null;
     try {
       if (correcting) {
-        const r = await api<any>(`/patients/${p.patient_id}/correct`, { body: { ...pick(v, WHO), was: pick(was, WHO), reason, confirm } });
+        const r = await api<any>(`/patients/${p.patient_id}/correct`, { body: { ...pick(v, WHO), was: pick(was, WHO), reason, confirm, ...(confirm && { seen: (ask?.possible_duplicates ?? []).map((d) => d.patient_id) }) } });
         const now = pick(r, WHO); setWas({ ...was, ...now }); setV({ ...v, ...now }); setAsk(null);
         said = r.insurance === "active" || r.insurance == null ? { text: `Corrected to ${r.first_name} ${r.last_name}, born ${born(r.dob)}.${r.insurance ? " Insurance was checked again: active." : ""}`, cls: "ok" }
           : { text: `Corrected to ${r.first_name} ${r.last_name}, born ${born(r.dob)}. Insurance was checked again with these details: ${r.insurance}.`, cls: "warn" };
@@ -44,12 +47,22 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
       done(said); return;
     } catch (x: any) {
       if (x.detail?.possible_duplicates) setAsk(x.detail);
-      else { reload(); setErr((said ? `${said.text} The other details were not saved: ` : "") + errText(x)); }
+      else {
+        // What is on file now? Someone else can have changed it, or it was saved and only the answer was lost. What was typed here stays.
+        const now: V | null = await api<any>(`/patients/${p.patient_id}`).then((r) => pick(r, [...WHO, ...REST])).catch(() => null);
+        if (now) {
+          const mine = Object.fromEntries(Object.keys(v).map((k) => [k, v[k].trim() !== was[k].trim() ? v[k] : now[k]]));
+          if (Object.keys(mine).every((k) => mine[k].trim() === now[k].trim())) return done(said ?? { text: "Saved.", cls: "ok" });
+          const other = words(now) !== words(was) && words(now) !== words(mine);
+          setWas(now); setV(mine); setAsk(null); reload();
+          setErr((said ? `${said.text} The other details were not saved: ` : "") + errText(x) + (other ? ` On file now: ${words(now)}.` : ""));
+        } else setErr((said ? `${said.text} The other details were not saved: ` : "") + errText(x));
+      }
     }
     setBusy(false);
   }
   const field = (k: string, label: string, type = "text") => <label key={k}>{label}<input type={type} value={v[k]} {...(type === "date" && { min: "1900-01-01", max: new Date().toLocaleDateString("en-CA") })} onChange={(e) => set({ [k]: e.target.value })} /></label>;
-  return <div className="box" style={{ marginBottom: 16 }} data-testid="details"><h3>Patient details</h3>
+  return <div className="box" style={{ marginBottom: 16 }} data-testid="details"><h3>Patient details</h3><fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
     <div className="grid">{field("first_name", "First name")}{field("last_name", "Last name")}{field("dob", "Date of birth", "date")}
       <label>Sex<select value={v.sex} onChange={(e) => set({ sex: e.target.value })}><option value="U">Unknown</option><option value="F">Female</option><option value="M">Male</option></select></label></div>
     {correcting && <div className="callout" style={{ margin: "10px 0" }}><label>Why is this changed?<input list="why-corrected" maxLength={300} value={reason} placeholder="e.g. misspelled at registration" onChange={(e) => setReason(e.target.value)} />
@@ -61,10 +74,10 @@ export function PatientDetails({ p, done, close, reload }: { p: any; done: (said
       {ask.possible_duplicates.length > 0 && <><b>There is already a chart like this:</b>
         {ask.possible_duplicates.map((d) => <div key={d.patient_id} className="row" style={{ marginTop: 8 }}><span style={{ flex: 1 }}><Who p={d} />{d.why && <span className="m" style={{ display: "block" }}>{d.why}</span>}</span><a className="mini" href={link(`/patient?id=${d.patient_id}`)} target="_blank" rel="noreferrer">Look at it</a></div>)}
         <p className="sm" style={{ margin: "8px 0" }}>If both are the same person, use the chart with the history from now on: two charts cannot be joined yet.</p></>}
-      <button disabled={busy} onClick={() => save(true)}>{ask.different_person ? "It is the same person: correct it" : "Correct it anyway"}</button></div>}
+      <button onClick={() => save(true)}>{ask.different_person ? `${p.first_name} ${p.last_name} and ${v.first_name.trim()} ${v.last_name.trim()} are one person: correct this chart` : "Correct it anyway"}</button></div>}
     {err && <p className="bad" role="alert">{err}</p>}
-    <p /><div className="row">{!ask && <button className="primary" disabled={busy || !v.first_name.trim() || !v.last_name.trim() || !v.dob || (correcting && reason.trim().length < 3)} onClick={() => save()}>Save</button>}
-      <button disabled={busy} onClick={close}>Cancel</button></div></div>;
+    <p /><div className="row">{!ask && <button className="primary" disabled={!v.first_name.trim() || !v.last_name.trim() || !v.dob || (correcting && reason.trim().length < 3)} onClick={() => save()}>Save</button>}
+      <button onClick={close}>Cancel</button></div></fieldset></div>;
 }
 
 /** What a corrected chart said before: papers from elsewhere, old letters and the patient on the phone still use it. */

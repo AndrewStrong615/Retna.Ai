@@ -6,7 +6,7 @@ import { clock } from "@/lib/time";
 import { api, errText, link } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
 import { usd } from "@/components/Account";
-import { alsoThen, BookingTime, ymd, type Doctor, type Slot } from "@/components/BookingTime";
+import { alsoThen, BookingTime, canBook, dayWords, ymd, type Doctor, type Slot } from "@/components/BookingTime";
 import { TOLD } from "@/components/FollowUps";
 import { LanguageChip } from "@/components/Language";
 import { PatientPicker, type Patient } from "@/components/PatientPicker";
@@ -34,16 +34,17 @@ export default function Schedule() {
     const t = setInterval(() => void load(asked.current, shownDay.current, true), 20000);   // shows who the doctor is finished with
     return () => clearInterval(t);
   }, [date]);
-  useEffect(() => void api("/providers").then(setProviders).catch(() => {}), []);
+  useEffect(() => void api("/providers").then(setProviders).catch((x) => setMsg({ text: `The list of doctors did not load: ${errText(x)}`, cls: "bad" })), []);
+  useEffect(() => setBooking((b) => (b && !b.provider ? { ...b, provider: own(b.p, !!b.move) } : b)), [providers]);   // the list came after the patient was chosen
 
   async function book(anyway = false) {
-    if (busy) return;
+    if (busy || !canBook(booking!)) return;
     const b = booking!, starts_at = new Date(b.at).toISOString(), provider_id = b.provider;
     setBusy(true);
     try {
       const r: any = b.move ? await api(`/appointments/${b.move}/move`, { body: { starts_at, provider_id } })
         : await api("/appointments" + (anyway ? "?confirm_second=true" : ""), { body: { patient_id: b.p.patient_id, provider_id, starts_at, reason: b.reason || undefined } });
-      setMsg({ text: `${b.move ? "Moved" : "Booked"} ${b.p.last_name}, ${b.p.first_name}: ${new Date(b.at).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} ${clock(starts_at)}${providers.length > 1 ? ` with ${providers.find((x) => x.user_id === provider_id)?.full_name}` : ""}.${r.late ? TOLD : ""}${alsoThen(r)}`, cls: r.also_then?.length ? "warn" : "ok" });
+      setMsg({ text: `${b.move ? "Moved" : "Booked"} ${b.p.last_name}, ${b.p.first_name}: ${dayWords(b.at)} ${clock(starts_at)}${providers.length > 1 ? ` with ${providers.find((x) => x.user_id === provider_id)?.full_name}` : ""}.${r.late ? TOLD : ""}${alsoThen(r)}`, cls: r.also_then?.length ? "warn" : "ok" });
       if (doctor && doctor !== provider_id) setDoctor(provider_id);   // the row just made is never hidden
       close(); setDate(b.at.slice(0, 10)); load();
     } catch (x: any) {
@@ -51,13 +52,14 @@ export default function Schedule() {
     }
     setBusy(false);
   }
-  // the day on screen (today when it is over), with the doctor whose day is shown, else the patient's own, else the only one there is
-  const start = (p: Patient) => change({ p, at: `${date > ymd(new Date()) ? date : ymd(new Date())}T09:00`, auto: true, reason: "",
-    provider: [doctor, p.provider_id, providers.length === 1 ? providers[0].user_id : ""].find((x) => x && providers.some((d) => d.user_id === x)) ?? "" });
+  // the doctor whose day is shown, else the patient's own, else the only one there is; one who has left the clinic is never filled in
+  const own = (p: Patient, moving = false) => (moving ? [p.provider_id] : [doctor, p.provider_id, providers.length === 1 ? providers[0].user_id : ""]).find((x) => x && providers.some((d) => d.user_id === x)) ?? "";
+  // the day on screen (today when it is over)
+  const start = (p: Patient) => { setMsg(null); change({ p, at: `${date > ymd(new Date()) ? date : ymd(new Date())}T09:00`, auto: "looking", reason: "", provider: own(p) }); };
   const close = () => { setBooking(null); setAdding(false); setSecond(null); };
   const change = (b: typeof booking) => { setBooking(b); setSecond(null); };
   const edit = (x: Partial<NonNullable<typeof booking>>) => { setBooking((b) => b && { ...b, ...x }); setSecond(null); };
-  const move = (a: any) => { setMsg(null); setAdding(true); change({ p: a, at: local(new Date(a.starts_at)).slice(0, 16), provider: providers.some((p) => p.user_id === a.provider_id) ? a.provider_id : "" /* left the clinic: choose */, reason: a.reason ?? "", move: a.appointment_id }); };
+  const move = (a: any) => { setMsg(null); setAdding(true); change({ p: a, at: local(new Date(a.starts_at)).slice(0, 16), provider: own(a, true), reason: a.reason ?? "", move: a.appointment_id }); };
   async function checkIn(a: any, was?: boolean) {
     setSeen(null);
     try {
@@ -89,7 +91,7 @@ export default function Schedule() {
       <div className="ph"><div><h1>Schedule</h1><div className="sub">{dayName} · {shown.length} appointment{shown.length === 1 ? "" : "s"}{shown.length < rows.length && ` of ${rows.length}`} · {shown.filter((a) => a.status === "checked-in").length} arrived</div></div>
         <div className="r row" style={{ flexWrap: "nowrap" }}>{(several || doctor) && <select aria-label="Doctor" value={doctor} onChange={(e) => setDoctor(e.target.value)}><option value="">All doctors</option>
           {doctors.map((d) => <option key={d.user_id} value={d.user_id}>{d.full_name}</option>)}{doctor && !doctors.some((d) => d.user_id === doctor) && <option value={doctor}>Nobody that day</option>}</select>}
-          <button className="primary" onClick={() => (adding ? close() : setAdding(true))}>{adding ? "Close" : "+ Book appointment"}</button></div></div>
+          <button className="primary" disabled={busy} onClick={() => (adding ? close() : setAdding(true))}>{adding ? "Close" : "+ Book appointment"}</button></div></div>
       <Msg m={msg} />
       {seen && <div className="callout" role="alert" style={{ marginBottom: 14 }}><b>{seen.by} has already seen {seen.a.first_name} {seen.a.last_name} today and signed the visit.</b>
         <div>Was that this appointment ({clock(seen.a.starts_at)}{seen.a.reason ? `, ${seen.a.reason}` : ""})?</div>
@@ -98,21 +100,21 @@ export default function Schedule() {
       {adding && (
         <div className="card">
           {!booking ? <PatientPicker action="Book" onPick={start} /> : (
-            <>
+            <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
               <h2>{booking.move && "Move: "}{booking.p.last_name}, {booking.p.first_name} <LanguageChip p={booking.p} ask /></h2>
               <div className="grid">
-                <BookingTime key={booking.p.patient_id + (booking.move ?? "")} slot={booking} set={edit} providers={providers} besides={booking.move} roll />
+                <BookingTime key={booking.p.patient_id + (booking.move ?? "")} slot={booking} set={edit} providers={providers} besides={booking.move} roll autoFocus />
                 <label>Reason<input value={booking.reason} disabled={!!booking.move} onChange={(e) => edit({ reason: e.target.value })} placeholder="e.g. glaucoma follow-up" /></label>
               </div>
               {second && <div className="callout" role="alert" style={{ marginTop: 14 }}><b>Already booked that day:</b>
                 {second.map((s) => <div key={s.appointment_id}>{clock(s.starts_at)} with {s.provider}{s.reason ? `, ${s.reason}` : ""}</div>)}
                 <button className="mini" style={{ marginTop: 10 }} disabled={busy} onClick={() => book(true)}>Book a second appointment</button></div>}
-              <p /><div className="row"><button className="primary" onClick={() => book()} disabled={busy || !booking.at || !booking.provider}>{booking.move ? "Move" : "Book"}</button><button onClick={() => (booking.move ? close() : change(null))}>{booking.move ? "Cancel" : "Back"}</button></div>
-            </>
+              <p /><div className="row"><button className="primary" onClick={() => book()} disabled={!canBook(booking)}>{booking.move ? "Move" : "Book"}</button><button onClick={() => (booking.move ? close() : change(null))}>{booking.move ? "Cancel" : "Back"}</button></div>
+            </fieldset>
           )}
         </div>
       )}
-      <table>
+      <div style={{ overflowX: "auto" }}><table>
         <thead><tr><th>Time</th><th>Patient</th>{several && <th>Doctor</th>}<th>Reason</th><th>Insurance</th><th>Status</th><th /></tr></thead>
         <tbody>
           {shown.map((a) => (
@@ -127,13 +129,13 @@ export default function Schedule() {
               {/* someone who comes on another day is moved to today first, then checked in */}
               <td style={{ textAlign: "right" }}>{a.status === "scheduled" ? <span className="row" style={{ justifyContent: "flex-end", gap: 6 }}>
                 {a.days_away === 0 && <button className="primary mini" onClick={() => checkIn(a)}>Check in</button>}
-                {a.days_away >= 0 && <button className="mini" onClick={() => move(a)}>Move</button>}
+                {a.days_away >= 0 && <button className="mini" disabled={busy} onClick={() => move(a)}>Move</button>}
                 {a.days_away <= 0 && <button className="mini" onClick={() => mark(a, "no-show")}>No-show</button>}
                 <button className="mini" onClick={() => mark(a, "cancelled")}>Cancel</button></span> : a.status === "checked-in" && !seenBy(a) && !a.note_started ? <button className="mini" onClick={() => left(a)}>Left</button> : a.status === "left" && a.days_away === 0 ? <button className="mini" onClick={() => mark(a, "checked-in")}>Still here</button> : <span className="muted">⋯</span>}</td>
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
       {got.day === date && shown.length === 0 && <p className="muted" style={{ padding: "12px 10px" }}>No appointments on this day{rows.length > 0 && " with this doctor"}.</p>}
       {notActive.map((a) => <div key={a.appointment_id} className="callout r" style={{ marginTop: 18 }}><b>{a.last_name}, {a.first_name}:</b> insurance came back not active at check-in. Ask for a new card or self-pay before the doctor sees them.</div>)}
     </Shell>

@@ -505,7 +505,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (!String(body.first_name ?? "").trim() || !String(body.last_name ?? "").trim() || !body.dob || body.dob > today() || body.dob < "1900") fail("check the name and the birthday", 422);
     const same = near(db.patients, body);
     if (same.length && q.get("confirm_new") !== "true") fail("possible duplicate", 409, { possible_duplicates: same });
-    const row = { patient_id: uid(), sex: "U", ...body, created_at: now() };
+    const { seen: _seen, ...data } = body, row = { patient_id: uid(), sex: "U", ...data, created_at: now() };
     db.patients.push(row); return done(row);
   }
   if (p[0] === "patients" && p[2] === "correct") {

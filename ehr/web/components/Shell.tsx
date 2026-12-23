@@ -222,16 +222,16 @@ export function Shell({ title, children, wide, crumb, right }: { title?: string;
 function Find({ me, close }: { me: Role; close: () => void }) {
   const [q, setQ] = useState("");
   const [encs, setEncs] = useState<any[]>([]);
-  const [pts, setPts] = useState<{ q: string; rows: any[] }>({ q: "", rows: [] });   // which words these patients answer
+  const [pts, setPts] = useState<{ q: string; rows: any[]; failed?: boolean }>({ q: "", rows: [] });   // which words these patients answer
   const [enter, setEnter] = useState(false);   // Enter was pressed before the answer came: it opens what is found, never what stood there for earlier words
   const newest = useRef(0);
   const [i, setI] = useState(0);
   const box = useRef<HTMLInputElement>(null);
   useEffect(() => { box.current?.focus(); api<any[]>("/encounters").then(setEncs).catch(() => {}); }, []);
   useEffect(() => {
-    const n = ++newest.current, got = (rows: any[]) => { if (n === newest.current) setPts({ q, rows }); };
+    const n = ++newest.current, got = (rows: any[], failed = false) => { if (n === newest.current) setPts({ q, rows, failed }); };
     if (!q.trim()) return got([]);
-    const t = setTimeout(() => api<any[]>("/patients/search", { body: { q } }).then(got).catch(() => { got([]); setEnter(false); }), 150);
+    const t = setTimeout(() => api<any[]>("/patients/search", { body: { q } }).then((r) => got(r)).catch(() => { got([], true); setEnter(false); }), 150);
     return () => clearTimeout(t);
   }, [q]);
   const s = q.trim().toLowerCase(), words = s.split(/[\s,]+/).filter(Boolean);
@@ -243,7 +243,7 @@ function Find({ me, close }: { me: Role; close: () => void }) {
     ...NAV[me].filter(([, l]) => !s || l.toLowerCase().includes(s)).map(([h, l]) => ({ group: "Go to", label: l, path: h })),
   ];
   const pick = (n: number) => { if (items[n] && mayLeave()) go(items[n].path); };
-  useEffect(() => { if (enter && pts.q === q) { setEnter(false); pick(0); } }, [enter, pts]);
+  useEffect(() => { if (enter && pts.q === q) { setEnter(false); if (pts.rows.length < 2) pick(0); } }, [enter, pts]);   // several people: nobody has seen yet who stands first
   return (
     <div className="scrim" onClick={close}>
       <div className="palette" role="dialog" aria-modal="true" aria-label="Search" onClick={(e) => e.stopPropagation()}>
@@ -259,7 +259,8 @@ function Find({ me, close }: { me: Role; close: () => void }) {
             }} /><kbd>esc</kbd>
         </div>
         <div className="results" role="listbox">
-          {items.length === 0 && <p className="muted">{!s ? "Type to search." : pts.q !== q ? "Searching…" : "No match. Patients are found by any part of the name, phone number or birthday."}</p>}
+          {pts.failed && pts.q === q && <p className="bad" role="alert">The search for patients did not answer. Type again to retry.</p>}
+          {items.length === 0 && !(pts.failed && pts.q === q) && <p className="muted">{!s ? "Type to search." : pts.q !== q ? "Searching…" : "No match. Patients are found by any part of the name, phone number or birthday."}</p>}
           {items.map((it, n) => (
             <div key={it.group + it.path}>
               {(n === 0 || items[n - 1].group !== it.group) && <h3>{it.group}</h3>}
