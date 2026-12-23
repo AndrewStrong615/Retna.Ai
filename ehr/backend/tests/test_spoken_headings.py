@@ -129,3 +129,124 @@ def test_long_and_odd_input_is_quick():
         sh.read(text)
         sh._return_only(text, text, text)
         assert time.perf_counter() - t0 < 2, unit
+
+
+# ---------- what two reviewers found on 2026-12-23 (about 825 dictations of their own) ----------
+@pytest.mark.parametrize("said, want", [
+    # a problem list goes on after an order; nothing behind the heading is lost
+    ("Pressure 24 OU, assessment, number one, glaucoma both eyes. Continue latanoprost. Number two, wet AMD left eye. Return in 4 weeks.",
+     ("number one, glaucoma both eyes. Continue latanoprost. Number two, wet AMD left eye", None)),
+    ("Assessment, cataract both eyes. Follow up on that later. Also a choroidal nevus right eye. Plan, photos.",
+     ("cataract both eyes. Follow up on that later. Also a choroidal nevus right eye", "photos")),
+    ("A/P:\n1. POAG OU, stable. Continue latanoprost.\n2. ERM OD. Observe.", ("1. POAG OU, stable. 2. ERM OD", "Continue latanoprost. Observe")),
+    # one heading, however it is written
+    ("Assessment & Plan: POAG OU, stable. Continue latanoprost.", ("POAG OU, stable", "Continue latanoprost")),
+    ("Assessment/Plan: POAG OU. Continue latanoprost.", ("POAG OU", "Continue latanoprost")),
+    ("Assessment slash plan, glaucoma both eyes. Continue latanoprost.", ("glaucoma both eyes", "Continue latanoprost")),
+    ("My assessment is dry eye both eyes and my plan is tears four times a day.", ("dry eye both eyes", "tears four times a day")),
+    # somebody else's or another day's is left out, today's is kept
+    ("Per the ER note, assessment, retinal detachment. Periphery attached OU. Assessment, vitreous detachment right eye. Plan, observe.", ("vitreous detachment right eye", "observe")),
+    ("Note from Dr. Lee: Assessment: glaucoma OU. Plan: timolol. Cornea clear OU. Assessment: dry eye OU. Plan: tears.", ("dry eye OU", "tears")),
+    ("Last visit: Assessment: iritis OD. Plan: prednisolone. Today: quiet. Assessment: iritis OD resolved. Plan: stop prednisolone.", ("iritis OD resolved", "stop prednisolone")),
+    ("OCT macula today, impression, subretinal fluid left eye. Assessment, central serous left eye.", ("central serous left eye", None)),
+    ("Assessment, dry eye. Plan, tears. Next patient. Mr. Jones, assessment, glaucoma, plan, latanoprost.", ("dry eye", "tears")),
+    # words that only look like it
+    ("Assessment: diabetes, no retinopathy. Letter sent to her PCP. Plan: return 1 year.", ("diabetes, no retinopathy. Letter sent to her PCP", "return 1 year")),
+    ("Assessment: glaucoma. Changed to Zioptan last visit. Plan: continue.", ("glaucoma. Changed to Zioptan last visit", "continue")),
+    ("Her insurance plan changed, cornea clear OU, assessment, dry eye, plan, tears.", ("dry eye", "tears")),
+    # a list of drugs is no assessment; a sentence of the plan stays whatever it begins with
+    ("Assessment, dry eye. Medications, metformin, lisinopril. Plan, tears.", ("dry eye", "tears")),
+    ("Assessment, cataract OD, plan, continue drops. Lens OD surgery next week.", ("cataract OD", "continue drops. Lens OD surgery next week")),
+    ("Okay, assessment, dry eye. Okay, plan, tears until then.", ("dry eye", "tears until then")),
+    ("Assessment, glaucoma. Start again. Assessment, ocular hypertension. Plan, observe.", (None, "observe")),
+])
+def test_read_after_review(said, want):
+    got = sh.read(said, ["Lens OD surgery next week"])
+    assert (got.get("assessment_text"), got.get("plan_text")) == want
+
+
+@pytest.mark.parametrize("said", [
+    "I read the referral letter. Assessment, papilledema both eyes. Plan, MRI. Today both nerves are sharp.",
+    "Resident note, assessment, corneal ulcer, plan, moxifloxacin hourly. I disagree, it is only an abrasion.",
+    "In March, assessment, mild cataract, plan, observe. Today lens 3+ both eyes, she wants surgery.",
+    "Two weeks ago, assessment, corneal ulcer, plan, moxifloxacin. Today healed.", "MRI report. Impression, normal.",
+    "Her husband is also my patient, assessment, glaucoma, plan, latanoprost.", "Family history, assessment, glaucoma in mother.",
+    "Plan, surgery right eye. She changed her mind. Plan, observe for now.",
+    "Patient, site, plan, all confirmed. Avastin injected OD.", "40 minutes spent on exam, assessment, planning and counseling.",
+    "She changed her insurance, plan, Blue Cross.", "Assessment and plan as above.", "Assessment unchanged.",
+    "We discussed the diagnosis, plan, alternatives, and she agrees.",
+])
+def test_nothing_after_review(said):
+    assert sh.read(said) == {}
+
+
+def test_one_corrected_word_does_not_make_the_plan_the_physicians_own():
+    """The lost drug, order and referral stay open when a misheard word of the filled plan is corrected."""
+    said = "Macula flat OU, assessment, glaucoma right eye, plan, start dorzolamide twice a day right eye, order OCT nerve both eyes, refer to cornea, disgust surgery."
+    d = scribe.structure(said, {})
+    d.medications, d.orders = [], []
+    want = {"medications[dorzolamide]", "orders[oct]", "orders[referral]"}
+    note = d.findings.model_copy(update={"plan_text": d.findings.plan_text.replace("disgust", "discuss")})
+    assert want <= {f for _, f, _ in coverage.unfiled(d, said, findings=note)}
+    own = d.findings.model_copy(update={"plan_text": d.findings.plan_text + ". Order OCT nerve both eyes, refer to cornea"})      # added by the physician: theirs
+    assert not {"orders[oct]", "orders[referral]"} & {f for _, f, _ in coverage.unfiled(d, said, findings=own)}
+
+
+@pytest.mark.parametrize("plan", ["lid scrubs, erythromycin ointment at bedtime for two weeks", "surgery in 3 weeks at the surgery center", "no heavy lifting for 1 week"])
+def test_a_filled_plan_books_no_visit_nobody_asked_for(plan):
+    d = scribe.structure(f"Lids crusted OU, assessment, blepharitis both eyes, plan, {plan}.", {})
+    assert d.follow_up or returns.return_days(d.follow_up, d.findings.plan_text) == []
+
+
+@pytest.mark.parametrize("said", ["come in tomorrow for a pressure check, then return in 3 months", "tears, if no better, return in 2 weeks", "unless the pain stops, return in 2 days"])
+def test_a_condition_or_another_visit_stays_in_the_follow_up(said):
+    d = _draft(plan_text=said)
+    d.follow_up = said
+    sh.fill(d, "")
+    assert d.follow_up == said
+
+
+def test_waiting_for_surgery_is_no_correction():
+    said = "Lens OU 2+ NS. Assessment: cataract OU. She wants to wait. Plan: recheck 6 months."
+    d = scribe.structure(said, {})
+    assert "She wants to wait" in d.findings.assessment_text
+    assert not [i for i in scribe.review(d, said, {}) if "self-correction" in i.message]
+
+
+def test_the_patients_words_are_no_assessment():
+    d = scribe.structure("physician: Assessment: dry eye.\npatient: I stopped timolol, it burns.", {})
+    assert d.findings.assessment_text == "dry eye"
+
+
+# ---------- what the third reviewer found (272 whole visits): guards that dropped a clear plan ----------
+@pytest.mark.parametrize("said, want", [
+    ("Assessment: cataract both eyes. Plan: discussed surgery, she would like to wait, return in 6 months.", ("cataract both eyes", "discussed surgery, she would like to wait, return in 6 months")),
+    ("Assessment, cataract right eye, surgery discussed, plan, observe for now.", ("cataract right eye, surgery discussed", "observe for now")),
+    ("Lens clear OU, assessment, dry eye, plan, as before, return in 4 months.", ("dry eye", "as before, return in 4 months")),
+    ("Assessment: macular scar left eye, old. Plan: Amsler grid.", ("macular scar left eye, old", "Amsler grid")),
+    ("Assessment: diabetes, followed by her PCP. Plan: return 1 year.", ("diabetes, followed by her PCP", "return 1 year")),
+    # a mention of somebody else in the sentence before does not make today's assessment theirs
+    ("MRI normal. Assessment, optic neuritis resolved. Plan, observe.", ("optic neuritis resolved", "observe")),
+    ("Referred by Dr. Patel. Assessment: cataract OD.", ("cataract OD", None)),
+    ("Pressure was 22 last visit, 15 today. Assessment: glaucoma.", ("glaucoma", None)),
+    ("Hit in the eye yesterday. Assessment: hyphema OD.", ("hyphema OD", None)),
+    # what looks like an order stays when a plan follows, or when it states something
+    ("Assessment: glaucoma. Repeat field was worse. Plan: SLT left eye.", ("glaucoma. Repeat field was worse", "SLT left eye")),
+    ("Assessment: wet AMD left eye. Return of fluid when extended to 10 weeks.", ("wet AMD left eye. Return of fluid when extended to 10 weeks", None)),
+    ("Assessment: abrasion healed, vision okay. Plan: return if things are not okay.", ("abrasion healed, vision okay", "return if things are not okay")),
+    # which eye a line means must not get lost
+    ("Right eye: Assessment: corneal ulcer. Plan: moxifloxacin. Left eye: Assessment: abrasion. Plan: erythromycin.", (None, None)),
+])
+def test_read_keeps_a_clear_plan(said, want):
+    got = sh.read(said)
+    assert (got.get("assessment_text"), got.get("plan_text")) == want
+
+
+@pytest.mark.parametrize("plan, drug", [
+    ("prednisolone four times a day, stop moxifloxacin", "prednisolone acetate"), ("stop brimonidine, timolol twice a day both eyes", "timolol"),
+    ("Restasis twice a day both eyes, stop smoking", "cyclosporine"), ("moxifloxacin every hour right eye, hold contact lenses", "moxifloxacin")])
+def test_a_new_drug_beside_another_ones_stop_is_still_asked_about(plan, drug):
+    said = f"Cornea clear OU, assessment, uveitis right eye, plan, {plan}, return in 1 week."
+    d = scribe.structure(said, {})
+    d.medications = []
+    assert f"medications[{drug}]" in {f for _, f, _ in coverage.unfiled(d, said)}
