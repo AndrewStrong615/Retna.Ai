@@ -1,0 +1,279 @@
+"""Urgent measurements (app/urgent.py, audit C11.2): a pressure of 58 stood at place 11 of 15 with nothing marking it."""
+import datetime as dt
+import json
+import pathlib
+
+import psycopg
+import pytest
+from psycopg.rows import dict_row
+
+from app import urgent
+from tests.test_integrity import h, new_visit, owner_rows, sign  # noqa: F401
+from tests.test_phase1 import env, login, pytestmark  # noqa: F401
+
+DAY = dt.date(2026, 11, 3)
+
+
+def was(**values):
+    return {"encounter_id": "x", "date_of_service": DAY, **values}
+
+
+def texts(now, *earlier):
+    return [r["text"] for r in urgent.reasons(now, list(earlier))]
+
+
+def test_pressure_limit():
+    assert texts({"iop_od": 58, "iop_os": 16}) == ["pressure 58 right eye"]
+    assert texts({"iop_od": 35, "iop_os": 36}) == ["pressure 36 left eye"]
+    assert texts({"iop_od": 0, "iop_os": None}) == [] and texts(None) == []
+
+
+@pytest.mark.parametrize("now, before, says", [
+    # far worse than last time, measured the same way
+    ({"va_sc_od": "HM"}, {"va_sc_od": "20/40"}, "vision HM right eye, was 20/40 on Nov 3, 2026"),
+    ({"va_cc_os": "20/100"}, {"va_cc_os": "20/25 -2"}, "vision 20/100 left eye, was 20/25 -2 on Nov 3, 2026"),
+    ({"va_cc_os": "20/80"}, {"va_cc_os": "20/20"}, "vision 20/80 left eye, was 20/20 on Nov 3, 2026"),
+    ({"va_cc_od": "20/70"}, {"va_cc_od": "20/20"}, None),
+    ({"va_sc_od": "20/50"}, {"va_sc_od": "20/25"}, None),          # three lines: within what a Snellen chart varies
+    ({"va_sc_od": "CF 3 FT"}, {"va_sc_od": "20/200"}, "vision CF 3 FT right eye, was 20/200 on Nov 3, 2026"),
+    ({"va_sc_od": "HM"}, {"va_sc_od": "HM"}, None),                # an old blind eye is not news every time
+    ({"va_sc_od": "HM"}, {"va_sc_od": "CF 1 FT"}, None),
+    ({"va_sc_od": "NLP"}, {"va_sc_od": "LP"}, "vision NLP right eye, was LP on Nov 3, 2026"),
+    ({"va_sc_od": "NLP"}, {"va_sc_od": "NLP"}, None),
+    ({"va_sc_od": "20/20"}, {"va_sc_od": "HM"}, None),
+    # with and without glasses are not the same
+    ({"va_sc_od": "20/200"}, {"va_cc_od": "20/20"}, None),
+    ({"va_sc_od": "HM"}, {"va_cc_od": "20/20"}, "vision HM right eye, was 20/20 with glasses on Nov 3, 2026"),
+    ({"va_sc_od": "CF"}, {"va_cc_od": "20/400"}, None),
+    ({"va_cc_od": "20/200"}, {"va_sc_od": "20/40"}, "vision 20/200 right eye, was 20/40 without glasses on Nov 3, 2026"),
+    ({"va_sc_od": "20/200", "va_cc_od": "20/20"}, {"va_sc_od": "20/30"}, None),   # reads 20/20 with glasses
+    ({"va_sc_od": "20/200", "va_cc_od": "20/100"}, {"va_sc_od": "20/200", "va_cc_od": "20/20"}, "vision 20/100 right eye, was 20/20 on Nov 3, 2026"),
+    # nothing to compare with
+    ({"va_sc_od": "HM"}, {"va_sc_os": "20/20"}, "vision HM right eye, no earlier signed vision to compare"),
+    ({"va_sc_od": "20/400"}, {}, None),
+])
+def test_vision_limits(now, before, says):
+    assert texts(now, was(**before)) == ([says] if says else [])
+
+
+def test_the_newest_comparable_visit_counts():
+    old, new = was(va_sc_od="20/20"), was(va_sc_od="20/400")
+    assert texts({"va_sc_od": "CF"}, new, old) == []
+    assert texts({"va_sc_od": "CF"}, was(iop_od=12), old) == ["vision CF right eye, was 20/20 on Nov 3, 2026"]   # not measured in between
+    assert texts({"va_sc_od": "CF"}) == ["vision CF right eye, no earlier signed vision to compare"]
+
+
+@pytest.mark.parametrize("now, newer, older, says", [
+    # after cataract surgery: bad years ago, good since, bad today (the old visit was measured the same way, the newer one was not)
+    ({"va_cc_od": "20/200"}, {"va_sc_od": "20/20"}, {"va_cc_od": "20/200"}, "vision 20/200 right eye, was 20/20 without glasses on Nov 3, 2026"),
+    ({"va_sc_od": "CF"}, {"va_cc_od": "20/20"}, {"va_sc_od": "20/400"}, "vision CF right eye, was 20/20 with glasses on Nov 3, 2026"),
+    ({"va_sc_od": "HM"}, {"va_cc_od": "20/20"}, {"va_sc_od": "HM"}, "vision HM right eye, was 20/20 with glasses on Nov 3, 2026"),
+    # bad without glasses last week says nothing about today with them: a short-sighted patient, measured once without
+    ({"va_cc_od": "20/200"}, {"va_sc_od": "20/200"}, {"va_cc_od": "20/20"}, "vision 20/200 right eye, was 20/20 on Nov 3, 2026"),
+    ({"va_cc_od": "CF 3 FT"}, {"va_sc_od": "20/400"}, {"va_cc_od": "20/20"}, "vision CF 3 FT right eye, was 20/20 on Nov 3, 2026"),
+    ({"va_cc_od": "HM"}, {"va_sc_od": "CF"}, {"va_cc_od": "20/20"}, "vision HM right eye, was 20/20 on Nov 3, 2026"),
+    ({"va_cc_od": "20/200", "va_sc_od": "20/400"}, {"va_sc_od": "20/400"}, {"va_cc_od": "20/20", "va_sc_od": "20/400"}, "vision 20/200 right eye, was 20/20 on Nov 3, 2026"),
+    # known since last week: a better value years ago is not news
+    ({"va_cc_od": "20/200"}, {"va_cc_od": "20/200"}, {"va_cc_od": "20/20"}, None),
+    ({"va_sc_od": "20/200"}, {"va_sc_od": "20/200", "va_cc_od": "20/20"}, {"va_sc_od": "20/20"}, None),
+    ({"va_cc_od": "HM"}, {"va_sc_od": "HM"}, {}, None),
+    ({"va_cc_od": "CF"}, {"va_sc_od": "20/400"}, {}, "vision CF right eye, no earlier signed vision with glasses to compare"),
+    ({"va_cc_od": "NLP"}, {"va_sc_od": "NLP"}, {"va_cc_od": "20/20"}, None),
+    ({"va_cc_od": "HM"}, {"va_sc_od": "LP"}, {"va_cc_od": "20/20"}, None),
+    ({"va_sc_od": "20/200"}, {"va_cc_od": "20/200"}, {"va_sc_od": "20/20"}, None),
+    # after cataract surgery: good without glasses, blurred through the old ones
+    ({"va_sc_od": "20/200", "va_cc_od": "20/200"}, {"va_sc_od": "20/20", "va_cc_od": "20/100"}, {}, "vision 20/200 right eye, was 20/20 without glasses on Nov 3, 2026"),
+    ({"va_cc_od": "CF"}, {"va_sc_od": "20/20", "va_cc_od": "20/400"}, {}, "vision CF right eye, was 20/20 without glasses on Nov 3, 2026"),
+    ({"va_sc_od": "20/20", "va_cc_od": "20/100"}, {"va_sc_od": "20/20", "va_cc_od": "20/100"}, {}, None),
+    ({"va_sc_od": "HM"}, {"va_cc_od": "HM"}, {"va_sc_od": "20/40"}, None),
+])
+def test_an_old_visit_never_hides_a_newer_one(now, newer, older, says):
+    assert texts(now, was(**newer), was(**older)) == ([says] if says else [])
+
+
+def test_an_amended_note_is_said():
+    assert texts({"va_sc_od": "HM"}, was(va_sc_od="20/40", amended=True)) == ["vision HM right eye, was 20/40 on Nov 3, 2026 (that note was amended later)"]
+
+
+def test_ordinary_visits_are_not_urgent():
+    visits = json.loads((pathlib.Path(__file__).parent / "whole_visits.json").read_text())
+    assert {v["name"]: texts(v["base"]) for v in visits if texts(v["base"])} == {}
+
+
+@pytest.mark.parametrize("p", [{"code": "H40.033", "description": "x"}, {"code": "H40.2231", "description": "x"}, {"code": None, "description": "Narrow angles OU"},
+                               {"description": "narrow (occludable) angles"}, {"description": "Primary angle-closure suspect"}, {"description": "angle closure glaucoma"},
+                               {"description": "anatomically narrow anterior chamber angles"}, {"description": "Angles are narrow"}, {"description": "PACG left eye"}, {"description": "plateau iris"},
+                               *({"description": d} for d in ("Closed angle glaucoma", "closed angles", "closed-angle glaucoma", "Shallow anterior chamber", "NAG OS", "ACG", "PACS", "PAC OU", "AACG OS", "CACG", "APAC", "PACD", "Acute glaucoma attack left eye", "iris bombe", "narrow A/C", "shallow AC", "Dilate? No - narrow angles OU", "LPI done? No\nNarrow angles OU", "narrow angles. TMJ jaw pain",
+                                                                    "Shallow angles", "slit angles", "AC shallow OU", "Anterior chamber is shallow", "Pupillary block glaucoma", "Acute angle glaucoma", "Narrow angels", "narow angles",
+                                                                    "DO NOT DILATE OU", "Van Herick 1 OU", "Shaffer 0", "angel closure", "APACG", "CNAG", "narrow (Shaffer 1) iridocorneal angles", "occludable angles", "Narrow angles, no symptoms"))])
+def test_narrow_angles_are_said_before_drops(p):
+    assert len(urgent.before_drops([], [p])) == 1
+
+
+def test_drops_say_nothing_for_ordinary_charts():
+    problems = [{"code": "H40.1132", "description": "Primary open-angle glaucoma, bilateral, moderate stage"}, {"code": None, "description": "Open angle glaucoma"}, {"code": "H25.13", "description": "Age-related nuclear cataract"},
+                {"code": "H40.013", "description": "Open angle with borderline findings, low risk"},
+                *({"description": d} for d in ("PAC (premature atrial contractions)", "PAC - premature atrial contractions", "PACS images reviewed", "Van Herick 4", "Shaffer 3-4 OU", "No narrow angles", "not narrow", "Non occludable", "Acute glaucomatocyclitic crisis", "PACs", "Right angle of mandible fracture, closed", "Angles open, not narrow", "Non-occludable angles", "Angle recession glaucoma", "deep anterior chamber"))]
+    assert urgent.before_drops([{"substance": s} for s in ("sulfa", "Penicillin", "latex", "Dilantin", "Dilaudid", "povidone-iodine", "pseudoephedrine", "ipratropium", "timolol", "phenytoin", "phenobarbital", "diphenhydramine", "Midol", "midazolam", "lidocaine", "ephedrine")], problems) == []
+    assert urgent.before_drops([{"substance": s} for s in ("Tropicamide", "phenylephrine", "Cyclogyl", "atropine", "dilating drops")], []) == [
+        "Allergy to Tropicamide", "Allergy to phenylephrine", "Allergy to Cyclogyl", "Allergy to atropine", "Allergy to dilating drops"]
+
+
+@pytest.mark.parametrize("name", ["Mydfrin", "Altafrin", "Tropicacyl", "Mydcombi", "AK-Pentolate", "Pentolair", "Isopto Hyoscine", "phenylepherine", "Phenylephrin", "tropicimide",
+                                  "Tropic-amide", "dilated drops", "pupil drops", "mydriatics", "cyclopentalate", "Neosynephrin", "drops for dilation", "dialating drops", "dilitation", "eye drop", "eye-drops", "Mydrin-P", "cyclogel", "tropicomide", "tropacamide", "phenyl ephrine", "Omidria", "Neofrin", "Ocu-Phrin", "cycloplegics", "midriatics", "Midriacyl", "phenylephedrine", "phenilephrine", "fenylephrine",
+                                  "phenylefrine", "cyclogil", "homotropine", "Scopalamine", "belladonna", "hydroxyamfetamine", "ophthalmic drops", "eye gtts"])
+def test_names_of_dilating_drops(name):
+    assert urgent.before_drops([{"substance": name}], []) == [f"Allergy to {name}"]
+
+
+# ---------- the routes ----------
+
+def visit(c, h, pid, tech=None, day=None):
+    eid = c.post("/encounters", headers=h["provider"], json={"patient_id": pid, **({"date_of_service": day} if day else {})}).json()["encounter_id"]
+    if tech:
+        assert c.put(f"/encounters/{eid}/findings", headers=h["technician"], json=tech).status_code == 200
+    return eid
+
+
+def row(c, h, eid, who="provider"):
+    return next(e for e in c.get("/encounters", headers=h[who]).json() if e["encounter_id"] == eid)
+
+
+def test_the_list_the_visit_and_the_technician_hear_of_it(env, h):
+    c = env["client"]
+    first, pid, _, body = new_visit(c, h, tech={"va_sc_od": "20/30", "va_sc_os": "20/25", "iop_od": 15})
+    assert row(c, h, first)["urgent"] is None and row(c, h, first)["provider"]
+    assert sign(c, h, first, body).status_code == 200
+    eid = visit(c, h, pid)
+    check = lambda **v: c.post(f"/encounters/{eid}/urgent-check", headers=h["technician"], json=v)   # noqa: E731
+    # typed, nothing saved
+    assert [r["text"] for r in check(iop_od=58).json()["urgent"]] == ["pressure 58 right eye"]
+    assert row(c, h, eid)["urgent"] is None and c.get(f"/encounters/{eid}", headers=h["provider"]).json()["findings"] is None
+    # a box that cannot be read never silences the others
+    assert [r["text"] for r in check(iop_od="70", iop_os="16 ta").json()["urgent"]] == ["pressure 70 right eye"] and check(iop_od="5o").json()["urgent"] == []
+    assert [r["text"] for r in check(iop_od="85", va_sc_od="nonsense").json()["urgent"]] == ["pressure 85 right eye"]
+    assert check(pupils_od="x").status_code == 422
+    # saved: the technician's answer, the list and the visit say the same, also before the intake is sent
+    r = c.put(f"/encounters/{eid}/findings", headers=h["technician"], json={"iop_od": 58, "va_sc_od": "HM"}).json()
+    say = ["pressure 58 right eye", f"vision HM right eye, was 20/30 on {dt.date.today():%b} {dt.date.today().day}, {dt.date.today().year}"]
+    assert [x["text"] for x in r["urgent"]] == say and r["iop_od"] == 58
+    assert check(iop_od=16).json()["urgent"][0]["text"] == say[1]              # the typed value counts, the rest is on file
+    for u in (row(c, h, eid)["urgent"], c.get(f"/encounters/{eid}", headers=h["provider"]).json()["urgent"]):
+        assert u["first"] and [x["text"] for x in u["reasons"]] == say and u["noted_by"] is None
+    # whoever is shown the earlier vision has read that visit
+    for record, route in ((first, "/encounters"), (eid, "/encounters"), (eid, "/encounters/{encounter_id}/urgent-check")):   # and this one's
+        assert owner_rows(env, "SELECT 1 FROM audit_logs WHERE action = 'READ' AND table_name = 'clinical_findings' AND record_id = %s AND detail->>'route' = %s", record, route)
+
+    # the physician notes it: usual order again, still visible, with a name
+    note = lambda seen, who="provider": c.post(f"/encounters/{eid}/urgent-noted", headers=h[who], json={"seen": seen})   # noqa: E731
+    assert note(say, "technician").status_code == 403
+    assert note(say[:1]).status_code == 409                                     # did not see all of it
+    assert note(say).status_code == 200
+    u = row(c, h, eid)["urgent"]
+    assert not u["first"] and u["noted_by"] and u["noted_at"] and len(u["reasons"]) == 2
+    # one of the two values is normal again: what is left is already known
+    c.put(f"/encounters/{eid}/findings?confirm=true", headers=h["technician"], json={"iop_od": 30})
+    assert not row(c, h, eid)["urgent"]["first"]
+    # another urgent value is news
+    c.put(f"/encounters/{eid}/findings?confirm=true", headers=h["technician"], json={"iop_od": 61})
+    assert row(c, h, eid)["urgent"]["first"] and note(say).status_code == 409
+    c.put(f"/encounters/{eid}/findings?confirm=true", headers=h["technician"], json={"iop_od": 15, "va_sc_od": "20/30"})
+    assert row(c, h, eid)["urgent"] is None and note(["pressure 61 right eye"]).status_code == 409
+
+
+def test_what_counts_as_known(env, h):
+    c = env["client"]
+    eid = new_visit(c, h, tech={"iop_od": 58, "va_sc_os": "HM"})[0]
+    note = lambda: c.post(f"/encounters/{eid}/urgent-noted", headers=h["provider"], json={"seen": [r["text"] for r in row(c, h, eid)["urgent"]["reasons"]]}).status_code   # noqa: E731
+    put = lambda **v: c.put(f"/encounters/{eid}/findings?confirm=true", headers=h["technician"], json=v)   # noqa: E731
+    first = lambda: row(c, h, eid)["urgent"]["first"]   # noqa: E731
+    assert first() and note() == 200 and not first()
+    at = row(c, h, eid)["urgent"]["noted_at"]
+    assert note() == 200 and row(c, h, eid)["urgent"]["noted_at"] == at      # pressed twice: the first time stays
+    put(va_cc_os="HM")
+    assert not first()                                                        # the same vision, now with glasses too
+    put(iop_od=48)
+    assert not first()                                                        # better than what was noted
+    put(iop_od=59)
+    assert first()
+    put(iop_od=20)
+    assert not first() and row(c, h, eid)["urgent"]["reasons"][0]["field"] == "va_cc_os"
+    put(iop_od=48)
+    assert first()                                                            # it was normal in between: news
+    put(iop_od=20, va_sc_os="20/20", va_cc_os="20/20")
+    assert row(c, h, eid)["urgent"] is None and owner_rows(env, "SELECT urgent_noted, urgent_noted_by, urgent_noted_at FROM encounters WHERE encounter_id = %s", eid)[0] == {
+        "urgent_noted": None, "urgent_noted_by": None, "urgent_noted_at": None}
+
+
+def test_only_the_visits_own_doctor_can_note_it(env, h):
+    c = env["client"]
+    eid = new_visit(c, h, tech={"iop_od": 58})[0]
+    mine = owner_rows(env, "SELECT provider_id, clinic_id FROM encounters WHERE encounter_id = %s", eid)[0]
+    seen = {"seen": ["pressure 58 right eye"]}
+    assert c.get(f"/encounters/{eid}", headers=h["provider"]).json()["urgent"]["for"] is None
+    with psycopg.connect(env["owner"], row_factory=dict_row) as conn:
+        other = conn.execute("INSERT INTO users (clinic_id, email, full_name, role, password_hash) VALUES (%s, 'urgent-other@demo.example', 'Dr. Other', 'provider', 'x') RETURNING user_id",
+                             (mine["clinic_id"],)).fetchone()["user_id"]
+        conn.execute("UPDATE encounters SET provider_id = %s WHERE encounter_id = %s", (other, eid))
+    assert c.get(f"/encounters/{eid}", headers=h["provider"]).json()["urgent"]["for"] == "Dr. Other"
+    r = c.post(f"/encounters/{eid}/urgent-noted", headers=h["provider"], json=seen)
+    assert r.status_code == 403 and "Dr. Other" in r.json()["detail"] and row(c, h, eid)["urgent"]["first"]
+    with psycopg.connect(env["owner"], row_factory=dict_row) as conn:
+        conn.execute("UPDATE users SET disabled_at = now() WHERE user_id = %s", (other,))
+    assert c.post(f"/encounters/{eid}/urgent-noted", headers=h["provider"], json=seen).status_code == 200   # nobody else is left
+
+
+def test_the_list_and_the_visit_agree_on_a_day_with_several_visits(env, h):
+    c = env["client"]
+    _, pid, _, _ = new_visit(c, h)
+    eids = []
+    for i in range(24):   # enough rows for the database to lose an order it was not asked for
+        p = c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={"first_name": "Same", "last_name": f"Day{i}", "dob": "1950-01-01"}).json()["patient_id"]
+        e = visit(c, h, p, {"va_sc_od": "20/200"})
+        eids.append(e)
+        with psycopg.connect(env["owner"], row_factory=dict_row) as conn:
+            for hour, va in ((10, "20/200"), (11, "20/200"), (12, "20/20")):
+                old = conn.execute("INSERT INTO encounters (clinic_id, patient_id, provider_id, date_of_service) SELECT clinic_id, patient_id, provider_id, '2026-03-01' "
+                                   "FROM encounters WHERE encounter_id = %s RETURNING encounter_id", (e,)).fetchone()["encounter_id"]
+                conn.execute("INSERT INTO clinical_findings (encounter_id, clinic_id, va_sc_od) SELECT encounter_id, clinic_id, %s FROM encounters WHERE encounter_id = %s", (va, old))
+                conn.execute("UPDATE encounters SET status = 'signed', signed_at = '2026-03-01'::date + make_interval(hours => %s) WHERE encounter_id = %s", (hour, old))
+    rows = {e["encounter_id"]: e for e in c.get("/encounters", headers=h["provider"]).json()}
+    assert all(rows[e]["urgent"] and "was 20/20 on" in rows[e]["urgent"]["reasons"][0]["text"] for e in eids)
+
+
+def test_the_front_desk_never_sees_the_noted_measurement(env, h):
+    c = env["client"]
+    eid, pid, _, _ = new_visit(c, h, tech={"iop_od": 58})
+    doctor = str(owner_rows(env, "SELECT provider_id FROM encounters WHERE encounter_id = %s", eid)[0]["provider_id"])
+    assert c.post(f"/encounters/{eid}/urgent-noted", headers=h["provider"], json={"seen": ["pressure 58 right eye"]}).status_code == 200
+    a = c.post("/appointments?confirm_second=true", headers=h["frontdesk"], json={"patient_id": pid, "provider_id": doctor, "starts_at": dt.datetime.now(dt.timezone.utc).isoformat(), "reason": "x"})
+    r = c.post(f"/appointments/{a.json()['appointment_id']}/check-in", headers=h["frontdesk"])
+    assert r.status_code == 200 and r.json()["encounter"]["encounter_id"] == eid and "58" not in json.dumps({k: v for k, v in r.json()["encounter"].items() if "id" not in k and "_at" not in k}) and "urgent_noted" not in r.text
+
+
+def test_a_signed_or_earlier_visit(env, h):
+    c = env["client"]
+    eid, pid, _, body = new_visit(c, h, tech={"iop_od": 48})
+    assert row(c, h, eid)["urgent"]["first"]
+    assert sign(c, h, eid, body).status_code == 200
+    assert row(c, h, eid)["urgent"] is None
+    assert c.post(f"/encounters/{eid}/urgent-check", headers=h["technician"], json={"iop_od": 50}).status_code == 409
+    # an unsigned visit from an earlier day keeps its reason; a later visit is never its comparison
+    old = visit(c, h, pid, {"va_sc_od": "20/20", "iop_od": 44}, "2026-03-02")
+    late = next(e for e in c.get("/encounters/unsigned", headers=h["provider"]).json() if e["encounter_id"] == old)
+    assert [r["text"] for r in late["urgent"]["reasons"]] == ["pressure 44 right eye"]
+
+
+def test_another_clinic_cannot_ask(env, h):
+    c = env["client"]
+    eid = new_visit(c, h, tech={"iop_od": 48})[0]
+    other = login(c, "provider@other.example")
+    assert c.post(f"/encounters/{eid}/urgent-check", headers=other, json={"iop_od": 50}).status_code == 404
+    assert c.post(f"/encounters/{eid}/urgent-noted", headers=other, json={"seen": ["pressure 48 right eye"]}).status_code == 404
+
+
+def test_what_to_say_before_drops_is_on_the_visit(env, h):
+    c = env["client"]
+    eid, pid, _, _ = new_visit(c, h, allergy="Tropicamide")
+    assert c.post(f"/patients/{pid}/problems", headers=h["technician"], json={"description": "Narrow angles", "eye": "OU"}).status_code == 201
+    assert c.get(f"/encounters/{eid}", headers=h["technician"]).json()["context"]["before_drops"] == ["Problem list: Narrow angles", "Allergy to Tropicamide"]

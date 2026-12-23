@@ -8,6 +8,7 @@ import { LanguageChip } from "@/components/Language";
 import { saidNone } from "@/components/ChartLists";
 import { byEye, what } from "@/lib/encounter/treatments";
 import { otherKind, trends, under } from "@/lib/encounter/trend";
+import { UrgentLine } from "@/components/UrgentLine";
 import { Trend } from "./Trend";
 
 export const EyeB = ({ eye }: { eye: string }) => <span className={"eyeb " + eye.toLowerCase()} aria-label={eye === "OD" ? "right eye" : eye === "OS" ? "left eye" : "both eyes"}>{eye}</span>;
@@ -18,7 +19,7 @@ const SAID: Record<string, RegExp> = { OD: /\bright\b|\bOD\b/i, OS: /\bleft\b|\b
 // the eye after a name, unless the name says exactly that eye already ("Exudative AMD left eye"; "right greater than left" keeps its mark)
 const eyeOf = (x: any, text: string) => x.eye && x.eye !== "NA" && Object.keys(SAID).filter((e) => SAID[e].test(text)).join() !== x.eye ? <> <EyeB eye={x.eye} /></> : null;
 
-export function Header({ enc, open, secs, provider }: { enc: any; open: boolean; secs: number; provider: boolean }) {
+export function Header({ enc, open, secs, provider, refresh }: { enc: any; open: boolean; secs: number; provider: boolean; refresh: (background?: boolean) => unknown }) {
   const ctx = enc.context, age = ageOn(enc.dob), none = saidNone(ctx, "allergies"), noMeds = saidNone(ctx, "medications");
   const status = enc.status === "cancelled" ? "Cancelled" : !open ? (enc.status === "billed" ? "Signed · billed" : "Signed") : enc.intake_done_at ? null : "Intake not finished";
   const born = enc.dob ? new Date(enc.dob + "T12:00:00").toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) : null;
@@ -34,6 +35,7 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
         {status && <span className={"pill " + (open ? "warn" : "")} data-testid="status">{status}</span>}
         {open && provider && <span className="tmr" title="Your active time on this visit, counted only while this page is visible and in use">{mmss(secs)}</span>}
       </div>
+      {open && <UrgentLine enc={enc} provider={provider} refresh={refresh} />}
       <div className={"allergy " + (ctx.allergies.length ? "bad" : none ? "calm" : "warn")} data-testid="allergies">
         {ctx.allergies.length ? ctx.allergies.map((a: any) => <b key={a.allergy_id}>Allergy · {a.substance}{a.reaction ? ` (${a.reaction})` : ""}</b>)
           : none ? <span title={`Asked by ${none.by}`}>No known allergies · asked {dateWords(none.asked_on)}</span>
@@ -56,8 +58,8 @@ export function Header({ enc, open, secs, provider }: { enc: any; open: boolean;
 // Per eye: the numbers a physician reads first, each with its change since the newest earlier visit that has the same measurement.
 // Differences are plain numbers: nothing is coloured or called better or worse, that is the physician's to say.
 // "20/25 -2": the line large, the letters missed (or the distance of "CF 3 FT") small beside it, never apart from it
-const Value = ({ v, unit }: { v: string; unit: string }) => { const at = v.indexOf(" ");
-  return <b><span className="v">{at < 0 ? v : v.slice(0, at)}{at >= 0 && <i>{v.slice(at)}</i>}</span>{unit && <i> {unit}</i>}</b>; };
+const Value = ({ v, unit, urgent }: { v: string; unit: string; urgent?: boolean }) => { const at = v.indexOf(" ");
+  return <b className={urgent ? "urgv" : undefined}><span className="v">{at < 0 ? v : v.slice(0, at)}{at >= 0 && <i>{v.slice(at)}</i>}</span>{unit && <i> {unit}</i>}</b>; };
 const KINDS: [string, string][] = [["va_sc", "vision sc"], ["va_cc", "vision cc"], ["iop", "pressure"]];
 // chart: on the full chart it shows the last signed visit that measured something, not today's (DoctorChart.tsx)
 export function Measurements({ enc, chart }: { enc: any; chart?: boolean }) {
@@ -92,7 +94,7 @@ export function Measurements({ enc, chart }: { enc: any; chart?: boolean }) {
       {["OD", "OS"].map((eye) => <div key={eye} className="eyecard" role="group" aria-label={eye === "OD" ? "Right eye" : "Left eye"}>
         <h2><EyeB eye={eye} /> {eye === "OD" ? "Right eye" : "Left eye"}</h2>
         <div className="vals" style={{ "--n": shown.length } as React.CSSProperties}>{shown.map(([k, label]) => { const key = `${k}_${eye.toLowerCase()}`, v = f[key];
-          return <div key={k}><span className="k">{label}</span>{missing(v) ? NR : <Value v={String(v)} unit={k === "iop" ? "mmHg" : ""} />}{change(key, v)}{also[key] && last(key, also[key].key, also[key].row)}</div>; })}
+          return <div key={k}><span className="k">{label}</span>{missing(v) ? NR : <Value v={String(v)} unit={k === "iop" ? "mmHg" : ""} urgent={(enc.urgent?.reasons ?? []).some((r: any) => r.field === key)} />}{change(key, v)}{also[key] && last(key, also[key].key, also[key].row)}</div>; })}
           {KINDS.map(([k, label]) => { const key = `${k}_${eye.toLowerCase()}`, line = lines?.lines[key];
             return line && <Trend key={key} now={chart ? dateWords(enc.date_of_service) : undefined} line={line} eye={eye.toLowerCase() as "od" | "os"} label={label} kind={k !== "iop" && (shown.length > 2 || !(key in was)) ? label.slice(-2) : undefined}
               treatments={given(key).filter((t) => t.done_on >= line.first.date).reverse().map((t) => `${what(t)} (${dateWords(t.done_on)})`)} />; })}</div></div>)}

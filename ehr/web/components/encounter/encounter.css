@@ -491,3 +491,6 @@
 .ws .xlines .eyes { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .ws :is(.margin, .paper) :is(.xlines, .which) .eyes button { border-radius: 999px; min-height: 30px; padding: 2px 12px; font-size: 12px; background: #fff; border: 1px solid var(--amber-line); color: var(--ink); }
 .ws :is(.margin, .paper) :is(.xlines, .which) .eyes button[aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+/* the number of an urgent measurement (the line itself: .urgline in globals.css) */
+.ws .eyecard b.urgv .v { color: #b3261a; }

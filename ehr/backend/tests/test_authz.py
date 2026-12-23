@@ -46,6 +46,8 @@ POLICY = {
     ("GET", "/encounters/unsigned"): {"provider"},
     ("GET", "/encounters/{encounter_id}"): CLIN,
     ("PUT", "/encounters/{encounter_id}/findings"): {"provider", "technician"},
+    ("POST", "/encounters/{encounter_id}/urgent-check"): {"provider", "technician"},   # both tested in test_urgent
+    ("POST", "/encounters/{encounter_id}/urgent-noted"): {"provider"},
     ("POST", "/encounters/{encounter_id}/process"): {"provider"},
     ("POST", "/encounters/{encounter_id}/add-words"): {"provider"},        # tested in test_additions
     ("POST", "/encounters/{encounter_id}/check-meds"): {"provider"},
@@ -256,6 +258,8 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/treatments/{treatment_id}/remove"): {"reason": "entered in error"},
         ("POST", "/letters/{letter_id}/sent"): {"how": "mailed", "to_name": "Dr. Lee", "to_contact": "1 Main St", "version": "x"},
         ("PUT", "/encounters/{encounter_id}/findings"): {"iop_od": 12},
+        ("POST", "/encounters/{encounter_id}/urgent-check"): {"iop_od": 12},
+        ("POST", "/encounters/{encounter_id}/urgent-noted"): {"seen": ["pressure 58 right eye"]},
         ("POST", "/encounters/{encounter_id}/process"): {"transcript": "Lens OS clear."},
         ("POST", "/encounters/{encounter_id}/add-words"): {"transcript": "Lens OS clear.", "draft_version": 1, "working_revision": 1},
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
