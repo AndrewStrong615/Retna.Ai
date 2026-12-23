@@ -4,6 +4,7 @@
 // the server's (app/staff.py, migration 042); what gives access asks for the administrator's own 6-digit code when the last one is
 // over 15 minutes old (the server answers 428), and then carries on where it was.
 import { useEffect, useState } from "react";
+import { askBeforeLeaving } from "@/lib/keys";
 import { api, claim, errText, type Role } from "@/lib/api";
 import { Msg, ROLE_NAME, Shell } from "@/components/Shell";
 import { Modal } from "@/components/encounter/Modal";
@@ -22,11 +23,13 @@ export default function Staff() {
   const [ask, setAsk] = useState<((ok: boolean) => void) | null>(null);   // the 6-digit question, while one is waiting
   const load = () => api<any[]>("/users").then(setRows).catch((x) => { setRows(null); setMsg({ text: `Could not load the accounts: ${errText(x)}`, cls: "bad" }); });
   useEffect(() => void load(), []);
+  useEffect(() => { if (issued) return askBeforeLeaving(() => "The one-time code is not shown again. Leave without it?") as () => void; }, [issued]);
 
   // Send it; if the server first wants to know that it is really the administrator, ask and send the same thing once more.
   const send = async (path: string, body?: unknown, method = "POST") => {
     try { return await api(path, { method, body }); }
     catch (x: any) {
+      if (!x.status) throw new Error("The server did not answer, so this may or may not have been saved. Close this window and look at the list. If a one-time code got lost, open the person and reset the sign-in: that gives a new one.");
       if (x.status !== 428) throw x;
       const ok = await new Promise<boolean>((done) => setAsk(() => done));
       setAsk(null);
@@ -34,9 +37,11 @@ export default function Staff() {
       return api(path, { method, body });
     }
   };
+  const close = () => { setOpen(null); void load(); };   // read again each time: something may have been saved before an error, or by somebody else
   const done = (text: string) => { setOpen(null); setMsg({ text, cls: "ok" }); void load(); };
   const giveCode = (p: { full_name: string; email: string }, r: any) => { setOpen(null); setMsg(null); setIssued({ name: p.full_name, email: p.email, code: r.code, expires_at: r.expires_at }); void load(); };
 
+  const admins = (rows ?? []).filter((u) => u.role === "admin" && !u.disabled_at);
   const active = (rows ?? []).filter((u) => !u.disabled_at), closed = (rows ?? []).filter((u) => u.disabled_at);
   const row = (u: any) => (
     <button key={u.user_id} className="li" style={{ flexWrap: "wrap", rowGap: 4 }} onClick={() => { setMsg(null); setOpen(u.user_id); }} data-testid="person">
@@ -52,13 +57,13 @@ export default function Staff() {
         <div className="ph"><div><h1>Staff</h1><div className="sub">Everyone who can sign in at this clinic.</div></div>
           <div className="r"><button className="primary" onClick={() => { setMsg(null); setOpen("new"); }}>Add a person</button></div></div>
         <Msg m={msg} />
-        {rows && active.filter((u) => u.role === "admin" && u.has_password).length === 1 && <div className="callout" style={{ marginBottom: 14 }} data-testid="one-admin">You are the only administrator. If you lose your phone or password, nobody here can let you back in: give a second person the Admin role.</div>}
+        {rows && admins.filter((u) => u.has_password).length === 1 && <div className="callout" style={{ marginBottom: 14 }} data-testid="one-admin">You are the only administrator. If you lose your phone or password, nobody here can let you back in: {admins.length > 1 ? "the second administrator has not used their one-time code yet." : "give a second person the Admin role."}</div>}
         {rows === null && !msg && <p className="muted">Loading…</p>}
         {rows && <div className="qlist">{active.map(row)}</div>}
         {closed.length > 0 && <details style={{ marginTop: 18 }}><summary className="muted">Closed accounts ({closed.length})</summary><div className="qlist" style={{ marginTop: 8 }}>{closed.map(row)}</div></details>}
       </div>
-      {open === "new" && <Add send={send} onClose={() => setOpen(null)} onCode={giveCode} />}
-      {open && open !== "new" && rows && <Manage key={open} u={rows.find((u) => u.user_id === open)} send={send} onClose={() => setOpen(null)} onCode={giveCode} onDone={done} />}
+      {open === "new" && <Add send={send} onClose={close} onCode={giveCode} />}
+      {open && open !== "new" && rows && <Manage key={open} u={rows.find((u) => u.user_id === open)} send={send} onClose={close} onCode={giveCode} onDone={done} />}
       {issued && <Code c={issued} onClose={() => setIssued(null)} />}
       {ask && <Confirm answer={ask} />}
     </Shell>
@@ -69,7 +74,7 @@ function State({ u }: { u: any }) {
   if (u.disabled_at) return <span className="pill">closed {new Date(u.disabled_at).toLocaleDateString([], { dateStyle: "medium" })}</span>;
   if (!u.has_password) return u.code_expires_at && new Date(u.code_expires_at) > new Date()
     ? <span className="pill info">code valid until {when(u.code_expires_at)}</span> : <span className="pill warn">code ran out: reset sign-in</span>;
-  return <span className="muted sm">{u.last_sign_in ? `Last sign-in ${when(u.last_sign_in)}` : "Never signed in"}</span>;
+  return <span className="muted sm">{u.last_sign_in ? `Last sign-in ${when(u.last_sign_in)}` : "No sign-in on record"}</span>;
 }
 
 type Send = (path: string, body?: unknown, method?: string) => Promise<any>;
@@ -115,12 +120,15 @@ function Manage({ u, send, onClose, onCode, onDone }: { u: any; send: Send; onCl
   const [step, setStep] = useState<"" | "reset" | "close">("");
   const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
   const self = u.user_id === claim("sub"), path = `/users/${u.user_id}`;
-  const person = f.full_name !== was.full_name || f.email !== was.email || f.npi !== was.npi, role = f.role !== was.role;
+  const role = f.role !== was.role;
+  // only what was changed here: this list may be older than what another administrator saved
+  const changed = { ...(f.full_name !== was.full_name && { full_name: f.full_name }), ...(f.email !== was.email && { email: f.email }), ...(f.npi !== was.npi && { npi: f.npi || null }) };
+  const person = Object.keys(changed).length > 0;
   const run = async (what: () => Promise<void>) => { setBusy(true); setErr(""); try { await what(); } catch (x) { setErr(errText(x)); setBusy(false); } };
   // the role first: it may ask for a code or be refused, and then nothing at all was saved
   const save = (e: React.FormEvent) => { e.preventDefault(); void run(async () => {
     if (role) await send(`${path}/role`, { role: f.role });
-    if (person) await send(path, { full_name: f.full_name, email: f.email, npi: f.npi || null }, "PATCH").catch((x) => { throw role ? new Error(`The role was changed, the rest was not: ${errText(x)}`) : x; });
+    if (person) await send(path, changed, "PATCH").catch((x) => { throw role ? new Error(`The role was changed, the rest was not: ${errText(x)}`) : x; });
     onDone(`Saved.${role && u.has_password ? ` ${f.full_name} signs in again and then works as ${ROLE_NAME[f.role]}.` : ""}`);
   }); };
   const bad = err && <p className="bad" role="alert" style={{ margin: 0 }}>{err}</p>;

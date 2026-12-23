@@ -460,6 +460,7 @@ def _make_safe(conn, made_at, lost_images):
         for role, title, what in (
                 ("admin", "Records restored: check accounts and removed images",
                  "Accounts closed or roles changed since then are back as they were, and so are images removed since then: repeat those changes. "
+                 "Passwords and phones are the ones of that day: reset every sign-in again that was reset since then. "
                  "Visits, bookings and tasks since then have to be entered again. Until your biller is sure nothing is billed twice, every new claim "
                  "waits for review (the database owner turns this off: clinics.auto_submit_clean_claims)."
                  + (f" {lost_images} image file(s) could not be restored; the restore's output names them." if lost_images else "")),

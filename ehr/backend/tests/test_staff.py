@@ -262,19 +262,19 @@ def test_an_administrator_changes_others_but_not_their_own_access(env, boss):
 
 
 def test_two_administrators_cannot_remove_each_other(env):
-    """In one clinic with exactly two of them, both pressing at the same moment: one wins, and an administrator is left."""
+    """In one clinic with exactly two of them, both pressing at the same moment: one wins, and one who can sign in is left."""
     everyone = owner(env, "SELECT user_id FROM users WHERE role = 'admin' AND disabled_at IS NULL AND clinic_id = "
                           "(SELECT clinic_id FROM users WHERE email = 'admin@demo.example')")
     for (u,) in everyone:
         owner(env, "UPDATE users SET disabled_at = now() WHERE user_id = %s", u)
     try:
-        for path, body in (("disabled", {"disabled": True}), ("role", {"role": "biller"}), ("reset", None)) * 2:
+        for path, body in (("disabled", {"disabled": True}), ("role", {"role": "biller"}), ("reset", None)) * 3:
             a, b = make_admin(env), make_admin(env)
             ca, cb = client(ip()), client(ip())
             ha, hb = sign_in(ca, a)[0], sign_in(cb, b)[0]
+            to_b, to_a = f"/users/{uid(env, b)}/{path}", f"/users/{uid(env, a)}/{path}"      # looked up first, or that would space them out
             with cf.ThreadPoolExecutor(2) as pool:
-                got = [f.result().status_code for f in (pool.submit(ca.post, f"/users/{uid(env, b)}/{path}", headers=ha, json=body),
-                                                        pool.submit(cb.post, f"/users/{uid(env, a)}/{path}", headers=hb, json=body))]
+                got = [f.result().status_code for f in (pool.submit(ca.post, to_b, headers=ha, json=body), pool.submit(cb.post, to_a, headers=hb, json=body))]
             left = owner(env, "SELECT count(*) FROM users WHERE role = 'admin' AND disabled_at IS NULL AND password_hash IS NOT NULL "
                               "AND email = ANY(%s)", [a, b])[0][0]
             assert left == 1, (path, got)
@@ -283,6 +283,91 @@ def test_two_administrators_cannot_remove_each_other(env):
     finally:
         for (u,) in everyone:
             owner(env, "UPDATE users SET disabled_at = NULL WHERE user_id = %s", u)
+
+
+@pytest.mark.parametrize("path, body", [("reset", None), ("disabled", {"disabled": True}), ("role", {"role": "biller"}), ("add", None)])
+def test_a_request_of_an_administrator_who_was_reset_while_it_waited_does_nothing(env, boss, path, body):
+    """The reset is first in the clinic's queue, the request of the one being reset (perhaps a stolen session) right behind it."""
+    c, h, me = boss
+    other = make_admin(env)
+    oc = client(ip())
+    oh = sign_in(oc, other)[0]
+    mine, theirs, email = uid(env, me), uid(env, other), fresh_email()
+    clinic = str(owner(env, "SELECT clinic_id FROM users WHERE user_id = %s", mine)[0][0])
+    with psycopg.connect(env["owner"]) as queue, cf.ThreadPoolExecutor(2) as pool:
+        queue.execute("SELECT pg_advisory_xact_lock(4, hashtext(%s))", (clinic,))
+        first = pool.submit(c.post, f"/users/{theirs}/reset", headers=h)
+        time.sleep(0.6)
+        second = pool.submit(add, oc, oh, email, "admin") if path == "add" else pool.submit(oc.post, f"/users/{mine}/{path}", headers=oh, json=body)
+        time.sleep(0.6)
+        queue.commit()
+        assert first.result().status_code == 200 and second.result().status_code in (401, 403, 404)
+    assert owner(env, "SELECT role, disabled_at, mfa_enabled FROM users WHERE user_id = %s", mine) == [("admin", None, True)]
+    assert owner(env, "SELECT count(*) FROM users WHERE email = %s", email)[0][0] == 0
+
+
+def test_an_administrator_cannot_lift_their_own_limit(env, boss):
+    """Or whoever sits at an open screen could guess the 6-digit code of auth.confirmed for as long as the session lasts."""
+    c, h, email = boss
+    me, who = uid(env, email), uid(env, make_user(env))
+    assert c.post(f"/users/{me}/unlock", headers=h).status_code == 403
+    owner(env, "UPDATE auth_sessions SET created_at = created_at - interval '16 minutes' WHERE session_id = %s", sid(h))
+    got = [client(ip()).post("/auth/confirm", headers=h, json={"code": f"{i:06d}"}).status_code for i in range(6)]
+    assert got.count(422) == 5 and got[-1] == 429
+    assert c.post(f"/users/{me}/unlock", headers=h).status_code == 428 and c.post(f"/users/{who}/unlock", headers=h).status_code == 428
+    # a new address would start with no wrong passwords
+    assert c.patch(f"/users/{me}", headers=h, json={"email": fresh_email()}).status_code == 428
+    assert c.patch(f"/users/{me}", headers=h, json={"full_name": "Ada Boss"}).status_code == 200
+
+
+def test_a_reset_or_unlock_helps_somebody_who_just_used_up_their_wrong_passwords(env, boss):
+    c, h, _ = boss
+    a, b = make_user(env), make_user(env)
+    for e in (a, b):
+        assert [login(client(ip()), e, "wrong").status_code for _ in range(10)] == [401] * 10
+    set_up(client(ip()), a, c.post(f"/users/{uid(env, a)}/reset", headers=h).json()["code"])
+    assert c.post(f"/users/{uid(env, b)}/unlock", headers=h).status_code == 200 and login(client(ip()), b).status_code == 200
+
+
+def test_a_sign_in_begun_before_the_reset_cannot_lock_the_owner_out(env, boss):
+    c, h, _ = boss
+    email = make_user(env)
+    thief, me = client(ip()), client(ip())
+    old = {"Authorization": "Bearer " + login(thief, email).json()["pending_token"]}
+    code = c.post(f"/users/{uid(env, email)}/reset", headers=h).json()["code"]
+    assert {thief.post("/auth/mfa/verify", headers=old, json={"code": "000000"}).status_code for _ in range(8)} == {401}
+    _, _, secret = set_up(me, email, code)
+    p = {"Authorization": "Bearer " + login(me, email, NEW).json()["pending_token"]}
+    assert me.post("/auth/mfa/verify", headers=p, json={"code": later(secret)}).status_code == 200
+
+
+def test_an_old_page_does_not_put_back_what_somebody_else_changed(env, boss):
+    c, h, _ = boss
+    who = uid(env, make_user(env))
+    assert c.patch(f"/users/{who}", headers=h, json={"npi": "1234567893"}).json()["changed"] is True
+    assert c.patch(f"/users/{who}", headers=h, json={"full_name": "Dr. New Name"}).json()["changed"] is True
+    assert owner(env, "SELECT full_name, npi FROM users WHERE user_id = %s", who) == [("Dr. New Name", "1234567893")]
+    assert c.patch(f"/users/{who}", headers=h, json={"full_name": "Dr. New Name"}).json()["changed"] is False
+    for bad in ({"full_name": None}, {"email": None}, {"role": "admin"}, {"password_hash": "x"}):
+        assert c.patch(f"/users/{who}", headers=h, json=bad).status_code == 422
+    assert c.patch(f"/users/{who}", headers=h, json={"npi": None}).json()["changed"] is True
+
+
+def test_odd_input_is_refused_without_repeating_it(env, boss):
+    c, h, _ = boss
+    email = fresh_email()
+    s = start(c, email, add(c, h, email).json()["code"]).json()
+    for digits in ("१२३४५६", "１２３４５６"):
+        assert finish(c, s, code=digits).status_code == 422
+        assert c.post("/auth/confirm", headers=h, json={"code": digits}).status_code == 422
+    raw = lambda body: c.post("/auth/setup", content=body, headers={"Content-Type": "application/json"})  # noqa: E731
+    assert raw('{"email": "a@b.example", "code": "\\ud800"}').status_code == 422
+    assert raw('{"email": "a\\ud800@b.example", "code": "x"}').status_code == 422
+    token = {"Authorization": "Bearer " + s["setup_token"]}
+    for path, body in (("/auth/setup/finish", {"password": NEW}), ("/auth/setup/finish", {"password": NEW, "code": NEW}), ("/auth/setup", {"code": NEW}),
+                       ("/auth/setup", {"email": "x", "code": NEW * 5}), ("/auth/login", {"password": NEW})):
+        r = c.post(path, headers=token, json=body)
+        assert r.status_code == 422 and NEW not in r.text and r.json()["detail"][0]["msg"], path
 
 
 def test_giving_access_asks_for_the_administrators_own_code_again(env, boss):
@@ -380,7 +465,7 @@ def test_the_api_role_cannot_go_around_the_functions(env, boss):
                 assert conn.execute("SELECT count(*) FROM staff_list()").fetchone()[0] == 0
                 assert conn.execute("SELECT status FROM staff_add('z@y.example', 'zz', 'admin', NULL)").fetchone()[0] == "not_allowed"
                 assert conn.execute("SELECT status FROM staff_reset(%s, %s)", (r["user_id"], b"x" * 32)).fetchone()[0] == "not_allowed"
-                assert conn.execute("SELECT staff_edit(%s, 'z@y.example', 'zz', NULL)", (r["user_id"],)).fetchone()[0] == "not_allowed"
+                assert conn.execute("SELECT staff_edit(%s, '{\"full_name\": \"zz\"}')", (r["user_id"],)).fetchone()[0] == "not_allowed"
     with pytest.raises(psycopg.errors.CheckViolation):                             # no phone without a password, ever
         owner(env, "UPDATE users SET mfa_enabled = true WHERE user_id = %s", r["user_id"])
 

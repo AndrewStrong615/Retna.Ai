@@ -9,6 +9,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, Response
+from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from . import auth, db
@@ -49,9 +50,17 @@ class NewPerson(Person):
     role: Role
 
 
-TAKEN = "This email address cannot be used: it already signs in to an account. Look for it under closed accounts, or use another address"
+class Correction(BaseModel):
+    """Only what was changed: a field that is not sent stays as it is."""
+    model_config = ConfigDict(extra="forbid")
+    full_name: required_text(2, 120) = None
+    email: Annotated[str, AfterValidator(_email)] = None
+    npi: Annotated[str, AfterValidator(_npi)] | None = None
+
+
+TAKEN = "This email address cannot be used: it already signs in to an account. Look for it in the list, also under closed accounts, or use another address"
 REFUSED = {"not_allowed": (403, "an administrator cannot do this to their own account"), "no_user": (404, "no such user"), "email_taken": (409, TAKEN),
-           "bad_role": (422, "unknown role"), "closed": (409, "this account is closed: reopen it first")}
+           "bad_role": (422, "unknown role"), "closed": (409, "This account is closed: reopen it first")}
 
 
 def _ok(status):
@@ -83,8 +92,10 @@ def add_staff(body: NewPerson, conn=conn_for):
 
 
 @app.patch("/users/{user_id}", dependencies=[ADMIN])
-def edit_staff(user_id: UUID, body: Person, conn=conn_for):
-    r = conn.execute("SELECT staff_edit(%s, %s, %s, %s) AS r", (user_id, body.email, body.full_name, body.npi)).fetchone()["r"]
+def edit_staff(user_id: UUID, body: Correction, user=Depends(auth.current_user), conn=conn_for):
+    if "email" in body.model_fields_set:   # who signs in here: as serious as a role, and a new address starts with no wrong passwords
+        auth.confirmed(user)
+    r = conn.execute("SELECT staff_edit(%s, %s) AS r", (user_id, Jsonb(body.model_dump(exclude_unset=True)))).fetchone()["r"]
     _ok(r)
     return {"user_id": str(user_id), "changed": r == "ok"}
 
@@ -126,9 +137,12 @@ def set_role(user_id: UUID, body: SetRole, conn=conn_for):
     return {"user_id": str(user_id), "role": body.role, "changed": r == "ok"}
 
 
-@app.post("/users/{user_id}/unlock", dependencies=[ADMIN])
-def unlock_user(user_id: UUID, conn=conn_for):
-    """Lift a user's sign-in locks early (both stages; audited). Only users of the admin's own clinic."""
+@app.post("/users/{user_id}/unlock", dependencies=[ADMIN, CONFIRMED])
+def unlock_user(user_id: UUID, user=Depends(auth.current_user), conn=conn_for):
+    """Lift a user's sign-in locks early (both stages; audited). Only users of the admin's own clinic, never oneself: the limit on
+    guessing the administrator's own code would be worth nothing."""
+    if str(user_id) == user["sub"]:
+        raise HTTPException(*REFUSED["not_allowed"])
     if not conn.execute("SELECT auth_unlock(%s) AS ok", (user_id,)).fetchone()["ok"]:
         raise HTTPException(404, "no such user")
     return {"unlocked": str(user_id)}
@@ -151,7 +165,7 @@ def setup_start(body: SetupStart, request: Request):
     attempt = _gate("password", auth.client_ip(request), email=body.email, user=u)
     with _db_required("one-time code check"), db.connect() as conn:
         row = conn.execute("SELECT * FROM setup_lookup(%s, %s)", (body.email, auth.signin_code_hash(body.code))).fetchone()
-    _finish(attempt, bool(row), None if row else "wrong_one_time_code", "one-time code record")
+    _finish(attempt, bool(row), "one_time_code" if row else "wrong_one_time_code", "one-time code record")
     if not row:
         raise HTTPException(401, "wrong email or code")
     secret = auth.new_totp_secret()

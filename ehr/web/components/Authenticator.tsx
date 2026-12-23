@@ -21,8 +21,8 @@ export const passwordHint = (a: string, b: string) => (a.length < 12 ? "At least
 export function NewPassword({ a, b, set }: { a: string; b: string; set: (a: string, b: string) => void }) {
   return (
     <>
-      <label>New password<input type="password" required minLength={12} maxLength={200} value={a} onChange={(e) => set(e.target.value, b)} autoComplete="new-password" /></label>
-      <label style={{ marginTop: 12 }}>The same again<input type="password" required maxLength={200} value={b} onChange={(e) => set(a, e.target.value)} autoComplete="new-password" /></label>
+      <label>New password<input type="password" required value={a} onChange={(e) => set(e.target.value, b)} autoComplete="new-password" /></label>
+      <label style={{ marginTop: 12 }}>The same again<input type="password" required value={b} onChange={(e) => set(a, e.target.value)} autoComplete="new-password" /></label>
       {(a || b) && passwordHint(a, b) ? <p className="muted sm" style={{ margin: "6px 0 0" }}>{passwordHint(a, b)}</p> : null}
     </>);
 }

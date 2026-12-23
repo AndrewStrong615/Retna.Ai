@@ -65,6 +65,10 @@ const secrets = {};
     await shot(boss, '2-add');
     await add.locator('button:has-text("Add and show")').click();
     const code = (await boss.textContent('[data-testid=code]')).trim();
+    let asked = '';
+    boss.once('dialog', (d) => { asked = d.type(); return d.dismiss(); });
+    await boss.reload({ timeout: 3000 }).catch(() => {});
+    check(asked === 'beforeunload' && await boss.locator('[data-testid=code]').count() === 1, 'a reload while the code is shown asks first');
     check(/^\w{4}-\w{4}-\w{4}$/.test(code), 'the one-time code is shown');
     await shot(boss, '3-code');
     await boss.keyboard.press('Escape');
@@ -146,6 +150,47 @@ const secrets = {};
     await doc.waitForSelector('text=Your password was changed');
     await signIn(doc, DOC, NEW);
     check(true, 'the doctor changes their password and signs in with the new one');
+
+    // ---- answers that never arrive ----
+    page = boss;
+    const LOST = `lost.${Date.now()}@demo.example`;
+    const drop = async (p, path) => p.route('**/api' + path, async (r) => { if (r.request().method() !== 'POST') return r.fallback(); await r.fetch(); await r.abort(); }, { times: 1 });
+    await boss.click('button:has-text("Add a person")');
+    await add.getByLabel('Name').fill('Lou Lost'); await add.getByLabel('Email').fill(LOST);
+    await drop(boss, '/users');
+    await add.locator('button:has-text("Add and show")').click();
+    await alertText(boss, /did not answer/);
+    await add.locator('button:has-text("Cancel")').click();
+    await person(boss, 'Lou Lost').click();
+    await boss.click('button:has-text("New one-time code")');
+    await boss.click('button:has-text("Reset and show the code")');
+    const third = (await boss.textContent('[data-testid=code]')).trim();
+    await boss.click('button:has-text("I have written it down")');
+    check(true, 'a person whose code got lost with the answer is in the list, and gets a new code there');
+    const lou = await open(); page = lou;
+    await useCode(lou, LOST, third);
+    await lou.locator('input[type=password]').nth(0).fill(NEW); await lou.locator('input[type=password]').nth(1).fill(NEW);
+    secrets[LOST] = (await lou.textContent('pre')).trim();
+    await drop(lou, '/auth/setup/finish');
+    await lou.fill('input.otp', await freshCode(secrets[LOST]));
+    await lou.click('button:has-text("Save and open")');
+    await alertText(lou, /did not answer/);
+    await lou.click('button:has-text("Save and open")');
+    await alertText(lou, /probably saved the first time/);
+    await signIn(lou, LOST, NEW);
+    check(true, 'a set-up whose answer got lost sends the person to sign in, and that works');
+
+    // ---- one browser, two people: the refresh cookie is the second one's now ----
+    const shared = await lou.context().newPage(); page = shared;
+    await signIn(shared, 'biller@demo.example');
+    page = lou;
+    sql(`UPDATE auth_sessions SET revoked_at = now(), revoke_reason = 'logout' WHERE revoked_at IS NULL AND user_id = (SELECT user_id FROM users WHERE email = '${LOST}')`);
+    await lou.reload();
+    await lou.waitForURL(/ended=1/);
+    check(await lou.evaluate(() => !sessionStorage.getItem('token')), 'a tab never turns into the person who signed in in another tab');
+    await shared.reload(); await shared.waitForSelector('nav a:has-text("Claims")');
+    check(true, 'and the other person goes on working');
+    await lou.context().close();
 
     // ---- closing ----
     sql(`INSERT INTO encounters (clinic_id, patient_id, provider_id) SELECT u.clinic_id, p.patient_id, u.user_id FROM users u JOIN patients p USING (clinic_id) WHERE u.email = '${DOC}' LIMIT 1`);

@@ -11,7 +11,7 @@ export function SetUp({ email: typed, top, back }: { email: string; top: (step: 
   const [email, setEmail] = useState(typed), [once, setOnce] = useState("");
   const [s, setS] = useState<Started | null>(null);
   const [a, setA] = useState(""), [b, setB] = useState(""), [code, setCode] = useState("");
-  const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(""), [busy, setBusy] = useState(false), [lost, setLost] = useState(false);   // lost: a save that got no answer may have gone through
   const run = async (what: () => Promise<void>) => { setBusy(true); setErr(""); try { await what(); } catch (x: any) {
     setErr(x.status === 429 ? "Too many attempts. Wait 15 minutes, or ask your administrator to unlock the account." : x.message);
   } setBusy(false); };
@@ -31,7 +31,8 @@ export function SetUp({ email: typed, top, back }: { email: string; top: (step: 
       if (x.status === 422) setCode("");
       // the key just scanned belongs to this attempt: a new start shows a new one
       if (x.status === 401) { setS(null); setCode(""); throw new Error("That took longer than 15 minutes, so nothing was saved. Start again with the same code, and scan the new picture."); }
-      if (x.status === 409) { setS(null); setCode(""); setOnce(""); throw new Error("This one-time code was used already, replaced or ran out. Ask your administrator for a new one."); }
+      if (x.status === 409) { setS(null); setCode(""); setOnce(""); throw new Error((lost ? "Your password and phone were probably saved the first time: go back to sign-in and try them. If that does not work, ask" : "This one-time code was used already, replaced or ran out. Ask") + " your administrator for a new code."); }
+      if (!x.status || x.status >= 500) { setLost(true); throw new Error("The server did not answer. Press Save again."); }
       throw x;
     }
   }); };

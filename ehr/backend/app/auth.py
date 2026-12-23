@@ -181,7 +181,7 @@ def new_signin_code():
 def signin_code_hash(code: str) -> bytes:
     """With the server's key: 60 bits could be searched by someone who holds a copy of the database, not without the key."""
     plain = re.sub(r"[\s-]", "", code).upper().translate(str.maketrans("ILO", "110"))
-    return hmac.new(_secret().encode(), b"aetheris one-time code|" + plain.encode(), hashlib.sha256).digest()
+    return hmac.new(_secret().encode(), b"aetheris one-time code|" + plain.encode(errors="replace"), hashlib.sha256).digest()
 
 
 def setup_token(row, secret):

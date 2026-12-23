@@ -29,14 +29,16 @@ CREATE TABLE signin_codes (
 REVOKE ALL ON signin_codes FROM PUBLIC;
 ALTER TABLE signin_codes ENABLE ROW LEVEL SECURITY;   -- no policy: only the functions below
 
--- Is the caller an active admin of their clinic? Holds the clinic's staff lock until the transaction ends.
+-- Is the caller an active admin of their clinic, right now? Holds the clinic's staff lock until the transaction ends. mfa_enabled:
+-- somebody whose own sign-in was reset while this request waited for the lock is no administrator until they are back, or two of
+-- them could reset each other in the same instant and nobody could sign in.
 CREATE FUNCTION staff_admin() RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
   IF current_app_user() IS NULL OR current_clinic() IS NULL THEN RETURN false; END IF;
   PERFORM pg_advisory_xact_lock(4, hashtext(current_clinic()::text));
   RETURN EXISTS (SELECT 1 FROM users WHERE user_id = current_app_user() AND clinic_id = current_clinic() AND role = 'admin'
-                                       AND disabled_at IS NULL);
+                                       AND disabled_at IS NULL AND mfa_enabled);
 END $$;
 REVOKE ALL ON FUNCTION staff_admin() FROM PUBLIC;
 
@@ -80,8 +82,9 @@ END $$;
 REVOKE ALL ON FUNCTION staff_add(text, text, text, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION staff_add(text, text, text, text) TO ehr_app;
 
--- Name, email (the sign-in name) and NPI. What changed is in the audit log, old and new.
-CREATE FUNCTION staff_edit(p_user uuid, p_email text, p_name text, p_npi text) RETURNS text
+-- email (the sign-in name), full_name, npi: only the ones p_changes names, so an old page cannot put back what somebody else
+-- changed meanwhile. What changed is in the audit log, old and new.
+CREATE FUNCTION staff_edit(p_user uuid, p_changes jsonb) RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE o users;  n users;  changed jsonb;
 BEGIN
@@ -89,21 +92,22 @@ BEGIN
   SELECT * INTO o FROM users WHERE user_id = p_user AND clinic_id = current_clinic() FOR NO KEY UPDATE;
   IF NOT FOUND THEN RETURN 'no_user'; END IF;
   BEGIN
-    UPDATE users SET email = lower(btrim(p_email)), full_name = p_name, npi = p_npi
-    WHERE user_id = p_user AND (email, full_name, npi) IS DISTINCT FROM (lower(btrim(p_email)), p_name, p_npi) RETURNING * INTO n;
+    UPDATE users SET email = lower(btrim(coalesce(p_changes->>'email', email))), full_name = coalesce(p_changes->>'full_name', full_name),
+      npi = CASE WHEN p_changes ? 'npi' THEN p_changes->>'npi' ELSE npi END
+    WHERE user_id = p_user RETURNING * INTO n;
   EXCEPTION WHEN unique_violation THEN RETURN 'email_taken'; END;
-  IF n.user_id IS NULL THEN RETURN 'unchanged'; END IF;
   SELECT jsonb_object_agg(a.key, jsonb_build_object('from', a.value, 'to', b.value)) INTO changed
     FROM jsonb_each(to_jsonb(o)) a JOIN jsonb_each(to_jsonb(n)) b USING (key)
     WHERE a.key IN ('email', 'full_name', 'npi') AND a.value IS DISTINCT FROM b.value;
+  IF changed IS NULL THEN RETURN 'unchanged'; END IF;
   PERFORM staff_event(p_user, jsonb_build_object('event', 'account_edited', 'changed', changed));
   RETURN 'ok';
 END $$;
-REVOKE ALL ON FUNCTION staff_edit(uuid, text, text, text) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION staff_edit(uuid, text, text, text) TO ehr_app;
+REVOKE ALL ON FUNCTION staff_edit(uuid, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION staff_edit(uuid, jsonb) TO ehr_app;
 
 -- A one-time code for someone else's account. The old password and phone stop working at once, every session ends (trigger),
--- and sign-in locks are lifted, or the right person could not use the code.
+-- and wrong passwords typed so far are forgiven (auth_unlock), or the right person could not use the code.
 CREATE FUNCTION staff_reset(p_user uuid, p_code_hash bytea, OUT status text, OUT expires_at timestamptz)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 #variable_conflict use_column
@@ -200,6 +204,25 @@ BEGIN
   IF NOT FOUND THEN RETURN false; END IF;
   DELETE FROM signin_codes WHERE user_id = p_user;   -- a code on a slip of paper must not come back to life with the account
   PERFORM staff_event(p_user, jsonb_build_object('event', CASE WHEN p_disabled THEN 'disable' ELSE 'enable' END));
+  RETURN true;
+END $$;
+
+-- As in 010, with two changes. Failures that have not led to a lock yet are forgiven too: after 10 wrong passwords the right
+-- one-time code was refused. And never for oneself: whoever sits at an administrator's open screen could otherwise guess the
+-- 6-digit code of auth.confirmed without end.
+CREATE OR REPLACE FUNCTION auth_unlock(p_user uuid) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE u users;
+BEGIN
+  SELECT * INTO u FROM users WHERE user_id = p_user AND clinic_id = current_clinic();
+  IF NOT FOUND OR current_clinic() IS NULL OR p_user = current_app_user() THEN RETURN false; END IF;
+  INSERT INTO auth_lockouts AS l (scope, key, locked_at, locked_until)
+    SELECT k.scope, k.key, clock_timestamp() - interval '1 microsecond', clock_timestamp()
+    FROM (VALUES ('password', 'email:' || encode(sha256(convert_to(lower(btrim(u.email)), 'UTF8')), 'hex')),
+                 ('totp', 'user:' || u.user_id::text)) k (scope, key)
+    ON CONFLICT ON CONSTRAINT auth_lockouts_pkey DO UPDATE SET locked_until = EXCLUDED.locked_until, locked_at = least(l.locked_at, EXCLUDED.locked_at);
+  INSERT INTO audit_logs (clinic_id, user_id, action, table_name, record_id, detail)
+  VALUES (current_clinic(), current_app_user(), 'ADMIN', 'auth', p_user::text, jsonb_build_object('event', 'unlock'));
   RETURN true;
 END $$;
 

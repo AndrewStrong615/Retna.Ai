@@ -15,6 +15,8 @@ from uuid import UUID
 
 import psycopg
 from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg import sql
 from psycopg.types.json import Jsonb
@@ -91,6 +93,19 @@ def _unusable(request, exc):
                                    "invisible character); nothing was saved"}, status_code=422)
 
 
+@app.exception_handler(UnicodeEncodeError)
+def _no_text(_request, _exc):
+    """Half a character (a lone surrogate): neither the database nor a password hash can hold it."""
+    return JSONResponse({"detail": "a value in this request holds a character that cannot be used; nothing was saved"}, status_code=422)
+
+
+@app.exception_handler(RequestValidationError)
+def _invalid(request, exc):
+    """As FastAPI answers, but on the sign-in routes without what was sent: that is a password or a code."""
+    hide = {"input", "ctx"} if request.url.path.startswith("/auth/") else set()
+    return JSONResponse({"detail": jsonable_encoder([{k: v for k, v in e.items() if k not in hide} for e in exc.errors()])}, status_code=422)
+
+
 # ---------- auth ----------
 
 class Login(BaseModel):
@@ -99,7 +114,7 @@ class Login(BaseModel):
 
 
 class Code(BaseModel):
-    code: str = Field(pattern=r"^\d{6}$")
+    code: str = Field(pattern=r"^[0-9]{6}$")   # not \d: it takes the digits of every script
 
 
 LOCKED = "too many sign-in attempts; try again later"
@@ -168,6 +183,10 @@ def mfa_verify(body: Code, request: Request, response: Response, claims=Depends(
     instant, and no session exists unless the whole check committed. The refresh token goes into an HttpOnly cookie;
     only its hash is stored."""
     ip = auth.client_ip(request)
+    with _db_required("password check"), db.scoped(claims["clinic"], claims["sub"]) as conn:
+        u = conn.execute("SELECT password_hash FROM users WHERE user_id = %s", (claims["sub"],)).fetchone()
+    if not auth.same_password(claims, u):   # reset since the password was typed: not counted, or it could lock the owner out
+        raise HTTPException(401, "invalid or expired token")
     attempt = _gate("totp", ip, user={"user_id": claims["sub"], "clinic_id": claims["clinic"]})
     reason = None
     # One transaction: read the secret, claim the step, switch MFA on, finish the attempt as 'ok'. It commits before
