@@ -6,6 +6,7 @@
 //   the tabs only; the sidebar keeps the compact day timeline. Patterns: Linear's grouped list with one selected row,
 //   Apple Health / Oura's "one number, one comparison", Airbnb's empty states that offer the next step.
 // The list is the clinic's whole day: GET /encounters has no assigned-provider filter, so nothing here says "my".
+// Patients with an urgent measurement stand above everybody else for the physician, also while the technician still has them (lib/urgent.ts).
 // Above it, for a physician only: their own visits from earlier days that were never signed, and those of a physician who no longer can (GET /encounters/unsigned).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, DEMO, errText, go, role, type Role } from "@/lib/api";
@@ -15,6 +16,7 @@ import { LanguageChip } from "@/components/Language";
 import { PatientPicker } from "@/components/PatientPicker";
 import { shortcutBlocked } from "@/lib/keys";
 import { ageOf, clock, minsSince, span } from "@/lib/time";
+import { nextUrgent, say, waitsFirst } from "@/lib/urgent";
 
 const done = (e: any) => e.status === "signed" || e.status === "billed";
 const stage = (e: any) => done(e) ? e.status : e.left_unseen ? "left unseen" : e.intake_done_at ? "ready for doctor" : "waiting for intake";
@@ -26,6 +28,7 @@ export default function Worklist() {
   const [rows, setRows] = useState<any[] | null>(null);
   const [me, setMe] = useState<Role | null>(null);
   const [name, setName] = useState("");
+  const [uid, setUid] = useState<string | null>(null);
   const [walkIn, setWalkIn] = useState(false);
   const [tab, setTab] = useState(0);
   const [err, setErr] = useState("");
@@ -35,7 +38,7 @@ export default function Worklist() {
   const [loads, setLoads] = useState(0);   // bumped by every list refresh: the Next card re-fetches its details with it
   useEffect(() => {
     setMe(role());
-    api<{ full_name?: string | null }>("/auth/me", { background: true }).then((r) => setName(r.full_name ?? "")).catch(() => {});   // for the greeting only
+    api<{ user_id: string; full_name?: string | null }>("/auth/me", { background: true }).then((r) => { setName(r.full_name ?? ""); setUid(r.user_id); }).catch(() => {});   // for the greeting, and whose urgent patient it is
     // Latest request wins (PR 83 review round 4): the timer, focus and the first load can overlap, and an OLDER answer that
     // arrives last (data or error) would put back a stale day, e.g. a signed patient as "next" for N to open. Each request
     // is numbered; an answer is used only if no newer request has been sent since.
@@ -61,7 +64,8 @@ export default function Worklist() {
   const order = tech ? ["waiting for intake", "ready for doctor", "left unseen", "signed", "billed"] : ["ready for doctor", "waiting for intake", "left unseen", "signed", "billed"];
   // within a group: who has waited longest first (intake done for the doctor, arrival for intake), signed by time signed
   const since = (e: any) => (done(e) ? e.signed_at : e.intake_done_at && !tech ? e.intake_done_at : e.created_at) ?? "";
-  const sorted = [...(rows ?? [])].sort((a, b) => order.indexOf(stage(a)) - order.indexOf(stage(b)) || String(since(a)).localeCompare(String(since(b))));
+  const top = (e: any) => !tech && waitsFirst(e);
+  const sorted = [...(rows ?? [])].sort((a, b) => Number(top(b)) - Number(top(a)) || order.indexOf(stage(a)) - order.indexOf(stage(b)) || String(since(a)).localeCompare(String(since(b))));
   const open = (e: any) => go((tech && !done(e) ? "/intake?id=" : "/visit?id=") + e.encounter_id);
 
   async function startWalkIn(pid: string) {
@@ -81,7 +85,8 @@ export default function Worklist() {
     ["Signed", ["signed", "billed"]],
   ];
   const shown = sorted.filter((e) => TABS[tab][1].includes(stage(e)));
-  const next = me === "provider" || tech ? sorted.find((e) => stage(e) === mine) : undefined;
+  const ready = sorted.filter((e) => stage(e) === mine);
+  const next = tech ? ready[0] : me === "provider" ? nextUrgent(sorted, uid) ?? ready.find((e) => !waitsFirst(e)) ?? ready[0] : undefined;
   const n = (st: string) => sorted.filter((e) => stage(e) === st || (st === "signed" && stage(e) === "billed")).length;
   const hour = new Date().getHours();
   const title = tech ? "Intake queue" : me === "provider" ? (hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening") + (name ? `, ${name}` : "") : "Today's encounters";
@@ -111,7 +116,7 @@ export default function Worklist() {
             <button key={e.encounter_id} className="li" onClick={() => open(e)} data-testid="unsigned-row">
               <span className="tm" title="Visit date">{new Date(String(e.date_of_service).slice(0, 10) + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric" })}</span>
               <span className="who"><b>{e.last_name}, {e.first_name}</b>{ageOf(e.dob) != null && <span className="m"> {ageOf(e.dob)}</span>}</span>
-              <span className="why m"><LanguageChip p={e} /> {e.physician_gone && <span className="warn" data-testid="physician-gone">{e.physician_gone} can no longer sign: you can only cancel it · </span>}{e.chief_complaint || "no reason given"}</span>
+              <span className="why m"><LanguageChip p={e} /> {e.physician_gone && <span className="warn" data-testid="physician-gone">{e.physician_gone} can no longer sign: you can only cancel it · </span>}<Why e={e} />{e.chief_complaint || "no reason given"}</span>
               <span className="st"><span className="pill info">{e.note_started ? "note not signed" : e.left_unseen ? "left before being seen" : "no note yet"}</span></span>
               <span className="go" aria-hidden="true">›</span>
             </button>))}
@@ -139,15 +144,15 @@ export default function Worklist() {
             <div className="empty big"><b>{tab === 1 ? (tech ? "Nobody waiting for intake." : "Nobody ready right now.") : tab === 3 ? "Nothing signed yet today." : "Nobody here right now."}</b>
               <span className="row"><button onClick={() => setTab(0)}>Show all today</button></span></div>)}
           {shown.map((e, k) => {
-            const st = stage(e), head = k === 0 || stage(shown[k - 1]) !== st, a = ageOf(e.dob);
+            const st = stage(e), grp = (x: any) => (top(x) ? "urgent" : stage(x)), g = grp(e), head = k === 0 || grp(shown[k - 1]) !== g, a = ageOf(e.dob);
             const w = done(e) || e.left_unseen ? null : minsSince(tech || !e.intake_done_at ? e.created_at : e.intake_done_at);
             return (
               <div key={e.encounter_id} style={{ display: "contents" }}>
-                {head && <div className="grp"><i className={"sdot " + DOT[st]} aria-hidden="true" />{GROUP[st]} <em>{shown.filter((x) => stage(x) === st).length}</em></div>}
+                {head && <div className={"grp" + (g === "urgent" ? " urg" : "")}><i className={"sdot " + (g === "urgent" ? "urg" : DOT[st])} aria-hidden="true" />{g === "urgent" ? "Urgent" : GROUP[st]} <em>{shown.filter((x) => grp(x) === g).length}</em></div>}
                 <button className={"li" + (e === next ? " sel" : "") + (done(e) ? " dim" : "")} onClick={() => open(e)} data-testid="wl-row">
                   <span className="tm" title="Checked in">{clock(e.created_at)}</span>
                   <span className="who"><b>{e.last_name}, {e.first_name}</b>{a != null && <span className="m"> {a}</span>}</span>
-                  <span className="why m"><LanguageChip p={e} /> {e.chief_complaint || "no reason given"}</span>
+                  <span className="why m"><LanguageChip p={e} /> <Why e={e} other={top(e) && uid && e.provider_id !== uid ? e.provider : null} />{e.chief_complaint || "no reason given"}</span>
                   <span className="st">
                     <span className={"pill " + (st === "ready for doctor" ? "ok" : st === "waiting for intake" ? "info" : "")}>{st}</span>
                     <span className={"w" + (w != null && w >= LONG_WAIT ? " long" : "")}>
@@ -162,6 +167,11 @@ export default function Worklist() {
         {DEMO && <><span style={{ marginLeft: "auto" }}>Demo data lives only in this browser.</span><DemoReset className="link" /></>}</p>}
     </Shell>
   );
+}
+
+// The urgent measurement in front of the visit's reason; once a physician has noted it, it stays readable but no longer shouts.
+function Why({ e, other }: { e: any; other?: string | null }) {
+  return !e.urgent ? null : <><span className={e.urgent.first ? "urgt" : "warn"} data-testid="urgent-why">{say(e.urgent)}</span>{e.urgent.noted_by && ` · noted by ${e.urgent.noted_by}`}{other && ` · ${other}`} · </>;
 }
 
 // The one patient to see (or take to intake) next: identity, reason, wait, intake values and anything that needs care.
@@ -198,11 +208,13 @@ function NextCard({ e, tech, refresh, onOpen }: { e: any; tech: boolean; refresh
   const va = pair(f.va_sc_od ?? f.va_cc_od, f.va_sc_os ?? f.va_cc_os), iop = pair(f.iop_od, f.iop_os);
   const prev = (ctx.previous ?? [])[0];
   const stops = (ctx.alerts ?? []).filter((x: any) => x.severity === "stop" || x.severity === "warn");
+  const urgent = !tech && waitsFirst(e);
   return (
-    <section className="nextcard" aria-label={tech ? "Next for intake" : "Next patient"} data-testid="next-card">
+    <section className={"nextcard" + (urgent ? " urg" : "")} aria-label={tech ? "Next for intake" : "Next patient"} data-testid="next-card">
       <div className="nc-main">
-        <small>{tech ? "Next for intake" : "Next"}{w != null && <> · <span className={w >= LONG_WAIT ? "long" : ""}>{tech ? "arrived" : "ready"} {span(w)} ago</span></>}</small>
+        <small>{tech ? "Next for intake" : urgent ? <span className="urgt">Urgent</span> : "Next"}{w != null && <> · <span className={w >= LONG_WAIT ? "long" : ""}>{e.intake_done_at && !tech ? "ready" : "arrived"} {span(w)} ago</span></>}{!tech && !e.intake_done_at && " · still with the technician"}</small>
         <h2><button className="nc-name" onClick={onOpen}>{e.last_name}, {e.first_name}</button>{a != null && <span className="m">{a} y</span>}</h2>
+        {urgent && <p className="nc-urg" data-testid="nc-urgent">{say(e.urgent)}</p>}
         <p className="nc-why"><LanguageChip p={e} /> {e.chief_complaint || "No reason given"}{prev && <span className="m"> · last visit {new Date(String(prev.date_of_service).slice(0, 10) + "T12:00:00").toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}{prev.assessment_text ? `: ${prev.assessment_text}` : ""}</span>}</p>
         {!tech && <div className="nc-facts" aria-live="polite" data-encounter={d ? id : undefined}>
           {!d ? (failed ? <span className="fact miss" data-testid="nc-error">Could not load intake details. <button className="link" onClick={fetchNow}>Retry</button></span>

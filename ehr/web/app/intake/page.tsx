@@ -9,6 +9,7 @@ import { CancelledView, CLOSED } from "@/components/CancelVisit";
 import { ChartLists } from "@/components/ChartLists";
 import { ImagingPanel } from "@/components/Imaging";
 import { LanguageChip } from "@/components/Language";
+import { say } from "@/lib/urgent";
 
 const FIELDS: [string, string, string][] = [
   ["va_sc", "VA uncorrected", "20/25-2, CF 3 ft, HM, LP"], ["va_cc", "VA corrected", "20/20-1 ..."],
@@ -16,6 +17,9 @@ const FIELDS: [string, string, string][] = [
   ["visual_fields", "Fields (confrontation)", "e.g. full"],
 ];
 const KEYS = FIELDS.flatMap(([k]) => [`${k}_od`, `${k}_os`]);
+const MEASURED = KEYS.filter((k) => k.startsWith("va_") || k.startsWith("iop"));
+// as typed: the server reads the number or refuses it by name (Number("16 ta") became null here and erased the pressure)
+const asTyped = (k: string, val: string) => (k.startsWith("iop") ? val.replace(/mm\s*hg/i, "") : val).trim() || null;
 const UNKNOWN = "\0";   // never equal to what a box holds
 const EXTRA = ["eom", "chief_complaint", "dilation_time"];
 const clock = (s: string) => new Date(s.replace(" ", "T")).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -41,12 +45,25 @@ export default function Intake() {
     const now = Object.fromEntries([...KEYS, ...EXTRA].map((k) => [k, (k === "chief_complaint" ? e : e.findings)?.[k]?.toString() ?? ""]));
     saved.current = Object.fromEntries(Object.entries(now).map(([k, x]) => [k, was[k] === UNKNOWN ? UNKNOWN : x]));   // only a save settles those
     if ((vNow.current.chief_complaint ?? "") === (was.chief_complaint ?? "")) reasonSeen.current = now.chief_complaint;   // the box takes it below
-    setEnc(e);
+    setEnc(e); setFiled(say(e.urgent));
+    if (MEASURED.every((k) => (vNow.current[k] ?? "") === (was[k] ?? ""))) heard(e.urgent?.reasons);   // nothing typed and unsaved: what is on file
     setV((cur) => Object.fromEntries(Object.entries(now).map(([k, x]) => [k, (cur[k] ?? "") === (was[k] ?? "") ? x : cur[k]])));
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => void (id && load()), [id]);
   useEffect(() => { if (enc && location.hash === "#images") document.getElementById("images")?.scrollIntoView(); }, [!!enc]);   // "Add scans" on the visit
 
+  // Urgent measurements (the server decides, app/urgent.py), told while the patient still sits here: asked when a box is left, before anything is saved.
+  const [hot, setHot] = useState<{ reasons: any[]; at: number }>({ reasons: [], at: 0 });
+  const asked = useRef(0), askedFor = useRef("{}");
+  const [filed, setFiled] = useState("");   // the urgent reasons of what is on file, as the server last said them
+  const heard = (reasons: any[] = []) => setHot((h) => (say(h) === say({ reasons }) ? h : { reasons, at: Date.now() }));
+  const ask = () => {
+    const body = Object.fromEntries(MEASURED.filter((k) => (vNow.current[k] ?? "").trim() !== (saved.current[k] ?? "")).map((k) => [k, asTyped(k, vNow.current[k] ?? "")]));
+    if (JSON.stringify(body) === askedFor.current) return;   // a box was only passed through
+    askedFor.current = JSON.stringify(body);
+    const n = ++asked.current;
+    api(`/encounters/${id}/urgent-check`, { body }).then((r) => { if (n === asked.current) heard(r.urgent); }).catch(() => { askedFor.current = ""; });   // no answer: saving says it
+  };
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);   // the "Add images" form is open
   const [adding, setAdding] = useState(false);   // an allergy, medication or problem typed below and not saved yet
@@ -58,20 +75,21 @@ export default function Intake() {
   // No answer from the server: the values may be on file or not, so those boxes count as unsaved until a save says so.
   const unsure = (x: any, keys: object) => { if (!(x?.status < 500)) for (const k in keys) saved.current[k] = UNKNOWN; };
 
+  const onFile = useRef<any[] | null>(null);   // urgent reasons in the answer to the last save
   async function save(v0 = v): Promise<boolean> {
     const body: Record<string, string | null> = {};
     setMsg(null); setConflicts(null);
     for (const [k, val] of Object.entries(v0)) {
       if (val.trim() === (saved.current[k] ?? "")) continue;   // send only what changed
-      // as typed: the server reads the number or refuses it by name (Number("16 ta") became null here and erased the pressure)
-      body[k] = (k.startsWith("iop") ? val.replace(/mm\s*hg/i, "") : val).trim() || null;
+      body[k] = asTyped(k, val);
     }
     if (!Object.keys(body).length) return true;
     try {
       // the reason is edited knowing the old one, which stood in the box: asked only if someone else changed it meanwhile
       const was = reasonSeen.current;
-      await api(`/encounters/${id}/findings`, { method: "PUT", body: "chief_complaint" in body && was ? { ...body, replaces: { chief_complaint: was } } : body });
+      const r = await api(`/encounters/${id}/findings`, { method: "PUT", body: "chief_complaint" in body && was ? { ...body, replaces: { chief_complaint: was } } : body });
       for (const k in body) saved.current[k] = v0[k];   // these boxes are saved; one typed into meanwhile is not
+      if (r?.urgent) { asked.current++; heard(r.urgent); setFiled(say({ reasons: r.urgent })); askedFor.current = "{}"; onFile.current = r.urgent; }
       setMsg({ text: "Saved", cls: "ok" }); await load();
       return true;
     } catch (x: any) {
@@ -109,7 +127,11 @@ export default function Intake() {
   const age = enc.dob ? Math.floor((Date.now() - new Date(enc.dob).getTime()) / 3.15576e10) : null;
   const lock = async (f: () => Promise<unknown>) => { setBusy(true); try { await f(); } finally { setBusy(false); } };   // nothing can be typed while saving
   const send = async () => {
+    const known = Date.now() - hot.at > 1500 ? hot.reasons.map((r) => r.text) : [];   // what stood here long enough to be read
+    onFile.current = null;
     if (await save()) {
+      const news = (onFile.current ?? hot.reasons).filter((r: any) => !known.includes(r.text));
+      if (news.length) return setMsg({ text: `Saved, not sent yet. Urgent: ${say({ reasons: news })}. Not sure? Measure again. If it is right, tell the doctor now and press "Save and send to doctor" again.`, cls: "bad" });
       if (adding) setMsg({ text: "Not sent yet: something typed under allergies, medications or problems below is not saved. Save or cancel it first.", cls: "bad" });
       else if (uploading) setMsg({ text: "Not sent yet: images below are not uploaded. Upload them or cancel the upload first.", cls: "bad" });
       else await done();
@@ -117,6 +139,11 @@ export default function Intake() {
   };
   const type = (k: string, x: string) => {
     setV((cur) => ({ ...cur, [k]: x }));
+    if (MEASURED.includes(k)) {   // what was said about the old number goes at once, and a late answer about it counts no more; leaving the box asks again
+      asked.current++; askedFor.current = "";
+      const about = (f: string) => f.slice(0, 2) === k.slice(0, 2) && f.slice(-2) === k.slice(-2);
+      setHot((h) => (h.reasons.some((r) => about(r.field)) ? { ...h, reasons: h.reasons.filter((r) => !about(r.field)) } : h));
+    }
     if (conflicts?.[k]) setConflicts(null);   // the question was about the value before: the next save asks again
   };
   // one box per eye, the same four measurements in each (2 x 2), so the technician fills OD then OS without crossing
@@ -126,8 +153,12 @@ export default function Intake() {
         {FIELDS.map(([k, label, ph]) => (
           <label key={k} className="fld">{label.replace("VA ", "Vision ").replace(" (mmHg)", "")}
             <span className="inw"><input value={v[`${k}_${e}`] ?? ""} placeholder={ph} disabled={locked} aria-label={`${label} ${e.toUpperCase()}`}
-              inputMode={k === "iop" ? "numeric" : "text"} onChange={(ev) => type(`${k}_${e}`, ev.target.value)} />{k === "iop" && <span className="u">mmHg</span>}</span></label>))}
+              inputMode={k === "iop" ? "numeric" : "text"} onChange={(ev) => type(`${k}_${e}`, ev.target.value)} onBlur={MEASURED.includes(`${k}_${e}`) ? ask : undefined} />{k === "iop" && <span className="u">mmHg</span>}</span></label>))}
       </div></div>);
+  const onFileNow = filed === say(hot);
+  // said before the drops, never refused; after them the pressure can no longer be taken first
+  const noDrops = [...hot.reasons.filter((r) => r.field.startsWith("iop")).map((r) => r.text), ...(enc.context.before_drops ?? [])];
+  const noIop = !v.dilation_time && !(v.iop_od ?? "").trim() && !(v.iop_os ?? "").trim();
   return (
     <Shell crumb={<><span>Intake</span><span aria-hidden="true">›</span><b>{enc.last_name}, {enc.first_name}</b></>}
       right={enc.intake_done_at ? <span className="chipl"><i />intake complete</span> : undefined}>
@@ -148,12 +179,21 @@ export default function Intake() {
       <label className="fld" style={{ marginBottom: 14 }}>Reason for visit
         <input value={v.chief_complaint ?? ""} maxLength={300} placeholder="Ask the patient: what brings you in today?" disabled={locked} aria-label="Reason for visit" onChange={(ev) => type("chief_complaint", ev.target.value)} /></label>
       <div className="grid2c">{eyeBox("od")}{eyeBox("os")}</div>
+      {!locked && hot.reasons.length > 0 && (
+        <div className="callout r urgnow" role="alert" data-testid="urgent">
+          <b>Urgent: {say(hot)}</b>
+          <div>{!onFileNow ? "Not sure? Measure again. If it is right, tell the doctor now. Once saved, this patient stands on top of the doctor's list."
+            : enc.urgent?.noted_by ? `${enc.urgent.noted_by} has seen this.` : "Tell the doctor now. This patient stands on top of the doctor's list."}</div>
+          {!onFileNow && <div className="row" style={{ marginTop: 8 }}><button className="primary mini" onClick={() => lock(() => save())}>Save now</button></div>}
+        </div>)}
       <label className="fld" style={{ marginTop: 14 }}>Motility (EOM), both eyes
         <input value={v.eom ?? ""} placeholder="e.g. full OU" disabled={locked} aria-label="EOM" onChange={(ev) => type("eom", ev.target.value)} /></label>
       <div className="row" style={{ marginTop: 14, gap: 8 }}>
         {v.dilation_time ? <><span role="status">Dilating drops given <b>{clock(v.dilation_time)}</b></span>
           {!locked && <button className="link" aria-label="Dilating drops not given" onClick={() => type("dilation_time", "")}>Not given</button>}</>
-          : !locked && <button className="mini" onClick={() => type("dilation_time", new Date().toISOString())}>Dilating drops given now</button>}</div>
+          : !locked && <button className="mini" onClick={() => type("dilation_time", new Date().toISOString())}>Dilating drops given now</button>}{!locked && noIop && <span className="src">Pressure first: not measured yet</span>}</div>
+      {!locked && noDrops.length > 0 && <p className="warn" style={{ margin: "6px 0 0" }} data-testid="before-drops">
+        {v.dilation_time ? "Drops were given. Tell the doctor: " : "Ask the doctor before dilating drops: "}<b>{noDrops.join(" · ")}</b></p>}
       {conflicts && (
         <div className="callout" role="alert" style={{ marginTop: 16 }}>
           <b>Different from what is already on file:</b>

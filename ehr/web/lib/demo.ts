@@ -721,7 +721,7 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     const e = db.encounters.find((x) => x.encounter_id === p[1]);
     if (!e || !["queued", "in-progress"].includes(e.status)) fail("encounter not found, already signed or cancelled", 409);
     for (const k of ["iop_od", "iop_os"]) if (body[k] != null) {
-      if (!/^\d{1,2}$/.test(body[k]) || Number(body[k]) > 80) fail(`${k}: a whole number from 0 to 80`, 422);
+      if (!/^\d{1,2}$/.test(body[k]) || Number(body[k]) > 99) fail(`${k}: a whole number from 0 to 99`, 422);
       body[k] = Number(body[k]);
     }
     for (const k of ["va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os"]) if (body[k] != null) {

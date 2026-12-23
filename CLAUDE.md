@@ -886,6 +886,11 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   `a_not_cancelled`). 409 `has_content` names what the visit holds until the physician has seen it (`seen`). Refused during a
   running recording. Studies with images move to the patient (no visit); consent withdrawn later still erases the draft. A checked-in booking goes back to 'scheduled'. New code that asks "is this visit
   open?" should test for 'queued'/'in-progress', not for "not signed". `components/CancelVisit.tsx`, `tests/test_cancelled_visits.py`.
+  Urgent measurements (2026-12-23, migration 043, `app/urgent.py`, `web/lib/urgent.ts`, `components/UrgentLine.tsx`): a pressure above 35, or vision 6 lines worse than at the newest comparable signed visit (or fingers / hand motions and nothing to compare with),
+  puts the patient on top of the doctor's lists with the reason, also while the technician still has them; the technician hears it when the box is left (`/urgent-check`, saves nothing). THE LIMITS ARE OURS, taken from published ones (sources in the module): an eye doctor must confirm them before real use.
+  Nothing about urgency is stored, only what the visit's OWN doctor pressed "Noted" on (`urgent_noted`); a worse value, or one that was normal in between, is news again. The comparison takes the newest visit that can be compared at all, measured with or without glasses: an older one of the same kind hid a good
+  result last week. An open visit hears of news about its own patient from the sidebar's list (`VISITS` event) and then reads its chart again. A new route that returns an encounter row to the front desk must leave `urgent_noted*` out: it holds the measurement. `before_drops` = what the technician is told before
+  dilating drops (narrow angles, allergy to the drops); it never refuses. `tests/test_urgent.py`, `ehr/web/e2e/urgent_real.js`.
   GitHub checks (2026-12-22): `ehr-ci.yml` runs the real-stack browser scripts in groups side by side (its `matrix`), each with its own database; a new `web/e2e/*.js` must be
   named in a group (the web job fails otherwise). Backend: `run_tests.sh` deals the test files over the servers in `EHR_TEST_ADMIN_URLS`; locally the same script, or plain `pytest`. A newer push cancels the
   older run of the same pull request. Listening mode is switched on only in those test builds.

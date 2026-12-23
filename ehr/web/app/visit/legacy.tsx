@@ -14,6 +14,7 @@ import { useDictation } from "@/lib/useDictation";
 import { Heard } from "@/components/Heard";
 import { chartOf } from "@/lib/speech/open";
 import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
+import { UrgentLine } from "@/components/UrgentLine";
 import { useReturn } from "@/lib/useReturn";
 import { useWave } from "@/lib/useWave";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
@@ -216,7 +217,7 @@ export default function Visit() {
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => void (id && load()), [id]);
   // the chart around the note can change while this page is open (an allergy added at the front desk): read again on coming back; the note is not touched
-  const refreshChart = () => { const mine = ++chartSeq.current; if (openNow.current) api(`/encounters/${id}`).then((e) => { if (openNow.current && mine === chartSeq.current && e.encounter_id === idRef.current && ["queued", "in-progress"].includes(e.status)) setEnc((old: any) => newerChart(old, e, fulfilRef.current)); }).catch(() => {}); };
+  const refreshChart = () => { const mine = ++chartSeq.current; return openNow.current ? api(`/encounters/${id}`).then((e) => { if (openNow.current && mine === chartSeq.current && e.encounter_id === idRef.current && ["queued", "in-progress"].includes(e.status)) setEnc((old: any) => newerChart(old, e, fulfilRef.current)); }).catch(() => {}) : undefined; };
   useReturn(refreshChart);
   useEffect(() => { noteRef.current = note; }, [note]);
   useEffect(() => { idRef.current = id; }, [id]);
@@ -477,6 +478,7 @@ export default function Visit() {
           </div>
           {open && me === "provider" && <div className={"timer " + (secs < 60 ? "ok" : "warn")} title="Your time on this visit (only while the page is visible)">{mmss(secs)}</div>}
         </div>
+        {open && <UrgentLine enc={enc} provider={me === "provider"} refresh={refreshChart} />}
         <div className="row" style={{ marginTop: 8 }}>
           {ctx.allergies.length ? ctx.allergies.map((a: any) => <span key={a.allergy_id} className="chip bad">Allergy: {a.substance}</span>)
             : saidNone(ctx, "allergies") ? <span className="chip">No known allergies · asked {saidNone(ctx, "allergies").asked_on}</span>

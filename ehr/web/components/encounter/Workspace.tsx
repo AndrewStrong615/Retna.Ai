@@ -144,7 +144,7 @@ function Inner({ id }: { id: string }) {
         {/* One tree for both widths, so turning the tablet never rebuilds the header, the note or the scans (the dictation and the questions move, their words are kept). In one column (upright tablet,
             200% zoom) the dictation comes first only until there is a draft; then the review and the exam lead. */}
         <div className={mid ? "paperlay" + (side ? "" : " closed") : "onecol"}>
-          <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} />
+          <div className="paper"><Header enc={enc} open={w.open} secs={w.secs} provider={w.provider} refresh={w.refreshChart} />
             {!mid && w.open && (!w.note || ambientOn) && dictation}{!mid && w.open && review}{!mid && evidence}
             {center}
             {!mid && w.open && w.note && !ambientOn && dictation}{footer}</div>
