@@ -1006,3 +1006,167 @@ def test_a_claim_from_before_with_a_free_line_can_be_taken_back():
     assert x12.line_charge(line, {}, back=True) == 0
     with pytest.raises(ValueError):
         x12.line_charge(line, {})
+
+
+# ---------- what the other visits say (review of the fourth round) ----------
+
+def auto(claim):
+    return [x for x in claim["cpt_codes"] if "drug" in x and not x.get("by")]
+
+
+def why(claim):
+    return next((x["why"] for x in claim["to_do"] if x["kind"] == "drug"), "")
+
+
+def paid(env, claim):
+    sql(env, "UPDATE billing_claims SET clearinghouse_status = 'paid', paid_amount = 100, patient_responsibility = 0, payer_claim_number = 'ICN77', posted_at = now() WHERE claim_id = %s", (claim["claim_id"],))
+
+
+@pytest.mark.parametrize("how", ["close", "drop"])
+def test_a_claim_ended_while_the_question_was_open_is_no_silence(env, h, clinic, first_time, tmp_path, how):
+    _, pid, first = visit(clinic, h, "Vabysmo")
+    s = visit(clinic, h, "Vabysmo", pid=pid)[2]
+    if how == "close":
+        assert clinic.post(f"/claims/{s['claim']['claim_id']}/close", headers=h["biller"], json={"reason": "free sample, nothing to bill"}).status_code == 200
+    else:
+        assert correct(env, h, s["claim"]["claim_id"], **{**body_of(one(env, h, s["claim"]), cpt_codes=[code("92012")]), "reason": "free sample, nothing to bill"}).status_code == 201
+    assert say(env, h, first["claim"], code="J2777", units=60).status_code == 200                               # a yes about the visit before says nothing about the sample after it
+    sent(env, h, one(env, h, first["claim"]), tmp_path)
+    now = visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]
+    assert not auto(now) and "free sample, nothing to bill" in why(now)
+    assert say(env, h, now, code="J2777", units=60).status_code == 200                                         # said in spite of it: once is enough
+    sent(env, h, one(env, h, now), tmp_path)
+    assert auto(visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"])
+
+
+def test_an_answer_outlives_a_treatment_taken_off_and_the_injection_too(env, h, clinic, first_time, tmp_path):
+    pid = proven(env, h, clinic, tmp_path)
+    eid, _, s = visit(clinic, h, "Vabysmo", pid=pid, add=["92083"])
+    assert say(env, h, s["claim"], not_billed="specialty pharmacy sends it").status_code == 200
+    off(clinic, h, next(t for t in given(clinic, h, pid) if t["encounter_id"] == eid), "wrong visit")
+    assert "specialty pharmacy sends it" in why(one(env, h, s["claim"]))
+    assert correct(env, h, s["claim"]["claim_id"], **body_of(one(env, h, s["claim"]), cpt_codes=[code("92012")])).status_code == 201
+    now = visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]
+    assert not auto(now) and "specialty pharmacy sends it" in why(now)
+
+
+def test_a_treatment_typed_in_small_letters_is_the_same_treatment(env, h, clinic, first_time, tmp_path):
+    pid = proven(env, h, clinic, tmp_path)
+    eid, _, s = visit(clinic, h, "Vabysmo", pid=pid, add=["92083"])
+    off(clinic, h, next(t for t in given(clinic, h, pid) if t["encounter_id"] == eid), "wrong name")
+    assert clinic.post(f"/patients/{pid}/treatments", headers=h["technician"], json={"name": "intravitreal injection", "eye": "OD", "done_on": str(one(env, h, s["claim"])["date_of_service"]), "drug": "Vabismo"}).status_code == 201
+    assert say(env, h, s["claim"], not_billed="specialty pharmacy sends it").status_code == 200
+    now = visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]
+    assert not auto(now) and "specialty pharmacy sends it" in why(now)
+
+
+@pytest.mark.parametrize("how", ["correct", "amend", "remove", "lot"])
+def test_a_line_written_by_itself_proves_nothing(env, h, clinic, first_time, tmp_path, how):
+    """The first was ours, the next two went by themselves; then somebody finds out that the first of these two was not."""
+    pid = proven(env, h, clinic, tmp_path)
+    eid, _, s = visit(clinic, h, "Vabysmo", pid=pid)
+    last = visit(clinic, h, "Vabysmo", pid=pid)[2]
+    assert auto(s["claim"]) and auto(last["claim"])
+    sent(env, h, s["claim"], tmp_path), sent(env, h, last["claim"], tmp_path)
+    t = next(t for t in given(clinic, h, pid) if t["encounter_id"] == eid)
+    if how == "amend":
+        assert clinic.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "The Vabysmo comes from her specialty pharmacy."}).status_code == 201
+    elif how == "remove":
+        off(clinic, h, t, "it was a study drug")
+    elif how == "lot":
+        assert clinic.post(f"/treatments/{t['treatment_id']}/fill", headers=h["technician"], json={"lot": "SPECIALTY PHARMACY"}).status_code == 200
+    else:
+        paid(env, s["claim"])
+        r = correct(env, h, s["claim"]["claim_id"], **body_of(s["claim"]))
+        assert say(env, h, r.json(), not_billed="specialty pharmacy sends it").status_code == 200
+        tasks = [t for t in clinic.get("/tasks", headers=h["biller"]).json() if t["title"] == charges.NOT_OURS and t["patient_id"] == pid]
+        assert len(tasks) == 1 and "specialty pharmacy sends it" in tasks[0]["detail"]                         # the claim that went out after it by itself
+    now = visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"]
+    assert not auto(now) and "Did the clinic pay for the drug?" in why(now)
+
+
+def test_a_visit_signed_late_hears_the_later_one_too(env, h, clinic, first_time, tmp_path):
+    pid = proven(env, h, clinic, tmp_path)
+    late = new_visit(clinic, h, AMD.format("faricimab"), tech={"va_sc_od": "20/60", "iop_od": 17}, pid=pid)
+    with psycopg.connect(env["owner"]) as conn:
+        conn.execute("SET session_replication_role = replica")
+        conn.execute("UPDATE encounters SET date_of_service = current_date - 1 WHERE encounter_id = %s", (late[0],))
+    s = visit(clinic, h, "Vabysmo", pid=pid, add=["92083"])[2]
+    assert say(env, h, s["claim"], not_billed="specialty pharmacy sends it since October").status_code == 200
+    late[3]["billing"]["visit_code"]["modifiers"], late[3]["treatments"] = ["25"], [{"code": "67028", "eye": "OD", "drug": "Vabysmo"}]
+    claim = sign_confirming(clinic, h["provider"], late[0], late[3]).json()["claim"]
+    assert not auto(claim) and "since October" in why(claim)
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_a_drug_does_not_come_back_on_a_claim_taken_back(env, h, clinic, first_time, tmp_path, answered):
+    pid = None if answered else proven(env, h, clinic, tmp_path)
+    s = visit(clinic, h, "Vabysmo", pid=pid)[2]
+    if answered:
+        assert say(env, h, s["claim"], code="J2777", units=60).status_code == 200
+    sent(env, h, one(env, h, s["claim"]), tmp_path)
+    paid(env, s["claim"])
+    v = clinic.post(f"/claims/{s['claim']['claim_id']}/void", headers=h["biller"], json={"reason": "the Vabysmo was a free sample"}).json()
+    sent(env, h, v, tmp_path)
+    sql(env, "UPDATE billing_claims SET clearinghouse_status = 'paid', paid_amount = 0, posted_at = now() WHERE claim_id = %s", (v["claim_id"],))
+    r = correct(env, h, v["claim_id"], **body_of(s["claim"]))
+    assert r.status_code == 201 and drug_lines(r.json()) == [] and "the Vabysmo was a free sample" in why(r.json()), r.text
+    assert say(env, h, r.json(), code="J2777", units=60).status_code == 200                                    # it can still be said
+    assert approve(env, h, r.json()["claim_id"]).status_code == 200
+
+
+def test_a_correction_that_waits_asks_nothing_new(env, h, clinic, first_time, tmp_path):
+    pid = proven(env, h, clinic, tmp_path)
+    first = sql(env, "SELECT claim_id::text FROM billing_claims b JOIN encounters USING (encounter_id) WHERE patient_id = %s", (pid,))[0][0]
+    claim = one(env, h, {"claim_id": first})
+    paid(env, claim)
+    assert correct(env, h, first, **body_of(claim)).status_code == 201
+    assert auto(visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"])
+
+
+@pytest.mark.parametrize("change", ["insurer", "colleague"])
+def test_an_answer_to_a_question_that_changed_is_refused(env, h, clinic, first_time, change):
+    drug, units = ("Avastin", {"code": "J9035", "units": 1}) if change == "insurer" else ("Vabysmo", {"code": "J2777", "units": 60})
+    _, pid, before = visit(clinic, h, drug)
+    s = visit(clinic, h, drug, pid=pid)[2]
+    box = one(env, h, s["claim"])
+    if change == "insurer":
+        clinic.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"insurance_payer_id": "DEMO2", "insurance_member_id": "M9"}).raise_for_status()
+    else:
+        assert say(env, h, before["claim"], not_billed="specialty pharmacy sends it").status_code == 200
+    seen = {"state": box["state"], "asked": box["drugs"][0]["asked"]}
+    assert say(env, h, s["claim"], **units, **seen).status_code == 409
+    assert say(env, h, s["claim"], **units, state=box["state"], asked=one(env, h, s["claim"])["drugs"][0]["asked"]).status_code == 200
+
+
+def test_a_long_history_is_read_quickly(env, h, clinic, first_time, tmp_path):
+    pid = proven(env, h, clinic, tmp_path)
+    for _ in range(8):
+        sent(env, h, visit(clinic, h, "Vabysmo", pid=pid)[2]["claim"], tmp_path)
+    counted = []
+    class Counting(psycopg.Connection):                                                                        # noqa: E306
+        def execute(self, q, *a, **k):
+            counted.append(q)
+            return super().execute(q, *a, **k)
+    eid = str(sql(env, "SELECT encounter_id FROM encounters WHERE patient_id = %s ORDER BY created_at DESC LIMIT 1", (pid,))[0][0])
+    with Counting.connect(env["owner"], row_factory=psycopg.rows.dict_row) as conn:
+        assert charges._new_here(conn, eid, charges.product("Vabysmo"), "DEMO1") is None and len(counted) == 2       # however many visits there were
+
+
+def test_dictations_of_injection_days():
+    said = json.loads((pathlib.Path(__file__).parent / "drug_sentences.json").read_text())
+
+    def asked(drug, text):
+        p = charges.product(drug)
+        return drug_words.doubt([text], [x for x in (p[4], charges.VOLUME.get(p[2], "0.05 ml")) if x] if p else [], [drug])
+    assert [x for x in said["ask"] if not asked(*x)] == [] and [(x, q) for x in said["fine"] if (q := asked(*x))] == []
+    assert len(said["ask"]) >= 640 and len(said["fine"]) >= 430                                                # these may only grow
+
+
+def test_who_supplies_the_drug_said_at_a_checkup():
+    said = json.loads((pathlib.Path(__file__).parent / "drug_sentences.json").read_text())
+
+    def heard(text):
+        return drug_words.supply([text], lambda x: "faricimab" in charges._molecules(x) or not charges._molecules(x))
+    assert [x for x in said["supplied"] if not heard(x)] == [] and [x for x in said["checkup"] if heard(x)] == []
+    assert len(said["supplied"]) >= 200 and len(said["checkup"]) >= 195

@@ -123,6 +123,14 @@ def process(clinic_id, claim_id, house=None):
             _event(conn, claim_id, c["clearinghouse_status"], to, c["attempts"], failure="no insurer")
             _task(conn, c, "Claim not sent: no insurance on file", why)
             return to
+        # the drug was put on the claim for another insurer than the chart names now: whether this one is billed for it too is asked first
+        if c["frequency_code"] != "8" and any(x.get("payer") not in (None, c["insurance_payer_id"]) for x in c["cpt_codes"] if "drug" in x):
+            to = "error" if c["last_attempt_at"] else "review"
+            why = "Not sent: the patient's insurer changed. Look at the drug on this claim again."
+            conn.execute("UPDATE billing_claims SET clearinghouse_status = %s, status_detail = %s WHERE claim_id = %s", (to, why, claim_id))
+            _event(conn, claim_id, c["clearinghouse_status"], to, c["attempts"], failure="insurer changed")
+            _task(conn, c, "Claim not sent: insurer changed", why)
+            return to
         # the last check before sending, asked after CLAIM_SQL has the lock: the payer's answer may just have been recorded
         if conn.execute("SELECT claim_outdated(b) AS x FROM billing_claims b WHERE claim_id = %s", (claim_id,)).fetchone()["x"] \
                 or c["paid_amount"] is not None:   # decided, then resent before migration 017
