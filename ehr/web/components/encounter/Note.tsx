@@ -10,7 +10,7 @@ import { shortcutBlocked } from "@/lib/keys";
 // resolves a warning: the physician confirms each one, and the server re-checks at Sign.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { addWays, asksEye, canPrescribe, dropDiagnosis, ADDED_WORDS, choiceOf, claimCodes, intoPlan, keepBoth, NOT_IN_DRAFT, canPick, EXAM, fileLines, isEmpty, nowSays, planEnough, planSays, sayLine, stillAdded, KIND_WORDS, MEASURED, useNew as withNew, type Added, type ExamLine, type Findings, type Note } from "@/lib/encounter/model";
-import { askedSide, icdFormatOk, sideOk, type Req } from "@/lib/encounter/readiness";
+import { LATERAL, askedSide, icdFormatOk, sideOk, type Req } from "@/lib/encounter/readiness";
 import type { useEncounter } from "@/lib/encounter/useEncounter";
 import { EYE } from "@/components/Shell";
 import { dueWords } from "@/lib/time";
@@ -226,8 +226,11 @@ function SidePick({ at, w }: { at: number; w: E }) {
 function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Adding; onCodes: (focus?: string) => void; problems: any[]; missingBase: { code: string; description: string; eye: string }[] }) {
   // keys 1, 2, 3 press the first, second, third button of the first open review card (the hint is drawn next to each button)
   useEffect(() => {
+    let last = 0;
     const key = (e: KeyboardEvent) => {
       if (!/^[1-3]$/.test(e.key) || shortcutBlocked(e)) return;   // not while typing, in a dialog or while signing
+      if (e.repeat || e.timeStamp - last < 300) return;           // a key hit twice by mistake would answer the next card as well
+      last = e.timeStamp;
       const b = document.querySelectorAll<HTMLButtonElement>('[data-testid=review] .rv:nth-child(1 of [data-open=true]) .acts button')[Number(e.key) - 1];
       if (b && !b.disabled) { e.preventDefault(); b.click(); }
     };
@@ -277,7 +280,7 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
           eyes = lines.map((l, i) => canPick(l).find((e) => e === eyeOf[ek(i)])),   // a pick counts only while that eye is still on offer
            ready = lines.filter((l, i) => l.eye ?? eyes[i]).length;
         const rx = !pick && canPrescribe(r), ask = !pick && !done && asksEye(r, w.transcript), eyeKey = `${note.draft_version} ${r.id} ${r.message}`, eye = ask ? eyeOf[eyeKey] : undefined;
-        const code = askedSide(r.message), side = code ? note.billing.procedures.findIndex((p) => p.code === code && !sideOk(p.modifiers)) : -1;      // a procedure without its side: only the side answers that
+        const code = askedSide(r.message), side = code && LATERAL.includes(code) ? note.billing.procedures.findIndex((p) => p.code === code && !sideOk(p.modifiers)) : -1;      // a procedure without its side: only the side answers that
         const enough = !pick && planEnough(note, r);      // the plan says it already: nothing to add, only to agree
         const canAct = editable && !(mode === "on" && !(w.inSync && r.fingerprint));
         const bothB = both && <button className={fresh && !two ? "" : "primary"} disabled={!canAct} onClick={() => w.take(r, (n) => keepBoth(n, pick))} data-testid="keep-both">{pick.old && here !== null ? "Keep both" : "Add the new one"}</button>;
@@ -311,7 +314,8 @@ function ReviewPanel({ w, add, onCodes, problems, missingBase }: { w: E; add: Ad
                 {still && !pick.plan_new && <button disabled={!editable} onClick={() => focus("plan_text", "finding")} data-testid="edit-plan">Edit the plan</button>}
                 {plan && <button disabled={!canAct} onClick={() => w.take(r, (n) => intoPlan(n, r))} data-testid="into-plan">Add to plan text only</button>}
                 {enough && !rx && leave}
-                {!pick && addWays(note, r, w.transcript, eye).map((a, i) => <button key={i} className={enough || rx || /^procedures/.test(r.field ?? "") ? "" : "primary"} disabled={!canAct} onClick={() => { w.upd((n) => addWays(n, r, w.transcript, eye).find((x) => x.label === a.label)?.note ?? n); w.flush(); }} data-testid="add-dictated">{a.label}</button>)}
+                {!pick && addWays(note, r, w.transcript, eye).map((a, i) => <button key={i} className={enough || rx || /^procedures/.test(r.field ?? "") ? "" : "primary"} disabled={!canAct || a.wait} onClick={() => { w.upd((n) => addWays(n, r, w.transcript, eye).find((x) => x.label === a.label)?.note ?? n); w.flush(); }} data-testid="add-dictated">{a.label}</button>)}
+                {side >= 0 && <button disabled={!editable} onClick={() => onCodes("extras")} data-testid="open-codes">Open codes</button>}
                 {later && !pick && !plan && r.code?.includes(ADDED_WORDS) && !isF && <button disabled={!editable} onClick={() => onCodes("extras")} data-testid="open-lists">Edit orders and prescriptions</button>}
                 {drop && <button className={r.kind === "laterality" ? "" : "primary"} disabled={!canAct} onClick={() => { w.upd((n) => dropDiagnosis(n, r)?.note ?? n); w.flush(); }} data-testid="drop-dx">Remove {drop.code}</button>}
                 {r.rest ? <>{edit}{leave}</> : <>{(!enough || rx) && leave}{edit}</>}

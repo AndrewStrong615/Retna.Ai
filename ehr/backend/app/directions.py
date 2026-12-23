@@ -232,7 +232,7 @@ def _said_about(rx, others: list, text: str, spans: list) -> tuple[str, bool]:
             i = bisect_left(starts, m.end())
             prior = others[i - 1][1] if i and others[i - 1][1] > s else s
             lead = text[max(prior, m.start() - 300):m.start()]
-            lead = re.split(r"\b(?:plan|assessment|impression)\b\W", lead, flags=I)[-1]      # speech without full stops: the history before it is not about the drug
+            lead = re.split(r"[,.;:]\s*(?:the )?(?:plan|assessment|impression)\s*[,:]", lead, flags=I)[-1]      # speech without full stops: the history before it is not about the drug
             if other := next(reversed(list(_ELSE.finditer(lead))), None):      # "lid scrubs twice daily, erythromycin at bedtime": the scrubs' own schedule
                 cut = re.search(r"[,;]|\band\b", lead[other.end():], I)
                 lead = lead[other.end() + cut.end():] if cut else ""

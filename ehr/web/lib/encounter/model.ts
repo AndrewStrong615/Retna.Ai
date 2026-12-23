@@ -126,17 +126,21 @@ export function fileLines(n: Note, lines: ExamLine[], eyes: (string | undefined)
 }
 // "a prescription": the server found one plain instruction for one known drug (coverage._plain_rx). Every other wording (stopped,
 // switched, avoided, conditional, two drugs in one sentence) goes to the plan as words.
-const isRx = (i: Item) => /^medications/.test(i.field ?? "") && / a prescription was dictated \("/.test(i.message) && !i.message.includes('" and "');
+// Only for a server that does not read the lines itself: one that does (`own`) and sent none was not sure ("Oh, she is asthmatic."), so nothing is offered.
+const isRx = (i: Item) => !i.own && /^medications/.test(i.field ?? "") && / a prescription was dictated \("/.test(i.message) && !i.message.includes('" and "');
 /** The lines one press may put on the medication list: as the server read them, or (a server that does not) the whole sentence of a plain instruction. */
 const rxLines = (i: Item, transcript: string, eye?: string): (Omit<Rx, "words"> & { words: string })[] =>
   i.rx ? i.rx.map((x) => ({ ...x, eye: x.eye === "NA" && !x.oral ? eye ?? "NA" : x.eye }))
     : isRx(i) ? quoted(i).map((sig) => { const e = eyeSaid(sig, behind(transcript, sig)); return { name: i.field?.match(/\[(.*)\]$/)?.[1] ?? "", eye: e === "NA" ? eye ?? e : e, sig, words: sig }; }) : [];
+/** A line of eye drops waits for its eye: without one nobody could use it. A tablet has none. */
+const needsEye = (i: Item, transcript: string, eye?: string) => !!i.rx && rxLines(i, transcript, eye).some((x) => x.eye === "NA" && !x.oral);
 /** May a press on this item prescribe? */
 export const canPrescribe = (i: Item) => !!i.rx || isRx(i);
 // The button says exactly what the click files, so the decision to prescribe is the physician's, not the text matching's.
 export function addLabel(n: Note, i: Item, transcript = "", eye?: string): string {
   const lines = /^medications/.test(i.field ?? "") ? rxLines(i, transcript, eye) : [];
   if (!lines.length) return (/^medications/.test(i.field ?? "") ? "Add to plan text only" : "Add to note") + alsoSays(n, i);
+  if (needsEye(i, transcript, eye)) return `Prescribe ${lines.map((m) => m.name).join(", ")}: choose the eye first`;
   return "Prescribe " + lines.map((m) => `${m.name}${m.oral && m.eye === "NA" ? "" : ", " + (IN_EYE[m.eye] ?? "no eye given")}: ${i.rx ? m.sig : `“${m.sig}”`}`).join(" · ") + alsoSays(n, i, i.rx);
 }
 // An eye is filled in only when the words name exactly one ("right away" is not an eye). Two eyes in one sentence can be a spoken
@@ -159,19 +163,26 @@ const inPlan = (n: Note, words: string, i: Item) => {
   const item = i.field?.match(/\[(.*)\]$/)?.[1];
   const [, head, tail] = words.match(/^(.*?)\bplan\s*[,:](.*)$/i) ?? [];
   const only = !!item && !!tail && tail.toLowerCase().includes(item) && /^\W*(assessment|impression)\b/i.test(head) && !head.toLowerCase().includes(item) && !/\b(stop\w*|start\w*|begin|off|quit|hold|held|increas\w*|decreas\w*|add|give\w*|gave|switch\w*|chang\w*|replac\w*|continue|use|refer|order|schedule|done|did|placed|performed|injected|removed|treated|today|times|daily)\b/i.test(head);
-  return [words, only ? tail : ""].some((w) => /\w/.test(w) && plain(n.findings.plan_text).includes(plain(w)));
+  const held = plain(n.findings.plan_text);      // an eye that was picked stands behind the words
+  return [words, only ? tail : ""].some((w) => /\w/.test(w) && ["", ...Object.values(IN_EYE)].some((e) => held.includes(plain(e ? w.replace(/[.;\s]+$/, "") + ", " + e : w))));
 };
 /** The dictated sentences a not_in_draft item quotes (two when it is about both eyes), without the heading "Plan:"; [] for any other item. */
 const quoted = (i: Item): string[] => i.code !== NOT_IN_DRAFT ? [] : (i.message.match(/ was dictated \("(.*)"\) but is not in the draft/)?.[1] ?? "").split('" and "').map((w) => w.replace(/^\W*(?:the )?plan\s*(?:[:,]|is\b)\s*/i, "")).filter(Boolean);
 /** What a press files of each sentence: the item's own words when the server cut them out of a longer one. */
 const ownWords = (i: Item): string[] => quoted(i).map((w, k) => i.own?.[k]?.words.replace(/^\W*(?:the )?plan\s*(?:[:,]|is\b)\s*/i, "") || w);
 /** Advice from the same sentence that no other question brings up and the plan does not hold yet. */
-const alsoOf = (n: Note, i: Item, from = i.own): string[] => quoted(i).flatMap((w, k) => { const a = from?.[k]?.also; return a && !inPlan(n, w, i) && !flat(n.findings.plan_text).includes(flat(a)) ? [a] : []; });
+const alsoOf = (n: Note, i: Item, from = i.own): string[] => quoted(i).flatMap((w, k) => {
+  const a = from?.[k]?.also;
+  if (!a || inPlan(n, w, i)) return [];
+  const words = (x: string) => ` ${(x.toLowerCase().match(/[a-z0-9%]+(\.\d+)?/g) ?? []).join(" ")} `, plan = n.findings.plan_text ?? "", has = words(plan), held = plan.split(/[,;]|[.!?](?!\d)/).map(words);
+  const left = a.split(/,\s+/).filter((p) => !held.includes(words(p)));      // two drugs of one sentence bring the same advice: a whole clause the plan holds is not repeated
+  return has.includes(words(a)) || !left.length ? [] : [left.join(", ")];
+});
 const alsoSays = (n: Note, i: Item, from = i.own) => alsoOf(n, i, from).map((a) => ` · in the plan: “${a}”`).join("");
-const withAlso = (n: Note, i: Item, was: Note, from = i.own): Note => { const a = alsoOf(was, i, from); return a.length ? planWith(n, i, a.map((x) => x + ".")) ?? n : n; };
+const withAlso = (n: Note, i: Item, was: Note, from = i.own): Note => { const a = alsoOf(was, i, from); return a.length ? planWith(n, i, a.map((x) => x.replace(/[.;\s]+$/, "") + ".")) ?? n : n; };
 /** These words at the end of the plan; a sentence the plan holds already is not written a second time (null = it holds them all). */
 function planWith(n: Note, i: Item, each: string[]): Note | null {
-  const more = each.filter((w) => !inPlan(n, w, i)).join(" "), plan = n.findings.plan_text?.trim();
+  const more = each.filter((w) => !inPlan(n, w, i)).map((w, k, all) => k < all.length - 1 && !/[.;!?]$/.test(w) ? w + "." : w).join(" "), plan = n.findings.plan_text?.trim();
   return more ? { ...n, findings: { ...n.findings, plan_text: plan ? plan.replace(/[.;]$/, "") + "; " + more : more } } : null;
 }
 /** What was dictated right behind these words ("" when they are not found). */
@@ -190,15 +201,20 @@ export function addDictated(n: Note, i: Item, transcript = "", eye?: string): No
   // A prescription line, not plan text: only the list gets the allergy check, the chart entry and the pharmacy task.
   const lines = kind === "medications" ? rxLines(i, transcript, eye) : [];
   if (lines.length) return withAlso({ ...n, medications: [...n.medications, ...lines.map((x) => ({ name: x.name, eye: x.eye, sig: x.sig }))] }, i, n, i.rx);
-  if (kind === "medications") return onlyPlan(n, i);
+  if (kind === "medications") return onlyPlan(n, i, transcript, eye);
   if (kind !== "orders") return null;
   // "an order for the left eye was dictated": the draft has the other eye already and the item names the one that is missing.
   const missing = each.length === 1 ? i.message.match(/ for the (left|right) eye was dictated \("/)?.[1] : undefined;
   const type = name === "referral" ? "referral" : /a1c|blood|carotid|mri|ct scan|biopsy/.test(name) ? "test" : "imaging";
   return withAlso({ ...n, orders: [...n.orders, ...each.map((w, k) => ({ kind: type, title: title(w), eye: missing ? (missing === "left" ? "OS" : "OD") : eyeIn(i, k, transcript) }))] }, i, n);
 }
+/** An eye the words leave open and the physician picked goes into the plan with them. */
+const andEye = (w: string, eye?: string) => eye && IN_EYE[eye] ? `${w.replace(/[.;\s]+$/, "")}, ${IN_EYE[eye]}.` : w;
 /** The dictated words in the plan and nowhere else. */
-const onlyPlan = (n: Note, i: Item): Note | null => { const p = planWith(n, i, ownWords(i).filter((_, k) => !inPlan(n, quoted(i)[k], i))); return p && withAlso(p, i, n); };
+const onlyPlan = (n: Note, i: Item, transcript = "", eye?: string): Note | null => {
+  const e = asksEye(i, transcript) ? eye : undefined, p = withAlso(planWith(n, i, ownWords(i).filter((_, k) => !inPlan(n, quoted(i)[k], i)).map((w) => andEye(w, e))) ?? n, i, n);
+  return p === n ? null : p;
+};
 const title = (w: string) => w.replace(/[.;\s]+$/, "");
 
 // ---- A procedure the draft missed: done today, or still to be done? The words cannot prove it, so both are offered, each button says exactly what it
@@ -236,11 +252,12 @@ const looksDone = (i: Item, said: string, after = ""): boolean => {
   return (shot ? now || did && !/\b(today|now)\b/i.test(said) : did && now) && !LATER.test(w) && !NOT_SURE.test([said, ...(after.match(/[^.;\n]*\w[^.;\n]*/)?.slice(0, 1) ?? []).filter((x) => !ONLY_EYE.test(x))].join(" ")) && rest.every((x) => x.length < 2 || PLAIN_DONE.has(x) || rx.test(x));
 };
 const SIDE: Record<string, string[]> = { OD: ["RT"], OS: ["LT"], OU: ["50"], NA: [] }, IN_EYE: Record<string, string> = { OD: "right eye", OS: "left eye", OU: "both eyes" };
+const OTHER_LATER = /,\s*(?:(?:and|then) )?(?:the )?(?:left|right|both|od|os|ou)\b[^,]*\b(?:next \w|tomorrow|in [\w-]+ (?:days?|weeks?|months?))/i;      // "SLT right eye today, left eye next month"
 /** Every answer to "was dictated but is not in the draft" that files something: what the button says, and the note after the press. */
-export function addWays(n: Note, i: Item, transcript = "", pick?: string): { label: string; note: Note }[] {
+export function addWays(n: Note, i: Item, transcript = "", pick?: string): { label: string; note: Note; wait?: boolean }[] {
   if (!i.field?.startsWith("procedures")) {
-    const note = addDictated(n, i, transcript, pick), plan = canPrescribe(i) ? onlyPlan(n, i) : null;      // a prescription, or its words in the plan: equal buttons, the physician decides
-    return [...(note ? [{ label: addLabel(n, i, transcript, pick), note }] : []), ...(plan ? [{ label: "Add to plan text only" + alsoSays(n, i), note: plan }] : [])];
+    const note = addDictated(n, i, transcript, pick), plan = canPrescribe(i) ? onlyPlan(n, i, transcript, pick) : null, e = pick && asksEye(i, transcript) ? ", " + IN_EYE[pick] : "";      // a prescription, or its words in the plan: equal buttons, the physician decides
+    return [...(note ? [{ label: addLabel(n, i, transcript, pick), note, ...(needsEye(i, transcript, pick) ? { wait: true } : {}) }] : []), ...(plan ? [{ label: "Add to plan text only" + e + alsoSays(n, i), note: plan }] : [])];
   }
   const each = quoted(i), first = each.map((w) => looksDone(i, w, behind(transcript, w))), out: { label: string; note: Note }[] = [];
   for (const way of each.length ? [first, first.map(() => first[0]), first.map(() => !first[0])] : []) {
@@ -249,9 +266,11 @@ export function addWays(n: Note, i: Item, transcript = "", pick?: string): { lab
       const said = eyeIn(i, k, transcript), eye = said === "NA" ? pick ?? said : said, c = codeOf(i, w), own = ownWords(i)[k];
       if (!note) return;
       if (!way[k]) { note = { ...note, orders: [...note.orders, { kind: "procedure", title: title(own), eye }] }; say.push(`To be done: order, ${IN_EYE[eye] ?? "no eye given"}`); }
-      else if (c) { note = sideTaken(note.billing.procedures, c.code, SIDE[eye][0] ?? "") ? note : { ...note, billing: { ...note.billing, procedures: [...note.billing.procedures, { ...c, modifiers: SIDE[eye] }] } }; say.push(`${c.description} done today, ${IN_EYE[eye] ?? "eye to choose"}`); }
-      else { note = inPlan(note, w, i) ? null : planWith(note, i, [own]); say.push("Done today: add to plan text only"); }
+      else if (c) { note = sideTaken(note.billing.procedures, c.code, SIDE[eye][0] ?? "") ? note : { ...note, billing: { ...note.billing, procedures: [...note.billing.procedures, { ...c, modifiers: SIDE[eye] }] } }; say.push(`${c.description} done today, ${IN_EYE[eye] ?? "eye to choose"}`);
+        if (OTHER_LATER.test(own) && !inPlan(note, own, i)) { note = planWith(note, i, [own]) ?? note; say[say.length - 1] += ` · in the plan: “${own}”`; } }
+      else { note = inPlan(note, w, i) ? null : planWith(note, i, [andEye(own, said === "NA" ? pick : undefined)]); say.push("Done today: add to plan text only" + (said === "NA" && pick ? ", " + IN_EYE[pick] : "")); }
     });
+    if (note) { note = withAlso(note, i, n); say[say.length - 1] += alsoSays(n, i); }
     if (note && !out.some((o) => o.label === say.join(" · "))) out.push({ label: say.join(" · "), note });
   }
   return out;
@@ -259,7 +278,7 @@ export function addWays(n: Note, i: Item, transcript = "", pick?: string): { lab
 /** Is there nothing left to file, because the plan holds the sentence and that is all this press could add? */
 export function planEnough(n: Note, i: Item): boolean {
   const each = quoted(i);
-  return each.length > 0 && each.every((w, k) => inPlan(n, w, i) || inPlan(n, ownWords(i)[k], i)) && (/^medications/.test(i.field ?? "") || /^procedures/.test(i.field ?? "") && each.every((w) => looksDone(i, w) && !codeOf(i, w)));
+  return each.length > 0 && !alsoOf(n, i).length && each.every((w, k) => inPlan(n, w, i) || inPlan(n, ownWords(i)[k], i)) && (/^medications/.test(i.field ?? "") || /^procedures/.test(i.field ?? "") && each.every((w) => looksDone(i, w) && !codeOf(i, w)));
 }
 // A question about a drafted diagnosis ("diagnoses[h35.3211-od#1]"): the note without that code, or null when it is not one or is gone.
 export function dropDiagnosis(n: Note, i: { field: string | null }): { note: Note; code: string } | null {

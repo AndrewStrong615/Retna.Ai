@@ -81,9 +81,14 @@ def evaluate(*, encounter_id, source_version: int, working_revision: int | None,
         n = used[row[0]] = used.get(row[0], 0) + 1
         uniq.append(row if n == 1 else (f"{row[0]}~{n}", *row[1:]))
     raw = uniq
+    asked: dict[str, list[str]] = {}      # which questions about lost words there are, and the sentences each one is about
+    for i, _, f, message, *_ in raw:
+        if f and codes.get(i) == coverage.CODE:
+            asked.setdefault(f, []).extend(own_words.quoted(message))
+    filed = " ; ".join([findings.plan_text or "", follow_up or "", *(o.title for o in orders or []), *(f"{m.name} {m.sig}" for m in medications or [])])
     items, held = [], []      # held: "continue latanoprost at bedtime both eyes", in the plan and on the patient's list exactly so: nothing to ask
     for item_id, kind, field, message, content, category, tech in raw:
-        more = own_words.extras(field, message, said) if codes.get(item_id) == coverage.CODE and category != "ambient" else {}
+        more = own_words.extras(field, message, said, asked, filed) if codes.get(item_id) == coverage.CODE and category != "ambient" else {}
         if own_words.on_the_list(more, on_list, findings.plan_text):
             held.append(item_id)
             continue

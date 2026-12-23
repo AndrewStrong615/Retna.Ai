@@ -71,13 +71,15 @@ async function apiLogin(seeded) {
     // ---- 2. no eye was said
     const b = await visit('Assessment: iritis left eye. Prednisolone acetate every hour while awake. Cyclopentolate twice a day. Return in one week.');
     await open(b, 'Prednisolone');
-    check((await answers('Prednisolone'))[0] === 'Prescribe prednisolone acetate, no eye given: every hour while awake', 'without an eye the button says so');
+    check((await answers('Prednisolone'))[0] === 'Prescribe prednisolone acetate: choose the eye first' && await press('Prednisolone', /^Prescribe/).isDisabled(), 'without an eye the button waits for it');
+    await page.keyboard.press('1'); await page.waitForTimeout(400); check(await item('Prednisolone').count() === 1, 'key 1 does nothing before the eye is chosen');
     await item('Prednisolone').getByTestId('eye-pick').getByRole('button', { name: 'Left' }).click();
     check((await answers('Prednisolone'))[0] === 'Prescribe prednisolone acetate, left eye: every hour while awake', 'and follows the choice'); await shot('2_eye');
     await press('Prednisolone', /^Prescribe/).click(); await item('Prednisolone').waitFor({ state: 'detached' });
     check(await item('Cyclopentolate').getByTestId('eye-pick').locator('[aria-pressed=true]').count() === 0, 'the eye of one drug is not carried to the next');
-    await press('Cyclopentolate', 'Add to plan text only').click(); await item('Cyclopentolate').waitFor({ state: 'detached' });
-    check(/Cyclopentolate twice a day/.test(await page.locator('#f-plan_text').inputValue()), 'plan text only: the words stand in the plan');
+    await item('Cyclopentolate').getByTestId('eye-pick').getByRole('button', { name: 'Left' }).click();
+    await press('Cyclopentolate', 'Add to plan text only, left eye').click(); await item('Cyclopentolate').waitFor({ state: 'detached' });
+    check(/Cyclopentolate twice a day, left eye/.test(await page.locator('#f-plan_text').inputValue()), 'plan text only: the words stand in the plan');
     await t('dx-offer').first().click(); await sign();
     same(await list(b), [['prednisolone acetate', 'OS', 'every hour while awake']], 'and only the other one is prescribed');
 

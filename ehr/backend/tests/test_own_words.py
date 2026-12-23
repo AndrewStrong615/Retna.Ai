@@ -2,6 +2,10 @@
 
 Nothing is prescribed by the server: these are the words a button shows in full. What may never happen is an offer for a drug that was stopped, refused,
 conditional, corrected or somebody else's, or a line with another eye or schedule than the one dictated."""
+import json
+import pathlib
+import time
+
 import pytest
 
 from app import coverage, own_words, review_protocol, scribe
@@ -121,3 +125,179 @@ def test_an_eye_the_physician_picked_is_asked_again_only_against_the_visit():
     text = "Assessment: iritis left eye. Plan: rest. Prednisolone acetate every hour while awake. Return in one week."
     asks = lambda eye: [i["message"] for i in _evaluate(text, meds=[scribe.MedDraft(name="prednisolone acetate", eye=eye, sig="every hour while awake")])["open"] if (i["field"] or "").startswith("medications")]  # noqa: E731
     assert asks("OS") == [] and len(asks("OD")) == 1 and len(asks("OU")) == 1
+
+
+SENTENCES = json.loads((pathlib.Path(__file__).parent / "prescribe_sentences.json").read_text())
+
+
+def offers(text):
+    """{drug: [[name, eye, directions]]}: what the screen may offer to prescribe when the draft has none of the plan."""
+    got, asked = {}, {}
+    ai = scribe.structure(text, {}).model_copy(deep=True)
+    ai.medications, ai.orders, ai.follow_up, ai.billing.procedures, ai.billing.diagnostics = [], [], None, [], []
+    ai.findings = ai.findings.model_copy(update={"plan_text": ""})
+    lost = coverage.unfiled(ai, text)
+    for _, field, message in lost:
+        asked.setdefault(field, []).extend(own_words.quoted(message))
+    for _, field, message in lost:
+        for x in own_words.extras(field, message, coverage.physician_words(text), asked).get("rx", []):
+            got.setdefault(field[12:-1], []).append([x["name"], x["eye"], x["sig"]])
+    return got
+
+
+def test_the_reviewers_dictations():
+    """What two reviewers wrote to get a wrong prescription offered (refused, cancelled, later, conditional, somebody else's, two eyes, two drugs, corrections), each with
+    the lines that may be offered, read one by one on 2026-12-23. A new offer, another eye or other directions need the same look before the file is changed."""
+    wrong = [(text, got, want) for text, want in SENTENCES if (got := offers(text)) != want]
+    assert not wrong, wrong[:5]
+
+
+@pytest.mark.parametrize("text", [
+    "Plan: SLT both eyes. She will stop the following two drops. Timolol twice a day both eyes. Latanoprost at bedtime both eyes. Return in 6 weeks.",
+    "Plan: SLT both eyes. Not today. Timolol twice a day both eyes. Return in 6 weeks.",
+    "Plan: cataract surgery right eye next month. After the surgery. Moxifloxacin four times a day right eye. Return in one month.",
+    "Medications tried and failed. Timolol twice a day both eyes. Latanoprost at bedtime both eyes. Plan: SLT both eyes.",
+    "Assessment: glaucoma both eyes. Last visit we started her on drops. Timolol twice a day both eyes. Pressure is good today. Plan: return in 3 months.",
+])
+def test_the_sentence_before_a_drug_can_take_it_back(text):
+    assert offers(text) == {}
+
+
+def test_the_draft_is_not_told_that_its_own_guess_was_the_physicians_choice():
+    text = "Assessment: iritis both eyes. Plan: prednisolone acetate every hour. Return in one week."
+    ai = scribe.structure(text, {})
+    med = lambda eye, sig="every hour": scribe.MedDraft(name="prednisolone acetate", eye=eye, sig=sig)  # noqa: E731
+    for drafted, final, open_ in (([med("OD")], [med("OD", "hourly")], True), ([], [med("OD")], False)):
+        ai.medications = drafted
+        got = review_protocol.evaluate(encounter_id="e", source_version=1, working_revision=1, ai=ai, masked=text, on_file={}, findings=ai.findings, billing=ai.billing,
+                                       orders=ai.orders, medications=final, follow_up=ai.follow_up, stops=[], acks=[])["open"]
+        assert any("no eye in the dictation" in i["message"] for i in got) is open_, (drafted, final)
+
+
+def test_an_eye_borrowed_from_another_drug_is_still_asked_about():
+    text = "Assessment: status post cataract surgery right eye, glaucoma both eyes. Plan: ketorolac four times a day, right eye, start latanoprost at bedtime. Return in one month."
+    assert offers(text)["latanoprost"] == [["latanoprost", "NA", "at bedtime"]]
+    assert own_words.as_dictated({"drug": "ketorolac", "eye": "OD", "directions": "four times a day"}, text)
+    assert not own_words.as_dictated({"drug": "latanoprost", "eye": "OD", "directions": "at bedtime"}, text)
+
+
+def test_a_second_eye_in_the_next_sentence_keeps_the_question():
+    text = "Assessment: glaucoma both eyes. Plan: continue latanoprost at bedtime right eye. Same in the left eye for the glaucoma. Return in 3 months."
+    row = {"medication_id": "1", "name": "latanoprost", "eye": "OD", "sig": "at bedtime", "active": True}
+    assert "medications[latanoprost]" in [i["field"] for i in _evaluate(text, on_list=[row])["open"]]
+
+
+def test_what_hangs_on_an_item_is_not_cut_off():
+    text = "Plan: start latanoprost at bedtime both eyes, refer to retina right eye, she declined, return in 3 months."
+    assert "she declined" in own_words.parts("orders[retina referral]", [text])[0]["words"]
+    text = "Plan: prednisolone four times a day for a week, then twice a day for a week, then stop, start moxifloxacin four times a day right eye. Return in one week."
+    assert offers(text)["prednisolone acetate"][0][2].endswith("then stop")
+    assert offers("Plan: acyclovir ointment five times a day. Return in one week.") == {"acyclovir": [["acyclovir ointment", "NA", "five times a day"]]}
+    sent = "Plan: acyclovir ointment five times a day."
+    assert own_words.prescription("acyclovir", sent, sent)["oral"] is False       # an ointment needs its eye
+
+
+def test_whose_eye_it_is():
+    assert lines("Plan: right eye timolol twice a day, left eye latanoprost at bedtime.") == {"timolol": [("timolol", "OD", "twice a day")], "latanoprost": [("latanoprost", "OS", "at bedtime")]}
+    assert lines("Plan: timolol twice a day, left eye SLT.", "timolol")[0][1] == "NA"      # the laser's eye
+    for name, eye in (("doxycycline 100 mg", True), ("tobramycin 14 mg/ml", False), ("vancomycin 25 mg per ml", False)):      # a tablet has no eye, fortified drops do
+        assert own_words.prescription(name.split()[0], f"Plan: {name} every hour.", f"Plan: {name} every hour.")["oral"] is eye
+    two = "Assessment: wet macular degeneration both eyes, plan, Eylea right eye today, Vabysmo left eye today, both tolerated well, return in four weeks."
+    assert own_words.parts("procedures[intravitreal injection]", [two])[0]["eye"] == "NA"
+    own_words.parts("procedures[intravitreal injection]", ["No ocular history, plan, Avastin injected today, tolerated well, return in four weeks, call if there is pain."])      # "ocular" is no eye
+
+
+def test_advice_goes_with_the_press_unless_somebody_else_asks_about_it():
+    t = "Plan: moxifloxacin every hour right eye and erythromycin ointment at bedtime right eye, call if worse, return tomorrow."
+    message = f'Moxifloxacin: a medication was dictated ("{t}") but is not in the draft'
+    also = lambda others, filed="": own_words.extras("medications[moxifloxacin]", message, t, others, filed)["rx"][0]["also"]  # noqa: E731
+    everything = {"medications[moxifloxacin]", "medications[erythromycin ointment]", "follow_up"}
+    assert also(everything) == "call if worse"
+    assert "return tomorrow" in also(everything - {"follow_up"})                       # nobody asks about it and the note does not hold it
+    assert also(everything, "call if worse") == ""
+
+
+def test_an_exam_of_both_eyes_does_not_choose_the_drops_eye():
+    text = "Cornea clear both eyes. Assessment: iritis left eye. Plan: prednisolone acetate every hour while awake."
+    assert own_words.eyes_of_the_visit(text) == {"OS"}
+    line = {"drug": "prednisolone acetate", "directions": "every hour", "eye": "OD"}
+    said = "Assessment: iritis both eyes. Plan: prednisolone acetate every hour right eye, timolol twice a day left eye."
+    assert own_words.as_dictated(line, said) and not own_words.as_dictated({**line, "eye": "OS"}, said) and not own_words.as_dictated({**line, "directions": "every two hours"}, said)
+
+
+def test_a_long_plan_is_read_quickly():
+    t = "Plan: " + ", ".join(["timolol twice a day right eye", "latanoprost at bedtime left eye", "call if worse"] * 60) + "."
+    at = time.perf_counter()
+    own_words.extras("medications[timolol]", f'Timolol: a medication was dictated ("{t}") but is not in the draft', t, {"medications[timolol]"})
+    assert time.perf_counter() - at < 2
+
+
+@pytest.mark.parametrize("text, drug", [
+    ("Plan: moxifloxacin four times a day right eye, prednisolone four times a day right eye, ketorolac twice a day right eye, all for one week. Return in one week.", "moxifloxacin"),
+    ("Plan: ketorolac four times a day right eye. Prednisolone four times a day right eye, both for one month. Return in one week.", "ketorolac"),
+    ("Plan: prednisolone acetate four times a day right eye. Return in one week, then twice a day for one week.", "prednisolone acetate"),
+    ("Plan: Durezol 6 times a day OD. Return in 3 days, 4 times a day.", "difluprednate"),
+    ("Plan: moxifloxacin every hour right eye. Return tomorrow, decrease to four times a day and add prednisolone.", "moxifloxacin"),
+    ("Plan: timolol every morning both eyes. Pressure 24, twice a day.", "timolol"),
+    ("Plan: timolol twice a day right eye, pressure 24, both eyes.", "timolol"),
+])
+def test_a_schedule_or_eye_said_further_on_takes_the_offer_away(text, drug):
+    """The third reviewer: "all for one week", or a step behind the return visit, stood in no line and nobody asked."""
+    assert drug not in offers(text)
+
+
+def test_a_schedule_of_something_else_does_not():
+    for text, drug in (("Plan: timolol twice a day both eyes, warm compresses twice a day, lid scrubs at bedtime. Return in 3 months.", "timolol"),
+                       ("Plan: moxifloxacin four times a day right eye, prednisolone acetate four times a day right eye, then three times a day. Return in one week.", "moxifloxacin"),
+                       ("Plan: latanoprost at bedtime both eyes, OCT macula, both eyes. Return in 3 months.", "latanoprost")):
+        assert drug in offers(text), text
+
+
+def test_a_combined_drop_is_never_offered_as_one_half():
+    for pair in ("timolol dorzolamide", "timolol/brimonidine", "latanoprost timolol", "tobramycin loteprednol"):
+        assert offers(f"Plan: start {pair} twice a day both eyes. Return in one month.") == {}, pair
+
+
+def test_a_drug_for_later_or_from_an_old_visit_is_not_offered():
+    for text in ("Plan: recheck in 3 months and start latanoprost at bedtime both eyes.",
+                 "Plan: cataract surgery right eye, then moxifloxacin four times a day right eye and Pred Forte four times a day right eye.",
+                 "June 4th visit, assessment, glaucoma both eyes, plan, start latanoprost at bedtime both eyes, return in 3 months."):
+        assert offers(text) == {}, text
+
+
+def _also(text, field):
+    return own_words.extras(field, f'X: a medication was dictated ("{own_words.physician(text)}") but is not in the draft', text,
+                            {f: [text] for f in ("medications[prednisolone acetate]", "medications[ketorolac]", "medications[moxifloxacin]", "follow_up") if own_words._takes(f, text)})["own"][0]
+
+
+def test_a_limit_on_a_drug_named_twice_is_kept():
+    text = "Plan: prednisolone and ketorolac four times a day right eye, stop ketorolac in two weeks."
+    assert _also(text, "medications[prednisolone acetate]")["also"] == "stop ketorolac in two weeks"
+    text = "Assessment, status post cataract surgery right eye, plan, moxifloxacin, prednisolone, and ketorolac four times a day right eye, discontinue ketorolac in two weeks, shield at night, return in one month."
+    got = _also(text, "medications[prednisolone acetate]")
+    assert got["words"] == "moxifloxacin, prednisolone, and ketorolac four times a day right eye" and got["also"] == "discontinue ketorolac in two weeks, shield at night"
+    text = "Assessment, iritis right eye, plan, prednisolone acetate four times a day right eye, left eye next week, return in 4 days."
+    assert "left eye next week" in _also(text, "medications[prednisolone acetate]")["words"]
+
+
+def test_every_drug_of_a_spoken_list_is_asked_about():
+    text = "Assessment, status post cataract surgery right eye, plan, moxifloxacin, prednisolone, and ketorolac four times a day right eye, shield at night, return in one month."
+    assert offers(text) == {"moxifloxacin": [["moxifloxacin", "OD", "four times a day"]], "prednisolone acetate": [["prednisolone", "OD", "four times a day"]],
+                            "ketorolac": [["ketorolac", "OD", "four times a day"]]}
+
+
+@pytest.mark.parametrize("assessment, eyes", [
+    ("iritis left eye", {"OS"}), ("glaucoma both eyes", {"OD", "OS"}), ("cataract surgery right eye, glaucoma both eyes", {"OD", "OS"}), ("allergic conjunctivitis", {"OD", "OS"}),
+    ("iritis right eye, sorry, left eye", set()), ("corneal ulcer left eye, right eye normal", set()), ("prosthesis right eye, open angle glaucoma left eye", set()),
+])
+def test_the_eyes_the_assessment_is_surely_about(assessment, eyes):
+    assert own_words.eyes_of_the_visit(f"Cornea clear both eyes. Assessment: {assessment}. Plan: moxifloxacin every hour.") == eyes
+
+
+def test_a_renamed_line_keeps_the_question_about_a_guessed_eye():
+    text = "Assessment: iritis both eyes. Plan: prednisolone acetate every two hours. Return in one week."
+    ai = scribe.structure(text, {})
+    ai.medications = [scribe.MedDraft(name="prednisolone acetate", eye="OD", sig="every two hours")]
+    got = review_protocol.evaluate(encounter_id="e", source_version=1, working_revision=1, ai=ai, masked=text, on_file={}, findings=ai.findings, billing=ai.billing, orders=ai.orders,
+                                   medications=[scribe.MedDraft(name="Pred Forte", eye="OD", sig="every two hours")], follow_up=ai.follow_up, stops=[], acks=[])["open"]
+    assert any("no eye in the dictation" in i["message"] for i in got)

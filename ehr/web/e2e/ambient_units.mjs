@@ -109,7 +109,14 @@ const tests = {
     assert.deepEqual([labels(note("Moxifloxacin every hour right eye around the clock."), moxi), planEnough(note("Moxifloxacin every hour right eye around the clock."), moxi)], [["Prescribe moxifloxacin, right eye: every hour around the clock"], true]);
     // no eye said: Right / Left / Both on the card; the label and the line follow the pick; a tablet has no eye
     const pred = it("Prednisolone four times a day.", { name: "prednisolone", eye: "NA", sig: "four times a day" });
-    assert.equal(asksEye(pred), true); assert.equal(labels(note(), pred)[0], "Prescribe prednisolone, no eye given: four times a day");
+    assert.equal(asksEye(pred), true); assert.equal(labels(note(), pred)[0], "Prescribe prednisolone: choose the eye first"); assert.deepEqual(addWays(note(), pred).map((x) => !!x.wait), [true, false]);
+    assert.equal(!!addWays(note(), pred, "", "OS")[0].wait, false);
+    // a picked eye goes into the plan with the words, and the plan then holds them
+    const text = addWays(note(), pred, "", "OS")[1];
+    assert.deepEqual([text.label, text.note.findings.plan_text], ["Add to plan text only, left eye", "Prednisolone four times a day, left eye."]); assert.equal(planEnough(text.note, pred), true);
+    // a server that reads the lines and sent none was not sure: only the words are offered
+    const unsure = it("Start timolol twice a day right eye.", undefined, { eye: "OD" });
+    assert.deepEqual(labels(note(), unsure), ["Add to plan text only"]); assert.equal(addWays(note(), unsure)[0].note.medications.length, 0);
     assert.equal(labels(note(), pred, "", "OS")[0], "Prescribe prednisolone, left eye: four times a day"); assert.equal(addWays(note(), pred, "", "OS")[0].note.medications[0].eye, "OS");
     const doxy = it("Doxycycline 100 mg twice a day.", { name: "doxycycline 100 mg", eye: "NA", sig: "twice a day", oral: true });
     assert.equal(asksEye(doxy), false); assert.equal(labels(note(), doxy, "", "OS")[0], "Prescribe doxycycline 100 mg: twice a day");
@@ -119,6 +126,15 @@ const tests = {
     assert.equal(a.label, "Prescribe artificial tears, both eyes: four times a day · in the plan: “warm compresses twice a day”"); assert.equal(a.note.findings.plan_text, "Observe; warm compresses twice a day.");
     assert.deepEqual([b.label, b.note.findings.plan_text], ["Add to plan text only", "Observe; Artificial tears four times a day both eyes, warm compresses twice a day."]);
     assert.equal(labels(note("Artificial tears four times a day both eyes, warm compresses twice a day."), tears)[0], "Prescribe artificial tears, both eyes: four times a day");
+    // the plan holds the item's words but not the advice: not "enough" yet, and only what is missing is added
+    const half = note("Artificial tears four times a day both eyes.");
+    const own = { ...tears, own: [{ words: "Artificial tears four times a day both eyes", eye: "OU", also: "warm compresses twice a day" }] };
+    assert.equal(planEnough(half, own), false); assert.equal(addWays(half, own)[1].note.findings.plan_text, "Artificial tears four times a day both eyes; warm compresses twice a day.");
+    assert.equal(planEnough(addWays(half, own)[1].note, own), true);
+    // two drugs of one sentence bring the same advice: it is written once, also when one of them brings more
+    const two = it("x", { name: "moxifloxacin", eye: "OD", sig: "every hour", also: "warm compresses twice a day, call if worse or vision drops" });
+    assert.equal(addWays(half.findings && addWays(half, own)[1].note, two)[0].note.findings.plan_text, "Artificial tears four times a day both eyes; warm compresses twice a day; call if worse or vision drops.");
+    assert.equal(addWays(note("Redness, pain or vision loss discussed."), it("x", { name: "moxifloxacin", eye: "OD", sig: "every hour", also: "call if there is redness, pain or vision loss" }))[0].note.findings.plan_text, "Redness, pain or vision loss discussed; call if there is redness, pain or vision loss.");
     // speech without full stops: only the item's own words
     const long = it("She had an episode in the right eye, cornea OS clear, assessment, uveitis, plan, cyclopentolate twice a day left eye, labs.", undefined, { words: "cyclopentolate twice a day left eye", eye: "OS" });
     assert.deepEqual([labels(note(), long), addWays(note(), long)[0].note.findings.plan_text], [["Add to plan text only"], "cyclopentolate twice a day left eye"]);
@@ -163,6 +179,8 @@ const tests = {
       ["Eylea in the right eye today.", " Left eye stable.", "right eye"], ["Eylea in the right eye today.", " Observe left eye.", "right eye"], ["Eylea in the right eye today.", " Left eye is stable and dry, no treatment needed there.", "right eye"], ["Eylea given today, patient left in good condition.", "", "eye to choose"], ["Eylea right eye today, she left with her daughter.", "", "right eye"]])
       assert.equal(addWays(note(), it(`"${said}"`), "Wet AMD. " + said + after)[0].label, "Intravitreal injection done today, " + want, said + after);
     // the code: the drug wins over the lid speculum and the numbing, a retinal tear is no focal laser, "YAG" is not always a capsulotomy
+    const slt = "SLT right eye today, left eye next month.", did = addWays(note(), { ...it(`"${slt}"`, "selective laser trabeculoplasty"), own: [{ words: slt, eye: "OD" }] }).find((w) => /done today/.test(w.label));
+    assert.match(did.label, /right eye · in the plan: “SLT right eye today, left eye next month/); assert.match(did.note.findings.plan_text, /left eye next month/);      // the other eye's date is not lost with the code
     const what = (said, name) => addWays(note(), it(`"${said}"`, name)).map((w) => w.label).find((l) => !/^To be/.test(l)).split(" done today")[0];
     for (const [said, name, want] of [["Avastin given right eye today after subconjunctival lidocaine.", , "Intravitreal injection"], ["CNV lesion left eye active, Eylea today.", , "Intravitreal injection"], ["Avastin injected into the subconjunctival space right eye today.", , "Subconjunctival injection"], ["Focal laser photocoagulation performed left eye today, prior PRP.", "laser photocoagulation", "Focal laser"], ["Intracameral injection of moxifloxacin today.", , "Done today: add to plan text only"], ["Insulin injection this morning.", , "Done today: add to plan text only"],
       ["Laser retinopexy around the focal retinal tear left eye done today.", "laser photocoagulation", "Done today: add to plan text only"], ["YAG peripheral iridotomy right eye done today.", "YAG capsulotomy", "Laser iridotomy (YAG)"], ["YAG laser vitreolysis today.", "YAG capsulotomy", "Done today: add to plan text only"]]) assert.equal(what(said, name), want, said);
