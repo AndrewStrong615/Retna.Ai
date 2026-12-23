@@ -9,7 +9,8 @@ THE LIMITS ARE OURS AND AN EYE DOCTOR MUST CONFIRM THEM BEFORE REAL USE. They st
 - Counting fingers and hand motions as numbers: 1.85 and 2.3 logMAR (Schulze-Bonsel et al. 2006). Light perception and none are only put below them.
 Vision so low that no letter is read also counts when there is no earlier vision to compare with: nobody knows yet that it is old.
 Known limits of the rule: very short-sighted eyes measured without glasses today and with them last time are marked for nothing (the text says "with
-glasses"); a very low pressure, and a rise that stays under the limit, are not marked.
+glasses"); a very low pressure, and a rise that stays under the limit, are not marked; nor is vision that got worse in
+steps (20/20, 20/70, 20/200), because every visit is compared with the one before.
 """
 import math
 import re
@@ -44,24 +45,33 @@ def _vision(f: dict, eye: str, earlier: list[dict]):
         return None
     best = min(seen, key=lambda k: now[k])
     text = f"vision {f[f'{best}_{eye}']} {EYES[eye]}"
-    # From the newest visit back, until one settles it: far better then (urgent), or as bad then (known). What can be compared:
-    # - with glasses today: with glasses then; and good vision without them then is a loss too, but bad vision without them then says nothing;
-    # - only without glasses today: without them then; and, where today no letter is read, with them then (leaving them off seldom does that).
+    # From the newest visit back, until one settles it: far better then (urgent), or as bad then (known).
+    # - With glasses today: compared with the better of the two then, for glasses do not make vision worse. Bad vision then WITHOUT them settles nothing,
+    #   unless not even fingers were counted, which glasses do not explain.
+    # - Only without glasses today: compared with the same then. If only vision with glasses is on file, it counts where today no letter is read
+    #   (leaving them off seldom does that), and it settles whatever was as bad with them.
     for p in earlier:
-        was = {k: _logmar(p.get(f"{k}_{eye}")) for k in KINDS}
-        same = "va_cc" if now["va_cc"] is not None else "va_sc"
-        k = same if was[same] is not None else "va_sc" if same == "va_cc" else "va_cc"
-        if was[k] is None or (k == "va_cc" != same and not _low(now[best])):
+        cc, sc = (_logmar(p.get(f"{k}_{eye}")) for k in KINDS)
+        if cc is None and sc is None:
             continue
-        lost = now[best] - was[k]
+        if now["va_cc"] is not None:
+            k = "va_sc" if cc is None or (sc is not None and sc < cc) else "va_cc"
+            settled = cc is not None or sc >= max(now[best], NO_LETTERS["HM"])
+        else:
+            k = "va_cc" if sc is None else "va_sc"
+            settled = sc is not None or _low(now[best]) or cc >= now[best]
+            if not settled:
+                continue
+        lost = now[best] - (sc if k == "va_sc" else cc)
         if lost >= LINES_LOST / 10 - 1e-9 or (now[best] == NO_LETTERS["NLP"] and lost > 0):
             d, how = p["date_of_service"], "" if k == best else " with glasses" if k == "va_cc" else " without glasses"
             return f"{best}_{eye}", f"{text}, was {p[f'{k}_{eye}']}{how} on {d:%b} {d.day}, {d.year}{' (that note was amended later)' if p.get('amended') else ''}", p
-        if k == same or k == "va_cc":
+        if settled:
             return None
-    if _low(now[best]) and not any(p.get(f"{k}_{eye}") for p in earlier for k in KINDS):
-        return f"{best}_{eye}", f"{text}, no earlier signed vision to compare", None
-    return None
+    if not _low(now[best]):
+        return None
+    some = any(_logmar(p.get(f"{k}_{eye}")) is not None for p in earlier for k in KINDS)
+    return f"{best}_{eye}", f"{text}, no earlier signed vision{' with glasses' if some else ''} to compare", None
 
 
 def reasons(f: dict | None, earlier: list[dict]) -> list[dict]:
@@ -170,18 +180,17 @@ def note(conn, user, encounter_id, seen: list[str]) -> bool:
 
 # Said, never refused: the technician asks the physician. One line too many costs a question, so words count beside the codes.
 _NARROW_CODES = ("H40.03", "H40.06", "H40.2")
-_NARROW = re.compile(r"\bnarrow\w*\W+(?:\w+\W+){0,2}angle|\bangles?\W+(?:\w+\W+){0,3}(?:narrow|clos(?:ure|ed|ing)\b|occlud)|\bangle-?\s?closure|\bclosed\W+angle|"
-                     r"\boccludable|plateau iris|\b(?:narrow|shallow)\W+(?:\w+\W+)?(?:anterior chamber|AC\b|A/C)|\b[ACPS]?ACG\b|iris bomb|acute glaucoma|glaucoma attack|(?-i:\bPACS\b|\bPACD\b|\bAPAC\b|\bNAG\b|\bPAC\b(?! \(?prem))", re.I)
-_OPEN = re.compile(r"\b(?:not|no|non|without)\b[\s-]*(?:narrow\w*|occlud\w+|angle[\s-]?closure)(?:\W+angles?)?", re.I)
-_DROPS = re.compile(r"trop[aeio]c+[aio]m[ai]de?|tropic-?amide|tropicacyl|myd(?:r[iy]|fr|com)|altafrin|phenyl[\s-]?\w*ph?e?rin|neo-?\s?syneph|cyclopent|pentolat|pentolair|cyclog[ye]l|cyclomydril|homatrop|atropin|hyoscine|"
-                    r"paremyd|hydroxyamphet|scopolamin|d[iy]a?l[ai]t(?:ing|ion|ation|ed?\b)|pupil\w* drops?|eye[ -]?drops?|benzalkonium|\bBAK\b|preservative", re.I)
-
-
-def _narrow(words):
-    return bool(_NARROW.search(_OPEN.sub(" ", words))) and not re.search(r"\bmandib|\bjaw\b", words, re.I)
+_NARROW = re.compile(r"\bnarr?r?ow\w*\W+(?:\w+\W+){0,3}ang(?:le|el)|\bangles?\W+(?:\w+\W+){0,3}(?:narrow|clos(?:ure|ed|ing)\b|occlud)|\bang(?:le|el)[\s-]*clos|\bclosed\W+angle|"
+                     r"\bacute[\s-]+angle|\b(?:shallow|slit|crowded)[\s-]+(?:like\s+)?angles?\b|\bangles?[\s-]+at risk|closure of the angle|\boccludable|plateau iris|pupil\w* block|"
+                     r"\b(?:narrow|shallow)\W+(?:\w+\W+)?(?:(?:anterior )?chamber|AC\b|A/C)|\b(?:AC|A/C|anterior chamber)\W+(?:is )?shallow|iris bomb|\b(?:do not|don.?t|never) dilate|\b(?:van herick|shaffer)\W+(?:grade\W+)?[012]\b|acute glaucoma\b|acute attack of glaucoma|glaucoma attack|"
+                     r"\b[ACPS]{0,2}ACG\b|(?-i:\bPACS\b(?! image)|\bPACD\b|\bAPAC\b|\bC?NAGS?\b|\bPAC\b(?!\W*(?:\w+\W+)?prem))", re.I)
+_OPEN = re.compile(r"\b(?:not|no|non|without)\b(?:[ \t]+|-)(?:narrow\w*|occlud\w+|angle[\s-]?closure)(?:\W+angles?)?|\bangle of (?:the )?(?:mandible|jaw)|\bmandibular angle|\bpremature complexes, PAC", re.I)
+_DROPS = re.compile(r"trop[aeio]c+[aio]m[ai]de?|tropic-?amide|tropicacyl|m[iy]d(?:r[iy]|fr|com)|altafrin|phenylephed|neofrin|ocu-?phrin|omidria|(?:ph|f)en[yi]l[\s-]?\w*(?:ph?e?|f)rin|neo-?\s?syneph|cyclopent|cyclopleg|"
+                    r"pentolat|pentolair|c[iy]clog[iye]l|cyclomydril|homatrop|homotrop|atropin|belladon|hyoscine|paremyd|hydroxyam[ph]*f?et|scop[oa]lam|d[iy]a?l[ai]t(?:ing|ion|ation|ed?\b)|"
+                    r"pupil\w* drops?|(?:eye|ophthalmic)[ -]?(?:drops?|gtts?)|benzalkonium|\bBAK\b|preservative", re.I)
 
 
 def before_drops(allergies: list[dict], problems: list[dict]) -> list[str]:
     said = lambda x: x.rstrip(". ")   # noqa: E731
-    return ([f"Problem list: {said(p['description'])}" for p in problems if (p.get("code") or "").startswith(_NARROW_CODES) or _narrow(p.get("description") or "")]
+    return ([f"Problem list: {said(p['description'])}" for p in problems if (p.get("code") or "").startswith(_NARROW_CODES) or _NARROW.search(_OPEN.sub(" ", p.get("description") or ""))]
             + [f"Allergy to {said(a['substance'])}" for a in allergies if _DROPS.search(a["substance"])])

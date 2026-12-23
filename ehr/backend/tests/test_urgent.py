@@ -77,6 +77,14 @@ def test_the_newest_comparable_visit_counts():
     ({"va_cc_od": "20/200"}, {"va_cc_od": "20/200"}, {"va_cc_od": "20/20"}, None),
     ({"va_sc_od": "20/200"}, {"va_sc_od": "20/200", "va_cc_od": "20/20"}, {"va_sc_od": "20/20"}, None),
     ({"va_cc_od": "HM"}, {"va_sc_od": "HM"}, {}, None),
+    ({"va_cc_od": "CF"}, {"va_sc_od": "20/400"}, {}, "vision CF right eye, no earlier signed vision with glasses to compare"),
+    ({"va_cc_od": "NLP"}, {"va_sc_od": "NLP"}, {"va_cc_od": "20/20"}, None),
+    ({"va_cc_od": "HM"}, {"va_sc_od": "LP"}, {"va_cc_od": "20/20"}, None),
+    ({"va_sc_od": "20/200"}, {"va_cc_od": "20/200"}, {"va_sc_od": "20/20"}, None),
+    # after cataract surgery: good without glasses, blurred through the old ones
+    ({"va_sc_od": "20/200", "va_cc_od": "20/200"}, {"va_sc_od": "20/20", "va_cc_od": "20/100"}, {}, "vision 20/200 right eye, was 20/20 without glasses on Nov 3, 2026"),
+    ({"va_cc_od": "CF"}, {"va_sc_od": "20/20", "va_cc_od": "20/400"}, {}, "vision CF right eye, was 20/20 without glasses on Nov 3, 2026"),
+    ({"va_sc_od": "20/20", "va_cc_od": "20/100"}, {"va_sc_od": "20/20", "va_cc_od": "20/100"}, {}, None),
     ({"va_sc_od": "HM"}, {"va_cc_od": "HM"}, {"va_sc_od": "20/40"}, None),
 ])
 def test_an_old_visit_never_hides_a_newer_one(now, newer, older, says):
@@ -95,7 +103,9 @@ def test_ordinary_visits_are_not_urgent():
 @pytest.mark.parametrize("p", [{"code": "H40.033", "description": "x"}, {"code": "H40.2231", "description": "x"}, {"code": None, "description": "Narrow angles OU"},
                                {"description": "narrow (occludable) angles"}, {"description": "Primary angle-closure suspect"}, {"description": "angle closure glaucoma"},
                                {"description": "anatomically narrow anterior chamber angles"}, {"description": "Angles are narrow"}, {"description": "PACG left eye"}, {"description": "plateau iris"},
-                               *({"description": d} for d in ("Closed angle glaucoma", "closed angles", "closed-angle glaucoma", "Shallow anterior chamber", "NAG OS", "ACG", "PACS", "PAC OU", "AACG OS", "CACG", "APAC", "PACD", "Acute glaucoma attack left eye", "iris bombe", "narrow A/C", "shallow AC", "occludable angles", "Narrow angles, no symptoms"))])
+                               *({"description": d} for d in ("Closed angle glaucoma", "closed angles", "closed-angle glaucoma", "Shallow anterior chamber", "NAG OS", "ACG", "PACS", "PAC OU", "AACG OS", "CACG", "APAC", "PACD", "Acute glaucoma attack left eye", "iris bombe", "narrow A/C", "shallow AC", "Dilate? No - narrow angles OU", "LPI done? No\nNarrow angles OU", "narrow angles. TMJ jaw pain",
+                                                                    "Shallow angles", "slit angles", "AC shallow OU", "Anterior chamber is shallow", "Pupillary block glaucoma", "Acute angle glaucoma", "Narrow angels", "narow angles",
+                                                                    "DO NOT DILATE OU", "Van Herick 1 OU", "Shaffer 0", "angel closure", "APACG", "CNAG", "narrow (Shaffer 1) iridocorneal angles", "occludable angles", "Narrow angles, no symptoms"))])
 def test_narrow_angles_are_said_before_drops(p):
     assert len(urgent.before_drops([], [p])) == 1
 
@@ -103,14 +113,15 @@ def test_narrow_angles_are_said_before_drops(p):
 def test_drops_say_nothing_for_ordinary_charts():
     problems = [{"code": "H40.1132", "description": "Primary open-angle glaucoma, bilateral, moderate stage"}, {"code": None, "description": "Open angle glaucoma"}, {"code": "H25.13", "description": "Age-related nuclear cataract"},
                 {"code": "H40.013", "description": "Open angle with borderline findings, low risk"},
-                *({"description": d} for d in ("PAC (premature atrial contractions)", "PACs", "Right angle of mandible fracture, closed", "Angles open, not narrow", "Non-occludable angles", "Angle recession glaucoma", "deep anterior chamber"))]
-    assert urgent.before_drops([{"substance": s} for s in ("sulfa", "Penicillin", "latex", "Dilantin", "Dilaudid", "povidone-iodine", "pseudoephedrine", "ipratropium", "timolol")], problems) == []
+                *({"description": d} for d in ("PAC (premature atrial contractions)", "PAC - premature atrial contractions", "PACS images reviewed", "Van Herick 4", "Shaffer 3-4 OU", "No narrow angles", "not narrow", "Non occludable", "Acute glaucomatocyclitic crisis", "PACs", "Right angle of mandible fracture, closed", "Angles open, not narrow", "Non-occludable angles", "Angle recession glaucoma", "deep anterior chamber"))]
+    assert urgent.before_drops([{"substance": s} for s in ("sulfa", "Penicillin", "latex", "Dilantin", "Dilaudid", "povidone-iodine", "pseudoephedrine", "ipratropium", "timolol", "phenytoin", "phenobarbital", "diphenhydramine", "Midol", "midazolam", "lidocaine", "ephedrine")], problems) == []
     assert urgent.before_drops([{"substance": s} for s in ("Tropicamide", "phenylephrine", "Cyclogyl", "atropine", "dilating drops")], []) == [
         "Allergy to Tropicamide", "Allergy to phenylephrine", "Allergy to Cyclogyl", "Allergy to atropine", "Allergy to dilating drops"]
 
 
 @pytest.mark.parametrize("name", ["Mydfrin", "Altafrin", "Tropicacyl", "Mydcombi", "AK-Pentolate", "Pentolair", "Isopto Hyoscine", "phenylepherine", "Phenylephrin", "tropicimide",
-                                  "Tropic-amide", "dilated drops", "pupil drops", "mydriatics", "cyclopentalate", "Neosynephrin", "drops for dilation", "dialating drops", "dilitation", "eye drop", "eye-drops", "Mydrin-P", "cyclogel", "tropicomide", "tropacamide", "phenyl ephrine"])
+                                  "Tropic-amide", "dilated drops", "pupil drops", "mydriatics", "cyclopentalate", "Neosynephrin", "drops for dilation", "dialating drops", "dilitation", "eye drop", "eye-drops", "Mydrin-P", "cyclogel", "tropicomide", "tropacamide", "phenyl ephrine", "Omidria", "Neofrin", "Ocu-Phrin", "cycloplegics", "midriatics", "Midriacyl", "phenylephedrine", "phenilephrine", "fenylephrine",
+                                  "phenylefrine", "cyclogil", "homotropine", "Scopalamine", "belladonna", "hydroxyamfetamine", "ophthalmic drops", "eye gtts"])
 def test_names_of_dilating_drops(name):
     assert urgent.before_drops([{"substance": name}], []) == [f"Allergy to {name}"]
 

@@ -40,6 +40,7 @@ export default function Intake() {
   const sent = useRef(0);   // only the newest answer counts: an older one arriving late would blank what was just saved
   const vNow = useRef(v); vNow.current = v;
   const reasonSeen = useRef("");   // the reason on file as this box last showed it; one set by someone else since was never seen
+  const askNow = useRef(() => {});
   const load = (n = ++sent.current) => api(`/encounters/${id}`).then((e) => {
     if (n !== sent.current) return;
     const was = saved.current;
@@ -48,6 +49,7 @@ export default function Intake() {
     if ((vNow.current.chief_complaint ?? "") === (was.chief_complaint ?? "")) reasonSeen.current = now.chief_complaint;   // the box takes it below
     setEnc(e); setFiled(say(e.urgent));
     if (MEASURED.every((k) => (vNow.current[k] ?? "") === (was[k] ?? ""))) heard(e.urgent?.reasons);   // nothing typed and unsaved: what is on file
+    else { askedFor.current = ""; setTimeout(() => askNow.current(), 0); }   // some boxes are typed, others may have changed on file: judged together
     setV((cur) => Object.fromEntries(Object.entries(now).map(([k, x]) => [k, (cur[k] ?? "") === (was[k] ?? "") ? x : cur[k]])));
   }).catch((x) => setMsg({ text: errText(x), cls: "bad" }));
   useEffect(() => void (id && load()), [id]);
@@ -66,6 +68,7 @@ export default function Intake() {
     const current = (r: any) => !MEASURED.some((k) => about(r.field, k) && (vNow.current[k] ?? "") !== (then[k] ?? ""));
     api(`/encounters/${id}/urgent-check`, { body }).then((r) => whenFree(() => { if (n === asked.current) heard(r.urgent.filter(current)); })).catch(() => { askedFor.current = ""; });   // no answer: saving says it
   };
+  askNow.current = ask;
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);   // the "Add images" form is open
   const [adding, setAdding] = useState(false);   // an allergy, medication or problem typed below and not saved yet
@@ -143,6 +146,7 @@ export default function Intake() {
     setV((cur) => ({ ...cur, [k]: x }));
     if (MEASURED.includes(k)) {   // what was said about the old number goes at once; leaving the box asks again
       askedFor.current = "";
+      setMsg((m) => (m?.text.startsWith("Saved, not sent yet") ? null : m));
       setHot((h) => (h.reasons.some((r) => about(r.field, k)) ? { ...h, reasons: h.reasons.filter((r) => !about(r.field, k)) } : h));
     }
     if (conflicts?.[k]) setConflicts(null);   // the question was about the value before: the next save asks again
@@ -183,8 +187,8 @@ export default function Intake() {
       {!locked && hot.reasons.length > 0 && (
         <div className="callout r urgnow" role="alert" data-testid="urgent">
           <b>Urgent: {say(hot)}</b>
-          <div className="more">{!onFileNow ? "Not sure? Measure again. If it is right, tell the doctor now. Once saved, this patient stands on top of the doctor's list."
-            : enc.urgent?.noted_by && say(enc.urgent) === filed ? `${enc.urgent.noted_by} has seen this.` : "Tell the doctor now. This patient stands on top of the doctor's list."}</div>
+          <div>{!onFileNow ? <>Not sure? Measure again. If it is right, tell the doctor now.<span className="more"> Once saved, this patient stands on top of the doctor's list.</span></>
+            : enc.urgent?.noted_by && say(enc.urgent) === filed ? `${enc.urgent.noted_by} has seen this.` : <>Tell the doctor now.<span className="more"> This patient stands on top of the doctor's list.</span></>}</div>
           {!onFileNow && <div className="row" style={{ marginTop: 8 }}><button className="primary mini" onClick={() => lock(() => save())}>Save now</button></div>}
         </div>)}
       <label className="fld" style={{ marginTop: 14 }}>Motility (EOM), both eyes
