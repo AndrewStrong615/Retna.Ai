@@ -17,6 +17,7 @@ CREATE TABLE letters (
   task_id      uuid NOT NULL REFERENCES tasks,               -- the front desk's work item; closed as not done = this letter does not go
   recipient    text NOT NULL,                                -- 'primary care', 'referring', or the doctor as the plan names them
   label        text NOT NULL,                                -- the same for people: "primary care", "the referring doctor", "her endocrinologist"
+  named        text,                                         -- the name the physician said, if any; without one the doctor on file gets it
   said         text,                                         -- the sentence that asked for it; NULL = written for a new referring doctor on file
   corrects     uuid REFERENCES letters,                      -- the note was amended after that one had gone
   to_name      text,

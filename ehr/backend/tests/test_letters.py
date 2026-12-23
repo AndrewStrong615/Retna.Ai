@@ -1,5 +1,6 @@
 """Letters to other doctors, written from the signed note (app/letters.py, migration 039)."""
 import json
+import random
 import threading
 import uuid
 from pathlib import Path
@@ -69,6 +70,59 @@ def test_wordings_that_do_not(text):
     assert letters.asked(text) == []
 
 
+THIRD_REVIEW = {      # what is written ("?" = at most offered, "" = nothing)
+    "dr. do": ["Letter to Dr. Do", "notify dr do about the pressure"],
+    "dr. do,primary care": ["Copy to Dr. Do and PCP"],
+    "primary care": ["Letter to PCP, no letter to the optometrist.", "No diabetic retinopathy, letter to PCP, no letter to endocrinologist.",
+        "Letter to PCP, no neurology referral needed", "Letter to PCP, no cardiology referral needed.", "Letter to PCP, no Dr. Lee involvement.",
+        "Reviewed findings with patient and will notify PCP.", "Discussed with her and will send a letter to PCP.",
+        "Discussed blood sugar control with the patient and will send a letter to her PCP.", "Findings discussed with patient and will send report to PCP.",
+        "Reassured patient and will send letter to PCP", "Letter to her primary care doctor Dr. Shah, not Dr. Lee.", "Send the letter to her new PCP, Dr. Shah.",
+        "Patient reads no letters with the left eye. Letter to PCP.", "Letter to PCP, never mind the OCT.", "Make PCP aware", "Loop in the PCP", "Send PCP the OCT",
+        "Send her PCP today's findings", "Give PCP an update", "Let the PCP's office know", "Letter to PCP. No surgery now.", "Letter to PCP. No change in drops.",
+        "We will send a letter to PCP", "Will send letter to her PCP and also discussed sugar control", "Letter to PCP. Actually, return in 6 weeks.",
+        "Letter to PCP. Make it a dilated exam next time.", "Patient counseled and will send letter to PCP", "Not needed: laser. Letter to PCP."],
+    "dr. lee": ["Send letter to Dr. Lee, no letter to PCP needed.", "Letter to PCP, change that to Dr. Lee.", "Letter to PCP and Dr. Lee. No, just Dr. Lee.",
+        "Letter to Dr. Lee Start timolol", "letter to dr lee observe"],
+    "dr. hall": ["Letter to Dr. Hall, no primary care doctor on file"],
+    "dr. patel": ["Spoke with the family and will update Dr. Patel."],
+    "?": ["Patient stable will send letter to PCP", "She understands and will tell her PCP", "Patient understands and will let PCP know", "Letter to PCP next visit",
+        "Letter to PCP can wait", "Letter to PCP on hold", "Letter to Dr. Lee, sorry, Li.", "Dr. Lee will send a letter to PCP", "Dr. Lee will notify PCP",
+        "Retina will send a letter to PCP.", "Letter to PCP sent in March", "Letter to PCP sent 11/2", "Letter to PCP mailed 3/12", "Letter to PCP done",
+        "Correction: our note to Dr. Hall in May should have said left eye.", "Contact PCP about the disc edema", "Call PCP about the disc edema", "Reach out to PCP",
+        "I'll reach out to your PCP", "Coordinate with PCP about blood pressure"],
+    "": ["We won't send a letter to PCP.", "I won't write to her PCP.", "Letter to PCP will not be sent.", "Letter to PCP isn't necessary.", "Letter to PCP won't be necessary.",
+        "I don't think we need a letter to PCP.", "Don't bother sending a letter to PCP.", "Cancel the letter to PCP.", "Forget the letter to PCP.", "Disregard letter to PCP.",
+        "Avoid sending letter to PCP.", "Letter to PCP. Actually, no letter.", "Letter to PCP. Actually don't send it.", "Letter to PCP, actually not needed.",
+        "Letter to PCP, actually no.", "Letter to PCP. Strike that.", "Letter to PCP. On second thought, no.", "Letter to PCP. OCT today. Return 1 year. Cancel the letter.",
+        "No letter to Dr. Lee, the patient declined.", "Do not send this letter.", "Please do not send the letter.", "Patient no longer wants a letter to primary care."],
+    "dr. kim": ["The letter to primary care should go to Dr. Kim instead.", "Letter to PCP. No, wait, to Dr. Kim."],
+    "dr. green": ["Letter to Dr. Brown, oops, Dr. Green.", "Letter to Dr. Brown, excuse me, Dr. Green.", "Letter to Dr. Brown, or rather Dr. Green.",
+        "Letter to Dr. Brown, scratch that, Dr. Green."],
+    "primary care,endocrinologist": ["Letter to PCP and also the endocrinologist.", "Letter to PCP and one to the endocrinologist.", "Letter to PCP plus endocrinologist",
+        "Letter to PCP/endocrinologist"],
+    "primary care,dr. shah": ["Letter to PCP. Also to Dr. Shah."],
+    "dr. lee,dr. bob lee": ["Letter to Dr. Ann Lee and Dr. Bob Lee"],
+}
+
+
+@pytest.mark.parametrize("want", THIRD_REVIEW)
+def test_whole_sentences_of_the_third_review(want):
+    for text in THIRD_REVIEW[want]:
+        found = letters.asked(text)
+        assert all(a["off"] for a in found) if want == "?" else [(a["key"], a["off"]) for a in found] == [(k, False) for k in want.split(",") if k], text
+
+
+def test_no_wording_stops_a_visit_from_being_signed():
+    """`read` runs inside /sign: it must never raise. Do is a surname, and D.O. a degree."""
+    words = " ".join(sum(THIRD_REVIEW.values(), [])).split() + ["Dr.", "Do", "do", "C.", "Pa", "Md", "\n", "[PATIENT]", "\u00e9", "O'", ",", "."]
+    pick = random.Random(1)
+    for _ in range(1500):
+        s = " ".join(pick.choice(words) for _ in range(pick.randint(1, 25)))
+        letters.read(s), letters.only_a_letter(s), letters.same_doctor(s, s[::-1])
+    assert letters.same_doctor("Ann Do, D.O.", "Dr. Do") and letters.same_doctor("Ann Lee DO", "Dr. Lee")
+
+
 @pytest.mark.parametrize("text", ["Letter to PCP if A1c is over 9.", "If pressure is still high next visit, letter to PCP.", "Consider letter to PCP next visit.", "Patient told to control her sugar and notify PCP.", "Letter to PCP was not sent last time, send it today."])
 def test_a_condition_is_only_an_offer(text):
     assert [(a["key"], a["off"]) for a in letters.asked(text)] == [("primary care", True)]
@@ -82,7 +136,7 @@ def test_a_letter_nobody_understood_is_still_a_line(text, key):
 
 @pytest.mark.parametrize("a, b, want", [
     ("Dr. Ann Lee", "Dr. Lee", True), ("Dr. Ann Lee, MD", "ann lee", True), ("Dr. A. Lee", "Ann Lee MD", True), ("Dr. Ann Lee", "Dr. Ann Gomez", False), ("Dr. Lee", "Dr. Kathleen Smith", False),
-    ("Dr. Ann Lee", "Dr. Bob Lee", False), (None, "Dr. Lee", False), ("Dr.", "Dr.", False)])
+    ("Dr. Ann Lee", "Dr. Bob Lee", False), (None, "Dr. Lee", False), ("Dr.", "Dr.", False), ("Ann Lee FNP", "Dr. Lee", True), ("Dr. Ann Lee - Vision Works", "Dr. Lee", True), ("Ann Lee Jr.", "Dr. Lee", True)])
 def test_the_same_doctor(a, b, want):
     assert letters.same_doctor(a, b) is letters.same_doctor(b, a) is want
 
@@ -90,7 +144,7 @@ def test_the_same_doctor(a, b, want):
 @pytest.mark.parametrize("title, want", [("Letter to primary care", True), ("Send letter to PCP and endocrinologist.", True), ("Notify PCP of findings", True), ("Copy of OCT to PCP", False), ("Letter to PCP with OCT report", False),
                                          ("Letter to PCP and order MRI brain", False), ("Refer to Dr. Lee, letter to PCP", False), ("MRI brain", False),
                                          ("Letter to primary care. MRI brain and orbits with contrast.", False), ("Notify Dr. Lee of cataract surgery and schedule biometry", False), ("Letter to Dr. Shah for vitrectomy evaluation", False),
-                                         ("Letter to PCP with findings", True), ("Letter to PCP today", True), ("Letter to PCP re: A1c 9.2, hypertension", True)])
+                                         ("Letter to PCP with findings", True), ("Letter to PCP today", True), ("Letter to PCP re: A1c 9.2, hypertension", True), ("Letter to PCP re: carotid doppler, echocardiogram", False), ("Copy of fluorescein angiogram to Dr. Lee", False)])
 def test_an_order_that_is_nothing_but_the_letter(title, want):
     assert letters.only_a_letter(title) is want
 
@@ -440,6 +494,17 @@ def test_who_the_letter_is_for(env, h):
     sign(c, h, eid, body, off=("referring",))
     x = letter(c, h, of(c, h, eid)[0]["letter_id"])
     assert (x["to_name"], x["to_contact"]) == ("Dr. Lee", None)
+    # the cardiologist Dr. Smith is not the primary care doctor Dr. Smith
+    eid, pid, _, body = new_visit(c, h, plan("letter to Dr. Smith, her cardiologist"))
+    c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"primary_care_name": "Dr. John Smith", "primary_care_contact": "Fax 555-0100"})
+    assert [(a["key"], a["name"]) for a in shown(c, h, eid, body)] == [("dr. smith", "Dr. Smith")]
+    # the referring doctor on file is corrected while the letter waits
+    eid, pid, _, body = new_visit(c, h, plan("letter to the referring doctor"))
+    c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"referring_name": "Dr. Kim"})
+    sign(c, h, eid, body)
+    c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"referring_name": "Dr. Ref Park", "referring_contact": "Addr B"})
+    x = letter(c, h, of(c, h, eid)[0]["letter_id"])
+    assert (x["to_name"], x["to_contact"]) == ("Dr. Ref Park", "Addr B")
     # "no letter to Dr. Kim" is about the doctor on file; a practice name is somebody
     eid, pid, _, body = new_visit(c, h, plan("no letter to Dr. Kim"))
     c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"referring_name": "Dr. Ref Kim"})
@@ -489,6 +554,18 @@ def test_amendments_after_a_letter_was_decided(env, h):
         eid, *_ = visit(c, h)
         assert not gone or go(eid) == 200
         assert amend(eid, "Do not send the letter to primary care, the patient declined.") == 201 and tasks(c, h, eid) == []
+    # Dr. Lee is the primary care doctor on file; "this letter"; eye chart letters are no letters
+    file = {"primary_care_name": "Dr. Ann Lee", "primary_care_contact": "Addr A"}
+    for text, left in (("No letter to Dr. Lee, the patient declined.", 0), ("Do not send this letter.", 0), ("Cancel the letter to primary care.", 0), ("Patient reads no letters with the left eye.", 1)):
+        eid, *_ = visit(c, h, patient=file)
+        assert amend(eid, text) == 201 and len(tasks(c, h, eid)) == left, text
+    # the doctor was wrong
+    for text, title in (("Send the letter to her new PCP, Dr. Shah.", "Letter to primary care: Dr. Shah"), ("The letter should go to Dr. Kim instead.", "Letter to Dr. Kim"), ("The letter to primary care should go to Dr. Kim instead.", "Letter to Dr. Kim")):
+        eid, *_ = visit(c, h, patient=file)
+        assert amend(eid, text) == 201
+        t, = tasks(c, h, eid)
+        x = letter(c, h, t["letter_id"])
+        assert t["title"] == title and x["to_contact"] is None and x["to_name"] in title, text
     # another doctor
     eid, *_ = visit(c, h, CATARACT.replace("primary care", "Dr. Lee"))
     assert amend(eid, "The letter goes to Dr. Kim, not Dr. Lee.") == 201 and [t["title"] for t in tasks(c, h, eid)] == ["Letter to Dr. Kim"]
