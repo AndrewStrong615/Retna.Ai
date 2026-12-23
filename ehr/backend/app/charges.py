@@ -232,7 +232,7 @@ def drugs_given(conn, encounter_id, services, payer=None, look_back=True) -> lis
             g["new"] = bool(before) and not doubt                          # only earlier visits speak against it, and those are looked at again next time
             g["told"] = None if unknown else before
         if doubt:
-            g["why"] = f"{g['why']}. Also: {doubt}" if g["why"] else doubt
+            g["why"] = g["why"] + (" " if g["why"][-1] == "?" else ". ") + f"Also: {doubt}" if g["why"] else doubt
         if not g["why"]:
             g["line"] = _line(g, p[2], p[3] * len(ts), ["JZ"], f"{p[1]} ({p[0]}), {p[4]}")
         out.append(g)
