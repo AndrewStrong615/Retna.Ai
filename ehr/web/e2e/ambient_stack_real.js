@@ -128,12 +128,14 @@ const FAKE_EARS = () => {
     await api(`/encounters/${G}/process`, { token: prov, body: { transcript: 'Lens clear OU. Assessment: dry eye syndrome OU. Start timolol twice a day in the left eye. Follow up in 6 months.' } });
     await page.goto(`${WEB}/visit?id=${G}`);
     await waitOpen(1);
-    check(await page.locator('[data-testid=add-dictated]').innerText() === 'Prescribe timolol, left eye', 'the button names the drug and the eye');
-    await page.click('[data-testid=add-dictated]'); await waitOpen(0);
+    await page.waitForSelector('[data-testid=add-dictated]:not([disabled])', { timeout: 15000 });     // enabled = the server has read the line
+    const offers = page.locator('[data-testid=add-dictated]');
+    check(JSON.stringify(await offers.allInnerTexts()) === JSON.stringify(['Prescribe timolol, left eye: twice a day', 'Add to plan text only']), 'one button names the drug, the eye and the whole line, the other files only words');
+    await offers.first().click(); await waitOpen(0);
     await page.waitForSelector('[data-testid=review-sign]:not([disabled])', { timeout: 15000 });
     await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]');
     await page.waitForSelector('[data-testid=signed-note]', { timeout: 15000 });
-    check(sql(`SELECT name || ' ' || eye || ' ' || sig FROM medications WHERE encounter_id='${G}'`) === 'timolol OS Start timolol twice a day in the left eye.', 'the chart holds the prescription');
+    check(sql(`SELECT name || ' ' || eye || ' ' || sig FROM medications WHERE encounter_id='${G}'`) === 'timolol OS twice a day', 'the chart holds the prescription exactly as the button said it');
     check(+sql(`SELECT count(*) FROM tasks WHERE encounter_id='${G}' AND kind='rx' AND title ILIKE '%timolol%'`) === 1, 'someone has the task to send it');
 
     // ---- 4. a retry after a failed "make draft" never replaces edits made since

@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const { freshCode } = require('./totp');
+const { pressSign } = require('./visit');
 
 const WEB = process.env.E2E_WEB || 'http://localhost:3000';
 const OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e';
@@ -79,7 +80,7 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
   // the simulated scribe files no medicine for "AREDS2 vitamins", so the review asks about it (coverage.py): the physician answers, once
   const leaveOut = async () => { const i = page.locator('[data-testid=review-item][data-open=true]'); check(await i.count() === 1 && /AREDS2 vitamins/.test(await i.innerText()), 'the vitamins the draft lost are asked about, and nothing else');
     await i.locator('[data-testid=confirm-item]').click(); await page.waitForSelector('[data-testid=review-item][data-open=true]', { state: 'detached' }); };
-  const signNow = async () => { await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); };
+  const signNow = async () => { await page.click('[data-testid=review-sign]'); await pressSign(page); await page.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 }); };
 
   // ---- Scenario 1: dry AMD, the parser extracted the assessment but coded no diagnosis ----------------------------------------
   const E1 = await mkE('dry AMD follow-up'); await open(E1); await structure(DRY_AMD);
@@ -106,7 +107,7 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
   await page.screenshot({ path: `${SHOTS}/readiness_2_dry_amd_fixed.png` });
   await page.click('[data-testid=review-sign]');
   check(/H35\.3132/.test(await page.innerText('[data-testid=sum-dx]')) && await page.locator('[data-testid=sum-dx-history]').count() === 1, 'S1: the sign summary says this diagnosis was added from the problem list');
-  await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 });
+  await pressSign(page); await page.waitForSelector('[data-testid=signed-banner]', { timeout: 20000 });
   check(status(E1).status === 'signed' && status(E1).signed_notes == 1 && /H35\.3132/.test(signedCodes(E1)), 'S1: signed once, with the code the physician chose');
 
   // ---- Scenario 1b: same, the physician types a code instead ------------------------------------------------------------------
@@ -134,7 +135,7 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
   // ---- Scenario 3: the server refuses for a reason the browser cannot know; never "Ready" again until something changes ---------
   const E3 = await mkE('server refusal'); await open(E3); await structure(ROUTINE); await ready();
   await page.route(/\/api\/encounters\/[^/]+\/sign$/, (r) => r.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ detail: { problems: ['visit code 92014 is not an eye (920xx) or E/M (992xx) code in coding-test'] } }) }), { times: 1 });
-  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=sign-rejected]');
+  await page.click('[data-testid=review-sign]'); await pressSign(page); await page.waitForSelector('[data-testid=sign-rejected]');
   await page.waitForTimeout(800); s = await screen();
   check(notReady(s) && /server problem/.test(s.reason) && /not an eye/.test(await page.innerText('[data-testid=sign-rejected]')), `S3: after a 422 the screen shows the server's reason and is NOT ready ("${s.reason}")`);
   check(status(E3).status !== 'signed', 'S3: still unsigned');
@@ -150,7 +151,7 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
   // ---- Scenario 4: refused, nothing to change in the note: an explicit "check again" -------------------------------------------
   const E4 = await mkE('refusal recheck'); await open(E4); await structure(ROUTINE); await ready();
   await page.route(/\/api\/encounters\/[^/]+\/sign$/, (r) => r.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ detail: { problems: ['recall 123 is not an open recall of this patient'] } }) }), { times: 1 });
-  await page.click('[data-testid=review-sign]'); await page.click('[data-testid=confirm-sign]'); await page.waitForSelector('[data-testid=sign-rejected]');
+  await page.click('[data-testid=review-sign]'); await pressSign(page); await page.waitForSelector('[data-testid=sign-rejected]');
   check(notReady(await screen()) && await page.locator('[data-testid=recheck]').count() === 1, 'S4: refused; a deliberate "check again when I sign" is offered');
   await page.click('[data-testid=recheck]'); await ready();
   await signNow(); check(status(E4).status === 'signed' && status(E4).signed_notes == 1, 'S4: signed once after the explicit re-check');
@@ -217,7 +218,7 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
   await page.click('[data-testid=review-sign]'); await page.waitForSelector('[data-testid=confirm-sign]');
   await api(`/encounters/${E7}/physician-draft`, { method: 'PUT', token: prov, body: { source_draft_version: before8.source_draft_version, expected_revision: before8.revision, request_id: crypto.randomUUID(),
     content: { ...before8.content, findings: { ...before8.content.findings, plan_text: 'changed in another window' } }, review_decisions: before8.review_decisions.map(({ item_id, decision, fingerprint }) => ({ item_id, decision, fingerprint })) } });
-  await page.click('[data-testid=confirm-sign]'); await page.waitForTimeout(2500);
+  await pressSign(page); await page.waitForTimeout(2500);
   s = await screen();
   check(status(E7).status !== 'signed' && status(E7).signed_notes == 0 && !s.ready, `S8: a newer version saved elsewhere while the dialog was open: nothing signed, NOT ready ("${s.reason}")`);
 
@@ -280,7 +281,7 @@ const signedCodes = (id) => JSON.stringify(sql(`SELECT content->'billing'->'icd1
   const w10 = (await api(`/encounters/${E10}/physician-draft`, { token: prov })).working;
   await api(`/encounters/${E10}/physician-draft`, { method: 'PUT', token: prov, body: { source_draft_version: w10.source_draft_version, expected_revision: w10.revision, request_id: crypto.randomUUID(),
     content: { ...w10.content, findings: { ...w10.content.findings, assessment_text: '' } }, review_decisions: w10.review_decisions.map(({ item_id, decision, fingerprint }) => ({ item_id, decision, fingerprint })) } });
-  const n10 = signPosts.length; await page.click('[data-testid=confirm-sign]'); await page.waitForTimeout(2500);
+  const n10 = signPosts.length; await pressSign(page); await page.waitForTimeout(2500);
   check(status(E10).status !== 'signed' && status(E10).signed_notes == 0, 'S10d: assessment removed elsewhere while the dialog was open: nothing signed');
   check(!(await page.evaluate(() => !!document.querySelector('[data-testid=ready]'))), 'S10d: and the screen does not say "Ready to sign"');
   await page.unroute(/\/api\/encounters\/[^/]+\/physician-draft$/);
