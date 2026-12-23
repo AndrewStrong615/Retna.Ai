@@ -4,7 +4,7 @@
 //  2. a misheard drug that is on this patient's chart is written, with what was heard and a way back; 3. any other one is asked about, never written;
 //  4. an engine that dies, never loads or never answers keeps the words that were already on the screen and marks every place without words; 5. typed words are not
 //  touched; 6. "Put back" changes the place that was written, not the same name dictated elsewhere; 7. "Try again" is no way past an open question;
-//  8. a very loud room: the page says that no voice is heard.
+//  8. a very loud room: the page says that no voice is heard; 9. a misheard eye word is written correctly without a question, with what was heard and a way back.
 // Synthetic patient only. Run: NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1|0 E2E_REBUILD=1 E2E_SCRIPTS=speech_questions_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -57,7 +57,7 @@ async function apiLogin(seeded) {
   await api(`/patients/${p.patient_id}/medications`, { token: prov, body: { name: 'latanoprost 0.005%', sig: 'at bedtime', eye: 'OU' } });
   const E = (await api('/encounters', { token: prov, body: { patient_id: p.patient_id } })).encounter_id, drafts = async () => (await api(`/encounters/${E}`, { token: prov })).notes.filter((n) => n.kind === 'ai_draft');
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
-  const page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 }, permissions: ['microphone'] })).newPage(), errs = [];
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: +(process.env.E2E_SCALE || 1), permissions: ['microphone'] })).newPage(), errs = [];
   page.on('pageerror', (e) => errs.push(e.message)); page.on('dialog', (d) => d.accept());
   try {
     await page.addInitScript(EARS);
@@ -96,6 +96,19 @@ async function apiLogin(seeded) {
     await box.fill(''); await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await mic.click(); await page.waitForTimeout(200); await answer('Stop lattanoprost right eye. Continue latanoprost left eye.', []); await wrote.waitFor();
     check(/^Stop latanoprost right eye\. Continue latanoprost left eye\.$/.test(await box.inputValue()), 'written from the chart');
     await wrote.locator('button').click(); check(await box.inputValue() === 'Stop lattanoprost right eye. Continue latanoprost left eye.', '"Put back" hits the place that was written: ' + await box.inputValue());
+
+    // ---- 9. eye words: corrected and shown, no question, each with its own way back
+    const eyes = page.getByTestId('heard-eyes'); await box.fill(''); await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await mic.click(); await page.waitForTimeout(200);
+    await answer('Macula has intermediate dreusen in both eyes, no edima. Retina without retinal tier. Pressure 15 right, 16 left.', []); await eyes.waitFor();
+    check(await box.inputValue() === 'Macula has intermediate drusen in both eyes, no edema. Retina without retinal tear. Pressure 15 right, 16 left.' && await make.isEnabled() && await name.count() === 0, 'misheard eye words are written correctly, nothing is asked: ' + await box.inputValue());
+    check(await eyes.locator('button').count() === 3 && /drusen heard .dreusen/.test(await eyes.innerText()), 'and all of them are shown with what was heard');
+    await eyes.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${SHOTS}/speech_eyewords_${isNew ? 'new' : 'old'}.png` }).catch(() => {});
+    await eyes.locator('button:has-text("dreusen")').click(); check(/intermediate dreusen in both eyes, no edema/.test(await box.inputValue()) && await eyes.locator('button').count() === 2, 'one press puts one word back, the others stay');
+    await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await mic.click(); await page.waitForTimeout(200); await answer('Lens clear.', []); await page.waitForTimeout(300);
+    check(/intermediate dreusen in both eyes, no edema.*Lens clear\.$/.test(await box.inputValue()), 'and it is not corrected again: ' + await box.inputValue());
+    await box.fill(''); await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await mic.click(); await page.waitForTimeout(200);
+    await answer('Right eye: vitreous clear, macula intermediate dreusen, vessels normal, periphery flat. Left eye: vitreous clear, macula intermediate dreusen, vessels normal, periphery flat.', []); await eyes.waitFor();
+    check((await eyes.innerText()).split('said more than once').length === 3 && await eyes.locator('button').count() === 0, 'the same words for both eyes: both corrections are still shown');
 
     // ---- 4a. never loads: eight seconds spoken meanwhile are marked, with their sound. 4b. never answers although somebody keeps speaking
     await box.fill('Lens clear both eyes.'); await page.evaluate(() => { window.__node = null; }); await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__sound(8, 0.2)); await page.waitForTimeout(700);

@@ -4,6 +4,7 @@
 // committed at a PAUSE (lib/speech/cut.ts) or on Stop: a piece that begins in the middle of speech loses whole sentences.
 // Speech that got no words is never passed over: MISSING stands in the text at its place until the physician has dealt with it (components/Heard.tsx).
 // A drug name that was misheard is written only when it is on this patient's chart (`wrote` says what was heard); all others are asked about there.
+// A misheard eye word is written when only one can be meant (lib/speech/eyewords.ts), also in `wrote`.
 // `pending` = words may still arrive: the microphone is on (or being opened, or the model is loading), or a committed segment has no text yet.
 // Whoever signs, makes the note or leaves must wait for it: the last words come AFTER Stop.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -57,7 +58,7 @@ export function useDictation(onCommit: (text: string) => void) {
   const ready = useRef(false);
 
   const see = (t: string) => { shown.current = t; setPartial(t); };
-  // One finished piece goes into the dictation: its form tidied, names from this patient's chart written, passages without words marked.
+  // One finished piece goes into the dictation: its form tidied, names from this patient's chart and misheard eye words written, passages without words marked.
   const write = ({ audio: sound, text, lost, said: began }: Piece) => {
     const words = text ?? "", sounds: Record<string, Float32Array> = {};
     let out = "", from = 0;
