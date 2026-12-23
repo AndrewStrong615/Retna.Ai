@@ -338,7 +338,10 @@ DENIES = re.compile(r"\b(?:I|we|am|are|is|was|it|its|that|this|there|one|a|an|an
 TBUT = re.compile(r"tears?\W+break\W?up\b", I)      # a number at the lamp, no tear of the retina
 
 
-REMOVED_NOW = re.compile(r"(?<=[,;.]) *(?:\b(?:the|foreign body|rust ring|suture|it|and) ?)*\b(?:was |were )?removed (?:today|completely|with|using|under|at the slit lamp)\b[^,;.]*", I)      # it was there until the physician took it out
+TAKEN_OUT = re.compile(r"\b(?:foreign body|rust ring|sutures?)\b", I)
+REMOVED_NOW = re.compile(
+    r"(?<=[,;.]) *(?:and )?(?:(?:the |metallic |metal )?(?:foreign body|rust ring|it|suture)(?: and (?:the )?rust ring)? )?(?:was |were )?removed (?:(?:today|at|the|slit|lamp|with|using|a|an|and|needle|burr|forceps|cotton|tip|swab|under|topical|anesthesia"
+    r"|completely|in|full|toto|without|difficulty|complication|complications|foreign|body|rust|ring)\b ?)+(?=[,;.]|$)(?![,;.]? *(?:now|today)\b)", I)      # it was there until the physician took it out
 
 
 def _taken_back(rows: tuple, eyes: frozenset, after: str) -> bool:
@@ -569,7 +572,7 @@ def _strange(words: str) -> bool:
 
 CORNEA = r"\b(?:corneas?|corneal|cornea's|conjunctiva\w*|limb\w+|k)\b"
 EDGE = re.compile(r"\b(?:in|at|near|along|toward) (?:the |its |her |his )?(?:\w+ ){0,3}periphery\b", I)
-RETINAL = re.compile(r"\b(?:retina\w*|tears?|holes?|breaks?|lattice|detach\w*|laser\w*|drusen|cobblestone|schisis|vitre\w+|dot|blot|cotton|exudates?|tufts?|nevus)\b", I)
+RETINAL = re.compile(r"\b(?:retina\w*|tears?|holes?|breaks?|lattice|detach\w*|laser\w*|drusen|cobblestone|schisis|vitre\w+|h[ae]+morrhages?|dilated|fundus|chorio\w*|white|pressure|atroph\w*|pigment\w*|dot|blot|cotton|exudates?|tufts?|nevus)\b", I)
 
 
 NEXT_EYE = re.compile(rf"[,;]\s*(?:(?:and|the|in|on|his|her) )*{EYE_WORD}(?: eye| side)?\s*[,;:]\s*", I)
@@ -650,26 +653,31 @@ def _heard(words: str) -> str:
     return w[m.end():] if m and m[1].lower() not in PLACES and get_close_matches(m[1].lower(), ("anterior", "optic"), 1, 0.55) else w
 
 
-DOSED = r"(?:hourly|every|once|twice|two|three|four|six|eight|times|daily|nightly|bedtime|qid|bid|tid|qhs|q\d*h?|drops?|ointment)"
-TREATMENT = re.compile(
-    r"^\W*(?:(?:and|then|will|we|we'll|i|i'll|please|to) )*(?:(?:start|begin|continue|keep|stop|add|use|give|switch|prescribe|refer|send|order)\b[^,;]*"
-    r"|(?:return|rtc|see|recheck|follow[- ]?up|back|come back)\b[^,;]*\b(?:in|on|tomorrow|next|if)\b[^,;]*|(?:in|for) (?:\w+ )?(?:days?|weeks?|months?)"
-    r"|(?:corneal )?(?:cultures?|scrapings?|smears?|gram stain)(?: (?:and|cultures?|scrapings?|smears?|gram stain|was|were|taken|sent|done|obtained|to|the|lab|today))*"
-    rf"|(?:{ne.ANY_MED.pattern})[^,;]*\b{DOSED}\b[^,;]*)\W*$", I)
-NOT_ORDERED = re.compile(r"\b(?:yesterday|since|ago|last|was|were|had|has|been|started|stopped|after|now|already|helped|by|from|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b", I)
+ORDERING = re.compile(r"^\W*(?:(?:and|then|will|we|we'll|i|i'll|please) )*(?:start|begin|continue|stop|return|rtc|see|recheck|follow|back|come|refer|(?:corneal )?(?:cultures?|scrapings?|smears?|gram))\b", I)
+# every other word of an order said at the end of an exam; no month, place, result or "add ...": those tell of an earlier visit or go on with the exam
+ORDERS = set("""start begin continue stop return rtc see recheck follow up back come refer and then will we we'll i i'll please to the a an her him them patient of on for in at with again same
+    culture cultures scraping scrapings smear smears gram stain corneal was were taken sent done obtained lab today
+    hourly every each hour hours once twice one two three four five six seven eight nine ten twelve times time daily day days night nightly bedtime qid bid tid qhs drop drops ointment gel fortified antibiotic antibiotics steroid steroids preservative free artificial tears lubricant lubricants warm compresses
+    tomorrow next week weeks month months year or sooner if worse needed as shield patch acetate phosphate sodium laser observation specialist retina uveitis service clinic""".split())
 
 
 def _treatment(text: str, s: int, e: int) -> int:
     """Where the treatment begins that ends an exam without a full stop, or e. "..., chamber OD trace cell, culture sent, moxifloxacin hourly":
-    everything from there on has to be plain orders for the time after this visit."""
+    everything from there on has to be plain orders for the time after this visit, and nothing but orders or the next heading may follow."""
+    def order(x: str) -> bool:
+        rest = re.sub(ne.ANY_MED.pattern, " ", x, flags=I)
+        words = re.findall(r"[a-z']+|\d+", rest.lower())
+        return bool(words) and (ORDERING.match(x) or rest != x and len(words) > 0) and all(w in ORDERS or w.isdecimal() and len(w) < 3 for w in words) and not re.search(r"\bback (?:in )?(?!(?:in )?(?:\d|a\b|one|two|three|four|six|tomorrow))", x, I)
+
     at = e
     for m in reversed(list(re.finditer(r"[^,;]+(?:[,;]|$)", text[s:e]))):
-        x = text[s + m.start():s + m.end()]
-        cultured = CARE.search(x) and re.match(r"\W*(?:corneal )?(?:cultur|scrap|smear|gram)", x, I)
-        if not TREATMENT.match(x.rstrip(" .;,")) or NOT_ORDERED.search(x) and not cultured or STRUCTURE.search(x) or _hits(x):
+        if not order(text[s + m.start():s + m.end()]):
             break
         at = s + m.start()
-    return at if at > s and STRUCTURE.search(text[s:at]) else e
+    if at == e or at == s or not STRUCTURE.search(text[s:at]):
+        return e
+    after = next((x for x in re.split(r"[.!?\n]+(?:\s|$)", text[e:e + 400].lstrip(" .!?\n")) if x.strip() and not all(order(y) for y in re.split(r"[,;]", x) if y.strip())), "")
+    return at if not after or ne.SECTION.match(after) or SPOKEN_HEAD.search(after) or re.match(r"\W*(?:assessment|impression|plan|diagnosis)\b", after, I) else e
 
 
 def _line(value: str, words: str, lead_in: str, fams: tuple, rows: tuple, eyes: frozenset, eye_sure: bool) -> str:
@@ -718,7 +726,7 @@ def read(text: str, loose: bool = False) -> tuple[Finding, ...]:
         spans = [(s, ends[s]) for s, e in spans]      # orders hold no finding
         begins = {s: _history(text, s, e) for s, e in spans if s not in off}
         spans = [x for s, e in spans for x in ([(s, begins[s]), (begins[s], e)] if begins.get(s, s) > s else [(s, e)])]
-        cuts = {s: sorted({s, e, *(k for m in REMOVED_NOW.finditer(text, s, e) for k in m.span())}) for s, e in spans if s not in off}
+        cuts = {s: sorted({s, e, *(k for m in REMOVED_NOW.finditer(text, s, e) if TAKEN_OUT.search(text, s, m.end()) for k in m.span())}) for s, e in spans if s not in off}
         spans = [x for s, e in spans for x in (zip(cuts[s], cuts[s][1:]) if s in cuts else [(s, e)])]
     swept = [st.sentence for st in ne.read(text)]
     heads = {k for s, e in spans if (m := INTRO.match(text[s:e]) or HEAD.match(text[s:e])) and (m.re is INTRO or m["colon"]) for k in ("r", "l") if m[k]}
@@ -882,7 +890,7 @@ def read(text: str, loose: bool = False) -> tuple[Finding, ...]:
                 if any(set(y.families) & set(fams) for y in out):  # "Macula flat both eyes. Crystals around the fovea."
                     out.append(Finding(fams, at, "", aside="abnormal"))
                 continue
-            denied = bool(rows) and _taken_back(rows, at, REMOVED_NOW.sub(" ", after) if loose else after)
+            denied = bool(rows) and _taken_back(rows, at, REMOVED_NOW.sub(" ", after) if loose and TAKEN_OUT.search(words) else after)
             sure = bool(at and fams and placed and not denied and not scan and not doubtful and not told and words == own_words and (fam != "eom" or len(at) == 2) and _one_eye(own_words)
                         and len(ne.EYE_PHRASE.findall(own_words)) < 2 and _clear_words(value, words, fams, rows))
             sure = sure and not otherwise and not listed

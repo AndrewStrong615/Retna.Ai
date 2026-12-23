@@ -729,6 +729,21 @@ def test_a_foreign_body_taken_out_today_was_there():
     assert not [x for x in offered("Cornea OD foreign body at 5 o'clock, removed yesterday in the ER, chamber OD quiet.")[0] if x[0] == "cornea"]
 
 
+# found by a fourth reviewer: what follows the orders, or stands in them, can tell that the exam was an earlier one, or go on with it
+@pytest.mark.parametrize("text", [
+    "Red left eye since Friday, cornea OS ulcer, chamber OS 2+ cell, moxifloxacin hourly at urgent care, return tomorrow.", "Red left eye since Friday, cornea OS 3 mm ulcer, chamber OS 2+ cell, moxifloxacin hourly worked well.",
+    "Red left eye since Friday, cornea OS 3 mm ulcer, chamber OS 2+ cell, moxifloxacin every hour. Scar, no stain.", "Painful left eye since Monday, chamber OS 3+ cell, prednisolone hourly. White.",
+    "Chamber OD 3+ cell, prednisolone every hour in March.", "Macula OD edema, back in January.", "Cornea OD infiltrate, chamber OD 1+ cell, switch that to the left eye.", "Lens OD cataract, removed with phaco last year.",
+    "Cornea OD foreign body, removed with a burr last week.", "Conjunctiva OD pterygium, removed with autograft in 2020.", "Lens OD cataract, removed today."])
+def test_what_stands_in_the_orders_counts(text):
+    assert not eyed(text)[0]
+
+
+def test_what_is_added_to_the_exam_is_no_order():
+    got, rest = offered("Cornea OD ulcer 2 mm, add feathery edges, start natamycin hourly.")
+    assert "feathery edges" in str((got, rest))
+
+
 def test_the_exam_named_as_such_is_todays():
     got, rest = eyed("Red painful left eye since Monday, cornea OS ulcer, chamber OS hypopyon. Exam: cornea OS scar.")
     assert got == [("cornea", "OS", "scar")] and [x for x in rest if "ulcer" in x] and [x for x in rest if "hypopyon" in x]
