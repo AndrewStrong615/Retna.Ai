@@ -1,4 +1,4 @@
-"""Final submitted lists (medications, orders, procedures, follow-up): sf.review_lists / signing.review_submission.
+"""Final submitted lists (medications, orders, procedures, follow-up): scribe_final.review_lists / signing.review_submission.
 
 The scenario that motivated this file: a medication dictated for OD was edited to OS before signing and was signed without
 a word. No database, no network; synthetic text only."""
