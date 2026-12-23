@@ -88,7 +88,8 @@ async function confirmAll(p) {
   const text = await paper.innerText();
   const line = async (drug) => (await f.getByTestId('medicines').locator('tr', { hasText: drug }).innerText()).replace(/\s+/g, ' ');
   check(/timolol 0\.5% right eye .*twice a day.* New/i.test(await line('timolol')), 'the new drop: which eye, how often, New');
-  check(/latanoprost 0\.005% both eyes at bedtime (Continue|No change)/i.test(await line('latanoprost')), 'the old one goes on, in words a patient can read');
+  check(/latanoprost 0\.005% both eyes at bedtime On your list/i.test(await line('latanoprost')), 'the one from before: on the list, in words a patient can read');
+  check(text.indexOf('What your doctor wrote') < text.indexOf('Your medicines') && /start timolol 0\.5% 1 drop twice a day right eye/i.test(text), "the doctor's own words stand above the list");
   check(/Age-related nuclear cataract, left eye/.test(text) && !/H25|92012|92014|99\d\d\d\b/.test(text), 'the diagnosis in words, no codes');
   check(/metformin/.test(text) && /Not booked yet: please book a visit for about/.test(text) && /Demo Eye Clinic/.test(text) && /\(214\) 555-0100/.test(text), 'other medicines, the visit to book, whom to call');
   check(/A return visit is not booked yet/.test(await f.getByTestId('tell').innerText()), 'the desk is told what is still open');
@@ -121,6 +122,11 @@ async function confirmAll(p) {
     require('fs').writeFileSync(`${process.env.E2E_SHOTS}/summary_long.pdf`, await f.pdf({ format: 'Letter' }));
   }
   await f.emulateMedia({ media: 'screen' });
+
+  // ---- on a phone nothing has to be pushed sideways
+  await f.setViewportSize({ width: 390, height: 800 });
+  check(await f.evaluate(() => document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.summary, .summary *')].every((x) => x.getBoundingClientRect().right <= innerWidth)), 'it fits a phone'); await shot(f, 'summary_phone');
+  await f.setViewportSize({ width: 1440, height: 900 });
 
   // ---- the clinic's own details
   const a = await signIn(browser, 'admin@demo.example'); await a.goto(`${WEB}/balances`); const box = a.getByTestId('clinic-details'); await box.getByLabel('Phone').waitFor();

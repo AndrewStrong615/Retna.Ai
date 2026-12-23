@@ -19,7 +19,9 @@ export default function SummaryPage() {
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const id = useRef(""), version = useRef(""), paper = useRef<HTMLElement>(null);
   // only a page that was just written down as printed comes out of the printer (see summary.css): from the browser's own menu it would be the page as it was when it was opened
-  const ready = (on: boolean) => paper.current?.classList.toggle("ready", on);
+  // for three minutes: the browser says "printing is over" (afterprint) too early on an iPad, and sometimes never
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const ready = (on: boolean) => { clearTimeout(timer.current); paper.current?.classList.toggle("ready", on); if (on) timer.current = setTimeout(() => ready(false), 180000); };
   const load = async () => {
     try { const x = await api(`/encounters/${id.current}/summary`); if (x.content.version !== version.current) ready(false); version.current = x.content.version; setS(x); }
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
@@ -31,9 +33,7 @@ export default function SummaryPage() {
   };
   useEffect(() => {
     id.current = new URLSearchParams(location.search).get("id") ?? ""; void load();
-    const after = () => { ready(false); };
-    window.addEventListener("afterprint", after);
-    return () => window.removeEventListener("afterprint", after);
+    return () => clearTimeout(timer.current);
   }, []);
   const print = async () => {
     if (busy) return;
@@ -60,8 +60,10 @@ export default function SummaryPage() {
         <p className="who">{c.patient}, born {c.dob}. Seen by {c.physician}.{c.interpreter && <> <b>Interpreter needed: {c.interpreter}.</b></>}</p>
         {c.corrections.length > 0 && <section className="fix" data-testid="fix"><h2>Corrected after your visit</h2>{c.corrections.map((x: any, i: number) => <p key={i}>{x.day}: {x.text}</p>)}
           <p>Where this is different from the rest of the page, this counts.</p></section>}
+        {c.plan && <section data-testid="plan"><h2>What your doctor wrote</h2><p className="plan">{c.plan}</p></section>}
         <section><h2>Your medicines</h2>
           {c.newer_visit ? <p><b>Your medicines may have changed since.</b> Follow the page of your visit on {c.newer_visit}.</p> : <>
+            {c.plan && c.medicines.length > 0 && <p>This is the list on your chart. Your doctor&apos;s words above count more: if the list says something else, ask us before you leave.</p>}
             {c.medicines.length > 0 ? <table data-testid="medicines"><thead><tr><th>Medicine</th><th>Which eye</th><th>How to use it</th><th>Today</th></tr></thead>
               <tbody>{c.medicines.map((m: any, i: number) => <tr key={i} className={m.status === "Stop" ? "stop" : ""}><td><b>{m.name}</b></td><td>{m.eye}</td>
                 <td>{m.status === "Stop" ? <b>Do not use it any more</b> : m.how}{m.corrected && <div className="was"><b>Read the correction above first.</b></div>}{m.was && <div className="was">{m.was}</div>}</td><td className="st">{STATUS[m.status] ?? m.status}</td></tr>)}</tbody></table>
@@ -73,7 +75,6 @@ export default function SummaryPage() {
         </section>
         <List title="Done at this visit" lines={c.done.map((d: any) => d.name + (d.drug ? `: ${d.drug}` : ""))} />
         <List title="Diagnosis" lines={c.diagnoses} />
-        {c.plan && <section><h2>The plan, in your doctor&apos;s words</h2><p className="plan">{c.plan}</p></section>}
         <List title="Your next visit" lines={[c.follow_up && `Your doctor wrote: ${c.follow_up}`, ...c.visits, ...c.to_book]} />
         <List title="Tests and referrals still to come" lines={c.orders} />
         <section className="call"><h2>Questions, or something gets worse</h2><p>{c.phone ? <>Call {c.clinic}: <b>{c.phone}</b></> : <>Contact {c.clinic}.</>}</p></section>

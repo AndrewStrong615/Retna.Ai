@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, DEMO, errText, link, role } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
+import { askBeforeLeaving } from "@/lib/keys";
 import { LanguageChip } from "@/components/Language";
 import { owes, usd } from "@/components/Account";
 
@@ -62,10 +63,12 @@ function ClinicDetails() {
   const [m, setM] = useState<{ text: string; cls: string } | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => void api("/clinic/details").then((x) => { setD(x); setOld(x); }).catch((x) => setM({ text: errText(x), cls: "bad" })), []);
+  const body = Object.fromEntries(DETAILS.map(([k]) => [k, d?.[k]]).filter(([k, v]) => (v ?? "") !== (old[k] ?? "")));      // only what was changed: another administrator may have corrected the rest
+  const unsaved = Object.keys(body).length > 0;
+  useEffect(() => askBeforeLeaving(() => unsaved ? "The clinic's details are not saved yet. Leave without saving them?" : "") as () => void, [unsaved]);
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setM(null);
-    const body = Object.fromEntries(DETAILS.map(([k]) => [k, d[k]]).filter(([k, v]) => v !== old[k]));      // only what was changed: another administrator may have corrected the rest
-    if (!Object.keys(body).length) return setM({ text: "Nothing was changed.", cls: "ok" });
+    if (!unsaved) return setM({ text: "Nothing was changed.", cls: "ok" });
     setBusy(true);
     try { const x = await api("/clinic/details", { method: "PATCH", body }); setD(x); setOld(x); setM({ text: "Saved.", cls: "ok" }); } catch (x) { setM({ text: errText(x), cls: "bad" }); }
     setBusy(false);
@@ -74,7 +77,7 @@ function ClinicDetails() {
     <form className="box" data-testid="clinic-details" onSubmit={save} style={{ marginTop: 24, maxWidth: 560, display: "grid", gap: 8 }}>
       <h2>Your clinic</h2>
       <p className="muted sm" style={{ margin: 0 }}>Printed on the page patients take home and on letters. The name and address also go on insurance claims: write them as the insurers have them on file.</p>
-      {d && <>{DETAILS.map(([k, label, max]) => <label key={k}>{label}<input required maxLength={max} value={d[k] ?? ""} onChange={(e) => { setM(null); setD({ ...d, [k]: e.target.value }); }} /></label>)}
+      {d && <>{DETAILS.map(([k, label, max]) => <label key={k}>{label}<input required={!!old[k]} maxLength={max} value={d[k] ?? ""} onChange={(e) => { setM(null); setD({ ...d, [k]: e.target.value }); }} /></label>)}
         <div><button className="primary mini" disabled={busy}>Save clinic</button></div></>}
       <Msg m={m} />
     </form>

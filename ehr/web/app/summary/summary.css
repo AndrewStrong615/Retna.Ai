@@ -11,6 +11,7 @@
 .paperonly { display: none; } .noprint h1 { overflow-wrap: anywhere; }
 .summaryacts { margin: 14px 0 6px; gap: 12px; align-items: center; } .noprint .callout { margin-top: 14px; } .callout ul { margin: 6px 0 0; padding-left: 20px; }
 @media (max-width: 620px) { .summary { padding: 20px 16px; } .summary header { flex-wrap: wrap; } }
+@media screen and (max-width: 620px) { .summary thead { display: none; } .summary tr { display: block; padding: 7px 0; border-bottom: 1px solid #bbb; } .summary td, .summary td:first-child { display: block; max-width: none; padding: 0; border: 0; } }
 @media print {
   @page { margin: 13mm 15mm; }
   .side, .topbar, .noprint, .summary:not(.ready) { display: none !important; } .paperonly:has(+ .summary:not(.ready)) { display: block; }
