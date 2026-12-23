@@ -28,14 +28,14 @@ TWO = {k for k in KNOWN if " " in k}
 
 _TOKEN = re.compile(r"[a-z][a-z'\u2019-]*|\d+|[,:;()/.?]", I)
 _FILL = set("""to of from after with the any some a an her his my your both oral topical eye medicine medicines medication medications meds med drug drugs drop drops antibiotic
-    antibiotics tape dye products product and or also like such as , : / ( ) include includes including due namely especially are is reaction reactions hives rash anaphylaxis swelling itching severe mild
+    antibiotics tape dye products product and or also like such as , : / ( ) include includes including due list namely especially are is reaction reactions hives rash anaphylaxis swelling itching severe mild
     bad just only which cause causes gives certain other all kinds pills shots""".split())
-_YES = set("yes yeah yep yup yah correct right mm-hmm uh-huh sure definitely i am do she he is does have has it's that's um uh well , . oh just only to".split())
+_YES = set("think maybe yes yeah yep yup yah correct right mm-hmm uh-huh sure definitely i am do she he is does have has it's that's um uh well , . oh just only to".split())
 _BETWEEN = {",", "and", "/", "(", ";"}
 _REACT = {"hives", "rash", "anaphylaxis", "anaphylactic", "swelling", "swell", "swells", "breathing", "breathe", "throat", "welts", "swelled", "swollen", "blister", "blisters", "stevens-johnson", "sjs"}
 PERSON = r"(?:she|he|i|they|patient|pt|who|you)"
 
-ALLERGY = re.compile(r"\b(?:allerg(?:y|ies|ic)|intoleran(?:t|ce)|(?<!corneal )(?<!contrast )(?<!light )sensitivity|anaphylactic|nkda)\b|\breact(?:s|ed) (?:badly |severely )?(?=to\b)|\b(?:sjs|stevens[- ]johnson(?: syndrome)?)(?= (?:to|from|with|after)\b)"
+ALLERGY = re.compile(r"\b(?:allerg(?:y|ies|ic)|intoleran(?:t|ce)|(?<!corneal )(?<!contrast )(?<!light )sensitivity|anaphylactic|nkda)\b|(?<!good )(?<!great )(?<!excellent )(?<!normal )\breaction(?= to\b)|\breact(?:s|ed) (?:badly |severely )?(?=to\b)|\b(?:sjs|stevens[- ]johnson(?: syndrome)?)(?= (?:to|from|with|after)\b)"
                      rf"|\b{PERSON}(?:'s|'m| is| am| are)? (?:very |really )?sensitive(?= to\b)"
                      r"|\b(?:(?:bad|severe|adverse|terrible|awful|skin|serious|follicular|had a|has a|have a|having a) reactions?|hives|rash|anaphylaxis|broke out|breaks? out)(?= (?:in hives )?(?:to|from|with|after|when|due to)\b)", I)
 _NAMED_REACTION = re.compile(r"\b([a-z][a-z-]{2,30}) ?(?::|\(|-) ?(?:anaphyla\w+|hives|rash|swelling|throat swelling|sjs|stevens)\b", I)
@@ -136,7 +136,11 @@ def _statements(text: str):
                 yield sent, asked[0]
             else:
                 yield sent, spans[i - 1] if i and spans[i - 1].endswith("?") else spans[i - 2] if i > 1 and spans[i - 2].endswith("?") and len(spans[i - 1]) < 25 and _yes(spans[i - 1]) else ""
-        elif i + 1 < len(spans) and _yes(spans[i + 1]) and not NOT.search(sent) and not KIN.search(sent) or any(re.search(r"\byour (?:\w+ )?$", sent[:a], I) for _, a, _ in dx.named(sent)):
+            continue
+        answer = spans[i + 1] if i + 1 < len(spans) else ""
+        # "How is your asthma?" says they have it, unless the answer is no; "Are your angles narrow?" says nothing yet
+        theirs = any(re.search(r"\byour (?:\w+ )?$", sent[:a], I) and not re.search(r"\b(?:slow|low|narrow|closed|failing)\b", sent[a:b], I) for _, a, b in dx.named(sent))
+        if theirs and not re.match(r"\W*(?:no\b|i (?:don'?t|do not|never|didn'?t)\b)", answer, I) or _yes(answer) and not NOT.search(sent) and not KIN.search(sent):
             yield sent, ""
 
 
@@ -153,7 +157,7 @@ def allergies(text: str) -> list[dict]:
         for n in names:
             out.setdefault(n, _quote(words))
 
-    for sent, question in _statements(text):
+    for sent, question in _statements(re.sub(r"-(?=allergic\b)", " ", text, flags=I)):          # "sulfa-allergic"
         if question and ALLERGY.search(question) and not KIN.search(question) and not TREATED.search(question):        # "Any allergies?" "Yeah, sulfa."
             heard(_walk(sent, _YES, True), f"{question} {sent}")
         for m in ALLERGY.finditer(sent):
@@ -166,7 +170,7 @@ def allergies(text: str) -> list[dict]:
             told = sent[max(0, m.start() - 60):]
             if not re.match(r"\s*(?:,|(?:and|or|for|(?:eye )?drops?|pills?)\b)", after):      # "itching from allergies, ketotifen twice a day" is the treatment
                 heard(_walk(after, skip=bool(re.match(r"\s*(?:to\b|:|includ)", after))), told)
-            if re.match(r"allerg(?:y|ies)|sensitivity|intolerance", m[0], I) and not re.match(r"\s*(?:eye )?(?:drops?|pills?)\b", after, I):         # "a sulfa allergy", "penicillin and sulfa allergies"
+            if re.match(r"allerg(?:y|ies)|sensitivity|intolerance", m[0], I) or m[0].lower() == "allergic" and not re.match(r" (?:to|conjunctiv|react|rhin|bleph|derm|response|disease|shiner|eye|kerat|\w*itis)", after, I) and not re.match(r"\s*(?:eye )?(?:drops?|pills?)\b", after, I):         # "a sulfa allergy", "penicillin and sulfa allergies"
                 words = _TOKEN.findall(before[-120:])
                 names, i = [], len(words) - 1
                 if i > 0 and _names(words, i - 1)[1] == 2:                    # "beta blocker allergy"
@@ -214,7 +218,7 @@ SPOKEN = {
 # medical history asthma". Before "history of" stands no "no", else it is the denial itself.
 _STARTS = re.compile(rf";|\b(?:due to|because|secondary to|but|except(?: for)?|other than|apart from|besides|since|however|though|although|positive for|diagnosed with|(?:past )?medical history|pmh|it(?:'s| is)|which includes|and (?:has|had|reports?|uses|takes))\b(?! (?:not|no)\b)|\bhistory of\b|"
                      r"(?<!if )(?<!when )(?<!unless )\b(?:she|he|i|they|patient|pt|you|the patient)(?:'s|'ve)? (?:also |now |already |then |still |both |himself |herself |myself )*(?:reports?|has|is|had|have|does have|do have|am|are|gets?|uses)\b(?! not?\b)", I)
-_DENIES = re.compile(r"\b(?:no|not(?! only)|never|den(?:y|ies|ied|ying)|without|isn'?t|aren'?t|doesn'?t|don'?t|didn'?t|hasn'?t|haven'?t|wasn'?t|cannot|can'?t|ruled out|excluded|negative for|free of|nor|neither|absence of|rather than|instead of|misdiagnosed with|outgr[eo]w\w*)\b", I)
+_DENIES = re.compile(r"\b(?:no|not(?! only)|never|den(?:y|ies|ied|ying)|without|isn'?t|aren'?t|doesn'?t|don'?t|didn'?t|hasn'?t|haven'?t|wasn'?t|cannot|can'?t|ruled out|excluded|neg(?:ative)? for|free of|nor|neither|absence of|rather than|instead of|misdiagnosed with|outgr[eo]w\w*)\b", I)
 # a "no" that is about something else: "no improvement of the ulcer", "not well controlled asthma", "no inhaler for COPD"
 _OTHER_NO = re.compile(r"\b(?:no|not|never|without|isn'?t|hasn'?t|doesn'?t|don'?t)\b (?:[\w-]+ ){0,2}?(?:improve\w*|change|better|well|controlled|heal\w*|resolv\w*|inhalers?|oxygen|o2|hospitali\w+|admi\w+|flares?|exacerbations?|increase\w*|worse\w*|compliant|takes?|taking|use|using|wearing|treatment|meds?|medications?)\b(?! or\b| nor\b|/)", I)
 _ABOUT = re.compile(r"\b(?:if|unless|in case|risks?|watch(?:ing)? for|call(?: us| me)? (?:for|if)|contraindicat\w+|avoid\w*(?: \w+){0,2} (?:in|with|if)|(?:use|using|give|take|taking) (?:it|this|that|them) (?:with|in)|"
@@ -252,7 +256,7 @@ def _not_theirs(sent: str, a: int, b: int) -> bool:
         return True
     before = _WITH_THEM.sub(" ", re.sub(r",\s*(?=who\b)", " ", before))
     start = _begins(before)
-    if re.search(r"\b(?:never (?:been )?(?:told|diagnosed)|outgr[eo]w\w*|thought)\b[^,;]*$", before[:start], I):
+    if re.search(r"\b(?:never (?:been )?(?:told|diagnosed)|outgr[eo]w\w*|thought|doubt)\b[^,;]*$", before[:start], I):
         return True
     parts = [_OTHER_NO.sub(" ", x) for x in re.split("[,:]", before[start:])]
     own = parts[-1]
@@ -291,7 +295,8 @@ def diseases(text: str) -> dict[str, tuple[str, str | None]]:
     last = ""
     for sent, _ in _statements(text):
         everywhere = dx.sides(sent)
-        hers = bool(re.match(r"(?:she|he) also\b", sent, I) and _KIN.search(last))      # "My mother has glaucoma. She also has asthma."
+        # "My mother has glaucoma. She also has asthma.", "My dad passed last month. He had heart failure."
+        hers = bool(re.match(r"(?:she|he) also\b", sent, I) and _KIN.search(last) or re.match(r"(?:she|he)\b", sent, I) and re.match(rf"(?:\w+, )?my (?:\w+ )?{dx.KIN}\b", last, I))
         last = sent
         for group, a, b in dx.named(sent, told=True):
             if group not in SPOKEN and not group.startswith("kidney") or out.get(group, ("", "OD"))[1] is None:      # said before, of either eye

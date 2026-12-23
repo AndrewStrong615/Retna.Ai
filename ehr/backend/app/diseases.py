@@ -9,7 +9,7 @@ _KIDNEY = (r"ckd(?:[1-5][ab]?)?|crf|esrd|esrf|eskd|aki|on hd|hd (?:mwf|tts)|(?<!
            r"(?:chronic |acute |end[- ]stage |diabetic )?(?<!polycystic )(?:kidney|renal) (?:disease|failure|insufficiency|impairment|dysfunction|injury)")
 _CORNEA = r"(?:kerat(?!itis sicca|oconjunctivitis sicca|osis|ometry|oconus)\w+|cornea\w*|conjunctivitis|blepharoconjunctivitis|epithelial|epitheliitis|dendrit\w+|geographic ulcer|ulcer\w*)"
 _HERPES = r"(?:(?<!genital )(?<!oral )(?:herpi?e(?:s|tic|sviral)|hsv))"
-_GAP = r"(?:(?!labial|genital|zoster|iritis|uveitis|rather|instead|negative|no )[^.;\n]){0,40}?"
+_GAP = r"(?:(?!labial|genital|zoster|iritis|uveitis|rather|instead|negative|no |not (?!heal|improv|better|respond)|never |without |denies |doubt)[^.;\n]){0,40}?"
 _GERM = r"(?:fung(?:al|us)|mycotic|fusarium|aspergillus|candida\w*|mycobacteri\w+|acanthamoeba\w*)"
 _BLOCK = r"(?:heart|av|a-v|a\.v\.|atrio-?ventricular|sa|s-a|sino-?atrial) ?-?block|avb"
 # group -> (ICD-10 prefixes, words, words that count only as capitals, does it concern one eye only)
@@ -113,8 +113,8 @@ def named(words: str, told: bool = False) -> list[tuple[str, int, int]]:
 # Only a denial, or a relative, right in front of the disease (or a relative right behind it) says it is not the patient's; every other wording
 # warns ("Never smoker, asthma", "not well controlled asthma", "Mother reports asthma").
 _NO = r"(?:(?:pt|patient|she|he) )?(?:no|not|not (?:yet )?on|denies|negative for|neg for|no known|no evidence of|(?:no |denies |no known )(?:(?:past|personal|prior|family or personal) )?(?:history|h/o|hx)(?: of)?|(?:no )?(?:family|fam) (?:history|h/o|hx)(?: of)?|fhx?(?: of)?|no longer(?: has| have)?)"
-_NOT_THEIRS = re.compile(rf"(?:^|[,;.:(\n])\s*(?:{_NO}|(?:(?:his|her|maternal|paternal) )?{KIN}(?: has| had| with| on)?)\s*:?\s+(?:any |active |known )?(?:\w+(?: \w+)? (?:or|nor) |\w+ ?/ ?)?$|\b(?:without|not|non)[ -]+$", re.I)
-_THEIRS_NOT = re.compile(rf"\W{{1,3}}(?:(?:in|on) )?(?:(?:his|her|the|maternal|paternal) )?(?:family|{KIN})\W*(?:$|[,;.])", re.I)
+_NOT_THEIRS = re.compile(rf"(?:^|[,;.:(\n])\s*(?:{_NO}|(?:(?:his|her|maternal|paternal) )?{KIN}(?: has| had| with| on)?)\s*[:-]?\s+(?:any |active |known )?(?:\w+(?: \w+)? (?:or|nor) |\w+ ?/ ?)?$|\b(?:without|not|non)[ -]+$", re.I)
+_THEIRS_NOT = re.compile(rf"\W{{1,3}}(?:(?:in|on) )?(?:(?:his|her|the|maternal|paternal) )?(?:family(?: history| hx)?|fhx?|{KIN})\W*(?:$|[,;.])", re.I)
 _HAS_IT = re.compile(r"\W+(?:\w+\W+)?(?:attack|flare|exacerbation|symptom|med|inhaler|treatment|episode)", re.I)   # "no asthma attacks lately": the asthma is theirs
 _RULED_OUT = re.compile(r"\W{0,3}(?:was |were |is |has been |have been )?(?:ruled out|excluded(?! from))\b", re.I)
 

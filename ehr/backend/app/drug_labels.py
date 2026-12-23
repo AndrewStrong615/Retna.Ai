@@ -22,10 +22,10 @@ propranolol | inderal | beta blocker | | | propranolol
 carvedilol | coreg | beta blocker | | | carvedilol
 bisoprolol | zebeta | beta blocker | | | bisoprolol
 nadolol | corgard | beta blocker | | | nadolol
-latanoprost | xalatan, xelpros, iyuzeh | latanoprost | prostaglandin | bak | Xalatan
+latanoprost | xalatan, xelpros, iyuzeh | latanoprost | prostaglandin, latanoprost | bak | Xalatan
 latanoprostene, latanoprostene bunod | vyzulta | latanoprost | prostaglandin | bak | Vyzulta
 bimatoprost | lumigan, latisse, durysta | | prostaglandin | bak | Lumigan
-travoprost | travatan, idose | | prostaglandin | | Travatan Z
+travoprost | travatan, idose | | prostaglandin | bak | Travatan Z
 tafluprost | zioptan | | prostaglandin | | Zioptan
 omidenepag | omlonti | | | bak | Omlonti
 brimonidine | alphagan, lumify | | | bak | Alphagan P
@@ -37,7 +37,7 @@ acetazolamide | diamox | sulfa | carbonic tablets | | acetazolamide tablets
 methazolamide | neptazane | sulfa | carbonic tablets | | methazolamide tablets
 netarsudil | rhopressa | | | bak | Rhopressa
 pilocarpine | isopto carpine, pilopine, vuity, qlosi | | miotic | bak | Isopto Carpine
-echothiophate | phospholine | | miotic | | Phospholine Iodide
+echothiophate | phospholine | | miotic, phospholine | | Phospholine Iodide
 aceclidine | vizz | | miotic | | Vizz
 prednisolone, pred, prednisolone acetate, prednisolone phosphate | pred forte, predforte, pred mild, omnipred, econopred, inflamase | corticosteroid | steroid drops | bak, sulfite | Pred Forte
 dexamethasone, dexameth, dex | maxidex, decadron, dextenza, dexycu, ozurdex | corticosteroid | steroid drops | bak | Maxidex
@@ -258,7 +258,7 @@ metronidazole, linezolid, ivermectin, voriconazole, fluconazole, amphotericin, i
 hydroxychloroquine, diphenhydramine, hydroxyzine, diazepam, lorazepam, tramadol, oxycodone, hydrocodone, codeine, mannitol, glycerin, gabapentin, amitriptyline"""
 
 # Words that say this bottle holds no benzalkonium, whatever the usual product does.
-NO_BAK = r"\b(?:pf|preservative free|preservativefree|nonpreserved|non preserved|unpreserved|without preservatives?|ocudose|alphagan|xelpros|iyuzeh|acuvail|omidria|ointment|oint|ung|tablets?|tabs?|capsules?|caps?|pills?|oral|mg(?! ml)|z pac?k|zithromax|levaquin|avelox|toradol|sprix|zyrtec|dextenza|dexycu|ozurdex|durysta|decadron|catapres|qlosi|bactrim|septra)\b"
+NO_BAK = r"\b(?:pf|preservative free|preservativefree|nonpreserved|non preserved|unpreserved|without preservatives?|ocudose|alphagan|xelpros|iyuzeh|acuvail|omidria|ointment|oint|ung|tablets?|tabs?|capsules?|caps?|pills?|oral|mg(?! ml)|z pac?k|zithromax|levaquin|avelox|toradol|sprix|zyrtec|dextenza|dexycu|ozurdex|durysta|decadron|catapres|qlosi|travatan|idose|bactrim|septra)\b"
 
 # Another member of the family is as good as the drug itself ("stop": the labels rule it out or warn of the same reaction) or worth a line ("info").
 #   family: (level, words that mean the whole family)
@@ -323,6 +323,8 @@ RISKS = [
     # US label of cyclopentolate; for atropine, tropicamide and phenylephrine the labels of the UK, Canada or New Zealand
     ("dilating", "narrow angle", "stop", "it can close a narrow angle that has not been treated; labels rule it out", _L + "cyclopentolate.html"),
     ("dilating", "narrow angle, eased", "info", "it can close a narrow angle; this one is noted as treated", _L + "cyclopentolate.html"),
+    ("latanoprost", "infected cornea", "info", "the label says to avoid it while a herpes infection of the cornea is active", _L + "latanoprost.html"),
+    ("phospholine", "narrow angle", "stop", "the label rules it out in most kinds of angle closure: it can close the angle further", _L + "phospholine-iodide.html"),
     ("prostaglandin", "iritis", "info", "the label asks for caution in uveitis or iritis: it can add to the inflammation", "https://pdf.hres.ca/dpd_pm/00036953.PDF"),
     ("miotic", "iritis", "info", "not recommended while the iris is inflamed", _L + "vuity.html"),
     ("tetracycline", "pregnancy", "stop", "it can harm the baby's teeth and bones", _L + "doxycycline.html"),

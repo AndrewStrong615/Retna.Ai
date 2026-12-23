@@ -234,6 +234,9 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
            today: dt.date | None = None) -> list[dict]:
     """meds: drafts from this visit ({"name", "eye", "sig"}). Returns [{id, severity, message, source}]."""
     out = []
+    # an allergy that somebody wrote on the problem list: "Z88.2 Allergy status to sulfonamides", "Sulfa allergy"
+    allergies = [*allergies, *({"allergy_id": p.get("problem_id"), "substance": re.sub(r"\ballergy(?: status)?(?: to)?\b", "", p["description"], flags=re.I).strip(), "listed": True} for p in problems
+                               if p.get("status", "active") == "active" and re.search(r"\ballergy\b", p.get("description") or "", re.I) and not re.search(r"\b(?:no|denies|family)\b", p["description"], re.I))]
     seen: dict[str, int] = {}
     for m in meds:
         name = m.get("name") or ""
@@ -257,7 +260,7 @@ def alerts(allergies: list[dict], problems: list[dict], meds: list[dict], recall
                                   "rules": RULES_VERSION},
                         "message": (f"{name}: allergy to {a['substance']} said today, not on the chart (\u201c{a['said']}\u201d)" if a.get("said") else
                                     f"{name}: documented allergy to {a['substance']}" + (f" ({a['reaction']})" if a.get("reaction") else "")) + (f"; {why}" if why else ""),
-                        "source": f"today's dictation; {RULES_VERSION}" if a.get("said") else f"allergy list, recorded {str(a.get('recorded_at'))[:10]}; {RULES_VERSION}"})
+                        "source": f"today's dictation; {RULES_VERSION}" if a.get("said") else f"problem list; {RULES_VERSION}" if a.get("listed") else f"allergy list, recorded {str(a.get('recorded_at'))[:10]}; {RULES_VERSION}"})
         for p in problems:
             level, why = _disease_risk(m, p, problems)
             if not level or p.get("said") and stopping:

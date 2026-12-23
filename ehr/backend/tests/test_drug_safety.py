@@ -220,3 +220,26 @@ def test_a_drug_whose_disease_warnings_were_not_read_says_so():
     assert ["only" in a["message"] for a in cds.alerts([], asthma, [{"name": "propranolol 40 mg", "eye": "NA", "sig": "BID"}])] == [True]
     assert cds.alerts([], [], [{"name": "propranolol 40 mg", "eye": "NA", "sig": "BID"}]) == [] == cds.on_the_list([], asthma, [{"name": "propranolol 40 mg", "eye": "NA"}])
     assert cds.NOT_COMPARED <= set(cds.DRUGS)
+
+
+@pytest.mark.parametrize("said, drug, want", [
+    ("Cornea clear without herpetic lesions. Iritis.", "Pred Forte", ""), ("Conjunctivitis both eyes, not herpetic.", "Lotemax", ""), ("Punctate keratitis, never had herpes.", "Pred Forte", ""),
+    ("Cornea clear, denies herpes or cold sores. Iritis.", "Pred Forte", ""), ("Keratitis not healing, herpes simplex suspected.", "Pred Forte", "stop"), ("Cornea not healing. Herpetic keratitis.", "Pred Forte", "stop"),
+    ("Doctor: Are your angles narrow?\nPatient: No.", "atropine", ""), ("Doctor: Is your heart rate slow at all?\nPatient: No, it's normal.", "timolol", ""), ("Doctor: Is your heart rate slow?\nPatient: Yes, always.", "timolol", "stop"),
+    ("Doctor: How is your asthma?\nPatient: Fine.", "timolol", "stop"),
+    ("She is penicillin allergic.", "Augmentin 875", "stop"), ("Patient is sulfa-allergic, gets hives.", "Diamox", "stop"), ("PCN allergic.", "amoxicillin", "stop"), ("She is not sulfa allergic.", "Diamox", ""),
+    ("Pataday for allergic conjunctivitis.", "Pataday", ""), ("On Pataday, allergic conjunctivitis both eyes.", "Pataday", ""), ("Continue Pataday allergic conjunctivitis.", "Pataday", ""),
+    ("Doctor: Any allergies?\nPatient: Um, I think sulfa.", "Diamox", "stop"), ("Allergy list: sulfa, latex.", "Diamox", "stop"), ("Reaction to sulfa was hives.", "Diamox", "stop"),
+    ("Patient: My dad passed last month. He had heart failure.", "timolol", ""), ("Neg for asthma, bradycardia, heart block.", "timolol", ""),
+])
+def test_what_the_fourth_reviewer_found(said, drug, want):
+    levels = {a["severity"] for a in said_risks.alerts(EMPTY, said, [{"name": drug, "eye": "OU", "sig": "BID"}])}
+    assert ("stop" if "stop" in levels else "info" if levels else "") == want
+
+
+@pytest.mark.parametrize("code, words, drug, want", [
+    ("", "Heart failure, family history", "timolol", ""), ("", "Father - heart failure", "timolol", ""), ("", "Asthma FHx", "timolol", ""), ("", "HSV keratitis", "latanoprost", "info"), ("", "Narrow angles", "Phospholine Iodide", "stop"),
+    ("Z88.2", "Allergy status to sulfonamides", "Diamox", "stop"), ("Z88.0", "Allergy status to penicillin", "amoxicillin", "stop"), ("", "Sulfa allergy", "Diamox", "stop"), ("", "No sulfa allergy", "Diamox", ""), ("", "Allergic conjunctivitis", "ketotifen", ""),
+])
+def test_problem_lines_the_fourth_reviewer_found(code, words, drug, want):
+    assert level(drug, problem=(code, words)) == want
