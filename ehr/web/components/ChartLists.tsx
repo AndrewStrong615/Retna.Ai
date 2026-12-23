@@ -65,11 +65,11 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
       <input placeholder={b} value={v.b ?? ""} onChange={(e) => setV({ ...v, b: e.target.value })} style={{ flex: 2 }} aria-label={b} />
       {eye && <select value={v.eye ?? "NA"} onChange={(e) => setV({ ...v, eye: e.target.value })} style={{ flex: 1 }} aria-label="Eye">
         {["NA", "OD", "OS", "OU"].map((x) => <option key={x} value={x}>{x === "NA" ? "no eye" : x}</option>)}</select>}
-      <button className="primary" disabled={!v.a || busy} onClick={save}>Save</button>
+      <button className="primary" disabled={!v.a} onClick={save}>Save</button>
     </div>
   );
-  return (
-    <div className="lists" aria-busy={busy}>
+  return (   // one save at a time, and nothing can be typed into a form that is being saved
+    <fieldset className="lists" disabled={busy} aria-busy={busy} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       {err && <p className="bad">{err}</p>}
       <section>
         {head("allergies", "Allergies")}
@@ -98,6 +98,6 @@ export function ChartLists({ pid, lists, onChange, edit = true, canStop = true, 
             {p.status !== "active" && <span className="src"> · {({ resolved: "resolved", mistake: "entered by mistake", replaced: "replaced" } as Record<string, string>)[p.status]}{p.ended_at ? ` ${day(p.ended_at)}: ${p.ended_reason}` : ""}</span>}
             {edit && canStop && p.status === "active" && <><button className="link" onClick={() => end(p, "resolved")}>Resolved</button><button className="link" onClick={() => end(p, "mistake")}>Entered by mistake</button></>}</div>)}
       </section>}
-    </div>
+    </fieldset>
   );
 }

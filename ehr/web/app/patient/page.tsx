@@ -7,7 +7,7 @@ import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { Account } from "@/components/Account";
 import { ChartAccess } from "@/components/ChartAccess";
 import { ChartLists, saidNone } from "@/components/ChartLists";
-import { DoctorChart, ScanName, ScanState } from "@/components/DoctorChart";
+import { deskWork, DoctorChart, ScanName, ScanState } from "@/components/DoctorChart";
 import { ImagingPanel } from "@/components/Imaging";
 import { TreatmentsBox } from "@/components/Treatments";
 import { LanguageChip, LanguageFields } from "@/components/Language";
@@ -56,7 +56,7 @@ export default function Chart() {
   const iop = measured.map((x: any) => ({ ...x, od: num(x.iop_od), os: num(x.iop_os) })).filter((x: any) => x.od != null || x.os != null);
   const vision = measured.filter((x: any) => F0.slice(2).some((k) => x[k] != null)).reverse();
   const age = p.dob ? Math.floor((Date.now() - new Date(p.dob).getTime()) / 3.15576e10) : null;
-  const open = p.tasks.filter((t: any) => t.status === "open" && (role() !== "provider" || t.role === "biller"));
+  const open = p.tasks.filter((t: any) => t.status === "open" && (role() !== "provider" || deskWork(t)));
   const asked = p.tasks.filter((t: any) => t.status !== "open" && t.resolution && ["order", "referral", "rx", "clinical"].includes(t.kind));
   const ins = p.eligibility?.[0];
   const points = (k: "od" | "os") => iop.map((x: any, i: number) => ({ i, v: x[k] })).filter((q: any) => q.v != null)

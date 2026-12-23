@@ -15,6 +15,8 @@ import { EYE } from "./Shell";
 import "./encounter/encounter.css";
 
 const NUMBERS: [string, string][] = [["va_sc", "Vision sc"], ["va_cc", "Vision cc"], ["iop", "Pressure"]];
+// money is not the physician's: these stand in the last fold (app/patient/page.tsx), everything else that is open with the medical story
+export const deskWork = (t: any) => t.role === "biller" || t.kind === "insurance";
 export const ScanName = ({ i }: { i: any }) => <><a href={link(`/imaging?id=${i.study_id}`)}>{KINDS[i.kind] ?? i.kind}</a> {EYE(i.eye === "unknown" ? "eye unknown" : i.eye)}{i.kind === "outside_report" && i.description ? ` ${i.description}` : ""}</>;
 const unread = (i: any) => !i.read_outdated_at && !i.interpretation && !i.no_images_reason && !i.no_images_left;
 export const ScanState = ({ i }: { i: any }) => i.read_outdated_at ? <span className="chip bad">read out of date: re-review needed</span>
@@ -22,7 +24,7 @@ export const ScanState = ({ i }: { i: any }) => i.read_outdated_at ? <span class
     : i.no_images_reason ? <span className="chip">no images left: closed without a read</span> : i.no_images_left ? <span className="chip">no images left, never read</span> : <span className="chip warn">not read</span>;
 // what nobody has read stands on one line with one mark, every other scan on its own with its read
 // `taken`: the scan's own day where it is not the day of its row (an old scan brought along is not today's finding)
-const Scans = ({ list, taken }: { list: any[]; taken?: (i: any) => string | false }) => { const open = list.filter(unread), name = (i: any) => { const d = taken?.(i); return <><ScanName i={i} />{d && <b> taken {dateWords(d)}</b>}</>; }; return <>
+const Scans = ({ list, taken }: { list: any[]; taken?: (i: any) => string | false }) => { const open = list.filter(unread), name = (i: any) => { const d = taken?.(i); return <><ScanName i={i} />{d ? <b> taken {dateWords(d)}</b> : !i.study_at && !i.study_local && i.kind !== "outside_report" && <span className="muted"> date not recorded</span>}</>; }; return <>
   {list.filter((i) => !unread(i)).map((i) => <div key={i.study_id}>{name(i)} <ScanState i={i} /></div>)}
   {open.length > 0 && <div>{open.map((i, n) => <span key={i.study_id}>{n > 0 && ", "}{name(i)}</span>)} <ScanState i={open[0]} /></div>}</>; };
 
@@ -30,7 +32,7 @@ const Scans = ({ list, taken }: { list: any[]; taken?: (i: any) => string | fals
 function Editable({ name, children }: { name: string; children: (edit: boolean) => React.ReactNode }) {
   const [on, setOn] = useState(false), box = useRef<HTMLDivElement>(null), typed = useRef(false);
   const done = () => {
-    if (box.current!.querySelector("[aria-busy=true]")) return;   // a save is on its way: closing now would hide that it failed
+    if (box.current!.querySelector("[aria-busy=true]")) { if (confirm("Still being saved: it is not known yet whether that worked. Close it anyway?")) setOn(false); return; }   // closed, a failure would not be seen
     if (!typed.current || ![...box.current!.querySelectorAll("input")].some((i) => i.value.trim()) || confirm("What you typed here is not saved. Close it anyway?")) setOn(false);
   };
   return <div className="editable" ref={box} onInput={() => { typed.current = true; }}>
@@ -46,7 +48,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
     return n ? [{ ...n.content.findings, encounter_id: e.encounter_id, date_of_service: String(e.date_of_service).slice(0, 10), at: e.signed_at ?? n.created_at, amendments: amendments(e.encounter_id), amended: amendments(e.encounter_id).length > 0 }] : []; })
     .sort((a: any, b: any) => b.date_of_service.localeCompare(a.date_of_service) || String(b.at).localeCompare(String(a.at)));
   const last = signed[0], measured = signed.filter((v) => NUMBERS.some(([k]) => v[k + "_od"] != null || v[k + "_os"] != null)), now = measured[0];
-  const tasks = p.tasks.filter((t: any) => t.status === "open" && t.role !== "biller"), due = p.recalls.filter((r: any) => ["due", "scheduled"].includes(r.status));
+  const tasks = p.tasks.filter((t: any) => t.status === "open" && !deskWork(t)), due = p.recalls.filter((r: any) => ["due", "scheduled"].includes(r.status));
 
   const ids = new Set(p.encounters.map((e: any) => e.encounter_id)), alone = (x: any) => !ids.has(x.encounter_id);
   const scanDay = (i: any) => (i.study_at ? dayOf(i.study_at) : String(i.study_local ?? dayOf(i.created_at)).slice(0, 10));
@@ -57,7 +59,7 @@ export function DoctorChart({ p, id, load, top, children }: { p: any; id: string
   const rows: { at: string; key: string; body: React.ReactNode; href?: string; say?: string }[] = [
     ...visits.map((e: any) => { const v = signed.find((x) => x.encounter_id === e.encounter_id), same = !!v?.assessment_text && v.assessment_text === above; if (v?.assessment_text) above = v.assessment_text;
       return { at: String(e.date_of_service).slice(0, 10), key: e.encounter_id, href: link(`/visit?id=${e.encounter_id}`), say: `Visit of ${dateWords(String(e.date_of_service).slice(0, 10))}: ${v?.assessment_text ?? e.chief_complaint ?? e.status}`, body: <>
-        <div>{same ? <span className="muted">{v!.assessment_text}</span> : v?.assessment_text ? <b>{v.assessment_text}</b> : <>{e.chief_complaint ?? "Visit"}</>}{!["signed", "billed"].includes(e.status) && <> <span className="pill">{e.status}</span></>}</div>
+        <div>{same ? <span className="muted">{v!.assessment_text}</span> : v?.assessment_text ? <b>{v.assessment_text}</b> : <>{e.chief_complaint ?? "Visit"}</>}{!["signed", "billed"].includes(e.status) && <> <span className="pill">{p.appointments.some((a: any) => a.encounter_id === e.encounter_id && a.status === "left") ? "patient left" : e.status}</span></>}</div>
         {v?.amendments.map((a: any) => <div key={a.at}><b>Amended {dateWords(a.at)}:</b> {a.text}</div>)}
         <DoneAt rows={given} encounterId={e.encounter_id} />
         <Scans list={p.imaging.filter((i: any) => i.encounter_id === e.encounter_id)} taken={(i) => scanDay(i) !== String(e.date_of_service).slice(0, 10) && scanDay(i)} />

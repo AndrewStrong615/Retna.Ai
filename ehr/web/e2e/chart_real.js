@@ -172,14 +172,16 @@ async function confirmAll(p) {
   check(await chart.locator('.lists input').first().inputValue() === 'late', 'an entry half typed is not thrown away without asking');
   // a save that is slow and then fails: Done waits for it, and the error is seen
   await doc.route('**/api/patients/*/allergies', async (r) => { await sleep(700); await r.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"not saved"}' }); });
-  await chart.locator('.lists button', { hasText: /^Save$/ }).click(); await shut.click();
+  await chart.locator('.lists button', { hasText: /^Save$/ }).click();
+  const said = []; doc.once('dialog', (d) => { said.push(d.message()); d.dismiss(); }); await shut.click();
+  check(/Still being saved/.test(said.join()) && await chart.locator('.lists input').first().isDisabled(), 'Done while it is being saved says so, and nothing can be typed into it meanwhile');
   await chart.locator('.lists .bad').filter({ hasNotText: /allerg/i }).first().waitFor(); check(await chart.locator('.lists input').first().inputValue() === 'late', 'a failed save is seen and the words are still there'); await doc.unroute('**/api/patients/*/allergies');
   doc.once('dialog', (d) => d.accept()); await shut.click(); await pencil.click();
   await chart.getByRole('button', { name: 'Edit treatments' }).click(); await chart.locator('button', { hasText: 'Add an earlier one' }).click(); await chart.getByRole('button', { name: 'Done editing treatments' }).click();
   check(await chart.getByRole('button', { name: 'Edit treatments' }).count() === 1, 'nothing typed: nothing asked');
   const cataract = doc.locator('.lists .item', { hasText: 'H25.12' }); doc.once('dialog', (d) => d.accept('cataract removed elsewhere'));
   await cataract.locator('button', { hasText: 'Resolved' }).click(); await doc.locator('.lists .item.struck', { hasText: 'cataract removed elsewhere' }).waitFor();
-  await shut.click(); check(!/removed elsewhere/.test(await chart.innerText()) && await chart.locator('summary', { hasText: /1 ended/ }).count() === 1 && /Stopped: .*brimonidine/.test(await chart.innerText()), 'read again: what has ended is folded, not gone, and a stopped drug keeps its name');
+  await shut.click(); check(!/removed elsewhere/.test(await chart.innerText()) && await chart.locator('summary', { hasText: /1 ended/ }).count() === 1 && (await chart.innerText()).match(/Stopped: (.*)/)[1].split(/, | · /).sort().join() === '1 changed,brimonidine OU,latanoprost OD,latanoprost OU,timolol 0.5% OU', 'read again: what has ended is folded, not gone, and a stopped drug keeps its name and eye, one that was only changed is not called stopped');
   await doc.setViewportSize({ width: 390, height: 844 }); check(await doc.evaluate(() => document.documentElement.scrollWidth) <= 390, 'a phone shows the whole width'); await doc.setViewportSize({ width: 1440, height: 900 });
   if (process.env.E2E_SHOTS) await doc.screenshot({ path: process.env.E2E_SHOTS + '/chart_page.png', fullPage: true });
   const E7 = await visit('Lens OS clear. Assessment: dry eye OU. Plan: Return 1 year.');
