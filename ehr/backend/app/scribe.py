@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, said_findings, scribe_review
+from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, said_findings, scribe_review, spoken_headings
 
 PROMPT_VERSION = "scribe-prompt 2026-12-22.1"   # stored with every draft; bump when PROMPT changes
 
@@ -350,6 +350,7 @@ def structure(text: str, baseline: dict) -> ScribeResult:
     result = _claude(text, baseline) if provider() == "anthropic" else _mock(text)
     said_findings.fill(result, text, Evidence)    # "cornea clear both eyes" that the provider left out
     normal_exam.fill(result, text, Evidence)      # "exam normal except ...": the same for every provider
+    spoken_headings.fill(result, text)            # "..., assessment, dry eye": an empty assessment or plan, from behind its own heading
     return result
 
 
@@ -489,6 +490,8 @@ def _mock(text):
                 code = codes[side or "NA"]
                 if all(d.code != code for d in dx):
                     dx.append(Diagnosis(code=code, description=desc, eye=side or "NA"))
+    if "assessment_text" in exam:      # all of it: "Assessment: dry AMD. Stable." lost its second sentence
+        exam["assessment_text"] = spoken_headings.read(text, [e.quote for e in ev]).get("assessment_text") or exam["assessment_text"]
     elements = sum(1 for k in exam if k[:-3] in EXAM)
     visit = "92014" if elements >= 6 else "92012"
     return ScribeResult(findings=Exam(**exam), billing=Billing(
