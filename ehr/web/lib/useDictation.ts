@@ -41,6 +41,7 @@ export function useDictation(onCommit: (text: string) => void) {
   const [clips, setClips] = useState<Record<string, Float32Array>>({});   // the sound of passages without words, by their mark; in memory only
   const [kept, setKept] = useState<Set<string>>(new Set());   // "leave as it is": open.ts placeKey
   const leave = useRef(kept); leave.current = kept;
+  const [noisy, setNoisy] = useState(false), still = useRef(0);   // a loud room in which no voice stands out: nothing is written, so the page says it
   const [wrote, setWrote] = useState<Wrote[]>([]);
   const shown = useRef("");                               // the grey text on the screen
   const look = useRef<{ id: number; end: number; ms: number; at: number; text?: string; doubt?: boolean } | null>(null);   // the last preview: up to which frame, and its answer
@@ -177,8 +178,10 @@ export function useDictation(onCommit: (text: string) => void) {
   const tick = () => {
     const lv = loud.current, limit = speechLevel(room.current), faint = faintLevel(room.current);
     if (lv.length > 2 * FPS && nobody(lv, limit, faint, 0.25)) {   // nobody has spoken yet: keep only the last second
-      const all = flatten(), keep = all.slice((lv.length - FPS) * FRAME); segment.current = [keep]; loud.current = levels(keep); look.current = null; return;
+      const all = flatten(), keep = all.slice((lv.length - FPS) * FRAME); segment.current = [keep]; loud.current = levels(keep); look.current = null;
+      const last = room.current.slice(-5 * FPS).sort((a, b) => a - b); still.current += lv.length / FPS - 1; setNoisy(still.current > 8 && last[last.length >> 1] > 0.012); return;
     }
+    if (spoken(lv, limit) >= 0.3) { still.current = 0; setNoisy(false); }
     const cut = cutNow(lv, limit, faint), at = look.current?.end ?? 0;
     if (cut) send(true, at >= 7 * FPS && pauseAt(lv, faint, at) >= 0.2 ? at : cut);   // rather at the pause up to which the words are already there
     else send(false);
@@ -207,6 +210,7 @@ export function useDictation(onCommit: (text: string) => void) {
   }, [getWorker]);
 
   function stopAudio() {
+    still.current = 0; setNoisy(false);
     if (timer.current) clearInterval(timer.current);
     timer.current = null;
     audio.current?.node.disconnect();
@@ -229,5 +233,5 @@ export function useDictation(onCommit: (text: string) => void) {
   /** What still needs a decision in `text` from the place `from` on, before a note is made of it. */
   const asks = (text: string, from = 0) => questions(text, chart.current, kept).filter((q) => q.end > from);
   const keep = (place: string, undone?: Wrote) => { setKept((k) => new Set(k).add(place)); if (undone) setWrote((w) => w.filter((x) => x !== undone)); };
-  return { status, progress, partial, error, pending, clips, wrote, tell, asks, keep, start: () => (setError(""), start()), stop };
+  return { status, progress, partial, error, noisy, pending, clips, wrote, tell, asks, keep, start: () => (setError(""), start()), stop };
 }

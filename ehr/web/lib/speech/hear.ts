@@ -13,8 +13,8 @@ export type Heard = { text: string; lost: Lost[]; doubt: boolean };         // d
 const FAINT = 2.2, EMPTY = 0.7;
 // At most this often is one piece given to the model: a slow tablet must not wait a minute for the last words.
 const TRIES = 8;
-// Seconds of speech that one written word, or one comma or full stop, may stand for. Measured on good pieces: at most 0.85 and 0.3; a dropped "Recheck in two days." left 0.8 on the full stop.
-const WORD = { doubt: 1.1, lost: 1.3 }, STOP = { doubt: 0.45, lost: 0.7 };   // in doubt it is heard again; lost = the physician is told
+// Seconds of speech that one written word, or one comma or full stop, may stand for. Measured on good pieces: at most 0.9 and 0.48; a dropped "Recheck in two days." left 0.8 on the full stop.
+const WORD = { doubt: 1.05, lost: 1.2 }, STOP = { doubt: 0.45, lost: 0.6 };   // in doubt it is heard again; lost = the physician is told
 
 // What the model writes for a cough, a door or silence: never a finding.
 const NOISE = /^(?:you|bye|sighs?|coughs?|thanks?(?: you)?(?: very much| so much| for watching)?|(?:please )?subscribe|okay|oh|hmm*|uh|um)[.!]?$/i;

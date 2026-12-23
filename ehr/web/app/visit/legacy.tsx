@@ -560,6 +560,7 @@ export default function Visit() {
               <textarea ref={tx} readOnly={!!recordingOf(note)} value={transcript} onChange={(e) => { if (!listening) tm.current.manual++; setTranscript(e.target.value); }} aria-label="Dictation"
                 placeholder="Speak naturally, e.g. Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
               {more && !busy && <div className="alert warn" role="status" data-testid="more">{changedSince(transcript, made) ? <><b>The dictation was changed after this note was made{reworded(transcript, made) ? ":" : "."}</b>{reworded(transcript, made) && ` “${reworded(transcript, made)}”`}</> : <><b>Not in this note yet:</b> “{more}”</>} {recordingOf(note) ? "This note was made from the recorded conversation: write into it what belongs there, then" : "Press Re-structure to make the note again, or"} <button className="link" onClick={() => setTranscript(made)} data-testid="more-out">{changedSince(transcript, made) ? "keep the note as it is" : "leave these words out"}</button></div>}
+              {!useBrowser && whisper.noisy && <p className="bad" role="status">Only noise is heard, no voice. If you are speaking, come closer to the microphone.</p>}
               {dict.partial && <p className="partial">{dict.partial}</p>}
               {!recordingOf(note) && <Heard dict={whisper} text={transcript} from={from} setText={setTranscript} box={() => tx.current} off={!!busy} />}
               {busy && <p className="muted">{busy}</p>}

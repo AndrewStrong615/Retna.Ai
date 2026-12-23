@@ -3,7 +3,8 @@
 //  1. speech without words: a mark in the text and a question; no note is made before it is answered (also when "make the note" was pressed while speaking);
 //  2. a misheard drug that is on this patient's chart is written, with what was heard and a way back; 3. any other one is asked about, never written;
 //  4. an engine that dies, never loads or never answers keeps the words that were already on the screen and marks every place without words; 5. typed words are not
-//  touched; 6. "Put back" changes the place that was written, not the same name dictated elsewhere; 7. "Try again" is no way past an open question.
+//  touched; 6. "Put back" changes the place that was written, not the same name dictated elsewhere; 7. "Try again" is no way past an open question;
+//  8. a very loud room: the page says that no voice is heard.
 // Synthetic patient only. Run: NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1|0 E2E_REBUILD=1 E2E_SCRIPTS=speech_questions_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -105,6 +106,12 @@ async function apiLogin(seeded) {
     check(Date.now() - t0 < 8000 && await page.getByText('does not answer').count() > 0 && await ask.count() > 1 && await make.isDisabled(), 'an engine that never answers is noticed while the physician keeps speaking; every piece is marked: ' + await ask.count());
     while (await ask.count()) await ask.first().locator('button:has-text("Nothing missing")').click();
     check(await box.inputValue() === 'Lens clear both eyes.', 'all answered');
+
+    // ---- 8. a room so loud that no voice stands out: the page says it instead of writing nothing without a word
+    await speak(); const loudRoom = page.getByText('Only noise is heard, no voice'); check(await loudRoom.count() === 0, 'nothing is said about noise at first');
+    for (let i = 0; i < 30 && !await loudRoom.count(); i++) { await page.evaluate(() => { for (let k = 0; k < 30; k++) window.__node.onaudioprocess({ inputBuffer: { getChannelData: () => Float32Array.from({ length: 1600 }, (_, j) => 0.05 * Math.sin(j * 0.3)) } }); }); await page.waitForTimeout(350); }
+    check(await loudRoom.count() === 1, 'a very loud room: the page says that no voice is heard'); await mic.click(); await page.waitForTimeout(200); check(await loudRoom.count() === 0, 'and stops saying so with the microphone off');
+    while (await ask.count()) await ask.first().locator('button:has-text("Nothing missing")').click();
 
     // ---- 1b. "make the note" pressed while speaking: a question that comes with the last words stops it
     await box.fill('Lens clear both eyes. Macula flat both eyes. Assessment: healthy eyes. Plan: return in one year.'); await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await page.waitForTimeout(400); await make.click(); await page.waitForTimeout(200);

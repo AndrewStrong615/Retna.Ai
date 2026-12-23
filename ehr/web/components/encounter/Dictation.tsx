@@ -63,6 +63,7 @@ export function Dictation({ w, dict, phase, onStop, onStart, onFinish, onSkip, r
       <label htmlFor="tx" className="sr">Dictation text</label>
       <textarea id="tx" ref={box} className="tx" value={w.transcript} readOnly={w.fromRecording} disabled={busy || signing} onChange={(e) => w.setText(e.target.value)}
         placeholder="Speak or type, for example: Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
+      {dict.noisy && <p className="bad" role="status">Only noise is heard, no voice. If you are speaking, come closer to the microphone.</p>}
       {dict.partial && <p className="partial" aria-live="off">{dict.partial}</p>}
       {!w.fromRecording && <Heard dict={dict} text={w.transcript} from={from} setText={w.setText} box={() => box.current} off={busy || signing} />}
       {!compact && <p className="muted small">Audio stays on this device. Names and dates are removed before the note is made.</p>}
