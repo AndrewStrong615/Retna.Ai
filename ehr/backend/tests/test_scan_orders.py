@@ -218,7 +218,17 @@ def test_which_orders_wait_for_the_next_visit(title, yes):
     (None, "Come in if not better in 1 week. Annual exam in 1 year.", [7, 365]),
     (None, "Call if worse in 6 months return for dilated exam", [180]),
     (None, "If worse in 1 week return, otherwise 3 months", [7]),
-    ("2 days", "Refer to cornea if not better in two days.", [2])])
+    ("2 days", "Refer to cornea if not better in two days.", [2]),
+    # the patient is seen here before anybody refers them
+    ("Recheck and refer to retina if not improved in 6 weeks.", "Return in 1 week. Recheck and refer to retina if not improved in 6 weeks.", [42]),
+    (None, "Return tomorrow for pressure check. I will see him again and refer to glaucoma if not better in 2 weeks.", [1, 14]),
+    (None, "Return tomorrow. Repeat the OCT here and refer to retina if not improved in 4 weeks.", [1, 28]),
+    (None, "Return tomorrow. Refer to retina and repeat the OCT if not improved in 4 weeks.", [1, 28]),
+    (None, "Return tomorrow. Do not refer if not better in 2 weeks.", [1, 14]),
+    # an interval that is no visit does not stand in for one
+    (None, "Refer to cornea if not better in 2 weeks. Out of work for 2 days.", [14]),
+    (None, "Refer to cornea if not better in 2 weeks. Symptoms began 2 days ago.", [14]),
+    (None, "Refer to cornea if not better in 2 weeks. Moxifloxacin four times a day for 1 week.", [14])])
 def test_a_condition_books_no_visit(follow_up, plan, days):
     assert return_days(follow_up, plan) == days
 
@@ -256,7 +266,19 @@ def test_one_late_scan_does_not_close_two_orders_for_two_times(env, h):
     assert (now(env, t)["status"], now(env, t2)["status"]) == ("done", "open")
 
 
+def test_an_absurd_time_never_stops_an_upload(env, h):
+    pid, _, t, _ = ordered(env, h, title="Visual field in 20000 years")
+    scan(env, h, pid)
+    assert now(env, t)["status"] == "open"
+
+
 def test_signing_and_an_upload_lock_orders_in_one_order():
-    titles = ["OCT macula OU", "hvf", "Visual field.", "HVF", "visual field"]
-    keys = [scan_orders.lock_key(t) for t in titles]
-    assert keys[1] == keys[3] and keys[2] == keys[4] and sorted(set(keys)) == ["hvf", "oct macula ou", "visual field"]
+    assert scan_orders.lock_key("Visual field.", "OD") == scan_orders.lock_key("visual field", "OD") < scan_orders.lock_key("visual field", "OS")
+    assert scan_orders.lock_key("hvf", None) < scan_orders.lock_key("HVF", "OD")
+
+
+def test_a_scan_from_before_a_late_signature_does_not_close_the_order(env, h):
+    pid, eid, t, _ = ordered(env, h, title="Visual field", ago=3)
+    owner_rows(env, "UPDATE tasks SET created_at = now() WHERE task_id = %s RETURNING 1", t["task_id"])      # signed today
+    scan(env, h, pid, study_at=(dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1)).isoformat())
+    assert now(env, t)["status"] == "open"

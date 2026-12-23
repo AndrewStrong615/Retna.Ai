@@ -96,10 +96,11 @@ _ELSEWHERE = re.compile(r"\b(?:blood pressure|surgery appointment|(?:family|prim
 _NOT_FROM_TODAY = re.compile(r"\s*(?:after|post(?!-?op)|before|prior|since|following|history|supply|old|of\b|or (?!so\b|sooner\b|earlier\b))", re.IGNORECASE)
 _WANTED = re.compile(r"\b(?:in|at|within|schedule|book|arrange|needs?|wants?|every)(?: (?:a|an|her|his|the|you|for))*\s*$", re.IGNORECASE)
 _IF = re.compile(r"\b(?:if|unless|sooner|in case|might|may|could)\b", re.IGNORECASE)
-# "Refer to cornea if not better in two days.": the whole clause sends the patient elsewhere, and the day belongs to its condition. Not "if edema persists
-# in 4 weeks, inject again": that happens here, at a visit.
-_REFER_IF = re.compile(r"\b(?:refer|call)\b(?: (?!if\b|return|come|back|see|follow|rtc|f/?u|re-?check|visit|appointment)[\w'-]+){0,8}? if(?: (?:it|this|she|he|they|the|her|his|eye|pain|redness|is|are|still))*"
-                       r" (?:(?:not?|\w+n't|does not|has not|is not)(?: any)? (?:better|improv\w*|resolv\w*|clear\w*|heal\w*)|worse|worsens|persists) (?:in|within|after|by) (" + _N_UNIT + r")(?=\s*(?:[.;\n]|$))", re.IGNORECASE)
+# "Refer to cornea if not better in two days.": a whole sentence that sends the patient elsewhere, and the day belongs to its condition. It must open with
+# "refer to ..." or "call": "recheck and refer to retina if not improved in 6 weeks" and "if edema persists in 4 weeks, inject again" happen here, at a visit.
+_REFER_IF = re.compile(r"(?:\A|(?<=[.;\n]))\s*(?:refer(?: (?:him|her|them|the patient|patient|pt))? to(?: (?!(?:if|and|or|then|while|for|with|here|after)\b)[\w'-]+){1,4}|call(?: (?:me|us|the (?:office|clinic)))?)"
+                       r" if(?: (?:it|this|she|he|they|the|her|his|eye|pain|redness|is|are|still))*"
+                       r" (?:(?:not?|\w+n't|does not|has not|is not)(?: any)? (?:better|improv\w*|resolv\w*|clear\w*|heal\w*)|worse|worsens|persists) (?:in|within|after|by) (" + _N_UNIT + r")(?=\s*(?:[.;\n]|\Z))", re.IGNORECASE)
 _PER = {"d": 1, "w": 7, "m": 30, "y": 365}
 
 
@@ -178,9 +179,10 @@ def return_days(follow_up: str | None, plan: str | None) -> list[int]:
     costs a call, a lost one the patient)."""
     follow_up, plan = (settled(x) if x else x for x in (follow_up, plan))
     if given := [_days(m[1]) for x in (follow_up, plan) for m in _REFER_IF.finditer(x or "")]:
-        without = _booked(*(_REFER_IF.sub(" ", x) if x else x for x in (follow_up, plan)))
-        if without and without[0] <= min(given):
-            return without
+        f, p = (_REFER_IF.sub(" ", x or "") for x in (follow_up, plan))
+        # by then the patient is seen here: a visit named as one, not "drops for 1 week" or "symptoms began 2 days ago"
+        if next_day_return(f"{f}\n{p}", dt.date.min) or min([*named_visits(f, field=True), *named_visits(p)], default=10**6) <= min(given):
+            return _booked(f, p)
     return _booked(follow_up, plan)
 
 

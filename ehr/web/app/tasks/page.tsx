@@ -102,7 +102,7 @@ export default function Tasks() {
           <div key={of[0].patient_id} className="li"><div style={{ flex: 1, minWidth: 0 }}>{sameWords(of).map(([t, ...more], i) => (
             <div key={t.task_id ?? t.recall_id} style={i ? { marginTop: 8 } : undefined}><b>{t.title}</b> {EYE(t.eye, t.title)} {t.urgent && <span className="pill bad">urgent</span>}
               <div className="m" style={{ whiteSpace: "pre-line" }}>{i === 0 && <><a className="nmlink" style={{ fontWeight: 500 }} href={link(`/patient?id=${t.patient_id}`)}>{t.last_name}, {t.first_name}</a> <LanguageChip p={t} /> · </>}
-                {t.role === "frontdesk" ? "front desk" : t.role} · {[t, ...more].map((x) => (x.due_on ? `overdue since ${x.due_on}` : `open since ${day(x.created_at)}`)).join(", ")}{t.detail && t.kind !== "rx" ? ` · ${t.detail}` : ""}</div></div>))}</div></div>))}</div>
+                {t.role === "frontdesk" ? "front desk" : t.role}{t.kind === "referral" && " · referral"} · {[t, ...more].map((x) => (x.due_on ? `overdue since ${x.due_on}` : `open since ${day(x.created_at)}`)).join(", ")}{t.detail && t.kind !== "rx" ? ` · ${t.detail}` : ""}</div></div>))}</div></div>))}</div>
       </section>;
   const others = <>
       {desk && <FollowUps />}

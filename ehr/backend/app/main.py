@@ -1399,7 +1399,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
         _task(conn, pid, encounter_id, "clinical", "Medication list: which medication does the plan stop?", None, "technician",
               detail="The plan: " + " ".join(f"\u201c{q}\u201d" for q in unclear) + " No line of the patient's list was recognised in it, and nobody said at signing. Ask the physician; "
                      "if one is stopped, press Stop on the chart. Close with the answer.")
-    for o in sorted(body.orders, key=lambda o: scan_orders.lock_key(o.title)):   # sorted: two signings (or an upload) at once lock the same tasks in the same order
+    for o in sorted(body.orders, key=lambda o: scan_orders.lock_key(o.title, o.eye)):   # sorted: two signings (or an upload) at once lock the same tasks in the same order
         if wanted and o.kind != "referral" and letters.only_a_letter(o.title):   # the letter has its own task, or the physician took it off
             continue
         soon = order_due(o.title, body.findings.plan_text, dos)

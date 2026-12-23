@@ -5,7 +5,7 @@ to close the order, which gave the physician a second thing to read. settle() cl
 that scan is taken off the chart.
 
 This is the list that catches lost work, so both rules hold for whole titles made of known words only. Everything else (two tests in one
-title, a comma, a 10-2 field, no eye, an urgent order, a scan of the ordering day or of an unknown day, a confirmed name mismatch) stays as it was: open,
+title, a comma, a 10-2 field, no eye, an urgent order, a scan taken before the order was signed or of an unknown day, a confirmed name mismatch) stays as it was: open,
 and overlooked after 14 days."""
 import datetime as dt
 import re
@@ -16,7 +16,7 @@ I = re.I
 _EYE = re.compile(r"\b(?:(?:in|of|for) )?(?:(?:the )?(right|left)(?: eye)?|(both)(?: eyes)?|(od)|(os)|(ou))\b", I)
 _VERB = re.compile(r"^(?:please )?(?:order|repeat|get|obtain|schedule|perform|do) ", I)
 _NEXT = re.compile(r" (?:(?:at|on|for|with) )?(?:(?:the|her|his|their|your) )?next (?:(?:follow[- ]?up|return|office|clinic) )?(?:visit|appointment|appt)$", I)
-_IN = re.compile(r" in (\d+ (?:week|wk|month|mo|year|yr)s?)$", I)
+_IN = re.compile(r" in (\d{1,2} (?:week|wk|month|mo|year|yr)s?)$", I)
 _TESTS = {kind: re.compile(rx, I) for kind, rx in {
     "visual_field": r"(?:24-2 )?(?:(?:humphrey|automated|threshold) )?(?:visual )?fields?(?: test(?:s|ing)?)?(?: 24-2)?|(?:24-2 )?(?:hvf|humphrey)(?: 24-2)?",
     "oct_macula": r"oct (?:scan )?(?:of (?:the )?)?macula|macular? oct",
@@ -32,9 +32,9 @@ CLOSED = "Closed by the system, scan filed: "
 _AGAIN = re.compile(r"^Ordered again on (\d{4}-\d\d-\d\d)\.$", re.M)      # written by signing (main.py)
 
 
-def lock_key(title: str) -> str:
+def lock_key(title: str, eye: str | None) -> tuple[str, str]:
     """Signing and settle() lock a patient's orders in this order, so that neither can block the other for good."""
-    return title.lower().rstrip(" .")
+    return title.lower().rstrip(" ."), eye or ""
 
 
 def _read(title: str) -> tuple[str, set[str], str]:
@@ -70,11 +70,11 @@ def scan_of(title: str, eye: str | None) -> tuple[str, set[str], int] | None:
 def settle(conn, patient_id, by) -> None:
     """After an image of this patient was stored, replaced or removed: close the open orders whose scan is now on file for every eye they name,
     and open again those closed here whose scan is gone. The scan itself is what the physician reads, so no task is made for it."""
-    rows = conn.execute("SELECT t.task_id, t.title, t.eye, t.encounter_id, o.date_of_service AS ordered FROM tasks t JOIN encounters o USING (encounter_id, clinic_id) "
+    rows = conn.execute("SELECT t.task_id, t.title, t.eye, t.encounter_id, greatest(o.date_of_service, t.created_at::date) AS ordered FROM tasks t JOIN encounters o USING (encounter_id, clinic_id) "
                         "WHERE t.patient_id = %s AND t.kind = 'order' AND NOT t.urgent AND t.report_study_id IS NULL "
                         "AND (t.status = 'open' OR t.status = 'done' AND starts_with(t.resolution, %s))", (patient_id, CLOSED)).fetchall()
     wants = {t["task_id"]: w for t in rows if (w := scan_of(t["title"], t["eye"]))}
-    for t in sorted(rows, key=lambda t: (lock_key(t["title"]), t["task_id"])):
+    for t in sorted(rows, key=lambda t: (lock_key(t["title"], t["eye"]), t["task_id"])):
         if t["task_id"] not in wants:
             continue
         kind, eyes, after = wants[t["task_id"]]
