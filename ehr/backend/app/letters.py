@@ -23,11 +23,11 @@ from .textcheck import required_text, trim
 # Every letter found is a line in the signing window, so a wrong one costs a press; one that is missed is gone without a trace. So: what is surely history, refused, or the
 # patient's own errand is left out; what is unsure ("if the A1c is over 9", "a letter" with nobody understood) is a line too, left off until the physician puts it on.
 
-_LOWER = (r"(?: (?!(?:today|tonight|tomorrow|yesterday|now|soon|instead|asap|please|thanks?|stat|letters?|and|or|about|regarding|re|for|with|of|that|od|os|ou|oct|md|do|if|when|also|too|as|again|right|away|here|there|office|"
+_LOWER = (r"(?: (?!(?:today|tonight|tomorrow|yesterday|only|now|soon|instead|asap|please|thanks?|stat|letters?|and|or|about|regarding|re|for|with|of|that|od|os|ou|oct|md|do|if|when|also|too|as|again|right|away|here|there|office|"
           r"clinic|team|practice|know|informed|updated|notified|copied|is|was|will|needs?|findings|results|sorry|actually|directly|immediately|first|return|plan|follow|monitor|recheck|continue|observe|start|stop)\b)[a-z][a-z'-]+"
           r"(?=\s*$|[.,;]| (?:about|regarding|re|and|know|that|of)\b))")          # "dr ann lee", typed or transcribed without capitals
 _NAMED = (r"(?:dr|doctor) (?!(?:dr|to|about|that|and|for|with|know|who|in|on|today|at|is|the|or|if|will|should|a|an|od|os|ou)\b)(?:(?:de|la|van|von|der|den|del|al|el|st) )*[a-z][\w-]*(?:'(?!s\b)\w+)?"
-          rf"(?:(?-i: (?!(?:OD|OS|OU|OCT|MD|DO|A1c|Return|RTC|Follow|Continue|Monitor|Plan|Also|Letter|Send|Start|Stop|Observe|Recheck|Repeat|Order|Refer|Check|Schedule|Increase|Decrease|Add|Use|New|No|If|See|Call|Patient|Discussed|Reviewed|Will|We|I|She|He|They|The|And|To)\b)(?:de |la |van |von |der )*[A-Z][\w'-]*){{1,2}}|{_LOWER})?")
+          rf"(?:(?-i: (?!(?:OD|OS|OU|OCT|MD|DO|Only|A1c|Return|RTC|Follow|Continue|Monitor|Plan|Also|Letter|Send|Start|Stop|Observe|Recheck|Repeat|Order|Refer|Check|Schedule|Increase|Decrease|Add|Use|New|No|If|See|Call|Patient|Discussed|Reviewed|Will|We|I|She|He|They|The|And|To)\b)(?:de |la |van |von |der )*[A-Z][\w'-]*){{1,2}}|{_LOWER})?")
 _PRIMARY = (r"(?:pcp|pmd|primary(?: care)?(?: (?:doctor|dr|physician|provider|team|clinic|office))?|family (?:doctor|physician|medicine|practice|practitioner)|general practitioner|"
             r"gp|internist|internal medicine|(?:regular|medical) doctor)")
 _REFERRING = (r"(?:referring (?:\w+ )?(?:doctor|dr|physician|provider|optometrist|ophthalmologist|clinic|office|od|md)|referring(?=\W*$|[.,;]| and\b)|(?:doctor|optometrist|physician) who (?:referred|sent) "
@@ -146,6 +146,11 @@ def _who(words: str) -> dict:
     return {"key": re.sub(rf"^{_OF}", "", words.strip(), flags=re.I).lower()[:120], "label": label[:120], "named": None, "role": None}
 
 
+def _named(words: str) -> tuple[str, str]:
+    d = _who(words)
+    return d["key"], d["named"].lower() if d["named"] and d["key"].startswith("dr. ") else d["key"]
+
+
 def _sure(s: str, m, at: int) -> bool | None:
     """Is this a request to us? True, None = perhaps (offered), False = no."""
     before, tell = s[:m.start()], m.groupdict().get("tell")
@@ -172,7 +177,7 @@ def read(text: str | None) -> tuple[list[dict], set[str]]:
     Of two sentences about the same doctor the later one counts."""
     want, no = {}, set()
     for s in _sentences(text):
-        asks, refused, seen = {}, set(), False
+        asks, refused, seen = {}, {}, False                              # refused: key -> the name as said, "no letter to Dr. Bob Lee" is not about Dr. Ann Lee
         nobody = None if _EYE_CHART.search(s) else _NONE.search(s)
         if nobody and re.search(r"\b(?:other|more|further)\b", nobody[0], re.I) and (want or any(rx.search(s[:nobody.start()]) for rx in _ASKS) or "other" in nobody[0].lower()):
             nobody, seen = None, True                                    # "Letter to PCP, no other letters": the one asked for stays
@@ -189,14 +194,14 @@ def read(text: str | None) -> tuple[list[dict], set[str]]:
                 other = _INSTEAD.match(s[at:])
                 if not_to := bool(_NOT_BEFORE.search(s[:m.start()]) or not other and _NOT_AFTER.match(s[at:]) or nobody and nobody.start() > m.start()):
                     if not yet:
-                        refused |= {_who(w)["key"] for w in found}
+                        refused.update(map(_named, found))
                         continue
                 elif (sure := _sure(s, m, at + (other.end() if other else 0))) is False:
                     continue
                 if but := _BUT_NOT.match(s, at):
-                    refused.add(_who(but["to"])["key"])
+                    refused.update([_named(but["to"])])
                 if other:
-                    refused |= {_who(w)["key"] for w in found} - {_who(other["to"])["key"]}
+                    refused.update(x for x in map(_named, found) if x[0] != _who(other["to"])["key"])
                     found, at = [other["to"]], at + other.end()
                 for d in map(_who, found):
                     if d["named"] and d["key"] in asks and asks[d["key"]]["named"] and not same_doctor(d["named"], asks[d["key"]]["named"]):
@@ -209,10 +214,10 @@ def read(text: str | None) -> tuple[list[dict], set[str]]:
             asks["letter"] = {"key": "letter", "label": "another doctor", "named": None, "role": None, "said": s[:400], "off": True}      # to whom was not understood
         for k in refused:
             want.pop(k, None)
-        no |= refused
+        no |= set(refused.values())
         for k, d in asks.items():
             if k not in refused:
-                no.discard(k)
+                no -= {x for x in no if x == k or x.startswith("dr. ") and same_doctor(x, d["named"])}
                 if k not in want or want[k]["off"]:
                     want[k] = d
     return list(want.values()), no
@@ -240,7 +245,7 @@ def only_a_letter(title: str) -> bool:
     titles = _sentences(title)
     if len(titles) != 1 or not any(a["key"] not in ("letter", "other letter") for a in asked(title)):
         return False
-    for part in re.split(r"[,;+&]|\b(?:and|plus|with)\b", re.sub(_WHO, " ", titles[0], flags=re.I).lower()):
+    for part in re.split(r"[,;+&]|\b(?:and|plus|with)\b", re.sub(rf"\b{_WHO}", " ", titles[0], flags=re.I).lower()):
         subject = re.search(r"\b(?:about|regarding|re|of|on|for)\b", part)                         # "letter to PCP re A1c" is one thing, "A1c, letter to PCP" is two
         words = re.findall(r"[a-z][\w'-]*", part)
         if any(w not in _ONLY for w in words) or any(w in _TESTS for w in re.findall(r"[a-z][\w'-]*", part[:subject.start()] if subject else part)):
@@ -326,29 +331,36 @@ _THEIR_DOCTOR = rf"(?:{_PRIMARY}|{_REFERRING}|{_NAMED})"
 _CARE = re.compile(rf"\b(?:by|from|per|with) {_WHO}|\brefer(?:ral|red)?\b(?! (?:letter|note))|\b{_WHO} (?:told|said|says|stopped|started|prescribed|increased|decreased|changed|wants|recommend\w*|advised|found|saw|noted)\b|"
                    r"\b(?:told|advised|asked|instructed|counsel\w+|will|should|patient|pt) (?:to )?(?:see|follow|visit|call|return)\b", re.I)      # what a doctor did, or whom the patient is to see: nothing about telling that doctor
 _CHANGED = re.compile(rf"\b(?:new|changed|switched|different|former|now|no longer) (?:[\w']+ ){{0,3}}?(?:{_PRIMARY}|{_REFERRING}|doctor)\b", re.I)
-_SEND_NOT = re.compile(rf"\b(?:{_NO}|nothing) (?:\w+ ){{0,2}}?(?:send|sent|share|mail|fax)\b", re.I)
+_SEND_NOT = re.compile(r"\b(?:do not|don't|never) (?:\w+ )?(?:send|share|mail|fax)(?: (?:it|this|that|anything|the (?:visit )?note|(?:the |her |his )?records|out))?(?=\W*$|[.,;]| (?:until|till|yet|to|by|before|for now)\b)", re.I)
+_LEFT = re.compile(r"\b(?:discuss|keep|private|transfer\w*|no longer|now (?:with|follow\w*|see\w*|under|goes))\b", re.I)      # "keep this from her PCP", "she now follows with Dr. Kim": not cleared by _CARE
 _TURNED = re.compile(rf"\b(?:{_NO}|nothing|with(?:dr|h)\w+|revok\w+|delay\w*|until|till|only|unless|if|when|once|pending|wrong|mistake|error|instead|object\w*|against|private|confidential\w*)\b", re.I)
 _DONE = re.compile(rf"\W*{_WHO} (?:was |were |has been |already )?(?:informed|notified|called|updated|contacted|aware)(?: (?:today|yesterday|by (?:tele)?phone|already))?\W*", re.I)
-_PLAIN = _ONLY | set("also too as well after all instead will we we'll i i'll let's should must needs need be sent mailed faxed written go another second addendum correction no other further more letters".split())
+_PLAIN = _ONLY | set("also too as well after all instead will we we'll i i'll let's should must needs need be sent mailed faxed written go goes another second addendum correction no other further more letters".split())
+
+
+_NEGATION = set("no not never cancel cancelled stop withdraw retract delete remove omit skip declined refused declines refuses mistake error disregard unnecessary".split())
+_REFUSAL = _NEGATION | _PLAIN - {"addendum"} | set("don't doesn't won't isn't do does is was are any it that mind needed necessary required in entered patient pt wants want wrong doctor sorry actually out write written".split())
 
 
 def _unclear(s: str) -> bool:
     """A sentence of a correction that says something about a letter, or about a doctor who may get one, and is not plainly a request, a refusal, or what that doctor did. Known wordings pass, all
     others are unclear ("Letter to PCP pending labs", "Dr. Lee has retired"): a question to the physician is cheap, a letter to a doctor who was not to get it is not."""
     want, no = read(s)
-    if no:
-        return bool(_NOT_YET.search(s))
+    if no:                                                               # a plain refusal: known words, one negation ("do not cancel the letter" is none)
+        words = re.findall(r"[a-z][\w'-]*", re.sub(r",? (?:as |because )?(?:the )?(?:patient|pt|she|he) (?:declined|refused)\W*$", "", re.sub(rf"\b{_WHO}", " ", s, flags=re.I).lower()))
+        moved = any(not a["off"] for a in want)                          # "it should have gone to Dr. Kim"
+        return any(w not in _REFUSAL and not (moved and w in ("gone", "went", "has", "have")) for w in words) or not moved and sum(w in _NEGATION or w.endswith("n't") for w in words) != 1
     letter = not _EYE_CHART.search(s) and any(not _CHART.search(s[:m.start()]) for m in _A_LETTER.finditer(s))
     if any(not a["off"] for a in want):
         at = _A_LETTER.search(s) or _SHARE.search(s)                                                  # "Stop timolol, letter to PCP": what comes before the letter is not about it
         about = re.split(r"[,;:]| and ", s[:at.start()])[-1] + s[at.start():] if at else s
-        ask, _, subject = re.sub(_WHO, " ", about, flags=re.I).lower().partition(" about ") if " about " in about.lower() else (*re.split(r"\b(?:regarding|re)\b", re.sub(_WHO, " ", about, flags=re.I).lower() + " re ", maxsplit=1), "")
+        ask, _, subject = re.sub(rf"\b{_WHO}", " ", about, flags=re.I).lower().partition(" about ") if " about " in about.lower() else (*re.split(r"\b(?:regarding|re)\b", re.sub(rf"\b{_WHO}", " ", about, flags=re.I).lower() + " re ", maxsplit=1), "")
         return "?" in s or any(w not in _PLAIN for w in re.findall(r"[a-z][\w'-]*", ask)) or bool(_TURNED.search(subject))
     if letter or want or _SEND_NOT.search(s):
         return True
     if _DONE.fullmatch(s):
         return False
-    return bool(_CHANGED.search(s) or _A_DOCTOR.search(s) and _SHARE.search(s) or re.search(rf"\b(?:{_THEIR_DOCTOR}|(?:her|his|their) (?:doctor|physician)s?\b)", s, re.I) and not _CARE.search(s))
+    return bool(_CHANGED.search(s) or _A_DOCTOR.search(s) and _SHARE.search(s) or re.search(rf"\b(?:{_THEIR_DOCTOR}|(?:her|his|their) (?:doctor|physician)s?\b)", s, re.I) and (not _CARE.search(s) or bool(_LEFT.search(s))))
 
 
 def _plainly(text: str) -> str:
@@ -387,7 +399,7 @@ def note_corrected(conn, encounter_id, text: str = "") -> None:
             vague += [(a, s[:400]) for a in some]
         else:
             doubt = doubt or s[:400]
-    doubt = doubt or next((a["said"] for a in new if rows and not back and not any(same(r, a) for r in rows) and not re.search(r"\b(?:also|too|as well|copy)\b", a["said"], re.I) and re.search(r"\bthe letter\b|\bshould (?:go|be (?:sent|addressed))\b|\baddress(?:ed)?\b|\bcorrection\b|\binstead\b(?! of)", a["said"], re.I)), None)
+    doubt = doubt or next((a["said"] for a in every if rows and a["key"] not in ("letter", "other letter") and not back and not any(same(r, a) for r in rows) and not re.search(r"\b(?:also|too|as well|copy)\b", a["said"], re.I) and re.search(r"\b(?:the letter|only|just)\b|\bshould (?:go|be (?:sent|addressed))\b|\baddress(?:ed)?\b|\bcorrection\b|\binstead\b(?! of)", a["said"], re.I)), None)
     for r in back:
         conn.execute("UPDATE tasks SET status = 'cancelled', done_at = now(), done_by = current_app_user(), resolution = 'The physician took this letter back in a correction of the note.' "
                      "WHERE task_id = %s AND status = 'open'", (r["task_id"],))
