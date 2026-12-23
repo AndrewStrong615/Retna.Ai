@@ -17,14 +17,20 @@ INJECTION = "Macula OS subretinal fluid. Eylea injection OS. Assessment: wet AMD
 
 
 def body_of(claim, **changes):
-    return {"reason": "coding error", "cpt_codes": claim["cpt_codes"], "icd10_codes": claim["icd10_codes"], **changes}
+    """What the correction form sends: the services without their charge; the drug lines stay with the claim."""
+    body = {"reason": "coding error", "cpt_codes": claim["cpt_codes"], "icd10_codes": claim["icd10_codes"], **changes}
+    return {**body, "cpt_codes": [{k: v for k, v in x.items() if k != "charge"} for x in body["cpt_codes"] if "drug" not in x]}
 
 
 def correct(env, h, cid, **body):
     return env["client"].post(f"/claims/{cid}/correct", headers=h["biller"], json=body)
 
 
-def approve(env, h, cid):
+def approve(env, h, cid, drug="a sample"):
+    """These visits do not say which drug was injected, and the claim waits for that answer (test_clean_claims.py): here it is always a sample."""
+    for d in env["client"].get(f"/claims/{cid}", headers=h["biller"]).json().get("drugs", []) if drug else []:
+        if not d["lines"] and not d["not_billed"]:
+            env["client"].post(f"/claims/{cid}/drug", headers=h["biller"], json={"drug": d["drug"], "not_billed": drug})
     return env["client"].post(f"/claims/{cid}/approve", headers=h["biller"])
 
 
@@ -335,7 +341,7 @@ def test_migration_017_keeps_existing_claims(env, h, tmp_path, monkeypatch):
     url = fresh_db("ehr_017_upgrade")
     real = migrate.DIR
     for f in real.glob("*.sql"):
-        if not f.name.startswith(("017", "020", "022", "027", "028", "037")):   # the others build on 017
+        if not f.name.startswith(("017", "020", "022", "027", "028", "037", "041")):   # the others build on 017
             shutil.copy(f, tmp_path / f.name)
     monkeypatch.setattr(migrate, "DIR", tmp_path)
     migrate.migrate(url)

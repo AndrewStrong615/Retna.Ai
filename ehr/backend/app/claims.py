@@ -23,7 +23,7 @@ from fastapi import Depends, HTTPException
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import audit, auth, clearinghouse, coding, db, scribe
+from . import audit, auth, charges, clearinghouse, coding, db, scribe
 from .main import _amendment, _task, app, conn_for
 from .textcheck import required_text
 
@@ -37,8 +37,9 @@ ASK = "Confirm codes for a corrected claim"   # title of the provider's task (al
 
 
 def _keys(claim) -> Counter:
-    """What the physician vouches for: each code, with its side when it has one ("67028-LT")."""
-    return Counter(["-".join([c["code"], *[s for s in SIDES if s in c["modifiers"]]]) for c in claim["cpt_codes"]]
+    """What the physician vouches for: each code, with its side when it has one ("67028-LT"), and its units when more than one. Not the drug lines:
+    those come from the treatments on the chart, which the physician signed (charges.py)."""
+    return Counter(["-".join([c["code"], *[s for s in SIDES if s in c["modifiers"]]]) + (f" x{c['units']}" if c.get("units", 1) > 1 else "") for c in claim["cpt_codes"] if "drug" not in c]
                    + [d["code"] for d in claim["icd10_codes"]])
 
 
@@ -195,13 +196,13 @@ def get_claim(claim_id: UUID, conn=conn_for):
         raise HTTPException(404, "claim not found")
     versions = _versions(conn, c["encounter_id"])
     audit.read(conn, "billing_claims", versions, "claim_id")
-    return {**c, "versions": versions, "payer_number": _payer_number(conn, c), "payer_processed": any(_processed(v) for v in _standing(versions) if _same_insurer(v, c["payer_id"])),
+    return {**c, "state": charges.state(c), "versions": versions, "payer_number": _payer_number(conn, c), "payer_processed": any(_processed(v) for v in _standing(versions) if _same_insurer(v, c["payer_id"])),
             "insurer_changed": bool(insurer_changed(c, insurers := _insurers(conn, versions, c["patient_id"]))),
             "insurers": [{"payer_id": p, **x, "number": _payer_number(conn, {**c, "payer_id": p}),
                           "billed": any(v["payer_id"] == p for v in _standing(versions)), "open_elsewhere": _open_elsewhere(versions, p),
                           "processed": any(_processed(v) for v in _standing(versions) if _same_insurer(v, p))} for p, x in insurers.items()],
             "voidable": [{"payer_id": v["payer_id"], "payer_number": v["payer_claim_number"], "paid_amount": v["paid_amount"]} for v in _voidable(versions)],
-            "self_pay": _self_pay(conn, c, versions),
+            "self_pay": _self_pay(conn, c, versions), "drugs": charges.drug_box(conn, c),
             "waiting_for_confirmation": unsigned_codes(conn, c), "confirmed_codes": sorted(_vouched(conn, c).elements()),
             "claim_codes": sorted(_keys(c).elements()),
             "auth_on_file": auth_on_file(conn, c["patient_id"], c["date_of_service"], c["cpt_codes"])}
@@ -213,22 +214,23 @@ def _self_pay(conn, claim, versions) -> dict | None:
     if claim["superseded_at"] or claim["closed_at"] or claim["clearinghouse_status"] not in ("review", "rejected", "error") \
             or any(_processed(v) or v["payer_claim_number"] or (v["original_ref"] and (_went_out(v) or not v["superseded_at"])) for v in versions):   # a number on a replaced claim that never went out was a slip
         return None
-    try:
-        fees = coding.resource(claim["date_of_service"])["fees"]
-    except LookupError:
-        fees = {}
     off = conn.execute("SELECT self_pay_discount AS x FROM clinics WHERE clinic_id = current_clinic()").fetchone()["x"]
     # may have arrived, and nobody decided it: a person must ask first, or the insurer pays as well. Rejected too: "duplicate" means an earlier try arrived
     unsure = any(_went_out(v) for v in versions)
-    return {"unsure": unsure, "charges": claim["total_charges"], "discount": off, "no_fee": [c["code"] for c in claim["cpt_codes"] if fees.get(c["code"]) is None],
+    return {"unsure": unsure, "charges": claim["total_charges"], "discount": off, "open": charges.open_questions(claim),
+            "no_fee": [c["code"] for c in claim["cpt_codes"] if c.get("charge", 0) is None] or charges.unpriced(claim, claim["date_of_service"]),
             "amount": ((claim["total_charges"] or Decimal(0)) * (100 - off) / 100).quantize(Decimal("0.01"), ROUND_HALF_UP),
             "insurer": conn.execute("SELECT coalesce(payer_key(insurance_payer_id), 'member ' || nullif(btrim(insurance_member_id), '')) AS x FROM patients WHERE patient_id = %s", (claim["patient_id"],)).fetchone()["x"]}
+
+
+class Line(scribe.Code):
+    units: int = Field(1, ge=1, le=9999)
 
 
 class CorrectIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: required_text(3, 500)
-    cpt_codes: list[scribe.Code] = Field(min_length=1, max_length=50)       # an 837P claim holds 50 lines
+    cpt_codes: list[Line] = Field(min_length=1, max_length=40)       # an 837P claim holds 50 lines; the drug lines are added to these
     icd10_codes: list[scribe.Diagnosis] = Field(min_length=1, max_length=12)
     prior_auth_number: str | None = Field(None, max_length=50, pattern=r"^[A-Za-z0-9][A-Za-z0-9 .\-]*$")
     payer_claim_number: str | None = Field(None, max_length=50, pattern=r"^[A-Za-z0-9][A-Za-z0-9 .\-]*$")
@@ -237,8 +239,31 @@ class CorrectIn(BaseModel):
     not_on_file: bool = False   # "I checked: neither the clearinghouse nor the payer has the claim this one replaces"
 
 
+@app.post("/claims/{claim_id}/exam-separate")
+def exam_separate(claim_id: UUID, user=Depends(auth.require_role("biller", "admin")), conn=conn_for):
+    """Modifier 25 (57 beside a surgery with 90 days of follow-up) on the visit code: a person says that the exam was separate work. Never set by itself."""
+    c = charges.refresh(conn, claim_id)
+    if not c or c["frequency_code"] == "8":
+        raise HTTPException(409, "only a claim that waits for review can be changed here; correct it instead")
+    visits = coding.resource(c["dos"])["visit_codes"]
+    m = scribe.exam_modifier(x["code"] for x in c["cpt_codes"])
+    exam = next((x for x in c["cpt_codes"] if x["code"] in visits and x["code"] != "99024"), None)
+    if not m or not exam:
+        raise HTTPException(409, "this claim has no exam beside a procedure")
+    if scribe.exam_said(exam["modifiers"], [x["code"] for x in c["cpt_codes"] if scribe.exam_modifier([x["code"]])]):
+        return c                                                         # the physician or this button said it already
+    kept = [x for x in exam["modifiers"] if x not in ("25", "57")]
+    if len(kept) > 3:
+        raise HTTPException(409, f"{exam['code']} has four modifiers already: correct the claim")
+    lines = [{**x, "modifiers": [m, *kept]} if x is exam else x for x in c["cpt_codes"]]
+    audit.event(conn, "AMEND", "billing_claims", claim_id, {"modifier": m})
+    return conn.execute("UPDATE billing_claims SET cpt_codes = %s, modifiers = %s WHERE claim_id = %s RETURNING *",
+                        (Jsonb(lines), Jsonb(sorted({m for x in lines for m in x["modifiers"]})), claim_id)).fetchone()
+
+
 @app.post("/claims/{claim_id}/correct", status_code=201)
 def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_role("biller", "admin")), conn=conn_for):
+    charges.steady(conn)
     old = conn.execute("SELECT b.*, claim_late(b) AS late, e.patient_id, e.date_of_service AS dos, coalesce(u.full_name, 'the physician') AS provider_name FROM "
                        "billing_claims b JOIN encounters e USING (encounter_id, clinic_id) LEFT JOIN users u ON u.user_id = e.provider_id WHERE claim_id = %s FOR UPDATE OF b", (claim_id,)).fetchone()
     if not old:
@@ -298,7 +323,7 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         raise HTTPException(422, {"problems": [str(exc)]})
     visits = [c for c in body.cpt_codes if c.code in rules["visit_codes"]]
     for d in body.icd10_codes:
-        d.description = rules["icd10"].get(d.code, d.description)
+        d.description = coding.icd10(old["dos"]).get(d.code, d.description)
     # A procedure-only claim is valid (visit bundled into it), so the visit code may be dropped here, not at signing.
     # Then every line is checked as a procedure, and the first also fills the slot the checks expect.
     b = scribe.Billing(visit_code=(visits or body.cpt_codes)[0], ncci_flags=[], diagnostics=[], icd10_codes=body.icd10_codes,
@@ -308,7 +333,13 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
         problems.append("only one visit code fits on a claim")
     if problems:
         raise HTTPException(422, {"problems": list(dict.fromkeys(problems))})
-    lines = [c.model_dump() for c in body.cpt_codes]
+    lines = [{k: v for k, v in c.model_dump().items() if k != "units" or v > 1} for c in body.cpt_codes]
+    # the drugs stay as they were decided, except when another insurer gets the claim: each wants them its own way, so what a person chose is asked again
+    drugs = [x for x in old["cpt_codes"] if "drug" in x and not (moved and x.get("by"))]
+    both = {x["code"] for x in drugs} & {x["code"] for x in lines}
+    if both:
+        raise HTTPException(422, {"problems": [f"{', '.join(sorted(both))} is already on the claim as the drug given at this visit: change it there"]})
+    new_bill = charges.settle(conn, {"encounter_id": old["encounter_id"], "frequency_code": "1", "cpt_codes": lines + drugs, "drugs_unbilled": old["drugs_unbilled"], "payer_id": payer}, old["dos"])
     reasons = ["corrected claim: approve before it is sent"] + b.ncci_flags + \
         list(dict.fromkeys(scribe.claim_warnings(b, old["dos"]) + (scribe.postop_warning(b, None) if visits else [])))
     if no_insurer(conn, {**old, "payer_id": payer}):
@@ -325,15 +356,16 @@ def correct_claim(claim_id: UUID, body: CorrectIn, user=Depends(auth.require_rol
 
     conn.execute("UPDATE billing_claims SET superseded_at = now() WHERE claim_id = %s", (claim_id,))
     new = conn.execute(
-        "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, "
+        "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, to_do, drugs_unbilled, "
         "clearinghouse_status, review_reasons, environment, coding_version, replaces_claim_id, correction_reason, corrected_by, "
-        "frequency_code, original_ref, prior_auth_number, payer_id, member_id, chart_payer_id) VALUES (current_clinic(), %s, %s, %s, %s, %s, 'review', %s, %s, "
+        "frequency_code, original_ref, prior_auth_number, payer_id, member_id, chart_payer_id) VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, 'review', %s, %s, "
         "%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
-        (old["encounter_id"], Jsonb(lines), Jsonb([d.model_dump() for d in body.icd10_codes]),
-         Jsonb(sorted({m for c in lines for m in c["modifiers"]})), sum(rules["fees"].get(c["code"], 0) for c in lines),
+        (old["encounter_id"], Jsonb(new_bill["cpt_codes"]), Jsonb([d.model_dump() for d in body.icd10_codes]),
+         Jsonb(new_bill["modifiers"]), new_bill["total_charges"], Jsonb(new_bill["to_do"]), Jsonb(new_bill["drugs_unbilled"]),
          Jsonb(reasons), clearinghouse.environment(), coding.label(rules), claim_id, body.reason, user["sub"],
          "7" if ref else "1", ref, body.prior_auth_number, payer, member,
          next((p for p, x in insurers.items() if x["on_chart"]), None))).fetchone()
+    charges.ask_admin(conn, new_bill["to_do"])
     close_tasks(conn, user, old["encounter_id"], "claim corrected")
     _task(conn, old["patient_id"], old["encounter_id"], "claim-review", "Approve corrected claim", None, "biller",
           detail="A corrected claim is ready. It is sent only after it is approved on the Claims page.")
@@ -376,9 +408,9 @@ def void_claim(claim_id: UUID, body: VoidIn, user=Depends(auth.require_role("bil
         raise HTTPException(422, "the payer's claim number (on the remittance) is needed to take a claim back")
     conn.execute("UPDATE billing_claims SET superseded_at = now() WHERE claim_id = %s", (claim_id,))
     new = conn.execute(
-        "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, clearinghouse_status, "
+        "INSERT INTO billing_claims (clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, drugs_unbilled, clearinghouse_status, "
         "review_reasons, environment, coding_version, prior_auth_number, replaces_claim_id, correction_reason, corrected_by, frequency_code, "
-        "original_ref, payer_id, member_id) SELECT clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, 'review', %s, %s, coding_version, "
+        "original_ref, payer_id, member_id) SELECT clinic_id, encounter_id, cpt_codes, icd10_codes, modifiers, total_charges, drugs_unbilled, 'review', %s, %s, coding_version, "
         "prior_auth_number, %s, %s, %s, '8', %s, %s, %s FROM billing_claims WHERE claim_id = %s RETURNING *",
         (Jsonb([f"takes back payer claim {ref}: {paid['payer_id'] or 'the payer'} will want its {paid['paid_amount']} back"]
                + _unknown_insurer([paid], _insurers(conn, versions, old["patient_id"]))), clearinghouse.environment(),
@@ -412,8 +444,8 @@ def bill_patient(claim_id: UUID, body: BillPatientIn, user=Depends(auth.require_
     waiting = unsigned_codes(conn, c)
     if waiting:
         raise HTTPException(409, f"waiting for the physician: {', '.join(waiting)} goes beyond what they signed or confirmed")
-    if bill["no_fee"]:
-        raise HTTPException(409, f"the clinic's fee list has no price for {', '.join(bill['no_fee'])}")
+    if bill["open"]:
+        raise HTTPException(409, bill["open"])
     if not bill["amount"]:   # e.g. only 99024, a visit inside a surgery's fee
         raise HTTPException(409, "there is nothing to charge for this visit: close the claim instead")
     if bill["insurer"] and not body.not_insured:
@@ -497,6 +529,7 @@ class AnswerIn(BaseModel):
 def answer_codes(claim_id: UUID, body: AnswerIn, user=Depends(auth.require_role("provider")), conn=conn_for):
     """Yes: the text becomes an amendment that carries the codes, and the biller can approve the claim. No: nothing is
     added to the note, and the biller gets a task with the answer. Neither sends the claim."""
+    charges.steady(conn)
     c = conn.execute("SELECT b.*, e.patient_id, e.provider_id FROM billing_claims b JOIN encounters e USING (encounter_id, "
                      "clinic_id) WHERE claim_id = %s FOR UPDATE OF b", (claim_id,)).fetchone()
     if not c:
@@ -508,6 +541,7 @@ def answer_codes(claim_id: UUID, body: AnswerIn, user=Depends(auth.require_role(
     if body.supported:
         _amendment(conn, user, c["encounter_id"], {"text": body.text, "billing_codes": sorted(_keys(c).elements())})
         conn.execute("UPDATE billing_claims SET status_detail = NULL WHERE claim_id = %s", (claim_id,))
+        charges.refresh(conn, claim_id)                                  # what the physician added may speak of the drug
     else:   # shown on the Claims page, where the claim would otherwise only look like it is still waiting
         conn.execute("UPDATE billing_claims SET status_detail = %s WHERE claim_id = %s",
                      (f"Physician did not support {', '.join(body.codes)}: {body.text}", claim_id))

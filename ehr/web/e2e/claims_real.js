@@ -49,7 +49,10 @@ async function apiLogin(email) {
   const claims = () => sql(`SELECT * FROM billing_claims WHERE encounter_id = ${lit(e)} ORDER BY created_at`);
   const notes = () => JSON.stringify(sql(`SELECT * FROM notes WHERE encounter_id = ${lit(e)} AND kind = 'signed'`));
   const signedNote = notes();
-  if (claims()[0].clearinghouse_status === 'review') await api(`/claims/${claims()[0].claim_id}/approve`, { method: 'POST', token: bill });
+  // nobody said which drug was injected, so the claim waits for that answer (prices_real.js)
+  const { claim_id: first, to_do } = claims()[0];
+  await api(`/claims/${first}/drug`, { token: bill, body: { drug: to_do[0].drug, not_billed: 'a sample' } });
+  await api(`/claims/${first}/approve`, { method: 'POST', token: bill });
   work();
   check(claims()[0].clearinghouse_status === 'accepted', 'the signed claim was accepted by the stub clearinghouse');
 
@@ -84,7 +87,7 @@ async function apiLogin(email) {
     await page.waitForSelector('text=Corrected claim saved');
     check(claims().length === 2 && claims()[1].clearinghouse_status === 'review', 'a second claim version waits for approval');
     await row.locator('button:has-text("Approve and submit")').click();
-    await page.waitForSelector('text=approve done');
+    await page.waitForSelector('text=/: approved, [$]/');
     work();
     const v2 = claims()[1], edi = fs.readFileSync(`${OUTBOX}/${v2.claim_id}.837`, 'utf8');
     check(edi.includes('*11:B:7*') && edi.includes(`REF*F8*${denied.payer_claim_number}~`) && edi.includes(`REF*G1*${pa.auth_number}~`), 'the 837 replaces the denied claim and carries the authorization');
@@ -105,9 +108,9 @@ async function apiLogin(email) {
     await form.getByLabel('What was wrong').fill('Injection was in the right eye');
     await form.locator('button:has-text("Save corrected claim")').click();
     await page.waitForSelector('text=waits for the physician to confirm');
-    const approve = row.locator('button:has-text("Approve and submit")');
+    const approve = row.locator('button:has-text("Approve and submit"):enabled');
     await row.locator('text=Waiting for Demo Provider to confirm: 67028-RT').waitFor();
-    check(await approve.isDisabled(), 'the claim cannot be approved while the note does not support it');
+    check(await approve.count() === 0, 'the claim cannot be approved while the note does not support it');
     await page.screenshot({ path: `${SHOTS}/claims_3_waiting.png`, fullPage: true });
     check(sql(`SELECT 1 FROM tasks WHERE encounter_id = ${lit(e)} AND role = 'provider' AND status = 'open' AND detail LIKE '%67028-RT%'`).length === 1, 'the physician has a task naming the code');
     // the physician answers from their task list
@@ -124,8 +127,16 @@ async function apiLogin(email) {
     await doc.getByLabel('What was done, or why not').fill('Correction: the injection was given in the right eye.');
     await doc.screenshot({ path: `${SHOTS}/claims_4_answer.png`, fullPage: true });
     await doc.click('button:has-text("Yes: amend the note and confirm")'); await doc.waitForSelector('text=Amendment added');
-    await page.reload(); await row.locator('button:has-text("Approve and submit"):enabled').click();
-    await page.waitForSelector('text=approve done');
+    await page.reload(); await row.locator("text=not on the patient's chart").waitFor();
+    check(await approve.count() === 0, 'the chart still has the injection in the left eye: the claim waits');
+    const [{ treatment_id: old, name, done_on }] = sql(`SELECT * FROM treatments WHERE encounter_id = ${lit(e)}`);
+    await api(`/treatments/${old}/remove`, { token: prov, body: { reason: 'It was the right eye' } });
+    await api(`/patients/${p.patient_id}/treatments`, { token: prov, body: { name, eye: 'OD', done_on } });
+    await page.reload(); await row.locator('button:has-text("Drug")').click();
+    await page.getByLabel(/not billed, because/).fill('a sample'); await page.click('button:has-text("Do not bill it")');
+    await approve.waitFor();
+    await approve.click();
+    await page.waitForSelector('text=/: approved, [$]/');
     check(['pending', 'queued'].includes(claims()[2].clearinghouse_status), 'after the physician confirms, the biller can approve it');
     check(notes() === signedNote, 'the signed note is unchanged');
 
@@ -171,7 +182,7 @@ async function apiLogin(email) {
     await back.getByLabel('Why').fill('Billed to the wrong patient');
     await page.screenshot({ path: `${SHOTS}/claims_9_take_back.png`, fullPage: true });
     await back.locator('button:has-text("Take claim back")').click(); await page.waitForSelector('text=Ready to take back');
-    await row.locator('button:has-text("Approve and submit")').click(); await page.waitForSelector('text=approve done');
+    await row.locator('button:has-text("Approve and submit")').click(); await page.waitForSelector('text=/: approved, [$]/');
     work();
     const edi8 = fs.readFileSync(`${OUTBOX}/${claims()[4].claim_id}.837`, 'utf8');
     check(edi8.includes('*11:B:8*') && edi8.includes(`REF*F8*${claims()[2].payer_claim_number}~`), "the 837 takes the paid claim back by the payer's number");
@@ -191,7 +202,7 @@ async function apiLogin(email) {
     await form.getByLabel('DEMO2').check();
     await page.screenshot({ path: `${SHOTS}/claims_11_insurer.png`, fullPage: true });
     await form.locator('button:has-text("Save corrected claim")').click(); await page.waitForSelector('text=Corrected claim saved');
-    await row.locator('button:has-text("Approve and submit")').click(); await page.waitForSelector('text=approve done');
+    await row.locator('button:has-text("Approve and submit")').click(); await page.waitForSelector('text=/: approved, [$]/');
     work();
     const ediB = fs.readFileSync(`${OUTBOX}/${claims()[5].claim_id}.837`, 'utf8');
     check(claims()[4].payer_id === 'DEMO1' && ediB.includes('*PI*DEMO2~') && ediB.includes('*MI*M22~') && ediB.includes('*11:B:1*') && !ediB.includes('REF*F8'), 'the new insurer gets a new claim, without the old one\'s number');

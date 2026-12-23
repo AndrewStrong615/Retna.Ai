@@ -28,6 +28,9 @@ def test_claim_to_837(env, tmp_path, monkeypatch):
     cid = claim["claim_id"]
     assert claim["clearinghouse_status"] == "review" and not queue.items  # NCCI pair -> biller reviews first
     assert c.post(f"/claims/{cid}/approve", headers=doc).status_code == 403
+    assert c.post(f"/claims/{cid}/approve", headers=biller).status_code == 409   # which drug was injected? (test_clean_claims.py)
+    ask = claim["to_do"][0]
+    assert ask["kind"] == "drug" and c.post(f"/claims/{cid}/drug", headers=biller, json={"drug": ask["drug"], "not_billed": "a sample"}).status_code == 200
     assert c.post(f"/claims/{cid}/approve", headers=biller).status_code == 200
     assert c.post(f"/claims/{cid}/approve", headers=biller).status_code == 409   # only once
     assert queue.items and cid in queue.items[0][1]                     # queued after commit

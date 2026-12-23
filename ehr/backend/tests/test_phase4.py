@@ -129,6 +129,8 @@ def test_full_patient_trip(env, tmp_path, monkeypatch):
     claim = c.post(f"/encounters/{eid}/sign", headers=doc,
                    json={"draft_version": note["draft_version"], "findings": note["findings"], "billing": note["billing"]}).json()["claim"]
     cid, house = claim["claim_id"], clearinghouse.StubClearinghouse(tmp_path)
+    drug = claim["to_do"][0]["drug"]                                              # nobody said which drug: the biller is asked (test_clean_claims.py)
+    assert c.post(f"/claims/{cid}/drug", headers=biller, json={"drug": drug, "not_billed": "a sample"}).status_code == 200
     assert c.post(f"/claims/{cid}/approve", headers=biller).status_code == 200   # NCCI pair: reviewed first
     assert worker.process(claim["clinic_id"], cid, house) == "accepted"
     r = c.post(f"/claims/{cid}/remit", headers=biller).json()
@@ -144,7 +146,7 @@ def test_full_patient_trip(env, tmp_path, monkeypatch):
     old = c.get(f"/claims/{cid}", headers=biller).json()
     assert old["auth_on_file"] == pa["auth_number"]
     fixed = c.post(f"/claims/{cid}/correct", headers=biller, json={
-        "reason": "prior authorization obtained", "cpt_codes": old["cpt_codes"], "icd10_codes": old["icd10_codes"],
+        "reason": "prior authorization obtained", "cpt_codes": [{k: v for k, v in x.items() if k != "charge"} for x in old["cpt_codes"]], "icd10_codes": old["icd10_codes"],
         "prior_auth_number": pa["auth_number"]}).json()
     cid = fixed["claim_id"]
     assert c.post(f"/claims/{cid}/approve", headers=biller).status_code == 200

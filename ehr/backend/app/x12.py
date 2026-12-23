@@ -11,6 +11,19 @@ import datetime as dt
 from . import coding
 
 SEG, ELEM, COMP = "~", "*", ":"
+ANY_DRUG = ("J3490", "J3590", "J7999")   # "not otherwise classified": the line must name the drug
+
+
+def line_charge(line: dict, fees: dict, back=False) -> float:
+    """Raises when nobody priced it. Lines from before migration 041 carry no charge: they keep the fee they always had, if there was one.
+    `back`: a claim that takes a paid one back repeats what was sent, at $0 too."""
+    if "charge" in line:
+        if line["charge"] is None:
+            raise ValueError(f"no price for {line['code']}")
+        return float(line["charge"])
+    if line["code"] not in fees and line["code"] != "99024" and not back:
+        raise ValueError(f"no price for {line['code']}")
+    return float(fees.get(line["code"], 0))
 
 
 def _clean(v) -> str:
@@ -24,7 +37,7 @@ OTHER_EYE = {"RT": "OS", "E3": "OS", "E4": "OS", "LT": "OD", "E1": "OD", "E2": "
 def _pointers(line: dict, eyes: list[str]) -> str:
     """Which of the claim's diagnoses explain this line (SV107, up to 4, the most relevant first). A line on one eye never
     points at the other eye's diagnosis: payers deny an injection of the right eye for a disease of the left."""
-    other = {OTHER_EYE[m] for m in line["modifiers"] if m in OTHER_EYE}
+    other = {OTHER_EYE[m] for m in line["modifiers"] if m in OTHER_EYE} or {"OD": {"OS"}, "OS": {"OD"}}.get(line.get("eye"), set())   # a drug line has no -RT / -LT
     fits = [i for i, e in enumerate(eyes, 1) if len(other) != 1 or e not in other]
     if len(other) == 1:   # that eye's own diagnoses before those of no eye (diabetes); stable, so the claim's order holds
         fits.sort(key=lambda i: eyes[i - 1] == "NA")
@@ -40,11 +53,13 @@ def build_837p(c: dict, control: int, sender_id: str = "AETHERISEHR", receiver_i
     d8, t4 = now.strftime("%Y%m%d"), now.strftime("%H%M")
     ctl = f"{control:09d}"
     dx = [_clean(x["code"]).replace(".", "") for x in c["icd10_codes"]][:12]
-    rules = coding.resource(c["date_of_service"])
-    eyes = [coding.eye(rules, x) for x in c["icd10_codes"][:12]]
+    names = coding.icd10(c["date_of_service"])
+    eyes = [coding.eye({"icd10": names}, x) for x in c["icd10_codes"][:12]]
     lines = c["cpt_codes"]
     total = f"{float(c['total_charges']):.2f}"
-    fee = c["fees"]
+    charge = [line_charge(x, c["fees"], c["frequency_code"] == "8") for x in lines]
+    if f"{sum(charge):.2f}" != total and c["frequency_code"] != "8":
+        raise ValueError(f"the lines come to {sum(charge):.2f}, the claim says {total}")
 
     body = [
         ["ST", "837", "0001", "005010X222A1"],
@@ -68,9 +83,11 @@ def build_837p(c: dict, control: int, sender_id: str = "AETHERISEHR", receiver_i
         ["NM1", "82", "1", c["provider_last"], c["provider_first"], "", "", "", "XX", c["provider_npi"]],
     ]
     for n, line in enumerate(lines, 1):
-        proc = COMP.join(["HC", _clean(line["code"]), *[_clean(m) for m in line["modifiers"][:4]]])
+        mods = [_clean(m) for m in line["modifiers"][:4]]
+        # a code for "any other drug" says nothing by itself: the line names the drug (SV101-7)
+        proc = COMP.join(["HC", _clean(line["code"]), *mods, *([*[""] * (4 - len(mods)), _clean(line["description"])[:80]] if line["code"] in ANY_DRUG else [])])
         body += [["LX", str(n)],
-                 ["SV1", proc, f"{fee.get(line['code'], 0):.2f}", "UN", "1", "", "", _pointers(line, eyes)],
+                 ["SV1", proc, f"{charge[n - 1]:.2f}", "UN", str(line.get("units", 1)), "", "", _pointers(line, eyes)],
                  ["DTP", "472", "D8", c["date_of_service"].strftime("%Y%m%d")]]
     body = [s for s in body if s]
     body.append(["SE", str(len(body) + 1), "0001"])

@@ -6,8 +6,8 @@ from uuid import UUID
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import auth, db
-from .main import CLINICAL, app, conn_for
+from . import auth, charges, db
+from .main import CLINICAL, _task, app, conn_for
 from . import letters  # noqa: E402   # after main: it hangs its routes on `app` too
 from .textcheck import required_text
 from .treatments import EYE, Said, ask_title
@@ -39,10 +39,12 @@ def add_treatment(patient_id: UUID, body: TreatmentIn, user=Depends(auth.require
     if same:
         which = " and the ".join(dict.fromkeys(EYE.get(r["eye"], "one without an eye") for r in same))
         raise HTTPException(409, f"already on the list for that day: the {which}" + (". It has no drug yet: add the drug there" if body.drug and any(r["drug"] is None for r in same) else ""))
-    return [conn.execute("INSERT INTO treatments (clinic_id, patient_id, name, eye, drug, lot, done_on, note, source, recorded_by) "
+    rows = [conn.execute("INSERT INTO treatments (clinic_id, patient_id, name, eye, drug, lot, done_on, note, source, recorded_by) "
                          "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
                          (patient_id, body.name, eye, body.drug, body.lot, body.done_on, body.note, user["role"], user["sub"])).fetchone()
             for eye in eyes]
+    charges.chart_changed(conn, rows[0])                      # one entered again after a mistake: the claim of that day, if it waits, takes its drug
+    return rows
 
 
 class FillIn(BaseModel):
@@ -63,6 +65,10 @@ def fill_treatment(treatment_id: UUID, body: FillIn, user=Depends(auth.require_r
         raise HTTPException(409, "not found, or already recorded: if it is wrong, take the treatment off with a reason and enter it again")
     if body.drug:
         _asked(conn, user, t, f"recorded on the chart: {t['drug']}")
+    # the claim that waits gets its drug line, or its question: "SAMPLE A123" is a lot number too
+    if charges.chart_changed(conn, t) and body.lot and not charges._plain_lot(t["lot"]):
+        _task(conn, t["patient_id"], t["encounter_id"], "claim-review", "Claim bills a drug whose lot number needs a look", t["eye"] if t["eye"] != "NA" else None, "biller",
+              detail=f"{t['name']}, {t['drug']}, {t['done_on']}: the lot number added later reads \u201c{t['lot']}\u201d. If the clinic did not pay for the drug, correct the claim or take it back.")
     return t
 
 
@@ -84,6 +90,9 @@ def remove_treatment(treatment_id: UUID, body: RemoveTreatment, user=Depends(aut
     _asked(conn, user, t, f"taken off the chart: {body.reason}")
     if t["encounter_id"]:
         letters.note_corrected(conn, t["encounter_id"])   # a letter that named it has gone out
+    if any(str(treatment_id) in x["drug"] for x in charges.chart_changed(conn, t)):
+        _task(conn, t["patient_id"], t["encounter_id"], "claim-review", "Claim bills a drug that was taken off the chart", t["eye"] if t["eye"] != "NA" else None, "biller",
+              detail=f"{t['name']}, {t['drug']}, {t['done_on']}: taken off the chart as wrong ({body.reason}), but the visit's claim had already been approved with that drug. Correct the claim, or take it back.")
     return t
 
 

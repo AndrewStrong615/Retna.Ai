@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, redness, said_findings, scribe_review, spoken_headings
+from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, redness, said_findings, scribe_review, spoken_headings, treatments
 
 PROMPT_VERSION = "scribe-prompt 2026-12-22.1"   # stored with every draft; bump when PROMPT changes
 
@@ -290,21 +290,37 @@ SIDE_EYES = {"RT": {"OD", "OU"}, "LT": {"OS", "OU"}, "50": {"OU"}}
 
 
 def claim_warnings(billing: Billing, dos: dt.date | None = None) -> list[str]:
-    """Not blocking for the physician, but a biller must look: codes the loaded set does not know, and an eye
+    """Not blocking for the physician, but a biller must look: a diagnosis code that does not exist on that day, and an eye
     procedure whose side has no diagnosis for that eye (e.g. 67028-RT with only a left-eye diagnosis)."""
-    r = coding.resource(dos)
-    of = [(d, coding.eye(r, d.model_dump())) for d in billing.icd10_codes]
+    r, names = coding.resource(dos), coding.icd10(dos)
+    of = [(d, coding.eye({"icd10": names}, d.model_dump())) for d in billing.icd10_codes]
     eyes = {e for _, e in of}
     eyes |= {"OU"} if {"OD", "OS"} <= eyes else set()
     side = [f"{p.code}-{m} has no diagnosis for that eye" for p in billing.procedures if p.code in r["lateral_procedures"]
             for m in p.modifiers if m in SIDE_EYES and not SIDE_EYES[m] & eyes]
-    out = [f"ICD-10 {d.code} is not in the loaded code set {r['version']}" for d in billing.icd10_codes
-           if d.code not in r["icd10"]]
-    out += [f"CPT {c.code} has no fee in {r['version']}" for c in [billing.visit_code] + billing.procedures
-            + billing.diagnostics if c.code not in r["fees"]]
+    out = [f"ICD-10 {d.code} is not on the list of eye diagnosis codes valid on {dos or dt.date.today()}: check the code" for d in billing.icd10_codes if d.code not in names]
     out += [f"{d.code} is a code for {e}, but {d.eye} is picked next to it" for d, e in of
-            if d.code in r["icd10"] and "NA" not in (e, d.eye) and e != d.eye]
+            if d.code in names and "NA" not in (e, d.eye) and e != d.eye]
+    done = sorted({p.code for p in billing.procedures if treatments.SURGERY.fullmatch(p.code)})
+    if billing.visit_code.code in r["visit_codes"] and billing.visit_code.code != "99024" and (m := exam_modifier(done)) and not exam_said(billing.visit_code.modifiers, done):
+        out.append(f"{billing.visit_code.code} on the same day as {', '.join(done)}: {EXAM_SEPARATE.format(m)}")
     return out + side
+
+
+EXAM_SEPARATE = "insurers refuse the exam unless it was separate work. If the physician says it was, add modifier {}; if not, take the exam off"
+# Surgery with 90 days of follow-up in its fee: the exam that decided on it takes 57 there, 25 beside everything smaller.
+MAJOR = re.compile(r"657(?:[135]0|5[56])|65426|65820|6617[0249]|6618[03]|66250|667(?:10|11)|66821|6698[2-9]|6699[01]|670(?:05|10|15|2[57]|31|36|39|4[0-3])|671(?:07|08|1[03])|67210|67220|6731[1-8]|679(?:0[0-9]|1[4-7]|2[1-4])")
+
+
+def exam_modifier(codes) -> str | None:
+    codes = [c for c in codes if treatments.SURGERY.fullmatch(c)]
+    return "57" if any(MAJOR.fullmatch(c) for c in codes) else "25" if codes else None
+
+
+def exam_said(modifiers, codes) -> bool:
+    """The exam carries its modifier. A 57 beside a procedure we do not know by name is the physician's to judge."""
+    m = exam_modifier(codes)
+    return m in modifiers or m == "25" and "57" in modifiers and not set(codes) <= set(treatments.NAMES)
 
 
 POST_OP = re.compile(r"\bpost-?\s?op(?:erative)?\b|\b(?:days?|weeks?|months?) (?:after|out from|status post|s/p) (?:\w+ ){0,4}?surgery\b", re.I)
@@ -319,9 +335,9 @@ def postop_warning(billing: Billing, assessment: str | None) -> list[str]:
     return []
 
 
-def total_charges(billing: Billing, dos: dt.date | None = None) -> float:
-    fees = coding.resource(dos)["fees"]
-    return float(sum(fees.get(c.code, 0) for c in [billing.visit_code] + billing.procedures + billing.diagnostics))
+def total_charges(billing: Billing, prices: dict) -> float:
+    """What the drafted codes come to at the clinic's prices (charges.prices); one without a price is left out here and holds the claim later."""
+    return float(sum(prices.get(c.code, 0) for c in [billing.visit_code] + billing.procedures + billing.diagnostics))
 
 
 # ---------- providers ----------

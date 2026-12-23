@@ -36,9 +36,9 @@ def h(env):
     return {r: login(c, f"{r}@demo.example") for r in ("provider", "technician", "frontdesk", "biller", "admin")}
 
 
-def new_visit(c, h, text=TEXT, allergy=None, tech=None):
+def new_visit(c, h, text=TEXT, allergy=None, tech=None, pid=None):
     """A fresh synthetic patient per test (nothing shared), optionally an allergy and technician values, one draft."""
-    p = c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={
+    p = {"patient_id": pid} if pid else c.post("/patients?confirm_new=true", headers=h["frontdesk"], json={
         "first_name": "Test", "last_name": "Synth" + uuid.uuid4().hex[:6], "dob": "1960-01-01",
         "insurance_payer_id": "DEMO1", "insurance_member_id": "M123"}).json()
     if allergy:
@@ -322,7 +322,7 @@ def test_failed_sign_writes_nothing_but_is_audited(env, h, monkeypatch):
     r = sign(c, h, eid, {**body, "findings": {**body["findings"], "assessment_text": ""}})   # refused: 422
     assert r.status_code == 422 and counts(env, eid) == before
     # a crash in the middle of signing (after findings, note, problems, medications and tasks were written)
-    monkeypatch.setattr(scribe, "total_charges", lambda *a: 1 / 0)
+    monkeypatch.setattr(main.charges, "settle", lambda *a: 1 / 0)
     crash = TestClient(main.app, raise_server_exceptions=False)
     r = crash.post(f"/encounters/{eid}/sign", headers=h["provider"], json=body)
     assert r.status_code == 500

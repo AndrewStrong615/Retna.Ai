@@ -76,6 +76,8 @@ Coding rules are data: `app/coding_data/demo-2026.json` (`CODING_RESOURCES=demo`
 procedures, NCCI pairs, fees and known ICD-10 codes, with a version and the dates of service it covers. It is a small
 demo subset, marked not authoritative on every claim; a licensed set (CMS NCCI files, AMA CPT, CDC ICD-10-CM, the
 clinic's fees) replaces the file, not the code. A date of service no set covers is refused.
+The clinic's own prices are entered under Claims, Prices (`app/charges.py`, migration 041) and win over the set's; a code without a price
+holds the claim. An injected drug is a line of its own, from the signed treatment; what the chart does not settle, the biller is asked.
 
 Billing: signing a visit creates the claim ('pending') in the same transaction; the claim row is the worker's job
 (transactional outbox, migration 008). After the commit the API nudges the worker through Redis; if Redis is down the
@@ -271,7 +273,7 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   biller adds the insurance or bills the patient (`POST /claims/{id}/bill-patient`): the clinic's fees less
   `clinics.self_pay_discount` (0% by default). Never for a visit an insurer has decided or is deciding (contracts decide what may be
   charged after a denial). Insurance found later: correct the claim, and the patient's charge ends. Not built: good-faith
-  estimates before the visit (US law asks for them for self-pay patients), a price per service other than the fee list.
+  estimates before the visit (US law asks for them for self-pay patients), NDC numbers of drugs, payer-specific drug rules.
 - **Claim corrections** (`app/claims.py`, migration 017): a claim in review, rejected, failed, denied or paid is corrected on
   the Claims page ("Correct"). The correction is a new claim row with a reason; the old row (codes, denial, payment) is
   frozen and stays in "History", and the signed note does not change. The new claim always waits for approval. If the
