@@ -21,6 +21,7 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.fill('input[autocomplete=username]', r + '@demo.example');
     await page.fill('input[type=password]', 'x'); await page.click('text=Continue');
     await page.fill('input[autocomplete=one-time-code]', '123456'); await page.click('button:has-text("Sign in")');
+    await page.waitForURL((u) => !/\/Retna\.Ai\/?$/.test(u.pathname));   // the network can be idle before the page has moved on
     await page.waitForLoadState('networkidle');
   }
   // front desk: register + book + check in

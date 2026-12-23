@@ -43,7 +43,8 @@ If a step fails: `docker compose up -d` needs Docker Desktop open; `python -m ap
 "connection refused" until the database has started (wait 10 s, run it again); `npm` not found = install Node.js.
 
 Log in as `provider@demo.example` (also `frontdesk@`, `technician@`, `biller@`, `admin@`; second clinic `@other.example`),
-password `demo-password-1234`. First login shows a TOTP secret: add it to an authenticator app.
+password `demo-password-1234`. First login shows a QR code: scan it with an authenticator app. Real staff are added on the
+administrator's Staff page instead (one-time code, see "Staff accounts" below).
 The website forwards `/api/*` to the backend at `API_URL` (default http://localhost:8000). iPad: use the laptop's IP.
 
 On Mac/Linux the same steps work with `cp` instead of `copy` and `/` instead of `\`.
@@ -177,6 +178,17 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   Next.js host and any proxy between it and the API. `APP_MODE=production` refuses to start without
   `TRUSTED_PROXIES` set (`none` trusts no proxy, which counts every request through Next.js as one address: then 30
   failures from anyone block everyone for 15 minutes, so do not use it behind Next.js).
+- **Staff accounts** (migration 042, `app/staff.py`, web `/staff`, admin only): add a person, correct name / email / NPI (check digit),
+  change a role, reset a sign-in, close or reopen an account, lift a lock. Nobody sets or sees another person's password: adding and
+  resetting give a one-time code (12 characters, 60 random bits, HMAC stored, 8 hours, one per person) to hand over in person. On the
+  sign-in page ("I have a one-time code") the person chooses a password and scans their own authenticator key; both are saved
+  together with the code's use, or nothing is (`/auth/setup`, `/auth/setup/finish`). Until then the account has no password at all, and
+  after a reset the old password, phone, sessions, refresh tokens and half-finished sign-ins are dead. Wrong codes count like wrong
+  passwords. What gives access (add, reset, role, email, reopen, unlock) needs the administrator's own 6-digit code from the last 15 minutes: 428,
+  then `POST /auth/confirm`. Nobody changes their own role or address, closes, resets or unlocks themselves, and changes of one clinic queue
+  behind one lock, so an administrator who can sign in is always left. A clinic with a single administrator who loses their phone needs the
+  database owner: the page says so and asks for a second one. The first administrator of a new clinic still has to be made in the database.
+  Everybody changes their own password on the Sessions page (`/auth/password`; every device is signed out).
 - **Sessions** (migration 011, `app/auth.py`, Phase 0.4): the TOTP step starts a server-side session (`auth_sessions`)
   in the same transaction that claims the code. The browser gets a 15-minute access token (in the tab's
   sessionStorage, naming its session) and a refresh token (256 random bits) in an HttpOnly, SameSite=Strict cookie

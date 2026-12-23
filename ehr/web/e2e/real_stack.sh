@@ -26,7 +26,7 @@ export E2E_JWT_SECRET="e2e-only-secret-$(head -c 24 /dev/urandom | od -An -tx1 |
   setsid python -m uvicorn app.main:app --no-proxy-headers --port "$API_PORT" >"$LOGS/api.log" 2>&1) & pids+=($!)
 
 if [ ! -f .next/BUILD_ID ] || [ -f out/index.html ] || [ "${E2E_REBUILD:-0}" = 1 ]; then
-  rm -rf .next && API_URL="http://localhost:$API_PORT" npx next build >"$LOGS/build.log" 2>&1
+  rm -rf .next out && API_URL="http://localhost:$API_PORT" npx next build >"$LOGS/build.log" 2>&1
 fi
 API_URL="http://localhost:$API_PORT" setsid npx next start -p "$WEB_PORT" >"$LOGS/web.log" 2>&1 & pids+=($!)
 
@@ -35,7 +35,7 @@ for url in "http://localhost:$API_PORT/docs" "http://localhost:$WEB_PORT/"; do  
     [ "$i" = 60 ] && { echo "not up: $url"; tail -n 50 "$LOGS"/*.log; exit 1; }; done
 done
 # E2E_SCRIPTS: run only these (e.g. "refresh_recovery_real.js"); E2E_HOLD=1: keep the stack up afterwards (debugging)
-for s in ${E2E_SCRIPTS:-recalls_real.js followups_real.js tasks_real.js auth_real.js sessions_real.js refresh_real.js refresh_recovery_real.js imaging_real.js unsigned_real.js privacy_real.js access_real.js lost_answer_real.js intake_real.js arrivals_real.js front_desk_real.js claims_real.js payments_real.js}; do
+for s in ${E2E_SCRIPTS:-recalls_real.js followups_real.js tasks_real.js auth_real.js sessions_real.js staff_real.js refresh_real.js refresh_recovery_real.js imaging_real.js unsigned_real.js privacy_real.js access_real.js lost_answer_real.js intake_real.js arrivals_real.js front_desk_real.js claims_real.js payments_real.js}; do
   # Each script is its own visitor: together they pass the real limit of 30 sign-ins per address in 15 minutes. The limit
   # itself stays on, and auth_real.js tests it within its own run. So do the used codes: a script cannot know that the one
   # before it signed the same account in during this half minute.
