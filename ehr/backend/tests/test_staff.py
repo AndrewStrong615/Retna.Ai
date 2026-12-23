@@ -245,7 +245,8 @@ def test_another_clinics_administrator_sees_and_changes_nothing(env, boss):
     # an address in use anywhere cannot be taken, and the answer names nobody and no clinic
     r = add(c, oh, email)
     assert r.status_code == 409 and r.json()["detail"] == staff.TAKEN
-    assert c.patch(f"/users/{uid(env, other)}", headers=oh, json={"full_name": "Olive Other", "email": email}).status_code == 409
+    own = add(c, oh, fresh_email()).json()["user_id"]
+    assert c.patch(f"/users/{own}", headers=oh, json={"full_name": "Olive Other", "email": email}).status_code == 409
 
 
 def test_an_administrator_changes_others_but_not_their_own_access(env, boss):
@@ -255,9 +256,8 @@ def test_an_administrator_changes_others_but_not_their_own_access(env, boss):
         assert c.post(f"/users/{me}/{path}", headers=h, json=body).status_code == 403
     assert c.post(f"/users/{me}/disabled", headers=h, json={"disabled": True}).status_code == 404
     assert role_of(env, email) == "admin" and ok(c, h) == 200
-    # their name and sign-in address they may correct
-    new = fresh_email()
-    assert c.patch(f"/users/{me}", headers=h, json={"full_name": "Ada Boss", "email": new}).json()["changed"] is True
+    # their name they may correct
+    assert c.patch(f"/users/{me}", headers=h, json={"full_name": "Ada Boss"}).json()["changed"] is True
     assert c.get("/auth/me", headers=h).status_code == 200
 
 
@@ -348,9 +348,49 @@ def test_an_old_page_does_not_put_back_what_somebody_else_changed(env, boss):
     assert c.patch(f"/users/{who}", headers=h, json={"full_name": "Dr. New Name"}).json()["changed"] is True
     assert owner(env, "SELECT full_name, npi FROM users WHERE user_id = %s", who) == [("Dr. New Name", "1234567893")]
     assert c.patch(f"/users/{who}", headers=h, json={"full_name": "Dr. New Name"}).json()["changed"] is False
-    for bad in ({"full_name": None}, {"email": None}, {"role": "admin"}, {"password_hash": "x"}):
+    for bad in ({"full_name": None}, {"email": None}, {"role": None}, {"role": "owner"}, {"password_hash": "x"}):
         assert c.patch(f"/users/{who}", headers=h, json=bad).status_code == 422
     assert c.patch(f"/users/{who}", headers=h, json={"npi": None}).json()["changed"] is True
+
+
+def test_name_address_and_role_are_saved_together_or_not_at_all(env, boss):
+    c, h, _ = boss
+    who, taken = add(c, h, fresh_email(), "technician").json()["user_id"], make_user(env)
+    assert c.patch(f"/users/{who}", headers=h, json={"role": "admin", "email": taken}).status_code == 409
+    assert owner(env, "SELECT role FROM users WHERE user_id = %s", who) == [("technician",)]
+    assert c.patch(f"/users/{who}", headers=h, json={"role": "biller", "full_name": "Bo Bill"}).json()["changed"] is True
+    assert owner(env, "SELECT role, full_name FROM users WHERE user_id = %s", who) == [("biller", "Bo Bill")]
+    owner(env, "UPDATE auth_sessions SET created_at = created_at - interval '16 minutes' WHERE session_id = %s", sid(h))
+    assert c.patch(f"/users/{who}", headers=h, json={"role": "admin"}).status_code == 428
+
+
+def test_an_administrator_does_not_change_their_own_address(env, boss):
+    """One typing mistake, and the only administrator of a clinic could never sign in again."""
+    c, h, email = boss
+    me = uid(env, email)
+    assert c.patch(f"/users/{me}", headers=h, json={"email": fresh_email()}).status_code == 403
+    assert c.patch(f"/users/{me}", headers=h, json={"role": "provider"}).status_code == 403
+    assert c.patch(f"/users/{me}", headers=h, json={"email": email.upper(), "full_name": "Ada Two"}).status_code == 200
+    assert owner(env, "SELECT email, full_name, role FROM users WHERE user_id = %s", me) == [(email, "Ada Two", "admin")]
+
+
+def test_reopening_an_open_account_leaves_its_code_alone(env, boss):
+    """Two administrators, one of them with an old list."""
+    c, h, _ = boss
+    email = fresh_email()
+    r = add(c, h, email).json()
+    assert c.post(f"/users/{r['user_id']}/disabled", headers=h, json={"disabled": False}).status_code == 200
+    assert start(client(ip()), email, r["code"]).status_code == 200
+
+
+def test_signing_out_ends_the_session_of_this_tab_too(env):
+    """Two people in one browser: the refresh cookie is the second one's, the first one's tab still has its own access token."""
+    c = client(ip())
+    a, b = make_user(env), make_user(env)
+    ha = sign_in(c, a)[0]
+    sign_in(c, b)
+    assert c.post("/auth/logout", headers={**ha, "X-Requested-With": "aetheris"}).status_code == 200
+    assert owner(env, "SELECT revoke_reason FROM auth_sessions WHERE session_id = %s", sid(ha)) == [("logout",)]
 
 
 def test_odd_input_is_refused_without_repeating_it(env, boss):

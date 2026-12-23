@@ -56,6 +56,7 @@ class Correction(BaseModel):
     full_name: required_text(2, 120) = None
     email: Annotated[str, AfterValidator(_email)] = None
     npi: Annotated[str, AfterValidator(_npi)] | None = None
+    role: Role = None
 
 
 TAKEN = "This email address cannot be used: it already signs in to an account. Look for it in the list, also under closed accounts, or use another address"
@@ -93,11 +94,17 @@ def add_staff(body: NewPerson, conn=conn_for):
 
 @app.patch("/users/{user_id}", dependencies=[ADMIN])
 def edit_staff(user_id: UUID, body: Correction, user=Depends(auth.current_user), conn=conn_for):
-    if "email" in body.model_fields_set:   # who signs in here: as serious as a role, and a new address starts with no wrong passwords
+    """Name, email, NPI and role together: all of it is saved or nothing."""
+    changes = body.model_dump(exclude_unset=True)
+    if changes.keys() & {"email", "role"}:   # who can sign in here, and what they may do
         auth.confirmed(user)
-    r = conn.execute("SELECT staff_edit(%s, %s) AS r", (user_id, Jsonb(body.model_dump(exclude_unset=True)))).fetchone()["r"]
-    _ok(r)
-    return {"user_id": str(user_id), "changed": r == "ok"}
+    role = changes.pop("role", None)
+    got = [conn.execute("SELECT auth_set_role(%s, %s) AS r", (user_id, role)).fetchone()["r"]] if role else []
+    if changes:
+        got.append(conn.execute("SELECT staff_edit(%s, %s) AS r", (user_id, Jsonb(changes))).fetchone()["r"])
+    for r in got:
+        _ok(r)
+    return {"user_id": str(user_id), "changed": "ok" in got}
 
 
 @app.post("/users/{user_id}/reset", dependencies=[ADMIN, CONFIRMED])

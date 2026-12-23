@@ -185,7 +185,7 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   together with the code's use, or nothing is (`/auth/setup`, `/auth/setup/finish`). Until then the account has no password at all, and
   after a reset the old password, phone, sessions, refresh tokens and half-finished sign-ins are dead. Wrong codes count like wrong
   passwords. What gives access (add, reset, role, email, reopen, unlock) needs the administrator's own 6-digit code from the last 15 minutes: 428,
-  then `POST /auth/confirm`. Nobody changes their own role, closes, resets or unlocks themselves, and changes of one clinic queue
+  then `POST /auth/confirm`. Nobody changes their own role or address, closes, resets or unlocks themselves, and changes of one clinic queue
   behind one lock, so an administrator who can sign in is always left. A clinic with a single administrator who loses their phone needs the
   database owner: the page says so and asks for a second one. The first administrator of a new clinic still has to be made in the database.
   Everybody changes their own password on the Sessions page (`/auth/password`; every device is signed out).

@@ -94,8 +94,10 @@ def _unusable(request, exc):
 
 
 @app.exception_handler(UnicodeEncodeError)
-def _no_text(_request, _exc):
-    """Half a character (a lone surrogate): neither the database nor a password hash can hold it."""
+def _no_text(_request, exc):
+    """Half a character (a lone surrogate): neither the database nor a password hash can hold it. Any other encoding error is a bug of ours."""
+    if not logsafe.unusable(exc):
+        raise exc
     return JSONResponse({"detail": "a value in this request holds a character that cannot be used; nothing was saved"}, status_code=422)
 
 
@@ -308,8 +310,8 @@ def logout(request: Request, response: Response):
         return {"signed_out": True}
     try:
         with _db_required("logout"), db.connect() as conn:
-            for h in [auth.token_hash(v) for v in jar.values()] or [None]:   # every session these cookies name
-                conn.execute("SELECT session_logout(%s, %s, %s)", (h, sid, sub))
+            for h in [*(auth.token_hash(v) for v in jar.values()), None]:   # every session these cookies name, and the access token's own:
+                conn.execute("SELECT session_logout(%s, %s, %s)", (h, sid, sub))   # another tab may have signed somebody else in since
     except HTTPException as exc:   # 503: say the server could not end it, but still drop the cookies here
         return _ended(request, exc.status_code, exc.detail, exc.headers)
     auth.clear_refresh_cookie(response, request)

@@ -44,6 +44,11 @@ export default function Login() {
       sessionStorage.setItem("token", r.access_token);
       go(HOME[role() ?? "provider"]);
     } catch (x: any) {
+      setCode("");
+      if (x?.status === 401 && /token/.test(x.message)) {   // the password step is over 5 minutes old, or the sign-in was reset since
+        setPending(null); setEnroll(null);
+        return setErr("This sign-in ran out or was reset. Start again with your password, or with the one-time code if your administrator gave you one.");
+      }
       setErr(explain(x, "code"));
     }
   }

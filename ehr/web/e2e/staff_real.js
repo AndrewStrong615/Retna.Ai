@@ -180,6 +180,27 @@ const secrets = {};
     await signIn(lou, LOST, NEW);
     check(true, 'a set-up whose answer got lost sends the person to sign in, and that works');
 
+    // ---- one save, all or nothing; nothing typed gets lost; one's own address ----
+    page = boss;
+    await person(boss, 'Lou Lost').click();
+    const manage = boss.locator('[data-testid=manage]');
+    await manage.locator('select').selectOption('biller'); await manage.getByLabel('Email').fill('provider@demo.example');
+    check(await manage.locator('button:has-text("Reset sign-in")').count() === 0, 'with something unsaved there is no reset or closing');
+    await manage.locator('button:has-text("Save")').click();
+    await alertText(boss, /cannot be used/);
+    check(sql(`SELECT role FROM users WHERE email = '${LOST}'`) === 'technician', 'a refused address leaves the role alone too');
+    await manage.locator('button:has-text("Cancel")').click();
+    await person(boss, 'admin@demo.example').click();
+    check(await manage.getByLabel('Email').isDisabled(), 'their own address is not theirs to change');
+    await manage.locator('button:has-text("Cancel")').click();
+    await boss.route('**/api/users', (r) => r.request().method() === 'POST' ? r.fulfill({ status: 500, body: 'Internal Server Error' }) : r.fallback(), { times: 1 });
+    await boss.click('button:has-text("Add a person")');
+    await add.getByLabel('Name').fill('Gil Gone'); await add.getByLabel('Email').fill('gil@demo.example');
+    await add.locator('button:has-text("Add and show")').click();
+    await alertText(boss, /did not answer/);
+    await add.locator('button:has-text("Cancel")').click();
+    check(true, 'a server that broke off is told as "may or may not have been saved"');
+
     // ---- one browser, two people: the refresh cookie is the second one's now ----
     const shared = await lou.context().newPage(); page = shared;
     await signIn(shared, 'biller@demo.example');

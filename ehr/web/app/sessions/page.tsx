@@ -66,7 +66,8 @@ function ChangePassword({ onClose }: { onClose: () => void }) {
     if (passwordHint(a, b)) return setErr(passwordHint(a, b));
     setBusy(true); setErr("");
     try { await api("/auth/password", { body: { current: now, new: a } }); sessionStorage.removeItem("token"); go("/?changed=1"); }
-    catch (x: any) { setErr(x.status === 429 ? "Too many wrong passwords. Wait 15 minutes." : errText(x)); setBusy(false); }
+    catch (x: any) { setErr(x.status === 429 ? "Too many wrong passwords. Wait 15 minutes."
+      : !x.status || x.status >= 500 ? "The server did not answer, so your password may or may not have been changed. Sign out and sign in with the new one; if that does not work, the old one still counts." : errText(x)); setBusy(false); }
   };
   return (
     <Modal label="Change your password" narrow onClose={() => !busy && onClose()} testId="change-password">

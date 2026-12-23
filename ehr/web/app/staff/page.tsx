@@ -27,14 +27,17 @@ export default function Staff() {
 
   // Send it; if the server first wants to know that it is really the administrator, ask and send the same thing once more.
   const send = async (path: string, body?: unknown, method = "POST") => {
-    try { return await api(path, { method, body }); }
+    const once = () => api(path, { method, body }).catch((x: any) => {
+      if (!x.status || x.status >= 500) throw new Error("The server did not answer, so this may or may not have been saved. Close this window and look at the list. If a one-time code got lost, open the person and reset the sign-in: that gives a new one.");
+      throw x;
+    });
+    try { return await once(); }
     catch (x: any) {
-      if (!x.status) throw new Error("The server did not answer, so this may or may not have been saved. Close this window and look at the list. If a one-time code got lost, open the person and reset the sign-in: that gives a new one.");
       if (x.status !== 428) throw x;
       const ok = await new Promise<boolean>((done) => setAsk(() => done));
       setAsk(null);
       if (!ok) throw new Error("Nothing was changed.");
-      return api(path, { method, body });
+      return once();
     }
   };
   const close = () => { setOpen(null); void load(); };   // read again each time: something may have been saved before an error, or by somebody else
@@ -57,7 +60,7 @@ export default function Staff() {
         <div className="ph"><div><h1>Staff</h1><div className="sub">Everyone who can sign in at this clinic.</div></div>
           <div className="r"><button className="primary" onClick={() => { setMsg(null); setOpen("new"); }}>Add a person</button></div></div>
         <Msg m={msg} />
-        {rows && admins.filter((u) => u.has_password).length === 1 && <div className="callout" style={{ marginBottom: 14 }} data-testid="one-admin">You are the only administrator. If you lose your phone or password, nobody here can let you back in: {admins.length > 1 ? "the second administrator has not used their one-time code yet." : "give a second person the Admin role."}</div>}
+        {rows && admins.filter((u) => u.has_password).length === 1 && <div className="callout" style={{ marginBottom: 14 }} data-testid="one-admin">You are the only administrator. If you lose your phone or password, nobody here can let you back in: {admins.length > 1 ? "the second administrator has not used their one-time code yet." : "add a second administrator. A person has one role, so a doctor who becomes Admin can no longer sign visits."}</div>}
         {rows === null && !msg && <p className="muted">Loading…</p>}
         {rows && <div className="qlist">{active.map(row)}</div>}
         {closed.length > 0 && <details style={{ marginTop: 18 }}><summary className="muted">Closed accounts ({closed.length})</summary><div className="qlist" style={{ marginTop: 8 }}>{closed.map(row)}</div></details>}
@@ -84,7 +87,7 @@ function PersonFields({ f, set, self }: { f: Fields; set: (f: Fields) => void; s
   return (
     <>
       <label>Name, as it should stand on notes and letters<input data-autofocus required minLength={2} maxLength={120} value={f.full_name} onChange={(e) => set({ ...f, full_name: e.target.value })} placeholder={f.role === "provider" ? "Dr. Ana Ruiz" : "Ana Ruiz"} /></label>
-      <label>Email, used to sign in<input type="email" required maxLength={254} value={f.email} onChange={(e) => set({ ...f, email: e.target.value })} autoComplete="off" /></label>
+      <label>Email, used to sign in<input type="email" required disabled={self} maxLength={254} value={f.email} onChange={(e) => set({ ...f, email: e.target.value })} autoComplete="off" /></label>
       <label>Role<select value={f.role} disabled={self} onChange={(e) => set({ ...f, role: e.target.value as Role })}>{(Object.keys(ROLE_NAME) as Role[]).map((r) => <option key={r} value={r}>{ROLE_NAME[r]}</option>)}</select></label>
       {(f.role === "provider" || f.npi) && <label>NPI (10 digits, goes on every claim)<input inputMode="numeric" maxLength={14} value={f.npi} onChange={(e) => set({ ...f, npi: e.target.value })} /></label>}
     </>);
@@ -122,13 +125,11 @@ function Manage({ u, send, onClose, onCode, onDone }: { u: any; send: Send; onCl
   const self = u.user_id === claim("sub"), path = `/users/${u.user_id}`;
   const role = f.role !== was.role;
   // only what was changed here: this list may be older than what another administrator saved
-  const changed = { ...(f.full_name !== was.full_name && { full_name: f.full_name }), ...(f.email !== was.email && { email: f.email }), ...(f.npi !== was.npi && { npi: f.npi || null }) };
-  const person = Object.keys(changed).length > 0;
+  const changed = { ...(f.full_name !== was.full_name && { full_name: f.full_name }), ...(f.email !== was.email && { email: f.email }), ...(f.npi !== was.npi && { npi: f.npi || null }), ...(role && { role: f.role }) };
+  const dirty = Object.keys(changed).length > 0;
   const run = async (what: () => Promise<void>) => { setBusy(true); setErr(""); try { await what(); } catch (x) { setErr(errText(x)); setBusy(false); } };
-  // the role first: it may ask for a code or be refused, and then nothing at all was saved
   const save = (e: React.FormEvent) => { e.preventDefault(); void run(async () => {
-    if (role) await send(`${path}/role`, { role: f.role });
-    if (person) await send(path, changed, "PATCH").catch((x) => { throw role ? new Error(`The role was changed, the rest was not: ${errText(x)}`) : x; });
+    await send(path, changed, "PATCH");
     onDone(`Saved.${role && u.has_password ? ` ${f.full_name} signs in again and then works as ${ROLE_NAME[f.role]}.` : ""}`);
   }); };
   const bad = err && <p className="bad" role="alert" style={{ margin: 0 }}>{err}</p>;
@@ -152,11 +153,12 @@ function Manage({ u, send, onClose, onCode, onDone }: { u: any; send: Send; onCl
         <h2>{u.full_name}</h2>
         <PersonFields f={f} set={(x) => { setF(x); setErr(""); }} self={self} />
         {role && was.role === "provider" && <Left u={u} />}
-        {role && f.role === "admin" && <p className="muted sm" style={{ margin: 0 }}>An administrator can add people, reset sign-ins and close accounts, yours included.</p>}
+        {role && f.role === "admin" && <p className="muted sm" style={{ margin: 0 }}>An administrator can add people, reset sign-ins and close accounts, yours included. It replaces their work as {ROLE_NAME[was.role]}.</p>}
         {bad}
-        <div className="row"><button className="primary" disabled={busy || !(person || role)}>{busy ? "Saving…" : "Save"}</button><button type="button" onClick={onClose} disabled={busy}>Cancel</button></div>
+        <div className="row"><button className="primary" disabled={busy || !dirty}>{busy ? "Saving…" : "Save"}</button><button type="button" onClick={onClose} disabled={busy}>Cancel</button></div>
         <hr style={{ width: "100%", border: 0, borderTop: "1px solid var(--line2)", margin: "4px 0" }} />
-        {self ? <p className="muted sm" style={{ margin: 0 }}>This is your own account: another administrator changes its role, resets its sign-in or closes it. Your password is under Sessions.</p>
+        {self ? <p className="muted sm" style={{ margin: 0 }}>This is your own account: another administrator changes its email or role, resets its sign-in or closes it. Your password is under Sessions.</p>
+          : dirty ? <p className="muted sm" style={{ margin: 0 }}>Save first to reset the sign-in or close the account.</p>
           : <div className="row"><button type="button" disabled={busy} onClick={() => setStep("reset")}>{u.has_password ? "Reset sign-in" : "New one-time code"}</button>
             {u.locked_until && <button type="button" disabled={busy} onClick={() => run(async () => { await send(`${path}/unlock`); onDone(`${u.full_name} can try again now.`); })}>Unlock</button>}
             <button type="button" disabled={busy} onClick={() => setStep("close")}>Close account</button></div>}

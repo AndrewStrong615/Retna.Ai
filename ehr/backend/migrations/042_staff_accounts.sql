@@ -91,6 +91,8 @@ BEGIN
   IF NOT staff_admin() THEN RETURN 'not_allowed'; END IF;
   SELECT * INTO o FROM users WHERE user_id = p_user AND clinic_id = current_clinic() FOR NO KEY UPDATE;
   IF NOT FOUND THEN RETURN 'no_user'; END IF;
+  -- one's own address: a typing mistake would lock the only administrator out for good, and wrong passwords are counted per address
+  IF p_user = current_app_user() AND lower(btrim(p_changes->>'email')) <> o.email THEN RETURN 'not_allowed'; END IF;
   BEGIN
     UPDATE users SET email = lower(btrim(coalesce(p_changes->>'email', email))), full_name = coalesce(p_changes->>'full_name', full_name),
       npi = CASE WHEN p_changes ? 'npi' THEN p_changes->>'npi' ELSE npi END
@@ -197,17 +199,19 @@ GRANT EXECUTE ON FUNCTION session_confirmed(uuid, interval) TO ehr_app;
 -- ---------- existing functions, now under the clinic's staff lock ----------
 CREATE OR REPLACE FUNCTION auth_set_disabled(p_user uuid, p_disabled boolean) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE u users;
 BEGIN
   IF NOT staff_admin() OR p_user = current_app_user() THEN RETURN false; END IF;
-  UPDATE users SET disabled_at = CASE WHEN p_disabled THEN coalesce(disabled_at, clock_timestamp()) END
-  WHERE user_id = p_user AND clinic_id = current_clinic();
+  SELECT * INTO u FROM users WHERE user_id = p_user AND clinic_id = current_clinic() FOR NO KEY UPDATE;
   IF NOT FOUND THEN RETURN false; END IF;
+  IF (u.disabled_at IS NOT NULL) = p_disabled THEN RETURN true; END IF;   -- so already (an old list): a code handed over stays valid
+  UPDATE users SET disabled_at = CASE WHEN p_disabled THEN clock_timestamp() END WHERE user_id = p_user;
   DELETE FROM signin_codes WHERE user_id = p_user;   -- a code on a slip of paper must not come back to life with the account
   PERFORM staff_event(p_user, jsonb_build_object('event', CASE WHEN p_disabled THEN 'disable' ELSE 'enable' END));
   RETURN true;
 END $$;
 
--- As in 010, with two changes. Failures that have not led to a lock yet are forgiven too: after 10 wrong passwords the right
+-- As in 010, with three changes. Only for an administrator (the database checks it too). Failures that have not led to a lock yet are forgiven too: after 10 wrong passwords the right
 -- one-time code was refused. And never for oneself: whoever sits at an administrator's open screen could otherwise guess the
 -- 6-digit code of auth.confirmed without end.
 CREATE OR REPLACE FUNCTION auth_unlock(p_user uuid) RETURNS boolean
@@ -215,7 +219,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE u users;
 BEGIN
   SELECT * INTO u FROM users WHERE user_id = p_user AND clinic_id = current_clinic();
-  IF NOT FOUND OR current_clinic() IS NULL OR p_user = current_app_user() THEN RETURN false; END IF;
+  IF NOT FOUND OR NOT staff_admin() OR p_user = current_app_user() THEN RETURN false; END IF;
   INSERT INTO auth_lockouts AS l (scope, key, locked_at, locked_until)
     SELECT k.scope, k.key, clock_timestamp() - interval '1 microsecond', clock_timestamp()
     FROM (VALUES ('password', 'email:' || encode(sha256(convert_to(lower(btrim(u.email)), 'UTF8')), 'hex')),
