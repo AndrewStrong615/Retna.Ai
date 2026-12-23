@@ -9,9 +9,10 @@
 // Whoever signs, makes the note or leaves must wait for it: the last words come AFTER Stop.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cutNow, faintLevel, FPS, FRAME, lastPause, levels, nobody, pauseAt, RATE, speechLevel, spoken } from "./speech/cut.ts";
-import { fill, mark, MISSING, questions, type Wrote } from "./speech/open.ts";
+import { fill, mark, MISSING, placeKey, questions, type Wrote } from "./speech/open.ts";
 import { wordList } from "./speech/prompt.ts";
 import { tidy } from "./speech/tidy.ts";
+import { loadWords, unknown } from "./speech/unknown.ts";
 
 const NO_ANSWER_MS = 90000;   // the speech engine said nothing at all for this long while words are due: it hangs
 
@@ -45,6 +46,7 @@ export function useDictation(onCommit: (text: string) => void) {
   const leave = useRef(kept); leave.current = kept;
   const [noisy, setNoisy] = useState(false), still = useRef(0);   // a loud room in which no voice stands out: nothing is written, so the page says it
   const [wrote, setWrote] = useState<Wrote[]>([]);
+  const [list, setList] = useState<Set<string> | null>(null), asked = useRef(false);   // all words there are (speech/unknown.ts), from the end of the first dictation on
   const unfinished = useRef(false);                       // the last piece did not end its sentence
   const shown = useRef("");                               // the grey text on the screen
   const look = useRef<{ id: number; end: number; ms: number; at: number; text?: string; doubt?: boolean } | null>(null);   // the last preview: up to which frame, and its answer
@@ -95,7 +97,7 @@ export function useDictation(onCommit: (text: string) => void) {
     owed.forEach((p) => { if (p.text === null) { p.text = p === first ? grey : ""; p.lost = [{ at: p.text.length, from: 0, to: p.audio.length / RATE }]; } write(p); });
     const lost = owed.length > 0;
     run.current++; busy.current = false; ready.current = false; segment.current = [];
-    stopAudio();
+    stopAudio(); learn();
     worker.current?.terminate(); worker.current = null;
     due.current.clear(); setWaiting(0); alarm(); see(""); look.current = null; loud.current = [];
     setError(why + (lost ? ". Your last words are missing: see below" : "")); setStatus("error");
@@ -213,6 +215,8 @@ export function useDictation(onCommit: (text: string) => void) {
     }
   }, [getWorker]);
 
+  // Only when the microphone is off: reading the list takes a tablet a third of a second, and sound would be lost. Without it nothing is named, and dictation goes on.
+  function learn() { if (!asked.current) { asked.current = true; loadWords().then(setList, () => { asked.current = false; }); } }
   function stopAudio() {
     still.current = 0; setNoisy(false);
     if (timer.current) clearInterval(timer.current);
@@ -226,7 +230,7 @@ export function useDictation(onCommit: (text: string) => void) {
   const stop = useCallback(() => {
     run.current++;
     stopAudio();
-    if (worker.current) send(true);
+    if (worker.current) { send(true); learn(); }
     setStatus((s) => (s === "error" ? s : "idle"));
   }, []);
 
@@ -236,6 +240,8 @@ export function useDictation(onCommit: (text: string) => void) {
   const tell = useCallback((names: string[]) => { chart.current = names; words.current = wordList(names); }, []);
   /** What still needs a decision in `text` from the place `from` on, before a note is made of it. */
   const asks = (text: string, from = 0) => questions(text, chart.current, kept).filter((q) => q.end > from);
+  /** Words of `text` that are no words. Not those a question is or was about, nor what was put back on purpose. */
+  const strange = (text: string) => { if (!list) return []; const found = unknown(text, list), open = found.length ? questions(text, chart.current, new Set()) : []; return found.filter((u) => !open.some((q) => q.start < u.start + u.word.length && u.start < q.end) && !kept.has(placeKey(text, u.start, u.start + u.word.length))); };
   const keep = (place: string, undone?: Wrote) => { setKept((k) => new Set(k).add(place)); if (undone) setWrote((w) => w.filter((x) => x !== undone)); };
-  return { status, progress, partial, error, noisy, pending, clips, wrote, tell, asks, keep, start: () => (setError(""), start()), stop };
+  return { status, progress, partial, error, noisy, pending, clips, wrote, tell, asks, strange, keep, start: () => (setError(""), start()), stop };
 }

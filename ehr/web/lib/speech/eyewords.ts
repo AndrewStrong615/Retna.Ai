@@ -16,7 +16,7 @@ export const EYE = `cornea corneas corneal conjunctiva conjunctival conjunctivit
   capsulotomy opacification detachment lattice degeneration horseshoe pterygium pinguecula choroidal chorioretinopathy gonioscopy pachymetry lagophthalmos trichiasis nystagmus amblyopia anisometropia cystoid
   ellipsoid punctate punctal epithelial endothelial epithelium endothelium dermatochalasis pseudoexfoliation preauricular fluorescein ophthalmicus papilledema staphyloma fovea foveal chamber nuclear cortical
   vessels assessment Schirmer Amsler`.trim().split(/\s+/);
-const RIVALS = `esotropia exotropia esophoria exophoria hypertropia hypotropia hyperopia myopia astigmatism presbyopia entropion ectropion proliferative nonproliferative retinoschisis retinitis endophthalmitis
+export const RIVALS = `esotropia exotropia esophoria exophoria hypertropia hypotropia hyperopia myopia astigmatism presbyopia entropion ectropion proliferative nonproliferative retinoschisis retinitis endophthalmitis
   panophthalmitis ophthalmitis episcleritis scleritis scleromalacia dacryocystitis dacryoadenitis canaliculitis cellulitis neuritis neuropathy papillitis papillae papillary papilloma papillopathy choroiditis choroidopathy choroid
   choroideremia chorioretinitis chorioretinal neuroretinitis chemosis epiphora blepharospasm blepharoplasty blepharochalasis conjunctivochalasis conjunctivoplasty photopsia photopsias photophobia metamorphopsia diplopia
   aniseikonia anisocoria aphakia aphakic pseudophakia pseudophakic phakic iridocyclitis iridectomy iridoplasty goniotomy goniosynechiae canaloplasty cyclophotocoagulation keratectomy keratoplasty
@@ -72,7 +72,8 @@ const PHRASES: [RegExp, string, string][] = [
 
 const SURGERY = /\b(?:holes?|peel\w*|graft\w*|invert\w*|ILM|vitrectomy|surgery)\b/i;   // where a macular flap is a real one
 const EXAM = /\b(?:vitreous|periphery|vessels|discs?|nerves?|retina|lens|cornea|chamber|iris)\b/i;
-const TESTS = /^(?:['’]?s)? (?:tests?|grids?|strips?|testing|scores?)\b/i, SHE = /^ (?:is here|says|said|comes|came|has (?:been|had)|presents|returns|reports|states|denies|complains|lives|works|takes)\b/;
+const TESTS = /^(?:['’]?s)? (?:tests?|grids?|strips?|testing|scores?)\b/i;
+const SHE = /^ (?:is here|says|said|comes|came|has (?:been|had)|presents|returns|reports|states|denies|complains|lives|works|takes)\b/;
 export type Fix = { start: number; end: number; heard: string; name: string };
 /** The places in `text` where an eye word was misheard and only one can be meant. */
 export function eyeWords(text: string): Fix[] {

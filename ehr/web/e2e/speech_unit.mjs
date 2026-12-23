@@ -11,6 +11,7 @@ import { WORDS as ENGLISH } from '../lib/speech/words.ts';
 import { fill, mark, MISSING, placeKey, placeOf, put, questions } from '../lib/speech/open.ts';
 import { wordList } from '../lib/speech/prompt.ts';
 import { tidy } from '../lib/speech/tidy.ts';
+import { loadWords, unknown } from '../lib/speech/unknown.ts';
 let n = 0; const check = (ok, msg) => { if (!ok) { console.error('FAILED: ' + msg); process.exit(1); } n++; };
 const eq = (a, b, msg) => check(JSON.stringify(a) === JSON.stringify(b), `${msg}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`);
 
@@ -187,4 +188,14 @@ for (const f of ['whole_visits', 'coverage_floor', 'scan_sentences']) { const wa
   eq(fill('Intermediate dreusen both eyes.', [], new Set([placeKey('Intermediate dreusen both eyes.', 13, 20)])).wrote, [], 'once put back it is not written again'); }
 for (const [a, b] of [['Lidsnormal, conjunctivatrace injection, nomacular edema', 'Lids normal, conjunctiva trace injection, no macular edema'], ['conjunctivaOS quiet, Nogutata, wetmacular degeneration', 'conjunctiva OS quiet, Nogutata, wet macular degeneration']]) eq(tidy(a), b, 'two words run together');
 { const t0 = performance.now(); eyeWords('zzcornia vlachomat dreusenic '.repeat(400)); const t1 = performance.now(); check(t1 - t0 < 3000, 'a long passage of unknown words: ' + Math.round(t1 - t0)); }
+// ---- words that are no words (unknown.ts): named, never changed. Left: written by the speech engine
+const list = await loadWords(), odd = (t) => unknown(t, list).map((u) => u.word);
+for (const [t, want] of [['Lid scrubs twice daily, earthermice and ointment at bedtime.', ['earthermice']], ['Itchaklirin two weeks. Vitreous clear, Horifery flat.', ['Itchaklirin', 'Horifery']], ['Vetryus clear, vetryus clear', ['Vetryus', 'vetryus']], ['Subretinol fluid, preretail hemorrhage', ['Subretinol', 'preretail']], ['Doctor recommended earthermice ointment', ['earthermice']], ['Few hemeridges', ['hemeridges']],
+  ['Referred by Dr. Whitcombe, her daughter Adeyemi drives. Seen in Schaumburg by Nakamura.', []], ['Whitcombe says the drops burn', []], ['Adeyemi is a 62-year-old man. Kowalski has cataracts. Whitaker, 54, called.', []], ["The patient's drops, both eyes' lids, he hasn't, o'clock", []], ['BRVO OD, PVDs, dCDR, mmHg, iStent, 20/25-2, q4h', []], ['nonperfused, superotemporally, subepithelial, midperiphery', []],
+  ['No DR. Papiledema on the right.', ['Papiledema']], ['Moderate DR with Drussen in both eyes', ['Drussen']], ['History of MS. Uveites left eye', ['Uveites']], ['His doctor stopped Brimonadine', ['Brimonadine']], ['Possible Endopthalmitis, urgent. Melanomma is suspected.', ['Endopthalmitis', 'Melanomma']],
+  ['Papiledema has been stable. Earthermice was stopped.', ['Papiledema', 'Earthermice']], ['1) Earthermice at night\n- Horifery flat', ['Earthermice', 'Horifery']], ['Arterior chamber deep, wessels normal', ['Arterior', 'wessels']], ['Mrs. Hernández, Dr. Rodríguez and Müller cells', []], ['Dr. John Drewson. Kowalczyk will drive. Nguyen drives her home.', []],
+  ['', []]]) eq(odd(t), want, 'words that are none in: ' + t);
+{ const t = 'Lens clear, earthermice and'; eq(unknown(t, list), [{ word: 'earthermice', start: 12 }], 'and where the word stands'); }
+for (const f of ['whole_visits', 'scan_sentences', 'diagnosis_sentences']) { const walk = (x) => { if (typeof x === 'string') eq(odd(x), [], 'nothing is named in correct text: ' + x); else if (x && typeof x === 'object') Object.values(x).forEach(walk); }; walk(JSON.parse(readFileSync(new URL(`../../backend/tests/${f}.json`, import.meta.url)))); }
+check(!/^import .*an-array-of-english-words/m.test(readFileSync(new URL('../lib/speech/unknown.ts', import.meta.url), 'utf8')), 'the 3 MB list never comes with a page');
 console.log(`ok  ${n} checks of dictated speech`);
