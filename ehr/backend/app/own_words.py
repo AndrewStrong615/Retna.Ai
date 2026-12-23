@@ -31,11 +31,16 @@ MORE = [("cyclopentolate", r"cyclopentolate|cyclogyl"), ("homatropine", r"homatr
         ("besifloxacin", r"besifloxacin|besivance"), ("ciprofloxacin", r"ciprofloxacin|ciloxan"), ("levofloxacin", r"levofloxacin"), ("tobramycin", r"tobramycin|tobrex"),
         ("vancomycin", r"vancomycin"), ("azithromycin", r"azithromycin|azasite"), ("natamycin", r"natamycin"), ("valacyclovir", r"valacyclovir|valtrex"),
         ("acyclovir", r"acyclovir"), ("ganciclovir", r"ganciclovir|zirgan"), ("trifluridine", r"trifluridine|viroptic"), ("dexamethasone", r"dexamethasone|maxidex"),
-        ("fluorometholone", r"fluorometholone|flarex|fml"), ("bacitracin", r"bacitracin"), ("neomycin-polymyxin-dexamethasone", r"maxitrol"), ("diclofenac", r"diclofenac")]
+        ("fluorometholone", r"fluorometholone|flarex|fml"), ("bacitracin", r"bacitracin"), ("neomycin-polymyxin-dexamethasone", r"maxitrol"), ("diclofenac", r"diclofenac"), ("nepafenac", r"nevanac"), ("bromfenac", r"prolensa|bromsite"),
+        ("latanoprostene bunod", r"latanoprostene(?: bunod)?|vyzulta"), ("perfluorohexyloctane", r"perfluorohexyloctane|miebo"), ("lotilaner", r"lotilaner|xdemvy"), ("cenegermin", r"cenegermin|oxervate"),
+        ("varenicline nasal spray", r"tyrvaya|varenicline"), ("cyclosporine", r"verkazia|vevye"), ("hypertonic saline", r"muro(?:[- ]?128)?|hypertonic saline|sodium chloride (?:5|five|hypertonicity)|nacl 5"), ("trimethoprim-sulfamethoxazole", r"bactrim|septra|sulfamethoxazole[-/ ]+trimethoprim|trimethoprim[-/ ]+sulfamethoxazole|smx[-/ ]+tmp|tmp[-/ ]+smx"),
+        ("amoxicillin-clavulanate", r"augmentin|amoxicillin(?: and |[-/ ]+)clavulan\w+"), ("cephalexin", r"cephalexin|keflex"), ("famciclovir", r"famciclovir|famvir"), ("indomethacin", r"indomethacin"), ("tacrolimus", r"tacrolimus|protopic"),
+        ("clindamycin", r"clindamycin"), ("PHMB", r"phmb|polyhexamethylene biguanide"), ("chlorhexidine", r"chlorhexidine"), ("voriconazole", r"voriconazole"), ("amphotericin", r"amphotericin(?: b)?"), ("scopolamine", r"scopolamine"),
+        ("artificial tears", r"preservative[- ]free tears|carboxymethylcellulose|refresh|systane"), ("serum tears", r"(?:autologous )?serum tears|autologous serum"), ("mycophenolate", r"mycophenolate|cellcept"), ("oxymetazoline", r"upneeq")]
 MORE_RE = [(n, re.compile(rf"\b(?:{p})\b", I)) for n, p in MORE]
 _ALL = [(n, re.compile(rf"\b(?:{p})\b", I)) for n, p in COMBINED] + list(L.MED_RE) + MORE_RE
 _ORAL = re.compile(r"\b(?:(?:mg|milligrams?)(?!\s?(?:/|per\b))|grams?|tablets?|capsules?|pills?|oral(?:ly)?|by mouth|po|vitamins?|areds|preservision|ocuvite|doxycycline|prednisone|metformin|insulin|tamsulosin|flomax|hydroxychloroquine|"
-                   r"plaquenil|fish oil|omega[- ]?3|acetazolamide|diamox|methazolamide|neptazane|valacyclovir|valtrex|acyclovir)\b", I)
+                   r"plaquenil|fish oil|omega[- ]?3|acetazolamide|diamox|methazolamide|neptazane|valacyclovir|valtrex|acyclovir|famciclovir|famvir|bactrim|septra|augmentin|cephalexin|keflex|indomethacin|clindamycin|mycophenolate|cellcept)\b", I)
 
 _STRENGTH = r"(?:(?:one|two|half|a quarter|point five|point two five) percent\b|\d*\.?\d+\s?(?:%|percent\b|(?:mg|milligrams?)(?:\s?/\s?|\s+per\s+)(?:ml|cc|millilit\w+)\b|mg\b|milligrams?\b|mcg\b|grams?\b|units?\b))"
 _HEAD = re.compile(rf"(?:(?:{_STRENGTH}(?: of)?|preservative[- ]free|fortified|topical|oral|generic)\s+)+$", I)
@@ -692,7 +697,10 @@ _PLAN = re.compile(r"(?:^|[,.;:]\s*)(?:the )?plan\s*[,:]|^\s*(?:the )?plan\b", I
 
 def names(n: str, where: str) -> bool:
     """Is this drug, or a combination that holds it, named in these words?"""
-    return any(k == n or n in k.split("-") for *_, k in _drugs(where)) or n in where.lower()
+    low, parts = where.lower(), [re.escape(p) for p in n.split("-")]
+    # "dorzolamide/timolol", "timolol-dorzolamide", "neomycin/polymyxin B/dexamethasone": one combined drug, however the note maker writes it
+    both = len(parts) > 1 and any(re.search(r"(?:\s?b)?\s?[-/]\s?".join(x), low) for x in (parts, parts[::-1]))
+    return any(k == n or n in k.split("-") for *_, k in _drugs(where)) or n in low or both
 
 
 def in_the_plan(text: str) -> list[tuple[str, str]]:
