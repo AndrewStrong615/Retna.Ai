@@ -401,7 +401,7 @@ def _call(client, text, baseline):
 
 
 # Order matters: the first label that matches a sentence wins (e.g. "vitreous" before "retina").
-SYNONYMS = {"lids": r"lids?|lashes", "conjunctiva": r"conj(?:unctiva)?|sclera", "cornea": r"cornea|k\b",
+SYNONYMS = {"lids": r"lids?|lashes", "conjunctiva": r"conj(?:unctiva)?|sclera(?!l depress)", "cornea": r"cornea|k\b",
             "anterior_chamber": r"a/?c\b|anterior chamber|cells?|flare", "iris": r"iris",
             "lens": r"(?<!contact )lens|cataract", "vitreous": r"vitreous|pvd|floaters?", "macula": r"macula|fovea",
             "optic_nerve": r"(?:optic )?nerve|disc|c/d", "vessels": r"vessels?|arteriol|venous",
@@ -482,7 +482,7 @@ def _mock(text):
             exam["eom"] = re.sub(r"^\s*(eoms?|extraocular( movements)?|motility)\b", "", s, flags=re.I).strip(" ,:-") or s
             ev.append(Evidence(field="eom", quote=s))
             continue
-        if normal_exam.says_so(s) or said_findings.several(s):      # many structures at once: left to the two fill()s
+        if normal_exam.says_so(s) or said_findings.several(s):      # many structures or both eyes at once: left to the two fill()s
             continue
         for key, pat in SYNONYMS.items():
             if side and re.search(rf"\b(?:{pat})", low):

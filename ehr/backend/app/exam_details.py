@@ -74,7 +74,7 @@ FINDINGS = {
                   _row("raised or orange lesion", r"elevated|orange pigment|lipofuscin", r"elevat\w*|raised|orange|dome\w*|thick\w*")],
     "pupils": [_row("afferent defect", r"(?:relative )?afferent (?:pupillary )?defect|r?apd|marcus gunn"), _row("irregular", r"irregular|peaked|corectopia"), _row("not reactive", r"non-?reactive|unreactive|not reactive|fixed", r"nr"),
                _row("sluggish", r"sluggish\w*|poorly reactive", r"slow\w*|minimal\w*"), _row("unequal", r"anisocoria|unequal")],
-    "visual_fields": [_row("defect", r"defects?|constrict\w+|scotomas?|hemianop\w+|quadrantanop\w+|loss", r"\w*anop\w+|hh|restrict\w+|reduced|deficits?|step|depress\w+|cut")],
+    "visual_fields": [_row("defect", r"defects?|constrict\w+|scotomas?|hemianop\w+|quadrantanop\w+|loss|arcuate|nasal steps?", r"\w*anop\w+|hh|restrict\w+|reduced|deficits?|step|depress\w+|cut|altitudinal")],
     "eom": [_row("deficit", r"deficits?|limit(?:ed|ation)\w*|restrict\w+|underaction|pals\w+|unable to \w+", r"-\s?\d|(?:ab|ad)duction|limit\w*|pares\w+|weak\w*"), _row("nystagmus", r"nystagmus")],
 }
 
@@ -206,7 +206,7 @@ def _grades(text: str, rows, dictated: bool = True) -> dict[str, set[str]]:
     return out
 
 
-def _problems(field: str, value: str, quotes: list[str], elsewhere: str) -> list[str]:
+def _problems(field: str, value: str, quotes: list[str], elsewhere: str, sentences: list[str]) -> list[str]:
     fam, eye = sr.family(field), sr.eye_of(field)
     rows, out = FINDINGS.get(fam, []), []
     text = " , ".join(_of_this_eye(_today(_plain(q[:1000])), eye, rows) for q in quotes if not sr.CORRECTION.search(q))[:2000]
@@ -236,7 +236,11 @@ def _problems(field: str, value: str, quotes: list[str], elsewhere: str) -> list
             out.append(f"leaves out the cup to disc ratio ({cup[0]:g})")
         elif has and not set(has) & set(cup):
             out.append(f"has a cup to disc ratio of {has[0]:g}, dictated {cup[0]:g}")
-    # 3. a place that excludes the dictated one
+    # 3. words its own sentences say of the other eye
+    from . import said_findings                                      # here, not at the top: it reads this module's word lists
+    if not out and (foreign := said_findings.of_other_eye(field, value, [s for s in sentences if not sr.CORRECTION.search(s)])):
+        out.append("holds what was said of the other eye: " + " and ".join(f"\"{v}\"" for v in foreign))
+    # 4. a place that excludes the dictated one
     for group in GROUPS:
         said, filed = ({n for n, rx in group.items() if rx.search(t)} for t in (text, val))
         if said and filed - said:
@@ -248,14 +252,17 @@ def differences(draft: dict, evidence, transcript: str, final: dict | None = Non
     """One question per finding of the draft that lost or swapped something. final: the note as submitted. A finding the draft
     was asked about is judged again on the submitted value, so correcting it answers the question."""
     quotes: dict[str, list[str]] = {}
+    said = [" ".join(transcript[s:e].split())[:1000] for s, e in sr.sentences(transcript)]
     for e in evidence:
         if sr.locate(transcript, e.quote):
             quotes.setdefault(e.field, []).append(e.quote)
 
+    around = {k: list(dict.fromkeys([s for s in said if any(" ".join(q.split())[:200].rstrip(" .;") in s for q in v)] or v)) for k, v in quotes.items()}
+
     def judge(field, note):
         eye = sr.eye_of(field)
         rest = " , ".join(_plain(str(v)) for k, v in note.items() if v and k != field and sr.eye_of(k) == eye and any({sr.family(k), sr.family(field)} <= g for g in TOGETHER))
-        return _problems(field, str(note[field]), quotes[field], rest) if note.get(field) else []
+        return _problems(field, str(note[field]), quotes[field], rest, around[field]) if note.get(field) else []
 
     out = []
     for field in draft:
