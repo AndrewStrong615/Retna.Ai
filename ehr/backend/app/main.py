@@ -1110,10 +1110,10 @@ def _send_rx(user, line) -> str:
         return "failed"
 
 
-def _latest_dictation(conn, e):
-    """The dictation of the newest draft with the patient's name and date of birth masked, as the draft was made from it."""
-    draft = conn.execute("SELECT transcript FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version DESC LIMIT 1", (e["encounter_id"],)).fetchone()
-    return deid.mask(draft["transcript"] or "", e["first_name"], e["last_name"], e["dob"]) if draft else ""
+def _latest_draft(conn, e):
+    """The newest AI draft, its dictation with the patient's name and date of birth masked, as the draft was made from it."""
+    d = conn.execute("SELECT transcript, content FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version DESC LIMIT 1", (e["encounter_id"],)).fetchone() or {"transcript": "", "content": {}}
+    return {**d, "transcript": deid.mask(d["transcript"] or "", e["first_name"], e["last_name"], e["dob"])}
 
 
 class MedListIn(BaseModel):
@@ -1121,7 +1121,7 @@ class MedListIn(BaseModel):
     medications: list[scribe.MedDraft]
     assessment_text: str | None = Field(None, max_length=20000)
     plan_text: str | None = Field(None, max_length=20000)
-    follow_up: str | None = Field(None, max_length=500)
+    follow_up: str | None = Field(None, max_length=20000)
     orders: list[scribe.Order] = []
 
 
@@ -1140,7 +1140,7 @@ def medication_list(encounter_id: UUID, body: MedListIn, user=Depends(auth.requi
             "same": [med_list.label(r) for r in med_list.same(active, body.medications) ],   # prescribed again word for word: nothing is sent. Also when it is asked about: the note prescribes it, so the window says so
             "unclear": med_list.unclear(active, _plan_words(body)),
             "others": [{"med_id": m["med_id"], "label": med_list.label(m), "eye": m["eye"]} for m in active if m["med_id"] not in settled],
-            "letters": letters.wanted(conn, e, body.plan_text, body.follow_up, body.orders, _latest_dictation(conn, e))}
+            "letters": letters.wanted(conn, e, body.plan_text, body.follow_up, body.orders, _latest_draft(conn, e))}
 
 
 class Telemetry(BaseModel):
@@ -1185,6 +1185,13 @@ class MedListSeen(BaseModel):
     unclear_settled: bool = False                # the physician has said which lines the words without a line ("stop the antibiotic drop") mean, or none
 
 
+class LettersSeen(BaseModel):
+    """The letters the signing dialog showed (their `key`), and which of them the physician left on."""
+    model_config = ConfigDict(extra="forbid")
+    shown: set[str]
+    on: set[str]
+
+
 class SignIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     draft_version: int                # the AI draft the physician reviewed; must be the latest one
@@ -1198,7 +1205,7 @@ class SignIn(BaseModel):
     acknowledgements: list[Ack] = Field([], max_length=200)   # value-bound confirmations (see review_protocol.py)
     acknowledged: list[str] = Field([], max_length=200)   # OLD protocol: bare ids; refused unless EHR_LEGACY_UNBOUND_ACK=1 (and then only without a working draft)
     medication_list: MedListSeen | None = None   # None: this client did not show it; nothing is replaced, every open question becomes a task
-    letters_off: list[str] | None = Field(None, max_length=20)   # letters the physician took off (their `key`); None: this client did not show them, only the dictated ones are written
+    letters: LettersSeen | None = None           # None: this client did not show them; what was asked for is written, a letter nobody asked for waits for the next visit
     fulfilled_recalls: list[UUID] = Field([], max_length=20)   # open recalls of this patient that this visit completes
     telemetry: Telemetry | None = None
 
@@ -1313,8 +1320,11 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     ai_billing = ai.billing
     given = treatments_mod.record(conn, user, pid, encounter_id, dos, body.billing.procedures, body.treatments,
                                   lambda kind, title, eye, role, detail: _task(conn, pid, encounter_id, kind, title, eye, role, detail=detail))
-    wanted = letters.wanted(conn, e, body.findings.plan_text, body.follow_up, body.orders, masked)
-    going = [a for a in wanted if a["key"] not in (body.letters_off or []) and (a["said"] or body.letters_off is not None)]
+    wanted = letters.wanted(conn, e, body.findings.plan_text, body.follow_up, body.orders, {**draft, "transcript": masked})
+    if body.letters and body.letters.shown != {a["key"] for a in wanted}:
+        raise HTTPException(409, {"code": "medication_list_changed", "message": "The letters for this note changed while the signing window was open, so nothing was signed. Press Review & sign again."})
+    going = [a for a in wanted if (a["key"] in body.letters.on if body.letters else not a["off"] and a["why"] != "new")]
+    refused = [a["name"] for a in wanted if body.letters and a["why"] == "new" and a not in going]      # not offered again
     content = {"findings": {k: (str(v) if isinstance(v, (dt.datetime, dt.date)) else v) for k, v in signed.items()
                             if k not in ("encounter_id", "clinic_id", "updated_at") and v is not None},
                "provenance": r["provenance"], "corrections": r["corrections"],
@@ -1325,7 +1335,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                "medication_list": {"changed": [{"from": med_list.label(c["old"]), "to": med_list.label(c["line"])} for c in med_plan if c["old"]],
                                    "stopped": [{"was": med_list.label(m), "eye": eye} for m, eye in stopped],
                                    "unanswered": [med_list.label(q["row"]) for q in unanswered], "unclear": unclear},
-               "letters": going, "letters_off": [(a["name"] or a["label"]).lower() for a in wanted if a not in going], "treatments": given, "recalls_fulfilled": [str(x) for x in fulfilled],
+               "letters": going, "letters_off": refused, "treatments": given, "recalls_fulfilled": [str(x) for x in fulfilled],
                "changed_from_draft": {
                    "codes": signing.list_diff([ai_billing.visit_code] + ai_billing.procedures + ai_billing.diagnostics
                                               + ai_billing.icd10_codes, [body.billing.visit_code] + body.billing.procedures
@@ -1516,7 +1526,7 @@ def amend(encounter_id: UUID, body: AmendIn, user=Depends(auth.require_role("pro
     if e["status"] not in ("signed", "billed") or str(e["provider_id"]) != user["sub"]:
         raise HTTPException(409, "only the signing provider can amend a signed note")
     n = _amendment(conn, user, encounter_id, {"text": body.text})
-    letters.note_corrected(conn, encounter_id)
+    letters.note_corrected(conn, encounter_id, body.text)
     return n
 
 

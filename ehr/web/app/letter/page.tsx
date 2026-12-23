@@ -15,11 +15,11 @@ export default function LetterPage() {
   const [id, setId] = useState("");
   const [l, setL] = useState<any>(null);
   const [name, setName] = useState(""), [contact, setContact] = useState("");
-  const [printed, setPrinted] = useState(false), [busy, setBusy] = useState(false);
+  const [printed, setPrinted] = useState(false), [stale, setStale] = useState(false), [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; cls: string } | null>(null);
   const typed = useRef(false);
   const load = async (i: string) => {
-    try { const x = await api(`/letters/${i}`); setL(x); if (!typed.current) { setName(x.to_name ?? ""); setContact(x.to_contact ?? ""); } }
+    try { const x = await api(`/letters/${i}`); setL(x); if (!typed.current || x.sent_at) { typed.current = false; setName(x.to_name ?? ""); setContact(x.to_contact ?? ""); } }
     catch (x) { setMsg({ text: errText(x), cls: "bad" }); }
   };
   useEffect(() => { const i = new URLSearchParams(location.search).get("id") ?? ""; setId(i); void load(i); }, []);
@@ -31,7 +31,7 @@ export default function LetterPage() {
     try {
       await api(`/letters/${id}/sent`, { body: { how, to_name: name, to_contact: contact || null, version: l.content.version } });
       typed.current = false; setPrinted(false); setMsg({ text: "Written down. The task is closed.", cls: "ok" }); await load(id);
-    } catch (x: any) { setMsg({ text: errText(x), cls: "bad" }); if (x?.status === 409) { setPrinted(false); await load(id); } }
+    } catch (x: any) { setMsg({ text: errText(x), cls: "bad" }); if (x?.status === 409) { setPrinted(false); setStale(true); await load(id); } }
     setBusy(false);
   };
   if (!l) return <Shell crumb={<b>Letter</b>}>{msg ? <Msg m={msg} /> : <p className="muted">Loading...</p>}</Shell>;
@@ -43,15 +43,16 @@ export default function LetterPage() {
         <Msg m={msg} />
         {l.sent_at ? <p data-testid="letter-state"><b>{HOW[l.how as keyof typeof HOW]}</b> on {full(day(l.sent_at))}, noted by {l.sent_by_name}. This is the letter as it went. <button className="mini" onClick={() => window.print()}>Print a copy</button></p>
           : !open ? <p data-testid="letter-state">Not sent. {l.resolution}</p> : <>
+          {c.corrected && <p className="warn" data-testid="corrected">The physician corrected this note on {full(c.corrected)}. A letter printed before that is out of date: print it again.</p>}
           {l.said && <p className="muted">The note says: <q>{l.said}</q></p>}
           <div className="grid">
             <label>Doctor or office<input value={name} maxLength={200} onChange={(e) => { typed.current = true; setName(e.target.value); }} placeholder="Ask the patient if it is not known" /></label>
             <label>Address or fax number<input value={contact} maxLength={300} onChange={(e) => { typed.current = true; setContact(e.target.value); }} /></label>
           </div>
           <div className="row letteracts" role="group" aria-label="Print, then say how it went">
-            <button className="primary" disabled={name.trim().length < 2} onClick={() => { setPrinted(true); window.print(); }}>Print</button>
+            <button className="primary" disabled={name.trim().length < 2} onClick={() => { setPrinted(true); setStale(false); window.print(); }}>Print</button>
             <span className="muted">then say how it went out:</span>
-            {Object.entries(HOW).map(([k, t]) => <button key={k} disabled={busy || name.trim().length < 2} onClick={() => void sent(k)}>{t}</button>)}
+            {Object.entries(HOW).map(([k, t]) => <button key={k} disabled={busy || stale || name.trim().length < 2} onClick={() => void sent(k)}>{t}</button>)}
           </div>
           <p className="muted small">Nothing is sent from here. Cannot be sent? Close it on the <a href={link("/tasks")}>Tasks page</a> with the reason.</p></>}
       </div>

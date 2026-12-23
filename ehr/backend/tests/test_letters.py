@@ -31,7 +31,14 @@ CATARACT = "Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: monitor
     ("Fax report to the referring optometrist.", ["referring"]),
     ("Letter to Dr. Lee.", ["dr. lee"]),
     ("Copy to Dr. Smith, letter to primary care.", ["dr. smith", "primary care"]),
-    ("Write to her neurologist about the disc edema.", ["her neurologist"])])
+    ("Write to her neurologist about the disc edema.", ["neurologist"]),
+    ("Letter to Dr. John Smith.", ["dr. smith"]), ("Letter to Dr. J. Smith.", ["dr. smith"]), ("Letter to referring.", ["referring"]),
+    ("Letters to PCP and referring OD.", ["primary care", "referring"]), ("Letter to both PCP and rheumatologist.", ["primary care", "rheumatologist"]),
+    ("cc: Dr. Patel, Dr. Lee", ["dr. patel", "dr. lee"]), ("Report to Dr. Nguyen, rheumatology.", ["dr. nguyen"]),
+    ("um and then let's send a letter to uh her primary care doctor", ["primary care"]), ("Send a letter to her doctor.", ["doctor"]),
+    ("Letter to PCP. No letter needed for the optometrist.", ["primary care"]),
+    ("Send letter to Dr. Lee, actually make that Dr. Kim.", ["dr. kim"]), ("Letter to endocrinologist, sorry, to primary care.", ["primary care"]),
+    ("Discussed with the patient, will notify PCP.", ["primary care"]), ("Copy of OCT to PCP", ["primary care"])])
 def test_wordings_that_ask_for_a_letter(text, want):
     assert [a["key"] for a in letters.asked(text)] == want
 
@@ -41,9 +48,31 @@ def test_wordings_that_ask_for_a_letter(text, want):
     "Send her to primary care.", "Refer to retina.", "No letter to primary care needed.", "Letter from primary care reviewed.", "Received letter from PCP.",
     "Letter to the school.", "Letter to PCP already sent last visit.", "She was referred by Dr. Lee.", "Records from primary care requested", "Do not send letter to PCP.",
     "Continue drops per Dr. Lee.", "Return to Dr. Lee in 3 months.", "Send to retina, Dr. Shah.", "A1c per primary care note 9.", "Send to cornea specialist today",
-    "Patient to update her PCP", "last letter to PCP was in May", "Letter to primary care. Actually, no letter."])
+    "Patient advised to inform her PCP.", "Instructed to tell her endocrinologist about the retinopathy.", "Have her tell her PCP.", "She'll let her PCP know.", "Patient knows to tell her PCP.",
+    "Send today to Dr. Shah for retinal detachment.", "Send urgently to retina specialist.", "Send referral to endocrinologist for uncontrolled diabetes.", "Report to Dr. Lee immediately if flashes or floaters.",
+    "We don't need to send a letter to the PCP.", "Letter to PCP, never mind.", "Letter to PCP, scratch that.", "Send letter to PCP, no wait, not needed.", "We sent a letter to her PCP in October.",
+    "Her last eye doctor sent a letter to her PCP.", "Send prescription to Dr. Lee's pharmacy.", "Findings similar to Dr. Lee's exam.",
+    "Patient to update her PCP", "last letter to PCP was in May", "No letters."])
 def test_wordings_that_do_not(text):
     assert letters.asked(text) == []
+
+
+@pytest.mark.parametrize("text", ["Letter to PCP if A1c is over 9.", "If pressure is still high next visit, letter to PCP.", "Consider letter to PCP next visit."])
+def test_a_condition_is_only_an_offer(text):
+    assert [(a["key"], a["off"]) for a in letters.asked(text)] == [("primary care", True)]
+
+
+@pytest.mark.parametrize("a, b, want", [
+    ("Dr. Ann Lee", "Dr. Lee", True), ("Dr. Ann Lee, MD", "ann lee", True), ("Dr. A. Lee", "Ann Lee MD", True), ("Dr. Ann Lee", "Dr. Ann Gomez", False), ("Dr. Lee", "Dr. Kathleen Smith", False),
+    ("Dr. Ann Lee", "Dr. Bob Lee", False), (None, "Dr. Lee", False), ("Dr.", "Dr.", False)])
+def test_the_same_doctor(a, b, want):
+    assert letters.same_doctor(a, b) is letters.same_doctor(b, a) is want
+
+
+@pytest.mark.parametrize("title, want", [("Letter to primary care", True), ("Send letter to PCP and endocrinologist.", True), ("Notify PCP of findings", True), ("Copy of OCT to PCP", False), ("Letter to PCP with OCT report", False),
+                                         ("Letter to PCP and order MRI brain", False), ("Refer to Dr. Lee, letter to PCP", False), ("MRI brain", False)])
+def test_an_order_that_is_nothing_but_the_letter(title, want):
+    assert letters.only_a_letter(title) is want
 
 
 def test_the_38_whole_visits_ask_for_exactly_two():
@@ -61,8 +90,10 @@ def shown(c, h, eid, body):
     return r.json()["letters"]
 
 
-def sign(c, h, eid, body, off=()):
-    r = sign_confirming(c, h["provider"], eid, {**body, "letters_off": list(off)})
+def sign(c, h, eid, body, off=(), on=()):
+    """As the signing window does it: what it showed, and what the physician left on, took off or put on."""
+    seen = shown(c, h, eid, body)
+    r = sign_confirming(c, h["provider"], eid, {**body, "letters": {"shown": [a["key"] for a in seen], "on": [a["key"] for a in seen if a["key"] not in off and (not a["off"] or a["key"] in on)]}})
     assert r.status_code == 200, r.text
 
 
@@ -145,11 +176,41 @@ def test_a_screen_that_shows_no_letters_still_gets_the_dictated_one_only(env, h)
 def test_words_the_plan_lost_still_count_and_the_plan_wins(env, h):
     c = env["client"]
     eid, pid, _, body = new_visit(c, h, CATARACT)
-    body["findings"]["plan_text"] = "Monitor, return in 1 year."
-    assert [a["key"] for a in shown(c, h, eid, body)] == ["primary care"]
-    body["findings"]["plan_text"] = "Monitor, no letter to primary care, return in 1 year."
-    assert shown(c, h, eid, body) == []
+    body["findings"]["plan_text"] = body["follow_up"] = "Monitor, return in 1 year."
+    # the draft had it and the physician took it out: only offered. No quote: those words are not signed
+    assert [(a["key"], a["off"], a["why"], a["said"]) for a in shown(c, h, eid, body)] == [("primary care", True, "dictation", None)]
+    body["findings"]["plan_text"] = body["follow_up"] = "Monitor, letter to Dr. Li, return in 1 year."                      # a misheard name corrected
+    assert [(a["key"], a["off"]) for a in shown(c, h, eid, body)] == [("dr. li", False), ("primary care", True)]
+    for no in ("no letter to primary care", "no letters"):
+        body["findings"]["plan_text"] = body["follow_up"] = f"Monitor, {no}, return in 1 year."
+        assert shown(c, h, eid, body) == []
 
+
+def test_a_letter_the_draft_lost_is_written_and_the_front_desk_sees_no_unsigned_words(env, h):
+    c = env["client"]
+    eid, pid, _, body = new_visit(c, h, CATARACT)
+    owner_rows(env, "UPDATE notes SET content = jsonb_set(jsonb_set(content, '{findings,plan_text}', '\"Monitor, return in 1 year.\"'), '{follow_up}', '\"1 year\"') WHERE encounter_id = %s RETURNING 1", eid)
+    body["findings"]["plan_text"], body["follow_up"] = "Monitor, return in 1 year.", "1 year"
+    window, = shown(c, h, eid, body)
+    assert (window["why"], window["off"], window["said"]) == ("dictation", False, None)
+    sign(c, h, eid, body)
+    assert tasks(c, h, eid)[0]["detail"].startswith("The physician asked for it when dictating the visit.")
+
+
+def test_letters_that_changed_while_the_window_was_open(env, h):
+    c = env["client"]
+    eid, pid, _, body = new_visit(c, h, CATARACT)
+    c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"referring_name": "Dr. Ref Kim"})
+    r = sign_confirming(c, h["provider"], eid, {**body, "letters": {"shown": ["primary care"], "on": ["primary care"]}})
+    assert r.status_code == 409 and "letters for this note changed" in r.text
+
+
+def test_an_amendment_can_ask_for_a_letter(env, h):
+    c = env["client"]
+    eid, pid, _ = visit(c, h, CATARACT.replace("letter to primary care, ", ""))
+    amend = lambda: c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "Also send a letter to her primary care doctor."}).status_code
+    assert amend() == 201 and [t["title"] for t in tasks(c, h, eid)] == ["Letter to primary care"]
+    assert amend() == 201 and len(tasks(c, h, eid)) == 1
 
 def test_the_name_on_file_and_another_name_said(env, h):
     c = env["client"]
@@ -161,10 +222,25 @@ def test_the_name_on_file_and_another_name_said(env, h):
     assert (x["to_name"], x["to_contact"]) == ("Dr. Ann Lee", "Fax 555-0101")
     eid, pid, window = visit(c, h, CATARACT.replace("primary care", "Dr. Lee"), patient=file)       # the same doctor, by name
     assert (window[0]["key"], window[0]["name"]) == ("primary care", "Dr. Ann Lee")
-    eid, pid, window = visit(c, h, CATARACT.replace("primary care", "her primary care doctor Dr. Gomez"), patient=file)
-    assert (window[0]["key"], window[0]["name"]) == ("primary care", None)
+    eid, pid, window = visit(c, h, CATARACT.replace("primary care", "her primary care doctor Dr. Ann Gomez"), patient=file)
+    assert (window[0]["key"], window[0]["name"]) == ("primary care", "Dr. Ann Gomez")
     x = letter(c, h, of(c, h, eid)[0]["letter_id"])
-    assert x["to_name"] is None and x["to_contact"] is None                                          # never the wrong doctor's address
+    assert (x["to_name"], x["to_contact"]) == ("Dr. Ann Gomez", None)                                # never the wrong doctor's address
+    # the name on file changed while the letter waited: the new name comes with its own address, or none
+    eid, pid, _ = visit(c, h, patient=file)
+    c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"primary_care_name": "Dr. Zed", "primary_care_contact": None})
+    x = letter(c, h, of(c, h, eid)[0]["letter_id"])
+    assert (x["to_name"], x["to_contact"]) == ("Dr. Zed", None)
+
+
+def test_a_corrected_letter_goes_where_the_first_one_went(env, h):
+    c = env["client"]
+    eid, pid, _ = visit(c, h, patient={"primary_care_name": "Dr. Ann Lee"})
+    lid = of(c, h, eid)[0]["letter_id"]
+    assert send(c, h, lid, letter(c, h, lid)["content"]["version"], to_name="Dr. New", to_contact="9 Elm St").status_code == 200
+    c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "Right eye."})
+    x = letter(c, h, of(c, h, eid)[1]["letter_id"])
+    assert (x["to_name"], x["to_contact"]) == ("Dr. New", "9 Elm St")
 
 
 def test_a_new_referring_doctor_gets_one_letter_once(env, h):
@@ -181,6 +257,14 @@ def test_a_new_referring_doctor_gets_one_letter_once(env, h):
     assert again() == []
     c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"referring_name": "Dr. Other"})
     assert [a["name"] for a in again()] == ["Dr. Other"]
+    # a window that did not come up shows nothing: the letter waits for the next visit. "Self" is nobody.
+    e3, p3, _, body = new_visit(c, h, plain)
+    c.patch(f"/patients/{p3}", headers=h["frontdesk"], json={"referring_name": "Dr. Ref Kim"})
+    assert sign_confirming(c, h["provider"], e3, body).status_code == 200 and not of(c, h, e3)
+    pid = p3
+    assert [a["name"] for a in again()] == ["Dr. Ref Kim"]
+    c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"referring_name": "Self"})
+    assert again() == []
     # taken off, or the plan says no: not offered again and again
     eid, pid, window = visit(c, h, plain, patient={"referring_name": "Dr. Ref Kim"}, off=["referring"])
     assert window and not of(c, h, eid) and again() == []
@@ -303,6 +387,13 @@ def test_a_wrong_treatment_taken_off_is_not_in_the_letter(env, h):
     tid = owner_rows(env, "SELECT treatment_id FROM treatments WHERE encounter_id = %s", eid)[0]["treatment_id"]
     assert c.post(f"/treatments/{tid}/remove", headers=h["provider"], json={"reason": "not given"}).status_code == 200
     assert "Treatment at this visit" not in text_of(letter(c, h, lid))
+    # the same after the letter had gone: the other doctor is told
+    eid, pid, _ = visit(c, h, "Macula OD subretinal fluid. Injected faricimab OD today without complication. Assessment: wet AMD OD. Plan: letter to PCP, return 6 weeks.")
+    lid = of(c, h, eid)[0]["letter_id"]
+    assert send(c, h, lid, letter(c, h, lid)["content"]["version"]).status_code == 200
+    tid = owner_rows(env, "SELECT treatment_id FROM treatments WHERE encounter_id = %s", eid)[0]["treatment_id"]
+    assert c.post(f"/treatments/{tid}/remove", headers=h["provider"], json={"reason": "not given"}).status_code == 200
+    assert [t["title"] for t in tasks(c, h, eid)] == ["Corrected letter to primary care: Dr. Ann Lee"]
 
 
 def test_the_database_keeps_a_letter_that_has_gone(env, h):

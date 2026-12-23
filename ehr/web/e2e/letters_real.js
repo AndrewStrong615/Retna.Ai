@@ -115,7 +115,8 @@ async function confirmAll(p) {
   check(/print it again/.test(await f.locator('main .msg.bad').innerText()), 'a letter printed before the correction cannot be recorded as sent');
   await f.getByText('Vision is 20/25 in the left eye.').waitFor();
   check(await f.getByLabel('Doctor or office').inputValue() === 'Dr. Ann Lee', 'the correction is on the letter, what was typed is kept');
-  await f.getByRole('button', { name: 'Mailed' }).click(); await f.getByTestId('letter-state').waitFor();
+  check(await f.getByRole('button', { name: 'Mailed' }).isDisabled() && /print it again/.test(await f.getByTestId('corrected').innerText()), 'the old print cannot be recorded with a second press');
+  await print.click(); await f.getByRole('button', { name: 'Mailed' }).click(); await f.getByTestId('letter-state').waitFor();
   check(/^Mailed on /.test(await f.getByTestId('letter-state').innerText()) && !(await tasks(E1)).length, 'mailed: the task is closed');
   const p = await api(`/patients/${P}`, { token: desk });
   check(p.primary_care_name === 'Dr. Ann Lee' && /1 Main St/.test(p.primary_care_contact), 'the doctor is on the patient\'s file for next time');
@@ -137,6 +138,13 @@ async function confirmAll(p) {
   await line.locator('button').click(); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
   check(!(await tasks(E2)).length && await doc.getByTestId('signed-letter').count() === 0, 'taken off: no letter and no task');
   await doc.unroute('**/medication-list');
+
+  // ---- a condition is not a request: the line is there, off, and one press writes it
+  const C = (await patient()).patient_id, E3 = await visit(C, SAID.replace('letter to primary care,', 'letter to primary care if the A1c is over 9,'));
+  await openVisit(E3); await doc.click('[data-testid=review-sign]'); await line.waitFor();
+  check(/not written/.test(await line.innerText()) && await line.getByRole('button', { name: 'Write the letter to primary care' }).count() === 1, 'a letter "if ..." is offered, not written'); await shot(doc, 'letter_if');
+  await line.locator('button').click(); await doc.click('[data-testid=confirm-sign]'); await doc.waitForSelector('[data-testid=action-signed]');
+  check((await tasks(E3)).length === 1, 'one press writes it');
 
   await browser.close();
   console.log(`\nletters_real: ${count} checks passed`);
