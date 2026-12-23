@@ -25,6 +25,7 @@ export default function LetterPage() {
   useEffect(() => { const i = new URLSearchParams(location.search).get("id") ?? ""; setId(i); void load(i); }, []);
   const open = l && !l.sent_at && l.task_status === "open";
   useEffect(() => askBeforeLeaving(() => open && (printed || typed.current) ? "Nobody has written down yet how this letter went out, so it stays on the task list. Leave anyway?" : ""), [open, printed]);
+  const changed = () => { typed.current = true; if (printed) { setPrinted(false); setStale(true); } };      // the paper names somebody else now
   const sent = async (how: string) => {
     if (busy) return;
     setBusy(true); setMsg(null);
@@ -46,12 +47,12 @@ export default function LetterPage() {
           {c.corrected && <p className="warn" data-testid="corrected">The physician corrected this note on {full(c.corrected)}. A letter printed before that is out of date: print it again.</p>}
           {l.said && <p className="muted">The note says: <q>{l.said}</q></p>}
           <div className="grid">
-            <label>Doctor or office<input value={name} maxLength={200} onChange={(e) => { typed.current = true; setName(e.target.value); }} placeholder="Ask the patient if it is not known" /></label>
-            <label>Address or fax number<input value={contact} maxLength={300} onChange={(e) => { typed.current = true; setContact(e.target.value); }} /></label>
+            <label>Doctor or office<input value={name} maxLength={200} onChange={(e) => { changed(); setName(e.target.value); }} placeholder="Ask the patient if it is not known" /></label>
+            <label>Address or fax number<input value={contact} maxLength={300} onChange={(e) => { changed(); setContact(e.target.value); }} /></label>
           </div>
           <div className="row letteracts" role="group" aria-label="Print, then say how it went">
             <button className="primary" disabled={name.trim().length < 2} onClick={() => { setPrinted(true); setStale(false); window.print(); }}>Print</button>
-            <span className="muted">then say how it went out:</span>
+            <span className="muted">{stale ? "print it again, then say how it went out:" : "then say how it went out:"}</span>
             {Object.entries(HOW).map(([k, t]) => <button key={k} disabled={busy || stale || name.trim().length < 2} onClick={() => void sent(k)}>{t}</button>)}
           </div>
           <p className="muted small">Nothing is sent from here. Cannot be sent? Close it on the <a href={link("/tasks")}>Tasks page</a> with the reason.</p></>}

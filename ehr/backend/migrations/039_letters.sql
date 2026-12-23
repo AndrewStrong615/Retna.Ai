@@ -32,7 +32,6 @@ CREATE TABLE letters (
 );
 CREATE INDEX letters_encounter ON letters (encounter_id);
 CREATE INDEX letters_task ON letters (task_id);
-CREATE UNIQUE INDEX letters_one_correction ON letters (corrects);
 CREATE FUNCTION letter_gone_is_final() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF OLD.sent_at IS NOT NULL THEN

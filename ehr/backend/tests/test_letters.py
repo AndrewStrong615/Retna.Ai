@@ -38,28 +38,46 @@ CATARACT = "Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: monitor
     ("um and then let's send a letter to uh her primary care doctor", ["primary care"]), ("Send a letter to her doctor.", ["doctor"]),
     ("Letter to PCP. No letter needed for the optometrist.", ["primary care"]),
     ("Send letter to Dr. Lee, actually make that Dr. Kim.", ["dr. kim"]), ("Letter to endocrinologist, sorry, to primary care.", ["primary care"]),
-    ("Discussed with the patient, will notify PCP.", ["primary care"]), ("Copy of OCT to PCP", ["primary care"])])
+    ("Discussed with the patient, will notify PCP.", ["primary care"]), ("Copy of OCT to PCP", ["primary care"]),
+    # the sentence beside it is about something else
+    *((t, ["primary care"]) for t in ("Letter to PCP. Return in May.", "Letter to PCP. Findings reviewed with patient. Return in 1 year.", "Letter to PCP. If vision drops call.", "Patient to see PCP. Notify PCP.",
+        "Return in 1 year, sooner if flashes or floaters, letter to primary care.", "If vision drops call right away, letter to PCP.", "May need laser soon, letter to PCP.", "Return in May, letter to PCP.",
+        "Letter to PCP when signed.", "Consider cataract surgery next year, letter to PCP.", "she has no retinopathy letter to PCP", "old hemorrhage left eye letter to PCP", "last a1c 9 letter to pcp",
+        "letter to primary care return in may", "Patient has diabetes so letter to PCP.", "Does not need treatment today, letter to PCP.", "No letter was sent to PCP last visit. Letter to PCP today.",
+        "No letter received from referring doctor. Letter to PCP.", "Letter to Dr. Patel, her PCP", "Letter to [PATIENT]'s PCP.", "I told the patient I will write to her PCP.", "Have the front desk fax the note to PCP.",
+        "PCP to be notified of the findings.", "Primary care should get a letter.", "Make sure her primary care doctor gets a letter.", "Share findings with PCP.", "Keep PCP informed.", "Ltr to PCP", "Letter: PCP")),
+    ("letter to dr lee recheck in june", ["dr. lee"]), ("Letter to dr ann lee.", ["dr. lee"]), ("Letter to PCP, cc endocrinologist.", ["primary care", "endocrinologist"]), ("Letter to doctors Smith and Jones", ["dr. smith", "dr. jones"]),
+    ("Letter to Dr. Patel, the referring doctor.", ["referring"]), ("Letter to Dr. Lee. Sorry, Dr. Kim.", ["dr. kim"]), ("Letter to Dr. Lee. No, make that Dr. Kim.", ["dr. kim"]), ("Letter to Dr. Lee. Correction, letter to Dr. Kim.", ["dr. kim"]),
+    ("Letter to the endocrinologist. No wait, to primary care.", ["primary care"]), ("The letter goes to Dr. Kim, not Dr. Lee.", ["dr. kim"]), ("I'm going to send a note to your doctor, okay?", ["doctor"])])
 def test_wordings_that_ask_for_a_letter(text, want):
-    assert [a["key"] for a in letters.asked(text)] == want
+    assert [a["key"] for a in letters.asked(text) if not a["off"]] == want
 
 
 @pytest.mark.parametrize("text", [
     "Follow up with primary care for blood pressure.", "Patient will tell her primary care doctor.", "Tell your PCP about the A1c.", "Refer to Dr. Lee.",
     "Send her to primary care.", "Refer to retina.", "No letter to primary care needed.", "Letter from primary care reviewed.", "Received letter from PCP.",
-    "Letter to the school.", "Letter to PCP already sent last visit.", "She was referred by Dr. Lee.", "Records from primary care requested", "Do not send letter to PCP.",
+    "Letter to PCP already sent last visit.", "She was referred by Dr. Lee.", "Records from primary care requested", "Do not send letter to PCP.",
     "Continue drops per Dr. Lee.", "Return to Dr. Lee in 3 months.", "Send to retina, Dr. Shah.", "A1c per primary care note 9.", "Send to cornea specialist today",
     "Patient advised to inform her PCP.", "Instructed to tell her endocrinologist about the retinopathy.", "Have her tell her PCP.", "She'll let her PCP know.", "Patient knows to tell her PCP.",
     "Send today to Dr. Shah for retinal detachment.", "Send urgently to retina specialist.", "Send referral to endocrinologist for uncontrolled diabetes.", "Report to Dr. Lee immediately if flashes or floaters.",
     "We don't need to send a letter to the PCP.", "Letter to PCP, never mind.", "Letter to PCP, scratch that.", "Send letter to PCP, no wait, not needed.", "We sent a letter to her PCP in October.",
     "Her last eye doctor sent a letter to her PCP.", "Send prescription to Dr. Lee's pharmacy.", "Findings similar to Dr. Lee's exam.",
-    "Patient to update her PCP", "last letter to PCP was in May", "No letters."])
+    "Patient to update her PCP", "last letter to PCP was in May", "No letters.",
+    "Letter to primary care. Scratch that.", "Letter to PCP. Never mind.", "Patient does not want us to inform her PCP.", "She did not want a letter to her PCP.", "Did Dr. Lee send a letter to your primary care?",
+    "Reads 5 letters on the chart.", "20/40 OD, missed one letter.", "Letter chart 20/20.", "Letter from Dr. Lee scanned."])
 def test_wordings_that_do_not(text):
     assert letters.asked(text) == []
 
 
-@pytest.mark.parametrize("text", ["Letter to PCP if A1c is over 9.", "If pressure is still high next visit, letter to PCP.", "Consider letter to PCP next visit."])
+@pytest.mark.parametrize("text", ["Letter to PCP if A1c is over 9.", "If pressure is still high next visit, letter to PCP.", "Consider letter to PCP next visit.", "Patient told to control her sugar and notify PCP.", "Letter to PCP was not sent last time, send it today."])
 def test_a_condition_is_only_an_offer(text):
     assert [(a["key"], a["off"]) for a in letters.asked(text)] == [("primary care", True)]
+
+
+@pytest.mark.parametrize("text, key", [("Patient to see PCP, will send letter.", "letter"), ("Letter to retina.", "letter"), ("Letter stating no diabetic retinopathy to PCP", "letter"), ("Letter to Dr. [PATIENT].", "letter"),
+                                       ("Letter to the school.", "other letter"), ("Letter for the DMV.", "other letter"), ("Letter of medical necessity to insurance.", "other letter")])
+def test_a_letter_nobody_understood_is_still_a_line(text, key):
+    assert [(a["key"], a["off"]) for a in letters.asked(text)] == [(key, True)]
 
 
 @pytest.mark.parametrize("a, b, want", [
@@ -70,7 +88,9 @@ def test_the_same_doctor(a, b, want):
 
 
 @pytest.mark.parametrize("title, want", [("Letter to primary care", True), ("Send letter to PCP and endocrinologist.", True), ("Notify PCP of findings", True), ("Copy of OCT to PCP", False), ("Letter to PCP with OCT report", False),
-                                         ("Letter to PCP and order MRI brain", False), ("Refer to Dr. Lee, letter to PCP", False), ("MRI brain", False)])
+                                         ("Letter to PCP and order MRI brain", False), ("Refer to Dr. Lee, letter to PCP", False), ("MRI brain", False),
+                                         ("Letter to primary care. MRI brain and orbits with contrast.", False), ("Notify Dr. Lee of cataract surgery and schedule biometry", False), ("Letter to Dr. Shah for vitrectomy evaluation", False),
+                                         ("Letter to PCP with findings", True), ("Letter to PCP today", True), ("Letter to PCP re: A1c 9.2, hypertension", True)])
 def test_an_order_that_is_nothing_but_the_letter(title, want):
     assert letters.only_a_letter(title) is want
 
@@ -405,3 +425,96 @@ def test_the_database_keeps_a_letter_that_has_gone(env, h):
     with pytest.raises(psycopg.errors.CheckViolation):
         owner_rows(env, "UPDATE letters SET to_name = 'x' WHERE letter_id = %s RETURNING 1", lid)
     assert c.get(f"/letters/{uuid.uuid4()}", headers=h["frontdesk"]).status_code == 404
+
+
+def plan(text):
+    return f"Lens OS 2+ nuclear sclerosis. Assessment: cataract OS. Plan: monitor, {text}, return in 1 year."
+
+
+def test_who_the_letter_is_for(env, h):
+    c = env["client"]
+    two = {"primary_care_name": "Dr. Ann Lee", "primary_care_contact": "Addr A", "referring_name": "Dr. Bob Lee", "referring_contact": "Addr B"}
+    eid, pid, _, body = new_visit(c, h, plan("letter to Dr. Lee"))
+    c.patch(f"/patients/{pid}", headers=h["frontdesk"], json=two)
+    assert [(a["key"], a["name"]) for a in shown(c, h, eid, body)][0] == ("dr. lee", "Dr. Lee")                    # which of the two is not known: nobody's address
+    sign(c, h, eid, body, off=("referring",))
+    x = letter(c, h, of(c, h, eid)[0]["letter_id"])
+    assert (x["to_name"], x["to_contact"]) == ("Dr. Lee", None)
+    # "no letter to Dr. Kim" is about the doctor on file; a practice name is somebody
+    eid, pid, _, body = new_visit(c, h, plan("no letter to Dr. Kim"))
+    c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"referring_name": "Dr. Ref Kim"})
+    assert shown(c, h, eid, body) == []
+    eid, pid, _, body = new_visit(c, h, plan("no drops"))
+    c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"referring_name": "Family Eye Care"})
+    assert [a["name"] for a in shown(c, h, eid, body)] == ["Family Eye Care"]
+
+
+def test_a_letter_not_understood_and_one_that_is_not_for_a_doctor(env, h):
+    c = env["client"]
+    eid, pid, _, body = new_visit(c, h, plan("letter to retina"))
+    assert [(a["key"], a["off"]) for a in shown(c, h, eid, body)] == [("letter", True)]
+    sign(c, h, eid, body, on=("letter",))
+    t, = tasks(c, h, eid)
+    assert t["title"] == "Letter to another doctor" and "letter to retina" in t["detail"] and "No name on file" in t["detail"]
+    eid, pid, _, body = new_visit(c, h, plan("letter to the school"))
+    sign(c, h, eid, body, on=("other letter",))
+    assert not of(c, h, eid)                                                                                     # the visit note is not written to a school, whatever is pressed
+
+
+def test_an_order_beside_the_letter_is_never_lost(env, h):
+    c = env["client"]
+    for kind, title, kept in (("test", "Letter to primary care. MRI brain and orbits.", True), ("referral", "Letter to primary care", True), ("test", "Letter to primary care", False)):
+        eid, pid, _, body = new_visit(c, h, CATARACT)
+        body["orders"] = [{"kind": kind, "title": title, "eye": "NA"}]
+        sign(c, h, eid, body)
+        kinds = [t["kind"] for t in owner_rows(env, "SELECT kind FROM tasks WHERE encounter_id = %s ORDER BY kind", eid)]
+        assert kinds == sorted(["letter"] + (["referral" if kind == "referral" else "order"] if kept else [])), title
+
+
+def test_amendments_after_a_letter_was_decided(env, h):
+    c = env["client"]
+    amend = lambda e, t: c.post(f"/encounters/{e}/amend", headers=h["provider"], json={"text": t}).status_code
+    close = lambda t: c.post(f"/tasks/{t['task_id']}/done", headers=h["frontdesk"], json={"resolution": "no doctor known", "outcome": "not-done"}).status_code
+    go = lambda e: send(c, h, (x := of(c, h, e)[0]["letter_id"]), letter(c, h, x)["content"]["version"]).status_code
+    # closed as not possible, then asked for again with a name
+    eid, *_ = visit(c, h)
+    assert close(tasks(c, h, eid)[0]) == 200 and amend(eid, "Please send the letter to primary care physician Dr. Gomez.") == 201
+    assert [t["title"] for t in tasks(c, h, eid)] == ["Letter to primary care: Dr. Gomez"]
+    # a corrected letter that never went does not stand in the way of the next correction
+    eid, *_ = visit(c, h)
+    assert go(eid) == 200 and amend(eid, "Right eye.") == 201 and close(tasks(c, h, eid)[0]) == 200 and amend(eid, "The pressure was 40, not 14.") == 201
+    assert len(tasks(c, h, eid)) == 1
+    # taken back: before it went it does not go, after it went no correction follows
+    for gone in (False, True):
+        eid, *_ = visit(c, h)
+        assert not gone or go(eid) == 200
+        assert amend(eid, "Do not send the letter to primary care, the patient declined.") == 201 and tasks(c, h, eid) == []
+    # another doctor
+    eid, *_ = visit(c, h, CATARACT.replace("primary care", "Dr. Lee"))
+    assert amend(eid, "The letter goes to Dr. Kim, not Dr. Lee.") == 201 and [t["title"] for t in tasks(c, h, eid)] == ["Letter to Dr. Kim"]
+
+
+def test_a_correction_and_a_treatment_taken_off_at_the_same_moment(env, h):
+    c = env["client"]
+    for _ in range(4):
+        eid, *_x = visit(c, h, "Macula OD subretinal fluid. Injected faricimab OD today without complication. Assessment: wet AMD OD. Plan: letter to PCP, return 6 weeks.")
+        lid = of(c, h, eid)[0]["letter_id"]
+        assert send(c, h, lid, letter(c, h, lid)["content"]["version"]).status_code == 200
+        tid = owner_rows(env, "SELECT treatment_id FROM treatments WHERE encounter_id = %s", eid)[0]["treatment_id"]
+        got, together = [], threading.Barrier(2)
+
+        def run(url, body):
+            together.wait()
+            got.append(c.post(url, headers=h["provider"], json=body).status_code)
+        both = [threading.Thread(target=run, args=a) for a in ((f"/treatments/{tid}/remove", {"reason": "not given"}), (f"/encounters/{eid}/amend", {"text": "No injection was given."}))]
+        [t.start() for t in both]
+        [t.join() for t in both]
+        assert sorted(got) == [200, 201] and len(tasks(c, h, eid)) == 1
+
+
+def test_an_address_on_file_is_never_erased(env, h):
+    c = env["client"]
+    eid, pid, _ = visit(c, h, patient={"primary_care_contact": "Fax 555-0199"})
+    lid = of(c, h, eid)[0]["letter_id"]
+    assert send(c, h, lid, letter(c, h, lid)["content"]["version"], how="given to the patient", to_contact=None).status_code == 200
+    assert owner_rows(env, "SELECT primary_care_contact AS x FROM patients WHERE patient_id = %s", pid)[0]["x"] == "Fax 555-0199"

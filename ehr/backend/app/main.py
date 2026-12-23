@@ -1323,7 +1323,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     wanted = letters.wanted(conn, e, body.findings.plan_text, body.follow_up, body.orders, {**draft, "transcript": masked})
     if body.letters and body.letters.shown != {a["key"] for a in wanted}:
         raise HTTPException(409, {"code": "medication_list_changed", "message": "The letters for this note changed while the signing window was open, so nothing was signed. Press Review & sign again."})
-    going = [a for a in wanted if (a["key"] in body.letters.on if body.letters else not a["off"] and a["why"] != "new")]
+    going = [a for a in wanted if a["key"] != "other letter" and (a["key"] in body.letters.on if body.letters else not a["off"] and a["why"] != "new")]
     refused = [a["name"] for a in wanted if body.letters and a["why"] == "new" and a not in going]      # not offered again
     content = {"findings": {k: (str(v) if isinstance(v, (dt.datetime, dt.date)) else v) for k, v in signed.items()
                             if k not in ("encounter_id", "clinic_id", "updated_at") and v is not None},
@@ -1400,7 +1400,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
               detail="The plan: " + " ".join(f"\u201c{q}\u201d" for q in unclear) + " No line of the patient's list was recognised in it, and nobody said at signing. Ask the physician; "
                      "if one is stopped, press Stop on the chart. Close with the answer.")
     for o in sorted(body.orders, key=lambda o: (o.kind, o.title)):   # sorted: two signings at once lock the same tasks in the same order
-        if wanted and letters.only_a_letter(o.title):   # the letter has its own task, or the physician took it off
+        if wanted and o.kind != "referral" and letters.only_a_letter(o.title):   # the letter has its own task, or the physician took it off
             continue
         soon = order_due(o.title, body.findings.plan_text, dos)
         kind = "referral" if o.kind == "referral" else "order"
