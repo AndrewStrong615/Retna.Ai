@@ -671,7 +671,7 @@ def stop_medication(med_id: UUID, background: BackgroundTasks, body: StopMedicat
     if not m:
         raise HTTPException(409, "medication not found or already stopped")
     med_list.tell_pharmacy(m, lambda kind, title, eye, role, detail: _task(conn, m["patient_id"], m["encounter_id"], kind, title, eye, role, detail=detail))
-    background.add_task(summary.look, user["clinic"], user["sub"], m["patient_id"], stopped=m["name"])
+    background.add_task(summary.look, user["clinic"], user["sub"], m["patient_id"])
     return m
 
 
@@ -1380,7 +1380,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                "medications": [m.model_dump() for m in body.medications], "follow_up": body.follow_up,
                "medication_list": {"changed": [{"from": med_list.label(c["old"]), "to": med_list.label(c["line"])} for c in med_plan if c["old"]],
                                    "stopped": [{"was": med_list.label(m), "eye": eye} for m, eye in stopped],
-                                   "unanswered": [med_list.label(q["row"]) for q in unanswered], "unclear": unclear},
+                                   "kept": [med_list.label(rows[k]) for k, a in answers.items() if not a.stop], "unanswered": [med_list.label(q["row"]) for q in unanswered], "unclear": unclear},
                "letters": going, "letters_off": refused, "treatments": given, "recalls_fulfilled": [str(x) for x in fulfilled],
                "changed_from_draft": {
                    "codes": signing.list_diff([ai_billing.visit_code] + ai_billing.procedures + ai_billing.diagnostics

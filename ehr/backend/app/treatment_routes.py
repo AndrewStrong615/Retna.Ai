@@ -92,7 +92,8 @@ def remove_treatment(treatment_id: UUID, body: RemoveTreatment, background: Back
     _asked(conn, user, t, f"taken off the chart: {body.reason}")
     if t["encounter_id"]:
         letters.note_corrected(conn, t["encounter_id"])   # a letter that named it has gone out
-        background.add_task(summary.look, user["clinic"], user["sub"], t["patient_id"], [t["encounter_id"]])
+    background.add_task(summary.look, user["clinic"], user["sub"], t["patient_id"], [t["encounter_id"]] if t["encounter_id"] else [r["encounter_id"] for r in conn.execute(
+        "SELECT encounter_id FROM encounters WHERE patient_id = %s AND date_of_service = %s AND status IN ('signed', 'billed')", (t["patient_id"], t["done_on"])).fetchall()])
     if any(str(treatment_id) in x["drug"] for x in charges.chart_changed(conn, t)):
         _task(conn, t["patient_id"], t["encounter_id"], "claim-review", "Claim bills a drug that was taken off the chart", t["eye"] if t["eye"] != "NA" else None, "biller",
               detail=f"{t['name']}, {t['drug']}, {t['done_on']}: taken off the chart as wrong ({body.reason}), but the visit's claim had already been approved with that drug. Correct the claim, or take it back.")

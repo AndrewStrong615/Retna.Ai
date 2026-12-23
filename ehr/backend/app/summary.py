@@ -6,6 +6,7 @@ signed or something that stands on the chart. Where the clinic has not written d
 
 A page that was printed and is not true any more (the note was corrected, a medicine was stopped later) becomes one task for the front desk: the patient has the old one at home.
 """
+import functools
 import hashlib
 import logging
 import re
@@ -68,7 +69,7 @@ def _odd(how: str, eye: bool) -> list[str]:
 _ON = re.compile(r"^\W*(?:(?:plan|we|i|will|shall|please|and|also|then|she|he|they|patient|pt|should|may|can|to|ok|okay)\W+)*(?:cont|continue[sd]?|continuing|keep(?: (?:on|using|taking))?|stay on|remain on|refill(?:ed)?|carry on|maintain|"
                  r"no changes? (?:to|in)|unchanged|same|doing well on|good response to|on|use|take)\b", re.I)
 _PLAINLY = re.compile(r"\b(?:cont|continu\w*|keep|stay|remain|refill\w*|carry|maintain|changes?|unchanged|same|well|response|on)\b", re.I)     # "use" and "take" go on only with the very directions of the line
-_WELL = re.compile(r"^\W*(?:the )?(?:iops?|pressures?|glaucoma|vision|exam|eyes?|drops?)\W+(?:(?:is|are|looks?|remains?|very|well|nicely)\W+)*(?:at goal|at target|controlled|stable|good|fine|excellent)\b\W*(?:and\b\W*)?", re.I)
+_WELL = re.compile(r"^\W*(?:(?:doing|healing|looks?) (?:very )?well\b\W*(?:and\b\W*)?)?(?:(?:the )?(?:iops?|pressures?|glaucoma|vision|exam|eyes?|drops?)\W+(?:(?:is|are|looks?|remains?|very|well|nicely)\W+)*(?:at goal|at target|controlled|stable|good|fine|excellent)\b\W*(?:and\b\W*)?)?", re.I)
 _LATER = re.compile(r"\W+(?:(?:and|then)\W+)*(?:recheck|return|rtc|f/u|follow[- ]?up|come back|see (?:her|him|them|you) back|oct|hvf|visual fields?|dilated exam)\b((?:\W+(?:recheck|return|follow|up|back|iops?|pressures?|check|in|and|with|for|at|the|next|visit|"
                     r"an?|\d+|one|two|three|four|six|twelve|weeks?|months?|mo|wks?|years?|oct|hvf|visual|fields?|dilated|exam|photos|nerve|macula|rnfl))*)\W*$", re.I)
 _SMALL = set("""and plus also the her his your all current present same using taking with on drop drops gtt gtts eyedrops eye eyes for now as before is directed prescribed unchanged regimen treatment management care in to of ophthalmic
@@ -79,16 +80,19 @@ _CHANGES = re.compile(r"\b(?:increas\w*|decreas\w*|reduc\w*|cut|taper\w*|stop\w*
                       r"o[dsu]|until|unless|if|pause\w*|double\w*|half|more|less|start\w*|restart\w*|resum\w*|begin\w*|add\w*|come|leave|last|drop|move\w*|for|without|wheez\w*|allerg\w*|\d+(?:\.\d+)?\s?%)\b", re.I | re.A)
 _START = re.compile(r"\b(?:start|starting|begin|add)\b(?! (?:to )?taper)", re.I)
 _MORE = re.compile(r"\b(?:(?:eye ?)?drops?|ointments?|gel|steroids?|antibiotics?|antivirals?|medicines?|medications?|meds|tears|pills?|tablets?|capsules?|vitamins?|supplements?|nsaids?|beta[- ]?blockers?|cream|muro|refresh|systane|"
-                   r"pf|brim|ats?|caps?|tapers?|tapering|doses?|(?:once|twice|times) (?:an?|per|each) (?:day|week)|once daily|twice|hourly|bid|tid|qid|qhs|from now on|"
+                   r"pf|brim|ats|caps?|tapers?|tapering|doses?|(?:once|twice|times) (?:an?|per|each) (?:day|week)|once daily|every other day|(?:right|left) eye only|only (?:in )?the (?:right|left) eye|(?:not|nothing|anything) (?:\w+ ){0,2}(?:in|into) (?:the |your )?(?:(?:right|left|other|operated) )?eyes?|twice|hourly|bid|tid|qid|qhs|from now on|"
                    r"(?:use|stop|hold|skip|take|cut|start|restart|resume|increase|decrease|reduce) (?:it|them|this|that|these|those|back))\b", re.I | re.A)
 _NO_MEDICINE = re.compile(r"\b(?:compress\w*|scrubs?|wipes?|amsler|hygiene|massage|patch\w*|exercises?|screens?|sunglasses|drops? (?:foot|out))\b", re.I)
-_NO_EYE_NEEDED = re.compile(r"\b(?:areds|vitamins?|omega|fish oil|supplements?|lutein|compress\w*|scrubs?|wipes?)\b", re.I)
+_NO_EYE_NEEDED = re.compile(r"\b(?:\d+ ?g|areds|vitamins?|omega|fish oil|supplements?|lutein|compress\w*|scrubs?|wipes?)\b", re.I)
 _EYE_DRUGS = set("""timolol levobunolol carteolol metipranolol betaxolol dorzolamide brinzolamide brimonidine apraclonidine latanoprost latanoprostene bimatoprost travoprost tafluprost netarsudil pilocarpine omidenepag
     moxifloxacin gatifloxacin besifloxacin ofloxacin levofloxacin ciprofloxacin tobramycin gentamicin polymyxin trimethoprim bacitracin neomycin natamycin prednisolone difluprednate loteprednol fluorometholone dexamethasone
     ketorolac bromfenac nepafenac diclofenac flurbiprofen olopatadine ketotifen alcaftadine azelastine bepotastine epinastine cyclosporine lifitegrast perfluorohexyloctane atropine cyclopentolate homatropine tropicamide
     trifluridine ganciclovir cenegermin""".split())
 _SIDES = re.compile(r"\b(o[dsu])\b|\b(right|left|both) eyes?\b", re.I | re.A)
 _SIDE = {"right": "OD", "left": "OS", "both": "OU"}
+_ENDS = re.compile(r"\b(?:stop\w*|discontinu\w*|d/c|dc|hold\w*|no|off|replac\w*|switch\w*|chang\w*|instead|wean\w*|finish\w*|allerg\w*|remove\w*)\b", re.I)
+_OFTEN = re.compile(r"\b(once|twice|(?:\d+|two|three|four|five|six|eight) times|at bedtime|daily|every (?:morning|evening|day|other day|hour|\d+ (?:to \d+ )?hours))\b", re.I)
+_ONCE = {"once", "at bedtime", "daily", "every morning", "every evening", "every day"}
 _COUNT = {w: n for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen".split())} | {"another": 1, "twenty": 20, "twenty one": 21, "twenty-one": 21, "thirty": 30}
 _NUMBER = rf"\d{{1,3}}|{'|'.join(sorted(_COUNT, key=len, reverse=True))}"
 _LASTS = re.compile(rf"(?<!every )(?<!q)(?<!in )(?<!\d/)\b(?:(?:for|after|the next) )*({_NUMBER}|(?<=for )an?|(?<=after )an?)\s*(?:(?:to|or|-)\s*({_NUMBER})\s*)?(?:more )?(hour|hr|day|week|wk|month)s?\b", re.I)
@@ -175,6 +179,18 @@ def _goes_on(sentence: str, r) -> bool:
     return True
 
 
+def _against(sentence: str, lines: list) -> bool:
+    """"Start timolol once a day left eye", and what was prescribed is "right eye, twice a day": the plan or the prescription was corrected, and not the other. `lines`: all of today's lines of this drug. Only what is plain."""
+    mine = frozenset().union(*(_drugs(r["name"]) for r in lines))
+    if any(d and not d & mine for d, _ in _parts(sentence, lines[0]["name"])):
+        return False                                                         # of two drugs: which words belong to which?
+    both = lambda eyes: set().union(*({"OD", "OS"} if x == "OU" else {x} for x in eyes)) if eyes else set()
+    sides, eyes = both({(m[1] or _SIDE[m[2].lower()]).upper() for m in _SIDES.finditer(sentence)}), both({r["eye"] for r in lines})
+    often = lambda text: {"1" if x.lower() in _ONCE else {"two times": "twice", "2 times": "twice", "3 times": "three times", "4 times": "four times"}.get(x.lower(), x.lower()) for x in _OFTEN.findall(functools.reduce(lambda t, p: re.sub(*p, t), _SAME, plain(text, True)))}
+    said, signed = often(sentence), often(" ".join(r["sig"] or "" for r in lines))
+    return bool(sides and "NA" not in eyes and sides != eyes or said and signed and not said & signed)
+
+
 def _loose(sentence: str) -> bool:
     """"Cut the steroid drop to twice a day", "use it three times a day": something about a medicine, and the page cannot say which. "Continue current drops" is not it."""
     if _named(sentence) or not _MORE.search(sentence) or _NO_MEDICINE.search(sentence):
@@ -198,9 +214,11 @@ def _days(sig: str | None) -> float | None:
     return sum(number(m[2] or m[1]) * _DAYS[m[3].lower()] for m in found if m)
 
 
-def _medicines(rows, everything, e, days: dict, plan: list[str], old: list[tuple], questions: list[tuple]) -> tuple[list[dict], list[str], list[str]]:
+def _medicines(rows, everything, e, days: dict, plan: list[str], fixes: list[str], kept: list[str], old: list[tuple], questions: list[tuple]) -> tuple[list[dict], list[str], list[str]]:
     """(the table, other medicines on the list, what the front desk has to know). From the chart's list, which signing changed, so the page and the chart cannot say two things. `rows`: what is on the list, and what was
-    stopped since the morning of the visit; `days`: the visits of this day and their signed lines; `old`: what the visit before said, [(day, until when it counts, sentence)]."""
+    stopped since the morning of the visit; `kept`: asked while signing, and the physician said that it stays; `days`: the visits of this day and their signed lines; `old`: what the visit before said, [(day, until when it counts, sentence)];
+    `questions`: [(the line, how it was answered, its visit)]."""
+    asked = lambda r: [q for q in questions if (label := med_list.label(r)) == q[0] or len(q[0]) > 240 and label.startswith(q[0])]
     known = [_drugs(r["name"]) for r in everything if r["recorded_at"] < e["signed_at"]]
     here = {r["med_id"] for r in rows if r["encounter_id"] in days}
     signed = {r["med_id"] for r in rows if r["med_id"] in here and (r["name"], r["eye"], r["sig"] or "") in days[r["encounter_id"]]}
@@ -245,8 +263,19 @@ def _medicines(rows, everything, e, days: dict, plan: list[str], old: list[tuple
             for a in still:
                 if meet(a, r) and a["med_id"] in here and r not in old_of.get(a["med_id"], []):
                     old_of.setdefault(a["med_id"], []).append(r)
-            if left:
-                line({**r, "eye": "OU" if len(left) == 2 else left.pop()}, "Stop", was=None if r["stopped_encounter"] in days or r["stopped_at"] < e["signed_at"] else f"stopped on {_day(r['stopped_on'])}, after this visit")
+            if not left:
+                continue
+            r = {**r, "eye": "OU" if len(left) == 2 else left.pop()}
+            late = f"on {_day(r['stopped_on'])}, after this visit" if r["stopped_encounter"] not in days and r["stopped_at"] >= e["signed_at"] else None
+            # "do not use it any more" only on a physician's word. The staff also take lines off to tidy the list: "Zestril" becomes "lisinopril", one was typed into the wrong chart
+            if r["stopped_encounter"] or r["by_doctor"] or asked(r) or any(_about(x, r["name"]) and _ENDS.search(x) for x in [*plan, *fixes, *(x for _, _, x in old)]):
+                line(r, "Stop", was=late and f"stopped {late}")
+            elif r["that_day"] and not late and not r["encounter_id"]:
+                pass                                                         # typed in and taken off again before anybody signed
+            else:
+                if _eye_medicine(r):
+                    line(r, "Ask us", was=f"taken off your list {late or 'at this visit'}", how=f"{ask} whether you still use it.")
+                tell.append(f"{r['name']} was taken off the list by the staff (\u201c{r['stopped_reason'] or 'no reason'}\u201d); no physician's word for it was found. If the patient has to stop it, say so and write it on the paper.")
     for r in active:
         name, label, mine = r["name"], med_list.label(r), _drugs(r["name"])
         twins = [a for a in active if a is not r and alike(a, r) and meet(a, r)]
@@ -254,10 +283,13 @@ def _medicines(rows, everything, e, days: dict, plan: list[str], old: list[tuple
             continue                                                         # on the list twice, word for word
         seen.append(r["med_id"])
         about = [x for x in plan if _about(x, name)]
-        settled = r["encounter_id"] == e["encounter_id"] or bool(about)                       # what this visit says counts, not the one before
+        again = (name, r["eye"], r["sig"] or "") in days[e["encounter_id"]]
+        settled = r["encounter_id"] == e["encounter_id"] or again or bool(about)                       # what this visit says counts, not the one before
         before = [] if settled else [(day, x) for day, until, x in old if r["recorded_at"] < until and _about(x, name) and _CHANGES.search(x) and not _goes_on(x, r)]
         listed = ", ".join(x for x in (EYES.get(r["eye"]), plain(r["sig"], True)) if x)
-        question = next((q for q in questions if label == q[0] or len(q[0]) > 240 and label.startswith(q[0])), None)
+        # a question of an earlier visit is over when the physician goes on with it today, prescribes it again, or was asked while signing
+        question = None if r["encounter_id"] == e["encounter_id"] else next((q for q in asked(r) if q[2] == e["encounter_id"] or not (again or label in kept or about and all(_goes_on(x, r) for x in about))), None)
+        wrong = [x for x in about if _against(x, [a for a in active if a["med_id"] in signed and alike(a, r)])] if r["med_id"] in signed else []
         began = f"started on {_day(r['recorded_on'])}" if r["before"] and _days(r["sig"]) is not None else None      # "for 1 week, then ...": the patient has to know since when
         if question and not question[1]:
             line(r, "Ask us", how=f"Is it stopped? {ask}.")
@@ -268,7 +300,10 @@ def _medicines(rows, everything, e, days: dict, plan: list[str], old: list[tuple
         elif r["med_id"] not in signed and any(says(a) != says(r) or a["eye"] != r["eye"] for a in twins):
             line(r, "Ask us", was=f"on your list: {listed}" if listed else None, how=f"This medicine is on your list more than once. {ask} which one counts.")
             tell.append(f"{name} is on the list more than once for the same eye. Ask the physician which one counts, and take the other one off the list.")
-        elif not before and (had := old_of.get(r["med_id"])):
+        elif wrong:
+            line(r, "Read this", was=f"prescribed: {listed}", eye="", how=f"Your doctor wrote: \u201c{plain(' '.join(wrong))}\u201d")
+            tell.append(f"{name}: the plan says \u201c{' '.join(wrong)}\u201d, but the prescription is \u201c{label}\u201d. Ask the physician which one is right before the patient leaves.")
+        elif not before and (had := [x for x in old_of.get(r["med_id"], []) if says(x) != says(r) or x["eye"] != r["eye"] or x["name"].lower() != name.lower()]):
             line(r, "Changed", was="before: " + "; ".join(dict.fromkeys(", ".join(([x["name"]] if x["name"].lower() != name.lower() else []) + ([EYES[x["eye"]]] if x["eye"] != r["eye"] and x["eye"] in EYES else [])
                                                                                   + [plain(x["sig"], True) or "no directions on file"]) for x in had)))
         elif not before and r["med_id"] in signed:
@@ -280,9 +315,8 @@ def _medicines(rows, everything, e, days: dict, plan: list[str], old: list[tuple
         elif before or not all(_goes_on(x, r) for x in about):
             quoted = [(f"on {day}", x) for day, x in before] or [("", x) for x in about if not _goes_on(x, r)]
             line(r, "Read this", was=f"until now: {listed}" if listed else None, eye="", how=" ".join(f"Your doctor wrote{on and ' ' + on}: \u201c{plain(x)}\u201d" for on, x in quoted))
-            if before or any(_CHANGES.search(x) for _, x in quoted):
-                tell.append(f"{name}: the doctor wrote{' ' + quoted[0][0] if before else ''} \u201c{' '.join(x.rstrip('.') + '.' for _, x in quoted)}\u201d, and the list says \u201c{label}\u201d. Ask the physician what the patient should do, "
-                            "and correct the list if it is wrong.")
+            tell.append(f"{name}: the doctor wrote{' ' + quoted[0][0] if before else ''} \u201c{' '.join(x.rstrip('.') + '.' for _, x in quoted)}\u201d, and the list says \u201c{label}\u201d. Ask the physician what the patient should do, "
+                        "and correct the list if it is wrong: the page of the next visit follows the list.")
         elif (n := _days(r["sig"])) is not None and (e["date_of_service"] - r["recorded_on"]).days > n:
             line(r, "Ask us", was=f"on your list: {listed}, {began}", how=f"This was for a limited time. {ask} whether you still need it.")
             tell.append(f"{name}: its directions ended before this visit ({label}), but it is still on the list. Ask the physician whether it goes on.")
@@ -311,12 +345,12 @@ def _before(conn, e) -> list[dict]:
 
 
 def _asks(get, visits) -> list[tuple]:
-    """Questions about the medication list: (the medicine, how it was answered). Open ones of any visit, also after a "not done" sent them to the physicians; those of these visits that were closed too: the line may
+    """Questions about the medication list: (the medicine, how it was answered, its visit). Open ones of any visit, also after a "not done" sent them to the physicians; those of these visits that were closed too: the line may
     still be on the list although somebody wrote "yes, it is stopped"."""
     start = "Medication list: is it stopped? "
-    rows = get("tasks", "task_id", "SELECT task_id, title, status, resolution FROM tasks WHERE patient_id = %(p)s AND kind = 'clinical' AND title LIKE ANY(%(t)s) AND (status = 'open' OR encounter_id = ANY(%(v)s)) "
+    rows = get("tasks", "task_id", "SELECT task_id, title, status, resolution, encounter_id FROM tasks WHERE patient_id = %(p)s AND kind = 'clinical' AND title LIKE ANY(%(t)s) AND (status = 'open' OR encounter_id = ANY(%(v)s)) "
                "ORDER BY status = 'open' DESC, created_at DESC", t=[start + "%", f"Not done: {start}%"], v=visits)
-    return [(r["title"].split(start, 1)[1], (r["resolution"] or "closed") if r["status"] == "done" else None) for r in rows]
+    return [(r["title"].split(start, 1)[1], (r["resolution"] or "closed") if r["status"] == "done" else None, r["encounter_id"]) for r in rows]
 
 
 def _which(get, visits):
@@ -350,7 +384,8 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
     planned_in = lambda c: sentences((c.get("findings") or {}).get("plan_text"), c.get("follow_up"))
     tell = []
     findings = note.get("findings") or {}
-    newer = conn.execute("SELECT date_of_service FROM encounters WHERE patient_id = %s AND status IN ('signed', 'billed') AND (date_of_service, signed_at) > (%s, %s) ORDER BY date_of_service DESC, signed_at DESC LIMIT 1", (pid, e["date_of_service"], e["signed_at"])).fetchone()
+    newer = conn.execute("SELECT date_of_service, u.full_name AS physician FROM encounters JOIN users u ON u.user_id = provider_id WHERE patient_id = %s AND status IN ('signed', 'billed') AND (date_of_service, signed_at) > (%s, %s) ORDER BY date_of_service DESC, signed_at DESC LIMIT 1", (pid, e["date_of_service"], e["signed_at"])).fetchone()
+    follow = newer and f"{_day(newer['date_of_service'])}, with {newer['physician']}{', your later visit that day' if newer['date_of_service'] == e['date_of_service'] else ''}"
     # the newest page also carries what was corrected since in the notes of earlier visits: it is the only one the patient follows
     late = [] if newer else get("notes", "note_id", "SELECT n.note_id, n.kind, n.content, n.created_at::date AS day, v.date_of_service AS visit FROM notes n JOIN encounters v USING (encounter_id, clinic_id) "
                                 "WHERE v.patient_id = %(p)s AND v.encounter_id <> %(e)s AND n.kind = 'amendment' AND NOT n.content ? 'billing_codes' AND n.created_at > %(s)s ORDER BY n.created_at", s=e["signed_at"])
@@ -363,16 +398,17 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
     if not newer:
         visits = _before(conn, e)
         signed_at, ids = {v["encounter_id"]: v["signed_at"] for v in visits}, [eid, *(v["encounter_id"] for v in visits)]
-        said_before = get("notes", "note_id", "SELECT n.note_id, n.kind, n.content, n.encounter_id, n.created_at, v.date_of_service FROM notes n JOIN encounters v USING (encounter_id, clinic_id) WHERE n.encounter_id = ANY(%(v)s) "
-                          "AND (n.kind = 'signed' OR n.kind = 'amendment' AND NOT n.content ? 'billing_codes' AND n.created_at <= %(s)s) ORDER BY v.date_of_service, n.created_at", v=ids[1:], s=e["signed_at"])
+        said_before = get("notes", "note_id", "SELECT n.note_id, n.kind, n.content, n.encounter_id, n.created_at, v.date_of_service FROM notes n JOIN encounters v USING (encounter_id, clinic_id) WHERE v.patient_id = %(p)s AND v.encounter_id <> %(e)s "
+                          "AND (n.kind = 'signed' AND n.encounter_id = ANY(%(v)s) OR n.kind = 'amendment' AND NOT n.content ? 'billing_codes' AND n.created_at <= %(s)s AND (n.encounter_id = ANY(%(v)s) OR n.created_at > %(since)s)) "
+                          "ORDER BY v.date_of_service, n.created_at", v=ids[1:], s=e["signed_at"], since=min(signed_at.values(), default=e["signed_at"]))      # an older visit's note may have been corrected since the last one
         old = [(_day(n["date_of_service"]), signed_at[n["encounter_id"]] if n["kind"] == "signed" else n["created_at"], x) for n in said_before
                for x in (planned_in(n["content"]) if n["kind"] == "signed" else sentences(n["content"].get("text")))]
         lines = lambda c: {(m["name"], m.get("eye"), m.get("sig") or "") for m in c.get("medications") or []}
         days = {eid: lines(note), **{n["encounter_id"]: lines(n["content"]) for n in said_before if n["kind"] == "signed" and n["date_of_service"] == e["date_of_service"]}}
         everything = conn.execute("SELECT name, recorded_at FROM medications WHERE patient_id = %s", (pid,)).fetchall()
-        rows = get("medications", "med_id", "SELECT *, recorded_at < %(s)s AS before, recorded_at::date AS recorded_on, stopped_at::date AS stopped_on FROM medications WHERE patient_id = %(p)s "
+        rows = get("medications", "med_id", "SELECT *, (SELECT role = 'provider' FROM users WHERE user_id = stopped_by) AS by_doctor, recorded_at >= %(d)s::date::timestamptz AS that_day, recorded_at < %(s)s AS before, recorded_at::date AS recorded_on, stopped_at::date AS stopped_on FROM medications WHERE patient_id = %(p)s "
                    "AND (stopped_at IS NULL OR stopped_at >= least(%(d)s::date::timestamptz, %(s)s)) ORDER BY recorded_at, name, eye", d=e["date_of_service"], s=e["signed_at"])
-        meds, other, missing = _medicines(rows, everything, e, days, planned, old, _asks(get, ids))
+        meds, other, missing = _medicines(rows, everything, e, days, planned, sentences(*(f["text"] for f in fixes)), (note.get("medication_list") or {}).get("kept") or [], old, _asks(get, ids))
         which = _which(get, ids)
         # a drug the plan or a correction names and no line has ("add to plan text only"): the page must not pass over it, whatever was meant
         said = [*planned, *(f["text"] for f in fixes)]
@@ -381,12 +417,13 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
         also = sorted(drugs(said) - listed | drugs([x for _, _, x in old if not re.search(r"\bavoid|\ballerg", x, re.I)]) - listed - frozenset().union(*(_named(r["name"]) for r in everything)))
         # "cut the steroid drop to twice a day", "use it three times a day": which medicine is meant, the page cannot say
         names = " ".join([m["name"] for m in meds] + other).lower()
-        more = [x for x in planned if _loose(x) and not any(o in names for o in cds.read(x).others) and not any(_about(x, m["name"]) for m in meds)]
+        more = [x for x in [*planned, *sentences(*(n["content"].get("text") for n in said_before if n["kind"] == "amendment"))] if _loose(x) and not any(o in names for o in cds.read(x).others) and not any(_about(x, m["name"]) for m in meds)]
     for m in meds:
         m["corrected"] = any(_about(f["text"], m["name"]) or _loose(f["text"]) for f in fixes)
 
     # by code and eye, for a diagnosis signed again keeps the line of its first visit; one ended before this visit was signed again since
-    wrong = {(r["code"], r["eye"]) for r in get("problems", "problem_id", "SELECT problem_id, code, eye FROM problems WHERE patient_id = %(p)s AND status = 'mistake' AND ended_at > %(s)s", s=e["signed_at"])}
+    wrong = {(r["code"], r["eye"]) for r in get("problems", "problem_id", "SELECT problem_id, code, eye FROM problems p WHERE patient_id = %(p)s AND status = 'mistake' AND ended_at > %(s)s "
+             "AND NOT EXISTS (SELECT 1 FROM problems q WHERE q.patient_id = p.patient_id AND q.status = 'active' AND q.code = p.code AND q.eye IS NOT DISTINCT FROM p.eye)", s=e["signed_at"])}
     try:
         official = coding.icd10(e["date_of_service"])
     except LookupError:                                                      # no official list covers that day: the words that were signed
@@ -406,7 +443,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
     page = {"clinic": e["clinic"], "address": ", ".join(x for x in (e["address_line"], place) if x), "phone": e["phone"],
             "patient": f"{e['first_name']} {e['last_name']}", "dob": _day(e["dob"]), "visit": _day(e["date_of_service"]), "physician": e["physician"],
             "interpreter": (e["language"] or "language not on file") if e["needs_interpreter"] else None,
-            "corrections": fixes, "medicines": meds, "other_medicines": other, "also_named": also, "more_in_plan": [say(x) for x in more], "which_stops": bool(which), "newer_visit": _day(newer["date_of_service"]) if newer else None,
+            "corrections": fixes, "medicines": meds, "other_medicines": other, "also_named": also, "more_in_plan": [say(x) for x in more], "which_stops": bool(which), "newer_visit": follow,
             "done": [{"name": t["name"] + (f", {EYES[t['eye']]}" if t["eye"] in EYES else ""), "drug": t["drug"]} for t in done],
             "diagnoses": list(dict.fromkeys(official.get(d["code"]) or d.get("description") or d["code"] for d in codes)),
             "plan": plain(plan) or None, "follow_up": plain(back) if back and back.lower() not in plan.lower() else None,
@@ -414,7 +451,7 @@ def compose(conn, e, shown=True) -> tuple[dict, list[str]]:
             "to_book": [f"Not booked yet: please book a visit for about {_day(r['due_on'])}." if r["due_on"] >= today else f"Not booked yet: this visit was due on {_day(r['due_on'])}. Please book it now." for r in due],
             "orders": [("Soon: " if t["urgent"] else "") + named(t) for t in orders]}
     if newer:
-        tell.append(f"There is a newer signed visit ({_day(newer['date_of_service'])}). Its page has the medicines as they are now: give the patient that one.")
+        tell.append(f"There is a newer signed visit ({follow}). Its page has the medicines as they are now: give the patient that one.")
     if page["interpreter"]:
         tell.append(f"This patient needs an interpreter ({page['interpreter']}). The page is in English: go through it together with the interpreter.")
     if fixes:
@@ -453,14 +490,14 @@ def _alone(conn, patient_id) -> None:
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended('summary ' || %s, 0))", (str(patient_id),))
 
 
-def look(clinic, user, patient_id, encounters=(), stopped=None, corrected=False, signed=None) -> None:
+def look(clinic, user, patient_id, encounters=(), corrected=False, signed=None) -> None:
     """Something on the chart was corrected, added or stopped, and is saved: does the paper the patient has say otherwise? Then the front desk calls them. Runs right after the request, in a transaction of its own: a fault
     here must never undo a physician's correction, and its locks cannot close a circle with the claim's. A page printed at this moment is refused (it is out of date) or found here.
-    `encounters`: visits whose own page may be wrong now; `stopped`: the medicine; `corrected`: a note was; `signed`: the visit that was signed just now."""
+    `encounters`: visits whose own page may be wrong now; `corrected`: a note was; `signed`: the visit that was signed just now."""
     try:
         with db.scoped(clinic, user) as conn:
             _alone(conn, patient_id)
-            _look(conn, patient_id, {str(x) for x in encounters}, stopped, corrected, signed)
+            _look(conn, patient_id, {str(x) for x in encounters}, corrected, signed)
     except Exception as exc:
         log.error("take-home page not checked: %s", logsafe.error(exc))
         with db.scoped(clinic, user) as conn:
@@ -468,12 +505,12 @@ def look(clinic, user, patient_id, encounters=(), stopped=None, corrected=False,
                 _desk(conn, patient_id, signed or next(iter(encounters), None), "The chart was changed after a page had been printed, and the page could not be checked. Open it, compare it with the paper the patient has, and tell them what is different.")
 
 
-def _look(conn, patient_id, encounters, stopped, corrected, signed) -> None:
+def _look(conn, patient_id, encounters, corrected, signed) -> None:
     newest = conn.execute(_NEWEST, (patient_id,)).fetchone()
-    # what the patient holds in their hands: the last page that had a list of medicines
+    # what the patient holds in their hands: the last page that had a list of medicines (None: only one of an older visit, printed after the newer one)
     had = conn.execute("SELECT s.content, e.date_of_service FROM visit_summaries s JOIN encounters e USING (encounter_id, clinic_id) WHERE s.patient_id = %s AND s.content->>'newer_visit' IS NULL ORDER BY s.made_at DESC LIMIT 1",
                        (patient_id,)).fetchone()
-    if not newest or not had:
+    if not newest or not conn.execute("SELECT 1 FROM visit_summaries WHERE patient_id = %s LIMIT 1", (patient_id,)).fetchone():
         return
     if not (corrected or signed) and conn.execute("SELECT 1 FROM encounters WHERE patient_id = %s AND status IN ('queued', 'in-progress') AND date_of_service = current_date", (patient_id,)).fetchone():
         return                                                               # here today: they go home with a new page. If that visit is cancelled, this is asked again
@@ -486,7 +523,7 @@ def _look(conn, patient_id, encounters, stopped, corrected, signed) -> None:
             both = not now["newer_visit"] and not was["content"]["newer_visit"]
             news = _medical(now, both) != _medical(was["content"], both)
         else:                                                                # nobody printed the newest page: the patient still follows the one before
-            news = eid == newest and (corrected and bool(now["corrections"]) or bool(stopped) and any(_drugs(m["name"]) == _drugs(stopped) and m["status"] != "Stop" for m in had["content"]["medicines"])
+            news = eid == newest and bool(had) and (corrected and bool(now["corrections"]) or any((m["was"] or "").endswith("after this visit") for m in now["medicines"])
                                       or str(signed) == newest and had["date_of_service"] == _visit(conn, eid)["date_of_service"] and as_used(now) != as_used(had["content"]))
         if news:                                                             # one call to the patient is enough, whatever else it changes
             conn.execute("INSERT INTO visit_summaries (clinic_id, patient_id, encounter_id, kind, content, made_by) VALUES (current_clinic(), %s, %s, 'told', %s, current_app_user())", (patient_id, eid, Jsonb(now)))
@@ -496,7 +533,7 @@ def _look(conn, patient_id, encounters, stopped, corrected, signed) -> None:
 
 def _desk(conn, patient_id, encounter_id, detail) -> None:
     """One task per patient, however many pages and changes."""
-    if not conn.execute("UPDATE tasks SET detail = concat_ws(E'\n', detail, 'Changed again on ' || current_date || '.') WHERE patient_id = %s AND title = %s AND status = 'open' RETURNING 1", (patient_id, OUT_OF_DATE)).fetchone():
+    if not conn.execute("UPDATE tasks SET encounter_id = coalesce(%s, encounter_id), detail = concat_ws(E'\n', detail, 'Changed again on ' || current_date || '.') WHERE patient_id = %s AND title = %s AND status = 'open' RETURNING 1", (encounter_id, patient_id, OUT_OF_DATE)).fetchone():
         _task(conn, patient_id, encounter_id, "clinical", OUT_OF_DATE, None, "frontdesk", detail=detail)
 
 

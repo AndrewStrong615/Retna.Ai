@@ -33,7 +33,7 @@ export default function Chart() {
   const notesBy = (eid: string) => (p.notes ?? []).filter((n: any) => n.encounter_id === eid);
   // the page the patient takes home, for whoever may print it; the newest signed visit's has the medicines as they are now
   const signed = (e: any) => !DEMO && role() !== "biller" && ["signed", "billed"].includes(e.status);
-  const last = p.encounters.filter(signed).sort((a: any, b: any) => String(b.signed_at).localeCompare(String(a.signed_at)))[0];
+  const last = p.encounters.filter(signed).sort((a: any, b: any) => `${b.date_of_service} ${b.signed_at}`.localeCompare(`${a.date_of_service} ${a.signed_at}`))[0];
   const ev: Ev[] = [
     ...(p.appointments ?? []).map((a: any) => ({ at: a.starts_at, kind: "appointment", title: <>Appointment · {a.reason ?? ""} <span className="pill">{a.status}</span></> })),
     ...p.encounters.map((e: any) => ({ at: e.signed_at ?? e.created_at, kind: "visit",
