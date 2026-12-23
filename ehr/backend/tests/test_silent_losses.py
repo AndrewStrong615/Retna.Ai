@@ -235,6 +235,23 @@ def test_an_order_without_its_heading_still_belongs_to_the_plan():
         assert [i["code"] for i in scribe_review.order_issues([order(title, "OS")], said)] == ["eye_mismatch"]
 
 
+@pytest.mark.parametrize("said, title, kind, code", [
+    ("Dense cataract right eye, she wants cataract surgery right eye. Assessment: cataract right eye. Plan: cataract surgery left eye.", "cataract surgery left eye", "procedure", "eye_mismatch"),
+    ("She agrees to SLT in the right eye. Assessment: glaucoma. Plan: SLT left eye.", "SLT left eye", "procedure", "eye_mismatch"),
+    ("I want an OCT macula of the right eye next visit. Assessment: edema. Plan: OCT macula left eye.", "OCT macula left eye", "imaging", "eye_mismatch"),
+    ("OCT macula left eye was done earlier today. Plan: OCT macula left eye.", "OCT macula left eye", "imaging", "already_done"),
+])
+def test_a_line_of_the_plan_does_not_silence_an_earlier_request(said, title, kind, code):
+    assert code in [i["code"] for i in scribe_review.order_issues([scribe.Order(kind=kind, title=title, eye="OS")], said)]
+
+
+@pytest.mark.parametrize("stop", ["Come off timolol because of her asthma.", "She should come off the timolol.", "Quit the timolol, it makes the eyes red."])
+def test_a_dose_does_not_hide_that_the_drug_is_stopped(stop):
+    said = f"Assessment: glaucoma above target. Timolol twice a day both eyes. {stop} Start latanoprost at bedtime both eyes."
+    asked = [m for _, f, m in coverage.unfiled(scribe._mock(""), said) if f == "medications[timolol]"]
+    assert len(asked) == 1 and stop in asked[0] and "stopped" in asked[0]
+
+
 @pytest.mark.parametrize("said, title, kind", [
     ("Retinal tear left eye, refer to retina today for the left eye. Assessment: retinal tear. Plan: refer to retina.", "refer to retina", "referral"),
     ("She needs OCT macula left eye. Assessment: macular edema. Plan: OCT macula.", "OCT macula", "imaging"),

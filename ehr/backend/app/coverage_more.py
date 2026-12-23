@@ -106,7 +106,7 @@ def _role(lead: str) -> str:
     return "goes" if swap and not re.search(r"\b(?:for|with|to)\b", lead[swap.end():], I) else "comes"
 
 
-def _medications(main: str, in_plan: bool, prescribing: bool, filed):
+def _medications(main: str, in_plan: bool, filed):
     for clause in _clauses(main):
         plain = NO_MORE.sub(" ", clause)
         told = TOLD.search(plain)
@@ -129,9 +129,6 @@ def _medications(main: str, in_plan: bool, prescribing: bool, filed):
             where = filed["meds"] + (" ; " + filed["plan"] if what != "a medication" else "")
             if not rx.search(where) and n not in where.lower():
                 yield f"medications[{n}]", what
-    for n in _dosed(main) if prescribing else []:
-        if n not in filed["meds"].lower() and not dict(L.MED_RE)[n].search(filed["meds"]):
-            yield f"medications[{n}]", "a medication"
 
 
 def _orders(main: str, in_plan: bool, filed, billed):
@@ -171,7 +168,7 @@ def unfiled(text: str, orders, filed: dict[str, str], asked: str, billing):
     """(field, what, the words) for each instruction in these weaker wordings that the note does not hold. `filed` and `asked` are coverage.py's."""
     billed = {CODES.get(c.code) for c in [*billing.procedures, *billing.diagnostics]}
     in_plan = listed = judged = told = False      # what follows "Plan:" is the plan too, until another heading; listed = what the patient takes already is being told
-    spans = [text[s:e] for s, e in sr.sentences(text)]
+    spans, last = [text[s:e] for s, e in sr.sentences(text)], []
     for i, sent in enumerate(spans):
         in_plan = bool(cov.PLAN_HEAD.search(sent) or re.match(r"\W*plan\W*$", sent, I) or in_plan and not HEADING.search(sent))
         judged = judged or bool(JUDGEMENT.search(sent))
@@ -182,7 +179,10 @@ def unfiled(text: str, orders, filed: dict[str, str], asked: str, billing):
         if cov.QUESTION.search(sent) or cov.LONG_AGO.search(main) or cov.NOT_MINE.search(main) or NOT_OURS.search(main) \
                 or i + 1 < len(spans) and cov._taken_back(sent, spans[i + 1]):
             continue
-        found = [*_medications(main, in_plan, in_plan or not listed and bool(judged or told or COURSE.search(main)) and not UNCHANGED.search(" ".join(spans[max(0, i - 1):i + 2])), filed), *_orders(main, in_plan, filed, billed), *_procedures(main, filed)]
+        if in_plan or not listed and (judged or told or COURSE.search(main)) and not UNCHANGED.search(" ".join(spans[max(0, i - 1):i + 2])):
+            last += [(f"medications[{n}]", "a medication", " ".join(sent.split())) for n in _dosed(main)
+                     if n not in (filed["meds"] + asked).lower() and not dict(L.MED_RE)[n].search(filed["meds"])]
+        found = [*_medications(main, in_plan, filed), *_orders(main, in_plan, filed, billed), *_procedures(main, filed)]
         if any(SEND_TO.search(c) and not cov.REFUSED.search(c) for c in _clauses(main)):
             to = cov._services(sent)
             if not (any(w in filed["orders"].lower() for w in to) if to else re.search(r"refer|consult|send", filed["orders"], I)):
@@ -190,3 +190,4 @@ def unfiled(text: str, orders, filed: dict[str, str], asked: str, billing):
         for field, what in found:
             if field[field.index("[") + 1:-1] not in asked.lower():
                 yield field, what, " ".join(sent.split())
+    yield from last      # behind the rest: one question per drug, and "Come off timolol" must not give way to "Timolol twice a day"

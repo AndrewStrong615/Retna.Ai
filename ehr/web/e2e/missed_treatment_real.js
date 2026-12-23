@@ -62,6 +62,8 @@ async function apiLogin(seeded) {
     const a = await visit('Vision 20/50 right eye. Assessment: wet macular degeneration right eye with active choroidal neovascularization. Plan: Avastin right eye today. Done without complication. Return in four weeks.');
     await open(a.E, 'Avastin right eye today');
     check(JSON.stringify(await add('Avastin right eye today').allInnerTexts()) === JSON.stringify(['Intravitreal injection done today, right eye', 'To be done: order, right eye']), 'both answers, each says exactly what it files, "done" first');
+    const looks = await add('Avastin right eye today').evaluateAll((all) => all.map((b) => getComputedStyle(b).backgroundColor));
+    check(looks[0] === looks[1], 'neither answer is highlighted');
     await shot('1_question'); await add('Avastin right eye today').first().click();
     await item('Avastin right eye today').waitFor({ state: 'detached' });
     check(true, 'one press answers the question');

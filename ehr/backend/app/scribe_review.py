@@ -698,9 +698,12 @@ def order_issues(orders, transcript: str) -> list[dict]:
             out.append({"kind": kind, "field": field, "code": code, "message": msg, "bound": {**base, **more}})
         ot = _wanted(o)
         # a title without the heading it was dictated under ("Plan: OCT left eye." -> "OCT left eye") still belongs to that sentence, not to an earlier one;
-        # a bare "Plan: refer to retina." names no eye and answers for none: the sentence that did is still compared
+        # that only told a result ("OCT right eye showed fluid.", "... went well."). One that asks for something or says it was done is still compared, and
+        # a bare "Plan: refer to retina." names no eye and answers for none.
         planned = (sides(o.title) or o.kind == "test") and re.search(r"\bplan\s*(?:[:,]|is\b)\s*" + r"\s+".join(map(re.escape, o.title.rstrip(" .;").split())) + r"\s*(?:[.;\n]|$)", transcript, re.I)
-        said = _same_words(spans, transcript, ot | {"plan"} if planned else ot)
+        said = _same_words(spans, transcript, ot)
+        if planned and _is_finding(o, re.sub(r"\bwent (?:very )?well\b", "normal", said[0], flags=re.I)):
+            said = _same_words(spans, transcript, ot | {"plan"})
         best = said[0] if said else None
         if ot and best is None:
             add("unsupported", "not_in_dictation", f"order \"{o.title}\": nothing like it in the dictation")
