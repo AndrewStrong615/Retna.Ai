@@ -470,6 +470,7 @@ def get_patient(patient_id: UUID, user=Depends(auth.require_role(*FRONT, "biller
     if not p:
         raise HTTPException(404, "patient not found")   # also what another clinic's id gives
     audit.read(conn, "patients", [p], "patient_id")
+    p["today"] = db.today(conn)   # the clinic's day: what the chart counts "weeks ago" and "overdue" from
     if allowed is not None:   # non-clinical role: only its sections are queried (so only those reads are logged)
         full = _chart(conn, patient_id, user["role"])
         out = {**p, **{k: full[k]() for k in full if k in allowed}, "sections": sorted(allowed)}

@@ -384,3 +384,17 @@ html[data-covered]::before { content: attr(data-covered); position: fixed; inset
 .heard { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13.5px; } .heard li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; margin-top: 4px; border-radius: 10px; color: var(--muted); }
 .heard li > span { flex: 1 1 200px; } .heard li.ask { background: #fffbf0; border: 1px solid #f3e2b0; color: var(--ink); } .heard button { min-height: 34px; padding: 0 12px; font-size: 13px; }
 @media (pointer: coarse) { .heard button { min-height: 44px; } }
+/* the physician's chart (components/DoctorChart.tsx): one column, the medical story first, the rest folded under it */
+.ws .paper.dchart { padding: 0; box-shadow: none; min-height: 0; }
+.dchart .editable { display: flex; gap: 8px; align-items: flex-start; } .dchart .editable > div { flex: 1; min-width: 0; } .ws .dchart .editable > button { order: 1; flex: none; min-height: 0; padding: 0 2px; font-size: 13px; }
+.dchart .known3 { margin-top: 18px; } .dchart .known3 .lists { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 28px; } .dchart .known3 .lists > p { grid-column: 1 / -1; } .dchart .known3 .lists section { margin: 0; }
+.ws .dchart .lists h3 { font: 600 13px/1.4 var(--sans); color: var(--muted); letter-spacing: 0; text-transform: none; margin: 0 0 2px; }
+.dchart .lists .item { border-bottom: 0; padding: 2px 0; font-size: 14px; } .dchart .lists .chip.bad { font-size: 14px; } .dchart .lists .muted { font-size: 13px; }
+.dchart details summary { color: #3d5a9c; font-weight: 500; font-size: 13.5px; min-height: 30px; } .dchart .wide { overflow-x: auto; } .dchart th { color: var(--muted); } .ws .dchart .head .meta { white-space: normal; overflow-wrap: anywhere; }
+.dchart .visits { margin-top: 26px; } .ws .dchart .visits h2 { font: 650 15px/1.3 var(--sans); margin: 0 0 4px; }
+.dchart .visit { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 0 14px; padding: 9px 0; border-top: 1px solid var(--line2); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; } .dchart .visit b { font-weight: 550; }
+.dchart .visit > :first-child { font-variant-numeric: tabular-nums; } .dchart .visit > span:first-child { color: var(--muted); }
+.fold { border-top: 1px solid var(--line); } .fold > summary { font-size: 14px; font-weight: 500; min-height: 46px; } .fold > summary::before, .ws .earlier > summary::before { content: "▸"; flex: none; width: 18px; color: var(--muted); } .fold[open] > summary::before, .ws .earlier[open] > summary::before { content: "▾"; } .fold[open] { padding-bottom: 18px; }
+.fold .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin-bottom: 14px; align-items: start; }
+@media (max-width: 700px) { .dchart .known3 .lists { grid-template-columns: 1fr; gap: 12px; } .dchart .visit { grid-template-columns: 70px minmax(0, 1fr); } }
+@media (pointer: coarse) { .ws .dchart .editable > button { min-height: 44px; min-width: 44px; margin: -12px 0; } .dchart details summary { min-height: 44px; } .dchart .visit > a { min-height: 44px; margin: -9px 0; padding: 9px 0; } }
