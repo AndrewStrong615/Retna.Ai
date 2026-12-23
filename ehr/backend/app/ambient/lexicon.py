@@ -243,7 +243,6 @@ ORDER_OBJ = rx(r"\b(oct|scans?|photos?|fundus photo\w*|angiograms?|fluorescein|v
 PLAN_HEAD = rx(r"^\s*(?:the )?plan\b\s*(?:is|:|,|-)")       # a dictated heading: what follows is a decision, never an exam finding
 REFERRAL = rx(r"\b(refer(?:ral|ring)?(?: you| her| him| them)? to|send (?:you|her|him|them) to|see (?:a|the) (?:retina|cornea|glaucoma|"
               r"pediatric|neuro|oculoplastic)\w*|referral)\b")
-RED_EYE = rx(sr.RED_EYE.pattern + r"|\b(?:is|are|looks|mildly|diffusely|very|still|less|more)\s+injected\b|\b(?:conj\w*|scleras?)\b[^.]{0,30}\binjected\b")
 PROCEDURES = [
     ("intravitreal injection", r"intravitreal|injections?|inject\w*|\bshot\b|eylea|aflibercept|avastin|bevacizumab|lucentis|ranibizumab|vabysmo|faricimab"),
     ("YAG capsulotomy", r"\byag\b|capsulotomy"),

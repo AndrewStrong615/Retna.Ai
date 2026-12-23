@@ -18,6 +18,8 @@ Rules of this module:
 import re
 from functools import lru_cache
 
+from . import redness
+
 Item = tuple[str, str | None, str]     # (kind, field, message)
 
 # ---------------------------------------------------------------- words, numbers, sentences
@@ -759,13 +761,11 @@ LASER_WORDS = set("""selective laser peripheral panretinal pan retinal photocoag
 NOT_THE_LASER = re.compile(r"\b(?:non-?\s?)?(?:retinopath\w*|progressive|proliferative|extensive|diabetic)\b|\b(?:open|patent) (?:iridotomy|lpi)\b", re.I)      # a disease, an old opening
 
 
-# "mild injection", "conjunctival injection": redness of the eye, not an intravitreal injection
-RED_EYE = re.compile(r"\b(?:(?:mild|mildly|moderate|trace|slight|severe|diffuse|sectoral|conjunctival|scleral|ciliary|circumcorneal|\d\+?|[12] plus)\s+injection"
-                     r"|injection (?:of|in) the (?:conjunctiva|sclera))\b", re.I)
-
-
 PLAN_LABEL = re.compile(r"(?:^|[.;\n])\s*(?:physician:\s*)?((?:(?:assessment|impression|a)\s*(?:and|&|/)\s*|treatment )?plan(?: for today)?|a\s*[/&]\s*p)\s*(?:is\b|[:.\n-])", re.I)
 OTHER_LABEL = re.compile(r"(?:^|[.;\n])\s*(?:physician:\s*)?(?:exam\w*|(?:in[- ]office )?procedures?(?: note)?|findings|imaging|tests?|testing|diagnostics|results|interpretation|assessment|impression|hpi|history)\s*[:.\n]", re.I)
+NOT_TODAYS = re.compile(r"\bafter \w+ injections\b|\bto be (?:given|injected|done)\b|\breturn \w+ for\b|\b(?:given|injected|administered|injection)\b[^,;.]*\b(?:tomorrow|on \d+/\d+)|\bpost\W+(?:eylea|avastin|lucentis|vabysmo)\b"
+                        r"|\b(?:eylea|avastin|lucentis|vabysmo)\W+(?:(?!today)\w+\W+){0,2}?(?:postponed|rescheduled|withheld|deferred|on hold|can wait|elsewhere|related|(?:mon|tues|wednes|thurs|fri|satur|sun)day|in (?:january|february|march|april|may|june|july|august|september|october|november|december))\b"
+                        r"|\b(?:from|reaction to|gets|receives) (?:eylea|avastin|lucentis|vabysmo)\b(?! to\b)", re.I)      # of a needle treatment
 DONE = re.compile(r"\b(did|taken|captured|acquired|performed|done|completed|given|injected|administered|obtained|reviewed|show(?:s|ed|ing)?|reveal(?:s|ed)|demonstrate[sd]|tolerated)\b", re.I)
 
 
@@ -784,6 +784,10 @@ def in_plan(text: str, at: int) -> bool:
 # "performed without complication" is done; "can be done without pain" is not
 WENT_WELL = re.compile(r"(?<=\W)(?:without|with no|no)(?: any| a| an)?(?: immediate| obvious| apparent)? (?:complications?|difficult(?:y|ies)|incidents?|issues?|problems?)\b", re.I)
 WAS_DONE = re.compile(r"\b(?:performed|done|completed|injected|given|administered|placed|inserted|removed)\b", re.I)
+# "Avastin injection given OD without complication" says it was done, also without "today": only this wording, with nothing else in it
+_EYE_SAID = r"(?:(?:in |to )?(?:the )?(?:od|os|ou|right eye|left eye|both eyes),? )"
+JUST_DONE = re.compile(rf"^\W*(?:an? |the )?{_EYE_SAID}?(?:(?:{redness.EYE_DRUG}) )?(?:intra-?vitreal )?(?:(?:{redness.EYE_DRUG}) )?injections? {_EYE_SAID}?(?:was |were )?(?:performed|done|completed|given|administered) "
+                       rf"{_EYE_SAID}?(?:without|with no) (?:any )?(?:complications?|difficulty|incident|problems?)\W*$", re.I)
 NOT_YET = re.compile(r"\b(?:can|could|will|would|to be|should|may|might|if|when|usually|typically|often|not|want\w*|explain\w*|elsewhere|yesterday|tomorrow|(?:by|at) (?:the|her|his|an?|another|outside))\b", re.I)
 
 
@@ -804,7 +808,8 @@ def _not_today(clause: str) -> bool:
 
 def went_well(clause: str) -> str:
     """The clause without its "without complication", when it plainly says that something was done today; otherwise unchanged."""
-    return WENT_WELL.sub(" ", clause) if re.search(r"\btoday\b", clause, re.I) and WAS_DONE.search(clause) and not NOT_YET.search(clause) else clause
+    today = re.search(r"\btoday\b", clause, re.I) or JUST_DONE.match(clause)
+    return WENT_WELL.sub(" ", clause) if today and WAS_DONE.search(clause) and not NOT_YET.search(clause) else clause
 
 
 def _plainly_done(c, own, transcript: str) -> bool:
@@ -849,12 +854,19 @@ def procedure_issues(billing, transcript: str) -> list[dict]:
             if _plainly_done(c, rx, transcript):
                 continue
             spots = [(s + a, s + b) for s, e in sentences(transcript) for a, b in clauses(transcript[s:e])
-                     if rx.search(RED_EYE.sub(" ", transcript[s + a:s + b]))]
+                     if rx.search(redness.within(transcript[s + a:s + b], transcript[s:e]))]
             mine = [transcript[a:b] for a, b in spots]
+            by_needle = bool(re.search(r"inject|intravitreal", c.description, re.I))
             if mine and not any((NOW.search(t) or not (HIST.search(t) or PLANNED.search(t) or in_plan(transcript, z) and not DONE.search(t)))
-                                and not NEGATED.search(went_well(t)) and not (name == "procedures" and _not_today(t)) for t, (_, z) in zip(mine, spots)):
+                                and not NEGATED.search(went_well(t)) and not NOT_TODAYS.search(t) and not (name == "procedures" and _not_today(t)) for t, (_, z) in zip(mine, spots)):
                 add("unsupported", "not_done_today", f"{c.code} {c.description}: the dictation only mentions it as history, plan or not done (\"{mine[0].strip()}\")",
                     dictated=mine[0].strip())
+            elif by_needle and mine and not redness.prepared(transcript) and not any(redness.plain(t := transcript[a:b]) or redness.then_done(transcript[b:]) or redness.said_today(t, transcript) for a, b in spots) \
+                    and not any(redness.plain(t) and not HIST.search(t) and not PLANNED.search(t) for s, e in sentences(transcript) for a, b in clauses(transcript[s:e]) if (t := transcript[s + a:s + b])):
+                add("unsupported", "not_in_dictation", f"{c.code} {c.description}: \"{mine[0].strip()}\" may mean redness of the eye; no words say that a treatment was given",
+                    dictated=mine[0].strip())
+            elif by_needle and not mine and (red := redness.first(transcript[s + a:s + b] for s, e in sentences(transcript) for a, b in clauses(transcript[s:e]))):
+                add("unsupported", "not_in_dictation", f"{c.code} {c.description}: \"{red}\" is redness of the eye; no treatment with a needle was dictated", dictated=red)
             elif not mine:
                 add("unsupported", "not_in_dictation", f"{c.code} {c.description}: "
                     + ("dictated under another name, please check that it was done today in this eye" if c.code in OTHER_NAME and OTHER_NAME[c.code].search(transcript) else "not mentioned in the dictation"))
