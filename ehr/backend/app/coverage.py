@@ -437,7 +437,7 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
                 if said and not rx.search(asked) and not _finding_filed(rx, sr.sides(clause) or sr.sides(sent), findings):
                     heard(f"findings[{n}]", True, "a finding", sent)
     # weaker wordings only ever add a question about something nothing above asked about
-    from . import coverage_more           # here, not at the top: it reads this module's word lists
+    from . import coverage_more, normal_exam           # here, not at the top: they read this module's word lists
     for f, what, words in coverage_more.unfiled(text, orders, filed, asked, billing or result.billing):
         if not any(missing for missing, *_ in out.get(f, [])):
             out[f] = [(True, what, words)]
@@ -448,4 +448,5 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
         if lost:
             quotes = " and ".join(f'"{w}"' for _, _, w in lost)
             items.append(("uncertain", f, f"{title(f)}: {lost[-1][1]} was dictated ({quotes}) but is not in the draft"))
-    return items
+    # "exam normal except ...": a lost exception, and a sentence nothing could be filled in from
+    return items + normal_exam.questions(text, findings, {f for _, f, _ in items}, result.billing.icd10_codes)
