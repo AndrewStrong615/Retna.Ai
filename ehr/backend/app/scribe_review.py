@@ -1114,7 +1114,8 @@ def final_note_checks(ai_findings: dict, final: dict, transcript: str, on_file: 
                 gone = superseded_regions(transcript)          # a sentence the physician took back is no support
                 said_here = [transcript[s:e] for s, e in sentences(transcript)
                              if not _inside((s, e), gone) and eye in sides(transcript[s:e]) and OWN_RE.get(family(field), re.compile("$^")).search(transcript[s:e])]
-                if not said_here:
+                from . import agreement, normal_exam      # they import this module
+                if not said_here and not (agreement.is_normal(str(fv), family(field)) and normal_exam.covers(transcript, field)):
                     out.append(("laterality", field, f"{field}: \"{fv}\" is the finding dictated for {_other(eye)}; the dictation has nothing for {eye}"))
         new = numbers(str(fv)) - numbers(str(av or "")) - known
         if av and new:

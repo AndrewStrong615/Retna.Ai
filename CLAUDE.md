@@ -691,6 +691,12 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   question. Each finding is compared with its own quotes (`FINDINGS` = how physicians say it | how else a note may hold it; `GROUPS` = places that exclude each other): blocking `exam_detail`. It only adds
   questions. A word in another structure counts as filed only for `MOVES`. `scribe.add_joined` joins messages of one id and `unjoined` takes them off again on re-review: a stored draft must
   never keep them. New synonyms need fresh correct sentences as well as wrong ones. `tests/test_exam_details.py`.
+  "Exam normal both eyes except ..." (2026-12-22, `app/normal_exam.py`): this one sentence left the exam empty and its exception vanished without a question. Now, after any provider, the structures it
+  covers get the word "normal" (slit lamp = lids to lens, anterior segment = without the lids, dilated = vitreous to periphery, fundus = without the vitreous; never pupils, movements, fields), the sentence as their
+  source; an exception goes to its own structure and eye in its own words. "Unchanged" is never copied: it asks. The danger is "normal" written over something said to be abnormal, so anything else said about a structure,
+  before or after, keeps it empty and asks, a sentence with an unknown word fills nothing, and `_fine`, `NO_DISEASE`, `RELATIVE` and `FILLER` (they DROP a question) hold whole known wordings only. Six reviewers each found
+  real faults: after any change compare old and new on `/mnt/project-files/ehr/normal_exam_2026-12-22/` (about 3,100 sentences; `silent.py` prints those nobody is asked about). Known limit: a rare finding with
+  neither an eye nor a structure ("Bergmeister's papilla."). `tests/test_normal_exam.py`.
   What an order or a billed code lost (2026-12-22, `app/order_details.py`; `order_due` lives there now): "OCT macula" filed as "OCT optic nerve", retina as cornea, "in six months" as "in two weeks", or
   "urgently" in neither the order nor the plan, went through without a question; so did a code for another procedure (`CODES`) or a wrong side on a laser whose official name was not said. Orders are
   compared only inside `GROUPS` their title belongs to, and only with clauses that ask for something (`_asks`); judged on the draft AND on every submitted list with the submitted plan, so fixing either
