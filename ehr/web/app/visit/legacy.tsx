@@ -562,7 +562,7 @@ export default function Visit() {
               {more && !busy && <div className="alert warn" role="status" data-testid="more">{changedSince(transcript, made) ? <><b>The dictation was changed after this note was made{reworded(transcript, made) ? ":" : "."}</b>{reworded(transcript, made) && ` “${reworded(transcript, made)}”`}</> : <><b>Not in this note yet:</b> “{more}”</>} {recordingOf(note) ? "This note was made from the recorded conversation: write into it what belongs there, then" : "Press Re-structure to make the note again, or"} <button className="link" onClick={() => setTranscript(made)} data-testid="more-out">{changedSince(transcript, made) ? "keep the note as it is" : "leave these words out"}</button></div>}
               {!useBrowser && whisper.noisy && <p className="bad" role="status">Only noise is heard, no voice. If you are speaking, come closer to the microphone.</p>}
               {dict.partial && <p className="partial">{dict.partial}</p>}
-              {!recordingOf(note) && <Heard dict={whisper} text={transcript} from={from} setText={setTranscript} box={() => tx.current} off={!!busy} />}
+              {!recordingOf(note) && <Heard dict={whisper} text={transcript} from={from} note={note} setText={setTranscript} box={() => tx.current} off={!!busy} />}
               {busy && <p className="muted">{busy}</p>}
               {prov && !note && (
                 <div className="alert" aria-live="polite">

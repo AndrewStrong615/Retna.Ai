@@ -4,7 +4,8 @@
 //  2. a misheard drug that is on this patient's chart is written, with what was heard and a way back; 3. any other one is asked about, never written;
 //  4. an engine that dies, never loads or never answers keeps the words that were already on the screen and marks every place without words; 5. typed words are not
 //  touched; 6. "Put back" changes the place that was written, not the same name dictated elsewhere; 7. "Try again" is no way past an open question;
-//  8. a very loud room: the page says that no voice is heard; 9. a misheard eye word is written correctly without a question, with what was heard and a way back.
+//  8. a very loud room: the page says that no voice is heard; 9. a misheard eye word is written correctly without a question, with what was heard and a way back;
+//  10. a word that is no word is only named, before and after the note is made; a press goes to it; it holds nothing up. The word list comes with the microphone, not with the page.
 // Synthetic patient only. Run: NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1|0 E2E_REBUILD=1 E2E_SCRIPTS=speech_questions_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -73,6 +74,9 @@ async function apiLogin(seeded) {
     // the page may ask twice for the same sound: a preview that missed something is heard again
     const answer = async (text, lost) => { for (let had = 0, n; (n = (await posts()).length) > had; had = n) { await page.evaluate(([i, t, l]) => window.__hear(i, t, l), [(await posts()).at(-1).id, text, lost]); await page.waitForTimeout(150); } };
 
+    const list = () => page.evaluate(() => performance.getEntriesByType('resource').some((r) => /\/chunks\//.test(r.name) && r.decodedBodySize > 2.5e6));
+    check(!await list(), 'the word list does not come with the page');
+
     // ---- 1. a passage without words
     await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await mic.click(); await page.waitForFunction(() => window.__posts.length);
     check(/latanoprost\.$/.test((await posts()).at(-1).prompt), 'the model is told the names on this patient\'s chart');
@@ -91,6 +95,13 @@ async function apiLogin(seeded) {
     await wrote.locator('button').click(); check(/Continue latanaprost at bedtime/.test(await box.inputValue()) && await wrote.count() === 0 && await name.count() === 1, '"Put back" puts back what was heard, and does not ask again');
     await page.screenshot({ path: `${SHOTS}/speech_questions_${isNew ? 'new' : 'old'}.png` }).catch(() => {});
     await name.locator('button:has-text("dorzolamide")').click(); check(/Start dorzolamide three times a day/.test(await box.inputValue()) && await name.count() === 0 && await make.isEnabled(), 'one press writes it');
+
+    // ---- 10. a word that is no word
+    const strange = page.getByTestId('heard-strange'), marked = () => page.evaluate(() => { const e = document.activeElement; return [e.id || e.tagName, e.value?.slice(e.selectionStart, e.selectionEnd)]; });
+    check(await list() && await strange.count() === 0, 'it came with the microphone, and correct words are not named');
+    await box.fill('Dr. Whitcombe sent her. Lid scrubs twice daily, earthermice and ointment at bedtime.'); await strange.waitFor();
+    check((await strange.locator('button').allInnerTexts()).join() === 'earthermice' && await make.isEnabled(), 'only the word that is none is named, and the note can be made');
+    await strange.locator('button').click(); check((await marked())[1] === 'earthermice', 'a press goes to it: ' + await marked()); await page.keyboard.type('erythromycin'); check(await strange.count() === 0 && /daily, erythromycin and/.test(await box.inputValue()), 'typed over: gone');
 
     // ---- 6. the same name twice: one written by the page, one dictated correctly
     await box.fill(''); await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await mic.click(); await page.waitForTimeout(200); await answer('Stop lattanoprost right eye. Continue latanoprost left eye.', []); await wrote.waitFor();
@@ -128,7 +139,7 @@ async function apiLogin(seeded) {
     while (await ask.count()) await ask.first().locator('button:has-text("Nothing missing")').click();
 
     // ---- 1b. "make the note" pressed while speaking: a question that comes with the last words stops it
-    await box.fill('Lens clear both eyes. Macula flat both eyes. Assessment: healthy eyes. Plan: return in one year.'); await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await page.waitForTimeout(400); await make.click(); await page.waitForTimeout(200);
+    await box.fill('Lens clear both eyes. Macula flat both eyes. Assessment: healthy eyes. Plan: lid scrubs, earthermice and ointment at bedtime, return in one year.'); await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await page.waitForTimeout(400); await make.click(); await page.waitForTimeout(200);
     await answer('Pressure is fine.', [{ at: 17, from: 1.5, to: 3 }]); await ask.waitFor(); await page.waitForTimeout(800);
     check((await drafts()).length === 0 && await make.isDisabled(), 'pressed while speaking: no note is made of words with a gap');
     await ask.locator('button:has-text("Nothing missing")').click(); check(!/missing/.test(await box.inputValue()), 'nothing was missing: the mark is gone');
@@ -141,6 +152,12 @@ async function apiLogin(seeded) {
     check(refused.status === 422, 'the server makes no note of it either');
     await make.click(); for (let i = 0; i < 40 && !(await drafts()).length; i++) await page.waitForTimeout(250);
     check((await drafts()).length === 1 && !/words missing/.test((await drafts())[0].transcript), 'then the note is made');
+    const planBox = page.locator(isNew ? '#f-plan_text' : 'label:has-text("Plan") textarea').first(); await planBox.waitFor(); const sign = page.locator(isNew ? '[data-testid=review-sign]' : 'button:has-text("Review & Sign")').first();
+    check(/earthermice/.test(await planBox.inputValue()) && await strange.locator('button').innerText() === 'earthermice', 'the word stands in the note and is still named'); const could = await sign.isEnabled();
+    await strange.scrollIntoViewIfNeeded(); await page.screenshot({ path: `${SHOTS}/speech_strange_${isNew ? 'new' : 'old'}.png` }).catch(() => {});
+    await strange.locator('button').click(); check((await marked())[1] === 'earthermice' && await planBox.evaluate((e) => e === document.activeElement), 'now a press goes to the word in the note: ' + await marked());
+    await page.keyboard.type('erythromycin'); await page.waitForTimeout(200); check(await strange.count() === 0 && /scrubs, erythromycin and/.test(await planBox.inputValue()) && /earthermice/.test(await box.inputValue()), 'corrected in the note: gone, the dictation stays as it was');
+    check(await sign.isEnabled() === could, 'the word never held the signature');
 
     // ---- 4. after the note: only the new words are asked about; an engine that dies keeps what was on the screen
     await page.waitForTimeout(1200); await speak(); await page.evaluate(() => { window.__sound(2, 0.2); window.__sound(0.5, 0); }); await page.waitForTimeout(900); const shown = (await posts()).at(-1).id;
