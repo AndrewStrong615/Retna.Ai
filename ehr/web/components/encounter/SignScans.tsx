@@ -15,7 +15,7 @@ export function SignScans(props: ReadsProps) {
   const { stale, studies } = props, { rows, Lost, msg, busy, save, urls, get, saw } = useReads(props, true);
   const [atFirst] = useState(() => rows.map((r) => ({ r, options: r.text.trim() || r.eye === "OU" ? [] : r.chips.filter((c) => c.from !== "You typed"), prior: r.pairs.length === 1 ? r.pairs[0].prior : null,
     from: (r.k.text === undefined || r.gone ? r.o.from : r.k.from) || "You typed this" })));
-  const [early] = useState(!!stale);     // the window did not wait any longer for the words
+  const [early] = useState(!!stale);     // no words then: the window did not wait any longer, or the dictation was changed
   const [out, setOut] = useState<string[]>([]), [choice, setChoice] = useState<Record<string, string>>({});
   const list = atFirst.map(({ r: was, options, prior, from }) => {
     const live = rows.find((x) => x.key === was.key), r = live ?? was, words = options.length ? choice[r.key] ?? "" : was.text, now = studies.find((s: any) => s.study_id === r.key);
@@ -44,7 +44,7 @@ export function SignScans(props: ReadsProps) {
         const before = r.prior?.all.filter((s: any) => s.read_status === "current" && s.interpretation).map((s: any) => s.interpretation).join(" ");
         const head = <header><EyeTag eye={r.eye} /> <b>{KINDS[r.kind] ?? r.kind}</b> <a href={link(`/imaging?id=${r.key}`)} target="_blank" rel="noreferrer" aria-label={`Open large: ${r.name}`}>Open large</a></header>;
         const row = { "data-testid": "sign-scan", "data-study": r.key, "aria-label": r.name };
-        if (r.none) return <article key={r.key} className="signscan none" {...row} data-need="words">{head}<p className="muted sm">{early ? "The words for this scan were not here when this window opened: read it on the page." : r.eye === "OU" ? "This scan shows both eyes: open it, or read it on the page." : "Nothing was said about this scan."} It stays unread.</p></article>;
+        if (r.none) return <article key={r.key} className="signscan none" {...row} data-need="words">{head}<p className="muted sm">{early ? "The words for this scan could not be used when this window opened: read it on the page." : r.eye === "OU" ? "This scan shows both eyes: open it, or read it on the page." : "Nothing was said about this scan."} It stays unread.</p></article>;
         return (
           <article key={r.key} className={"signscan" + (r.left ? " left" : "")} {...row} data-need={r.gone ? "read" : r.options.length && !r.words ? "choice" : r.can ? "press" : "words"}>
             <div className="pics">{r.imgs.map((i: any) => <div key={i.instance_id}>{i.laterality !== r.eye && <EyeTag eye={i.laterality} />}<ImageTile i={i} urls={urls} get={get} lean onShown={(ok) => saw(i.instance_id, ok)} /></div>)}</div>

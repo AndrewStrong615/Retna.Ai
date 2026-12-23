@@ -26,7 +26,7 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
   const { urls, get } = useLinks();
   const seq = useRef(0);
   const load = () => {
-    const mine = ++seq.current;
+    const mine = ++seq.current; setErr("");
     return getImaging(patientId).then((x) => { if (mine !== seq.current) return; if (x.patient?.patient_id === patientId) { setD(x); setErr(""); } else setErr("Imaging answered for a different patient and was not shown."); })
       .catch((x) => { if (mine === seq.current) setErr(errText(x)); });
   };
@@ -39,7 +39,7 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
   const stale = notCurrent(w, ready, werr, transcript, !!w && !CLOSED.includes(w.status), wait);
   const reload = () => Promise.all([load(), loadWords()]);
   // told to the signing window (scansHere), after the list below has been handed over: a parent's effect runs after its children's
-  const mine = !DEMO && role() === "provider", loading = mine && !((d || err) && (ready || werr)), unknown = mine && !w;
+  const mine = !DEMO && role() === "provider", loading = mine && !((d || err) && (ready || werr)), unknown = mine && !(w && ready);     // an answer from before this note may miss a scan filed since
   useEffect(() => {
     if (loading) loadingScans.add(encounterId);
     if (unknown) unknownScans.add(encounterId);

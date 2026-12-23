@@ -16,7 +16,7 @@ export function useUnread(encounterId?: string): number {
 export function ScanHint({ encounterId, onGo }: { encounterId: string; onGo?: () => void }) {
   const now = useUnread(encounterId), [atFirst] = useState({ n: now, typed: unsaved(), unknown: unknownScans.has(encounterId), list: openReads.get(encounterId) }), { n } = atFirst, props = openReads.get(encounterId) ?? atFirst.list;
   const page = <button type="button" className="link" onClick={() => { onGo?.(); setTimeout(() => document.getElementById("scans")?.scrollIntoView({ block: "start" })); }}>Show on the page</button>;
-  if (atFirst.unknown) return <section className="scanask" aria-label="Scans not checked" data-tablast onKeyDown={noRepeat}><p className="warn" data-testid="scan-hint">Today&rsquo;s scans could not be loaded: one of them may not be read yet. {page}</p></section>;
+  if (!n && atFirst.unknown) return <section className="scanask" aria-label="Scans not checked" data-tablast onKeyDown={noRepeat}><p className="warn" data-testid="scan-hint">Today&rsquo;s scans could not be checked, so it is not known whether one is still unread. {page}</p></section>;
   if (!n) return null;
   // One line whatever happens meanwhile: a line that appears, wraps or goes would move the buttons below it under the finger.
   return (

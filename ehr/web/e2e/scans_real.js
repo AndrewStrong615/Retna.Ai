@@ -284,9 +284,9 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   for (const c of await page.locator('[data-testid=review-item][data-open=true] [data-testid=confirm-item]').all()) await c.click();
   await page.locator('[data-testid=review-sign]:not([disabled])').click(); await page.getByTestId('scan-hint').waitFor();
   const says = () => sign.getByTestId('sign-scan').innerText();
-  check(/not here when this window opened/.test(await says()) && await page.locator('[data-testid=confirm-sign][aria-disabled=false]').count() === 1, 'words that do not come in time: said so, and signing is possible');
+  check(/could not be used when this window opened/.test(await says()) && await page.locator('[data-testid=confirm-sign][aria-disabled=false]').count() === 1, 'words that do not come in time: said so, and signing is possible');
   const came = page.waitForResponse((r) => r.url().endsWith('/scan-words')); late(); await came; await page.waitForTimeout(500);
-  check(/not here when this window opened/.test(await says()), 'and when they come later the window does not claim that nothing was said');
+  check(/could not be used when this window opened/.test(await says()), 'and when they come later the window does not claim that nothing was said');
   await page.click('[data-testid=sign-back]'); await page.unroute('**/scan-words');
   await page.locator('[data-testid=review-sign]:not([disabled])').click(); await page.getByTestId('scan-hint').waitFor();
   check(/trace fluid/.test(await says()), 'opened again, it has them'); await page.click('[data-testid=sign-back]');
@@ -310,10 +310,17 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   check(/much better/.test(await says()), 'an earlier failure does not end the wait'); await page.click('[data-testid=sign-back]'); await page.unroute('**/scan-words');
   // the page never learned about its scans: the window says so, and a Sign pressed early does not go through unseen
   await page.route('**/scan-words', () => {}); await page.reload(); await page.waitForSelector('[data-testid=note]'); await confirmAll();
-  await page.locator('[data-testid=review-sign]:not([disabled])').click(); await page.getByTestId('confirm-sign').click(); await page.getByTestId('scan-hint').waitFor();
+  await page.locator('[data-testid=review-sign]:not([disabled])').click(); await page.getByTestId('confirm-sign').click({ force: true }); await page.getByTestId('scan-hint').waitFor();     // force: pressed before the window is ready
   await page.waitForTimeout(500);
-  check(/could not be loaded: one of them may not be read/.test(await page.getByTestId('scan-hint').innerText()) && (await api(`/encounters/${E}`, { token: prov })).status !== 'signed', 'scans that never came: said so, and nothing is signed by a press made before that');
+  check(/not known whether one is still unread/.test(await page.getByTestId('scan-hint').innerText()) && (await api(`/encounters/${E}`, { token: prov })).status !== 'signed', 'scans that never came: said so, and nothing is signed by a press made before that');
   await page.click('[data-testid=sign-back]'); await page.unroute('**/scan-words');
+  // a scan filed after the page was opened, and the answer that would tell of it never comes: what the page knew before the note does not count
+  const F = await visit(); await page.goto(`${WEB}/visit?id=${F}`); await page.waitForSelector('[data-testid=dictation]'); await page.waitForLoadState('networkidle');
+  await scan('oct_macula', 'OS', F); await page.route('**/scan-words', () => {});
+  await dictate(page, 'Cornea clear OU. Assessment: dry eye syndrome OU. Plan: artificial tears OU. Return in 6 months.'); await confirmAll();
+  await page.locator('[data-testid=review-sign]:not([disabled])').click(); await page.getByTestId('confirm-sign').click({ force: true }); await page.getByTestId('scan-hint').waitFor(); await page.waitForTimeout(500);
+  check(/not known whether one is still unread/.test(await page.getByTestId('scan-hint').innerText()) && (await api(`/encounters/${F}`, { token: prov })).status !== 'signed', 'a scan the page never heard of: the same');
+  await page.unroute('**/scan-words');
   }
 
   // ---- 3d. the scans are read in the signing window: small pictures, the words beside them, one press for all, nothing before it
