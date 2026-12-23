@@ -1,46 +1,30 @@
-// Speech-to-text that runs entirely in the browser (WebGPU if it works, else WebAssembly).
-// The model files download once from the Hugging Face hub and are then served from the
-// browser cache; audio never leaves the device. Self-host the model files (env.localModelPath)
-// to drop even that first download.
-import { pipeline, type AutomaticSpeechRecognitionPipeline } from "@huggingface/transformers";
+// Speech-to-text that runs entirely in the browser (WebAssembly); audio never leaves the device. The model and the engine come from this app itself
+// (public/speech/, put there by speech_files.mjs); only the public demo takes them from their public home.
+// In: { id, audio?, prompt?, limit?, faint?, final? }. Out: loading / ready / busy (still at it) / text { id, text, lost, doubt } / error. `lost` = speech that got no words (lib/speech/hear.ts).
+import * as lib from "@huggingface/transformers";
+import { RATE, levels, speechLevel } from "./speech/cut";
+import { load } from "./speech/engine";
+import { hear, type Decode } from "./speech/hear";
 
-const MODEL = "onnx-community/whisper-base.en";
-let asr: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
-
-const make = (device: "webgpu" | "wasm") =>
-  pipeline("automatic-speech-recognition", MODEL, {
-    device,
-    dtype: device === "webgpu" ? "fp32" : "q8",
-    progress_callback: (p: any) => {
-      if (p.status === "progress") self.postMessage({ type: "loading", progress: p.progress });
-    },
-  }) as Promise<AutomaticSpeechRecognitionPipeline>;
-
-async function pick() {
-  // navigator.gpu can exist while no GPU adapter is available (common on Windows laptops and
-  // in some browsers), so ask for an adapter, and fall back to WebAssembly if WebGPU fails anyway.
-  const gpu = (self.navigator as any).gpu;
-  if (gpu && (await gpu.requestAdapter().catch(() => null))) {
-    try {
-      const run = await make("webgpu");
-      self.postMessage({ type: "ready", device: "webgpu" });
-      return run;
-    } catch { /* fall through */ }
-  }
-  const run = await make("wasm");
-  self.postMessage({ type: "ready", device: "wasm" });
-  return run;
+if (process.env.NEXT_PUBLIC_DEMO !== "1") {
+  const home = new URL("/speech/", self.location.origin).href, wasm = lib.env.backends.onnx.wasm!;
+  lib.env.allowRemoteModels = false; lib.env.allowLocalModels = true; lib.env.localModelPath = "/speech/";   // a path, not an address: the library takes only a path for local files
+  wasm.wasmPaths = { mjs: home + "ort-wasm-simd-threaded.mjs", wasm: home + "ort-wasm-simd-threaded.wasm" };
 }
+if (self.crossOriginIsolated) lib.env.backends.onnx.wasm!.numThreads = Math.max(1, Math.min(6, (navigator.hardwareConcurrency || 2) - 1));
 
-self.onmessage = async (e: MessageEvent<{ id: number; audio?: Float32Array }>) => {
+let model: Promise<Decode> | null = null;
+const getModel = () => model ??= load(lib, { device: "wasm", progress_callback: (p: any) => { if (p.status === "progress") self.postMessage({ type: "loading", progress: p.progress }); } })
+  .then((m) => { self.postMessage({ type: "ready", device: "wasm" }); return m; }, (e) => { model = null; throw new Error(`could not load the speech model: ${e?.message ?? e}`); });
+
+type Ask = { id: number; audio?: Float32Array; prompt?: string; limit?: number; faint?: number; final?: boolean };
+self.onmessage = async ({ data }: MessageEvent<Ask>) => {
   try {
-    if (!asr) asr = pick();
-    const run = await asr;
-    if (!e.data.audio) return; // warm-up message
-    const out: any = await run(e.data.audio);
-    self.postMessage({ type: "text", id: e.data.id, text: (Array.isArray(out) ? out[0] : out).text.trim() });
-  } catch (err: any) {
-    asr = null; // let the next Start try again (e.g. after the network comes back)
-    self.postMessage({ type: "error", message: String(err?.message ?? err) });
-  }
+    const engine = await getModel(), decode: Decode = async (a, p) => { const r = await engine(a, p); self.postMessage({ type: "busy" }); return r; };
+    if (!data.audio) return; // warm-up message
+    let audio = data.audio;
+    if (audio.length < RATE / 2) { audio = new Float32Array(RATE / 2); audio.set(data.audio); }   // one short word: lengthened with silence
+    const { text, lost, doubt } = await hear(decode, audio, data.prompt ?? "", data.limit ?? speechLevel(levels(audio)), data.final !== false, data.faint);
+    self.postMessage({ type: "text", id: data.id, text, lost, doubt });
+  } catch (err: any) { self.postMessage({ type: "error", message: String(err?.message ?? err) }); }
 };

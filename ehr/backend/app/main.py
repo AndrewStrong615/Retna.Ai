@@ -1006,7 +1006,13 @@ def _not_closed(e):
         raise HTTPException(409, "encounter already signed")
 
 
-# The three steps /process and /add-words (additions.py) share.
+# The four steps /process and /add-words (additions.py) share.
+def all_written(transcript: str) -> None:
+    """The page's mark for speech without words (web/lib/speech/open.ts): a note made of such a text would hide the gap."""
+    if re.search(r"words missing \d\d:\d\d:\d\d", transcript, re.I):
+        raise HTTPException(422, "some dictated words were not written down: type them in, or say that nothing is missing, then make the note")
+
+
 def scribe_input(conn, e) -> dict:
     """What the technician recorded, for the scribe and the review."""
     audit.read(conn, "patients", [e], "patient_id")   # name/DOB read to mask them
@@ -1044,6 +1050,7 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     provisional=true (while the physician is still talking): the draft is returned for display only, marked
     provisional, and nothing is stored, so it can never be signed. Otherwise it is stored as a note version with the
     original dictation; no clinical field changes until /sign."""
+    all_written(body.transcript)
     e = _own_open_encounter(conn, encounter_id, user, lock=False)   # no lock across the (slow) AI call: see below
     masked = deid.mask(body.transcript, e["first_name"], e["last_name"], e["dob"])
     baseline = scribe_input(conn, e)

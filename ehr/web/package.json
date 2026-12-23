@@ -3,8 +3,8 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "dev": "node speech_files.mjs && next dev",
+    "build": "node speech_files.mjs && next build",
     "start": "next start"
   },
   "dependencies": {

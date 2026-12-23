@@ -190,3 +190,14 @@ def test_a_post_op_visit_can_be_signed_and_waits_for_the_biller(env, h):
         claim = r.json()["claim"]
         assert claim["clearinghouse_status"] == "review" and any(words in w for w in claim["review_reasons"])
         assert code != "99024" or float(claim["total_charges"]) == 0
+
+
+def test_no_note_of_words_that_were_not_written_down(env, h):  # noqa: F811
+    """The dictation page marks speech the engine wrote nothing for (web/lib/speech/open.ts). A note made of it would hide the gap."""
+    c = env["client"]
+    eid, _, _, _ = new_visit(c, h)
+    for text in ("Lens clear. [words missing 09:04:07] Return in one year.", "Lens clear. words missing 09:04:07 Macula flat."):
+        for q in ("", "?provisional=true"):
+            r = c.post(f"/encounters/{eid}/process{q}", headers=h["provider"], json={"transcript": text})
+            assert r.status_code == 422 and "not written down" in r.json()["detail"]
+    assert c.post(f"/encounters/{eid}/process", headers=h["provider"], json={"transcript": "He notices words missing when he reads. Lens clear OU."}).status_code == 200

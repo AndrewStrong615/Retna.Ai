@@ -48,8 +48,9 @@ The website forwards `/api/*` to the backend at `API_URL` (default http://localh
 
 On Mac/Linux the same steps work with `cp` instead of `copy` and `/` instead of `\`.
 
-Dictation needs a microphone and, the first time, downloads the Whisper model (~80 MB, `onnx-community/whisper-base.en`)
-from huggingface.co into the browser cache; after that, speech is transcribed on the device with no network round trip.
+Dictation needs a microphone. The speech model (Whisper base, English, 77 MB) and its engine are served by the app itself: `npm run build` and
+`npm run dev` put them into `web/public/speech/` once (`web/speech_files.mjs`, one fixed version, every file checked), so a clinic's network needs no other
+website. Each browser loads them once from there; speech is transcribed on the device with no network round trip.
 To avoid even that download, host the model files yourself (transformers.js `env.localModelPath`). Without a microphone,
 type the dictation into the same box. The microphone needs https (or localhost).
 
@@ -312,7 +313,7 @@ Deployed by `.github/workflows/pages.yml` on every push to `ehr/web/` on the def
   or photos of its pages when closing the referral (`POST /tasks/{id}/report`), and it stays on that list until it is read. A technician closes an order
   (blood test, MRI) the same way; without a file the physicians get the task "Read the result", unless the technician says there is nothing left to read. The file's
   patient name is not checked by the system. If its last page is removed from the chart, the referral opens again.
-- **Speech**: the real app transcribes on the device (Whisper in the browser; only the model weights are downloaded).
+- **Speech**: the real app transcribes on the device (Whisper in the browser, with the model served by this app). The public demo is built without the model files and takes them from their public home.
   The browser's own speech recognition (Chrome sends audio to Google) is used only in the demo build, never with PHI.
 
 ## Imaging Center (Phase 2A, migration 014)

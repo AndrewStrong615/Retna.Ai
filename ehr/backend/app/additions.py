@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import agreement, auth, coverage, deid, diagnoses, directions, normal_exam, order_details, physician_drafts as pd, returns, scribe, scribe_review as sr, signing, treatments
 from .ambient import lexicon as L
-from .main import _not_closed, _own_open_encounter, app, conn_for, draft_out, run_scribe, scribe_input
+from .main import _not_closed, _own_open_encounter, all_written, app, conn_for, draft_out, run_scribe, scribe_input
 
 CODE = "added_words"
 NO_PLACE = "has no place in the note yet"      # only then the screen offers to put the words into the plan: a "stop the drops" there would not stop the prescription
@@ -565,6 +565,7 @@ def _answer(conn, e, ai_row, row) -> dict:
 
 @app.post("/encounters/{encounter_id}/add-words")
 def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role("provider")), conn=conn_for):
+    all_written(body.transcript)
     e = _own_open_encounter(conn, encounter_id, user, lock=False)       # no lock across the (slow) AI call, as in /process
     masked = lambda t: deid.mask(t, e["first_name"], e["last_name"], e["dob"])      # noqa: E731
     baseline = scribe_input(conn, e)

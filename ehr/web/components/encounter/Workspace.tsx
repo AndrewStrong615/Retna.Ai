@@ -73,11 +73,12 @@ function Inner({ id }: { id: string }) {
   // "Finish" while recording: stop, let the last words arrive, then structure. When they cannot arrive, the panel says so and the physician decides.
   const finish = () => { stop(); setFinishing("make"); };
   // Words for a note that is there already: the same, then only they are added to it.
-  const addWords = () => { if (!dict.pending) return void w.addWords(); stop(); setFinishing("add"); };
+  const unclear = !w.fromRecording && dict.asks(w.transcript, w.note && w.transcript.startsWith(w.made) ? w.made.length : 0).length > 0;
+  const addWords = () => { if (!dict.pending) return unclear ? undefined : void w.addWords(); stop(); setFinishing("add"); };
   useEffect(() => w.setHold(!!finishing), [finishing]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!finishing || dict.pending) return;
-    setFinishing(false); if (dict.status !== "error") void (finishing === "add" ? w.addWords() : w.structure());
+    setFinishing(false); if (dict.status !== "error" && !unclear) void (finishing === "add" ? w.addWords() : w.structure());   // a question about the words themselves comes first
   }, [finishing, dict.pending, dict.status, w.structure, w.addWords]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Unsaved work is never dropped silently: every way off the page asks first (lib/keys.ts), also while a signature is on its way.
@@ -104,7 +105,7 @@ function Inner({ id }: { id: string }) {
     : <>{dictateInstead && amb.phase !== "off" && <p className="small"><button className="link" onClick={() => setDictateInstead(false)} disabled={dict.pending} data-testid="amb-back">Back to conversation recording</button></p>}
       <Dictation w={w} dict={dict} phase={phase} onStop={stop} onStart={start} onFinish={finish} onSkip={finishing && w.note ? () => setFinishing(false) : undefined} recSecs={recSecs} /></>;
   const side = w.open && (w.provider || draft);   // nobody else dictates or answers questions: the page takes the whole width
-  const review = <NoteReview w={w} add={{ go: addWords, live: dict.pending, waiting: finishing === "add" || w.adding }} />;
+  const review = <NoteReview w={w} add={{ go: addWords, live: dict.pending, unclear: unclear && !dict.pending, waiting: finishing === "add" || w.adding }} />;
   const evidence = amb.phase !== "off" && w.open ? <ConversationEvidence a={amb} /> : null;
   const footer =
       <footer className="quiet">{w.open && w.provider && <CancelVisit id={id} unsaved={w.dirty} busy={dict.pending || w.gen.status === "processing" || w.sign.status === "submitting"} />}

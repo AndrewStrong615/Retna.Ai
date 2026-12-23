@@ -770,3 +770,11 @@ def test_the_content_is_what_a_save_would_accept(env, h):
                                                      "review_decisions": [{k: d[k] for k in ("item_id", "decision", "fingerprint")} for d in w["review_decisions"]]})
     assert x.status_code == 200 and x.json()["working"]["content"] == w["content"]
     assert content(w["content"])
+
+
+def test_no_words_are_added_from_a_text_with_a_gap(env, h):  # noqa: F811
+    """The page marks speech that got no words (web/lib/speech/open.ts): added to a note, the gap would be hidden."""
+    c = env["client"]
+    eid, _, _, _ = new_visit(c, h)
+    r = c.post(f"/encounters/{eid}/add-words", headers=h["provider"], json={"transcript": "Lens clear.\nMacula flat. [words missing 09:04:07]", "draft_version": 1, "working_revision": 1})
+    assert r.status_code == 422 and "not written down" in r.json()["detail"]

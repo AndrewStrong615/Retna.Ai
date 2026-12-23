@@ -182,7 +182,7 @@ export function NoteColumn({ w }: { w: E }) {
 // Rendered beside the note (the margin of the paper, 2026-12-18 redesign), so it computes its own inputs and opens the codes section
 // (details#extras, controlled by NoteColumn through onToggle) through the DOM.
 /** go: put the words said after the note was made into it (a running microphone is stopped first); live: words may still arrive; waiting: on its way. */
-export type Adding = { go: () => void; live: boolean; waiting: boolean };
+export type Adding = { go: () => void; live: boolean; unclear: boolean; waiting: boolean };   // unclear = the dictated words still hold an open question
 
 export function NoteReview({ w, add }: { w: E; add: Adding }) {
   const { note } = w;
@@ -301,7 +301,7 @@ function Requirement({ b, w, add, onCodes, problems, missingBase, recheckShown }
         {b.fix === "add_diagnosis" && <>
           {missingBase.length > 0 && <button className="primary" disabled={!ed} onClick={w.restoreDiagnoses} data-testid="restore-dx" title="Codes the draft made from today's dictation, which you removed">Restore {missingBase.map((d) => d.code).join(", ")} <span className="origin">· today's draft</span></button>}
           <button className={missingBase.length ? "" : "primary"} disabled={!ed} onClick={() => onCodes("add-dx-code")} data-testid="add-dx-open">Enter a code</button></>}
-        {b.fix === "dictation" && w.canAdd && <button className="primary" disabled={!ed} onClick={add.go} data-testid="more-add">{add.waiting ? "Adding…" : "Add to the note"}</button>}
+        {b.fix === "dictation" && w.canAdd && <button className="primary" disabled={!ed || add.unclear} title={add.unclear ? "First answer the questions under the dictated text" : undefined} onClick={add.go} data-testid="more-add">{add.waiting ? "Adding…" : "Add to the note"}</button>}
         {b.fix === "dictation" && b.message !== SPEAKING && <>
           {!w.fromRecording && <button className={w.canAdd ? "link" : "primary"} disabled={!ed} onClick={() => { const el = document.querySelector<HTMLButtonElement>("[data-testid=structure]"); if (el) { el.scrollIntoView({ block: "center" }); el.click(); } else if (!w.corrections || confirm("This makes a new draft and replaces your corrections.")) void w.structure(); }} data-testid="more-again">Make the note again</button>}
           <button disabled={!ed} onClick={w.leaveOut} data-testid="more-out">{w.changed ? "Keep the note as it is" : w.fromRecording ? "Done with these words" : "Leave these words out"}</button></>}

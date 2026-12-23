@@ -57,10 +57,10 @@ export class WhisperTranscriber implements Transcriber {
     };
     this.worker.postMessage({ id: 0 });   // start loading the model
   }
-  private recognise(samples: Float32Array): Promise<string | null> {
+  private recognise(samples: Float32Array, final: boolean): Promise<string | null> {
     if (!this.worker) return Promise.resolve(null);   // the speech worker failed: the caller keeps the words it already has
     const id = ++this.msg; this.busy = true;
-    return new Promise((res) => { this.waiting.set(id, res); this.worker!.postMessage({ id, audio: samples }, [samples.buffer]); });
+    return new Promise((res) => { this.waiting.set(id, res); this.worker!.postMessage({ id, audio: samples, final }, [samples.buffer])   /* final: a passage without words is heard again */; });
   }
   private flat() { const out = new Float32Array(this.chunk.reduce((a, p) => a + p.length, 0)); let o = 0; for (const p of this.chunk) { out.set(p, o); o += p.length; } return out; }
   private seg(who: Speaker, n: number, rev: number, text: string, final: boolean, startSamples: number, endSamples: number): Segment {
@@ -75,7 +75,7 @@ export class WhisperTranscriber implements Transcriber {
     const samples = this.flat(), start = this.chunkStart, end = start + samples.length, n = this.n, who = this.who;
     if (!commit) {   // a provisional version of the growing chunk (skipped while the worker is busy)
       if (samples.length < RATE / 2 || this.busy) return;
-      const t = await this.recognise(samples);
+      const t = await this.recognise(samples, false);
       if (t && n === this.n) { this.heard = t; this.heardEnd = end; this.emit(this.seg(who, n, ++this.rev, t, false, start, end)); }
       return;
     }
@@ -83,7 +83,7 @@ export class WhisperTranscriber implements Transcriber {
     this.chunk = []; this.chunkStart = this.total; this.n++; this.who = this.speaker(); const rev = ++this.rev, heard = this.heard, heardEnd = this.heardEnd; this.rev = 0; this.heard = "";
     if (samples.length < RATE / 2) return;
     // the draft reads final words only: if the last pass fails or comes back empty, the words already shown are kept, not dropped
-    const t = await this.recognise(samples);
+    const t = await this.recognise(samples, true);
     if (t || heard) this.emit(this.seg(who, n, rev, t || heard, true, start, t ? end : heardEnd));
   }
   private attach(stream: MediaStream) {
