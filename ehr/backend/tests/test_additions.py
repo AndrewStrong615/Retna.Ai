@@ -346,7 +346,8 @@ def test_exam_normal_is_asked_about_only_where_the_note_says_something_abnormal(
 @pytest.mark.parametrize("base, field", [("Trace cell right eye. Assessment: iritis OD. Plan: observe.", "anterior_chamber_od"),
                                           ("There is an infiltrate in the left cornea. Assessment: corneal ulcer OS. Plan: Return 1 day.", "cornea_os"),
                                           ("Dot hemorrhages in both maculas. Assessment: diabetic retinopathy OU. Plan: observe.", "macula_od")])
-def test_normal_is_not_written_over_something_said_before_that_the_note_lacks(base, field):
+def test_normal_is_not_written_over_something_said_before_that_the_note_lacks(base, field, monkeypatch):
+    monkeypatch.setattr(scribe.said_findings, "fill", lambda *a: None)      # it files these by itself since 2026-12-23; here the note must lack them
     n, m, _ = steps("The rest of the exam is normal.", base=base)
     assert getattr(m.findings, field) is None and m.findings.iris_od == "normal" and [i for i in n.review if i.kind in scribe.BLOCKING]
 

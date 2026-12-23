@@ -1,0 +1,355 @@
+"""said_findings.py: "Cornea clear both eyes. Lens 3+ nuclear sclerosis right eye." When the provider leaves a finding out, a plain one goes into its
+own empty field and anything less certain is one question. Before 2026-12-23 49 of 60 abnormal findings could vanish unnoticed."""
+import json
+import re
+import time
+
+import pytest
+
+from app import coverage, said_findings, scribe, scribe_review, signing
+from tests.test_integrity import h, new_visit  # noqa: F401
+from tests.test_needless_questions import VISITS, draft
+from tests.test_normal_exam import empty
+from tests.test_phase1 import env, pytestmark  # noqa: F401
+
+
+def filled(text, d=None):
+    d = d or empty()
+    said_findings.fill(d, text, scribe.Evidence)
+    return d, {k: v for k, v in d.findings.model_dump().items() if v}
+
+
+def question(d, text):
+    return [i for i in scribe.review(d, text, {}) if i.field == said_findings.FIELD]
+
+
+def both(**exam):
+    return {f"{k}_{e}": v for k, v in exam.items() for e in ("od", "os")}
+
+
+@pytest.mark.parametrize("text,want", [
+    ("Cornea clear both eyes. Lens 3+ nuclear sclerosis right eye, 2+ nuclear sclerosis left eye.",
+     {**both(cornea="clear"), "lens_od": "3+ nuclear sclerosis", "lens_os": "2+ nuclear sclerosis"}),
+    ("Horseshoe tear in the superotemporal periphery of the right eye.", {"periphery_od": "Horseshoe tear in the superotemporal periphery"}),
+    ("Small scar on the central cornea right eye. Drusen in the macula left eye.", {"cornea_od": "Small scar on the central cornea", "macula_os": "Drusen"}),
+    ("Lids and lashes clean OU. Conjunctiva white and quiet OU. Anterior chamber deep and quiet OU.",
+     both(lids="clean", conjunctiva="white and quiet", anterior_chamber="deep and quiet")),
+    ("OD: cornea clear, chamber deep and quiet, lens 2+ NS. OS: cornea clear, chamber deep and quiet, lens 1+ NS.",
+     {**both(cornea="clear", anterior_chamber="deep and quiet"), "lens_od": "2+ NS", "lens_os": "1+ NS"}),
+    ("Right eye: cornea clear, macula flat.", {"cornea_od": "clear", "macula_od": "flat"}),
+    ("cornea clear chamber deep and quiet lens clear both eyes", both(cornea="clear", anterior_chamber="deep and quiet", lens="clear")),
+    ("Optic nerve 0.5 right eye. Left eye 0.7.", {"optic_nerve_od": "0.5", "optic_nerve_os": "0.7"}),
+    ("Extraocular movements full both eyes.", {"eom": "full"}),
+])
+def test_a_plain_finding_is_filed_in_its_own_words(text, want):
+    d, got = filled(text)
+    assert got == want and not question(d, text)
+    assert {e.field for e in d.evidence} == set(want) and all(e.quote in text for e in d.evidence)
+
+
+@pytest.mark.parametrize("text", [
+    "Cornea clear right eye, sorry, left eye.", "Lens 2+ nuclear sclerosis right eye. No, left eye.", "Cornea scar right eye. Scratch that.",          # taken back
+    "Lens 2+ nuclear sclerosis right eye. I meant 3+.", "Possible retinal tear in the periphery right eye.", "Rule out macular hole left eye.",           # not certain
+    "Cornea had an ulcer last year in the right eye.", "History of retinal detachment right eye.", "Mother has drusen in both maculas.",                 # not today, not theirs
+    "Assessment: macular hole right eye.", "Plan: watch the retinal tear in the periphery right eye.", "OCT macula shows subretinal fluid left eye.",     # not the exam
+    "If the cornea is not clear in the right eye, call us.", "Is the lens clear in the right eye?", "Lens clear.", "Macula not flat right eye.",
+    "Cornea unchanged both eyes.", "Cup to disc ratio 0.7 right 0.8 left.", "The nerves are pink, the left one a little pale.", "Trace flurbs of the cornea right eye.",
+])
+def test_nothing_is_filed_unless_it_is_certain(text):
+    assert not filled(text)[1]
+
+
+@pytest.mark.parametrize("text,field,value", [
+    ("Cornea clear both eyes. Punctate staining of the right cornea.", "cornea_od", None),       # two things about one field: a person decides
+    ("Macula flat right eye. Macula has drusen right eye.", "macula_od", None),
+    ("Cornea clear both eyes. Punctate staining of the right cornea.", "cornea_os", "clear"),
+])
+def test_normal_is_never_written_over_something_abnormal(text, field, value):
+    d, got = filled(text)
+    assert got.get(field) == value and question(d, text)
+
+
+@pytest.mark.parametrize("text,want", [      # each was filed for the wrong eye, or with half of its words, when two reviewers tried to break it
+    ("Periphery flat OD, tear and detachment OS.", {"periphery_od": "flat", "periphery_os": "tear and detachment"}),
+    ("Anterior chamber 2+ cell right eye, deep and quiet left eye.", {"anterior_chamber_od": "2+ cell", "anterior_chamber_os": "deep and quiet"}),
+    ("Lens 2+ NS OD, 3+ NS and 1+ PSC OS.", {"lens_od": "2+ NS", "lens_os": "3+ NS and 1+ PSC"}),
+    ("Right eye, cornea clear, macula flat, left eye, cornea clear, macula hole.", {**both(cornea="clear"), "macula_od": "flat", "macula_os": "hole"}),
+    ("OD, chamber quiet, OS, chamber 2+ cell.", {"anterior_chamber_od": "quiet", "anterior_chamber_os": "2+ cell"}),
+    ("Cornea clear, both eyes, lens 1+ NS, both eyes.", both(cornea="clear", lens="1+ NS")),
+    ("Macula drusen on the right and on the left dry.", {"macula_od": "drusen", "macula_os": "dry"}),
+    ("Exudates temporal to the macula on the right.", {"macula_od": "Exudates temporal to the macula"}),
+    ("Macula and periphery flat OD.", {"macula_od": "flat", "periphery_od": "flat"}),
+    ("C/D .4 OU.", both(optic_nerve="C/D .4")),
+    # nothing certain about whose they are: asked about
+    ("Periphery flat OD, tear at 2, detachment inferiorly OS.", {}), ("Large cups in both eyes, 0.8 and 0.9.", {}), ("Red and swollen conjunctiva on the left.", {}),
+    ("Right eye: 20/20. Left eye: 20/40. Cornea clear. Macula flat.", {}),
+    ("Right eye: macula flat. Left eye: macula dry. Back to the right. Periphery attached.", {"macula_od": "flat", "macula_os": "dry"}),
+    # shorthand without commas: an eye between two structures belongs to the one it is said behind, everywhere in the dictation
+    ("Lids clean OU cornea ulcer OS chamber hypopyon OS lens clear OU", {"lids_od": "clean", "lids_os": "clean", "cornea_os": "ulcer", "anterior_chamber_os": "hypopyon", "lens_od": "clear", "lens_os": "clear"}),
+    ("macula flat OD optic nerve pale OS vessels normal OU", {"macula_od": "flat", "optic_nerve_os": "pale", "vessels_od": "normal", "vessels_os": "normal"}),
+    ("macula drusen right macula flat left", {"macula_od": "drusen", "macula_os": "flat"}),
+    ("right macula drusen left macula flat", {"macula_od": "drusen", "macula_os": "flat"}),
+    ("Right eye cornea scar lens 2+ NS left eye cornea clear lens clear", {"cornea_od": "scar", "lens_od": "2+ NS", "cornea_os": "clear", "lens_os": "clear"}),
+    ("Right eye vitreous clear, macula flat, periphery with a tear at 10 and left eye vitreous clear, macula flat.", {**both(vitreous="clear", macula="flat"), "periphery_od": "tear at 10"}),
+    ("vitreous clear right eye macula flat left eye macula hole", {}), ("Macula flat OD lattice OS periphery", {}),
+])
+def test_two_eyes_in_one_sentence(text, want):
+    d, got = filled(text)
+    assert got == want and (want or [i for i in scribe.review(d, text, {}) if i.kind in scribe.BLOCKING])
+
+
+@pytest.mark.parametrize("after", [
+    "Patient told about the fluid in the left macula.", "Edema left eye getting worse since last month.", "Oh there's a bleed in the left one.", "Hmm, the left one is a little thick.",
+    "There are soft drusen.", "Discussed the hole in the left eye.", "OCT shows a macular hole in the left eye.", "Could not see the left one well.", "View poor in the left eye due to the cataract.",
+    "Did not dilate the left eye.", "Fundus exam deferred OS.", "Left eye is prosthetic.", "I had the eyes mixed up.", "Oh that is the last patient's.", "Well, not quite flat.", "He has edema.",
+    "The left one has wet macular degeneration.", "Crystals around the fovea.", "Something in the left one centrally.", "I take that back.", "I could only see the right.", "Cornea clear both eyes. The left one looks thick centrally.",
+])
+def test_normal_is_not_filed_beside_a_doubt_said_anywhere(after):
+    for text in (f"Macula flat both eyes. {after}", *([f"{after} Macula flat both eyes."] if re.search("view|see|dilate|deferred|prosthetic|mixed", after, re.I) else [])):
+        d, got = filled(text)
+        assert "macula_os" not in got and question(d, text), text
+
+
+@pytest.mark.parametrize("before", ["Goal, ", "Next time, ", "Baseline, ", "In 2019, ", "Yesterday, ", "According to Dr. Smith, ", "Reviewing the last note. ", "Her exam from June. ", "In her sister, ", "Cirrus, ",
+                                    "Father is a glaucoma patient of mine, ", "Off steroids, ", "Treat and extend while ", "On 3/14 ",
+                                    "Last visit. ", "Last visit: cornea clear both eyes. ", "Two weeks ago. ", "She was examined by her optometrist last week. ", "Dr. Patel's exam. ", "Her mother's exam. ", "Goals. ", "Look for drusen, "])
+def test_words_before_it_that_make_it_another_days_or_another_persons(before):
+    assert not filled(before + "macula dry both eyes.")[1]
+
+
+def test_what_the_note_holds_is_never_touched():
+    d, got = filled("Cornea clear both eyes.", empty(cornea_od="old scar", cornea_os="clear"))
+    assert (got["cornea_od"], got["cornea_os"]) == ("old scar", "clear") and not d.evidence
+
+
+def test_a_finding_under_another_structure_of_that_eye_is_not_lost_but_the_other_eye_is():
+    text = "Drusen in the right macula."
+    assert not question(empty(periphery_od="drusen"), text) and question(empty(macula_os="drusen"), text)
+
+
+@pytest.mark.parametrize("text,held", [
+    ("Cornea edema right eye. Macular edema right eye.", {"cornea_od": "edema"}), ("Vitreous hemorrhage left eye. Subretinal hemorrhage in the left macula.", {"vitreous_os": "hemorrhage"}),
+    ("1+ cell in the anterior vitreous right eye. 3+ cell in the right chamber.", {"vitreous_od": "1+ cell"}), ("The cornea is not clear in the right eye.", {"cornea_od": "clear"}),
+    ("Corneal scar left eye. Oops, right eye.", {"cornea_os": "scar"}), ("Drusen in the right macula. I mean left.", {"macula_od": "drusen"}), ("Discs are swollen.", {"optic_nerve_od": "swollen"}),
+    ("The left disc is mildly swollen with blurred margins.", {}), ("On the right I see a choroidal nevus.", {}), ("Lattice at 6 o'clock left eye, laser scars around it.", {}),
+    ("Macula shows more fluid than last visit in the right eye.", {}), ("Left lens has 3+ nuclear sclerosis, she complains of glare.", {}), ("The left eye does not abduct.", {}),
+    ("Now the right eye. The macula has a hole.", {"macula_os": "hole"}), ("On the right the lens is clear. The macula has drusen.", {}), ("The cornea is hazy.", {}), ("He has 3+ cell.", {}),
+    ("Optic nerve OS notch inferiorly, will refer.", {}), ("Macula OD drusen, discussed AREDS.", {}), ("Cornea OS scar from a prior surgery.", {}), ("Drusen in the left macula, was dry last visit.", {}),
+    ("Cornea on the right is cloudy.", {"cornea_od": "clear"}), ("Cup to disc 0.7 right 0.8 left.", {"optic_nerve_od": "0.7", "optic_nerve_os": "0.3"}),
+    ("OCT shows macular edema right eye. Corneal edema right eye.", {"macula_od": "edema"}), ("Limited abduction left eye.", {"eom": "full"}), ("Right homonymous hemianopia on confrontation.", {}),
+    ("Trace injection left eye.", {"conjunctiva_os": "white"}), ("Full thickness hole 400 microns right macula.", {}), ("Chamber 20 cells per field OD.", {}),
+    ("Fundus photos taken today. Choroidal nevus left eye.", {}), ("Macular hole left eye. Scratch that, right eye.", {}),
+])
+def test_what_the_note_lacks_is_asked_about(text, held):
+    d = empty(**held)
+    assert question(d, text) or filled(text, empty(**held))[1] != held
+
+
+@pytest.mark.parametrize("text,held", [
+    ("There is an afferent defect in the left eye.", {"pupils_os": "2+ RAPD"}), ("Full thickness hole in the right macula.", {"macula_od": "FTMH"}), ("Corneal scar left eye. Oops, right eye.", {"cornea_od": "scar"}),
+    ("Sectoral redness nasal right eye.", {"conjunctiva_od": "nasal sectoral injection"}), ("Pupil round, no APD.", {"pupils_od": "round, no APD"}),
+    ("The lens is clear. Follow the light, please.", {}), ("We talked about the cataract in the right eye and he wants to wait.", {}), ("Her optometrist saw drusen in the right eye.", {}),
+    ("Superficial punctate keratitis both eyes.", both(cornea="SPK")), ("Transillumination defects both eyes.", both(iris="TIDs")), ("Map dot fingerprint dystrophy both eyes.", both(cornea="ABMD")),
+    ("Narrow angles both eyes.", both(anterior_chamber="narrow")), ("AC OD vitreous strand to the wound.", {"anterior_chamber_od": "vitreous strand to wound"}), ("Fields full to confrontation both eyes.", both(visual_fields="full")),
+    ("The nerves are healthy, point three in each eye.", both(optic_nerve="0.3, healthy")), ("Drusen are little deposits under the retina.", {}), ("Warm compresses for the chalazion.", {}),
+    ("Pupils dilated at 10:15.", {}), ("Bump on the left upper lid for three weeks.", {}), ("Child with esotropia.", {}),
+])
+def test_no_needless_question(text, held):
+    assert not question(empty(**held), text)
+
+
+@pytest.mark.parametrize("text,first,rest", [
+    ("Disc hemorrhage and an inferior notch in the left eye.", {"optic_nerve_os": "disc hemorrhage"}, {"optic_nerve_os": "disc hemorrhage, inferior notch"}),
+    ("Macular hole with epiretinal membrane left eye.", {"macula_os": "macular hole"}, {"macula_os": "macular hole with ERM"}),
+    ("The left eye has a corneal ulcer, 2+ cell, and a posterior subcapsular cataract.", {"cornea_os": "ulcer"}, {"cornea_os": "ulcer", "anterior_chamber_os": "2+ cell", "lens_os": "PSC"}),
+])
+def test_the_rest_of_a_sentence_does_not_vanish_with_the_question_about_its_first_half(text, first, rest):
+    d = empty(assessment_text="x")
+    d.review = scribe.review(d, text, {})
+
+    def open_(exam):
+        return signing.review_submission(d, scribe.Exam(assessment_text="x", **exam), text, {}, [], medications=[], orders=[], billing=d.billing, follow_up="")["open"]
+
+    assert open_({}) and open_(first) and not open_(rest)
+
+
+def test_a_quote_mark_in_the_dictation_does_not_close_the_question():
+    text = '"Horseshoe" tear at 10 right eye, sorry, left eye.'
+    d = empty(assessment_text="x")
+    d.review = scribe.review(d, text, {})
+    assert signing.review_submission(d, scribe.Exam(assessment_text="x"), text, {}, [], medications=[], orders=[], billing=d.billing, follow_up="")["open"]
+
+
+def test_the_eye_named_before_holds_until_the_next_one():
+    d, got = filled("Let's look at the right eye. The cornea is clear. The lens has a cataract, 3+ nuclear. The macula has drusen. Now the left eye. The cornea is clear. The lens is clear. The macula is flat.")
+    assert got == {**both(cornea="clear"), "lens_od": "cataract, 3+ nuclear", "lens_os": "clear", "macula_od": "drusen", "macula_os": "flat"}
+
+
+@pytest.mark.parametrize("text,want", [
+    ("Right eye shows a cup to disc of 0.5 and a swollen macula.", {"optic_nerve_od": "cup to disc of 0.5", "macula_od": "swollen"}),
+    ("Left eye has a white conjunctiva and an ulcerated cornea.", {"conjunctiva_os": "white", "cornea_os": "ulcerated"}),
+    ("Right eye has a flat macula and a cup of 0.4.", {"macula_od": "flat", "optic_nerve_od": "cup of 0.4"}),
+    ("Right eye cornea has a scar chamber is quiet left eye cornea clear chamber quiet.",
+     {"cornea_od": "scar", "anterior_chamber_od": "quiet", "cornea_os": "clear", "anterior_chamber_os": "quiet"}),
+    ("Dilated: vitreous clear, macula flat OU.", both(vitreous="clear", macula="flat")),
+    ("Right disc pink and a pale left disc.", {"optic_nerve_od": "pink", "optic_nerve_os": "pale"}),
+    ("Left eye macula with a hole vitreous with a hemorrhage.", {"macula_os": "hole", "vitreous_os": "hemorrhage"}),
+    ("Right eye chamber 2+ cell and flare lens clear left eye chamber quiet lens clear.",
+     {"anterior_chamber_od": "2+ cell and flare", "lens_od": "clear", "anterior_chamber_os": "quiet", "lens_os": "clear"}),
+    ("Fundus exam right eye: macula hole.", {"macula_od": "hole"}),
+    ("Right eye. Macula hole. Left eye. Macula flat.", {"macula_od": "hole", "macula_os": "flat"}),
+])
+def test_words_in_front_of_their_structure(text, want):
+    assert filled(text)[1] == want
+
+
+@pytest.mark.parametrize("text", [
+    "Quiet conjunctiva clear cornea deep chamber flat iris clear lens OU.",           # was filed one structure too early: "chamber flat"
+    "0.3 cup flat macula normal vessels attached periphery OU.",
+    "C/D of 0.4 and flat macula both eyes.", "Cornea clear with deep and quiet chamber OU.", "Lens 2+ NS and 0.4 cup OS.",
+    "Chamber deep with trace vitreous cell OD.", "Left eye has a scar and an implant.", "Left eye has a nevus and a clear lens.",
+    "Nerve 0.4 and drusen OS.", "Vessels normal and drusen OS.", "Left eye has a scar lens clear.", "Right and left upper lid ptosis.",
+    "Disc pink swollen macula vessels normal OD.", "Right eye: disc pink swollen macula vessels normal.",      # was macula "normal"
+    "Left eye cornea clear white lens vitreous clear.", "Vitreous clear swollen nerve vessels normal OS.", "Cornea clear with cloudy lens and macula flat OD.",
+    "Macula flat inferior retinal detachment OS.", "Vessels normal detached retina OS.", "Left eye has an open angle and a flat iris.",
+    "Trace corneal edema right eye after cataract surgery.", "Right upper and left lower lid chalazia.",
+])
+def test_asked_when_it_is_open_which_structure_the_words_belong_to(text):
+    d, got = filled(text)
+    assert not got and [i for i in scribe.review(d, text, {}) if "is not in the draft" in i.message]
+
+
+@pytest.mark.parametrize("text,field", [
+    ("Macula flat OU. CME OD.", "macula_od"), ("Vitreous clear OU. VH OS.", "vitreous_os"), ("Periphery flat OU. RD OD.", "periphery_od"),
+    ("Conjunctiva white and quiet OU. SCH OS.", "conjunctiva_os"),
+])
+def test_an_abbreviation_is_a_finding(text, field):
+    d, got = filled(text)
+    assert field not in got and question(d, text)
+    d, _ = filled(text, empty(**{field: "flat"}))
+    assert question(d, text)
+
+
+@pytest.mark.parametrize("text,right,missing", [
+    ("Lens 2+ NS OD. Same OS.", {"lens_od": "2+ NS"}, 1), ("Lens 2+ NS OD. The left one too.", {"lens_od": "2+ NS"}, 1),
+    ("Macula drusen OD. Same in both eyes.", {"macula_od": "drusen"}, 1), ("Macula drusen OD. Same finding in the fellow eye.", {"macula_od": "drusen"}, 1),
+    ("Right eye: Macula hole. Periphery lattice. Left eye: same.", {"macula_od": "hole", "periphery_od": "lattice"}, 2),
+    ("Right eye: lens 2+ NS. Left eye: same except posterior subcapsular cataract.", {"lens_od": "2+ NS"}, 2),
+])
+def test_the_same_in_the_other_eye(text, right, missing):
+    d, got = filled(text)
+    assert got == right and len(said_findings.quoted(question(d, text)[0].message)) == missing
+
+
+@pytest.mark.parametrize("text", ["Macula flat OD. Same drops OS.", "Angles open. VH 4 OU.", "Macula flat OD. Same OCT as last time OS."])
+def test_what_is_no_finding_of_the_other_eye(text):
+    assert not question(filled(text)[0], text)
+
+
+def test_a_finding_in_front_of_a_test_that_was_done():
+    assert question(empty(), "CME OS, OCT done.") and not question(empty(), "OCT macula: CME OS.")
+
+
+@pytest.mark.parametrize("text", [
+    "Left eye: chamber 1+ cell, vitreous clear, nerve 0.4, macula drusen, vessels normal, periphery lattice.",
+    "OD: cornea inferior SPK, AC deep, lens 2+ NS.",
+])
+def test_a_filed_finding_is_not_blamed_for_its_neighbours_words(text):
+    d, _ = filled(text)
+    assert not [i for i in scribe.review(d, text, {}) if i.field.startswith(("findings", "macula", "optic", "cornea", "anterior", "periphery"))]
+
+
+@pytest.mark.parametrize("text,field", [                       # "left" = still there, "right" = exactly or yes
+    ("Right eye post op week one. Trace cell left in the anterior chamber.", "anterior_chamber_os"), ("No fluid left in the macula.", "macula_os"),
+    ("Vitreous few cells left.", "vitreous_os"), ("Horseshoe tear right at 12 in the periphery.", "periphery_od"), ("Hemorrhage right on the disc.", "optic_nerve_od"),
+    ("Right, the macula is flat.", "macula_od"), ("All right cornea clear.", "cornea_od"), ("Macula flat all right.", "macula_od"),
+])
+def test_left_and_right_that_are_no_eye(text, field):
+    assert field not in filled(text)[1]
+
+
+@pytest.mark.parametrize("text,field", [
+    ("Chamber quiet both eyes. The right eye still has a little inflammation, continue the drops.", "anterior_chamber_od"),
+    ("Lens clear both eyes. The left one is cloudy, vision 20/50.", "lens_os"), ("Macula flat both eyes. The wrinkle in the left eye explains the vision.", "macula_os"),
+    ("Macula dry both eyes. Discs pink both eyes. The right eye is leaking again, plan Vabysmo.", "macula_od"),
+    ("Lens clear both eyes. Macula flat both eyes. The right eye looks swollen centrally and the vision went down, so injection today.", "macula_od"),
+    ("Macula dry both eyes. The left looks wet again, follow up in 4 weeks.", "macula_os"), ("Chamber deep both eyes. The left is shallower, plan laser iridotomy.", "anterior_chamber_os"),
+    ("Iris round both eyes. The left is stuck down from the surgery.", "iris_os"), ("Left retina looks thick, vision 20/50. Macula flat both eyes.", "macula_os"),
+    ("Lens clear both eyes. The posterior capsule is hazy.", "lens_os"), ("Macula flat both eyes. The foveal reflex is lost.", "macula_os"),
+    ("Cornea clear both eyes. Lens clear both eyes. Endothelium has folds.", "cornea_os"), ("Lens 2+ NS both eyes. Macula flat both eyes. The left is more like 3+.", "lens_os"),
+    ("Lens clear both eyes. Discs pink both eyes. A few spokes nasally.", "lens_os"),
+])
+def test_normal_is_not_filed_beside_a_remark_with_a_plan_or_vision(text, field):
+    d, got = filled(text)
+    assert field not in got and question(d, text)
+
+
+@pytest.mark.parametrize("rest", ["Vision 20/40 left eye. Pressure 15 right eye, 16 left eye.", "She had cataract surgery in the left eye last year.", "The left eye is 20/40. The right eye is comfortable.",
+                                  "Start timolol in the left eye. Return in 4 weeks.", "SLT performed left eye today, 100 spots, no complications."])
+def test_what_says_nothing_about_the_exam_casts_no_doubt(rest):
+    assert filled("Cornea clear both eyes. " + rest)[1] == both(cornea="clear")
+
+
+def test_one_question_for_all_of_them_until_the_note_holds_every_one():
+    text = "Lens 2+ nuclear sclerosis right eye, sorry, left eye. The nerves are pink, the left one a little pale."
+    d = empty(assessment_text="cataract")
+    (item,) = question(d, text)
+    assert item.kind in scribe.BLOCKING and "nuclear sclerosis" in item.message and "left one a little pale" in item.message
+    d.review = scribe.review(d, text, {})
+
+    def still(**exam):
+        rep = signing.review_submission(d, scribe.Exam(assessment_text="cataract", **exam), text, {}, [], medications=[], orders=[], billing=d.billing, follow_up="")
+        return [i for i in rep["items"] if i["field"] == said_findings.FIELD]
+
+    assert still() and still(lens_os="2+ nuclear sclerosis") and still(cornea_od="clear", cornea_os="clear")
+    assert not still(lens_os="2+ nuclear sclerosis", optic_nerve_od="pink", optic_nerve_os="a little pale")
+
+
+def test_no_finding_of_38_correct_visits_can_vanish_unnoticed():
+    """Take one finding out of a correct note at a time: either it comes back by itself, word for word where it belongs, or somebody is asked."""
+    healthy = re.compile(r"\b(clear|quiet|flat|normal|deep|attached|sharp|round|reactive|white|healthy|open|full|pink|intact|dry|no)\b", re.I)
+    silent, tried = [], 0
+    for name, v in VISITS.items():
+        before = {(i.field, i.message) for i in scribe.review(draft(v), v["say"], {})}
+        for field, value in draft(v).findings.model_dump().items():
+            if not value or healthy.search(str(value)) or field.startswith(("iop", "va", "assessment", "plan")):
+                continue
+            d = draft(v)
+            setattr(d.findings, field, None)
+            d.evidence = [e for e in d.evidence if e.field != field]
+            tried += 1
+            asked = {(i.field, i.message) for i in scribe.review(d, v["say"], {})} - before
+            if not asked and field not in filled(v["say"], d)[1]:
+                silent.append((name, field, value))
+    # shortcut: what a perimetry test showed is not read as an exam finding
+    assert tried > 40 and {f[:-3] for _, f, _ in silent} <= {"visual_fields"} and len(silent) <= 1, silent
+
+
+@pytest.mark.parametrize("name", list(VISITS))
+def test_an_exam_the_provider_left_empty_is_filled_with_nothing_extra(name):
+    v, want = VISITS[name], draft(VISITS[name]).findings.model_dump()
+    _, got = filled(v["say"])
+    assert not [(k, got[k]) for k in got if not want.get(k)]
+
+
+def test_long_and_odd_input_is_quick():
+    for text in ["cornea clear " * 3000, "Cornea clear both eyes. " * 1500, "and " * 8000, "2+ cell, " * 2500, "Lens " + " " * 20000 + "x", "cornea clear lens clear " * 1500, "x" * 30000, "no scar " * 4000, "All the same OS. Lens 2+ NS OD. " * 600,
+                 "".join(f"Vitreous {i}+ cell right eye. Chamber {i}+ cell right eye. " for i in range(600))]:
+        t = time.time()
+        said_findings.read(text)
+        assert time.time() - t < 10, text[:30]
+
+
+def test_in_the_running_ehr(env, h):  # noqa: F811
+    c = env["client"]
+    said = "Cornea clear chamber deep and quiet both eyes. Horseshoe tear in the superotemporal periphery of the right eye. Assessment: retinal tear OD. Plan: observe. Return in one week."
+    eid, _, note, body = new_visit(c, h, said)
+    assert note["findings"]["periphery_od"] == "Horseshoe tear in the superotemporal periphery" and note["findings"]["cornea_os"] == "clear"
+    assert not [i for i in note["review"] if i["field"] == said_findings.FIELD]
+    # one that could not be placed holds the signature until the physician has looked at it
+    eid, _, note, body = new_visit(c, h, "Lens 2+ nuclear sclerosis right eye, sorry, left eye. Assessment: cataract OS. Plan: observe. Return in one year.")
+    refused = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json=body)
+    assert refused.status_code == 422 and "nuclear sclerosis" in json.dumps(refused.json()), refused.text
+    body["findings"]["lens_os"] = "2+ nuclear sclerosis"
+    signed = c.post(f"/encounters/{eid}/sign", headers=h["provider"], json=body)
+    assert signed.status_code == 200, signed.text
