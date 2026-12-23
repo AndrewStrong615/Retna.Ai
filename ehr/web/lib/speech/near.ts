@@ -1,6 +1,6 @@
 // Real words, names and medical terms that are written nearly like an eye word of lib/speech/eyewords.ts: never written over ("corners", "Carney", "retinol", "attachment").
 // How it was made: every word of three dictionaries (370,000: general English, medical terms, people's names) went through eyeWord(); these are the ones it would have changed.
-// So after a change of its word lists or limits run e2e/speech_near.mjs again and add what it prints. Left out on purpose: words nobody dictates in an eye clinic, but which
+// So after a change of its word lists or limits run speech_near.mjs again and add what it prints. Left out on purpose: words nobody dictates in an eye clinic, but which
 // the speech engine writes for one ("conjunctive", "corneous", "scler").
 export const NEAR = `
 ambiopia glycoma ambler amblyaphia amblyope amblyopy ampler amster anisometric anisometrope anisometropic antimetropia artis assessments attachment bacula basification
