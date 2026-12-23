@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { DEMO, errText, link, role } from "@/lib/api";
 import { getImaging } from "@/lib/encounter/adapter";
 import { Modal } from "./Modal";
-import { notCurrent, ScanReads, useScanWords } from "@/components/ScanReads";
+import { loadingScans, notCurrent, SCANS_CHANGED, ScanReads, useScanWords } from "@/components/ScanReads";
 import type { Note } from "@/lib/encounter/model";
 import { useReturn } from "@/lib/useReturn";
 import { CLOSED } from "@/components/CancelVisit";
@@ -38,6 +38,9 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
   const { w, err: werr, load: loadWords, ready } = useScanWords(encounterId, !DEMO && role() === "provider", `${note?.draft_version ?? ""}${editable}${again}`);
   const stale = notCurrent(w, ready, werr, transcript, !!w && !CLOSED.includes(w.status), wait);
   const reload = () => Promise.all([load(), loadWords()]);
+  // told to the signing window (scansHere), after the list below has been handed over: a parent's effect runs after its children's
+  const loading = !DEMO && role() === "provider" && !((d || err) && (ready || werr));
+  useEffect(() => { if (loading) loadingScans.add(encounterId); else loadingScans.delete(encounterId); window.dispatchEvent(new Event(SCANS_CHANGED)); return () => { loadingScans.delete(encounterId); }; }, [loading, encounterId]);
   useReturn(() => { if (!DEMO) void reload(); });   // the technician may have added a scan meanwhile
   if (DEMO) return <section className="imaging"><h2>Imaging</h2><p className="muted">Imaging needs the real server; it is not part of the browser demo.</p></section>;
   const unread = new Set((w?.studies ?? []).map((s) => s.study_id));      // shown on top, so not a second time in the list

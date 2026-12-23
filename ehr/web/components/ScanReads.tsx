@@ -34,6 +34,12 @@ const done = new Map<string, number>();          // saved here, for this set of 
 let saving = false;
 export const unreadScans = new Map<string, number>();       // visit -> its scans nobody has read, for the signing window
 export const openReads = new Map<string, ReadsProps>();     // visit -> what the page's list of unread scans was drawn from, for the same window (encounter/SignScans.tsx)
+export const loadingScans = new Set<string>();              // visits whose scans or dictated words are on their way to the page (encounter/Imaging.tsx)
+/** The page has its scans with the words of the newest note, or did not get them in time: the signing window draws its list once, so it waits for this. */
+export const scansHere = (id: string, ms = 4000) => new Promise<void>((ok) => {
+  const end = () => { clearTimeout(slow); window.removeEventListener(SCANS_CHANGED, look); ok(); }, look = () => { if (!loadingScans.has(id)) end(); }, slow = setTimeout(end, ms);
+  window.addEventListener(SCANS_CHANGED, look); look();
+});
 export const readHere = (id: string) => done.has(id);
 /** The words pressed by hand in the signing window and not saved yet: Sign, which says how many, saves them first (encounter/Actions.tsx). save: "" = all of them are on file, else why not; `still` = is that press still valid? */
 export const chosenReads = { n: 0, save: async (still: () => boolean): Promise<string> => "" };

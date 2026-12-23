@@ -13,7 +13,7 @@ import { claimCodes } from "@/lib/encounter/model";
 import { DrugQuestion, setTreatment } from "@/components/Treatments";
 import { EyeB } from "./Header";
 import { ScanHint, useUnread } from "./ScanHint";
-import { chosenReads, readsSaving } from "@/components/ScanReads";
+import { chosenReads, readsSaving, scansHere } from "@/components/ScanReads";
 import { dateWords, dueWords } from "@/lib/time";
 import "./signing.css";
 import { medList, type MedList } from "@/lib/encounter/adapter";
@@ -100,7 +100,9 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
     let on = true;
     // Signing waits for the list, not for a server that does not answer. A list that comes later is not shown any more: nothing may move under a finger.
     const slow = setTimeout(() => { if (on) { on = false; setMlErr(true); } }, 5000);
-    medList(w.enc.encounter_id, w.note).then((x) => { if (on) { setMl(x); } }).catch(() => on && setMlErr(true)).finally(() => clearTimeout(slow));
+    // The scans come at the same moment: a window opened right after the note was made said "Nothing was said about this scan", because the words were still on their way.
+    const scans = scansHere(w.enc.encounter_id), at = (then: () => void) => scans.then(() => { clearTimeout(slow); if (on) then(); });
+    medList(w.enc.encounter_id, w.note).then((x) => at(() => setMl(x)), () => at(() => setMlErr(true)));
     return () => { on = false; clearTimeout(slow); };
   }, [dlg]);   // eslint-disable-line react-hooks/exhaustive-deps
   const signNow = () => {
@@ -236,7 +238,7 @@ export function ActionBar({ w, onOpenNext }: { w: E; onOpenNext: () => void }) {
               if (e.detail > 1) return;   // never the 2nd click of a double click
               if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();   // a drug name still being typed counts (an iPad leaves the field focused at a tap)
               if (ml || mlErr) void signPressed(); else pressed.current = true;
-            }} data-testid="confirm-sign" aria-disabled={!(ml || mlErr)}>{ml || mlErr ? chosenReads.n ? `Sign and save ${chosenReads.n} read${chosenReads.n > 1 ? "s" : ""}` : <>Sign {w.enc.first_name}&rsquo;s note</> : "Checking the medication list…"}</button>
+            }} data-testid="confirm-sign" aria-disabled={!(ml || mlErr)}>{ml || mlErr ? chosenReads.n ? `Sign and save ${chosenReads.n} read${chosenReads.n > 1 ? "s" : ""}` : <>Sign {w.enc.first_name}&rsquo;s note</> : "Checking the chart…"}</button>
             <button onClick={() => setDlg(false)} onKeyDown={noRepeat} data-testid="sign-back">Back to note</button>
             <span className="muted small kbdhint" style={{ marginRight: "auto" }}>Tab to Sign, then Enter</span></div>
           </div>
