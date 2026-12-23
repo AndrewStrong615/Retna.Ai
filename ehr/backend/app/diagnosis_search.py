@@ -358,6 +358,15 @@ _LEVEL_AGAIN = re.compile(rf"\b({_LEVEL})([^.;]{{0,40}}?){_SORRY}({_LEVEL})", I)
 _TAKEN_BACK = re.compile(r"\b(?:resolved (?:in |on )?(?:the )?(?:OD|OS|right|left)|sorry|oops|correction|scratch that|no,? wait|excuse me|i meant?|make that|actually)\b", I)
 
 
+_SEES = re.compile(r"\b(?:vision|see(?:s|ing)?|sight|driv\w+|dark\w*|glare|halo\w*)\b", I)
+
+
+def _untimed(text: str) -> str:
+    """"Twice a day", "post-op day 1", "one drop at night" name a time, not day blindness or night blindness. "Poor vision at night" does."""
+    text = re.sub(r"\bdays?\b(?!-?\s?blind)", " ", text, flags=I)
+    return re.sub(r"[^.;]+", lambda m: m[0] if _SEES.search(m[0]) else re.sub(r"\bnights?\b(?!-?\s?blind)", " ", m[0], flags=I), text)
+
+
 def _spoken(text: str) -> str:
     """Short forms written out, and what was corrected in the same breath corrected ("cataract right eye, sorry, left eye")."""
     for rx, to in SPOKEN:
@@ -493,6 +502,7 @@ def for_assessment(text: str, n: int = 6) -> tuple[list[Diagnosis], int]:
     claimed: dict[Family, set[str]] = {}
     opened, then, every, one = [], [], sr.sides(text), "type 1 diabetes" in _official(text)
     for words, eyes in _parts(text):
+        words = _untimed(words)
         order = left = _bare(words.replace("type 2", "type 1") if one else words)
         if "me" in order and "retinopathy" not in order and any(w.startswith("diabet") for w in order):   # "diabetes with macular edema"
             order = left = [*order, *_bare("unspecified diabetic retinopathy")]

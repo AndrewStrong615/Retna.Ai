@@ -1,8 +1,10 @@
-"""Final submitted lists (medications, orders, procedures, follow-up): scribe_final.review_lists / signing.review_submission.
+"""Final submitted lists (medications, orders, procedures, follow-up): sf.review_lists / signing.review_submission.
 
 The scenario that motivated this file: a medication dictated for OD was edited to OS before signing and was signed without
 a word. No database, no network; synthetic text only."""
-from app import scribe, scribe_final as sf, signing
+import pytest
+
+from app import own_words, scribe, scribe_final as sf, signing
 from tests.test_scribe_review import EMPTY_BILLING, draft, med
 
 TEXT = ("Start timolol 0.5 percent OD twice daily. Start brimonidine OD three times daily. "
@@ -307,3 +309,30 @@ def test_the_clinic_day_sentence_blocks_signing():
     text = "Macula OD fluid. Assessment: wet AMD OD. Plan: intravitreal Avastin OD. OCT retina."
     items = scribe.review(scribe._mock(text), text, {})
     assert any(i.code == "not_done_today" and i.field.startswith("diagnostics[92134") for i in items)
+
+
+def test_a_pressed_prescribe_is_not_asked_whether_the_drug_is_continued():
+    """"Keep using the latanoprost at night both eyes": the card offers "Prescribe latanoprost, both eyes: at night", and a press files exactly that."""
+    text = "Pressure 21 right, 24 left. Assessment: primary open angle glaucoma both eyes. Mild, plan, keep using the latanoprost at night both eyes. Return in six weeks."
+    offered = own_words.prescription("latanoprost", text.split(". ")[2] + ".", text)
+    assert offered and offered["sig"] == "at night"
+    ai = scribe.structure(text, {})
+    med = lambda eye="OU", sig="at night": scribe.MedDraft(name="latanoprost", eye=eye, sig=sig)  # noqa: E731
+
+    def asked(drafted, final):
+        ai.medications = drafted
+        return {i["issue"] for i in sf.review_lists(ai, medications=final, orders=[], billing=ai.billing, follow_up=ai.follow_up, transcript=text)}
+    assert asked([], [med()]) == set()
+    assert asked([], [med("OD")]) == {"eye_mismatch", "reported_use"}                       # not what the button says
+    assert "reported_use" in asked([], [med(sig="twice a day")])
+    assert "reported_use" in asked([med("OD")], [med()])                                    # the draft brought it: nobody pressed anything
+
+
+@pytest.mark.parametrize("said", ["She is using latanoprost at night both eyes.", "Currently on latanoprost at bedtime both eyes.", "Compliant with latanoprost at night both eyes."])
+def test_a_drug_the_patient_only_uses_is_still_asked_about(said):
+    text = f"{said} Pressure 15 both eyes. Assessment: glaucoma both eyes. Plan: return in six months."
+    ai = scribe.structure(text, {})
+    ai.medications = []
+    final = [scribe.MedDraft(name="latanoprost", eye="OU", sig="at bedtime" if "bedtime" in said else "at night")]
+    got = sf.review_lists(ai, medications=final, orders=[], billing=ai.billing, follow_up=ai.follow_up, transcript=text)
+    assert "reported_use" in {i["issue"] for i in got}

@@ -4,7 +4,7 @@
 // 2. lib/encounter/model.ts addDictated: an eye is filled in only when the words name exactly one.
 import assert from "node:assert/strict";
 import { WhisperTranscriber } from "../lib/ambient/transcriber.ts";
-import { addDictated, addLabel, addWays, asksEye, dropDiagnosis, newerChart, planEnough } from "../lib/encounter/model.ts";
+import { addDictated, addLabel, addWays, asksEye, dropDiagnosis, newerChart, onlyNormal, planEnough, saidAll } from "../lib/encounter/model.ts";
 
 let mic, tick, worker, answer = () => "";
 globalThis.window = { setInterval: (f) => { tick = f; return 1; } };
@@ -212,6 +212,24 @@ const tests = {
     const order = { ...stop, field: "orders[oct]", message: 'Oct: an order was dictated ("Plan: OCT macula both eyes.") but is not in the draft' };
     assert.deepEqual(addDictated(n("OCT macula both eyes."), order).orders, [{ kind: "imaging", title: "OCT macula both eyes", eye: "OU" }]);
     assert.equal(planEnough(n("OCT macula both eyes."), order), false);      // an order is work for somebody: the plan alone is not enough
+  },
+  "why the patient came is no advice for the plan": () => {
+    const note = { findings: { plan_text: "" }, orders: [], medications: [], follow_up: null, billing: { procedures: [], icd10_codes: [], diagnostics: [], visit_code: {} } };
+    const slt = (also) => ({ kind: "uncertain", field: "procedures[slt]", code: "not_in_draft", message: 'SLT: a procedure was dictated ("SLT performed left eye today.") but is not in the draft', own: [{ words: "SLT performed left eye today", eye: "OS", also }] });
+    for (const why of ["Here for laser", "here for her injection", "She is here today for a YAG laser"]) assert.deepEqual([addWays(note, slt(why))[0].label, addWays(note, slt(why))[0].note.findings.plan_text], ["Laser trabeculoplasty (SLT) done today, left eye", ""], why);
+    assert.equal(addWays(note, slt("Here for laser, call if worse"))[0].note.findings.plan_text, "call if worse.");
+    for (const keep of ["Back for laser right eye in two weeks", "call if here for laser alone", "Here for laser counseling on driving", "return here for laser"]) assert.equal(addWays(note, slt(keep))[0].note.findings.plan_text, keep + ".", keep);
+  },
+  "only passages that say 'normal' are left out with the press that files the lines": () => {
+    const n = (f = {}) => ({ findings: f });
+    for (const q of ["Right macula normal", "macula, OU-flat", "vitreous OSclear", "macula OUFLAT", "Confrontation fields full both eyes", "Lids normal both eyes", "Pupils are round and reactive"]) assert.equal(onlyNormal(n(), [q]), true, q);
+    for (const q of ["cornea clear, nogotata, both eyes", "lids not normal", "no hemorrhage", "macula", "normal", "15 left, angles open", "Left macula edamomuch improved", "horseshoe tear", "lens 1 plus", "cornea clear except scar", "right eye normal", "macula flat, disc swollen", "cornea nearly clear"]) assert.equal(onlyNormal(n(), [q]), false, q);
+    assert.equal(onlyNormal(n(), ["macula OU flat", "horseshoe tear at 10 o'clock"]), false);
+    assert.equal(onlyNormal(n({ macula_os: "drusen" }), ["Right macula normal"]), false);      // or it was the other eye
+    assert.equal(onlyNormal(n({ macula_os: "flat", cornea_od: "scar" }), ["Right macula normal"]), true);
+  },
+  "a pause in the middle of the exam is not the end of the visit": () => {
+    assert.deepEqual(["Cornea clear both eyes.", "Pressure 14 both eyes, planned surgery", "Assessment, dry eye", "Continue drops. Plan: return in a year."].map(saidAll), [false, false, true, true]);
   },
   "a ticked follow-up stays visible when another visit completed it": () => {
     const chart = (...ids) => ({ context: { recalls: ids.map((recall_id) => ({ recall_id })), allergies: [] } }), ids = (e) => e.context.recalls.map((r) => r.recall_id);

@@ -291,6 +291,9 @@ def check_time(field: str, value: str, quotes: list[str], transcript: str) -> li
 IOP_SENT = re.compile(r"\b(iop|pressures?|intraocular|tension|tonometry)\b", re.I)
 UNIT_AFTER = re.compile(r"^\s*(?:days?|weeks?|wks?|months?|mos?|years?|yrs?|hours?|hrs?|percent|%|times|drops?|mg|minutes)\b", re.I)
 GRADE_AFTER = re.compile(r"^\s*(?:\+|plus\b)", re.I)        # "15 left, cornea clear, lens 1 plus": 1 is a grade, no pressure
+CUP = re.compile(r"\b(?:nerves?|discs?|cups?|cupping|cup[- ]to[- ]disc|c ?/ ?d|c ?: ?d)\b", re.I)
+LASER = re.compile(r"\b(?:laser|slt|alt|prp|yag|photocoagulation|trabeculoplasty)\b", re.I)
+SPOTS = re.compile(r"^\s*(?:laser )?(?:spots|shots|burns|applications)\b", re.I)
 COMPARE = re.compile(r"\b(higher|lower|more|less|than|difference|above|below|greater|compared)\b", re.I)
 
 
@@ -301,6 +304,13 @@ def _near(sent: str, a: int, b: int) -> bool:
 
 
 SWAPPED = re.compile(CORRECTION.pattern + r"|\b(?:other way|revers\w+|swap\w*|switch\w*|backwards?|flip\w*|other order|first)\b", re.I)
+
+
+def _no_pressure(sent: str, n: re.Match) -> bool:
+    """"Pressure 23 right, 22 left, optic nerve 0.4 both eyes", "SLT left eye, 100 spots": a cup below 1 behind its nerve, a count of laser spots."""
+    since = sent[max([m.end() for m in IOP_SENT.finditer(sent[:n.start()])], default=0):n.start()]
+    return float(n.group()) < 1 and "." in n.group() and bool(CUP.search(since) or re.match(r"\s*cups?\b", sent[n.end():], re.I)) \
+        or bool(SPOTS.match(sent[n.end():])) and (float(n.group()) > 80 or bool(LASER.search(since)))
 
 
 def dictated_iop(transcript: str) -> dict[str, list[float]]:
@@ -320,6 +330,9 @@ def dictated_iop(transcript: str) -> dict[str, list[float]]:
         nums = [m for m in NUMBER.finditer(sent) if not UNIT_AFTER.match(sent[m.end():])
                 and not re.match(r"\s*(?:/|over|slash)\s*\d", sent[m.end():])
                 and not re.search(r"\d\s*(?:/|over|slash)\s*$", sent[:m.start()])]
+        # Only at the end of the sentence, where no pressure can follow: "nerve 0.4, left 24" is still asked about.
+        while nums and _no_pressure(sent, nums[-1]) and not IOP_SENT.search(sent[nums[-1].end():]):
+            nums.pop()
         marks = [(m.start(), m.end(), sides(m.group(0))) for m in SIDE.finditer(sent)]
         # "both eyes, pressure 25 and 24": one value per eye, the right one first as it is charted, not 25 in both
         if len(nums) == 2 and len(marks) == 1 and marks[0][2] == {"OD", "OS"} and marks[0][1] <= nums[0].start() \

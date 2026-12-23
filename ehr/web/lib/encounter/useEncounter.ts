@@ -16,7 +16,7 @@ import { errText, leaveTo, role, type Role } from "@/lib/api";
 import { useReturn } from "@/lib/useReturn";
 import * as srv from "./adapter";
 import * as dr from "./drafts";
-import { choiceOf, planSays, BLOCKING, carry, changedSince, isEmpty, madeUnder, newerChart, recordingOf, reworded, saidSince, type ExamLine, type Own, type Rx, type Findings, type Item, type Note } from "./model";
+import { choiceOf, planSays, BLOCKING, carry, changedSince, isEmpty, madeUnder, newerChart, onlyNormal, recordingOf, reworded, saidSince, type ExamLine, type Own, type Rx, type Findings, type Item, type Note } from "./model";
 import { readinessOf, reviewInputs, snapshotOf, RECHECK, lateralCodes, type Req, type ServerProblem } from "./readiness";
 
 export type Gen = { status: "idle" | "processing" | "failed"; error?: string; retryable?: boolean };
@@ -466,6 +466,19 @@ export function useEncounter(id: string) {
     const ds = [...decRef.current.filter((x) => x.item_id !== r.id), { item_id: r.id, decision: "correct" as const, fingerprint: it.fingerprint, scope: scopeOf(noteRef.current, r.id) }];
     decRef.current = ds; setDecisions(ds); touch(); void saveNow();
   };
+  // Dictated findings into the exam. When all that is left of the question only says "normal" (model.onlyNormal), this press is the answer to it as well; an
+  // abnormal finding or a word nobody understood is asked about again. The answer goes to what the server still asks, and only if that is what stood on the card.
+  const takeLines = async (r: ReviewRow, change: (n: Note) => Note) => {
+    if (!editable || signing.current || !noteRef.current) return;
+    const next = change(noteRef.current), want = JSON.stringify(dr.contentOf(next, []));
+    mutate(() => next);
+    if (!r.rest?.length || !onlyNormal(next, r.rest)) return flush();
+    if (!await saveNow() || !alive.current || signing.current || JSON.stringify(dr.contentOf(noteRef.current!, [])) !== want) return;
+    const it = reviewRef.current?.items.find((i) => i.item_id === r.id);
+    if (!it || it.lines?.length || !it.rest?.length || !it.rest.every((q) => r.rest!.includes(q)) || !it.actions.includes("confirm")) return;
+    const ds = [...decRef.current.filter((x) => x.item_id !== r.id), { item_id: r.id, decision: "confirm" as const, fingerprint: it.fingerprint, scope: scopeOf(noteRef.current, r.id) }];
+    decRef.current = ds; setDecisions(ds); touch(); void saveNow();
+  };
   const restore = (field: string) => { if (field in baseline) setField(field, String(baseline[field] ?? "")); };
 
   // ---- signing -------------------------------------------------------------------------------------------------------------------------
@@ -575,7 +588,7 @@ export function useEncounter(id: string) {
 
   const addAmendment = async (text: string) => { await srv.amend(id, text); await load(false); };
   return { me, provider, enc, loadError, open, secs, transcript, setText, onCommit, setListening, tm, note, baseline, edits, gen, sign, fulfil, setFulfil,
-    rescued, setRescued, next, editable, setField, upd, structure, addWords, addError, adding, canAdd, saidMore: !!since, justAdded: seq === addedAt, take, doSign, reloadLatest, load, refreshChart, addAmendment,
+    rescued, setRescued, next, editable, setField, upd, structure, addWords, addError, adding, canAdd, saidMore: !!since, justAdded: seq === addedAt, take, takeLines, doSign, reloadLatest, load, refreshChart, addAmendment,
     rows, softItems, noAssessment, openCount, dirty, decide, undecide, restore, flush, checking, inSync,
     mode, status, savedAt, syncError, conflict, review, staleSource, notice, setNotice, saveNow, retrySave, saveAndExit, overwriteServer, loadServerVersion, mineVsTheirs, setSign,
     readiness, recheckAtSign, finalizeBasis, setExternal, leaveOut, changed, fromRecording, corrections, setHold, made, addDiagnosis, restoreDiagnoses, baseBilling, serverProblems, fromHistory };
