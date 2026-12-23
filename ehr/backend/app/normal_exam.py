@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 from functools import lru_cache
 
-from . import agreement, coverage as cov, exam_details as ed, scribe_review as sr
+from . import agreement, coverage as cov, exam_details as ed, redness, scribe_review as sr
 from .ambient.lexicon import ANY_MED, SYMPTOM_RE
 
 I = re.I
@@ -622,7 +622,7 @@ def _elsewhere(st: Statement, all_: list[Statement], text: str, spans, pieces) -
             for name, held, fams in _rows(words, place, p.scope or WHOLE):
                 if not place and name in LOOSE and name not in COMPLAINT | {"hemorrhage", "neovascularization", "hole"} and begun:
                     hits.append((_RET if RETINA.search(words) else p.scope or WHOLE, held))
-                elif name not in COMPLAINT or place or name in ("injection", "red eye") and sr.RED_EYE.search(words) or begun and not judged and name in ("lesion", "swelling") and not SYMPTOM.search(words) and not re.search(r"\b(?:the|this|that|it)\W+(?:lesion|swelling|mass|nodule)", words, I):
+                elif name not in COMPLAINT or place or name in ("injection", "red eye") and redness.without(words) != words or begun and not judged and name in ("lesion", "swelling") and not SYMPTOM.search(words) and not re.search(r"\b(?:the|this|that|it)\W+(?:lesion|swelling|mass|nodule)", words, I):
                     hits.append((tuple(f for f in fams if f in place) or ((*fams, *place) if name not in LOOSE else p.scope or WHOLE), None if name in DIAGNOSES or judged else held))
             about = tuple(dict.fromkeys(f for fams, _ in hits for f in fams)) or tuple(place) or tuple(dict.fromkeys(f for _, rx, _, fs in ROWS if rx.search(p.text) for f in fs)) or (_RET if NO_DISEASE.search(p.text) else ())
             if prior and not judged and not hits and set(about) <= set(prior.families) and not p.scope and _value(p, prior.eyes):

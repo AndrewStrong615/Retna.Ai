@@ -19,7 +19,7 @@ import difflib
 import re
 from functools import lru_cache
 
-from . import returns, scribe_review as sr
+from . import redness, returns, scribe_review as sr
 from .ambient import lexicon as L
 
 CODE = "not_in_draft"
@@ -330,6 +330,16 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
         out[field] = [x for x in out.get(field, []) if (_two_visits(x[2], words) if field == "follow_up" else _apart(x[2], words) or field == "orders[referral]" and not _services(x[2]) & _services(words) and _services(x[2])
                        or field.startswith("orders") and _later(x[2]) != _later(words))] + [(missing, what, words)]
 
+    def treated(field, rx, sent):
+        """heard() for a treatment: one given today is asked about by its own sentence, whatever is said later about the next one."""
+        words, today, keep, joins = " ".join(sent.split()), coverage_more.given(sent, rx), [], True
+        for x in out.get(field, []):
+            stays, too = (True, True) if _apart(x[2], words) else coverage_more.beside(x[2], words, rx)
+            keep, joins = keep + [x] * stays, joins and too
+        have = coverage_more.on_the_note(rx, sent, orders, " ; ".join(typed)) if today else rx.search(filed["orders"])
+        known = " ; ".join(m for m in flagged if not (today and m.startswith('order "'))) if today else asked      # a question about the next one is not about this one
+        out[field] = keep + [(not have and not rx.search(known), "a procedure", words)] * joins
+
     def refused(field, clause):
         out[field] = [x for x in out.get(field, []) if _apart(x[2], clause)]      # "not in the left eye" leaves the right eye's alone
 
@@ -423,18 +433,22 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
             heard("orders[referral]", (not have or bool(eye)) and "referral" not in asked, f"a referral {eye}".strip(), f"{sent} {after}" if next_too else sent)
         # --- procedures, done today or planned
         for k, clause in enumerate(live):
-            c = sr.RED_EYE.sub(" ", clause)
-            if REFUSED.search(clause):                    # "that's fine, we won't inject today" takes the earlier plan back
+            c = redness.without(clause)
+            no = REFUSED.search(coverage_more.smooth(clause, main))
+            if no:                                        # "that's fine, we won't inject today" takes the earlier plan back
                 for n, rx in L.PROC_RE:
-                    if rx.search(c):
-                        refused(f"procedures[{n}]", clause)
-            if PAST.search(clause) or REFUSED.search(clause) or L.RED_EYE.search(clause) \
+                    if rx.search(c):                      # ... but not one that was given
+                        field = f"procedures[{n}]"
+                        stays = [x for x in out.get(field, []) if not coverage_more.takes_back(clause, x[2], rx)]
+                        refused(field, clause)
+                        out[field] += [x for x in stays if x not in out[field]]
+            if coverage_more.past(clause) or no \
                     or not (L.COMPLETED.search(main) or L.PLANNED.search(main) or GO_AHEAD.search(main) or re.search(r"\b(now|today)\b", main, I)):
                 continue
             for n, rx in L.PROC_RE:
                 said = [m for m in rx.finditer(c) if (not taught(live, k, clause.find(m.group(0))) or GO_AHEAD.search(sent)) and not re.match(r"\s*scars?\b", c[m.end():], I)]
                 if said and not (n == "punctal plugs" and "punctal" not in c.lower()):
-                    heard(f"procedures[{n}]", not rx.search(filed["orders"]) and not rx.search(asked), "a procedure", sent)
+                    treated(f"procedures[{n}]", rx, sent)
                     break
         # --- the return visit
         when = sr.intervals(main) or SOON.search(main) or returns.next_day_return(main, dt.date(2000, 1, 1))        # "in 24 hours"
@@ -476,4 +490,5 @@ def unfiled(result, transcript: str, *, medications=None, orders=None, billing=N
     rx = {f"findings[{n}]": r for n, r in LESION_RX}
     exam = re.compile("|".join([rf"(?i:{said_findings.PART})", r"(?i:\b(?:macular|corneal|retina))", *(f"(?i:{r.pattern})" for _, r in LESION_RX)]))
     words = [q for q in unheld if q not in asked and not any(q in m and (rx[f].search(q) if f in rx else f.startswith("findings[") or not exam.search(q)) for _, f, m in items)]
-    return items + ([said_findings.ask(words)] if words else [])
+    items += [said_findings.ask(words)] if words else []
+    return items + coverage_more.injections(text, findings, filed, orders, asked, items)

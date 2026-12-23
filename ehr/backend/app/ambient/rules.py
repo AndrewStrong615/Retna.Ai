@@ -11,6 +11,7 @@ points to, spoken corrections of an earlier sentence, a "no" answering a questio
 import re
 from dataclasses import dataclass, field as dfield
 
+from .. import redness
 from . import lexicon as L
 from . import safety as S
 
@@ -490,8 +491,6 @@ def _orders_procedures(text, sa, sb, out):
         out.append(RawFact("order", sa, sb, sent, field=m.group(1).lower(), value=sent.strip(" ."), eye=eye,
                            temporality="hypothetical" if hypo else "planned"))
         hit = True
-    if L.RED_EYE.search(sent):
-        return hit
     hit = _procedures(text, sa, sb, out) or hit
     return hit
 
@@ -514,10 +513,11 @@ def _procedures(text, sa, sb, out):
     sent_eye = L.one_eye(text[sa:sb])
     last = None
     hit = False
+    plain = redness.without(text[sa:sb])             # "conjunctiva 3 plus injection", "red and injected": a red eye, not a procedure
     for ca, cb in S.clauses(text, sa, sb):
         ctx = S.clause_context(text, ca, cb)
         clause = text[ca:cb]
-        name = _proc_name(clause)
+        name = _proc_name(redness.without(plain[ca - sa:cb - sa]))
         eye = L.one_eye(clause) or (loose_eye(clause) if name is None else None)
         if name is None:
             # "..., but not the left eye" / "... and the left eye last month": the same procedure for another eye,
@@ -536,6 +536,8 @@ def _procedures(text, sa, sb, out):
             reason = None                       # "today" carried over from the sentence's other procedure clause
         if eye is None and len({e for *_, e in L.eyes_in(text[sa:sb])} - {"OU"}) <= 1:
             eye = sent_eye                     # one eye named in the sentence: it applies to every clause
+        if name == "intravitreal injection" and redness.beside(text[sa:sb]) and len({e for *_, e in L.eyes_in(clause)}) > 1:
+            eye = None                         # "Eylea OD given today with 1 plus injection OS": one eye is treated, the other is red. A person says which
         cat = "ocular_history" if temporality == "historical" else "procedure"
         drug = L.ANTI_VEGF.search(clause) or (L.ANTI_VEGF.search(text[sa:sb]) if name == "intravitreal injection" else None)
         value = name + (f" ({drug.group(0)})" if drug and name == "intravitreal injection" else "")
@@ -615,7 +617,7 @@ def extract(speaker: str, text: str) -> Extraction:
             if L.IOP.search(before) and not L.IOP.search(sent[cm.end():]):
                 ctx_struct = "__iop__"
             after = sent[cm.end():]
-            if speaker == "physician" and _proc_name(before) and not _proc_name(after):
+            if speaker == "physician" and _proc_name(redness.without(before)) and not _proc_name(redness.without(after)):
                 # "I injected the left eye today, sorry, the right eye": the procedure stays (from the words before the
                 # marker) with what the correction changed; it is kept for review, never billed on a corrected eye
                 _corrected_procedure(text, sa, sa + cm.start(), after, out, note)
