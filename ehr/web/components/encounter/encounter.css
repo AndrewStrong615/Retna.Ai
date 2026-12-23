@@ -482,6 +482,7 @@
 .ws .xlines { list-style: none; margin: 6px 0 4px; padding: 0; }
 .ws .xlines li { display: grid; grid-template-columns: minmax(92px, 34%) minmax(0, 1fr); gap: 1px 8px; padding: 5px 0; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.35; }
 .ws .xlines li:first-child { border-top: 0; } .ws .xlines .where { color: var(--ink2); } .ws .xlines .what { overflow-wrap: anywhere; font-weight: 550; }
+.ws .xlines .said { display: block; font-weight: 400; }
 .ws .xlines .eyes { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .ws :is(.margin, .paper) .xlines .eyes button { border-radius: 999px; min-height: 30px; padding: 2px 12px; font-size: 12px; background: #fff; border: 1px solid var(--amber-line); color: var(--ink); }
 .ws :is(.margin, .paper) .xlines .eyes button[aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }

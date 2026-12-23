@@ -29,8 +29,8 @@ export function carry(transcript: string, made: string, now: string): string {
   return now.trim() ? now.trimEnd() + "\n" + more : more;
 }
 export type Item = { kind: string; field: string | null; message: string; code?: string | null; lines?: ExamLine[]; rest?: string[] };
-/** One finding the server understood in dictated words (backend/app/said_findings.lines), word for word as it would be filed. eye null: the physician picks one of `eyes`. */
-export type ExamLine = { structure: string; eye: "OD" | "OS" | "OU" | null; eyes?: ("OD" | "OS")[]; words: string };
+/** One finding the server understood in dictated words (backend/app/said_findings.lines), word for word as it would be filed. eye null: the physician picks one of `eyes` (said: its sentence, when that names an eye). */
+export type ExamLine = { structure: string; eye: "OD" | "OS" | "OU" | null; eyes?: ("OD" | "OS")[]; words: string; said?: string };
 export type Alert = { id: string; severity: string; message: string; source: string };
 export type Findings = Record<string, string | null>;
 export type Note = {
@@ -105,6 +105,8 @@ export const BLOCKING = ["uncertain", "contradiction", "unsupported", "lateralit
 // says they belong, unchanged and visible for editing; the server then reviews the result like any other edit. A lost finding is
 // not copied (the words may hold a spoken correction): the physician writes it.
 export const NOT_IN_DRAFT = "not_in_draft";
+/** The eyes that can be picked for a line now. */
+export const canPick = (l: ExamLine) => l.structure === "eom" ? [] : l.eyes?.length === 2 ? ["OD", "OS", "OU"] : l.eyes ?? [];
 /** One press on that question files the lines it shows, each into its own EMPTY field. eyes[i] = the eye picked for a line that came without one; no eye, not filed. */
 export function fileLines(n: Note, lines: ExamLine[], eyes: (string | undefined)[]): Note {
   const put: Findings = {};

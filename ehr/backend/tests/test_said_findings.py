@@ -364,13 +364,70 @@ def test_what_is_not_offered(text, never):
     assert not [x for x in offered(text)[0] if never in x[2] and not x[1].startswith("?")], offered(text)
 
 
+# from the review: speech runs two eyes into one sentence
+@pytest.mark.parametrize("said, eye, never", [
+    ("right eye, conjunctiva quiet, cornea clear, lens 2 plus nuclear sclerosis, then left eye, conjunctiva injected, cornea ulcer, lens clear", "OD", ("injected", "ulcer")),
+    ("Right eye, nerve pink, macula flat, periphery attached, then the left eye, nerve pink, macula flat, periphery horseshoe tear at 2 o'clock", "OD", ("tear",)),
+    ("right eye, cornea clear, lens 2 plus NS, macula edema left eye, cornea scar, lens 1 plus NS, macula flat", "OS", ("edema",)),
+    ("right eye, cornea clear, lens 2 plus NS, macula edema left eye, cornea scar, lens 1 plus NS, macula flat", "OD", ("scar", "1 plus")),
+    ("OD, cornea clear, macular flat, OS the same but with macular drusen", "OD", ("drusen",)),
+    ("Right eye, macula flat, periphery attached, and now the left eye, macula off, periphery detachment superotemporal", "OD", ("detachment", "off")),
+    ("right eye, cornea clear, macula flat, okay lefty, cornea scar, macula edema", "OD", ("scar", "edema")),
+    ("anterior chamber deep and quiet, right eye trace flare, left lens clear, right eye lens PC IOL, left", "OD", ("PC IOL",)),
+    ("Right, cornea scar, macula edema left eye, cornea clear, macula flat", "OS", ("edema",)),
+])
+def test_the_eye_changes_in_the_middle_of_a_sentence(said, eye, never):
+    text = said + ". Assessment, disease. Plan, observe."
+    d, filed = filled(text)
+    assert not [k for k, v in filed.items() if k.endswith(eye.lower()) and any(w in v for w in never)], filed
+    got, rest = offered(text)
+    assert not [x for x in got if x[1] in (eye, "OU") and any(w in x[2] for w in never)], got
+
+
+@pytest.mark.parametrize("text", [
+    "Macular right eye cysts, assessment, DME. That should be left eye. Plan, eylea.", "Macular right eye edema. Assessment, DME. Sorry, I meant the left eye.",
+    "Macular right eye edema. Assessment, DME. No, not right, left.", "Lens's 3 plus NS right eye. Assessment, cataract. No, 2 plus.", "Optic nerve's 0.8 right eye. Assessment, glaucoma. That cup should be 0.6.",
+    "Macular drusen right eye. Lens clear both eyes. The drusen are on the left actually.", "Macular drusen right eye. Assessment, AMD. I got the eyes reversed.",
+    "Chamber's 2 plus cell right eye. Now quiet.", "Macular edema right eye. Dry today.", "Corneal ulcer right eye. Healed now.",
+    "macular right eye flat. The swelling has been there for three weeks.", "cornea's clear right eye. It has been cloudy for two weeks.",
+    "Macular right eye drusen. Seen on OCT.", "Macular right eye drusen. According to the referral."])
+def test_what_is_said_later_takes_the_line_back(text):
+    assert not filled(text)[1] or "lens_od" in filled(text)[1], filled(text)[1]
+    assert not [x for x in offered(text)[0] if x[0] != "lens" or "3" in x[2]], offered(text)
+
+
+def test_the_place_stays_in_the_words():
+    assert offered("superior disc hemorrhage left eye, assessment, glaucoma, plan, latanoprost")[0] <= {("optic_nerve", "OS", "superior disc hemorrhage"), ("optic_nerve", "?OD/OS", "superior disc hemorrhage")}
+    assert "Inferior" in str(filled("Inferior nerve notch left eye.")[1])
+
+
+@pytest.mark.parametrize("text, words", [
+    ("Slit lamp assessment, cornea's scarred right eye, lens 2 plus NS both eyes. Assessment, scar.", "scarred"),
+    ("posterior segment assessment, macular hole right eye, periphery flat, assessment, hole", "macular hole right eye"),
+    ("vision 20/20 both eyes, cornea's clear both eyes, macular flat both eyes. Assessment, healthy.", "clear"),
+])
+def test_nothing_of_the_exam_is_silent(text, words):
+    d, filed = filled(text)
+    assert words in str(filed) + str(said_findings.lost(text, d.findings))
+
+
+def test_words_nobody_filed_stay_asked_when_their_field_was_filled_with_others():
+    text = "Cornea right eye shows a strange swirl. Corneal scar right eye. Assessment: scar."
+    d, _ = filled(text)
+    d.findings.cornea_od = "Corneal scar"
+    assert "Cornea right eye shows a strange swirl" in str(said_findings.lost(text, d.findings))
+
+
 def test_an_unplaced_finding_is_quoted_beside_the_lines():
     got, rest = offered("Macular right eye intermediate drusen. Optic nerve, 0.3 pink and shark both eyes.")
     assert got == {("macula", "OD", "intermediate drusen")} and rest == ["Optic nerve, 0.3 pink and shark both eyes"]
 
 
 def test_a_full_field_is_never_offered():
-    assert offered("Pterygium nasal.", conjunctiva_od="white")[0] == {("conjunctiva", "?OS", "Pterygium nasal")}
+    # one eye taken: the other alone is not offered for words without an eye, they were most likely about the first
+    assert offered("Pterygium nasal.", conjunctiva_od="white") == (set(), ["Pterygium nasal"])
+    assert offered("Lens's right eye 2 plus nuclear sclerosis. Posterior capsule hazy.")[0] == {("lens", "OD", "2 plus nuclear sclerosis")}
+    assert offered("Antireure chamber deep and quiet both eyes.", anterior_chamber_od="1+ cell")[0] == {("anterior_chamber", "?OS", "deep and quiet")}
     assert offered("Pterygium nasal.", conjunctiva_od="white", conjunctiva_os="white")[0] == set()
     assert not [x for x in offered("Macular right eye intermediate drusen.", macula_od="flat")[0]]
 

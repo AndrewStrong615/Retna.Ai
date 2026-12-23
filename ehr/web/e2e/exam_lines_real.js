@@ -71,8 +71,10 @@ async function apiLogin(seeded) {
       await row('conjunctiva').getByRole('button', { name: 'Right' }).click(); await row('conjunctiva').getByRole('button', { name: 'Left' }).click();
       check(+(await file.innerText()).match(/Put (\d+)/)[1] === n0 + 1 && await row('conjunctiva').locator('[aria-pressed=true]').innerText() === 'Left', 'one eye at a time, and the button counts the line');
       check(await file.evaluate((b) => b === document.querySelector('[data-testid=review-item][data-open=true] .acts button')), 'the button that files is the first one');
+      check((await card.locator('.acts button').allInnerTexts()).at(-1).startsWith('Leave it out'), '"Leave it out" is the last one');
       check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'nothing runs off the page');
       await shot('before');
+      check(/both eyes/.test(await row('anterior_chamber').innerText()), 'where the eye is asked although one was said, the sentence stands there');
       // ---- 3. one press
       await file.click(); await page.waitForFunction(() => document.querySelector('#f-macula_od')?.value); await steady();
       check(await val('macula_od') === 'intermediate drusen, no fluid' && await val('conjunctiva_os') === 'Pterygium nasal', 'one press filed the lines as shown');
@@ -82,12 +84,14 @@ async function apiLogin(seeded) {
       // typed meanwhile: never overwritten, and that eye is not offered any more
       await page.locator('#exam-all').click(); await field('anterior_chamber_od').fill('1+ cell'); await field('anterior_chamber_od').blur();
       await page.waitForFunction(() => { const b = [...document.querySelectorAll('li[data-structure=anterior_chamber] button')]; return b.length === 1 && b[0].textContent === 'Left' && !b[0].disabled; });
+      check(await file.isDisabled() && /Choose the eye/.test(await file.innerText()), 'with nothing picked there is nothing to press');
       check(true, 'an eye that was typed in is not offered any more');
       await row('anterior_chamber').getByRole('button', { name: 'Left' }).click(); await file.click(); await page.waitForFunction(() => document.querySelector('#f-anterior_chamber_os')?.value); await steady();
       check(await val('anterior_chamber_od') === '1+ cell' && await val('anterior_chamber_os') === 'deep and quiet', 'the other eye was filed, the typed one stands');
       // ---- 4. the rest by hand
-      await page.locator('#exam-all').click(); await card.getByTestId('edit-item').click(); await page.waitForFunction(() => /^f-.*_o[ds]$/.test(document.activeElement?.id ?? ''));
+      await page.locator('#exam-all').click(); await card.getByTestId('edit-item').click(); await page.waitForTimeout(100);
       check(await page.locator('#exam-all').getAttribute('aria-pressed') === 'true' && await field('optic_nerve_od').count() === 1, '"Write it yourself" opens the whole exam');
+      check(await page.evaluate(() => !/^f-/.test(document.activeElement?.id ?? '')), 'the cursor stands in no field while the eye is not known');
       for (const e of ['od', 'os']) { await field('optic_nerve_' + e).fill('0.3, pink and sharp'); await field('optic_nerve_' + e).blur(); }
       await steady().catch(() => {}); await shot('after');
       if (await card.count()) await card.getByTestId('confirm-item').click();
