@@ -15,6 +15,8 @@ from uuid import UUID
 
 import psycopg
 from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg import sql
 from psycopg.types.json import Jsonb
@@ -91,6 +93,21 @@ def _unusable(request, exc):
                                    "invisible character); nothing was saved"}, status_code=422)
 
 
+@app.exception_handler(UnicodeEncodeError)
+def _no_text(_request, exc):
+    """Half a character (a lone surrogate): neither the database nor a password hash can hold it. Any other encoding error is a bug of ours."""
+    if not logsafe.unusable(exc):
+        raise exc
+    return JSONResponse({"detail": "a value in this request holds a character that cannot be used; nothing was saved"}, status_code=422)
+
+
+@app.exception_handler(RequestValidationError)
+def _invalid(request, exc):
+    """As FastAPI answers, but on the sign-in routes without what was sent: that is a password or a code."""
+    hide = {"input", "ctx"} if request.url.path.startswith("/auth/") else set()
+    return JSONResponse({"detail": jsonable_encoder([{k: v for k, v in e.items() if k not in hide} for e in exc.errors()])}, status_code=422)
+
+
 # ---------- auth ----------
 
 class Login(BaseModel):
@@ -99,7 +116,7 @@ class Login(BaseModel):
 
 
 class Code(BaseModel):
-    code: str = Field(pattern=r"^\d{6}$")
+    code: str = Field(pattern=r"^[0-9]{6}$")   # not \d: it takes the digits of every script
 
 
 LOCKED = "too many sign-in attempts; try again later"
@@ -149,8 +166,10 @@ def mfa_enroll(claims=Depends(auth.pending_user)):
     """First login only: create a TOTP secret. Refused once MFA is on, so a stolen
     password alone can never replace the authenticator."""
     with db.scoped(claims["clinic"], claims["sub"]) as conn:
-        u = conn.execute("SELECT email, mfa_enabled FROM users WHERE user_id = %s",
+        u = conn.execute("SELECT email, mfa_enabled, password_hash FROM users WHERE user_id = %s FOR NO KEY UPDATE",
                          (claims["sub"],)).fetchone()
+        if not auth.same_password(claims, u):   # reset or changed since the password was typed
+            raise HTTPException(401, "invalid or expired token")
         if u["mfa_enabled"]:
             raise HTTPException(409, "MFA already enrolled")
         secret = auth.new_totp_secret()
@@ -166,14 +185,19 @@ def mfa_verify(body: Code, request: Request, response: Response, claims=Depends(
     instant, and no session exists unless the whole check committed. The refresh token goes into an HttpOnly cookie;
     only its hash is stored."""
     ip = auth.client_ip(request)
+    with _db_required("password check"), db.scoped(claims["clinic"], claims["sub"]) as conn:
+        u = conn.execute("SELECT password_hash FROM users WHERE user_id = %s", (claims["sub"],)).fetchone()
+    if not auth.same_password(claims, u):   # reset since the password was typed: not counted, or it could lock the owner out
+        raise HTTPException(401, "invalid or expired token")
     attempt = _gate("totp", ip, user={"user_id": claims["sub"], "clinic_id": claims["clinic"]})
     reason = None
     # One transaction: read the secret, claim the step, switch MFA on, finish the attempt as 'ok'. It commits before
     # the token is issued; if any of it fails, all of it rolls back (the step stays unclaimed, the attempt 'pending').
     with _db_required("code check"), db.scoped(claims["clinic"], claims["sub"]) as conn:
-        u = conn.execute("SELECT user_id, clinic_id, role, mfa_secret, mfa_enabled FROM users "
-                         "WHERE user_id = %s", (claims["sub"],)).fetchone()
-        step = auth.totp_step(u and u["mfa_secret"], body.code)
+        # locked: a reset of this account waits for the session it must end, or is seen here
+        u = conn.execute("SELECT user_id, clinic_id, role, mfa_secret, mfa_enabled, password_hash FROM users "
+                         "WHERE user_id = %s FOR NO KEY UPDATE", (claims["sub"],)).fetchone()
+        step = auth.totp_step(u and auth.same_password(claims, u) and u["mfa_secret"], body.code)
         if step is None:
             reason = "wrong_code"
         elif not conn.execute("SELECT totp_claim(%s) AS ok", (step,)).fetchone()["ok"]:
@@ -181,11 +205,7 @@ def mfa_verify(body: Code, request: Request, response: Response, claims=Depends(
         else:
             if not u["mfa_enabled"]:
                 conn.execute("UPDATE users SET mfa_enabled = true WHERE user_id = %s", (claims["sub"],))
-            raw, digest = auth.new_refresh_token()
-            s = conn.execute(
-                "SELECT * FROM session_create(%s, make_interval(mins => %s), make_interval(hours => %s), %s, %s)",
-                (digest, config.SESSION_IDLE_MINUTES, config.SESSION_ABSOLUTE_HOURS,
-                 _device(request), ip)).fetchone()
+            raw, s = _open_session(conn, request, ip)
             if s["session_id"] is None:   # disabled since the password step: roll back; the attempt stays a failure
                 raise HTTPException(401, "wrong code")
             conn.execute("SELECT auth_finish(%s, true, NULL)", (attempt,))
@@ -194,6 +214,18 @@ def mfa_verify(body: Code, request: Request, response: Response, claims=Depends(
         if reason == "replay":
             log.warning("auth: replayed TOTP code refused, user=%s ip=%s", claims["sub"], ip)
         raise HTTPException(401, "wrong code")   # same words for a wrong and a reused code
+    return _signed_in(request, response, u, raw, s)
+
+
+def _open_session(conn, request, ip):
+    """(refresh token for the cookie, the new session of this transaction's user)."""
+    raw, digest = auth.new_refresh_token()
+    return raw, conn.execute(
+        "SELECT * FROM session_create(%s, make_interval(mins => %s), make_interval(hours => %s), %s, %s)",
+        (digest, config.SESSION_IDLE_MINUTES, config.SESSION_ABSOLUTE_HOURS, _device(request), ip)).fetchone()
+
+
+def _signed_in(request, response, u, raw, s):
     auth.set_refresh_cookie(response, raw, s["absolute_expires_at"], request)   # also drops older refresh cookies
     return {"access_token": auth.issue(u, "access", s["session_id"], s["absolute_expires_at"]), "token_type": "bearer",
             "session_expires_at": s["absolute_expires_at"]}
@@ -278,8 +310,8 @@ def logout(request: Request, response: Response):
         return {"signed_out": True}
     try:
         with _db_required("logout"), db.connect() as conn:
-            for h in [auth.token_hash(v) for v in jar.values()] or [None]:   # every session these cookies name
-                conn.execute("SELECT session_logout(%s, %s, %s)", (h, sid, sub))
+            for h in [*(auth.token_hash(v) for v in jar.values()), None]:   # every session these cookies name, and the access token's own:
+                conn.execute("SELECT session_logout(%s, %s, %s)", (h, sid, sub))   # another tab may have signed somebody else in since
     except HTTPException as exc:   # 503: say the server could not end it, but still drop the cookies here
         return _ended(request, exc.status_code, exc.detail, exc.headers)
     auth.clear_refresh_cookie(response, request)
@@ -319,46 +351,6 @@ def revoke_session(session_id: UUID, request: Request, response: Response, user=
     if str(session_id) == user["sid"]:
         auth.clear_refresh_cookie(response, request)
     return {"revoked": str(session_id)}
-
-
-class Disable(BaseModel):
-    disabled: bool
-
-
-@app.post("/users/{user_id}/disabled", dependencies=[Depends(auth.require_role("admin"))])
-def set_disabled(user_id: UUID, body: Disable, conn=conn_for):
-    """Disable (or re-enable) a user of the admin's own clinic. Disabling ends every session of that user at once
-    (migration 011 trigger); a disabled user cannot sign in or refresh. An admin cannot disable themselves."""
-    if not conn.execute("SELECT auth_set_disabled(%s, %s) AS ok", (user_id, body.disabled)).fetchone()["ok"]:
-        raise HTTPException(404, "no such user")
-    return {"user_id": str(user_id), "disabled": body.disabled}
-
-
-class SetRole(BaseModel):
-    role: str
-
-
-@app.post("/users/{user_id}/role", dependencies=[Depends(auth.require_role("admin"))])
-def set_role(user_id: UUID, body: SetRole, conn=conn_for):
-    """Change the role of a user of the admin's own clinic (not their own). The change is audited and ends every
-    session of that user at once (migration 012 trigger): they sign in again and get the new role's access only then.
-    Another clinic's user answers 404, like an unknown one."""
-    r = conn.execute("SELECT auth_set_role(%s, %s) AS r", (user_id, body.role)).fetchone()["r"]
-    if r == "bad_role":
-        raise HTTPException(422, "unknown role")
-    if r == "not_allowed":
-        raise HTTPException(403, "an admin cannot change their own role")
-    if r == "no_user":
-        raise HTTPException(404, "no such user")
-    return {"user_id": str(user_id), "role": body.role, "changed": r == "ok"}
-
-
-@app.post("/users/{user_id}/unlock", dependencies=[Depends(auth.require_role("admin"))])
-def unlock_user(user_id: UUID, conn=conn_for):
-    """Lift a user's sign-in locks early (both stages; audited). Only users of the admin's own clinic."""
-    if not conn.execute("SELECT auth_unlock(%s) AS ok", (user_id,)).fetchone()["ok"]:
-        raise HTTPException(404, "no such user")
-    return {"unlocked": str(user_id)}
 
 
 @app.get("/status")
@@ -2354,4 +2346,5 @@ from . import additions  # noqa: E402,F401   # Words said after the note was mad
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
 from . import payments  # noqa: E402,F401   # What patients owe and paid (migration 023)
+from . import staff  # noqa: E402,F401   # Staff accounts, one-time codes, own password (migration 042): /users, /auth/setup, /auth/password, /auth/confirm
 from . import ambient_ehr  # noqa: E402,F401   # Ambient sessions (migration 016): /ambient/v1/*, 404 unless AMBIENT_ENABLED=1
