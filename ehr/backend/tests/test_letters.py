@@ -224,13 +224,15 @@ CORRECTIONS = {"ask": [
     "Eye exam normal, no need to write to Kim.", "Follow-up with Shah, not Lee.", "Eye care is now with Kim.", "The assessment is not final.", "Assessment is wrong, will rewrite tomorrow.",
     "The OCT was from another patient.", "Eye exam above was dictated by mistake.", "Take HIV out of the assessment.", "Keep the glaucoma diagnosis between us.",
     "Her husband must not find out about the vision loss.", "Kim no longer follows her glaucoma.", "Not before the visual field is repeated.", "Assessment void.", "OS: stop.",
+    "Primary open-angle glaucoma in both eyes, severe stage.", "Has a new primary.", "New primary.", "Has no primary.", "No cc primary.", "No cc.", "Drop the cc.", "Should not be cc.",
+    "The correction is not done.", "Not primary.", "Has a new primary, White.",
 ], "refuse": [
     "No letter to PCP, the patient declined.", "Don't send a letter to Dr. Kim.", "No letter to PCP needed.", "No letter to PCP.", "Cancel the letter to PCP.", "Do not send the letter to PCP.",
     "Stop the letter to PCP.", "No letter to PCP please.", "Please cancel the letter to her primary care doctor.", "Don't send the letter to PCP.",
 ], "nothing": [
     "The pressure was 40, not 14.", "No injection was given.", "OS not OD.", "Epiretinal membrane OS is mild.", "Timolol OS twice a day, not once.", "Glaucoma OD is severe, not moderate.",
-    "Timolol is twice a day, not once.", "IOP was 18 OD and 21 OS.", "Primary open-angle glaucoma in both eyes, severe stage.", "The cataract is in the right eye.", "No injection was given.",
-    "Cupping is 0.7, not 0.5.", "Right eye pressure was 18, not 28.", "No retinal detachment in the left eye.", "Injection was in the left eye, not the right.",
+    "Timolol is twice a day, not once.", "IOP was 18 OD and 21 OS.", "The cataract is in the right eye.", "No injection was given.", "Cupping is 0.7, not 0.5.",
+    "Right eye pressure was 18, not 28.", "No retinal detachment in the left eye.", "Injection was in the left eye, not the right.",
 ]}
 
 
@@ -676,6 +678,12 @@ def test_a_correction_nobody_understood_holds_the_letter_and_the_front_desk_asks
     for text in ("She now agrees to the letter to PCP.", "PCP should get it after all.", "Dr. Kim should have a copy too."):         # after all were taken back: nothing asked for is lost
         eid, *_ = visit(c, h, CATARACT, patient=LEE)
         assert amend("No letter to PCP, the patient declined.") == 201 and titles() == [] and amend(text) == 201 and len(titles()) == 1 and titles()[0].startswith(ASK), text
+
+    eid, *_ = visit(c, h, plan("letter to Dr. Bob Lee"), patient=LEE)                                                # another Dr. Lee than the one on file
+    assert amend("No letter to Dr. Bob Lee.") == 201 and titles() == [] and amend("Letter to Dr. Lee after all.") == 201 and titles() and all(x.startswith(ASK) for x in titles())
+    for text in ("LETTER TO NP NOT NEEDED.", "LETTER TO PA CANCELLED.", "Letter to NP Jones Cancelled."):
+        eid, *_ = visit(c, h, plan("letter to PCP and letter to her nurse practitioner"), patient=LEE)
+        assert amend(text) == 201 and all(x.startswith(ASK) for x in titles()), text
 
     # whom it is for, how many, when, whether: all of it is asked, for every letter of the visit
     for text in ("No letter to Dr. Anne Lee.", "No letter to Dr. Bob Lee.", "No letter to her endocrinologist.", "Not Lee but Shah.", "Cancel both letters.", "Only the letter to PCP.", "Neither PCP nor Dr. Kim should get a letter.",

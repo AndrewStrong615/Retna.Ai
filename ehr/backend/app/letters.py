@@ -328,13 +328,13 @@ _ASK = "Ask the physician first: "
 # In a correction nobody sees a line to take off, and seven reviews broke every list of ways to say "do not send it" ("Kim does not need the OCT", "The assessment is not final"). So a correction leaves
 # the letters alone only if every word of it is one of these: a pressure, an eye, a finding. Two exact wordings are understood when they are the whole correction: "Letter to PCP too." and
 # "No letter to PCP.". Everything else holds the letters of the visit until the physician was asked: a needless question is cheap. Never add a word here that can be said of a letter or a person.
-_SMALL_WORDS = set("""the a an and in of on is was were are had has not no than with but should read be instead less more new old given done performed once twice three four times day at
+_SMALL_WORDS = set("""the a an and in of on is was were are not no than with but should read be less more given done performed once twice three four times day at
     right left both open clear normal abnormal deep""".split())
 _EYE_WORDS = set("""mild moderate severe trace minimal stage grade early late dense small large eye eyes od os ou bilateral upper lower central superior inferior nasal temporal anterior posterior
-    vision visual acuity va corrected uncorrected correction cc sc iop pressure pressures mmhg pupil pupils round reactive apd field fields angle angles narrow
+    vision visual acuity va corrected uncorrected iop pressure pressures mmhg pupil pupils round reactive apd field fields angle angles narrow
     lid lids lashes conjunctiva cornea corneal chamber cell cells flare iris lens vitreous optic nerve nerves disc discs cup cupping ratio macula macular retina retinal fundus vessels periphery
     quiet flat pink sharp intact attached dry wet white red pale swollen
-    cataract cataracts nuclear cortical subcapsular sclerosis pseudophakia pseudophakic aphakic iol implant glaucoma ocular hypertension primary suspect amd armd degeneration geographic atrophy drusen
+    cataract cataracts nuclear cortical subcapsular sclerosis pseudophakia pseudophakic aphakic iol implant glaucoma ocular hypertension suspect amd armd degeneration geographic atrophy drusen
     diabetic retinopathy nonproliferative proliferative npdr pdr edema dme hemorrhage hemorrhages exudate exudates fluid subretinal intraretinal membrane epiretinal hole tear detachment occlusion vein artery
     branch uveitis iritis keratitis conjunctivitis blepharitis ulcer abrasion edge pterygium guttae guttata
     injection injections laser drop drops tablet mg percent daily bedtime nightly morning evening
@@ -375,8 +375,8 @@ def note_corrected(conn, encounter_id, text: str = "") -> None:
     does = _correction(said[0]) if len(said) == 1 else "hold" if any(map(_correction, said)) else None
     some = _addressed(conn, pid, read(text)[0] if does == "ask" else [_who(_NOT_THIS.fullmatch(said[0])["to"])] if does == "refuse" else [])
     back = [r for r in waiting if any(same(r, a) for a in some)] if does == "refuse" else []
-    if does == "refuse" and len(back) != 1 or any(close(r, a) for r in live for a in some) or \
-            any(a["named"] and a["name"] == a["named"] and not any(same(r, a) for r in live) for a in some):      # a name nobody knows: "letter to Dr. Kim cancelled"
+    if does == "refuse" and len(back) != 1 or any(close(r, a) for r in rows for a in some) or \
+            any((a["named"] and a["name"] == a["named"] or re.match(r"(?:np|pa|nurse practitioner) ", a["key"])) and not any(same(r, a) for r in rows) for a in some):      # a name nobody knows: "letter to Dr. Kim cancelled"
         does = "hold"
     doubt, back, new = (text[:400], [], []) if does == "hold" else (None, back, some if does == "ask" else [])
     every = _addressed(conn, pid, read(text)[0]) if does else []
