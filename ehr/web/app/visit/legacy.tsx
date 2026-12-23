@@ -11,6 +11,8 @@ import { afterLostAnswer, LOST, lostAnswer, signedText } from "@/lib/encounter/a
 import * as dr from "@/lib/encounter/drafts";
 import { api, DEMO, errText, go, leaveTo, link, qs, role, type Role } from "@/lib/api";
 import { useDictation } from "@/lib/useDictation";
+import { Heard } from "@/components/Heard";
+import { chartOf } from "@/lib/speech/open";
 import { hasBrowserSpeech, useBrowserSpeech } from "@/lib/useBrowserSpeech";
 import { useReturn } from "@/lib/useReturn";
 import { useWave } from "@/lib/useWave";
@@ -270,7 +272,10 @@ export default function Visit() {
 
   // Pressed while dictating: stop, let the last words arrive, then make the note (when they cannot arrive, the page says so and the physician decides).
   const [finishing, setFinishing] = useState(false);
-  useEffect(() => { if (!finishing || dict.pending) return; setFinishing(false); if (dict.status !== "error") void processNote(); }, [finishing, dict.pending, dict.status, transcript]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => whisper.tell(chartOf(enc?.context)), [enc?.context]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // Words that are in no note yet and still need a decision (a passage without words, a name that may be a drug): first answered, then the note is made.
+  const from = note && transcript.startsWith(made) ? made.length : 0, unclear = !recordingOf(note) && whisper.asks(transcript, from).length > 0, tx = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (!finishing || dict.pending) return; setFinishing(false); if (dict.status !== "error" && !unclear) void processNote(); }, [finishing, dict.pending, dict.status, transcript]);   // eslint-disable-line react-hooks/exhaustive-deps
   const makeNote = () => {
     const n = note && base.current ? dr.diffContent(dr.contentOf(note as any, []), dr.contentOf(base.current as any, [])).length : 0;
     if (n && !confirm(`This makes a new draft and replaces your ${n} correction${n > 1 ? "s" : ""}. Go on?`)) return;
@@ -546,16 +551,17 @@ export default function Visit() {
                 {listening && <><span className="dot" aria-label="recording" /><canvas ref={wave} className="wave" width={160} height={40} /></>}
                 <span className="timer" style={{ fontSize: 16 }}>{mmss(recSecs)}</span>
                 <span style={{ flex: 1 }} />
-                <button className="big" onClick={makeNote} disabled={!transcript.trim() || !!busy || finishing || !!recordingOf(note)}>{note ? "Re-structure" : "Done: structure note"}</button>
+                <button className="big" onClick={makeNote} disabled={!transcript.trim() || !!busy || finishing || unclear || !!recordingOf(note)} title={unclear ? "First answer the questions under the text" : undefined}>{note ? "Re-structure" : "Done: structure note"}</button>
               </div>
               <p className="muted">{useBrowser ? "Demo: your browser's speech recognition (Chrome sends audio to Google; demo patients only)." : "Speech is transcribed on this device; only de-identified text goes to the structuring service."}</p>
               {dict.status === "error" && <p className="bad" role="alert">Dictation stopped: {dict.error || "microphone not available"}. Press the button to try again, or type below.</p>}
-              {dict.status === "loading" && <p className="muted">First use downloads the speech model (~80 MB), then it is cached. Keep talking; audio is kept while it loads.</p>}
+              {dict.status === "loading" && <p className="muted">The first time on this device the speech model is loaded (~80 MB), then it is kept. Keep talking; audio is kept while it loads.</p>}
               {recordingOf(note) && <p className="muted">This note was made from the recorded conversation. Correct it and add to it in the note itself.</p>}
-              <textarea readOnly={!!recordingOf(note)} value={transcript} onChange={(e) => { if (!listening) tm.current.manual++; setTranscript(e.target.value); }} aria-label="Dictation"
+              <textarea ref={tx} readOnly={!!recordingOf(note)} value={transcript} onChange={(e) => { if (!listening) tm.current.manual++; setTranscript(e.target.value); }} aria-label="Dictation"
                 placeholder="Speak naturally, e.g. Lids OU normal. Lens OS 2+ NS. Macula OD drusen. Assessment: cataract OS. Plan: continue latanoprost OU qHS, return 6 months." />
               {more && !busy && <div className="alert warn" role="status" data-testid="more">{changedSince(transcript, made) ? <><b>The dictation was changed after this note was made{reworded(transcript, made) ? ":" : "."}</b>{reworded(transcript, made) && ` “${reworded(transcript, made)}”`}</> : <><b>Not in this note yet:</b> “{more}”</>} {recordingOf(note) ? "This note was made from the recorded conversation: write into it what belongs there, then" : "Press Re-structure to make the note again, or"} <button className="link" onClick={() => setTranscript(made)} data-testid="more-out">{changedSince(transcript, made) ? "keep the note as it is" : "leave these words out"}</button></div>}
               {dict.partial && <p className="partial">{dict.partial}</p>}
+              {!recordingOf(note) && <Heard dict={whisper} text={transcript} from={from} setText={setTranscript} box={() => tx.current} off={!!busy} />}
               {busy && <p className="muted">{busy}</p>}
               {prov && !note && (
                 <div className="alert" aria-live="polite">

@@ -1,0 +1,109 @@
+// Real-stack check, on both visit screens: what the page does with dictated words it is not sure of (components/Heard.tsx). The speech model is replaced by a worker
+// that answers when the test says so; what it really hears is tested in speech_real.js, when a passage counts as lost in speech_unit.mjs.
+//  1. speech without words: a mark in the text and a question; no note is made before it is answered (also when "make the note" was pressed while speaking);
+//  2. a misheard drug that is on this patient's chart is written, with what was heard and a way back; 3. any other one is asked about, never written;
+//  4. an engine that dies keeps the words that were already on the screen and marks the place; 5. typed words are not touched.
+// Synthetic patient only. Run: NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1|0 E2E_REBUILD=1 E2E_SCRIPTS=speech_questions_real.js bash e2e/real_stack.sh
+const { chromium } = require('playwright');
+const crypto = require('crypto');
+const { execFileSync } = require('child_process');
+const { freshCode } = require('./totp');
+const { visitScreen } = require('./visit');
+const WEB = process.env.E2E_WEB || 'http://localhost:3000', OWNER = process.env.E2E_OWNER_URL || 'postgresql://postgres:postgres@localhost/ehr_e2e', SHOTS = process.env.E2E_SHOTS || '/tmp/shots-real';
+const PASSWORD = 'demo-password-1234', secrets = {}, users = {};
+const EARS = () => {
+  window.__posts = []; window.__mics = [];
+  const real = navigator.mediaDevices?.getUserMedia.bind(navigator.mediaDevices);
+  if (real) navigator.mediaDevices.getUserMedia = async (c) => { const s = await real(c); window.__mics.push(s); return s; };
+  window.__micOn = () => window.__mics.some((s) => s.getTracks().some((t) => t.readyState === 'live'));
+  window.Worker = class {
+    constructor() { window.__ears = this; }
+    postMessage(m) { if (m.audio) window.__posts.push({ id: m.id, prompt: m.prompt, secs: m.audio.length / 16000 }); }
+    terminate() { this.gone = true; }
+  };
+  window.__ready = () => window.__ears.onmessage({ data: { type: 'ready' } });
+  window.__hear = (id, text, lost) => window.__ears.onmessage({ data: { type: 'text', id, text, lost } });
+};
+const lit = (s) => `'${String(s).replace(/'/g, "''")}'`;
+function own(seeded) {   // a fresh copy of a seeded account with a known TOTP secret (as encounter_readiness_real.js)
+  if (!users[seeded]) {
+    const email = `sq-${crypto.randomBytes(3).toString('hex')}-${seeded}`;
+    const secret = Array.from(crypto.randomBytes(16), (b) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[b % 32]).join('');
+    execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `INSERT INTO users (clinic_id, email, full_name, role, password_hash, mfa_secret, mfa_enabled)
+      SELECT clinic_id, ${lit(email)}, full_name, role, password_hash, ${lit(secret)}, true FROM users WHERE email = ${lit(seeded)}`]);
+    users[seeded] = email; secrets[email] = secret;
+  }
+  return users[seeded];
+}
+const check = (ok, msg) => { if (!ok) throw new Error('FAILED: ' + msg); console.log('ok  ' + msg); };
+async function api(path, { method, body, token } = {}) {
+  const r = await fetch(WEB + '/api' + path, { method: method || (body ? 'POST' : 'GET'), headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const text = await r.text(); if (!r.ok) throw new Error(`${path} -> ${r.status} ${text}`);
+  return text ? JSON.parse(text) : null;
+}
+async function apiLogin(seeded) {
+  const email = own(seeded);
+  const r = await api('/auth/login', { body: { email, password: PASSWORD } });
+  return (await api('/auth/mfa/verify', { body: { code: await freshCode(secrets[email]) }, token: r.pending_token })).access_token;
+}
+
+
+(async () => {
+  const desk = await apiLogin('frontdesk@demo.example'), prov = await apiLogin('provider@demo.example'), PROV = own('provider@demo.example');
+  const p = await api('/patients?confirm_new=true', { token: desk, body: { first_name: 'Quentin', last_name: 'Quest' + crypto.randomBytes(3).toString('hex'), dob: '1949-11-20' } });
+  await api(`/patients/${p.patient_id}/medications`, { token: prov, body: { name: 'latanoprost 0.005%', sig: 'at bedtime', eye: 'OU' } });
+  const E = (await api('/encounters', { token: prov, body: { patient_id: p.patient_id } })).encounter_id, drafts = async () => (await api(`/encounters/${E}`, { token: prov })).notes.filter((n) => n.kind === 'ai_draft');
+  const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 1000 }, permissions: ['microphone'] })).newPage(), errs = [];
+  page.on('pageerror', (e) => errs.push(e.message)); page.on('dialog', (d) => d.accept());
+  try {
+    await page.addInitScript(EARS);
+    await page.goto(WEB + '/'); await page.fill('input[autocomplete=username]', PROV); await page.fill('input[type=password]', PASSWORD); await page.click('button:has-text("Continue")');
+    await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[PROV])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
+    await page.goto(`${WEB}/visit?id=${E}`); const isNew = await visitScreen(page) === 'workspace';
+    const box = page.locator(isNew ? '#tx' : 'textarea[aria-label="Dictation"]'), mic = page.locator(isNew ? '[data-testid=dict-toggle]' : 'button.big').first();
+    const make = page.locator(isNew ? '[data-testid=structure]' : 'button.big:has-text("structure")').first(), ask = page.getByTestId('heard-missing'), name = page.getByTestId('heard-name'), wrote = page.getByTestId('heard-wrote');
+    // a microphone whose sound the test decides
+    await page.evaluate(() => { const Real = window.AudioContext; window.AudioContext = class extends Real { constructor(...a) { super(...a); } createScriptProcessor() { const n = { connect() {}, disconnect() {} }; window.__node = n; return n; } createMediaStreamSource() { return { connect() {} }; } get sampleRate() { return 16000; } };
+      window.__sound = (secs, level) => { for (let i = 0; i < secs * 10; i++) window.__node.onaudioprocess({ inputBuffer: { getChannelData: () => Float32Array.from({ length: 1600 }, (_, k) => (i % 5 < 4 ? level : 0) * Math.sin(k * 0.3)) } }); }; });
+    const posts = () => page.evaluate(() => window.__posts), speak = async () => { await page.evaluate(() => { window.__node = null; }); await mic.click(); await page.waitForFunction(() => window.__node?.onaudioprocess); await page.evaluate(() => window.__ready()); };
+    // the page may ask twice for the same sound: a preview that missed something is heard again
+    const answer = async (text, lost) => { for (let had = 0, n; (n = (await posts()).length) > had; had = n) { await page.evaluate(([i, t, l]) => window.__hear(i, t, l), [(await posts()).at(-1).id, text, lost]); await page.waitForTimeout(150); } };
+
+    // ---- 1. a passage without words
+    await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await mic.click(); await page.waitForFunction(() => window.__posts.length);
+    check(/latanoprost\.$/.test((await posts()).at(-1).prompt), 'the model is told the names on this patient\'s chart');
+    await answer('Lens clear both eyes. Return in one year.', [{ at: 21, from: 1, to: 2.8 }]); await ask.waitFor();
+    check(/^Lens clear both eyes\. \[words missing \d\d:\d\d:\d\d\] Return in one year\.$/.test(await box.inputValue()), 'the text says where words are missing: ' + await box.inputValue());
+    check(await make.isDisabled(), 'no note is made of it before the question is answered');
+    check(await ask.locator('button').first().innerText() === 'Play', 'the passage can be listened to'); await ask.locator('button').first().click();
+    await ask.locator('button:has-text("Type them")').click(); await page.keyboard.type('Macula flat both eyes.');
+    check(await box.inputValue() === 'Lens clear both eyes. Macula flat both eyes. Return in one year.' && await ask.count() === 0 && await make.isEnabled(), 'typed in its place: answered');
+
+    // ---- 2. and 3. names
+    await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await mic.click(); await page.waitForTimeout(200); await answer('Continue Latin operas at bedtime. Start dorzol three times a day.', []); await wrote.waitFor();
+    check(/Continue latanoprost at bedtime\. Start dorzol three/.test(await box.inputValue()) && /heard .Latin operas/.test(await wrote.innerText()), 'the drug on the chart is written, and what was heard is shown');
+    check(await name.count() === 1 && /Start\s+.dorzol.\s+three times a day/.test(await name.innerText()) && await name.locator('button:has-text("dorzolamide")').count() === 1 && await name.locator('button:has-text("Durezol")').count() === 1, 'a name that may be two drugs is asked about: ' + await name.innerText());
+    check(await make.isDisabled(), 'first the question, then the note');
+    await wrote.locator('button').click(); check(/Continue Latin operas at bedtime/.test(await box.inputValue()) && await wrote.count() === 0 && await name.count() === 1, '"Put back" puts back what was heard, and does not ask again');
+    await page.screenshot({ path: `${SHOTS}/speech_questions_${isNew ? 'new' : 'old'}.png` }).catch(() => {});
+    await name.locator('button:has-text("dorzolamide")').click(); check(/Start dorzolamide three times a day/.test(await box.inputValue()) && await name.count() === 0 && await make.isEnabled(), 'one press writes it');
+
+    // ---- 1b. "make the note" pressed while speaking: a question that comes with the last words stops it
+    await box.fill('Lens clear both eyes. Macula flat both eyes. Assessment: healthy eyes. Plan: return in one year.'); await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await page.waitForTimeout(400); await make.click(); await page.waitForTimeout(200);
+    await answer('Pressure is fine.', [{ at: 17, from: 1.5, to: 3 }]); await ask.waitFor(); await page.waitForTimeout(800);
+    check((await drafts()).length === 0 && await make.isDisabled(), 'pressed while speaking: no note is made of words with a gap');
+    await ask.locator('button:has-text("Nothing missing")').click(); check(!/missing/.test(await box.inputValue()), 'nothing was missing: the mark is gone');
+    await make.click(); for (let i = 0; i < 40 && !(await drafts()).length; i++) await page.waitForTimeout(250);
+    check((await drafts()).length === 1 && !/words missing/.test((await drafts())[0].transcript), 'then the note is made');
+
+    // ---- 4. after the note: only the new words are asked about; an engine that dies keeps what was on the screen
+    await page.waitForTimeout(1200); await speak(); await page.evaluate(() => { window.__sound(2, 0.2); window.__sound(0.5, 0); }); await page.waitForTimeout(900); const shown = (await posts()).at(-1).id;
+    await page.evaluate((id) => window.__hear(id, 'Also add timolol'), shown); await page.locator('.partial').waitFor(); await page.evaluate(() => window.__ears.onmessage({ data: { type: 'error', message: 'boom' } }));
+    await ask.waitFor(); check(/Also add timolol \[words missing/.test(await box.inputValue()), 'the engine dies: the words on the screen are kept, and the place is marked');
+    check(await page.locator(isNew ? '[data-testid=review-sign]' : 'button:has-text("Review & Sign")').first().isDisabled(), 'and nothing is signed over it');
+    await ask.locator('button:has-text("Nothing missing")').click(); check(await ask.count() === 0, 'answered');
+    check(!errs.length, 'no page error ' + errs.join('; '));
+  } catch (e) { await page.screenshot({ path: SHOTS + '/speech_questions_fail.png' }).catch(() => {}); console.log((await box0(page)).slice(0, 1500)); throw e; } finally { await browser.close(); }
+})().catch((e) => { console.error(e.message); process.exit(1); });
+async function box0(page) { return page.locator('[data-testid=dictation], main').first().innerText().catch(() => ''); }

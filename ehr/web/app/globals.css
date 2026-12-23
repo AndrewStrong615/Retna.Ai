@@ -380,3 +380,7 @@ html[data-covered]::before { content: attr(data-covered); position: fixed; inset
   .side a, .side .find { min-height: 0; padding: 4px 10px; margin: 0; justify-content: center; font-size: 12px; }
   .side .who, .side .whoacts { flex-direction: row; padding: 0; margin: 0; gap: 0; align-items: stretch; } .side .whoacts a, .side .who button { min-height: 0; padding: 4px 10px; font-size: 12px; display: flex; align-items: center; justify-content: center; }
 }
+/* Questions about dictated words (components/Heard.tsx): one quiet row each under the text */
+.heard { list-style: none; margin: 8px 0 0; padding: 0; font-size: 13.5px; } .heard li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; margin-top: 4px; border-radius: 10px; color: var(--muted); }
+.heard li > span { flex: 1 1 200px; } .heard li.ask { background: #fffbf0; border: 1px solid #f3e2b0; color: var(--ink); } .heard button { min-height: 34px; padding: 0 12px; font-size: 13px; }
+@media (pointer: coarse) { .heard button { min-height: 44px; } }

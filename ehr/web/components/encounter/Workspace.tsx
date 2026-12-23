@@ -75,7 +75,7 @@ function Inner({ id }: { id: string }) {
   useEffect(() => w.setHold(finishing), [finishing]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!finishing || dict.pending) return;
-    setFinishing(false); if (dict.status !== "error") void w.structure();
+    setFinishing(false); if (dict.status !== "error" && !dict.asks(w.transcript, w.note && w.transcript.startsWith(w.made) ? w.made.length : 0).length) void w.structure();   // a question about the words themselves comes first
   }, [finishing, dict.pending, dict.status, w.structure]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Unsaved work is never dropped silently: every way off the page asks first (lib/keys.ts), also while a signature is on its way.
