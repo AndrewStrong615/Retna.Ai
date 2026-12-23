@@ -461,3 +461,8 @@
 @media (max-width: 899px) { .ws .paper { padding: 18px 16px 150px; } .ws .actions { bottom: calc(var(--navh) + 10px + env(safe-area-inset-bottom, 0px)); } }
 @media (max-width: 620px) { .ws .ctx.wide { grid-template-columns: 1fr; } .ws .eyecard { padding: 10px; } .ws .eyes { gap: 8px; } }
 @media (pointer: coarse) { .ws .quiet button.link, .ws .ctx summary { min-height: 44px; } .ws .quiet > a, .ws .ctx .rest > :is(a, span) { line-height: 44px; } .ws .dict.compact .dctl button { min-height: 44px; } }
+
+/* Words said after the note was made and added to it: a quiet mark where each one landed. */
+.ws .newtag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--teal-tint); color: var(--teal); font: 600 10.5px/16px var(--sans); vertical-align: middle; }
+.ws table.exam td:has(.newtag) { position: relative; } .ws table.exam .newtag { position: absolute; right: 6px; top: 9px; } .ws table.exam td:has(.newtag) textarea.line { padding-right: 46px; }
+.ws .review .came { margin: 5px 0 9px; font-size: 13px; overflow-wrap: anywhere; }

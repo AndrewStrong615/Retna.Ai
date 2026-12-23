@@ -1006,6 +1006,37 @@ def _not_closed(e):
         raise HTTPException(409, "encounter already signed")
 
 
+# The three steps /process and /add-words (additions.py) share.
+def scribe_input(conn, e) -> dict:
+    """What the technician recorded, for the scribe and the review."""
+    audit.read(conn, "patients", [e], "patient_id")   # name/DOB read to mask them
+    f = conn.execute("SELECT va_sc_od, va_sc_os, va_cc_od, va_cc_os, iop_od, iop_os FROM clinical_findings "
+                     "WHERE encounter_id = %s", (e["encounter_id"],)).fetchone() or {}
+    baseline = {k: v for k, v in f.items() if v is not None}
+    if e["chief_complaint"]:
+        baseline["chief_complaint"] = deid.mask(e["chief_complaint"], e["first_name"], e["last_name"], e["dob"])
+    return baseline
+
+
+def run_scribe(masked: str, baseline: dict) -> scribe.ScribeResult:
+    try:
+        return scribe.structure(masked, baseline)
+    except scribe.ScribeError as exc:   # no fallback to simulated output: say what failed, keep the dictation
+        raise HTTPException(503 if exc.retryable else 502, {"scribe_error": exc.kind, "message": f"{exc} Your dictation is kept on screen; nothing was saved.",
+                                                            "retryable": exc.retryable})
+
+
+def draft_out(conn, e, result: scribe.ScribeResult, masked: str, ms: int) -> dict:
+    """The stored content of an AI draft: the reviewed result with its coding problems, alerts and origin."""
+    problems = scribe.check(result.billing, e["date_of_service"]) + treatments_mod.billed_twice(result.billing.procedures)
+    lists = chart_lists(conn, e["patient_id"], active_only=True)
+    return {**result.model_dump(), "problems": problems, "alerts": said_risks.alerts(lists, masked, [m.model_dump() for m in result.medications]),
+            "total_charges": scribe.total_charges(result.billing, e["date_of_service"]),
+            "drugs_heard": treatments_mod.heard(masked), "drug_quotes": treatments_mod.drug_quotes(masked),
+            "model": scribe.label(), "served_by": result._served_by, "simulated": scribe.simulated(),
+            "prompt_version": scribe.PROMPT_VERSION, "structuring_ms": ms}
+
+
 @app.post("/encounters/{encounter_id}/process")
 def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user=Depends(auth.require_role("provider")),
             conn=conn_for):
@@ -1014,29 +1045,13 @@ def process(encounter_id: UUID, body: Dictation, provisional: bool = False, user
     provisional, and nothing is stored, so it can never be signed. Otherwise it is stored as a note version with the
     original dictation; no clinical field changes until /sign."""
     e = _own_open_encounter(conn, encounter_id, user, lock=False)   # no lock across the (slow) AI call: see below
-    audit.read(conn, "patients", [e], "patient_id")   # name/DOB read to mask them
-    f = conn.execute("SELECT va_sc_od, va_sc_os, va_cc_od, va_cc_os, iop_od, iop_os FROM clinical_findings "
-                     "WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
     masked = deid.mask(body.transcript, e["first_name"], e["last_name"], e["dob"])
-    baseline = {k: v for k, v in f.items() if v is not None}
-    if e["chief_complaint"]:
-        baseline["chief_complaint"] = deid.mask(e["chief_complaint"], e["first_name"], e["last_name"], e["dob"])
+    baseline = scribe_input(conn, e)
     t0 = time.perf_counter()
-    try:
-        result = scribe.structure(masked, baseline)
-    except scribe.ScribeError as exc:   # no fallback to simulated output: say what failed, keep the dictation
-        raise HTTPException(503 if exc.retryable else 502, {"scribe_error": exc.kind, "message": f"{exc} Your dictation is kept on screen; nothing was saved.",
-                                                            "retryable": exc.retryable})
+    result = run_scribe(masked, baseline)
     ms = round((time.perf_counter() - t0) * 1000)
     result.review = scribe.review(result, masked, baseline)
-    problems = scribe.check(result.billing, e["date_of_service"]) + treatments_mod.billed_twice(result.billing.procedures)
-    lists = chart_lists(conn, e["patient_id"], active_only=True)
-    alerts = said_risks.alerts(lists, masked, [m.model_dump() for m in result.medications])
-    meta = {"model": scribe.label(), "served_by": result._served_by, "simulated": scribe.simulated(),
-            "prompt_version": scribe.PROMPT_VERSION, "structuring_ms": ms}
-    out = {**result.model_dump(), "problems": problems, "alerts": alerts,
-           "total_charges": scribe.total_charges(result.billing, e["date_of_service"]),
-           "drugs_heard": treatments_mod.heard(masked), "drug_quotes": treatments_mod.drug_quotes(masked), **meta}
+    out = draft_out(conn, e, result, masked, ms)
     if provisional:
         return {"sent_to_llm": masked, "baseline": baseline, "provisional": True, "draft_version": None, **out}
     # Only now, for the short write, take the encounter lock (same order as sign and physician-draft saves) and look
@@ -2284,6 +2299,7 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
 from . import imaging  # noqa: E402,F401
 from . import treatment_routes  # noqa: E402,F401   # Injections and lasers given, per eye (migration 038)
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
+from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
 from . import payments  # noqa: E402,F401   # What patients owe and paid (migration 023)
 from . import ambient_ehr  # noqa: E402,F401   # Ambient sessions (migration 016): /ambient/v1/*, 404 unless AMBIENT_ENABLED=1

@@ -117,7 +117,7 @@ export function reviewInputs(note: Note | null, inSync: boolean, review: ServerR
 
 export type ReadinessInput = {
   note: Note | null; provider: boolean; open: boolean;
-  generating: boolean; checking: boolean; conflict: boolean; stale: boolean; submitting: boolean;
+  generating: boolean; adding?: boolean; checking: boolean; conflict: boolean; stale: boolean; submitting: boolean;
   saveBlocked: string | null;                               // e.g. "Saving your latest edit…" (server-draft mode only)
   openReview: { id: string; message: string; field: string | null; kind: string }[];   // review items still open
   assessmentMissing: boolean;
@@ -136,7 +136,7 @@ export function readinessOf(i: ReadinessInput): Readiness {
   for (const r of i.external ?? []) add(r);
   if (!i.provider) state("Only the provider can sign.");
   else if (!i.note) state("Dictate, then press “Make the note”.");
-  else if (i.generating) state("A draft is being made.");
+  else if (i.generating) state(i.adding ? "Your words are being added to the note." : "A draft is being made.");
   else if (i.stale) state("A newer draft exists. Load it first.");
   else if (i.conflict) state("A newer saved version exists. Choose which to keep.");
   else if (i.checking) state("Checking your latest edit with the server…");

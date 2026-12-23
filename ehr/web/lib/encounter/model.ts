@@ -24,6 +24,7 @@ export function carry(transcript: string, made: string, now: string): string {
   const more = saidSince(transcript, made), flat = (s: string) => ` ${s.replace(/\s+/g, " ").trim()} `;
   if (!more || flat(now).includes(flat(transcript))) return now;
   if (flat(now) === flat(made)) return transcript;   // the same dictation: nothing to replace
+  if (now.trim() && flat(transcript).startsWith(flat(now))) return transcript;   // the server's words and then more (added words whose answer got lost)
   if (!now.trim() && changedSince(transcript, made)) return "";
   return now.trim() ? now.trimEnd() + "\n" + more : more;
 }
@@ -37,6 +38,7 @@ export type Note = {
   medications: { name: string; eye: string; sig: string }[]; follow_up: string | null;
   billing: { visit_code: Code; procedures: Code[]; diagnostics: Code[]; icd10_codes: { code: string; description: string; eye: string }[]; ncci_flags: string[] };
   ambient?: { session_id: string };   // made from this recorded conversation
+  added?: Added | null;               // what the words added last brought into the note (backend/app/additions.py)
   treatments?: { code: string; eye: string; drug: string | null; lot?: string | null }[] | null; drugs_heard?: string[]; drug_quotes?: Quote[];   // which drug each procedure used (treatments.ts)
 };
 /** The recording a draft was made from ("" = dictated or typed). Its words may only come back through that recording, never through a new note made
@@ -46,6 +48,45 @@ export const recordingOf = (n?: { ambient?: { session_id?: string } } | null) =>
  *  them stay in the box and are asked about. Words of another recording never do: only what was added to them is the physician's own. */
 export const madeUnder = (made: string, was: Parameters<typeof recordingOf>[0], next: Parameters<typeof recordingOf>[0]) =>
   recordingOf(next) && !recordingOf(was) ? "" : made;
+
+// ---- Words added after the note was made ------------------------------------------------------------------------------
+// The server puts them into free places only. Where something else stands already it asks, and `choices` holds both values of that question.
+type ListName = "medications" | "orders" | "procedures" | "diagnostics" | "icd10_codes";
+export type Choice = { item: [string, string]; field?: string; list?: ListName; old: any; new: any; message: string; was: string; say: string; plan?: string; plan_new?: string | null };
+export type Added = { words: string; nothing: boolean; fields: string[]; lines: { list: ListName; say: string }[]; choices: Choice[] };
+export const ADDED_WORDS = "added_words";
+export const choiceOf = (n: Note, i: { kind: string; field: string | null; message: string }) =>
+  n.added?.choices.find((c) => c.item[0] === i.kind && c.item[1] === i.field && i.message.split(" | ").includes(c.message)) ?? null;   // message: another question about that line later on is not this one
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+const linesOf = (n: Note, l: ListName): any[] => (l === "medications" || l === "orders" ? n[l] : n.billing[l]);
+const withLines = (n: Note, l: ListName, v: any[]): Note => (l === "medications" || l === "orders" ? { ...n, [l]: v } : { ...n, billing: { ...n.billing, [l]: v } });
+/** The sentence of the plan that still says the old value, while it stands there ("" = none). */
+export const planSays = (n: Note, c: Choice) => (c.plan && n.findings.plan_text?.includes(c.plan) ? c.plan : "");
+/** The note with the new value in the place of the old one, also in the plan where a sentence says just that; null when there is nothing to replace (any more). */
+export function useNew(note: Note, c: Choice): Note | null {
+  const n = c.plan_new && planSays(note, c) ? { ...note, findings: { ...note.findings, plan_text: note.findings.plan_text!.replace(c.plan!, () => c.plan_new!) } } : note;
+  if (c.field === "follow_up") return n.follow_up === c.new ? null : { ...n, follow_up: c.new };
+  if (c.field) return n.findings[c.field] === c.new ? null : { ...n, findings: { ...n.findings, [c.field]: c.new } };
+  const at = c.list && c.old ? linesOf(n, c.list).findIndex((x) => same(x, c.old)) : -1;
+  return at < 0 ? null : withLines(n, c.list!, linesOf(n, c.list!).map((x, j) => (j === at ? c.new : x)));
+}
+/** What the note holds now where the question is about; "" = nothing there, null = the line it was about is gone or was changed. */
+export const nowSays = (n: Note, c: Choice): string | null => (c.field === "follow_up" ? n.follow_up ?? "" : c.field ? n.findings[c.field] ?? "" : c.old && !linesOf(n, c.list!).some((x) => same(x, c.old)) ? null : c.was);
+/** The words added last, as far as they still stand in the note as they came. */
+export const stillAdded = (n: Note, base: Findings): { fields: string[]; lines: string[] } => ({
+  fields: (n.added?.fields ?? []).filter((k) => (k === "follow_up" ? n.follow_up : n.findings[k]) && (k === "follow_up" || (k.endsWith("_text") ? n.findings[k]!.includes(base[k]?.split(/(?<=[.;])\s+/).at(-1) ?? "") : n.findings[k] === base[k]))),
+  lines: (n.added?.lines ?? []).filter((x) => linesOf(n, x.list).some((l) => sayLine(x.list, l) === x.say)).map((x) => x.say) });
+/** A line in the words of additions.LISTS (server): how an added line is found again. */
+export const sayLine = (l: ListName, x: any): string => { const eye = x.eye && x.eye !== "NA" ? ` (${x.eye})` : "";
+  return l === "medications" ? `${x.name} ${x.eye} ${x.sig}` : l === "orders" ? x.title + eye : l === "icd10_codes" ? `${x.code} ${x.description}${eye}` : `${x.description || x.code} ${[x.code, ...(l === "procedures" ? x.modifiers ?? [] : [])].join("-")}`; };
+/** The note with the new line beside the old one (lists only). */
+export const keepBoth = (n: Note, c: Choice): Note | null => (!c.list || linesOf(n, c.list).some((x) => same(x, c.new)) ? null : withLines(n, c.list, [...linesOf(n, c.list), c.new]));
+/** "Check the note: “…” has no place": those words at the end of the plan, as the physician said them. Words that may change something (stop the drops)
+ *  are not offered for it: in the plan they would change nothing. */
+export function intoPlan(n: Note, i: Item): Note | null {
+  const said = i.message.match(/^Check the note: “(.*)” has no place/)?.[1], plan = n.findings.plan_text?.trim() ?? "";
+  return !said || plan.includes(said) ? null : { ...n, findings: { ...n.findings, plan_text: plan ? plan.replace(/[.;]$/, "") + ". " + said : said } };
+}
 
 export const EXAM: [string, string, string][] = [
   ["lids", "Lids", "Anterior"], ["conjunctiva", "Conjunctiva", "Anterior"], ["cornea", "Cornea", "Anterior"],

@@ -44,6 +44,7 @@ POLICY = {
     ("GET", "/encounters/{encounter_id}"): CLIN,
     ("PUT", "/encounters/{encounter_id}/findings"): {"provider", "technician"},
     ("POST", "/encounters/{encounter_id}/process"): {"provider"},
+    ("POST", "/encounters/{encounter_id}/add-words"): {"provider"},        # tested in test_additions
     ("POST", "/encounters/{encounter_id}/check-meds"): {"provider"},
     ("POST", "/encounters/{encounter_id}/medication-list"): {"provider"},
     ("GET", "/encounters/{encounter_id}/physician-draft"): {"provider"},   # tested in test_physician_drafts
@@ -239,6 +240,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/treatments/{treatment_id}/remove"): {"reason": "entered in error"},
         ("PUT", "/encounters/{encounter_id}/findings"): {"iop_od": 12},
         ("POST", "/encounters/{encounter_id}/process"): {"transcript": "Lens OS clear."},
+        ("POST", "/encounters/{encounter_id}/add-words"): {"transcript": "Lens OS clear.", "draft_version": 1, "working_revision": 1},
         ("POST", "/encounters/{encounter_id}/check-meds"): {"medications": []},
         ("POST", "/encounters/{encounter_id}/medication-list"): {"medications": []},
         ("PUT", "/encounters/{encounter_id}/physician-draft"): {
