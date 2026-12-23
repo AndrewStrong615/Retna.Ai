@@ -24,6 +24,7 @@ permissions:
 concurrency:
   group: ehr-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
+env: { ONNXRUNTIME_NODE_INSTALL: skip }   # npm ci else downloads graphics-card libraries nobody uses (speech runs in the browser), and fails when that server does not answer
 jobs:
   changes:
     name: EHR changed?

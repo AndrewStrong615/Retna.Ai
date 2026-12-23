@@ -13,6 +13,7 @@ permissions:
   pages: write
   id-token: write
 concurrency: { group: pages, cancel-in-progress: true }
+env: { ONNXRUNTIME_NODE_INSTALL: skip }   # as in ehr-ci.yml
 jobs:
   deploy:
     runs-on: ubuntu-latest
