@@ -160,15 +160,15 @@ def ten(phone) -> str:
 
 def alike(a: dict, b: dict) -> tuple[int, str]:
     """How much speaks for these two being one person, and why, in words for the front desk; (0, "") = no reason to ask. a, b: key (first, last), dob, phone.
-    One thing in common is ordinary (a family shares a name and a phone, in a clinic of thousands someone shares the birthday), so two are needed."""
+    One thing in common is ordinary (a family shares a name and a phone, in a clinic of thousands someone shares the birthday), so two are needed. A name one letter
+    off with a birthday far off is not asked about: in a clinic of 10,000 that was every 50th new patient, and Mary Williams is not Mark Williams."""
     first, last = _name(a["key"][0], b["key"][0]), _name(a["key"][1], b["key"][1])
     swapped = min(_name(a["key"][0], b["key"][1]), _name(a["key"][1], b["key"][0]))
     if swapped > min(first, last):
         first = last = swapped
     day = 2 if a["dob"] == b["dob"] else 1 if b["dob"] in slips(a["dob"]) else 0
     phone = bool(ten(a["phone"]) and ten(a["phone"]) == ten(b["phone"]))
-    if not ((day == 2 and (first or last or phone)) or (day == 1 and ((first and last) or phone)) or (phone and first) or (first == last == 2)
-            or (first + last == 3 and typos("".join(a["key"]), "".join(b["key"]), 1) == 1)):      # one letter apart, whatever the birthday
+    if not ((day == 2 and (first or last or phone)) or (day == 1 and ((first and last) or phone)) or (phone and first) or (first == last == 2)):
         return 0, ""
     says = ["same name" if first == last == 2 else "nearly the same name" if first and last else "same first name" if first == 2 else "same last name" if last == 2 else "",
             "same birthday" if day == 2 else "birthday almost the same" if day else "", "same phone" if phone else ""]

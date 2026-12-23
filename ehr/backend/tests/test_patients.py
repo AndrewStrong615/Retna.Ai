@@ -92,7 +92,6 @@ def test_what_a_row_shows(env, h, grace):
     (dict(first_name="Okafor", last_name="Grace", dob="1960-01-22"), "same name, same birthday"),         # in the wrong boxes
     (dict(first_name="G", last_name="Okafor", dob="1960-01-22"), "same birthday"),
     (dict(first_name="GRACE ", last_name=" okafor", dob="1931-11-30"), "same name"),                      # the birthday is not even close
-    (dict(first_name="Grace", last_name="Okafr", dob="1931-11-30"), "nearly the same name"),
     (dict(first_name="Gracie", last_name="Okafor-Lee", dob="1960-01-22"), "nearly the same name, same birthday"),
     (dict(first_name="Xochitl", last_name="Zamora", dob="1960-01-22", phone="+1 (214) 555-0112"), "same birthday, same phone")])
 def test_a_near_match_is_asked_about(env, h, grace, b, why):
@@ -106,6 +105,7 @@ def test_a_near_match_is_asked_about(env, h, grace, b, why):
     dict(first_name="Samuel", last_name="Okafor", dob="1957-08-30", phone="214-555-0112"),     # the husband: same name, same phone
     dict(first_name="Ada", last_name="Lindqvist", dob="1960-01-22"),                           # only the birthday
     dict(first_name="Grace", last_name="Whitfield", dob="1949-02-11"),                         # only the first name
+    dict(first_name="Grace", last_name="Okafora", dob="1937-02-11"),                           # a like name, another birthday altogether
     dict(first_name="Peter", last_name="Okafor", dob="1991-12-05")])
 def test_one_thing_in_common_is_ordinary(env, h, grace, b):
     before = len(find(env, h, ""))
