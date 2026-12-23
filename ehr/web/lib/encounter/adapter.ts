@@ -8,6 +8,11 @@ import type { Note } from "./model";
 export const getEncounter = (id: string) => api(`/encounters/${id}`);
 export const getImaging = (patientId: string) => api(`/patients/${patientId}/imaging`);
 export const structure = (id: string, transcript: string) => api<Note>(`/encounters/${id}/process`, { body: { transcript } });
+// ICD-10 codes by words, or the best matches for the assessment (backend/app/diagnosis_search.py). Offers only: nothing is stored.
+export const diagnosisCodes = (q: string, assessment: string) => api<{ codes: Note["billing"]["icd10_codes"]; named: number }>("/diagnosis-codes", { body: { q: q.slice(0, 200), assessment: assessment.slice(0, 20000) } });
+type Service = { code: string; description: string };
+export type BillingCodes = { visit: Service[]; procedures: Service[]; tests: Service[] };
+export const billingCodes = () => api<BillingCodes>("/billing-codes");
 export const checkMeds = (id: string, medications: Note["medications"]) => api<any[]>(`/encounters/${id}/check-meds`, { body: { medications } });
 // What signing will do to the patient's medication list, and what only the physician can say (backend/app/med_list.py). Saves nothing.
 export type MedList = { shown: string[]; changes: { from: string | null; to: string }[]; questions: { med_id: string; label: string; eye: string; why: string }[];
