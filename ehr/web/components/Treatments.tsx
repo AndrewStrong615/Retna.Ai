@@ -94,7 +94,7 @@ export function TreatmentsBox({ pid, rows, onChange, provider }: { pid: string; 
   const send = async (path: string, body: object, then: () => void) => { setErr(""); setBusy(true); try { await api(path, { body }); then(); onChange(); } catch (x) { setErr(errText(x)); } setBusy(false); };
   const off = (t: Given) => { const reason = prompt(`Take "${what(t)}", ${EYE_WORDS[t.eye].toLowerCase()}, ${day(t.done_on)} off the list? It stays on file as a mistake. Why?`); if (reason) send(`/treatments/${t.treatment_id}/remove`, { reason }, () => {}); };
   return (
-    <div className="lists" data-testid="treatments"><datalist id={drugs}>{DRUGS.map((d) => <option key={d} value={d} />)}</datalist><datalist id={names}>{NAMES.map((d) => <option key={d} value={d} />)}</datalist>
+    <div className="lists" data-testid="treatments" aria-busy={busy}><datalist id={drugs}>{DRUGS.map((d) => <option key={d} value={d} />)}</datalist><datalist id={names}>{NAMES.map((d) => <option key={d} value={d} />)}</datalist>
       <div className="row between"><h3>Treatments</h3><button className="link" onClick={() => setAdd(add ? null : { name: "Intravitreal injection", eye: "" })}>{add ? "Cancel" : "Add an earlier one"}</button></div>
       {err && <p className="bad" role="alert">{err}</p>}
       {add && <div className="row" style={{ flexWrap: "wrap", marginBottom: 8 }}>

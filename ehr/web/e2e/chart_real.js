@@ -141,6 +141,13 @@ async function confirmAll(p) {
   check(/20\/40/.test(await t.locator('[data-testid=vision]').innerText()) && /20\/25/.test(await t.locator('[data-testid=vision]').innerText()) && /amended after signing/.test(await t.locator('body').innerText()), 'vision over time, with the amended visit marked');
   check(await t.locator('[data-testid=doctor-chart]').count() === 0 && /claim/.test(await t.locator('main').innerText()) && await t.locator('.lists').getByRole('button', { name: 'Add', exact: true }).count() === 3, 'the technician keeps the whole chart as it was, claims and buttons included');
 
+  // given today by the clinic's day, read on a computer whose clock is still on yesterday (another time zone): it must not vanish
+  await api(`/patients/${P}/treatments`, { token: tech, body: { name: 'Intravitreal injection', eye: 'OS', drug: 'aflibercept (Eylea)', done_on: (await api(`/patients/${P}`, { token: tech })).today } });
+  await api(`/patients/${P}`, { token: prov, method: 'PATCH', body: { phone: '+1 (312) 555-0100 ext. 4411' } });
+  await doc.clock.setFixedTime(new Date(Date.now() - 864e5));
+  await doc.goto(`${WEB}/patient?id=${P}`); await doc.locator('[data-testid=doctor-chart]').waitFor();
+  check(/Left eye: last injection today/.test(await doc.locator('[data-testid=ctx-treatments]').innerText()) && !/-\d+ days? ago/.test(await doc.locator('[data-testid=doctor-chart]').innerText()), "days are counted from the clinic's day, not this computer's: today's injection is there");
+  await doc.clock.setFixedTime(new Date());
   // ---- the physician's chart: the medical story first, nothing about claims, and nothing lost
   await doc.setViewportSize({ width: 1440, height: 900 });
   await doc.goto(`${WEB}/patient?id=${P}`); const chart = doc.locator('[data-testid=doctor-chart]'); await chart.waitFor();
@@ -150,9 +157,10 @@ async function confirmAll(p) {
   check(!/\b24\b/.test(os) && /17/.test(os) && !/17/.test(od) && /Measured/.test(await chart.locator('[data-testid=as-of]').innerText()), 'the numbers of the last measured visit, each with its own eye, and their date');
   await chart.locator('summary', { hasText: 'All numbers, 2 visits' }).click();
   const numbers = await chart.locator('[data-testid=numbers] tbody tr').evaluateAll((trs) => trs.map((r) => [...r.cells].map((c) => c.textContent)));
-  check(JSON.stringify(numbers.map((r) => r.slice(1)).sort()) === JSON.stringify([['–', '20/40', '24', '–', '–', '18'], ['–', '–', '–', '–', '20/25', '17']].sort()) && numbers.filter((r) => /\*/.test(r[0])).length === 1, 'every number of every visit under its eye, what was not measured left open, the amended visit marked');
+  check(JSON.stringify(numbers.map((r) => r.slice(1))) === JSON.stringify([['–', '–', '–', '–', '20/25', '17'], ['–', '20/40', '24', '–', '–', '18']]) && !/\*/.test(numbers[0][0]) && /\*/.test(numbers[1][0]), 'every number of every visit under its eye, what was not measured left open, the amended visit marked');
   const visits = await chart.locator('[data-testid=visits]').innerText(), signedVisits = (await api(`/patients/${P}`, { token: prov })).encounters.length;
-  check(await chart.locator('[data-testid=visits] .visit').count() === signedVisits && /Amended .*Pressure OD was 14, not 24\./.test(visits), 'one row per visit, with what was added to its note later');
+  check((await chart.locator('[data-testid=visits] .visit').allInnerTexts()).filter((x) => /^\S+ \d+\s+cataract OS/.test(x)).length === 5, 'every visit says its own assessment, also when it is the same as the one before');
+  check(await chart.locator('[data-testid=visits] .visit > a').count() === signedVisits && /Amended .*Pressure OD was 14, not 24\./.test(visits), 'one row per visit, with what was added to its note later');
   check(!/claim|payer|insurance/i.test(await chart.innerText()), 'no billing in the medical story');
   await doc.locator('[data-testid=fold-rest] > summary').click();
   check(/claim · Claim \$/.test(await doc.locator('[data-testid=fold-rest]').innerText()), 'and it is one press away');
@@ -162,10 +170,17 @@ async function confirmAll(p) {
   const shut = chart.getByRole('button', { name: 'Done editing allergies, medications and problems' });
   doc.once('dialog', (d) => d.dismiss()); await shut.click();
   check(await chart.locator('.lists input').first().inputValue() === 'late', 'an entry half typed is not thrown away without asking');
+  // a save that is slow and then fails: Done waits for it, and the error is seen
+  await doc.route('**/api/patients/*/allergies', async (r) => { await sleep(700); await r.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"not saved"}' }); });
+  await chart.locator('.lists button', { hasText: /^Save$/ }).click(); await shut.click();
+  await chart.locator('.lists .bad').filter({ hasNotText: /allerg/i }).first().waitFor(); check(await chart.locator('.lists input').first().inputValue() === 'late', 'a failed save is seen and the words are still there'); await doc.unroute('**/api/patients/*/allergies');
   doc.once('dialog', (d) => d.accept()); await shut.click(); await pencil.click();
+  await chart.getByRole('button', { name: 'Edit treatments' }).click(); await chart.locator('button', { hasText: 'Add an earlier one' }).click(); await chart.getByRole('button', { name: 'Done editing treatments' }).click();
+  check(await chart.getByRole('button', { name: 'Edit treatments' }).count() === 1, 'nothing typed: nothing asked');
   const cataract = doc.locator('.lists .item', { hasText: 'H25.12' }); doc.once('dialog', (d) => d.accept('cataract removed elsewhere'));
   await cataract.locator('button', { hasText: 'Resolved' }).click(); await doc.locator('.lists .item.struck', { hasText: 'cataract removed elsewhere' }).waitFor();
-  await shut.click(); check(!/removed elsewhere/.test(await chart.innerText()) && await chart.locator('summary', { hasText: /ended/ }).count() === 1, 'read again: what has ended is folded, not gone');
+  await shut.click(); check(!/removed elsewhere/.test(await chart.innerText()) && await chart.locator('summary', { hasText: /1 ended/ }).count() === 1 && /Stopped: .*brimonidine/.test(await chart.innerText()), 'read again: what has ended is folded, not gone, and a stopped drug keeps its name');
+  await doc.setViewportSize({ width: 390, height: 844 }); check(await doc.evaluate(() => document.documentElement.scrollWidth) <= 390, 'a phone shows the whole width'); await doc.setViewportSize({ width: 1440, height: 900 });
   if (process.env.E2E_SHOTS) await doc.screenshot({ path: process.env.E2E_SHOTS + '/chart_page.png', fullPage: true });
   const E7 = await visit('Lens OS clear. Assessment: dry eye OU. Plan: Return 1 year.');
   await doc.goto(`${WEB}/visit?id=${E7}`); await doc.waitForSelector('[data-testid=context]');

@@ -64,7 +64,7 @@ async function confirmAll(p) {
     const o = p.locator('[data-testid=review-item][data-open=true]');
     if (!(await o.count())) return;
     const b = o.first().locator('[data-testid=confirm-item]');
-    if (await b.count()) { if (await b.isEnabled()) await b.click(); } else await o.first().locator('input').check();
+    if (await b.count()) { if (await b.isEnabled()) await b.click(); } else await o.first().locator('input').check({ timeout: 1000 }).catch(() => {});   // the server's answer may have closed it since it was counted: look again
     await p.waitForTimeout(120);
   }
   throw new Error('review items did not settle');

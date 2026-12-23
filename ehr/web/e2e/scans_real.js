@@ -504,6 +504,15 @@ const picture = (seed) => execFileSync('python3', ['-c', `import sys; sys.path.i
   await slow.waitForFunction(() => !document.querySelector('[data-testid=save-reads]').disabled);
   check(await box(slow, hL).inputValue() === 'typed read', 'no answer at all: the page says so, the words stay and it can be pressed again');
   check(oldR && sql(`SELECT count(*) AS n FROM imaging_reads r JOIN imaging_studies s USING (study_id) WHERE s.patient_id = ${lit(P)}`)[0].n === 24, 'reads recorded in all: 3 + 2 + 2 + 1 + 2 + 1 + 1, and 12 in the signing window, none by itself');
+
+  // ---- 6. a second picture of last time that does not stand beside today's is not folded away; an old scan keeps its own day on the chart
+  { const E20 = await visit(), ou = await api(`/patients/${P}/imaging`, { token: tech, body: { kind: 'visual_field', eye: 'OU', study_at: '2026-10-01T10:00:00Z' } });
+  for (const eye of ['OD', 'OS']) await api(`/imaging/${ou.study_id}/instances?eye=${eye}`, { token: tech, raw: picture(seed += 7) });
+  const vR = await scan('visual_field', 'OD', E20); await scan('oct_nerve', 'OS', E20, '2021-03-05T12:00:00Z');
+  await page.goto(`${WEB}/visit?id=${E20}`); await pictures(page, vR);
+  check(await card(page, vR).getByTestId('scan-prior').locator('img').count() === 1 && await page.locator('[data-testid=series]:visible', { hasText: 'Visual field' }).count() === 1, "last time's other eye, never read and not beside today's scan, stays in sight");
+  await page.goto(`${WEB}/patient?id=${P}`);
+  check(/OCT nerve OS taken Mar 5, 2021/.test((await page.getByTestId('visits').innerText()).replace(/\s+/g, ' ')), 'an old scan filed on a visit says when it was taken'); }
   console.log(`\n${count} checks passed`);
   await browser.close();
 })().catch((e) => { console.error(e); process.exit(1); });
