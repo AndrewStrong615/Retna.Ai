@@ -259,6 +259,37 @@ def test_a_filed_finding_is_not_blamed_for_its_neighbours_words(text):
     assert not [i for i in scribe.review(d, text, {}) if i.field.startswith(("findings", "macula", "optic", "cornea", "anterior", "periphery"))]
 
 
+@pytest.mark.parametrize("text,field", [                       # "left" = still there, "right" = exactly or yes
+    ("Right eye post op week one. Trace cell left in the anterior chamber.", "anterior_chamber_os"), ("No fluid left in the macula.", "macula_os"),
+    ("Vitreous few cells left.", "vitreous_os"), ("Horseshoe tear right at 12 in the periphery.", "periphery_od"), ("Hemorrhage right on the disc.", "optic_nerve_od"),
+    ("Right, the macula is flat.", "macula_od"), ("All right cornea clear.", "cornea_od"), ("Macula flat all right.", "macula_od"),
+])
+def test_left_and_right_that_are_no_eye(text, field):
+    assert field not in filled(text)[1]
+
+
+@pytest.mark.parametrize("text,field", [
+    ("Chamber quiet both eyes. The right eye still has a little inflammation, continue the drops.", "anterior_chamber_od"),
+    ("Lens clear both eyes. The left one is cloudy, vision 20/50.", "lens_os"), ("Macula flat both eyes. The wrinkle in the left eye explains the vision.", "macula_os"),
+    ("Macula dry both eyes. Discs pink both eyes. The right eye is leaking again, plan Vabysmo.", "macula_od"),
+    ("Lens clear both eyes. Macula flat both eyes. The right eye looks swollen centrally and the vision went down, so injection today.", "macula_od"),
+    ("Macula dry both eyes. The left looks wet again, follow up in 4 weeks.", "macula_os"), ("Chamber deep both eyes. The left is shallower, plan laser iridotomy.", "anterior_chamber_os"),
+    ("Iris round both eyes. The left is stuck down from the surgery.", "iris_os"), ("Left retina looks thick, vision 20/50. Macula flat both eyes.", "macula_os"),
+    ("Lens clear both eyes. The posterior capsule is hazy.", "lens_os"), ("Macula flat both eyes. The foveal reflex is lost.", "macula_os"),
+    ("Cornea clear both eyes. Lens clear both eyes. Endothelium has folds.", "cornea_os"), ("Lens 2+ NS both eyes. Macula flat both eyes. The left is more like 3+.", "lens_os"),
+    ("Lens clear both eyes. Discs pink both eyes. A few spokes nasally.", "lens_os"),
+])
+def test_normal_is_not_filed_beside_a_remark_with_a_plan_or_vision(text, field):
+    d, got = filled(text)
+    assert field not in got and question(d, text)
+
+
+@pytest.mark.parametrize("rest", ["Vision 20/40 left eye. Pressure 15 right eye, 16 left eye.", "She had cataract surgery in the left eye last year.", "The left eye is 20/40. The right eye is comfortable.",
+                                  "Start timolol in the left eye. Return in 4 weeks.", "SLT performed left eye today, 100 spots, no complications."])
+def test_what_says_nothing_about_the_exam_casts_no_doubt(rest):
+    assert filled("Cornea clear both eyes. " + rest)[1] == both(cornea="clear")
+
+
 def test_one_question_for_all_of_them_until_the_note_holds_every_one():
     text = "Lens 2+ nuclear sclerosis right eye, sorry, left eye. The nerves are pink, the left one a little pale."
     d = empty(assessment_text="cataract")

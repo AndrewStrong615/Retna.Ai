@@ -28,7 +28,9 @@ LONG = 600
 # What the technician measures is only asked about, and only when it is abnormal
 MEASURED = {"pupils": re.compile(r"\b(?:pupils?|anisocoria|r?apd|afferent (?:pupillary )?defect)\b", I), "visual_fields": re.compile(r"\b(?:(?:visual|confrontation) )?(?<!per )(?<!power )fields?\b", I),
             "eom": re.compile(r"\b(?:motility|eoms?|extraocular (?:movements?|muscles)|ductions|versions|(?:ab|ad)duct\w*|(?:third|fourth|sixth|(?:cn )?(?:3rd|4th|6th|[346])) (?:cranial )?(?:nerve )?palsy|internuclear ophthalmoplegia|ino|(?:not|cannot|can'?t) (?:elevate|depress)|(?:up|down)gaze|(?:eso|exo|hyper)(?:tropia|phoria)|nystagmus)\b", I)}
-NAMES = {**ne.NAMES, "lens": re.compile(rf"{ne.NAMES['lens'].pattern}|\b(?:lens )?implants?\b", I), **MEASURED}
+NAMES = {**ne.NAMES, "lens": re.compile(rf"{ne.NAMES['lens'].pattern}|\b(?:lens )?implants?\b|\b(?:the|posterior) capsule\b", I),
+         "cornea": re.compile(rf"{ne.NAMES['cornea'].pattern}|\bthe (?:endo|epi)thelium\b|^\W*(?:endo|epi)thelium\b", I), "lids": re.compile(rf"{ne.NAMES['lids'].pattern}|\beyelids?\b", I), "periphery": re.compile(rf"{ne.NAMES['periphery'].pattern}|\bperipheries\b", I),
+         "macula": re.compile(rf"{ne.NAMES['macula'].pattern}|\bfoveal? reflex\b", I), **MEASURED}
 EYE_WORD = r"(?:right|left|od|os|ou|both)"
 CUT = re.compile(r"[,;]|\.(?=\s|$)|\s[-–—]+\s|\b(?:but|while|whereas|however|except(?: for)?|aside from|other than)\b|\band\b(?=[^,;.]{0,120}\b(?:od|os|right|left)\b)", I)
 EYE_ONLY = re.compile(rf"^\W*(?:(?:in|on|of|for|the|his|her|and|{EYE_WORD}|eyes?|sides?|each|bilateral(?:ly)?|is|are)\b\W*)+$", I)
@@ -46,7 +48,7 @@ INTRO = re.compile(r"^\W*(?:(?:ok|okay|back|now|and|so|then|next|let'?s|let us|l
 PART = (r"(?:(?:eye)?lids?(?: and lashes)?|lashes|conjunctivas?|conjunctivae|conj|sclera|corneas?|anterior chambers?|chambers?|a/?c|iris(?:es)?|irides|lens(?:es)?|vitreous|"
         r"maculas?|maculae|(?:optic )?(?:nerves?|dis[ck]s?)(?: heads?)?|(?:retinal )?vessels|periphery|peripheries|pupils?|(?:(?:visual|confrontation) )?fields?|motility|eoms?|extraocular movements?)\b(?!\W*(?:diameter|area)s?\b)")
 LABEL = re.compile(rf"^\W*(?:(?:on|in|the|her|his|there (?:is|are)|and|both|all)\s+)*{PART}(?:\W*(?:\band\s+)?(?:the\s+)?{PART})*\W*", I)
-STRUCTURE = re.compile(rf"\b(?:{PART}|c/d|c to d|cups?|pc ?iol|iol|implant|angles?)\b", I)      # the part of the eye by its own name; "cataract" and "macular edema" may be the reason for the visit
+STRUCTURE = re.compile(rf"\b(?:{PART}|c/d|c to d|cups?|pc ?iol|iol|implant|angles?|the capsule|posterior capsule|endothelium|epithelium|foveal? reflex)\b", I)      # the part of the eye by its own name; "cataract" and "macular edema" may be the reason for the visit
 OPENING = re.compile(r"^\W*(?:today|on (?:the )?(?:exam\w*|dilation|dilated exam|slit lamp(?: exam)?)|(?:dilated|fundus|slit lamp)(?=:)|(?:(?:the|dilated|fundus|slit lamp) )*exam(?: today)?(?: (?:shows|reveals|is notable for)|(?=:)))\b\W*", I)
 VERB = re.compile(r"^(?:(?:(?:now|of|is|are|has|have|shows?|reveals?|looks?|appears?|with|there (?:is|are)|a|an|the|again|all|both)\s+)+|\W+)", I)
 # Words that say something by themselves, beside the findings of normal_exam.py and the normal words of agreement.py
@@ -127,6 +129,13 @@ SCANNED = {*ne._RET, "optic_nerve", "visual_fields"}
 EXAM = re.compile(r"\b(?:exam\w*|slit lamp|dilated|confrontation)\b", I)
 CUP = re.compile(r"(?<![\d.])0?\.\d+")
 CONJ_INJECTED = re.compile(r"\b(conj\w*(?: \w+){0,2}) injected\b", I)      # "injected" of a conjunctiva is a finding, of a drug it is not
+# "left" = still there, "right" = exactly or yes: no eye. "Trace cell left in the chamber", "a tear right at 12", "all right, cornea clear"
+NO_SIDE = re.compile(r"(?<!the )(?<!his )(?<!her )(?<!on )\b(?:left|right)(?= (?:in|on|at|over|under|behind|along|around|next|beside|near|above|below|through)\b)|"
+                     r"(?<=\ball )right\b|^\W*right(?=,)|(?<=[.;] )right(?=,)|\b(?:no|not any|any|few|little|trace|some|only|bit of) (?:[\w+-]+ ){1,3}(?P<rest>left)(?=\W*(?:[.,;]|$))", I)
+# A sentence about an eye that names no structure ("The left one is cloudy, vision 20/50") puts what was called normal in doubt. Judged part by part: the
+# rest of the sentence may be about vision, drops or a plan
+PARTS = re.compile(r"[,;]|\b(?:so|and|but|with|since|because|from|we will)\b", I)
+EYE_IS = re.compile(r"^\W*(?:(?:on|in|the|her|his)\s+)*(?:left|right|od|os)(?: (?:eye|one|side))?\W+(?:\w+ly )?(?:is|has|looks?|seems?|still|again|shows?|appears?|something)\b", I)
 CORRECTED_TO = re.compile(rf"(?:{sr.CORRECTION.pattern}|\boops\b)([^.;]{{0,30}})", I)
 SINCE_SURGERY = re.compile(r"\b(?:after|following|since|status post|s/p) (?:the |her |his |recent )?(?:cataract |glaucoma |retinal? |refractive |corneal )?(?:surgery|prk|lasik|vitrectomy|phaco\w*)\b", I)      # "corneal edema after cataract surgery" is today's, and no cataract
 COMPARED = re.compile(r"\b(?:than|compared (?:to|with)|from|since|like|as) (?:an? |the |her |his )?(?:last|previous|prior|old) (?:\w+ )?(?:visit|time|exam|week|month|year|surgery|closure|trauma|injury|disease|infection|inflammation|ulcer)\b", I)      # "more fluid than last visit" is today's
@@ -270,6 +279,16 @@ def _pieces(text: str, clean: str, s: int, e: int) -> list[tuple[int, int, bool]
     return [c for c in cuts if clean[c[0]:c[1]].strip()]
 
 
+def _remark(sent: str) -> bool:
+    if re.search(r"\b(?:performed|completed|injected|given|tolerated)\b", sent, I) and not EYE_IS.match(sent):
+        return False
+    for i, part in enumerate(PARTS.split(re.sub(r"\bagain\b", " ", sent, flags=I))):      # "leaking again" is no plan
+        new = {w for w in _content(part) - KNOWN - agreement.NORMAL - SMALL_TALK if not re.search(r"\d", w)}
+        if (new or _hits(part)) and not NOT_NOW.search(part) and not KIN.search(part) and not TEST.search(part) and not ne.ANY_MED.search(part) and (not (VISION.search(part) or ELSE.search(part)) or not i and EYE_IS.match(part) and new - {"vision", "pressure", "iop"}):
+            return True
+    return bool(re.search(r"\bexplains?\b", sent, I))
+
+
 def _starts_with_eye(words: str) -> bool:
     return bool(re.match(rf"\W*(?:(?:and|in|on|the|his|her)\s+)*{EYE_WORD}\b", words, I))
 
@@ -369,6 +388,8 @@ def _clear_words(value: str, words: str, fams: tuple, rows: tuple) -> bool:
 @lru_cache(64)
 def read(text: str) -> tuple[Finding, ...]:
     """The findings of today's exam. text: the physician's words."""
+    raw = text                                                    # what is quoted; `text` has the same length
+    text = NO_SIDE.sub(lambda m: m[0][:-4] + "    " if m["rest"] else " " * len(m[0]), text)
     blank = lambda m: " " * len(m[0])      # noqa: E731
     clean = ne._blank_relatives(SINCE_SURGERY.sub(blank, ne.SOUNDS_LIKE.sub(blank, text)))
     spans = sr.sentences(text)
@@ -380,7 +401,7 @@ def read(text: str) -> tuple[Finding, ...]:
         out.append(Finding((), frozenset(), "", aside="all"))
     for i, (s, e) in enumerate(spans):
         sent, after = text[s:e], text[slice(*spans[i + 1])] if i + 1 < len(spans) else ""
-        flat = " ".join(sent.split())
+        flat = " ".join(raw[s:e].split())
         judged = bool(ne.SECTION.match(sent) or judged and not re.match(r"\W*(?:(?:slit lamp|dilated|fundus|eye) )?exam(?:ination)?\b", sent, I))
         opening = HEAD.match(sent)
         eye = frozenset({"OD"} if opening["r"] else {"OS"}) if opening else frozenset()
@@ -417,11 +438,18 @@ def read(text: str) -> tuple[Finding, ...]:
                 continue
         parts, whole = _grouped(text, clean, s, e, before)
         doubtful = doubtful or elsewhere or not whole or bool(KIN.search(sent))
-        if not any(p[2] for p in parts) and not _names(sent) and {h[2] for h in _hits(sent)} <= ne.DIAGNOSES and not INTRO.match(sent) and not (VISION.search(sent) or test and "positive" not in sent or ELSE.search(sent)):
-            strange = len(sent) < 60 and not re.match(r"\W*(?:no|without)\b", sent, I) and ne._unknown(sent) - KNOWN - agreement.NORMAL - SMALL_TALK
-            if any_eye and not (heads == {"r", "l"} and opening and opening["colon"] and not sent[opening.end():].strip(" .")) or REMARK.match(sent) or strange:          # "Macula flat both eyes. Hmm, the right one is a little thick.", "Break at 10 o'clock."
-                since = 0 if any_eye else latest
-                out[since:] = [replace(x, sure=False) if not x.rows or since == latest else x for x in out[since:]]
+        front = PARTS.split(sent)[0]
+        nameless = not any(p[2] for p in parts) and not _names(sent) and {h[2] for h in _hits(sent)} <= ne.DIAGNOSES and not (test and "positive" not in sent)
+        talk = VISION.search(sent) or ELSE.search(sent) or test or not _content(sent) - SMALL_TALK or ne.ANY_MED.search(sent)
+        if (nameless or any_eye and talk and not _names(front) and not STRUCTURE.search(front) and not TEST.search(front)) and not INTRO.match(sent):
+            strange = len(sent) < 160 and not re.match(r"\W*(?:no|without)\b", sent, I) and ne._unknown(sent) - KNOWN - agreement.NORMAL - SMALL_TALK
+            title = heads == {"r", "l"} and opening and opening["colon"] and not sent[opening.end():].strip(" .")      # "Right eye."
+            # "Macula flat both eyes. Hmm, the right one is a little thick.", "Break at 10 o'clock.": of which structure? What was called normal is only asked about
+            if any_eye and not title and (nameless and not talk or _remark(sent)) or not any_eye and not talk and (REMARK.match(sent) or strange):
+                graded = any_eye and re.search(r"\d\+", sent)      # "The left is more like 3+."
+                out = [replace(x, sure=False) if not x.rows or graded or k >= latest else x for k, x in enumerate(out)]
+                if any_eye and re.search(r"\blooks?\b", sent, I):     # said before the structure as well: "The left looks gray in the center. Macula flat both eyes."
+                    out.append(Finding(tuple(ne.WHOLE), frozenset(sr.sides(sent)), "", "", aside="abnormal"))
         latest = len(out)
         named = [p for p in parts if p[2] and p[3]]
         led = any(not p[2] and EYE_ONLY.match(clean[p[0]:p[1]]) for p in parts)
@@ -430,7 +458,7 @@ def read(text: str) -> tuple[Finding, ...]:
         leading = bool(opening) and _style(clean[s:e]) == "before" and all(HEAD.match(clean[p[0]:p[1]]) for p in named)
         both = len(named) == 1 and named[0] is parts[-1] and len(named[0][3]) == 2
         for a, b, fams, eyes, placed in parts:
-            own_words, words = text[a:b], clean[a:b]
+            own_words, words = raw[a:b], clean[a:b]
             if not fams and EYE_ONLY.match(words):
                 lead = eyes
                 continue
@@ -468,8 +496,10 @@ def read(text: str) -> tuple[Finding, ...]:
             if test and not seen_first or taken_back or talk or past or needle or scan and not structure or told and not by_the_way or disease and not LABEL.match(bare):      # "glaucoma check": a disease, not what was seen
                 places = {f for *_, n, _, fs in hits if n not in ne.DIAGNOSES | {"injection"} for f in (structure and set(fs) & set(fams) or ((*fs, *ne._RET) if set(fs) & set(ne._RET) else fs))}
                 places = places or eyes and disease and any(set(y.families) & set(fams) for y in out) and fams      # "Macula flat both eyes. The left one has wet macular degeneration."
-                if places or structure and not test and not normal:
-                    out.append(Finding(tuple(places or fams), at, "", aside="abnormal"))
+                if structure and not test and not normal:         # "The posterior capsule is hazy.": the lens, wherever else haze may be
+                    places = {*(places or ()), *fams}
+                if places:
+                    out.append(Finding(tuple(places), at, "", aside="abnormal"))
                 continue
             named_first = len(words) < LONG and fams and value and (eyes or LABEL.match(OPENING.sub("", bare)) or len(words.split()) < 4)
             if not (rows or normal or cup or named_first and len(ne._unknown(words) - KNOWN - agreement.NORMAL) < 3):
