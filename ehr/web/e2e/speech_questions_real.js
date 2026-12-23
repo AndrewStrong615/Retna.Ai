@@ -98,7 +98,7 @@ async function apiLogin(seeded) {
 
     // ---- 10. a word that is no word
     const strange = page.getByTestId('heard-strange'), marked = () => page.evaluate(() => { const e = document.activeElement; return [e.id || e.tagName, e.value?.slice(e.selectionStart, e.selectionEnd)]; });
-    check(await list() && await strange.count() === 0, 'it came with the microphone, and correct words are not named');
+    check(await list() && await strange.count() === 0, 'it came after the first dictation, and correct words are not named');
     await box.fill('Dr. Whitcombe sent her. Lid scrubs twice daily, earthermice and ointment at bedtime.'); await strange.waitFor();
     check((await strange.locator('button').allInnerTexts()).join() === 'earthermice' && await make.isEnabled(), 'only the word that is none is named, and the note can be made');
     await strange.locator('button').click(); check((await marked())[1] === 'earthermice', 'a press goes to it: ' + await marked()); await page.keyboard.type('erythromycin'); check(await strange.count() === 0 && /daily, erythromycin and/.test(await box.inputValue()), 'typed over: gone');

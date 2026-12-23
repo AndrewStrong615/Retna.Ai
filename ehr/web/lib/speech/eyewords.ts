@@ -16,7 +16,7 @@ export const EYE = `cornea corneas corneal conjunctiva conjunctival conjunctivit
   capsulotomy opacification detachment lattice degeneration horseshoe pterygium pinguecula choroidal chorioretinopathy gonioscopy pachymetry lagophthalmos trichiasis nystagmus amblyopia anisometropia cystoid
   ellipsoid punctate punctal epithelial endothelial epithelium endothelium dermatochalasis pseudoexfoliation preauricular fluorescein ophthalmicus papilledema staphyloma fovea foveal chamber nuclear cortical
   vessels assessment Schirmer Amsler`.trim().split(/\s+/);
-const RIVALS = `esotropia exotropia esophoria exophoria hypertropia hypotropia hyperopia myopia astigmatism presbyopia entropion ectropion proliferative nonproliferative retinoschisis retinitis endophthalmitis
+export const RIVALS = `esotropia exotropia esophoria exophoria hypertropia hypotropia hyperopia myopia astigmatism presbyopia entropion ectropion proliferative nonproliferative retinoschisis retinitis endophthalmitis
   panophthalmitis ophthalmitis episcleritis scleritis scleromalacia dacryocystitis dacryoadenitis canaliculitis cellulitis neuritis neuropathy papillitis papillae papillary papilloma papillopathy choroiditis choroidopathy choroid
   choroideremia chorioretinitis chorioretinal neuroretinitis chemosis epiphora blepharospasm blepharoplasty blepharochalasis conjunctivochalasis conjunctivoplasty photopsia photopsias photophobia metamorphopsia diplopia
   aniseikonia anisocoria aphakia aphakic pseudophakia pseudophakic phakic iridocyclitis iridectomy iridoplasty goniotomy goniosynechiae canaloplasty cyclophotocoagulation keratectomy keratoplasty
@@ -28,7 +28,7 @@ const RIVALS = `esotropia exotropia esophoria exophoria hypertropia hypotropia h
   transudate keratin keratinized keratinization keratocyte endophytum scleroderma glaucomatous cataractous attachment reattachment keratosis keratoses papule papules papular pupil pupils retinyl perimetry calcification regeneration corona hyperemia hyperemic glioma dermatitis parotitis scoliosis drusenoid edematous foveolar foveoschisis microcystic cystic cysts cyst`.trim().split(/\s+/);
 const lower = (s: string) => s.toLowerCase(), ALL = [...EYE, ...RIVALS].map((name, i) => ({ name, low: lower(name), key: sound(name), write: i < EYE.length }));
 const stem = (w: string) => w.replace(/(?:al|ar|as|es|ly|a|e|s|y)+$/, "");   // cornea, corneas, corneal: one word for the question "could another one be meant?"
-export const KNOWN = new Set([...ALL.map((x) => x.low), ...NEAR]);
+const KNOWN = new Set([...ALL.map((x) => x.low), ...NEAR]);
 // How alike (half by sound, half by letters), and how far ahead of every other word: by so much, or less than half as far away as the next one.
 const LIKE = 0.78, LEAD = 0.15, HALF = 0.45;
 
@@ -73,7 +73,7 @@ const PHRASES: [RegExp, string, string][] = [
 const SURGERY = /\b(?:holes?|peel\w*|graft\w*|invert\w*|ILM|vitrectomy|surgery)\b/i;   // where a macular flap is a real one
 const EXAM = /\b(?:vitreous|periphery|vessels|discs?|nerves?|retina|lens|cornea|chamber|iris)\b/i;
 const TESTS = /^(?:['’]?s)? (?:tests?|grids?|strips?|testing|scores?)\b/i;
-export const SHE = /^ (?:is here|says|said|comes|came|has (?:been|had)|presents|returns|reports|states|denies|complains|lives|works|takes)\b/;
+const SHE = /^ (?:is here|says|said|comes|came|has (?:been|had)|presents|returns|reports|states|denies|complains|lives|works|takes)\b/;
 export type Fix = { start: number; end: number; heard: string; name: string };
 /** The places in `text` where an eye word was misheard and only one can be meant. */
 export function eyeWords(text: string): Fix[] {

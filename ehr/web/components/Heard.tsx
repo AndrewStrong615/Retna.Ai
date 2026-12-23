@@ -4,6 +4,7 @@
 // in the note once it stands there. Nothing to say = nothing on the page. Used by both visit screens.
 import { useRef } from "react";
 import type { Note } from "@/lib/encounter/model";
+import { noRepeat } from "@/lib/keys";
 import { placeKey, placeOf, put, type Question } from "@/lib/speech/open";
 import type { Unknown } from "@/lib/speech/unknown";
 import type { useDictation } from "@/lib/useDictation";
@@ -14,14 +15,15 @@ export function Heard({ dict, text, from = 0, note, setText, box, off }: { dict:
   const open = dict.asks(text, from), all = dict.wrote.map((w) => ({ w, at: placeOf(text, w) })).filter(({ w, at }) => at !== null && (at < 0 ? text.slice(from).includes(w.name) : at >= from));
   const wrote = all.filter(({ w }) => !w.eye), eyes = all.filter(({ w }) => w.eye);
   // once the note is made only what stands in it counts, and what was said since
-  const holds = note ? JSON.stringify([note.findings, note.follow_up, note.medications, note.orders]).toLowerCase() : "";
+  const said = (v: unknown): string => typeof v === "string" ? v : v && typeof v === "object" ? Object.values(v).map(said).join("\n") : "", holds = note ? said([note.findings, note.follow_up, note.medications, note.orders]) : "";
+  const whole = (w: string) => new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, "iu");
   const old = (u: Unknown) => !!note && u.start < (from || Infinity);   // a dictation changed since: `from` is 0, and only the note counts until it is made again
-  const strange = dict.strange(text).filter((u) => !old(u) || holds.includes(u.word.toLowerCase())).filter((u, i, all) => all.findIndex((x) => x.word.toLowerCase() === u.word.toLowerCase()) === i);
+  const strange = dict.strange(text).filter((u) => !old(u) || whole(u.word).test(holds)).filter((u, i, all) => all.findIndex((x) => x.word.toLowerCase() === u.word.toLowerCase()) === i);
   if (!open.length && !wrote.length && !eyes.length && !strange.length) return null;
   const go = (u: Unknown) => {
-    const low = u.word.toLowerCase(), b = box(), inNote = old(u) ? [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input")].find((e) => e !== b && !e.disabled && e.value.toLowerCase().includes(low)) : null;
-    const at = inNote ? inNote.value.toLowerCase().indexOf(low) : u.start;
-    show(inNote ?? b, at, at + low.length);
+    const word = whole(u.word), b = box(), inNote = old(u) ? [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("textarea, input")].find((e) => e !== b && !e.disabled && word.test(e.value)) : null;
+    const at = inNote ? inNote.value.search(word) : u.start;
+    show(inNote ?? b, at, at + u.word.length);
   };
   const back = ({ w, at }: (typeof all)[number]) => { const t = put(text, { start: at!, end: at! + w.name.length }, w.heard); dict.keep(placeKey(t, at!, at! + w.heard.length), w); setText(t); };
   const play = (audio: Float32Array) => {
@@ -47,7 +49,7 @@ export function Heard({ dict, text, from = 0, note, setText, box, off }: { dict:
       {eyes.length > 0 && <li data-testid="heard-eyes"><span className="all">Misheard eye words, corrected. Press one to put back what was heard.</span>
         {eyes.map((x, i) => x.at! < 0 ? <span key={"e" + i} className="muted small"><b>{x.w.name}</b> heard “{x.w.heard}” (said more than once: change it in the text)</span> : <button key={"e" + i} onClick={() => back(x)} disabled={off} aria-label={`${x.w.name}: put back “${x.w.heard}”`}><b>{x.w.name}</b> heard “{x.w.heard}”</button>)}</li>}
       {strange.length > 0 && <li data-testid="heard-strange"><span className="lead">Not sure I heard:</span>
-        {strange.map((u) => <button key={u.word} className="link" onClick={() => go(u)} disabled={off} aria-label={`${u.word}: go to it`}>{u.word}</button>)}</li>}
+        {strange.map((u) => <button key={u.word} className="link" onMouseDown={(e) => e.preventDefault()} onKeyDown={noRepeat} onClick={() => go(u)} disabled={off} aria-label={`${u.word}: go to it`}>{u.word}</button>)}</li>}
     </ul>
   );
 }
