@@ -291,6 +291,10 @@ def check_time(field: str, value: str, quotes: list[str], transcript: str) -> li
 IOP_SENT = re.compile(r"\b(iop|pressures?|intraocular|tension|tonometry)\b", re.I)
 UNIT_AFTER = re.compile(r"^\s*(?:days?|weeks?|wks?|months?|mos?|years?|yrs?|hours?|hrs?|percent|%|times|drops?|mg|minutes)\b", re.I)
 GRADE_AFTER = re.compile(r"^\s*(?:\+|plus\b)", re.I)        # "15 left, cornea clear, lens 1 plus": 1 is a grade, no pressure
+CUP = re.compile(r"\b(?:nerves?|discs?|cups?|cupping|cup[- ]to[- ]disc|c ?/ ?d|c ?: ?d)\b", re.I)
+LASER = re.compile(r"\b(?:laser|slt|alt|prp|yag|photocoagulation|trabeculoplasty)\b", re.I)
+SPOTS = re.compile(r"^\s*(?:laser )?(?:spots|shots|burns|applications)\b", re.I)
+BEYOND = re.compile(r"\b(?:vice versa|mix(?:ed)? up|wrong|opposite|exchang\w*|sixty|seventy|eighty|ninety|hundred)\b", re.I)     # a correction no other word gives away, or a pressure WORDNUM does not hold
 COMPARE = re.compile(r"\b(higher|lower|more|less|than|difference|above|below|greater|compared)\b", re.I)
 
 
@@ -301,6 +305,35 @@ def _near(sent: str, a: int, b: int) -> bool:
 
 
 SWAPPED = re.compile(CORRECTION.pattern + r"|\b(?:other way|revers\w+|swap\w*|switch\w*|backwards?|flip\w*|other order|first)\b", re.I)
+
+
+def _no_pressure(sent: str, n: re.Match) -> bool:
+    """"Pressure 23 right, 22 left, optic nerve 0.4 both eyes", "SLT left eye, 100 spots": a cup below 1 behind its nerve, a count of laser spots."""
+    since = sent[max([m.end() for m in IOP_SENT.finditer(sent[:n.start()])], default=0):n.start()]
+    return float(n.group()) < 1 and "." in n.group() and bool(CUP.search(since) or re.match(r"\s*cups?\b", sent[n.end():], re.I)) \
+        or bool(SPOTS.match(sent[n.end():])) and (float(n.group()) > 80 or bool(LASER.search(since)))
+
+
+def _pressures(sent: str, nums: list) -> tuple[dict[str, list[float]], list[float]]:
+    """These numbers of a sentence, each to the eye next to it: ({'OD': [23], 'OS': [22]}, the numbers without an eye)."""
+    got: dict[str, list[float]] = {"OD": [], "OS": []}
+    marks, claimed, unsided, prev_end = [(m.start(), m.end(), sides(m.group(0))) for m in SIDE.finditer(sent)], set(), [], 0
+    for n in nums:
+        before = [x for x in marks if prev_end <= x[0] and x[1] <= n.start() and x[0] not in claimed and _near(sent, x[1], n.start())]
+        after = [x for x in marks if n.end() <= x[0] and x[0] not in claimed and _near(sent, n.end(), x[0])]
+        # a grade still takes its eye ("4+ injection OD, pressure 9 right"), but not the pressure's ("lens 4 plus, pressure right 30")
+        grade = float(n.group()) <= 4 and GRADE_AFTER.match(sent[n.end():])
+        if grade:
+            after = [x for x in after if not IOP_SENT.search(sent[n.end():x[0]])]
+        pick = before[-1] if before else after[0] if after else None
+        if pick:
+            claimed.add(pick[0])
+            for eye in () if grade else pick[2]:
+                got[eye].append(float(n.group()))
+        elif not grade:
+            unsided.append(float(n.group()))
+        prev_end = n.end()
+    return got, unsided
 
 
 def dictated_iop(transcript: str) -> dict[str, list[float]]:
@@ -328,23 +361,17 @@ def dictated_iop(transcript: str) -> dict[str, list[float]]:
             got["OD"].append(float(nums[0].group()))
             got["OS"].append(float(nums[1].group()))
             continue
-        claimed, unsided = set(), []
-        prev_end = 0
-        for n in nums:
-            before = [x for x in marks if prev_end <= x[0] and x[1] <= n.start() and x[0] not in claimed and _near(sent, x[1], n.start())]
-            after = [x for x in marks if n.end() <= x[0] and x[0] not in claimed and _near(sent, n.end(), x[0])]
-            # a grade still takes its eye ("4+ injection OD, pressure 9 right"), but not the pressure's ("lens 4 plus, pressure right 30")
-            grade = float(n.group()) <= 4 and GRADE_AFTER.match(sent[n.end():])
-            if grade:
-                after = [x for x in after if not IOP_SENT.search(sent[n.end():x[0]])]
-            pick = before[-1] if before else after[0] if after else None
-            if pick:
-                claimed.add(pick[0])
-                for eye in () if grade else pick[2]:
-                    got[eye].append(float(n.group()))
-            elif not grade:
-                unsided.append(float(n.group()))
-            prev_end = n.end()
+        # A cup or a count of laser spots at the end is left out only when both eyes have a pressure without it and nothing is said behind it: else it is asked about.
+        kept = list(nums)
+        while kept and _no_pressure(sent, kept[-1]):
+            kept.pop()
+        near = sent + " " + next((transcript[a:b] for a, b in sentences(transcript) if a >= e), "")
+        if kept != nums and not IOP_SENT.search(sent[nums[len(kept)].start():]) and not SWAPPED.search(near) and not BEYOND.search(near) and not re.search(r"\d", sent[nums[-1].end():]):
+            own, loose = _pressures(sent, kept)
+            nums = kept if all(got[x] or own[x] for x in own) and not loose else nums
+        own, unsided = _pressures(sent, nums)
+        for eye in own:
+            got[eye] += own[eye]
         if len(unsided) >= 2 and not any(got.values()):
             got.setdefault("?", []).extend(unsided)
     return got
@@ -508,7 +535,7 @@ def sig_phrase(token: str) -> str:
 # "Cut the prednisolone to once a day for a week and then stop.": a course with its end, not a stopped drug. "Keep using the latanoprost": an
 # instruction, not what she uses. The whole sentence is the physician's order about one drug (_one_drug), or the question stays.
 THEN_STOP = re.compile(r"\s*(?:plan\W+)?(?:cut|reduce|decrease|lower) (?:the |her |his )?[^.;?]* for (?:another )?(?:\d+|[a-z]+) (?:more )?(?:days?|weeks?)\W+(?:and )?then stop\W*", re.I)
-KEEP_USING = re.compile(r"\s*(?:plan\W+)?(?:please )?keep (?:using|taking) (?:the |your |her |his )?(?!.*\?)", re.I)
+KEEP_USING = re.compile(r"\s*(?:(?:(?:mild|moderate|severe)\W+)?plan\W+)?(?:please )?keep (?:using|taking) (?:the |your |her |his )?(?!.*\?)", re.I)
 STOP_MED = re.compile(r"\b(stop(?:ped)?|discontinue[d]?|d/c|hold|held|no longer|no new|off)\b", re.I)
 START_MED = re.compile(r"\b(start|begin|prescribe|continue|rx|add|resume|restart|increase|decrease|taper|switch|change)\b", re.I)
 REPORTED = re.compile(r"\b(taking|using|uses|reports|on|currently|has been|been using|compliant)\b", re.I)

@@ -243,7 +243,8 @@ const status = (id) => sql(`SELECT status, (SELECT count(*) FROM billing_claims 
   await apiRoute(/\/api\/encounters\/[^/]+\/process$/, async (route) => { await gate; try { await route.continue(); } catch {} }, 1);
   await page.fill('#tx', 'Lids OU normal. Assessment: blepharitis OU. Plan: lid hygiene, return 3 months.');
   await page.click('[data-testid=structure]');
-  check(await page.isDisabled('#tx') && /Making the note/.test(await page.innerText('[data-testid=structure]')), 'while the draft is being made the dictation is locked (a late answer cannot overwrite typing)');
+  const said = await page.inputValue('#tx'); await page.click('#tx'); await page.keyboard.type('k1');      // read-only, not disabled: letters typed there must not become shortcuts (K = another patient)
+  check(!await page.isEditable('#tx') && await page.inputValue('#tx') === said && page.url().includes(E2) && /Making the note/.test(await page.innerText('[data-testid=structure]')), 'while the draft is being made the dictation is locked (a late answer cannot overwrite typing)');
   await page.goto(`${WEB}/visit?id=${E1}`); await page.waitForSelector('[data-testid=workspace]'); release();
   await page.waitForTimeout(800);
   check((await page.textContent('[data-testid=patient-name]')).includes('Ada') && !(await page.content()).includes('blepharitis'), 'rapid switch: the late answer for the other patient never shows on this chart');

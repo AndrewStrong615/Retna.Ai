@@ -6,6 +6,8 @@
 //  touched; 6. "Put back" changes the place that was written, not the same name dictated elsewhere; 7. "Try again" is no way past an open question;
 //  8. a very loud room: the page says that no voice is heard; 9. a misheard eye word is written correctly without a question, with what was heard and a way back;
 //  10. a word that is no word is only named, before and after the note is made; a press goes to it; it holds nothing up. The word list comes with the microphone, not with the page.
+//  11. after Stop the first note makes itself once an assessment or plan was said; not in the middle of the exam, not over a question, a typed correction or a dead
+//  engine, never a second time; on the old screen the button is still pressed; 12. the bar at the bottom is one row on a desktop, with the whole reason for a screen reader.
 // Synthetic patient only. Run: NEXT_PUBLIC_ENCOUNTER_WORKSPACE=1|0 E2E_REBUILD=1 E2E_SCRIPTS=speech_questions_real.js bash e2e/real_stack.sh
 const { chromium } = require('playwright');
 const crypto = require('crypto');
@@ -174,6 +176,46 @@ async function apiLogin(seeded) {
     const more = page.getByTestId('more-add'); if (isNew) check(await more.isDisabled(), '"Add to the note" waits for the answer too');
     await ask.locator('button:has-text("Nothing missing")').click(); check(await ask.count() === 0, 'answered');
     if (isNew) check(await more.isEnabled(), 'then the words can be added to the note');
+
+    // ---- 11. the note makes itself after Stop
+    const EXAM = 'Lens clear both eyes. Macula flat both eyes.', END = ' Assessment: posterior vitreous detachment right eye. Plan: return in one year.';
+    const fresh = async () => {
+      const id = (await api('/encounters', { token: prov, body: { patient_id: p.patient_id } })).encounter_id; await page.goto(`${WEB}/visit?id=${id}`); await visitScreen(page); await box.waitFor();
+      await page.evaluate(() => { const Real = window.AudioContext; window.AudioContext = class extends Real { createScriptProcessor() { const n = { connect() {}, disconnect() {} }; window.__node = n; return n; } createMediaStreamSource() { return { connect() {} }; } get sampleRate() { return 16000; } };
+        window.__sound = (secs, level) => { for (let i = 0; i < secs * 10; i++) window.__node.onaudioprocess({ inputBuffer: { getChannelData: () => Float32Array.from({ length: 1600 }, (_, k) => (i % 5 < 4 ? level : 0) * Math.sin(k * 0.3)) } }); }; });
+      return async () => (await api(`/encounters/${id}`, { token: prov })).notes.filter((n) => n.kind === 'ai_draft');
+    };
+    const say = async (text, lost = [], first = async () => {}) => { await speak(); await page.evaluate(() => window.__sound(3, 0.2)); const n = (await posts()).length; await mic.click(); await page.waitForFunction((k) => window.__posts.length > k, n); await first(); await answer(text, lost); };
+    const never = async (made, n, msg) => { await page.waitForTimeout(1200); check((await made()).length === n && await box.isEditable(), msg); };
+    let made = await fresh(); await say(EXAM); await never(made, 0, 'Stop in the middle of the exam makes no note');
+    await say(END.trim());
+    if (!isNew) await never(made, 0, 'the old screen still waits for its button');
+    else {
+      await page.getByTestId('note').waitFor(); await page.waitForTimeout(1200);
+      check((await made()).length === 1 && (await made())[0].transcript === EXAM + END, 'the assessment and the plan were said: Stop is the only press, and the note holds every word');
+      await say('Also start artificial tears.'); await never(made, 1, 'words said after the note never make a second one'); check(/artificial tears/.test(await page.locator('[data-testid=requirement][data-fix=dictation]').innerText()), 'they are shown as not in the note');
+      made = await fresh(); await say(EXAM + END, [], async () => { await box.click(); await page.keyboard.type('Typed. '); }); await never(made, 0, 'typed into the box while the last words arrive: no note until the button is pressed'); check(await make.isEnabled(), 'and the button is there');
+      made = await fresh(); await say(EXAM + END, [], async () => { await box.click(); }); await never(made, 0, 'the cursor stands in the text to correct it: no note, no key goes anywhere else');
+      { // the same visit in a second window, opened before the note existed
+        made = await fresh(); const id = new URL(page.url()).searchParams.get('id'); await api(`/encounters/${id}/process`, { token: prov, body: { transcript: 'Lens 2+ nuclear sclerosis both eyes. Assessment: cataract both eyes. Plan: observe.' } });
+        await say(END.trim()); await page.getByTestId('note').waitFor(); await never(made, 1, 'another window made the note meanwhile: it is shown, not replaced');
+        check(/cataract/.test(await page.locator('#f-assessment_text').inputValue()) && /vitreous detachment/.test(await box.inputValue()) && /vitreous detachment/.test(await page.locator('[data-testid=requirement][data-fix=dictation]').innerText()), 'and the words said here are kept and asked about');
+      }
+      made = await fresh(); await say(EXAM + END, [{ at: 21, from: 1, to: 2.8 }]); await ask.waitFor(); await never(made, 0, 'a passage without words: the question comes first');
+      await ask.locator('button:has-text("Nothing missing")').click(); await never(made, 0, 'and the answer alone makes no note either'); await make.click(); await page.getByTestId('note').waitFor();
+      made = await fresh(); await box.fill(EXAM + END); await say('', []); await never(made, 0, 'nothing was heard: the typed text makes no note by itself');
+      made = await fresh(); await box.fill(EXAM + END); await speak(); await page.evaluate(() => window.__sound(3, 0.2)); await mic.click(); await page.evaluate(() => window.__ears.onmessage({ data: { type: 'error', message: 'boom' } })); await never(made, 0, 'an engine that died makes no note');
+      // ---- 12. the bar
+      while (await ask.count()) await ask.first().locator('button:has-text("Nothing missing")').click();
+      await box.fill('Pressure 21 right, 24 left. Optic nerve 0.8 left eye. Assessment: open angle glaucoma, blepharitis. Plan: SLT left eye next week, start timolol twice a day.'); await make.click(); await page.getByTestId('note').waitFor(); await page.getByTestId('blocked-reason').waitFor();
+      for (const width of [900, 1100, 1140, 1280, 1440]) {
+        await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(150);
+        const r = await page.locator('.actions').evaluate((b) => ({ high: b.getBoundingClientRect().height, over: Math.max(...[b, b.querySelector('.why2')].map((x) => x.scrollWidth - x.clientWidth)), tops: new Set([...b.querySelectorAll('button')].filter((x) => x.offsetParent).map((x) => { const y = x.getBoundingClientRect(); return Math.round((y.top + y.bottom) / 20); })).size }));
+        check(r.high < 80 && r.over <= 1 && r.tops === 1, `the bar is one row at ${width} px: ` + JSON.stringify(r));
+      }
+      check(/before signing: ./.test(await page.getByTestId('blocked-reason').textContent()), 'a screen reader still gets the whole reason: ' + await page.getByTestId('blocked-reason').textContent());
+      await page.screenshot({ path: `${SHOTS}/one_row_bar.png` });
+    }
     check(!errs.length, 'no page error ' + errs.join('; '));
   } catch (e) { await page.screenshot({ path: SHOTS + '/speech_questions_fail.png' }).catch(() => {}); console.log((await box0(page)).slice(0, 1500)); throw e; } finally { await browser.close(); }
 })().catch((e) => { console.error(e.message); process.exit(1); });
