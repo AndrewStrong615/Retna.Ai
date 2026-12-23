@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator, PrivateAttr, ValidationError
 
-from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, scribe_review
+from . import agreement, coding, config, coverage, diagnoses, exam_details, normal_exam, order_details, said_findings, scribe_review
 
 PROMPT_VERSION = "scribe-prompt 2026-12-22.1"   # stored with every draft; bump when PROMPT changes
 
@@ -348,6 +348,7 @@ def structure(text: str, baseline: dict) -> ScribeResult:
     if simulated() and config.mode() == "production":   # second lock behind the startup check (config.problems)
         raise ScribeError("unavailable", "the simulated scribe is refused in production", False)
     result = _claude(text, baseline) if provider() == "anthropic" else _mock(text)
+    said_findings.fill(result, text, Evidence)    # "cornea clear both eyes" that the provider left out
     normal_exam.fill(result, text, Evidence)      # "exam normal except ...": the same for every provider
     return result
 
@@ -469,7 +470,7 @@ def _mock(text):
             exam["eom"] = re.sub(r"^\s*(eoms?|extraocular( movements)?|motility)\b", "", s, flags=re.I).strip(" ,:-") or s
             ev.append(Evidence(field="eom", quote=s))
             continue
-        if normal_exam.says_so(s):      # many structures at once: normal_exam.fill()
+        if normal_exam.says_so(s) or said_findings.several(s):      # many structures at once: left to the two fill()s
             continue
         for key, pat in SYNONYMS.items():
             if side and re.search(rf"\b(?:{pat})", low):

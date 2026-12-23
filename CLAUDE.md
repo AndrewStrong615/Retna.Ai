@@ -698,6 +698,11 @@ color fundus photos in the Kaggle EyePACS dataset (`trainLabels.csv`: columns `i
   before or after, keeps it empty and asks, a sentence with an unknown word fills nothing, and `_fine`, `NO_DISEASE`, `RELATIVE` and `FILLER` (they DROP a question) hold whole known wordings only. Six reviewers each found
   real faults: after any change compare old and new on `/mnt/project-files/ehr/normal_exam_2026-12-22/` (about 3,100 sentences; `silent.py` prints those nobody is asked about). Known limit: a rare finding with
   neither an eye nor a structure ("Bergmeister's papilla."). `tests/test_normal_exam.py`.
+  Findings said and missing (2026-12-23, `app/said_findings.py`): a dropped exam finding raised no question (49 of 60 abnormal findings taken out of correct notes, a horseshoe tear among them; now 1). After any provider a
+  plain "structure, eye, finding" goes word for word into its EMPTY field, only when every word is known (`KNOWN`), one eye and one structure are sure, it is today's exam and nothing else said about that field speaks against it; every other finding
+  the note lacks is ONE blocking question that quotes them and closes when the note holds them. A field that holds something is never touched. Known gaps: visual field results ("superior arcuate defect"), rare findings without an eye. To allow a
+  wording add words, never relax "every word known". Four reviewers (about 3,000 sentences) each found wrong eyes, other days' or relatives' exams, or a "flat" beside a doubt: compare old and new on
+  `/mnt/project-files/ehr/said_findings_2026-12-23/` after any change. `tests/test_said_findings.py`.
   What an order or a billed code lost (2026-12-22, `app/order_details.py`; `order_due` lives there now): "OCT macula" filed as "OCT optic nerve", retina as cornea, "in six months" as "in two weeks", or
   "urgently" in neither the order nor the plan, went through without a question; so did a code for another procedure (`CODES`) or a wrong side on a laser whose official name was not said. Orders are
   compared only inside `GROUPS` their title belongs to, and only with clauses that ask for something (`_asks`); judged on the draft AND on every submitted list with the submitted plan, so fixing either

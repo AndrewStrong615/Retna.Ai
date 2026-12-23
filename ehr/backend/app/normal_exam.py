@@ -158,7 +158,8 @@ SOUNDS_LIKE = re.compile(r"\b(?:contact|scleral|bandage|soft|rigid|daily|monthly
 PLANS = re.compile(r"\b(?:will|plan\w*|schedul\w*|order\w*|repeat|next|recheck|needs?|should|due|overdue|if|when|until|unless)\b", I)
 ANOTHER = re.compile(r"\b(?:neuro\w*|physical|cardiac|abdominal|chest|skin|cranial|oct|mri|ct|labs?|pregnan\w+|scan|field|photos?|blood (?:tests?|work|draw|sugar|pressure)|orthoptic|motility|pupil\w*)\b", I)      # another kind of exam
 MEDICINE = re.compile(r"\b(?:drops?|meds|medications?|plan|treatment|regimen)\b", I)
-LAST_WORD = re.compile(r"(?: (?:in|of|on))?(?: the)? (?:corneas?|lens|maculas?|iris|retina|conjunctiva|(?:optic )?(?:nerve|dis[ck])|periphery|vitreous)$", I)
+_PLACE = r"(?:corneas?|lens|maculas?|iris|retina|conjunctiva|(?:optic )?(?:nerve|dis[ck])|periphery|vitreous)$"
+LAST_WORD = re.compile(rf"( (?:in|of|on)(?: the)? (?!the\b|optic\b)[\w-]+ {_PLACE}| (?:to|from|near|around|above|below|beside|over|through|at|behind|under|(?:in|at|along|on)(?: the)? [\w-]+ of)(?: the)? {_PLACE})|(?: (?:in|of|on))?(?: the)? {_PLACE}", I)      # replaced by \1: "tear in the superotemporal periphery" stays whole
 # Findings that sit in more than one structure: filed by themselves only when the structure is named
 LOOSE = {"lesion", "pigment", "cystic change", "swelling", "thinning", "scar", "hole", "opacity", "haze", "redness", "discharge", "folds", "atrophy", "thickening", "raised or orange lesion", "neovascularization", "hemorrhage", "ulceration", "irregular", "infiltrate", "nevus", "leak"}
 COMPLAINT = {"redness", "discharge", "injection", "swelling", "lesion", "red eye"}      # what a patient has or a needle does, when no structure is named
@@ -369,7 +370,7 @@ def _exception(p: Piece, scope: tuple, eyes: set, before: Exception_ | None) -> 
     x = Exception_(p.text, own or (eyes if len(eyes) == 1 else set()), [(n, held) for n, held, _ in rows], () if more else fams, more)
     phrases = [m[0] for m in EYE_PHRASE.finditer(p.text)]
     value = re.sub(r"\b(?:right|left|both) (?=\w)", "", " ".join(EYE_PHRASE.sub(" ", p.text).split()), flags=I)
-    value = re.sub(r"^\W*(?:the )?(?:corneas?|lens|maculas?|iris|conjunctiva|(?:optic )?(?:nerve|dis[ck])|periphery|vitreous|lids?) (?:has|have|shows?|with) (?:an? )?", "", LAST_WORD.sub("", value), flags=I)
+    value = re.sub(r"^\W*(?:the )?(?:corneas?|lens|maculas?|iris|conjunctiva|(?:optic )?(?:nerve|dis[ck])|periphery|vitreous|lids?) (?:has|have|shows?|with) (?:an? )?", "", LAST_WORD.sub(r"\1", value), flags=I)
     x.value = re.sub(r"^(?:one (?=has|is|shows?|with)|(?:she|he|the patient|patient) (?=is|has)|for |and |that |there (?:is|are) |some |an? |the |which has |has |have |is |are |shows? )+", "", value.strip(" .:"), flags=I)
     if len(rows) > 1 and re.search(r"\band\b", p.text, I):      # "macular edema and neovascularization": the second may be anywhere it can be
         x.also = tuple(f for f in scope if f not in fams and any(f in fs for part in re.split(r"\band\b", text, flags=I) if not _named(part) for *_, fs in _hits(part)))

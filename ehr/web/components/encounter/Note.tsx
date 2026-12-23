@@ -73,7 +73,7 @@ export function NoteColumn({ w }: { w: E }) {
   const cameLine = (list: Added["lines"][number]["list"], x: any) => note.added?.lines.some((a) => a.list === list && a.say === sayLine(list, x)) ? <New /> : null;
   // hover text for an exam value: where it came from (the dictated words, or "edited by you")
   const srcText = (k: string) => edited(k) ? `Edited by you${isEmpty(baseline[k]) ? "; the draft had nothing here" : `; the draft said “${baseline[k]}”`}`
-    : note.evidence.filter((e) => e.field === k).map((e) => `Dictated: “${e.quote}”`).join(" | ") || (isEmpty(note.findings[k]) ? "Not examined (nothing dictated)" : "From the draft");
+    : note.evidence.filter((e) => e.field === k).map((e) => `Dictated: “${e.quote}”`).join(" | ") || (isEmpty(note.findings[k]) ? "Empty in this note" : "From the draft");
   const problems: any[] = (w.enc?.context?.problems ?? []).filter((p: any) => p.code && icdFormatOk(p.code) && !note.billing.icd10_codes.some((c) => c.code === p.code));
   const missingBase = (w.baseBilling?.icd10_codes ?? []).filter((b) => !note.billing.icd10_codes.some((c) => c.code === b.code));
   const dxOk = icdFormatOk(dx.code.trim().toUpperCase()) && dx.description.trim().length > 0;
@@ -94,7 +94,7 @@ export function NoteColumn({ w }: { w: E }) {
       <section className="sec" aria-labelledby="ex-h" data-testid="exam">
         <div className="sechead"><h2 id="ex-h">Exam</h2><span className="tools"><button className="link" aria-pressed={sources} onClick={() => setSources(!sources)} data-testid="toggle-sources">{sources ? "Hide sources" : "Show sources"}</button>
           <button className="link" aria-pressed={all} onClick={() => setAll(!all)}>{all ? "Dictated fields only" : "Show all exam fields"}</button></span></div>
-        {exam.length === 0 && <p className="muted">No exam findings were dictated.</p>}
+        {exam.length === 0 && <p className="muted">No exam findings in this note yet.</p>}
         {(exam.length > 0 || measured) && <table className="exam"><thead><tr><th scope="col"><span className="sr">Structure</span></th><th scope="col">Right · <EyeB eye="OD" /></th><th scope="col">Left · <EyeB eye="OS" /></th></tr></thead>
           <tbody>{vision}{iopRow}{exam.map(([k, lab, seg], n) => (<Fragment key={k}>
             {(n === 0 || exam[n - 1][2] !== seg) && <tr className="seg"><th colSpan={3} scope="rowgroup">{seg}</th></tr>}

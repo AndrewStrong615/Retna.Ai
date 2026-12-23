@@ -14,7 +14,7 @@ Rules (each one is tested in tests/test_signing.py):
 - A final value that differs from a technician measurement is a contradiction to acknowledge.
 - An assessment is required; it cannot be acknowledged away.
 """
-from . import agreement, coverage, exam_details, scribe, scribe_final, scribe_review
+from . import agreement, coverage, exam_details, said_findings, scribe, scribe_final, scribe_review
 
 TECH_FIELDS = {"pupils_od", "pupils_os", "eom", "visual_fields_od", "visual_fields_os"}   # Exam fields a tech can enter
 
@@ -62,6 +62,8 @@ def review_final(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, on_fi
     scribe.add_joined(items, agreement.conflicts(f), agreement.CODE)
     # A removed finding is not documented, so nothing about it can be wrong any more. Nothing else is cleared.
     items = [i for i in items if not (i.field in removed and i.kind in ("unsupported", "laterality", "uncertain"))]
+    # Exam findings the draft had lost are asked about until the note holds every one the question quotes.
+    items = [i for i in items if not (i.field == said_findings.FIELD and said_findings.answered(i.message, coverage.physician_words(masked), final))]
     blocking = [i for i in items if i.kind in scribe.BLOCKING]
     valid = {scribe.item_id(i): i.message for i in blocking}
     acked = {k: valid[k] for k in acknowledged if k in valid}
@@ -88,9 +90,15 @@ def review_submission(ai: scribe.ScribeResult, final: scribe.Exam, masked: str, 
     rep = review_final(ai, final, masked, on_file, acknowledged)
     # Something dictated that the draft had lost stops being open once the submitted note holds it (never by any other edit).
     still = {f for _, f, _ in coverage.unfiled(ai, masked, medications=medications, orders=orders, billing=billing,
-                                               follow_up=follow_up, findings=final)}
+                                               follow_up=follow_up, findings=final)} | {said_findings.FIELD}      # review_final has judged that one
     found = {i["field"] for i in rep["items"] if i.get("code") == coverage.CODE} - still
     rep["items"] = [i for i in rep["items"] if not (i.get("code") == coverage.CODE and i["field"] in found)]
+    if found:       # "Disc hemorrhage and an inferior notch": the hemorrhage is in the note now, the question about the notch must not go with it
+        rest = said_findings.unasked(coverage.physician_words(masked), ai.findings, final, [i["message"] for i in rep["items"] if i["kind"] in scribe.BLOCKING])
+        if rest:
+            old = next((i for i in rep["items"] if i["field"] == said_findings.FIELD), None)
+            kind, field, message = said_findings.ask([*said_findings.quoted(old["message"]), *rest] if old else rest)
+            rep["items"] = [i for i in rep["items"] if i is not old] + [scribe.ReviewItem(kind=kind, field=field, message=message, code=coverage.CODE).model_dump()]
     gone = scribe_final.replaced_fields(ai, medications=medications, orders=orders, billing=billing, follow_up=follow_up)
     if gone or found:       # draft items about AI lines the physician changed or removed are judged again below, on the submitted line
         rep["items"] = [i for i in rep["items"] if i["field"] not in gone]
