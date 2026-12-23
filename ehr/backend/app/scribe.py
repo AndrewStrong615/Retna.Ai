@@ -284,20 +284,17 @@ SIDE_EYES = {"RT": {"OD", "OU"}, "LT": {"OS", "OU"}, "50": {"OU"}}
 
 
 def claim_warnings(billing: Billing, dos: dt.date | None = None) -> list[str]:
-    """Not blocking for the physician, but a biller must look: codes the loaded set does not know, and an eye
+    """Not blocking for the physician, but a biller must look: a diagnosis code that does not exist on that day, and an eye
     procedure whose side has no diagnosis for that eye (e.g. 67028-RT with only a left-eye diagnosis)."""
-    r = coding.resource(dos)
-    of = [(d, coding.eye(r, d.model_dump())) for d in billing.icd10_codes]
+    r, names = coding.resource(dos), coding.icd10(dos)
+    of = [(d, coding.eye({"icd10": names}, d.model_dump())) for d in billing.icd10_codes]
     eyes = {e for _, e in of}
     eyes |= {"OU"} if {"OD", "OS"} <= eyes else set()
     side = [f"{p.code}-{m} has no diagnosis for that eye" for p in billing.procedures if p.code in r["lateral_procedures"]
             for m in p.modifiers if m in SIDE_EYES and not SIDE_EYES[m] & eyes]
-    out = [f"ICD-10 {d.code} is not in the loaded code set {r['version']}" for d in billing.icd10_codes
-           if d.code not in r["icd10"]]
-    out += [f"CPT {c.code} has no fee in {r['version']}" for c in [billing.visit_code] + billing.procedures
-            + billing.diagnostics if c.code not in r["fees"]]
+    out = [f"ICD-10 {d.code} is not on the list of eye diagnosis codes valid on {dos or dt.date.today()}: check the code" for d in billing.icd10_codes if d.code not in names]
     out += [f"{d.code} is a code for {e}, but {d.eye} is picked next to it" for d, e in of
-            if d.code in r["icd10"] and "NA" not in (e, d.eye) and e != d.eye]
+            if d.code in names and "NA" not in (e, d.eye) and e != d.eye]
     return out + side
 
 
@@ -313,9 +310,9 @@ def postop_warning(billing: Billing, assessment: str | None) -> list[str]:
     return []
 
 
-def total_charges(billing: Billing, dos: dt.date | None = None) -> float:
-    fees = coding.resource(dos)["fees"]
-    return float(sum(fees.get(c.code, 0) for c in [billing.visit_code] + billing.procedures + billing.diagnostics))
+def total_charges(billing: Billing, prices: dict) -> float:
+    """What the drafted codes come to at the clinic's prices (charges.prices); one without a price is left out here and holds the claim later."""
+    return float(sum(prices.get(c.code, 0) for c in [billing.visit_code] + billing.procedures + billing.diagnostics))
 
 
 # ---------- providers ----------

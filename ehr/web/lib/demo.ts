@@ -525,6 +525,11 @@ export async function demoApi(path: string, method: string, body: any, auth: str
     if (body) { db.meta = { ...db.meta!, rules: { writeoff_limit: Number(body.writeoff_limit).toFixed(2), self_pay_discount: body.self_pay_discount } }; return done(rules(db)); }
     return rules(db);
   }
+  if (path === "/clinic/prices") {
+    need(role, ...(body ? ["admin"] : ["biller", "admin"]));
+    if (body) fail("the demo keeps its sample prices");
+    return Object.entries(FEES).map(([code, price]) => ({ code, words: [...DEMO_SERVICES.visit, ...DEMO_SERVICES.procedures, ...DEMO_SERVICES.tests].find((x) => x.code === code)?.description ?? code, price, from: null, source: "sample", next: null, waiting: 0, unit: null, dose: null }));
+  }
   if (p[0] === "balances") return db.patients.map((x) => ({ ...account(db, x.patient_id), first_name: x.first_name, last_name: x.last_name, phone: x.phone, language: x.language, needs_interpreter: x.needs_interpreter }))
     .filter((x) => Number(x.balance)).sort((a, b) => String(a.owed_since).localeCompare(String(b.owed_since)));
   if (p[0] === "patients" && p[2] === "account") { pat(p[1]); return account(db, p[1]); }

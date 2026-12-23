@@ -106,6 +106,9 @@ POLICY = {
     ("POST", "/claims/{claim_id}/bill-patient"): {"biller", "admin"},
     ("GET", "/clinic/billing-rules"): {"frontdesk", "biller", "admin"},
     ("PUT", "/clinic/billing-rules"): {"admin"},
+    ("GET", "/clinic/prices"): {"biller", "admin"},   # app/charges.py: test_clean_claims
+    ("PUT", "/clinic/prices"): {"admin"},
+    ("POST", "/claims/{claim_id}/drug"): {"biller", "admin"},
     ("POST", "/users/{user_id}/unlock"): {"admin"},
     ("POST", "/users/{user_id}/disabled"): {"admin"},
     ("POST", "/users/{user_id}/role"): {"admin"},                 # own clinic, never oneself: tested in test_roles
@@ -269,6 +272,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/recalls/{recall_id}/schedule"): {"starts_at": when},
         ("POST", "/claims/{claim_id}/still-waiting"): {"note": "in process", "check_on": str(dt.date.today() + dt.timedelta(days=5))},
         ("POST", "/claims/{claim_id}/close"): {"reason": "denial is right"},
+        ("POST", "/claims/{claim_id}/drug"): {"drug": ["00000000-0000-4000-8000-000000000001"], "not_billed": "a sample"},
         ("POST", "/claims/{claim_id}/void"): {"reason": "wrong patient"},
         ("POST", "/claims/{claim_id}/answer"): {"supported": True, "codes": ["67028-RT"], "text": "yes"},
         ("POST", "/claims/{claim_id}/correct"): {"reason": "wrong code", "icd10_codes": [{"code": "H25.12", "description": "", "eye": "OS"}],

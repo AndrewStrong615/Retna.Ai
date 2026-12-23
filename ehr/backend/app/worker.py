@@ -140,7 +140,7 @@ def process(clinic_id, claim_id, house=None):
         c.update(provider_first=first, provider_last=last or first)
         control = conn.execute("SELECT nextval('x12_control_seq')").fetchone()["nextval"]
         try:   # a claim that cannot be built (no coding set for its date, bad data) can never succeed: no retry
-            c["fees"] = coding.resource(c["date_of_service"])["fees"]
+            c["fees"] = coding.resource(c["date_of_service"])["fees"]   # only for lines from before migration 041, which carry no charge
             edi = x12.build_837p(c, control)
         except Exception as exc:
             _fail(conn, c, attempt, f"Claim could not be built: {str(exc)[:400]}", "build")

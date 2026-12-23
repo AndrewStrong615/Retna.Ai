@@ -322,7 +322,7 @@ def test_failed_sign_writes_nothing_but_is_audited(env, h, monkeypatch):
     r = sign(c, h, eid, {**body, "findings": {**body["findings"], "assessment_text": ""}})   # refused: 422
     assert r.status_code == 422 and counts(env, eid) == before
     # a crash in the middle of signing (after findings, note, problems, medications and tasks were written)
-    monkeypatch.setattr(scribe, "total_charges", lambda *a: 1 / 0)
+    monkeypatch.setattr(main.charges, "settle", lambda *a: 1 / 0)
     crash = TestClient(main.app, raise_server_exceptions=False)
     r = crash.post(f"/encounters/{eid}/sign", headers=h["provider"], json=body)
     assert r.status_code == 500

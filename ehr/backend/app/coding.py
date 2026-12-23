@@ -39,6 +39,23 @@ def resource(dos: dt.date | None = None) -> dict:
     raise LookupError(f"no coding resource covers date of service {dos}")
 
 
+# The CDC's eye codes (coding_data/icd10cm-2026-eye.tsv, April 2026 release). Compared code by code with the CDC's release for October 2026: no eye code was
+# added, removed or renamed, so the list holds until that release ends. Afterwards build_icd10.py must be run on the next one; until then codes are asked about.
+ICD10_FROM, ICD10_TO = dt.date(2025, 10, 1), dt.date(2027, 9, 30)
+
+
+@functools.cache
+def _icd10() -> dict[str, str]:
+    lines = (DIR / "icd10cm-2026-eye.tsv").read_text(encoding="utf-8").splitlines()
+    return {code: name for code, name, _ in (line.split("\t") for line in lines)}
+
+
+def icd10(dos: dt.date | None = None) -> dict[str, str]:
+    """Diagnosis codes a claim of this day may carry, with their official names: the CDC's eye codes and the few others of the loaded set."""
+    dos = dos or dt.date.today()
+    return {**resource(dos)["icd10"], **(_icd10() if ICD10_FROM <= dos <= ICD10_TO else {})}
+
+
 def eye(r: dict, d: dict) -> str:
     """The eye a claim diagnosis is about: what the code itself says (its official name) before the eye picked next to it,
     so a wrong pick cannot hide the right diagnosis. A known code that names no eye (diabetes): NA."""

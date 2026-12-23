@@ -49,7 +49,10 @@ async function apiLogin(email) {
   const claims = () => sql(`SELECT * FROM billing_claims WHERE encounter_id = ${lit(e)} ORDER BY created_at`);
   const notes = () => JSON.stringify(sql(`SELECT * FROM notes WHERE encounter_id = ${lit(e)} AND kind = 'signed'`));
   const signedNote = notes();
-  if (claims()[0].clearinghouse_status === 'review') await api(`/claims/${claims()[0].claim_id}/approve`, { method: 'POST', token: bill });
+  // nobody said which drug was injected, so the claim waits for that answer (prices_real.js)
+  const { claim_id: first, to_do } = claims()[0];
+  await api(`/claims/${first}/drug`, { token: bill, body: { drug: to_do[0].drug, not_billed: 'a sample' } });
+  await api(`/claims/${first}/approve`, { method: 'POST', token: bill });
   work();
   check(claims()[0].clearinghouse_status === 'accepted', 'the signed claim was accepted by the stub clearinghouse');
 

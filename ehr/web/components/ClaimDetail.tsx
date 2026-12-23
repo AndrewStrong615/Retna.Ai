@@ -5,13 +5,13 @@ import { useEffect, useState } from "react";
 import { api, errText, link, role } from "@/lib/api";
 import { usd } from "@/components/Account";
 
-const codeText = (r: any) => (r.cpt_codes ?? []).map((c: any) => [c.code, ...c.modifiers].join("-")).join(" · ");
+export const codeText = (r: any) => (r.cpt_codes ?? []).map((c: any) => [c.code, ...c.modifiers].join("-") + (c.units > 1 ? ` x${c.units}` : "")).join(" · ");
 const dxText = (r: any) => (r.icd10_codes ?? []).map((d: any) => d.code).join(" · ");
 export const billing = () => ["biller", "admin"].includes(role() ?? "");
 export const takenBack = (c: any) => c.frequency_code === "8" && c.clearinghouse_status === "paid";
 export const CORRECTABLE = ["review", "rejected", "error", "denied", "paid"];
 
-export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: boolean; onDone: (text: string) => void; onClose: () => void }) {
+export function ClaimDetail({ id, edit, onDone, onChange, onClose }: { id: string; edit: boolean; onDone: (text: string) => void; onChange: () => void; onClose: () => void }) {
   const [c, setC] = useState<any>(null);
   const [err, setErr] = useState("");
   const load = () => api(`/claims/${id}`).then(setC).catch((x) => setErr(errText(x)));
@@ -24,7 +24,7 @@ export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: b
       <ol style={{ margin: "0 0 12px", paddingLeft: 20 }}>
         {c.versions.map((v: any) => (
           <li key={v.claim_id} style={{ marginBottom: 6 }}>
-            <span className="mono">{codeText(v)}</span> · <span className="mono">{dxText(v)}</span> · ${v.total_charges} · <b>{v.clearinghouse_status}</b>
+            <span className="mono">{codeText(v)}</span> · <span className="mono">{dxText(v)}</span> · {usd(v.total_charges)} · <b>{v.clearinghouse_status}</b>
             {takenBack(v) && ": the payer took the claim back"}{!takenBack(v) && v.cancelled && " (taken back)"}{v.superseded_at && " (replaced)"}{v.denial_code && ` · denied ${v.denial_code}`}{v.paid_amount != null && ` · paid $${v.paid_amount}`}
             {v.ack_277ca && ` · 277CA ${v.ack_277ca}`}{v.payer_claim_number && ` · payer's number ${v.payer_claim_number}`}
             <div className="muted">{v.replaces_claim_id
@@ -37,11 +37,51 @@ export function ClaimDetail({ id, edit, onDone, onClose }: { id: string; edit: b
           </li>))}
       </ol>
       {err && <div className="alert bad" role="alert">{err}</div>}
+      {billing() && c.drugs?.map((d: any) => <Drug key={d.drug.join()} id={id} d={d} onSaved={async () => { await load(); onChange(); }} />)}
       {edit && !c.superseded_at && (c.late || CORRECTABLE.includes(c.clearinghouse_status)) && billing() && <><Form c={c} onDone={onDone} />
         {c.self_pay && <BillPatient c={c} onDone={onDone} />}
         {!c.closed_at && c.clearinghouse_status !== "paid" && <CloseClaim id={id} onDone={onDone} />}
         {c.voidable.length > 0 && <VoidClaim key={c.voidable.map((v: any) => v.payer_id).join()} c={c} onDone={onDone} />}</>}
       {edit && role() === "provider" && c.waiting_for_confirmation.length > 0 && <Answer c={c} onDone={onDone} />}
+    </div>
+  );
+}
+
+// How an injected drug is billed. A dose the chart settles is there already; everything else is asked, and last time's answer only stands ready.
+function Drug({ id, d, onSaved }: { id: string; d: any; onSaved: () => Promise<void> }) {
+  const [edit, setEdit] = useState(!d.lines.length && !d.not_billed);
+  const give = d.lines.find((l: any) => !l.modifiers.includes("JW")), waste = d.lines.find((l: any) => l.modifiers.includes("JW"));
+  const from = give ? { code: give.code, units: give.units, single_dose: give.modifiers.includes("JZ") || !!waste } : d.last_time ?? { code: d.code ?? "", units: "", single_dose: d.code ? true : null };
+  const [f, setF] = useState<any>({ ...from, wasted: waste?.units ?? 0 });
+  const [no, setNo] = useState(d.not_billed ?? "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const eye = ({ OD: ", right eye", OS: ", left eye", OU: ", both eyes" } as Record<string, string>)[d.eye] ?? "";
+  const save = async (e: React.FormEvent, body: any) => {
+    e.preventDefault(); setBusy(true); setErr("");
+    try { await api(`/claims/${id}/drug`, { body: { drug: d.drug, ...body } }); await onSaved(); setEdit(false); }
+    catch (x) { setErr(errText(x)); }
+    setBusy(false);
+  };
+  return (
+    <div className="callout" data-testid="drug-box" style={{ display: "grid", gap: 8, marginBottom: 12 }}>
+      <div><b>{d.given ?? "Drug not on the chart"}</b>{eye} <span className="muted">({d.name})</span>
+        {!edit && <> · {d.not_billed ? `not billed: ${d.not_billed}` : <span className="mono">{codeText({ cpt_codes: d.lines })}</span>} <button type="button" className="mini" onClick={() => setEdit(true)}>Change</button></>}</div>
+      {edit && <>
+        {d.why && <div className="warn">{d.why[0].toUpperCase() + d.why.slice(1)}.</div>}
+        {d.given && <form className="row" onSubmit={(e) => save(e, { code: f.code.trim().toUpperCase(), units: Number(f.units), wasted: Number(f.wasted), single_dose: f.single_dose })}>
+          <label style={{ width: 110 }}>Drug code<input required pattern="[A-Za-z][0-9]{4}" title="A letter and four digits, such as J9035" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} /></label>
+          <label style={{ width: 110 }}>Units given<input type="number" required min={1} max={9999} step={1} value={f.units} onChange={(e) => setF({ ...f, units: e.target.value })} /></label>
+          <label style={{ width: 130 }}>Units thrown away<input type="number" required min={0} max={9999} step={1} value={f.wasted} onChange={(e) => setF({ ...f, wasted: e.target.value })} /></label>
+          <label>It came from<select required value={f.single_dose == null ? "" : String(f.single_dose)} onChange={(e) => setF({ ...f, single_dose: e.target.value === "true" })}>
+            <option value="" disabled>choose…</option><option value="true">a single-dose vial or syringe</option><option value="false">a vial for several doses</option></select></label>
+          <button className="primary mini" disabled={busy}>Bill it this way</button></form>}
+        {d.last_time && !give && <div className="muted">Filled in as billed last time to this insurer. Check it.</div>}
+        {d.dose && <div className="muted">The chart says {d.eye === "OU" ? `${d.dose} in each eye` : d.dose}: {d.units} units{d.unit && ` of ${d.unit}`} in all.</div>}
+        <form className="row" onSubmit={(e) => save(e, { not_billed: no })}>
+          <label style={{ flex: "1 1 240px" }}>Or it is not billed, because<input required minLength={3} maxLength={300} value={no} placeholder="e.g. a sample, or sent by a specialty pharmacy" onChange={(e) => setNo(e.target.value)} /></label>
+          <button className="mini" disabled={busy}>Do not bill it</button></form></>}
+      {err && <div className="alert bad" role="alert">{err}</div>}
     </div>
   );
 }
@@ -101,7 +141,7 @@ function BillPatient({ c, onDone }: { c: any; onDone: (text: string) => void }) 
   return (
     <form onSubmit={save} data-testid="self-pay-form" style={{ display: "grid", gap: 8, marginTop: 20 }}>
       <h2 style={{ margin: 0 }}>Or bill the patient: no insurance covers this visit</h2>
-      {s.no_fee.length > 0 ? <p className="warn" style={{ margin: 0 }}>The clinic&apos;s fee list has no price for {s.no_fee.join(", ")}.</p> : !Number(s.amount) ? <p style={{ margin: 0 }}>There is nothing to charge for this visit. Close the claim instead.</p> : <>
+      {s.no_fee.length > 0 ? <p className="warn" style={{ margin: 0 }}>The price list has no price for {s.no_fee.join(", ")}. <a href={link(`/claims/prices?code=${s.no_fee[0]}`)}>Prices</a></p> : s.open ? <p className="warn" style={{ margin: 0 }}>First say above how the injected drug is billed.</p> : !Number(s.amount) ? <p style={{ margin: 0 }}>There is nothing to charge for this visit. Close the claim instead.</p> : <>
         <p style={{ margin: 0 }}>The patient will owe <b>{usd(s.amount)}</b>{s.discount > 0 && ` (${usd(s.charges)} less the clinic's ${s.discount}% self-pay discount)`}. Nothing is sent to an insurer. If insurance turns up later, correct the claim: the patient&apos;s charge then ends.</p>
         {s.insurer && <label className="row"><input type="checkbox" required checked={sure} onChange={(e) => setSure(e.target.checked)} /> The chart names an insurer ({s.insurer}). It does not cover this visit, or the patient asked not to use it.</label>}
         {s.unsure && <label className="row"><input type="checkbox" required checked={asked} onChange={(e) => setAsked(e.target.checked)} /> A claim for this visit may have been received. I asked: neither the clearinghouse nor an insurer has it.</label>}
@@ -167,7 +207,8 @@ function Answer({ c, onDone }: { c: any; onDone: (text: string) => void }) {
 
 function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
   const [reason, setReason] = useState("");
-  const [lines, setLines] = useState<any[]>(c.cpt_codes.map((l: any) => ({ ...l, mods: l.modifiers.join(" ") })));
+  const [lines, setLines] = useState<any[]>(c.cpt_codes.filter((l: any) => !l.drug).map((l: any) => ({ ...l, mods: l.modifiers.join(" ") })));
+  const drugs = c.cpt_codes.filter((l: any) => l.drug);   // they come from the chart and stay with the claim
   const [dx, setDx] = useState<any[]>(c.icd10_codes ?? []);
   const [auth, setAuth] = useState(c.auth_on_file ?? c.prior_auth_number ?? "");
   const [payer, setPayer] = useState(c.payer_number ?? "");
@@ -191,7 +232,7 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
     e.preventDefault(); setBusy(true); setErr("");
     try {
       const r = await api(`/claims/${c.claim_id}/correct`, { body: { reason,
-        cpt_codes: lines.map((l) => ({ code: l.code.trim().toUpperCase(), description: l.description ?? "", modifiers: l.mods.toUpperCase().split(/[\s,-]+/).filter(Boolean) })),
+        cpt_codes: lines.map((l) => ({ code: l.code.trim().toUpperCase(), description: l.description ?? "", modifiers: l.mods.toUpperCase().split(/[\s,-]+/).filter(Boolean), ...(/^[a-z]/i.test(l.code.trim()) && Number(l.units) > 1 && { units: Number(l.units) }) })),
         icd10_codes: dx.map((d) => ({ code: d.code.trim().toUpperCase(), description: d.description ?? "", eye: d.eye })),
         prior_auth_number: auth.trim() || null, payer_claim_number: (askNumber && payer.trim()) || null, not_on_file: mustCheck && notOnFile, send_to: (asked && sendTo) || null,
         member_id: target && !target.on_chart && member.trim() !== (target.member_id ?? "") ? member.trim() || null : null } });
@@ -209,8 +250,10 @@ function Form({ c, onDone }: { c: any; onDone: (text: string) => void }) {
           {lines.map((l, k) => <div className="row" key={k} style={{ flexWrap: "nowrap", marginTop: 6 }}>
             <input aria-label={`Code ${k + 1}`} required value={l.code} onChange={(e) => put(setLines, k, { code: e.target.value, description: "" })} />
             <input aria-label={`Modifiers for ${l.code || `line ${k + 1}`}`} placeholder="modifiers" value={l.mods} onChange={(e) => put(setLines, k, { mods: e.target.value })} />
+            {/^[a-z]/i.test(l.code.trim()) && <input type="number" min={1} max={9999} aria-label={`Units of ${l.code}`} title="Units" value={l.units ?? 1} onChange={(e) => put(setLines, k, { units: e.target.value })} />}
             <button type="button" className="mini" aria-label={`Remove ${l.code || `line ${k + 1}`}`} onClick={() => drop(setLines, k)}>Remove</button></div>)}
-          <button type="button" className="mini" style={{ marginTop: 6 }} onClick={() => setLines([...lines, { code: "", description: "", mods: "" }])}>Add code</button></fieldset>
+          <button type="button" className="mini" style={{ marginTop: 6 }} onClick={() => setLines([...lines, { code: "", description: "", mods: "" }])}>Add code</button>
+          {drugs.length > 0 && <div className="muted" style={{ marginTop: 6 }}>The drug stays on the claim: <span className="mono">{codeText({ cpt_codes: drugs })}</span>. Change it on the corrected claim.</div>}</fieldset>
         <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend className="muted">Diagnoses, main one first</legend>
           {dx.map((d, k) => <div className="row" key={k} style={{ flexWrap: "nowrap", marginTop: 6 }}>
             <input aria-label={`Diagnosis ${k + 1}`} required value={d.code} onChange={(e) => put(setDx, k, { code: e.target.value, description: "" })} />
