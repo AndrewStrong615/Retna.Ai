@@ -3,7 +3,7 @@
 // Check-in runs the insurance check and opens the visit for the technician in one step.
 import { useEffect, useRef, useState } from "react";
 import { clock } from "@/lib/time";
-import { api, errText, link } from "@/lib/api";
+import { api, DEMO, errText, go, link } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
 import { usd } from "@/components/Account";
 import { alsoThen, BookingTime, canBook, dayWords, ymd, type Doctor, type Slot } from "@/components/BookingTime";
@@ -131,7 +131,7 @@ export default function Schedule() {
                 {a.days_away === 0 && <button className="primary mini" onClick={() => checkIn(a)}>Check in</button>}
                 {a.days_away >= 0 && <button className="mini" disabled={busy} onClick={() => move(a)}>Move</button>}
                 {a.days_away <= 0 && <button className="mini" onClick={() => mark(a, "no-show")}>No-show</button>}
-                <button className="mini" onClick={() => mark(a, "cancelled")}>Cancel</button></span> : a.status === "checked-in" && !seenBy(a) && !a.note_started ? <button className="mini" onClick={() => left(a)}>Left</button> : a.status === "left" && a.days_away === 0 ? <button className="mini" onClick={() => mark(a, "checked-in")}>Still here</button> : <span className="muted">⋯</span>}</td>
+                <button className="mini" onClick={() => mark(a, "cancelled")}>Cancel</button></span> : a.status === "checked-in" && !seenBy(a) && !a.note_started ? <button className="mini" onClick={() => left(a)}>Left</button> : a.status === "left" && a.days_away === 0 ? <button className="mini" onClick={() => mark(a, "checked-in")}>Still here</button> : seenBy(a) && !DEMO ? <button className="mini" aria-label={`Print summary for ${a.first_name} ${a.last_name}`} onClick={() => go(`/summary?id=${a.encounter_id}`)}>Print summary</button> : <span className="muted">⋯</span>}</td>
             </tr>
           ))}
         </tbody>

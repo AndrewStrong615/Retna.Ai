@@ -2,7 +2,7 @@
 // The longitudinal chart: demographics, allergies / medications / problems, and one timeline of everything
 // that happened (appointments, visits with their signed note versions, imaging, prescriptions, claims).
 import { useEffect, useState } from "react";
-import { api, errText, link, qs, role } from "@/lib/api";
+import { api, DEMO, errText, go, link, qs, role } from "@/lib/api";
 import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { Account } from "@/components/Account";
 import { ChartAccess } from "@/components/ChartAccess";
@@ -31,10 +31,13 @@ export default function Chart() {
   const hidden = Object.entries({ notes: "notes", problems: "problems", treatments: "treatments", imaging: "imaging", allergies: "allergies", medications: "medications", claims: "claims",
     appointments: "appointments", recalls: "recalls", prescriptions: "glasses prescriptions" }).filter(([k]) => p[k] === undefined).map(([, label]) => label);
   const notesBy = (eid: string) => (p.notes ?? []).filter((n: any) => n.encounter_id === eid);
+  // the page the patient takes home, for whoever may print it; the newest signed visit's has the medicines as they are now
+  const signed = (e: any) => !DEMO && role() !== "biller" && ["signed", "billed"].includes(e.status);
+  const last = p.encounters.filter(signed).sort((a: any, b: any) => String(b.signed_at).localeCompare(String(a.signed_at)))[0];
   const ev: Ev[] = [
     ...(p.appointments ?? []).map((a: any) => ({ at: a.starts_at, kind: "appointment", title: <>Appointment · {a.reason ?? ""} <span className="pill">{a.status}</span></> })),
     ...p.encounters.map((e: any) => ({ at: e.signed_at ?? e.created_at, kind: "visit",
-      title: <>{p.sections ? <>Visit {e.date_of_service}</> : <a href={link(`/visit?id=${e.encounter_id}`)}>Visit {e.date_of_service}</a>} <span className="pill">{e.status}</span></>,
+      title: <>{p.sections ? <>Visit {e.date_of_service}</> : <a href={link(`/visit?id=${e.encounter_id}`)}>Visit {e.date_of_service}</a>} <span className="pill">{e.status}</span>{signed(e) && <> <button className="mini" aria-label={`Print summary of the visit on ${e.date_of_service}`} onClick={() => go(`/summary?id=${e.encounter_id}`)}>Print summary</button></>}</>,
       detail: notesBy(e.encounter_id).map((n: any) => <div key={n.note_id} className="muted">{n.kind} v{n.version} · {new Date(n.created_at).toLocaleString()}
         {n.kind === "signed" && n.content.findings?.assessment_text ? ` · ${n.content.findings.assessment_text}` : ""}{n.kind === "amendment" ? ` · ${n.content.text}${n.content.billing_codes ? ` (confirmed for billing: ${n.content.billing_codes.join(", ")})` : ""}` : ""}</div>) })),
     ...(p.imaging ?? []).map((i: any) => ({ at: i.study_at ?? i.created_at, kind: "imaging", title: <><ScanName i={i} /> <ScanState i={i} /></> })),
@@ -76,7 +79,7 @@ export default function Chart() {
           <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}</>;
   return (
     <Shell wide crumb={<><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>{p.last_name}, {p.first_name}</b></>}
-      right={role() !== "biller" && !edit && <button className="mini" onClick={() => { setMsg(null); setEdit(true); }}>Edit details</button>}>
+      right={<>{!doctor && last && <button className="mini" onClick={() => go(`/summary?id=${last.encounter_id}`)}>Print last visit&apos;s summary</button>}{role() !== "biller" && !edit && <button className="mini" onClick={() => { setMsg(null); setEdit(true); }}>Edit details</button>}</>}>
       {doctor ? <DoctorChart p={p} id={id} load={load} top={<><Before p={p} />{form}<Msg m={msg} /></>}>
         <details className="fold" data-testid="fold-rest"><summary>Closed orders and follow-ups, appointments, claims, insurance, contact</summary>{contact}<div className="boxes">{boxes}</div>{timeline}</details>
       </DoctorChart> : <div className="chartlay"><div style={{ minWidth: 0 }}>

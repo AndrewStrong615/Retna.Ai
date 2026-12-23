@@ -1,7 +1,7 @@
 "use client";
 // Who owes the clinic money, oldest first, and who paid ahead (a copay before the payer answered, or money due back).
 import { useEffect, useState } from "react";
-import { api, errText, link, role } from "@/lib/api";
+import { api, DEMO, errText, link, role } from "@/lib/api";
 import { Msg, Shell } from "@/components/Shell";
 import { LanguageChip } from "@/components/Language";
 import { owes, usd } from "@/components/Account";
@@ -26,6 +26,7 @@ export default function Balances() {
       {rows && !shown.length && <p className="muted" style={{ padding: "12px 10px" }}>{ahead ? "Nobody has paid ahead." : "No patient owes anything."}</p>}
       {ahead && shown.length > 0 && <p className="muted sm">Usually a copay taken before the insurance answered. If the claim is finished, the money is due back: open the patient and record the refund.</p>}
       <BillingRules />
+      {role() === "admin" && !DEMO && <ClinicDetails />}
     </Shell>
   );
 }
@@ -48,6 +49,29 @@ function BillingRules() {
       {r && <><label>A biller may write off per patient in a year ($)<input type="number" required min="0" max="100000" step="0.01" disabled={!admin} value={r.writeoff_limit} onChange={(e) => setR({ ...r, writeoff_limit: e.target.value })} /></label>
         <label>Discount for patients without insurance (%)<input type="number" required min="0" max="90" step="1" disabled={!admin} value={r.self_pay_discount} onChange={(e) => setR({ ...r, self_pay_discount: e.target.value })} /></label>
         {admin && <div><button className="primary mini" disabled={busy}>Save rules</button></div>}</>}
+      <Msg m={m} />
+    </form>
+  );
+}
+
+const DETAILS = [["name", "Clinic name", 60], ["phone", "Phone", 40], ["address_line", "Street address", 55], ["city", "City", 30], ["state", "State (two letters)", 2], ["zip", "ZIP code", 10]] as const;
+
+function ClinicDetails() {
+  const [d, setD] = useState<any>(null);
+  const [m, setM] = useState<{ text: string; cls: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => void api("/clinic/details").then(setD).catch((x) => setM({ text: errText(x), cls: "bad" })), []);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setM(null);
+    try { setD(await api("/clinic/details", { method: "PUT", body: d })); setM({ text: "Saved.", cls: "ok" }); } catch (x) { setM({ text: errText(x), cls: "bad" }); }
+    setBusy(false);
+  };
+  return (
+    <form className="box" data-testid="clinic-details" onSubmit={save} style={{ marginTop: 24, maxWidth: 560, display: "grid", gap: 8 }}>
+      <h2>Your clinic</h2>
+      <p className="muted sm" style={{ margin: 0 }}>Printed on the page patients take home and on letters. The name and address also go on insurance claims: write them as the insurers have them on file.</p>
+      {d && <>{DETAILS.map(([k, label, max]) => <label key={k}>{label}<input required maxLength={max} value={d[k] ?? ""} onChange={(e) => { setM(null); setD({ ...d, [k]: e.target.value }); }} /></label>)}
+        <div><button className="primary mini" disabled={busy}>Save clinic</button></div></>}
       <Msg m={m} />
     </form>
   );

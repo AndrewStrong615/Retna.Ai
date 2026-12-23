@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import auth, charges, db
 from .main import CLINICAL, _task, app, conn_for
-from . import letters  # noqa: E402   # after main: it hangs its routes on `app` too
+from . import letters, summary  # noqa: E402   # after main: it hangs its routes on `app` too
 from .textcheck import required_text
 from .treatments import EYE, Said, ask_title
 
@@ -90,6 +90,7 @@ def remove_treatment(treatment_id: UUID, body: RemoveTreatment, user=Depends(aut
     _asked(conn, user, t, f"taken off the chart: {body.reason}")
     if t["encounter_id"]:
         letters.note_corrected(conn, t["encounter_id"])   # a letter that named it has gone out
+        summary.changed(conn, t["patient_id"], t["encounter_id"])
     if any(str(treatment_id) in x["drug"] for x in charges.chart_changed(conn, t)):
         _task(conn, t["patient_id"], t["encounter_id"], "claim-review", "Claim bills a drug that was taken off the chart", t["eye"] if t["eye"] != "NA" else None, "biller",
               detail=f"{t['name']}, {t['drug']}, {t['done_on']}: taken off the chart as wrong ({body.reason}), but the visit's claim had already been approved with that drug. Correct the claim, or take it back.")

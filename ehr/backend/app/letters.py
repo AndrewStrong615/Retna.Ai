@@ -433,7 +433,7 @@ EYES = {"OD": "right eye", "OS": "left eye", "OU": "both eyes"}
 
 def compose(conn, letter) -> dict:
     """The letter as it reads now. `version` changes with its words, so a letter printed before a correction cannot be recorded as sent."""
-    e = conn.execute("SELECT e.date_of_service, e.signed_at, p.first_name, p.last_name, p.dob, u.full_name AS physician, c.name AS clinic, c.address_line, c.city, c.state, c.zip "
+    e = conn.execute("SELECT e.date_of_service, e.signed_at, p.first_name, p.last_name, p.dob, u.full_name AS physician, c.name AS clinic, c.address_line, c.city, c.state, c.zip, c.phone "
                      "FROM encounters e JOIN patients p USING (patient_id, clinic_id) JOIN users u ON u.user_id = e.provider_id JOIN clinics c ON c.clinic_id = e.clinic_id WHERE e.encounter_id = %s",
                      (letter["encounter_id"],)).fetchone()
     # an answer about billing codes is an amendment too, and nobody else's business
@@ -465,7 +465,7 @@ def compose(conn, letter) -> dict:
                 ("Vision and eye pressure", [f"{label}: {v}" for label, v in (("Vision without correction", pair("va_sc")), ("Vision with correction", pair("va_cc")), ("Eye pressure", pair("iop", " mmHg"))) if v]),
                 ("Examination", [f"{eye}: {'; '.join(exam[eye])}" for eye in ("Both eyes", "Right eye", "Left eye") if eye in exam] + ([f"Eye movements: {say(f['eom'])}"] if f.get("eom") else []))]
     place = " ".join(x for x in (e["city"] and e["city"] + ",", e["state"], e["zip"]) if x)
-    out = {"clinic": e["clinic"], "clinic_address": ", ".join(x for x in (e["address_line"], place) if x), "date": str(db.today(conn)),
+    out = {"clinic": e["clinic"], "clinic_address": ", ".join(x for x in (e["address_line"], place, e["phone"]) if x), "date": str(db.today(conn)),
             "patient": f"{e['first_name']} {e['last_name']}", "dob": str(e["dob"]), "visit": str(e["date_of_service"]), "physician": e["physician"],
             "signed_on": str(conn.execute("SELECT %s::timestamptz::date AS d", (e["signed_at"],)).fetchone()["d"]),
             "sections": [{"title": t, "lines": [x for x in lines if x]} for t, lines in sections if any(lines)]}

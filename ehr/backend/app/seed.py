@@ -26,10 +26,10 @@ def seed(url=None):
     pw = hasher.hash(DEMO_PASSWORD)
     with psycopg.connect(url or config.OWNER_DATABASE_URL) as conn:
         # a new clinic must name its time zone (migration 024); the upgrade test seeds an older schema without the column
-        has_zone = conn.execute("SELECT 1 FROM information_schema.columns WHERE table_name = 'clinics' AND column_name = 'time_zone'").fetchone()
+        has_zone, has_phone = (conn.execute("SELECT 1 FROM information_schema.columns WHERE table_name = 'clinics' AND column_name = %s", (x,)).fetchone() for x in ("time_zone", "phone"))
         for name, (slug, patients) in CLINICS.items():
-            cid = conn.execute("INSERT INTO clinics (name, npi, tax_id, address_line, city, state, zip" + (", time_zone" if has_zone else "") + ") "
-                               "VALUES (%s, '1234567893', '00-0000000', '1 Demo Way', 'Dallas', 'TX', '75201'" + (", %s" if has_zone else "") + ") "
+            cid = conn.execute("INSERT INTO clinics (name, npi, tax_id, address_line, city, state, zip" + (", phone" if has_phone else "") + (", time_zone" if has_zone else "") + ") "
+                               "VALUES (%s, '1234567893', '00-0000000', '1 Demo Way', 'Dallas', 'TX', '75201'" + (", '(214) 555-0100'" if has_phone else "") + (", %s" if has_zone else "") + ") "
                                "RETURNING clinic_id", (name, DEMO_TIME_ZONE) if has_zone else (name,)).fetchone()[0]
             for role in ROLES:
                 conn.execute("INSERT INTO users (clinic_id, email, full_name, role, password_hash, npi) "
