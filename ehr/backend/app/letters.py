@@ -378,7 +378,8 @@ def note_corrected(conn, encounter_id, text: str = "") -> None:
     waiting, live = [r for r in rows if r["task_status"] == "open"], [r for r in rows if r["task_status"] != "cancelled"]
     said = _sentences(text)
     does = _correction(said[0]) if len(said) == 1 else "hold" if any(map(_correction, said)) else None
-    if not does and any(_word_set(f"{r['recipient']} {r['label']} {r['named']} {r['to_name']}") & _word_set(text) - _SMALL_WORDS for r in live):      # "Should be retina, not cornea.", "Not White."
+    whom = " ".join(f"{r['recipient']} {r['label']} {r['named']} {r['to_name']} {r['said']}" for r in live).lower()
+    if not does and any(w[:5] in whom if len(w) > 3 else w in _word_set(whom) for w in _word_set(text) - _SMALL_WORDS):      # "Should be cornea, not retina." about the retinal specialist; "Not White."
         does = "hold"
     some = _addressed(conn, pid, read(text)[0] if does == "ask" else [_who(_NOT_THIS.fullmatch(said[0])["to"])] if does == "refuse" else [])
     back = [r for r in waiting if any(same(r, a) for a in some)] if does == "refuse" else []

@@ -698,7 +698,8 @@ def test_a_correction_nobody_understood_holds_the_letter_and_the_front_desk_asks
     eid, *_ = visit(c, h, plan("letter to PCP and Dr. Kim"), patient=LEE)                                            # a doctor of the signed note can still be asked for in plain words
     assert amend("Hold the letters.") == amend("Letter to Dr. Kim after all.") == 201 and titles() == [ASK + PCP, "Letter to Dr. Kim"]
     # an eye word that is also whom a letter of this visit is for
-    for asked, text in (("letter to PCP and cornea", "Should be retina, not cornea."), ("letter to glaucoma", "Not glaucoma."), ("letter to PCP and the referring OD", "Not the OD."), ("letter to PCP and Dr. White", "Not White."), ("letter to PCP and Dr. Kim", "Drop both.")):
+    for asked, text in (("letter to PCP and cornea", "Should be retina, not cornea."), ("letter to glaucoma", "Not glaucoma."), ("letter to PCP and the referring OD", "Not the OD."), ("letter to PCP and Dr. White", "Not White."), ("letter to PCP and Dr. Kim", "Drop both."),
+                        ("letter to the retinal specialist", "Not retina."), ("letter to Dr. Kim, retina", "Should be glaucoma, not retina."), ("letter to her vitreoretinal surgeon", "Not retina."), ("letter to Dr. Kim in glaucoma clinic", "Not glaucoma.")):
         eid, *_ = visit(c, h, plan(asked), patient=LEE)
         assert titles() and amend(text) == 201 and all(x.startswith(ASK) for x in titles()), text
     eid, *_ = visit(c, h, plan("letter to PCP"), patient=LEE)
