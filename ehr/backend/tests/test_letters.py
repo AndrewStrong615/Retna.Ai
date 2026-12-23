@@ -166,22 +166,9 @@ def test_wordings_of_the_last_review(text, want, refused):
     assert ([(a["key"], a["role"]) for a in got], no) == (want, refused) and not any(a["off"] for a in got)
 
 
-@pytest.mark.parametrize("text", ["Letter to PCP. Do not send it yet.", "Letter to PCP. Do not send the letter yet.", "Letter to PCP can wait.", "Letter to PCP only if the A1c is over 9.", "Patient withdrew consent to share with her PCP.",
-                                  "Delay the letter to PCP.", "Pull the letter to PCP.", "Send the letter to PCP only after the patient signs the release.", "Patient revoked permission to contact her PCP."])
-def test_other_ways_to_stop_a_letter_hold_it(text):
-    assert any(map(letters._unclear, letters._sentences(text)))
-
-
 @pytest.mark.parametrize("text", ["Letter to PCP should not be sent.", "Stop the letter to PCP.", "Withdraw the letter to PCP.", "Letter to PCP was a mistake.", "Letter to PCP was entered in error.", "The letter to PCP should not go out."])
 def test_and_plain_ones_refuse_it(text):
     assert letters.read(text) == ([], {"primary care"})
-
-
-@pytest.mark.parametrize("text", ["A1c was 7.2 per PCP, not 9.2.", "Vision OS 20/40, missed 2 letters, not 20/40.", "Follow-up is with Dr. Lee, not me.", "Discussed with Dr. Lee, no change in plan.", "Refer to Dr. Kim instead of Dr. Lee.",
-                                  "Timolol was stopped by her primary care doctor, not by us.", "Return to the glaucoma clinic in 3 months, not 6.", "Letter from PCP reviewed, no change.", "Patient declined referral to endocrinology.",
-                                  "Stop timolol, letter to PCP.", "PCP was informed by phone."])
-def test_an_ordinary_correction_holds_nothing(text):
-    assert not any(map(letters._unclear, letters._sentences(text)))
 
 
 @pytest.mark.parametrize("text", ["She has communicated with her PCP about blood pressure.", "Critical result communicated to Dr. Smith at 3 pm.", "Patient encouraged to communicate with PCP.", "Findings were communicated to Dr. Lee yesterday.",
@@ -190,57 +177,58 @@ def test_telling_somebody_is_no_letter(text):
     assert letters.asked(text) == []
 
 
-@pytest.mark.parametrize("text, doubt", [("The letter is not needed.", True), ("The patient does not want the letter sent.", True), ("Patient does not want her PCP informed.", True), ("Patient asks that we not send anything to her PCP.", True),
-                                         ("Patient does not want this shared with her PCP.", True), ("Do not send the letter yet.", True), ("PCP is Dr. Kim, not Dr. Lee.", True), ("Her primary care doctor is now Dr. Kim.", True), ("Send to Dr. Kim instead of PCP.", True), ("Letter to PCP was mailed to the wrong address.", True),
-                                         ("Right eye pressure was 18, not 28.", False), ("No retinal detachment was seen.", False), ("Cancel the letter to PCP.", False), ("Letter to Dr. Kim too.", False), ("Letter to PCP, no other letters.", False)])
-def test_a_correction_that_was_not_understood(text, doubt):
-    assert bool(any(map(letters._unclear, letters._sentences(text)))) is doubt
-
-
 CORRECTIONS = {"ask": [
-    "Don't forget the letter to PCP.", "Do not forget to send the letter to PCP.", "Letter to PCP.", "Send the letter to her new PCP, Dr. Shah.",
-    "Stop timolol, letter to PCP.", "Letter to PCP, no other letters.", "Letter to PCP after all.", "Also send a letter to her primary care doctor about the new hemorrhage in the left eye.",
-    "Letter to Dr. Kim too.", "Copy the letter to Dr. Kim as well.", "Letter to PCP re: A1c 9.2.", "Notify PCP of findings.",
-    "Send letter to Dr. Kim instead.",
+    "Letter to PCP please.", "Also a letter to Dr. Kim.", "Please write a letter to cardiology.", "Letter to PCP and Dr. Kim.", "Letter to PCP.", "Letter to PCP after all.",
+    "Letter to Dr. Kim too.",
 ], "hold": [
-    "Do not send the letter to PCP until the A1c is back.", "Do not send the letter until I have reviewed it.", "Do not send the letter to PCP yet.", "Hold the letter to PCP until the A1c is back.",
-    "Do not fax the letter to PCP, mail it instead.", "Hold letter to PCP for now.", "No letter to PCP until after surgery.", "Letter to PCP should not go out until the A1c is back.",
-    "Patient does not want her PCP to know.", "Patient does not want PCP involved.", "Patient does not want her PCP to see this.", "Patient does not want her PCP to have her records.",
-    "Patient asked us not to involve her PCP.", "Dr. Lee is no longer her PCP.", "Patient has a new PCP, Dr. Kim.", "Patient changed PCP to Dr. Kim.",
-    "Dr. Lee is no longer her doctor.", "Patient's new PCP is Dr. Kim.", "Patient objects to the letter to PCP.", "Patient changed her mind about the letter to PCP.",
-    "Patient is against the letter to PCP.", "Patient does not want this shared with her PCP.", "PCP is Dr. Kim, not Dr. Lee.", "Letter to PCP. Do not send it yet.",
-    "Patient withdrew consent to share with her PCP.", "Patient revoked permission to contact her PCP.", "Delay the letter to PCP.", "Send the letter to PCP only after the patient signs the release.",
-    "The letter is not needed.", "Patient does not want her PCP informed.", "Do not cancel the letter to PCP.", "Do not hold the letter to PCP.",
-    "Patient did not decline the letter to PCP.", "There is no letter to PCP in the plan, please add one.", "No letter to PCP has gone out, please send it.", "Do not send letter to PCP by fax.",
-    "Do not send the letter to PCP without my signature.", "Do not send the letter to PCP to the old address.", "No letters except to PCP.", "Patient does not want us to discuss this with her PCP.",
-    "Do not discuss this with her PCP.", "Keep this from her PCP.", "Patient transferred care from Dr. Lee to Dr. Kim.", "Patient now follows with Dr. Kim for primary care.",
-    "Primary care is now with Dr. Kim.", "Patient is no longer with Dr. Lee.", "Do not send it.", "Do not send anything yet.",
-    "Letter to PCP should be held.", "Letter to PCP held.", "Defer the letter to PCP.", "Discard the letter to PCP.",
-    "Ignore the letter to PCP.", "Letter to PCP can be skipped.", "Letter to PCP pending labs.", "Send letter to PCP pending patient consent.",
-    "Letter to PCP next month.", "I need to review the letter to PCP.", "Send nothing to PCP.", "Nothing to be sent to PCP.",
-    "Patient does not want her doctor to know.", "PCP should be Dr. Kim.", "PCP: Dr. Kim.", "Patient now sees Dr. Kim for primary care.",
-    "Patient switched to Dr. Kim.", "Dr. Lee has retired.", "No letter needed at the moment.",
+    "Don't forget the letter to PCP.", "Do not forget to send the letter to PCP.", "Send the letter to her new PCP, Dr. Shah.", "Stop timolol, letter to PCP.", "Letter to PCP, no other letters.",
+    "Also send a letter to her primary care doctor about the new hemorrhage in the left eye.", "Copy the letter to Dr. Kim as well.", "Letter to PCP re: A1c 9.2.", "Notify PCP of findings.",
+    "Send letter to Dr. Kim instead.", "Do not send the letter to PCP until the A1c is back.", "Do not send the letter until I have reviewed it.", "Do not send the letter to PCP yet.",
+    "Hold the letter to PCP until the A1c is back.", "Do not fax the letter to PCP, mail it instead.", "Hold letter to PCP for now.", "No letter to PCP until after surgery.",
+    "Letter to PCP should not go out until the A1c is back.", "Patient does not want her PCP to know.", "Patient does not want PCP involved.", "Patient does not want her PCP to see this.",
+    "Patient does not want her PCP to have her records.", "Patient asked us not to involve her PCP.", "Dr. Lee is no longer her PCP.", "Patient has a new PCP, Dr. Kim.",
+    "Patient changed PCP to Dr. Kim.", "Dr. Lee is no longer her doctor.", "Patient's new PCP is Dr. Kim.", "Patient objects to the letter to PCP.",
+    "Patient changed her mind about the letter to PCP.", "Patient is against the letter to PCP.", "Patient does not want this shared with her PCP.", "PCP is Dr. Kim, not Dr. Lee.",
+    "Letter to PCP. Do not send it yet.", "Patient withdrew consent to share with her PCP.", "Patient revoked permission to contact her PCP.", "Delay the letter to PCP.",
+    "Send the letter to PCP only after the patient signs the release.", "The letter is not needed.", "Patient does not want her PCP informed.", "Do not cancel the letter to PCP.",
+    "Do not hold the letter to PCP.", "Patient did not decline the letter to PCP.", "There is no letter to PCP in the plan, please add one.", "No letter to PCP has gone out, please send it.",
+    "Do not send letter to PCP by fax.", "Do not send the letter to PCP without my signature.", "Do not send the letter to PCP to the old address.", "No letters except to PCP.",
+    "Patient does not want us to discuss this with her PCP.", "Do not discuss this with her PCP.", "Keep this from her PCP.", "Patient transferred care from Dr. Lee to Dr. Kim.",
+    "Patient now follows with Dr. Kim for primary care.", "Primary care is now with Dr. Kim.", "Patient is no longer with Dr. Lee.", "Do not send it.", "Do not send anything yet.",
+    "Letter to PCP should be held.", "Letter to PCP held.", "Defer the letter to PCP.", "Discard the letter to PCP.", "Ignore the letter to PCP.", "Letter to PCP can be skipped.",
+    "Letter to PCP pending labs.", "Send letter to PCP pending patient consent.", "Letter to PCP next month.", "I need to review the letter to PCP.", "Send nothing to PCP.",
+    "Nothing to be sent to PCP.", "Patient does not want her doctor to know.", "PCP should be Dr. Kim.", "PCP: Dr. Kim.", "Patient now sees Dr. Kim for primary care.",
+    "Patient switched to Dr. Kim.", "Dr. Lee has retired.", "No letter needed at the moment.", "Letter to PCP should not be sent.", "No letter needed.", "Patient declined the letter to PCP.",
+    "The patient declined the letter.", "Cancel all letters.", "Patient told to follow up with PCP in 2 weeks, not 4 weeks.", "PCP told her to stop aspirin.",
+    "Updated medication list per PCP: no metformin.", "Patient was told by Dr. Lee she has no glaucoma.", "Informed consent was obtained by Dr. Lee, not Dr. Kim.",
+    "Patient was told to see her PCP for blood pressure, not cardiology.", "Cultures were not sent.", "Prescription was not sent.", "Do not send for MRI.",
+    "Patient was instructed not to share eye drops.", "Cataract surgery with Dr. Lee is now scheduled for June, not May.", "PCP was informed by phone.", "Dr. Lee informed.",
+    "The optic nerve was read by Dr. Lee as 0.6.", "Discussed with Dr. Lee, no change in plan.", "A1c was 7.2 per PCP, not 9.2.", "Follow-up is with Dr. Lee, not me.",
+    "Refer to Dr. Kim instead of Dr. Lee.", "Timolol was stopped by her primary care doctor, not by us.", "Vision OS 20/40, missed 2 letters, not 20/40.", "Letter from PCP reviewed, no change.",
+    "Patient declined referral to endocrinology.", "Do not send it out.", "Do not send this out yet.", "Do not send it at all.", "Do not send without my approval.", "Do not send my note.",
+    "Patient does not want this sent.", "We will not send anything.", "It should not be sent.", "Do not send it today.", "Do not send it anymore.", "Do not send if she objects.",
+    "Do not send any records.", "Do not share the diagnosis.", "Nothing should be sent out.", "Patient asked that nothing be sent.", "Cancel both letters.", "Cancel one of the letters.",
+    "Only the letter to PCP.", "Neither PCP nor Dr. Kim should get a letter.", "Do not send the PCP letter to Dr. Kim.", "Dr. Kim does not need a letter, PCP does.",
+    "Do not send letter to PCP today.", "No letter to PCP today.", "Do not send the letter to PCP now.", "Do not send the letter to PCP as written.", "Do not send the wrong letter to PCP.",
+    "Do not send the letter to PCP, write another.", "Don't send a second letter to PCP.", "No letter to PCP? Please send.", "Letter to PCP?", "Remove the letter from the plan.",
+    "She does not want Dr. Lee told.", "Send it to Dr. Shah rather than Dr. Lee.", "Patient does not want any letters sent.", "No correspondence with Dr. Lee please.",
+    "Patient wants this visit kept confidential from her family doctor.", "Patient withdrew her consent.", "It must not go out.", "Do not release it.", "Hold off on sending.",
+    "Replace Dr. Lee with Dr. Shah.", "Primary care is provided by Dr. Shah.", "Letter to the new PCP.", "No letter to her new PCP.", "No letter to PCP and Dr. Kim.",
+    "This was dictated on the wrong patient.",
 ], "refuse": [
-    "No letter to PCP.", "Cancel the letter to PCP.", "Do not send the letter to PCP.", "Stop the letter to PCP.",
-    "Letter to PCP should not be sent.", "No letter to PCP please.", "Please cancel the letter to her primary care doctor.", "Don't send the letter to PCP.",
-    "No letter needed.", "Patient declined the letter to PCP.", "The patient declined the letter.", "Cancel all letters.",
+    "No letter to PCP, the patient declined.", "Don't send a letter to Dr. Kim.", "No letter to PCP needed.", "No letter to PCP.", "Cancel the letter to PCP.", "Do not send the letter to PCP.",
+    "Stop the letter to PCP.", "No letter to PCP please.", "Please cancel the letter to her primary care doctor.", "Don't send the letter to PCP.",
 ], "nothing": [
-    "Patient told to follow up with PCP in 2 weeks, not 4 weeks.", "PCP told her to stop aspirin.", "Updated medication list per PCP: no metformin.", "Patient was told by Dr. Lee she has no glaucoma.",
-    "Informed consent was obtained by Dr. Lee, not Dr. Kim.", "Patient was told to see her PCP for blood pressure, not cardiology.", "Cultures were not sent.", "Prescription was not sent.",
-    "Do not send for MRI.", "Patient was instructed not to share eye drops.", "Cataract surgery with Dr. Lee is now scheduled for June, not May.", "PCP was informed by phone.",
-    "Dr. Lee informed.", "The optic nerve was read by Dr. Lee as 0.6.", "Discussed with Dr. Lee, no change in plan.", "A1c was 7.2 per PCP, not 9.2.",
-    "Follow-up is with Dr. Lee, not me.", "Refer to Dr. Kim instead of Dr. Lee.", "Timolol was stopped by her primary care doctor, not by us.", "Vision OS 20/40, missed 2 letters, not 20/40.",
+    "The cataract is in the right eye.", "No injection was given.", "Assessment should read severe glaucoma OD.", "Stop latanoprost in the right eye.", "Cupping is 0.7, not 0.5.",
     "Right eye pressure was 18, not 28.", "Return in 3 months, not 6.", "No retinal detachment in the left eye.", "Injection was in the left eye, not the right.",
-    "Letter from PCP reviewed, no change.", "Patient declined referral to endocrinology.",
 ]}
 
 
 @pytest.mark.parametrize("text, meant", [(t, k) for k, some in CORRECTIONS.items() for t in some])
 def test_what_a_correction_does_to_a_waiting_letter(text, meant):
     """Unsure = held: a question to the physician is cheap, a letter to a doctor who was not to get it is not."""
-    want, no = letters.read(text)
-    doubt = any(map(letters._unclear, letters._sentences(text))) or any(a["off"] for a in want)
-    assert ("hold" if doubt else "ask" if want else "refuse" if no else "nothing") == meant
+    got = [letters._correction(s) for s in letters._sentences(text)]
+    assert ("hold" if "hold" in got else next((g for g in got if g), "nothing")) == meant
 
 
 def test_the_38_whole_visits_ask_for_exactly_two():
@@ -646,59 +634,41 @@ def test_a_specialist_with_the_same_surname_never_gets_the_primary_care_address(
 
 def test_a_correction_nobody_understood_holds_the_letter_and_the_front_desk_asks(env, h):
     c = env["client"]
+    ASK, PCP = "Ask the physician first: ", "Letter to primary care: Dr. Ann Lee"
     amend = lambda text: c.post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": text}).status_code
+    titles = lambda: sorted(t["title"] for t in tasks(c, h, eid))
     eid, *_ = visit(c, h, CATARACT, patient=LEE)
     assert amend("Patient does not want this shared with her PCP.") == amend("The letter is not needed.") == 201
     t, = tasks(c, h, eid)
-    assert t["title"] == "Ask the physician first: Letter to primary care: Dr. Ann Lee" and "The letter is not needed." in t["detail"]
+    assert t["title"] == ASK + PCP and "The letter is not needed." in t["detail"]
     assert of(c, h, eid)[0]["ask"] and letter(c, h, t["letter_id"])["ask"]
+    assert amend("Right eye pressure was 18, not 28.") == 201 and titles() == [ASK + PCP]                            # an ordinary correction lifts no hold
     assert amend("Letter to PCP after all.") == 201                                                                  # the physician decided
-    assert tasks(c, h, eid)[0]["title"] == "Letter to primary care: Dr. Ann Lee" and not of(c, h, eid)[0]["ask"] and len(of(c, h, eid)) == 1
+    assert titles() == [PCP] and not of(c, h, eid)[0]["ask"] and len(of(c, h, eid)) == 1
+    assert amend("No letter to PCP needed.") == 201 and titles() == [] and amend("Right eye.") == 201 and titles() == []
+    assert amend("Letter to PCP after all.") == 201 and titles() == [PCP]
+    assert [x["task_status"] for x in of(c, h, eid)] == ["cancelled", "open"]
 
     eid, *_ = visit(c, h, CATARACT, patient=LEE)                                                                     # one that has gone: no second one behind the physician's back
     first = of(c, h, eid)[0]["letter_id"]
     assert send(c, h, first, letter(c, h, first)["content"]["version"]).status_code == 200
-    assert amend("Patient does not want her PCP informed.") == 201
-    assert [t["title"] for t in tasks(c, h, eid)] == ["Ask the physician first: Corrected letter to primary care: Dr. Ann Lee"]
-
-    t, = tasks(c, h, eid)                                                                                            # it was not to go: the next typo does not bring it back
+    CORRECTED = "Corrected letter to primary care: Dr. Ann Lee"
+    assert amend("Do not send it again.") == 201 and titles() == [ASK + CORRECTED]
+    t, = tasks(c, h, eid)                                                                                            # it was not to go: the next typo does not bring it back unasked
     assert c.post(f"/tasks/{t['task_id']}/done", headers=h["frontdesk"], json={"outcome": "not-done", "resolution": "The physician said no."}).status_code == 200
-    assert amend("Right eye pressure was 18, not 28.") == 201
-    assert [t["title"] for t in tasks(c, h, eid)] == ["Ask the physician first: Corrected letter to primary care: Dr. Ann Lee"]
-    assert amend("No letter to PCP.") == amend("Left eye pressure was 17.") == 201 and not tasks(c, h, eid)
-    assert amend("Letter to PCP after all.") == 201
-    assert [t["title"] for t in tasks(c, h, eid)] == ["Corrected letter to primary care: Dr. Ann Lee"]
+    assert amend("Right eye pressure was 18, not 28.") == 201 and titles() == [ASK + CORRECTED]
+    assert amend("No letter to PCP.") == 201 and titles() == []
+    assert amend("Letter to PCP after all.") == 201 and titles() == [CORRECTED]
 
-    for text in ("Letter to PCP can wait.", "Letter to PCP. Do not send it yet.", "The letter should go to Dr. Kim."):                                     # held, and a hold is not lifted by another doubt
-        eid, *_ = visit(c, h, CATARACT, patient=LEE)
-        assert amend(text) == amend("Delay the letter to PCP.") == 201
-        assert all(t["title"].startswith("Ask the physician first: ") for t in tasks(c, h, eid)), text
-    eid, *_ = visit(c, h, CATARACT, patient=LEE)                                                                     # an old refusal does not cancel what was asked for since
-    assert amend("The patient declined the letter.") == 201 and not tasks(c, h, eid)
-    assert amend("Letter to PCP if the A1c is over 9.") == amend("Right eye pressure was 18, not 28.") == 201
-    assert [t["title"] for t in tasks(c, h, eid)] == ["Ask the physician first: Letter to primary care: Dr. Ann Lee"]
-    eid, *_ = visit(c, h, CATARACT, patient=LEE)                                                                     # after it went to the old doctor
-    first = of(c, h, eid)[0]["letter_id"]
-    assert send(c, h, first, letter(c, h, first)["content"]["version"]).status_code == 200
-    assert amend("Send the letter to her new PCP, Dr. Shah.") == amend("Right eye pressure was 18, not 28.") == 201
-    assert [t["title"] for t in tasks(c, h, eid)] == ["Letter to primary care: Dr. Shah"]
-    eid, *_ = visit(c, h, plan("letter to PCP and Dr. Kim"), patient=LEE)                                            # said about one letter, only that one is held
-    assert amend("Letter to PCP. Do not send the letter to PCP yet.") == 201
-    assert sorted(t["title"] for t in tasks(c, h, eid)) == ["Ask the physician first: Letter to primary care: Dr. Ann Lee", "Letter to Dr. Kim"]
-    for text in ("Dr. Lee has retired.", "Send the letter to Dr. Kim.", "Patient does not want her doctor to know.", "Letter to Dr. Kim only.", "Do not cancel the letter to PCP.", "Keep this from her PCP."):
-        eid, *_ = visit(c, h, CATARACT, patient=LEE)
-        assert amend(text) == 201 and all(t["title"].startswith("Ask the physician first: ") for t in tasks(c, h, eid)), text
-    eid, *_ = visit(c, h, CATARACT, patient=LEE)
-    assert amend("No letter to Dr. Bob Lee.") == 201 and [t["title"] for t in tasks(c, h, eid)] == ["Letter to primary care: Dr. Ann Lee"]
-    for text in ("Stop the letter to PCP.", "Letter to PCP should not be sent."):
-        eid, *_ = visit(c, h, CATARACT, patient=LEE)
-        assert amend("Patient does not want her PCP informed.") == amend(text) == 201 and not tasks(c, h, eid), text
-
-    eid, *_ = visit(c, h, CATARACT, patient=LEE)                                                                     # "instead" about a drop is not about the letter
-    assert amend("Brimonidine was started instead of timolol. Letter to Dr. Kim too.") == amend("Contact cardiology if the EKG is abnormal.") == 201
-    assert sorted(t["title"] for t in tasks(c, h, eid)) == ["Ask the physician first: Letter to cardiology", "Letter to Dr. Kim", "Letter to primary care: Dr. Ann Lee"]
-    assert amend("No letter to PCP needed.") == amend("Letter to PCP after all.") == 201
-    assert [x["task_status"] for x in of(c, h, eid) if x["label"] == "primary care"] == ["cancelled", "open"]
+    # whom it is for, how many, when, whether: all of it is asked, for every letter of the visit
+    for text in ("No letter to Dr. Anne Lee.", "No letter to Dr. Bob Lee.", "No letter to her endocrinologist.", "Not Lee but Shah.", "Cancel both letters.", "Only the letter to PCP.", "Neither PCP nor Dr. Kim should get a letter.",
+                 "Do not send the PCP letter to Dr. Kim.", "Do not send it out.", "Letter to PCP. No letter to PCP.", "Letter to PCP Dr. Shah.", "Letter to Dr. Anne Lee.", "Letter to her new PCP, Dr. Shah.", "No letter to PCP. Dr. Kim has retired."):
+        eid, *_ = visit(c, h, plan("letter to PCP and Dr. Kim"), patient=LEE)
+        assert amend(text) == 201 and {ASK + PCP, ASK + "Letter to Dr. Kim"} <= set(titles()) and all(x.startswith(ASK) for x in titles()), text
+    eid, *_ = visit(c, h, plan("letter to PCP and Dr. Kim"), patient=LEE)                                            # the exact wordings touch only the one they name
+    assert amend("No letter to Dr. Kim, the patient declined.") == 201 and titles() == [PCP]
+    assert amend("Brimonidine was started OS, not timolol. Letter to Dr. Shah too.") == 201 and titles() == ["Letter to Dr. Shah", PCP]
+    assert amend("Letter to cardiology if the EKG is abnormal.") == 201 and ASK + "Letter to cardiology" in titles()
 
 
 def test_amendments_after_a_letter_was_decided(env, h):
@@ -709,31 +679,28 @@ def test_amendments_after_a_letter_was_decided(env, h):
     # closed as not possible, then asked for again with a name
     eid, *_ = visit(c, h)
     assert close(tasks(c, h, eid)[0]) == 200 and amend(eid, "Please send the letter to primary care physician Dr. Gomez.") == 201
-    assert [t["title"] for t in tasks(c, h, eid)] == ["Letter to primary care: Dr. Gomez"]
+    assert [t["title"] for t in tasks(c, h, eid)] == ["Ask the physician first: Letter to primary care: Dr. Gomez"]
     # a corrected letter that never went does not stand in the way of the next correction
     eid, *_ = visit(c, h)
     assert go(eid) == 200 and amend(eid, "Right eye.") == 201 and close(tasks(c, h, eid)[0]) == 200 and amend(eid, "The pressure was 40, not 14.") == 201
     assert len(tasks(c, h, eid)) == 1
-    # taken back: before it went it does not go, after it went no correction follows
+    # taken back: before it went it does not go, after it went the corrected one waits for an answer
     for gone in (False, True):
         eid, *_ = visit(c, h)
         assert not gone or go(eid) == 200
-        assert amend(eid, "Do not send the letter to primary care, the patient declined.") == 201 and tasks(c, h, eid) == []
-    # Dr. Lee is the primary care doctor on file; "this letter"; eye chart letters are no letters
-    file = {"primary_care_name": "Dr. Ann Lee", "primary_care_contact": "Addr A"}
-    for text, left in (("No letter to Dr. Lee, the patient declined.", 0), ("Do not send this letter.", 0), ("Cancel the letter to primary care.", 0), ("Patient reads no letters with the left eye.", 1)):
-        eid, *_ = visit(c, h, patient=file)
-        assert amend(eid, text) == 201 and len(tasks(c, h, eid)) == left, text
-    # the doctor was wrong
-    for text, title in (("Send the letter to her new PCP, Dr. Shah.", "Letter to primary care: Dr. Shah"), ("The letter should go to Dr. Kim instead.", "Letter to Dr. Kim"), ("The letter to primary care should go to Dr. Kim instead.", "Letter to Dr. Kim")):
+        assert amend(eid, "Do not send the letter to primary care, the patient declined.") == 201
+        assert [t["title"][:24] for t in tasks(c, h, eid)] == (["Ask the physician first:"] if gone else [])
+    file = {"primary_care_name": "Dr. Ann Lee", "primary_care_contact": "Addr A"}                                    # Dr. Lee is the primary care doctor on file
+    eid, *_ = visit(c, h, patient=file)
+    assert amend(eid, "No letter to Dr. Lee, the patient declined.") == 201 and tasks(c, h, eid) == []
+    # the doctor was wrong: the new one has a letter, with nobody else's address, and both wait for an answer
+    for text, title in (("Send the letter to her new PCP, Dr. Shah.", "Letter to primary care: Dr. Shah"), ("The letter should go to Dr. Kim instead.", "Letter to Dr. Kim"), ("The letter goes to Dr. Kim, not PCP.", "Letter to Dr. Kim")):
         eid, *_ = visit(c, h, patient=file)
         assert amend(eid, text) == 201
-        t, = tasks(c, h, eid)
-        x = letter(c, h, t["letter_id"])
-        assert t["title"] == title and x["to_contact"] is None and x["to_name"] in title, text
-    # another doctor
-    eid, *_ = visit(c, h, CATARACT.replace("primary care", "Dr. Lee"))
-    assert amend(eid, "The letter goes to Dr. Kim, not Dr. Lee.") == 201 and [t["title"] for t in tasks(c, h, eid)] == ["Letter to Dr. Kim"]
+        got = {t["title"]: letter(c, h, t["letter_id"]) for t in tasks(c, h, eid)}
+        assert set(got) == {"Ask the physician first: " + title, "Ask the physician first: Letter to primary care: Dr. Ann Lee"}, text
+        x = got["Ask the physician first: " + title]
+        assert x["to_contact"] is None and x["to_name"] in title, text
 
 
 def test_a_correction_and_a_treatment_taken_off_at_the_same_moment(env, h):
