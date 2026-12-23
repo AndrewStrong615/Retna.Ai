@@ -21,18 +21,22 @@ fs.mkdirSync(SHOTS, { recursive: true });
     await page.fill('input[autocomplete=username]', r + '@demo.example');
     await page.fill('input[type=password]', 'x'); await page.click('text=Continue');
     await page.fill('input[autocomplete=one-time-code]', '123456'); await page.click('button:has-text("Sign in")');
+    await page.waitForURL((u) => !/\/Retna\.Ai\/?$/.test(u.pathname));   // the network can be idle before the page has moved on
     await page.waitForLoadState('networkidle');
   }
   // front desk: register + book + check in
   await login('frontdesk');
   await page.waitForSelector('text=Synthetic'); await shot('1_schedule');
   await page.click('text=Book appointment');
+  for (const q of ['Synthetic', 'ada synth', '3/14/1957']) {   // any part of a name, a birthday
+    await page.fill('input[aria-label="Search patients"]', 'zz'); await page.waitForSelector('text=No match');
+    await page.fill('input[aria-label="Search patients"]', q); await page.waitForSelector('.picker .li:has-text("Synthetic")'); }
   await page.fill('input[aria-label="Search patients"]', 'Synthetic');
   await page.click('button:has-text("New patient")');
   const inputs = page.locator('.card.inset input');
   await inputs.nth(0).fill('Ada'); await inputs.nth(1).fill('Synthetic'); await inputs.nth(2).fill('1957-03-14');
   await page.click('button:has-text("Register")');
-  await page.waitForSelector('text=Already on file'); await shot('2_duplicate');
+  await page.waitForSelector('text=Is it one of these'); await shot('2_duplicate');
   await page.click('button:has-text("Use this chart")');
   await page.click('.card button.primary:has-text("Book")');
   await page.waitForSelector('text=Booked');

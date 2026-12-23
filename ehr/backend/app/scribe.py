@@ -141,6 +141,12 @@ class ScribeResult(BaseModel):
     medications: list[MedDraft] = []
     follow_up: str | None = None
 
+    def mask_again(self, mask):
+        """The quotes of a stored draft beside words masked today (additions.py): a name corrected since is masked there too."""
+        for e in self.evidence:
+            e.quote = mask(e.quote)
+        return self
+
 
 BLOCKING = {"uncertain", "contradiction", "unsupported", "laterality"}   # must be resolved before signing
 HEDGE = scribe_review.HEDGE   # one hedge vocabulary for the keyword parser and the reviewer

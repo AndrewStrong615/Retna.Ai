@@ -64,7 +64,7 @@ def _public(row) -> dict:
 
 
 def _lock(conn, encounter_id, user, lock):
-    e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob FROM encounters e "
+    e = conn.execute(f"SELECT e.*, {deid.NAMES}, p.dob FROM encounters e "
                      "JOIN patients p USING (patient_id, clinic_id) WHERE encounter_id = %s"
                      + (" FOR UPDATE OF e" if lock else ""), (encounter_id,)).fetchone()
     if not e:
@@ -75,7 +75,7 @@ def _lock(conn, encounter_id, user, lock):
 
 
 def _latest_ai(conn, encounter_id):
-    return conn.execute("SELECT version, transcript, content FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' "
+    return conn.execute("SELECT version, transcript, content, created_at FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' "
                         "ORDER BY version DESC LIMIT 1", (encounter_id,)).fetchone()
 
 
@@ -91,7 +91,7 @@ def review_state(conn, e, ai_row, content: dict, decisions: list[dict], working_
     never an input. The clinical rules themselves stay in signing.py / scribe_review.py."""
     from .main import chart_lists
     ai = scribe.ScribeResult(**{k: ai_row["content"][k] for k in scribe.ScribeResult.model_fields if k in ai_row["content"]})
-    masked = deid.mask(ai_row["transcript"], e["first_name"], e["last_name"], e["dob"])
+    masked = deid.mask(ai_row["transcript"], *deid.names_then(conn, e["patient_id"], ai_row["created_at"]))
     on_file = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (e["encounter_id"],)).fetchone() or {}
     c = DraftContent(**content)
     lists = chart_lists(conn, e["patient_id"], active_only=True)

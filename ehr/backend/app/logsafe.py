@@ -33,8 +33,10 @@ _UNUSABLE = (_E.DatetimeFieldOverflow, _E.InvalidDatetimeFormat, _E.NumericValue
 
 
 def unusable(exc) -> bool:
-    """A value PostgreSQL cannot hold. (A NUL character is refused by the driver: a bare DataError.) Other data errors, such as
-    a division by zero, are bugs of ours."""
+    """A value PostgreSQL cannot hold. (A NUL character is refused by the driver: a bare DataError; half a character already by
+    Python.) Other data errors, such as a division by zero, are bugs of ours."""
+    if isinstance(exc, UnicodeEncodeError):
+        return exc.reason == "surrogates not allowed"
     return type(exc) is psycopg.DataError or isinstance(exc, _UNUSABLE)
 
 

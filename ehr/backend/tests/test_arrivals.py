@@ -19,7 +19,7 @@ def h(env):
 
 @pytest.fixture()
 def pid(env, h):
-    return env["client"].post("/patients", headers=h["frontdesk"], json={
+    return env["client"].post("/patients?confirm_new=true", headers=h["frontdesk"], json={
         "first_name": "Ari", "last_name": "Val" + uuid.uuid4().hex[:6], "dob": "1950-01-01"}).json()["patient_id"]
 
 

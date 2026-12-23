@@ -26,7 +26,8 @@ export const NAV: Record<Role, [string, string][]> = {
   technician: [["/worklist", "Intake"], ["/patients", "Patients"], ["/tasks", "Tasks"]],
   frontdesk: [["/schedule", "Schedule"], ["/patients", "Patients"], ["/tasks", "Tasks"], ["/balances", "Balances"]],
   biller: [["/claims", "Claims"], ["/balances", "Balances"], ["/tasks", "Tasks"], ["/patients", "Patients"]],
-  admin: [["/schedule", "Schedule"], ["/worklist", "Today"], ["/patients", "Patients"], ["/tasks", "Tasks"], ["/claims", "Claims"], ["/balances", "Balances"], ["/reports", "Reports"]],
+  admin: [["/schedule", "Schedule"], ["/worklist", "Today"], ["/patients", "Patients"], ["/tasks", "Tasks"], ["/claims", "Claims"], ["/balances", "Balances"], ["/reports", "Reports"],
+    ...(DEMO ? [] : [["/staff", "Staff"] as [string, string]])],   // the demo has no accounts to manage
 };
 export const errText = (x: any) => (x instanceof Error ? x.message : String(x));
 export const qs = (k: string) => (typeof window === "undefined" ? "" : new URLSearchParams(location.search).get(k) ?? "");
@@ -78,7 +79,7 @@ function opDone(op: string) {
 // through lib/tablock.ts (Web Locks, or an atomic IndexedDB lease), so the cookie a tab sends is always the one the
 // previous holder received: no tab presents a used token, which the server would treat as theft and end the
 // session (except the retry of an interrupted operation, which the server recognises by its op id, see above).
-// true = this tab has a new access token, false = the server refused (the session is over),
+// true = this tab has a new access token, false = the session is over (refused, or the cookie belongs to somebody else by now),
 // null = no answer (server down, network, timeout) or the tabs could not agree who refreshes: nothing is decided,
 // nobody is signed out, and in the last case nothing was sent.
 export function refreshSession(): Promise<boolean | null> {
@@ -97,7 +98,10 @@ export function refreshSession(): Promise<boolean | null> {
           const body = await r.json().catch(() => null);
           if (!body?.access_token) return null;
           opDone(op);
+          // Every tab shares the refresh cookie: if somebody else signed in in another tab, it is theirs now, and this tab must not become them.
+          const me = claim("sub");
           sessionStorage.setItem("token", body.access_token);
+          if (me && claim("sub") !== me) { sessionStorage.removeItem("token"); return false; }
           return true;
         }
         if (!r || r.status >= 500) return null;   // no definite answer: keep the op id for the retry

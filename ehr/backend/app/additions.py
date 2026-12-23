@@ -599,7 +599,7 @@ def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role
     _not_closed(conn.execute("SELECT status FROM encounters WHERE encounter_id = %s FOR UPDATE", (encounter_id,)).fetchone())
     ai_row, row = latest()                                               # again under the lock
     old = ai_row["content"]
-    ai = scribe.ScribeResult(**{k: old[k] for k in scribe.ScribeResult.model_fields if k in old})
+    ai = scribe.ScribeResult(**{k: old[k] for k in scribe.ScribeResult.model_fields if k in old}).mask_again(masked)
     new_ai, mine, came = merge(ai, pd.DraftContent(**row["content"]), more, earlier=earlier, added=said, whole=masked(whole), baseline=baseline, before=old.get("added") or {}, on_file=on_file,
                               answered=_answered(pd.review_state(conn, e, ai_row, row["content"], row["review_decisions"], row["revision"])))
     new_ai._served_by = more._served_by
@@ -611,7 +611,7 @@ def add_words(encounter_id: UUID, body: AddWords, user=Depends(auth.require_role
     content = {**draft_out(conn, e, new_ai, masked(whole), ms), "added": {**came, "from": ai_row["version"]}}
     version = conn.execute("SELECT coalesce(max(version), 0) + 1 AS v FROM notes WHERE encounter_id = %s", (encounter_id,)).fetchone()["v"]
     new_row = conn.execute("INSERT INTO notes (clinic_id, encounter_id, version, kind, transcript, content, model, created_by) VALUES (current_clinic(), %s, %s, 'ai_draft', %s, %s, %s, %s) "
-                           "RETURNING version, transcript, content", (encounter_id, version, whole, Jsonb(content), scribe.label(), user["sub"])).fetchone()
+                           "RETURNING version, transcript, content, created_at", (encounter_id, version, whole, Jsonb(content), scribe.label(), user["sub"])).fetchone()
     saved = mine.model_dump(mode="json")
     # Which earlier answers still stand: the new note judged as if it were the old draft, so only a changed value, chart value or message makes a difference.
     then = pd.review_state(conn, e, {**new_row, "version": ai_row["version"]}, saved, row["review_decisions"], row["revision"])

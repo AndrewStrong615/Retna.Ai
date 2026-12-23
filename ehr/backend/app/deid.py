@@ -7,6 +7,7 @@ URLs and ages over 89. Pattern matching cannot catch everything (e.g. a relative
 name), so this is one layer; the LLM vendor still needs a BAA.
 """
 import re
+import unicodedata
 
 MONTHS = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
 PATTERNS = [
@@ -46,13 +47,53 @@ def dob_forms(dob) -> set[str]:
     return forms
 
 
+# A patient's names for mask(), one per line: the one on the chart and those it had before a correction (a maiden name is still said, and an
+# earlier dictation holds the misspelled one). In place of "p.first_name, p.last_name" in a query on patients p.
+NAMES = ", ".join(f"concat_ws(E'\\n', p.{n}, (SELECT string_agg(DISTINCT c.{n}, E'\\n') FROM patient_corrections c WHERE c.patient_id = p.patient_id)) AS {n}"
+                  for n in ("first_name", "last_name"))
+
+
+def names_then(conn, patient_id, at) -> tuple:
+    """(first names, last names, birthday) for mask(), as they stood at a moment: a draft is compared with its dictation masked the way it was when the draft was made.
+    Masked with a chart corrected since, "[PATIENT] Lopez" in a quote is no longer what the dictation says."""
+    rows = conn.execute("SELECT first_name, last_name, dob, corrected_at FROM patient_corrections WHERE patient_id = %s ORDER BY corrected_at", (patient_id,)).fetchall()
+    now = conn.execute("SELECT first_name, last_name, dob FROM patients WHERE patient_id = %s", (patient_id,)).fetchone()
+    then = next((r for r in rows if r["corrected_at"] > at), now)
+    known = [then, *(r for r in rows if r["corrected_at"] <= at)]
+    return "\n".join(r["first_name"] for r in known), "\n".join(r["last_name"] for r in known), then["dob"]
+
+
+_BESIDE = r"[\s.-]+"
+
+
+def _spellings(names: str) -> tuple[set[str], set[str]]:
+    """Patterns for the whole names, and for the single words of the longer ones; with either apostrophe; an accent may be missing."""
+    whole, parts = set(), set()
+    for name in names.split("\n"):
+        words = [w for w in re.split(r"[\s.,()/‐‑–-]+", unicodedata.normalize("NFC", name)) if w]
+        plain = [w for w in words if w.lower() not in ("jr", "sr", "ii", "iii", "iv")]
+        if max(map(len, words), default=0) < 2:      # "C.F.": two letters are also "counting fingers"
+            continue
+        for out, n in [(whole, " ".join(words)), (whole, " ".join(plain)), *((parts, w) for w in plain if len(w) > 2 and len(plain) > 1)]:
+            if len(n) > 1:
+                out.add("".join(_BESIDE if c == " " else "['’]" if c in "'’" else f"[{c}{base}]" if (base := unicodedata.normalize("NFD", c)[0]) != c else re.escape(c) for c in n))
+    return whole, parts
+
+
 def mask(text: str, first_name: str = "", last_name: str = "", dob=None) -> str:
-    out = text
+    out = unicodedata.normalize("NFC", text)
     for pat, tag in PATTERNS[:2]:  # e-mails/URLs first, before a name inside them is masked
         out = re.sub(pat, tag, out, flags=re.IGNORECASE)
-    for name, tag in ((first_name, "[PATIENT]"), (last_name, "[PATIENT]")):
-        if name and len(name) > 1:
-            out = re.sub(rf"\b{re.escape(name)}\b", tag, out, flags=re.IGNORECASE)
+    (first, first_parts), (last, last_parts) = _spellings(first_name), _spellings(last_name)
+    longest = lambda s: sorted(s, key=lambda x: (-len(x), x))      # noqa: E731
+    for name in longest(first | last):      # "Smith-Jones" before "Smith", or "-Jones" stays
+        out = re.sub(rf"(?<!\w){name}(?!\w)", "[PATIENT]", out, flags=re.IGNORECASE)
+    # One word of a longer name only where it can be nothing else: behind Mr. / Mrs., or beside the rest of the name. "Field-Moss" is no reason to
+    # lose "visual field", nor is Ms. Garcia Lopez a reason to lose the name of Dr. Garcia.
+    if parts := "|".join(longest(first_parts | last_parts)):
+        out = re.sub(rf"(?<!\w)((?:[Mm](?:rs?|s)\b\.?|[Mm]iss)\s+)(?:{parts})(?!\w)", r"\1[PATIENT]", out)
+        out = re.sub(rf"(?<!\w)(?<![Dd]r )(?<![Dd]r\. )(?<![Dd]octor )(?:{parts})(?=[ -]+\[PATIENT\])|(?<=\[PATIENT\])[ -]+(?:{parts})(?!\w)", lambda m: "" if m[0][0] in " -" else "[PATIENT]", out)
+    out = re.sub(r"\[PATIENT\](?:[ -]+\[PATIENT\])+", "[PATIENT]", out)      # first and last name are one person, however many words were masked
     if dob:  # the exact DOB in the ways it is said or typed
         for form in dob_forms(dob):
             out = re.sub(r"\b" + re.escape(form) + r"\b", "[DOB]", out, flags=re.IGNORECASE)

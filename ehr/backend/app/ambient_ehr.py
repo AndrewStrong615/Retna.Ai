@@ -107,7 +107,7 @@ def _forget(sid):
 # ---------------------------------------------------------------------------------------------------------- loading
 
 def _encounter(conn, encounter_id, user, lock: bool):
-    e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob FROM encounters e "
+    e = conn.execute(f"SELECT e.*, {deid.NAMES}, p.dob FROM encounters e "
                      "JOIN patients p USING (patient_id, clinic_id) WHERE encounter_id = %s"
                      + (" FOR UPDATE OF e" if lock else ""), (encounter_id,)).fetchone()
     if not e:

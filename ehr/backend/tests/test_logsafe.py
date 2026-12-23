@@ -1,11 +1,12 @@
 """No patient data in the server's log lines, and nothing of an answer kept by a browser (app/logsafe.py)."""
 import logging
+import re
 
 import psycopg
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, logsafe, main
+from app import config, logsafe, main, patients
 from tests.test_phase1 import env, login, pytestmark  # noqa: F401
 
 
@@ -52,12 +53,14 @@ def test_error_text_stays_out_of_a_production_log(monkeypatch):
 
 
 @pytest.mark.parametrize("q", ["1999-99-99", "Quill\x00feather"])
-def test_a_value_the_database_cannot_hold(env, caplog, q):
+def test_a_value_the_database_cannot_hold(env, caplog, monkeypatch, q):
     c = env["client"]
+    if q[0] == "1":     # the search reads dates itself since C10.1: here one reaches the database as it did before
+        monkeypatch.setattr(patients, "search", lambda conn, q: conn.execute("SELECT * FROM patients WHERE dob = %s::date", (q,)).fetchall())
     desk = login(c, "frontdesk@demo.example")
     r = TestClient(main.app, raise_server_exceptions=False).post("/patients/search", headers=desk, json={"q": q})
     assert r.status_code == 422 and "nothing was saved" in r.json()["detail"]     # was an unexplained 500
-    assert "/patients/search at main.py:" in caplog.text                            # enough to find it, without the value
+    assert re.search(r"/patients/search at (main|patients)\.py:\d", caplog.text)     # enough to find it, without the value
     log = c.get("/audit?limit=20", headers=login(c, "admin@demo.example")).json()
     assert [l["detail"]["status"] for l in log if l["action"] == "FAILED"][0] == 422   # what the person was told
     assert "1999" not in r.text + caplog.text and "Quill" not in r.text + caplog.text

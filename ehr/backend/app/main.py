@@ -15,6 +15,8 @@ from uuid import UUID
 
 import psycopg
 from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, Header, HTTPException, Query, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from psycopg import sql
 from psycopg.types.json import Jsonb
@@ -91,6 +93,21 @@ def _unusable(request, exc):
                                    "invisible character); nothing was saved"}, status_code=422)
 
 
+@app.exception_handler(UnicodeEncodeError)
+def _no_text(_request, exc):
+    """Half a character (a lone surrogate): neither the database nor a password hash can hold it. Any other encoding error is a bug of ours."""
+    if not logsafe.unusable(exc):
+        raise exc
+    return JSONResponse({"detail": "a value in this request holds a character that cannot be used; nothing was saved"}, status_code=422)
+
+
+@app.exception_handler(RequestValidationError)
+def _invalid(request, exc):
+    """As FastAPI answers, but on the sign-in routes without what was sent: that is a password or a code."""
+    hide = {"input", "ctx"} if request.url.path.startswith("/auth/") else set()
+    return JSONResponse({"detail": jsonable_encoder([{k: v for k, v in e.items() if k not in hide} for e in exc.errors()])}, status_code=422)
+
+
 # ---------- auth ----------
 
 class Login(BaseModel):
@@ -99,7 +116,7 @@ class Login(BaseModel):
 
 
 class Code(BaseModel):
-    code: str = Field(pattern=r"^\d{6}$")
+    code: str = Field(pattern=r"^[0-9]{6}$")   # not \d: it takes the digits of every script
 
 
 LOCKED = "too many sign-in attempts; try again later"
@@ -149,8 +166,10 @@ def mfa_enroll(claims=Depends(auth.pending_user)):
     """First login only: create a TOTP secret. Refused once MFA is on, so a stolen
     password alone can never replace the authenticator."""
     with db.scoped(claims["clinic"], claims["sub"]) as conn:
-        u = conn.execute("SELECT email, mfa_enabled FROM users WHERE user_id = %s",
+        u = conn.execute("SELECT email, mfa_enabled, password_hash FROM users WHERE user_id = %s FOR NO KEY UPDATE",
                          (claims["sub"],)).fetchone()
+        if not auth.same_password(claims, u):   # reset or changed since the password was typed
+            raise HTTPException(401, "invalid or expired token")
         if u["mfa_enabled"]:
             raise HTTPException(409, "MFA already enrolled")
         secret = auth.new_totp_secret()
@@ -166,14 +185,19 @@ def mfa_verify(body: Code, request: Request, response: Response, claims=Depends(
     instant, and no session exists unless the whole check committed. The refresh token goes into an HttpOnly cookie;
     only its hash is stored."""
     ip = auth.client_ip(request)
+    with _db_required("password check"), db.scoped(claims["clinic"], claims["sub"]) as conn:
+        u = conn.execute("SELECT password_hash FROM users WHERE user_id = %s", (claims["sub"],)).fetchone()
+    if not auth.same_password(claims, u):   # reset since the password was typed: not counted, or it could lock the owner out
+        raise HTTPException(401, "invalid or expired token")
     attempt = _gate("totp", ip, user={"user_id": claims["sub"], "clinic_id": claims["clinic"]})
     reason = None
     # One transaction: read the secret, claim the step, switch MFA on, finish the attempt as 'ok'. It commits before
     # the token is issued; if any of it fails, all of it rolls back (the step stays unclaimed, the attempt 'pending').
     with _db_required("code check"), db.scoped(claims["clinic"], claims["sub"]) as conn:
-        u = conn.execute("SELECT user_id, clinic_id, role, mfa_secret, mfa_enabled FROM users "
-                         "WHERE user_id = %s", (claims["sub"],)).fetchone()
-        step = auth.totp_step(u and u["mfa_secret"], body.code)
+        # locked: a reset of this account waits for the session it must end, or is seen here
+        u = conn.execute("SELECT user_id, clinic_id, role, mfa_secret, mfa_enabled, password_hash FROM users "
+                         "WHERE user_id = %s FOR NO KEY UPDATE", (claims["sub"],)).fetchone()
+        step = auth.totp_step(u and auth.same_password(claims, u) and u["mfa_secret"], body.code)
         if step is None:
             reason = "wrong_code"
         elif not conn.execute("SELECT totp_claim(%s) AS ok", (step,)).fetchone()["ok"]:
@@ -181,11 +205,7 @@ def mfa_verify(body: Code, request: Request, response: Response, claims=Depends(
         else:
             if not u["mfa_enabled"]:
                 conn.execute("UPDATE users SET mfa_enabled = true WHERE user_id = %s", (claims["sub"],))
-            raw, digest = auth.new_refresh_token()
-            s = conn.execute(
-                "SELECT * FROM session_create(%s, make_interval(mins => %s), make_interval(hours => %s), %s, %s)",
-                (digest, config.SESSION_IDLE_MINUTES, config.SESSION_ABSOLUTE_HOURS,
-                 _device(request), ip)).fetchone()
+            raw, s = _open_session(conn, request, ip)
             if s["session_id"] is None:   # disabled since the password step: roll back; the attempt stays a failure
                 raise HTTPException(401, "wrong code")
             conn.execute("SELECT auth_finish(%s, true, NULL)", (attempt,))
@@ -194,6 +214,18 @@ def mfa_verify(body: Code, request: Request, response: Response, claims=Depends(
         if reason == "replay":
             log.warning("auth: replayed TOTP code refused, user=%s ip=%s", claims["sub"], ip)
         raise HTTPException(401, "wrong code")   # same words for a wrong and a reused code
+    return _signed_in(request, response, u, raw, s)
+
+
+def _open_session(conn, request, ip):
+    """(refresh token for the cookie, the new session of this transaction's user)."""
+    raw, digest = auth.new_refresh_token()
+    return raw, conn.execute(
+        "SELECT * FROM session_create(%s, make_interval(mins => %s), make_interval(hours => %s), %s, %s)",
+        (digest, config.SESSION_IDLE_MINUTES, config.SESSION_ABSOLUTE_HOURS, _device(request), ip)).fetchone()
+
+
+def _signed_in(request, response, u, raw, s):
     auth.set_refresh_cookie(response, raw, s["absolute_expires_at"], request)   # also drops older refresh cookies
     return {"access_token": auth.issue(u, "access", s["session_id"], s["absolute_expires_at"]), "token_type": "bearer",
             "session_expires_at": s["absolute_expires_at"]}
@@ -278,8 +310,8 @@ def logout(request: Request, response: Response):
         return {"signed_out": True}
     try:
         with _db_required("logout"), db.connect() as conn:
-            for h in [auth.token_hash(v) for v in jar.values()] or [None]:   # every session these cookies name
-                conn.execute("SELECT session_logout(%s, %s, %s)", (h, sid, sub))
+            for h in [*(auth.token_hash(v) for v in jar.values()), None]:   # every session these cookies name, and the access token's own:
+                conn.execute("SELECT session_logout(%s, %s, %s)", (h, sid, sub))   # another tab may have signed somebody else in since
     except HTTPException as exc:   # 503: say the server could not end it, but still drop the cookies here
         return _ended(request, exc.status_code, exc.detail, exc.headers)
     auth.clear_refresh_cookie(response, request)
@@ -319,46 +351,6 @@ def revoke_session(session_id: UUID, request: Request, response: Response, user=
     if str(session_id) == user["sid"]:
         auth.clear_refresh_cookie(response, request)
     return {"revoked": str(session_id)}
-
-
-class Disable(BaseModel):
-    disabled: bool
-
-
-@app.post("/users/{user_id}/disabled", dependencies=[Depends(auth.require_role("admin"))])
-def set_disabled(user_id: UUID, body: Disable, conn=conn_for):
-    """Disable (or re-enable) a user of the admin's own clinic. Disabling ends every session of that user at once
-    (migration 011 trigger); a disabled user cannot sign in or refresh. An admin cannot disable themselves."""
-    if not conn.execute("SELECT auth_set_disabled(%s, %s) AS ok", (user_id, body.disabled)).fetchone()["ok"]:
-        raise HTTPException(404, "no such user")
-    return {"user_id": str(user_id), "disabled": body.disabled}
-
-
-class SetRole(BaseModel):
-    role: str
-
-
-@app.post("/users/{user_id}/role", dependencies=[Depends(auth.require_role("admin"))])
-def set_role(user_id: UUID, body: SetRole, conn=conn_for):
-    """Change the role of a user of the admin's own clinic (not their own). The change is audited and ends every
-    session of that user at once (migration 012 trigger): they sign in again and get the new role's access only then.
-    Another clinic's user answers 404, like an unknown one."""
-    r = conn.execute("SELECT auth_set_role(%s, %s) AS r", (user_id, body.role)).fetchone()["r"]
-    if r == "bad_role":
-        raise HTTPException(422, "unknown role")
-    if r == "not_allowed":
-        raise HTTPException(403, "an admin cannot change their own role")
-    if r == "no_user":
-        raise HTTPException(404, "no such user")
-    return {"user_id": str(user_id), "role": body.role, "changed": r == "ok"}
-
-
-@app.post("/users/{user_id}/unlock", dependencies=[Depends(auth.require_role("admin"))])
-def unlock_user(user_id: UUID, conn=conn_for):
-    """Lift a user's sign-in locks early (both stages; audited). Only users of the admin's own clinic."""
-    if not conn.execute("SELECT auth_unlock(%s) AS ok", (user_id,)).fetchone()["ok"]:
-        raise HTTPException(404, "no such user")
-    return {"unlocked": str(user_id)}
 
 
 @app.get("/status")
@@ -404,26 +396,25 @@ class Demographics(BaseModel):
 
 
 class PatientIn(Demographics):
-    first_name: str = Field(min_length=1)
-    last_name: str = Field(min_length=1)
+    first_name: required_text(1, 100)
+    last_name: required_text(1, 100)
     dob: dt.date
+    seen: list[UUID] | None = Field(None, max_length=50)       # with confirm_new: the charts the front desk was shown and said no to
 
 
 @app.post("/patients", status_code=201, dependencies=[Depends(auth.require_role(*FRONT))])
 def create_patient(body: PatientIn, confirm_new: bool = False, conn=conn_for):
-    """Register. Same last name + date of birth already on file -> 409 with the possible matches,
-    so the front desk picks the existing chart instead of making a duplicate (confirm_new=true overrides)."""
-    if not confirm_new:
-        same = conn.execute("SELECT patient_id, first_name, last_name, dob, language, needs_interpreter FROM patients "
-                            "WHERE lower(last_name) = lower(%s) AND dob = %s", (body.last_name, body.dob)).fetchall()
-        if same:
-            audit.read(conn, "patients", same, "patient_id")
-            raise HTTPException(409, {"possible_duplicates": [{**r, "patient_id": str(r["patient_id"]),
-                                                               "dob": str(r["dob"])} for r in same]})
-    data = body.model_dump(exclude_none=True)
+    """Register. Charts that can already be this person (patients.near) -> 409 with them and why, so the front desk uses
+    the chart on file, with its allergies, instead of making a second one (confirm_new=true: a different person)."""
+    patients_mod.one_at_a_time(conn)
+    patients_mod.born(conn, body.dob)
+    same = patients_mod.questions(conn, body.model_dump(), confirm_new, body.seen)
+    if same:
+        raise HTTPException(409, {"possible_duplicates": patients_mod.as_json(same)})
+    data = body.model_dump(exclude_none=True, exclude={"seen"})
     cols = [sql.Identifier(k) for k in data]
-    return conn.execute(sql.SQL("INSERT INTO patients (clinic_id, {c}) VALUES (current_clinic(), {v}) RETURNING *").format(
-        c=sql.SQL(", ").join(cols), v=sql.SQL(", ").join(sql.Placeholder(k) for k in data)), data).fetchone()
+    return patients_mod.shown(conn.execute(sql.SQL("INSERT INTO patients (clinic_id, {c}) VALUES (current_clinic(), {v}) RETURNING *").format(
+        c=sql.SQL(", ").join(cols), v=sql.SQL(", ").join(sql.Placeholder(k) for k in data)), data).fetchone())
 
 
 @app.patch("/patients/{patient_id}", dependencies=[Depends(auth.require_role(*FRONT))])
@@ -436,7 +427,7 @@ def update_patient(patient_id: UUID, body: Demographics, conn=conn_for):
         {**data, "pid": patient_id}).fetchone()
     if not p:
         raise HTTPException(404, "patient not found")
-    return p
+    return patients_mod.shown(p)
 
 
 class Search(BaseModel):
@@ -446,17 +437,9 @@ class Search(BaseModel):
 
 @app.post("/patients/search", dependencies=[Depends(auth.require_role(*FRONT, "biller"))])
 def search_patients(body: Search, conn=conn_for):
-    """Search by last name, 'last, first', or date of birth (YYYY-MM-DD). A POST: the name travels in the body, because
-    every server on the way writes the address of a request into its log."""
-    q = body.q.strip()
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", q):
-        rows = conn.execute("SELECT * FROM patients WHERE dob = %s ORDER BY last_name LIMIT 100", (q,)).fetchall()
-    else:
-        last, _, first = (re.sub(r"([\\%_])", r"\\\1", x.strip().lower()) for x in q.partition(","))
-        rows = conn.execute("SELECT * FROM patients WHERE clinic_id = current_clinic() AND lower(last_name) LIKE %s || '%%' "
-                            "AND lower(first_name) LIKE %s || '%%' ORDER BY last_name, first_name LIMIT 100",
-                            (last, first)).fetchall()
-    return audit.read(conn, "patients", rows, "patient_id")
+    """Any part of a name in any order, a birthday (01/22/1960) or a phone number (patients.search). A POST: the name
+    travels in the body, because every server on the way writes the address of a request into its log."""
+    return audit.read(conn, "patients", patients_mod.search(conn, body.q), "patient_id")
 
 
 # What each role may see of a chart (minimum necessary). Clinical roles: everything.
@@ -474,6 +457,7 @@ def get_patient(patient_id: UUID, user=Depends(auth.require_role(*FRONT, "biller
     if not p:
         raise HTTPException(404, "patient not found")   # also what another clinic's id gives
     audit.read(conn, "patients", [p], "patient_id")
+    patients_mod.shown(p)["corrections"] = patients_mod.corrections(conn, patient_id)
     p["today"] = db.today(conn)   # the clinic's day: what the chart counts "weeks ago" and "overdue" from
     if allowed is not None:   # non-clinical role: only its sections are queried (so only those reads are logged)
         full = _chart(conn, patient_id, user["role"])
@@ -992,7 +976,7 @@ class Dictation(BaseModel):
 def _own_open_encounter(conn, encounter_id, user, lock=True, or_gone=False):
     # lock: the encounter row is taken FOR UPDATE first, the same order as physician_drafts.py, so process, sign and
     # working-draft saves of one visit are serialized (a second signer, or a late save, then sees 'signed').
-    e = conn.execute("SELECT e.*, p.first_name, p.last_name, p.dob FROM encounters e "
+    e = conn.execute(f"SELECT e.*, {deid.NAMES}, p.dob FROM encounters e "
                      "JOIN patients p USING (patient_id, clinic_id) WHERE encounter_id = %s"
                      + (" FOR UPDATE OF e" if lock else ""), (encounter_id,)).fetchone()
     if not e:
@@ -1087,8 +1071,7 @@ def check_meds(encounter_id: UUID, body: MedCheck, user=Depends(auth.require_rol
     """Decision support for the medication drafts as the physician edits them (same rules as /sign)."""
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
     lists = chart_lists(conn, e["patient_id"], active_only=True)
-    said = conn.execute("SELECT transcript FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version DESC LIMIT 1", (encounter_id,)).fetchone()
-    masked = deid.mask(said["transcript"], e["first_name"], e["last_name"], e["dob"]) if said else ""      # the same words /sign reads
+    masked = _latest_draft(conn, e)["transcript"]      # the same words /sign reads
     return [a for a in said_risks.alerts(lists, masked, [m.model_dump() for m in body.medications])
             if a["severity"] == "stop"]
 
@@ -1112,8 +1095,8 @@ def _send_rx(user, line) -> str:
 
 def _latest_draft(conn, e):
     """The newest AI draft, its dictation with the patient's name and date of birth masked, as the draft was made from it."""
-    d = conn.execute("SELECT transcript, content FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version DESC LIMIT 1", (e["encounter_id"],)).fetchone() or {"transcript": "", "content": {}}
-    return {**d, "transcript": deid.mask(d["transcript"] or "", e["first_name"], e["last_name"], e["dob"])}
+    d = conn.execute("SELECT transcript, content, created_at FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version DESC LIMIT 1", (e["encounter_id"],)).fetchone()
+    return {**d, "transcript": deid.mask(d["transcript"] or "", *deid.names_then(conn, e["patient_id"], d["created_at"]))} if d else {"transcript": "", "content": {}}
 
 
 class MedListIn(BaseModel):
@@ -1233,7 +1216,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                     (encounter_id,)).fetchone():
         raise HTTPException(409, "an imaging read of this visit is out of date (its images changed after it was read): "
                                  "re-review the images and read the study again, then sign")
-    draft = conn.execute("SELECT version, transcript, content FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' "
+    draft = conn.execute("SELECT version, transcript, content, created_at FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' "
                          "ORDER BY version DESC LIMIT 1", (encounter_id,)).fetchone()
     if not draft:
         raise HTTPException(422, {"problems": ["structure the dictation first: there is no draft to sign"]})
@@ -1252,7 +1235,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     if problems:
         raise HTTPException(422, {"problems": problems})
     ai = scribe.ScribeResult(**{k: draft["content"][k] for k in scribe.ScribeResult.model_fields if k in draft["content"]})
-    masked = deid.mask(draft["transcript"], e["first_name"], e["last_name"], e["dob"])
+    masked = deid.mask(draft["transcript"], *deid.names_then(conn, pid, draft["created_at"]))
     on_file = conn.execute("SELECT * FROM clinical_findings WHERE encounter_id = %s", (encounter_id,)).fetchone() or {}
     conn.execute("SELECT 1 FROM patients WHERE patient_id = %s FOR NO KEY UPDATE", (pid,))   # two visits of one patient signed at once: one list after the other
     lists = chart_lists(conn, pid, active_only=True)
@@ -1901,10 +1884,11 @@ def create_appointment(body: AppointmentIn, confirm_second: bool = False, user=D
             audit.read(conn, "appointments", same, "appointment_id")
             raise HTTPException(409, {"message": "This patient already has an appointment that day.", "already_booked": [
                 {**r, "appointment_id": str(r["appointment_id"]), "starts_at": r["starts_at"].isoformat()} for r in same]})
-    return conn.execute(
+    a = conn.execute(
         "INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason) "
         "VALUES (current_clinic(), %s, %s, %s, %s) RETURNING *",
         (body.patient_id, _provider(conn, user, body.provider_id), body.starts_at, body.reason)).fetchone()
+    return {**a, "also_then": patients_mod.also_then(conn, a)}
 
 
 class MoveIn(BaseModel):
@@ -1932,7 +1916,7 @@ def move_appointment(appointment_id: UUID, body: MoveIn, user=Depends(auth.requi
                      (body.starts_at, _provider(conn, user, body.provider_id or a["provider_id"]), appointment_id)).fetchone()
     if a["other_day"] and m["recall_id"]:   # what the doctors were asked about the old day is over; is the new one too late?
         _late_booking_over(conn, user, m["recall_id"])
-    return {**m, "late": bool(a["other_day"]) and _booked_late(conn, user, m)}
+    return {**m, "late": bool(a["other_day"]) and _booked_late(conn, user, m), "also_then": patients_mod.also_then(conn, m)}
 
 
 @app.get("/appointments", dependencies=[Depends(auth.require_role(*FRONT))])
@@ -1942,7 +1926,8 @@ def list_appointments(day: dt.date | None = None, unresolved: bool = False, conn
     doctor has to finish it). 12 hours old, so no time zone calls today past."""
     rows = conn.execute(
         "SELECT a.*, a.starts_at::date - current_date AS days_away, "   # the clinic's day, not the browser's
-        "p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, el.active AS insurance_active, el.copay, "
+        "p.first_name, p.last_name, p.dob, p.language, p.needs_interpreter, (SELECT full_name FROM users u WHERE u.user_id = a.provider_id) AS provider, "
+        "el.active AS insurance_active, el.copay, "
         "(SELECT balance FROM patient_balances b WHERE b.patient_id = a.patient_id) AS balance, "
         "e.status AS visit_status, EXISTS (SELECT 1 FROM notes n WHERE n.encounter_id = a.encounter_id) AS note_started "
         "FROM appointments a JOIN patients p USING (patient_id, clinic_id) "
@@ -2226,7 +2211,7 @@ def schedule_recall(recall_id: UUID, body: ScheduleRecall, user=Depends(auth.req
     a = conn.execute("INSERT INTO appointments (clinic_id, patient_id, provider_id, starts_at, reason, recall_id) "
                      "VALUES (current_clinic(), %s, %s, %s, %s, %s) RETURNING *",
                      (r["patient_id"], _provider(conn, user, pid), body.starts_at, r["reason"], recall_id)).fetchone()
-    return {**a, "late": _booked_late(conn, user, a)}
+    return {**a, "late": _booked_late(conn, user, a), "also_then": patients_mod.also_then(conn, a)}
 
 
 LATE = "Return visit booked late (wanted "   # + the due date: tells two returns of one plan apart
@@ -2380,6 +2365,7 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
 # Imaging Center (Phase 2A): its routes live in app/imaging.py, which registers them on `app` and uses conn_for above.
 from . import imaging  # noqa: E402,F401
 from . import charges  # noqa: E402   # prices, drug lines (migration 041)
+from . import patients as patients_mod  # noqa: E402   # Finding a patient, near matches, corrections (migration 040): POST /patients/{id}/correct
 from . import treatment_routes  # noqa: E402,F401   # Injections and lasers given, per eye (migration 038)
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent
@@ -2387,4 +2373,5 @@ from . import additions  # noqa: E402,F401   # Words said after the note was mad
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct
 from . import payments  # noqa: E402,F401   # What patients owe and paid (migration 023)
+from . import staff  # noqa: E402,F401   # Staff accounts, one-time codes, own password (migration 042): /users, /auth/setup, /auth/password, /auth/confirm
 from . import ambient_ehr  # noqa: E402,F401   # Ambient sessions (migration 016): /ambient/v1/*, 404 unless AMBIENT_ENABLED=1
