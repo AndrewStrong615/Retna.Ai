@@ -101,6 +101,7 @@ for (const [t, c] of [['Start ofloxasin drops four times a day.', 'Ciprofloxacin
 eq(find('Continue latanaprost out of the fridge.', ['latanoprost'])[0]?.[0], 'latanaprost', 'the word after it is not swallowed');
 eq(find('Injected Eilia in the left eye.'), [['Eilia', 'Eylea', false]], 'a very short name');
 check(!/Xiidra/.test(wordList(['Xiidra 5%'])), 'the model is not told a name that it would write for "she"');
+{ const t0 = performance.now(); await import('../lib/speech/names.ts?again'); const ms = performance.now() - t0; check(ms < 1000, `every page that dictates loads this: ${Math.round(ms)} ms (it once took 3.7 s)`); }
 { const t0 = performance.now(), t = 'The cornea is clear and the macula is flat in both eyes today with a stable field. '.repeat(20); findNames(t, ['timolol']); const t1 = performance.now(); findNames(t + 'x', ['timolol']); check(performance.now() - t1 < 60, 'fast enough for every key press: ' + [t1 - t0, performance.now() - t1].map(Math.round)); }
 
 // ---- open questions in the text

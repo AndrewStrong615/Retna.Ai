@@ -108,9 +108,10 @@ async function apiLogin(seeded) {
     check(await box.inputValue() === 'Lens clear both eyes.', 'all answered');
 
     // ---- 8. a room so loud that no voice stands out: the page says it instead of writing nothing without a word
+    let told = (await posts()).length; const hush = async () => { for (const p of (await posts()).slice(told)) { told++; await page.evaluate((i) => window.__hear(i, '', []), p.id); } };   // the model finds no words in it
     await speak(); const loudRoom = page.getByText('Only noise is heard, no voice'); check(await loudRoom.count() === 0, 'nothing is said about noise at first');
-    for (let i = 0; i < 30 && !await loudRoom.count(); i++) { await page.evaluate(() => { for (let k = 0; k < 30; k++) window.__node.onaudioprocess({ inputBuffer: { getChannelData: () => Float32Array.from({ length: 1600 }, (_, j) => 0.05 * Math.sin(j * 0.3)) } }); }); await page.waitForTimeout(350); }
-    check(await loudRoom.count() === 1, 'a very loud room: the page says that no voice is heard'); await mic.click(); await page.waitForTimeout(200); check(await loudRoom.count() === 0, 'and stops saying so with the microphone off');
+    for (let i = 0; i < 30 && !await loudRoom.count(); i++) { await page.evaluate(() => { for (let k = 0; k < 30; k++) window.__node.onaudioprocess({ inputBuffer: { getChannelData: () => Float32Array.from({ length: 1600 }, (_, j) => 0.05 * Math.sin(j * 0.3)) } }); }); await page.waitForTimeout(350); await hush(); }
+    check(await loudRoom.count() === 1, 'a very loud room: the page says that no voice is heard'); await mic.click(); await page.waitForTimeout(200); check(await loudRoom.count() === 0, 'and stops saying so with the microphone off'); await hush();
     while (await ask.count()) await ask.first().locator('button:has-text("Nothing missing")').click();
 
     // ---- 1b. "make the note" pressed while speaking: a question that comes with the last words stops it
