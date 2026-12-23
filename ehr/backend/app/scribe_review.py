@@ -854,7 +854,7 @@ def procedure_issues(billing, transcript: str) -> list[dict]:
             if _plainly_done(c, rx, transcript):
                 continue
             spots = [(s + a, s + b) for s, e in sentences(transcript) for a, b in clauses(transcript[s:e])
-                     if rx.search(redness.without(transcript[s + a:s + b]))]
+                     if rx.search(redness.within(transcript[s + a:s + b], transcript[s:e]))]
             mine = [transcript[a:b] for a, b in spots]
             by_needle = bool(re.search(r"inject|intravitreal", c.description, re.I))
             if mine and not any((NOW.search(t) or not (HIST.search(t) or PLANNED.search(t) or in_plan(transcript, z) and not DONE.search(t)))

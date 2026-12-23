@@ -153,11 +153,11 @@ def _orders(main: str, in_plan: bool, filed, billed):
 RED = re.compile(r"\binj|\bred(?:ness|dened)?\b|hyperemi|\bflush|erythem|scleritis", I)
 _GRADED = r"(?!\d|one\b|two\b|three\b|four\b|trace\b|mild|moderate|severe|diffuse|some\b)"
 NO_RED = re.compile(rf"\(-\)\s*inj|\b(?:no|not|without|denies|negative for)\b(?:\W+{_GRADED}\w+){{0,3}}?\W+(?:inj|red\b|redness|hyperemi|flush)|\b(?:inject\w*|redness)(?:\W+\w+){{0,2}}\W+(?:is |has |have )?(?:now |completely |all )?(?:resolved|gone|cleared)\b", I)
-GIVEN_DRUG = re.compile(rf"\b(?:{redness.EYE_DRUG}|intra-?\s?vitreal)\b(?=.*\b(?:given|administered|placed|injected|performed|done|tolerated|today|no reflux|gauge|\d+ ?g needle|0\.05|lot (?:number|#))\b)|\b(?:put|{redness.EYE_DRUG}) (?:(?:in|into|went) )+|\blot (?:number|#)[^.;]*\b(?:{redness.EYE_DRUG})|\bintra-?\s?vitreal (?:{redness.EYE_DRUG})|\b(?:put|received|got|gave|(?<!was )(?<!were )(?<!been )(?<!previously )treated with) (?:\w+ ){{0,3}}?(?:{redness.EYE_DRUG})|\b(?:received|got|gave|given)(?: \w+){{0,2}} shot\b(?! (?:record|history))", I)
+GIVEN_DRUG = re.compile(rf"\b(?:{redness.EYE_DRUG}|intra-?\s?vitreal)\b(?=.*\b(?:given|administered|placed|injected|performed|done|tolerated|today|no reflux|gauge|\d+ ?g needle|0\.05|lot (?:number|#))\b)|\bput (?:\w+ )?(?:{redness.EYE_DRUG})|\b(?:{redness.EYE_DRUG}) (?:went in(?:to)?|in o[dsu])\b|\blot (?:number|#)[^.;]*\b(?:{redness.EYE_DRUG})|\bintra-?\s?vitreal (?:{redness.EYE_DRUG})|\b(?:put|received|got|gave|(?<!was )(?<!were )(?<!been )(?<!previously )treated with) (?:\w+ ){{0,3}}?(?:{redness.EYE_DRUG})|\b(?:received|got|gave|given)(?: \w+){{0,2}} shot\b(?! (?:record|history))", I)
 DRUG, ON_DRUG = re.compile(rf"\b(?:{redness.EYE_DRUG})", I), re.compile(r"\b(?:on|continu\w*|respon\w*|plan|due|needs?|next)\b", I)
 INJECTION = re.compile(r"\binj(?:ect(?:ions?|ed))?\b(?!\s+(?:sites?|visits?|intervals?|schedule|series|clinic|room|therapy|protocol|frequency|eyes?)\b)", I)
 # words that point at an injection without saying that one was given at this visit
-SPOKEN_OF = re.compile(r"\b(?:(?:here|presents?|comes?|came|comes in|due|time) for|consider\w*|hold|denied|scheduled?|candidate|consent\w* for|risks?|benefits?|discuss\w*|before|prior to|since|post|pre|until|between|after|insulin|b12|allergy|flu|botox|"
+SPOKEN_OF = re.compile(r"\b(?:(?:here|presents?|comes?|came|comes in|due|time) for|refer\w*|send|skip\w*|transfer\w*|consider\w*|hold|denied|scheduled?|candidate|consent\w* for|risks?|benefits?|discuss\w*|before|prior to|since|post|pre|until|between|after|insulin|b12|allergy|flu|botox|"
                        r"last|previous|usual|trigger|recommend\w*|suggest\w*|offer\w*|would|could|wants?|refus\w*|stopp?\w*|possible|maybe|if|whether|husband|wife|mother|father|son|daughter|brother|sister)\b[^.;]{0,40}\binj|\binjections\b|\binj\w*[^.;]{0,25}\b(?:cancel\w*|absent|0|denied|deferred|on hold|outside|elsewhere|brow|trigger)\b|\binj\w*\W+(?:was|were) (?:on|in (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))", I)
 
 
@@ -165,6 +165,7 @@ SPOKEN_OF = re.compile(r"\b(?:(?:here|presents?|comes?|came|comes in|due|time) f
 _SHOT = rf"(?:inj(?:ect(?:ion|ed))?|{redness.EYE_DRUG})"
 _DONE = r"(?:performed|done|given|administered|injected|tolerated|completed|went (?:well|fine)|as planned|without (?:any )?complications?)"
 NOW_GIVEN = re.compile(rf"\b{_SHOT}\b(?:\W+(?!not\b|no\b|if\b|or\b|could|would|refus|declin|cancel|defer|consider|last\b|ago\b|yesterday|later|before|auth|submit|week|month)\w+){{0,8}}?\W+today\b", I)
+WENT_FINE = re.compile(rf"\bno (?:problems?|complications?|issues?|pain|trouble|difficult\w+) with (?:the |her |his |today['’]?s )?(?:injection|{redness.EYE_DRUG})", I)      # "no problems with the injection OS"
 SHOT_WORD = re.compile(rf"\b{_SHOT}\b", I)
 _NO_SHOT = re.compile(r"(?:\b(?:no|not|without|never|prior auth\w*|authorization)|n['’]?t)(?:\W+(?:the|an?|any|more|further|for|eylea|avastin|lucentis|vabysmo|need|inject|give|get|intravitreal)){0,3}\W*$", I)
 _NOT_SO = re.compile(r"^\W+(?:\w+\W+){0,4}?(?:deferred|cancel\w*|not (?:needed|given|done|performed)|postponed|held|on hold|declined|refused|after (?:prior )?auth\w*)\b", I)
@@ -185,14 +186,16 @@ def now_given(c: str, sent: str, after: str) -> bool:
         if m and re.search(rf"\b(?:{_DONE}|{redness.EYE_DRUG})\b", m[0], I) and not NOT_GIVEN.search(c[max(0, m.start() - 25):m.end()]) and not _NO_SHOT.search(c[:m.start()]) and not _NOT_SO.search(c[m.end():]):
             return True
     m = JUST_GIVEN.search(c)
-    if m and not NOT_GIVEN.search(c[max(0, m.start() - 40):m.end()]) and not _ONCE.search(c[max(0, m.start() - 40):m.start()]) and not _THEN.search(c[m.end():]):
+    if m and not NOT_GIVEN.search(re.split(r"[,;]", c[max(0, m.start() - 40):m.start()])[-1] + m[0]) and not _ONCE.search(c[max(0, m.start() - 40):m.start()]) and not _THEN.search(c[m.end():]):
+        return True
+    if WENT_FINE.search(c):
         return True
     return not NOT_GIVEN.search(sent) and bool(CAME_FOR.search(sent) or re.search(r"\b(?:here|presents?|comes?|came|comes in|due|time) for\b", c, I) and redness.then_done(after))
 
 
 _MONTH = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
 # a treatment given, but not here and now: "Eylea was given in the right eye in October", "by Dr. Kim"
-NOT_HERE = re.compile(rf"\b(?:inj\w*|given|gave|administered|placed)\b(?:(?!today|now)[^;]){{0,45}}?(?:\b(?:last (?:week|month|year|visit|time|summer|fall|winter|spring)|yesterday|\w+ ago|by (?:dr|doctor|her|his|another|the)|in {_MONTH}|{_MONTH} \d+(?:st|nd|rd|th)?|before the|planned|elsewhere)\b|\b\d{{1,2}}/\d{{1,2}}\b)"
+NOT_HERE = re.compile(rf"\b(?:gets?|receives?|getting|receiving) (?:\w+ )?(?:{redness.EYE_DRUG})|\b(?:inj\w*|given|gave|administered|placed)\b(?:(?!today|now)[^;]){{0,45}}?(?:\b(?:last (?:week|month|year|visit|time|summer|fall|winter|spring)|yesterday|\w+ ago|(?:by|from|with) (?:dr|doctor|her|his|another|the)\b|in {_MONTH}|{_MONTH} \d+(?:st|nd|rd|th)?|before the|planned|elsewhere)\b|\b\d{{1,2}}/\d{{1,2}}\b)"
                       r"|\bdr\.? \w+ (?:\w+ )?inj|\bs/p\b|\bstatus post\b|\blater today\b|\bprior auth\w* (?:for|was|is|submitted)|\bsubmitted\b", I)
 SHOT = re.compile(rf"\binject|\bintra-?\s?vitreal|\b(?:{redness.EYE_DRUG})", I)
 BACK = re.compile(r"\b(?:return|follow|back|rtc|recheck|see (?:her|him|them)|(?:days?|weeks?|months?) for)\b", I)
@@ -224,17 +227,17 @@ def injections(text: str, findings, filed, orders, asked: str, items) -> list[tu
         after = spans[i + 1] if i + 1 < len(spans) else ""
         if not said(sent, "", after) or cov.QUESTION.search(sent) or cov.LONG_AGO.search(sent) and not re.search(r"\bsince\b", sent, I) or cov.NOT_MINE.search(sent):
             continue
-        cut = cov.parts(sent)
-        for c in cut if any(redness.without(c) != c for c in cut) or redness.without(sent) == sent else [sent]:       # "injection and discharge OD" is only plain as a whole
+        cut, flat = cov.parts(sent), " ".join(sent.split())
+        for c in cut if any(redness.within(c, sent) != c for c in cut) or redness.without(sent) == sent else [sent]:       # "injection and discharge OD" is only plain as a whole
             c = " ".join(c.split()).strip(" .;")
-            eyes = sr.sides(c) or sr.sides(sent)
+            eyes = sr.sides(c) or sr.sides(sent) or re.match(r"\W*procedures?\b", sent, I) and sr.sides(after)       # "Procedure: intravitreal injection. Eye: right."
             if not said(c, sent, after) or not eyes:
                 continue
-            if redness.without(c) != c:
+            rest = redness.within(c, flat)       # a visit spoken without a full stop can hold both, the red eye and the treatment
+            if rest != c:
                 sure = True
                 if not (NO_RED.search(c) or cov.PAST.search(re.sub(r"\b(?:was|were) given\b.*|\bused yesterday\b", "", c, flags=re.I)) and not re.search(r"\b(?:than|since|as|much|now)\b", c, I) or cov.CONDITION.search(c) or c in told or held(eyes)):
                     red.append(c)
-            rest = redness.without(c)             # a visit spoken without a full stop can hold both, the red eye and the treatment
             if not in_plan and not nothing and now_given(rest, redness.without(sent), after) and not on_the_note(SHOT, rest, orders, done) and c not in of_treatment and "procedures[intravitreal injection]" not in fields:
                 either.append(c)
                 sure = True
@@ -268,7 +271,7 @@ def _procedures(main: str, filed):
             continue
         if plain == c or cov.REFUSED.search(plain):
             continue
-        plain = redness.without(plain)
+        plain = redness.without(plain) if redness.within(c, main) == redness.without(c) else ""
         for n, rx in L.PROC_RE:
             if rx.search(plain) and not rx.search(filed["orders"]):
                 yield f"procedures[{n}]", "a procedure"

@@ -67,12 +67,24 @@ STRONG, WEAK = [re.compile(p, I) for p in STRONG], [re.compile(p, I) for p in WE
 _WORD = re.compile(r"\binj(?:ect\w*)?\b", I)
 
 
+# "conjunctiva: OD clear, OS injected", "conjunctiva pink and injected": whatever stands between, unless it speaks of a needle or of getting ready for one
+_CONJ = re.compile(r"\b(?:conj\w*|scler\w*)\b(?P<mid>[^.;\n]{0,45}?)\binjected\b", I)
+_READY = re.compile(rf"\b(?:{EYE_DRUG}|{OTHER}|{_WAY}|(?:an|a)?esth\w*|numb\w*|displac\w*|mark\w*|prep\w*|betadine|povidone|speculum|needle|through|then|and we|we|i|was given|performed|before|after|inject\w*)\b", I)
+
+
+def _conj(text: str):
+    for m in _CONJ.finditer(text):
+        after = text[m.end():m.end() + 200]
+        if not (_READY.search(m["mid"]) or _BY.search(after) or ACT.search(re.split(r"[.;\n]", after)[0]) or re.match(rf"(?:\s+{_EYE})*\s+(?:{EYE_DRUG}|{OTHER}|\.?\d|today)", after, I)):
+            yield m.end() - len("injected"), m.end()
+
+
 @lru_cache(4096)
 def without(text: str) -> str:
     """The text with the words blanked that surely mean redness of the eye. Same length."""
     if not _WORD.search(text):
         return text
-    spans = []
+    spans = list(_conj(text))
     for strong, rules in ((True, STRONG), (False, WEAK)):
         for rx in rules:
             for m in rx.finditer(text):
@@ -97,6 +109,16 @@ def without(text: str) -> str:
     return "".join(out)
 
 
+def within(clause: str, sent: str) -> str:
+    """without() for one clause of a sentence: "OS injected" is redness when the sentence is "Conjunctiva: OD clear, OS injected"."""
+    at, whole = sent.find(clause), list(sent)
+    if at < 0:
+        return without(clause)
+    for a, b in _conj(sent):
+        whole[a:b] = " " * (b - a)
+    return without("".join(whole)[at:at + len(clause)])
+
+
 _GRADED = re.compile(rf"(?<![\w.#/])(?:{_PLUS}|{_MUCH})(?:{_GAP}(?:{_MUCH}|{_SPOT}|{_EYE}|{_PART})){{0,5}}\s*{_INJ}", I)
 
 
@@ -107,7 +129,7 @@ def beside(text: str) -> bool:
 
 _PLAIN = re.compile(rf"\b(?:{EYE_DRUG}|intra-?\s?vitreal)|\binject\b|\binjecting\b|\binjections\b|\b(?:i|we|just|then) injected\b|\b(?:received|completed) (?:\w+ ){{0,3}}injection\b|\binjection (?:{_EYE} )*(?:was )?(?:completed|placed|received)\b|"
                     rf"\b(?:first|second|third|\d(?:st|nd|rd|th)|repeat) injection\b[^,.;]*\btoday\b|\binjection (?:number|no\.|#)|\b(?:gave|got|give|received|did) (?:\w+ ){{0,3}}(?:shot|injection)\b", I)
-_AFTER = re.compile(rf"^[\s,.;]*(?:it )?(?:was )?(?:performed|done|{_GIVEN}|administered|tolerated(?! (?:the )?(?:exam|drops|dilation|gonio\w*))|completed|without (?:any )?complications?|no complications?(?! (?:from|of|with))|no problems?)\b", I)
+_AFTER = re.compile(rf"^[\s,.;]*(?:it )?(?:was )?(?:performed|done|{_GIVEN}|administered|tolerated(?! (?:the )?(?:exam|drops|dilation|gonio\w*))|completed|no reflux|without (?:any )?complications?|no complications?(?! (?:from|of|with))|no problems?)\b", I)
 
 
 def then_done(after: str) -> bool:
@@ -172,6 +194,10 @@ def prepared(visit: str) -> bool:
 _ELSEWHERE = re.compile(rf"\b(?:chalazi\w*|stye|botox|botulinum|retro-?\s?bulbar|peri-?\s?bulbar|sub-?\s?tenon\S*|intra-?\s?cameral\w*|intra-?\s?lesional|sub-?\s?conj\w*\b{_NO_NEEDLE}|5-?\s?fu|(?:upper|lower) lids?|eyelids?|insulin)\b", I)
 
 
+# "intravitreal" alone is not enough: "intravitreal gas bubble 30 percent", "transfer for intravitreal antibiotics", "Ozurdex implant in good position"
+_SHOT = re.compile(rf"\binj|\b(?:avastin|eylea|lucentis|vabysmo)|\b(?:{EYE_DRUG}|intra-?\s?vitreal)\b.*\b(?:given|administered|placed|performed|tolerated)\b", I | re.S)
+
+
 def into_the_eye(text: str) -> bool:
     """needle(), and into the vitreous: not a chalazion, a lid, a block or Botox, which have codes of their own."""
-    return plain(text) and not (_ELSEWHERE.search(text) and not re.search(rf"\b(?:{EYE_DRUG}|intra-?\s?vitreal)", text, I))
+    return plain(text) and bool(_SHOT.search(text)) and not (_ELSEWHERE.search(text) and not re.search(rf"\b(?:{EYE_DRUG}|intra-?\s?vitreal)", text, I))

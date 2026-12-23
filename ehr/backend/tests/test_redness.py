@@ -249,7 +249,7 @@ def test_a_red_eye_beside_other_work_is_neither_billed_nor_lost(text):
 @pytest.mark.parametrize("text", [
     "Here for injection OD which was performed without complication.", "Comes in for injection OD. Done without complication.", "Injection OD as planned.", "she had her last injection 6 weeks ago eylea injected od today",
     "avastin given od today left eye does not need an injection", "Injection OD with small subconjunctival hemorrhage, patient sent home.", "She received Vabysmo in the right eye.", "Right eye treated with Eylea.", "Right eye: Eylea. Tolerated well.",
-    "Patient received a shot in the right eye.", "Eylea injected OD every 8 weeks, given today, tolerated well.", "eylea injected od macula improved since last visit", "Put Ozurdex in the right eye.", "The usual injection OD was given.",
+    "Patient received a shot in the right eye.", "Eylea injected OD every 8 weeks, given today, tolerated well.", "eylea injected od macula improved since last visit", "Put Ozurdex in the right eye.", "The usual injection OD was given.", "Eylea right eye. No reflux, no complications.", "No problems with the injection OD.", "Conjunctiva white OU, OD injected at 7 o'clock, tolerated well.", "Conjunctiva quiet OU, OD injected by me today with no reflux.", "Conjunctiva quiet, right eye injected with Eylea.",
     "bulbar conjunctiva od mildly injected cornea clear both eyes assessment wet amd od intravitreal aflibercept injection performed od no reflux follow up 12 weeks"])
 def test_a_treatment_said_among_other_things_is_not_lost(text):
     d = scribe.structure(text, {})
@@ -266,3 +266,30 @@ def test_a_treatment_of_another_day_is_neither_billed_nor_accepted_on_a_bill(tex
                                   "No Eylea today right eye, macula dry.", "No injection given today right eye.", "Prior auth for Vabysmo submitted today, right eye.", "We did not inject Eylea into the right eye today."])
 def test_a_treatment_that_was_not_given_is_not_asked_about(text):
     assert not [f for _, f, _ in coverage.unfiled(scribe._mock(""), text) if f.startswith("procedures")]
+
+
+@pytest.mark.parametrize("text", ["Intravitreal gas bubble OD 30 percent.", "Transfer to the hospital now for intravitreal antibiotics OD.", "Intravitreal hemorrhage OD.", "Vitreous OD with intravitreal steroid remnants.", "Macula OD dry on Beovu.",
+                                  "Ozurdex implant in good position OD.", "Intravitreal silicone oil OD, retina flat."])
+def test_what_already_lies_in_the_vitreous_is_no_injection(text):          # third review: billed without a question
+    assert procs(scribe.structure(text, {})) == []
+
+
+@pytest.mark.parametrize("text, eye", [("Conjunctiva: OD clear, OS injected.", "os"), ("Conjunctiva quiet OD, injected OS.", "os"), ("The conjunctiva is quiet on the right and injected on the left.", "os"),
+                                       ("Conjunctiva OD pink and injected.", "od"), ("Conjunctiva OD boggy and injected.", "od")])
+def test_one_quiet_and_one_red_eye(text, eye):
+    """The commonest red-eye sentence: typed it raises no question about a treatment, spoken in a recorded conversation it reaches the exam."""
+    d = scribe._mock("")
+    d.findings = d.findings.model_copy(update={f"conjunctiva_{eye}": "injected", f"conjunctiva_{'od' if eye == 'os' else 'os'}": "quiet"})
+    assert not [i for i in blocking(d, text) if "injection" in i.message.lower() or "redness" in i.message.lower()]
+    r = process(TranscriptInput(schema_version="1.2", encounter_id="r", segments=[{"id": "s1", "speaker": "physician", "text": text, "start_ms": 0, "final": True}])).scribe_result
+    assert "injected" in (getattr(r.findings, f"conjunctiva_{eye}") or "") and not r.billing.procedures
+
+
+@pytest.mark.parametrize("text", ["Patient was scheduled for Vabysmo in the left eye but has an active stye. Injection deferred.", "Refer to retina for injection right eye.", "She gets Eylea in the right eye from Dr. Patel.",
+                                  "Right eye is dry on OCT so we skipped the injection."])
+def test_an_injection_that_is_someone_elses_or_off_is_not_asked_about(text):
+    assert not [f for _, f, _ in coverage.unfiled(scribe._mock(""), text) if f.startswith("procedures")]
+
+
+def test_a_procedure_note_with_the_eye_on_its_own_line_is_asked_about():
+    assert [f for _, f, _ in coverage.unfiled(scribe._mock(""), "Procedure: intravitreal injection. Eye: right. Drug: Eylea.") if f.startswith("procedures")]
