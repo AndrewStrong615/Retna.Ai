@@ -85,13 +85,13 @@ def test_a_start_that_is_about_the_same_drop(sentence):
 
 @pytest.mark.parametrize("sentence", ["Cut back to once a day.", "Taper to twice a day for one week.", "Skip the evening dose.", "Last dose is Friday.", "Hold it before surgery.", "Only in the right eye from now on.", "Cut PF to twice a day.",
                                       "Increase brim to three times a day.", "Use the yellow cap once a day now.", "Stop the drops.", "Stop them on Monday.",
-                                      "Not in the left eye.", "Do not use anything in the right eye until Friday.", "Nothing else in the eye for 3 days."])
+                                      "Not in the left eye.", "Do not use anything in the right eye until Friday.", "Nothing else in the eye for 3 days.", "Do not use in the left eye.", "Do not put in the right eye.", "Nothing more in the left eye.", "Dilated with drops today, cut the steroid drop to twice a day."])
 def test_words_about_a_medicine_without_its_name(sentence):
     assert summary._loose(sentence)
 
 
 @pytest.mark.parametrize("sentence", ["Continue current drops.", "Same drops.", "No change in drops.", "Warm compresses twice a day.", "Lid scrubs daily.", "Amsler grid once a day.", "Return in 1 month.", "Pressure at goal, continue present drops, recheck in 3 months.", "Doing well, continue drops.", "Visual field at next visit.", "Shield at night.",
-                                      "Foreign body removed at the slit lamp."])
+                                      "Foreign body removed at the slit lamp.", "Dilated with drops today.", "Not much change in the right eye."])
 def test_words_that_are_about_no_medicine_in_doubt(sentence):
     assert not summary._loose(sentence)
 
@@ -206,7 +206,9 @@ def test_a_question_nobody_answered_is_not_an_instruction(env, h):
     assert printed(c, h, eid).status_code == 201
     # the technician finds out: it is stopped. The patient at home has a page that says "ask us"
     assert c.post(f"/medications/{on_list(env, pid)[0]['med_id']}/stop", headers=h["technician"], json={"reason": "the physician says so"}).status_code == 200
-    assert table(page(c, h, eid))["timolol", "both eyes"]["status"] == "Stop"
+    # typed by the technician, so the desk reads who said what and tells the patient; the page itself says "Stop" only after a physician
+    s = page(c, h, eid)
+    assert table(s)["timolol", "both eyes"]["status"] == "Ask us" and any("taken off the list by the staff (\u201cthe physician says so\u201d)" in x for x in s["tell"])
     assert len(told(c, h, eid)) == 1
 
 
@@ -651,27 +653,23 @@ def test_a_correction_of_a_page_nobody_printed_reaches_who_has_the_older_one(env
 
 # ---------- a list that the staff tidy up is no word of the physician ----------
 
-@pytest.mark.parametrize("sentence, stops", [
-    ("Stop timolol.", True), ("Discontinue timolol both eyes today.", True), ("D/c the timolol drops now.", True), ("Stop timolol 0.5% OU.", True), ("Stop timolol right eye.", False), ("Stop timolol in two weeks.", False), ("Do not stop timolol.", False),
-    ("Continue timolol, no changes.", False), ("No change in timolol.", False), ("Continue timolol, stop ketorolac.", False), ("Stop ketorolac, continue timolol.", False), ("She is off latanoprost, continue timolol.", False),
-    ("Switch from latanoprost to timolol.", False), ("Continue timolol with no side effects.", False), ("Stop timolol if she wheezes.", False), ("Stop timolol before surgery.", False), ("Stop Cosopt.", False), ("Never stop timolol.", False)])
-def test_a_sentence_that_stops_this_medicine(sentence, stops):
-    assert summary._stops(sentence, on("timolol 0.5%")) == stops
-
-
 @pytest.mark.parametrize("sentence, line, against", [
     ("Start timolol twice daily right eye.", on("timolol", "OD", "once a day"), True), ("Start timolol once a day right eye.", on("timolol", "OD", "twice daily"), True), ("Start timolol OS.", on("timolol", "OD", "bid"), True),
     ("Increase timolol to three times a day.", on("timolol", "OD", "bid"), True), ("Start timolol hourly right eye.", on("timolol", "OD", "bid"), True),
+    ("Start timolol four times a day right eye for 1 week, then stop.", on("timolol", "OS", "qid"), True), ("Start timolol twice a day in the left eye only.", on("timolol", "OU", "bid"), True), ("Taper timolol OD.", on("timolol", "OD", "bid"), False),
+    ("Start timolol right eye, the left eye had laser.", on("timolol", "OD", "bid"), False), ("Start timolol, not in the left eye.", on("timolol", "OD", "bid"), False), ("Start timolol right eye and latanoprost left eye.", on("timolol", "OS", "bid"), False),
     ("Start timolol OD 1 drop 4x daily for a week.", on("timolol", "OD", "qid"), False), ("Start timolol 6 times a day.", on("timolol", "OD", "six times a day"), False), ("Start timolol 4-6 times a day both eyes.", on("timolol", "OU", "qid"), False),
     ("Start timolol every 12 hours both eyes.", on("timolol", "OU", "bid"), False), ("Start timolol at bedtime OD.", on("timolol", "OD", "once a day"), False), ("Start timolol twice a week.", on("timolol", "OD", "bid"), False),
     ("Start timolol twice a day right eye, check the pressure of both eyes in 1 month.", on("timolol", "OD", "bid"), False), ("Stop timolol left eye.", on("timolol", "OD", "bid"), False), ("Start timolol twice a day, then once a day.", on("timolol", "OD", "qd"), False),
-    ("Stop Cosopt twice a day, start timolol every morning.", on("timolol", "OU", "qam"), False), ("Do not use timolol in the left eye.", on("timolol", "OD", "bid"), False), ("Timolol twice a day makes her tired.", on("timolol", "OD", "qd"), False)])
+    ("Stop Cosopt twice a day, start timolol every morning.", on("timolol", "OU", "qam"), False), ("Do not use timolol in the left eye.", on("timolol", "OD", "bid"), False), ("Start timolol twice daily both eyes.", on("timolol", "OU", "every morning and evening"), False), ("Start timolol twice daily.", on("timolol", "OU", "qam and qpm"), False),
+    ("Start timolol twice a day in the right and left eyes.", on("timolol", "OU", "bid"), False), ("Start timolol four times a day.", on("timolol", "OU", "every 4 hours while awake"), False), ("Timolol twice a day makes her tired.", on("timolol", "OD", "qd"), False)])
 def test_a_plan_that_says_something_else_than_the_prescription(sentence, line, against):
     assert summary._against(sentence, line) == against
 
 
-@pytest.mark.parametrize("plan", ["Continue timolol, no changes.", "Do not stop timolol.", "Pressure fine."])
+@pytest.mark.parametrize("plan", ["Continue timolol, no changes.", "Do not stop timolol.", "Pressure fine.", "Can we stop timolol?", "Stop timolol right."])
 def test_words_near_a_medicine_the_staff_took_off(env, h, plan):
+    """Only what a physician did makes it "Stop": no reading of the plan (each list of such words was broken by the next review)."""
     c = env["client"]
     a, pid = visit(c, h, meds=[("timolol", "OU", "bid")], plan="Stop timolol before surgery only. Return in 1 week.", answers={"timolol": False})
     days_ago(env, pid, 30)
@@ -687,16 +685,17 @@ def test_each_eye_with_its_own_directions(env, h):
     assert [(m["eye"], m["status"], m["how"]) for m in s["content"]["medicines"]] == [("right eye", "New", "four times a day"), ("left eye", "New", "twice a day")] and not any("which one is right" in x for x in s["tell"])
 
 
-@pytest.mark.parametrize("print_b", [True, False])
-def test_a_tablet_prescribed_here_and_taken_off_by_phone(env, h, print_b):
+@pytest.mark.parametrize("print_b, typed", [(True, ()), (False, ()), (False, [("Acetazolamide 250 mg", "NA", "four times a day")])])
+def test_a_tablet_prescribed_here_and_taken_off_by_phone(env, h, print_b, typed):
+    """Also when the technician had typed it in before it was prescribed again."""
     c = env["client"]
-    a, pid = visit(c, h, rx=[("acetazolamide 250 mg", "NA", "four times a day")], plan="Start acetazolamide 250 mg four times a day. Return in 1 week.")
+    a, pid = visit(c, h, meds=typed, rx=[("acetazolamide 250 mg", "NA", "four times a day")], plan="Start acetazolamide 250 mg four times a day. Return in 1 week.")
     printed(c, h, a)
     days_ago(env, pid, 7)
     b, _ = visit(c, h, plan="Pressure fine. Return in 1 year.", pid=pid)
     if print_b:
         printed(c, h, b)
-    stop(c, h, env, pid, "acetazolamide 250 mg", who="technician")
+    stop(c, h, env, pid, on_list(env, pid)[0]["name"], who="technician")
     assert len(told(c, h, b)) == 1 and page(c, h, b)["content"]["medicines"][0]["status"] == "Ask us"
 
 
