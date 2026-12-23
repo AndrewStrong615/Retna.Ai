@@ -7,7 +7,8 @@ import { day, EYE, Msg, Shell } from "@/components/Shell";
 import { Account } from "@/components/Account";
 import { ChartAccess } from "@/components/ChartAccess";
 import { ChartLists, saidNone } from "@/components/ChartLists";
-import { ImagingPanel, KINDS } from "@/components/Imaging";
+import { deskWork, DoctorChart, ScanName, ScanState } from "@/components/DoctorChart";
+import { ImagingPanel } from "@/components/Imaging";
 import { TreatmentsBox } from "@/components/Treatments";
 import { LanguageChip, LanguageFields } from "@/components/Language";
 
@@ -38,7 +39,7 @@ export default function Chart() {
       title: <>{p.sections ? <>Visit {e.date_of_service}</> : <a href={link(`/visit?id=${e.encounter_id}`)}>Visit {e.date_of_service}</a>} <span className="pill">{e.status}</span></>,
       detail: notesBy(e.encounter_id).map((n: any) => <div key={n.note_id} className="muted">{n.kind} v{n.version} · {new Date(n.created_at).toLocaleString()}
         {n.kind === "signed" && n.content.findings?.assessment_text ? ` · ${n.content.findings.assessment_text}` : ""}{n.kind === "amendment" ? ` · ${n.content.text}${n.content.billing_codes ? ` (confirmed for billing: ${n.content.billing_codes.join(", ")})` : ""}` : ""}</div>) })),
-    ...(p.imaging ?? []).map((i: any) => ({ at: i.study_at ?? i.created_at, kind: "imaging", title: <><a href={link(`/imaging?id=${i.study_id}`)}>{KINDS[i.kind] ?? i.kind}</a> {EYE(i.eye === "unknown" ? "eye unknown" : i.eye)} {i.kind === "outside_report" && i.description ? `${i.description} ` : ""}{i.read_outdated_at ? <span className="chip bad">read out of date: re-review needed</span> : i.interpretation ? `· read${i.read_after_signing ? ` after signing, ${new Date(i.reviewed_at).toLocaleDateString()}` : ""}: ${i.interpretation}` : i.no_images_reason ? <span className="chip">no images left: closed without a read</span> : i.no_images_left ? <span className="chip">no images left, never read</span> : <span className="chip warn">not read</span>}</> })),
+    ...(p.imaging ?? []).map((i: any) => ({ at: i.study_at ?? i.created_at, kind: "imaging", title: <><ScanName i={i} /> <ScanState i={i} /></> })),
     ...(p.prescriptions ?? []).map((r: any) => ({ at: r.created_at, kind: "glasses Rx", title: <>{r.kind} Rx, expires {r.expires_on}</> })),
     ...(p.claims ?? []).map((c: any) => ({ at: c.created_at ?? "", kind: "claim", title: <>Claim ${c.total_charges} <span className="pill">{c.clearinghouse_status}</span> {c.denial_code ?? ""}{c.superseded_at ? " (replaced by a corrected claim)" : c.self_pay_amount != null ? " (billed to the patient)" : c.closed_at ? " (closed)" : ""}</> })),
   ].filter((x) => x.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -55,15 +56,36 @@ export default function Chart() {
   const iop = measured.map((x: any) => ({ ...x, od: num(x.iop_od), os: num(x.iop_os) })).filter((x: any) => x.od != null || x.os != null);
   const vision = measured.filter((x: any) => F0.slice(2).some((k) => x[k] != null)).reverse();
   const age = p.dob ? Math.floor((Date.now() - new Date(p.dob).getTime()) / 3.15576e10) : null;
-  const open = p.tasks.filter((t: any) => t.status === "open");
+  const open = p.tasks.filter((t: any) => t.status === "open" && (role() !== "provider" || deskWork(t)));
   const asked = p.tasks.filter((t: any) => t.status !== "open" && t.resolution && ["order", "referral", "rx", "clinical"].includes(t.kind));
   const ins = p.eligibility?.[0];
   const points = (k: "od" | "os") => iop.map((x: any, i: number) => ({ i, v: x[k] })).filter((q: any) => q.v != null)
     .map((q: any) => [10 + (580 * q.i) / Math.max(iop.length - 1, 1), 110 - (Math.min(Math.max(q.v, 5), 35) - 5) * 3.3]);
+  // the physician sees what is open and due with the medical story (DoctorChart); the biller's items and what is over stay in the boxes
+  const doctor = role() === "provider", recalls = (p.recalls ?? []).filter((r: any) => !doctor || !["due", "scheduled"].includes(r.status));
+  const form = edit && <div className="box" style={{ marginBottom: 16 }}><h3>Contact and insurance details</h3><div className="grid">{F.map(([k, l]) => <label key={k}>{l}<input value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></label>)}
+          <LanguageFields v={edit as any} set={(x) => setEdit({ ...edit, ...x })} /></div>
+          <p /><button className="primary" onClick={saveDemo}>Save</button></div>;
+  const contact = <p className="muted" style={{ margin: "0 0 16px" }}>{[...F, ["language", "Language"]].filter(([k]) => p[k]).map(([k, l]) => `${l}: ${p[k]}`).join(" · ") || "No contact details yet."}</p>;
+  const timeline = <div className="qlist">
+          {ev.length === 0 && <p className="empty">Nothing yet.</p>}
+          {ev.map((e, i) => <div key={i} className="li"><span className="tm" style={{ width: 84 }}>{day(e.at)}</span><div style={{ minWidth: 0 }}><b>{e.kind}</b> <span className="m">·</span> {e.title}{e.detail}</div></div>)}
+        </div>;
+  const boxes = <>
+        {open.length > 0 && <div className="box"><h3>Open items</h3>
+          {open.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.kind}</span><span>{t.urgent && <span className="pill bad">urgent</span>} {t.title}{t.due_on ? ` · due ${t.due_on}` : ""}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
+        {asked.length > 0 && <div className="box"><h3>Orders, referrals and questions, closed</h3>
+          {asked.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.title}</span><span><span className={"pill " + (t.status === "done" ? "ok" : "warn")}>{t.kind === "referral" ? (t.status === "done" ? "report back" : "no report") : t.status === "done" ? "done" : "not done"} {day(t.done_at)}</span> {t.resolution}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
+        {recalls.length > 0 && <div className="box"><h3>Recalls</h3>
+          {recalls.map((r: any) => <div key={r.recall_id} className="kv2"><span>{r.reason}</span><span><span className={"pill " + (r.status === "due" ? "warn" : "")}>due {r.due_on} · {r.status === "due" ? "to book" : r.status}</span>{r.closed_reason && ` ${r.closed_reason}`}</span></div>)}</div>}
+        {ins && <div className="box"><h3>Insurance</h3><div className="kv2"><span>{ins.plan_name ?? "Plan"}</span><span className={"pill " + (ins.active ? "ok" : "bad")}>{ins.active ? "active" : "not active"}</span></div>
+          <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}</>;
   return (
     <Shell wide crumb={<><a href={link("/patients")}>Patients</a><span aria-hidden="true">›</span><b>{p.last_name}, {p.first_name}</b></>}
       right={role() !== "biller" && <button className="mini" onClick={() => setEdit(edit ? null : Object.fromEntries([...F.map(([k]) => k), "language", "needs_interpreter"].map((k) => [k, String(p[k] ?? "")])))}>{edit ? "Cancel" : "Edit details"}</button>}>
-      <div className="chartlay"><div style={{ minWidth: 0 }}>
+      {doctor ? <DoctorChart p={p} id={id} load={load} top={<>{form}<Msg m={msg} /></>}>
+        <details className="fold" data-testid="fold-rest"><summary>Closed orders and follow-ups, appointments, claims, insurance, contact</summary>{contact}<div className="boxes">{boxes}</div>{timeline}</details>
+      </DoctorChart> : <div className="chartlay"><div style={{ minWidth: 0 }}>
         <div className="who2p"><span className="pav" aria-hidden="true">{p.first_name?.[0]}{p.last_name?.[0]}</span>
           <div><h1 className="nm">{p.last_name}, {p.first_name}</h1>
             <div className="meta">{age != null && `${age} y · `}sex {p.sex ?? "U"} · DOB {p.dob}{p.phone ? ` · ${p.phone}` : ""} · ID {String(p.patient_id).slice(0, 8)}</div></div></div>
@@ -74,10 +96,7 @@ export default function Chart() {
           {(p.problems ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.problem_id} className="chip">{x.description}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.code ? ` · ${x.code}` : ""}</span>)}
           {(p.medications ?? []).filter((x: any) => x.status === "active").map((x: any) => <span key={x.med_id} className="chip">{x.name}{x.eye && x.eye !== "NA" ? ` ${x.eye}` : ""}{x.sig ? ` ${x.sig}` : ""}</span>)}
         </div>
-        {edit ? <div className="box" style={{ marginBottom: 16 }}><h3>Contact and insurance details</h3><div className="grid">{F.map(([k, l]) => <label key={k}>{l}<input value={edit[k]} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} /></label>)}
-          <LanguageFields v={edit as any} set={(x) => setEdit({ ...edit, ...x })} /></div>
-          <p /><button className="primary" onClick={saveDemo}>Save</button></div>
-          : <p className="muted" style={{ margin: "0 0 16px" }}>{[...F, ["language", "Language"]].filter(([k]) => p[k]).map(([k, l]) => `${l}: ${p[k]}`).join(" · ") || "No contact details yet."}</p>}
+        {form ?? contact}
         <Msg m={msg} />
         {hidden.length > 0 && <p className="muted" style={{ margin: "0 0 16px" }}>Your role does not see this patient&apos;s {hidden.join(", ")}.</p>}
         {p.notes && <div className="box" style={{ marginBottom: 16 }}><h3>Eye pressure over time <span className="r"><span className="od">OD</span> blue · <span className="os">OS</span> purple · line at 21</span></h3>
@@ -94,26 +113,16 @@ export default function Chart() {
             <tbody>{vision.map((x: any) => <tr key={x.id}><td>{day(x.at)}{x.amended ? " *" : ""}</td>{F0.slice(2).map((k) => <td key={k}>{x[k] ?? <span className="muted">–</span>}</td>)}</tr>)}</tbody></table></div></div>}
         {[...iop, ...vision].some((x: any) => x.amended) && <p className="muted small">* This visit&apos;s note was amended after signing: the numbers are as signed, read the amendment in the timeline.</p>}
         <h2 style={{ margin: "4px 0 10px" }}>Timeline</h2>
-        <div className="qlist">
-          {ev.length === 0 && <p className="empty">Nothing yet.</p>}
-          {ev.map((e, i) => <div key={i} className="li"><span className="tm" style={{ width: 84 }}>{day(e.at)}</span><div style={{ minWidth: 0 }}><b>{e.kind}</b> <span className="m">·</span> {e.title}{e.detail}</div></div>)}
-        </div>
+        {timeline}
       </div>
       <aside className="chartside">
         {["frontdesk", "biller", "admin"].includes(role() ?? "") && <div className="box"><Account pid={id} copay={ins?.active && day(ins.checked_at) === day(new Date().toISOString()) ? ins.copay : null} /></div>}
-        {open.length > 0 && <div className="box"><h3>Open items</h3>
-          {open.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.kind}</span><span>{t.urgent && <span className="pill bad">urgent</span>} {t.title}{t.due_on ? ` · due ${t.due_on}` : ""}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
-        {asked.length > 0 && <div className="box"><h3>Orders, referrals and questions, closed</h3>
-          {asked.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.title}</span><span><span className={"pill " + (t.status === "done" ? "ok" : "warn")}>{t.kind === "referral" ? (t.status === "done" ? "report back" : "no report") : t.status === "done" ? "done" : "not done"} {day(t.done_at)}</span> {t.resolution}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
-        {p.recalls?.length > 0 && <div className="box"><h3>Recalls</h3>
-          {(p.recalls ?? []).map((r: any) => <div key={r.recall_id} className="kv2"><span>{r.reason}</span><span><span className={"pill " + (r.status === "due" ? "warn" : "")}>due {r.due_on} · {r.status === "due" ? "to book" : r.status}</span>{r.closed_reason && ` ${r.closed_reason}`}</span></div>)}</div>}
-        {ins && <div className="box"><h3>Insurance</h3><div className="kv2"><span>{ins.plan_name ?? "Plan"}</span><span className={"pill " + (ins.active ? "ok" : "bad")}>{ins.active ? "active" : "not active"}</span></div>
-          <div className="kv2"><span>Checked</span><span>{day(ins.checked_at ?? ins.created_at)}</span></div></div>}
+        {boxes}
         {p.allergies && <div className="box"><ChartLists pid={id} lists={p} canStop={!p.sections} onChange={load} /></div>}
-        {p.treatments && <div className="box"><TreatmentsBox pid={id} rows={p.treatments} onChange={load} provider={role() === "provider"} /></div>}
-        {p.imaging && <div className="box"><ImagingPanel pid={id} changed={load} canUpload={["provider", "technician"].includes(role() ?? "")} canRemove={["provider", "admin"].includes(role() ?? "")} /></div>}
+        {p.treatments && <div className="box"><TreatmentsBox pid={id} rows={p.treatments} onChange={load} provider={false} /></div>}
+        {p.imaging && <div className="box"><ImagingPanel pid={id} changed={load} canUpload={role() === "technician"} canRemove={role() === "admin"} /></div>}
         {role() === "admin" && <div className="box"><ChartAccess pid={id} /></div>}
-      </aside></div>
+      </aside></div>}
     </Shell>
   );
 }

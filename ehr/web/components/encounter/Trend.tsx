@@ -5,8 +5,8 @@ import type { Line, Point } from "@/lib/encounter/trend";
 // room for the line of letters only (the letters missed are in the words); a number from a note that was amended later is never printed without its star
 const short = (p: Point) => p.v.split(" ")[0] + (p.amended ? "*" : "");
 // `kind`: with both visions on the card the line says which one it is
-export function Trend({ line, eye, label, kind, treatments }: { line: Line; eye: "od" | "os"; label: string; kind?: string; treatments: string[] }) {
-  const say = `${label}, ${eye === "od" ? "right" : "left"} eye: ${line.all.map((p) => `${p.v ?? "not measured"} (${p.now ? "this visit" : dateWords(p.date)}${p.amended ? ", note amended later" : ""})`).join(", ")}.`
+export function Trend({ line, eye, label, kind, treatments, now = "this visit" }: { now?: string; line: Line; eye: "od" | "os"; label: string; kind?: string; treatments: string[] }) {
+  const say = `${label}, ${eye === "od" ? "right" : "left"} eye: ${line.all.map((p) => `${p.v ?? "not measured"} (${p.now ? now : dateWords(p.date)}${p.amended ? ", note amended later" : ""})`).join(", ")}.`
     + (treatments.length ? ` Treatments: ${treatments.join(", ")}.` : "");
   const dots = line.runs.flat(), X = (x: number) => `${x * 100}%`;
   return (

@@ -11,6 +11,7 @@ import { getImaging } from "@/lib/encounter/adapter";
 import { Modal } from "./Modal";
 import { loadingScans, notCurrent, SCANS_CHANGED, ScanReads, unknownScans, useScanWords } from "@/components/ScanReads";
 import type { Note } from "@/lib/encounter/model";
+import { lastTime } from "@/lib/encounter/scans";
 import { useReturn } from "@/lib/useReturn";
 import { CLOSED } from "@/components/CancelVisit";
 import { EyeTag, ImageTile, KINDS, ReadPill, studyDate, studyKey, useLinks } from "@/components/Imaging";
@@ -62,7 +63,10 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
   const priorWithImages = (list: any[], s: any) => list.find((o) => o.study_id !== s.study_id && imgs(o).length && new Date(studyKey(o)) < new Date(studyKey(s)));
   const compare = (s: any, p: any) => setCmp([{ s: p, i: imgs(p)[0] }, { s, i: imgs(s)[0] }]);
   const today = studies.filter((s) => s.encounter_id === encounterId).length;
-  const past = (list: any[]) => unread.size > 0 && list.every((s) => s.encounter_id && s.encounter_id !== encounterId && ["current", "resolved_no_images"].includes(s.read_status)), now = rows.filter((l) => !past(l)), old = rows.filter(past);
+  // last time's pictures that ScanReads shows beside today's: a study is only folded when every one of its pictures stands there
+  const beside = new Set((w ? studies : []).filter((s) => unread.has(s.study_id) && s.read_status === "none").flatMap((s) => { const eyes: string[] = imgs(s).map((i: any) => i.laterality);
+    return [...new Set(eyes)].flatMap((eye) => lastTime<any>(d.studies, s, eye, w!.date_of_service)?.imgs.slice(0, eye === "OU" ? 2 : eyes.filter((x) => x === eye).length).map((i: any) => i.instance_id) ?? []); }));
+  const past = (list: any[]) => unread.size > 0 && list.every((s) => s.encounter_id !== encounterId && (s.encounter_id && ["current", "resolved_no_images"].includes(s.read_status) || s.read_status === "none" && s.instances.length > 0 && s.instances.every((i: any) => beside.has(i.instance_id)))), now = rows.filter((l) => !past(l)), old = rows.filter(past), notRead = old.flat().filter((s) => s.read_status === "none").length;
   const one = (list: any[]) => { const cur = list[0], earlier = list.slice(1), p = imgs(cur).length ? priorWithImages(list, cur) : null;
         return (
           <div key={`${cur.kind}|${cur.eye}`} className="series" data-testid="series">
@@ -86,7 +90,7 @@ export function EncounterImaging({ patientId, encounterId, note, editable, open,
       {d && studies.length === 0 && <p className="muted" data-testid="no-imaging">No imaging studies on file for this patient.</p>}
       {now.map(one)}
       {/* beside today's unread scans stands the last one already: older ones wait behind one line until today's are read */}
-      {old.length > 0 && <details className="earlier" open={earlierOpen} onToggle={(e) => setEarlierOpen((e.target as HTMLDetailsElement).open)}><summary data-testid="earlier-scans">Earlier scans ({old.reduce((n, l) => n + l.length, 0)})</summary>{earlierOpen && old.map(one)}</details>}
+      {old.length > 0 && <details className="earlier" open={earlierOpen} onToggle={(e) => setEarlierOpen((e.target as HTMLDetailsElement).open)}><summary data-testid="earlier-scans">Earlier scans ({old.flat().length}){notRead > 0 && ` · ${notRead} not read`}</summary>{earlierOpen && old.map(one)}</details>}
       {cmp && (
         <Modal label="Side-by-side imaging" onClose={() => setCmp(null)} testId="compare-dialog">
           <div className="row between"><b>{d.patient.last_name}, {d.patient.first_name} · DOB {d.patient.dob}</b><button onClick={() => setCmp(null)} data-autofocus>Close</button></div>

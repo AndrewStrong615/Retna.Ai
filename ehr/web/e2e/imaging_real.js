@@ -384,7 +384,8 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     await page.waitForLoadState('networkidle');
     check(await left.count() === 0, 'a read image of a signed visit leaves the list');
     await page.goto(`${WEB}/patient?id=${A.patient_id}`);
-    await page.waitForSelector('text=/read after signing, .*Drusen, no fluid/');
+    await page.waitForSelector('[data-testid=visits] >> text=/read after signing, .*Drusen, no fluid/');
+    const images = () => page.locator('[data-testid=fold-images] > summary').click(); await images();
     console.log('ok  the chart says the read came after signing');
 
     // 6g. that image turns out to be another patient's: the physician withdraws it from the signed visit
@@ -397,10 +398,10 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
     check((await card.innerText()).includes('wrong patient (e2e)') && await card.locator('img').count() === 0, 'withdrawn: the reason is shown, the picture is not');
     check((await fetch(WEB + '/api' + unl.view_url)).status === 404, "a withdrawn image's existing link no longer serves it");
     await page.screenshot({ path: `${SHOTS}/imaging_withdrawn.png` });
-    await page.locator('text=Drusen, no fluid').waitFor({ state: 'detached' });   // the timeline beside it, without a reload
+    await page.waitForFunction(() => !document.querySelector('main').textContent.includes('Drusen, no fluid'));   // the visits and the folded timeline beside it, without a reload
     await page.goto(`${WEB}/patient?id=${A.patient_id}`);
-    await page.waitForSelector('text=read out of date: re-review needed');
-    check(!(await page.innerText('body')).includes('Drusen, no fluid'), "the chart no longer shows the wrong patient's read as this patient's");
+    await page.waitForSelector('[data-testid=visits] >> text=read out of date: re-review needed');
+    check(!(await page.textContent('main')).includes('Drusen, no fluid'), "the chart no longer shows the wrong patient's read as this patient's");
     await page.goto(`${WEB}/imaging?id=${un.study_id}`);
     await page.waitForSelector('text=No images left: close without a read');
     await page.screenshot({ path: `${SHOTS}/imaging_withdrawn_viewer.png` });
@@ -426,6 +427,7 @@ const imgsLoaded = (page, scope) => page.$$eval(scope + ' img', (xs) => xs.map((
       check(await page.getByTestId('scan').count() === 0, 'the visit no longer offers the removed scan for reading');
     }
     await page.goto(isNew ? `${WEB}/patient?id=${A.patient_id}` : `${WEB}/visit?id=${enc.encounter_id}`);
+    if (isNew) await images();
     await page.waitForSelector(isNew ? '.imaging .study' : 'text=Imaging · this visit and prior');
     const gone = page.locator('.imaging .study').filter({ has: page.locator(`a[href*="${sql(`SELECT study_id FROM imaging_instances WHERE instance_id = ${lit(todayIid)}`)[0].study_id}"]`) });
     if (!isNew) check((await page.locator('.imaging .study').nth(0).innerText()) === (await gone.innerText()), "this visit's study is still the first one");

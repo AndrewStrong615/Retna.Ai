@@ -55,7 +55,7 @@ const DAY1 = new Date('2026-12-14T10:00:00'), DAY2 = new Date('2026-12-15T09:30:
   ok(d2.encounters.some(e => e.encounter_id === cleoEnc && e.status === 'signed'), "day 1's signed visit is kept");
   ok(d2.meta.days.join() === '2026-12-14,2026-12-15', 'each day seeded once');
   await page.goto(B + '/patient/?id=p2'); await page.waitForLoadState('networkidle');
-  ok((await page.innerText('main')).includes('2026-12-14'), "day 1's visit shows in the patient's chart on day 2");
+  ok((await page.innerText('[data-testid=visits]')).includes('Dec 14'), "day 1's visit shows in the patient's chart on day 2");
   await page.goto(B + '/visit/?id=' + cleoEnc); await page.waitForSelector('[data-testid=workspace]');
   ok(await page.locator('[data-testid=action-signed]').count() === 1, "day 1's signed note opens read-only on day 2");
 
