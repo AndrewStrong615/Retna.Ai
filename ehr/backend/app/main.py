@@ -2422,6 +2422,7 @@ from . import imaging  # noqa: E402,F401
 from . import charges  # noqa: E402   # prices, drug lines (migration 041)
 from . import patients as patients_mod  # noqa: E402   # Finding a patient, near matches, corrections (migration 040): POST /patients/{id}/correct
 from . import treatment_routes  # noqa: E402,F401   # Injections and lasers given, per eye (migration 038)
+from . import pressure_routes  # noqa: E402,F401   # The target pressure of an eye (migration 045): POST /patients/{id}/iop-target
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words

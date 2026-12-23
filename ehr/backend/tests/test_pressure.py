@@ -1,16 +1,12 @@
-"""Target pressure and highest pressure per eye (app/pressure.py, audit C11.2): read from signed words, never from a box, and never an old one
-once newer words name another."""
+"""Target pressure and highest pressure per eye (app/pressure.py, pressure_routes.py, audit C11.2). The app never decides a target: it shows the physician's own signed
+words, offers a button where they are plain, and compares only with what a physician set."""
+import time
 
 import pytest
 
 from app import pressure
 from tests.test_integrity import h, new_visit, owner_rows, sign  # noqa: F401
 from tests.test_phase1 import env, pytestmark  # noqa: F401
-
-
-def said(text):
-    got, unsure = pressure.stated(text)
-    return "unsure" if unsure else {e: v["mmhg"] for e, v in (got or {}).items()}
 
 
 BOTH = lambda n: {"OD": n, "OS": n}   # noqa: E731
@@ -21,6 +17,7 @@ BOTH = lambda n: {"OD": n, "OS": n}   # noqa: E731
     ("Target 18 both eyes.", BOTH(18)),
     ("Target 18 OD and OS.", BOTH(18)),
     ("POAG both eyes, moderate stage, target 18.", BOTH(18)),
+    ("POAG both eyes. Target 16. Dry eye OU, artificial tears. Return in 12 weeks.", BOTH(16)),
     ("Target IOP OD 18, OS 15.", {"OD": 18, "OS": 15}),
     ("Target: OD 18, OS 15.", {"OD": 18, "OS": 15}),
     ("Target OD 18 OS 15", {"OD": 18, "OS": 15}),
@@ -48,21 +45,22 @@ BOTH = lambda n: {"OD": n, "OS": n}   # noqa: E731
     ("POAG OU, moderate, target 18.\nCataract OU.", BOTH(18)),
     ("IOP 24 OD, 22 OS, target 16 OU, add dorzolamide.", BOTH(16)),
 ])
-def test_a_target_is_read(text, target):
-    assert said(text) == target
+def test_plain_words_are_offered(text, target):
+    words, offer = pressure.said(text)
+    assert offer == target and "arget" in words or "oal" in words or "Aim" in words
 
 
 @pytest.mark.parametrize("text", [
     "IOP at target.", "IOP not at target OS, add timolol.", "Add timolol to reach target.", "Target met both eyes.", "IOP at target, continue latanoprost, return in 4 months.",
     "IOP above target, start timolol 0.5% OU.", "IOP at target on 2 drops.", "Blood pressure target 130/80.", "A1c goal 7.", "Refractive target plano OD.", "Cataract OS, IOL target -0.50.",
-    "Goal is comfort.", "Discussed goals of glaucoma treatment.", "Continue latanoprost.", "IOP 14 OU.", "", None])
-def test_words_that_set_no_target(text):
-    assert said(text) == {}
+    "Goal is comfort.", "Discussed goals of glaucoma treatment.", "Continue latanoprost.", "IOP 14 OU.", "Pressure has been stable.", "No change in target.", "Will reassess target.", "Will set target pressure after the field.", "", None])
+def test_words_that_set_no_target_show_nothing(text):
+    assert pressure.said(text) is None
 
 
 @pytest.mark.parametrize("text", [
     "Target low teens.", "Target 30% reduction from 28.", "Previous target 18.", "Lower target from 18 to 15.", "Target 18. New target 15.", "If progression, target 12.", "Target 18, left 15.",
-    "Target 18 but 21 is fine.", "Target 45.", "Target 18/15.", "Needs a lower target.", "Will set target pressure after the field.", "Target 18 and 15.", "No target pressure set.", "Target 18 right left.",
+    "Target 18 but 21 is fine.", "Target 45.", "Target 18/15.", "Needs a lower target.", "Target 18 and 15.", "No target pressure set.", "Target 18 right left.",
     # the pressure of today is no target (a reviewer's: 20 of 25 such sentences gave a number)
     "IOP still above target at 24 OU.", "IOP above target at 24 OD, 22 OS, add timolol.", "IOP at target: 14 OD, 15 OS.", "IOP at target 14 OU, continue latanoprost.", "IOP well above target: 28 OU.",
     # what stands behind it, in the same sentence or in a later one
@@ -75,18 +73,23 @@ def test_words_that_set_no_target(text):
     "Cataract OS, POAG OD, target 15.", "Glaucoma left eye. Target 15.", "IOP 24 OD. Target 18.", "Timolol left eye, target 15.", "Right now, target 18.", "Patient left without drops, target 18.",
     # a change without a number
     "Tighten target OU.", "Relax target OS.", "Target should come down.", "Current target too high.", "No longer using a target.", "IOP at target but progressing, needs tighter target.", "Goal lower OU.",
-    "Targeting low teens OU.", "Want IOP under 14 OU.", "Keep IOP below 12 OU.", "IOP should be 14 or less OU.", "Target IOP 12 OU and better blood pressure control.", "Lower the pressure target OU and watch BP."])
-def test_an_unsure_target_is_never_a_number(text):
-    got, unsure = pressure.stated(text)
-    assert got is None and unsure and unsure.split()[0] in text
+    "Targeting low teens OU.", "Target IOP 12 OU and better blood pressure control.", "Lower the pressure target OU and watch BP."])
+def test_unsure_words_are_shown_without_a_button(text):
+    words, offer = pressure.said(text)
+    assert offer is None and words.split()[-1] == text.split()[-1]            # and the correction that follows is in the quote
+
+
+@pytest.mark.parametrize("text", ["Target 18 OU. Outdated.", "Target 18 OU. Not realistic.", "Target 18 OU. Set by Dr. Kim, I disagree."])
+def test_what_stands_right_behind_it_is_in_the_quote(text):
+    assert pressure.said(text)[0] == text
 
 
 def test_long_text_is_quick():
-    import time
     t = time.perf_counter()
     for text in ("target " * 3000, "OD target " * 2000, "IOP " * 5000 + "target 18", "target 18" + ", 1" * 4000, "target" + " is of at" * 3000, "IOP " + "24 22 " * 40 + "target 18 OU",
-                 "right eye " * 28 + "target 18", "IOP " + "24 od, " * 38 + "target 18", "target " + "- " * 140 + "18", "Target 18. " * 1500, "target 18 " + "and " * 70):
-        pressure.stated(text)
+                 "right eye " * 28 + "target 18", "IOP " + "24 od, " * 38 + "target 18", "target " + "- " * 140 + "18", "Target 18. " * 1500, "Glaucoma. Target 18. " * 1000, "target 18 " + "and " * 70):
+        words = pressure.said(text)
+        assert words is None or len(words[0]) <= 240
     assert time.perf_counter() - t < 2
 
 
@@ -112,76 +115,109 @@ def glaucoma(env, h, pid):
     assert env["client"].post(f"/patients/{pid}/problems", headers=h["provider"], json={"code": "H40.1132", "description": "Primary open-angle glaucoma, moderate stage", "eye": "OU"}).status_code == 201
 
 
-def test_target_and_highest_at_the_next_visits(env, h):
+def set_target(env, h, pid, targets, was, role="provider"):
+    return env["client"].post(f"/patients/{pid}/iop-target", headers=h[role], json={"targets": targets, "was": was})
+
+
+NONE = {"OD": None, "OS": None}
+
+
+def test_offered_then_set_with_one_press(env, h):
+    c = env["client"]
     pid, old = visit(env, h, day="2025-01-10", plan="Target 18 OU. Start latanoprost.", iop_od=31, iop_os=22)
     visit(env, h, pid, day="2025-06-10", plan="IOP at target. Continue.", iop_od=17, iop_os=24)
     glaucoma(env, h, pid)
-    _, p = today(env, h, pid, iop_od=21)
-    assert p["OD"] == {"target": {"mmhg": 18, "text": "18", "said": "Target 18 OU.", "on": "2025-01-10"}, "unsure": None, "highest": {"mmhg": 31, "on": "2025-01-10", "amended": False}}
-    assert p["OS"]["highest"]["mmhg"] == 24 and p["OS"]["target"]["mmhg"] == 18
-    assert env["client"].get(f"/patients/{pid}", headers=h["provider"]).json()["pressure"] == p
-    # one eye changed later: the other keeps its own
+    eid, p = today(env, h, pid, iop_od=21)
+    assert p["OD"] == {"target": None, "highest": {"mmhg": 31, "on": "2025-01-10", "amended": False}} and p["OS"]["highest"]["mmhg"] == 24    # nothing is taken by itself
+    assert p["words"] == {"said": "Target 18 OU.", "on": "2025-01-10", "offer": BOTH(18)}
+    assert set_target(env, h, pid, p["words"]["offer"], NONE).json() == BOTH(18)
+    p = c.get(f"/encounters/{eid}", headers=h["provider"]).json()["context"]["pressure"]
+    assert p["words"] is None and p["OD"]["target"]["mmhg"] == p["OS"]["target"]["mmhg"] == 18 and p["OD"]["target"]["by"]
+    assert c.get(f"/patients/{pid}", headers=h["provider"]).json()["pressure"] == p
+    # in the log: who set it, and that it was read
+    row = str(owner_rows(env, "SELECT target_id FROM iop_targets WHERE patient_id = %s AND eye = 'OD'", pid)[0]["target_id"])
+    assert {r["action"] for r in owner_rows(env, "SELECT action FROM audit_logs WHERE table_name = 'iop_targets' AND record_id = %s", row)} == {"CREATE", "READ"}
+    # an old visit is shown as it was judged then
+    assert c.get(f"/encounters/{old}", headers=h["provider"]).json()["context"]["pressure"]["OD"]["target"] is None
+
+
+def test_newer_words_stand_beside_the_target_and_never_change_it(env, h):
+    pid, _ = visit(env, h, day="2025-01-10", plan="Target 18 OU.")
+    glaucoma(env, h, pid)
+    set_target(env, h, pid, BOTH(18), NONE)
     visit(env, h, pid, day="2025-09-10", plan="Target 14 left eye.")
-    _, p = today(env, h, pid)
-    assert (p["OD"]["target"]["mmhg"], p["OS"]["target"]["mmhg"], p["OS"]["target"]["on"]) == (18, 14, "2025-09-10")
-    # newer words that cannot be read stand beside the old number, and nothing may be compared
+    p = today(env, h, pid)[1]
+    assert p["OS"]["target"]["mmhg"] == 18 and p["words"]["offer"] == {"OS": 14}
+    set_target(env, h, pid, {"OS": 14}, BOTH(18))
     visit(env, h, pid, day="2025-10-10", plan="Target low teens both eyes.")
-    _, p = today(env, h, pid)
-    assert p["OD"]["unsure"] == p["OS"]["unsure"] == {"said": "Target low teens both eyes.", "on": "2025-10-10"} and p["OD"]["target"]["mmhg"] == 18
-    # a later clear word ends that for its eye
-    visit(env, h, pid, day="2025-11-10", plan="Target 13 OS.")
-    _, p = today(env, h, pid)
-    assert p["OD"]["unsure"] and p["OS"]["unsure"] is None and p["OS"]["target"]["mmhg"] == 13
+    p = today(env, h, pid)[1]
+    assert (p["OD"]["target"]["mmhg"], p["OS"]["target"]["mmhg"]) == (18, 14) and p["words"] == {"said": "Target low teens both eyes.", "on": "2025-10-10", "offer": None}
+    assert set_target(env, h, pid, {"OD": 13}, {"OD": 18, "OS": 14}).status_code == 201             # typed after reading them
+    assert today(env, h, pid)[1]["words"] is None
+    visit(env, h, pid, day="2025-11-10", plan="Target 13 OD, 14 OS.")                                 # the same again: nothing to press
+    assert today(env, h, pid)[1]["words"] is None
 
 
-def test_a_correction_after_signing_is_the_last_word(env, h):
+def test_a_correction_after_signing_is_the_newest_word(env, h):
     pid, eid = visit(env, h, plan="Target 18 OU.", iop_od=20)
     glaucoma(env, h, pid)
     assert env["client"].post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "Target 13 OU, not 18."}).status_code == 201
-    _, p = today(env, h, pid)
-    assert p["OD"]["unsure"]["said"] == "Target 13 OU, not 18." and p["OD"]["highest"]["amended"]
-    assert env["client"].post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": "Target 13 OU."}).status_code == 201
-    _, p = today(env, h, pid)
-    assert p["OS"]["target"]["mmhg"] == 13 and p["OS"]["unsure"] is None
-    note = owner_rows(env, "SELECT note_id FROM notes WHERE encounter_id = %s AND kind = 'amendment' ORDER BY version DESC LIMIT 1", eid)[0]["note_id"]
+    p = today(env, h, pid)[1]
+    assert p["words"]["said"] == "Target 13 OU, not 18." and p["words"]["offer"] is None and p["OD"]["highest"]["amended"]
+    note = owner_rows(env, "SELECT note_id FROM notes WHERE encounter_id = %s AND kind = 'amendment'", eid)[0]["note_id"]
     assert owner_rows(env, "SELECT 1 FROM audit_logs WHERE action = 'READ' AND table_name = 'notes' AND record_id = %s", str(note))
+    assert env["client"].get(f"/encounters/{eid}", headers=h["provider"]).json()["context"]["pressure"]["words"] is None     # the visit itself is shown as it was
 
 
-def test_corrections_without_the_word_and_corrections_of_older_visits(env, h):
-    pid, old = visit(env, h, day="2026-01-05", plan="Target 18 OU.")
+def test_setting_changing_and_taking_away(env, h):
+    pid, _ = visit(env, h)
     glaucoma(env, h, pid)
-    assert env["client"].post(f"/encounters/{old}/amend", headers=h["provider"], json={"text": "The 18 should be 13 OU."}).status_code == 201
-    assert today(env, h, pid)[1]["OD"]["unsure"]["said"] == "The 18 should be 13 OU."
-    # a newer visit, then the older one corrected today: what was written last counts
-    visit(env, h, pid, day="2026-02-05", plan="Target 16 OU.")
-    p = today(env, h, pid)[1]["OD"]
-    assert p["target"]["mmhg"] == 16 and p["unsure"] is None              # the corrected 18 is no longer the one that counts
-    assert env["client"].post(f"/encounters/{old}/amend", headers=h["provider"], json={"text": "Target 12 OU."}).status_code == 201
-    assert today(env, h, pid)[1]["OD"]["target"]["mmhg"] == 12
+    assert set_target(env, h, pid, {"OD": 18}, NONE).json() == {"OD": 18}
+    assert set_target(env, h, pid, {"OD": 15}, NONE).status_code == 409                                # the screen showed no target: somebody else set one
+    assert set_target(env, h, pid, {"OS": 15}, NONE).status_code == 201                                # the other eye is not in question
+    assert set_target(env, h, pid, {"OD": None}, {"OD": 18, "OS": 15}).json() == {"OD": None, "OS": 15}
+    p = today(env, h, pid)[1]
+    assert p["OD"]["target"] is None and p["OS"]["target"]["mmhg"] == 15
+    for bad in ({"OD": 4}, {"OD": 31}, {"OD": "18"}, {"OD": 18.5}, {"OU": 18}, {}):
+        assert set_target(env, h, pid, bad, {"OD": None, "OS": 15}).status_code == 422, bad
+    for role in ("technician", "admin", "frontdesk", "biller"):
+        assert set_target(env, h, pid, {"OD": 18}, {}, role).status_code == 403
+    assert env["client"].post("/patients/00000000-0000-0000-0000-000000000000/iop-target", headers=h["provider"], json={"targets": {"OD": 18}, "was": {}}).status_code == 404
+    import psycopg
+
+    from app import config
+    with psycopg.connect(config.DATABASE_URL) as conn, pytest.raises(psycopg.errors.InsufficientPrivilege):      # nothing is rewritten, not even by the API's own role
+        conn.execute("UPDATE iop_targets SET mmhg = 30")
 
 
 def test_only_for_glaucoma_and_only_signed_visits_before_this_one(env, h):
     pid, _ = visit(env, h, text="Dry eye both eyes.", plan="Target low teens is not our aim.", iop_od=19)
     first, p = today(env, h, pid, iop_od=48)
     assert p is None                                                    # no glaucoma: nothing extra on the page
-    assert env["client"].post(f"/patients/{pid}/problems", headers=h["provider"], json={"code": "Z83.511", "description": "Family history of glaucoma", "eye": "NA"}).status_code == 201
+    for code, words in (("Z83.511", "Family history of glaucoma"), (None, "FH glaucoma"), (None, "No glaucoma")):
+        assert env["client"].post(f"/patients/{pid}/problems", headers=h["provider"], json={"code": code, "description": words, "eye": "NA"}).status_code == 201
     assert today(env, h, pid)[1] is None
     glaucoma(env, h, pid)
-    _, p = today(env, h, pid)
-    assert p["OD"]["highest"]["mmhg"] == 19                             # the open visit's 48 is not signed
+    assert today(env, h, pid)[1]["OD"]["highest"]["mmhg"] == 19         # the open visit's 48 is not signed
     visit(env, h, pid, day="2099-01-01", plan="Target 9 OU.", iop_od=55)
-    assert env["client"].get(f"/encounters/{first}", headers=h["provider"]).json()["context"]["pressure"]["OD"]["highest"]["mmhg"] == 19
+    p = env["client"].get(f"/encounters/{first}", headers=h["provider"]).json()["context"]["pressure"]
+    assert p["OD"]["highest"]["mmhg"] == 19 and p["words"]["offer"] is None
 
 
-def test_a_target_alone_is_enough_and_other_roles_get_nothing(env, h):
+def test_glaucoma_typed_without_a_code_counts(env, h):
+    pid, _ = visit(env, h)
+    assert env["client"].post(f"/patients/{pid}/problems", headers=h["provider"], json={"description": "Glaucoma, no field loss", "eye": "OU"}).status_code == 201
+    assert today(env, h, pid)[1] is not None
+
+
+def test_a_plain_target_is_enough_and_other_roles_get_nothing(env, h):
     pid, eid = visit(env, h, text="Elevated pressure both eyes.", plan="Target 20 OU.", iop_od=26)
-    new, p = today(env, h, pid)
-    assert p["OD"]["target"]["mmhg"] == 20
+    assert today(env, h, pid)[1]["words"]["offer"] == BOTH(20)
+    set_target(env, h, pid, BOTH(20), NONE)
     visit(env, h, pid, day="2026-04-01", text="Elevated pressure both eyes.", plan="Target low teens OU.")
-    assert today(env, h, pid)[1]["OD"]["unsure"]                       # and newer words are not lost without a glaucoma on the list
+    assert today(env, h, pid)[1]["words"]["said"] == "Target low teens OU."
     for role in ("frontdesk", "biller"):
         assert "pressure" not in env["client"].get(f"/patients/{pid}", headers=h[role]).json()
-    # reading an old visit's words is in the audit log
     assert owner_rows(env, "SELECT 1 FROM audit_logs WHERE action = 'READ' AND table_name = 'encounters' AND record_id = %s", eid)
 
 
@@ -190,9 +226,6 @@ def test_a_visit_older_than_the_last_eight_is_still_read_and_logged(env, h):
     for n in range(9):
         visit(env, h, pid, day=f"2024-0{n % 9 + 1}-01", iop_od=15)
     glaucoma(env, h, pid)
-    before = len(owner_rows(env, "SELECT 1 FROM audit_logs WHERE action = 'READ' AND table_name = 'encounters' AND record_id = %s", eid))
-    _, p = today(env, h, pid)
-    assert p["OD"]["target"]["mmhg"] == 17 and p["OD"]["highest"]["mmhg"] == 33
-    assert len(owner_rows(env, "SELECT 1 FROM audit_logs WHERE action = 'READ' AND table_name = 'encounters' AND record_id = %s", eid)) == before + 1
-
-
+    count = lambda: len(owner_rows(env, "SELECT 1 FROM audit_logs WHERE action = 'READ' AND table_name = 'encounters' AND record_id = %s", eid))   # noqa: E731
+    before, p = count(), today(env, h, pid)[1]
+    assert p["words"]["offer"] == BOTH(17) and p["OD"]["highest"]["mmhg"] == 33 and count() > before

@@ -72,7 +72,7 @@ async function signIn(browser, seeded) {
   const everySize = async (who) => {
   for (const [name, w, h] of [['desktop', 1440, 900], ['ipad_landscape', 1180, 820], ['ipad_upright', 820, 1180], ['narrow', 700, 900], ['phone', 390, 844]]) {
     await doc.setViewportSize({ width: w, height: h }); await doc.waitForTimeout(200);
-    const bad = await doc.locator('.eyecard').evaluateAll((cards) => cards.flatMap((c) => { const box = c.getBoundingClientRect(), t = [...c.querySelectorAll('.k, .v, small, .trend span, .goal span')].filter((e) => e.textContent).map((e) => [e.textContent, e.getBoundingClientRect()]);
+    const bad = await doc.locator('.eyecard').evaluateAll((cards) => cards.flatMap((c) => { const box = c.getBoundingClientRect(), t = [...c.querySelectorAll('.k, .v, small, .trend span, .goal > *')].filter((e) => e.textContent).map((e) => [e.textContent, e.getBoundingClientRect()]);
       return [...t.filter(([, r]) => r.left < box.left || r.right > box.right + 0.5 || r.bottom > box.bottom).map(([x]) => 'outside: ' + x),
         ...t.flatMap(([x, a], i) => t.slice(i + 1).filter(([, b]) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 2 && b.top < a.bottom - 2).map(([y]) => `${x} on ${y}`))]; }));
     check(bad.length === 0, `${who} ${name}: no number is cut off or covered ${bad.join('; ')}`);
@@ -104,18 +104,34 @@ async function signIn(browser, seeded) {
   // ---- the earlier visit, opened again, knows nothing of the later ones; two values are no line
   await open(amended); check(await n(doc, '.trend') === 3 && await n(line('pressure', 'os'), '.pt') === 0 && /, 20 \(this visit, note amended later\)/.test(await say('pressure', 'od')), 'an earlier visit is drawn as it stood then');
 
-  // ---- target pressure and highest pressure (backend/app/pressure.py): from the physician's own signed words, for glaucoma only
-  const goal = (eye) => doc.locator(`[data-testid=goal-${eye}]`), T = await patient('Tessa'), plan = (words) => `Cornea clear OU. Assessment: dry eye OU, ocular hypertension OU. Plan: ${words}`;
-  check(await goal('od').count() === 0, 'no glaucoma on the chart and no target: nothing extra');
+  // ---- target pressure and highest pressure (backend/app/pressure.py), for glaucoma only: the physician sets the target, offered from their own signed words
+  const goal = (eye) => doc.locator(`[data-testid=goal-${eye}]`), quote = doc.locator('[data-testid=target-words]'), T = await patient('Tessa'), plan = (words) => `Cornea clear OU. Assessment: dry eye OU, ocular hypertension OU. Plan: ${words}`;
+  check(await goal('od').count() === 0, 'no glaucoma on the chart: nothing extra');
   await visit(T, 200, { iop_od: 31, iop_os: 22 }, true, '', plan('Target 18 OU. Tears.')); await visit(T, 100, { iop_od: 17, iop_os: 17 }, true, '', plan('IOP at target. Tears.'));
   const over = await visit(T, 0, { iop_od: 21, iop_os: 18 }, false); await open(over);
-  check(/^Pressure above target 18 · .*\n?Highest here 31 · /.test(await goal('od').innerText()) && await doc.locator('.overv').count() === 1, 'above the target: said and marked, with the highest pressure measured here');
-  check(/^Target pressure 18 · .*\n?Highest here 22 · /.test(await goal('os').innerText()), 'exactly at the target is not above it');
+  check(/^Highest here 31 · .*\n?Set target$/.test(await goal('od').innerText()) && await doc.locator('.overv').count() === 0, 'before it is set nothing is compared; the highest pressure measured here is there');
+  check(/Target 18 OU\./.test(await quote.innerText()) && await quote.locator('button').innerText() === 'Set target 18, both eyes', 'their own signed words, and a button that says exactly what it saves');
+  await everySize('target_offer');
+  await quote.locator('button').click(); await doc.waitForSelector('.overv');
+  check(/^Pressure above target 18, set .*\n?Highest here 31 · /.test(await goal('od').innerText()) && await doc.locator('.overv').count() === 1 && await quote.count() === 0, 'one press: set for both eyes, the pressure above it is marked, the words are gone');
+  check(/^Target pressure 18, set .*\n?Highest here 22 · /.test(await goal('os').innerText()), 'exactly at the target is not above it');
   await everySize('target');
+  // typed: one eye, a slip refused, somebody else's change seen, taken away again
+  const type = async (eye, n) => { await goal(eye).getByRole('button', { name: /target pressure/ }).click(); await goal(eye).locator('input').fill(n); };
+  await type('os', '45'); check(await goal('os').getByRole('button', { name: 'Save for left eye' }).isDisabled(), '45 cannot be a target');
+  await everySize('target_typing');
+  await goal('os').locator('input').fill('15'); await doc.keyboard.press('Enter'); await doc.waitForFunction(() => document.querySelectorAll('.overv').length === 2);
+  check(/^Pressure above target 15, set /.test(await goal('os').innerText()) && /^Pressure above target 18, set /.test(await goal('od').innerText()), 'typed for the left eye: the right eye keeps its own');
+  await api(`/patients/${T}/iop-target`, { token: prov, body: { targets: { OD: 16 }, was: { OD: 18, OS: 15 } } });
+  await type('od', '20'); await goal('od').getByRole('button', { name: 'Save for right eye' }).click(); await goal('od').getByRole('alert').waitFor();
+  check(/target 16/.test(await goal('od').innerText()) && /changed meanwhile/.test(await goal('od').innerText()), 'set elsewhere meanwhile: said, and the newer one is shown instead of being overwritten');
+  await goal('od').getByRole('button', { name: 'No target' }).click(); await doc.waitForFunction(() => document.querySelectorAll('.overv').length === 1);
+  check(!/arget \d/.test(await goal('od').innerText()), 'a target can be taken away');
+  await type('od', '18'); await goal('od').getByRole('button', { name: 'Both eyes' }).click(); await doc.waitForFunction(() => /target pressure 18/i.test(document.querySelector('[data-testid=goal-os]').innerText));
   await doc.goto(`${WEB}/patient?id=${T}`); await doc.waitForSelector('[data-testid=doctor-chart]');
-  check(/^Target pressure 18 · /.test(await goal('od').innerText()), 'the chart shows it beside the last signed numbers');
+  check(/^Target pressure 18, set /.test(await goal('od').innerText()) && await goal('od').getByRole('button').count() === 1, 'the chart shows it beside the last signed numbers, and it can be changed there');
   await visit(T, 50, { iop_od: 19, iop_os: 17 }, true, '', plan('Target low teens OU. Tears.')); await open(over);
-  check(/^Target pressure 18 · .*\n?Later: “.*Target low teens OU\.” · /.test(await goal('od').innerText()) && await doc.locator('.overv').count() === 0, 'newer words that cannot be read are shown themselves, and nothing is compared any more');
+  check(/Target low teens OU\./.test(await quote.innerText()) && await quote.locator('button').count() === 0 && await doc.locator('.overv').count() === 1, 'newer words without a number are shown; the target stays as the physician set it');
   await everySize('target_words');
 
   // ---- wet AMD: vision falls and comes back, injections marked at their visits, long values
