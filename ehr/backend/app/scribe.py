@@ -431,6 +431,9 @@ def _needle_side(sent: str, side: str | None) -> str | None:
     return named[0] if named else side if redness.without(sent) == sent else None
 
 
+EOM = re.compile(r"\b(eom|extraocular|motility)\b", re.IGNORECASE)
+
+
 def _mock(text):
     """Keyword parser: '<structure> <OD|OS|OU> <finding>.' per sentence. Demo only."""
     exam, procs, diags, dx, ev, meds, orders, follow = {}, [], [], [], [], [], [], None
@@ -478,10 +481,12 @@ def _mock(text):
         if re.search(r"fundus photo", low):
             diags.append(Code(code="92250", description="Fundus photography", modifiers=[]))
             continue
-        if re.search(r"\b(eom|extraocular|motility)\b", low):
-            exam["eom"] = re.sub(r"^\s*(eoms?|extraocular( movements)?|motility)\b", "", s, flags=re.I).strip(" ,:-") or s
+        moves = s if normal_exam.says_so(s) or not said_findings.others(s) else next((p.strip() for p in re.split("[,;]", s) if EOM.search(p)), "")      # "pupils equal, motility full": its own part
+        if EOM.search(moves) and not said_findings.HEARSAY.search(s) and (moves == s or not said_findings.others(moves) or len(moves.split()) < 6):      # one box for both eyes
+            exam["eom"] = re.sub(r"^\s*(eoms?|extraocular( movements)?|motility)\b", "", moves, flags=re.I).strip(" ,:-") or moves
             ev.append(Evidence(field="eom", quote=s))
-            continue
+            if moves == s:
+                continue
         if normal_exam.says_so(s) or said_findings.several(s):      # many structures or both eyes at once: left to the two fill()s
             continue
         for key, pat in SYNONYMS.items():

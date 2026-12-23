@@ -100,6 +100,66 @@ def test_a_field_that_holds_the_other_eyes_words_is_asked_about(field, value, sa
     assert len(got) == bool(asked) and (not asked or "holds what was said of the other eye" in got[0] and asked in got[0])
 
 
+@pytest.mark.parametrize("text, want", [      # an eye named only with its pressure or vision: the exam behind it is that eye's, never the other one's
+    ("Right eye, cornea clear, lens clear, left eye vision 20/80, cornea scar, lens 2+ NS.", set()),
+    ("OD: vision 20/20, cornea clear, OS: vision 20/80, cornea edema.", set()),
+    ("Vision down in the left eye, vitreous hemorrhage, right eye, lens clear, disc pink.", set()),
+    ("Eye pressure left 48, cornea edema, right eye, chamber deep, iris flat.", set()),
+    ("The right eye pressure is up, disc cupped .8, left eye, disc .4", set()),
+    ("Disc .5 right eye, pressure 15, .8 left eye, pressure 26.", {("optic_nerve", "OD", ".5"), ("optic_nerve", "OS", ".8")}),
+    ("Pressure 15 right, disc .4, 25 left, macula flat both eyes.", {("macula", "OU", "flat")}),
+    # what follows a test of another day or person may be of that day too
+    ("Last visit gonioscopy was closed, cornea edema OD, chamber shallow OD.", set()),
+    ("Two years ago gonioscopy open, disc .5 OD, .6 OS.", set()),
+    ("In March the OCT was dry, cornea clear OU, disc pink OU.", set()),
+    ("At the outside clinic gonioscopy open, cornea infiltrate OS, lens clear OS.", set()),
+    ("The optometrist did a visual field with a defect, disc .8 OD, .7 OS.", set()),
+    ("His brother's OCT showed a hole, vitreous clear OD, lens clear OD.", set()),
+    ("Glaucoma suspect, mother has glaucoma, gonioscopy open both eyes, cornea clear both eyes, optic nerve 0.6 both eyes.", {("cornea", "OU", "clear"), ("optic_nerve", "OU", "0.6")}),
+    # visual fields: both eyes, and the side of a field is not an eye
+    ("Visual field OD inferior nasal step, OS superior arcuate defect.", {("visual_fields", "OD", "inferior nasal step"), ("visual_fields", "OS", "superior arcuate defect")}),
+    ("Visual field today shows OD full, OS superior arcuate defect.", {("visual_fields", "OD", "full"), ("visual_fields", "OS", "superior arcuate defect")}),
+    ("Visual field today right homonymous hemianopia, disc pink OU.", {("optic_nerve", "OU", "pink")}),
+    ("Visual field today left superior quadrantanopia, disc pink OU.", {("optic_nerve", "OU", "pink")}),
+])
+def test_the_eye_and_the_day_of_what_stands_beside_a_test_or_a_number(text, want):
+    _, lines, _ = made(text)
+    assert {x for x in lines if x[1]} == want
+
+
+@pytest.mark.parametrize("text, quoted", [
+    ("Humphrey fields done today, OD dense superior altitudinal defect, OS superior nasal step.", ["OD dense superior altitudinal defect"]),
+    ("Last A1c 7.2, retina OD detached superiorly, retina OS attached.", ["retina OD detached superiorly"]),
+    ("MRI normal last week, optic nerve OD swollen, optic nerve OS normal.", ["optic nerve OD swollen"]),
+    ("Cornea OS dendrite resolved, faint haze, cornea OD clear.", ["Cornea OS dendrite resolved, faint haze"]),
+    ("Lids OD normal, OS 2 plus blepharitis.", ["OS 2 plus blepharitis"]),
+    ("Periphery OD laser around the tear, OS flat.", ["Periphery OD laser around the tear"]),
+    ("Cornea OD scar, scratch that, cornea OS scar.", ["cornea OS scar"]),
+    ("Gonioscopy OD closed with synechiae, OS open.", ["Gonioscopy OD closed with synechiae"]),
+])
+def test_the_second_eye_is_never_lost(text, quoted):
+    rest = made(text)[2]
+    assert all(q in rest for q in quoted), rest
+
+
+@pytest.mark.parametrize("text, field", [      # filed whole before
+    ("Family history of glaucoma, brother cupped discs, disc pink OU.", "optic_nerve_od"),
+    ("Urgent care said abrasion left eye, cornea OS intact, no staining.", "cornea_os"),
+    ("She was told she has a hole in the right eye, macula flat OD.", "macula_od"),
+    ("Wet AMD, last Eylea five weeks ago, macula fluid right eye at that visit, macula OD dry.", "macula_od"),
+    ("Last time drusen OU, today macula flat OU.", "macula_od"),
+    ("Fellow eye macula flat, macula OD hole.", "macula_od"),
+    ("The son has nystagmus, extraocular movements full both eyes.", "eom"),
+])
+def test_what_somebody_else_saw_or_said_is_not_filed(text, field):
+    assert field not in made(text)[0]
+
+
+def test_eye_movements_take_only_their_own_part():
+    assert made("Pupils equal, no APD, extraocular movements full.")[0] == {"pupils_od": "equal, no APD", "pupils_os": "equal, no APD", "eom": "full"}
+    assert made("EOM full OD, limited abduction OS.")[0] == {"eom": "full OD, limited abduction OS"}
+
+
 def test_long_and_odd_input_is_quick():
     t = time.perf_counter()
     for part in ("Last A1c 7.1, macula OD drusen, ", "Lens OD clear, lens OS 2+ NS, ", "gonioscopy open, cornea clear both eyes, ", "pressure 24 on the right, 16 on the left, "):
