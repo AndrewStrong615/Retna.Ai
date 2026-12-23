@@ -37,6 +37,7 @@ POLICY = {
     ("POST", "/patients/{patient_id}/problems"): CLIN,
     ("POST", "/patients/{patient_id}/treatments"): CLIN,             # injections and lasers: test_treatments
     ("POST", "/treatments/{treatment_id}/fill"): CLIN,
+    ("POST", "/patients/{patient_id}/iop-target"): {"provider"},             # the target pressure: test_pressure
     ("GET", "/letters/{letter_id}"): FRONT,                       # the front desk prints it: test_letters
     ("POST", "/letters/{letter_id}/sent"): FRONT,
     ("GET", "/encounters/{encounter_id}/summary"): FRONT,         # the page the patient takes home: test_summary
@@ -259,6 +260,7 @@ def test_other_clinic_ids_get_nothing_anywhere(env, heads, other):
         ("POST", "/patients/{patient_id}/problems"): {"description": "x"},
         ("POST", "/patients/{patient_id}/treatments"): {"name": "Intravitreal injection", "eye": "OD", "done_on": "2025-01-02"},
         ("POST", "/treatments/{treatment_id}/fill"): {"drug": "faricimab"},
+        ("POST", "/patients/{patient_id}/iop-target"): {"targets": {"OD": 18}, "was": {}},
         ("POST", "/treatments/{treatment_id}/remove"): {"reason": "entered in error"},
         ("POST", "/letters/{letter_id}/sent"): {"how": "mailed", "to_name": "Dr. Lee", "to_contact": "1 Main St", "version": "x"},
         ("POST", "/encounters/{encounter_id}/summary/printed"): {"version": "x"},

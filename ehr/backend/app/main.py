@@ -25,7 +25,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationErr
 import re
 
 from .order_details import order_due
-from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, logsafe, med_list, problem_list, said_risks, scan_orders, scribe, scribe_review, signing, storage, urgent, worker, x12
+from . import review_protocol, audit, auth, cds, clearinghouse, coding, config, coverage, db, deid, erx, logsafe, med_list, pressure, problem_list, said_risks, scan_orders, scribe, scribe_review, signing, storage, urgent, worker, x12
 from . import treatments as treatments_mod
 from .returns import next_day_return, next_unit, recall_due, return_days, spoken_interval  # noqa: F401   (tests read them here)
 from .textcheck import required_text
@@ -476,6 +476,7 @@ def _chart(conn, patient_id, queue_role=None):
                 "signed_at FROM encounters WHERE patient_id = %s ORDER BY date_of_service DESC"), "encounter_id"),
             **{n: (lambda n=n: chart_list(conn, patient_id, n)) for n in LISTS},
             "asked": lambda: asked(conn, patient_id),
+            "pressure": lambda: pressure.goals(conn, patient_id),   # target and highest per eye (glaucoma only)
             "treatments": lambda: treatments_mod.history(conn, patient_id, removed=True),
             "appointments": lambda: audit.read(conn, "appointments", q(
                 "SELECT * FROM appointments WHERE patient_id = %s ORDER BY starts_at DESC"), "appointment_id"),
@@ -912,6 +913,7 @@ def context(conn, e) -> dict:
     # the numbers alone of all these visits, for the small lines in the eye cards (web/lib/encounter/trend.ts); the notes of the last three
     trend = [{k: p[k] for k in ("encounter_id", "date_of_service", *MEASURED)} | {"amended": bool(p["amendments"])} for p in prev]
     audit.read(conn, "encounters", prev, "encounter_id")
+    goals = pressure.goals(conn, pid, e, shown={p["encounter_id"] for p in prev})
     prev = prev[:3]
     # Open follow-ups (due, or booked). The one this visit was booked from is marked, so the screen can suggest it (also when
     # the doctor started before the front desk checked the booking in: check_in joins the two; with two bookings today, neither);
@@ -937,7 +939,7 @@ def context(conn, e) -> dict:
     if elig and not elig["active"]:
         alerts.append({"id": "elig", "severity": "warn", "message": "insurance not active at last check",
                        "source": f"eligibility {str(elig['checked_at'])[:10]}"})
-    return {**lists, "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]),
+    return {**lists, "asked": asked(conn, pid), "treatments": treatments_mod.history(conn, pid), "previous": prev, "trend": trend, "newer_visit": newer[0]["date_of_service"] if newer else None, "stopped_medications": stopped, "recalls": recalls, "open_tasks": tasks, "eligibility": elig, "before_drops": urgent.before_drops(lists["allergies"], lists["problems"]), "pressure": goals,
             "alerts": alerts, "rules_version": cds.RULES_VERSION}
 
 
@@ -2409,8 +2411,8 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
                             (f" (if this visit belongs to {c['payer_id']}, correct the claim)" if c["payer_id"] else ""))
     if c and c["frequency_code"] != "8" and (free := charges.unpriced(c, conn.execute("SELECT date_of_service AS d FROM encounters WHERE encounter_id = %s", (c["encounter_id"],)).fetchone()["d"])):
         raise HTTPException(409, f"there is no price for {', '.join(free)}: it would go out at $0. Correct the claim, and it takes the price from the price list")
-    if c and c["last_attempt_at"] and c["frequency_code"] != "8" and charges.changed_since_sent(conn, c):
-        raise HTTPException(409, "the chart changed after this claim was sent (a treatment was taken off, or the physician added to the note): correct the claim, and it asks what is billed now")
+    if c and c["last_attempt_at"] and c["frequency_code"] != "8" and (why := charges.changed_since_sent(conn, c)):
+        raise HTTPException(409, f"{why.rstrip('?. ')}: correct the claim, and it asks what is billed now")
     c = conn.execute("UPDATE billing_claims SET clearinghouse_status = 'pending', "
                      "attempts = 0, next_attempt_at = now(), last_error = NULL "   # a person's resubmit: full retries again
                      "WHERE claim_id = %s AND clearinghouse_status IN ('rejected', 'error') AND superseded_at IS NULL AND closed_at IS NULL "
@@ -2432,6 +2434,7 @@ from . import imaging  # noqa: E402,F401
 from . import charges  # noqa: E402   # prices, drug lines (migration 041)
 from . import patients as patients_mod  # noqa: E402   # Finding a patient, near matches, corrections (migration 040): POST /patients/{id}/correct
 from . import treatment_routes  # noqa: E402,F401   # Injections and lasers given, per eye (migration 038)
+from . import pressure_routes  # noqa: E402,F401   # The target pressure of an eye (migration 045): POST /patients/{id}/iop-target
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
 from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent
 from . import summary  # noqa: E402   # The page a patient takes home, the clinic's own address (migration 044): GET /encounters/{id}/summary, /clinic/details
