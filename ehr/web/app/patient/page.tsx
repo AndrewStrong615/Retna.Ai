@@ -45,7 +45,8 @@ export default function Chart() {
   ].filter((x) => x.at).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 
   const F: [string, string][] = [["phone", "Phone"], ["email", "Email"], ["address_line", "Address"], ["city", "City"], ["state", "State"], ["zip", "ZIP"],
-    ["emergency_contact", "Emergency contact"], ["insurance_payer_id", "Payer ID"], ["insurance_member_id", "Member ID"]];
+    ["emergency_contact", "Emergency contact"], ["insurance_payer_id", "Payer ID"], ["insurance_member_id", "Member ID"],
+    ["primary_care_name", "Primary care doctor"], ["primary_care_contact", "Primary care address or fax"], ["referring_name", "Referring doctor"], ["referring_contact", "Referring doctor's address or fax"]];
   // Measurements over time, from the signed notes, dated by the visit (a note can be signed days later). Not measured is a gap, never a zero.
   const F0 = ["iop_od", "iop_os", "va_sc_od", "va_cc_od", "va_sc_os", "va_cc_os"] as const;
   const measured = (p.notes ?? []).filter((n: any) => n.kind === "signed" && F0.some((k) => n.content?.findings?.[k] != null))
@@ -57,7 +58,7 @@ export default function Chart() {
   const vision = measured.filter((x: any) => F0.slice(2).some((k) => x[k] != null)).reverse();
   const age = p.dob ? Math.floor((Date.now() - new Date(p.dob).getTime()) / 3.15576e10) : null;
   const open = p.tasks.filter((t: any) => t.status === "open" && (role() !== "provider" || deskWork(t)));
-  const asked = p.tasks.filter((t: any) => t.status !== "open" && t.resolution && ["order", "referral", "rx", "clinical"].includes(t.kind));
+  const asked = p.tasks.filter((t: any) => t.status !== "open" && t.resolution && ["order", "referral", "rx", "clinical", "letter"].includes(t.kind));
   const ins = p.eligibility?.[0];
   const points = (k: "od" | "os") => iop.map((x: any, i: number) => ({ i, v: x[k] })).filter((q: any) => q.v != null)
     .map((q: any) => [10 + (580 * q.i) / Math.max(iop.length - 1, 1), 110 - (Math.min(Math.max(q.v, 5), 35) - 5) * 3.3]);
@@ -74,7 +75,7 @@ export default function Chart() {
   const boxes = <>
         {open.length > 0 && <div className="box"><h3>Open items</h3>
           {open.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.kind}</span><span>{t.urgent && <span className="pill bad">urgent</span>} {t.title}{t.due_on ? ` · due ${t.due_on}` : ""}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
-        {asked.length > 0 && <div className="box"><h3>Orders, referrals and questions, closed</h3>
+        {asked.length > 0 && <div className="box"><h3>Orders, referrals, letters and questions, closed</h3>
           {asked.map((t: any) => <div key={t.task_id} className="kv2"><span>{t.title}</span><span><span className={"pill " + (t.status === "done" ? "ok" : "warn")}>{t.kind === "referral" ? (t.status === "done" ? "report back" : "no report") : t.status === "done" ? "done" : "not done"} {day(t.done_at)}</span> {t.resolution}{t.detail && <span className="muted sm" style={{ display: "block", whiteSpace: "pre-line" }}>{t.detail}</span>}</span></div>)}</div>}
         {recalls.length > 0 && <div className="box"><h3>Recalls</h3>
           {recalls.map((r: any) => <div key={r.recall_id} className="kv2"><span>{r.reason}</span><span><span className={"pill " + (r.status === "due" ? "warn" : "")}>due {r.due_on} · {r.status === "due" ? "to book" : r.status}</span>{r.closed_reason && ` ${r.closed_reason}`}</span></div>)}</div>}

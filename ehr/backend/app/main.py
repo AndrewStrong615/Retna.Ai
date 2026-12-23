@@ -397,6 +397,10 @@ class Demographics(BaseModel):
     needs_interpreter: bool | None = None
     insurance_payer_id: str | None = None
     insurance_member_id: str | None = None
+    primary_care_name: required_text(2, 200) | None = None       # who letters go to (letters.py); contact = a mailing address or fax number
+    primary_care_contact: required_text(2, 300) | None = None
+    referring_name: required_text(2, 200) | None = None
+    referring_contact: required_text(2, 300) | None = None
 
 
 class PatientIn(Demographics):
@@ -882,7 +886,7 @@ def get_encounter(encounter_id: UUID, conn=conn_for):
     notes = conn.execute("SELECT * FROM notes WHERE encounter_id = %s ORDER BY version", (encounter_id,)).fetchall()
     return {**e, "findings": f, "prescriptions": audit.read(conn, "prescriptions", rx, "rx_id"),
             "imaging": audit.read(conn, "imaging_studies", im, "study_id"),
-            "notes": audit.read(conn, "notes", notes, "note_id"), "context": context(conn, e)}
+            "notes": audit.read(conn, "notes", notes, "note_id"), "letters": letters.of_visit(conn, encounter_id), "context": context(conn, e)}
 
 
 MEASURED = ("iop_od", "iop_os", "va_sc_od", "va_sc_os", "va_cc_od", "va_cc_os")
@@ -1106,16 +1110,24 @@ def _send_rx(user, line) -> str:
         return "failed"
 
 
+def _latest_draft(conn, e):
+    """The newest AI draft, its dictation with the patient's name and date of birth masked, as the draft was made from it."""
+    d = conn.execute("SELECT transcript, content FROM notes WHERE encounter_id = %s AND kind = 'ai_draft' ORDER BY version DESC LIMIT 1", (e["encounter_id"],)).fetchone() or {"transcript": "", "content": {}}
+    return {**d, "transcript": deid.mask(d["transcript"] or "", e["first_name"], e["last_name"], e["dob"])}
+
+
 class MedListIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     medications: list[scribe.MedDraft]
     assessment_text: str | None = Field(None, max_length=20000)
     plan_text: str | None = Field(None, max_length=20000)
+    follow_up: str | None = Field(None, max_length=20000)
+    orders: list[scribe.Order] = []
 
 
 @app.post("/encounters/{encounter_id}/medication-list")
 def medication_list(encounter_id: UUID, body: MedListIn, user=Depends(auth.require_role("provider")), conn=conn_for):
-    """What signing this note will do to the patient's medication list, and what only the physician can answer. Saves nothing."""
+    """What signing this note will do to the patient's medication list, what only the physician can answer, and which letters it writes. Saves nothing."""
     e = _own_open_encounter(conn, encounter_id, user, lock=False)
     active = chart_list(conn, e["patient_id"], "medications", active_only=True)
     plan = med_list.changes(active, body.medications, _plan_words(body))
@@ -1127,7 +1139,8 @@ def medication_list(encounter_id: UUID, body: MedListIn, user=Depends(auth.requi
                           for q in asked_meds],
             "same": [med_list.label(r) for r in med_list.same(active, body.medications) ],   # prescribed again word for word: nothing is sent. Also when it is asked about: the note prescribes it, so the window says so
             "unclear": med_list.unclear(active, _plan_words(body)),
-            "others": [{"med_id": m["med_id"], "label": med_list.label(m), "eye": m["eye"]} for m in active if m["med_id"] not in settled]}
+            "others": [{"med_id": m["med_id"], "label": med_list.label(m), "eye": m["eye"]} for m in active if m["med_id"] not in settled],
+            "letters": letters.wanted(conn, e, body.plan_text, body.follow_up, body.orders, _latest_draft(conn, e))}
 
 
 class Telemetry(BaseModel):
@@ -1172,6 +1185,13 @@ class MedListSeen(BaseModel):
     unclear_settled: bool = False                # the physician has said which lines the words without a line ("stop the antibiotic drop") mean, or none
 
 
+class LettersSeen(BaseModel):
+    """The letters the signing dialog showed (their `key`), and which of them the physician left on."""
+    model_config = ConfigDict(extra="forbid")
+    shown: set[str]
+    on: set[str]
+
+
 class SignIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     draft_version: int                # the AI draft the physician reviewed; must be the latest one
@@ -1185,6 +1205,7 @@ class SignIn(BaseModel):
     acknowledgements: list[Ack] = Field([], max_length=200)   # value-bound confirmations (see review_protocol.py)
     acknowledged: list[str] = Field([], max_length=200)   # OLD protocol: bare ids; refused unless EHR_LEGACY_UNBOUND_ACK=1 (and then only without a working draft)
     medication_list: MedListSeen | None = None   # None: this client did not show it; nothing is replaced, every open question becomes a task
+    letters: LettersSeen | None = None           # None: this client did not show them; what was asked for is written, a letter nobody asked for waits for the next visit
     fulfilled_recalls: list[UUID] = Field([], max_length=20)   # open recalls of this patient that this visit completes
     telemetry: Telemetry | None = None
 
@@ -1299,6 +1320,11 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
     ai_billing = ai.billing
     given = treatments_mod.record(conn, user, pid, encounter_id, dos, body.billing.procedures, body.treatments,
                                   lambda kind, title, eye, role, detail: _task(conn, pid, encounter_id, kind, title, eye, role, detail=detail))
+    wanted = letters.wanted(conn, e, body.findings.plan_text, body.follow_up, body.orders, {**draft, "transcript": masked})
+    if body.letters and body.letters.shown != {a["key"] for a in wanted}:
+        raise HTTPException(409, {"code": "medication_list_changed", "message": "The letters for this note changed while the signing window was open, so nothing was signed. Press Review & sign again."})
+    going = [a for a in wanted if a["key"] != "other letter" and (a["key"] in body.letters.on if body.letters else not a["off"] and a["why"] != "new")]
+    refused = [a["name"] for a in wanted if body.letters and a["why"] == "new" and a not in going]      # not offered again
     content = {"findings": {k: (str(v) if isinstance(v, (dt.datetime, dt.date)) else v) for k, v in signed.items()
                             if k not in ("encounter_id", "clinic_id", "updated_at") and v is not None},
                "provenance": r["provenance"], "corrections": r["corrections"],
@@ -1309,7 +1335,7 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                "medication_list": {"changed": [{"from": med_list.label(c["old"]), "to": med_list.label(c["line"])} for c in med_plan if c["old"]],
                                    "stopped": [{"was": med_list.label(m), "eye": eye} for m, eye in stopped],
                                    "unanswered": [med_list.label(q["row"]) for q in unanswered], "unclear": unclear},
-               "treatments": given, "recalls_fulfilled": [str(x) for x in fulfilled],
+               "letters": going, "letters_off": refused, "treatments": given, "recalls_fulfilled": [str(x) for x in fulfilled],
                "changed_from_draft": {
                    "codes": signing.list_diff([ai_billing.visit_code] + ai_billing.procedures + ai_billing.diagnostics
                                               + ai_billing.icd10_codes, [body.billing.visit_code] + body.billing.procedures
@@ -1374,6 +1400,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
               detail="The plan: " + " ".join(f"\u201c{q}\u201d" for q in unclear) + " No line of the patient's list was recognised in it, and nobody said at signing. Ask the physician; "
                      "if one is stopped, press Stop on the chart. Close with the answer.")
     for o in sorted(body.orders, key=lambda o: (o.kind, o.title)):   # sorted: two signings at once lock the same tasks in the same order
+        if wanted and o.kind != "referral" and letters.only_a_letter(o.title):   # the letter has its own task, or the physician took it off
+            continue
         soon = order_due(o.title, body.findings.plan_text, dos)
         kind = "referral" if o.kind == "referral" else "order"
         # Ordered again while the first one is still open: that task stays, with its age (overlooked) and what the staff wrote, and a hold on it ends. A title
@@ -1386,6 +1414,8 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
                 (soon is not None, soon is not None, soon, pid, kind, o.eye, o.title[:300], encounter_id)).fetchall():
             continue
         _task(conn, pid, encounter_id, kind, o.title, o.eye, "frontdesk" if kind == "referral" else "technician", due=soon, urgent=soon is not None)
+    for a in going:
+        letters.write(conn, pid, encounter_id, a)
     reason = (body.findings.assessment_text or "follow-up")[:200]
     days = [dos + dt.timedelta(days=n) for n in return_days(body.follow_up, body.findings.plan_text)]   # from the visit, not a late signature
     for day in days:   # "back tomorrow, then in 4 weeks", "1 week for pressure, 6 months for a dilated exam": each is a visit of its own
@@ -1444,9 +1474,9 @@ def sign(encounter_id: UUID, body: SignIn, background: BackgroundTasks,
 
 def _task(conn, pid, eid, kind, title, eye, role, due=None, detail=None, urgent=False):
     """Every outstanding item: an owner role, a status, a timestamp, an explanation and a way to close it."""
-    conn.execute("INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, eye, role, due_on, detail, urgent) "
-                 "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                 (pid, eid, kind, title[:300], eye, role, due, detail, urgent))
+    return conn.execute("INSERT INTO tasks (clinic_id, patient_id, encounter_id, kind, title, eye, role, due_on, detail, urgent) "
+                        "VALUES (current_clinic(), %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING task_id",
+                        (pid, eid, kind, title[:300], eye, role, due, detail, urgent)).fetchone()["task_id"]
 
 
 class AmendIn(BaseModel):
@@ -1495,7 +1525,9 @@ def amend(encounter_id: UUID, body: AmendIn, user=Depends(auth.require_role("pro
         raise HTTPException(404, "encounter not found")
     if e["status"] not in ("signed", "billed") or str(e["provider_id"]) != user["sub"]:
         raise HTTPException(409, "only the signing provider can amend a signed note")
-    return _amendment(conn, user, encounter_id, {"text": body.text})
+    n = _amendment(conn, user, encounter_id, {"text": body.text})
+    letters.note_corrected(conn, encounter_id, body.text)
+    return n
 
 
 def _amendment(conn, user, encounter_id, content):
@@ -1514,7 +1546,7 @@ def list_tasks(role: str | None = None, status: Literal["open", "done", "cancell
     another role's queue (e.g. to rebalance work)."""
     if role and role != user["role"] and user["role"] != "admin":
         raise HTTPException(403, "you can only see your own role's queue")
-    rows = conn.execute("SELECT t.*, p.first_name, p.last_name, p.language, p.needs_interpreter FROM tasks t LEFT JOIN patients p USING (patient_id, clinic_id) "
+    rows = conn.execute("SELECT t.*, p.first_name, p.last_name, p.language, p.needs_interpreter, (SELECT letter_id FROM letters l WHERE l.task_id = t.task_id) AS letter_id FROM tasks t LEFT JOIN patients p USING (patient_id, clinic_id) "
                         "WHERE t.role = %s AND t.status = %s ORDER BY t.urgent DESC, coalesce(t.due_on, t.created_at::date), t.created_at",
                         (role or user["role"], status)).fetchall()
     audit.read(conn, "patients", [r for r in rows if r["patient_id"]], "patient_id")
@@ -1561,7 +1593,7 @@ def overlooked(conn=conn_for):
     rows = [t for t in conn.execute(
         "SELECT t.task_id, t.patient_id, t.kind, t.title, t.eye, t.role, t.urgent, t.due_on, t.created_at, t.detail, p.first_name, p.last_name, p.language, p.needs_interpreter, "
         "coalesce(t.due_on, t.created_at::date) AS since FROM tasks t JOIN patients p USING (patient_id, clinic_id) "
-        "WHERE t.status = 'open' AND t.role <> 'provider' AND t.kind IN ('order', 'referral', 'rx', 'clinical') AND coalesce(t.due_on, t.created_at::date) < current_date "
+        "WHERE t.status = 'open' AND t.role <> 'provider' AND t.kind IN ('order', 'referral', 'rx', 'clinical', 'letter') AND coalesce(t.due_on, t.created_at::date) < current_date "
         "ORDER BY t.urgent DESC, since, t.created_at").fetchall() if (today - t["since"]).days > overlooked_after(t)]
     # booked = an appointment still to come, or a visit that began and is not signed (that one is on GET /encounters/unsigned).
     # An appointment the patient has for something else does not count, but the physician sees its date.
@@ -1627,6 +1659,8 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
         raise HTTPException(409, "task not found, not yours, or already done")
     if body.outcome == "done" and treatments_mod.drug_unknown(conn, t):
         raise HTTPException(409, "add the drug on the patient's chart, under Treatments: that closes this task")
+    if body.outcome == "done" and t["kind"] == "letter":
+        raise HTTPException(409, "open the letter, print it and say how it went: that closes this task")
     if not body.result_to_read and t["kind"] != "order":
         raise HTTPException(422, "result_to_read is for orders")   # rolls the closing back
     waiting = body.outcome == "waiting"
@@ -1638,10 +1672,10 @@ def task_done(task_id: UUID, body: TaskDone, user=Depends(auth.current_user), co
                  (user["sub"], f"out of date: {'put on hold again' if waiting else 'the task was closed'}", f"Still waiting: {t['title']}"[:300],   # as _task cuts it
                   t["patient_id"], t["encounter_id"], t["eye"]))
     long = waiting and dt.datetime.now(dt.timezone.utc) - t["created_at"] > dt.timedelta(days=LONG_WAIT_DAYS)
-    held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical")
+    held = (waiting and t["urgent"] or long) and t["kind"] in ("referral", "order", "rx", "clinical", "letter")
     title = "Still waiting" if held else ({"done": "Read the report", "not-done": "No report"} if t["kind"] == "referral" else
              {"done": "Read the result" if body.result_to_read else None, "not-done": "Not done"} if t["kind"] == "order" else
-             {"not-done": "Not done"} if t["kind"] in ("rx", "clinical") else {}).get(body.outcome)
+             {"not-done": "Not done"} if t["kind"] in ("rx", "clinical", "letter") else {}).get(body.outcome)
     if t["report_study_id"]:
         imaging.sweep(conn)   # an upload cut off long ago must not hold the referral open for good
     pages = {r["status"] for r in conn.execute("SELECT status FROM imaging_instances WHERE study_id = %s", (t["report_study_id"],)).fetchall()}
@@ -2307,6 +2341,7 @@ def resubmit(claim_id: UUID, background: BackgroundTasks, user=Depends(auth.requ
 from . import imaging  # noqa: E402,F401
 from . import treatment_routes  # noqa: E402,F401   # Injections and lasers given, per eye (migration 038)
 from . import physician_drafts  # noqa: E402,F401   # Physician working drafts (migration 015): GET/PUT .../physician-draft
+from . import letters  # noqa: E402   # Letters to other doctors (migration 039): GET /letters/{id}, POST .../sent
 from . import additions  # noqa: E402,F401   # Words said after the note was made: POST .../add-words
 from . import diagnosis_search  # noqa: E402,F401   # ICD-10 codes by words, and the codes that can be added by hand: POST /diagnosis-codes, GET /billing-codes
 from . import claims as claims_mod  # noqa: E402   # Claim corrections (migration 017): GET /claims/{id}, POST .../correct

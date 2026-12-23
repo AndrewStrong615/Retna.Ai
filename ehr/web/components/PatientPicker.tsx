@@ -6,7 +6,7 @@ import { api, errText } from "@/lib/api";
 import { LanguageChip, LanguageFields } from "@/components/Language";
 
 export type Patient = { patient_id: string; first_name: string; last_name: string; dob: string; language?: string | null; needs_interpreter?: boolean | null };
-const EMPTY = { first_name: "", last_name: "", dob: "", sex: "U", phone: "", email: "", language: "", needs_interpreter: "", insurance_payer_id: "", insurance_member_id: "" };
+const EMPTY = { first_name: "", last_name: "", dob: "", sex: "U", phone: "", email: "", language: "", needs_interpreter: "", insurance_payer_id: "", insurance_member_id: "", primary_care_name: "", referring_name: "" };
 
 export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patient) => void; action?: string }) {
   const [q, setQ] = useState("");
@@ -50,7 +50,7 @@ export function PatientPicker({ onPick, action = "Select" }: { onPick: (p: Patie
             {f("first_name", "First name")}{f("last_name", "Last name")}{f("dob", "Date of birth", "date")}
             <label>Sex<select value={form.sex} onChange={(e) => setForm({ ...form, sex: e.target.value })}>
               <option value="U">Unknown</option><option value="F">Female</option><option value="M">Male</option></select></label>
-            {f("phone", "Phone")}{f("email", "Email")}<LanguageFields v={form} set={(x) => setForm({ ...form, ...x })} />{f("insurance_payer_id", "Payer ID")}{f("insurance_member_id", "Member ID")}
+            {f("phone", "Phone")}{f("email", "Email")}<LanguageFields v={form} set={(x) => setForm({ ...form, ...x })} />{f("insurance_payer_id", "Payer ID")}{f("insurance_member_id", "Member ID")}{f("primary_care_name", "Primary care doctor")}{f("referring_name", "Referring doctor")}
           </div>
           {dups.length > 0 && (
             <div className="alert warn">

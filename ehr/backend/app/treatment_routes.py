@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import auth, db
 from .main import CLINICAL, app, conn_for
+from . import letters  # noqa: E402   # after main: it hangs its routes on `app` too
 from .textcheck import required_text
 from .treatments import EYE, Said, ask_title
 
@@ -81,6 +82,8 @@ def remove_treatment(treatment_id: UUID, body: RemoveTreatment, user=Depends(aut
     t = conn.execute("UPDATE treatments SET removed_at = now(), removed_by = %s, removed_reason = %s WHERE treatment_id = %s RETURNING *",
                      (user["sub"], body.reason, treatment_id)).fetchone()
     _asked(conn, user, t, f"taken off the chart: {body.reason}")
+    if t["encounter_id"]:
+        letters.note_corrected(conn, t["encounter_id"])   # a letter that named it has gone out
     return t
 
 
