@@ -9,7 +9,10 @@ const EYE = "O[DSU]\\b|(?:right|left|both) eyes?\\b|right\\b|left\\b|both\\b", D
 const num = (s: string) => { const i = DIGIT.indexOf(s.toLowerCase()); return i < 0 ? s : String(i); }, big = (s: string) => s[0].toUpperCase() + s.slice(1), re = (s: string) => new RegExp(s, "gi");
 
 // ---- eyes: "O-D" -> "OD"; "lensod3", "ACOD trace", "NSOU" -> "lens OD 3", "AC OD trace", "NS OU"; "OS2 plus" -> "OS 2 plus"; "OS-0.7 cup" -> "OS 0.7 cup" (any other "-" may be a minus)
-const SPELT = /\bO-([DSU])\b/g, GLUED = /\b(corneas?|iris|lense?|vitreous|macula|optic nerve)-?(O[DSU])(?=\d|\b)/gi, SHORT = /\b(AC|IOL|NS)-?(O[DSU])(?=\d|\b)/g, TIED = /\b(O[DSU])(?:(?=\d)|-(?=0?\.\d cup))/gi;
+const SPELT = /\bO-([DSU])\b/g, GLUED = /\b(corneas?|conjunctiva|iris|lense?|vitreous|macula|retina|periphery|optic nerve)-?(O[DSU])(?=\d|\b)/gi, SHORT = /\b(AC|IOL|NS)-?(O[DSU])(?=\d|\b)/g, TIED = /\b(O[DSU])(?:(?=\d)|-(?=0?\.\d cup))/gi;
+
+// ---- two words run together, both spelled right: "lidsnormal", "conjunctivatrace", "nomacular". None of these pairs is a word of its own
+const PAIR = /\b(corneas?|conjunctiva|macula|lens|lids?|iris|retina|vitreous|periphery|nerves?|pupils)(normal|clear|flat|quiet|white|trace|scrubs)\b|\b(no|wet)(guttata|macular|maculopathy|drusen|edema|neovascularization|hemorrhages?|tears?|fluid)\b/gi;
 
 // ---- cups. What may stand behind the number, else it may count something ("point, 2 cotton wool spots", "point three five", "point 3 mm")
 const NEXT = `(?=[.,;]?$|[.,;] |-(?:pink|sharp)| (?:(?:${EYE})|cup|pink|sharp|healthy|normal|unchanged|stable|rims?|macula|vessels|with\\b|no\\b|in the|on the|and (?!a\\b|${ONE}\\b)))`;
@@ -49,6 +52,7 @@ const heads = (text: string, goesOn = false) => BY_EYE.test(text) ? text : text.
 const again = (t: string, rule: (t: string) => string): string => { const next = rule(t); return next === t ? t : again(next, rule); };   // one tidied cup or heading shows the next
 
 export const RULES: [string, (t: string, goesOn?: boolean) => string][] = [
+  ["pair", (t) => t.replace(PAIR, (_, a, b, c, d) => (a ? `${a} ${b}` : `${c} ${d}`))],
   ["eyes", (t) => t.replace(SPELT, "O$1").replace(GLUED, (_, part, eye) => `${part} ${eye.toUpperCase()}`).replace(SHORT, "$1 $2").replace(TIED, (_, eye) => `${eye.toUpperCase()} `)],
   ["dot", (t) => t.replace(DOSE, (_, a, b) => `${a ?? b} 0.`).replace(CUP_DOT, " 0.").replace(DOT, "0.")],
   ["cup", (t) => again(t, (x) => x.replace(CUP, (_, before, gap, n) => `${before}${gap === "-" ? " " : gap}0.${num(n)}`))],
