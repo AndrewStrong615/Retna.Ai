@@ -64,7 +64,7 @@ def test_words_about_the_target_are_shown(text):
     "Tighten target OU.", "Relax target OS.", "Target should come down.", "Current target too high.", "No longer using a target.", "IOP at target but progressing, needs tighter target.", 
     "Targeting low teens OU.", "Target IOP 12 OU and better blood pressure control.", "Lower the pressure target OU and watch BP."])
 def test_and_what_may_change_it_right_behind(text):
-    words, _ = pressure.said(text)
+    words, _, _ = pressure.said(text)
     assert words.split()[-1] == text.split()[-1]
 
 
@@ -81,12 +81,77 @@ def test_which_eye_the_words_are_about(text, eyes):
     assert pressure.said(text)[1] == set(eyes.split())
 
 
+FORCE = {"OD": {"mmhg": 18}, "OS": {"mmhg": 18}}
+
+
+@pytest.mark.parametrize("text", [
+    "Progressing. Target now 14 OU, was 18. Add timolol.",
+    "Target was 18 OU, now 14. Add timolol.",
+    "Target currently 15 OU, previously 18.",
+    "Prior target 18, now 15 OU.",
+    "Target changed from 18, now 15 OU.",
+    "Target today 15 OU, 18 before.",
+    "Target 18. Want pressure 15 OU.",
+    "Would like IOP 14 OU, target 18 previously.",
+    "Target IOP 20/14. Add timolol OS.",
+    "Target 20/18.",
+    "Goal IOP 20/18.",
+    "Targets 20/15 OD/OS.",
+    "Target 18 OU. Continue latanoprost. Left eye should be 14.",
+    "Target 18 OU. Continue latanoprost. OS 14.",
+    "Target 18 OU. Continue latanoprost. For the left eye 14.",
+    "Target 18 OU. Continue latanoprost. No wait, 14.",
+    "Target 18 OU. Continue latanoprost. My mistake, 14.",
+    "Target 18 OU. Continue latanoprost. Let's make it 14.",
+    "Target 18 OU. Left eye fourteen.",
+    "Keep IOP under 14mmHg OU.",
+    "Goal <15.",
+    "Goal 15 or lower.",
+    "Goal mid-teens OU.",
+    "Maintain IOP below 15 OU.",
+    "IOP should stay below 15.",
+    "Target 15mmHg OU, was 18.",
+    "Target 18 OD, 15 OS.",
+    "Target 18 OU, lower if possible.",
+])
+def test_anything_but_the_target_in_force_is_shown(text):
+    words, _, _ = pressure.said(text)
+    assert words and not pressure._in_force(words, FORCE)
+
+
+@pytest.mark.parametrize("text", [
+    "Target 18 OU. IOP 16 OD, 17 OS today.",
+    "Target 18 OU. IOP 16/17 today. Continue latanoprost.",
+    "Target 18 mmHg OU. HVF 24-2 stable.",
+    "POAG OU, moderate, target 18. Continue latanoprost.",
+    "Target 18.",
+    "Goal IOP 18 OU. No change.",
+    "Vision 20/14.",
+    "Discussed sugar control. Goal under 7.",
+    "Target 18 OD, 18 OS.",
+])
+def test_the_same_target_said_again_is_no_news(text):
+    found = pressure.said(text)
+    assert not found or pressure._in_force(found[0], FORCE)
+
+
+def test_two_targets_are_compared_eye_by_eye():
+    two = {"OD": {"mmhg": 18}, "OS": {"mmhg": 15}}
+    assert pressure._in_force("Target 18 OD, 15 OS.", two) and not pressure._in_force("Target 15 OD, 18 OS.", two)
+    assert pressure._in_force("Target 18 OD.", {"OD": {"mmhg": 18}}) and not pressure._in_force("Target 18 OU.", {"OD": {"mmhg": 18}})
+
+
+def test_a_long_run_on_sentence_keeps_the_target_in_sight():
+    text = "Patient seen today, " + "doing well with the drops, " * 20 + "target pressure lowered to 14, thank you"
+    assert "lowered to 14" in pressure._cut(*[pressure.said(text)[0], text.index("target")])
+
+
 def test_long_text_is_quick():
     t = time.perf_counter()
     for text in ("target " * 3000, "OD target " * 2000, "IOP " * 5000 + "target 18", "target 18" + ", 1" * 4000, "target" + " is of at" * 3000, "IOP " + "24 22 " * 40 + "target 18 OU",
                  "target " + "- " * 140 + "18", "Target 18. " * 1500, "Glaucoma. Target 18. " * 1000, "target " + "1" * 5000, "target" + " " * 5000 + "18"):
         words = pressure.said(text)
-        assert words is None or len(words[0]) <= 240
+        assert words is None or len(pressure._cut(words[0])) <= 402 and pressure._in_force(words[0], FORCE) in (True, False)
     assert time.perf_counter() - t < 2
 
 
@@ -170,13 +235,32 @@ def test_newer_words_stand_beside_the_target_and_never_change_it(env, h):
     assert (p["OD"]["target"]["mmhg"], p["OS"]["target"]["mmhg"], p["words"]) == (15, 13, [])
 
 
+def test_words_signed_after_the_target_was_typed_and_words_that_are_not_about_it(env, h):
+    """A reviewer's cases: each of these newer targets was hidden while the old one stood there alone."""
+    pid, _ = visit(env, h, day="2025-01-10", plan="Target 18 OU.")
+    glaucoma(env, h, pid)
+    set_target(env, h, pid, BOTH(18), NONE)
+    back(env, pid)
+    visit(env, h, pid, day="2025-08-10", plan="Progressing. Target now 14 OU, was 18. Add timolol.")
+    visit(env, h, pid, day="2025-11-10", plan="IOP controlled at 18 OU, keep drops.")
+    assert "Target now 14 OU, was 18." in quotes(today(env, h, pid)[1])
+    set_target(env, h, pid, BOTH(16), BOTH(18))                               # typed at the start of today's visit, then today's note says something else
+    from app.db import today as day
+    import psycopg
+    from psycopg.rows import dict_row
+    with psycopg.connect(env["owner"], row_factory=dict_row) as conn:
+        now = str(day(conn))
+    visit(env, h, pid, day=now, plan="Lower target to 14 OU, add timolol.")
+    assert quotes(today(env, h, pid)[1]) == ["Lower target to 14 OU, add timolol."]
+
+
 def test_a_correction_after_signing_is_the_newest_word(env, h):
     pid, eid = visit(env, h, plan="Target 18 OU.", iop_od=20)
     glaucoma(env, h, pid)
     amend = lambda text: env["client"].post(f"/encounters/{eid}/amend", headers=h["provider"], json={"text": text}).status_code   # noqa: E731
     assert amend("Correction: 15, not 18.") == 201                        # does not say what it corrects: the words are marked
     p = today(env, h, pid)[1]
-    assert p["words"] == [{"said": "Target 18 OU.", "on": "2026-03-01", "amended": True}] and p["OD"]["highest"]["amended"]
+    assert quotes(p) == ["Correction: 15, not 18.", "Target 18 OU."] and [w["amended"] for w in p["words"]] == [False, True] and p["OD"]["highest"]["amended"]
     assert amend("Target 13 OU, not 18.") == 201
     assert quotes(today(env, h, pid)[1]) == ["Target 13 OU, not 18."]
     note = owner_rows(env, "SELECT note_id FROM notes WHERE encounter_id = %s AND kind = 'amendment' ORDER BY version DESC LIMIT 1", eid)[0]["note_id"]
