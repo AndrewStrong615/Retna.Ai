@@ -55,7 +55,7 @@ type ListName = "medications" | "orders" | "procedures" | "diagnostics" | "icd10
 export type Choice = { item: [string, string]; field?: string; list?: ListName; old: any; new: any; was: string; say: string; plan?: string; plan_new?: string | null };
 export type Added = { words: string; nothing: boolean; fields: string[]; lines: { list: ListName; say: string }[]; choices: Choice[] };
 export const ADDED_WORDS = "added_words";
-export const choiceOf = (n: Note, i: { kind: string; field: string | null }) => n.added?.choices.find((c) => c.item[0] === i.kind && c.item[1] === i.field) ?? null;
+export const choiceOf = (n: Note, i: { kind: string; field: string | null }) => n.added?.choices.find((c) => c.item[1] === i.field && (c.item[0] === i.kind || i.field === "follow_up")) ?? null;   // two checks can ask about one return visit
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const linesOf = (n: Note, l: ListName): any[] => (l === "medications" || l === "orders" ? n[l] : n.billing[l]);
 const withLines = (n: Note, l: ListName, v: any[]): Note => (l === "medications" || l === "orders" ? { ...n, [l]: v } : { ...n, billing: { ...n.billing, [l]: v } });

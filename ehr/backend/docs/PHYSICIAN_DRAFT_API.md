@@ -136,7 +136,8 @@ attempt (a new edit) always gets a new `request_id`.
 Body `{transcript, draft_version, working_revision}`: the whole dictation (the one the draft was made from, then the new words) and the draft and saved revision on
 screen. Only the new words are structured. They go into free places of a new AI draft (N+1, stored with the whole dictation) AND of a new working revision, so the
 physician's corrections stay. What stands in the note already is never overwritten: a blocking item asks (code `added_words`), and `draft.added` holds
-`{words, fields, lines, choices: [{item: [kind, field], field | list, old, new}], from}` for the screen. An earlier decision is carried over (with its new fingerprint)
+`{words, nothing, fields, lines, choices: [{item: [kind, field], field | list, old, new, was, say, plan, plan_new}], from}` for the screen (`was` / `say`: both values as
+text; `plan`: the sentence of the plan that still says the old one; `plan_new`: that sentence with the new value, null when it says more than that; `nothing`: the note says it already). An earlier decision is carried over (with its new fingerprint)
 only if the server, judging the new note, still accepts it. The answer is that of `GET physician-draft` plus `draft` (as from `/process`).
 
 The same request sent again after a lost answer returns the stored result and adds nothing. Errors: 409 `source_draft_changed` / `revision_conflict` (as for PUT),
