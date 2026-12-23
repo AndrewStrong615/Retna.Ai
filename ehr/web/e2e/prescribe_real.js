@@ -52,7 +52,8 @@ async function apiLogin(seeded) {
     await page.fill('input[autocomplete=one-time-code]', await freshCode(secrets[PROV])); await page.click('button:has-text("Sign in")'); await page.waitForURL((u) => !u.pathname.match(/^\/?$/));
     const t = (id) => page.getByTestId(id), shot = (n) => page.screenshot({ path: `${SHOTS}/prescribe_${n}.png` });
     const item = (words) => page.locator('[data-testid=review-item][data-open=true]', { hasText: words }), press = (words, label) => item(words).getByRole('button', { name: label });
-    const open = async (v, words) => { await page.goto(`${WEB}/visit?id=${v.E}`); check(await visitScreen(page) === 'workspace', 'the new visit screen'); if (words) await item(words).waitFor(); };
+    const open = async (v, words) => { await page.goto(`${WEB}/visit?id=${v.E}`); check(await visitScreen(page) === 'workspace', 'the new visit screen'); if (!words) return; await item(words).waitFor();
+      await item(words).locator('.acts button').first().waitFor(); };      // the answers come when the server has read the words, all at once
     const answers = (words) => item(words).locator('.acts button').allInnerTexts();
     const ready = () => page.waitForFunction(() => { const b = document.querySelector('[data-testid=review-sign]'); return b && !b.disabled; });
     const sign = async () => { const back = item('Follow-up'); if (await back.count()) { await back.getByTestId('add-dictated').click(); await back.waitFor({ state: 'detached' }); } await ready(); await t('review-sign').click(); await t('sign-dialog').waitFor(); await t('confirm-sign').click(); await t('signed-note').waitFor(); };
@@ -60,7 +61,10 @@ async function apiLogin(seeded) {
 
     // ---- 1. an ulcer: the line, exactly as the button shows it
     const a = await visit('Cornea OD 2 mm central infiltrate with overlying defect. Assessment: corneal ulcer right eye. Plan: cultures taken. Moxifloxacin every hour right eye around the clock. No contact lens wear. Return tomorrow.');
-    await open(a, 'Moxifloxacin');
+    let release; const held = new Promise((f) => { release = f; });       // the server has not read the words yet: no answer stands there, so none can change under a finger
+    await page.route('**/physician-draft**', async (r) => { if (r.request().method() === 'PUT') await held; await r.continue(); });
+    await page.goto(`${WEB}/visit?id=${a.E}`); await item('Moxifloxacin').getByText('Reading the words').waitFor();
+    check(await item('Moxifloxacin').locator('.acts button').count() === 0, 'no answers before the server has read the words'); release(); await item('Moxifloxacin').locator('.acts button').first().waitFor(); await page.unroute('**/physician-draft**');
     same((await answers('Moxifloxacin')).slice(0, 2), ['Prescribe moxifloxacin, right eye: every hour around the clock', 'Keep as plan text only'], 'the button says the whole line, beside keeping it as text (the plan holds the words already)');
     const looks = await item('Moxifloxacin').locator('.acts button').evaluateAll((all) => all.map((b) => getComputedStyle(b).backgroundColor));
     check(looks[0] === looks[1], 'neither answer is highlighted'); check(await item('Moxifloxacin').getByTestId('eye-pick').count() === 0, 'the eye was said: the card does not ask for it');
