@@ -55,12 +55,12 @@ async function signIn(browser, seeded) {
   const ago = (days) => new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
   const patient = async (first) => (await api('/patients?confirm_new=true', { token: prov, body: { first_name: first, last_name: 'Trend' + crypto.randomBytes(3).toString('hex'), dob: '1944-02-02' } })).patient_id;
   // `onFile`: a value the entry refuses today and an older chart may still hold
-  const visit = async (pid, days, findings, done = true, onFile = '') => {
+  const visit = async (pid, days, findings, done = true, onFile = '', transcript = 'Cornea clear OU. Assessment: dry eye OU. Plan: tears.') => {
     const id = (await api('/encounters', { token: prov, body: { patient_id: pid, date_of_service: ago(days) } })).encounter_id;
     await api(`/encounters/${id}/findings`, { method: 'PUT', token: tech, body: findings });
     if (onFile) execFileSync('psql', [OWNER, '-q', '-v', 'ON_ERROR_STOP=1', '-c', `UPDATE clinical_findings SET ${onFile} WHERE encounter_id = ${lit(id)}`]);
     if (done) {
-      const n = await api(`/encounters/${id}/process`, { token: prov, body: { transcript: 'Cornea clear OU. Assessment: dry eye OU. Plan: tears.' } });
+      const n = await api(`/encounters/${id}/process`, { token: prov, body: { transcript } });
       await api(`/encounters/${id}/sign`, { token: prov, body: Object.fromEntries(['draft_version', 'findings', 'billing', 'orders', 'medications', 'follow_up'].map((k) => [k, n[k]])) });
     }
     return id;
@@ -72,7 +72,7 @@ async function signIn(browser, seeded) {
   const everySize = async (who) => {
   for (const [name, w, h] of [['desktop', 1440, 900], ['ipad_landscape', 1180, 820], ['ipad_upright', 820, 1180], ['narrow', 700, 900], ['phone', 390, 844]]) {
     await doc.setViewportSize({ width: w, height: h }); await doc.waitForTimeout(200);
-    const bad = await doc.locator('.eyecard').evaluateAll((cards) => cards.flatMap((c) => { const box = c.getBoundingClientRect(), t = [...c.querySelectorAll('.k, .v, small, .trend span')].filter((e) => e.textContent).map((e) => [e.textContent, e.getBoundingClientRect()]);
+    const bad = await doc.locator('.eyecard').evaluateAll((cards) => cards.flatMap((c) => { const box = c.getBoundingClientRect(), t = [...c.querySelectorAll('.k, .v, small, .trend span, .goal > *')].filter((e) => e.textContent).map((e) => [e.textContent, e.getBoundingClientRect()]);
       return [...t.filter(([, r]) => r.left < box.left || r.right > box.right + 0.5 || r.bottom > box.bottom).map(([x]) => 'outside: ' + x),
         ...t.flatMap(([x, a], i) => t.slice(i + 1).filter(([, b]) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 2 && b.top < a.bottom - 2).map(([y]) => `${x} on ${y}`))]; }));
     check(bad.length === 0, `${who} ${name}: no number is cut off or covered ${bad.join('; ')}`);
@@ -103,6 +103,36 @@ async function signIn(browser, seeded) {
   check(/20 \(.*, note amended later\)/.test(await say('pressure', 'od')) && await n(line('pressure', 'od'), '.pt.open') === 1 && /hollow dot/.test(await doc.locator('[data-testid=trend-key]').innerText()), 'a visit amended later is a hollow dot');
   // ---- the earlier visit, opened again, knows nothing of the later ones; two values are no line
   await open(amended); check(await n(doc, '.trend') === 3 && await n(line('pressure', 'os'), '.pt') === 0 && /, 20 \(this visit, note amended later\)/.test(await say('pressure', 'od')), 'an earlier visit is drawn as it stood then');
+
+  // ---- target pressure and highest pressure (backend/app/pressure.py), for glaucoma only: the physician types the target once, their own signed words stand beside it
+  const goal = (eye) => doc.locator(`[data-testid=goal-${eye}]`), quote = doc.locator('[data-testid=target-words]'), T = await patient('Tessa'), plan = (words) => `Cornea clear OU. Assessment: dry eye OU, ocular hypertension OU. Plan: ${words}`;
+  await visit(T, 200, { iop_od: 31, iop_os: 22 }, true, '', plan('Target 18 OU. Tears.')); await visit(T, 100, { iop_od: 17, iop_os: 17 }, true, '', plan('IOP at target. Tears.'));
+  const over = await visit(T, 0, { iop_od: 21, iop_os: 18 }, false); await open(over);
+  check(await goal('od').count() + await quote.count() === 0, 'no glaucoma on the chart: nothing extra');
+  await api(`/patients/${T}/problems`, { token: prov, body: { code: 'H40.053', description: 'Ocular hypertension, bilateral', eye: 'OU' } }); await open(over);
+  check(/^Highest here 31 · .*\n?Set target$/.test(await goal('od').innerText()) && await doc.locator('.overv').count() === 0, 'before it is set nothing is compared; the highest pressure measured here is there');
+  check(/^Note of .*: “.*Target 18 OU\./.test(await quote.innerText()) && await quote.locator('button').count() === 0, 'their own signed words stand below, and no number is offered');
+  await everySize('target_words');
+  const type = async (eye, n) => { await goal(eye).getByRole('button', { name: /target pressure/ }).click(); await goal(eye).locator('input').fill(n); };
+  await type('od', '18'); await goal('od').getByRole('button', { name: 'Both eyes' }).click(); await doc.waitForSelector('.overv');
+  check(/^Pressure above target 18, set .*\n?Highest here 31 · /.test(await goal('od').innerText()) && await doc.locator('.overv').count() === 1 && await quote.count() === 0, 'typed once for both eyes: the pressure above it is marked, the words are gone');
+  check(/^Target pressure 18, set .*\n?Highest here 22 · /.test(await goal('os').innerText()) && !/Saved/.test(await goal('od').innerText()), 'exactly at the target is not above it');
+  await everySize('target');
+  // one eye, a slip refused, a number typed and not saved asked about, somebody else's change seen, taken away again
+  await type('os', '45'); check(await goal('os').getByRole('button', { name: 'Save for left eye' }).isDisabled(), '45 cannot be a target');
+  await everySize('target_typing');
+  let asked = ''; doc.once('dialog', (d) => { asked = d.message(); d.dismiss(); }); await doc.getByRole('link', { name: 'Tasks' }).first().click(); await doc.waitForTimeout(300);
+  check(/target pressure typed for the left eye is not saved/.test(asked) && await goal('os').locator('input').inputValue() === '45', 'leaving with a typed number asks first');
+  await goal('os').locator('input').fill('15'); await doc.keyboard.press('Enter'); await doc.waitForFunction(() => document.querySelectorAll('.overv').length === 2);
+  check(/^Pressure above target 15, set /.test(await goal('os').innerText()) && /^Pressure above target 18, set /.test(await goal('od').innerText()), 'typed for the left eye: the right eye keeps its own');
+  await api(`/patients/${T}/iop-target`, { token: prov, body: { targets: { OD: 16 }, was: { OD: 18, OS: 15 } } });
+  await type('od', '20'); await goal('od').getByRole('button', { name: 'Save for right eye' }).click(); await goal('od').getByRole('alert').waitFor();
+  check(/target 16/.test(await goal('od').innerText()) && /changed meanwhile/.test(await goal('od').innerText()), 'set elsewhere meanwhile: said, and the newer one is shown instead of being overwritten');
+  await goal('od').getByRole('button', { name: 'No target' }).click(); await doc.waitForFunction(() => document.querySelectorAll('.overv').length === 1);
+  check(!/arget \d/.test(await goal('od').innerText()), 'a target can be taken away');
+  await type('od', '18'); await goal('od').getByRole('button', { name: 'Both eyes' }).click(); await doc.waitForFunction(() => /target pressure 18/i.test(document.querySelector('[data-testid=goal-os]').innerText));
+  await doc.goto(`${WEB}/patient?id=${T}`); await doc.waitForSelector('[data-testid=doctor-chart]');
+  check(/^Target pressure 18, set /.test(await goal('od').innerText()) && await goal('od').getByRole('button').count() === 1, 'the chart shows it beside the last signed numbers, and it can be changed there');
 
   // ---- wet AMD: vision falls and comes back, injections marked at their visits, long values
   const A = await patient('Amos'), a = (days, va, iop, done) => visit(A, days, { va_sc_od: '20/100 -2', va_sc_os: va, va_cc_os: va, iop_od: 15, iop_os: iop }, done);
