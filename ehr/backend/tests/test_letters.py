@@ -214,13 +214,19 @@ CORRECTIONS = {"ask": [
     "She does not want Dr. Lee told.", "Send it to Dr. Shah rather than Dr. Lee.", "Patient does not want any letters sent.", "No correspondence with Dr. Lee please.",
     "Patient wants this visit kept confidential from her family doctor.", "Patient withdrew her consent.", "It must not go out.", "Do not release it.", "Hold off on sending.",
     "Replace Dr. Lee with Dr. Shah.", "Primary care is provided by Dr. Shah.", "Letter to the new PCP.", "No letter to her new PCP.", "No letter to PCP and Dr. Kim.",
-    "This was dictated on the wrong patient.",
+    "This was dictated on the wrong patient.", "Do not give out any information about this visit.", "Patient requested a HIPAA restriction.", "Do not pass this on.",
+    "Patient would like to keep this between us.", "Patient does not want this to get out.", "Patient opted out.", "Please do not finalize until I review.", "Draft only.",
+    "This belongs to a different patient.", "Wrong visit.", "This whole visit was entered in error.", "It is no longer needed.", "Neither is needed.", "Remove item 3 from the plan.",
+    "Nothing to cards please.", "Rheum does not need this.", "Do not mention her pregnancy.", "Do not include the HIV status.", "Not yet.", "Stop.", "Not Lee but Shah.",
+    "Findings for glaucoma OD were entered under OS.", "Letter to PCP cancelled.", "Drop the one to Kim.",
 ], "refuse": [
     "No letter to PCP, the patient declined.", "Don't send a letter to Dr. Kim.", "No letter to PCP needed.", "No letter to PCP.", "Cancel the letter to PCP.", "Do not send the letter to PCP.",
     "Stop the letter to PCP.", "No letter to PCP please.", "Please cancel the letter to her primary care doctor.", "Don't send the letter to PCP.",
 ], "nothing": [
-    "The cataract is in the right eye.", "No injection was given.", "Assessment should read severe glaucoma OD.", "Stop latanoprost in the right eye.", "Cupping is 0.7, not 0.5.",
-    "Right eye pressure was 18, not 28.", "Return in 3 months, not 6.", "No retinal detachment in the left eye.", "Injection was in the left eye, not the right.",
+    "Glaucoma OD is severe, not moderate.", "Update glaucoma OD to severe stage.", "Timolol is twice a day, not once.", "IOP was 18 OD and 21 OS.", "Family history of glaucoma in her mother.",
+    "Primary open-angle glaucoma in both eyes, severe stage.", "Return in 4 weeks, not 4 months.", "The cataract is in the right eye.", "No injection was given.",
+    "Assessment should read severe glaucoma OD.", "Stop latanoprost in the right eye.", "Cupping is 0.7, not 0.5.", "Right eye pressure was 18, not 28.", "Return in 3 months, not 6.",
+    "No retinal detachment in the left eye.", "Injection was in the left eye, not the right.",
 ]}
 
 
@@ -660,6 +666,9 @@ def test_a_correction_nobody_understood_holds_the_letter_and_the_front_desk_asks
     assert amend("No letter to PCP.") == 201 and titles() == []
     assert amend("Letter to PCP after all.") == 201 and titles() == [CORRECTED]
 
+    eid, *_ = visit(c, h, CATARACT.replace("letter to primary care, ", ""), patient=LEE)                               # and with no letter yet
+    assert amend("Letter to PCP Dr. Lee cancelled.") == 201 and all(x.startswith(ASK) for x in titles())
+
     # whom it is for, how many, when, whether: all of it is asked, for every letter of the visit
     for text in ("No letter to Dr. Anne Lee.", "No letter to Dr. Bob Lee.", "No letter to her endocrinologist.", "Not Lee but Shah.", "Cancel both letters.", "Only the letter to PCP.", "Neither PCP nor Dr. Kim should get a letter.",
                  "Do not send the PCP letter to Dr. Kim.", "Do not send it out.", "Letter to PCP. No letter to PCP.", "Letter to PCP Dr. Shah.", "Letter to Dr. Anne Lee.", "Letter to her new PCP, Dr. Shah.", "No letter to PCP. Dr. Kim has retired."):
@@ -667,8 +676,20 @@ def test_a_correction_nobody_understood_holds_the_letter_and_the_front_desk_asks
         assert amend(text) == 201 and {ASK + PCP, ASK + "Letter to Dr. Kim"} <= set(titles()) and all(x.startswith(ASK) for x in titles()), text
     eid, *_ = visit(c, h, plan("letter to PCP and Dr. Kim"), patient=LEE)                                            # the exact wordings touch only the one they name
     assert amend("No letter to Dr. Kim, the patient declined.") == 201 and titles() == [PCP]
-    assert amend("Brimonidine was started OS, not timolol. Letter to Dr. Shah too.") == 201 and titles() == ["Letter to Dr. Shah", PCP]
-    assert amend("Letter to cardiology if the EKG is abnormal.") == 201 and ASK + "Letter to cardiology" in titles()
+    assert amend("Letter to cardiology too.") == amend("Update glaucoma OD to severe stage.") == 201 and titles() == ["Letter to cardiology", PCP]
+    assert amend("Letter to nephrology if the A1c is abnormal.") == 201 and ASK + "Letter to nephrology" in titles()
+
+    # the exact wordings count only when they are the whole correction, and only for a doctor who is known; two doctors with one surname are asked about
+    for text in ("Letter to PCP. Not yet.", "Letter to PCP. Only if the A1c is above 9.", "No letter to PCP. Not until the A1c is back.", "Letter to Dr. Kim cancelled.", "Letter to Dr. Kim Cancelled.", "Letter to Dr. Lee deferred.", "Letter to PCP and Dr. Kim cancelled."):
+        eid, *_ = visit(c, h, plan("letter to PCP and Dr. Kim"), patient=LEE)
+        assert amend(text) == 201 and {ASK + PCP, ASK + "Letter to Dr. Kim"} <= set(titles()) and all(x.startswith(ASK) for x in titles()), text
+    eid, *_ = visit(c, h, plan("letter to PCP and Dr. Bob Lee"), patient=LEE)
+    assert titles() == ["Letter to Dr. Bob Lee", PCP] and amend("No letter to Dr. Lee.") == 201 and titles() == [ASK + "Letter to Dr. Bob Lee", ASK + PCP]
+    eid, pid, _ = visit(c, h, CATARACT, patient=LEE)                                                                 # the primary care doctor changed after the letter had gone
+    first = of(c, h, eid)[0]["letter_id"]
+    assert send(c, h, first, letter(c, h, first)["content"]["version"]).status_code == 200
+    c.patch(f"/patients/{pid}", headers=h["frontdesk"], json={"primary_care_name": "Dr. Maya Shah", "primary_care_contact": None})
+    assert amend("Letter to PCP too.") == 201 and titles() == [ASK + CORRECTED, ASK + "Letter to primary care: Dr. Maya Shah"]
 
 
 def test_amendments_after_a_letter_was_decided(env, h):

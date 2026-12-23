@@ -325,24 +325,28 @@ def write(conn, pid, encounter_id, a, corrects=None) -> UUID:
 
 
 _ASK = "Ask the physician first: "
-# In a correction nobody sees a line to take off, and every list of ways to say "do not send it" was broken by the next reviewer. So nothing is understood there but two exact wordings, "Letter to
-# Dr. Kim too." and "No letter to PCP."; any other sentence that so much as touches a letter, sending, secrecy or a doctor holds the letters of the visit until the physician was asked.
+# In a correction nobody sees a line to take off, and every list of ways to say "do not send it" was broken by the next reviewer. So a correction leaves the letters alone only if every sentence of
+# it speaks of the eyes (`_ABOUT_EYES`) and of nothing that could be about a letter, secrecy or a doctor (`_TOUCHES`), and only two exact wordings are understood, when they are the whole correction:
+# "Letter to PCP too." and "No letter to PCP.". Everything else holds the letters of the visit until the physician was asked. A needless question is cheap here.
 _A_DOCTOR = re.compile(rf"\b{_WHO}", re.I)
 _TOUCHES = re.compile(r"\b(?:letters?|ltrs?|correspond\w*|messages?|notes?|reports?|summar(?:y|ies)|records?|cop(?:y|ies|ied)|cc|send\w*|sent|unsent|resend|mail\w*|e-?mail\w*|fax\w*|post(?:ed)?|forward\w*|print\w*|address\w*|envelopes?|"
-                      r"shar(?:e|es|ed|ing)|releas\w+|disclos\w+|inform(?:s|ed|ing)?|notif\w+|tell|telling|told|contact\w*|communicat\w+|involv\w+|consent\w*|permission|authori[sz]\w+|privacy|private\w*|confiden\w+|secret|"
-                      r"object(?:s|ed|ing|ion)|(?:go|goes|going|gone|went) (?:out|to)|hold|held|wait|delay\w*|postpone\w*|cancel\w*|withdr[ae]w\w*|revok\w+|retract\w*|disregard|ignore|discard|scrap|wrong (?:patient|chart|person|doctor|one)|"
+                      r"shar(?:e|es|ed|ing)|releas\w+|disclos\w+|inform\w*|notif\w+|tell|telling|told|contact\w*|communicat\w+|involv\w+|consent\w*|permission|authori[sz]\w+|privacy|private\w*|confiden\w+|secret|"
+                      r"object(?:s|ed|ing|ion)|(?:go|goes|going|gone|went) (?:out|to)|hold|held|wait|delay\w*|postpone\w*|cancel\w*|withdr[ae]w\w*|revok\w+|retract\w*|disregard|ignore|discard|scrap|wrong (?:patient|chart|person|doctor|visit|one)|"
+                      r"want(?:s|ed)?|ask(?:s|ed)?|request\w*|prefer\w*|discuss\w*|outside|only|until|unless|yet|do not|don't|never|please|mention\w*|includ\w+|omit\w*|leave|remove[ds]?|strike|delete[ds]?|give|pass|hipaa|draft|finali[sz]e\w*|entered|belongs?|"
                       r"nobody|no one|anyone|anybody|both(?! eyes)|instead|rather than|replace[ds]?|dr|drs|doctors?|md|physicians?|providers?|pcp|primary(?![ -]open|[ -]angle)|family(?! history)|(?:her|his|their|referring|outside) od|internists?|specialists?|surgeons?|optometrists?|\w+olog(?:ist|ists|y)|clinics?|practices?|offices?)\b", re.I)
-_RIGHT_EYE = re.compile(r"\bod\b", re.I)                                                # "glaucoma OD" is an eye, not the glaucoma clinic's optometrist
+_NO_DOCTOR = re.compile(r"\bod\b|\bprimary(?=[ -](?:open|angle))", re.I)                             # "glaucoma OD" is an eye, not the glaucoma clinic's optometrist
+_ABOUT_EYES = re.compile(r"\b(?:eyes?|o[dsu]|bilateral\w*|vision|visual|acuity|iop|pressures?|pupils?|lids?|conjunctiv\w+|corneal?|anterior chamber|iris|lens|cataracts?|iol|vitre\w+|optic|disc|cup\w*|macular?|retinal?|"
+                         r"fundus|periphery|angles?|fields?|oct|glaucoma\w*|amd|n?pdr|edema|h[ae]*morrhages?|uveitis|injections?|drops|laser|surgery|allerg\w+|assessment|follow-?up|return|(?:once|twice|times) (?:a day|daily)|daily|nightly|at bedtime)\b", re.I)
 _ELSE = r"(?!.*\b(?:new|other|another|outside|own|both)\b)"                                          # "her new PCP" is not the one on file
 _ONE_MORE = re.compile(rf"{_ELSE}(?:(?:please|also) )*(?:(?:send|write) )?(?:an? )?letter to {_WHO}(?:(?:,? and|,) (?:to )?{_WHO})?(?:,? (?:too|also|as well|please|after all|today))*[.! ]*", re.I)
 _NOT_THIS = re.compile(rf"{_ELSE}(?:please )?(?:no|cancel(?: the)?|stop the|(?:do not|don't) (?:send|write)(?: the| a)?) letter to (?P<to>{_WHO})(?: needed)?(?:,? please|,? (?:the )?(?:patient|pt|she|he) (?:declined|refused))?[.! ]*", re.I)
 
 
 def _correction(s: str) -> str | None:
-    """What one sentence of a correction does: 'ask' or 'refuse' (one doctor, in the exact wordings), 'hold', or None: it has nothing to do with a letter."""
+    """What one sentence of a correction does: 'ask' or 'refuse' (the exact wordings), 'hold', or None: it is about the eyes."""
     if _ONE_MORE.fullmatch(s):
         return "ask" if (got := read(s)[0]) and not any(a["off"] for a in got) else "hold"
-    return "refuse" if _NOT_THIS.fullmatch(s) else "hold" if _TOUCHES.search(s) or _A_DOCTOR.search(_RIGHT_EYE.sub(" ", s)) else None
+    return "refuse" if _NOT_THIS.fullmatch(s) else "hold" if not _ABOUT_EYES.search(s) or _TOUCHES.search(s) or _A_DOCTOR.search(_NO_DOCTOR.sub(" ", s)) else None
 
 
 def _ask_first(conn, task_id, said: str) -> None:
@@ -357,25 +361,19 @@ def note_corrected(conn, encounter_id, text: str = "") -> None:
     conn.execute("SELECT 1 FROM letters WHERE encounter_id = %s ORDER BY letter_id FOR UPDATE", (encounter_id,))
     rows = [_to_whom(r) for r in conn.execute(ROWS + "WHERE l.encounter_id = %s ORDER BY l.created_at, l.letter_id", (encounter_id,)).fetchall()]      # after the lock: with what a correction at the same moment wrote
     pid = conn.execute("SELECT patient_id FROM encounters WHERE encounter_id = %s", (encounter_id,)).fetchone()["patient_id"]
-    every = _addressed(conn, pid, read(text)[0])
-    same = lambda r, a: r["recipient"] == a["key"] and (not a["named"] or same_doctor(r["to_name"], a["named"])) or \
-        same_doctor(r["to_name"], a["name"]) and not _apart(a, {"key": r["recipient"], "role": None})
-    # the same place on file or the same surname, and yet somebody else: "letter to PCP Dr. Shah", "Dr. Anne Lee" beside Dr. Ann Lee
+    same = lambda r, a: r["recipient"] == a["key"] and (r["to_name"] == a["name"] or same_doctor(r["to_name"], a["name"]))
+    # the same place on file or the same surname, and yet perhaps somebody else: "letter to PCP Dr. Shah", "Dr. Anne Lee" beside Dr. Ann Lee
     close = lambda r, a: not same(r, a) and (r["recipient"] == a["key"] or _parts(r["to_name"])[-1:] == _parts(a["name"])[-1:] != [])
-    waiting = [r for r in rows if r["task_status"] == "open"]
-    new, back, doubt = [], [], None                                                                  # asked for, taken back, and the first sentence that was not understood
-    for s in _sentences(text):
-        does = _correction(s)
-        some = _addressed(conn, pid, read(s)[0] if does == "ask" else [_who(_NOT_THIS.fullmatch(s)["to"])] if does == "refuse" else [])
-        hit = [r for r in waiting if any(same(r, a) for a in some)]
-        if does == "ask" and not any(close(r, a) for a in some for r in rows if r["task_status"] != "cancelled"):
-            new += some
-        elif does == "refuse" and len(hit) == 1:
-            back += hit
-        elif does or any(x in re.findall(r"[^\W\d_][\w'-]*", s.lower()) for r in rows for x in _parts(r["to_name"])[-1:]):      # "Not Lee but Shah."
-            doubt = doubt or s
-    if doubt or any(same(r, a) for r in back for a in new):
-        doubt, back = (doubt or text)[:400], []
+    waiting, live = [r for r in rows if r["task_status"] == "open"], [r for r in rows if r["task_status"] != "cancelled"]
+    said = _sentences(text)
+    does = _correction(said[0]) if len(said) == 1 else "hold" if any(map(_correction, said)) else None
+    some = _addressed(conn, pid, read(text)[0] if does == "ask" else [_who(_NOT_THIS.fullmatch(said[0])["to"])] if does == "refuse" else [])
+    back = [r for r in waiting if any(same(r, a) for a in some)] if does == "refuse" else []
+    if does == "refuse" and len(back) != 1 or any(close(r, a) for r in live for a in some) or \
+            any(a["named"] and a["name"] == a["named"] and not any(same(r, a) for r in live) for a in some):      # a name nobody knows: "letter to Dr. Kim cancelled"
+        does = "hold"
+    doubt, back, new = (text[:400], [], []) if does == "hold" else (None, back, some if does == "ask" else [])
+    every = _addressed(conn, pid, read(text)[0]) if does else []
     for r in back:
         conn.execute("UPDATE tasks SET status = 'cancelled', done_at = now(), done_by = current_app_user(), resolution = 'The physician took this letter back in a correction of the note.' "
                      "WHERE task_id = %s AND status = 'open'", (r["task_id"],))
@@ -392,7 +390,7 @@ def note_corrected(conn, encounter_id, text: str = "") -> None:
             task = write(conn, pid, encounter_id, {"key": gone["recipient"], "label": gone["label"], "named": gone["named"], "said": gone["said"], "name": gone["to_name"]}, corrects=gone)
             if doubt or after and not any(same(gone, a) for a in new):                               # the last corrected one was closed as not sent: perhaps because it was not to go
                 _ask_first(conn, task, doubt or text or "A treatment was taken off the chart.")
-    there = [r for r in rows if r["task_status"] != "cancelled" and r not in back]
+    there = [r for r in live if r not in back]
     for a in every:
         if a["key"] == "other letter" or any(same(r, a) for r in there) or a["key"] == "letter" and there:
             continue
